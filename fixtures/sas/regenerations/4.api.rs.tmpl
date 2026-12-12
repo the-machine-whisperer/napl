@@ -1,0 +1,4 @@
+pub fn greet(name: &str) -> String {
+    let shown: String = name.chars().take(24).collect();
+    format!("Hello, {shown}!")
+}

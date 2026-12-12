@@ -1,0 +1,14 @@
+{
+  "session_id": "thr_123",
+  "transcript_path": "/workspace/.codex/rollout.jsonl",
+  "cwd": "/workspace",
+  "hook_event_name": "SubagentStop",
+  "model": "gpt-5-codex",
+  "turn_id": "turn_7",
+  "permission_mode": "default",
+  "agent_id": "agent_9",
+  "agent_type": "worker",
+  "agent_transcript_path": "/workspace/.codex/agent_9.jsonl",
+  "stop_hook_active": false,
+  "last_assistant_message": "Done: the importer now skips bad rows."
+}

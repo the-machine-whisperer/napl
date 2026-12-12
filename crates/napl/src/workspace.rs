@@ -142,10 +142,18 @@ pub fn step_path(step: &InstallStep) -> &str {
     }
 }
 
+#[cfg(unix)]
 fn set_mode(path: &Path, mode: u32) -> Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o7777))
         .map_err(|e| io(path, &e))
+}
+
+/// Where permission bits are not the filesystem's model, a mode names nothing to
+/// set, and nothing in the toolchain reads one back.
+#[cfg(not(unix))]
+fn set_mode(_path: &Path, _mode: u32) -> Result<()> {
+    Ok(())
 }
 
 fn walk_sources(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<()> {

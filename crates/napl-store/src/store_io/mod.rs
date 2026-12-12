@@ -1310,12 +1310,20 @@ fn install_payload(provider: &DiskProvider, target: &Path, hash: &str) -> Result
     sync_dir(&parent)
 }
 
+#[cfg(unix)]
 fn set_mode(target: &Path, mode: u32) -> Result<(), StoreIoError> {
     use std::os::unix::fs::PermissionsExt as _;
     let permissions = fs::Permissions::from_mode(mode & 0o7777);
     fs::set_permissions(target, permissions).map_err(|error| io(target, error))?;
     let file = fs::File::open(target).map_err(|error| io(target, error))?;
     file.sync_all().map_err(|error| io(target, error))
+}
+
+/// Where permission bits are not the filesystem's model, a mode names nothing to
+/// set, and nothing in the store reads one back.
+#[cfg(not(unix))]
+fn set_mode(_target: &Path, _mode: u32) -> Result<(), StoreIoError> {
+    Ok(())
 }
 
 fn step_path(step: &InstallStep) -> &str {

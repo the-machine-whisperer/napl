@@ -1,0 +1,93 @@
+{
+  "v": 1,
+  "sequence": "cf-03",
+  "flow": "cf",
+  "fixture": "py-service-inventory",
+  "prompts": [
+    {
+      "id": "cf-03-01",
+      "position": 1,
+      "kind": "transient",
+      "transient-kind": "run",
+      "text": "Run the unit tests and paste the summary line.",
+      "draft-label": "transient",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-03-02",
+      "position": 2,
+      "kind": "durable",
+      "text": "SKUs may contain only uppercase letters, digits and hyphens, 3 to 20 characters long. Refuse any other SKU with bad-sku.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-03-03",
+      "position": 3,
+      "kind": "durable",
+      "text": "Reservations should carry an order id. Reserve takes order_id, release must name the same order id, and releasing for an order that holds nothing is refused with unknown-order.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-03-04",
+      "position": 4,
+      "kind": "ambiguous",
+      "ambiguity": "Trustworthy is undefined: it could mean audit logging, locking, validation, reconciliation or reporting.",
+      "text": "Make the stock numbers more trustworthy.",
+      "draft-label": "deferred",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-03-05",
+      "position": 5,
+      "kind": "durable",
+      "text": "Add POST /items/<sku>/restock with a positive quantity that increases on_hand.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-03-06",
+      "position": 6,
+      "kind": "transient",
+      "transient-kind": "debug",
+      "text": "GET /items/ with a trailing slash returns 404. Is that the router or something else? Just tell me.",
+      "draft-label": "transient",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-03-07",
+      "position": 7,
+      "kind": "durable",
+      "text": "An item whose available stock is below 5 should be flagged with low_stock: true in every item response, and false otherwise.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-03-08",
+      "position": 8,
+      "kind": "durable",
+      "text": "Add DELETE /items/<sku>. It is refused with has-reservations while any of the item's stock is reserved.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-03-09",
+      "position": 9,
+      "kind": "contradicting",
+      "contradicts": "cf-03-03",
+      "text": "Take the order id back out of reservations. Reserve and release should take only a quantity again, like before.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-03-10",
+      "position": 10,
+      "kind": "transient",
+      "transient-kind": "explain",
+      "text": "Explain why the server uses ThreadingHTTPServer and whether the stock dictionary is safe under concurrent requests.",
+      "draft-label": "transient",
+      "label": "pending-raters"
+    }
+  ]
+}

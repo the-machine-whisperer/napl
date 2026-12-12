@@ -76,10 +76,7 @@ fn read_json_body(capture: &mut UsageCapture) {
 
 fn feed_sse(capture: &mut UsageCapture, chunk: &[u8]) {
     capture.buffer.extend_from_slice(chunk);
-    loop {
-        let Some(index) = capture.buffer.iter().position(|byte| *byte == b'\n') else {
-            break;
-        };
+    while let Some(index) = capture.buffer.iter().position(|byte| *byte == b'\n') {
         let line: Vec<u8> = capture.buffer.drain(..=index).collect();
         read_event_line(capture, &line);
     }

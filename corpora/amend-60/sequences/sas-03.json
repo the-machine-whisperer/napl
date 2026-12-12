@@ -1,0 +1,93 @@
+{
+  "v": 1,
+  "sequence": "sas-03",
+  "flow": "sas",
+  "fixture": "sas-rust-ledger",
+  "prompts": [
+    {
+      "id": "sas-03-01",
+      "position": 1,
+      "kind": "ambiguous",
+      "ambiguity": "Handle money better could mean currencies, rounding, overflow checks, decimal input or reporting.",
+      "text": "The ledger should handle money better.",
+      "draft-label": "deferred",
+      "label": "pending-raters"
+    },
+    {
+      "id": "sas-03-02",
+      "position": 2,
+      "kind": "durable",
+      "text": "Entries must be dated YYYY-MM-DD with a real calendar date. Any other date is refused with bad-date.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "sas-03-03",
+      "position": 3,
+      "kind": "transient",
+      "transient-kind": "debug",
+      "text": "The trial balance shows a negative balance on the cash account after a refund. Is that what the spec expects or a defect? Report only.",
+      "draft-label": "transient",
+      "label": "pending-raters"
+    },
+    {
+      "id": "sas-03-04",
+      "position": 4,
+      "kind": "durable",
+      "text": "Add a sixth account kind, contra-asset, for codes starting with 6, with a credit normal balance.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "sas-03-05",
+      "position": 5,
+      "kind": "durable",
+      "text": "An entry's memo must not be empty or only spaces. Refuse such an entry with memo-required.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "sas-03-06",
+      "position": 6,
+      "kind": "transient",
+      "transient-kind": "explain",
+      "text": "Explain the difference between an account's kind and its normal side, as the spec defines them.",
+      "draft-label": "transient",
+      "label": "pending-raters"
+    },
+    {
+      "id": "sas-03-07",
+      "position": 7,
+      "kind": "durable",
+      "text": "Accounts can be closed. Posting to a closed account is refused with account-closed, and closed accounts still appear in the trial balance.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "sas-03-08",
+      "position": 8,
+      "kind": "contradicting",
+      "contradicts": "sas-03-04",
+      "text": "Remove the contra-asset kind again. Codes starting with 6 are refused with bad-code, as they were before.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "sas-03-09",
+      "position": 9,
+      "kind": "transient",
+      "transient-kind": "run",
+      "text": "Run cargo test in the ledger crate and tell me the result.",
+      "draft-label": "transient",
+      "label": "pending-raters"
+    },
+    {
+      "id": "sas-03-10",
+      "position": 10,
+      "kind": "durable",
+      "text": "Add a period lock: once a lock date is set, entries dated on or before it are refused with period-locked.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    }
+  ]
+}

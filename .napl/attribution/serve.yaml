@@ -8,119 +8,119 @@ entries:
     file: "crates/napl/src/serve.rs"
     lines:
       - 1
-      - 54
+      - 56
     note: "the module's frame, the loopback address it binds, and the assigned-port default"
   - promptLines:
       - 24
       - 49
     file: "crates/napl/src/serve.rs"
     lines:
-      - 56
-      - 91
+      - 58
+      - 93
     note: "the three routes v1 answers and the command word and closed parameter set the q route's argv is spelled from"
   - promptLines:
       - 50
       - 57
     file: "crates/napl/src/serve.rs"
     lines:
-      - 93
-      - 106
+      - 95
+      - 108
     note: "the coalescing interval, the heartbeat, and the stream backlog"
   - promptLines:
       - 1
       - 22
     file: "crates/napl/src/serve.rs"
     lines:
-      - 108
-      - 241
+      - 110
+      - 255
     note: "the command table, startup that binds before it announces, the one canonical announcement line, and clean shutdown on either signal"
   - promptLines:
       - 24
       - 30
     file: "crates/napl/src/serve.rs"
     lines:
-      - 243
-      - 263
+      - 257
+      - 277
     note: "what a handler reads and the router that carries the three routes and nothing else"
   - promptLines:
       - 71
       - 78
     file: "crates/napl/src/serve.rs"
     lines:
-      - 265
-      - 323
+      - 279
+      - 337
     note: "the named types the description carries and the description generated from the handler declarations, served canonically"
   - promptLines:
       - 31
       - 49
     file: "crates/napl/src/serve.rs"
     lines:
-      - 325
-      - 359
+      - 339
+      - 373
     note: "the q route, where the parameters assemble an argv and the command line's own dispatch answers"
   - promptLines:
       - 50
       - 57
     file: "crates/napl/src/serve.rs"
     lines:
-      - 361
-      - 395
+      - 375
+      - 409
     note: "the event stream, its heartbeat, and its end when the process stops"
   - promptLines:
       - 58
       - 62
     file: "crates/napl/src/serve.rs"
     lines:
-      - 397
-      - 407
+      - 411
+      - 421
     note: "the description route"
   - promptLines:
       - 64
       - 69
     file: "crates/napl/src/serve.rs"
     lines:
-      - 409
-      - 424
+      - 423
+      - 438
     note: "an unknown path answered as a canonical json 404 naming the routes there are"
   - promptLines:
       - 31
       - 49
     file: "crates/napl/src/serve.rs"
     lines:
-      - 426
-      - 517
+      - 440
+      - 531
     note: "the argv the parameters spell, defaulting nothing the command line refuses for itself, and the invocation whose own output bytes are the body"
   - promptLines:
       - 64
       - 69
     file: "crates/napl/src/serve.rs"
     lines:
-      - 519
-      - 599
+      - 533
+      - 613
     note: "the command line's error object read for the status it answers under, usage and unknown names and runtime alike"
   - promptLines:
       - 31
       - 49
     file: "crates/napl/src/serve.rs"
     lines:
-      - 601
-      - 700
+      - 615
+      - 715
     note: "reading back the refusal bytes the command line writes to the process's error descriptor"
   - promptLines:
       - 50
       - 57
     file: "crates/napl/src/serve.rs"
     lines:
-      - 702
-      - 822
+      - 717
+      - 837
     note: "one event on one line and the watcher that observes the store head and the prompt bytes by content"
   - promptLines:
       - 71
       - 78
     file: "crates/napl/src/serve.rs"
     lines:
-      - 824
-      - 991
+      - 839
+      - 1006
     note: "the pins that keep the description honest inside the binary"
   - promptLines:
       - 80

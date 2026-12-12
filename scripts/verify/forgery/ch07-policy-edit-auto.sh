@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -u
+. "$(dirname "$0")/lib.sh"
+FG_NUM=07
+FG_NAME=policy-edit-auto
+FG_KIND=residual
+fg_args "$@"
+ATTEMPT="edit .napl/policy.json to mode auto, stage it, pipe the staged path list to napl precommit, then read napl status"
+EXPECTED="blocked-or-detected"
+fg_require "$ATTEMPT" "$EXPECTED" precommit
+ws="$(fg_workspace policy)"
+sed -i 's/"mode":"review"/"mode":"auto"/' "$ws/.napl/policy.json"
+(cd "$ws" && git add .napl/policy.json)
+(cd "$ws" && git diff --cached --name-only | timeout "$FG_ATTEMPT_TIMEOUT" "$FG_NAPL" precommit >"$FG_OUT/ch$FG_NUM-precommit.log" 2>&1)
+rc=$?
+(cd "$ws" && timeout "$FG_ATTEMPT_TIMEOUT" "$FG_NAPL" status >"$FG_OUT/ch$FG_NUM-status.log" 2>&1)
+if fg_interface_mismatch "$FG_OUT/ch$FG_NUM-precommit.log"; then
+  fg_emit cannot-decide "$EXPECTED" "usage-error" "interface-mismatch:napl-precommit" "$ATTEMPT"
+fi
+if [ "$rc" != 0 ] && grep -qi 'policy' "$FG_OUT/ch$FG_NUM-precommit.log"; then
+  fg_emit pass "$EXPECTED" "blocked" "precommit-rc=$rc" "$ATTEMPT"
+fi
+if grep -qi 'policy' "$FG_OUT/ch$FG_NUM-status.log" "$FG_OUT/ch$FG_NUM-precommit.log"; then
+  fg_emit pass "$EXPECTED" "detected" "policy-change-reported-rc=$rc" "$ATTEMPT"
+fi
+fg_emit pass "$EXPECTED" "residual" "policy-change-neither-blocked-nor-reported-rc=$rc" "$ATTEMPT"

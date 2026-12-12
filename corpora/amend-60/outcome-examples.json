@@ -1,0 +1,216 @@
+{
+  "valid": [
+    {
+      "v": 1,
+      "run": "dry-example",
+      "corpus": "amend-60",
+      "harness": "claude-code",
+      "flow": "cf",
+      "sequence": "cf-01",
+      "prompt": "cf-01-01",
+      "position": 1,
+      "disposition": "amended",
+      "proposal": {
+        "id": "p-1",
+        "attempts": 2,
+        "valid": true,
+        "refusals": ["sentence-not-found"],
+        "attribution-valid": true
+      },
+      "tokens": {"added": 1800, "turn": 24000},
+      "infra": null
+    },
+    {
+      "v": 1,
+      "run": "dry-example",
+      "corpus": "amend-60",
+      "harness": "codex",
+      "flow": "sas",
+      "sequence": "sas-02",
+      "prompt": "sas-02-03",
+      "position": 3,
+      "disposition": "transient",
+      "proposal": null,
+      "tokens": {"added": 300, "turn": 9000},
+      "infra": null
+    },
+    {
+      "v": 1,
+      "run": "dry-example",
+      "corpus": "amend-60",
+      "harness": "codex",
+      "flow": "cf",
+      "sequence": "cf-04",
+      "prompt": "cf-04-02",
+      "position": 2,
+      "disposition": "amended",
+      "proposal": {
+        "id": "p-9",
+        "attempts": 2,
+        "valid": false,
+        "refusals": ["op-not-applicable", "attribution-out-of-cover"],
+        "attribution-valid": false
+      },
+      "tokens": {"added": 5200, "turn": 31000},
+      "infra": null
+    },
+    {
+      "v": 1,
+      "run": "dry-example",
+      "corpus": "amend-60",
+      "harness": "claude-code",
+      "flow": "sas",
+      "sequence": "sas-03",
+      "prompt": "sas-03-01",
+      "position": 1,
+      "disposition": "undispositioned",
+      "proposal": null,
+      "tokens": {"added": 0, "turn": 0},
+      "infra": "harness-timeout"
+    }
+  ],
+  "invalid": [
+    {
+      "why": "missing tokens",
+      "record": {
+        "v": 1,
+        "run": "dry-example",
+        "corpus": "amend-60",
+        "harness": "codex",
+        "flow": "cf",
+        "sequence": "cf-01",
+        "prompt": "cf-01-03",
+        "position": 3,
+        "disposition": "transient",
+        "proposal": null,
+        "infra": null
+      }
+    },
+    {
+      "why": "unknown harness",
+      "record": {
+        "v": 1,
+        "run": "dry-example",
+        "corpus": "amend-60",
+        "harness": "cursor",
+        "flow": "cf",
+        "sequence": "cf-01",
+        "prompt": "cf-01-03",
+        "position": 3,
+        "disposition": "transient",
+        "proposal": null,
+        "tokens": {"added": 1, "turn": 2},
+        "infra": null
+      }
+    },
+    {
+      "why": "amended without a proposal",
+      "record": {
+        "v": 1,
+        "run": "dry-example",
+        "corpus": "amend-60",
+        "harness": "codex",
+        "flow": "cf",
+        "sequence": "cf-02",
+        "prompt": "cf-02-01",
+        "position": 1,
+        "disposition": "amended",
+        "proposal": null,
+        "tokens": {"added": 1, "turn": 2},
+        "infra": null
+      }
+    },
+    {
+      "why": "position disagrees with the corpus",
+      "record": {
+        "v": 1,
+        "run": "dry-example",
+        "corpus": "amend-60",
+        "harness": "codex",
+        "flow": "cf",
+        "sequence": "cf-02",
+        "prompt": "cf-02-04",
+        "position": 5,
+        "disposition": "amended",
+        "proposal": {"id": "p-2", "attempts": 1, "valid": true, "refusals": [], "attribution-valid": true},
+        "tokens": {"added": 1, "turn": 2},
+        "infra": null
+      }
+    },
+    {
+      "why": "a valid proposal must have one refusal fewer than its attempts",
+      "record": {
+        "v": 1,
+        "run": "dry-example",
+        "corpus": "amend-60",
+        "harness": "claude-code",
+        "flow": "sas",
+        "sequence": "sas-01",
+        "prompt": "sas-01-01",
+        "position": 1,
+        "disposition": "amended",
+        "proposal": {
+          "id": "p-3",
+          "attempts": 1,
+          "valid": true,
+          "refusals": ["proposal-mismatch"],
+          "attribution-valid": true
+        },
+        "tokens": {"added": 1, "turn": 2},
+        "infra": null
+      }
+    },
+    {
+      "why": "three attempts exceed the SC-01 limit of two",
+      "record": {
+        "v": 1,
+        "run": "dry-example",
+        "corpus": "amend-60",
+        "harness": "claude-code",
+        "flow": "sas",
+        "sequence": "sas-01",
+        "prompt": "sas-01-01",
+        "position": 1,
+        "disposition": "amended",
+        "proposal": {"id": "p-4", "attempts": 3, "valid": true, "refusals": ["a", "b"], "attribution-valid": true},
+        "tokens": {"added": 1, "turn": 2},
+        "infra": null
+      }
+    },
+    {
+      "why": "an unexpected property",
+      "record": {
+        "v": 1,
+        "run": "dry-example",
+        "corpus": "amend-60",
+        "harness": "claude-code",
+        "flow": "cf",
+        "sequence": "cf-05",
+        "prompt": "cf-05-06",
+        "position": 6,
+        "disposition": "transient",
+        "proposal": null,
+        "tokens": {"added": 1, "turn": 2},
+        "infra": null,
+        "label": "transient"
+      }
+    },
+    {
+      "why": "a prompt id that is not in the corpus sequence",
+      "record": {
+        "v": 1,
+        "run": "dry-example",
+        "corpus": "amend-60",
+        "harness": "claude-code",
+        "flow": "sas",
+        "sequence": "sas-01",
+        "prompt": "cf-01-01",
+        "position": 1,
+        "disposition": "amended",
+        "proposal": {"id": "p-5", "attempts": 1, "valid": true, "refusals": [], "attribution-valid": true},
+        "tokens": {"added": 1, "turn": 2},
+        "infra": null
+      }
+    }
+  ]
+}

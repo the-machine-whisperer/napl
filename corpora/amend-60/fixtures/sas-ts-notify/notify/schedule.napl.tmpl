@@ -1,0 +1,19 @@
+---
+module: schedule
+deps: []
+roots: [schedule]
+targets: [typescript]
+---
+# Schedule
+
+Times are minutes after local midnight in the recipient's time zone; the caller converts.
+
+## Quiet hours
+
+Quiet hours run from 22:00 to 07:00. A notification requested inside quiet hours is delivered at 07:00, the end of
+quiet hours, unless it is marked urgent. An urgent notification is always delivered at once.
+
+## Daily limit
+
+A recipient receives at most 3 non-urgent notifications per local day. A fourth is dropped with `daily-limit`.
+Urgent notifications do not count toward the limit and are never dropped.

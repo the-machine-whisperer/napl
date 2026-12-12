@@ -1,0 +1,11 @@
+---
+module: shout
+deps: [greeting]
+targets: [rust]
+roots: [shout]
+---
+# Shout
+
+Expose `shout(name: &str) -> String`, the greeting for a name in upper case.
+
+Use the public API of greeting, do not reimplement its logic.

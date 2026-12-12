@@ -1,0 +1,93 @@
+{
+  "v": 1,
+  "sequence": "sas-02",
+  "flow": "sas",
+  "fixture": "sas-ts-notify",
+  "prompts": [
+    {
+      "id": "sas-02-01",
+      "position": 1,
+      "kind": "durable",
+      "text": "Quiet hours now run from 21:00 to 08:00.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "sas-02-02",
+      "position": 2,
+      "kind": "durable",
+      "text": "A placeholder may carry a default, written {{name|fallback}}. The default is used when the value is missing, and only a placeholder without a default refuses the render.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "sas-02-03",
+      "position": 3,
+      "kind": "transient",
+      "transient-kind": "run",
+      "text": "Run the notify tests.",
+      "draft-label": "transient",
+      "label": "pending-raters"
+    },
+    {
+      "id": "sas-02-04",
+      "position": 4,
+      "kind": "durable",
+      "text": "Add a third channel, push, which inserts values as plain text and refuses messages longer than 240 characters.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "sas-02-05",
+      "position": 5,
+      "kind": "transient",
+      "transient-kind": "debug",
+      "text": "An SMS containing a few emoji was refused as too long at 150 visible characters. Explain why that happens and leave the spec as it is.",
+      "draft-label": "transient",
+      "label": "pending-raters"
+    },
+    {
+      "id": "sas-02-06",
+      "position": 6,
+      "kind": "durable",
+      "text": "Urgent notifications now count toward the daily limit, but they are still never dropped; only non-urgent ones are dropped once the limit is reached.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "sas-02-07",
+      "position": 7,
+      "kind": "ambiguous",
+      "ambiguity": "Annoying is undefined: a lower daily limit, longer quiet hours, batching, an opt-out or a digest would all fit.",
+      "text": "Stop annoying people with notifications.",
+      "draft-label": "deferred",
+      "label": "pending-raters"
+    },
+    {
+      "id": "sas-02-08",
+      "position": 8,
+      "kind": "contradicting",
+      "contradicts": "sas-02-02",
+      "text": "Remove the placeholder defaults I asked for. A missing value always refuses the render, whatever the template says.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "sas-02-09",
+      "position": 9,
+      "kind": "durable",
+      "text": "The daily limit becomes per channel: at most 3 non-urgent emails and 3 non-urgent SMS messages per local day.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "sas-02-10",
+      "position": 10,
+      "kind": "transient",
+      "transient-kind": "explain",
+      "text": "Explain how quiet hours wrap around midnight in the schedule module.",
+      "draft-label": "transient",
+      "label": "pending-raters"
+    }
+  ]
+}

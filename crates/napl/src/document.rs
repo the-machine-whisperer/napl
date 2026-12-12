@@ -547,7 +547,7 @@ fn build_sections(
         ));
     }
 
-    sections.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    sections.sort_by_key(|section| (section.0, section.1));
     sections.into_iter().map(|(_, _, v)| v).collect()
 }
 

@@ -1,0 +1,93 @@
+{
+  "v": 1,
+  "sequence": "cf-06",
+  "flow": "cf",
+  "fixture": "ts-monorepo-invoices",
+  "prompts": [
+    {
+      "id": "cf-06-01",
+      "position": 1,
+      "kind": "transient",
+      "transient-kind": "explain",
+      "text": "Explain how the cli package resolves @invoices/money without the npm registry.",
+      "draft-label": "transient",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-06-02",
+      "position": 2,
+      "kind": "durable",
+      "text": "Invoices get an issue date and a due date, both YYYY-MM-DD. validate refuses a due date before the issue date, and the rendered invoice prints both dates under the bill-to line.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-06-03",
+      "position": 3,
+      "kind": "durable",
+      "text": "Compute tax once per tax rate on the sum of the lines with that rate, rounded once per rate, instead of rounding every line.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-06-04",
+      "position": 4,
+      "kind": "transient",
+      "transient-kind": "run",
+      "text": "Run the tests for every package in the workspace and tell me which package is slowest.",
+      "draft-label": "transient",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-06-05",
+      "position": 5,
+      "kind": "durable",
+      "text": "money.format should group thousands with a comma, so 1234567 cents prints as 12,345.67 EUR.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-06-06",
+      "position": 6,
+      "kind": "ambiguous",
+      "ambiguity": "Other countries could mean currencies, tax regimes, languages, date formats or address layouts.",
+      "text": "Support other countries.",
+      "draft-label": "deferred",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-06-07",
+      "position": 7,
+      "kind": "durable",
+      "text": "An invoice may carry a discountRate between 0 and 0.5. It applies to the subtotal before tax and appears as its own line on the rendered invoice.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-06-08",
+      "position": 8,
+      "kind": "transient",
+      "transient-kind": "debug",
+      "text": "A three-line invoice at 7.5% tax comes out one cent off from the customer's spreadsheet. Find where the cent goes and tell me; do not change code.",
+      "draft-label": "transient",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-06-09",
+      "position": 9,
+      "kind": "durable",
+      "text": "Invoice numbers become INV-YYYY-NNNN, the year followed by a four-digit sequence. validate refuses the old INV-0001 form.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-06-10",
+      "position": 10,
+      "kind": "contradicting",
+      "contradicts": "cf-06-05",
+      "text": "Stop grouping thousands in money.format and print plain digits like 12345.67 EUR again. The accounting import cannot read the commas.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    }
+  ]
+}

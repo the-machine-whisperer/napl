@@ -16,7 +16,9 @@ use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::Mutex;
 use std::time::Duration;
 
 use axum::extract::{Query, State};
@@ -163,8 +165,6 @@ fn serve(cwd: &Path, workspace: &Path, port: u16) -> Result<CliResult> {
         stopping: stopping.clone(),
     };
 
-    announce(bound, &state.workspace);
-
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -172,9 +172,11 @@ fn serve(cwd: &Path, workspace: &Path, port: u16) -> Result<CliResult> {
     runtime.block_on(async move {
         let adopted = tokio::net::TcpListener::from_std(listener)
             .map_err(|e| error(OutcomeCode::IoError, format!("the listener is unusable: {e}")))?;
+        let signalled = until_signalled();
+        announce(bound, &state.workspace);
         axum::serve(adopted, router(state))
             .with_graceful_shutdown(async move {
-                until_signalled().await;
+                signalled.await;
                 let _ = stopping.send(true);
             })
             .await
@@ -218,26 +220,38 @@ fn absolute(cwd: &Path, workspace: &Path) -> PathBuf {
 
 /// Resolve when the process is asked to stop. Both signals mean the same thing
 /// here: finish the responses in flight and exit cleanly.
-async fn until_signalled() {
-    let interrupt = tokio::signal::ctrl_c();
-    #[cfg(unix)]
-    {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+///
+/// The handlers are installed when this is called, not when the answer is first
+/// polled, so a caller can install them before it announces the port. A parent
+/// that signals the moment it reads the announcement then reaches the handler
+/// instead of the signal's default action, which would end the process
+/// uncleanly.
+#[cfg(unix)]
+fn until_signalled() -> impl std::future::Future<Output = ()> {
+    use tokio::signal::unix::{signal, SignalKind};
+    let interrupt = signal(SignalKind::interrupt());
+    let terminate = signal(SignalKind::terminate());
+    async move {
+        let Ok(mut interrupt) = interrupt else {
+            return;
+        };
+        match terminate {
             Ok(mut terminate) => {
                 tokio::select! {
-                    _ = interrupt => {}
+                    _ = interrupt.recv() => {}
                     _ = terminate.recv() => {}
                 }
             }
             Err(_) => {
-                let _ = interrupt.await;
+                let _ = interrupt.recv().await;
             }
         }
     }
-    #[cfg(not(unix))]
-    {
-        let _ = interrupt.await;
-    }
+}
+
+#[cfg(not(unix))]
+async fn until_signalled() {
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 /// What every handler reads: the workspace it serves, the channel the watcher
@@ -600,6 +614,7 @@ fn serve_bytes(status: StatusCode, body: Vec<u8>) -> Response {
 
 /// The lock that makes redirecting the process's error descriptor safe: only one
 /// invocation may hold the descriptor at a time.
+#[cfg(unix)]
 static STDERR_CAPTURE: Mutex<()> = Mutex::new(());
 
 /// Run something with the process's error descriptor pointed at a file nobody
@@ -955,11 +970,11 @@ mod tests {
     /// descriptor left pointing at one reads as a different pair than the
     /// descriptor the process was started with.
     #[cfg(unix)]
-    fn stderr_identity() -> (i64, u64) {
+    fn stderr_identity() -> (libc::dev_t, libc::ino_t) {
         unsafe {
             let mut info: libc::stat = std::mem::zeroed();
             assert_eq!(libc::fstat(libc::STDERR_FILENO, &mut info), 0);
-            (i64::from(info.st_dev), info.st_ino)
+            (info.st_dev, info.st_ino)
         }
     }
 

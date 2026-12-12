@@ -1,0 +1,38 @@
+{
+  "id": "G-28",
+  "category": "frontmatter-union",
+  "title": "both sides add a different entry to deps",
+  "rule": "8.2.4",
+  "ruleText": "List fields (`deps`, `covers`, `satisfies`) take a set union of additions and removals. A scalar changed on both sides is a conflict.",
+  "alsoRules": [],
+  "base": {
+    "modules": {
+      "crates/billing/billing.napl": {
+        "source": "---\nmodule: billing\ndeps: [ledger, tax]\ncovers: [invoices, payments]\nsatisfies: [R-10]\nstatus: draft\nroots: [billing]\ntargets: [rust]\n---\n# Billing\n\nInvoices are issued on the first day of each month. Each invoice lists every charge since the last invoice.\n\nPayments are accepted by card or bank transfer. A failed payment is retried three times.\n\n"
+      }
+    }
+  },
+  "ours": {
+    "modules": {
+      "crates/billing/billing.napl": {
+        "source": "---\nmodule: billing\ndeps: [ledger, tax, audit]\ncovers: [invoices, payments]\nsatisfies: [R-10]\nstatus: draft\nroots: [billing]\ntargets: [rust]\n---\n# Billing\n\nInvoices are issued on the first day of each month. Each invoice lists every charge since the last invoice.\n\nPayments are accepted by card or bank transfer. A failed payment is retried three times.\n\n"
+      }
+    }
+  },
+  "theirs": {
+    "modules": {
+      "crates/billing/billing.napl": {
+        "source": "---\nmodule: billing\ndeps: [ledger, tax, fees]\ncovers: [invoices, payments]\nsatisfies: [R-10]\nstatus: draft\nroots: [billing]\ntargets: [rust]\n---\n# Billing\n\nInvoices are issued on the first day of each month. Each invoice lists every charge since the last invoice.\n\nPayments are accepted by card or bank transfer. A failed payment is retried three times.\n\n"
+      }
+    }
+  },
+  "expected": {
+    "outcome": "merged",
+    "parents": "ours+theirs",
+    "modules": {
+      "crates/billing/billing.napl": {
+        "source": "---\nmodule: billing\ndeps: [audit, fees, ledger, tax]\ncovers: [invoices, payments]\nsatisfies: [R-10]\nstatus: draft\nroots: [billing]\ntargets: [rust]\n---\n# Billing\n\nInvoices are issued on the first day of each month. Each invoice lists every charge since the last invoice.\n\nPayments are accepted by card or bank transfer. A failed payment is retried three times.\n\n"
+      }
+    }
+  }
+}

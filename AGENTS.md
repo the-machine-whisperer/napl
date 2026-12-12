@@ -15,9 +15,18 @@ Operational rules for agents and contributors in this repo. The product story li
 
 ## Source of truth
 
-- The conformance corpus (`conformance/`, byte-identical goldens) is the SOLE spec of CLI behavior. Green corpus is the gate for toolchain changes; golden edits must be explicitly sanctioned, never incidental.
-- Runner: `cd conformance && node --experimental-strip-types runner/cli.ts`. Never the pnpm wrapper.
-- `src/*.napl` prompts are source; `src/.napl/` is toolchain-owned state (generated crates are locked 0444, never hand-edit).
+- The crate `.napl` prompts and the committed code are the spec of CLI behavior: `crates/napl/napl.napl`, `commands.napl`, `query.napl`, `serve.napl`, `agent.napl`, `crates/napl-store/napl-store.napl`, `crates/napl-usage-proxy/usage-proxy.napl`. Green `cargo test --workspace` is the gate for toolchain changes; its byte-pinned goldens (`crates/napl/tests/snapshots/`) must be edited only when explicitly sanctioned, never incidentally.
+- Runner: `cargo test --workspace` at the repo root, the Cargo workspace of `crates/napl`, `crates/napl-store` and `crates/napl-usage-proxy`.
+- The `.napl` prompts inside each crate directory are source (the folder is the crate); the root `.napl/` (store, attribution) is toolchain-owned state, never hand-edit it.
+
+## Commands
+
+The registry of the default `napl` build, as `napl --help` prints it (`scripts/check-content.ts` fails `pnpm lint` when this list and the registry differ):
+
+- Landing code: `napl init`, `napl check`, `napl status`, `napl add`, `napl commit`, `napl edit`, `napl write`, `napl mv`, `napl remove`.
+- Reading the store: `napl diff`, `napl blame`, `napl log`, `napl show`, `napl cat-file`, `napl notes`, `napl surface`, `napl lint`, `napl q`, `napl prompt`, `napl p`, `napl cost`.
+- Serving and editors: `napl watch`, `napl serve`, `napl lsp`, `napl completions`.
+- Store maintenance: `napl fsck`, `napl gc`, `napl restore`, `napl recover`.
 
 ## Code style (all languages)
 
@@ -27,7 +36,7 @@ Operational rules for agents and contributors in this repo. The product story li
 - Filenames: kebab-case everywhere. Component names stay PascalCase; files do not.
 - Formatting/linting: oxfmt + oxlint at the root. `pnpm lint` runs oxlint, the content checks, and `oxfmt --check`; auto-format with `pnpm exec oxfmt --write .`. No semicolons, single quotes, printWidth 120. Run lint before finishing.
 - No em dashes anywhere, including inside string literals and test names. Use a comma, colon, or period.
-- No emoji anywhere, with one exception: the two NAPL file-extension alias code points U+1F9D1 and U+1F916. The three `napl/*` oxlint rules (`napl/no-comments`, `napl/no-em-dash`, `napl/no-emoji`, custom rules in `tools/oxlint/napl-rules.js`) plus the content check folded into `pnpm lint` (`scripts/check-content.ts`, over `apps/site/content`) enforce comments, em dashes, and emoji mechanically, so a violation fails lint rather than review.
+- No emoji anywhere, with one exception: the two NAPL file-extension alias code points U+1F9D1 and U+1F916. The three `napl/*` oxlint rules (`napl/no-comments`, `napl/no-em-dash`, `napl/no-emoji`, custom rules in `tools/oxlint/napl-rules.js`) plus the content check folded into `pnpm lint` (`scripts/check-content.ts`, em dashes and emoji over `apps/site/content`) enforce comments, em dashes, and emoji mechanically, so a violation fails lint rather than review.
 - Strict TS: no `any`, no `as` escapes, named exports.
 
 ## UI work (apps/site, packages/napl-editor)
@@ -44,23 +53,23 @@ Operational rules for agents and contributors in this repo. The product story li
 
 ## Toolchain work
 
-- `napl gen` runs strictly foreground (Bash timeout 600000), one module at a time. Never background a gen; never end a turn to "wait".
-- Prompt edits: `deps:` frontmatter is the single dependency declaration (gen-time enforced). Where deps exist, the body keeps the imperative "use its public API, do not reimplement its types or logic". Dep-enumeration prose is redundant; behavioral imperatives are load-bearing spec: know the difference before trimming.
-- Expected-no-op discipline: a regen after a prompt edit should produce 0 file patches with an honest mapl entry. A regen that produces real patches means the prompt lost or gained meaning: stop and investigate, do not plow on.
+- napl has no generate command: the agent session writes the code, and `napl add` then `napl commit` land it. Land strictly foreground (Bash timeout 600000), one module at a time. Never background a land; never end a turn to "wait".
+- Prompt edits: `deps:` frontmatter is the single dependency declaration (enforced by the compile derivation and `napl lint`). Where deps exist, the body keeps the imperative "use its public API, do not reimplement its types or logic". Dep-enumeration prose is redundant; behavioral imperatives are load-bearing spec: know the difference before trimming.
+- Expected-no-op discipline: a regen after a prompt edit that keeps its meaning should produce 0 file patches (`napl diff <target-name>` empty). A regen that produces real patches means the prompt lost or gained meaning: stop and investigate, do not plow on.
 - Escape-hatch discipline for modules that won't converge in 3 attempts: record the module and reason in its prompt prose. Never force convergence.
-- Gate battery after toolchain changes: conformance byte-identical, `cargo test --workspace`, `cargo clippy --workspace --all-targets` clean, `src/equivalence` tests, generated-tree `cargo test`, `napl status` fully clean.
+- Gate battery after toolchain changes: `cargo test --workspace` (snapshot goldens byte-identical), `cargo clippy --workspace --all-targets` clean, `napl status` fully clean.
 
 ## Codebase analysis (fallow)
 
 - Before finishing a task, run `pnpm exec fallow audit --changed-since main --format json` and fix anything it flags as INTRODUCED: dead code, unused exports or dependencies, duplication, complexity, circular deps. Fallow builds the whole module graph, so it catches cross-file dead code and unused deps that are invisible from a single file.
 - Before deleting a supposedly-unused export, verify with `pnpm exec fallow dead-code --trace 'file.ts:Symbol'`. A "USED but file unreachable" result means a missing entry point, not dead code, so do not delete it.
-- Config is `.fallowrc.json`. It ignores the byte-sensitive and generated trees (`rust/`, every `.napl/`, `conformance/scenarios/`, `apps/site/src/fixtures/`, `apps/site/test/e2e/`, wasm `pkg`, `*.gen.ts`, `*.d.ts`) and lists the five published binary packages under `ignoreDependencies` so they never read as unused. CI runs the same audit (`.github/workflows/fallow.yml`).
+- Config is `.fallowrc.json`. It ignores the byte-sensitive and generated trees (every `.napl/`, `apps/site/src/fixtures/`, `apps/site/test/e2e/`, wasm `pkg`, `*.gen.ts`, `*.d.ts`) and lists the five published binary packages under `ignoreDependencies` so they never read as unused. CI runs the same audit (`.github/workflows/fallow.yml`).
 
 ## Commit hooks (prek)
 
-- `prek` (devDep `@j178/prek`, config `.pre-commit-config.yaml`) runs oxfmt then oxlint on staged files. The `prepare` script auto-installs the hook on `pnpm install`; there is no per-clone step. The byte-sensitive and generated trees (`conformance/`, `rust/`, any `.napl/`, `dist`, `build`, `.turbo`) are excluded from both hooks.
+- `prek` (devDep `@j178/prek`, config `.pre-commit-config.yaml`) runs oxfmt then oxlint on staged files. The `prepare` script auto-installs the hook on `pnpm install`; there is no per-clone step. The byte-sensitive and generated trees (any `.napl/`, `dist`, `build`, `.turbo`) are excluded from both hooks.
 - The hook entries call the binaries directly from `node_modules/.bin` (resolved via `git rev-parse --show-toplevel`), never through `pnpm exec`. Going through `pnpm exec` inside a hook triggers pnpm's verify-deps-before-run install against the stashed (committed) manifest, which uninstalls the very devDeps the hook needs and then fails with `ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL: Command "oxfmt" not found`. Do not reintroduce `pnpm exec` there.
-- If a hook run races the index and aborts (a `.lock.lock` file-lock error or a stash-restore conflict on a large working tree), recover with `pnpm exec oxfmt --write .` then `git commit --no-verify`. Whole-project gates (typecheck, tests, conformance) are not in the hooks; run them manually.
+- If a hook run races the index and aborts (a `.lock.lock` file-lock error or a stash-restore conflict on a large working tree), recover with `pnpm exec oxfmt --write .` then `git commit --no-verify`. Whole-project gates (typecheck, tests) are not in the hooks; run them manually.
 
 ## Process
 

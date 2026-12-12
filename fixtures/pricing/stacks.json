@@ -1,0 +1,80 @@
+{
+  "workload": {
+    "projects": {"value": 100, "basis": "B-08 and 02 S-10: beta scale"},
+    "seats": {"value": 1000, "basis": "B-08 and 02 S-10: beta scale"},
+    "amendment_bytes": {
+      "value": 65536,
+      "basis": "B-05: push payload per amendment p95 at most 64 KiB, used as the mean (conservative)"
+    },
+    "requests_per_amendment": {
+      "value": 10,
+      "basis": "B-05: at most 10 API requests per amendment, used as the mean (conservative)"
+    },
+    "amendments_per_seat_per_month": {
+      "value": 220,
+      "basis": "assumption: 10 per working day times 22 working days; no plan figure exists"
+    },
+    "readers_per_amendment": {
+      "value": 9,
+      "basis": "assumption: seats per project minus the author, 1000 / 100 - 1; every other seat pulls each amendment through the API"
+    },
+    "months_stored": {
+      "value": 6,
+      "basis": "assumption: beta length; stored bytes are the full 64 KiB payloads with no dedup, far above the B-04 figure of 200 MiB per project per year (conservative)"
+    },
+    "db_gib": {"value": 50, "basis": "assumption: provisioned metadata database storage"}
+  },
+  "stacks": [
+    {
+      "id": "do-app-pg-spaces",
+      "name": "DigitalOcean: App Platform containers, Managed PostgreSQL Advanced with a standby, Spaces",
+      "lines": [
+        {"price": "do-app-d-1vcpu-1gb", "qty": {"fixed": 2}},
+        {
+          "price": "do-app-egress-overage",
+          "qty": {"driver": "egress_gib"},
+          "allowance": {"row": "do-app-egress-allowance", "times": 2}
+        },
+        {"price": "do-pg-advanced-2vcpu-8gb-node", "qty": {"fixed": 2}},
+        {"price": "do-pg-advanced-storage", "qty": {"driver": "db_gib", "times": 2}},
+        {"price": "do-spaces-subscription", "qty": {"fixed": 1}},
+        {
+          "price": "do-spaces-storage-overage",
+          "qty": {"driver": "stored_gib"},
+          "allowance": {"row": "do-spaces-storage-allowance", "times": 1}
+        },
+        {
+          "price": "do-spaces-transfer-overage",
+          "qty": {"driver": "egress_gib"},
+          "allowance": {"row": "do-spaces-transfer-allowance", "times": 1}
+        }
+      ]
+    },
+    {
+      "id": "fly-mpg-r2",
+      "name": "Fly.io: Machines containers and Managed Postgres Starter (HA included), Cloudflare R2",
+      "lines": [
+        {"price": "fly-machine-shared-2x-2gb", "qty": {"fixed": 2}},
+        {"price": "fly-ipv4-dedicated", "qty": {"fixed": 1}},
+        {"price": "fly-egress-na-eu", "qty": {"driver": "egress_gib"}},
+        {"price": "fly-mpg-starter", "qty": {"fixed": 1}},
+        {"price": "fly-mpg-storage", "qty": {"driver": "db_gib"}},
+        {
+          "price": "r2-storage",
+          "qty": {"driver": "stored_gib"},
+          "allowance": {"row": "r2-storage-allowance", "times": 1}
+        },
+        {
+          "price": "r2-class-a",
+          "qty": {"driver": "writes_millions"},
+          "allowance": {"row": "r2-class-a-allowance", "times": 1}
+        },
+        {
+          "price": "r2-class-b",
+          "qty": {"driver": "reads_millions"},
+          "allowance": {"row": "r2-class-b-allowance", "times": 1}
+        }
+      ]
+    }
+  ]
+}

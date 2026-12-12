@@ -1,0 +1,38 @@
+{
+  "id": "G-08",
+  "category": "same-atom-disjoint-sentences",
+  "title": "ours edits the first sentence and theirs edits the last sentence of one paragraph",
+  "rule": "8.2.3.b",
+  "ruleText": "If the same atom changed on both sides, align sentences. Disjoint sentence changes apply together.",
+  "alsoRules": [],
+  "base": {
+    "modules": {
+      "crates/billing/billing.napl": {
+        "source": "---\nmodule: billing\ndeps: [ledger]\nroots: [billing]\ntargets: [rust]\n---\n# Billing\n\nInvoices are issued monthly. Each invoice lists every charge. Late invoices carry a reminder.\n\n- Refunds are automatic. Refunds over one hundred units need approval.\n\nPayments use card or transfer. Failed payments retry three times.\n\n"
+      }
+    }
+  },
+  "ours": {
+    "modules": {
+      "crates/billing/billing.napl": {
+        "source": "---\nmodule: billing\ndeps: [ledger]\nroots: [billing]\ntargets: [rust]\n---\n# Billing\n\nInvoices are issued every month. Each invoice lists every charge. Late invoices carry a reminder.\n\n- Refunds are automatic. Refunds over one hundred units need approval.\n\nPayments use card or transfer. Failed payments retry three times.\n\n"
+      }
+    }
+  },
+  "theirs": {
+    "modules": {
+      "crates/billing/billing.napl": {
+        "source": "---\nmodule: billing\ndeps: [ledger]\nroots: [billing]\ntargets: [rust]\n---\n# Billing\n\nInvoices are issued monthly. Each invoice lists every charge. Late invoices carry a reminder and a late fee.\n\n- Refunds are automatic. Refunds over one hundred units need approval.\n\nPayments use card or transfer. Failed payments retry three times.\n\n"
+      }
+    }
+  },
+  "expected": {
+    "outcome": "merged",
+    "parents": "ours+theirs",
+    "modules": {
+      "crates/billing/billing.napl": {
+        "source": "---\nmodule: billing\ndeps: [ledger]\nroots: [billing]\ntargets: [rust]\n---\n# Billing\n\nInvoices are issued every month. Each invoice lists every charge. Late invoices carry a reminder and a late fee.\n\n- Refunds are automatic. Refunds over one hundred units need approval.\n\nPayments use card or transfer. Failed payments retry three times.\n\n"
+      }
+    }
+  }
+}

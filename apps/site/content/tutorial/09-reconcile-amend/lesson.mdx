@@ -11,8 +11,10 @@ files:
   - name: slug.napl
     language: napl
 checks: []
-notes: Reading lesson. The recorded run drives napl reconcile, which amends the prompt from the drift, accepts the edited code as the new baseline, and leaves the module stale; a separate napl gen then regenerates.
+notes: Reading lesson. The recorded run amends the prompt from the drift, accepts the edited code as the new baseline, and leaves the module stale; a separate later step then regenerates it.
 ---
+
+> History: this lesson replays a recording made with the earlier `napl gen` toolchain, which had a `napl reconcile` command. Neither is a current command, so the steps below describe the recorded run, not what you type today.
 
 Drift is not always a mistake. Sometimes you are deep in the generated code, you
 spot a real improvement, and you make it right there because that is where you
@@ -26,7 +28,7 @@ prompt amendment, a new sentence in the body that describes the behavior you
 added by hand. Then it accepts your edited code as the new baseline, records the
 amendment in the journal, and stops there, deliberately leaving the module
 stale. Reconcile does not regenerate. It makes the prompt tell the truth about
-the code you already have; the next `napl gen` rebuilds from that amended prompt
+the code you already have; the next generation rebuilds from that amended prompt
 when you are ready.
 
 Take the `slug` module on the right. Suppose its generated code was edited to
@@ -35,11 +37,11 @@ trim leading and trailing dashes, so `"  Hello!  "` becomes `hello` and not
 added sentence in the prompt, something like "Trim any leading or trailing
 dashes from the result," and adopts the code you already edited as the baseline
 that sentence describes. The drift is gone, the behavior stayed, and the prompt
-is once again the whole truth about the module. A later `napl gen` regenerates
+is once again the whole truth about the module. A later generation rebuilds
 cleanly from it.
 
 This is the reconcile-amend workflow, and the recorded run drives it end to end:
-the drift, the amendment reconcile writes, and then a separate `napl gen` that
+the drift, the amendment reconcile writes, and then a separate generation that
 regenerates cleanly from the amended prompt. The rule underneath it never
 changes. The prompt is the source, so an improvement worth keeping is an
 improvement worth writing down.

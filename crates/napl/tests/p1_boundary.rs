@@ -1,0 +1,1397 @@
+//! P1, executed: the `napl` binary calls no model provider and spawns no process.
+//!
+//! Stage 1 of V-09 states four clauses, each its own test below so a failure
+//! names the clause: (i) the shipped source holds no provider endpoint and no
+//! provider credential variable, (ii) the normal dependency tree, for the host
+//! and for every target, holds no outbound HTTP client or TLS crate, (iii)
+//! every spawn site is in a `cfg(feature = "agent")` item of `agent.rs` and
+//! nothing else spawns, (iv) the bytes of the binary this test builds without
+//! `--features agent` hold no provider endpoint or credential name, its
+//! `--help` lists no `agent` command, and `agent` is no default feature of
+//! `napl`. A crate on `p1-exempt.txt` is exempt from the source scan only,
+//! never from being linked into `napl`. The scan is of names that are calls or
+//! credentials, never of the word "claude": names that are data stay legal
+//! through `p1-allow.txt`.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+
+use tree_sitter::{Node, Parser};
+
+const NAPL_BINARY: &str = env!("CARGO_BIN_EXE_napl");
+const SCRATCH_DIR: &str = env!("CARGO_TARGET_TMPDIR");
+const AGENT_SOURCE: &str = "crates/napl/src/agent.rs";
+const AGENT_PREDICATE: &str = "feature=\"agent\"";
+const EXEMPT_LIST: &str = "scripts/verify/p1-exempt.txt";
+const ALLOW_LIST: &str = "scripts/verify/p1-allow.txt";
+const ANCHOR_CRATES: [&str; 2] = ["napl", "napl-store"];
+const TREE_SCOPES: [(&str, bool); 2] = [
+    ("cargo tree -p napl -e normal", false),
+    ("cargo tree -p napl -e normal --target all", true),
+];
+
+const PROVIDER_ENDPOINTS: &[&str] = &[
+    "api.anthropic.com",
+    "api.openai.com",
+    "openai.azure.com",
+    "generativelanguage.googleapis.com",
+    "aiplatform.googleapis.com",
+    "bedrock-runtime.",
+    "api.cohere.com",
+    "api.cohere.ai",
+    "api.mistral.ai",
+    "api.groq.com",
+    "api.x.ai",
+    "api.deepseek.com",
+    "api.perplexity.ai",
+    "api.together.xyz",
+    "api.together.ai",
+    "api.fireworks.ai",
+    "openrouter.ai",
+];
+
+const CREDENTIAL_NAMES: &[&str] = &[
+    "ANTHROPIC_",
+    "OPENAI_",
+    "GEMINI_",
+    "GOOGLE_API_KEY",
+    "MISTRAL_API_KEY",
+    "GROQ_API_KEY",
+    "XAI_API_KEY",
+    "COHERE_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "OPENROUTER_API_KEY",
+];
+
+const CLIENT_CRATES: &[&str] = &[
+    "reqwest",
+    "ureq",
+    "rustls",
+    "native-tls",
+    "openssl",
+    "hyper-rustls",
+    "hyper-tls",
+    "tokio-rustls",
+    "tokio-native-tls",
+    "openssl-sys",
+    "curl",
+    "isahc",
+    "attohttpc",
+    "surf",
+];
+
+const SPAWN_TYPES: &[&str] = &[
+    "Command",
+    "CommandExt",
+    "Child",
+    "ChildStdin",
+    "ChildStdout",
+    "ChildStderr",
+    "Stdio",
+];
+
+const SPAWN_FUNCTIONS: &[&str] = &[
+    "vfork",
+    "forkpty",
+    "execl",
+    "execlp",
+    "execle",
+    "execv",
+    "execve",
+    "execvp",
+    "execvpe",
+    "fexecve",
+    "posix_spawn",
+    "posix_spawnp",
+    "popen",
+    "CreateProcessA",
+    "CreateProcessW",
+    "SYS_execve",
+    "SYS_execveat",
+    "SYS_fork",
+    "SYS_vfork",
+    "SYS_clone",
+];
+
+const SPAWN_FUNCTION_PREFIXES: &[&str] = &["ShellExecute"];
+
+const LIBC_ONLY_FUNCTIONS: &[&str] = &["system", "fork", "clone"];
+
+const SPAWN_CRATES: &[&str] = &["async-process", "duct", "subprocess", "command-group"];
+
+struct Member {
+    name: String,
+    dir: PathBuf,
+}
+
+struct Allowed {
+    path: String,
+    needle: String,
+}
+
+struct Needle {
+    pattern: &'static str,
+    label: String,
+    ignore_case: bool,
+}
+
+struct Matcher {
+    needles: Vec<Needle>,
+    buckets: Vec<Vec<usize>>,
+}
+
+struct TreeNode {
+    name: String,
+    features: Vec<String>,
+}
+
+struct SpawnSite {
+    line: usize,
+    spelling: String,
+    gated: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Truth {
+    False,
+    True,
+    Maybe,
+}
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("the napl crate sits two levels under the workspace root")
+        .to_path_buf()
+}
+
+fn read_text(path: &Path) -> String {
+    fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
+}
+
+fn relative(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<String>>()
+        .join("/")
+}
+
+fn table_rows(text: &str, columns: usize, file: &str) -> Vec<Vec<String>> {
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| !line.trim().is_empty())
+        .map(|(index, line)| {
+            let fields: Vec<String> = line
+                .split('\t')
+                .map(|field| field.trim().to_string())
+                .collect();
+            assert!(
+                fields.len() == columns && fields.iter().all(|field| !field.is_empty()),
+                "{file}:{} needs {columns} tab separated non-empty fields",
+                index + 1
+            );
+            fields
+        })
+        .collect()
+}
+
+fn workspace_members(root: &Path) -> Vec<Member> {
+    let manifest = read_text(&root.join("Cargo.toml"));
+    let list = manifest
+        .split_once("members")
+        .and_then(|(_, rest)| rest.split_once('['))
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .map(|(list, _)| list)
+        .expect("the workspace manifest declares members");
+    list.split('"')
+        .skip(1)
+        .step_by(2)
+        .map(|member| {
+            let dir = root.join(member);
+            let name = read_text(&dir.join("Cargo.toml"))
+                .lines()
+                .find_map(|line| {
+                    line.trim()
+                        .strip_prefix("name = \"")?
+                        .strip_suffix('"')
+                        .map(String::from)
+                })
+                .unwrap_or_else(|| panic!("{member}/Cargo.toml names no package"));
+            Member { name, dir }
+        })
+        .collect()
+}
+
+fn exempt_rows(root: &Path) -> Vec<(String, String)> {
+    table_rows(&read_text(&root.join(EXEMPT_LIST)), 2, EXEMPT_LIST)
+        .into_iter()
+        .map(|mut row| {
+            let reason = row.remove(1);
+            (row.remove(0), reason)
+        })
+        .collect()
+}
+
+fn allow_entries(root: &Path) -> Vec<Allowed> {
+    table_rows(&read_text(&root.join(ALLOW_LIST)), 3, ALLOW_LIST)
+        .into_iter()
+        .map(|row| Allowed {
+            path: row[0].clone(),
+            needle: row[1].clone(),
+        })
+        .collect()
+}
+
+fn shipped_names(members: &[&str], exempt: &[&str]) -> Vec<String> {
+    members
+        .iter()
+        .filter(|member| !exempt.contains(member))
+        .map(|member| member.to_string())
+        .collect()
+}
+
+fn shipped_sources(root: &Path) -> Vec<PathBuf> {
+    let exempt = exempt_names(root);
+    let exempt_refs: Vec<&str> = exempt.iter().map(String::as_str).collect();
+    let members = workspace_members(root);
+    let member_names: Vec<&str> = members.iter().map(|member| member.name.as_str()).collect();
+    let shipped = shipped_names(&member_names, &exempt_refs);
+    for anchor in ANCHOR_CRATES {
+        assert!(
+            shipped.iter().any(|name| name == anchor),
+            "P1 scope: {anchor} must be a shipped workspace member and not on {EXEMPT_LIST}"
+        );
+    }
+    let mut files = Vec::new();
+    for member in members
+        .iter()
+        .filter(|member| shipped.contains(&member.name))
+    {
+        collect_rust_files(&member.dir.join("src"), &mut files);
+    }
+    files
+}
+
+fn collect_rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .unwrap_or_else(|error| panic!("cannot list {}: {error}", dir.display()))
+        .map(|entry| entry.expect("a directory entry reads").path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            collect_rust_files(&path, out);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+fn provider_matcher() -> Matcher {
+    let mut needles: Vec<Needle> = PROVIDER_ENDPOINTS
+        .iter()
+        .map(|pattern| Needle {
+            pattern,
+            label: format!("provider endpoint {pattern}"),
+            ignore_case: true,
+        })
+        .collect();
+    needles.extend(CREDENTIAL_NAMES.iter().map(|pattern| Needle {
+        pattern,
+        label: format!("provider credential variable {pattern}"),
+        ignore_case: false,
+    }));
+    let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); 1 << 16];
+    for (index, needle) in needles.iter().enumerate() {
+        let head = needle.pattern.as_bytes();
+        let mut keys = vec![pair_key(head[0], head[1])];
+        if needle.ignore_case {
+            for first in [head[0].to_ascii_lowercase(), head[0].to_ascii_uppercase()] {
+                for second in [head[1].to_ascii_lowercase(), head[1].to_ascii_uppercase()] {
+                    keys.push(pair_key(first, second));
+                }
+            }
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        for key in keys {
+            buckets[key].push(index);
+        }
+    }
+    Matcher { needles, buckets }
+}
+
+fn pair_key(first: u8, second: u8) -> usize {
+    (usize::from(first) << 8) | usize::from(second)
+}
+
+fn names_found(matcher: &Matcher, haystack: &[u8]) -> BTreeMap<String, usize> {
+    let mut first_seen: BTreeMap<String, usize> = BTreeMap::new();
+    for (offset, pair) in haystack.windows(2).enumerate() {
+        let candidates = &matcher.buckets[pair_key(pair[0], pair[1])];
+        if candidates.is_empty() {
+            continue;
+        }
+        let rest = &haystack[offset..];
+        for index in candidates {
+            let needle = &matcher.needles[*index];
+            let pattern = needle.pattern.as_bytes();
+            let hit = rest.len() >= pattern.len()
+                && if needle.ignore_case {
+                    rest[..pattern.len()].eq_ignore_ascii_case(pattern)
+                } else {
+                    &rest[..pattern.len()] == pattern
+                };
+            if hit {
+                first_seen.entry(needle.label.clone()).or_insert(offset);
+            }
+        }
+    }
+    first_seen
+}
+
+fn provider_names_in(matcher: &Matcher, text: &str) -> Vec<String> {
+    names_found(matcher, text.as_bytes()).into_keys().collect()
+}
+
+fn source_findings(root: &Path, files: &[PathBuf], allow: &[Allowed]) -> Vec<String> {
+    let matcher = provider_matcher();
+    let mut findings = Vec::new();
+    for file in files {
+        let path = relative(root, file);
+        let needles: Vec<&str> = allow
+            .iter()
+            .filter(|entry| entry.path == path)
+            .map(|entry| entry.needle.as_str())
+            .collect();
+        for (index, line) in read_text(file).lines().enumerate() {
+            let visible = needles
+                .iter()
+                .fold(line.to_string(), |text, needle| text.replace(needle, ""));
+            for name in provider_names_in(&matcher, &visible) {
+                findings.push(format!("{path}:{} names a {name}", index + 1));
+            }
+        }
+    }
+    findings
+}
+
+fn parse_tree(listing: &str) -> Vec<TreeNode> {
+    listing
+        .lines()
+        .filter_map(|line| {
+            let (package, features) = line.trim_end_matches(" (*)").rsplit_once('|')?;
+            Some(TreeNode {
+                name: package.split_whitespace().next()?.to_string(),
+                features: features
+                    .split(',')
+                    .filter(|feature| !feature.is_empty())
+                    .map(String::from)
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+fn run_cargo_tree(root: &Path, options: &[&str]) -> Vec<TreeNode> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(cargo)
+        .args([
+            "tree",
+            "-p",
+            "napl",
+            "--locked",
+            "--prefix",
+            "none",
+            "--format",
+            "{p}|{f}",
+            "--manifest-path",
+        ])
+        .arg(root.join("Cargo.toml"))
+        .args(options)
+        .output()
+        .expect("cargo tree runs");
+    assert!(
+        output.status.success(),
+        "cargo tree -p napl {} failed: {}",
+        options.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    parse_tree(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn normal_tree(all_targets: bool) -> &'static [TreeNode] {
+    static HOST: OnceLock<Vec<TreeNode>> = OnceLock::new();
+    static ALL: OnceLock<Vec<TreeNode>> = OnceLock::new();
+    if all_targets {
+        ALL.get_or_init(|| run_cargo_tree(&workspace_root(), &["-e", "normal", "--target", "all"]))
+    } else {
+        HOST.get_or_init(|| run_cargo_tree(&workspace_root(), &["-e", "normal"]))
+    }
+}
+
+fn resolved_root() -> &'static [TreeNode] {
+    static ROOT: OnceLock<Vec<TreeNode>> = OnceLock::new();
+    ROOT.get_or_init(|| run_cargo_tree(&workspace_root(), &["--depth", "0"]))
+}
+
+fn crate_names(nodes: &[TreeNode]) -> Vec<String> {
+    let mut names: Vec<String> = nodes.iter().map(|node| node.name.clone()).collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+fn root_features(nodes: &[TreeNode]) -> &[String] {
+    nodes
+        .first()
+        .filter(|node| node.name == "napl")
+        .map(|node| node.features.as_slice())
+        .expect("the first line of the tree listing is the napl package")
+}
+
+fn exempt_names(root: &Path) -> Vec<String> {
+    exempt_rows(root)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
+}
+
+fn exempt_crates_linked(names: &[String], exempt: &[String]) -> Vec<String> {
+    exempt
+        .iter()
+        .filter(|name| names.contains(name))
+        .cloned()
+        .collect()
+}
+
+fn spawn_crates_in(names: &[String]) -> Vec<String> {
+    names
+        .iter()
+        .filter(|name| SPAWN_CRATES.contains(&name.as_str()))
+        .cloned()
+        .collect()
+}
+
+fn client_crates_in(names: &[String]) -> Vec<String> {
+    names
+        .iter()
+        .filter(|name| CLIENT_CRATES.contains(&name.as_str()))
+        .cloned()
+        .collect()
+}
+
+fn split_top_level(arguments: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut quoted = false;
+    let mut start = 0;
+    for (index, ch) in arguments.char_indices() {
+        match ch {
+            '"' => quoted = !quoted,
+            '(' if !quoted => depth += 1,
+            ')' if !quoted => depth = depth.saturating_sub(1),
+            ',' if !quoted && depth == 0 => {
+                parts.push(&arguments[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    if start < arguments.len() {
+        parts.push(&arguments[start..]);
+    }
+    parts
+}
+
+fn call_arguments<'a>(predicate: &'a str, name: &str) -> Option<&'a str> {
+    predicate
+        .strip_prefix(name)?
+        .strip_prefix('(')?
+        .strip_suffix(')')
+}
+
+fn evaluate_without_agent(predicate: &str) -> Truth {
+    if predicate == AGENT_PREDICATE {
+        return Truth::False;
+    }
+    if let Some(arguments) = call_arguments(predicate, "all") {
+        let parts: Vec<Truth> = split_top_level(arguments)
+            .into_iter()
+            .map(evaluate_without_agent)
+            .collect();
+        return if parts.contains(&Truth::False) {
+            Truth::False
+        } else if parts.iter().all(|part| *part == Truth::True) {
+            Truth::True
+        } else {
+            Truth::Maybe
+        };
+    }
+    if let Some(arguments) = call_arguments(predicate, "any") {
+        let parts: Vec<Truth> = split_top_level(arguments)
+            .into_iter()
+            .map(evaluate_without_agent)
+            .collect();
+        return if parts.contains(&Truth::True) {
+            Truth::True
+        } else if parts.iter().all(|part| *part == Truth::False) {
+            Truth::False
+        } else {
+            Truth::Maybe
+        };
+    }
+    if let Some(argument) = call_arguments(predicate, "not") {
+        return match evaluate_without_agent(argument) {
+            Truth::False => Truth::True,
+            Truth::True => Truth::False,
+            Truth::Maybe => Truth::Maybe,
+        };
+    }
+    Truth::Maybe
+}
+
+fn attribute_requires_agent(attribute: &str) -> bool {
+    let compact: String = attribute.chars().filter(|ch| !ch.is_whitespace()).collect();
+    let inner = compact
+        .strip_prefix("#![")
+        .or_else(|| compact.strip_prefix("#["))
+        .and_then(|rest| rest.strip_suffix(']'));
+    inner
+        .and_then(|inner| call_arguments(inner, "cfg"))
+        .is_some_and(|predicate| evaluate_without_agent(predicate) == Truth::False)
+}
+
+fn gated_by_preceding_attribute(node: Node, source: &[u8]) -> bool {
+    let mut previous = node.prev_sibling();
+    while let Some(sibling) = previous {
+        match sibling.kind() {
+            "attribute_item" => {
+                let text = sibling.utf8_text(source).unwrap_or_default();
+                if attribute_requires_agent(text) {
+                    return true;
+                }
+            }
+            "line_comment" | "block_comment" => {}
+            _ => return false,
+        }
+        previous = sibling.prev_sibling();
+    }
+    false
+}
+
+fn gated_by_inner_attribute(root: Node, source: &[u8]) -> bool {
+    let mut cursor = root.walk();
+    let gated = root.children(&mut cursor).any(|child| {
+        child.kind() == "inner_attribute_item"
+            && attribute_requires_agent(child.utf8_text(source).unwrap_or_default())
+    });
+    gated
+}
+
+fn is_gated(node: Node, root: Node, source: &[u8]) -> bool {
+    if gated_by_inner_attribute(root, source) {
+        return true;
+    }
+    let mut current = Some(node);
+    while let Some(ancestor) = current {
+        if gated_by_preceding_attribute(ancestor, source) {
+            return true;
+        }
+        current = ancestor.parent();
+    }
+    false
+}
+
+fn collect_tokens<'tree>(node: Node<'tree>, out: &mut Vec<Node<'tree>>) {
+    if matches!(
+        node.kind(),
+        "line_comment" | "block_comment" | "string_literal" | "raw_string_literal" | "char_literal"
+    ) {
+        return;
+    }
+    if node.child_count() == 0 {
+        out.push(node);
+        return;
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_tokens(child, out);
+    }
+}
+
+fn token_text<'a>(token: Option<&Node>, source: &'a [u8]) -> &'a str {
+    token
+        .and_then(|node| node.utf8_text(source).ok())
+        .unwrap_or_default()
+}
+
+fn group_spelling(
+    tokens: &[Node],
+    open: usize,
+    source: &[u8],
+    module: &str,
+    members: &[&str],
+) -> Option<String> {
+    let mut depth = 0usize;
+    for (offset, token) in tokens[open..].iter().enumerate() {
+        match token_text(Some(token), source) {
+            "{" => depth += 1,
+            "}" => {
+                depth -= 1;
+                if depth == 0 {
+                    return None;
+                }
+            }
+            "self" if depth == 1 && token_text(tokens.get(open + offset + 1), source) == "as" => {
+                return Some(format!("{module}::{{self as ..}}"));
+            }
+            name if members.contains(&name) => {
+                return Some(format!("{module}::{{..{name}..}}"));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn in_foreign_block(node: Node) -> bool {
+    let mut current = node.parent();
+    while let Some(parent) = current {
+        if parent.kind() == "foreign_mod_item" {
+            return true;
+        }
+        current = parent.parent();
+    }
+    false
+}
+
+fn spawn_crate_path(name: &str, previous: &str, following: &str) -> bool {
+    let module = name.replace('_', "-");
+    SPAWN_CRATES.contains(&module.as_str())
+        && previous != "."
+        && (previous == "crate" || following == "::" || following == "as")
+}
+
+fn spawn_function_name(name: &str) -> bool {
+    SPAWN_FUNCTIONS.contains(&name)
+        || SPAWN_FUNCTION_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+}
+
+fn spawn_spelling(tokens: &[Node], index: usize, source: &[u8]) -> Option<String> {
+    let at = |offset: usize| token_text(tokens.get(index + offset), source);
+    let previous = token_text(
+        index.checked_sub(1).and_then(|before| tokens.get(before)),
+        source,
+    );
+    match at(0) {
+        module @ ("process" | "libc") if at(1) == "as" => Some(format!("{module} as {}", at(2))),
+        "process" if at(1) == "::" => {
+            let next = at(2);
+            if SPAWN_TYPES.contains(&next) || next == "*" {
+                Some(format!("process::{next}"))
+            } else if next == "{" {
+                group_spelling(tokens, index + 2, source, "process", SPAWN_TYPES)
+            } else {
+                None
+            }
+        }
+        "libc" if at(1) == "::" && LIBC_ONLY_FUNCTIONS.contains(&at(2)) => {
+            Some(format!("libc::{}", at(2)))
+        }
+        "libc" if at(1) == "::" && at(2) == "*" => Some("libc::*".to_string()),
+        "libc" if at(1) == "::" && at(2) == "{" => {
+            group_spelling(tokens, index + 2, source, "libc", LIBC_ONLY_FUNCTIONS)
+        }
+        name if spawn_crate_path(name, previous, at(1)) => Some(format!("{name} crate")),
+        name if previous != "." && spawn_function_name(name) => Some(name.to_string()),
+        name if previous == "fn"
+            && LIBC_ONLY_FUNCTIONS.contains(&name)
+            && in_foreign_block(tokens[index]) =>
+        {
+            Some(format!("extern fn {name}"))
+        }
+        _ => None,
+    }
+}
+
+fn spawn_sites(source: &str) -> Result<Vec<SpawnSite>, String> {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .map_err(|error| format!("the Rust grammar does not load: {error}"))?;
+    let tree = parser
+        .parse(source, None)
+        .ok_or_else(|| "the parser returned no tree".to_string())?;
+    let root = tree.root_node();
+    if root.has_error() {
+        return Err(
+            "the source does not parse cleanly, so no spawn scan can be trusted".to_string(),
+        );
+    }
+    let bytes = source.as_bytes();
+    let mut tokens = Vec::new();
+    collect_tokens(root, &mut tokens);
+    Ok((0..tokens.len())
+        .filter_map(|index| {
+            let spelling = spawn_spelling(&tokens, index, bytes)?;
+            Some(SpawnSite {
+                line: tokens[index].start_position().row + 1,
+                spelling,
+                gated: is_gated(tokens[index], root, bytes),
+            })
+        })
+        .collect())
+}
+
+fn spawn_findings(root: &Path, files: &[PathBuf]) -> Vec<String> {
+    let mut findings = Vec::new();
+    for file in files {
+        let path = relative(root, file);
+        let sites = spawn_sites(&read_text(file)).unwrap_or_else(|error| panic!("{path}: {error}"));
+        for site in sites {
+            if path != AGENT_SOURCE {
+                findings.push(format!(
+                    "{path}:{} spawns a process ({}) outside agent.rs",
+                    site.line, site.spelling
+                ));
+            } else if !site.gated {
+                findings.push(format!(
+                    "{path}:{} spawn site {} is not in a cfg(feature = \"agent\") item",
+                    site.line, site.spelling
+                ));
+            }
+        }
+    }
+    findings
+}
+
+fn binary_findings(bytes: &[u8]) -> Vec<String> {
+    names_found(&provider_matcher(), bytes)
+        .into_iter()
+        .map(|(name, offset)| format!("the napl binary holds a {name} at byte offset {offset}"))
+        .collect()
+}
+
+fn help_command_names() -> Vec<String> {
+    let output = Command::new(NAPL_BINARY)
+        .arg("--help")
+        .current_dir(SCRATCH_DIR)
+        .output()
+        .expect("the napl binary runs");
+    assert!(output.status.success(), "napl --help exited non-zero");
+    let help: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("napl --help prints one JSON document");
+    help["commands"]
+        .as_array()
+        .expect("the help document lists commands")
+        .iter()
+        .filter_map(|command| command["name"].as_str().map(String::from))
+        .collect()
+}
+
+fn violation(clause: &str, what: &str, findings: &[String]) -> String {
+    format!("P1 {clause} violated: {what}\n  {}", findings.join("\n  "))
+}
+
+#[test]
+fn p1_i_shipped_source_holds_no_provider_endpoint_or_credential_variable() {
+    let root = workspace_root();
+    let files = shipped_sources(&root);
+    assert!(
+        files.len() > 10,
+        "P1 (i): the scan found the shipped sources"
+    );
+    let findings = source_findings(&root, &files, &allow_entries(&root));
+    assert!(
+        findings.is_empty(),
+        "{}",
+        violation("(i)", "the shipped source set names a provider", &findings)
+    );
+}
+
+#[test]
+fn p1_ii_normal_dependency_tree_holds_no_http_client_or_tls_crate() {
+    for (command, all_targets) in TREE_SCOPES {
+        let names = crate_names(normal_tree(all_targets));
+        for anchor in ANCHOR_CRATES {
+            assert!(
+                names.iter().any(|name| name == anchor),
+                "P1 (ii): {command} lists {anchor}, so the listing is the real tree"
+            );
+        }
+        let found = client_crates_in(&names);
+        assert!(
+            found.is_empty(),
+            "{}",
+            violation(
+                "(ii)",
+                &format!("{command} lists an outbound HTTP client or TLS crate"),
+                &found
+            )
+        );
+    }
+}
+
+#[test]
+fn p1_ii_exempt_crates_are_not_linked_into_the_napl_binary() {
+    let exempt = exempt_names(&workspace_root());
+    for (command, all_targets) in TREE_SCOPES {
+        let linked = exempt_crates_linked(&crate_names(normal_tree(all_targets)), &exempt);
+        assert!(
+            linked.is_empty(),
+            "{}",
+            violation(
+                "(ii)",
+                &format!(
+                    "a crate on {EXEMPT_LIST} is in {command}, so it is linked into napl and is exempt from the source scan only"
+                ),
+                &linked
+            )
+        );
+    }
+}
+
+#[test]
+fn p1_iii_every_spawn_site_is_in_a_cfg_agent_item_of_agent_rs() {
+    let root = workspace_root();
+    let files = shipped_sources(&root);
+    let findings = spawn_findings(&root, &files);
+    assert!(
+        findings.is_empty(),
+        "{}",
+        violation(
+            "(iii)",
+            "a spawn site is not in a cfg(feature = \"agent\") item of agent.rs",
+            &findings
+        )
+    );
+    for (command, all_targets) in TREE_SCOPES {
+        let found = spawn_crates_in(&crate_names(normal_tree(all_targets)));
+        assert!(
+            found.is_empty(),
+            "{}",
+            violation(
+                "(iii)",
+                &format!("{command} lists a process-spawning crate"),
+                &found
+            )
+        );
+    }
+    let agent = files
+        .iter()
+        .find(|file| relative(&root, file) == AGENT_SOURCE)
+        .expect("agent.rs is part of the shipped source set");
+    let agent_sites = spawn_sites(&read_text(agent)).expect("agent.rs parses");
+    assert!(
+        !agent_sites.is_empty(),
+        "P1 (iii): the scan sees the spawn sites in agent.rs, so a count of 0 means the detector is blind"
+    );
+}
+
+#[test]
+fn p1_iv_binary_bytes_hold_no_provider_endpoint_or_credential_name() {
+    let bytes = fs::read(NAPL_BINARY).expect("the napl binary reads");
+    assert!(
+        bytes.len() > 1_000_000,
+        "P1 (iv): the binary under scan is the napl binary"
+    );
+    let findings = binary_findings(&bytes);
+    assert!(
+        findings.is_empty(),
+        "{}",
+        violation(
+            "(iv)",
+            "the napl binary the test builds without --features agent names a provider",
+            &findings
+        )
+    );
+}
+
+#[test]
+fn p1_iv_default_binary_help_lists_no_agent_command() {
+    let names = help_command_names();
+    assert!(
+        names.len() > 20,
+        "P1 (iv): the help lists the command registry"
+    );
+    if !cfg!(feature = "agent") {
+        assert!(
+            !names.iter().any(|name| name == "agent"),
+            "P1 (iv) violated: the napl binary the test builds without --features agent lists an agent command in --help"
+        );
+    }
+}
+
+#[test]
+fn p1_iv_agent_is_not_in_the_default_feature_set_of_napl() {
+    let features = root_features(resolved_root());
+    assert!(
+        !features.iter().any(|feature| feature == "agent"),
+        "{}",
+        violation(
+            "(iv)",
+            "cargo tree -p napl --depth 0 resolves agent among the features of napl without any --features flag, so the default binary lists the agent command and holds its spawn code",
+            features
+        )
+    );
+}
+
+#[test]
+fn p1_exempt_list_names_the_proxy_and_the_bench_with_reasons() {
+    let rows = exempt_rows(&workspace_root());
+    for name in ["napl-usage-proxy", "napl-bench"] {
+        let reason = rows
+            .iter()
+            .find(|(listed, _)| listed == name)
+            .map(|(_, reason)| reason.as_str());
+        assert!(
+            reason.is_some_and(|reason| reason.len() > 20),
+            "{EXEMPT_LIST} names {name} with a reason"
+        );
+    }
+}
+
+#[test]
+fn p1_allow_list_entries_name_data_that_is_still_in_the_source() {
+    let root = workspace_root();
+    let files = shipped_sources(&root);
+    let entries = allow_entries(&root);
+    assert!(
+        !entries.is_empty(),
+        "{ALLOW_LIST} lists the names that are data"
+    );
+    for entry in &entries {
+        let file = files
+            .iter()
+            .find(|file| relative(&root, file) == entry.path)
+            .unwrap_or_else(|| {
+                panic!(
+                    "{ALLOW_LIST} names {} outside the shipped source set",
+                    entry.path
+                )
+            });
+        assert!(
+            read_text(file).contains(&entry.needle),
+            "{ALLOW_LIST} is stale: {} no longer holds {}",
+            entry.path,
+            entry.needle
+        );
+    }
+}
+
+#[test]
+fn p1_source_scan_flags_endpoints_and_credentials_and_passes_names_that_are_data() {
+    let matcher = provider_matcher();
+    for planted in [
+        "const URL: &str = \"https://API.OpenAI.com/v1\";",
+        "let host = \"api.anthropic.com\";",
+        "let key = std::env::var(\"ANTHROPIC_API_KEY\");",
+        "let key = std::env::var(\"OPENAI_API_KEY\");",
+        "let key = std::env::var(\"GEMINI_API_KEY\");",
+        "let host = \"generativelanguage.googleapis.com\";",
+    ] {
+        assert!(
+            !provider_names_in(&matcher, planted).is_empty(),
+            "not flagged: {planted}"
+        );
+    }
+    for data in [
+        "pub const CLAUDE_CLI_JSON: &str = \"application/vnd.claude-cli+json\";",
+        "const CLAUDE_ENTRY_PATH: &str = \"CLAUDE.md\";",
+        "(\"claude-opus-4-8\", 15_000_000, 75_000_000),",
+        "const SPLIT: &str = concat!(\"api.\", \"openai.com\");",
+    ] {
+        assert!(
+            provider_names_in(&matcher, data).is_empty(),
+            "flagged: {data}"
+        );
+    }
+}
+
+#[test]
+fn p1_allow_list_masks_only_the_named_data_on_a_line() {
+    let allow = vec![Allowed {
+        path: "crates/napl/src/evidence.rs".to_string(),
+        needle: "application/vnd.claude-cli+json".to_string(),
+    }];
+    let scratch = Path::new(SCRATCH_DIR).join("p1-allow-mask");
+    let file = scratch.join("crates/napl/src/evidence.rs");
+    fs::create_dir_all(file.parent().expect("the file has a parent")).expect("scratch dir");
+    fs::write(
+        &file,
+        "let a = \"application/vnd.claude-cli+json\";\nlet b = \"application/vnd.claude-cli+json api.openai.com\";\n",
+    )
+    .expect("scratch file");
+    let findings = source_findings(&scratch, &[file], &allow);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(
+        findings[0]
+            .starts_with("crates/napl/src/evidence.rs:2 names a provider endpoint api.openai.com"),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn p1_binary_scan_finds_endpoints_in_bytes_the_source_scan_cannot_see() {
+    let mut bytes = vec![0u8; 64];
+    bytes.extend_from_slice(b"xx api.openai.com xx");
+    bytes.extend_from_slice(&[0, 0, 1]);
+    bytes.extend_from_slice(b"ANTHROPIC_API_KEY");
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(b"claude-opus-4-8 and CLAUDE.md");
+    let findings = binary_findings(&bytes);
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert!(findings
+        .iter()
+        .any(|finding| finding.contains("api.openai.com at byte offset 67")));
+    assert!(findings
+        .iter()
+        .any(|finding| finding.contains("ANTHROPIC_")));
+    assert!(binary_findings(b"\0\0api\0.openai\0.com\0").is_empty());
+}
+
+#[test]
+fn p1_client_crate_check_names_each_listed_crate() {
+    let tree: Vec<String> = ["axum", "reqwest", "tokio", "hyper-rustls", "rustls", "ureq"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    assert_eq!(
+        client_crates_in(&tree),
+        vec!["reqwest", "hyper-rustls", "rustls", "ureq"]
+    );
+    assert!(client_crates_in(&[
+        "axum".to_string(),
+        "hyper".to_string(),
+        "hyper-util".to_string()
+    ])
+    .is_empty());
+}
+
+#[test]
+fn p1_shipped_scope_ignores_exempt_names_absent_from_the_workspace() {
+    let exempt = ["napl-usage-proxy", "napl-bench"];
+    assert_eq!(
+        shipped_names(&["napl", "napl-store", "napl-usage-proxy"], &exempt),
+        vec!["napl", "napl-store"]
+    );
+    assert_eq!(
+        shipped_names(
+            &["napl", "napl-bench", "napl-store", "napl-usage-proxy"],
+            &exempt
+        ),
+        vec!["napl", "napl-store"]
+    );
+    assert_eq!(
+        shipped_names(&["napl", "napl-store", "napl-sync"], &exempt),
+        vec!["napl", "napl-store", "napl-sync"]
+    );
+}
+
+#[test]
+fn p1_tree_listing_reads_package_names_and_the_features_of_the_root() {
+    let nodes = parse_tree(
+        "napl v0.1.0 (/w/crates/napl)|agent,default\n\
+         axum v0.8.9|default,form\n\
+         itoa v1.0.18|\n\
+         axum v0.8.9|default,form (*)\n\
+         itoa v1.0.18| (*)\n",
+    );
+    assert_eq!(
+        crate_names(&nodes),
+        vec!["axum".to_string(), "itoa".to_string(), "napl".to_string()]
+    );
+    assert_eq!(root_features(&nodes), ["agent", "default"]);
+    assert!(root_features(&parse_tree("napl v0.1.0 (/w/crates/napl)|\naxum v0.8.9|\n")).is_empty());
+}
+
+#[test]
+fn p1_exempt_crates_are_found_by_name_in_the_listing() {
+    let names: Vec<String> = ["axum", "napl", "napl-store", "napl-helper"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let exempt: Vec<String> = ["napl-usage-proxy", "napl-helper", "napl-bench"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    assert_eq!(exempt_crates_linked(&names, &exempt), vec!["napl-helper"]);
+    assert!(exempt_crates_linked(&names[..3], &exempt).is_empty());
+}
+
+fn sites_of(source: &str) -> Vec<(String, bool)> {
+    spawn_sites(source)
+        .expect("the planted source parses")
+        .into_iter()
+        .map(|site| (site.spelling, site.gated))
+        .collect()
+}
+
+#[test]
+fn p1_spawn_scan_tells_gated_from_ungated_and_spawns_from_lookalikes() {
+    let gate = "#[cfg(feature = \"agent\")]\n";
+    let spawn = "fn run() { let _ = std::process::Command::new(\"x\"); }\n";
+    assert_eq!(
+        sites_of(&format!("{gate}{spawn}")),
+        vec![("process::Command".to_string(), true)]
+    );
+    assert_eq!(
+        sites_of(spawn),
+        vec![("process::Command".to_string(), false)]
+    );
+    assert_eq!(
+        sites_of(&format!("#[cfg(not(feature = \"agent\"))]\n{spawn}")),
+        vec![("process::Command".to_string(), false)]
+    );
+    assert_eq!(
+        sites_of(&format!("#[cfg(all(feature = \"agent\", unix))]\n{spawn}")),
+        vec![("process::Command".to_string(), true)]
+    );
+    assert_eq!(
+        sites_of(&format!("#[cfg(any(feature = \"agent\", test))]\n{spawn}")),
+        vec![("process::Command".to_string(), false)]
+    );
+    assert_eq!(
+        sites_of(&format!("{gate}mod inner {{\n{spawn}}}\n")),
+        vec![("process::Command".to_string(), true)]
+    );
+    assert_eq!(
+        sites_of("#![cfg(feature = \"agent\")]\nuse std::process::Command;\n"),
+        vec![("process::Command".to_string(), true)]
+    );
+    assert_eq!(
+        sites_of("use std::process::{self, Command};\n"),
+        vec![("process::{..Command..}".to_string(), false)]
+    );
+    assert_eq!(
+        sites_of("use std::process::*;\n"),
+        vec![("process::*".to_string(), false)]
+    );
+    assert_eq!(
+        sites_of("use std::os::unix::process::CommandExt as _;\n"),
+        vec![("process::CommandExt".to_string(), false)]
+    );
+    assert_eq!(
+        sites_of(
+            "fn run() { unsafe { libc::fork(); libc::kill(1, 0); libc::system(c.as_ptr()); } }\n"
+        ),
+        vec![
+            ("libc::fork".to_string(), false),
+            ("libc::system".to_string(), false)
+        ]
+    );
+}
+
+fn spellings_of(source: &str) -> Vec<String> {
+    sites_of(source)
+        .into_iter()
+        .map(|(spelling, _)| spelling)
+        .collect()
+}
+
+#[test]
+fn p1_spawn_scan_names_the_exec_spawn_and_fork_families_and_their_declarations() {
+    for name in [
+        "execl",
+        "execlp",
+        "execle",
+        "execv",
+        "execvp",
+        "execvpe",
+        "execve",
+        "fexecve",
+        "popen",
+        "posix_spawn",
+        "posix_spawnp",
+        "vfork",
+        "forkpty",
+        "CreateProcessA",
+        "CreateProcessW",
+        "ShellExecuteW",
+        "ShellExecuteExA",
+        "SYS_execve",
+        "SYS_execveat",
+        "SYS_fork",
+        "SYS_vfork",
+        "SYS_clone",
+    ] {
+        assert_eq!(
+            spellings_of(&format!(
+                "fn run() {{ unsafe {{ libc::{name}(a, b); }} }}\n"
+            )),
+            vec![name.to_string()],
+            "{name} through libc"
+        );
+        assert_eq!(
+            spellings_of(&format!(
+                "extern \"C\" {{ fn {name}(a: u8); }}\nfn run() {{ unsafe {{ {name}(1); }} }}\n"
+            )),
+            vec![name.to_string(), name.to_string()],
+            "{name} declared by hand and called"
+        );
+    }
+    for name in ["system", "fork", "clone"] {
+        assert_eq!(
+            spellings_of(&format!("fn run() {{ unsafe {{ libc::{name}(a); }} }}\n")),
+            vec![format!("libc::{name}")],
+            "{name} through libc"
+        );
+        assert_eq!(
+            spellings_of(&format!(
+                "use libc as c;\nfn run() {{ unsafe {{ c::{name}(a); }} }}\n"
+            )),
+            vec!["libc as c".to_string()],
+            "{name} through a libc alias"
+        );
+        assert_eq!(
+            spellings_of(&format!(
+                "extern \"C\" {{ pub fn {name}(a: u8) -> i32; }}\nfn run() {{ unsafe {{ {name}(1); }} }}\n"
+            )),
+            vec![format!("extern fn {name}")],
+            "{name} declared by hand"
+        );
+        assert_eq!(
+            spellings_of(&format!(
+                "extern \"system\" {{ fn {name}(a: u8) -> i32; }}\n"
+            )),
+            vec![format!("extern fn {name}")],
+            "{name} declared in an extern system block"
+        );
+    }
+    assert_eq!(
+        spellings_of("use libc::*;\nfn run() { unsafe { system(a) }; }\n"),
+        vec!["libc::*".to_string()]
+    );
+    assert_eq!(
+        spellings_of("use libc::{kill, clone};\n"),
+        vec!["libc::{..clone..}".to_string()]
+    );
+    assert_eq!(
+        spellings_of("fn run() { unsafe { libc::syscall(libc::SYS_execve, a, b, c); } }\n"),
+        vec!["SYS_execve".to_string()]
+    );
+}
+
+#[test]
+fn p1_spawn_scan_names_a_path_into_a_process_spawning_crate() {
+    assert_eq!(
+        spellings_of("fn run() { let _ = duct::cmd(\"x\", [\"y\"]).run(); }\n"),
+        vec!["duct crate".to_string()]
+    );
+    assert_eq!(
+        spellings_of("use async_process::Command;\n"),
+        vec!["async_process crate".to_string()]
+    );
+    assert_eq!(
+        spellings_of("use command_group::CommandGroup;\n"),
+        vec!["command_group crate".to_string()]
+    );
+    assert_eq!(
+        spellings_of("extern crate subprocess;\n"),
+        vec!["subprocess crate".to_string()]
+    );
+    assert_eq!(
+        spellings_of("use duct as d;\n"),
+        vec!["duct crate".to_string()]
+    );
+    assert!(spellings_of("fn run(duct: u8) -> u8 { duct + 1 }\n").is_empty());
+    assert_eq!(
+        spawn_crates_in(&[
+            "napl".to_string(),
+            "duct".to_string(),
+            "async-process".to_string()
+        ]),
+        vec!["duct".to_string(), "async-process".to_string()]
+    );
+    assert!(spawn_crates_in(&["napl".to_string(), "libc".to_string()]).is_empty());
+}
+
+#[test]
+fn p1_spawn_scan_passes_lookalike_names_that_are_not_calls_through_libc() {
+    let source = "struct Repo;\n\
+        impl Repo {\n    fn fork(&self) -> Repo { Repo }\n    fn system(&self) {}\n}\n\
+        fn run(repo: Repo, text: String) {\n\
+            let child = repo.fork();\n\
+            let copy = text.clone();\n\
+            repo.system();\n\
+            let again = Clone::clone(&copy);\n\
+            let _ = (child, again);\n}\n";
+    assert!(spellings_of(source).is_empty());
+    assert!(spellings_of("fn run(x: u8) { let _ = x.execv(); }\n").is_empty());
+    assert!(spellings_of(
+        "use libc::{kill, dup2, EPERM};\nfn f() { unsafe { libc::kill(1, 0); } }\n"
+    )
+    .is_empty());
+}
+
+#[test]
+fn p1_spawn_scan_sees_a_spawn_module_reached_through_an_alias() {
+    let call = "fn run() { let _ = p::Command::new(\"x\"); }\n";
+    assert_eq!(
+        sites_of(&format!("use std::process as p;\n{call}")),
+        vec![("process as p".to_string(), false)]
+    );
+    assert_eq!(
+        sites_of(&format!("use std::process::{{self as p}};\n{call}")),
+        vec![("process::{self as ..}".to_string(), false)]
+    );
+    assert_eq!(
+        sites_of(&format!("use std::process::{{exit, self as p}};\n{call}")),
+        vec![("process::{self as ..}".to_string(), false)]
+    );
+    assert_eq!(
+        sites_of(&format!("use std::{{io, process as p}};\n{call}")),
+        vec![("process as p".to_string(), false)]
+    );
+    assert_eq!(
+        sites_of(&format!("use ::std::process as p;\n{call}")),
+        vec![("process as p".to_string(), false)]
+    );
+    assert_eq!(
+        sites_of(&format!(
+            "#[cfg(feature = \"agent\")]\nuse std::process as p;\n{call}"
+        )),
+        vec![("process as p".to_string(), true)]
+    );
+    assert_eq!(
+        sites_of("use libc as l;\nfn run() { unsafe { l::system(c.as_ptr()) }; }\n"),
+        vec![("libc as l".to_string(), false)]
+    );
+    assert_eq!(
+        sites_of("use libc::{self as l};\n"),
+        vec![("libc::{self as ..}".to_string(), false)]
+    );
+    assert_eq!(
+        sites_of("use libc::{kill, system};\n"),
+        vec![("libc::{..system..}".to_string(), false)]
+    );
+    assert!(
+        sites_of("use std::process::{self, exit};\nfn run() { process::exit(1); }\n").is_empty()
+    );
+    assert!(sites_of("use libc::{dup2, kill, self};\n").is_empty());
+}
+
+#[test]
+fn p1_spawn_scan_ignores_lookalikes_comments_and_strings() {
+    let source = "// std::process::Command\n\
+        /// use std::process::Command;\n\
+        const NAME: &str = \"std::process::Command\";\n\
+        fn grammar() { let _ = clap::Command::new(\"napl\"); }\n\
+        fn leave() { let _ = std::process::id(); std::process::exit(2); }\n";
+    assert!(sites_of(source).is_empty());
+}
+
+#[test]
+fn p1_spawn_scan_refuses_a_source_it_cannot_parse() {
+    assert!(spawn_sites("fn broken( {").is_err());
+}

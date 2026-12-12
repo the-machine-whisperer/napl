@@ -1,0 +1,41 @@
+name: ${COMPOSE_PROJECT_NAME:-napl-sync-cas}
+
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+    environment:
+      POSTGRES_USER: napl
+      POSTGRES_PASSWORD: napl-rig
+      POSTGRES_DB: napl_sync
+    ports:
+      - '127.0.0.1:${SYNC_CAS_PG_PORT:-}:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U napl -d napl_sync']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  minio:
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r5@sha256:6dabb4a2088c9a79908de3bc05f4586c23ad2182c8908e7e3acbf61c1467fb20
+    environment:
+      MINIO_ROOT_USER: napl
+      MINIO_ROOT_PASSWORD: napl-rig-secret
+      MINIO_DEFAULT_BUCKETS: napl-objects
+      MINIO_DATA_DIR: /bitnami/minio/data
+    ports:
+      - '127.0.0.1:${SYNC_CAS_S3_PORT:-}:9000'
+    volumes:
+      - miniodata:/bitnami/minio/data
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -fsS http://localhost:9000/minio/health/ready']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+volumes:
+  pgdata:
+  miniodata:
