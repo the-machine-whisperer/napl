@@ -99,7 +99,7 @@ pub fn compile(
             wave_of[&levels[module]],
         ));
     }
-    slices.sort_by(|a, b| (a.wave, a.module.clone()).cmp(&(b.wave, b.module.clone())));
+    slices.sort_by_key(|slice| (slice.wave, slice.module.clone()));
 
     let waves: Vec<Value> = (0..wave_of.len())
         .map(|index| {
