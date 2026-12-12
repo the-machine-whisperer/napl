@@ -13,6 +13,10 @@ each session costs.
 a chat client, or anything else, exactly as if you had run it
 yourself. The only difference is that the session's usage gets
 recorded along the way, so you can see what it cost afterward.
+
+The verb is available only in a source build with `--features agent`.
+The released `napl` does not include it, and `napl --help` lists it
+only in a build made that way.
 :::
 # agent: the forwarding verb
 
@@ -21,6 +25,19 @@ derived registry like every other command. It owns one file,
 `src/agent.rs`, exposing the standard command table with the single
 entry `agent`. Everything the verb means lives in the usage_proxy
 module; this module only puts the spelling `napl agent` in front of it.
+
+The verb exists only in a build with the cargo feature `agent`, which
+the crate's manifest declares and leaves off by default. Without it the
+command table is empty: the registry holds no `agent` command, `napl
+--help` and `napl help` list none, `napl agent` is refused like any
+unknown command, and the forwarding code is not compiled at all, so the
+default and release builds contain no process-spawn code. The registry
+projection `src/lib.rs` is derived from the module list and stays
+ungated: it declares this module and extends the registry from its
+table in every build. The gate lives inside this one file, on the table
+and on every item that resolves the proxy binary, replaces the process,
+or reports that none was found. Building from source with
+`--features agent` restores the verb exactly as described below.
 
 Behavior: resolve the `napl-usage-proxy` binary, first as a sibling of
 the currently running executable (the file `napl-usage-proxy` in the
@@ -37,10 +54,11 @@ locations tried and exit 2; nothing else this command can do fails.
 
 Process replacement is a deliberate, stated exception to the crate's
 no-process rule: it happens only on this command, only on explicit user
-invocation, and this module contains no network, clock, or store
-access of any kind. The forwarding is porcelain in the strictest
-sense: no store read, no record touched, no validation performed here;
-whatever the proxy binary does, it does as itself.
+invocation, only in a build with the `agent` feature, and this module
+contains no network, clock, or store access of any kind. The forwarding
+is porcelain in the strictest sense: no store read, no record touched,
+no validation performed here; whatever the proxy binary does, it does
+as itself.
 
 :::docs
 ## Wrap any agent
@@ -48,15 +66,16 @@ whatever the proxy binary does, it does as itself.
 `napl agent` puts the command after `--` in front of the usage
 proxy: everything you type after `--` runs exactly as you typed it,
 with usage capture already running underneath. There is nothing to
-start by hand and nothing to configure first.
+start by hand and nothing to configure first. The verb is present
+only in a source build with `--features agent`.
 :::
 
 :::example{lang="cli" name="run your agent with usage capture"}
-napl agent -- claude
+./target/release/napl agent -- claude
 :::
 
 :::example{lang="cli" name="stop the sidecar"}
-napl agent --stop
+./target/release/napl agent --stop
 :::
 
 :::docs
@@ -89,4 +108,16 @@ expect: { executed: sibling }
 name: a missing proxy binary errors naming both locations tried with exit 2
 given: { proxy_stub: absent, invocation: "agent -- x" }
 expect: { exit_code: 2, error_names_sibling_path: true, error_names_path_lookup: true, store_bytes_unchanged: true }
+:::
+
+::: test
+name: a build without the agent feature registers no agent command and refuses it as unknown
+given: { build: default, invocation: "agent -- somecmd" }
+expect: { help_lists_agent: false, exit_code: 2, error_names_unknown_command: agent, process_spawned: false }
+:::
+
+::: test
+name: a build with the agent feature lists agent and answers its help before forwarding
+given: { build: "--features agent", invocation: "agent --help" }
+expect: { help_lists_agent: true, exit_code: 0, forwarded: false }
 :::

@@ -821,6 +821,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "napl-bench"
+version = "0.1.0"
+dependencies = [
+ "napl-store",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "napl-store"
 version = "0.1.0"
 dependencies = [

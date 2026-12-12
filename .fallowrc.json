@@ -1,13 +1,14 @@
 {
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
+  "entry": ["scripts/**/*.ts"],
   "ignorePatterns": [
     "**/dist/**",
     "**/build/**",
     "**/.turbo/**",
     "**/*.d.ts",
     "**/*.gen.ts",
-    "conformance/scenarios/**",
-    "rust/**",
+    "fixtures/**",
+    "corpora/**",
     "**/.napl/**",
     "packages/napl-wasm/pkg/**",
     "apps/site/src/fixtures/**",

@@ -1,0 +1,970 @@
+#!/usr/bin/env bash
+set -u
+
+SELF_DIR=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$SELF_DIR/../.." && pwd)
+NAPL_ARG=""
+GIT_ARG=""
+CASES=100
+SEED=1
+WORK="$ROOT/target/rigs/merge"
+GOLDEN="$ROOT/fixtures/merge/golden"
+NAPL_REV_ARG=""
+MERGE_RENAMES=default
+HEAD_PATH=".napl/store/HEAD"
+
+usage() {
+  printf '%s\n' 'usage: git-merge.sh --napl <bin> --git <bin> [--cases N] [--seed S] [--work DIR] [--golden DIR] [--napl-rev SHA] [--merge-renames default|off]' >&2
+}
+
+usage_error() {
+  printf 'git-merge.sh: %s\n' "$1" >&2
+  usage
+  exit 2
+}
+
+is_number() {
+  case $1 in
+    '' | *[!0-9]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+resolve_exe() {
+  case $1 in
+    */*)
+      [ -x "$1" ] || return 1
+      printf '%s/%s\n' "$(cd "$(dirname "$1")" && pwd)" "$(basename "$1")"
+      ;;
+    *) command -v "$1" ;;
+  esac
+}
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --napl | --git | --cases | --seed | --work | --golden | --napl-rev | --merge-renames)
+      [ $# -ge 2 ] || usage_error "$1 needs a value"
+      case $1 in
+        --napl) NAPL_ARG=$2 ;;
+        --git) GIT_ARG=$2 ;;
+        --cases) CASES=$2 ;;
+        --seed) SEED=$2 ;;
+        --work) WORK=$2 ;;
+        --golden) GOLDEN=$2 ;;
+        --napl-rev) NAPL_REV_ARG=$2 ;;
+        --merge-renames) MERGE_RENAMES=$2 ;;
+      esac
+      shift 2
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *) usage_error "unknown argument: $1" ;;
+  esac
+done
+
+[ -n "$NAPL_ARG" ] || usage_error '--napl is required'
+[ -n "$GIT_ARG" ] || usage_error '--git is required'
+is_number "$CASES" || usage_error '--cases must be a positive integer'
+[ "$CASES" -ge 1 ] || usage_error '--cases must be a positive integer'
+is_number "$SEED" || usage_error '--seed must be a non-negative integer'
+case $MERGE_RENAMES in
+  default | off) ;;
+  *) usage_error '--merge-renames must be default or off' ;;
+esac
+NAPL=$(resolve_exe "$NAPL_ARG") || usage_error "not an executable: $NAPL_ARG"
+GIT=$(resolve_exe "$GIT_ARG") || usage_error "not an executable: $GIT_ARG"
+mkdir -p "$WORK" || usage_error "cannot create --work $WORK"
+WORK=$(cd "$WORK" && pwd)
+
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+export LC_ALL=C
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_TERMINAL_PROMPT=0 GIT_EDITOR=true GIT_MERGE_AUTOEDIT=no
+export GIT_AUTHOR_NAME=rig GIT_AUTHOR_EMAIL=rig@example.invalid
+export GIT_COMMITTER_NAME=rig GIT_COMMITTER_EMAIL=rig@example.invalid
+
+RUN="$WORK/run"
+LOGS="$RUN/logs"
+STAGES="$RUN/stages.tsv"
+POOL="$RUN/pool"
+REPAIR_OK=0
+PRECOMMIT_OK=0
+RAND_STATE=$SEED
+RAND_PICK=0
+DETAIL=""
+REBASE_STOPS=0
+REBASE_OUTCOME=undetermined
+FSCK_DETECTS_OMISSION=-1
+SHAPES_MATCH=0
+SHAPES_CLEAN=0
+SHAPES_CONFLICT=0
+SHAPES_END_OK=0
+GOLDEN_TOTAL=0
+GOLDEN_VALID=0
+OBS_RUNS=0
+OBS_PACK_CONFLICTS=0
+OBS_MANGLED=0
+OBS_THEIRS_UNREADABLE=0
+RENAMES_OFF_CONTROL=-1
+CLONE_DIR=""
+
+git_in() {
+  gdir=$1
+  shift
+  if [ "$MERGE_RENAMES" = off ]; then
+    "$GIT" -C "$gdir" -c commit.gpgsign=false -c core.autocrlf=false -c core.hooksPath=/dev/null -c merge.renames=false "$@"
+  else
+    "$GIT" -C "$gdir" -c commit.gpgsign=false -c core.autocrlf=false -c core.hooksPath=/dev/null "$@"
+  fi
+}
+
+napl_in() {
+  ndir=$1
+  shift
+  if [ ! -d "$ndir/.napl" ]; then
+    printf 'refusing to run napl outside a scratch workspace: %s\n' "$ndir" >&2
+    return 99
+  fi
+  (cd "$ndir" && "$NAPL" "$@")
+}
+
+json_str() {
+  printf '%s' "$1" | tr -d '\n\r\t' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
+record() {
+  printf 'stage=%s part=%s status=%s detail=%s\n' "$1" "$2" "$3" "$4"
+  printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >>"$STAGES"
+}
+
+count_parts() {
+  awk -F'\t' -v part="$1" -v status="$2" '$2 == part && $3 == status { n++ } END { print n + 0 }' "$STAGES"
+}
+
+rand_pick() {
+  RAND_STATE=$(((RAND_STATE * 1103515245 + 12345) % 2147483648))
+  RAND_PICK=$(((RAND_STATE / 65536) % $1))
+}
+
+has_command() {
+  "$NAPL" --help 2>/dev/null | "$NAPL" q -r '.commands[].name' - 2>/dev/null | grep -qx "$1"
+}
+
+command_usage() {
+  "$NAPL" --help 2>/dev/null | "$NAPL" q -r ".commands[]|select(.name==\"$1\")|.usage" - 2>/dev/null
+}
+
+detect_suts() {
+  if has_command merge && command_usage merge | grep -q -- '--repair-head'; then
+    REPAIR_OK=1
+  fi
+  if has_command precommit; then
+    PRECOMMIT_OK=1
+  fi
+}
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+
+mk_skeleton() {
+  sdir=$1
+  mkdir -p "$sdir" || return 1
+  for sub in attempts locks markers notes objects tmp; do
+    mkdir -p "$sdir/.napl/store/$sub" || return 1
+  done
+  "$GIT" init -q "$sdir" || return 1
+  "$GIT" -C "$sdir" symbolic-ref HEAD refs/heads/main || return 1
+  printf '%s\n' \
+    '.napl/store/objects/** -text -diff linguist-generated' \
+    '.napl/store/HEAD binary' \
+    '.napl/store/notes/** -text' \
+    '.napl/attribution/*.yaml -text' >"$sdir/.gitattributes"
+  printf '%s\n' '.napl/staging/' '.napl/store/tmp/' >"$sdir/.gitignore"
+}
+
+write_prompt() {
+  wdir=$1
+  wmod=$2
+  wtag=$3
+  mkdir -p "$wdir/crates/$wmod" || return 1
+  printf -- '---\nmodule: %s\ndeps: []\nroots: [%s]\ntargets: [rust]\n---\n# %s\n\nRevision %s of the module prose. It stays short.\n' \
+    "$wmod" "$wmod" "$wmod" "$wtag" >"$wdir/crates/$wmod/$wmod.napl"
+}
+
+spec_change() {
+  cdir=$1
+  cmod=$2
+  ctag=$3
+  before=$(cat "$cdir/$HEAD_PATH" 2>/dev/null)
+  write_prompt "$cdir" "$cmod" "$ctag" || return 1
+  cand="$RUN/cand/$cmod-$ctag"
+  rm -rf "$cand"
+  mkdir -p "$cand/crates/$cmod/src" || return 1
+  printf 'pub fn rev() -> &'"'"'static str {\n    "%s"\n}\n' "$ctag" >"$cand/crates/$cmod/src/api.rs"
+  napl_in "$cdir" add "$cand" --module "$cmod" --no-verify >"$LOGS/add.out" 2>&1 || return 1
+  napl_in "$cdir" commit >"$LOGS/commit.out" 2>&1 || return 1
+  after=$(cat "$cdir/$HEAD_PATH" 2>/dev/null)
+  [ -n "$after" ] && [ "$before" != "$after" ]
+}
+
+commit_all() {
+  git_in "$1" add -A || return 1
+  git_in "$1" commit -q -m "$2"
+}
+
+land() {
+  spec_change "$1" "$2" "$3" || return 1
+  commit_all "$1" "spec: $2 $3" || return 1
+  git_in "$1" tag "$4"
+}
+
+build_pool() {
+  mk_skeleton "$POOL" || return 1
+  land "$POOL" base b0 base-b0 || return 1
+  land "$POOL" other o0 base-tip || return 1
+  git_in "$POOL" checkout -q -b prchain || return 1
+  land "$POOL" other p1 pr1 || return 1
+  land "$POOL" other p2 pr2 || return 1
+  land "$POOL" other p3 pr3 || return 1
+  git_in "$POOL" checkout -q -b advbase base-tip || return 1
+  land "$POOL" base m1 adv-base-1 || return 1
+  land "$POOL" base m2 adv-base-2 || return 1
+  git_in "$POOL" checkout -q -b advother base-tip || return 1
+  land "$POOL" other m1 adv-other-1 || return 1
+  land "$POOL" other m2 adv-other-2 || return 1
+  git_in "$POOL" checkout -q main
+}
+
+copy_pool() {
+  rm -rf "$1"
+  mkdir -p "$(dirname "$1")" || return 1
+  cp -a "$POOL" "$1"
+}
+
+unmerged_paths() {
+  git_in "$1" ls-files -u | cut -f2 | sort -u
+}
+
+check_clean_state() {
+  [ -z "$(unmerged_paths "$1")" ]
+}
+
+check_head_unmerged() {
+  crepo=$1
+  cptr=$2
+  unmerged=$(unmerged_paths "$crepo")
+  if ! printf '%s\n' "$unmerged" | grep -qx "$HEAD_PATH"; then
+    DETAIL="HEAD is not unmerged, unmerged=[$(printf '%s' "$unmerged" | tr '\n' ' ')]"
+    return 1
+  fi
+  ours_blob=$(git_in "$crepo" show ":2:$HEAD_PATH" 2>/dev/null)
+  work_head=$(cat "$crepo/$HEAD_PATH")
+  if [ "$ours_blob" != "$work_head" ]; then
+    DETAIL="working-tree HEAD is not the ours hash"
+    return 1
+  fi
+  markers=$(grep -c '^<<<<<<<' "$crepo/$HEAD_PATH")
+  if [ "$markers" != "0" ]; then
+    DETAIL="conflict markers written into HEAD"
+    return 1
+  fi
+  theirs=$(git_in "$crepo" show "$cptr:$HEAD_PATH" 2>/dev/null)
+  if ! printf '%s' "$theirs" | grep -Eq '^[0-9a-f]{64}$'; then
+    DETAIL="$cptr:$HEAD_PATH is not a 64-hex hash"
+    return 1
+  fi
+  if [ "$theirs" = "$work_head" ]; then
+    DETAIL="theirs hash equals ours hash"
+    return 1
+  fi
+  DETAIL="$HEAD_PATH unmerged as a binary file, ours hash in place, no conflict markers, $cptr:$HEAD_PATH is a distinct 64-hex hash"
+  return 0
+}
+
+snapshot_readable() {
+  [ "$(napl_in "$1" show "$2" 2>/dev/null | "$NAPL" q -r '.kind' - 2>/dev/null)" = snapshot ]
+}
+
+observe_conflict_store() {
+  orepo=$1
+  optr=$2
+  olabel=$3
+  opacks=$(unmerged_paths "$orepo" | grep -c '^\.napl/store/objects/')
+  omangled=0
+  for pf in "$orepo"/.napl/store/objects/pack/*.naplpack; do
+    [ -f "$pf" ] || continue
+    pname=$(basename "$pf" .naplpack)
+    if [ "${pname#pack-}" != "$(sha256_of "$pf")" ]; then
+      omangled=$((omangled + 1))
+    fi
+  done
+  oours_ok=0
+  otheirs_ok=0
+  snapshot_readable "$orepo" "$(cat "$orepo/$HEAD_PATH")" && oours_ok=1
+  snapshot_readable "$orepo" "$(git_in "$orepo" show "$optr:$HEAD_PATH" 2>/dev/null)" && otheirs_ok=1
+  OBS_RUNS=$((OBS_RUNS + 1))
+  [ "$opacks" -gt 0 ] && OBS_PACK_CONFLICTS=$((OBS_PACK_CONFLICTS + 1))
+  [ "$omangled" -gt 0 ] && OBS_MANGLED=$((OBS_MANGLED + 1))
+  [ "$otheirs_ok" -eq 0 ] && OBS_THEIRS_UNREADABLE=$((OBS_THEIRS_UNREADABLE + 1))
+  printf 'observation=conflicted-store stage=%s unmergedStorePaths=%s mangledPacks=%s oursSnapshotReadable=%s theirsSnapshotReadable=%s\n' \
+    "$olabel" "$opacks" "$omangled" "$oours_ok" "$otheirs_ok"
+}
+
+clone_of() {
+  clone_dest="$RUN/clones/$2"
+  rm -rf "$clone_dest"
+  mkdir -p "$RUN/clones" || return 1
+  "$GIT" clone -q -b "$3" "$1" "$clone_dest" >>"$LOGS/clone.out" 2>&1 || return 1
+  CLONE_DIR=$clone_dest
+}
+
+verify_clone() {
+  vrepo=$1
+  vtag=$2
+  vbranch=$3
+  vparents=$4
+  clone_of "$vrepo" "$vtag" "$vbranch" || {
+    DETAIL="clone failed"
+    return 1
+  }
+  napl_in "$CLONE_DIR" fsck >"$LOGS/fsck-$vtag.out" 2>&1 || {
+    DETAIL="fsck failed in a fresh clone"
+    return 1
+  }
+  vhead=$(cat "$CLONE_DIR/$HEAD_PATH")
+  nparents=$(napl_in "$CLONE_DIR" show "$vhead" 2>/dev/null | "$NAPL" q '.body.parents|length' - 2>/dev/null)
+  if [ "$nparents" != "$vparents" ]; then
+    DETAIL="HEAD snapshot has $nparents parents, want $vparents"
+    return 1
+  fi
+  DETAIL="fsck exit 0 and HEAD snapshot has $vparents parents in a fresh clone"
+}
+
+repair_step() {
+  rrepo=$1
+  rptr=$2
+  rtag=$3
+  rtheirs=$(git_in "$rrepo" show "$rptr:$HEAD_PATH") || return 1
+  napl_in "$rrepo" merge --repair-head --theirs "$rtheirs" >"$LOGS/repair-$rtag.out" 2>&1 || return 1
+  git_in "$rrepo" add .napl/store
+}
+
+repair_merge() {
+  repair_step "$1" MERGE_HEAD "$2" || return 1
+  git_in "$1" commit -q --no-edit
+}
+
+repair_cherry_pick() {
+  repair_step "$1" CHERRY_PICK_HEAD "$2" || return 1
+  git_in "$1" cherry-pick --continue >>"$LOGS/repair-$2.out" 2>&1
+}
+
+rebase_in_progress() {
+  [ -d "$1/.git/rebase-merge" ] || [ -d "$1/.git/rebase-apply" ]
+}
+
+repair_rebase() {
+  rbrepo=$1
+  rbtag=$2
+  REBASE_STOPS=0
+  while rebase_in_progress "$rbrepo"; do
+    REBASE_STOPS=$((REBASE_STOPS + 1))
+    [ "$REBASE_STOPS" -le 12 ] || return 1
+    repair_step "$rbrepo" REBASE_HEAD "$rbtag-$REBASE_STOPS" || return 1
+    git_in "$rbrepo" rebase --continue >>"$LOGS/repair-$rbtag.out" 2>&1
+  done
+}
+
+resolve_all_ours() {
+  for upath in $(unmerged_paths "$1"); do
+    git_in "$1" checkout -q --ours -- "$upath" 2>/dev/null
+    git_in "$1" add -A -- "$upath" 2>/dev/null || git_in "$1" rm -q -- "$upath" 2>/dev/null
+  done
+}
+
+simulate_update_commit() {
+  git_in "$1" merge --abort >/dev/null 2>&1
+  git_in "$1" merge -s ours --no-edit "$2" >>"$LOGS/simulate.out" 2>&1
+}
+
+final_merge() {
+  fmrepo=$1
+  fmkind=$2
+  fmwork=$3
+  fmlog=$4
+  if [ "$fmkind" = squash ]; then
+    git_in "$fmrepo" merge --squash "$fmwork" >"$LOGS/$fmlog.final.out" 2>&1 || return 1
+    git_in "$fmrepo" commit -q -m "squash $fmwork" || return 1
+  else
+    git_in "$fmrepo" merge --no-ff --no-edit "$fmwork" >"$LOGS/$fmlog.final.out" 2>&1 || return 1
+  fi
+  check_clean_state "$fmrepo" && [ "$(git_in "$fmrepo" show "HEAD:$HEAD_PATH")" = "$(git_in "$fmrepo" show "$fmwork:$HEAD_PATH")" ]
+}
+
+repair_absent() {
+  record "$1" repair cannot-decide 'sut-absent: napl merge --repair-head is not in the command registry'
+}
+
+stage_golden() {
+  if ! command -v node >/dev/null 2>&1; then
+    record golden-fixtures precondition cannot-decide 'tool-absent:node'
+    return
+  fi
+  node --experimental-strip-types "$ROOT/fixtures/merge/validate-golden.ts" "$GOLDEN" >"$LOGS/golden.out" 2>"$LOGS/golden.err"
+  grc=$?
+  GOLDEN_TOTAL=$(awk '/^golden: / { print $2 }' "$LOGS/golden.out")
+  GOLDEN_VALID=$(awk '/^golden: / { print $4 }' "$LOGS/golden.out")
+  GOLDEN_TOTAL=${GOLDEN_TOTAL:-0}
+  GOLDEN_VALID=${GOLDEN_VALID:-0}
+  if [ "$grc" -eq 0 ] && [ "$GOLDEN_TOTAL" -eq 40 ] && [ "$GOLDEN_VALID" -eq 40 ]; then
+    record golden-fixtures precondition pass "40 of 40 golden cases validate against fixtures/merge/SCHEMA.md and cite their 01 section 8.2 rule"
+  else
+    record golden-fixtures precondition fail "validator exit $grc, $GOLDEN_VALID of $GOLDEN_TOTAL valid (want 40 of 40), see $LOGS/golden.out"
+  fi
+}
+
+stop_stage() {
+  sname=$1
+  sdesc=$2
+  sptr=$3
+  srepo=$4
+  src=$5
+  if [ "$src" -eq 0 ]; then
+    record "$sname" precondition fail "$sdesc exited 0: $HEAD_PATH did not stop it"
+    return 1
+  fi
+  if ! check_head_unmerged "$srepo" "$sptr"; then
+    record "$sname" precondition fail "$DETAIL"
+    return 1
+  fi
+  record "$sname" precondition pass "$sdesc exit $src; $DETAIL"
+  observe_conflict_store "$srepo" "$sptr" "$sname"
+  return 0
+}
+
+stage_merge() {
+  sname=merge
+  srepo="$RUN/$sname/repo"
+  if ! { copy_pool "$srepo" && git_in "$srepo" checkout -q -b ours adv-base-1; }; then
+    record $sname precondition fail 'could not prepare the scratch repository'
+    return
+  fi
+  git_in "$srepo" merge --no-edit pr1 >"$LOGS/$sname.merge.out" 2>&1
+  stop_stage $sname 'git merge' MERGE_HEAD "$srepo" $? || return
+  if [ "$REPAIR_OK" -eq 0 ]; then
+    repair_absent "$sname"
+  elif repair_merge "$srepo" "$sname" && verify_clone "$srepo" "$sname" ours 2; then
+    record "$sname" repair pass "$DETAIL"
+  else
+    record "$sname" repair fail "${DETAIL:-repair command failed}"
+  fi
+}
+
+stage_binary_control() {
+  sname=merge-binary-attribute-control
+  srepo="$RUN/$sname/repo"
+  attr=$(git_in "$RUN/merge/repo" check-attr binary -- "$HEAD_PATH" 2>/dev/null)
+  if ! { copy_pool "$srepo" && git_in "$srepo" checkout -q -b ours adv-base-1; }; then
+    record "$sname" precondition fail 'could not prepare the scratch repository'
+    return
+  fi
+  printf '%s\n' '.napl/store/objects/** -text -diff linguist-generated' >"$srepo/.gitattributes"
+  git_in "$srepo" merge --no-edit pr1 >"$LOGS/$sname.merge.out" 2>&1
+  markers=$(grep -c '^<<<<<<<' "$srepo/$HEAD_PATH")
+  case $attr in
+    *': binary: set') ;;
+    *)
+      record "$sname" precondition fail "git check-attr does not report .napl/store/HEAD as binary: $attr"
+      return
+      ;;
+  esac
+  if [ "$markers" -gt 0 ]; then
+    record "$sname" precondition pass "check-attr reports $HEAD_PATH as binary; with that attribute line removed the same merge writes conflict markers into HEAD, so the binary marking is what holds the pointer unmerged without markers"
+  else
+    record "$sname" precondition fail 'with the binary attribute removed the merge did not write conflict markers into HEAD'
+  fi
+}
+
+stage_rebase() {
+  sname=rebase
+  srepo="$RUN/$sname/repo"
+  if ! { copy_pool "$srepo" && git_in "$srepo" checkout -q -b theirs pr1; }; then
+    record "$sname" precondition fail 'could not prepare the scratch repository'
+    return
+  fi
+  git_in "$srepo" rebase adv-base-1 >"$LOGS/$sname.rebase.out" 2>&1
+  stop_stage "$sname" 'git rebase' REBASE_HEAD "$srepo" "$?" || return
+  if [ "$REPAIR_OK" -eq 0 ]; then
+    repair_absent "$sname"
+  elif repair_rebase "$srepo" "$sname" && verify_clone "$srepo" "$sname" theirs 2; then
+    record "$sname" repair pass "$DETAIL"
+  else
+    record "$sname" repair fail "${DETAIL:-repair command failed}"
+  fi
+}
+
+stage_cherry_pick() {
+  sname=cherry-pick
+  srepo="$RUN/$sname/repo"
+  if ! { copy_pool "$srepo" && git_in "$srepo" checkout -q -b trunk adv-base-1; }; then
+    record "$sname" precondition fail 'could not prepare the scratch repository'
+    return
+  fi
+  git_in "$srepo" cherry-pick pr1 >"$LOGS/$sname.pick.out" 2>&1
+  stop_stage "$sname" 'git cherry-pick' CHERRY_PICK_HEAD "$srepo" "$?" || return
+  if [ "$REPAIR_OK" -eq 0 ]; then
+    repair_absent "$sname"
+  elif repair_cherry_pick "$srepo" "$sname" && verify_clone "$srepo" "$sname" trunk 2; then
+    record "$sname" repair pass "$DETAIL"
+  else
+    record "$sname" repair fail "${DETAIL:-repair command failed}"
+  fi
+}
+
+stage_update_branch() {
+  sname=$1
+  fkind=$2
+  srepo="$RUN/$sname/repo"
+  if ! { copy_pool "$srepo" && git_in "$srepo" checkout -q -b work pr1; }; then
+    record "$sname" precondition fail 'could not prepare the scratch repository'
+    return
+  fi
+  git_in "$srepo" merge --no-edit adv-base-1 >"$LOGS/$sname.update.out" 2>&1
+  urc=$?
+  if [ "$urc" -eq 0 ] || ! check_head_unmerged "$srepo" MERGE_HEAD; then
+    record "$sname" precondition fail "the update-branch merge did not stop on $HEAD_PATH (exit $urc) ${DETAIL:-}"
+    return
+  fi
+  observe_conflict_store "$srepo" MERGE_HEAD "$sname"
+  stopped_detail=$DETAIL
+  pr_blob=$(git_in "$srepo" show "work:$HEAD_PATH")
+  if ! simulate_update_commit "$srepo" adv-base-1 || ! git_in "$srepo" merge-base --is-ancestor adv-base-1 work; then
+    record "$sname" precondition fail 'could not simulate the update-branch commit'
+    return
+  fi
+  git_in "$srepo" checkout -q -B trunk adv-base-1 || return
+  if ! final_merge "$srepo" "$fkind" work "$sname" || [ "$(git_in "$srepo" show "HEAD:$HEAD_PATH")" != "$pr_blob" ]; then
+    record "$sname" precondition fail "the $fkind merge after the update-branch commit did not complete cleanly or trunk does not hold the PR HEAD"
+    return
+  fi
+  record "$sname" precondition pass "the update-branch merge stopped on HEAD ($stopped_detail); after a simulated update commit (git merge -s ours, a placeholder for the repair, not a merge snapshot) the $fkind merge ran clean and trunk holds the PR HEAD"
+  if [ "$REPAIR_OK" -eq 0 ]; then
+    repair_absent "$sname"
+    return
+  fi
+  repair_update_branch "$sname" "$fkind"
+}
+
+repair_update_branch() {
+  rname=$1
+  rkind=$2
+  rrepo="$RUN/$rname/repair-repo"
+  if ! { copy_pool "$rrepo" && git_in "$rrepo" checkout -q -b work pr1; }; then
+    record "$rname" repair fail 'could not prepare the scratch repository'
+    return
+  fi
+  git_in "$rrepo" merge --no-edit adv-base-1 >"$LOGS/$rname.repair-update.out" 2>&1
+  if ! repair_merge "$rrepo" "$rname"; then
+    record "$rname" repair fail 'the update-branch repair step failed'
+    return
+  fi
+  git_in "$rrepo" checkout -q -B trunk adv-base-1 || return
+  if ! final_merge "$rrepo" "$rkind" work "$rname"; then
+    record "$rname" repair fail "the $rkind merge after the repaired update commit did not complete cleanly"
+    return
+  fi
+  if verify_clone "$rrepo" "$rname" trunk 2; then
+    record "$rname" repair pass "$DETAIL"
+  else
+    record "$rname" repair fail "$DETAIL"
+  fi
+}
+
+stage_rebase_merge() {
+  sname=rebase-merge
+  srepo="$RUN/$sname/repo"
+  if ! { copy_pool "$srepo" && git_in "$srepo" checkout -q -b pr pr3; }; then
+    record $sname precondition fail 'could not prepare the scratch repository'
+    return
+  fi
+  git_in "$srepo" rebase adv-base-1 >"$LOGS/$sname.rebase.out" 2>&1
+  mrc=$?
+  if [ "$mrc" -eq 0 ] || ! check_head_unmerged "$srepo" REBASE_HEAD; then
+    record $sname precondition fail "the first replay did not stop on $HEAD_PATH (exit $mrc) ${DETAIL:-}"
+    return
+  fi
+  first_detail=$DETAIL
+  observe_conflict_store "$srepo" REBASE_HEAD $sname
+  stops=1
+  while rebase_in_progress "$srepo" && [ "$stops" -lt 12 ]; do
+    resolve_all_ours "$srepo"
+    git_in "$srepo" rebase --continue >>"$LOGS/$sname.rebase.out" 2>&1
+    if rebase_in_progress "$srepo" && [ -n "$(unmerged_paths "$srepo")" ]; then
+      stops=$((stops + 1))
+    fi
+  done
+  if rebase_in_progress "$srepo"; then
+    record $sname precondition fail 'the placeholder-resolved rebase did not finish'
+    return
+  fi
+  REBASE_STOPS=$stops
+  record $sname precondition pass "rebasing a 3-commit spec PR onto a moved base stopped on $HEAD_PATH $stops time(s), with placeholder resolutions (checkout --ours) between stops; first stop: $first_detail"
+  if [ "$REPAIR_OK" -eq 0 ]; then
+    repair_absent $sname
+    return
+  fi
+  repair_rebase_merge
+}
+
+repair_rebase_merge() {
+  rrepo="$RUN/rebase-merge/repair-repo"
+  if ! { copy_pool "$rrepo" && git_in "$rrepo" checkout -q -b pr pr3; }; then
+    record rebase-merge repair fail 'could not prepare the scratch repository'
+    return
+  fi
+  git_in "$rrepo" rebase adv-base-1 >"$LOGS/rebase-merge.repair-rebase.out" 2>&1
+  if repair_rebase "$rrepo" rebase-merge && verify_clone "$rrepo" rebase-merge pr 2; then
+    REBASE_OUTCOME=SUPPORTED
+    record rebase-merge repair pass "SUPPORTED: $DETAIL after $REBASE_STOPS repaired stops"
+  else
+    REBASE_OUTCOME=OFF
+    record rebase-merge repair pass "OFF: a rebase merge does not carry the PR merge snapshot (${DETAIL:-repair refused}); C-27 documents turning rebase merging off"
+  fi
+}
+
+stage_renames_off_control() {
+  sname=merge-renames-off-control
+  srepo="$RUN/$sname/repo"
+  if ! { copy_pool "$srepo" && git_in "$srepo" checkout -q -b ours adv-base-1; }; then
+    record $sname precondition fail 'could not prepare the scratch repository'
+    return
+  fi
+  "$GIT" -C "$srepo" -c commit.gpgsign=false -c merge.renames=false merge --no-edit pr1 >"$LOGS/$sname.merge.out" 2>&1
+  crc=$?
+  unmerged=$(unmerged_paths "$srepo")
+  if [ "$crc" -ne 0 ] && [ "$unmerged" = "$HEAD_PATH" ] && check_head_unmerged "$srepo" MERGE_HEAD && snapshot_readable "$srepo" "$theirs"; then
+    RENAMES_OFF_CONTROL=1
+    record $sname precondition pass 'with merge.renames=false only HEAD is unmerged, both packs are intact and theirs snapshot is readable in the conflicted tree'
+  else
+    RENAMES_OFF_CONTROL=0
+    record $sname precondition fail "with merge.renames=false the merge did not leave exactly HEAD unmerged with a readable theirs snapshot (exit $crc, unmerged=[$(printf '%s' "$unmerged" | tr '\n' ' ')])"
+  fi
+}
+
+stage_staging() {
+  sname=staging
+  crepo="$RUN/$sname/control"
+  orepo="$RUN/$sname/omitted"
+  if ! { copy_pool "$crepo" && git_in "$crepo" checkout -q -b trunk base-tip && spec_change "$crepo" base s1 && commit_all "$crepo" 'spec: base s1, store staged'; }; then
+    record $sname precondition fail 'could not land the control spec change'
+    return
+  fi
+  if ! { copy_pool "$orepo" && git_in "$orepo" checkout -q -b trunk base-tip && spec_change "$orepo" base s1; }; then
+    record $sname precondition fail 'could not land the omission spec change'
+    return
+  fi
+  if ! { git_in "$orepo" add "$HEAD_PATH" crates && git_in "$orepo" commit -q -m 'spec: base s1, pack not staged'; }; then
+    record $sname precondition fail 'could not commit the omission'
+    return
+  fi
+  if ! { clone_of "$crepo" staging-control trunk && control_dir=$CLONE_DIR && clone_of "$orepo" staging-omitted trunk && omitted_dir=$CLONE_DIR; }; then
+    record $sname precondition fail 'could not clone the control or the omission'
+    return
+  fi
+  napl_in "$control_dir" fsck >"$LOGS/staging.control-fsck.out" 2>&1
+  control_fsck=$?
+  snapshot_readable "$control_dir" "$(cat "$control_dir/$HEAD_PATH")"
+  control_show=$?
+  snapshot_readable "$omitted_dir" "$(cat "$omitted_dir/$HEAD_PATH")"
+  omitted_show=$?
+  napl_in "$omitted_dir" fsck >"$LOGS/staging.omitted-fsck.out" 2>&1
+  omitted_fsck=$?
+  if [ "$control_fsck" -eq 0 ] && [ "$control_show" -eq 0 ] && [ "$omitted_show" -ne 0 ]; then
+    record $sname precondition pass "complete commit: fsck exit 0 and HEAD resolves; pack not staged: HEAD names a snapshot that the fresh clone lacks"
+  else
+    record $sname precondition fail "control fsck=$control_fsck headResolves=$((1 - control_show)), omission headResolves=$((1 - omitted_show))"
+    return
+  fi
+  if [ "$omitted_fsck" -eq 0 ]; then
+    FSCK_DETECTS_OMISSION=0
+    printf 'observation=fsck-blind-to-missing-head stage=%s detail=%s\n' "$sname" 'napl fsck exits 0 on a fresh clone whose HEAD names an absent snapshot, so ADR-21 layer (c) cannot rely on fsck as it stands'
+  else
+    FSCK_DETECTS_OMISSION=1
+  fi
+  if [ "$REPAIR_OK" -eq 0 ] || [ "$PRECOMMIT_OK" -eq 0 ]; then
+    record $sname repair cannot-decide "sut-absent: layers (a) merge --repair-head output, (b) napl precommit, (c) fsck on the repaired PR head need commands absent at this revision (repair=$REPAIR_OK precommit=$PRECOMMIT_OK)"
+    return
+  fi
+  repair_staging
+}
+
+repair_staging() {
+  caught_a=0
+  caught_b=0
+  caught_c=0
+  runs=20
+  i=1
+  while [ "$i" -le "$runs" ]; do
+    rrepo="$RUN/staging/repair-$i"
+    if ! { copy_pool "$rrepo" && git_in "$rrepo" checkout -q -b ours adv-base-1; }; then
+      break
+    fi
+    git_in "$rrepo" merge --no-edit pr1 >"$LOGS/staging.repair-$i.merge.out" 2>&1
+    theirs=$(git_in "$rrepo" show "MERGE_HEAD:$HEAD_PATH")
+    napl_in "$rrepo" merge --repair-head --theirs "$theirs" >"$LOGS/staging.repair-$i.out" 2>&1 || break
+    if grep -q '\.napl/store' "$LOGS/staging.repair-$i.out"; then
+      caught_a=$((caught_a + 1))
+    fi
+    git_in "$rrepo" add "$HEAD_PATH"
+    if ! git_in "$rrepo" ls-files --cached .napl/store | napl_in "$rrepo" precommit >"$LOGS/staging.repair-$i.precommit.out" 2>&1; then
+      caught_b=$((caught_b + 1))
+    fi
+    git_in "$rrepo" commit -q --no-edit
+    clone_of "$rrepo" "staging-repair-$i" ours || break
+    if ! napl_in "$CLONE_DIR" fsck >"$LOGS/staging.repair-$i.fsck.out" 2>&1; then
+      caught_c=$((caught_c + 1))
+    fi
+    i=$((i + 1))
+  done
+  if [ "$caught_a" -eq "$runs" ] && [ "$caught_b" -eq "$runs" ] && [ "$caught_c" -eq "$runs" ]; then
+    record staging repair pass "all three layers caught the omission in $runs of $runs runs"
+  else
+    record staging repair fail "layers caught the omission (a=$caught_a b=$caught_b c=$caught_c of $runs)"
+  fi
+}
+
+shape_op_name() {
+  case $1 in
+    0) printf 'merge' ;;
+    1) printf 'rebase' ;;
+    2) printf 'cherry-pick' ;;
+    3) printf 'squash' ;;
+    *) printf 'no-ff' ;;
+  esac
+}
+
+shape_finish() {
+  fsop=$1
+  frepo=$2
+  ftag=$3
+  fadv=$4
+  if [ "$REPAIR_OK" -eq 0 ]; then
+    case $fsop in
+      0 | 1 | 2) return 0 ;;
+      3) simulate_update_commit "$frepo" "$fadv" && git_in "$frepo" checkout -q -B trunk "$fadv" && final_merge "$frepo" squash work "$ftag" ;;
+      *) simulate_update_commit "$frepo" "$fadv" && git_in "$frepo" checkout -q -B trunk "$fadv" && final_merge "$frepo" no-ff work "$ftag" ;;
+    esac
+    return
+  fi
+  case $fsop in
+    0) repair_merge "$frepo" "$ftag" && verify_clone "$frepo" "$ftag" trunk 2 ;;
+    1) repair_rebase "$frepo" "$ftag" && verify_clone "$frepo" "$ftag" work 2 ;;
+    2) repair_cherry_pick "$frepo" "$ftag" && verify_clone "$frepo" "$ftag" trunk 2 ;;
+    3) repair_merge "$frepo" "$ftag" && git_in "$frepo" checkout -q -B trunk "$fadv" && final_merge "$frepo" squash work "$ftag" && verify_clone "$frepo" "$ftag" trunk 2 ;;
+    *) repair_merge "$frepo" "$ftag" && git_in "$frepo" checkout -q -B trunk "$fadv" && final_merge "$frepo" no-ff work "$ftag" && verify_clone "$frepo" "$ftag" trunk 2 ;;
+  esac
+}
+
+run_shape() {
+  sidx=$1
+  rand_pick 5
+  sop=$RAND_PICK
+  rand_pick 3
+  sadv=$RAND_PICK
+  rand_pick 3
+  scommits=$((RAND_PICK + 1))
+  rand_pick 100
+  if [ "$RAND_PICK" -lt 15 ]; then
+    ssame=1
+  else
+    ssame=0
+  fi
+  opname=$(shape_op_name "$sop")
+  srepo="$RUN/shapes/s$sidx"
+  desc="shape=$sidx op=$opname advances=$sadv prCommits=$scommits sameModule=$ssame"
+  if [ "$sadv" -eq 0 ]; then
+    adv=base-tip
+  elif [ "$ssame" -eq 1 ]; then
+    adv=adv-other-$sadv
+  else
+    adv=adv-base-$sadv
+  fi
+  if [ "$sadv" -ge 1 ]; then
+    want_stop=1
+  else
+    want_stop=0
+  fi
+  copy_pool "$srepo" || return 1
+  case $sop in
+    0)
+      git_in "$srepo" checkout -q -b trunk "$adv" || return 1
+      git_in "$srepo" merge --no-edit "pr$scommits" >"$LOGS/shape-$sidx.out" 2>&1
+      orc=$?
+      ptr=MERGE_HEAD
+      ;;
+    1)
+      git_in "$srepo" checkout -q -b work "pr$scommits" || return 1
+      git_in "$srepo" rebase "$adv" >"$LOGS/shape-$sidx.out" 2>&1
+      orc=$?
+      ptr=REBASE_HEAD
+      ;;
+    2)
+      git_in "$srepo" checkout -q -b trunk "$adv" || return 1
+      git_in "$srepo" cherry-pick pr1 >"$LOGS/shape-$sidx.out" 2>&1
+      orc=$?
+      ptr=CHERRY_PICK_HEAD
+      ;;
+    *)
+      git_in "$srepo" checkout -q -b work "pr$scommits" || return 1
+      git_in "$srepo" merge --no-edit "$adv" >"$LOGS/shape-$sidx.out" 2>&1
+      orc=$?
+      ptr=MERGE_HEAD
+      ;;
+  esac
+  observed=match
+  if [ "$want_stop" -eq 1 ]; then
+    if [ "$orc" -ne 0 ] && check_head_unmerged "$srepo" "$ptr"; then
+      observe_conflict_store "$srepo" "$ptr" "shape-$sidx" >/dev/null
+    else
+      observed="mismatch: exit $orc ${DETAIL:-}"
+    fi
+  elif [ "$orc" -ne 0 ] || ! check_clean_state "$srepo"; then
+    observed="mismatch: exit $orc, expected a clean outcome"
+  fi
+  if [ "$ssame" -eq 1 ]; then
+    SHAPES_CONFLICT=$((SHAPES_CONFLICT + 1))
+  else
+    SHAPES_CLEAN=$((SHAPES_CLEAN + 1))
+  fi
+  shape_end_ok=0
+  if [ "$observed" = match ]; then
+    SHAPES_MATCH=$((SHAPES_MATCH + 1))
+    if [ "$want_stop" -eq 0 ] || [ "$ssame" -eq 1 ]; then
+      shape_end_ok=1
+    elif shape_finish "$sop" "$srepo" "shape$sidx" "$adv"; then
+      shape_end_ok=1
+    elif [ "$REPAIR_OK" -eq 0 ]; then
+      observed="mismatch: the $opname step did not complete after the simulated update commit"
+      SHAPES_MATCH=$((SHAPES_MATCH - 1))
+    fi
+  fi
+  if [ "$shape_end_ok" -eq 1 ] && [ "$REPAIR_OK" -eq 1 ]; then
+    SHAPES_END_OK=$((SHAPES_END_OK + 1))
+  fi
+  printf '%s\tstop=%s\t%s\tendOk=%s\n' "$desc" "$want_stop" "$observed" "$shape_end_ok" >>"$LOGS/shapes.tsv"
+}
+
+stage_shapes() {
+  : >"$LOGS/shapes.tsv"
+  idx=1
+  while [ "$idx" -le "$CASES" ]; do
+    run_shape "$idx" || printf 'shape=%s\tfail\tsetup\n' "$idx" >>"$LOGS/shapes.tsv"
+    idx=$((idx + 1))
+  done
+  if [ "$SHAPES_MATCH" -eq "$CASES" ]; then
+    record shapes precondition pass "$SHAPES_MATCH of $CASES random spec-PR shapes behaved as predicted at the git level (seed $SEED, $SHAPES_CLEAN with disjoint modules, $SHAPES_CONFLICT with a same-module code conflict)"
+  else
+    record shapes precondition fail "$SHAPES_MATCH of $CASES shapes behaved as predicted, see $LOGS/shapes.tsv"
+    return
+  fi
+  if [ "$REPAIR_OK" -eq 0 ]; then
+    repair_absent shapes
+    return
+  fi
+  need=$(((CASES * 92 + 99) / 100))
+  if [ "$SHAPES_END_OK" -ge "$need" ]; then
+    record shapes repair pass "$SHAPES_END_OK of $CASES shapes ended clean after the update-branch step (need $need)"
+  else
+    record shapes repair fail "$SHAPES_END_OK of $CASES shapes ended clean after the update-branch step (need $need)"
+  fi
+}
+
+resolve_rev() {
+  if [ -n "$NAPL_REV_ARG" ]; then
+    printf '%s' "$NAPL_REV_ARG"
+    return
+  fi
+  suffix=${NAPL##*/napl-}
+  if [ "$suffix" != "$NAPL" ] && printf '%s' "$suffix" | grep -Eq '^[0-9a-f]{7,40}$'; then
+    full=$("$GIT" -C "$ROOT" rev-parse --verify --quiet "$suffix^{commit}" 2>/dev/null)
+    printf '%s' "${full:-$suffix}"
+  fi
+}
+
+emit_summary() {
+  esstatus=$1
+  esreason=$2
+  escode=$3
+  rev=$(resolve_rev)
+  if [ -n "$rev" ]; then
+    revjson="\"$(json_str "$rev")\""
+  else
+    revjson=null
+  fi
+  if [ -n "$esreason" ]; then
+    reasonjson="\"$(json_str "$esreason")\""
+  else
+    reasonjson=null
+  fi
+  need=$(((CASES * 92 + 99) / 100))
+  printf '{"v":1,"rig":"V-14","status":"%s","reason":%s,"metrics":{"preconditionPass":%s,"preconditionFail":%s,"preconditionCannotDecide":%s,"repairPass":%s,"repairFail":%s,"repairCannotDecide":%s,"goldenCases":%s,"goldenValid":%s,"shapes":%s,"shapesAsPredicted":%s,"shapesEndedClean":%s,"rebaseMergeStops":%s,"conflictRunsObserved":%s,"conflictRunsWithPackPathsUnmerged":%s,"conflictRunsWithMangledPacks":%s,"conflictRunsTheirsSnapshotUnreadable":%s,"mergeRenamesOffKeepsPacksIntact":%s,"fsckDetectsOmittedHead":%s,"repairSupported":%s,"precommitSupported":%s},"thresholds":{"goldenCases":40,"shapesAsPredictedMin":%s,"repairedShapesCleanMinPercent":92,"stagingLayers":3,"stagingRuns":20,"corruptStoresMax":0,"rebaseMergeRecorded":"SUPPORTED|OFF"},"sut":{"bin":"%s","rev":%s},"seed":%s}\n' \
+    "$esstatus" "$reasonjson" \
+    "$(count_parts precondition pass)" "$(count_parts precondition fail)" "$(count_parts precondition cannot-decide)" \
+    "$(count_parts repair pass)" "$(count_parts repair fail)" "$(count_parts repair cannot-decide)" \
+    "$GOLDEN_TOTAL" "$GOLDEN_VALID" "$CASES" "$SHAPES_MATCH" "$SHAPES_END_OK" "$REBASE_STOPS" "$OBS_RUNS" "$OBS_PACK_CONFLICTS" "$OBS_MANGLED" "$OBS_THEIRS_UNREADABLE" "$RENAMES_OFF_CONTROL" "$FSCK_DETECTS_OMISSION" "$REPAIR_OK" "$PRECOMMIT_OK" \
+    "$need" "$(json_str "$NAPL")" "$revjson" "$SEED"
+  exit "$escode"
+}
+
+main() {
+  if [ -e "$RUN" ] && [ ! -f "$RUN/.git-merge-rig" ]; then
+    usage_error "refusing to clear $RUN: it is not a directory this rig created"
+  fi
+  rm -rf "$RUN"
+  mkdir -p "$LOGS" "$RUN/cand" "$RUN/clones" || usage_error "cannot create $RUN"
+  : >"$RUN/.git-merge-rig"
+  : >"$STAGES"
+  detect_suts
+  printf 'git=%s\n' "$("$GIT" --version)"
+  printf 'napl=%s repair-head=%s precommit=%s\n' "$NAPL" "$REPAIR_OK" "$PRECOMMIT_OK"
+  printf 'work=%s seed=%s cases=%s merge-renames=%s\n' "$RUN" "$SEED" "$CASES" "$MERGE_RENAMES"
+  if ! build_pool; then
+    record pool precondition cannot-decide "infra: could not build the scratch repository with this napl binary, see $LOGS/add.out and $LOGS/commit.out"
+    emit_summary cannot-decide 'infra:pool' 3
+  fi
+  stage_golden
+  stage_merge
+  stage_binary_control
+  stage_rebase
+  stage_cherry_pick
+  stage_update_branch update-squash squash
+  stage_update_branch update-noff no-ff
+  stage_rebase_merge
+  if [ "$MERGE_RENAMES" = default ]; then
+    stage_renames_off_control
+  fi
+  stage_staging
+  stage_shapes
+  printf 'rebase-merge=%s\n' "$REBASE_OUTCOME"
+  failed=$(awk -F'\t' '$3 == "fail" { print $1 ":" $2; exit }' "$STAGES")
+  if [ -n "$failed" ]; then
+    emit_summary fail "failed:$failed" 1
+  fi
+  undecided=$(awk -F'\t' '$3 == "cannot-decide" { print $4; exit }' "$STAGES")
+  if [ -n "$undecided" ]; then
+    case $undecided in
+      tool-absent:*) emit_summary cannot-decide "$undecided" 3 ;;
+      *) emit_summary cannot-decide sut-absent 3 ;;
+    esac
+  fi
+  emit_summary pass "" 0
+}
+
+main

@@ -54,8 +54,8 @@ it down; forgetting to is harmless.
 :::
 
 :::example{lang="cli" name="two sessions, one sidecar"}
-napl agent -- claude
-napl agent -- aider
+./target/release/napl agent -- claude
+./target/release/napl agent -- aider
 :::
 
 :::note

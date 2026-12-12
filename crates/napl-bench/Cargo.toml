@@ -1,0 +1,17 @@
+[package]
+name = "napl-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "napl-bench"
+path = "src/main.rs"
+
+[dependencies]
+napl-store = { path = "../napl-store" }
+serde_json = "1"
+sha2 = "0.10"
+
+[lints]
+workspace = true

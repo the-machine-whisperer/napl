@@ -1,0 +1,14 @@
+{
+  "session_id": "sess-3f9a",
+  "timestamp": "2026-12-12T09:15:00.000Z",
+  "cwd": "/home/dev/project",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "npm test"
+  },
+  "tool_result": {
+    "result_type": "success",
+    "text_result_for_llm": "Tests: 14 passed, 14 total"
+  }
+}

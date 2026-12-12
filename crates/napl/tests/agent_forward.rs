@@ -4,6 +4,11 @@
 //! process, so an in-process driver could not observe it. The binary is copied
 //! into a scratch directory first, which makes the sibling of the running
 //! executable a location the test owns.
+//!
+//! The verb exists only in a build with the `agent` cargo feature, so the whole
+//! file compiles to nothing without it.
+
+#![cfg(feature = "agent")]
 
 mod common;
 

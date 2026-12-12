@@ -1,0 +1,13 @@
+{
+  "conversation_id": "conv-5d1b7a",
+  "generation_id": "gen-91c2e0",
+  "model": "default",
+  "hook_event_name": "beforeShellExecution",
+  "cursor_version": "2.4.0",
+  "workspace_roots": ["/home/dev/project"],
+  "user_email": null,
+  "transcript_path": "/home/dev/.cursor/projects/project/agent-transcripts/conv-5d1b7a.jsonl",
+  "command": "git commit -m \"retry\"",
+  "cwd": "/home/dev/project",
+  "sandbox": false
+}

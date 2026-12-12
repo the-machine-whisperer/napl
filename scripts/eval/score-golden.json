@@ -1,0 +1,1319 @@
+{
+  "v": 1,
+  "source": "plan/02-technical-plan.md section 4.5 and S-06",
+  "kappa": {
+    "p_o": 0.85,
+    "p_e": 0.5,
+    "claim": 0.6,
+    "z": 1.28,
+    "cases": [
+      {
+        "n": 54,
+        "se": "0.097",
+        "floor": "0.48"
+      },
+      {
+        "n": 300,
+        "se": "0.041",
+        "floor": "0.55"
+      }
+    ],
+    "tables": [
+      {
+        "counts": [
+          [20, 5],
+          [10, 15]
+        ],
+        "kappa": "0.400",
+        "p_o": "0.700",
+        "p_e": "0.500",
+        "se": "0.130"
+      }
+    ]
+  },
+  "t": {
+    "q": 0.9,
+    "cases": [
+      {
+        "df": 1,
+        "q": "3.0777"
+      },
+      {
+        "df": 2,
+        "q": "1.8856"
+      },
+      {
+        "df": 3,
+        "q": "1.6377"
+      },
+      {
+        "df": 4,
+        "q": "1.5332"
+      },
+      {
+        "df": 5,
+        "q": "1.4759"
+      },
+      {
+        "df": 10,
+        "q": "1.3722"
+      },
+      {
+        "df": 19,
+        "q": "1.3277"
+      },
+      {
+        "df": 29,
+        "q": "1.3114"
+      },
+      {
+        "df": 53,
+        "q": "1.2977"
+      },
+      {
+        "df": 119,
+        "q": "1.2887"
+      },
+      {
+        "df": 299,
+        "q": "1.2844"
+      }
+    ]
+  },
+  "means": [
+    {
+      "id": "S-01.c.mean",
+      "label": "S-01 (c) fidelity mean",
+      "scale": "linear",
+      "claim": 4.0,
+      "n": 54,
+      "planner_s": 0.9,
+      "bad": 3.5,
+      "severe": 3.5,
+      "needs_kappa": true,
+      "expect": {
+        "threshold": "3.84",
+        "ff": "10",
+        "fp": "0.3"
+      }
+    },
+    {
+      "id": "G-09.2.mean",
+      "label": "G-09.2 (SC-02) fidelity mean",
+      "scale": "linear",
+      "claim": 4.0,
+      "n": 300,
+      "planner_s": 0.9,
+      "bad": 3.5,
+      "severe": null,
+      "needs_kappa": true,
+      "expect": {
+        "threshold": "3.93",
+        "ff": "10",
+        "fp": "0.0"
+      }
+    },
+    {
+      "id": "G-05.3",
+      "label": "G-05.3 onboarding dry run (SC-10), minutes",
+      "scale": "log",
+      "claim": 10.0,
+      "n": 5,
+      "planner_s": 0.5,
+      "bad": 15.0,
+      "severe": null,
+      "needs_kappa": false,
+      "expect": {
+        "threshold": "14.1",
+        "ff": "10",
+        "fp": "39.0"
+      }
+    },
+    {
+      "id": "G-09.10",
+      "label": "G-09.10 onboarding (SC-10), minutes",
+      "scale": "log",
+      "claim": 10.0,
+      "n": 20,
+      "planner_s": 0.5,
+      "bad": 15.0,
+      "severe": null,
+      "needs_kappa": false,
+      "expect": {
+        "threshold": "11.6",
+        "ff": "10",
+        "fp": "1.1"
+      }
+    },
+    {
+      "id": "G-09.8.time",
+      "label": "G-09.8 (SC-08) why-trace time, seconds",
+      "scale": "log",
+      "claim": 30.0,
+      "n": 120,
+      "planner_s": 0.5,
+      "bad": 45.0,
+      "severe": null,
+      "needs_kappa": false,
+      "expect": {
+        "threshold": "31.8",
+        "ff": "10",
+        "fp": "0.0"
+      }
+    }
+  ],
+  "criteria": [
+    {
+      "id": "S-01.a",
+      "label": "S-01 (a) compliance",
+      "kind": "count",
+      "n": 54,
+      "p_t": 0.9,
+      "p_bad": 0.7,
+      "alpha": 0.1,
+      "severe": 41,
+      "below_k": "remedial",
+      "expect": {
+        "k": 46,
+        "k_pct": "85.2",
+        "ff": "8.6",
+        "fp": "0.8",
+        "ffr": "0.80",
+        "fpr": "1.0",
+        "severe": 41,
+        "as_written_k": 49,
+        "as_written_n": 54,
+        "as_written_ff": "45.7"
+      }
+    },
+    {
+      "id": "S-01.b",
+      "label": "S-01 (b) validity",
+      "kind": "count",
+      "n": 54,
+      "p_t": 0.9,
+      "p_bad": 0.7,
+      "alpha": 0.1,
+      "severe": 38,
+      "below_k": "remedial",
+      "expect": {
+        "k": 46,
+        "k_pct": "85.2",
+        "ff": "8.6",
+        "fp": "0.8",
+        "ffr": "0.74",
+        "fpr": "1.2",
+        "severe": 38,
+        "as_written_k": 49,
+        "as_written_n": 54,
+        "as_written_ff": "45.7"
+      }
+    },
+    {
+      "id": "S-01.c.share",
+      "label": "S-01 (c) share rated 4+ by both raters",
+      "kind": "count",
+      "n": 54,
+      "p_t": 0.8,
+      "p_bad": 0.6,
+      "alpha": 0.1,
+      "severe": 33,
+      "below_k": "remedial",
+      "expect": {
+        "k": 39,
+        "k_pct": "72.2",
+        "ff": "6.0",
+        "fp": "4.3",
+        "ffr": "0.39",
+        "fpr": "6.2",
+        "severe": 33,
+        "as_written_k": 44,
+        "as_written_n": 54,
+        "as_written_ff": "52.7"
+      },
+      "ratings_min": 4,
+      "needs_kappa": true
+    },
+    {
+      "id": "S-01.d.agree",
+      "label": "S-01 (d) disposition agrees with the label",
+      "kind": "count",
+      "n": 90,
+      "p_t": 0.8,
+      "p_bad": 0.6,
+      "alpha": 0.1,
+      "severe": 59,
+      "below_k": "remedial",
+      "expect": {
+        "k": 67,
+        "k_pct": "74.4",
+        "ff": "7.7",
+        "fp": "0.3",
+        "ffr": "0.63",
+        "fpr": "0.3",
+        "severe": 59,
+        "as_written_k": 72,
+        "as_written_n": 90,
+        "as_written_ff": "43.7"
+      }
+    },
+    {
+      "id": "S-01.d.transient",
+      "label": "S-01 (d) transient prompts not amended",
+      "kind": "count",
+      "n": 27,
+      "p_t": 0.9,
+      "p_bad": 0.7,
+      "alpha": 0.1,
+      "severe": 19,
+      "below_k": "remedial",
+      "expect": {
+        "k": 22,
+        "k_pct": "81.5",
+        "ff": "4.7",
+        "fp": "13.6",
+        "ffr": "0.30",
+        "fpr": "19.6",
+        "severe": 19,
+        "as_written_k": 25,
+        "as_written_n": 27,
+        "as_written_ff": "51.5"
+      }
+    },
+    {
+      "id": "S-01.e",
+      "label": "S-01 (e) proposals without contradiction",
+      "kind": "count",
+      "n": 54,
+      "p_t": 0.95,
+      "p_bad": 0.85,
+      "alpha": 0.1,
+      "severe": 46,
+      "below_k": "remedial",
+      "expect": {
+        "k": 49,
+        "k_pct": "90.7",
+        "ff": "5.2",
+        "fp": "16.0",
+        "ffr": "0.40",
+        "fpr": "22.7",
+        "severe": 46,
+        "as_written_k": 52,
+        "as_written_n": 54,
+        "as_written_ff": "51.1"
+      }
+    },
+    {
+      "id": "S-01.f",
+      "label": "S-01 (f) events at or under 4,000 tokens (sign test)",
+      "kind": "count",
+      "n": 90,
+      "p_t": 0.5,
+      "p_bad": 0.3,
+      "alpha": 0.1,
+      "severe": 32,
+      "below_k": "remedial",
+      "expect": {
+        "k": 39,
+        "k_pct": "43.3",
+        "ff": "8.5",
+        "fp": "0.5",
+        "ffr": "0.92",
+        "fpr": "0.6",
+        "severe": 32,
+        "as_written_k": 45,
+        "as_written_n": 90,
+        "as_written_ff": "45.8"
+      }
+    },
+    {
+      "id": "S-02.capture",
+      "label": "S-02 capture (SC-13)",
+      "kind": "count",
+      "n": 500,
+      "p_t": 0.98,
+      "p_bad": 0.93,
+      "alpha": 0.1,
+      "severe": 450,
+      "below_k": "remedial",
+      "expect": {
+        "k": 486,
+        "k_pct": "97.2",
+        "ff": "8.1",
+        "fp": "0.0",
+        "ffr": "0.66",
+        "fpr": "0.0",
+        "severe": 450,
+        "as_written_k": 490,
+        "as_written_n": 500,
+        "as_written_ff": "41.7"
+      }
+    },
+    {
+      "id": "S-02.dispositions",
+      "label": "S-02 dispositions (SC-03)",
+      "kind": "count",
+      "n": 500,
+      "p_t": 0.95,
+      "p_bad": 0.85,
+      "alpha": 0.1,
+      "severe": 425,
+      "below_k": "remedial",
+      "expect": {
+        "k": 469,
+        "k_pct": "93.8",
+        "ff": "9.4",
+        "fp": "0.0",
+        "ffr": "0.89",
+        "fpr": "0.0",
+        "severe": 425,
+        "as_written_k": 475,
+        "as_written_n": 500,
+        "as_written_ff": "44.7"
+      }
+    },
+    {
+      "id": "S-04.local",
+      "label": "S-04 forge simulations, local",
+      "kind": "count",
+      "n": 100,
+      "p_t": 0.95,
+      "p_bad": 0.8,
+      "alpha": 0.1,
+      "severe": 80,
+      "below_k": "remedial",
+      "expect": {
+        "k": 92,
+        "k_pct": "92.0",
+        "ff": "6.3",
+        "fp": "0.1",
+        "ffr": "0.40",
+        "fpr": "0.1",
+        "severe": 80,
+        "as_written_k": 95,
+        "as_written_n": 100,
+        "as_written_ff": "38.4"
+      }
+    },
+    {
+      "id": "S-04.sandbox",
+      "label": "S-04 forge simulations, sandbox repository",
+      "kind": "count",
+      "n": 40,
+      "p_t": 0.95,
+      "p_bad": 0.8,
+      "alpha": 0.1,
+      "severe": 32,
+      "below_k": "remedial",
+      "expect": {
+        "k": 36,
+        "k_pct": "90.0",
+        "ff": "4.8",
+        "fp": "7.6",
+        "ffr": "0.24",
+        "fpr": "11.5",
+        "severe": 32,
+        "as_written_k": 38,
+        "as_written_n": 40,
+        "as_written_ff": "32.3"
+      }
+    },
+    {
+      "id": "S-04.preview",
+      "label": "S-04 preview agreement",
+      "kind": "count",
+      "n": 100,
+      "p_t": 0.95,
+      "p_bad": 0.85,
+      "alpha": 0.1,
+      "severe": 85,
+      "below_k": "remedial",
+      "expect": {
+        "k": 92,
+        "k_pct": "92.0",
+        "ff": "6.3",
+        "fp": "2.7",
+        "ffr": "0.40",
+        "fpr": "4.2",
+        "severe": 85,
+        "as_written_k": 95,
+        "as_written_n": 100,
+        "as_written_ff": "38.4"
+      }
+    },
+    {
+      "id": "S-07.retry",
+      "label": "S-07 proposals retry converges",
+      "kind": "count",
+      "n": 200,
+      "p_t": 0.99,
+      "p_bad": 0.95,
+      "alpha": 0.1,
+      "severe": 190,
+      "below_k": "remedial",
+      "expect": {
+        "k": 196,
+        "k_pct": "98.0",
+        "ff": "5.2",
+        "fp": "2.6",
+        "ffr": "0.27",
+        "fpr": "4.1",
+        "severe": 190,
+        "as_written_k": 198,
+        "as_written_n": 200,
+        "as_written_ff": "32.3"
+      }
+    },
+    {
+      "id": "S-09.unprompted",
+      "label": "S-09 unprompted tool use (SC-04)",
+      "kind": "count",
+      "n": 30,
+      "p_t": 0.5,
+      "p_bad": 0.25,
+      "alpha": 0.1,
+      "severe": 8,
+      "below_k": "remedial",
+      "expect": {
+        "k": 11,
+        "k_pct": "36.7",
+        "ff": "4.9",
+        "fp": "10.6",
+        "ffr": "0.49",
+        "fpr": "14.6",
+        "severe": 8,
+        "as_written_k": 15,
+        "as_written_n": 30,
+        "as_written_ff": "42.8"
+      }
+    },
+    {
+      "id": "S-05.recall",
+      "label": "S-05 re-anchoring recall, single commit",
+      "kind": "count",
+      "n": 2500,
+      "p_t": 0.9,
+      "p_bad": 0.8,
+      "alpha": 0.1,
+      "severe": 2000,
+      "below_k": "remedial",
+      "expect": {
+        "k": 2231,
+        "k_pct": "89.2",
+        "ff": "9.8",
+        "fp": "0.0",
+        "ffr": "0.96",
+        "fpr": "0.0",
+        "severe": 2000,
+        "as_written_k": 2250,
+        "as_written_n": 2500,
+        "as_written_ff": "48.3"
+      }
+    },
+    {
+      "id": "S-05.precision",
+      "label": "S-05 re-anchoring precision, single commit",
+      "kind": "count",
+      "n": 2500,
+      "p_t": 0.95,
+      "p_bad": 0.9,
+      "alpha": 0.1,
+      "severe": 2250,
+      "below_k": "remedial",
+      "expect": {
+        "k": 2361,
+        "k_pct": "94.4",
+        "ff": "9.3",
+        "fp": "0.0",
+        "ffr": "0.87",
+        "fpr": "0.0",
+        "severe": 2250,
+        "as_written_k": 2375,
+        "as_written_n": 2500,
+        "as_written_ff": "47.6"
+      }
+    },
+    {
+      "id": "S-05.chains",
+      "label": "S-05 chains of 10, recall",
+      "kind": "count",
+      "n": 500,
+      "p_t": 0.85,
+      "p_bad": 0.75,
+      "alpha": 0.1,
+      "severe": 400,
+      "below_k": "remedial",
+      "expect": {
+        "k": 415,
+        "k_pct": "83.0",
+        "ff": "9.6",
+        "fp": "0.0",
+        "ffr": "1.01",
+        "fpr": "0.0",
+        "severe": 400,
+        "as_written_k": 425,
+        "as_written_n": 500,
+        "as_written_ff": "46.9"
+      }
+    },
+    {
+      "id": "S-05.formatting",
+      "label": "S-05 formatting-only commits keep claims",
+      "kind": "count",
+      "n": 500,
+      "p_t": 0.98,
+      "p_bad": 0.93,
+      "alpha": 0.1,
+      "severe": 475,
+      "below_k": "remedial",
+      "expect": {
+        "k": 486,
+        "k_pct": "97.2",
+        "ff": "8.1",
+        "fp": "0.0",
+        "ffr": "0.66",
+        "fpr": "0.0",
+        "severe": 475,
+        "as_written_k": 490,
+        "as_written_n": 500,
+        "as_written_ff": "41.7"
+      }
+    },
+    {
+      "id": "S-05.uncovered",
+      "label": "S-05 uncovered-change precision (SC-07)",
+      "kind": "count",
+      "n": 1000,
+      "p_t": 0.9,
+      "p_bad": 0.8,
+      "alpha": 0.1,
+      "severe": 850,
+      "below_k": "remedial",
+      "expect": {
+        "k": 888,
+        "k_pct": "88.8",
+        "ff": "9.5",
+        "fp": "0.0",
+        "ffr": "0.91",
+        "fpr": "0.0",
+        "severe": 850,
+        "as_written_k": 900,
+        "as_written_n": 1000,
+        "as_written_ff": "47.3"
+      }
+    },
+    {
+      "id": "G-04.2",
+      "label": "G-04.2 one nightly cell, 14 nights x 2 tasks",
+      "kind": "count",
+      "n": 28,
+      "p_t": 0.95,
+      "p_bad": 0.75,
+      "alpha": 0.1,
+      "severe": 17,
+      "below_k": "remedial",
+      "expect": {
+        "k": 25,
+        "k_pct": "89.3",
+        "ff": "4.9",
+        "fp": "5.5",
+        "ffr": "0.24",
+        "fpr": "10.6",
+        "severe": 17,
+        "as_written_k": 14,
+        "as_written_n": 14,
+        "as_written_ff": "51.2"
+      }
+    },
+    {
+      "id": "G-05.1.review",
+      "label": "G-05.1 four solo review cells, nightly pool",
+      "kind": "count",
+      "n": 112,
+      "p_t": 0.95,
+      "p_bad": 0.75,
+      "alpha": 0.045,
+      "severe": 79,
+      "below_k": "remedial",
+      "expect": {
+        "k": 102,
+        "k_pct": "91.1",
+        "ff": "2.5",
+        "fp": "0.0",
+        "ffr": "0.06",
+        "fpr": "0.0",
+        "severe": 79
+      }
+    },
+    {
+      "id": "G-05.1.auto",
+      "label": "G-05.1 four solo auto cells, weekly pool, 2 weeks",
+      "kind": "count",
+      "n": 32,
+      "p_t": 0.95,
+      "p_bad": 0.75,
+      "alpha": 0.045,
+      "severe": 23,
+      "below_k": "remedial",
+      "expect": {
+        "k": 28,
+        "k_pct": "87.5",
+        "ff": "2.0",
+        "fp": "7.0",
+        "ffr": "0.04",
+        "fpr": "11.6",
+        "severe": 23
+      }
+    },
+    {
+      "id": "G-06.5",
+      "label": "G-06.5 four team review cells, nightly pool",
+      "kind": "count",
+      "n": 112,
+      "p_t": 0.95,
+      "p_bad": 0.75,
+      "alpha": 0.1,
+      "severe": 79,
+      "below_k": "remedial",
+      "expect": {
+        "k": 103,
+        "k_pct": "92.0",
+        "ff": "5.4",
+        "fp": "0.0",
+        "ffr": "0.30",
+        "fpr": "0.0",
+        "severe": 79
+      }
+    },
+    {
+      "id": "G-09.12",
+      "label": "G-09.12 and G-09.15 gate run, 16 cells x 4 tasks",
+      "kind": "count",
+      "n": 64,
+      "p_t": 0.95,
+      "p_bad": 0.75,
+      "alpha": 0.1,
+      "severe": 45,
+      "below_k": "remedial",
+      "expect": {
+        "k": 58,
+        "k_pct": "90.6",
+        "ff": "4.0",
+        "fp": "0.1",
+        "ffr": "0.16",
+        "fpr": "0.3",
+        "severe": 45,
+        "as_written_k": 64,
+        "as_written_n": 64,
+        "as_written_ff": "96.2"
+      }
+    },
+    {
+      "id": "G-05.4",
+      "label": "G-05.4 V-19 nightly subset, 14 nights pooled",
+      "kind": "count",
+      "n": 280,
+      "p_t": 0.98,
+      "p_bad": 0.93,
+      "alpha": 0.1,
+      "severe": 252,
+      "below_k": "remedial",
+      "expect": {
+        "k": 271,
+        "k_pct": "96.8",
+        "ff": "5.7",
+        "fp": "0.5",
+        "ffr": "0.33",
+        "fpr": "1.0",
+        "severe": 252,
+        "as_written_k": 280,
+        "as_written_n": 280,
+        "as_written_ff": "99.7"
+      }
+    },
+    {
+      "id": "V-19.capture",
+      "label": "V-19 gate run (SC-13), per harness",
+      "kind": "count",
+      "n": 200,
+      "p_t": 0.98,
+      "p_bad": 0.93,
+      "alpha": 0.1,
+      "severe": 180,
+      "below_k": "remedial",
+      "expect": {
+        "k": 193,
+        "k_pct": "96.5",
+        "ff": "4.9",
+        "fp": "2.7",
+        "ffr": "0.24",
+        "fpr": "5.3",
+        "severe": 180,
+        "as_written_k": 196,
+        "as_written_n": 200,
+        "as_written_ff": "37.1"
+      }
+    },
+    {
+      "id": "V-19.dispositions",
+      "label": "V-19 gate run dispositions (SC-03), per harness",
+      "kind": "count",
+      "n": 200,
+      "p_t": 0.95,
+      "p_bad": 0.85,
+      "alpha": 0.1,
+      "severe": 170,
+      "below_k": "remedial",
+      "expect": {
+        "k": 186,
+        "k_pct": "93.0",
+        "ff": "7.8",
+        "fp": "0.0",
+        "ffr": "0.61",
+        "fpr": "0.1",
+        "severe": 170,
+        "as_written_k": 190,
+        "as_written_n": 200,
+        "as_written_ff": "41.7"
+      }
+    },
+    {
+      "id": "G-09.1.code-first",
+      "label": "G-09.1 (SC-01) replay, code-first",
+      "kind": "count",
+      "n": 36,
+      "p_t": 0.9,
+      "p_bad": 0.7,
+      "alpha": 0.1,
+      "severe": 26,
+      "below_k": "remedial",
+      "expect": {
+        "k": 30,
+        "k_pct": "83.3",
+        "ff": "6.3",
+        "fp": "5.4",
+        "ffr": "0.45",
+        "fpr": "7.6",
+        "severe": 26,
+        "as_written_k": 33,
+        "as_written_n": 36,
+        "as_written_ff": "49.1"
+      }
+    },
+    {
+      "id": "G-09.1.spec-as-source",
+      "label": "G-09.1 (SC-01) replay, spec-as-source",
+      "kind": "count",
+      "n": 18,
+      "p_t": 0.9,
+      "p_bad": 0.7,
+      "alpha": 0.1,
+      "severe": 13,
+      "below_k": "remedial",
+      "expect": {
+        "k": 15,
+        "k_pct": "83.3",
+        "ff": "9.8",
+        "fp": "16.5",
+        "ffr": "1.54",
+        "fpr": "22.5",
+        "severe": 13,
+        "as_written_k": 17,
+        "as_written_n": 18,
+        "as_written_ff": "55.0"
+      }
+    },
+    {
+      "id": "G-09.1.exports",
+      "label": "G-09.1 (SC-01) C-24 exports per harness",
+      "kind": "count",
+      "n": 300,
+      "p_t": 0.9,
+      "p_bad": 0.8,
+      "alpha": 0.1,
+      "severe": 240,
+      "below_k": "remedial",
+      "expect": {
+        "k": 263,
+        "k_pct": "87.7",
+        "ff": "7.8",
+        "fp": "0.0",
+        "ffr": "0.61",
+        "fpr": "0.0",
+        "severe": 240,
+        "as_written_k": 270,
+        "as_written_n": 300,
+        "as_written_ff": "45.2"
+      }
+    },
+    {
+      "id": "G-09.2.share",
+      "label": "G-09.2 (SC-02) share rated 4+ by both raters",
+      "kind": "count",
+      "n": 300,
+      "p_t": 0.8,
+      "p_bad": 0.65,
+      "alpha": 0.1,
+      "severe": 195,
+      "below_k": "remedial",
+      "expect": {
+        "k": 231,
+        "k_pct": "77.0",
+        "ff": "8.7",
+        "fp": "0.0",
+        "ffr": "0.76",
+        "fpr": "0.0",
+        "severe": 195,
+        "as_written_k": 240,
+        "as_written_n": 300,
+        "as_written_ff": "46.6"
+      },
+      "ratings_min": 4,
+      "needs_kappa": true
+    },
+    {
+      "id": "G-09.3",
+      "label": "G-09.3 (SC-03) dispositions per harness",
+      "kind": "count",
+      "n": 500,
+      "p_t": 0.95,
+      "p_bad": 0.85,
+      "alpha": 0.1,
+      "severe": 425,
+      "below_k": "remedial",
+      "expect": {
+        "k": 469,
+        "k_pct": "93.8",
+        "ff": "9.4",
+        "fp": "0.0",
+        "ffr": "0.89",
+        "fpr": "0.0",
+        "severe": 425,
+        "as_written_k": 475,
+        "as_written_n": 500,
+        "as_written_ff": "44.7"
+      }
+    },
+    {
+      "id": "G-09.4",
+      "label": "G-09.4 (SC-04) unprompted tool use, 30 tasks",
+      "kind": "count",
+      "n": 30,
+      "p_t": 0.5,
+      "p_bad": 0.25,
+      "alpha": 0.1,
+      "severe": 8,
+      "below_k": "remedial",
+      "expect": {
+        "k": 11,
+        "k_pct": "36.7",
+        "ff": "4.9",
+        "fp": "10.6",
+        "ffr": "0.49",
+        "fpr": "14.6",
+        "severe": 8,
+        "as_written_k": 15,
+        "as_written_n": 30,
+        "as_written_ff": "42.8"
+      }
+    },
+    {
+      "id": "G-09.5.unedited",
+      "label": "G-09.5 (SC-05) approved unedited",
+      "kind": "count",
+      "n": 300,
+      "p_t": 0.6,
+      "p_bad": 0.45,
+      "alpha": 0.1,
+      "severe": 120,
+      "below_k": "remedial",
+      "expect": {
+        "k": 169,
+        "k_pct": "56.3",
+        "ff": "8.8",
+        "fp": "0.0",
+        "ffr": "0.78",
+        "fpr": "0.0",
+        "severe": 120,
+        "as_written_k": 180,
+        "as_written_n": 300,
+        "as_written_ff": "47.5"
+      }
+    },
+    {
+      "id": "G-09.5.latency",
+      "label": "G-09.5 (SC-05) approvals at or under 30,000 ms (sign test)",
+      "kind": "count",
+      "n": 300,
+      "p_t": 0.5,
+      "p_bad": 0.35,
+      "alpha": 0.1,
+      "severe": 120,
+      "below_k": "remedial",
+      "expect": {
+        "k": 139,
+        "k_pct": "46.3",
+        "ff": "9.2",
+        "fp": "0.0",
+        "ffr": "0.87",
+        "fpr": "0.0",
+        "severe": 120,
+        "as_written_k": 150,
+        "as_written_n": 300,
+        "as_written_ff": "47.7"
+      }
+    },
+    {
+      "id": "G-09.6",
+      "label": "G-09.6 (SC-06) sessions with 0 contradictions",
+      "kind": "count",
+      "n": 50,
+      "p_t": 0.9,
+      "p_bad": 0.7,
+      "alpha": 0.1,
+      "severe": 35,
+      "below_k": "remedial",
+      "expect": {
+        "k": 42,
+        "k_pct": "84.0",
+        "ff": "5.8",
+        "fp": "1.8",
+        "ffr": "0.34",
+        "fpr": "2.8",
+        "severe": 35,
+        "as_written_k": 45,
+        "as_written_n": 50,
+        "as_written_ff": "38.4"
+      }
+    },
+    {
+      "id": "G-09.7",
+      "label": "G-09.7 (SC-07) deterministic precision",
+      "kind": "count",
+      "n": 1000,
+      "p_t": 0.9,
+      "p_bad": 0.8,
+      "alpha": 0.1,
+      "severe": 850,
+      "below_k": "remedial",
+      "expect": {
+        "k": 888,
+        "k_pct": "88.8",
+        "ff": "9.5",
+        "fp": "0.0",
+        "ffr": "0.91",
+        "fpr": "0.0",
+        "severe": 850,
+        "as_written_k": 900,
+        "as_written_n": 1000,
+        "as_written_ff": "47.3"
+      }
+    },
+    {
+      "id": "G-09.8.traces",
+      "label": "G-09.8 (SC-08) correct why-traces, 10 developers x 12 lines",
+      "kind": "count",
+      "n": 120,
+      "p_t": 0.9,
+      "p_bad": 0.75,
+      "alpha": 0.1,
+      "severe": 90,
+      "below_k": "remedial",
+      "expect": {
+        "k": 104,
+        "k_pct": "86.7",
+        "ff": "9.0",
+        "fp": "0.1",
+        "ffr": "0.81",
+        "fpr": "0.2",
+        "severe": 90,
+        "as_written_k": 108,
+        "as_written_n": 120,
+        "as_written_ff": "42.4"
+      }
+    },
+    {
+      "id": "G-09.13",
+      "label": "G-09.13 (SC-13) capture, per harness",
+      "kind": "count",
+      "n": 200,
+      "p_t": 0.98,
+      "p_bad": 0.93,
+      "alpha": 0.1,
+      "severe": 180,
+      "below_k": "remedial",
+      "expect": {
+        "k": 193,
+        "k_pct": "96.5",
+        "ff": "4.9",
+        "fp": "2.7",
+        "ffr": "0.24",
+        "fpr": "5.3",
+        "severe": 180,
+        "as_written_k": 196,
+        "as_written_n": 200,
+        "as_written_ff": "37.1"
+      }
+    },
+    {
+      "id": "G-08.1",
+      "label": "G-08.1 guide test, 8 testers per guide",
+      "kind": "count",
+      "n": 8,
+      "p_t": 0.9,
+      "p_bad": 0.5,
+      "alpha": 0.1,
+      "severe": 4,
+      "below_k": "remedial",
+      "expect": {
+        "k": 6,
+        "k_pct": "75.0",
+        "ff": "3.8",
+        "fp": "14.5",
+        "ffr": "0.19",
+        "fpr": "21.6",
+        "severe": 4,
+        "as_written_k": 3,
+        "as_written_n": 3,
+        "as_written_ff": "27.1"
+      }
+    },
+    {
+      "id": "S-06.agreement",
+      "label": "S-06 agreement with the human label (SC-07)",
+      "kind": "count",
+      "n": 100,
+      "p_t": 0.8,
+      "p_bad": 0.65,
+      "alpha": 0.1,
+      "severe": 65,
+      "below_k": "partial",
+      "expect": {
+        "k": 75,
+        "ff": "8.75",
+        "fp": "2.11"
+      }
+    },
+    {
+      "id": "S-06.precision.code-deviates",
+      "label": "S-06 precision, code-deviates",
+      "kind": "count",
+      "n": 30,
+      "p_t": 0.75,
+      "p_bad": 0.55,
+      "alpha": 0.1,
+      "severe": null,
+      "below_k": "partial",
+      "expect": {
+        "k": 19,
+        "ff": "5.07",
+        "fp": "23.3"
+      }
+    },
+    {
+      "id": "S-06.precision.spec-outdated",
+      "label": "S-06 precision, spec-outdated",
+      "kind": "count",
+      "n": 20,
+      "p_t": 0.75,
+      "p_bad": 0.55,
+      "alpha": 0.1,
+      "severe": null,
+      "below_k": "partial",
+      "expect": {
+        "k": 12,
+        "ff": "4.09",
+        "fp": "41.4"
+      }
+    },
+    {
+      "id": "S-06.recall.code-deviates",
+      "label": "S-06 recall, code-deviates",
+      "kind": "count",
+      "n": 30,
+      "p_t": 0.6,
+      "p_bad": 0.4,
+      "alpha": 0.1,
+      "severe": null,
+      "below_k": "partial",
+      "expect": {
+        "k": 15,
+        "ff": "9.71",
+        "fp": "17.5"
+      }
+    },
+    {
+      "id": "S-06.recall.spec-outdated",
+      "label": "S-06 recall, spec-outdated",
+      "kind": "count",
+      "n": 20,
+      "p_t": 0.6,
+      "p_bad": 0.4,
+      "alpha": 0.1,
+      "severe": null,
+      "below_k": "partial",
+      "expect": {
+        "k": 9,
+        "ff": "5.65",
+        "fp": "40.4"
+      }
+    },
+    {
+      "id": "S-06.unclear",
+      "label": "S-06 unclear verdicts, at most",
+      "kind": "count-upper",
+      "n": 100,
+      "p_t": 0.2,
+      "p_bad": 0.35,
+      "alpha": 0.1,
+      "severe": null,
+      "below_k": "partial",
+      "expect": {
+        "k": 25,
+        "ff": "8.75",
+        "fp": "2.11"
+      }
+    },
+    {
+      "id": "S-06.flips",
+      "label": "S-06 verdict flips over 3 runs, at most",
+      "kind": "count-upper",
+      "n": 100,
+      "p_t": 0.1,
+      "p_bad": 0.25,
+      "alpha": 0.1,
+      "severe": null,
+      "below_k": "partial",
+      "expect": {
+        "k": 14,
+        "ff": "7.26",
+        "fp": "0.54"
+      }
+    }
+  ],
+  "composites": {
+    "S-01.c": ["S-01.c.mean", "S-01.c.share"],
+    "G-09.2": ["G-09.2.mean", "G-09.2.share"]
+  },
+  "ci": {
+    "level": 0.9,
+    "cases": [
+      {
+        "x": 46,
+        "n": 54,
+        "lo": "0.7485",
+        "hi": "0.9241"
+      },
+      {
+        "x": 75,
+        "n": 100,
+        "lo": "0.6687",
+        "hi": "0.8198"
+      },
+      {
+        "x": 11,
+        "n": 30,
+        "lo": "0.2211",
+        "hi": "0.5331"
+      },
+      {
+        "x": 0,
+        "n": 10,
+        "lo": "0.0000",
+        "hi": "0.2589"
+      },
+      {
+        "x": 10,
+        "n": 10,
+        "lo": "0.7411",
+        "hi": "1.0000"
+      },
+      {
+        "x": 5,
+        "n": 20,
+        "lo": "0.1041",
+        "hi": "0.4556"
+      },
+      {
+        "x": 486,
+        "n": 500,
+        "lo": "0.9566",
+        "hi": "0.9830"
+      },
+      {
+        "x": 1,
+        "n": 2,
+        "lo": "0.0253",
+        "hi": "0.9747"
+      }
+    ]
+  },
+  "mirror": {
+    "n": 100,
+    "p": 0.05,
+    "alpha": 0.1,
+    "at_most": 8,
+    "label": "S-12 compliance, smallest k"
+  },
+  "headline": [
+    {
+      "id": "S-01.a",
+      "n": 54,
+      "k": 46
+    },
+    {
+      "id": "S-02.capture",
+      "n": 500,
+      "k": 486,
+      "ff": "8.1"
+    },
+    {
+      "id": "S-02.dispositions",
+      "n": 500,
+      "k": 469,
+      "ff": "9.4"
+    },
+    {
+      "id": "S-06.agreement",
+      "n": 100,
+      "k": 75,
+      "ff": "8.75"
+    },
+    {
+      "id": "S-07.retry",
+      "n": 200,
+      "k": 196,
+      "ff": "5.2"
+    },
+    {
+      "id": "S-05.precision",
+      "n": 2500,
+      "k": 2361
+    },
+    {
+      "id": "S-05.recall",
+      "n": 2500,
+      "k": 2231
+    },
+    {
+      "id": "S-09.unprompted",
+      "n": 30,
+      "k": 11,
+      "accepts_at_claim": "95.1"
+    },
+    {
+      "id": "S-06.unclear",
+      "n": 100,
+      "at_most": 25
+    },
+    {
+      "id": "S-06.flips",
+      "n": 100,
+      "at_most": 14
+    }
+  ],
+  "kappa_headline": {
+    "n": 54,
+    "floor": "0.48"
+  }
+}

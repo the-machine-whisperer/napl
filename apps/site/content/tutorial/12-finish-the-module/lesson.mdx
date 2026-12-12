@@ -17,6 +17,8 @@ checks:
 notes: Reading lesson. The recorded run is a fixed-order graph, insert A, run, insert B, run, sharpen, run; the optional live section runs the same prompt through the real CLI.
 ---
 
+> History: this lesson replays a recording made with the earlier `napl gen` toolchain, in which every insertion was followed by a generation run. Those runs are not current commands, so the steps below describe the recorded run, not what you type today.
+
 Everything so far has been one idea at a time. The capstone puts them together
 on a real, if small, module: `initials`, which turns a full name into its
 initials. You will finish it, and the order you do it in is the whole lesson.
@@ -46,9 +48,10 @@ ambiguity is exactly the habit the language is teaching you to drop.
 ## Running NAPL locally (optional)
 
 Once the module is finished here, you can run the same prompt through the real
-`napl` command on your own machine. Save the completed `initials.napl`, run
-`napl gen typescript` in its project, and watch the actual toolchain generate
-from the same sentences. The recording you just played is one authentic run, not
+`napl` command on your own machine. Save the completed `initials.napl` in a workspace
+you set up with `napl init`, let your coding agent write the module from it, then
+run `napl add` and `napl commit` and watch the actual toolchain verify and install
+it from the same sentences. The recording you just played is one authentic run, not
 the only possible one, so your local output may not match it byte for byte; a
 fresh run can land on different code that satisfies the same prompt just as well.
 That is the point, not a flaw: the prompt is the fixed source, and the generated
