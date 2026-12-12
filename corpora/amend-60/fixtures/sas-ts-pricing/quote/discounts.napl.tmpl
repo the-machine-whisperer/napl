@@ -1,0 +1,23 @@
+---
+module: discounts
+deps: []
+targets: [typescript]
+---
+# Discounts
+
+Discounts are expressed in basis points, so 500 means 5%.
+
+## Volume tiers
+
+An order line of 10 to 49 units earns a volume discount of 500 basis points. A line of 50 units or more earns 1000
+basis points. Fewer than 10 units earn no volume discount.
+
+## Promo codes
+
+Promo codes are matched without regard to case and after trimming spaces. The known codes are `SPRING10` (1000 basis
+points, valid until 2026-05-31) and `WELCOME5` (500 basis points, no end date). An unknown code is refused with
+`unknown-code` and an expired code with `expired-code`; a refused code never fails the quote, it only earns nothing.
+
+## Combining
+
+Discounts never stack: a line receives the larger of its volume discount and the order's promo discount.

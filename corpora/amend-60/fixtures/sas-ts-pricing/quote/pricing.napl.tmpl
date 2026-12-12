@@ -1,0 +1,24 @@
+---
+module: pricing
+deps: [discounts]
+roots: [pricing]
+targets: [typescript]
+---
+# Pricing
+
+A quote takes order lines (SKU, unit price in cents, quantity), an optional promo code and the order date.
+
+## Lines
+
+Each line's net is its unit price times its quantity, less the line's discount from `discounts`. The discount amount
+is rounded half up to whole cents per line.
+
+## Shipping
+
+Shipping is free when the discounted subtotal is at least 10000 cents. Otherwise shipping is a flat 490 cents. An
+order with no lines has no shipping and a total of zero.
+
+## Tax
+
+VAT is 2000 basis points of the discounted subtotal plus shipping, rounded half up to whole cents. The quote reports
+subtotal, discount, shipping, VAT and total separately, and the total is their sum.

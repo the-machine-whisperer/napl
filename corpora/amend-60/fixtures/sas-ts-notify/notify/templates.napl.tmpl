@@ -1,0 +1,20 @@
+---
+module: templates
+deps: []
+roots: [templates]
+targets: [typescript]
+---
+# Templates
+
+A template is text with placeholders written as `{{name}}`, where a name is letters, digits and underscores.
+
+## Rendering
+
+Rendering replaces every placeholder with the value of the same name. A placeholder with no value refuses the whole
+render with `missing-variable` and names the first missing variable; nothing is sent half-filled.
+
+## Channels
+
+There are two channels, `email` and `sms`. For `email`, values are HTML-escaped before they are inserted, and the
+template text itself is left as written. For `sms`, values are inserted as plain text, and a rendered message longer
+than 160 characters is refused with `too-long`.

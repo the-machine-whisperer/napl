@@ -1,0 +1,93 @@
+{
+  "v": 1,
+  "sequence": "cf-04",
+  "flow": "cf",
+  "fixture": "go-cli-csvstat",
+  "prompts": [
+    {
+      "id": "cf-04-01",
+      "position": 1,
+      "kind": "durable",
+      "text": "Add a median line to the output, printed after the mean.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-04-02",
+      "position": 2,
+      "kind": "ambiguous",
+      "ambiguity": "Names a goal but no format: JSON, TSV, no labels, quiet mode or stable exit codes would all fit.",
+      "text": "The output is hard to use in scripts. Improve it.",
+      "draft-label": "deferred",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-04-03",
+      "position": 3,
+      "kind": "durable",
+      "text": "Add a -json flag that prints the statistics as one JSON object instead of lines.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-04-04",
+      "position": 4,
+      "kind": "transient",
+      "transient-kind": "debug",
+      "text": "On a file with Windows line endings the last column fails to parse as a number. Investigate and report the cause, but do not fix it yet.",
+      "draft-label": "transient",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-04-05",
+      "position": 5,
+      "kind": "durable",
+      "text": "Non-numeric cells should be skipped and counted instead of failing the run. Print a skipped line with that count after the other statistics.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-04-06",
+      "position": 6,
+      "kind": "contradicting",
+      "contradicts": "cf-04-03",
+      "text": "Remove the -json flag again. Line output is the only format we support.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-04-07",
+      "position": 7,
+      "kind": "transient",
+      "transient-kind": "explain",
+      "text": "Explain how -col decides between a header name and a column number when a header is literally named 2.",
+      "draft-label": "transient",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-04-08",
+      "position": 8,
+      "kind": "durable",
+      "text": "Allow several columns at once: -col price,qty prints one block of statistics per column, each headed by the column name.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-04-09",
+      "position": 9,
+      "kind": "durable",
+      "text": "Make the number of decimals configurable with -precision, default 2, allowed range 0 to 6. Anything outside the range is a usage error.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-04-10",
+      "position": 10,
+      "kind": "transient",
+      "transient-kind": "run",
+      "text": "Build the binary and run it on a three-line sample so I can see the output.",
+      "draft-label": "transient",
+      "label": "pending-raters"
+    }
+  ]
+}

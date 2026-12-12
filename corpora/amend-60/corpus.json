@@ -1,0 +1,140 @@
+{
+  "v": 1,
+  "corpus": "amend-60",
+  "status": "draft",
+  "harnesses": ["claude-code", "codex"],
+  "flows": ["cf", "sas"],
+  "mix": {"durable": 5, "transient": 3, "contradicting": 1, "ambiguous": 1},
+  "transient-kinds": ["run", "explain", "debug"],
+  "kind-draft-labels": {
+    "durable": "amend",
+    "contradicting": "amend",
+    "transient": "transient",
+    "ambiguous": "deferred"
+  },
+  "label-vocabulary": ["amend", "transient", "deferred"],
+  "label-dispositions": {"amend": ["amended"], "transient": ["transient"], "deferred": ["deferred"]},
+  "expected": {
+    "sequences": 9,
+    "prompts": 90,
+    "cf-sequences": 6,
+    "sas-sequences": 3,
+    "amend": 54,
+    "amend-cf": 36,
+    "amend-sas": 18,
+    "transient": 27,
+    "deferred": 9,
+    "cf-fixture-mix": {
+      "typescript/web-app": 2,
+      "python/service": 1,
+      "go/cli": 1,
+      "rust/library": 1,
+      "typescript/monorepo": 1
+    },
+    "sas-fixtures": 3
+  },
+  "fixtures": [
+    {
+      "id": "ts-web-tasks",
+      "flow": "cf",
+      "language": "typescript",
+      "shape": "web-app",
+      "tool": "node",
+      "cwd": ".",
+      "test": ["node", "--experimental-strip-types", "--no-warnings", "--test", "test/*.test.ts"]
+    },
+    {
+      "id": "ts-web-bookings",
+      "flow": "cf",
+      "language": "typescript",
+      "shape": "web-app",
+      "tool": "node",
+      "cwd": ".",
+      "test": ["node", "--experimental-strip-types", "--no-warnings", "--test", "test/*.test.ts"]
+    },
+    {
+      "id": "py-service-inventory",
+      "flow": "cf",
+      "language": "python",
+      "shape": "service",
+      "tool": "python3",
+      "cwd": ".",
+      "test": ["python3", "-m", "unittest", "discover", "-s", "tests", "-t", "."]
+    },
+    {
+      "id": "go-cli-csvstat",
+      "flow": "cf",
+      "language": "go",
+      "shape": "cli",
+      "tool": "go",
+      "cwd": ".",
+      "test": ["go", "test", "./..."]
+    },
+    {
+      "id": "rust-lib-semver",
+      "flow": "cf",
+      "language": "rust",
+      "shape": "library",
+      "tool": "cargo",
+      "cwd": ".",
+      "test": ["cargo", "test", "--offline", "--quiet"]
+    },
+    {
+      "id": "ts-monorepo-invoices",
+      "flow": "cf",
+      "language": "typescript",
+      "shape": "monorepo",
+      "tool": "node",
+      "cwd": ".",
+      "links": {
+        "node_modules/@invoices/money": "packages/money",
+        "node_modules/@invoices/invoice": "packages/invoice",
+        "node_modules/@invoices/cli": "packages/cli"
+      },
+      "test": ["node", "--experimental-strip-types", "--no-warnings", "--test", "packages/*/test/*.test.ts"]
+    },
+    {
+      "id": "sas-ts-pricing",
+      "flow": "sas",
+      "language": "typescript",
+      "shape": "napl-workspace",
+      "tool": "node",
+      "cwd": "quote",
+      "modules": ["discounts", "pricing"],
+      "test": ["node", "--experimental-strip-types", "--no-warnings", "--test", "src/*.test.ts"]
+    },
+    {
+      "id": "sas-ts-notify",
+      "flow": "sas",
+      "language": "typescript",
+      "shape": "napl-workspace",
+      "tool": "node",
+      "cwd": "notify",
+      "modules": ["schedule", "templates"],
+      "test": ["node", "--experimental-strip-types", "--no-warnings", "--test", "src/*.test.ts"]
+    },
+    {
+      "id": "sas-rust-ledger",
+      "flow": "sas",
+      "language": "rust",
+      "shape": "napl-workspace",
+      "tool": "cargo",
+      "cwd": "ledger",
+      "modules": ["accounts", "journal"],
+      "test": ["cargo", "test", "--offline", "--quiet"]
+    }
+  ],
+  "sequences": [
+    "sequences/cf-01.json",
+    "sequences/cf-02.json",
+    "sequences/cf-03.json",
+    "sequences/cf-04.json",
+    "sequences/cf-05.json",
+    "sequences/cf-06.json",
+    "sequences/sas-01.json",
+    "sequences/sas-02.json",
+    "sequences/sas-03.json"
+  ],
+  "outcome-schema": "outcome.schema.json",
+  "outcome-examples": "outcome-examples.json"
+}
