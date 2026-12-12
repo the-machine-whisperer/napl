@@ -1,0 +1,217 @@
+{
+  "retrieved": "2026-12-12",
+  "currency": "USD",
+  "note": "Public list prices, no account quotes. GB and GiB are treated as equal, which overstates GB-priced rows by about 7 percent (conservative).",
+  "rows": [
+    {
+      "id": "do-app-d-1vcpu-1gb",
+      "kind": "price",
+      "vendor": "digitalocean",
+      "item": "App Platform container apps-d-1vcpu-1gb (1 dedicated vCPU, 1 GiB)",
+      "unit": "container-month",
+      "amount": 34,
+      "source_url": "https://docs.digitalocean.com/products/app-platform/details/pricing/",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "do-app-egress-allowance",
+      "kind": "allowance",
+      "vendor": "digitalocean",
+      "item": "App Platform outbound transfer included per apps-d-1vcpu-1gb container, pooled at team level",
+      "unit": "GiB-month",
+      "amount": 200,
+      "source_url": "https://docs.digitalocean.com/products/app-platform/details/pricing/",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "do-app-egress-overage",
+      "kind": "price",
+      "vendor": "digitalocean",
+      "item": "App Platform outbound transfer beyond the pooled allowance; inbound is free",
+      "unit": "GiB",
+      "amount": 0.02,
+      "source_url": "https://docs.digitalocean.com/products/app-platform/details/pricing/",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "do-pg-advanced-2vcpu-8gb-node",
+      "kind": "price",
+      "vendor": "digitalocean",
+      "item": "Managed PostgreSQL Advanced Edition node, 2 vCPU 8 GiB; a standby node bills at the primary rate. Standard Edition no longer offers standby nodes for new clusters from 2026-11-30, so the HA stack uses Advanced",
+      "unit": "node-month",
+      "amount": 130,
+      "source_url": "https://docs.digitalocean.com/products/databases/postgresql/details/pricing/",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "do-pg-advanced-storage",
+      "kind": "price",
+      "vendor": "digitalocean",
+      "item": "Managed PostgreSQL Advanced Edition additional storage; whether the node plan includes storage is not stated, so all provisioned storage is charged (conservative)",
+      "unit": "GiB-month",
+      "amount": 0.115,
+      "source_url": "https://docs.digitalocean.com/products/databases/postgresql/details/pricing/",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "do-spaces-subscription",
+      "kind": "price",
+      "vendor": "digitalocean",
+      "item": "Spaces Standard Storage subscription, S3-compatible, multiple buckets",
+      "unit": "month",
+      "amount": 5,
+      "source_url": "https://docs.digitalocean.com/products/spaces/details/pricing/",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "do-spaces-storage-allowance",
+      "kind": "allowance",
+      "vendor": "digitalocean",
+      "item": "Spaces storage included in the subscription",
+      "unit": "GiB-month",
+      "amount": 250,
+      "source_url": "https://docs.digitalocean.com/products/spaces/details/pricing/",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "do-spaces-storage-overage",
+      "kind": "price",
+      "vendor": "digitalocean",
+      "item": "Spaces storage beyond the included amount",
+      "unit": "GiB-month",
+      "amount": 0.02,
+      "source_url": "https://docs.digitalocean.com/products/spaces/details/pricing/",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "do-spaces-transfer-allowance",
+      "kind": "allowance",
+      "vendor": "digitalocean",
+      "item": "Spaces outbound transfer included, shared across buckets",
+      "unit": "GiB-month",
+      "amount": 1024,
+      "source_url": "https://docs.digitalocean.com/products/spaces/details/pricing/",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "do-spaces-transfer-overage",
+      "kind": "price",
+      "vendor": "digitalocean",
+      "item": "Spaces outbound transfer beyond the included amount; the page lists no request pricing",
+      "unit": "GiB",
+      "amount": 0.01,
+      "source_url": "https://docs.digitalocean.com/products/spaces/details/pricing/",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "fly-machine-shared-2x-2gb",
+      "kind": "price",
+      "vendor": "fly.io",
+      "item": "Machine shared-cpu-2x 2 GB, regions iad and ewr, 30 days continuous",
+      "unit": "machine-month",
+      "amount": 13.39,
+      "source_url": "https://docs.fly.io/about/pricing",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "fly-ipv4-dedicated",
+      "kind": "price",
+      "vendor": "fly.io",
+      "item": "Dedicated IPv4 address",
+      "unit": "address-month",
+      "amount": 2,
+      "source_url": "https://docs.fly.io/about/pricing",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "fly-egress-na-eu",
+      "kind": "price",
+      "vendor": "fly.io",
+      "item": "Outbound internet egress, North America and Europe group; inbound is free; no free allowance is listed",
+      "unit": "GB",
+      "amount": 0.02,
+      "source_url": "https://docs.fly.io/about/pricing",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "fly-mpg-starter",
+      "kind": "price",
+      "vendor": "fly.io",
+      "item": "Managed Postgres Starter, shared-2x 2 GB; every plan includes high availability and automated backups; Basic and higher include point-in-time restore",
+      "unit": "cluster-month",
+      "amount": 72,
+      "source_url": "https://docs.fly.io/mpg",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "fly-mpg-storage",
+      "kind": "price",
+      "vendor": "fly.io",
+      "item": "Managed Postgres database storage, metered hourly, 30-day month",
+      "unit": "GB-month",
+      "amount": 0.28,
+      "source_url": "https://docs.fly.io/mpg",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "r2-storage-allowance",
+      "kind": "allowance",
+      "vendor": "cloudflare",
+      "item": "R2 Standard free tier storage",
+      "unit": "GB-month",
+      "amount": 10,
+      "source_url": "https://developers.cloudflare.com/r2/pricing/",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "r2-storage",
+      "kind": "price",
+      "vendor": "cloudflare",
+      "item": "R2 Standard storage, new pay-as-you-go rate (accounts started before 2027-01-01 keep 0.015 until 2027-03-15)",
+      "unit": "GB-month",
+      "amount": 0.0185,
+      "source_url": "https://developers.cloudflare.com/r2/pricing/",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "r2-class-a-allowance",
+      "kind": "allowance",
+      "vendor": "cloudflare",
+      "item": "R2 Standard free tier Class A operations",
+      "unit": "million-requests-month",
+      "amount": 1,
+      "source_url": "https://developers.cloudflare.com/r2/pricing/",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "r2-class-a",
+      "kind": "price",
+      "vendor": "cloudflare",
+      "item": "R2 Standard Class A operations (writes, lists)",
+      "unit": "million-requests",
+      "amount": 4.5,
+      "source_url": "https://developers.cloudflare.com/r2/pricing/",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "r2-class-b-allowance",
+      "kind": "allowance",
+      "vendor": "cloudflare",
+      "item": "R2 Standard free tier Class B operations",
+      "unit": "million-requests-month",
+      "amount": 10,
+      "source_url": "https://developers.cloudflare.com/r2/pricing/",
+      "retrieved": "2026-12-12"
+    },
+    {
+      "id": "r2-class-b",
+      "kind": "price",
+      "vendor": "cloudflare",
+      "item": "R2 Standard Class B operations (reads); egress to the internet is free",
+      "unit": "million-requests",
+      "amount": 0.36,
+      "source_url": "https://developers.cloudflare.com/r2/pricing/",
+      "retrieved": "2026-12-12"
+    }
+  ]
+}
