@@ -1,0 +1,74 @@
+{
+  "id": "G-36",
+  "category": "generated-module",
+  "title": "both sides make the same prose edit and regenerate byte-identical code",
+  "rule": "8.2.2",
+  "ruleText": "If only one side changed the module, take that side. If both changed it identically, take it once.",
+  "alsoRules": ["8.2.5"],
+  "base": {
+    "modules": {
+      "crates/billing/billing.napl": {
+        "source": "---\nmodule: billing\ndeps: [ledger]\nroots: [billing]\ntargets: [rust]\n---\n# Billing\n\nInvoices are issued on the first day of each month. Each invoice lists every charge since the last invoice.\n\nPayments are accepted by card or bank transfer. A failed payment is retried three times.\n\n- Refunds go back to the original payment method.\n- Refunds over one hundred units need approval.\n- Refund requests expire after thirty days.\n\nCustomers can download any past invoice as a PDF. Downloads are logged for audit.\n\n",
+        "generated": {
+          "crates/billing/src/api.rs": "pub fn rev() -> &'static str {\n    \"r0\"\n}\n"
+        }
+      },
+      "crates/ledger/ledger.napl": {
+        "source": "---\nmodule: ledger\ndeps: []\nroots: [ledger]\ntargets: [rust]\n---\n# Ledger\n\nEvery posting is double entry. Postings are never edited after they are written.\n\n",
+        "generated": {
+          "crates/ledger/src/api.rs": "pub fn rev() -> &'static str {\n    \"r0\"\n}\n"
+        }
+      }
+    }
+  },
+  "ours": {
+    "modules": {
+      "crates/billing/billing.napl": {
+        "source": "---\nmodule: billing\ndeps: [ledger]\nroots: [billing]\ntargets: [rust]\n---\n# Billing\n\nInvoices are issued on the last day of each month. Each invoice lists every charge since the last invoice.\n\nPayments are accepted by card or bank transfer. A failed payment is retried three times.\n\n- Refunds go back to the original payment method.\n- Refunds over one hundred units need approval.\n- Refund requests expire after thirty days.\n\nCustomers can download any past invoice as a PDF. Downloads are logged for audit.\n\n",
+        "generated": {
+          "crates/billing/src/api.rs": "pub fn rev() -> &'static str {\n    \"same\"\n}\n"
+        }
+      },
+      "crates/ledger/ledger.napl": {
+        "source": "---\nmodule: ledger\ndeps: []\nroots: [ledger]\ntargets: [rust]\n---\n# Ledger\n\nEvery posting is double entry. Postings are never edited after they are written.\n\n",
+        "generated": {
+          "crates/ledger/src/api.rs": "pub fn rev() -> &'static str {\n    \"r0\"\n}\n"
+        }
+      }
+    }
+  },
+  "theirs": {
+    "modules": {
+      "crates/billing/billing.napl": {
+        "source": "---\nmodule: billing\ndeps: [ledger]\nroots: [billing]\ntargets: [rust]\n---\n# Billing\n\nInvoices are issued on the last day of each month. Each invoice lists every charge since the last invoice.\n\nPayments are accepted by card or bank transfer. A failed payment is retried three times.\n\n- Refunds go back to the original payment method.\n- Refunds over one hundred units need approval.\n- Refund requests expire after thirty days.\n\nCustomers can download any past invoice as a PDF. Downloads are logged for audit.\n\n",
+        "generated": {
+          "crates/billing/src/api.rs": "pub fn rev() -> &'static str {\n    \"same\"\n}\n"
+        }
+      },
+      "crates/ledger/ledger.napl": {
+        "source": "---\nmodule: ledger\ndeps: []\nroots: [ledger]\ntargets: [rust]\n---\n# Ledger\n\nEvery posting is double entry. Postings are never edited after they are written.\n\n",
+        "generated": {
+          "crates/ledger/src/api.rs": "pub fn rev() -> &'static str {\n    \"r0\"\n}\n"
+        }
+      }
+    }
+  },
+  "expected": {
+    "outcome": "merged",
+    "parents": "ours+theirs",
+    "modules": {
+      "crates/billing/billing.napl": {
+        "source": "---\nmodule: billing\ndeps: [ledger]\nroots: [billing]\ntargets: [rust]\n---\n# Billing\n\nInvoices are issued on the last day of each month. Each invoice lists every charge since the last invoice.\n\nPayments are accepted by card or bank transfer. A failed payment is retried three times.\n\n- Refunds go back to the original payment method.\n- Refunds over one hundred units need approval.\n- Refund requests expire after thirty days.\n\nCustomers can download any past invoice as a PDF. Downloads are logged for audit.\n\n",
+        "generated": {
+          "crates/billing/src/api.rs": "pub fn rev() -> &'static str {\n    \"same\"\n}\n"
+        }
+      },
+      "crates/ledger/ledger.napl": {
+        "source": "---\nmodule: ledger\ndeps: []\nroots: [ledger]\ntargets: [rust]\n---\n# Ledger\n\nEvery posting is double entry. Postings are never edited after they are written.\n\n",
+        "generated": {
+          "crates/ledger/src/api.rs": "pub fn rev() -> &'static str {\n    \"r0\"\n}\n"
+        }
+      }
+    }
+  }
+}
