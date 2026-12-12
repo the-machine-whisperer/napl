@@ -101,6 +101,9 @@ pub const WORKSPACE_FLAG: FlagSpec = value(
 /// The help flags the dispatch loop answers ahead of every command.
 pub const HELP_FLAGS: [&str; 2] = ["--help", "-h"];
 
+/// The flag that prints the toolchain version when it is the whole invocation.
+pub const VERSION_FLAG: &str = "--version";
+
 /// Force the human rendering of help, whatever stdout is.
 pub const HUMAN_FLAG: &str = "--human";
 
@@ -247,6 +250,12 @@ pub fn run_cli(cwd: &Path, args: &[String]) -> CliResult {
 }
 
 fn dispatch(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    if args == [VERSION_FLAG] {
+        return Ok(CliResult {
+            stdout: format!("napl {}\n", env!("CARGO_PKG_VERSION")).into_bytes(),
+            exit_code: 0,
+        });
+    }
     let registry = crate::registry();
     let Some(command) = command_word(args) else {
         if args.iter().any(|arg| is_help_token(arg)) {

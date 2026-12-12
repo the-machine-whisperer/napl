@@ -1098,3 +1098,30 @@ fn check_findings_report_physical_file_lines() {
     let line = json(&out)["findings"][0]["line"].as_u64().unwrap();
     assert!(line >= 6, "a body diagnostic is placed past the frontmatter: {out}");
 }
+
+/// `napl --version` is the dispatch loop's, answered ahead of every command: the
+/// crate's package version on stdout, exit 0, nothing on stderr, and nothing
+/// written to the directory it ran in.
+#[test]
+fn version_flag_prints_the_crate_version_and_exits_zero() {
+    let (_scratch, dir) = empty_dir("version-flag");
+    let before = footprint(&dir);
+    let (code, stdout, stderr) = run(&dir, &["--version"]);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert_eq!(stdout, format!("napl {}\n", env!("CARGO_PKG_VERSION")));
+    assert_eq!(stderr, "");
+    assert_eq!(footprint(&dir), before);
+}
+
+/// The version flag is only the whole invocation: after a command word it is an
+/// undeclared flag like any other, and the command does not run.
+#[test]
+fn version_flag_after_a_command_is_an_unknown_flag() {
+    let (_scratch, dir) = empty_dir("version-after-command");
+    let (code, stdout, stderr) = run(&dir, &["status", "--version"]);
+    assert_eq!(code, 2);
+    assert_eq!(stdout, "");
+    let payload = json(&stderr);
+    assert_eq!(payload["outcome"], "usage");
+    assert_eq!(payload["unknown"], "--version");
+}
