@@ -2,6 +2,9 @@ name: Fallow
 
 on:
   pull_request: {}
+  push:
+    branches:
+      - main
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -38,7 +41,28 @@ jobs:
           cache: pnpm
       - run: pnpm i --frozen-lockfile
       - run: pnpm exec turbo run build --filter='./packages/*'
-      - uses: fallow-rs/fallow@c9326d9395c0b46f4077290473060b3e950b6e8c
+      - name: Resolve the push diff base
+        id: push-base
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base="$BEFORE"
+          if [ -z "$base" ] || [ -z "${base//0/}" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            base="$(git rev-parse HEAD~1)"
+          fi
+          echo "since=$base" >> "$GITHUB_OUTPUT"
+      - name: Fallow audit (push, explicit base)
+        if: github.event_name == 'push'
+        uses: fallow-rs/fallow@c9326d9395c0b46f4077290473060b3e950b6e8c
+        with:
+          command: audit
+          fail-on-issues: 'true'
+          changed-since: ${{ steps.push-base.outputs.since }}
+          annotations: 'true'
+      - name: Fallow audit (pull request)
+        if: github.event_name == 'pull_request'
+        uses: fallow-rs/fallow@c9326d9395c0b46f4077290473060b3e950b6e8c
         with:
           command: audit
           fail-on-issues: 'true'
