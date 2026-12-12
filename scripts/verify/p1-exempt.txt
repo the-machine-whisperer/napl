@@ -1,0 +1,2 @@
+napl-usage-proxy	sits between an agent session and its model provider to record what the session costs, so its source names the provider endpoint (src/upstream.rs) and spawns the agent (src/agent.rs); it stays in source and out of every release build (Q-44)
+napl-bench	measurement tooling for the verification rigs, like tools/ and scripts/: it is not a module of napl, ships in no release archive, and drives the binary under test from outside

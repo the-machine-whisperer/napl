@@ -11,8 +11,10 @@ files:
   - name: slug.napl
     language: napl
 checks: []
-notes: Reading lesson. The recorded run drives napl gen --force, regenerating from the unchanged prompt to erase the drift.
+notes: Reading lesson. The recorded run forces a regeneration from the unchanged prompt to erase the drift.
 ---
+
+> History: this lesson replays a recording made with the earlier `napl gen` toolchain, where `napl gen --force` regenerated a module from its unchanged prompt. That command is not current, so the steps below describe the recorded run, not what you type today.
 
 The last lesson kept a drifted change because it was worth keeping. This one
 throws one away, because not every hand-edit deserves to survive. Someone
@@ -23,7 +25,7 @@ a hack into the prompt.
 
 The honest move is to discard it. Not by retyping the file from memory, and not
 by hand-reverting line by line, but through the real workflow: a forced
-regeneration. `napl gen --force` regenerates the artifact from the unchanged
+regeneration. The forced run regenerates the artifact from the unchanged
 prompt, overwriting whatever was on disk. The drift disappears because the file
 is rebuilt from the one source of truth that never changed: the sentences you
 actually wrote.

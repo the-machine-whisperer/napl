@@ -1,0 +1,11 @@
+{
+  "sessionId": "sess-3f9a",
+  "timestamp": 1797066900000,
+  "cwd": "/home/dev/project",
+  "transcriptPath": "/home/dev/.copilot/sessions/sess-3f9a/events.jsonl",
+  "agentId": "agent-8c1",
+  "agentType": "explore",
+  "agentName": "explore",
+  "response": "Found 3 callers in src/.",
+  "stopReason": "end_turn"
+}

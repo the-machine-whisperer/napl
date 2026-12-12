@@ -88,7 +88,7 @@ entries:
     file: "crates/napl-store/src/store_io/mod.rs"
     lines:
       - 1
-      - 1458
+      - 1466
     note: "store_io section, the on-disk object store, publication, HEAD, markers, and recovery"
   - promptLines:
       - 7462

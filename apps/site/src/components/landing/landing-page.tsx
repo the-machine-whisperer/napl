@@ -55,8 +55,9 @@ export function LandingPage({hero}: {hero: HeroFallbackData}) {
         <section className="w-full max-w-3xl text-left">
           <NaplPlayground module="greeting" compact speed={1.4} fallback={<PlaygroundStatic data={hero} />} />
           <p className="mt-3 text-center text-sm text-fd-muted-foreground">
-            <code className="font-mono">napl gen typescript</code> hands this to a coding agent, then proves the
-            connection. Press <strong>Run gen</strong> to replay it.
+            <code className="font-mono">napl add</code> and <code className="font-mono">napl commit</code> take what a
+            coding agent wrote from this prompt, then prove the connection. Press <strong>Generate</strong> to replay
+            it.
           </p>
         </section>
 

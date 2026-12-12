@@ -1,0 +1,3 @@
+crates/napl/src/evidence.rs	application/vnd.claude-cli+json	the media type of the Claude CLI usage envelope the evidence validator accepts: a name that labels data a session reports, not an endpoint or a call (evidence.rs:25 when this list was written)
+crates/napl/src/init.rs	"CLAUDE.md"	the entry file napl init writes for sessions that read it: a file name in the user workspace, not a provider reference (init.rs:196 when this list was written)
+crates/napl-store/src/store_objects/mod.rs	("claude-	the model price table rows used to estimate the cost of a reported session: data keyed by the model name the session reports (store_objects/mod.rs:400-402 when this list was written)

@@ -1,6 +1,6 @@
 ---
 title: Running it for real
-description: The edit loop with watch, usage capture with napl agent, the local API server, and the CI setup that keeps a team honest.
+description: The edit loop with watch, usage capture in a source build, the local API server, and the CI setup that keeps a team honest.
 ---
 
 Once you have written a prompt or two, the questions become operational: how tight is
@@ -23,15 +23,20 @@ prompt's content changes, so the inner loop is save, read, decide.
 
 ## Usage capture
 
+Usage capture runs through the `agent` verb, which the released `napl` leaves out: the
+verb replaces itself with the usage proxy, so it is built only from source, with the
+`agent` feature. Build both binaries from a checkout and keep them in one directory:
+
 ```bash
-napl agent -- claude
+cargo build --release -p napl --features agent
+cargo build --release -p napl-usage-proxy
 ```
 
-Run any coding agent through `napl agent` and a local proxy records what each session
-costs: same responses, same streaming, no API key handling of its own. Sessions in
-five terminals share one sidecar, each tagged with its own id, and `napl cost` prices
-a session's calls afterward. The [usage_proxy reference](/docs/reference/usage_proxy)
-has the full story.
+Run any coding agent through that build's `agent` verb and a local proxy records what
+each session costs: same responses, same streaming, no API key handling of its own.
+Sessions in five terminals share one sidecar, each tagged with its own id, and
+`napl cost` prices a session's calls afterward. The
+[usage_proxy reference](/docs/reference/usage_proxy) has the full story.
 
 ## The local API server
 

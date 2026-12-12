@@ -1,0 +1,1507 @@
+{
+  "substitute": true,
+  "source_rev": "4cda05c",
+  "planted": 30,
+  "sentences": [
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 18,
+      "text": "This prompt describes the entire NAPL toolchain, rebuilt as one small Cargo workspace of exactly three crates."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 35,
+      "text": "Module discovery finds prompts by walking the workspace for `*.napl` files, and the workspace root is the nearest ancestor directory containing `.napl`."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 49,
+      "text": "Use its public API through a path dependency; do not reimplement, wrap thinly, or fork any of its types or logic."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 71,
+      "text": "Keep it a small, clearly separated workspace (this replaces a 76-crate explosion; do not recreate one), with `napl-store` staying its own untouched crate."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 87,
+      "text": "No private logic in the binary beyond argument parsing and formatting."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 106,
+      "text": "A module's owned output therefore never includes the shared entry files, two modules can never claim the same path, and a commit that would write a projection-owned path is rejected as invalid-candidate."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 155,
+      "text": "Help is the only command with a human rendering; every other command speaks canonical JSON everywhere, and the two help renderings derive from the one registry so they can never disagree."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 155,
+      "text": "A usage error always restates the command's exact usage line, so the error itself teaches the grammar."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 269,
+      "text": "A candidate containing a manifest path is rejected as invalid-candidate; no module's owned output includes one; nothing in the store records manifest bytes."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 269,
+      "text": "A dependency needed by generated code is added by editing the manifest, and the build battery is what proves it correct."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 301,
+      "text": "Generation happens outside: the user's agent session reads the plan from `napl status`, the specification through the query surface, writes candidate code, and calls `napl add` then `napl commit`."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 317,
+      "text": "Manifests are outside footprints entirely: user-owned seams no operation reads as identity or writes at all."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 329,
+      "text": "Semantic identifiers are content hashes, never a timestamp, pid, hostname, random value, model, or provider."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 379,
+      "text": "The empty string is the only value rejected, surfaced as `mapping-integrity`."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 379,
+      "text": "This relaxation replaces the contract 2 identifier constraint and rides the CONTRACT_VERSION bump to 3, the sanctioned identity transition."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 390,
+      "text": "On a case-insensitive filesystem two names differing only in ascii case can still share one segment; that collision is the author's concern, distinct from the traversal safety above."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 521,
+      "text": "For `test`, an opener is a line that is exactly `::: test`; the closer is a line that is exactly `:::`; nothing nests inside a test block."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 521,
+      "text": "Docs fences are the one exception, display content excluded from the semantic body, and their own section states that law in full."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 588,
+      "text": "The docs vocabulary is language-owned and deliberately tiny: `docs` for prose, `example` for runnable content, `note` and `warning` as admonitions."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 588,
+      "text": "A `lang` the language does not know is refused naming the line, because a validated vocabulary with an unvalidated discriminator would let examples rot behind a typo."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 611,
+      "text": "Directive names follow the micromark grammar: alphanumeric plus `-` and `_`, never ending in `-` or `_`, so `x-tabs` is a name and a bare `x-` is not."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 618,
+      "text": "A future contract that parses children lifts this refusal explicitly; until then refusing at the door beats emitting garbage from it."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 636,
+      "text": "Where that strictness trips differs by fence kind, because the prose fences, docs, note, and warning, hold fully functioning markdown and prose owns headings."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 678,
+      "text": "Fences are ordered siblings within their section, and order is meaning: prose, then a warning, then more prose renders as that interleaved flow, which is how a caveat lands mid-explanation without nesting."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 685,
+      "text": "The preamble's first heading, whatever its level, is the module's display title; the first paragraph after that heading is its description; any renderer may use both for a page head, an index card, or a search snippet."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 698,
+      "text": "Editing, adding, or deleting a docs fence therefore never re-keys a module, never marks code pending, and never moves an attribution endpoint."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 777,
+      "text": "Extraction is syntactic, deterministic, and loud on malformed input."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 851,
+      "text": "Git parity is the mental model: `add` stages, `commit` installs."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 879,
+      "text": "Each path resolves to its owning module through the owned globs (unique by commit invariant, so no `--module` is needed), and the staged state is that module's committed output with exactly the named files overlaid from the working tree."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 886,
+      "text": "`napl add --module <name>` stages the module's whole owned tree as it sits in the working tree."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 892,
+      "text": "The committed prompt is the whole prompt file, frontmatter included, so the judgment is one pure comparison of two files with three outcomes."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 892,
+      "text": "The teacher includes docs drift: a bare commit finding only docs-drifted prompts names each one, keyed by prompt path, beside the `napl add <prompt-path>` that would record it."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 997,
+      "text": "Any attribution refusal, transport or explicit, names the observed bound (the actual line count or surviving range) next to the rejected claim, so a wrong range never costs a manual count."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 1039,
+      "text": "An unparseable or wrong-shaped `--attribution` file is answered like a bad ref payload: the refusal carries the complete map contract, every field and one complete valid example, never a bare \"not parseable\"."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 1039,
+      "text": "The contract is also taught before any failure: `help add` and `add --help` serve the same complete map contract and worked example the refusal carries, so the map is learnable from help instead of from trial and error."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 1195,
+      "text": "Every outcome is a canonical machine-readable JSON payload naming whether blobs or provenance were published; no outcome publishes semantic state partially."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 1317,
+      "text": "The lsp serves a stale mapping marked stale rather than hiding it; absent answers empty."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 1351,
+      "text": "Every absent field is `unavailable`, never zero, never invented, and provenance is display and pricing metadata that never enters any identity, exactly as telemetry already behaves."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 1417,
+      "text": "Either side is editable, a prompt or a generated file, by a human or an LLM; a hand edit through an ordinary editor stays equally legal, and the verbs add capture, never exclusivity."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 1433,
+      "text": "When the target is a prompt file, the result of the edit is validated first by the same reader `check` and `add` use; a result that fails validation refuses as `prompt-invalid` and applies nothing."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 1443,
+      "text": "A call may carry one reference: `--ref <json>`, a single object naming a direction and both endpoints, prompt body line range and generated file line range, in either direction per the reference contract above."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 1443,
+      "text": "A call without `--ref` is a plain edit: apply, no record, no store touch."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 1479,
+      "text": "A recorded reference whose hashes no longer match affirms nothing and is listed in the refusal like any other claim, so the shortcut never guesses."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 1515,
+      "text": "Absent is `unavailable`, never zero, never invented, and provenance never enters identity."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 1676,
+      "text": "Every lint payload names the scope it judged, graph or source syntax, so an empty findings list is never read wider than the scan that produced it."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 1713,
+      "text": "The dry `napl gc` reports what a repack would write."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 1713,
+      "text": "The objects lock holds no invariant a crashed holder could corrupt, the pack being staged and linked into place, so an abandoned one is stolen, never a wedge."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 1802,
+      "text": "On 2026-08-03 the owner reversed the 2026-07-31 git-store ruling: the store's one home is the working tree, in every workspace, git or not."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 1823,
+      "text": "The refusal names the exact commands and touches nothing; the reader performs them with ordinary git."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 1853,
+      "text": "Removal removes tenancy, never history: the store is append-only, every prior snapshot still holds the module's states and objects, and the read verbs answer about them exactly as before."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 1902,
+      "text": "Resolving is always a human or LLM re-affirming or re-pointing the reference through the capture verbs; the server proposes nothing and repairs nothing."
+    },
+    {
+      "src": "crates/napl/napl.napl",
+      "line": 1902,
+      "text": "Crash safety: every persisted application step leaves markers such that recovery derives a deterministic plan from content alone."
+    },
+    {
+      "src": "crates/napl/agent.napl",
+      "line": 19,
+      "text": "`napl agent` is a thin forwarding command joining the napl crate's derived registry like every other command."
+    },
+    {
+      "src": "crates/napl/agent.napl",
+      "line": 19,
+      "text": "It owns one file, `src/agent.rs`, exposing the standard command table with the single entry `agent`."
+    },
+    {
+      "src": "crates/napl/agent.napl",
+      "line": 19,
+      "text": "Everything the verb means lives in the usage_proxy module; this module only puts the spelling `napl agent` in front of it."
+    },
+    {
+      "src": "crates/napl/agent.napl",
+      "line": 25,
+      "text": "Behavior: resolve the `napl-usage-proxy` binary, first as a sibling of the currently running executable (the file `napl-usage-proxy` in the same directory as `std::env::current_exe`), then by name on `PATH`."
+    },
+    {
+      "src": "crates/napl/agent.napl",
+      "line": 25,
+      "text": "Replace the current process with it via exec, invoking the proxy's own `agent` subcommand: the first argument passed is the literal `agent`, followed by every argument after `agent` from this invocation verbatim, environment untouched."
+    },
+    {
+      "src": "crates/napl/agent.napl",
+      "line": 25,
+      "text": "Prepending the subcommand explicitly keeps the forwarding correct whatever name the proxy binary was resolved under."
+    },
+    {
+      "src": "crates/napl/agent.napl",
+      "line": 25,
+      "text": "Because exec replaces the process, stdio, the tty, signals, and the exit code all belong to the proxy with no relay code here."
+    },
+    {
+      "src": "crates/napl/agent.napl",
+      "line": 25,
+      "text": "When neither resolution finds a binary, print a canonical JSON error on stderr naming both locations tried and exit 2; nothing else this command can do fails."
+    },
+    {
+      "src": "crates/napl/agent.napl",
+      "line": 38,
+      "text": "Process replacement is a deliberate, stated exception to the crate's no-process rule: it happens only on this command, only on explicit user invocation, and this module contains no network, clock, or store access of any kind."
+    },
+    {
+      "src": "crates/napl/agent.napl",
+      "line": 38,
+      "text": "The forwarding is porcelain in the strictest sense: no store read, no record touched, no validation performed here; whatever the proxy binary does, it does as itself."
+    },
+    {
+      "src": "crates/napl/commands.napl",
+      "line": 18,
+      "text": "Two porcelain additions to the `napl` binary, each a thin composition over the same napl-core derivations and napl-store reads the other commands use."
+    },
+    {
+      "src": "crates/napl/commands.napl",
+      "line": 18,
+      "text": "They live in this module and compile into the same crate as the core toolchain."
+    },
+    {
+      "src": "crates/napl/commands.napl",
+      "line": 18,
+      "text": "The query surface that used to live here belongs to the `query` module."
+    },
+    {
+      "src": "crates/napl/commands.napl",
+      "line": 63,
+      "text": "`napl init` bootstraps a workspace: it creates the records directory `.napl/` with an empty store (`store/` skeleton, no HEAD, no objects) in the current directory when no ancestor workspace exists."
+    },
+    {
+      "src": "crates/napl/commands.napl",
+      "line": 63,
+      "text": "Running it inside an existing workspace changes nothing and reports `already_initialized`; it never creates a nested workspace under another workspace and never touches an existing store's bytes."
+    },
+    {
+      "src": "crates/napl/commands.napl",
+      "line": 63,
+      "text": "The result of init is exactly the state a fresh `napl compile` expects: head absent, no modules recorded."
+    },
+    {
+      "src": "crates/napl/commands.napl",
+      "line": 63,
+      "text": "Like `git init`, the directory it runs in is the whole story: the success payload names that directory as the workspace root, there is nothing to configure, and a prompt written beside `.napl` is already inside placement."
+    },
+    {
+      "src": "crates/napl/commands.napl",
+      "line": 63,
+      "text": "Init accepts no flags beyond the shared help flag; anything else is a usage error under the command line contract."
+    },
+    {
+      "src": "crates/napl/commands.napl",
+      "line": 63,
+      "text": "The minimal prompt's frontmatter includes a `roots` declaration naming its own module, so the very first workspace is lint-ready and the sequence's forward pointer about `roots` is a reminder, never a first encounter."
+    },
+    {
+      "src": "crates/napl/commands.napl",
+      "line": 85,
+      "text": "No environment is sniffed and no harness detected: every entry file is written, tiny and inert, and determinism holds."
+    },
+    {
+      "src": "crates/napl/commands.napl",
+      "line": 85,
+      "text": "When an entry file already exists, init leaves it alone and the payload prints the one reference line the user may add by hand."
+    },
+    {
+      "src": "crates/napl/commands.napl",
+      "line": 85,
+      "text": "All scaffolded files are user-owned from the moment they exist: ordinary files, never records, never rewritten by any later command."
+    },
+    {
+      "src": "crates/napl/commands.napl",
+      "line": 106,
+      "text": "Nothing else about travel needs teaching, because the store is ordinary tracked files and git already carries them."
+    },
+    {
+      "src": "crates/napl/commands.napl",
+      "line": 106,
+      "text": "Outside a git repository none of this appears, in the payload or on disk."
+    },
+    {
+      "src": "crates/napl/commands.napl",
+      "line": 209,
+      "text": "`napl watch` is an I/O shell around the pure compile derivation: it observes the workspace's `*.napl` files and re-runs the derivation when their content changes, emitting each result to stdout as canonical JSON."
+    },
+    {
+      "src": "crates/napl/commands.napl",
+      "line": 209,
+      "text": "It publishes nothing: no semantic writes, no store mutation, no locks held between runs."
+    },
+    {
+      "src": "crates/napl/commands.napl",
+      "line": 209,
+      "text": "Change detection is by content hash, never by timestamp, so an editor save that leaves bytes identical produces no recompile."
+    },
+    {
+      "src": "crates/napl/commands.napl",
+      "line": 209,
+      "text": "A malformed prompt is reported as a diagnostic in the output stream and the watcher keeps running."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 33,
+      "text": "The language answers every question through one query surface and builds agent context through one prompt builder."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 33,
+      "text": "This module owns both commands and the document they share."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 33,
+      "text": "The same committed state plus the same working tree produces the same bytes."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 48,
+      "text": "One JSON value, `docVersion 1`, built at query time from committed state: the store head, module states, attribution records, staged-evidence usage inside receipts, recorded surfaces, and the committed prompt bytes."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 54,
+      "text": "A directive case intersecting no entry lands in a synthetic section with empty `files`."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 86,
+      "text": "The module preamble fence, when present, is served at `modules[].docs` beside the sections."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 98,
+      "text": "A renderer serving the committed document therefore shows exactly the prose a `docs-only` or module transition installed, byte for byte, and hovering that prose can only ever reveal code the store attributes."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 98,
+      "text": "A state recorded before prompt objects existed, or one whose prompt object cannot be read, serves its docs lists empty rather than guessing from the working tree, and the module's next commit records the baseline."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 118,
+      "text": "The document's freshness verdicts and the language server's are one analysis: a section the LSP would squiggle as reference-stale reads `referenceStatus: stale` here with the same endpoints, never a hardcoded fresh."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 293,
+      "text": "`napl q` is shaped exactly like jq and IS jq: expressions are evaluated by an embedded jq engine (the jaq crate, version pinned by the lockfile, upgraded only through a normal committed change)."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 313,
+      "text": "Input may be a single JSON value or a stream of values (JSONL); the expression applies per value exactly as jq does."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 313,
+      "text": "Piping any napl command's canonical JSON back through an expression works by construction: `napl status | napl q '.pending' -`."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 492,
+      "text": "Each source carries the entry's files with their excerpts, exactly as section files do."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 492,
+      "text": "The section's `markdown` remains the fences rendered in order, so a consumer that wants the page renders `markdown` and a consumer that wants granularity walks `fences`; the two are the same bytes in the same order by construction."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 507,
+      "text": "A docs fence body passes through as the prose it already is."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 507,
+      "text": "Guarantees stay data: the envelope serves cases, never a rendered table, because tables want anchors and interaction and those belong to whatever renders the envelope, not to the language."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 619,
+      "text": "A line that is not an object, carries both path kinds or neither, or has a non-integer, zero, reversed, or out-of-range line range is an error naming the input line number, never a silent skip."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 619,
+      "text": "Refs naming more than one head in a single invocation error."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 632,
+      "text": "Materialization reads the snapshot's content-addressed blobs; committed prompts and committed module outputs are the only eligible paths."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 632,
+      "text": "A prompt ref yields specification prose; a file ref yields code: one resolver, both directions."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 632,
+      "text": "Cases render after their section's prose as canonical JSON code blocks inside dynamically sized fences, immune to backticks in values."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 643,
+      "text": "Refs into a module whose attribution is stale refuse by default with that module's fix directive; `--allow-stale` proceeds and stamps `stale` into the affected provenance headers."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 742,
+      "text": "Three reads exist so that a tool amending a prompt can read exactly what it is amending, retrieve the exact bytes it is about to splice, and validate the result before anything stages, without a single raw file read."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 742,
+      "text": "Each is a pure function of the committed state plus the on-disk prompt bytes it explicitly names, and byte-stable across runs over the same inputs."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 750,
+      "text": "The view never re-associates files by range arithmetic over the re-anchored body; an overlap that happens to exist in the pending text is not a claim, and serving it as one would be inventing a mapping nobody made."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 750,
+      "text": "Section-to-file association under a stale attribution behaves exactly as today: sections carry their cases, `associationStale: true` marks the pairing untrustworthy, and nothing pretends freshness."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 798,
+      "text": "`napl prompt --working-tree` resolves `promptPath` refs against the on-disk prompt file instead of a committed blob."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 798,
+      "text": "Everything else about materialization holds: provenance headers, law closure from committed state, case rendering, error shapes."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 806,
+      "text": "It composes with `--working-tree` so a splice can be computed against the pending file."
+    },
+    {
+      "src": "crates/napl/query.napl",
+      "line": 815,
+      "text": "Findings are canonical JSON on stdout, each naming the file, the line, and what failed; every reported line is the physical 1-based line in the file as an editor counts it, frontmatter included, never a body-normalized offset."
+    },
+    {
+      "src": "crates/napl/serve.napl",
+      "line": 21,
+      "text": "`napl serve` joins the derived registry like every other command."
+    },
+    {
+      "src": "crates/napl/serve.napl",
+      "line": 21,
+      "text": "It binds `127.0.0.1` only, never any other interface, because the server is a local reading of a local workspace and network exposure is somebody else's deliberate act, not a default."
+    },
+    {
+      "src": "crates/napl/serve.napl",
+      "line": 21,
+      "text": "There is no authentication in v1 for the same reason there is none on `napl q`: the boundary is the machine."
+    },
+    {
+      "src": "crates/napl/serve.napl",
+      "line": 28,
+      "text": "A requested port already in use is a canonical JSON error on stderr with the usage exit code."
+    },
+    {
+      "src": "crates/napl/serve.napl",
+      "line": 28,
+      "text": "SIGINT and SIGTERM shut the server down cleanly with exit 0."
+    },
+    {
+      "src": "crates/napl/serve.napl",
+      "line": 60,
+      "text": "The server does not invent an API: its API is the CLI's read grammar over HTTP, verb for verb, flag for flag."
+    },
+    {
+      "src": "crates/napl/serve.napl",
+      "line": 60,
+      "text": "A client that knows the CLI knows the server, and everything the CLI refuses the server refuses for the same reason with the same words."
+    },
+    {
+      "src": "crates/napl/serve.napl",
+      "line": 66,
+      "text": "The CLI's flags ride as parameters of the same names: `output=markdown` selects the docs envelope with the same module-selection law, `workingTree=true` is `--working-tree`, `raw=true` is `--raw-output`."
+    },
+    {
+      "src": "crates/napl/serve.napl",
+      "line": 66,
+      "text": "The handler owns none of this: it assembles the argv the parameters spell, exactly the words a terminal invocation would use, and invokes the CLI's own verb dispatch in process, the same registry entry `main` calls."
+    },
+    {
+      "src": "crates/napl/serve.napl",
+      "line": 66,
+      "text": "Impure builtins are refused at the same gate with the same error because it is the same gate."
+    },
+    {
+      "src": "crates/napl/serve.napl",
+      "line": 66,
+      "text": "There is no stdin form and no file form: the server reads the workspace it announced, nothing else."
+    },
+    {
+      "src": "crates/napl/serve.napl",
+      "line": 84,
+      "text": "Events coalesce: a burst of writes may emit one event, and a consumer treats any event as \"re-read what you care about\", never as a delta."
+    },
+    {
+      "src": "crates/napl/serve.napl",
+      "line": 84,
+      "text": "A comment heartbeat keeps the connection alive through proxies every thirty seconds."
+    },
+    {
+      "src": "crates/napl/serve.napl",
+      "line": 92,
+      "text": "`GET /openapi.json` serves the server's OpenAPI 3 description, generated at compile time from the same route and type definitions that serve the other three routes, so the spec cannot disagree with the server it describes."
+    },
+    {
+      "src": "crates/napl/serve.napl",
+      "line": 92,
+      "text": "The document is byte-stable for a given binary and carries the toolchain version."
+    },
+    {
+      "src": "crates/napl/serve.napl",
+      "line": 98,
+      "text": "No route ever writes to the store or the working tree: the server is a reader, and staying one is what makes no-auth-on-localhost sane."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 18,
+      "text": "This prompt describes the napl-store crate, migrated from ten legacy module prompts into one module."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 48,
+      "text": "Its name is `HASH_FORMAT_VERSION` and its type is `u32`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 93,
+      "text": "The payload is copied in verbatim: its bytes are never re-encoded, escaped, or altered, and it may contain spaces, newlines, or arbitrary binary."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 171,
+      "text": "Exactly one trailing newline byte (`\\n`, `0x0A`) appended after the value."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 202,
+      "text": "This UTF-8 requirement is part of well-formedness, so a non-UTF-8 byte anywhere in the header, including inside the kind token, is a malformed envelope and never reaches the kind check."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 226,
+      "text": "**Name.** Compute the SHA-256 of the whole envelope bytes as lowercase hex."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 346,
+      "text": "The frontmatter test suite is a contract, not a sketch."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 413,
+      "text": "Doc comments restating this prompt's contract on public items are the only commentary the code carries; there are no other comments of any kind."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 453,
+      "text": "Create this module as its own member crate in a subdirectory named `store_objects/`: `store_objects/Cargo.toml` (package name `store_objects`) and `store_objects/src/lib.rs`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 482,
+      "text": "This module never computes a hash except by delegating to `store_hash`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 503,
+      "text": "It too sits at the module level, not per target (see the ruling below)."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 522,
+      "text": "The machine-layer document does carry an internal target field, yet its on-disk file is keyed per module, so the store follows the writer's keying and holds one `mapl` hash per module."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 603,
+      "text": "On deserialization, the exact string `unknown` yields `StateRef::Unknown` and any other string yields `StateRef::State` carrying that string verbatim."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 667,
+      "text": "`state_before: Option<StateRef>`, serde field name `stateBefore`, skipped from serialization when `None`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 718,
+      "text": "`EventPayload::Reword(RewordFields)`, wire token `reword`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 744,
+      "text": "`ReconcileFields`: `drift_summary: String` (`driftSummary`), `amendment_bundle: String` (`amendmentBundle`, the amendment bundle blob's hash)."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 899,
+      "text": "The pre-existing singular `diagnostic: Option<String>` field of `DerivationFields` is unchanged by this amendment: its wire name, its skip-when-`None` serialization, and its hash check all stay exactly as they were."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 944,
+      "text": "`estimated_cost_usd: Option<String>`, serde field name `estimatedCostUsd`, skipped from serialization when `None`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 959,
+      "text": "Expose a public struct `TokenUsage` (same derives, same `#[serde(deny_unknown_fields)]`), the reported token counts of one invocation."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 1004,
+      "text": "Hold the table as a private constant mapping a model id to its two prices, each a rate in US dollars per one million tokens."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 1035,
+      "text": "This is the folding rule: absent a dedicated cache rate, cache-read and cache-write tokens join the plain input tokens and are priced at the input rate."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 1109,
+      "text": "`requested_model: String`, serde field name `requestedModel`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 1126,
+      "text": "The model turns the engine reported for this attempt."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 1298,
+      "text": "a `Derivation` payload whose outcome is `Failed` or `Interrupted`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 1442,
+      "text": "The sequence number, equal to the committed ordinal."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 1524,
+      "text": "`Malformed(String)`, carrying the underlying deserialization message, for any structural or type failure surfaced by serde (an unknown field, a missing required field, an unknown enum token, a wrong JSON type)."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 1545,
+      "text": "`snapshot_object_name(snapshot: &Snapshot) -> String`, with `ObjectKind::Snapshot`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 1775,
+      "text": "**EV_GEN_OPPRES**: an `Event` whose payload is a `Gen` whose `diagnostics` list carries a single verbatim non-hash operation token, proving the plural `diagnostics` is not subjected to the hash check."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 2128,
+      "text": "The unknown-token-usage-field rejection case takes the EV_GEN_PROV object's JSON and inserts `\"bogus\": 1` inside its `provenance`'s `tokens` object, and asserts `Malformed`, exercising `TokenUsage`'s `#[serde(deny_unknown_fields)]`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 2269,
+      "text": "The number of dedicated tests is therefore at least the number of frontmatter cases, and each case above is discharged by its own verbatim test."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 2316,
+      "text": "The block index does not embed the prompt blob; it indexes bytes the caller supplies."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 2353,
+      "text": "`store_hash::canonical_json(value: &serde_json::Value) -> Vec<u8>`, the canonical JSON encoder (keys sorted recursively, compact, one trailing newline) that turns a serialized value into its canonical bytes."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 2390,
+      "text": "A `segVersion` bump regenerates indexes from stored prompt blobs without changing prompt identity."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 2410,
+      "text": "`byte_start: u32`, serde field name `byteStart`, and `byte_end: u32`, serde field name `byteEnd`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 2439,
+      "text": "`Malformed(String)`, carrying the underlying deserialization message, for any structural or type failure surfaced by serde (an unknown field, a missing required field, a value of the wrong JSON type, an integer outside `u32`)."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 2473,
+      "text": "Every `contentHash`, on every atom and every sub-span, must be a well-formed digest (sixty-four lowercase hex), else `StoreBlockError::MalformedHash`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 2505,
+      "text": "The check order is exactly the order listed above, so `UnknownParentAtom` is decided before any sub-span is resolved against its parent, and the returned error is the first failure in that order."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 2722,
+      "text": "Input contract: `segment` has one precondition, that the prompt's byte length fit in a `u32`, that is fewer than 4294967296 bytes."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 2755,
+      "text": "**blank**: content is empty, or every byte of content is a space (`0x20`) or a tab (`0x09`)."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 2774,
+      "text": "If line 1 is `---` but no closing fence exists, or line 1 is not `---`, there is no frontmatter and the entire document is body."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 2833,
+      "text": "Frontmatter atoms, heading atoms, fenced-block atoms, and atoms that are entirely whitespace produce no sub-spans."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 2879,
+      "text": "If it is a **protected dot** (rules below), advance."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 2993,
+      "text": "These fixtures are referenced by name in the test suite."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 3138,
+      "text": "This byte string is self-contained here and is the authority; the suite's pinned atom `text` values are derived from it."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 3292,
+      "text": "The outside-parent case sets the second sub-span's `byteEnd` to `25`, past its parent atom's `byteEnd` of `10`, and expects `SubSpanOutsideParent`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 3331,
+      "text": "Stop.\\n` and asserts `Edit main.rs now. ` and `Stop.\\n`; the `e.g.` case uses `See e.g. this."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 3408,
+      "text": "This module never references another object by structure; where it names another object, whether a file's blob or a subtree, it uses that object's content-addressed name, the sixty-four-character lowercase hexadecimal SHA-256 string."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 3466,
+      "text": "The tree wraps its entries in an object rather than being a bare array so the top level rejects unknown fields and the format can grow a sibling field later without a name collision."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 3534,
+      "text": "`pub const DIR_MODE: u32 = 0o040000` (the decimal value `16384`), a directory."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 3600,
+      "text": "`InvalidPath`, a build input whose path is empty or has an empty, `.`, or `..` component."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 3765,
+      "text": "Building turns that flat set into the nested tree objects that represent it, computing every subtree's object name so the caller can publish every object."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 3806,
+      "text": "Both kinds of conflict raise the same variant, so which kind is detected first is unobservable and is not part of the contract; an implementation may detect either first, and no test depends on the choice."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 3933,
+      "text": "It is the Merkle payoff: an unchanged subtree, recognized because both sides carry the same directory-entry `hash`, is skipped whole."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 3980,
+      "text": "Resolving any directory entry's subtree, whether to recurse or to enumerate its leaves, that is absent from `objects` fails as `StoreTreeError::MissingObject`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 4256,
+      "text": "**MISSING_ROOT**: a root object name (sixty-four lowercase hex, use `D`) that is deliberately not inserted into the `objects` map, so `diff_trees` fails as `MissingObject`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 4434,
+      "text": "Each of these ten is its own dedicated test asserting only its own line, and none replaces or subsumes a suite case."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 4500,
+      "text": "**`store_hash`** (`../store_hash`) supplies the object gate."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 4549,
+      "text": "**`store_diff`** (`../store_diff`) supplies the prompt alignment and the bundle."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 4594,
+      "text": "It never mutates the provider, never writes, and holds no other capability: no filesystem, no clock, no randomness."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 4624,
+      "text": "This addition is purely additive: the `Debug` derive is retained for the test assertions that pin variant equality, and the reducer's own error construction and propagation are unchanged."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 4689,
+      "text": "A walk follows the first parent of a snapshot and the first parent of an event; the chains are linear for a single module because its conflict domain covers all its targets, and the snapshot spine's first parent is the mainline history."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 4743,
+      "text": "`Classification::CurrentStateOnly` renders `current-state-only`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 4763,
+      "text": "`generated_tree: Option<String>`, serde field name `generatedTree`, skipped when `None`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 4787,
+      "text": "Otherwise, if the head event's payload is a `Move`, return `Classification::Moved`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 4929,
+      "text": "Expose `prompt_bytes_at_head<P: ObjectProvider>(provider: &P, module: &str) -> Result<Option<Vec<u8>>, ReduceError>`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 4972,
+      "text": "The gen consumer reads this as full mode, as today."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 5027,
+      "text": "`change: store_diff::ChangeKind`, serde field name `change`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 5036,
+      "text": "Walk the module's event chain from its head event backward through first parents, the same private module event-chain walk `event_graph` uses, so every event that ever changed the target's tree is visited in head-first order."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 5129,
+      "text": "`changes: Vec<store_diff::ChangedBlock>`, serde field name `changes`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 5168,
+      "text": "This is exact and head-anchored: no patch replay, the exact blobs to diff against."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 5228,
+      "text": "The resolved module-state's prompt body, read from its prompt blob's bytes as a UTF-8 string exactly as `bundle_since` and `prompt_diff_of` read a prompt blob; the empty string when the state is absent or `legacy_partial`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 5269,
+      "text": "It adds no new spine walk: it resolves one named state object head-referent, precisely the resolution `bundle_since` already performs for its two states, now exposed as one query."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 5353,
+      "text": "`state_before: Option<String>`, serde field name `stateBefore`, skipped when `None`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 5400,
+      "text": "A provider that answers over a fixed map of name to envelope bytes plus one HEAD name is the standard in-memory `ObjectProvider` these tests use."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 5432,
+      "text": "**RS_MOVED**: like RS_CLEAN but the head event is a `move` event whose parent is the `gen` event; the observation matches head."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 5470,
+      "text": "**RS_CLEAN_MISSING_EVENT**: the RS_CLEAN provider with the head event object removed from the index, so its head module-state resolves but resolving its head event is `MissingObject`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 5498,
+      "text": "Cases that differ only in their input while sharing a shape are still distinct cases, each owed its own dedicated test."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 5598,
+      "text": "The missing-state-object case hands `state_view` the RS_CLEAN_MISSING_STATE provider, the head state name (now absent from the index), and target `rust`, and asserts `ReduceError::MissingObject`, never a silent empty view."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 5653,
+      "text": "Never write `full` where a case pins `diff` or the reverse."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 5713,
+      "text": "It is total, deterministic, and pure relative to its inputs, so every rule below is a conformance-pinned function, not a described intention."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 5758,
+      "text": "This module consumes a slice of tree changes and never reimplements tree diffing."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 5855,
+      "text": "An in-flight attempt with no event carrying its attempt id yet yields `EmitInterrupted`: recovery records a `gen` or `derivation` event with outcome interrupted."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 5981,
+      "text": "Expose `release_decision(held_token: &str, release_token: &str) -> ReleaseDecision`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 6071,
+      "text": "It turns a generated-tree diff into the complete ordered install plan the shell installs without reordering, so a shell can never misorder a materialization."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 6108,
+      "text": "Then the snapshot-wide derived views: the `map.json` cache and the workspace root manifest `Cargo.toml` are `SnapshotWideDerived`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 6290,
+      "text": "**ATT_DONE**: the `AttemptMarker` with attempt id `att-0001`, diagnostics holding the single hash `DIAG`, module `greeting`, operation `agent-run`, state `Completed`, target `rust`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 6377,
+      "text": "Under `deny_unknown_fields` it fails to parse, so `parse_lock` returns `MalformedStaleEligible`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 6447,
+      "text": "The install-planning cases: PLAN_MIXED (the ordered write-write-delete plan), PLAN_EMPTY (the empty plan), and PLAN_FULL (the full ordered plan across all four step kinds with the ephemera skip), each its own test."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 6581,
+      "text": "The canonical_commit_marker case hands `canonical_commit_marker` the COMMIT fixture record and asserts the returned bytes equal the full COMMIT canonical byte string verbatim."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 6629,
+      "text": "**Markers**: writing the per-transaction commit marker and the per-writer attempt marker as canonical bytes at their keyed paths, and reading them back for recovery."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 6667,
+      "text": "This module implements that trait, and only that trait, for a disk-backed provider; it never adds a third method to the trait and never widens its contract."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 6718,
+      "text": "`HEAD`: a single line, the current snapshot hash followed by one newline."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 6746,
+      "text": "It trims exactly the trailing newline and returns the hash without it."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 6868,
+      "text": "Expose a public function `publish_object(root: &std::path::Path, kind: store_hash::ObjectKind, payload: &[u8], owner_token: &str) -> Result<String, StoreIoError>`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 6925,
+      "text": "The compare-and-set is the HEAD critical section, and it is a real mutual-exclusion region, not a bare read-then-write."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 7002,
+      "text": "Acquisition tries the exclusive create; on success the lock is held."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 7117,
+      "text": "All steps are idempotent, so a crash mid-install is repaired by reinstalling the diff between `INSTALLED` and HEAD."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 7267,
+      "text": "Under its own lock it deletes `tmp/` entries, dead-owner attempt markers, dead non-ancestor commit markers, and unreferenced objects owned by dead writers."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 7331,
+      "text": "The returned vector is ordered by owner token ascending, deterministically, so the commit layer sees a stable order."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 7456,
+      "text": "`Io(String)`: an underlying filesystem error, carrying a human-readable context string."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 7502,
+      "text": "**BLOB2**: a `blob` whose payload is the six bytes `other` followed by one newline."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 7562,
+      "text": "**READ_SNAPSHOT**: a store holding SNAP0 at its fan-out path."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 7574,
+      "text": "It returns BLOB1's name, and the file at BLOB1's fan-out path holds BLOB1's exact envelope bytes."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 7608,
+      "text": "Because a foreign-host owner is never judged dead, `recover` leaves the SNAP1 marker in place; after recovery the SNAP1 marker file is still present."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 7687,
+      "text": "The three payload-preflight fixtures share one shape and differ only in the failing payload."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 7741,
+      "text": "**SURFACE_MALFORMED**: a store holding ATTEMPT_M at `attempts/tok-aaaa.json` and a `locks/tok-aaaa.lock` whose bytes are not a parseable `store_txn_core::LockFile`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 7797,
+      "text": "Each of these eleven is a distinct dedicated test, and none discharges another."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 7901,
+      "text": "The dead-attempt surfacing and marker-cleanup cases, each owed its own dedicated verbatim test."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 7978,
+      "text": "Depend on exactly these three, and do not bring in the `sha2` crate directly."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 8011,
+      "text": "It diffs already-resolved `BlockIndex`, tree, and attribution values that a caller supplies, so it never resolves an object name and never needs the module-state or event types."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 8096,
+      "text": "The occurrence's content hash, copied from the block index verbatim."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 8122,
+      "text": "The `change` label and the presence of the two sides are coupled: an `Added` block has `old` `None` and `new` `Some`; a `Removed` block has `old` `Some` and `new` `None`; a `Modified` block has both `Some`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 8166,
+      "text": "`old_mode: Option<u32>`, serde field name `oldMode`, skipped when `None`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 8197,
+      "text": "`entries: Vec<OwnershipEntry>`, serde field name `entries`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 8247,
+      "text": "`MalformedHash`, an occurrence-side `contentHash` that is not sixty-four lowercase hex."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 8363,
+      "text": "This traceback rule is the pinned tie-break; do not substitute a different one."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 8401,
+      "text": "An atom is **sub-span-reliable** when it carries at least two sub-spans in the index; an atom with zero or one sub-span (a frontmatter, heading, fenced-block, whitespace, protected, or otherwise unsplittable atom) is not reliable."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 8433,
+      "text": "Expose `resolve_ownership(index: &store_blocks::BlockIndex, attribution: &Attribution) -> Vec<OwnershipRecord>`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 8480,
+      "text": "`owned_old` is every record from `resolve_ownership(old_index, old_attribution)`, in that function's order, whose `file` is in the changed-file set and whose `owner` matches the `old` side of some changed block."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 8513,
+      "text": "The block-index fixtures are built directly as `store_blocks::BlockIndex` values (`seg_version` 1) with the atoms and sub-spans named; their `content_hash` tokens are chosen to drive the alignment and are compared only for equality."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 8609,
+      "text": "No sub-span overlaps, so ownership falls back to the atom, an `Atom` owner index 0."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 8710,
+      "text": "**BUNDLE_MISSING_ROOT**: a `build_bundle` call whose `old_tree_root` is a sixty-four-hex name (use `D`) deliberately absent from `tree_objects`, so the tree diff fails and the build returns `MissingObject`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 8815,
+      "text": "And more text.\\n`, and asserts the block's `level` is `atom`, never `subSpan`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 8875,
+      "text": "It does all of this with no filesystem, no clock, and no randomness: every input is handed in, every output is a value, and the same inputs always produce the same bytes."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 8936,
+      "text": "Every content hash, whether a legacy file hash out of the journal or a content-addressed object name, is carried as a `String`, never a newtype."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 9037,
+      "text": "A **path chain** is every recorded step for one file path across the whole journal, in ascending `gen` order."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 9063,
+      "text": "Taking the worse of the applicable conditions means a chain that both begins mid-history and ends disagreeing with the current file classifies as `InconsistentAfter`, the more severe of the two."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 9151,
+      "text": "Then `corrupt-lines ` followed by the decimal count of `corrupt_lines`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 9176,
+      "text": "Every line, including the last, is terminated by a single newline, so the report ends in a newline."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 9228,
+      "text": "Expose `event_object(event: &store_objects::Event) -> StagedObject`: serialize the event to a `serde_json::Value`, frame its canonical payload through `store_hash` under `ObjectKind::Event`, and return the `StagedObject`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 9281,
+      "text": "Each event is framed through `event_object` and inserted into `objects`; the last event name for each module is that module's event head."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 9343,
+      "text": "Expose `compare_to_sanctioned(current: &AuditResult, sanctioned: &AuditResult) -> MigrateDecision`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 9434,
+      "text": "Both the missing-prefix start and the terminal mismatch apply, and the worse `InconsistentAfter` wins."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 9672,
+      "text": "The `LINE_MISSING_BEFORE` and `LINE_MISSING_AFTER` tests each assert their line lands in `corrupt` with its verbatim `raw`, proving an absent hash field is a corrupt line rather than a creation or a deletion."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 9744,
+      "text": "Create this module as its own member crate in a subdirectory named `migrate_io/`: `migrate_io/Cargo.toml` (package name `migrate_io`) and `migrate_io/src/lib.rs`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 9789,
+      "text": "This module frames every component object it publishes through `store_hash` and never reimplements canonical JSON, envelope framing, or hashing."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 9823,
+      "text": "This module maps a parsed `schemas_attribution::Attribution` into a `store_diff::Attribution` exactly as a gen's ownership document does and never reimplements the canonical attribution type."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 9848,
+      "text": "A generated file therefore has two unrelated names in this migration: the bare content hash the map records (used only by the audit) and the envelope blob object name this module computes when it seeds that file into a tree."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 9918,
+      "text": "Ordinary nested relative paths such as `.napl/mapl/greeting.mapl` or `.napl/src/rust/greeting.rs` are contained and pass."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 10003,
+      "text": "The live ledger keys each `prompts` entry by the bare module name, and the map's `files` object records only generated files, so neither the map's `prompts` key nor its `files` map names the authored `.napl` path."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 10060,
+      "text": "Expose `object_path(name: &str) -> String`: the object's store-relative path, exactly `objects/`, then the first two characters of `name`, then `/`, then the remaining characters of `name`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 10112,
+      "text": "Seeding is pure over the bytes of those files: the caller reads each file and hands its bytes in, so the function has no filesystem dependency and is fully deterministic."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 10148,
+      "text": "The build's `root` becomes the target's `generated_tree`."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 10227,
+      "text": "This is the exact value `napl migrate` passes as the final snapshot chain root's parent; `migrate_core::build_staged_store` takes the genesis parent as a parameter and this module supplies `GENESIS_PARENT` for it in production."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 10278,
+      "text": "If it is `MigrateDecision::Abort(keys)`, return `Ok(MigrateOutcome::Aborted(keys))` without writing any file: a live ledger worse than the sanctioned report aborts."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 10375,
+      "text": "The extra `version`, `promptHash`, `declaredTargets`, `promptHashAtGen`, and per-file `target` and `prompts` fields are ignored, never a parse failure."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 10558,
+      "text": "The test asserts only the `Io` variant, not the message bytes."
+    },
+    {
+      "src": "crates/napl-store/napl-store.napl",
+      "line": 10680,
+      "text": "It never asserts only that the files exist, and never weakens an envelope equality into a length or prefix check."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 20,
+      "text": "The user story is one line: run your agent through `napl agent` and provenance is captured, whatever the harness."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 20,
+      "text": "No daemon to remember, no environment to edit, no config file."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 29,
+      "text": "It is not a gateway: no routing, no budgets, no multi-provider translation, no retries, no caching, no database."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 35,
+      "text": "This crate is runtime I/O by nature: it listens on a socket, speaks TLS to one upstream, spawns the wrapped command, and stamps wall-clock timestamps into its log."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 35,
+      "text": "The log is evidence in the sense of the usage-envelope seam: observed facts about calls, display and pricing metadata, never a semantic claim."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 70,
+      "text": "reuses the workspace's running sidecar when one is alive, else starts one on an ephemeral loopback port."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 70,
+      "text": "Concurrent runs in any number of terminals share the one sidecar, each under its own session id."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 80,
+      "text": "An `ANTHROPIC_BASE_URL` already present in the parent environment wins and is left alone, with a warning on stderr, so an outer proxy is never silently displaced."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 85,
+      "text": "The session id is how an edit or generation is later joined to its calls: a session window, not a guess against a global log."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 90,
+      "text": "executes the command with the terminal fully inherited: stdin, stdout, stderr, tty."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 93,
+      "text": "The sidecar outlives the child and keeps serving later `napl agent` runs; `napl agent --stop` shuts the workspace's sidecar down and clears the state file."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 97,
+      "text": "Absent `--`, or an empty command, is a usage error on stderr with exit code 2."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 118,
+      "text": "Method, path, query, headers, and body forward verbatim; the response streams back byte-for-byte as received, including SSE streams, status codes, and error bodies."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 118,
+      "text": "Authorization material (`x-api-key`, `authorization`, cookies) passes through and is never written to the log, never printed, and never held longer than the request."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 130,
+      "text": "Capture must never break the call: any failure to parse or record usage is swallowed, the client still receives the upstream response unchanged, and the log line for that call says what could not be read."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 160,
+      "text": "A non-streaming JSON response carries `model` and `usage` at the top level."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 160,
+      "text": "A streaming SSE response carries them in the `message_start` event and the final `message_delta` event; the proxy reads those two event types and ignores every other event."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 171,
+      "text": "`timestamp`: RFC 3339 UTC, recorded when the response completes."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 172,
+      "text": "`session`: the `NAPL_SESSION` id of the calling child, or `unavailable` when the call carried none."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 175,
+      "text": "`requestId`: the upstream `request-id` header value, or `unavailable`."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 179,
+      "text": "`usage`: the usage object as the response reported it, with `input_tokens`, `output_tokens`, and any cache token fields the upstream included, or the string `unavailable` when no usage could be read."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 184,
+      "text": "Session attribution rides a header, because one port serves every session."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 184,
+      "text": "A call arriving without the header logs `session` as `unavailable`; capture still happens."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 194,
+      "text": "Appends are atomic per line: a line is written whole with a trailing newline or not at all, and concurrent calls never interleave bytes within a line."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 194,
+      "text": "The log is append-only; the proxy never rewrites or truncates it."
+    },
+    {
+      "src": "crates/napl-usage-proxy/usage-proxy.napl",
+      "line": 204,
+      "text": "It never reads the store, never writes anything but the log and the state file, never spawns anything but the wrapped command and the sidecar, and never phones anywhere except the one configured upstream."
+    }
+  ]
+}

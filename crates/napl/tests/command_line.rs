@@ -135,12 +135,17 @@ fn help_lists_every_command_and_per_command_help_states_exact_usage() {
         .map(|entry| entry["name"].as_str().unwrap().to_string())
         .collect();
     for expected in [
-        "add", "agent", "blame", "cat-file", "check", "commit", "completions", "cost", "diff",
+        "add", "blame", "cat-file", "check", "commit", "completions", "cost", "diff",
         "edit", "fsck", "gc", "init", "lint", "log", "lsp", "mv", "notes", "p", "prompt", "q",
         "recover", "restore", "show", "status", "surface", "watch", "write",
     ] {
         assert!(names.contains(&expected.to_string()), "help lists {expected}");
     }
+    assert_eq!(
+        names.contains(&"agent".to_string()),
+        cfg!(feature = "agent"),
+        "help lists agent exactly when the agent feature is compiled in"
+    );
     assert!(
         listed["commands"]
             .as_array()
@@ -252,6 +257,41 @@ fn an_unknown_command_exits_two_on_stderr_and_suggests_the_nearest() {
         .as_array()
         .unwrap()
         .contains(&Value::String("status".into())));
+}
+
+/// Without the `agent` cargo feature the verb is not registered, so it is refused
+/// as an unknown command, lists nowhere, and nothing is run.
+#[cfg(not(feature = "agent"))]
+#[test]
+fn a_build_without_the_agent_feature_refuses_agent_as_an_unknown_command() {
+    let (_scratch, dir) = empty_dir("strict-no-agent");
+    let before = footprint(&dir);
+    let (code, out, err) = run(&dir, &["agent", "--", "somecmd"]);
+    assert_eq!(code, 2);
+    assert!(out.is_empty());
+    let payload = json(&err);
+    assert_eq!(payload["outcome"], "usage");
+    assert_eq!(payload["unknown"], "agent");
+    assert!(!payload["validCommands"]
+        .as_array()
+        .unwrap()
+        .contains(&Value::String("agent".into())));
+    assert_eq!(footprint(&dir), before, "the refusal changed nothing");
+}
+
+/// With the `agent` cargo feature the verb is registered, and its help is
+/// answered here, ahead of the forward, as a pure read.
+#[cfg(feature = "agent")]
+#[test]
+fn a_build_with_the_agent_feature_answers_agent_help_before_forwarding() {
+    let (_scratch, dir) = empty_dir("help-agent");
+    let before = footprint(&dir);
+    let (code, out, err) = run(&dir, &["agent", "--help"]);
+    assert_eq!(code, 0, "{err}");
+    let payload = json(&out);
+    assert_eq!(payload["command"], "agent");
+    assert!(payload["usage"].as_str().unwrap().contains("forwarded verbatim"));
+    assert_eq!(footprint(&dir), before, "agent --help changed nothing");
 }
 
 /// A missing required flag is a usage error too, and it restates the exact

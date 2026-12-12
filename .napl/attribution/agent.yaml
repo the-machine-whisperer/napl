@@ -9,34 +9,34 @@ entries:
     lines: whole
     note: "the agent module owns src/agent.rs and exposes the standard command table with the single entry agent for the derived registry"
   - promptLines:
-      - 9
-      - 20
+      - 22
+      - 33
     file: "crates/napl/src/agent.rs"
     lines:
-      - 30
-      - 47
+      - 50
+      - 68
     note: "resolution of napl-usage-proxy as a sibling of the running executable first and then by name on PATH, replaced into via exec with the literal agent subcommand prepended to every argument after agent"
   - promptLines:
-      - 21
-      - 28
+      - 35
+      - 41
     file: "crates/napl/src/agent.rs"
     lines:
-      - 30
-      - 42
+      - 50
+      - 62
     note: "process replacement by exec is the stated exception to the no-process rule: the forwarding body relays nothing, reads no store, and validates nothing"
   - promptLines:
-      - 29
-      - 39
+      - 43
+      - 53
     file: "crates/napl/src/agent.rs"
     lines:
-      - 30
-      - 47
+      - 50
+      - 62
     note: "exec prepends the literal agent subcommand and then passes the arguments through verbatim, and the sibling binary wins over PATH"
   - promptLines:
-      - 40
-      - 45
+      - 54
+      - 59
     file: "crates/napl/src/agent.rs"
     lines:
-      - 49
-      - 77
+      - 71
+      - 99
     note: "a missing proxy prints canonical JSON on stderr naming the sibling path and the PATH lookup and exits 2"
