@@ -1,0 +1,18 @@
+{
+  "conversation_id": "conv-5d1b7a",
+  "generation_id": "gen-91c2e0",
+  "model": "default",
+  "hook_event_name": "subagentStart",
+  "cursor_version": "2.4.0",
+  "workspace_roots": ["/home/dev/project"],
+  "user_email": null,
+  "transcript_path": "/home/dev/.cursor/projects/project/agent-transcripts/conv-5d1b7a.jsonl",
+  "subagent_id": "sub-31ab",
+  "subagent_type": "explore",
+  "task": "Find every caller of parseRow",
+  "parent_conversation_id": "conv-5d1b7a",
+  "tool_call_id": "tool-004",
+  "subagent_model": "default",
+  "is_parallel_worker": false,
+  "git_branch": "main"
+}
