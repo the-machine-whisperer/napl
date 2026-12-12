@@ -1,0 +1,38 @@
+{
+  "id": "G-24",
+  "category": "simultaneous-inserts",
+  "title": "both sides append a different paragraph at the end of the document",
+  "rule": "8.2.3.d",
+  "ruleText": "Inserts at the same position are ordered by content hash, so the result does not depend on which side is \"ours\".",
+  "alsoRules": [],
+  "base": {
+    "modules": {
+      "crates/billing/billing.napl": {
+        "source": "---\nmodule: billing\ndeps: [ledger]\nroots: [billing]\ntargets: [rust]\n---\n# Billing\n\nInvoices are issued monthly. Each invoice lists every charge. Late invoices carry a reminder.\n\n- Refunds are automatic. Refunds over one hundred units need approval.\n\nPayments use card or transfer. Failed payments retry three times.\n\n"
+      }
+    }
+  },
+  "ours": {
+    "modules": {
+      "crates/billing/billing.napl": {
+        "source": "---\nmodule: billing\ndeps: [ledger]\nroots: [billing]\ntargets: [rust]\n---\n# Billing\n\nInvoices are issued monthly. Each invoice lists every charge. Late invoices carry a reminder.\n\n- Refunds are automatic. Refunds over one hundred units need approval.\n\nPayments use card or transfer. Failed payments retry three times.\n\nStatements can be exported as a spreadsheet.\n\n"
+      }
+    }
+  },
+  "theirs": {
+    "modules": {
+      "crates/billing/billing.napl": {
+        "source": "---\nmodule: billing\ndeps: [ledger]\nroots: [billing]\ntargets: [rust]\n---\n# Billing\n\nInvoices are issued monthly. Each invoice lists every charge. Late invoices carry a reminder.\n\n- Refunds are automatic. Refunds over one hundred units need approval.\n\nPayments use card or transfer. Failed payments retry three times.\n\nStatements are kept for ten years.\n\n"
+      }
+    }
+  },
+  "expected": {
+    "outcome": "merged",
+    "parents": "ours+theirs",
+    "modules": {
+      "crates/billing/billing.napl": {
+        "source": "---\nmodule: billing\ndeps: [ledger]\nroots: [billing]\ntargets: [rust]\n---\n# Billing\n\nInvoices are issued monthly. Each invoice lists every charge. Late invoices carry a reminder.\n\n- Refunds are automatic. Refunds over one hundred units need approval.\n\nPayments use card or transfer. Failed payments retry three times.\n\nStatements are kept for ten years.\n\nStatements can be exported as a spreadsheet.\n\n"
+      }
+    }
+  }
+}
