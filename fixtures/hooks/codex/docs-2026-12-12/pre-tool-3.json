@@ -1,0 +1,14 @@
+{
+  "session_id": "thr_123",
+  "transcript_path": "/workspace/.codex/rollout.jsonl",
+  "cwd": "/workspace",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-5-codex",
+  "turn_id": "turn_7",
+  "permission_mode": "default",
+  "tool_name": "mcp__fs__read",
+  "tool_use_id": "call_3",
+  "tool_input": {
+    "path": "src/importer.ts"
+  }
+}

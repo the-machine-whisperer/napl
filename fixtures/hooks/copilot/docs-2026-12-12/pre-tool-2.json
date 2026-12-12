@@ -1,0 +1,11 @@
+{
+  "sessionId": "sess-3f9a",
+  "timestamp": 1797066900000,
+  "cwd": "/home/dev/project",
+  "toolName": "edit",
+  "toolArgs": {
+    "path": "/home/dev/project/src/importer.ts",
+    "old_str": "map(parse)",
+    "new_str": "flatMap(parseSafely)"
+  }
+}

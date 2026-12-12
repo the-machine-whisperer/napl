@@ -1,0 +1,10 @@
+{
+  "sessionId": "sess-3f9a",
+  "timestamp": 1797066900000,
+  "cwd": "/home/dev/project",
+  "toolName": "create",
+  "toolArgs": {
+    "path": "/home/dev/project/src/retry.ts",
+    "file_text": "export const retry = () => {}\n"
+  }
+}
