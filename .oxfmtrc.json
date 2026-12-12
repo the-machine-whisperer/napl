@@ -27,7 +27,8 @@
     "apps/site/src/fixtures",
     "crates/napl/tests/snapshots",
     "Cargo.toml",
-    "conformance",
+    "fixtures",
+    "corpora",
     ".github",
     ".napl",
     "**/.napl"
