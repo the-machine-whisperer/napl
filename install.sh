@@ -4,6 +4,21 @@ set -eu
 REPO="conciv-dev/napl"
 INSTALL_DIR="${NAPL_INSTALL:-$HOME/.local/bin}"
 VERSION="${NAPL_VERSION:-latest}"
+LOCAL_ASSET="${NAPL_LOCAL_ASSET:-}"
+
+usage() {
+  cat <<'USAGE'
+usage: install.sh [-h | --help]
+
+Installs the napl binary for this machine from a GitHub release.
+
+Environment:
+  NAPL_INSTALL      directory to install into (default: $HOME/.local/bin)
+  NAPL_VERSION      release tag to download (default: latest)
+  NAPL_LOCAL_ASSET  path to a release asset already on disk (napl-<arch>-<os>). It is
+                    installed as is and nothing is downloaded, so NAPL_VERSION is ignored.
+USAGE
+}
 
 info() {
   printf 'napl-install: %s\n' "$1"
@@ -44,7 +59,23 @@ download() {
   fi
 }
 
-main() {
+install_binary() {
+  mkdir -p "$INSTALL_DIR"
+  chmod +x "$1"
+  mv "$1" "${INSTALL_DIR}/napl"
+  info "installed napl to ${INSTALL_DIR}/napl"
+}
+
+install_local_asset() {
+  [ -f "$LOCAL_ASSET" ] || die "NAPL_LOCAL_ASSET '${LOCAL_ASSET}' is not a file"
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  info "installing the local asset ${LOCAL_ASSET}"
+  cp "$LOCAL_ASSET" "${tmp}/napl" || die "could not read ${LOCAL_ASSET}"
+  install_binary "${tmp}/napl"
+}
+
+install_release_asset() {
   os="$(detect_os)"
   arch="$(detect_arch)"
   target="${arch}-${os}"
@@ -61,13 +92,30 @@ main() {
 
   info "downloading ${asset} (${VERSION})"
   if ! download "$url" "${tmp}/napl"; then
-    die "download failed from ${url}. Install from source: cargo install --git https://github.com/${REPO} napl-cli"
+    die "download failed from ${url}. Install from source: cargo install --git https://github.com/${REPO} napl"
   fi
 
-  mkdir -p "$INSTALL_DIR"
-  chmod +x "${tmp}/napl"
-  mv "${tmp}/napl" "${INSTALL_DIR}/napl"
-  info "installed napl to ${INSTALL_DIR}/napl"
+  install_binary "${tmp}/napl"
+}
+
+main() {
+  case "${1:-}" in
+    -h | --help)
+      usage
+      return 0
+      ;;
+    "") ;;
+    *)
+      usage >&2
+      die "unknown argument '$1'"
+      ;;
+  esac
+
+  if [ -n "$LOCAL_ASSET" ]; then
+    install_local_asset
+  else
+    install_release_asset
+  fi
 
   case ":${PATH}:" in
     *":${INSTALL_DIR}:"*)
@@ -81,4 +129,4 @@ main() {
   esac
 }
 
-main
+main "$@"

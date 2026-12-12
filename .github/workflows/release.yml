@@ -5,12 +5,18 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build, check and attest only. Publishes nothing to npm and creates no GitHub release."
+        type: boolean
+        required: false
+        default: true
 
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'push' || format('{0}', inputs.dry_run) == 'false') && 'release' || 'dry-run' }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -45,65 +51,137 @@ jobs:
             cross: false
             ext: ".exe"
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out with LF line endings on every runner
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
 
       - name: Install cross
         if: matrix.cross
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02
         with:
           tool: cross
 
       - name: Build (cargo)
         if: ${{ !matrix.cross }}
-        working-directory: rust
-        run: cargo build --release --locked -p napl-cli --target ${{ matrix.target }}
+        run: cargo build --release --locked -p napl --target ${{ matrix.target }}
 
       - name: Build (cross)
         if: matrix.cross
-        working-directory: rust
-        run: cross build --release --locked -p napl-cli --target ${{ matrix.target }}
+        run: cross build --release --locked -p napl --target ${{ matrix.target }}
 
       - name: Stage binary
-        working-directory: rust
         run: |
           mkdir -p "${GITHUB_WORKSPACE}/dist"
           cp "target/${{ matrix.target }}/release/napl${{ matrix.ext }}" \
              "${GITHUB_WORKSPACE}/dist/napl-${{ matrix.target }}${{ matrix.ext }}"
 
+      - name: Notarize macOS binary
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          BINARY: dist/napl-${{ matrix.target }}
+        run: |
+          set -eu
+          present=0
+          for name in APPLE_CERTIFICATE_P12_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_TEAM_ID APPLE_APP_PASSWORD; do
+            if [ -n "$(printenv "${name}" || true)" ]; then present=$((present + 1)); fi
+          done
+          if [ "${present}" -eq 0 ]; then
+            printf 'skipped: %s\n' 'no Apple credentials'
+            exit 0
+          fi
+          if [ "${present}" -ne 6 ]; then
+            printf 'error: %s of 6 Apple notarization secrets are set\n' "${present}" >&2
+            exit 1
+          fi
+          keychain="${RUNNER_TEMP}/napl-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 24)"
+          printf '%s' "${APPLE_CERTIFICATE_P12_BASE64}" | base64 --decode > "${RUNNER_TEMP}/napl-signing.p12"
+          security create-keychain -p "${keychain_password}" "${keychain}"
+          security set-keychain-settings -lut 21600 "${keychain}"
+          security unlock-keychain -p "${keychain_password}" "${keychain}"
+          security import "${RUNNER_TEMP}/napl-signing.p12" -k "${keychain}" -P "${APPLE_CERTIFICATE_PASSWORD}" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${keychain_password}" "${keychain}"
+          security list-keychains -d user -s "${keychain}"
+          codesign --force --options runtime --timestamp --keychain "${keychain}" --sign "${APPLE_SIGNING_IDENTITY}" "${BINARY}"
+          codesign --verify --strict --verbose=2 "${BINARY}"
+          ditto -c -k --keepParent "${BINARY}" "${RUNNER_TEMP}/napl-notarize.zip"
+          xcrun notarytool submit "${RUNNER_TEMP}/napl-notarize.zip" --apple-id "${APPLE_ID}" --team-id "${APPLE_TEAM_ID}" --password "${APPLE_APP_PASSWORD}" --wait
+          printf 'notarized: %s\n' "${BINARY}"
+
+      - name: Release content check
+        run: bash scripts/verify/release-dryrun.sh --scan dist
+
       - name: Upload binary artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: napl-${{ matrix.target }}
           path: dist/napl-${{ matrix.target }}${{ matrix.ext }}
           if-no-files-found: error
 
-  publish-npm:
-    name: Publish npm packages
+  attest:
+    name: Attest binaries
     needs: build
     runs-on: ubuntu-latest
     permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: artifacts
+          pattern: napl-*
+          merge-multiple: true
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: artifacts/napl-*
+
+  publish-npm:
+    name: Publish npm packages
+    needs: [build, attest]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) == 'false')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
       id-token: write
     env:
       NPM_CONFIG_PROVENANCE: "true"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
         with:
           node-version: 22
           registry-url: "https://registry.npmjs.org"
 
       - name: Download binaries
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           path: artifacts
           pattern: napl-*
@@ -124,6 +202,7 @@ jobs:
           cp "artifacts/napl-x86_64-pc-windows-msvc.exe" "npm/binary-win32-x64/napl.exe"
 
       - name: Publish platform packages
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) == 'false')) }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
@@ -133,27 +212,30 @@ jobs:
           done
 
       - name: Publish main package
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) == 'false')) }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: cd npm/napl-lang && npm pkg delete private && npm publish --provenance --access public
 
   github-release:
     name: GitHub Release
-    needs: build
+    needs: [build, attest]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) == 'false')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - name: Download binaries
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           path: release-assets
           pattern: napl-*
           merge-multiple: true
 
       - name: Create GitHub release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) == 'false')) }}
         env:
           GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: gh release create "${TAG}" release-assets/* --title "napl ${TAG}" --generate-notes
