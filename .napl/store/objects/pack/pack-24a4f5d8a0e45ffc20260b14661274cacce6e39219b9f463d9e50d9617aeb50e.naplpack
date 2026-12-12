@@ -1,4 +1,4 @@
-napl-store pack v1 1962
+napl-store pack v1 1976
 napl-store tree v1 4679
 {"entries":[{"hash":"f0987b243dce1a039a0c78f8100965a895c03501bc378b4217765c5c84982d34","kind":"file","mode":33188,"name":"attribution.rs"},{"hash":"e539c65a4600ed1784b9cc176cb28f24c140f514f9783360f1f5a27142f89f68","kind":"file","mode":33188,"name":"authoring.rs"},{"hash":"bb3f26df6b0a5a9be1031bfd4c22d10297be448483085c5d0d558e12981a9ca2","kind":"file","mode":33188,"name":"blame.rs"},{"hash":"fc64ab7abdea83855a745db60e01e82a09d7e896efb3242a65e95da6b1735003","kind":"file","mode":33188,"name":"candidate.rs"},{"hash":"3faa233db00d2363682b5851a366833aa8811cbaf84496e1cf2897ad8ecc70bb","kind":"file","mode":33188,"name":"canon.rs"},{"hash":"0b8190e7989129e7baf4eed7046e19b7608067eb5d13bed95ad416118bf34a25","kind":"file","mode":33188,"name":"capture.rs"},{"hash":"2e5b5b54aebea3db240acc2f2dc944df07b908bf97ba2067517a9757ed8c7dcb","kind":"file","mode":33188,"name":"cli.rs"},{"hash":"7f8fe1b370188a60f00e524cc5c8059ca17a347b97915097286fff2c0ec7e290","kind":"file","mode":33188,"name":"commandset.rs"},{"hash":"f762bd207827748390f0f6b80d2ee0cce44aed0b609affc3ca7cf39e2c11e958","kind":"file","mode":33188,"name":"commit.rs"},{"hash":"3c0db9b5d179e2f3b7123cd8e08844ea9ad28a0a6ffbc7e5794738709f5af1f4","kind":"file","mode":33188,"name":"compile.rs"},{"hash":"1e6ec031075491262bdc92ec1aff9d32f21bbb3d1321eb339c63659dcf893cc7","kind":"file","mode":33188,"name":"cost.rs"},{"hash":"6ffd9d1640a50ad6fadba17d56062e4356b7ea92f8800bd4294489e8aed3b998","kind":"file","mode":33188,"name":"decision.rs"},{"hash":"bc274cef6c4e5aca63e7c46d81e1f86e118c6ba079e7a4ccd4e9f14a8d3eb21d","kind":"file","mode":33188,"name":"directive.rs"},{"hash":"b86a4431e286225b32bae5cebc03298584fce063e8d4ee2df4633e18143f0aa7","kind":"file","mode":33188,"name":"disk.rs"},{"hash":"8782c284c169040547f8be2ac31f2af84d891cfca618f1e33ebdcd8bb0722812","kind":"file","mode":33188,"name":"error.rs"},{"hash":"8521c5326dd63ea5dca430d61d928f820693639a3980a325fdc1be59ea6fe262","kind":"file","mode":33188,"name":"evidence.rs"},{"hash":"85b17a1b9da17ab41d40552bc501104970abc402df25761a7be25c4d1ab05a4e","kind":"file","mode":33188,"name":"graph.rs"},{"hash":"824c95b7229ac2ad5b1cc518b296443883fb56a110c86c2a2e67923c0a19ea07","kind":"file","mode":33188,"name":"lint.rs"},{"hash":"2ea965827e5c5073cbcacacd22bf2318a9067874c901b4f05f67268e99baf92c","kind":"file","mode":33188,"name":"lsp.rs"},{"hash":"80e0e839b24559e619de5666aace20ab7389de802ff768fbc9ce8c3150c60271","kind":"file","mode":33188,"name":"main.rs"},{"hash":"6fc1b58dad295d780c917c10ac0f793667e46c455349cff3d42e6855501a91bd","kind":"file","mode":33188,"name":"maintenance.rs"},{"hash":"bcd21ff53b6203362f6e73031b85b4e04e0f4c8436822a2396fffc0dd2f4a055","kind":"file","mode":33188,"name":"mv.rs"},{"hash":"aff9bd5b095cfbcd34114cb0c34ac87b1716fef02f0b452888c502e5301476d2","kind":"file","mode":33188,"name":"objects.rs"},{"hash":"9e92ff5a3097c9df3b32152e737f32532deba0032d6de15038cecf672cb27168","kind":"file","mode":33188,"name":"paths.rs"},{"hash":"93f11780827b58057b742550c206f180d5fa1659b216e90b8cfded514400be21","kind":"file","mode":33188,"name":"porcelain.rs"},{"hash":"a3a8f3895135a736897c6c6730045019ed9e6fc6a16d090fb77d56cb58815715","kind":"file","mode":33188,"name":"receipt.rs"},{"hash":"8faf926daba4538c95333ddd270498828a68f32f8f0a4b380b48e35810706d5a","kind":"file","mode":33188,"name":"slice.rs"},{"hash":"48d165c0c10ed38a4c594954631c4aa3b9a3c5fa562cc0891b4343fc3d32dd14","kind":"file","mode":33188,"name":"source.rs"},{"hash":"e3374a27d7d0f882064cf00e4f95f29623db5d5ff23a06dfb5050d5f6639463a","kind":"file","mode":33188,"name":"staging.rs"},{"hash":"ed34df3401ceaf64854bbd58ca30c07896b322b8015c49894754f9b4bf683ab8","kind":"file","mode":33188,"name":"store_view.rs"},{"hash":"1820f647bb5dbd74c8db7f5519d404ef0ce1520c833a579aaca893b5cad7ba08","kind":"file","mode":33188,"name":"surface.rs"},{"hash":"8bc4054be1568b2a5ac806e3b2397bd5dc2a9e3545d0b22139fc9035b1e27344","kind":"file","mode":33188,"name":"target.rs"},{"hash":"d771457904f7ce715e4dbfbd2df8661fd038495e187b21825d77f8eea1629261","kind":"file","mode":33188,"name":"textdiff.rs"},{"hash":"167749ecbb655a214510c849c92be88cb536cc7f57a330d21b0314780457b0a1","kind":"file","mode":33188,"name":"transaction.rs"},{"hash":"d4ef5888a7ecc406d8eb5173dc215c7b1a1ef1e1ddd3ab8b3a8aa6639d125017","kind":"file","mode":33188,"name":"transport.rs"},{"hash":"060f85113b40c92ae17fd164b833840746c3801d3c5bc6e30284d503b80846a6","kind":"file","mode":33188,"name":"trees.rs"},{"hash":"5bd3cf6c6e136c4fe3731558a58ed703f709259c34fc3a7445642050fe220eaa","kind":"file","mode":33188,"name":"version.rs"},{"hash":"fea90d3b4d07ff0aa209694d922099430bd1816f7d7988b32f1b40e1e1b35bef","kind":"file","mode":33188,"name":"workspace.rs"}]}
 napl-store transition v1 933
@@ -11366,6 +11366,8 @@ fn mix(seed: u64) -> u64 {
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     z ^ (z >> 31)
 }
+napl-store tree v1 135
+{"entries":[{"hash":"ec4b4d35a88723c9529881774f80b90516a40aacad8071fbd73cff86c10a7b0f","kind":"file","mode":33188,"name":"agent.rs"}]}
 napl-store event v1 158
 {"content":"e4fc96d1341dea05e8651f9fae4d8ba7c291762cf19f664b32e0bc7fda804679","parents":["240c925c4c35e40420a6cdd8bc141531bbffa9c832d330b660bca27d365db8b9"]}
 napl-store transition v1 933
@@ -42035,6 +42037,78 @@ napl-store module-state v1 558
 {"attribution":{"promptHash":"f3aa3c42590c24319c16d0f64ee1cd6c4a12eb93b72acd10cf265adb26bb84b0","record":"684fb53ae4247df02f3db61d8ad62214d3127d2c1e5ae26d4d7e3cca7afcd2a8","stale":false},"contractVersion":2,"inputKey":"caef81ac82e2ba5e6dfb6d972b8c6f7f3cea1b348742eff708014f998ce1e6b2","module":"napl","outputTree":"fb57ae93bdeb367b88291bad6b384c33387ea9f546a7faf666118dfdb7d4dd27","sliceHash":"bf5e3b47cfe962ef33bada905a65d762b3ee6628473a2b0e087f0b37fbff1c3e","surfaceHash":"40faaca519e9d3e7292f35c83f9b09b37aff1e1b0a08ffcd6ae1e0fed5df31bf","target":"rust"}
 napl-store tree v1 132
 {"entries":[{"hash":"fafa93bee551f7e4b615c2145426fb49c7b7e316e6fc7ad701a2352905a1736e","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store blob v1 3729
+# agent: the forwarding verb
+
+`napl agent` is a thin forwarding command joining the napl crate's
+derived registry like every other command. It owns one file,
+`src/agent.rs`, exposing the standard command table with the single
+entry `agent`. Everything the verb means lives in the usage_proxy
+module; this module only puts the spelling `napl agent` in front of it.
+
+The verb exists only in a build with the cargo feature `agent`, which
+the crate's manifest declares and leaves off by default. Without it the
+command table is empty: the registry holds no `agent` command, `napl
+--help` and `napl help` list none, `napl agent` is refused like any
+unknown command, and the forwarding code is not compiled at all, so the
+default and release builds contain no process-spawn code. The registry
+projection `src/lib.rs` is derived from the module list and stays
+ungated: it declares this module and extends the registry from its
+table in every build. The gate lives inside this one file, on the table
+and on every item that resolves the proxy binary, replaces the process,
+or reports that none was found. Building from source with
+`--features agent` restores the verb exactly as described below.
+
+Behavior: resolve the `napl-usage-proxy` binary, first as a sibling of
+the currently running executable (the file `napl-usage-proxy` in the
+same directory as `std::env::current_exe`), then by name on `PATH`.
+Replace the current process with it via exec, invoking the proxy's own
+`agent` subcommand: the first argument passed is the literal `agent`,
+followed by every argument after `agent` from this invocation verbatim,
+environment untouched. Prepending the subcommand explicitly keeps the
+forwarding correct whatever name the proxy binary was resolved under. Because exec
+replaces the process, stdio, the tty, signals, and the exit code all
+belong to the proxy with no relay code here. When neither resolution
+finds a binary, print a canonical JSON error on stderr naming both
+locations tried and exit 2; nothing else this command can do fails.
+
+Process replacement is a deliberate, stated exception to the crate's
+no-process rule: it happens only on this command, only on explicit user
+invocation, only in a build with the `agent` feature, and this module
+contains no network, clock, or store access of any kind. The forwarding
+is porcelain in the strictest sense: no store read, no record touched,
+no validation performed here; whatever the proxy binary does, it does
+as itself.
+
+::: test
+name: agent execs the proxy binary with the agent subcommand prepended and arguments verbatim
+given: { proxy_stub: prints_argv_and_exits_7, invocation: "agent -- somecmd --flag" }
+expect: { child_saw_args: ["agent", "--", "somecmd", "--flag"], exit_code: 7 }
+:::
+
+::: test
+name: a sibling binary of the running executable wins over PATH
+given: { proxy_stub_sibling: marks_sibling, proxy_stub_on_path: marks_path, invocation: "agent --stop" }
+expect: { executed: sibling }
+:::
+
+::: test
+name: a missing proxy binary errors naming both locations tried with exit 2
+given: { proxy_stub: absent, invocation: "agent -- x" }
+expect: { exit_code: 2, error_names_sibling_path: true, error_names_path_lookup: true, store_bytes_unchanged: true }
+:::
+
+::: test
+name: a build without the agent feature registers no agent command and refuses it as unknown
+given: { build: default, invocation: "agent -- somecmd" }
+expect: { help_lists_agent: false, exit_code: 2, error_names_unknown_command: agent, process_spawned: false }
+:::
+
+::: test
+name: a build with the agent feature lists agent and answers its help before forwarding
+given: { build: "--features agent", invocation: "agent --help" }
+expect: { help_lists_agent: true, exit_code: 0, forwarded: false }
+:::
 napl-store event v1 158
 {"content":"86e052278b694f3b9f1c9181b34cc36311bf633c7a8f0a48ade6642c14330e3b","parents":["0946e8b9e45a8056927d3d2332812dc5e7f0fd1a789fc5374866798da6189a82"]}
 napl-store surface v1 409
@@ -60886,6 +60960,8 @@ napl-store transition v1 875
 {"baseStateKey":"ac7d92c561ec9fa19f0e28e1392bd90c1d95ca663b038424bd8ce760c6f4cd9e","contractVersion":4,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"53b6bb2c0b8d5d408ad0078e7b1081414fe99569afa70980c9604b260767f5c6","installPaths":["crates/napl/src/init.rs","crates/napl/src/watch.rs"],"module":"commands","newState":"606caf20a0e08fd8f28e890318616f7beab90f95d4f3a7ebcf89b24fd7b4eaf0","readSet":["base-state:ac7d92c561ec9fa19f0e28e1392bd90c1d95ca663b038424bd8ce760c6f4cd9e","input-key:53b6bb2c0b8d5d408ad0078e7b1081414fe99569afa70980c9604b260767f5c6","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"40b632faa37573d7db0a0c650476d17f883dd90d00c9ef2d4b2ea57ab955b6ac","surface":"1d77303eb410f234d96be01df90226c45d33f20b7a9d0257f89c50eb8b1dd11c","target":"rust","writeSet":["owned:crates/napl","module-state:rust/commands"]}
 napl-store snapshot v1 895
 {"contractVersion":4,"event":"9a0874ef2db46a62ef0c1dcfab628e25866f100a97fa8ada6850a90ce771335c","states":[{"module":"agent","state":"67df6d3a1c20bac424e4a0104bf02ea3dd17d728c930e641c212ce0bfd3260d1","target":"rust"},{"module":"commands","state":"d6fd7c0f72ece55d52229d300030de9f49a3a9908961e50c8af30bb819d0a768","target":"rust"},{"module":"git-store","state":"1f662ac905f485e56b796fadeab41facb08ad03f1099230f43e23f529db1d81e","target":"rust"},{"module":"napl","state":"a8043f623adce433aa837922fd6213bcafa0f187c6fcf5550727d03b61fc169b","target":"rust"},{"module":"napl_store","state":"ba19292fc1f3d688a585b06965de172490cdea63123e6d6d4d536d2592be9025","target":"rust"},{"module":"query","state":"e69889078f43de5c958a75fc18b5cd16b9ada2088fe9fe249fc0d9444291706d","target":"rust"},{"module":"usage_proxy","state":"acd8f8cd1e71585d8b25804d42455806f39659af2949e7ed369deedcb63abbb2","target":"rust"}]}
+napl-store module-state v1 635
+{"attribution":{"promptHash":"1d0c08e807081d8d063847dbdec0db045479aa0f44dc8692e9dc0041f9919056","record":"aa77a201ed6931df4f0b5a021cab888582dc1d48b2b81ae1964bbaa2c729fec5","stale":false},"contractVersion":4,"inputKey":"292e9b9f560f990965c83afb8e6abd49dc1e72e2015a5272ad19e57e59944ac7","module":"agent","outputTree":"682193113663d29a1a2f920a23558900cc60549eec2b795d391543ddbc34b74c","prompt":"6683944a28877c018d73d5fcd02a28e3f29445975d10d5a9141c43f759d40339","sliceHash":"dda5edc2710dee8894f958108ece79d31870b3ba58ef9b239ef466240517d666","surfaceHash":"ad1581ae209ba3feb19322408bfff544be7a29bc6a7db44c672b705f1afcd120","target":"rust"}
 napl-store blob v1 19789
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
@@ -84525,6 +84601,8 @@ napl-store module-state v1 559
 {"attribution":{"promptHash":"6b98457c4a34f4460528fd9867a16bd87069eb66875a351fb23205533e511bbe","record":"0f3756f4e4507027e1ed76f9e0ef890738b3fe60b53eae65468551943cb63929","stale":false},"contractVersion":4,"inputKey":"24e75a635e428c57278db1d4b420256f1943f429b04b861004fd1a6cfd0a776d","module":"agent","outputTree":"c8cf73ffb7c118e5ad378bc58783365f8b56c59299ef2359aebad52205080d68","sliceHash":"4cd48d32eb87b4e357763457795ad96d325fa64741cfac5c0287ce35ffccb2b3","surfaceHash":"ad1581ae209ba3feb19322408bfff544be7a29bc6a7db44c672b705f1afcd120","target":"rust"}
 napl-store module-state v1 558
 {"attribution":{"promptHash":"a09df5325c5c158cdfde8ad413f197bc03ed5c9ce3d07ea628147503aedd9917","record":"2cb96cadde609cc1395760def27e5befa4e0c77e227dcb70f05ba732a3d64ea8","stale":false},"contractVersion":4,"inputKey":"0c9a26291b6e32255ed4f0a3c8b2fab94e241fdb934ec87d8084507e6506e2da","module":"napl","outputTree":"410a628af3831ec0633f0a6b9e68d88a162d6aa6e83d1c8eb26c1f4bac6ec140","sliceHash":"dfafeaed52271fbe8b24d2506e6010a5cb9a8a0bc0aaad0de53bbd8593f91dd4","surfaceHash":"e1672ee0ba4ac36553d0ff6c16a64901e0a1b968aab3461acb943f7cda452156","target":"rust"}
+napl-store snapshot v1 891
+{"contractVersion":4,"event":"a4d0cdb7ef9522a8c4fdc03ec4748b105608081b84e8ae2435d87f184e6f3dee","states":[{"module":"agent","state":"2262af30708d08c6791736fa897669203cd00e877277ab344c99f1c2e1f318f2","target":"rust"},{"module":"commands","state":"74f67c7538797091e6d19bd6f87099d0b414743cc4cc151db667619ff4a48d03","target":"rust"},{"module":"napl","state":"0760a661566fad700d65888385e008741ba036ed58c11d1bb349160ee20918ef","target":"rust"},{"module":"napl_store","state":"7ab8d09d54ea709f6026dfb677c32cb9d2e358add099e85d6b7539552b342ba3","target":"rust"},{"module":"query","state":"9ba18656995928ca200a7ae99f9e5a4261b015125cbf6a7be2c22e36dc526b56","target":"rust"},{"module":"serve","state":"c15f145ef1b46fb7078d65eb06bcd03d45050763743900035d164d771ede80c1","target":"rust"},{"module":"usage_proxy","state":"00172feaf92da6e6f400043c1e73c51267b477335eb2416fd4762898482112a1","target":"rust"}]}
 napl-store module-state v1 563
 {"attribution":{"promptHash":"d819535b170965a2083000f6caa6b12f90884261a18117d948aafd98bdbe53db","record":"003ff2e611d823369c217a8516567db73b36275c47eb1567db203fc8271dab8c","stale":false},"contractVersion":4,"inputKey":"a81dbd9694703c7aa43996c1fd0ba96dc10741827cd8283deefbfa80995cb3ac","module":"git-store","outputTree":"10e6ecbb2cf94bd488d9b800284ed2e991d1f6ee5ab3156d8b8d6a711e784c87","sliceHash":"21e20b2d3dba5b26bad43f3cb0d571a04a457d6c1dab43ccd69143dfd3741d42","surfaceHash":"de0377465c067b511f8b1f2727ceee7caf1ec3d1f896a6c31766ce05a72b5f1c","target":"rust"}
 napl-store transition v1 933
@@ -142078,6 +142156,8 @@ expect: { finding_line: 2, line_kind: physical_one_based }
 :::
 napl-store snapshot v1 891
 {"contractVersion":4,"event":"88f0f1f699766f992a694cc1e3c3fd039f513433940c6fe084e06ed7f800efea","states":[{"module":"agent","state":"d0d406dd4f30ea6840a808bcbc3ddeea8ec8cc10c84de12ab5d0cfeef7bb6696","target":"rust"},{"module":"commands","state":"606caf20a0e08fd8f28e890318616f7beab90f95d4f3a7ebcf89b24fd7b4eaf0","target":"rust"},{"module":"napl","state":"cce5ac73d851cced890fa7995b1fded990d08389ed7390a6f8b2c0254d1ee302","target":"rust"},{"module":"napl_store","state":"6e6e8103fa5e0d694a56a5a030bbe4a829a10bd2710b989ed36f31fc8d195631","target":"rust"},{"module":"query","state":"01ca35a882d63c2d2509a7c0890b0c588a743757cc873b5814e57d275dee997e","target":"rust"},{"module":"serve","state":"40ddb00b3be320909acf0ae1440e2bc5662e3002dcf77dc3367bcb215b1710fd","target":"rust"},{"module":"usage_proxy","state":"51c3ee14ac35b611717ae900a78c6cc02fb2c36caeeba22d05aac13fc98724ed","target":"rust"}]}
+napl-store transition v1 843
+{"baseStateKey":"b5cde0e371a87ce3810de7c7b7af9e48bf453094540fce927bde21dde6b576b9","contractVersion":4,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"292e9b9f560f990965c83afb8e6abd49dc1e72e2015a5272ad19e57e59944ac7","installPaths":["crates/napl/src/agent.rs"],"module":"agent","newState":"2262af30708d08c6791736fa897669203cd00e877277ab344c99f1c2e1f318f2","readSet":["base-state:b5cde0e371a87ce3810de7c7b7af9e48bf453094540fce927bde21dde6b576b9","input-key:292e9b9f560f990965c83afb8e6abd49dc1e72e2015a5272ad19e57e59944ac7","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"c7f615b20a772e991de51c03e0bcc69f4863dae2a9add101d9ce838862b4aa9e","surface":"ad1581ae209ba3feb19322408bfff544be7a29bc6a7db44c672b705f1afcd120","target":"rust","writeSet":["owned:crates/napl","module-state:rust/agent"]}
 napl-store module-state v1 559
 {"attribution":{"promptHash":"64cf47061b94758c022b0d27f6d528fc316ee9ea287ac0818545a29aebfe777f","record":"8edf96568badc4c32de793d955606d35a09830127405021e7529b644fc274de7","stale":false},"contractVersion":3,"inputKey":"78d16282fdf03aee2893f17590e2fb955ffb3a2fca642f4759b5ff951e5d5465","module":"query","outputTree":"dfe384bca0e1e6245624b6a79f81a99c5fa0bf60f5bc0e04856a53d888e92a48","sliceHash":"4576fb83ddd6e2260235d34e96995392246549acac85d0678021aa9128de0a59","surfaceHash":"d9032b03ee7b166d66159ff59d7e98ba35a3a66b35cbae983d43f0630747ad65","target":"rust"}
 napl-store tree v1 1131
@@ -173163,6 +173243,130 @@ name: findings report physical file lines as an editor counts them
 given: { workspace: fixture_two_modules, prompt: empty_module_value_on_file_line_2 }
 expect: { finding_line: 2, line_kind: physical_one_based }
 :::
+napl-store blob v1 5395
+---
+module: agent
+deps: [napl]
+targets: [rust]
+---
+:::docs
+# Running your agent with usage capture
+
+napl agent runs your coding agent or chat client and records what
+each session costs.
+
+`napl agent` runs any command that talks to an LLM, your coding agent,
+a chat client, or anything else, exactly as if you had run it
+yourself. The only difference is that the session's usage gets
+recorded along the way, so you can see what it cost afterward.
+
+The verb is available only in a source build with `--features agent`.
+The released `napl` does not include it, and `napl --help` lists it
+only in a build made that way.
+:::
+# agent: the forwarding verb
+
+`napl agent` is a thin forwarding command joining the napl crate's
+derived registry like every other command. It owns one file,
+`src/agent.rs`, exposing the standard command table with the single
+entry `agent`. Everything the verb means lives in the usage_proxy
+module; this module only puts the spelling `napl agent` in front of it.
+
+The verb exists only in a build with the cargo feature `agent`, which
+the crate's manifest declares and leaves off by default. Without it the
+command table is empty: the registry holds no `agent` command, `napl
+--help` and `napl help` list none, `napl agent` is refused like any
+unknown command, and the forwarding code is not compiled at all, so the
+default and release builds contain no process-spawn code. The registry
+projection `src/lib.rs` is derived from the module list and stays
+ungated: it declares this module and extends the registry from its
+table in every build. The gate lives inside this one file, on the table
+and on every item that resolves the proxy binary, replaces the process,
+or reports that none was found. Building from source with
+`--features agent` restores the verb exactly as described below.
+
+Behavior: resolve the `napl-usage-proxy` binary, first as a sibling of
+the currently running executable (the file `napl-usage-proxy` in the
+same directory as `std::env::current_exe`), then by name on `PATH`.
+Replace the current process with it via exec, invoking the proxy's own
+`agent` subcommand: the first argument passed is the literal `agent`,
+followed by every argument after `agent` from this invocation verbatim,
+environment untouched. Prepending the subcommand explicitly keeps the
+forwarding correct whatever name the proxy binary was resolved under. Because exec
+replaces the process, stdio, the tty, signals, and the exit code all
+belong to the proxy with no relay code here. When neither resolution
+finds a binary, print a canonical JSON error on stderr naming both
+locations tried and exit 2; nothing else this command can do fails.
+
+Process replacement is a deliberate, stated exception to the crate's
+no-process rule: it happens only on this command, only on explicit user
+invocation, only in a build with the `agent` feature, and this module
+contains no network, clock, or store access of any kind. The forwarding
+is porcelain in the strictest sense: no store read, no record touched,
+no validation performed here; whatever the proxy binary does, it does
+as itself.
+
+:::docs
+## Wrap any agent
+
+`napl agent` puts the command after `--` in front of the usage
+proxy: everything you type after `--` runs exactly as you typed it,
+with usage capture already running underneath. There is nothing to
+start by hand and nothing to configure first. The verb is present
+only in a source build with `--features agent`.
+:::
+
+:::example{lang="cli" name="run your agent with usage capture"}
+./target/release/napl agent -- claude
+:::
+
+:::example{lang="cli" name="stop the sidecar"}
+./target/release/napl agent --stop
+:::
+
+:::docs
+Your session behaves exactly as if you had run the command yourself:
+same terminal, same signals, same exit code. The only difference is
+that every model call's usage lands in the workspace's usage log,
+where `napl cost` can price it afterward. What gets captured and how
+is the usage proxy's story; this verb only puts your command in front
+of it.
+:::
+
+:::note
+The wrapped command owns the terminal completely. Stopping your agent
+stops the session; the capture sidecar cleans up after itself.
+:::
+
+::: test
+name: agent execs the proxy binary with the agent subcommand prepended and arguments verbatim
+given: { proxy_stub: prints_argv_and_exits_7, invocation: "agent -- somecmd --flag" }
+expect: { child_saw_args: ["agent", "--", "somecmd", "--flag"], exit_code: 7 }
+:::
+
+::: test
+name: a sibling binary of the running executable wins over PATH
+given: { proxy_stub_sibling: marks_sibling, proxy_stub_on_path: marks_path, invocation: "agent --stop" }
+expect: { executed: sibling }
+:::
+
+::: test
+name: a missing proxy binary errors naming both locations tried with exit 2
+given: { proxy_stub: absent, invocation: "agent -- x" }
+expect: { exit_code: 2, error_names_sibling_path: true, error_names_path_lookup: true, store_bytes_unchanged: true }
+:::
+
+::: test
+name: a build without the agent feature registers no agent command and refuses it as unknown
+given: { build: default, invocation: "agent -- somecmd" }
+expect: { help_lists_agent: false, exit_code: 2, error_names_unknown_command: agent, process_spawned: false }
+:::
+
+::: test
+name: a build with the agent feature lists agent and answers its help before forwarding
+given: { build: "--features agent", invocation: "agent --help" }
+expect: { help_lists_agent: true, exit_code: 0, forwarded: false }
+:::
 napl-store snapshot v1 895
 {"contractVersion":4,"event":"dcc86386414393f586278a8b126437c069dff05fddde11d394088c7325688b4c","states":[{"module":"agent","state":"651686af1f5c9f3aad425d1ca7f0de325e4dc362cb59d9a71dc7d75f3216972c","target":"rust"},{"module":"commands","state":"02051dd93f1be5de0dcfc96ef2d9c28c8bd05c00d65c9d9b3ffca1a3fa2cf893","target":"rust"},{"module":"git-store","state":"33a141441be88c6825e85a1495467d599a016bae61a678358f9d680a52017c99","target":"rust"},{"module":"napl","state":"338c9b575a24883622bf3cb1e3276c24a26c31ef34a5097927420523727b6d26","target":"rust"},{"module":"napl_store","state":"907ed42e5f16a30bfbaf5543c53760a898d1ffc4ae415d97e30cc5ecd91dbd68","target":"rust"},{"module":"query","state":"26e26696fa18accc362da9494d522e4ab3f3e70babc7ad776335ce8125582ef8","target":"rust"},{"module":"usage_proxy","state":"73ca9d8c3eaed5463f42cc837d32329ab4b61d3643daa6301c4094b8ace89264","target":"rust"}]}
 napl-store blob v1 954
@@ -174304,6 +174508,8 @@ fn apply_restore(
 }
 napl-store module-state v1 635
 {"attribution":{"promptHash":"6b98457c4a34f4460528fd9867a16bd87069eb66875a351fb23205533e511bbe","record":"0f3756f4e4507027e1ed76f9e0ef890738b3fe60b53eae65468551943cb63929","stale":false},"contractVersion":4,"inputKey":"f0f530591a0d6bbdd53045e2a0f34b4f37c578b4602f318e114904c6d189e0b4","module":"agent","outputTree":"c8cf73ffb7c118e5ad378bc58783365f8b56c59299ef2359aebad52205080d68","prompt":"d81c438d06c05e8bffbcfdc17ea45c873a6292f6e34df1f08367c0a95f7e27b0","sliceHash":"1efa43e8e71af531906abf5d6ea470207606a5e881edb40508c745524aeb5620","surfaceHash":"ad1581ae209ba3feb19322408bfff544be7a29bc6a7db44c672b705f1afcd120","target":"rust"}
+napl-store tree v1 132
+{"entries":[{"hash":"79f00c24af433a19e689fb53f1382a1f41b0001bf00263407762ac9ce5d9a006","kind":"dir","mode":16384,"name":"crates"}]}
 napl-store receipt v1 703
 {"baseStateKey":"e3fd98fd28ebc7ff92befcd40a0f2d7b202619645398362d7b789bcadb724ebd","baseStoreSnapshot":"5b31bc17073168a486d731a3449104425fba85cf934c231830061401e1d92866","baseWorkspaceHash":"9eea3444895fe0267f103c44bf4db8abf584ee3979890224737508b6b80e5da7","candidateTreeHash":"505d5f544144525d73def85bf0b3b9e16230ea634599f4d343080af78d359024","contractVersion":4,"inputKey":"a2e715196d6cc624c052693623e9f11fcbb6a60a8dc087760425eda3794cb36a","module":"serve","outputManifest":[{"hash":"c6b8ce166bc273993feec781ce54da25499ac925715435ffb9d9dc32a2fda9e3","path":"crates/napl/src/serve.rs"}],"receiptVersion":1,"sliceHash":"239632a6ef084dea475dbcf61923069341a4d1385122dc6b9a140e64d47ad90d","target":"rust"}
 napl-store blob v1 3303
@@ -186126,6 +186332,8 @@ entries:
 napl-store tree v1 252
 {"entries":[{"hash":"2a8ec239d786d46d6bc7953121850de4aea1db75f15f4b5660469bb86eef5417","kind":"file","mode":33188,"name":"Cargo.toml"},{"hash":"add5db46ec6172da4c17d09d8d03c853ebf950acfe02d6715623a8335a3f230c","kind":"dir","mode":16384,"name":"src"}]}
 napl-store tree v1 129
+{"entries":[{"hash":"047e783f9911c1c2f4f453fe9c9c77d1a841b438a6b0e7453912c79de2525877","kind":"dir","mode":16384,"name":"src"}]}
+napl-store tree v1 129
 {"entries":[{"hash":"2fcc70d6e18e1ff69e48de4a0384b6f1ef91d135841fdee0a0fa24ee22f40a86","kind":"dir","mode":16384,"name":"src"}]}
 napl-store tree v1 136
 {"entries":[{"hash":"cdd19a589e0fab4c0e39ada09a7926a7d3c4139070e4711cb116fe62c9c3d280","kind":"dir","mode":16384,"name":"napl-store"}]}
@@ -188275,6 +188483,8 @@ napl-store module-state v1 559
 {"attribution":{"promptHash":"e1d3d8958ac3bb2bdcd6896cd27d2a494c86d5b58d7f066d4d61cc33cb85099b","record":"0733317c8f30d785be80fae7a227e8fbc09360a50e084afc86d2c6771f9c135c","stale":false},"contractVersion":4,"inputKey":"743bfdfd7bd712f1be813bac8669d4c6ed64ac67fb0d0df7c3b8fd59e19ca913","module":"query","outputTree":"9853f46abd1fcdca3b3eaad6a5970de328a6dd30d982591cdfe46507193679c8","sliceHash":"bc06c6dcb37a823620d8eed00ec70110b63460ca73c4d71a76698c40d39cb53a","surfaceHash":"cb2b0ee10d67af3091437305664b3ea3b0419b83dee9436cb4ebea480fef83d3","target":"rust"}
 napl-store receipt v1 2350
 {"baseStateKey":"1243a30383b122b303ec2bae058167b2541d8b9805b3eab569011d2cf15ad607","baseStoreSnapshot":"99654967a9c0c27da23b08f49759c35b1b8ab1bb1d220d4c144a76229c1a4487","baseWorkspaceHash":"73d2d738021a7b5090912b2ca2675b63aa10fad00fa8b57687699eb34f2be1b8","candidateTreeHash":"c91526f0014f317ebda8caf718d2852a76b5b8c35807a152f4e64cec807c2a4e","contractVersion":3,"inputKey":"e12a993ed5043520eac79e0aac7cbc4e416ffb467b72b9176f7cfa1ddcfdb16e","module":"napl_store","outputManifest":[{"hash":"d9fe6d7d747bd80c3397dfd35c08576b2292a07c3b67df4db1cefcbbf4789131","path":"crates/napl-store/src/hash.rs"},{"hash":"4b2fe9210499da6b7cd566c3d2e587c1bebad47ef3f0d83aebe6c0358ef056cf","path":"crates/napl-store/src/store_blocks/mod.rs"},{"hash":"62258119745f0a50e2e85bf0c785de15c4debb337165d751bb1069f164f72f60","path":"crates/napl-store/src/store_blocks/tests.rs"},{"hash":"8260e1c905d4a8aeebad31997c947c730bc2e0ee5aca223106e8c9f624251ddd","path":"crates/napl-store/src/store_diff/mod.rs"},{"hash":"d4051a49eb5d78bb051b0d4f667186e5511bf0dd1da070c9de577e083d6572c5","path":"crates/napl-store/src/store_diff/tests.rs"},{"hash":"05a97eed911395990a830c49a08c05077521b13d76b904a26136403769c0da75","path":"crates/napl-store/src/store_hash.rs"},{"hash":"bfe7aa0cbf3ee61c07103850b73649ac98ddd6a054d94cd4d6384ff4aced8e5e","path":"crates/napl-store/src/store_io/mod.rs"},{"hash":"a7629933323a1d1cecfcf575c968f20e3f6567251af57ae7211167e6a1aaa025","path":"crates/napl-store/src/store_io/tests.rs"},{"hash":"47bd411ac79f933d342d0232810d9babc88ce83b02c97a10b1d23375ff0d91c8","path":"crates/napl-store/src/store_objects/mod.rs"},{"hash":"063b97dde6290a3340bde25e9f97c01e0c3a823df834ab96a5f3a23efbb4c156","path":"crates/napl-store/src/store_objects/tests.rs"},{"hash":"16022ce4ca0f16dbdca6546700a2348fe4f7e66448351a8a0e29dbe532eec294","path":"crates/napl-store/src/store_reduce/mod.rs"},{"hash":"302f88d8a2cb814f96c9eb6e8e9deb7ed6cbd62c458c1dd92fc096612d7f48af","path":"crates/napl-store/src/store_reduce/tests.rs"},{"hash":"e0666c9e544cbe45d3e5509292dedcfb88a651b85b381a9c5a2d5610c98cc8cb","path":"crates/napl-store/src/store_tree.rs"},{"hash":"b7187851019bf10bd035d9a90e8e3f95639231fc4566e93436640b01f1ae47c2","path":"crates/napl-store/src/store_txn_core.rs"}],"receiptVersion":1,"sliceHash":"212960b79c9e09299e6b1882206f062bc96ab9eb1cf06a207c17a864eac15d15","target":"rust"}
+napl-store tree v1 130
+{"entries":[{"hash":"75cb28bdf72442c79983b109b75577a77a795cdb87f3624306bea315b680d2d7","kind":"dir","mode":16384,"name":"napl"}]}
 napl-store blob v1 5104
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -258916,6 +259126,8 @@ napl-store receipt v1 815
 {"baseStateKey":"94697ec1fb16dd5f899f438ef2b257f8b6c5cb611e93acf940a8f2fe94a3713f","baseStoreSnapshot":"c3a7241b135bc24dc5b8ce9e5e1b75a7758fca92b4eaa3cd57eb90b77cc9e9fd","baseWorkspaceHash":"0193dd82442305411885e027f4e227b6accf0abd4afa4ca1c0922aa9c1a0b818","candidateTreeHash":"b92d10f23649a6ab076e0a23eeda2a922fbb3e779486a81b37c96c11f63d7873","contractVersion":3,"inputKey":"1ba3399d515df7b46c3b52a3271b11b7a3d75393dd8f4cd5b1beb38a12554ff7","module":"commands","outputManifest":[{"hash":"4b14b273d01558abe3560da549f380b808673d119fa0b3f23343a210e6098aee","path":"crates/napl/src/init.rs"},{"hash":"369fb41f0c2aeb5070511ba923fc98a109e663f841b38779e0bb1929f668a516","path":"crates/napl/src/watch.rs"}],"receiptVersion":1,"sliceHash":"2e90f24f4fbfffbecfe6adc1f4e2dbca388d0715f7dfe6ad471b0e9681299972","target":"rust"}
 napl-store event v1 158
 {"content":"83603a421d55207846c9b25009242c586258bfe1cd62e7ed7323c05a31bb9c3e","parents":["d18238b45189f5583b384cb01e30a51d7d2918e8c08fb75d21eee4f10550ca21"]}
+napl-store event v1 158
+{"content":"544ba49468c3aae91321bfe6e44642ff8b672c8bbd0b5c5c654a5c3e59d6a893","parents":["64c9283d2af4673a43ca86747a7dbc21d62c1ff2daf3d3ad3925403e3f2e73a6"]}
 napl-store tree v1 129
 {"entries":[{"hash":"6121a30bf21aa00b4424bb2b2badd08665f03995a57b5548afdf3ccb7810264f","kind":"dir","mode":16384,"name":"src"}]}
 napl-store tree v1 130
@@ -264364,6 +264576,49 @@ napl-store tree v1 129
 {"entries":[{"hash":"f5b1be7dd933943a445e4b99312ab544f1c8b2296ac2fe14f3a3ee4fe733e324","kind":"dir","mode":16384,"name":"src"}]}
 napl-store transition v1 1907
 {"baseStateKey":"9a941aafe5dcd0afb546da021ad7f6ea2583dbf4398e88cd73799b5c124865e7","contractVersion":4,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"1b54c1209237735b1e5ee88a233557bd84e054b9e48e3a8582bf2db41d4142ee","installPaths":["crates/napl/src/attribution.rs","crates/napl/src/authoring.rs","crates/napl/src/blame.rs","crates/napl/src/candidate.rs","crates/napl/src/canon.rs","crates/napl/src/capture.rs","crates/napl/src/cli.rs","crates/napl/src/commandset.rs","crates/napl/src/commit.rs","crates/napl/src/compile.rs","crates/napl/src/cost.rs","crates/napl/src/decision.rs","crates/napl/src/directive.rs","crates/napl/src/disk.rs","crates/napl/src/error.rs","crates/napl/src/evidence.rs","crates/napl/src/graph.rs","crates/napl/src/lint.rs","crates/napl/src/lsp.rs","crates/napl/src/main.rs","crates/napl/src/maintenance.rs","crates/napl/src/mv.rs","crates/napl/src/objects.rs","crates/napl/src/paths.rs","crates/napl/src/porcelain.rs","crates/napl/src/receipt.rs","crates/napl/src/slice.rs","crates/napl/src/source.rs","crates/napl/src/staging.rs","crates/napl/src/store_view.rs","crates/napl/src/surface.rs","crates/napl/src/target.rs","crates/napl/src/textdiff.rs","crates/napl/src/transaction.rs","crates/napl/src/transport.rs","crates/napl/src/trees.rs","crates/napl/src/version.rs","crates/napl/src/workspace.rs"],"module":"napl","newState":"0ef99195476c7251619345064e2dc74fa005197438592370d03b0b5e5a688b55","readSet":["base-state:9a941aafe5dcd0afb546da021ad7f6ea2583dbf4398e88cd73799b5c124865e7","input-key:1b54c1209237735b1e5ee88a233557bd84e054b9e48e3a8582bf2db41d4142ee","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"0207e2dc62438497e50c98959a61a632ba40e7aa39965acb895da931f1671948","surface":"c9a40ce822dd0e27e639d7b82832e6d2cd29c9fddf315b3602374865063b2a14","target":"rust","writeSet":["owned:crates/napl","module-state:rust/napl"]}
+napl-store blob v1 1349
+module: "agent"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 1
+      - 8
+    file: "crates/napl/src/agent.rs"
+    lines: whole
+    note: "the agent module owns src/agent.rs and exposes the standard command table with the single entry agent for the derived registry"
+  - promptLines:
+      - 22
+      - 33
+    file: "crates/napl/src/agent.rs"
+    lines:
+      - 50
+      - 68
+    note: "resolution of napl-usage-proxy as a sibling of the running executable first and then by name on PATH, replaced into via exec with the literal agent subcommand prepended to every argument after agent"
+  - promptLines:
+      - 35
+      - 41
+    file: "crates/napl/src/agent.rs"
+    lines:
+      - 50
+      - 62
+    note: "process replacement by exec is the stated exception to the no-process rule: the forwarding body relays nothing, reads no store, and validates nothing"
+  - promptLines:
+      - 43
+      - 53
+    file: "crates/napl/src/agent.rs"
+    lines:
+      - 50
+      - 62
+    note: "exec prepends the literal agent subcommand and then passes the arguments through verbatim, and the sibling binary wins over PATH"
+  - promptLines:
+      - 54
+      - 59
+    file: "crates/napl/src/agent.rs"
+    lines:
+      - 71
+      - 99
+    note: "a missing proxy prints canonical JSON on stderr naming the sibling path and the PATH lookup and exits 2"
 napl-store blob v1 7443
 module: "query"
 target: "rust"
@@ -284226,6 +284481,8 @@ entries:
     file: "crates/napl/src/watch.rs"
     lines: whole
     note: "napl watch an io shell re-running compile on content change publishing nothing"
+napl-store receipt v1 832
+{"baseStateKey":"b5cde0e371a87ce3810de7c7b7af9e48bf453094540fce927bde21dde6b576b9","baseStoreSnapshot":"1790ff928ca7f694e9eeb30d82db6f403671f0b87a484c75fccf9070da1756f7","baseWorkspaceHash":"0c6c878874dbed4499d47241b462e8cdb3e1cf1028db6c50efe36e775ee9b9a9","candidateTreeHash":"682193113663d29a1a2f920a23558900cc60549eec2b795d391543ddbc34b74c","contractVersion":4,"inputKey":"292e9b9f560f990965c83afb8e6abd49dc1e72e2015a5272ad19e57e59944ac7","module":"agent","outputManifest":[{"hash":"ec4b4d35a88723c9529881774f80b90516a40aacad8071fbd73cff86c10a7b0f","path":"crates/napl/src/agent.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"dda5edc2710dee8894f958108ece79d31870b3ba58ef9b239ef466240517d666","target":"rust"}
 napl-store module-state v1 559
 {"attribution":{"promptHash":"e1d3d8958ac3bb2bdcd6896cd27d2a494c86d5b58d7f066d4d61cc33cb85099b","record":"0733317c8f30d785be80fae7a227e8fbc09360a50e084afc86d2c6771f9c135c","stale":false},"contractVersion":4,"inputKey":"a423f79b27fe4b61f2931240194fc43278079b26f3a0717852dd9f439d0736cc","module":"query","outputTree":"9853f46abd1fcdca3b3eaad6a5970de328a6dd30d982591cdfe46507193679c8","sliceHash":"17a4b9792e8c427206143b52a945b3c547da21fe8da00e9983a0b14f2b9ad8fa","surfaceHash":"cb2b0ee10d67af3091437305664b3ea3b0419b83dee9436cb4ebea480fef83d3","target":"rust"}
 napl-store blob v1 34462
@@ -297044,6 +297301,8 @@ napl-store receipt v1 1042
 {"baseStateKey":"d8753add6fb4489381d764e2d8abd5964e1eb8a5435669bfc1ac296d9739ffcf","baseStoreSnapshot":"9efde04ca59f862e2539e45fa1d77431771e07b528d7147112e9d9dde44526f3","baseWorkspaceHash":"deae17e7d8faae52c958b035adffbad6a288c5ad47b99d6867eb22cd0c828cc1","candidateTreeHash":"52106855f89556e0493f5130406968308202e7662990682a0236dd5bcc02f1e1","contractVersion":4,"inputKey":"8a3114df576a75b7d8877c5f15fccffbbeeda740cb604e335f570a1fe558b95c","module":"query","outputManifest":[{"hash":"a2f5418bb67e8935230c6d3c54fd332626a091169395143f048fd8c5d0a8e837","path":"crates/napl/src/check.rs"},{"hash":"a1f82db40755ed46e068ff446b2737497478fb6e4c29e739bade5e8c53f3e26a","path":"crates/napl/src/document.rs"},{"hash":"6cb21bfc68622856056fac18b252e6ee0ffe650bda0923fb0745b26e10c18a06","path":"crates/napl/src/promptbuild.rs"},{"hash":"fa155fed083b1b146df1b5c5999c69472b231adc8164568689b6bde5ad3279ba","path":"crates/napl/src/query.rs"}],"receiptVersion":1,"sliceHash":"b6df7165fbd16141f6a96040bb34c9442a4b877f266a586252f5a4f19d53bff7","target":"rust"}
 napl-store tree v1 4679
 {"entries":[{"hash":"12166b5fd9554e4781dd2efb828ac24b17228fab1a08ad7df51069e20f8efb0f","kind":"file","mode":33188,"name":"attribution.rs"},{"hash":"c777943d5bb9e51d363d75a4b45ef5b79311f0ccc4c4de6b471d93664ac0540c","kind":"file","mode":33188,"name":"authoring.rs"},{"hash":"4b44f76ec9cece4314358f54861f937a5c4e875e93646399a3abbb09c2a51bea","kind":"file","mode":33188,"name":"blame.rs"},{"hash":"02d2ea0745e17a3fdc17f2657ee532dfb748423bced9c1302e3178f45dfab10a","kind":"file","mode":33188,"name":"candidate.rs"},{"hash":"3faa233db00d2363682b5851a366833aa8811cbaf84496e1cf2897ad8ecc70bb","kind":"file","mode":33188,"name":"canon.rs"},{"hash":"d85bfa83452d95a4eeb9b36dce2774cf0d64189608cf962441406db9b7fe5a3b","kind":"file","mode":33188,"name":"capture.rs"},{"hash":"f5e2132da4e24805a9c5d93e78db873618fea004116575dac3a9e60446b01c20","kind":"file","mode":33188,"name":"cli.rs"},{"hash":"8f9c70df379b3ab58f979c191dc1ae5fb0e5b2199c84757b61c254bb05241ebd","kind":"file","mode":33188,"name":"commandset.rs"},{"hash":"a939de9095ad62f52d77a4e472a0cf040966d14c98b860308bec79e6f8cf5bc1","kind":"file","mode":33188,"name":"commit.rs"},{"hash":"5287b1e356febbfb1bb42750c5d0e218597176a3fee19f387b975d84aa0cc11b","kind":"file","mode":33188,"name":"compile.rs"},{"hash":"1e6ec031075491262bdc92ec1aff9d32f21bbb3d1321eb339c63659dcf893cc7","kind":"file","mode":33188,"name":"cost.rs"},{"hash":"6ffd9d1640a50ad6fadba17d56062e4356b7ea92f8800bd4294489e8aed3b998","kind":"file","mode":33188,"name":"decision.rs"},{"hash":"f4bc3c0aaba474dfba963d9729462073ef3f8ce3de7c947ca2625a1125acfc79","kind":"file","mode":33188,"name":"directive.rs"},{"hash":"b86a4431e286225b32bae5cebc03298584fce063e8d4ee2df4633e18143f0aa7","kind":"file","mode":33188,"name":"disk.rs"},{"hash":"bba24de15a64304a2c47ff84ea2d957dd65f77a450ab1f813ef2d51fb69e7cc0","kind":"file","mode":33188,"name":"error.rs"},{"hash":"8521c5326dd63ea5dca430d61d928f820693639a3980a325fdc1be59ea6fe262","kind":"file","mode":33188,"name":"evidence.rs"},{"hash":"85b17a1b9da17ab41d40552bc501104970abc402df25761a7be25c4d1ab05a4e","kind":"file","mode":33188,"name":"graph.rs"},{"hash":"bcacc1842bc9440afe08e7d396622023b8ce1db9d04b796d2842fb704c7b2b6d","kind":"file","mode":33188,"name":"lint.rs"},{"hash":"0f2e50ef0121924926bdadaa29157d5abb2159c2308a44edb3e3e8fde77fbc0c","kind":"file","mode":33188,"name":"lsp.rs"},{"hash":"80e0e839b24559e619de5666aace20ab7389de802ff768fbc9ce8c3150c60271","kind":"file","mode":33188,"name":"main.rs"},{"hash":"830cb1dea8bac30fabe6ccd94440f6801106adc77b473dd96a0c10c464024b7c","kind":"file","mode":33188,"name":"maintenance.rs"},{"hash":"697b0b828643d41b8ce208d441a0e11fdfe044cc743514830d3c36287b46a778","kind":"file","mode":33188,"name":"mv.rs"},{"hash":"7cf9c419b2c4f7c7b17e2c1e4362861de714f4ffe54727c1a0fcb749b2e6975b","kind":"file","mode":33188,"name":"objects.rs"},{"hash":"9e92ff5a3097c9df3b32152e737f32532deba0032d6de15038cecf672cb27168","kind":"file","mode":33188,"name":"paths.rs"},{"hash":"948ef7cd994335320ebef7a5d3ba1380ecdbdcf64b79ac90a8d451bc3aeab382","kind":"file","mode":33188,"name":"porcelain.rs"},{"hash":"156ab704b4d1d385105fd45dfe9ffa5af5cdbf7344eac0c70c3c4d26b6583167","kind":"file","mode":33188,"name":"receipt.rs"},{"hash":"8faf926daba4538c95333ddd270498828a68f32f8f0a4b380b48e35810706d5a","kind":"file","mode":33188,"name":"slice.rs"},{"hash":"2c24abb95918f8bd106460536d1b502075a3e7cd6dcd9bf6e94a7e5d703d1140","kind":"file","mode":33188,"name":"source.rs"},{"hash":"2e88434ca61348aa7f7a71203f65f08fd9421ce60ace0ff5d2cea854bf3f60c3","kind":"file","mode":33188,"name":"staging.rs"},{"hash":"ed34df3401ceaf64854bbd58ca30c07896b322b8015c49894754f9b4bf683ab8","kind":"file","mode":33188,"name":"store_view.rs"},{"hash":"5e9e418d1a1e8dccd7207bdf85f39d21e510760135c6cc2be2f149e4b82a6f78","kind":"file","mode":33188,"name":"surface.rs"},{"hash":"8bc4054be1568b2a5ac806e3b2397bd5dc2a9e3545d0b22139fc9035b1e27344","kind":"file","mode":33188,"name":"target.rs"},{"hash":"d771457904f7ce715e4dbfbd2df8661fd038495e187b21825d77f8eea1629261","kind":"file","mode":33188,"name":"textdiff.rs"},{"hash":"bfd8ff52f2306a963616bda4a97971a9daebe88e75f34bb2f06960ea92feac39","kind":"file","mode":33188,"name":"transaction.rs"},{"hash":"b73e4b4242b073030bdaf119b375999eec7f383111a0b02f8e73505eb0ecc76d","kind":"file","mode":33188,"name":"transport.rs"},{"hash":"060f85113b40c92ae17fd164b833840746c3801d3c5bc6e30284d503b80846a6","kind":"file","mode":33188,"name":"trees.rs"},{"hash":"5bd3cf6c6e136c4fe3731558a58ed703f709259c34fc3a7445642050fe220eaa","kind":"file","mode":33188,"name":"version.rs"},{"hash":"fea90d3b4d07ff0aa209694d922099430bd1816f7d7988b32f1b40e1e1b35bef","kind":"file","mode":33188,"name":"workspace.rs"}]}
+napl-store receipt v1 703
+{"baseStateKey":"b5cde0e371a87ce3810de7c7b7af9e48bf453094540fce927bde21dde6b576b9","baseStoreSnapshot":"1790ff928ca7f694e9eeb30d82db6f403671f0b87a484c75fccf9070da1756f7","baseWorkspaceHash":"0c6c878874dbed4499d47241b462e8cdb3e1cf1028db6c50efe36e775ee9b9a9","candidateTreeHash":"682193113663d29a1a2f920a23558900cc60549eec2b795d391543ddbc34b74c","contractVersion":4,"inputKey":"292e9b9f560f990965c83afb8e6abd49dc1e72e2015a5272ad19e57e59944ac7","module":"agent","outputManifest":[{"hash":"ec4b4d35a88723c9529881774f80b90516a40aacad8071fbd73cff86c10a7b0f","path":"crates/napl/src/agent.rs"}],"receiptVersion":1,"sliceHash":"dda5edc2710dee8894f958108ece79d31870b3ba58ef9b239ef466240517d666","target":"rust"}
 napl-store snapshot v1 891
 {"contractVersion":4,"event":"b310e25e513458374a10df3f891dc97c9a7f70a2701360cf8cdf198455c2c5ad","states":[{"module":"agent","state":"d0d406dd4f30ea6840a808bcbc3ddeea8ec8cc10c84de12ab5d0cfeef7bb6696","target":"rust"},{"module":"commands","state":"606caf20a0e08fd8f28e890318616f7beab90f95d4f3a7ebcf89b24fd7b4eaf0","target":"rust"},{"module":"napl","state":"cce5ac73d851cced890fa7995b1fded990d08389ed7390a6f8b2c0254d1ee302","target":"rust"},{"module":"napl_store","state":"6e6e8103fa5e0d694a56a5a030bbe4a829a10bd2710b989ed36f31fc8d195631","target":"rust"},{"module":"query","state":"01ca35a882d63c2d2509a7c0890b0c588a743757cc873b5814e57d275dee997e","target":"rust"},{"module":"serve","state":"93bbadd9800acdd4b01ec77020982562dce3e81fc0250ce794d78654c94a1238","target":"rust"},{"module":"usage_proxy","state":"51c3ee14ac35b611717ae900a78c6cc02fb2c36caeeba22d05aac13fc98724ed","target":"rust"}]}
 napl-store surface v1 73355
@@ -334278,6 +334537,106 @@ napl-store receipt v1 5058
 {"baseStateKey":"76f91323327cf2f0a66946473c1176b3988c304d57f2c6c67626991dd449cdd1","baseStoreSnapshot":"8e90fde170fdfbdb66e60ba86860b0542b2f64e24aa2d3a2c3c68c00d416778a","baseWorkspaceHash":"c2160459d601287b125dd9e04275b2d124e77971fb4491f94eb960da14e33e39","candidateTreeHash":"8517b3e9703a1d334fa7abda775c92fb82cc21b953ae890ba52cc02ad12d3c66","contractVersion":4,"inputKey":"fb8bca658e68497a7f4c93ec86167669020fd6ecec1655366e918526221b1a74","module":"napl","outputManifest":[{"hash":"12166b5fd9554e4781dd2efb828ac24b17228fab1a08ad7df51069e20f8efb0f","path":"crates/napl/src/attribution.rs"},{"hash":"c777943d5bb9e51d363d75a4b45ef5b79311f0ccc4c4de6b471d93664ac0540c","path":"crates/napl/src/authoring.rs"},{"hash":"4b44f76ec9cece4314358f54861f937a5c4e875e93646399a3abbb09c2a51bea","path":"crates/napl/src/blame.rs"},{"hash":"02d2ea0745e17a3fdc17f2657ee532dfb748423bced9c1302e3178f45dfab10a","path":"crates/napl/src/candidate.rs"},{"hash":"3faa233db00d2363682b5851a366833aa8811cbaf84496e1cf2897ad8ecc70bb","path":"crates/napl/src/canon.rs"},{"hash":"d85bfa83452d95a4eeb9b36dce2774cf0d64189608cf962441406db9b7fe5a3b","path":"crates/napl/src/capture.rs"},{"hash":"f5e2132da4e24805a9c5d93e78db873618fea004116575dac3a9e60446b01c20","path":"crates/napl/src/cli.rs"},{"hash":"b234a71b43518e1fac23f8b600230deca8ca847391e80393f26eb556fca4c8c2","path":"crates/napl/src/commandset.rs"},{"hash":"6dab721be0eba11dbf2919eb60718ca9689e4dbbf5e9b6abd233a795144a3cb8","path":"crates/napl/src/commit.rs"},{"hash":"5287b1e356febbfb1bb42750c5d0e218597176a3fee19f387b975d84aa0cc11b","path":"crates/napl/src/compile.rs"},{"hash":"1e6ec031075491262bdc92ec1aff9d32f21bbb3d1321eb339c63659dcf893cc7","path":"crates/napl/src/cost.rs"},{"hash":"6ffd9d1640a50ad6fadba17d56062e4356b7ea92f8800bd4294489e8aed3b998","path":"crates/napl/src/decision.rs"},{"hash":"9321a742b82fb57726c27849b15e2d1865e3521dd95838968055836eca5ac06f","path":"crates/napl/src/directive.rs"},{"hash":"94a48069d0b3d0b8deea53f54a9826ba0c934c231d8092f57a51e2618f0b1991","path":"crates/napl/src/disk.rs"},{"hash":"bba24de15a64304a2c47ff84ea2d957dd65f77a450ab1f813ef2d51fb69e7cc0","path":"crates/napl/src/error.rs"},{"hash":"8521c5326dd63ea5dca430d61d928f820693639a3980a325fdc1be59ea6fe262","path":"crates/napl/src/evidence.rs"},{"hash":"b58c9905a5161853627760881b34a4296428afb5e07610dee4a3a908a5a63559","path":"crates/napl/src/git.rs"},{"hash":"85b17a1b9da17ab41d40552bc501104970abc402df25761a7be25c4d1ab05a4e","path":"crates/napl/src/graph.rs"},{"hash":"bcacc1842bc9440afe08e7d396622023b8ce1db9d04b796d2842fb704c7b2b6d","path":"crates/napl/src/lint.rs"},{"hash":"0f2e50ef0121924926bdadaa29157d5abb2159c2308a44edb3e3e8fde77fbc0c","path":"crates/napl/src/lsp.rs"},{"hash":"80e0e839b24559e619de5666aace20ab7389de802ff768fbc9ce8c3150c60271","path":"crates/napl/src/main.rs"},{"hash":"1a3eb8a85e1d9905dd35f074dace13f08ddcd15c4b345c449bd73143ea71fb03","path":"crates/napl/src/maintenance.rs"},{"hash":"697b0b828643d41b8ce208d441a0e11fdfe044cc743514830d3c36287b46a778","path":"crates/napl/src/mv.rs"},{"hash":"7cf9c419b2c4f7c7b17e2c1e4362861de714f4ffe54727c1a0fcb749b2e6975b","path":"crates/napl/src/objects.rs"},{"hash":"9e92ff5a3097c9df3b32152e737f32532deba0032d6de15038cecf672cb27168","path":"crates/napl/src/paths.rs"},{"hash":"ec7f6eba08072fca5e00c2518a34a059f3768a18473cf7a19452b476c4855776","path":"crates/napl/src/porcelain.rs"},{"hash":"156ab704b4d1d385105fd45dfe9ffa5af5cdbf7344eac0c70c3c4d26b6583167","path":"crates/napl/src/receipt.rs"},{"hash":"d3b2ea92ec386819cf5437dfdc1c7edae62cc79bb1ca259139462b71af4fea13","path":"crates/napl/src/remove.rs"},{"hash":"8faf926daba4538c95333ddd270498828a68f32f8f0a4b380b48e35810706d5a","path":"crates/napl/src/slice.rs"},{"hash":"2c24abb95918f8bd106460536d1b502075a3e7cd6dcd9bf6e94a7e5d703d1140","path":"crates/napl/src/source.rs"},{"hash":"2e88434ca61348aa7f7a71203f65f08fd9421ce60ace0ff5d2cea854bf3f60c3","path":"crates/napl/src/staging.rs"},{"hash":"ed34df3401ceaf64854bbd58ca30c07896b322b8015c49894754f9b4bf683ab8","path":"crates/napl/src/store_view.rs"},{"hash":"5e9e418d1a1e8dccd7207bdf85f39d21e510760135c6cc2be2f149e4b82a6f78","path":"crates/napl/src/surface.rs"},{"hash":"8bc4054be1568b2a5ac806e3b2397bd5dc2a9e3545d0b22139fc9035b1e27344","path":"crates/napl/src/target.rs"},{"hash":"d771457904f7ce715e4dbfbd2df8661fd038495e187b21825d77f8eea1629261","path":"crates/napl/src/textdiff.rs"},{"hash":"bfd8ff52f2306a963616bda4a97971a9daebe88e75f34bb2f06960ea92feac39","path":"crates/napl/src/transaction.rs"},{"hash":"b73e4b4242b073030bdaf119b375999eec7f383111a0b02f8e73505eb0ecc76d","path":"crates/napl/src/transport.rs"},{"hash":"060f85113b40c92ae17fd164b833840746c3801d3c5bc6e30284d503b80846a6","path":"crates/napl/src/trees.rs"},{"hash":"5bd3cf6c6e136c4fe3731558a58ed703f709259c34fc3a7445642050fe220eaa","path":"crates/napl/src/version.rs"},{"hash":"fea90d3b4d07ff0aa209694d922099430bd1816f7d7988b32f1b40e1e1b35bef","path":"crates/napl/src/workspace.rs"}],"receiptVersion":1,"sliceHash":"b8c58fa0cc35ff688a94401423ceb47396e201f13cee6abe0a804806f4fd59ac","target":"rust"}
 napl-store tree v1 132
 {"entries":[{"hash":"b28c3ce823ddaca68bc90ef229f8b01c86fbd79261ba17e33a127123970e1f0f","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store blob v1 3281
+#[cfg(feature = "agent")]
+use std::io::Write as _;
+#[cfg(feature = "agent")]
+use std::os::unix::process::CommandExt as _;
+#[cfg(feature = "agent")]
+use std::path::{Path, PathBuf};
+#[cfg(feature = "agent")]
+use std::process::Command;
+
+#[cfg(feature = "agent")]
+use serde_json::{json, Value};
+
+#[cfg(feature = "agent")]
+use crate::canon::canonical_bytes;
+#[cfg(feature = "agent")]
+use crate::cli::CliResult;
+use crate::cli::CommandSpec;
+#[cfg(feature = "agent")]
+use crate::error::Result;
+
+#[cfg(feature = "agent")]
+pub const PROXY_BINARY: &str = "napl-usage-proxy";
+
+/// The `agent` verb's grammar is the usage proxy's, not this binary's: every
+/// argument after `agent` is forwarded verbatim, so the flag table is open and
+/// strict parsing does not apply. Help is still answered here, ahead of the
+/// forward, because help is the dispatch loop's to own.
+#[cfg(feature = "agent")]
+pub fn commands() -> &'static [CommandSpec] {
+    &[CommandSpec {
+        name: "agent",
+            example: "napl agent -- --help",
+        summary: "forward a session to the usage proxy, which records what it costs",
+        usage: "napl agent [arguments forwarded verbatim to napl-usage-proxy agent]",
+        flags: &[],
+        passthrough: true,
+        run: run_agent,
+    }]
+}
+
+/// Without the `agent` cargo feature the verb is not registered at all: the
+/// default binary lists no `agent` command and holds none of the forwarding
+/// code below, so no process is ever replaced or spawned from it.
+#[cfg(not(feature = "agent"))]
+pub fn commands() -> &'static [CommandSpec] {
+    &[]
+}
+
+#[cfg(feature = "agent")]
+pub(crate) fn run_agent(_cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let forwarded: Vec<String> = std::iter::once(String::from("agent"))
+        .chain(args.iter().skip(1).cloned())
+        .collect();
+    let sibling = sibling_proxy();
+    if let Some(path) = sibling.as_ref() {
+        if path.is_file() {
+            let _ = Command::new(path).args(&forwarded).exec();
+        }
+    }
+    let _ = Command::new(PROXY_BINARY).args(&forwarded).exec();
+    Ok(unresolved(sibling.as_deref()))
+}
+
+#[cfg(feature = "agent")]
+fn sibling_proxy() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    Some(exe.parent()?.join(PROXY_BINARY))
+}
+
+#[cfg(feature = "agent")]
+fn unresolved(sibling: Option<&Path>) -> CliResult {
+    let sibling_path = match sibling {
+        Some(path) => Value::String(path.display().to_string()),
+        None => Value::Null,
+    };
+    let detail = match sibling {
+        Some(path) => format!(
+            "napl agent found no {PROXY_BINARY} beside the running executable at {} and no {PROXY_BINARY} on PATH",
+            path.display()
+        ),
+        None => format!(
+            "napl agent could not locate the running executable and found no {PROXY_BINARY} on PATH"
+        ),
+    };
+    let payload = json!({
+        "contractVersion": crate::version::CONTRACT_VERSION,
+        "detail": detail,
+        "error": "proxy-unresolved",
+        "pathLookup": PROXY_BINARY,
+        "siblingPath": sibling_path,
+    });
+    let mut stderr = std::io::stderr();
+    let _ = stderr.write_all(&canonical_bytes(&payload));
+    let _ = stderr.flush();
+    CliResult {
+        stdout: Vec::new(),
+        exit_code: 2,
+    }
+}
 napl-store blob v1 13015
 //! `napl commit`: the one guarded write path.
 //!
