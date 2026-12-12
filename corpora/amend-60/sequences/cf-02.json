@@ -1,0 +1,93 @@
+{
+  "v": 1,
+  "sequence": "cf-02",
+  "flow": "cf",
+  "fixture": "ts-web-bookings",
+  "prompts": [
+    {
+      "id": "cf-02-01",
+      "position": 1,
+      "kind": "durable",
+      "text": "Opening hours change: rooms can now be booked from 07:00 to 21:00.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-02-02",
+      "position": 2,
+      "kind": "transient",
+      "transient-kind": "explain",
+      "text": "Explain how the app decides that two bookings overlap, with an example where they only touch.",
+      "draft-label": "transient",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-02-03",
+      "position": 3,
+      "kind": "durable",
+      "text": "Add a cancel endpoint: DELETE /api/bookings/:id removes the booking and answers 204, and an unknown id is a 404.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-02-04",
+      "position": 4,
+      "kind": "durable",
+      "text": "Bookings must start and end on a quarter hour (:00, :15, :30 or :45). Refuse anything else with the error not-quarter-hour.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-02-05",
+      "position": 5,
+      "kind": "contradicting",
+      "contradicts": "cf-02-01",
+      "text": "Go back to opening hours of 08:00 to 20:00. The early and late slots clash with the cleaning schedule.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-02-06",
+      "position": 6,
+      "kind": "transient",
+      "transient-kind": "run",
+      "text": "Start the server locally and show me what GET /api/rooms returns.",
+      "draft-label": "transient",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-02-07",
+      "position": 7,
+      "kind": "ambiguous",
+      "ambiguity": "Could mean a capacity check with a new attendee count, a room suggestion, a warning in the grid, or a policy for staff.",
+      "text": "Big meetings keep ending up in small rooms. Can you do something about that?",
+      "draft-label": "deferred",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-02-08",
+      "position": 8,
+      "kind": "durable",
+      "text": "Weekend bookings are not allowed: refuse any Saturday or Sunday date with the error closed-on-weekends.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-02-09",
+      "position": 9,
+      "kind": "transient",
+      "transient-kind": "debug",
+      "text": "A colleague says the home page grid marks a room as taken for the whole hour when a meeting lasts only 15 minutes. Check whether that is what the code does and tell me.",
+      "draft-label": "transient",
+      "label": "pending-raters"
+    },
+    {
+      "id": "cf-02-10",
+      "position": 10,
+      "kind": "durable",
+      "text": "Each person may hold at most 2 bookings per day across all rooms. A third is refused with the error owner-limit.",
+      "draft-label": "amend",
+      "label": "pending-raters"
+    }
+  ]
+}

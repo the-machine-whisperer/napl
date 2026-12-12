@@ -1,0 +1,22 @@
+---
+module: accounts
+deps: []
+targets: [rust]
+---
+# Accounts
+
+An account has a code, a name and a kind. The kinds are asset, liability, equity, income and expense.
+
+## Codes
+
+An account code is exactly four digits. The first digit fixes the kind: 1 asset, 2 liability, 3 equity, 4 income, 5
+expense. A code whose first digit is anything else is refused with `bad-code`.
+
+## Normal balance
+
+Asset and expense accounts have a debit normal balance. Liability, equity and income accounts have a credit normal
+balance.
+
+## Chart
+
+A chart holds accounts by code. Adding a code that is already in the chart is refused with `duplicate-code`.

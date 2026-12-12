@@ -1,0 +1,20 @@
+---
+module: journal
+deps: [accounts]
+roots: [journal]
+targets: [rust]
+---
+# Journal
+
+An entry has a date, a memo and postings. A posting names an account code, a side (debit or credit) and an amount in
+whole cents.
+
+## Posting rules
+
+An entry needs at least two postings. Every amount is greater than zero. Every posting names an account in the chart.
+The debits of an entry equal its credits, or the entry is refused with `unbalanced` and the journal is unchanged.
+
+## Trial balance
+
+The trial balance lists every account in the chart in code order with its balance, signed so that a balance on the
+account's normal side is positive. The sum of all debits always equals the sum of all credits.
