@@ -1,0 +1,142 @@
+[
+  {
+    "id": "hono",
+    "url": "https://github.com/honojs/hono",
+    "sha": "292f7462a2e2e4469110469f2428227413eaafa5",
+    "spdx": "MIT",
+    "language": "typescript"
+  },
+  {
+    "id": "zod",
+    "url": "https://github.com/colinhacks/zod",
+    "sha": "9758cb66f47e82328f80ca59974dad0707f9ed48",
+    "spdx": "MIT",
+    "language": "typescript"
+  },
+  {
+    "id": "zustand",
+    "url": "https://github.com/pmndrs/zustand",
+    "sha": "e76346b36c1e29e4de747996748fda3b22cda6d9",
+    "spdx": "MIT",
+    "language": "typescript"
+  },
+  {
+    "id": "immer",
+    "url": "https://github.com/immerjs/immer",
+    "sha": "b80ac34777bbab332d0aa3ded8dc81dc246c1eb9",
+    "spdx": "MIT",
+    "language": "typescript"
+  },
+  {
+    "id": "redux",
+    "url": "https://github.com/reduxjs/redux",
+    "sha": "ce8d8362218b43219437badba5ec23e3cfaa918e",
+    "spdx": "MIT",
+    "language": "typescript"
+  },
+  {
+    "id": "vue-core",
+    "url": "https://github.com/vuejs/core",
+    "sha": "c38f697f17840716c2ce6cdaba26ed7853b1c1e3",
+    "spdx": "MIT",
+    "language": "typescript"
+  },
+  {
+    "id": "mobx",
+    "url": "https://github.com/mobxjs/mobx",
+    "sha": "0872778d60bc6e424fef02fd4f8101a0f0927802",
+    "spdx": "MIT",
+    "language": "typescript"
+  },
+  {
+    "id": "ky",
+    "url": "https://github.com/sindresorhus/ky",
+    "sha": "1feef4d0774c3704a5bf1e36f3c9f4e10367b72a",
+    "spdx": "MIT",
+    "language": "typescript"
+  },
+  {
+    "id": "flask",
+    "url": "https://github.com/pallets/flask",
+    "sha": "49943b5a94413a530761350f04e896f76e8d620e",
+    "spdx": "BSD-3-Clause",
+    "language": "python"
+  },
+  {
+    "id": "click",
+    "url": "https://github.com/pallets/click",
+    "sha": "656c391b60c93f2cb052967f7e9c66a8d678900d",
+    "spdx": "BSD-3-Clause",
+    "language": "python"
+  },
+  {
+    "id": "httpx",
+    "url": "https://github.com/encode/httpx",
+    "sha": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+    "spdx": "BSD-3-Clause",
+    "language": "python"
+  },
+  {
+    "id": "requests",
+    "url": "https://github.com/psf/requests",
+    "sha": "76dfda3dbbe33933fa68700320ad889a3b97aa6a",
+    "spdx": "Apache-2.0",
+    "language": "python"
+  },
+  {
+    "id": "attrs",
+    "url": "https://github.com/python-attrs/attrs",
+    "sha": "d58e3a2c63cb392ffae9503ba49f547a3033a403",
+    "spdx": "MIT",
+    "language": "python"
+  },
+  {
+    "id": "starlette",
+    "url": "https://github.com/encode/starlette",
+    "sha": "3b1f01ec1e1900837158b08651377a41d25e9817",
+    "spdx": "BSD-3-Clause",
+    "language": "python"
+  },
+  {
+    "id": "axum",
+    "url": "https://github.com/tokio-rs/axum",
+    "sha": "7b4c83c96fd596f61ca787d0b64cc79b542b5b59",
+    "spdx": "MIT",
+    "language": "rust"
+  },
+  {
+    "id": "hyper",
+    "url": "https://github.com/hyperium/hyper",
+    "sha": "fca57ce2fd06196bdae7d9911ac058cd9f9f3599",
+    "spdx": "MIT",
+    "language": "rust"
+  },
+  {
+    "id": "starship",
+    "url": "https://github.com/starship/starship",
+    "sha": "c00f8dc51a7b185c770e8cefa5296b3ba588e38b",
+    "spdx": "ISC",
+    "language": "rust"
+  },
+  {
+    "id": "gin",
+    "url": "https://github.com/gin-gonic/gin",
+    "sha": "eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8",
+    "spdx": "MIT",
+    "language": "go"
+  },
+  {
+    "id": "cobra",
+    "url": "https://github.com/spf13/cobra",
+    "sha": "adbc8813901bba65827259daa8e22ff94ec1f30e",
+    "spdx": "Apache-2.0",
+    "language": "go"
+  },
+  {
+    "id": "chi",
+    "url": "https://github.com/go-chi/chi",
+    "sha": "7a71d40988a63728d8a700c0667325ed29fd3933",
+    "spdx": "MIT",
+    "language": "go"
+  }
+]
