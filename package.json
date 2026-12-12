@@ -2,13 +2,13 @@
   "name": "@napl-lang/monorepo",
   "version": "0.1.0",
   "private": true,
-  "description": "Prompts are the source of truth: a coding agent generates and locks per-target code, attributed line by line. The Rust toolchain lives in rust/; the conformance corpus is its acceptance gate.",
+  "description": "Prompts are the source of truth: a coding agent generates and locks per-target code, attributed line by line. The Rust toolchain lives in crates/, and each crate is described by the .napl prompts beside it.",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "prepare": "node -e \"process.exit(process.env.CI || process.env.GIT_INDEX_FILE ? 0 : 1)\" || node --experimental-strip-types scripts/install-git-hooks.ts",
     "lint": "oxlint && node --experimental-strip-types scripts/check-content.ts && oxfmt --check .",
-    "test": "node --experimental-strip-types tools/oxlint/test-approved-react-hooks.ts && node --experimental-strip-types tools/oxlint/test-router-native-urls.ts && node --experimental-strip-types tools/oxlint/test-tailwind-only-classnames.ts && node --experimental-strip-types tools/oxlint/test-authored-css-selectors.ts && node --experimental-strip-types tools/oxlint/test-napl-discovery.ts && node --experimental-strip-types tools/oxlint/test-package-scripts.ts && node --experimental-strip-types tools/e2e-contract/check-e2e-contract.ts && node --experimental-strip-types tools/e2e-contract/check-fixtures.ts && pnpm --filter @napl-lang/conformance test"
+    "test": "node --experimental-strip-types tools/oxlint/test-approved-react-hooks.ts && node --experimental-strip-types tools/oxlint/test-router-native-urls.ts && node --experimental-strip-types tools/oxlint/test-tailwind-only-classnames.ts && node --experimental-strip-types tools/oxlint/test-authored-css-selectors.ts && node --experimental-strip-types tools/oxlint/test-napl-discovery.ts && node --experimental-strip-types tools/oxlint/test-package-scripts.ts && node --experimental-strip-types tools/e2e-contract/check-e2e-contract.ts && node --experimental-strip-types tools/e2e-contract/check-fixtures.ts"
   },
   "devDependencies": {
     "@j178/prek": "^0.4.5",

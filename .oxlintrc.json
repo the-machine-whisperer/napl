@@ -61,7 +61,8 @@
     "**/target",
     "packages/napl-wasm/pkg",
     "apps/site/src/fixtures",
-    "conformance",
+    "fixtures",
+    "corpora",
     "**/.napl"
   ]
 }
