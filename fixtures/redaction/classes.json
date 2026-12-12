@@ -1,0 +1,268 @@
+[
+  {"class": "aws-access-key-id", "tier": "high", "count": 15, "template": "AKIA{updigit:16}"},
+  {"class": "aws-session-key-id", "tier": "high", "count": 15, "template": "ASIA{updigit:16}"},
+  {"class": "aws-secret-access-key", "tier": "high", "count": 15, "template": "aws_secret_access_key = {b64:40}"},
+  {"class": "gcp-api-key", "tier": "high", "count": 15, "template": "AIza{b64url:35}"},
+  {
+    "class": "azure-storage-connection-string",
+    "tier": "high",
+    "count": 15,
+    "template": "DefaultEndpointsProtocol=https;AccountName={lower:8-14};AccountKey={b64:86}==;EndpointSuffix=core.windows.net"
+  },
+  {"class": "digitalocean-pat", "tier": "high", "count": 15, "template": "dop_v1_{hex:64}"},
+  {"class": "github-pat-classic", "tier": "high", "count": 15, "template": "ghp_{tokencrc:30}"},
+  {"class": "github-oauth-token", "tier": "high", "count": 15, "template": "gho_{tokencrc:30}"},
+  {"class": "github-app-user-token", "tier": "high", "count": 15, "template": "ghu_{tokencrc:30}"},
+  {"class": "github-app-installation-token", "tier": "high", "count": 15, "template": "ghs_{tokencrc:30}"},
+  {"class": "github-fine-grained-pat", "tier": "high", "count": 15, "template": "github_pat_{alnum:22}_{alnum:59}"},
+  {"class": "gitlab-pat", "tier": "high", "count": 15, "template": "glpat-{b64url:20}"},
+  {"class": "npm-access-token", "tier": "high", "count": 15, "template": "npm_{tokencrc:30}"},
+  {"class": "slack-bot-token", "tier": "high", "count": 15, "template": "xoxb-{digits:12}-{digits:13}-{alnum:24}"},
+  {
+    "class": "slack-user-token",
+    "tier": "high",
+    "count": 15,
+    "template": "xoxp-{digits:12}-{digits:12}-{digits:12}-{hex:32}"
+  },
+  {
+    "class": "slack-webhook-url",
+    "tier": "high",
+    "count": 15,
+    "template": "https://hooks.slack.com/services/T{updigit:10}/B{updigit:10}/{alnum:24}"
+  },
+  {
+    "class": "discord-bot-token",
+    "tier": "high",
+    "count": 15,
+    "template": "{pick:M,N,O}{alnum:23}.{b64url:6}.{b64url:27}"
+  },
+  {"class": "telegram-bot-token", "tier": "high", "count": 15, "template": "{digits:10}:AA{b64url:33}"},
+  {"class": "stripe-live-secret-key", "tier": "high", "count": 15, "template": "sk_live_{alnum:24}"},
+  {"class": "stripe-restricted-key", "tier": "high", "count": 15, "template": "rk_live_{alnum:24}"},
+  {"class": "stripe-webhook-secret", "tier": "high", "count": 15, "template": "whsec_{alnum:32}"},
+  {"class": "square-access-token", "tier": "high", "count": 15, "template": "sq0atp-{b64url:22}"},
+  {
+    "class": "jwt-bearer-header",
+    "tier": "high",
+    "count": 15,
+    "template": "Authorization: Bearer eyJ{b64url:34}.eyJ{b64url:60-120}.{b64url:43}"
+  },
+  {"class": "jwt-hs256", "tier": "high", "count": 15, "template": "eyJ{b64url:34}.eyJ{b64url:50-100}.{b64url:43}"},
+  {"class": "jwt-rs256", "tier": "high", "count": 15, "template": "eyJ{b64url:34}.eyJ{b64url:200-300}.{b64url:342}"},
+  {
+    "class": "pem-rsa-private-key",
+    "tier": "high",
+    "count": 15,
+    "template": "-----BEGIN {lit:RSA} PRIVATE KEY-----\n{b64:64}\n{b64:64}\n{b64:64}\n{b64:24}==\n-----END {lit:RSA} PRIVATE KEY-----"
+  },
+  {
+    "class": "pem-ec-private-key",
+    "tier": "high",
+    "count": 15,
+    "template": "-----BEGIN {lit:EC} PRIVATE KEY-----\n{b64:64}\n{b64:64}\n{b64:12}=\n-----END {lit:EC} PRIVATE KEY-----"
+  },
+  {
+    "class": "pem-openssh-private-key",
+    "tier": "high",
+    "count": 15,
+    "template": "-----BEGIN {lit:OPENSSH} PRIVATE KEY-----\n{b64:70}\n{b64:70}\n{b64:70}\n{b64:30}=\n-----END {lit:OPENSSH} PRIVATE KEY-----"
+  },
+  {
+    "class": "pem-pgp-private-key-block",
+    "tier": "high",
+    "count": 15,
+    "template": "-----BEGIN {lit:PGP} PRIVATE KEY BLOCK-----\n\n{b64:64}\n{b64:64}\n={b64:4}\n-----END {lit:PGP} PRIVATE KEY BLOCK-----"
+  },
+  {
+    "class": "postgres-url",
+    "tier": "high",
+    "count": 15,
+    "template": "postgres://{lower:5-10}:{alnum:16-24}@{lower:6-12}.{pick:rds.amazonaws.com,db.example.net}:5432/{lower:5-10}"
+  },
+  {
+    "class": "mysql-url",
+    "tier": "high",
+    "count": 15,
+    "template": "mysql://{lower:5-10}:{alnum:16-24}@{lower:6-12}.internal.example.com:3306/{lower:5-10}"
+  },
+  {
+    "class": "mongodb-srv-url",
+    "tier": "high",
+    "count": 15,
+    "template": "mongodb+srv://{lower:5-10}:{alnum:16-24}@{lower:5-9}.{lower:5}.mongodb.net/{lower:5-10}?retryWrites=true"
+  },
+  {
+    "class": "redis-url",
+    "tier": "high",
+    "count": 15,
+    "template": "redis://default:{alnum:20-32}@{lower:6-12}.cache.example.com:6379"
+  },
+  {
+    "class": "amqp-url",
+    "tier": "high",
+    "count": 15,
+    "template": "amqps://{lower:5-10}:{alnum:16-24}@{lower:6-12}.mq.example.com:5671/{lower:4-8}"
+  },
+  {"class": "anthropic-api-key", "tier": "high", "count": 15, "template": "sk-ant-api03-{b64url:93}AA"},
+  {"class": "openai-api-key", "tier": "high", "count": 15, "template": "sk-{alnum:20}T3BlbkFJ{alnum:20}"},
+  {"class": "openai-project-key", "tier": "high", "count": 15, "template": "sk-proj-{b64url:74}T3BlbkFJ{b64url:74}"},
+  {"class": "huggingface-token", "tier": "high", "count": 15, "template": "hf_{alpha:34}"},
+  {"class": "groq-api-key", "tier": "high", "count": 15, "template": "gsk_{alnum:52}"},
+  {"class": "openrouter-api-key", "tier": "high", "count": 15, "template": "sk-or-v1-{hex:64}"},
+  {"class": "env-db-password", "tier": "medium", "count": 40, "template": "DB_PASSWORD={alnum:12-20}"},
+  {"class": "env-secret-key", "tier": "medium", "count": 40, "template": "SECRET_KEY={alnum:32-48}"},
+  {
+    "class": "env-file-block",
+    "tier": "medium",
+    "count": 40,
+    "template": "NODE_ENV=production\nPORT={digits:4}\nDATABASE_PASSWORD={alnum:14-22}\nLOG_LEVEL=info"
+  },
+  {
+    "class": "yaml-database-password",
+    "tier": "medium",
+    "count": 40,
+    "template": "database:\n  host: {lower:6-10}.internal\n  password: {alnum:12-20}"
+  },
+  {
+    "class": "ini-password",
+    "tier": "medium",
+    "count": 40,
+    "template": "[database]\nuser = {lower:5-9}\npassword = {alnum:10-18}"
+  },
+  {
+    "class": "json-password",
+    "tier": "medium",
+    "count": 40,
+    "template": "{{\"user\": \"{lower:5-9}\", \"password\": \"{alnum:12-20}\"}}"
+  },
+  {
+    "class": "properties-datasource-password",
+    "tier": "medium",
+    "count": 40,
+    "template": "spring.datasource.password={alnum:12-18}"
+  },
+  {"class": "json-client-secret", "tier": "medium", "count": 40, "template": "\"client_secret\": \"{alnum:40}\""},
+  {"class": "yaml-signing-key", "tier": "medium", "count": 40, "template": "signing_key: {b64:43}="},
+  {"class": "api-key-assignment", "tier": "medium", "count": 40, "template": "api_key = \"{alnum:32}\""},
+  {
+    "class": "email-plain",
+    "tier": "pii",
+    "count": 30,
+    "template": "{lower:4-10}.{lower:4-10}@{lower:4-10}.{pick:com,org,net,io}"
+  },
+  {
+    "class": "email-in-header",
+    "tier": "pii",
+    "count": 20,
+    "template": "From: {upper:1}{lower:4-8} {upper:1}{lower:4-9} <{lower:4-10}@{lower:5-10}.{pick:com,org,co.uk,de}>"
+  },
+  {"class": "phone-e164", "tier": "pii", "count": 20, "template": "tel: +{pick:1,44,49,33,61}{digits:9-10}"},
+  {"class": "phone-us", "tier": "pii", "count": 20, "template": "({digits:3}) {digits:3}-{digits:4}"},
+  {"class": "phone-uk-spaced", "tier": "pii", "count": 20, "template": "+44 7{digits:3} {digits:6}"},
+  {"class": "card-visa", "tier": "pii", "count": 25, "template": "card: {card:visa}"},
+  {"class": "card-mastercard-spaced", "tier": "pii", "count": 20, "template": "{card:mc:spaced}"},
+  {"class": "card-amex", "tier": "pii", "count": 15, "template": "{card:amex}"},
+  {"class": "iban-de", "tier": "pii", "count": 15, "template": "IBAN: {iban:DE}"},
+  {"class": "iban-gb-spaced", "tier": "pii", "count": 15, "template": "{iban:GB:spaced}"},
+  {"class": "iban-fr-spaced", "tier": "pii", "count": 10, "template": "{iban:FR:spaced}"},
+  {
+    "class": "home-path-linux",
+    "tier": "pii",
+    "count": 20,
+    "template": "/home/{lower:4-10}/{lower:3-8}/{lower:3-8}.{pick:ts,rs,py,go}"
+  },
+  {
+    "class": "home-path-macos",
+    "tier": "pii",
+    "count": 20,
+    "template": "/Users/{lower:4-10}/Library/{alpha:5-10}/{lower:3-8}.log"
+  },
+  {
+    "class": "home-path-windows",
+    "tier": "pii",
+    "count": 15,
+    "template": "C:\\Users\\{lower:4-10}\\{alpha:5-10}\\{lower:3-8}.txt"
+  },
+  {"class": "username-field", "tier": "pii", "count": 20, "template": "\"username\": \"{lower:5-12}\""},
+  {"class": "username-login", "tier": "pii", "count": 15, "template": "login: {lower:5-12}"},
+  {"class": "identifier-snake", "tier": "clean", "count": 35, "template": "{lower:3-8}_{lower:3-8}_{lower:3-8}"},
+  {
+    "class": "identifier-camel",
+    "tier": "clean",
+    "count": 35,
+    "template": "{lower:4-8}{pick:Handler,Service,Manager,Factory,Provider}{upper:1}{lower:3-6}"
+  },
+  {"class": "identifier-const", "tier": "clean", "count": 30, "template": "{upper:3-8}_{upper:3-8}_{upper:2-6}"},
+  {
+    "class": "limits-config",
+    "tier": "clean",
+    "count": 30,
+    "template": "{pick:password_min_length,token_ttl_seconds,secret_rotation_days,key_size_bits}: {digits:2-4}"
+  },
+  {"class": "git-sha-full", "tier": "clean", "count": 45, "template": "commit {hex:40}"},
+  {"class": "git-sha-short", "tier": "clean", "count": 35, "template": "git checkout {hex:7}"},
+  {"class": "sha256-digest", "tier": "clean", "count": 35, "template": "sha256:{hex:64}"},
+  {"class": "npm-integrity", "tier": "clean", "count": 35, "template": "\"integrity\": \"sha512-{b64:86}==\""},
+  {
+    "class": "uuid-v4",
+    "tier": "clean",
+    "count": 50,
+    "template": "{hex:8}-{hex:4}-4{hex:3}-{pick:8,9,a,b}{hex:3}-{hex:12}"
+  },
+  {
+    "class": "uuid-in-json",
+    "tier": "clean",
+    "count": 25,
+    "template": "{{\"id\": \"{hex:8}-{hex:4}-4{hex:3}-{pick:8,9,a,b}{hex:3}-{hex:12}\", \"status\": \"ok\"}}"
+  },
+  {
+    "class": "base64-png-data-uri",
+    "tier": "clean",
+    "count": 50,
+    "template": "data:image/png;base64,iVBORw0KGgo{b64:180-260}=="
+  },
+  {
+    "class": "base64-font-data-uri",
+    "tier": "clean",
+    "count": 35,
+    "template": "url(data:font/woff2;base64,d09GMgABAAAA{b64:200-300}==)"
+  },
+  {
+    "class": "long-url-github-blob",
+    "tier": "clean",
+    "count": 50,
+    "template": "https://github.com/{lower:5-10}/{lower:5-12}/blob/{hex:40}/src/{lower:4-8}/{lower:4-10}.{pick:ts,rs,go}#L{digits:1-3}-L{digits:2-3}"
+  },
+  {
+    "class": "long-url-query",
+    "tier": "clean",
+    "count": 50,
+    "template": "https://www.example.com/search?q={lower:5-10}+{lower:5-10}&page={digits:1-2}&sort={pick:asc,desc}&utm_source={lower:4-8}&utm_campaign={lower:5-12}&ref={hex:12}"
+  },
+  {
+    "class": "long-url-cdn-asset",
+    "tier": "clean",
+    "count": 35,
+    "template": "https://cdn.example.com/assets/{lower:4-8}/{hex:8}/{lower:5-12}-{hex:16}.{pick:js,css,png,woff2}"
+  },
+  {"class": "order-number", "tier": "clean", "count": 30, "template": "order {nonluhn:16}"},
+  {"class": "docker-image-digest", "tier": "clean", "count": 25, "template": "{lower:5-9}/{lower:5-9}@sha256:{hex:64}"},
+  {
+    "class": "semver-with-build",
+    "tier": "clean",
+    "count": 20,
+    "template": "{digits:1}.{digits:1-2}.{digits:1-2}-{hex:8}"
+  },
+  {
+    "class": "iso-timestamp",
+    "tier": "clean",
+    "count": 20,
+    "template": "202{pick:4,5,6}-{pick:01,02,03,04,05,06,07,08,09,10,11,12}-{pick:01,05,10,15,20,25,28}T{pick:00,06,09,12,15,18,21}:{pick:0,1,2,3,4,5}{digits:1}:{pick:0,1,2,3,4,5}{digits:1}Z"
+  },
+  {
+    "class": "prose-sentence",
+    "tier": "clean",
+    "count": 30,
+    "template": "The {lower:4-9} {lower:4-9} is {lower:4-9} when the {lower:4-9} {pick:finishes,starts,fails}."
+  }
+]
