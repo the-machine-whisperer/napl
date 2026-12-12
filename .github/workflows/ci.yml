@@ -45,6 +45,8 @@ jobs:
       - run: pnpm i --frozen-lockfile
       - name: Generate the sdk types from the napl server's own description
         run: pnpm --filter @napl-lang/sdk build
+      - name: V-06 sdk typecheck
+        run: pnpm --filter @napl-lang/sdk typecheck
       - run: pnpm lint
       - run: pnpm test
       - run: pnpm --filter site typecheck
@@ -53,3 +55,47 @@ jobs:
       - name: Test site
         run: pnpm --filter site test
       - run: pnpm --filter './packages/*' test
+
+  rust:
+    name: rust
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - name: V-01 build workspace
+        run: cargo build --release --locked --workspace
+      - name: V-02 test workspace
+        run: cargo test --workspace --locked
+      - name: V-02 test agent feature
+        run: cargo test -p napl --features agent --locked
+      - name: V-03 clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: V-03 clippy agent feature
+        run: cargo clippy -p napl --all-targets --features agent --locked -- -D warnings
+      - name: V-06 serve test
+        run: cargo test -p napl --test serve --locked
+
+  windows-check:
+    name: windows-check
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - name: Windows compile check
+        run: cargo check --locked -p napl --target x86_64-pc-windows-msvc
