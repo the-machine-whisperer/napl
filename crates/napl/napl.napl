@@ -195,6 +195,14 @@ spellings and values behind it. `napl completions <shell>` emits a completion sc
 `bash`, `zsh`, or `fish`, generated from the same registry, a pure
 read on stdout; an unknown shell name is a usage error.
 
+`napl --version`, written as the whole invocation, prints `napl `, the
+napl crate's package version, and a newline on stdout, then exits 0. It
+is answered by the dispatch loop ahead of every command, so it is a pure
+read, is identical in the default build and the build with the agent
+feature, and adds no command to the registry: the `--help` listing is
+unchanged. Written after a command word it is an undeclared flag like
+any other and is refused as a usage error.
+
 The commands whose meaning requires a committed head are exactly
 `diff`, `blame`, and `notes add`; in a workspace that has none they
 answer with a prerequisite error, never an empty success shape: the
@@ -252,6 +260,12 @@ expect: { exit_code: 0, created: [], usage_printed: true }
 name: an unknown flag is a usage error naming the flag and suggesting the nearest
 given: { workspace: fixture_two_modules, invocation: "add cand --modul m" }
 expect: { exit_code: 2, error_names_unknown: "--modul", suggested: "--module", executed: false }
+:::
+
+::: test
+name: the version flag prints the crate version and exits zero
+given: { directory: empty, invocation: "--version" }
+expect: { exit_code: 0, stdout: "napl <crate package version>\n", registry_unchanged: true }
 :::
 
 ::: test
