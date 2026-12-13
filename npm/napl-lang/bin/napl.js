@@ -31,7 +31,7 @@ const UNSUPPORTED =
   process.arch +
   ').\n\n' +
   'Install from source with cargo:\n' +
-  '  cargo install --git https://github.com/conciv-dev/napl napl-cli\n\n' +
+  '  cargo install --git https://github.com/conciv-dev/napl napl\n\n' +
   'Or run the install script:\n' +
   '  curl -fsSL https://raw.githubusercontent.com/conciv-dev/napl/main/install.sh | sh\n'
 
