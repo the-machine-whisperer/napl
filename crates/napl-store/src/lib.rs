@@ -3,6 +3,7 @@ pub mod store_blocks;
 pub mod store_diff;
 pub mod store_hash;
 pub mod store_io;
+pub mod store_linemap;
 pub mod store_objects;
 pub mod store_pack;
 pub mod store_reduce;

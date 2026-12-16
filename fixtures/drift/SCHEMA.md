@@ -20,6 +20,18 @@ never hold a line of the repositories' code. A consumer materialises the code fr
 (`git cat-file blob <sha>:<path>`). `--verify` rejects any unexpected key in a row and any pair sentence that contains a
 code line of its region verbatim.
 
+## Provenance note (N24)
+
+Decision N24 approved the licence list below and recorded two facts about third-party material.
+
+- The 4 claims that sit on vendored third-party files under mobx `website/static/` are kept: `s-mobx-4d22593dde33-1`
+  (`react-with-addons.js`), `-3` (`JSXTransformer.js`), `-4` (`codemirror/javascript/javascript.js`) and `-5`
+  (`codemirror/javascript/test.js`). The repository's MIT licence does not cover those vendored files, but the corpus
+  holds only the repository id, the commit SHA, the path and the line numbers of a claim, never a line of the file, so
+  no third-party text is committed.
+- The S-07 rig pins MinIO to a `bitnamilegacy` image digest because the official images could not be pulled. That
+  digest is for rig use only and is never hosted.
+
 ## Licences
 
 Every repository is under one of these SPDX licences, which allow the code to be read and processed as data: MIT,
@@ -47,8 +59,9 @@ ranges are inclusive.
   range is at `commit` itself (the child). `sentence` is written for this corpus. `label` is `null` until two raters
   label the pair `consistent`, `code-deviates`, `spec-outdated` or `unclear`.
 - `pair-targets.jsonl`: `{id, target}`. The label each sentence was written to aim at: 40 `consistent`, 30
-  `code-deviates`, 20 `spec-outdated`, 10 `unclear`. It exists so the mix can be checked. Raters never see it, and their
-  labels, not the targets, are the S-06 ground truth.
+  `code-deviates`, 20 `spec-outdated`, 10 `unclear`. It exists so the mix can be checked. It is withheld from raters:
+  rater packets are built from `pairs.jsonl` only and never hold a `target` key or any `pair-targets.jsonl` content, so
+  the raters' labels, not the targets, are the S-06 ground truth (RF-05, RF-32; consumed at S-06, G-05).
 
 ## Diffs
 
