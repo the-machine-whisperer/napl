@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod amend_proto;
 pub mod attribution;
 pub mod authoring;
 pub mod blame;
@@ -26,6 +27,7 @@ pub mod init;
 pub mod lint;
 pub mod lsp;
 pub mod maintenance;
+pub mod mcp_proto;
 pub mod mv;
 pub mod objects;
 pub mod paths;
@@ -56,6 +58,7 @@ pub fn registry() -> Vec<crate::cli::CommandSpec> {
     specs.extend_from_slice(crate::commandset::commands());
     specs.extend_from_slice(crate::hook::commands());
     specs.extend_from_slice(crate::init::commands());
+    specs.extend_from_slice(crate::mcp_proto::commands());
     specs.extend_from_slice(crate::query::commands());
     specs.extend_from_slice(crate::reanchor::commands());
     specs.extend_from_slice(crate::serve::commands());
