@@ -4,6 +4,7 @@ pub mod store_diff;
 pub mod store_hash;
 pub mod store_io;
 pub mod store_objects;
+pub mod store_pack;
 pub mod store_reduce;
 pub mod store_tree;
 pub mod store_txn_core;

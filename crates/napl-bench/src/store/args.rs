@@ -3,7 +3,6 @@ use std::str::FromStr;
 
 pub const MIN_LINES: usize = 50;
 pub const MAX_LINES: usize = 400;
-pub const SHIPPED_GC_EVERY: usize = 100;
 pub const MAX_SEED: u64 = 9_007_199_254_740_991;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +24,7 @@ pub struct Config {
     pub keep: bool,
     pub generate_only: bool,
     pub gc_every: Option<usize>,
+    pub gc_from_sut: bool,
     pub gc_label: String,
     pub checkpoint_every: usize,
     pub window: Option<usize>,
@@ -40,10 +40,7 @@ fn number<T: FromStr>(flag: &str, value: &str) -> Result<T, String> {
 
 fn gc_schedule(value: &str) -> Result<(Option<usize>, String), String> {
     match value {
-        "shipped" => Ok((
-            Some(SHIPPED_GC_EVERY),
-            format!("shipped:every:{SHIPPED_GC_EVERY}"),
-        )),
+        "shipped" => Ok((None, "shipped".to_string())),
         "never" => Ok((None, "never".to_string())),
         other => {
             let count = other.strip_prefix("every:").ok_or_else(|| {
@@ -156,6 +153,7 @@ pub fn parse(mode: Mode, args: &[String]) -> Result<Config, String> {
         return Err(format!("--name `{name}` must be letters, digits, dash, underscore or dot, and not start with a dot"));
     }
     let rev = rev.or_else(|| napl.as_deref().and_then(rev_from_name));
+    let gc_from_sut = mode == Mode::Store || schedule.1 == "shipped";
     let (gc_every, gc_label) = if mode == Mode::Store {
         (Some(checkpoint_every), format!("every:{checkpoint_every}"))
     } else {
@@ -173,6 +171,7 @@ pub fn parse(mode: Mode, args: &[String]) -> Result<Config, String> {
         keep,
         generate_only,
         gc_every,
+        gc_from_sut,
         gc_label,
         checkpoint_every: gc_every.unwrap_or(checkpoint_every),
         window,
@@ -217,8 +216,9 @@ mod tests {
         );
         let history = parse(Mode::History, &[]).unwrap();
         assert_eq!((history.modules, history.steps), (7, 50));
-        assert_eq!(history.gc_every, Some(100));
-        assert_eq!(history.gc_label, "shipped:every:100");
+        assert_eq!(history.gc_every, None);
+        assert!(history.gc_from_sut && store.gc_from_sut);
+        assert_eq!(history.gc_label, "shipped");
     }
 
     #[test]
@@ -234,6 +234,11 @@ mod tests {
                 .unwrap()
                 .gc_every,
             Some(25)
+        );
+        assert!(
+            !parse(Mode::History, &words("--gc-schedule every:25"))
+                .unwrap()
+                .gc_from_sut
         );
         assert!(parse(Mode::History, &words("--gc-schedule every:0")).is_err());
         assert!(parse(Mode::History, &words("--gc-schedule weekly")).is_err());

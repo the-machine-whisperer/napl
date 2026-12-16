@@ -17,8 +17,13 @@ use crate::store_txn_core::{
     PathClass, ReleaseDecision, StealDecision,
 };
 
+#[cfg(feature = "proto-packs")]
+mod packs;
 #[cfg(test)]
 mod tests;
+
+#[cfg(feature = "proto-packs")]
+pub use packs::{pack_loose, pack_object_counts, plan_pack_loose, rewrite_packs};
 
 const OBJECTS_DIR: &str = "objects";
 const PACK_DIR: &str = "pack";
@@ -131,6 +136,7 @@ impl ObjectProvider for DiskProvider {
 /// lexicographic pack-name order and the first index naming the hash answers.
 /// The bytes come back exactly as they sit on disk, never re-framed and never
 /// verified here.
+#[cfg(not(feature = "proto-packs"))]
 pub fn read_object(root: &Path, hash: &str) -> Result<Option<Vec<u8>>, StoreIoError> {
     if let Some(bytes) = read_optional(&object_path(root, hash))? {
         return Ok(Some(bytes));
@@ -143,6 +149,18 @@ pub fn read_object(root: &Path, hash: &str) -> Result<Option<Vec<u8>>, StoreIoEr
         return Ok(Some(read_slice(&pack_path(root, &pack), slice)?));
     }
     Ok(None)
+}
+
+/// An object's envelope bytes, loose first and packed second.
+///
+/// The loose file always wins. A packed object is found through the cached
+/// object-to-pack lookup, which a miss refreshes from the pack directory.
+#[cfg(feature = "proto-packs")]
+pub fn read_object(root: &Path, hash: &str) -> Result<Option<Vec<u8>>, StoreIoError> {
+    if let Some(bytes) = read_optional(&object_path(root, hash))? {
+        return Ok(Some(bytes));
+    }
+    packs::read_packed(root, hash)
 }
 
 /// Where one member's envelope sits inside a pack.
@@ -301,6 +319,13 @@ pub fn load_pack_index(root: &Path, pack: &str) -> Result<PackIndex, StoreIoErro
 }
 
 /// Every object name the store's packs hold.
+#[cfg(feature = "proto-packs")]
+pub fn packed_object_names(root: &Path) -> Result<BTreeSet<String>, StoreIoError> {
+    packs::packed_names(root)
+}
+
+/// Every object name the store's packs hold.
+#[cfg(not(feature = "proto-packs"))]
 pub fn packed_object_names(root: &Path) -> Result<BTreeSet<String>, StoreIoError> {
     let mut names: BTreeSet<String> = BTreeSet::new();
     for pack in pack_names(root)? {
@@ -341,6 +366,7 @@ pub fn loose_object_count(root: &Path) -> Result<usize, StoreIoError> {
 }
 
 /// The pack a repack over `reachable` would write, without touching the store.
+#[cfg(not(feature = "proto-packs"))]
 pub fn plan_repack(
     root: &Path,
     reachable: &BTreeSet<String>,
@@ -372,6 +398,7 @@ pub fn plan_repack(
 /// The ordering makes the race benign: an object is readable loose or packed at
 /// every instant, and a crash between the link and the cleanup leaves
 /// duplicates rather than absence.
+#[cfg(not(feature = "proto-packs"))]
 pub fn repack(
     root: &Path,
     reachable: &BTreeSet<String>,
@@ -424,6 +451,27 @@ pub fn repack(
         objects_packed: members.len(),
         files_removed: removed,
     })
+}
+
+/// The incremental pack a repack over `reachable` would write, without
+/// touching the store.
+#[cfg(feature = "proto-packs")]
+pub fn plan_repack(
+    root: &Path,
+    reachable: &BTreeSet<String>,
+) -> Result<RepackOutcome, StoreIoError> {
+    packs::plan_pack_loose(root, reachable)
+}
+
+/// Fold the reachable loose objects into one new incremental pack and delete
+/// every loose file, leaving every existing pack byte-identical at its path.
+#[cfg(feature = "proto-packs")]
+pub fn repack(
+    root: &Path,
+    reachable: &BTreeSet<String>,
+    owner_token: &str,
+) -> Result<RepackOutcome, StoreIoError> {
+    packs::pack_loose(root, reachable, owner_token)
 }
 
 /// One thing wrong with a pack.
@@ -503,6 +551,7 @@ pub fn verify_packs(root: &Path) -> Result<Vec<PackFinding>, StoreIoError> {
     Ok(findings)
 }
 
+#[cfg(not(feature = "proto-packs"))]
 fn collect_members(
     root: &Path,
     reachable: &BTreeSet<String>,
@@ -533,6 +582,7 @@ fn prune_fanout(root: &Path) -> Result<(), StoreIoError> {
     Ok(())
 }
 
+#[cfg(not(feature = "proto-packs"))]
 fn read_slice(path: &Path, slice: &PackSlice) -> Result<Vec<u8>, StoreIoError> {
     use std::io::{Read as _, Seek as _};
     let mut file = fs::File::open(path).map_err(|error| io(path, error))?;

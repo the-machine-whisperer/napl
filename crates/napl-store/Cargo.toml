@@ -11,5 +11,8 @@ sha2 = "0.10"
 [dev-dependencies]
 tempfile = "3"
 
+[features]
+proto-packs = []
+
 [lints]
 workspace = true

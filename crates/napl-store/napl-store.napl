@@ -6827,6 +6827,50 @@ against its pack, and reports a pack and index that disagree loudly.
 An object present both loose and packed is healthy duplication, not a
 finding.
 
+In a build with the cargo feature `proto-packs`, which the crate's
+manifest declares and leaves off by default, packs are incremental. The
+gated items live in this module root and in a private submodule
+`src/store_io/packs.rs`, declared only under the feature; without it
+none of this is compiled and the paragraphs above hold unchanged. The
+repack operation then folds only the loose objects that the reachable
+closure names and that no pack holds into one new pack, linked through
+the same tmp-then-no-replace protocol, asking the object-to-pack lookup
+described below whether each loose object is already packed rather than
+copying out every packed name, and deletes every loose file
+once that pack and its index are durable. It neither reads an existing
+pack for rewriting nor removes one: across any number of repacks with
+no pack rewrite between them, every pre-existing pack keeps its path
+and byte-identical contents, and the only change under `objects/pack/`
+is the one new pack and its index. Expose that operation as
+`pack_loose(root, reachable, owner_token)` and its dry form as
+`plan_pack_loose(root, reachable)`; `repack` and `plan_repack` are
+those two in that build. Expose `rewrite_packs(root, packs, reachable,
+owner_token)`, which merges the named packs into one pack holding their
+reachable members, links it before removing anything, then removes the
+named packs and their indexes; it is the only operation that removes a
+pack, and the store_pack module decides which packs it names. Expose
+`pack_object_counts(root)`, every pack with the number of objects its
+index names. Reads in that build find a packed object through an
+object-to-pack lookup kept per store root for the life of the process:
+built from the pack indexes, first pack in name order winning, and
+refreshed from the pack directory when it cannot answer or when a pack
+it names has vanished under a concurrent rewrite. A pack is named by
+its own bytes and never changes once linked, so an entry stays true for
+as long as its pack exists, and a read costs one lookup instead of one
+index parse per pack. Loose still wins over packed.
+
+::: test
+name: a thousand transitions without gc never rewrite or rename an existing pack
+given: { feature: proto-packs, transitions: 1000, gc: none }
+expect: { new_pack_paths_per_transition: 1, pre_existing_pack_sha256_unchanged: true, every_object_reads_back: true, pack_findings: 0 }
+:::
+
+::: test
+name: a scheduled gc rewrites only the packs it rolls and loses no reachable object
+given: { feature: proto-packs, transitions: 250, gc_every: 100, base: 2 }
+expect: { unrolled_packs_unchanged: true, every_reachable_object_reads_back: true, pack_findings: 0 }
+:::
+
 ::: test
 name: a repacked store answers every reachable object identically to before
 given: { fixture: REPACK_PARITY }
