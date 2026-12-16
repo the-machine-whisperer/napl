@@ -298,73 +298,73 @@ entries:
     note: "the staged record carries its attribution mode so a reference-only record commits through the same door add and commit already use"
   - promptLines:
       - 1541
-      - 2027
+      - 2059
     file: "crates/napl/src/blame.rs"
     lines: whole
     note: "derived line ancestry where surviving lines trace through accepted patches, and a path no committed module owns answers tracked false naming the absent baseline rather than an empty ancestry that would read as success"
   - promptLines:
       - 1541
-      - 2027
+      - 2059
     file: "crates/napl/src/cost.rs"
     lines: whole
     note: "cost as a pure calculation over an explicit receipt set where verb-staged session windows resolve against the log at read time and unknown stays unknown"
   - promptLines:
       - 1541
-      - 2027
+      - 2059
     file: "crates/napl/src/evidence.rs"
     lines: whole
     note: "evidence validators keyed by media type including the usage-proxy jsonl log with compiled-in bounds"
   - promptLines:
       - 1541
-      - 2027
+      - 2059
     file: "crates/napl/src/git.rs"
     lines: whole
     note: "what the toolchain observes about the enclosing git repository by reading files and never by linking a git library, and which refusal the retired store ref earns: the whole road back when the objects are still on the branch, and deleting the ref alone when the store already holds them, each carrying the exact commands it names"
   - promptLines:
       - 1541
-      - 2027
+      - 2059
     file: "crates/napl/src/remove.rs"
     lines: whole
     note: "remove ends a module's tenancy through the same guarded door, publishing a snapshot without its state, deleting the files it owned, re-deriving the leaving crate's entry file and no other crate's from the states the critical section itself read so no module landing in that crate meanwhile is left unnamed, closing its attribution record only where one existed, and refusing an unknown module, drift, and dependents read off the committed prompts rather than the working tree, a prompt that will not parse counting as silence and never as a verdict, while leaving the prompt file, the manifest, and an emptied crate to the user"
   - promptLines:
       - 1541
-      - 2027
+      - 2059
     file: "crates/napl/src/lint.rs"
     lines: whole
     note: "unreachable modules under declared roots where absent roots refuse loudly with the exact declaration rather than an empty findings list, and unconsumed surface entries"
   - promptLines:
       - 1541
-      - 2027
+      - 2059
     file: "crates/napl/src/lsp.rs"
     lines: whole
     note: "the language server hover definition references code lens and the diagnostics it publishes from reference staleness over the mapping"
   - promptLines:
       - 1541
-      - 2027
+      - 2059
     file: "crates/napl/src/maintenance.rs"
     lines: whole
     note: "gc fsck and restore, where reachable means the transitive closure from every named head through every event and every hash edge any reachable object carries, so an edge gc does not understand is a reason to keep and a store healthy before a sweep is healthy after it"
   - promptLines:
       - 1541
-      - 2027
+      - 2059
     file: "crates/napl/src/mv.rs"
     lines: whole
     note: "relocation as a semantic operation re-rooting a module through the guarded path"
   - promptLines:
       - 1541
-      - 2027
+      - 2059
     file: "crates/napl/src/porcelain.rs"
     lines: whole
     note: "the observational porcelain status log show diff blame plus the maintenance verbs, where the plan labels every projection path tool-derived and names one concrete legal first output, show lists a transition's reference entries inline exactly as it lists notes, blame skips a transition that names no new state because a removal records an absence, and the automatic repack reports what it swept beside what it packed and, when another repack holds the objects lock, names the contention in the payload rather than leaving an operator to read silence"
   - promptLines:
       - 1541
-      - 2027
+      - 2059
     file: "crates/napl/src/textdiff.rs"
     lines: whole
     note: "diff renders drift as a canonical byte-stable patch"
   - promptLines:
-      - 2028
-      - 2062
+      - 2060
+      - 2094
     file: "crates/napl/src/canon.rs"
     lines: whole
     note: "the determinism contract canonical bytes and byte-pinned serialization"

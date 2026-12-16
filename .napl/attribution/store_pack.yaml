@@ -1,0 +1,52 @@
+module: "store_pack"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 12
+      - 22
+    file: "crates/napl-store/src/store_pack/mod.rs"
+    lines:
+      - 9
+      - 18
+    note: "the module root stays declared in every build while the geometric submodule, the test submodule and the re-export of the public items are gated on the proto-packs feature, so without the feature the module is empty"
+  - promptLines:
+      - 23
+      - 41
+    file: "crates/napl-store/src/store_pack/geometric.rs"
+    lines:
+      - 5
+      - 70
+    note: "the base environment variable, the shipped base and gc cadence, the source of the base in force, and the schedule that takes an override of at least two and refuses anything else naming the variable and the value"
+  - promptLines:
+      - 42
+      - 52
+    file: "crates/napl-store/src/store_pack/tests.rs"
+    lines:
+      - 36
+      - 56
+    note: "the pins that the shipped schedule holds with no override and that an override of at least two is taken while every other value is refused"
+  - promptLines:
+      - 54
+      - 67
+    file: "crates/napl-store/src/store_pack/geometric.rs"
+    lines:
+      - 72
+      - 110
+    note: "the geometric plan orders packs by object count, keeps the largest suffix that already forms a progression by the base, rolls up everything below it while absorbing the next pack that is smaller than the base times the roll, and names nothing when fewer than two packs would roll"
+  - promptLines:
+      - 68
+      - 84
+    file: "crates/napl-store/src/store_pack/tests.rs"
+    lines:
+      - 58
+      - 105
+    note: "the pins that an existing progression or fewer than two packs merge nothing, that equal packs merge and the roll stops below a large enough pack, and that a merge leaves a geometric progression with logarithmic count"
+  - promptLines:
+      - 86
+      - 102
+    file: "crates/napl-store/src/store_pack/geometric.rs"
+    lines:
+      - 112
+      - 188
+    note: "the scheduled gc packs the loose objects first, then rewrites exactly the packs the plan rolls through the store's pack rewrite, and its dry form reports what it would do without touching the store or naming the merged pack"
