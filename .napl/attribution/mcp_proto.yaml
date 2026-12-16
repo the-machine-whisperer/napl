@@ -1,0 +1,1764 @@
+module: "mcp_proto"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 27
+      - 28
+    file: "crates/napl/src/amend_proto/mod.rs"
+    lines:
+      - 1
+      - 12
+    note: "each submodule of the amendment engine is declared behind the proto-mcp feature"
+  - promptLines:
+      - 27
+      - 28
+    file: "crates/napl/src/amend_proto/mod.rs"
+    lines:
+      - 14
+      - 19
+    note: "the engine's public items are re-exported only when the proto-mcp feature is on"
+  - promptLines:
+      - 27
+      - 28
+    file: "crates/napl/src/mcp_proto/mod.rs"
+    lines:
+      - 1
+      - 10
+    note: "each submodule of the prototype server is declared behind the proto-mcp feature"
+  - promptLines:
+      - 40
+      - 42
+    file: "crates/napl/src/mcp_proto/mod.rs"
+    lines:
+      - 12
+      - 25
+    note: "the imports of the server entry: line input and output, canonical JSON, the command and flag types, the error type and workspace discovery"
+  - promptLines:
+      - 27
+      - 28
+    file: "crates/napl/src/mcp_proto/mod.rs"
+    lines:
+      - 27
+      - 30
+    note: "the protocol and tool items are re-exported only when the proto-mcp feature is on"
+  - promptLines:
+      - 36
+      - 36
+    file: "crates/napl/src/mcp_proto/mod.rs"
+    lines:
+      - 32
+      - 33
+    note: "the single flag of the mcp command is the workspace flag"
+  - promptLines:
+      - 28
+      - 29
+    file: "crates/napl/src/mcp_proto/mod.rs"
+    lines:
+      - 35
+      - 46
+    note: "the feature variant of commands() returns the one mcp command"
+  - promptLines:
+      - 29
+      - 30
+    file: "crates/napl/src/mcp_proto/mod.rs"
+    lines:
+      - 48
+      - 51
+    note: "the default variant of commands() returns an empty table"
+  - promptLines:
+      - 36
+      - 38
+    file: "crates/napl/src/mcp_proto/mod.rs"
+    lines:
+      - 53
+      - 58
+    note: "the workspace is the flag value when given, otherwise the nearest ancestor of the current directory holding a .napl directory"
+  - promptLines:
+      - 40
+      - 42
+    file: "crates/napl/src/mcp_proto/mod.rs"
+    lines:
+      - 59
+      - 62
+    note: "a session is opened for the workspace and one standard input and output pair is held for the whole run"
+  - promptLines:
+      - 38
+      - 38
+    file: "crates/napl/src/mcp_proto/mod.rs"
+    lines:
+      - 63
+      - 70
+    note: "the server reads a line at a time and stops when standard input ends"
+  - promptLines:
+      - 40
+      - 42
+    file: "crates/napl/src/mcp_proto/mod.rs"
+    lines:
+      - 71
+      - 76
+    note: "each reply is written as one line of canonical JSON on standard output and flushed after each"
+  - promptLines:
+      - 38
+      - 38
+    file: "crates/napl/src/mcp_proto/mod.rs"
+    lines:
+      - 77
+      - 82
+    note: "the command exits 0 with no standard output of its own once input has ended"
+  - promptLines:
+      - 40
+      - 41
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 1
+      - 5
+    note: "the protocol module imports the JSON value types and the tool dispatch"
+  - promptLines:
+      - 45
+      - 46
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 7
+      - 7
+    note: "the only supported protocol revision is 2025-11-25"
+  - promptLines:
+      - 47
+      - 48
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 9
+      - 9
+    note: "the reply to initialize carries short instructions for the agent"
+  - promptLines:
+      - 49
+      - 50
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 11
+      - 26
+    note: "a session records the workspace, the negotiated protocol revision and whether the client has sent notifications/initialized"
+  - promptLines:
+      - 58
+      - 59
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 28
+      - 28
+    note: "a failed request is an error code with a message"
+  - promptLines:
+      - 40
+      - 41
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 30
+      - 33
+    note: "a line of input is decoded as UTF-8 and handed on, and a blank line produces no reply"
+  - promptLines:
+      - 53
+      - 54
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 34
+      - 40
+    note: "a line that is not valid UTF-8 answers error -32700 with a null id"
+  - promptLines:
+      - 53
+      - 54
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 42
+      - 46
+    note: "a line that is not JSON answers error -32700 with a null id and the session goes on"
+  - promptLines:
+      - 54
+      - 55
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 47
+      - 53
+    note: "a batch, or any message that is not one JSON object, answers -32600 with a null id"
+  - promptLines:
+      - 55
+      - 58
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 54
+      - 61
+    note: "a message without jsonrpc 2.0 answers -32600 with the message's id or a null one"
+  - promptLines:
+      - 55
+      - 60
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 62
+      - 71
+    note: "a message with no string method is a request error -32600 unless it is a client reply, which is ignored"
+  - promptLines:
+      - 49
+      - 50
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 72
+      - 75
+    note: "a message with no id is a notification and is never answered"
+  - promptLines:
+      - 51
+      - 52
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 76
+      - 82
+    note: "a request is run and its result or its error is wrapped as a JSON-RPC 2.0 reply carrying the request's id"
+  - promptLines:
+      - 49
+      - 50
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 84
+      - 88
+    note: "notifications/initialized marks the session initialized"
+  - promptLines:
+      - 44
+      - 48
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 90
+      - 92
+    note: "initialize is a method of the server"
+  - promptLines:
+      - 51
+      - 52
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 93
+      - 95
+    note: "ping answers an empty object, tools/list answers the two tool definitions and tools/call runs a tool"
+  - promptLines:
+      - 58
+      - 59
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 96
+      - 98
+    note: "an unknown method answers -32601"
+  - promptLines:
+      - 44
+      - 45
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 100
+      - 105
+    note: "initialize answers with the requested protocol revision when it is supported and with the newest supported one otherwise"
+  - promptLines:
+      - 46
+      - 48
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 106
+      - 112
+    note: "the initialize reply declares the tools capability without list-change notifications, names the server and carries the instructions"
+  - promptLines:
+      - 58
+      - 59
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 114
+      - 122
+    note: "a tool call with a missing tool name or with arguments that are not an object answers -32602"
+  - promptLines:
+      - 51
+      - 52
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 123
+      - 124
+    note: "tools/call runs the named tool in the session's workspace, and an unknown tool name answers -32602"
+  - promptLines:
+      - 53
+      - 54
+    file: "crates/napl/src/mcp_proto/protocol.rs"
+    lines:
+      - 126
+      - 128
+    note: "an error reply carries the request's id, a code and a message"
+  - promptLines:
+      - 132
+      - 133
+    file: "crates/napl/src/mcp_proto/drafts.rs"
+    lines:
+      - 1
+      - 8
+    note: "the draft module imports the file, canonical JSON and refusal types it writes drafts with"
+  - promptLines:
+      - 132
+      - 133
+    file: "crates/napl/src/mcp_proto/drafts.rs"
+    lines:
+      - 10
+      - 16
+    note: "the draft area is the .napl/proto-mcp directory of the workspace, and proposals live in its proposals subdirectory"
+  - promptLines:
+      - 136
+      - 137
+    file: "crates/napl/src/mcp_proto/drafts.rs"
+    lines:
+      - 18
+      - 24
+    note: "a draft area that cannot be written is an io-error refusal naming the path"
+  - promptLines:
+      - 132
+      - 134
+    file: "crates/napl/src/mcp_proto/drafts.rs"
+    lines:
+      - 26
+      - 33
+    note: "a proposal is written as one canonical JSON file named for its id, to a temporary name and renamed into place"
+  - promptLines:
+      - 134
+      - 135
+    file: "crates/napl/src/mcp_proto/drafts.rs"
+    lines:
+      - 35
+      - 45
+    note: "a disposition record is appended as one canonical line to dispositions.jsonl, creating the file when needed"
+  - promptLines:
+      - 132
+      - 133
+    file: "crates/napl/src/mcp_proto/drafts.rs"
+    lines:
+      - 47
+      - 49
+    note: "a proposal exists when its id.json file is in the proposals directory"
+  - promptLines:
+      - 132
+      - 133
+    file: "crates/napl/src/mcp_proto/drafts.rs"
+    lines:
+      - 51
+      - 65
+    note: "the drafted proposals are read back from the proposals directory in file name order"
+  - promptLines:
+      - 64
+      - 65
+    file: "crates/napl/src/mcp_proto/tools.rs"
+    lines:
+      - 1
+      - 7
+    note: "the tools module imports the JSON helpers, the two tool handlers and the refusal vocabulary"
+  - promptLines:
+      - 68
+      - 70
+    file: "crates/napl/src/mcp_proto/tools.rs"
+    lines:
+      - 11
+      - 16
+    note: "a napl_state call answers its state as the structured result, or answers {refusal} flagged as an error when it refuses"
+  - promptLines:
+      - 67
+      - 68
+    file: "crates/napl/src/mcp_proto/tools.rs"
+    lines:
+      - 17
+      - 23
+    note: "a napl_propose call answers its outcome with isError set exactly when the tool refused, and any other tool name is not a tool"
+  - promptLines:
+      - 66
+      - 68
+    file: "crates/napl/src/mcp_proto/tools.rs"
+    lines:
+      - 25
+      - 34
+    note: "a tool result carries structuredContent, a single text content block holding the same value as canonical JSON, and isError"
+  - promptLines:
+      - 68
+      - 69
+    file: "crates/napl/src/mcp_proto/tools.rs"
+    lines:
+      - 44
+      - 55
+    note: "the refusal object is {code, where, hint} and its code schema enumerates the closed refusal vocabulary"
+  - promptLines:
+      - 64
+      - 65
+    file: "crates/napl/src/mcp_proto/tools.rs"
+    lines:
+      - 57
+      - 59
+    note: "a list of strings is a JSON array schema with string items, used by the input and output schemas"
+  - promptLines:
+      - 64
+      - 65
+    file: "crates/napl/src/mcp_proto/tools.rs"
+    lines:
+      - 61
+      - 74
+    note: "the napl_state input schema is a JSON object of type object with the optional scope and depth properties"
+  - promptLines:
+      - 64
+      - 65
+    file: "crates/napl/src/mcp_proto/tools.rs"
+    lines:
+      - 76
+      - 118
+    note: "the output schemas describe sentences, modules and nullable counts as JSON objects"
+  - promptLines:
+      - 64
+      - 65
+    file: "crates/napl/src/mcp_proto/tools.rs"
+    lines:
+      - 120
+      - 150
+    note: "the napl_state output schema is an object whose state alternative lists head, branch, modules, openProposals and the not-computed members"
+  - promptLines:
+      - 70
+      - 70
+    file: "crates/napl/src/mcp_proto/tools.rs"
+    lines:
+      - 151
+      - 156
+    note: "the napl_state output schema admits either the state or an object carrying a refusal"
+  - promptLines:
+      - 64
+      - 65
+    file: "crates/napl/src/mcp_proto/tools.rs"
+    lines:
+      - 158
+      - 178
+    note: "the napl_propose input schema is a JSON object of type object with the draft input properties"
+  - promptLines:
+      - 64
+      - 65
+    file: "crates/napl/src/mcp_proto/tools.rs"
+    lines:
+      - 180
+      - 201
+    note: "the napl_propose output schema is a JSON object of type object with outcome, proposalId, refusal and policy"
+  - promptLines:
+      - 64
+      - 65
+    file: "crates/napl/src/mcp_proto/tools.rs"
+    lines:
+      - 203
+      - 220
+    note: "each of the two tool definitions carries a name, a title, a description, an inputSchema and an outputSchema"
+  - promptLines:
+      - 78
+      - 80
+    file: "crates/napl/src/mcp_proto/state.rs"
+    lines:
+      - 1
+      - 11
+    note: "the state module imports the prompt hash, the outline and the workspace's source discovery"
+  - promptLines:
+      - 74
+      - 74
+    file: "crates/napl/src/mcp_proto/state.rs"
+    lines:
+      - 13
+      - 17
+    note: "the napl_state arguments are an optional scope with modules and paths, and a depth of digest or full"
+  - promptLines:
+      - 75
+      - 78
+    file: "crates/napl/src/mcp_proto/state.rs"
+    lines:
+      - 19
+      - 28
+    note: "the state lists the selected modules, each read from its prompt file"
+  - promptLines:
+      - 86
+      - 93
+    file: "crates/napl/src/mcp_proto/state.rs"
+    lines:
+      - 29
+      - 39
+    note: "the state carries head, branch, the modules, the open proposals, and empty undispositioned, drift and captureGaps lists with notComputed naming them"
+  - promptLines:
+      - 94
+      - 95
+    file: "crates/napl/src/mcp_proto/state.rs"
+    lines:
+      - 41
+      - 50
+    note: "a prompt set that does not parse is refused with prompt-invalid and an unreadable workspace with io-error"
+  - promptLines:
+      - 94
+      - 95
+    file: "crates/napl/src/mcp_proto/state.rs"
+    lines:
+      - 52
+      - 60
+    note: "a prompt file that cannot be read is refused with io-error naming the path"
+  - promptLines:
+      - 75
+      - 75
+    file: "crates/napl/src/mcp_proto/state.rs"
+    lines:
+      - 62
+      - 64
+    note: "a malformed argument is refused with usage"
+  - promptLines:
+      - 74
+      - 75
+    file: "crates/napl/src/mcp_proto/state.rs"
+    lines:
+      - 66
+      - 76
+    note: "scope.modules and scope.paths are arrays of strings, else usage"
+  - promptLines:
+      - 74
+      - 75
+    file: "crates/napl/src/mcp_proto/state.rs"
+    lines:
+      - 78
+      - 100
+    note: "only scope and depth are accepted, depth is digest or full, and any other key is refused with usage"
+  - promptLines:
+      - 77
+      - 78
+    file: "crates/napl/src/mcp_proto/state.rs"
+    lines:
+      - 102
+      - 109
+    note: "a module's cover is the directory of its prompt, and a path is held by it when it equals or lies under that directory"
+  - promptLines:
+      - 75
+      - 78
+    file: "crates/napl/src/mcp_proto/state.rs"
+    lines:
+      - 111
+      - 127
+    note: "the modules are all of them, or only the named ones, or only those whose cover holds one of the given paths"
+  - promptLines:
+      - 76
+      - 77
+    file: "crates/napl/src/mcp_proto/state.rs"
+    lines:
+      - 129
+      - 136
+    note: "an unknown module name is refused with reference-unresolvable and the hint lists the workspace's modules"
+  - promptLines:
+      - 81
+      - 84
+    file: "crates/napl/src/mcp_proto/state.rs"
+    lines:
+      - 138
+      - 160
+    note: "a sentence carries its id, its durable reference module#anchor/16-hex with a tilde ordinal when the hash repeats in the section, its whitespace-collapsed text and its first and last line"
+  - promptLines:
+      - 78
+      - 81
+    file: "crates/napl/src/mcp_proto/state.rs"
+    lines:
+      - 162
+      - 192
+    note: "a module entry carries its name, the kind generated, its prompt path, the SHA-256 base of the prompt text and its sections with anchor, title, level and sentence count"
+  - promptLines:
+      - 86
+      - 86
+    file: "crates/napl/src/mcp_proto/state.rs"
+    lines:
+      - 194
+      - 200
+    note: "head is the store's HEAD file contents, or null"
+  - promptLines:
+      - 87
+      - 87
+    file: "crates/napl/src/mcp_proto/state.rs"
+    lines:
+      - 202
+      - 207
+    note: "branch is read from .git/HEAD as a file, or null"
+  - promptLines:
+      - 88
+      - 91
+    file: "crates/napl/src/mcp_proto/state.rs"
+    lines:
+      - 209
+      - 232
+    note: "each drafted proposal is listed with its id, module and rationale as summary, and the status open, applied or stale by what the module now hashes to"
+  - promptLines:
+      - 99
+      - 100
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 1
+      - 10
+    note: "the propose module imports the draft area, the engine and the discovery helpers it drafts with"
+  - promptLines:
+      - 106
+      - 107
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 12
+      - 12
+    note: "the dispositions are amended, no-spec-change, transient, deferred and abandoned"
+  - promptLines:
+      - 105
+      - 106
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 14
+      - 24
+    note: "the accepted keys are promptEventIds, disposition, reason, module, ops, fromWorkingTree, attribution, rationale and resolves"
+  - promptLines:
+      - 108
+      - 109
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 26
+      - 26
+    note: "a disposition other than amended must carry none of module, ops, attribution, resolves and fromWorkingTree"
+  - promptLines:
+      - 102
+      - 103
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 28
+      - 28
+    note: "the hint of a drafted proposal tells the agent to stop because a person approves it"
+  - promptLines:
+      - 99
+      - 100
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 30
+      - 34
+    note: "a request is the prompt event ids, the disposition and the argument map"
+  - promptLines:
+      - 116
+      - 118
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 36
+      - 48
+    note: "a refusal answers outcome invalid with the refusal and the policy, and the call is flagged as an error"
+  - promptLines:
+      - 101
+      - 103
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 50
+      - 56
+    note: "policy mode is always review, needsApproval is true only for a drafted proposal and carries the approve hint"
+  - promptLines:
+      - 105
+      - 107
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 58
+      - 60
+    note: "a malformed napl_propose argument is refused with usage"
+  - promptLines:
+      - 105
+      - 107
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 62
+      - 68
+    note: "an optional string argument that is not a string is refused with usage"
+  - promptLines:
+      - 105
+      - 106
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 70
+      - 76
+    note: "a key outside the draft input list is refused with usage"
+  - promptLines:
+      - 105
+      - 106
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 77
+      - 83
+    note: "promptEventIds must be a non-empty array of non-empty strings, else usage"
+  - promptLines:
+      - 106
+      - 107
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 84
+      - 95
+    note: "the disposition must be one of the five, else usage"
+  - promptLines:
+      - 108
+      - 111
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 97
+      - 108
+    note: "a disposition other than amended carrying an amendment-only key is refused with usage, otherwise it is recorded"
+  - promptLines:
+      - 112
+      - 113
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 109
+      - 114
+    note: "fromWorkingTree true is refused with usage because this prototype drafts from ops only"
+  - promptLines:
+      - 112
+      - 112
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 115
+      - 123
+    note: "amended needs module and ops, else usage"
+  - promptLines:
+      - 110
+      - 111
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 125
+      - 136
+    note: "a recorded call appends one disposition record to the draft area and answers recorded"
+  - promptLines:
+      - 114
+      - 115
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 138
+      - 143
+    note: "an unknown module is refused with reference-unresolvable"
+  - promptLines:
+      - 114
+      - 115
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 144
+      - 152
+    note: "a resolves naming no drafted proposal is refused with reference-unresolvable"
+  - promptLines:
+      - 116
+      - 117
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 153
+      - 160
+    note: "the engine amends the module's prompt file as it stands"
+  - promptLines:
+      - 122
+      - 126
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 161
+      - 175
+    note: "the proposal object holds v 1, base, module, modulePath, the ops as sent, canonical, attribution, disposition amended, promptRefs of event ids, rationale, resolves and the result with text and hash"
+  - promptLines:
+      - 126
+      - 128
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 176
+      - 177
+    note: "the proposal id is p- and the first 16 hex digits of the SHA-256 of the canonical JSON of the proposal"
+  - promptLines:
+      - 118
+      - 119
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 178
+      - 187
+    note: "a successful draft writes the proposal to the draft area and appends a disposition record naming it"
+  - promptLines:
+      - 119
+      - 120
+    file: "crates/napl/src/mcp_proto/propose.rs"
+    lines:
+      - 188
+      - 189
+    note: "a successful draft answers proposed with the proposal id"
+  - promptLines:
+      - 279
+      - 281
+    file: "crates/napl/src/amend_proto/refusal.rs"
+    lines:
+      - 1
+      - 12
+    note: "the refusal codes are, in order, usage, reference-unresolvable, sentence-not-found, op-not-applicable, anchor-collision, attribution-out-of-cover, prompt-invalid and io-error"
+  - promptLines:
+      - 277
+      - 278
+    file: "crates/napl/src/amend_proto/refusal.rs"
+    lines:
+      - 14
+      - 19
+    note: "a refusal holds a code, the argument path it is about and a hint"
+  - promptLines:
+      - 277
+      - 278
+    file: "crates/napl/src/amend_proto/refusal.rs"
+    lines:
+      - 21
+      - 29
+    note: "a refusal is built from a code, a location and a hint"
+  - promptLines:
+      - 277
+      - 277
+    file: "crates/napl/src/amend_proto/refusal.rs"
+    lines:
+      - 30
+      - 33
+    note: "a refusal serializes as an object with code, where and hint"
+  - promptLines:
+      - 279
+      - 279
+    file: "crates/napl/src/amend_proto/refusal.rs"
+    lines:
+      - 35
+      - 37
+    note: "a usage refusal is the refusal with code usage"
+  - promptLines:
+      - 141
+      - 143
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 1
+      - 17
+    note: "the engine imports the store's segmenter and differ, the hash, the op and outline helpers and the prompt reader"
+  - promptLines:
+      - 141
+      - 142
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 19
+      - 25
+    note: "amend takes the workspace, the module's prompt path, the prompt text as the base, the ops and the optional claims"
+  - promptLines:
+      - 157
+      - 158
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 27
+      - 34
+    note: "the amendment carries the base hash, the result hash, the result text, the canonical ops and the normalized claims"
+  - promptLines:
+      - 143
+      - 145
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 36
+      - 42
+    note: "amend parses the ops, outlines the base, resolves every op to a byte edit against that same base and applies the edits"
+  - promptLines:
+      - 152
+      - 152
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 43
+      - 45
+    note: "an amended text equal to the base is refused with op-not-applicable"
+  - promptLines:
+      - 153
+      - 154
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 47
+      - 53
+    note: "the amended text must parse with parse_source under the module's path, else prompt-invalid carrying the reader's detail as the hint"
+  - promptLines:
+      - 157
+      - 158
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 54
+      - 65
+    note: "the optional claims are validated and carried as the amendment's normalized claims"
+  - promptLines:
+      - 155
+      - 156
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 66
+      - 73
+    note: "the canonical ops are diff_prompt over the segment of the base and of the result, serialized as the store serializes changed blocks"
+  - promptLines:
+      - 157
+      - 158
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 74
+      - 81
+    note: "the amendment is returned with the base hash, the result hash, the result text, the canonical ops and the claims"
+  - promptLines:
+      - 150
+      - 151
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 83
+      - 87
+    note: "the sections and sentences that ops of the proposal remove are collected so that other ops naming them can be refused"
+  - promptLines:
+      - 150
+      - 151
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 89
+      - 107
+    note: "the sections and sentences removed by the proposal's remove-section and remove-sentence ops are collected against the base"
+  - promptLines:
+      - 150
+      - 151
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 115
+      - 121
+    note: "the collected removals are returned for the checks on the other ops"
+  - promptLines:
+      - 150
+      - 151
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 123
+      - 158
+    note: "an op that names a section or a sentence another op of the same proposal removes is refused with a reason naming what is removed"
+  - promptLines:
+      - 144
+      - 146
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 160
+      - 164
+    note: "every op is resolved against the same base outline in op order"
+  - promptLines:
+      - 150
+      - 151
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 165
+      - 167
+    note: "an op that touches a removed section or sentence refuses with op-not-applicable at its own index"
+  - promptLines:
+      - 144
+      - 146
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 168
+      - 176
+    note: "each op resolves to at most one byte edit against the base, and the removal edits are added after the others"
+  - promptLines:
+      - 144
+      - 145
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 178
+      - 220
+    note: "the remove-sentence ops resolve to byte cuts against the base, grouped per paragraph"
+  - promptLines:
+      - 144
+      - 145
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 222
+      - 237
+    note: "an op resolves to an edit that records its start, end, inserted text and the index of the op"
+  - promptLines:
+      - 144
+      - 145
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 238
+      - 260
+    note: "add-sentence resolves to one insertion edit at a byte position of the base"
+  - promptLines:
+      - 144
+      - 145
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 261
+      - 273
+    note: "modify-sentence resolves to one replacement edit over the sentence's bytes, and remove-sentence is left to the removal edits"
+  - promptLines:
+      - 144
+      - 145
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 274
+      - 315
+    note: "add-section resolves to one insertion edit of the new heading and its paragraph at a byte position of the base"
+  - promptLines:
+      - 144
+      - 145
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 316
+      - 334
+    note: "rename-section resolves to one replacement edit over the heading line"
+  - promptLines:
+      - 144
+      - 145
+    file: "crates/napl/src/amend_proto/engine.rs"
+    lines:
+      - 335
+      - 341
+    note: "remove-section resolves to one cut edit over the section's bytes"
+  - promptLines:
+      - 162
+      - 165
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 1
+      - 4
+    note: "the outline imports the store's segmenter and sub-span record, the docs-fence splitter and the body normalizer"
+  - promptLines:
+      - 170
+      - 172
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 6
+      - 6
+    note: "the text before the first heading is the section _preamble"
+  - promptLines:
+      - 190
+      - 191
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 8
+      - 8
+    note: "a sentence id carries the first 16 hex digits of its content hash"
+  - promptLines:
+      - 189
+      - 194
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 10
+      - 23
+    note: "a sentence holds its id, its atom and sub-span index, its content hash, its byte range, its first and last line, its text and the section it belongs to"
+  - promptLines:
+      - 167
+      - 169
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 25
+      - 36
+    note: "a section holds its anchor, title, level, byte ranges and parent, and runs to the next heading of equal or higher level"
+  - promptLines:
+      - 174
+      - 175
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 38
+      - 44
+    note: "a heading holds its start, level, title and optional explicit anchor"
+  - promptLines:
+      - 162
+      - 163
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 46
+      - 52
+    note: "the outline holds the sections, the sentences and the atoms of the segmented prompt"
+  - promptLines:
+      - 180
+      - 182
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 54
+      - 62
+    note: "sections are looked up by anchor"
+  - promptLines:
+      - 192
+      - 194
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 64
+      - 69
+    note: "a section's own sentences are those that belong to it"
+  - promptLines:
+      - 167
+      - 169
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 71
+      - 77
+    note: "the sentences within a section are all those that start inside its range, including its child sections"
+  - promptLines:
+      - 167
+      - 169
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 79
+      - 84
+    note: "a section contains another when the other starts inside its range"
+  - promptLines:
+      - 167
+      - 169
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 86
+      - 90
+    note: "the first heading at or after a byte position is found by start"
+  - promptLines:
+      - 189
+      - 191
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 92
+      - 94
+    note: "the sentences of one atom are its sub-spans"
+  - promptLines:
+      - 162
+      - 163
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 96
+      - 99
+    note: "an atom's byte range is read from the segmentation"
+  - promptLines:
+      - 189
+      - 191
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 101
+      - 103
+    note: "a sentence id is the parent atom index, a dot, the sub index, a colon and the first 16 hex digits of the content hash"
+  - promptLines:
+      - 177
+      - 179
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 105
+      - 115
+    note: "a slug is the title lowercased with each run of characters other than a-z, 0-9 and underscore turned into one hyphen and the ends trimmed"
+  - promptLines:
+      - 166
+      - 167
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 117
+      - 118
+    note: "a heading's level is the count of leading hash characters"
+  - promptLines:
+      - 174
+      - 175
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 119
+      - 127
+    note: "a heading ending in {#id} with a non-empty id has the explicit anchor id, and the title is the text before it"
+  - promptLines:
+      - 162
+      - 163
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 129
+      - 136
+    note: "the outline segments the prompt with segment and takes the atoms that start at or after the end of the frontmatter"
+  - promptLines:
+      - 170
+      - 171
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 137
+      - 143
+    note: "the atoms before the first heading that hold text form the _preamble section, level 0 and listed first"
+  - promptLines:
+      - 189
+      - 190
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 144
+      - 155
+    note: "every sentence sub-span of the segmentation is a sentence with its id"
+  - promptLines:
+      - 170
+      - 172
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 157
+      - 173
+    note: "the _preamble section is present when atoms with text precede the first heading, has level 0 and no heading"
+  - promptLines:
+      - 163
+      - 163
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 175
+      - 191
+    note: "the body starts after the closing fence of the frontmatter, or at the start when there is none"
+  - promptLines:
+      - 164
+      - 166
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 193
+      - 198
+    note: "the lines inside docs-family fences are found with split_docs"
+  - promptLines:
+      - 164
+      - 166
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 200
+      - 202
+    note: "a byte offset is turned into a body line number to compare it with the fences"
+  - promptLines:
+      - 163
+      - 166
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 204
+      - 226
+    note: "atoms that start at or after the frontmatter with a first byte # are headings, except those inside a docs-family fence"
+  - promptLines:
+      - 167
+      - 170
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 228
+      - 252
+    note: "a section is its heading plus every atom up to the next heading of equal or higher level, and the text it owns directly runs only to the next heading of any level"
+  - promptLines:
+      - 178
+      - 180
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 254
+      - 256
+    note: "a title with an empty slug gets the slug section-n from its 1-based heading position"
+  - promptLines:
+      - 178
+      - 180
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 258
+      - 275
+    note: "an empty slug is replaced by section-n and an explicit anchor stands as the heading's own base"
+  - promptLines:
+      - 180
+      - 186
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 276
+      - 300
+    note: "the anchor is the slug unless another heading shares it or an explicit anchor equals it, then it is the heading path, and when that path equals an explicit anchor it is section-n"
+  - promptLines:
+      - 182
+      - 184
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 302
+      - 311
+    note: "the heading path is the anchors or slugs of the enclosing headings and the heading's own slug joined by a dot"
+  - promptLines:
+      - 192
+      - 194
+    file: "crates/napl/src/amend_proto/outline.rs"
+    lines:
+      - 313
+      - 333
+    note: "a sentence's text ends at its last non-whitespace byte, keeps its trailing whitespace, and belongs to the section whose own text holds its first byte, or to none before the body starts"
+  - promptLines:
+      - 198
+      - 199
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 1
+      - 4
+    note: "the ops module imports the JSON types, the outline and the refusal helpers"
+  - promptLines:
+      - 198
+      - 198
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 6
+      - 7
+    note: "the ops are the six I-06 kinds"
+  - promptLines:
+      - 201
+      - 201
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 8
+      - 12
+    note: "add-sentence carries a section, an optional after and a text"
+  - promptLines:
+      - 206
+      - 206
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 13
+      - 16
+    note: "modify-sentence carries a sentence and a text"
+  - promptLines:
+      - 208
+      - 208
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 17
+      - 19
+    note: "remove-sentence carries a sentence"
+  - promptLines:
+      - 214
+      - 214
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 20
+      - 26
+    note: "add-section carries an optional after, a title, an optional anchor, a level and sentences"
+  - promptLines:
+      - 225
+      - 225
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 27
+      - 30
+    note: "rename-section carries a section and a title"
+  - promptLines:
+      - 229
+      - 229
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 31
+      - 34
+    note: "remove-section carries a section"
+  - promptLines:
+      - 198
+      - 199
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 44
+      - 63
+    note: "an op field is a string, and a missing or non-string field is refused with usage"
+  - promptLines:
+      - 217
+      - 218
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 65
+      - 73
+    note: "the level runs from 1 through 6, else usage"
+  - promptLines:
+      - 214
+      - 216
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 75
+      - 87
+    note: "the sentences of an add-section are an array of strings"
+  - promptLines:
+      - 198
+      - 199
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 89
+      - 98
+    note: "an op object with a key outside its own keys is refused with usage"
+  - promptLines:
+      - 198
+      - 199
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 100
+      - 108
+    note: "ops is an array, and an empty op list is refused with usage"
+  - promptLines:
+      - 198
+      - 199
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 110
+      - 117
+    note: "each op is an object with an op field"
+  - promptLines:
+      - 201
+      - 201
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 118
+      - 125
+    note: "add-sentence takes only op, section, after and text"
+  - promptLines:
+      - 206
+      - 206
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 126
+      - 132
+    note: "modify-sentence takes only op, sentence and text"
+  - promptLines:
+      - 208
+      - 208
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 133
+      - 138
+    note: "remove-sentence takes only op and sentence"
+  - promptLines:
+      - 214
+      - 214
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 139
+      - 148
+    note: "add-section takes only op, after, title, anchor, level and sentences"
+  - promptLines:
+      - 225
+      - 225
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 149
+      - 155
+    note: "rename-section takes only op, section and title"
+  - promptLines:
+      - 229
+      - 229
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 156
+      - 161
+    note: "remove-section takes only op and section"
+  - promptLines:
+      - 198
+      - 199
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 162
+      - 169
+    note: "an op name outside the six kinds is refused with usage naming them"
+  - promptLines:
+      - 255
+      - 256
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 171
+      - 189
+    note: "a sentence id that is not atom.sub:16-to-64-hex-digits is refused with usage"
+  - promptLines:
+      - 256
+      - 258
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 191
+      - 211
+    note: "an id whose position or hash does not match the base is sentence-not-found, and the hint names the current id when some sentence has that hash"
+  - promptLines:
+      - 258
+      - 259
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 213
+      - 231
+    note: "an anchor that names no section, or more than one, is reference-unresolvable"
+  - promptLines:
+      - 253
+      - 255
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 233
+      - 249
+    note: "sentence text is trimmed and must be non-empty, one line, and must not start with # or a code fence, else op-not-applicable"
+  - promptLines:
+      - 254
+      - 255
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 251
+      - 259
+    note: "a section title must be one non-empty line"
+  - promptLines:
+      - 220
+      - 222
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 260
+      - 268
+    note: "a title containing {# is refused with op-not-applicable"
+  - promptLines:
+      - 227
+      - 228
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 270
+      - 280
+    note: "naming _preamble where a heading is needed is op-not-applicable"
+  - promptLines:
+      - 248
+      - 250
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 293
+      - 304
+    note: "a new paragraph or section is separated from the text before it by one blank line and from any heading after it by one blank line"
+  - promptLines:
+      - 249
+      - 251
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 306
+      - 314
+    note: "a removal that reaches the end of the file also drops the blank lines that would be left dangling"
+  - promptLines:
+      - 220
+      - 221
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 316
+      - 327
+    note: "a title with no letters or digits needs an explicit anchor, else op-not-applicable"
+  - promptLines:
+      - 218
+      - 220
+    file: "crates/napl/src/amend_proto/ops.rs"
+    lines:
+      - 328
+      - 343
+    note: "the new anchor, explicit or slug, must not equal an existing anchor or _preamble, else anchor-collision"
+  - promptLines:
+      - 234
+      - 236
+    file: "crates/napl/src/amend_proto/pins.rs"
+    lines:
+      - 1
+      - 3
+    note: "the pins module imports the edit helpers, the outline and the refusal type"
+  - promptLines:
+      - 235
+      - 236
+    file: "crates/napl/src/amend_proto/pins.rs"
+    lines:
+      - 5
+      - 8
+    note: "a kept section is tracked by the byte where its heading starts"
+  - promptLines:
+      - 235
+      - 236
+    file: "crates/napl/src/amend_proto/pins.rs"
+    lines:
+      - 10
+      - 19
+    note: "every section the ops do not remove is tracked, with its heading start moved by the edits"
+  - promptLines:
+      - 241
+      - 242
+    file: "crates/napl/src/amend_proto/pins.rs"
+    lines:
+      - 21
+      - 29
+    note: "the anchor check repeats on the pinned text until no kept anchor moves"
+  - promptLines:
+      - 240
+      - 241
+    file: "crates/napl/src/amend_proto/pins.rs"
+    lines:
+      - 30
+      - 33
+    note: "a section whose anchor would change gets its old anchor written as {#old} on its heading"
+  - promptLines:
+      - 235
+      - 236
+    file: "crates/napl/src/amend_proto/pins.rs"
+    lines:
+      - 34
+      - 44
+    note: "the tracked heading starts are moved by the pins before the next check"
+  - promptLines:
+      - 244
+      - 245
+    file: "crates/napl/src/amend_proto/pins.rs"
+    lines:
+      - 45
+      - 50
+    note: "anchors that keep moving while pinned are an anchor-collision"
+  - promptLines:
+      - 235
+      - 236
+    file: "crates/napl/src/amend_proto/pins.rs"
+    lines:
+      - 52
+      - 63
+    note: "each kept section is looked up in the result by the level-positive heading that starts where it now starts"
+  - promptLines:
+      - 245
+      - 246
+    file: "crates/napl/src/amend_proto/pins.rs"
+    lines:
+      - 64
+      - 73
+    note: "when the ops would turn the heading of a kept section into body text the amendment is op-not-applicable"
+  - promptLines:
+      - 236
+      - 237
+    file: "crates/napl/src/amend_proto/pins.rs"
+    lines:
+      - 74
+      - 74
+    note: "the anchor of a kept section in the result is compared with its anchor in the base"
+  - promptLines:
+      - 243
+      - 245
+    file: "crates/napl/src/amend_proto/pins.rs"
+    lines:
+      - 75
+      - 84
+    note: "when a moved section's heading already sets an anchor the amendment is anchor-collision"
+  - promptLines:
+      - 237
+      - 241
+    file: "crates/napl/src/amend_proto/pins.rs"
+    lines:
+      - 85
+      - 89
+    note: "a section whose anchor would change is collected to have its old anchor pinned"
+  - promptLines:
+      - 240
+      - 241
+    file: "crates/napl/src/amend_proto/pins.rs"
+    lines:
+      - 91
+      - 99
+    note: "the pin is an insertion of {#old} at the end of the heading line"
+  - promptLines:
+      - 235
+      - 236
+    file: "crates/napl/src/amend_proto/pins.rs"
+    lines:
+      - 101
+      - 113
+    note: "a heading's start in the result is its start in the base moved by the edits, and an edit cutting into the heading removes it"
+  - promptLines:
+      - 263
+      - 264
+    file: "crates/napl/src/amend_proto/claims.rs"
+    lines:
+      - 1
+      - 7
+    note: "the claims module imports the JSON types, the outline, the sentence resolver and the refusal helpers"
+  - promptLines:
+      - 265
+      - 269
+    file: "crates/napl/src/amend_proto/claims.rs"
+    lines:
+      - 9
+      - 15
+    note: "the claim context holds the workspace, the cover directory, the base outline, the removed sentences and the amended prompt's line count"
+  - promptLines:
+      - 263
+      - 264
+    file: "crates/napl/src/amend_proto/claims.rs"
+    lines:
+      - 17
+      - 17
+    note: "a claim has only the keys sentence, path, lines and direction"
+  - promptLines:
+      - 263
+      - 263
+    file: "crates/napl/src/amend_proto/claims.rs"
+    lines:
+      - 19
+      - 28
+    note: "each claim of the attribution is validated in order"
+  - promptLines:
+      - 263
+      - 264
+    file: "crates/napl/src/amend_proto/claims.rs"
+    lines:
+      - 30
+      - 43
+    note: "a claim is an object with only sentence, path, lines and direction, else usage, and is normalized with direction prompt_to_code"
+  - promptLines:
+      - 264
+      - 264
+    file: "crates/napl/src/amend_proto/claims.rs"
+    lines:
+      - 45
+      - 51
+    note: "direction, when present, is prompt_to_code"
+  - promptLines:
+      - 265
+      - 266
+    file: "crates/napl/src/amend_proto/claims.rs"
+    lines:
+      - 53
+      - 66
+    note: "a sentence given as an id must resolve in the base and must not be one the proposal removes, else reference-unresolvable"
+  - promptLines:
+      - 266
+      - 267
+    file: "crates/napl/src/amend_proto/claims.rs"
+    lines:
+      - 67
+      - 73
+    note: "a sentence may instead be an object carrying promptLines, and anything else is usage"
+  - promptLines:
+      - 266
+      - 267
+    file: "crates/napl/src/amend_proto/claims.rs"
+    lines:
+      - 75
+      - 79
+    note: "promptLines is a pair of first and last line numbers"
+  - promptLines:
+      - 267
+      - 268
+    file: "crates/napl/src/amend_proto/claims.rs"
+    lines:
+      - 80
+      - 91
+    note: "promptLines must lie inside the amended prompt, else reference-unresolvable"
+  - promptLines:
+      - 272
+      - 273
+    file: "crates/napl/src/amend_proto/claims.rs"
+    lines:
+      - 93
+      - 101
+    note: "a line pair is a first and last number"
+  - promptLines:
+      - 268
+      - 272
+    file: "crates/napl/src/amend_proto/claims.rs"
+    lines:
+      - 103
+      - 108
+    note: "the path of a claim is a string naming a file in the module's cover, and a refusal is attribution-out-of-cover"
+  - promptLines:
+      - 269
+      - 270
+    file: "crates/napl/src/amend_proto/claims.rs"
+    lines:
+      - 109
+      - 115
+    note: "the path must be canonical and relative"
+  - promptLines:
+      - 269
+      - 272
+    file: "crates/napl/src/amend_proto/claims.rs"
+    lines:
+      - 116
+      - 123
+    note: "the path must be inside the directory holding the module's prompt, free of hidden segments and not a .napl file"
+  - promptLines:
+      - 271
+      - 272
+    file: "crates/napl/src/amend_proto/claims.rs"
+    lines:
+      - 124
+      - 131
+    note: "the path must be an existing regular file"
+  - promptLines:
+      - 272
+      - 272
+    file: "crates/napl/src/amend_proto/claims.rs"
+    lines:
+      - 133
+      - 136
+    note: "lines may be the token file"
+  - promptLines:
+      - 272
+      - 273
+    file: "crates/napl/src/amend_proto/claims.rs"
+    lines:
+      - 137
+      - 155
+    note: "lines may be a 1-based inclusive pair inside the file, else reference-unresolvable"
+  - promptLines:
+      - 272
+      - 273
+    file: "crates/napl/src/amend_proto/claims.rs"
+    lines:
+      - 157
+      - 164
+    note: "a file's line count is its newline count, plus one for a last line without a newline"
