@@ -1777,6 +1777,38 @@ before a sweep is healthy after it, and blame replays the same
 ancestry after a sweep as before. An edge gc does not understand is a
 reason to keep, never to sweep.
 
+In a build with the cargo feature `proto-packs`, which this crate's
+manifest declares, forwards to the store under the same name, and
+leaves off by default, packs are incremental and `gc` is geometric.
+The repack every commit and every removal runs then folds only the
+loose objects into one new pack named by its own bytes and leaves every
+existing pack byte-identical at its path, so between two scheduled `gc`
+runs no pack path is rewritten or removed, and two branches that commit
+independently add disjoint pack paths rather than each rewriting one.
+That repack never walks the reachable history. It decides which loose
+objects the head reaches by reading the loose objects alone, treating a
+packed or absent name as reached and stopping there, because every
+packed object was reachable when it was packed; a loose snapshot is a
+root unless its event is itself loose and unreached, and every loose
+receipt is a root. The loose objects it reaches are packed and the rest
+are swept as the one-pack repack sweeps them, so a commit's cost follows
+what the commit published rather than how long the history is, and
+anything kept beyond the full walk is settled by the scheduled `gc`.
+`napl gc --apply` does the same first and then, under the same objects
+lock, merges the packs the store_pack module's geometric plan rolls up
+for the base in force; the dry `napl gc` reports that plan. In that
+build the gc payload carries two more keys: `packs`, with `applied`,
+the `rolled` pack names, the `merged` pack in the repack report's
+shape, and `packsAfter`; and `schedule`, with `gcEvery` (the commits the
+shipped schedule lets pass between two `gc` runs), `base` (the
+geometric base in force) and `baseSource` (`shipped`, or `env` when
+`NAPL_PROTO_PACK_BASE` overrides it). An override that is not a whole
+number of at least 2 is a usage error. The gate sits on statements
+inside `gc`, on the two variants of the automatic repack, one per side
+of the feature, and on the payload helpers in `src/maintenance.rs`;
+without the feature none of it is compiled and the paragraph above
+holds unchanged.
+
 ::: test
 name: gc apply on a workspace with history leaves fsck healthy and blame replaying
 given: { workspace: fixture_with_multi_commit_history, gc: apply }

@@ -202,6 +202,144 @@ pub fn repack_json(outcome: &napl_store::store_io::RepackOutcome) -> Value {
     })
 }
 
+/// The loose objects a named head reaches, decided without reading a pack.
+///
+/// Every object a pack holds was reachable when it was packed, and reachability
+/// from the head only grows, so the walk treats a packed or absent name as
+/// reached and stops there: it reads only the loose objects it reaches, and its
+/// cost follows the loose area rather than the length of the history. The
+/// reverse roots of the full walk are kept conservatively: a loose snapshot is
+/// a root unless its event is itself loose and unreached, and every loose
+/// receipt is a root, because the transition naming it may already be packed.
+/// An object a packed object names was present when that object was packed and
+/// was packed with it or before it, so the only loose object the full walk
+/// reaches and this walk does not is one published after a packed object had
+/// already named it while nothing new names it: the name was absent before
+/// that publication and is absent again after the sweep. Anything this keeps
+/// beyond the full walk is settled by the scheduled `gc`.
+#[cfg(feature = "proto-packs")]
+pub fn loose_reachable(
+    source: &dyn ObjectSource,
+    head: &str,
+    loose: &BTreeSet<String>,
+) -> Result<BTreeSet<String>> {
+    let candidates = loose_root_candidates(source, loose)?;
+    let mut reached: BTreeSet<String> = BTreeSet::new();
+    close_over_loose(source, &[head.to_string()], loose, &mut reached)?;
+    loop {
+        let roots: Vec<String> = candidates
+            .iter()
+            .filter(|(name, event)| {
+                !reached.contains(name)
+                    && event
+                        .as_ref()
+                        .is_none_or(|event| reached.contains(event) || !loose.contains(event))
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        if roots.is_empty() {
+            return Ok(reached.intersection(loose).cloned().collect());
+        }
+        close_over_loose(source, &roots, loose, &mut reached)?;
+    }
+}
+
+/// Every loose snapshot paired with its event, and every loose receipt paired
+/// with nothing: the loose objects that can be reverse roots.
+#[cfg(feature = "proto-packs")]
+fn loose_root_candidates(
+    source: &dyn ObjectSource,
+    loose: &BTreeSet<String>,
+) -> Result<Vec<(String, Option<String>)>> {
+    let mut out: Vec<(String, Option<String>)> = Vec::new();
+    for name in loose {
+        let Some(bytes) = source.envelope(name)? else {
+            continue;
+        };
+        let Ok(verified) = verify_object(name, &bytes) else {
+            continue;
+        };
+        match verified.kind {
+            ObjectKind::Receipt => out.push((name.clone(), None)),
+            ObjectKind::Snapshot => {
+                let Ok(value) = serde_json::from_slice::<Value>(&verified.payload) else {
+                    continue;
+                };
+                if let Some(event) = value["event"].as_str() {
+                    out.push((name.clone(), Some(event.to_string())));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+/// Grow `reached` with the closure of `roots`, reading only loose objects.
+#[cfg(feature = "proto-packs")]
+fn close_over_loose(
+    source: &dyn ObjectSource,
+    roots: &[String],
+    loose: &BTreeSet<String>,
+    reached: &mut BTreeSet<String>,
+) -> Result<()> {
+    let mut queue: Vec<String> = roots.to_vec();
+    while let Some(name) = queue.pop() {
+        if !crate::canon::is_object_name(&name) || !reached.insert(name.clone()) {
+            continue;
+        }
+        if !loose.contains(&name) {
+            continue;
+        }
+        let Some(bytes) = source.envelope(&name)? else {
+            continue;
+        };
+        let Ok(verified) = verify_object(&name, &bytes) else {
+            continue;
+        };
+        if verified.kind == ObjectKind::Blob {
+            continue;
+        }
+        let Ok(value) = serde_json::from_slice::<Value>(&verified.payload) else {
+            continue;
+        };
+        collect_hashes(&value, &mut queue);
+    }
+    Ok(())
+}
+
+/// The canonical JSON body of a scheduled gc's pack work: the packs it rolled,
+/// the merged pack, and how many packs remain.
+#[cfg(feature = "proto-packs")]
+pub fn pack_gc_json(done: &napl_store::store_pack::PackGc, applied: bool) -> Value {
+    json!({
+        "applied": applied,
+        "merged": repack_json(&done.merged),
+        "packsAfter": done.packs_after as u64,
+        "rolled": done.rolled,
+    })
+}
+
+/// The canonical JSON body of the shipped gc schedule and the base in force.
+#[cfg(feature = "proto-packs")]
+pub fn schedule_json(schedule: &napl_store::store_pack::Schedule) -> Value {
+    json!({
+        "base": schedule.base,
+        "baseSource": schedule.base_source.as_wire(),
+        "gcEvery": schedule.gc_every,
+    })
+}
+
+/// Translate a store failure met during a scheduled gc's pack work.
+#[cfg(feature = "proto-packs")]
+pub fn pack_store_error(err: napl_store::store_io::StoreIoError) -> crate::error::CompilerError {
+    use napl_store::store_io::StoreIoError as Store;
+    match err {
+        Store::Io(detail) => crate::error::error(crate::error::OutcomeCode::IoError, detail),
+        other => crate::error::error(crate::error::OutcomeCode::StoreIntegrity, other.to_string()),
+    }
+}
+
 /// One integrity failure.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FsckFinding {

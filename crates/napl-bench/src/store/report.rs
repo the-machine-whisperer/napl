@@ -341,8 +341,17 @@ fn judge_history(verdict: &mut Verdict, session: &Session) {
     }
 }
 
-fn history_metrics(metrics: &mut Map<String, Value>, config: &Config, session: &Session) {
-    metrics.insert("gc_schedule".to_string(), json!(config.gc_label));
+fn schedule_metrics(metrics: &mut Map<String, Value>, session: &Session) {
+    metrics.insert("gc_schedule".to_string(), json!(session.schedule.label));
+    metrics.insert(
+        "gc_schedule_source".to_string(),
+        json!(session.schedule.source),
+    );
+    metrics.insert("gc_every".to_string(), json!(session.schedule.every));
+    metrics.insert("gc_base".to_string(), json!(session.schedule.base));
+}
+
+fn history_metrics(metrics: &mut Map<String, Value>, session: &Session) {
     let Some(git) = &session.git else {
         return;
     };
@@ -406,6 +415,7 @@ pub fn summarize(config: &Config, bin: &Path, session: &Session) -> Summary {
     let mut metrics = Map::new();
     generated_metrics(&mut metrics, config, &session.generated);
     session_metrics(&mut metrics, config, session);
+    schedule_metrics(&mut metrics, session);
     let mut verdict = Verdict {
         missed: Vec::new(),
         undecided: Vec::new(),
@@ -415,7 +425,7 @@ pub fn summarize(config: &Config, bin: &Path, session: &Session) -> Summary {
         judge_store(&mut verdict, config, session, &metrics);
         store_thresholds(session)
     } else {
-        history_metrics(&mut metrics, config, session);
+        history_metrics(&mut metrics, session);
         judge_history(&mut verdict, session);
         history_thresholds()
     };
@@ -451,7 +461,7 @@ mod tests {
     use super::*;
     use crate::store::args::parse;
     use crate::store::git::Counts;
-    use crate::store::session::{Check, GitReport};
+    use crate::store::session::{Check, GcSchedule, GitReport};
     use std::path::PathBuf;
 
     fn config(mode: Mode, line: &str) -> Config {
@@ -513,6 +523,12 @@ mod tests {
             populate_total_ms: 150.0,
             populate_new_bytes: 5000,
             git: None,
+            schedule: GcSchedule {
+                source: "sut",
+                every: Some(100),
+                base: Some(4),
+                label: "shipped:every:100".to_string(),
+            },
             incomplete: None,
             wall_seconds: 12.0,
             run_dir: PathBuf::from("run"),
@@ -554,6 +570,16 @@ mod tests {
         assert_eq!(line["metrics"]["commit_p95_ratio"], 1.0);
         assert_eq!(line["thresholds"]["commit_p95_ratio_max"], 1.25);
         assert_eq!(line["seed"], 1);
+    }
+
+    #[test]
+    fn every_line_names_the_gc_schedule_its_source_and_the_base_the_sut_reported() {
+        let done = session(flat_rows(100, 100.0), vec![check(100, 0, 0, Some(1))]);
+        let line = line_of(&summarize(&config(Mode::Store, ""), Path::new("napl"), &done));
+        assert_eq!(line["metrics"]["gc_schedule_source"], "sut");
+        assert_eq!(line["metrics"]["gc_base"], 4);
+        assert_eq!(line["metrics"]["gc_every"], 100);
+        assert_eq!(line["metrics"]["gc_schedule"], "shipped:every:100");
     }
 
     #[test]

@@ -1,0 +1,119 @@
+---
+module: store_pack
+deps: [napl_store]
+targets: [rust]
+---
+:::docs
+# Geometric pack consolidation
+
+With incremental packs every commit adds one small pack and never
+rewrites an old one. A scheduled `napl gc` keeps the number of packs
+small by merging the smallest ones, so each pack is at least a fixed
+multiple of the next smaller one and the count grows only with the
+logarithm of the store's size.
+
+This is a prototype available only in a source build with
+`--features proto-packs`. The released `napl` does not include it.
+:::
+# store_pack: which packs a scheduled gc merges
+
+This module owns the policy half of incremental packs in the
+napl-store crate: the geometric plan that decides which packs a
+scheduled `gc` merges, the geometric base it merges by, and the shipped
+`gc` schedule. It owns `src/store_pack/mod.rs`, `src/store_pack/geometric.rs`
+and `src/store_pack/tests.rs`. The mechanism, writing a pack of the
+loose objects and rewriting a named set of packs into one, belongs to
+the store_io section of the napl_store module; use its public API, do
+not reimplement its types or logic.
+
+## The feature gate
+
+Everything here exists only in a build with the cargo feature
+`proto-packs`, which the napl-store manifest declares and leaves off by
+default, and which the napl crate forwards under the same name. The
+module root `src/store_pack/mod.rs` stays declared in the crate's
+`lib.rs` in every build, because that file is the sorted list of every
+top-level stem; the gate sits inside the module root, on the private
+`geometric` submodule, on the test submodule, and on the re-export of
+the public items. Without the feature the module is empty.
+
+## The schedule and the base
+
+Expose `BASE_ENV`, the name `NAPL_PROTO_PACK_BASE`; `SHIPPED_BASE: u64`,
+the base a scheduled `gc` merges by when nothing overrides it, 2; and
+`SHIPPED_GC_EVERY: u64`, how many commits the shipped schedule lets
+pass between two `gc` runs, 100. The schedule is what the toolchain
+advertises to whatever runs `gc` on a schedule; the store itself never
+runs `gc` on its own.
+
+Expose the enum `BaseSource` with `Shipped` and `Environment`, whose
+`as_wire` tokens are `shipped` and `env`, and the struct `Schedule`
+with `gc_every`, `base` and `base_source`. `schedule_from(value:
+Option<&str>)` returns the shipped base for `None`; for `Some` it takes
+a whole number of at least 2 (surrounding whitespace ignored) as the
+base with source `Environment`, and refuses anything else with a
+message naming `BASE_ENV` and the value, never silently falling back to
+the shipped base. `schedule()` applies `schedule_from` to the process
+environment's `BASE_ENV`.
+
+::: test
+name: no override is the shipped base and schedule
+given: { override: none }
+expect: { base: 2, gc_every: 100, base_source: shipped }
+:::
+
+::: test
+name: an override of at least two is taken and anything else is refused
+given: { overrides: ["8", "1", "0", "", "two", "-3", "2.5"] }
+expect: { accepted: { "8": env }, refused: ["1", "0", "", "two", "-3", "2.5"] }
+:::
+
+## The geometric plan
+
+`PackWeight` pairs a pack name with the number of objects its index
+names. `plan_geometric(packs, base)` returns the names of the packs a
+merge rolls into one. It orders packs by object count, ties by name,
+and keeps the largest suffix that already forms a geometric progression
+by `base`, each pack at least `base` times the next smaller one. Every
+pack below that suffix is rolled up, and the roll keeps absorbing the
+next larger pack while that pack holds fewer than `base` times the
+objects rolled so far. Fewer than two packs to roll, or a set that is
+already a progression, means nothing to merge. After a merge the packs
+form a progression by `base`, so their count is at most the logarithm
+of the total object count to that base, plus one.
+
+::: test
+name: fewer than two packs or an existing progression merge nothing
+given: { counts: [[], [7], [1, 2, 4, 8]], base: 2, and: { counts: [1, 8, 64], base: 8 } }
+expect: { rolled: [] }
+:::
+
+::: test
+name: equal packs merge and the roll stops below a large enough pack
+given: { cases: [[[5, 5], 2], [[1, 1, 1, 100], 2], [[1, 4, 64], 8], [[3, 3, 3, 10], 2]] }
+expect: { rolled: [[5, 5], [1, 1, 1], [1, 4], [3, 3, 3, 10]] }
+:::
+
+::: test
+name: a merge always leaves a geometric progression with logarithmic count
+given: { bases: [2, 3, 4, 8], commits: 2000, objects_per_commit: 7, gc_every: 100 }
+expect: { geometric_after_every_gc: true, packs_at_most: "floor(log_base(total objects)) + 1" }
+:::
+
+## The scheduled gc
+
+`PackGc` reports a scheduled `gc`'s pack work: `loose`, the incremental
+pack of the loose objects; `rolled`, the packs the plan rolled; `merged`,
+the pack they were merged into; and `packs_after`, the pack count
+afterwards. `gc(root, reachable, base, owner_token)` first packs the
+loose objects through the store's incremental repack, then plans over
+every pack's object count and, when the plan rolls any packs, rewrites
+exactly those into one through the store's pack rewrite, which keeps
+only reachable members. No pack outside the plan is read for rewriting
+or removed. `plan_gc(root, reachable, base)` reports what `gc` would do
+without touching the store: the incremental pack it would write, the
+packs the plan would roll counting that pack, and the resulting pack
+count; it leaves the merged pack unnamed because it reads no members.
+
+The caller holds the store's objects lock around `gc`; this module
+takes no lock of its own.

@@ -84,31 +84,31 @@ entries:
     note: "store_txn_core section, markers locks recovery and install planning as a pure decision core, with its inline tests"
   - promptLines:
       - 6595
-      - 7461
+      - 7505
     file: "crates/napl-store/src/store_io/mod.rs"
     lines:
       - 1
-      - 1466
+      - 1516
     note: "store_io section, the on-disk object store, publication, HEAD, markers, and recovery"
   - promptLines:
-      - 7462
-      - 7922
+      - 7506
+      - 7966
     file: "crates/napl-store/src/store_io/tests.rs"
     lines:
       - 1
       - 1131
     note: "store_io fixtures the tests pin and test and code discipline"
   - promptLines:
-      - 7923
-      - 8481
+      - 7967
+      - 8525
     file: "crates/napl-store/src/store_diff/mod.rs"
     lines:
       - 1
       - 724
     note: "store_diff section, hierarchical prompt alignment, attribution ownership resolution, and the LLM bundle assembly and rendering"
   - promptLines:
-      - 8482
-      - 8847
+      - 8526
+      - 8891
     file: "crates/napl-store/src/store_diff/tests.rs"
     lines:
       - 1

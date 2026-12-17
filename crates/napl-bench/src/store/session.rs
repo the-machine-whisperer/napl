@@ -37,6 +37,13 @@ pub struct Check {
     pub q_sha256: String,
 }
 
+pub struct GcSchedule {
+    pub source: &'static str,
+    pub every: Option<usize>,
+    pub base: Option<u64>,
+    pub label: String,
+}
+
 pub struct GitReport {
     pub base: Counts,
     pub finish: Counts,
@@ -65,6 +72,7 @@ pub struct Session {
     pub populate_new_bytes: u64,
     pub commits: usize,
     pub git: Option<GitReport>,
+    pub schedule: GcSchedule,
     pub incomplete: Option<String>,
     pub wall_seconds: f64,
     pub run_dir: PathBuf,
@@ -112,6 +120,37 @@ fn fsck_failures(napl: &Napl) -> Result<usize, String> {
         Some(count) => count.max(1),
         None => 1,
     })
+}
+
+fn sut_schedule(napl: &Napl) -> Result<Option<(usize, u64)>, String> {
+    let outcome = must(napl.run(&["gc"]), "napl gc (the schedule query)")?;
+    let document = outcome.json().unwrap_or(Value::Null);
+    let schedule = &document["schedule"];
+    let every = schedule["gcEvery"]
+        .as_u64()
+        .and_then(|every| usize::try_from(every).ok())
+        .filter(|every| *every > 0);
+    Ok(every.zip(schedule["base"].as_u64()))
+}
+
+fn resolve_schedule(config: &Config, reported: Option<(usize, u64)>) -> Result<GcSchedule, String> {
+    match (config.gc_from_sut, reported) {
+        (true, Some((every, base))) => Ok(GcSchedule {
+            source: "sut",
+            every: Some(every),
+            base: Some(base),
+            label: format!("shipped:every:{every}"),
+        }),
+        (true, None) if config.mode == Mode::History => Err(
+            "the SUT reported no gc schedule, so the shipped schedule is unknown".to_string(),
+        ),
+        (_, found) => Ok(GcSchedule {
+            source: "bench",
+            every: config.gc_every,
+            base: found.map(|(_, base)| base),
+            label: config.gc_label.clone(),
+        }),
+    }
 }
 
 fn open_run_dir(name: &str) -> Result<PathBuf, String> {
@@ -164,6 +203,7 @@ pub fn generate_only(config: &Config) -> Result<(Generated, PathBuf), String> {
 
 struct Context<'a> {
     config: &'a Config,
+    gc_every: Option<usize>,
     napl: Napl,
     store: PathBuf,
     napl_dir: PathBuf,
@@ -174,7 +214,6 @@ struct Context<'a> {
 impl Context<'_> {
     fn gc_due(&self, step: usize) -> bool {
         let scheduled = self
-            .config
             .gc_every
             .is_some_and(|every| step.checked_rem(every) == Some(0));
         scheduled || (self.config.mode == Mode::Store && step == self.last)
@@ -255,8 +294,9 @@ pub fn run(config: &Config, bin: &Path) -> Result<Session, String> {
     let covered_lines = script.covered_lines();
     fsx::write_tree(&dir, &initial).map_err(|error| error.to_string())?;
     let timeout = Duration::from_secs(config.command_timeout);
-    let context = Context {
+    let mut context = Context {
         config,
+        gc_every: config.gc_every,
         napl: Napl::new(bin, &ws, timeout),
         store: ws.join(".napl").join("store"),
         napl_dir: ws.join(".napl"),
@@ -282,6 +322,12 @@ pub fn run(config: &Config, bin: &Path) -> Result<Session, String> {
             ws.display()
         ));
     }
+    let schedule = resolve_schedule(config, sut_schedule(&context.napl)?)?;
+    context.gc_every = schedule.every;
+    progress(&format!(
+        "gc schedule {} from {}, base {:?}",
+        schedule.label, schedule.source, schedule.base
+    ));
     let series = dir.join("series.csv");
     let mut series_file =
         File::create(&series).map_err(|error| format!("cannot create the series file: {error}"))?;
@@ -449,6 +495,7 @@ pub fn run(config: &Config, bin: &Path) -> Result<Session, String> {
         populate_store_bytes,
         populate_new_bytes,
         git,
+        schedule,
         incomplete,
         wall_seconds: started.elapsed().as_secs_f64(),
         run_dir: dir,
@@ -554,12 +601,28 @@ mod tests {
     fn context(config: &Config) -> Context<'_> {
         Context {
             config,
+            gc_every: config.gc_every,
             napl: Napl::new(Path::new("napl"), Path::new("."), Duration::from_secs(1)),
             store: PathBuf::new(),
             napl_dir: PathBuf::new(),
             git: None,
             last: config.steps,
         }
+    }
+
+    #[test]
+    fn a_reported_schedule_wins_and_a_silent_sut_leaves_history_undecidable() {
+        let shipped = config("--amendments 250", Mode::History);
+        let found = resolve_schedule(&shipped, Some((50, 3))).unwrap();
+        assert_eq!((found.source, found.every, found.base), ("sut", Some(50), Some(3)));
+        assert_eq!(found.label, "shipped:every:50");
+        assert!(resolve_schedule(&shipped, None).is_err());
+        let store = config("--transitions 250 --checkpoint-every 100", Mode::Store);
+        let fallback = resolve_schedule(&store, None).unwrap();
+        assert_eq!((fallback.source, fallback.every, fallback.base), ("bench", Some(100), None));
+        let fixed = config("--amendments 250 --gc-schedule every:25", Mode::History);
+        let kept = resolve_schedule(&fixed, Some((50, 3))).unwrap();
+        assert_eq!((kept.source, kept.every, kept.base), ("bench", Some(25), Some(3)));
     }
 
     #[test]
