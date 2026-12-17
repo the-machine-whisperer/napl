@@ -81,9 +81,9 @@ jobs:
       - name: V-03 clippy agent feature
         run: cargo clippy -p napl --all-targets --features agent --locked -- -D warnings
       - name: AMB-6 test landed proto features
-        run: cargo test --workspace --locked --no-fail-fast --features napl-store/proto-linemap,napl-store/proto-packs,napl/proto-anchor,napl/proto-hook,napl/proto-packs
+        run: cargo test --workspace --locked --no-fail-fast --features napl-store/proto-linemap,napl-store/proto-packs,napl/proto-anchor,napl/proto-hook,napl/proto-mcp,napl/proto-packs
       - name: AMB-6 clippy landed proto features
-        run: cargo clippy --workspace --all-targets --locked --features napl-store/proto-linemap,napl-store/proto-packs,napl/proto-anchor,napl/proto-hook,napl/proto-packs -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked --features napl-store/proto-linemap,napl-store/proto-packs,napl/proto-anchor,napl/proto-hook,napl/proto-mcp,napl/proto-packs -- -D warnings
       - name: V-06 serve test
         run: cargo test -p napl --test serve --locked
 
