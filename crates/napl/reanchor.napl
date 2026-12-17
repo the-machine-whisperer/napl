@@ -1,0 +1,77 @@
+---
+module: reanchor
+deps: [napl, store_linemap]
+targets: [rust]
+---
+:::docs
+# Moving claims after an edit
+
+`napl reanchor` is the prototype that moves anchored claims to their new lines by line fingerprint, with no git process.
+
+It reads one JSON request on standard input and prints one JSON line. It is present only in a source build with the
+cargo feature `proto-anchor`; the released `napl` does not list it.
+:::
+
+# reanchor: the re-anchoring verb
+
+`napl reanchor` is a thin command joining the napl crate's derived registry like every other command. It owns one file,
+`src/reanchor.rs`. Use the `store_linemap` module's public API for fingerprints, alignment, claim placement and
+line-map objects; do not reimplement its types or logic here.
+
+The verb exists only in a build with the cargo feature `proto-anchor`, which the crate's manifest declares, off by
+default, and which enables the napl-store feature `proto-linemap`. Without it the command table is empty, `napl --help`
+lists no `reanchor`, and none of the code below is compiled. The registry projection `src/lib.rs` stays ungated and
+extends the registry from this module's table in every build. The gate sits inside this one file, on every item.
+
+Behavior: read all of standard input, parse it as one JSON object and dispatch on its `op`. This module spawns no
+process and opens no network connection; it reads files with the standard library only.
+
+- `op: "reanchor"` with `before` and `after` (directories), `kind` (`commit` or `chain`) and `claims` (an array of
+  `{id, file, start, end}`, lines 1-based and inclusive at `before`). List the files under both directories, build a
+  line map for each claimed file that `before` holds, and, for the new side, a line map for every claimed file's
+  counterpart path and, only when some claimed file has no counterpart there, for every file that `after` holds and
+  `before` does not. Place the claims with `store_linemap`. Reply with `{"claims": [...], "uncovered": [...]}` where a
+  claim row is `{id, file, start, end}` or `{id, deleted: true}`, and `uncovered` lists changed lines no claim covers
+  only when `kind` is `commit`, otherwise it is empty. A claimed file the old side lacks, or a path that is not a plain
+  relative path, yields a deleted claim.
+- `op: "linemap"` with `store` (a directory) and `files` (an array of `{path}`). Store a line-map object for each file
+  under the store directory and reply with `{"maps": [{path, lines, object, bytes, created}]}`, so a caller can measure
+  what the maps cost and that an unchanged file is stored once.
+- Any other `op`, unreadable input, or a missing field is refused: print one JSON object `{"error": <reason>}` and exit
+  with code 2. A successful reply is one compact JSON line ending in a newline, exit code 0.
+
+::: test
+name: a claim moves down by the lines inserted above it and a claim on a removed line is deleted
+given: { op: reanchor, kind: commit, before_a: "one two three four", after_a: "zero one two four", claims: [{ lines: "1-2" }, { lines: "3-3" }] }
+expect: { first: { start: 2, end: 3 }, second: { deleted: true }, uncovered: [{ start: 1, end: 1 }] }
+:::
+
+::: test
+name: a claim follows a renamed file and a missing file deletes the claim
+given: { op: reanchor, before: "old/b.rs, 20 lines", after: "new/b.rs, the same 20 lines", claims: [{ file: "old/b.rs", lines: "5-6" }, { file: "missing.rs", lines: "1-1" }] }
+expect: { first: { file: "new/b.rs", start: 5, end: 6 }, second: { deleted: true } }
+:::
+
+::: test
+name: a chain case reports no uncovered lines
+given: { op: reanchor, kind: chain, before_a: "one two", after_a: "zero one two", claims: [{ lines: "1-1" }] }
+expect: { uncovered: [] }
+:::
+
+::: test
+name: a malformed or unknown request is refused with a reason
+given: { stdin: "not json", then: { op: nothing } }
+expect: { exit_code: 2, error_present: true }
+:::
+
+::: test
+name: a linemap request stores 4 bytes per line and reports a repeat as not created
+given: { op: linemap, file_lines: 4, repeat: 2 }
+expect: { lines: 4, first_created: true, second_created: false, same_object: true }
+:::
+
+::: test
+name: a build without the proto-anchor feature registers no reanchor command
+given: { build: default, invocation: "reanchor" }
+expect: { help_lists_reanchor: false, exit_code: 2, error_names_unknown_command: reanchor }
+:::

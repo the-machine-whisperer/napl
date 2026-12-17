@@ -30,6 +30,7 @@ pub mod paths;
 pub mod porcelain;
 pub mod promptbuild;
 pub mod query;
+pub mod reanchor;
 pub mod receipt;
 pub mod remove;
 pub mod serve;
@@ -53,6 +54,7 @@ pub fn registry() -> Vec<crate::cli::CommandSpec> {
     specs.extend_from_slice(crate::commandset::commands());
     specs.extend_from_slice(crate::init::commands());
     specs.extend_from_slice(crate::query::commands());
+    specs.extend_from_slice(crate::reanchor::commands());
     specs.extend_from_slice(crate::serve::commands());
     specs
 }

@@ -12,6 +12,7 @@ sha2 = "0.10"
 tempfile = "3"
 
 [features]
+proto-linemap = []
 proto-packs = []
 
 [lints]

@@ -1,0 +1,122 @@
+---
+module: store_linemap
+deps: [napl_store]
+targets: [rust]
+---
+:::docs
+# Line maps for anchored modules
+
+A line map is the per-file memory that lets napl follow a claim through an edit without reading git.
+
+For an anchored module, napl records for each covered file one 32-bit fingerprint per line, keyed by the file's content
+hash. Later, napl compares those fingerprints with the working tree to move claims to their new lines and to find the
+changed lines no claim covers. The stored map holds no code bytes. It exists only in a source build with the cargo feature
+`proto-linemap`.
+:::
+
+# store_linemap: line fingerprints and the in-process re-anchorer
+
+This module implements ADR-07 inside the napl-store crate. It lives in the directory `src/store_linemap/`. Its root file
+`mod.rs` declares the submodules and gates every one of them with `#[cfg(feature = "proto-linemap")]` on the item, so a
+default build compiles none of it and the crate's `lib.rs` stays the plain sorted `pub mod` projection. The feature is
+declared in the crate manifest and is off by default. Everything here is pure except `object.rs`, which reads and writes
+the objects directory it is handed. Nothing here starts a process, reads the clock, or touches the network, and nothing
+here reads git: the baseline for a changed-line query is the stored fingerprint sequence of the old file and the
+fingerprints of the current file, and nothing else.
+
+## fingerprint
+
+One line becomes one `u32`. The top 18 bits are the first bits of the SHA-256 of the line's bytes followed by a newline
+byte when the line is newline-terminated, so a final line without a newline differs from the same line with one, as it
+does for git. The next 6 bits hold the indentation: 0 for a blank line (only whitespace), 1 to 62 for an indent of 0 to 61 columns
+(1 plus the indent, a tab advancing to the next multiple of 8), and 63 for a deep line, one indented 62 columns or more.
+The indent is capped at 200 columns, which is git's `MAX_INDENT`, and a whitespace-only line of 200 columns or more
+reads as 200, as it does for git. The low 8 bits of a line that is not deep hold the loose length: the number of
+UTF-16 code units of the line left after dropping every whitespace character as JavaScript's `\s` defines it, plus
+commas and semicolons for script and Python files, plus commas for Rust and Go files, capped at 255. The low 8 bits of
+a deep line hold its columns above 61 instead, so a deep line has no loose length and its loose length reads as 0. The syntax is chosen
+from the path: `.ts .tsx .mts .cts .js .jsx .mjs .cjs` script, `.py` Python, `.rs` Rust, `.go` Go, anything else text.
+Expose `Syntax`, `LineMap` with `from_bytes`, `from_prints`, `source`, `fingerprint`, and the field readers `indent_of`,
+`is_deep`, `loose_len_of` and `weight_of`. Split a file on newline bytes, count a trailing unterminated piece as a line,
+and count no line after a final newline. `from_bytes` also keeps the file's bytes in memory, only so the diff can trim a
+common tail as git does; `from_prints` builds a map without them, as reading an object does, and two maps are equal
+when their syntax and their fingerprints are equal. The bytes are never written to an object.
+
+## xdiff
+
+A port of git's line diff over fingerprint sequences, producing for each side the set of changed lines. Reproduce the
+Myers algorithm exactly as git's `--diff-algorithm=myers` runs it, including: first, the tail trim that git's `xdi_diff`
+runs when the context length is 0 (`trim_common_tail`): take the common tail of the two files in bytes, cut it down to a
+whole number of 1024-byte blocks, drop from the cut region everything up to and including its first newline, and diff
+only what precedes the remainder, so that the lines of that remainder are unchanged and are not in the diff at all, not
+even as context for the heuristics; a cut region without a newline trims nothing. Then trimming the common head and tail,
+classifying lines into equivalence classes, discarding lines the other side lacks and frequent lines inside runs of
+such lines, the divide-and-conquer split with its snake, cost and furthest-path heuristics, the change compaction that
+slides each changed group to its lowest position and merges groups, and the indent heuristic that scores the possible
+slide positions from the indentation fields. Two lines are equal when their fingerprints are equal. The result must equal
+the changed lines of `git diff -U0 --diff-algorithm=myers --indent-heuristic` on the same two files. Expose
+`changed_between` over two line maps, which applies the tail trim and then runs the diff, `trimmed_tail_lines`, the
+number of lines the tail trim removes, and `changed_lines` over two fingerprint sequences with no tail trim. When both
+maps hold their bytes, the common tail is the longest common suffix of the two byte strings, which may run into the
+ending of the last changed line on both sides, exactly as in git. When the old map holds no bytes, the common tail is
+the run of trailing lines with equal fingerprints, measured in bytes on the new side, which stops at the last changed
+line.
+
+## align
+
+Turn the two changed-line sets into an alignment: the new line each unchanged old line moved to, which new lines are
+changed, and the list of changes, each an old run and a new run between the same two unchanged lines. Group changes into
+hunks the way git merges them at `--inter-hunk-context=3`: two changes whose gap of unchanged old lines is at most 3
+share a hunk. Offer the formatting reading: when, in every hunk, the loose lengths of the old side and of the new side
+add up to the same total, map each removed line with a non-empty loose text to the new line of that hunk that holds the
+same offset in the running loose text; otherwise there is no formatting reading. There is also no formatting reading
+when any line of a hunk is a deep line, because a deep line has no loose length.
+
+## anchor
+
+Place claims. A claim is an id, a file and an inclusive 1-based line range at the old side. Pair each claimed file with
+its counterpart: the same path when the new side has it, otherwise the added file with the highest similarity of at
+least 50 percent, where similarity is the weight of the fingerprints the two files share (taking the smaller count of
+each) over the larger total weight, and a tie goes to the file with the same base name. Align each pair. The commit
+reads as formatting only when every claimed file is paired in place, at least one has a change, and each has the
+formatting reading. A claim moves to the range from the smallest to the largest new line that any of its old lines maps
+to, through the alignment and, for a formatting commit, through the formatting targets. A claim none of whose lines maps
+is lost. Also report, on request, the changed new lines of every paired file that no placed claim covers, as runs of
+consecutive lines.
+
+## object
+
+The persistent form. A line-map object is the envelope `napl-store line-map v1 <payload length>` and a newline, then the
+payload: one syntax tag byte, the 32 bytes of the SHA-256 of the file's bytes, and the fingerprints as little-endian
+`u32`s, 4 bytes per line. The object's name is the SHA-256 of the envelope bytes in lowercase hex, and it is stored at
+`objects/<first two hex digits>/<rest>` under the root it is given, written to a temporary name and renamed into place.
+Storing the same bytes and syntax twice writes the object once and reports the second as not created. Reading verifies
+the header, the kind, the version, the length and the syntax tag, and refuses a damaged object.
+
+## known limits
+
+These are measured, stated gaps, not defects the module hides.
+
+- The formatting reading compares the loose length of a hunk, not its loose text, so a change that keeps every loose
+  length but alters the text, such as renaming a variable to another name of the same length, reads as formatting only
+  and its claims are carried over instead of lost. On the drift corpus this is 12 of the 17 wrong single-commit claims.
+- A rename target is chosen file by file, the most similar added file with the same base name winning a tie, not by
+  pairing every removed file with every added file at once as git does, so among near-identical copies the module can
+  follow a different one than git does. On the drift corpus this is 4 wrong single-commit claims.
+- A line fingerprint holds 18 bits of hash, so two different lines of one file can collide and read as equal; the
+  expected rate is about 1 in 10,000 claims.
+- A deep line, indented 62 columns or more, has no loose length, so a hunk holding one never reads as formatting.
+- Against a stored map with no bytes, the tail trim cannot see whether the last changed lines of the two sides share
+  their ending, so it can trim one block less than git does.
+
+## tests
+
+The unit tests in `tests.rs` and the integration tests in `crates/napl-store/tests/linemap.rs` run only with the
+feature. They cover the field layout, the exact indent up to 200 columns and the deep line, the unterminated last line,
+the cost of an object being exactly 4 bytes per line plus fixed framing, the dedupe of an unchanged file, the refusal of
+a damaged object, claim movement, loss and shrinking, the rename threshold at 49 and 50 percent, the formatting reading
+and its end at 62 columns of indent, the edges of the changed lines a claim covers, hunk merging, the tail trim, and a
+differential test that compares the diff with real `git diff` output on 420 random edits and requires them to agree on
+every one. The random edits include common tails longer than 1024 bytes, indents up to 240 columns with spaces and
+tabs, files whose last line has no newline, and carriage returns, and the test fails, never passes, when git cannot be
+run or when a kind of edit is not generated at least 100 times.
