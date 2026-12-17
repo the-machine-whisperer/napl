@@ -1,0 +1,272 @@
+---
+module: hook
+deps: [napl]
+targets: [rust]
+---
+:::docs
+# Capturing prompts with napl hook
+
+`napl hook` records what you asked your coding agent, so the spec can
+catch up with the work.
+
+A harness such as Claude Code or Codex runs `napl hook <harness> <event>`
+at each step of a session and pipes its payload in. The hook appends one
+small record to a private log on your machine and exits. It never asks
+you anything, never blocks the harness, and never reaches the network.
+
+The verb exists only in a source build with `--features proto-hook`. The
+released `napl` does not include it, and `napl --help` lists it only in
+a build made that way.
+:::
+# hook: the capture verb and the local prompt event store
+
+`napl hook <harness> <event>` is the capture verb of the prompt event
+store. It joins the napl crate's derived registry like every other
+command. It owns the file `src/hook.rs` and the directory
+`src/event_store/`, which holds the store the verb appends to. Everything
+the verb means is the combination of this module's sections below.
+
+The verb exists only in a build with the cargo feature `proto-hook`, which
+the crate's manifest declares and leaves off by default. Without it the
+command table is empty: the registry holds no `hook` command, `napl
+--help` and `napl help` list none, `napl hook` is refused like any unknown
+command, and none of the capture or store code is compiled at all. The
+registry projection `src/lib.rs` is derived from the module list and
+stays ungated: it declares `hook` and `event_store` and extends the
+registry from the `hook` table in every build. The gate lives inside
+these files: on the command table and every item of `src/hook.rs`, and on
+each submodule declaration inside `src/event_store/mod.rs`.
+
+This is the one corner of the binary that reads a clock and draws
+randomness, and it does so only to name its own local records. The
+event store is not a semantic path: nothing in the store, the
+attribution, the drift check or any derived projection ever reads a
+record's time or identifier. The module spawns no process, opens no
+socket of any family, performs no `connect`, and reads neither the model
+provider variables nor the network.
+
+## The verb
+
+`src/hook.rs` registers the single command `hook` with an open grammar:
+the command table sets `passthrough`, declares no flags, and the
+dispatch loop still answers `--help` ahead of it. The grammar is open
+because a harness invokes the hook with whatever its installed
+configuration carries, and a usage refusal would be a blocking outcome.
+
+The harness name is the first word after `hook` and the event name the
+second. A harness outside `claude-code`, `codex`, `cursor`, `copilot` and
+`generic` is recorded as `generic`. A missing event is recorded as
+`unknown`.
+
+The verb always allows. Its standard output is empty in every case, so
+no harness reads a decision, an injected context or a block from it, and
+its exit code is 0 in every case, including every failure below. A
+failure to capture is one line on standard error beginning `napl hook: `
+and nothing else. Panics are caught and silenced, so an internal error
+is the same single line and the same exit code 0.
+
+The order of work is fixed. The verb resolves the store location and
+creates this invocation's segment, then appends a `started` record before
+it reads anything, so a harness that kills the hook leaves a segment with
+a `started` record and no event after it. Then it reads standard input
+whole, up to 8 MiB. Input past that cap is drained and discarded without
+being held. A terminal on standard input reads as an empty payload, so a
+hand-run `napl hook` never waits. Then it appends exactly one more record
+and returns.
+
+That record is the normalized event when the payload is a JSON object.
+Otherwise it is a `gap` record, never silence: `malformed-payload` when
+the bytes are not JSON, `payload-not-object` when they are JSON of
+another shape, and `payload-too-large` when the cap was exceeded. The
+hook takes no lock, reads no index and no workspace secret, and makes no
+decision from anything it finds in the store, so a held lock, a corrupt
+index, a missing secret and a torn segment of another writer cannot slow
+it or stop it.
+
+The hook makes every record durable before it returns: the writer calls
+`fdatasync` on the segment file once per appended record, that is once per
+line, so one invocation that appends a `started` record and one more record
+synchronizes twice. The synchronization is never batched, deferred or
+dropped to save time. A record survives the death of the hook, the death
+of the harness and loss of power, and the hook's latency is the cost of
+that synchronization, reported as measured and never reduced by weakening
+it.
+
+## Where events live
+
+`src/event_store/layout.rs` fixes the location. The data home is
+`XDG_DATA_HOME` when it is set to an absolute path, otherwise `.local/share`
+under `HOME` on Linux and `Library/Application Support` under `HOME` on
+macOS, and a relative or absent value never counts. With no data home the
+hook captures nothing and reports it.
+
+The workspace directory is `napl/workspaces/<workspace-id>` under the data
+home. The workspace id is the first 16 lowercase hex digits of the SHA-256
+of the workspace root path. The root is the nearest ancestor of the working
+directory that contains a `.napl` directory, or the working directory
+itself when none does. The same project always maps to the same
+directory, and two checkouts of one repository map to two.
+
+The workspace directory holds `segments/`, the derived `index.json`, the
+indexer's `index.lock` and the workspace secret `workspace.key`. Every
+directory the module creates, each missing parent included, has mode 0700,
+and every file has mode 0600, on unix. Files are created by exclusive
+create, so no writer ever opens another writer's file. The index is
+written to a temporary name and renamed into place. The workspace secret
+is 32 random bytes created once by the indexer and never by the hook.
+
+## Records and the checksum
+
+A segment is a text file of lines. `src/event_store/record.rs` frames each
+record as its compact JSON, a tab, the CRC32 of those JSON bytes as eight
+lowercase hex digits, and a newline. A JSON string never holds a raw tab
+or newline, so the last tab on a line always separates the checksum. A
+line whose checksum is absent, malformed or wrong, or whose body is not
+JSON, is a corrupt record.
+
+`src/event_store/crc.rs` is the CRC32 with the IEEE polynomial, reflected
+and finalized by complement, so the bytes `123456789` check to `CBF43926`.
+It is table driven from a table built at compile time.
+
+Every record carries `v: 1`, a `kind` and a ULID `id`. The kinds are
+`started` (harness, event, time and writer), `event` (the normalized hook
+event), `gap` (a reason and a detail) and `disposition` (the id of the
+event it answers, an outcome and an optional proposal link).
+
+## Identifiers and time
+
+`src/event_store/ulid.rs` makes ULIDs: 48 bits of Unix milliseconds and 80
+random bits, written as 26 characters of Crockford base32. A generator is
+strictly increasing inside one process: within the same millisecond it
+adds one to the previous random part, and on overflow it advances the
+millisecond. Randomness comes from `/dev/urandom` and, if that cannot be
+read, from a SHA-256 expansion of the process id, the clock and a counter.
+A string is a valid ULID when it has 26 characters from the alphabet and
+its first character is at most 7.
+
+`src/event_store/clock.rs` reads the system clock in milliseconds and
+renders a time as an RFC 3339 UTC string with millisecond precision,
+converting days to a civil date without any calendar dependency.
+
+## One segment per writer
+
+`src/event_store/writer.rs` is the single writer of a segment. Each writing
+process, a hook invocation or the MCP server, creates its own file named
+`<ulid>-<pid>.jsonl` in `segments/` by exclusive create and appends only
+to that file. A name collision draws a new ULID, up to 16 times. Each
+record goes out in one write call followed by one `fdatasync` of the
+segment file, so records never interleave and a kill tears at most the
+record in flight.
+
+## Reading and gaps
+
+`src/event_store/reader.rs` reads segments back. It lists only files whose
+names are a valid ULID, a dash, a writer and `.jsonl`, and ignores every
+other file. It merges every valid record of every segment by ULID, ties
+broken by segment name, so the merged order is the same on every read. The
+latest `disposition` record for an event, by ULID, wins.
+
+A read never fails on damage. It skips what it cannot trust and reports
+each case as a gap: `torn-tail` for bytes after the last newline,
+`corrupt-record` for a line with a bad checksum or no valid id,
+`empty-segment` for an empty file whose writer is gone, `hook-incomplete`
+for a segment of a writer that is gone with a `started` record and no
+`event` or `gap` record after it, and `unreadable-segment`. A writer is
+alive when its process id answers the null signal. A live writer is never
+reported empty or incomplete, because its record may still be coming.
+
+The order digest is the SHA-256 of the merged record ids, each followed by
+a newline.
+
+## The indexer and its lock
+
+`src/event_store/indexer.rs` is the only code that takes `index.lock`, so
+hooks never wait on it. It takes the lock by exclusive create and writes
+its own process id into it. A lock held by a live process is never
+stolen: the indexer fails at once with the holder's id. A lock whose
+holder is gone is removed and taken once. A lock with no readable holder
+is treated as held. The lock is separate from the module-keyed store
+locks.
+
+A rebuild creates the workspace secret when it is absent, scans every
+segment, and writes `index.json`: the version, the segment names in ULID
+order, the record count, the order digest and the gaps. The index is
+derived and rebuildable: the same segments always produce the same bytes.
+The lock is released when the rebuild ends, whatever its outcome.
+
+## Normalizing a payload
+
+`src/event_store/normalize.rs` maps a harness payload onto the normalized
+hook event. The event carries `v`, `harness`, `event` (both as the
+invocation named them), `session`, `cwd` and `at`, and, only when the
+payload has them, `turn`, `agent` with its id and type, `parent`, `prompt`,
+`tool` with its name and the file paths it names, and `transcriptPath`.
+Every other field is dropped.
+
+One precedence list per field covers all five harnesses. The session is
+the first non-empty of `session_id`, `sessionId`, `conversation_id` and
+`session`, else `unknown`. The turn is the first of `turn_id`, `prompt_id`,
+`generation_id` and `turn`. The working directory is `cwd`, else the first
+of `workspace_roots`, else the directory the hook ran in. The tool name is
+`tool_name`, `toolName` or the name inside a `tool` object. Its paths are
+the strings found under `file_path`, `path`, `notebook_path`, `filePath`
+and `target_file` and the lists under `paths` and `files`, taken from
+`tool_input`, `toolArgs` and the `tool` object, each path once, in order.
+The agent id is `agent_id` or `subagent_id`, its type `agent_type`,
+`subagent_type` or `agentName`, and the parent `parent_conversation_id` or
+`parent`. A prompt that is not a string is dropped.
+
+## Tests
+
+The store's own tests live beside the code and in
+`tests/event_store_concurrency.rs`, which spawns 32 hook processes at a
+time and one writer process that appends dispositions, and asserts that no
+record is lost, duplicated or torn.
+
+::: test
+name: the hook allows and prints nothing in every case
+given: { build: "--features proto-hook", payloads: [valid, empty, truncated_json, json_array, one_mebibyte_prompt], data_home: [writable, absent, a_file, read_only] }
+expect: { exit_code: 0, stdout_bytes: 0 }
+:::
+
+::: test
+name: a malformed payload leaves a gap record and a good one leaves a normalized event
+given: { build: "--features proto-hook", payloads: [truncated_json, object_with_session_s1_and_prompt] }
+expect: { records: [[started, gap], [started, event]], gap_reason: malformed-payload, event_session: s1 }
+:::
+
+::: test
+name: a line with one changed byte fails its checksum and the rest of the segment survives
+given: { segment: [started, event_with_flipped_byte, event] }
+expect: { records_read: 2, gaps: [corrupt-record] }
+:::
+
+::: test
+name: a torn last record is skipped and reported and left out of the index
+given: { segment: [started, half_of_an_event], writer: gone }
+expect: { records_read: 1, gaps: [torn-tail, hook-incomplete], index_records: 1 }
+:::
+
+::: test
+name: thirty-two concurrent hooks and one disposition writer lose nothing and duplicate nothing and tear nothing
+given: { hook_processes: 32, mcp_writer_processes: 1, build: "--features proto-hook" }
+expect: { lost: 0, duplicated: 0, torn: 0, dispositions_per_event: 1, index_order_equals_ulid_merge: true }
+:::
+
+::: test
+name: hooks complete while the index lock is held and the indexer refuses at once
+given: { index_lock: held_by_a_live_process, hook_processes: 32 }
+expect: { hook_exit_codes: all_zero, records_appended: 32, indexer_outcome: locked }
+:::
+
+::: test
+name: every directory is 0700 and every file 0600
+given: { build: "--features proto-hook", run: [hook, indexer_rebuild], umask: "022" }
+expect: { dir_modes: ["700"], file_modes: ["600"] }
+:::
+
+::: test
+name: a build without the proto-hook feature registers no hook command
+given: { build: default, invocation: "hook claude-code prompt" }
+expect: { help_lists_hook: false, exit_code: 2, error_names_unknown_command: hook }
+:::

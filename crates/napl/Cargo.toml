@@ -73,6 +73,7 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking"] 
 [features]
 agent = []
 proto-anchor = ["napl-store/proto-linemap"]
+proto-hook = []
 proto-packs = ["napl-store/proto-packs"]
 
 [lints]

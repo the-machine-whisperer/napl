@@ -502,6 +502,9 @@ fn the_binaries_spawn_no_process_and_name_no_provider() {
         let text = std::fs::read_to_string(&path).unwrap();
         let file = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         let spawns_by_contract = file == "agent.rs";
+        let clock_by_contract = file == "clock.rs"
+            && path.parent().and_then(|dir| dir.file_name()) == Some(std::ffi::OsStr::new("event_store"));
+        let env_by_contract = file == "hook.rs";
         for forbidden in [
             "SystemTime::now",
             "Instant::now",
@@ -510,6 +513,9 @@ fn the_binaries_spawn_no_process_and_name_no_provider() {
             "api_key",
             "apiKey",
         ] {
+            if clock_by_contract && forbidden == "SystemTime::now" {
+                continue;
+            }
             assert!(
                 !text.contains(forbidden),
                 "{} names {forbidden}",
@@ -534,6 +540,18 @@ fn the_binaries_spawn_no_process_and_name_no_provider() {
             assert!(
                 text.contains("std::env::var(SESSION_VARIABLE)"),
                 "{} reads an environment variable other than the session window",
+                path.display()
+            );
+        } else if env_by_contract {
+            assert_eq!(
+                reads, 2,
+                "{} reads the environment more than the two data-home lookups the hook contract allows",
+                path.display()
+            );
+            assert!(
+                text.contains("std::env::var_os(\"XDG_DATA_HOME\")")
+                    && text.contains("std::env::var_os(\"HOME\")"),
+                "{} reads an environment variable other than the data home",
                 path.display()
             );
         } else {

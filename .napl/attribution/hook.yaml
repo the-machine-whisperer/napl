@@ -1,0 +1,1628 @@
+module: "hook"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 30
+      - 30
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 1
+      - 15
+    note: "the verb file imports the standard library, serde_json, the crate's command and result types and the store modules it writes through"
+  - promptLines:
+      - 36
+      - 38
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 17
+      - 18
+    note: "the five known harness names are claude-code, codex, cursor, copilot and generic"
+  - promptLines:
+      - 51
+      - 52
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 19
+      - 20
+    note: "standard input is read whole up to a cap of 8 MiB"
+  - promptLines:
+      - 38
+      - 39
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 21
+      - 22
+    note: "a missing event is recorded as unknown"
+  - promptLines:
+      - 37
+      - 38
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 23
+      - 24
+    note: "a harness outside the five known names is recorded as generic"
+  - promptLines:
+      - 30
+      - 32
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 26
+      - 37
+    note: "the command table registers the single command hook with an open grammar, passthrough set and no flags"
+  - promptLines:
+      - 41
+      - 46
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 44
+      - 57
+    note: "the verb always allows: panics are caught and silenced, standard output is empty and the exit code is 0"
+  - promptLines:
+      - 43
+      - 45
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 59
+      - 62
+    note: "a failure to capture is one line on standard error beginning napl hook and nothing else"
+  - promptLines:
+      - 36
+      - 39
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 64
+      - 79
+    note: "the harness is the first word after hook and the event the second, an unknown harness is generic and a missing event is unknown"
+  - promptLines:
+      - 48
+      - 49
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 81
+      - 92
+    note: "the verb resolves the store location from the data home and the workspace root"
+  - promptLines:
+      - 48
+      - 55
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 94
+      - 101
+    note: "the order of work is fixed: open the segment and record started, then read standard input, then append one more record"
+  - promptLines:
+      - 48
+      - 51
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 103
+      - 118
+    note: "the verb creates this invocation's segment and appends a started record before it reads anything"
+  - promptLines:
+      - 51
+      - 54
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 120
+      - 132
+    note: "standard input is read whole up to 8 MiB, the surplus is drained and discarded without being held, and a terminal reads as an empty payload"
+  - promptLines:
+      - 54
+      - 55
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 134
+      - 144
+    note: "after standard input is read the verb appends exactly one more record"
+  - promptLines:
+      - 60
+      - 60
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 145
+      - 148
+    note: "a payload over the cap is recorded as a payload-too-large gap"
+  - promptLines:
+      - 57
+      - 58
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 149
+      - 154
+    note: "a payload that is a JSON object is recorded as the normalized event"
+  - promptLines:
+      - 59
+      - 60
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 155
+      - 160
+    note: "a JSON payload of another shape is recorded as a payload-not-object gap"
+  - promptLines:
+      - 58
+      - 59
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 161
+      - 164
+    note: "bytes that are not JSON are recorded as a malformed-payload gap"
+  - promptLines:
+      - 43
+      - 45
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 165
+      - 168
+    note: "a failed append is reported as the single capture failure line"
+  - promptLines:
+      - 48
+      - 55
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 170
+      - 206
+    note: "the tests write one invocation's records through open_segment and record_payload and read them back"
+  - promptLines:
+      - 36
+      - 37
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 208
+      - 218
+    note: "the tests pin that the harness and event follow the verb word"
+  - promptLines:
+      - 37
+      - 39
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 220
+      - 232
+    note: "the tests pin that an unknown harness and a missing event fall back"
+  - promptLines:
+      - 54
+      - 58
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 234
+      - 245
+    note: "the test pins that a good payload is a started record then a normalized event"
+  - promptLines:
+      - 58
+      - 59
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 247
+      - 252
+    note: "the test pins that a malformed payload leaves a malformed-payload gap"
+  - promptLines:
+      - 58
+      - 60
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 254
+      - 264
+    note: "the test pins that an empty payload is malformed and a non-object payload is payload-not-object"
+  - promptLines:
+      - 60
+      - 60
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 266
+      - 270
+    note: "the test pins that an overflowing payload leaves a payload-too-large gap"
+  - promptLines:
+      - 51
+      - 52
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 272
+      - 282
+    note: "the test pins that a one mebibyte prompt is stored whole"
+  - promptLines:
+      - 43
+      - 45
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 284
+      - 290
+    note: "the test pins that an unwritable store is an error the caller reduces to one line"
+  - promptLines:
+      - 30
+      - 32
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 292
+      - 299
+    note: "the test pins that the command table registers exactly hook with an open grammar"
+  - promptLines:
+      - 16
+      - 18
+    file: "crates/napl/src/event_store/mod.rs"
+    lines:
+      - 1
+      - 20
+    note: "each submodule declaration inside the event store root carries the proto-hook gate"
+  - promptLines:
+      - 77
+      - 77
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 1
+      - 8
+    note: "the layout module hashes with SHA-256 and takes random bytes from the ulid module"
+  - promptLines:
+      - 90
+      - 91
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 10
+      - 13
+    note: "the workspace directory holds segments, index.json, index.lock and workspace.key"
+  - promptLines:
+      - 84
+      - 84
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 15
+      - 15
+    note: "the workspace id is 16 lowercase hex digits taken from 8 digest bytes"
+  - promptLines:
+      - 96
+      - 96
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 16
+      - 16
+    note: "the workspace secret is 32 random bytes"
+  - promptLines:
+      - 78
+      - 80
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 18
+      - 22
+    note: "the data home is an absolute XDG_DATA_HOME, otherwise HOME's platform data directory, and a relative value never counts"
+  - promptLines:
+      - 78
+      - 80
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 24
+      - 32
+    note: "the platform data directory is .local/share under HOME and Library/Application Support under HOME on macOS"
+  - promptLines:
+      - 84
+      - 85
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 34
+      - 40
+    note: "the workspace id is the first 16 lowercase hex digits of the SHA-256 of the workspace root path"
+  - promptLines:
+      - 83
+      - 84
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 42
+      - 44
+    note: "the workspace directory is napl/workspaces/id under the data home"
+  - promptLines:
+      - 90
+      - 90
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 46
+      - 48
+    note: "the segments directory is segments under the workspace directory"
+  - promptLines:
+      - 91
+      - 93
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 50
+      - 54
+    note: "every directory the module creates, each missing parent included, has mode 0700 on unix"
+  - promptLines:
+      - 93
+      - 93
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 56
+      - 59
+    note: "off unix the directories are created without a mode"
+  - promptLines:
+      - 92
+      - 93
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 61
+      - 65
+    note: "every file has mode 0600 on unix"
+  - promptLines:
+      - 93
+      - 93
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 67
+      - 70
+    note: "off unix files are created without a mode"
+  - promptLines:
+      - 93
+      - 94
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 72
+      - 74
+    note: "files are created by exclusive create so no writer ever opens another writer's file"
+  - promptLines:
+      - 94
+      - 95
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 76
+      - 92
+    note: "the index is written to a temporary name and renamed into place"
+  - promptLines:
+      - 95
+      - 96
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 94
+      - 103
+    note: "the workspace secret is 32 random bytes created once"
+  - promptLines:
+      - 77
+      - 77
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 105
+      - 114
+    note: "the tests of the location rules share imports and a helper that builds optional OS strings"
+  - promptLines:
+      - 78
+      - 78
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 116
+      - 122
+    note: "the test pins that an absolute XDG_DATA_HOME wins over HOME"
+  - promptLines:
+      - 78
+      - 80
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 124
+      - 129
+    note: "the test pins that a relative XDG_DATA_HOME is ignored in favour of HOME"
+  - promptLines:
+      - 80
+      - 81
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 131
+      - 135
+    note: "the test pins that with nothing absolute there is no data home"
+  - promptLines:
+      - 83
+      - 88
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 137
+      - 148
+    note: "the test pins that the workspace directory follows the napl/workspaces path and the same project maps to the same directory"
+  - promptLines:
+      - 91
+      - 94
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 150
+      - 171
+    note: "the test pins that created directories are 0700 and files 0600 and a second exclusive create fails"
+  - promptLines:
+      - 94
+      - 95
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 173
+      - 185
+    note: "the test pins that an atomic write replaces the file and leaves no staged file"
+  - promptLines:
+      - 95
+      - 96
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 187
+      - 199
+    note: "the test pins that the workspace key is created once with thirty-two bytes"
+  - promptLines:
+      - 100
+      - 101
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 1
+      - 3
+    note: "records are framed with the CRC32 of their JSON bytes"
+  - promptLines:
+      - 101
+      - 102
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 5
+      - 6
+    note: "the separator is a tab and the checksum is eight hex digits"
+  - promptLines:
+      - 104
+      - 105
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 8
+      - 13
+    note: "a line with an absent or malformed checksum, a wrong checksum or a body that is not JSON is a corrupt record"
+  - promptLines:
+      - 100
+      - 102
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 15
+      - 22
+    note: "a record is framed as its compact JSON, a tab, the CRC32 as eight lowercase hex digits and a newline"
+  - promptLines:
+      - 103
+      - 105
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 24
+      - 42
+    note: "the last tab on a line separates the checksum, and a line whose checksum is absent, malformed or wrong or whose body is not JSON is refused"
+  - promptLines:
+      - 111
+      - 112
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 44
+      - 46
+    note: "a started record carries v 1, a kind, an id, the harness, the event, the time and the writer"
+  - promptLines:
+      - 112
+      - 113
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 48
+      - 50
+    note: "an event record carries v 1, a kind, an id and the normalized event"
+  - promptLines:
+      - 113
+      - 113
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 52
+      - 54
+    note: "a gap record carries v 1, a kind, an id, a reason and a detail"
+  - promptLines:
+      - 113
+      - 114
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 56
+      - 72
+    note: "a disposition record carries v 1, a kind, an id, the id of the event it answers, an outcome and an optional proposal link"
+  - promptLines:
+      - 111
+      - 111
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 74
+      - 80
+    note: "every record exposes its kind and its id"
+  - promptLines:
+      - 100
+      - 102
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 82
+      - 98
+    note: "the test pins that a framed record round-trips and ends in a newline"
+  - promptLines:
+      - 104
+      - 105
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 100
+      - 113
+    note: "the test pins that a single changed byte fails the checksum"
+  - promptLines:
+      - 104
+      - 105
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 115
+      - 129
+    note: "the test pins that a line with no, short or non-hex checksum is refused"
+  - promptLines:
+      - 104
+      - 105
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 131
+      - 138
+    note: "the test pins that a matching checksum over a body that is not JSON is refused"
+  - promptLines:
+      - 102
+      - 103
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 140
+      - 149
+    note: "the test pins that a prompt with tabs and newlines stays one line"
+  - promptLines:
+      - 111
+      - 114
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 151
+      - 163
+    note: "the test pins that the accessors read the kind and id of a disposition"
+  - promptLines:
+      - 107
+      - 107
+    file: "crates/napl/src/event_store/crc.rs"
+    lines:
+      - 1
+      - 1
+    note: "the polynomial is the reflected IEEE one"
+  - promptLines:
+      - 109
+      - 109
+    file: "crates/napl/src/event_store/crc.rs"
+    lines:
+      - 3
+      - 23
+    note: "the table is built at compile time"
+  - promptLines:
+      - 107
+      - 108
+    file: "crates/napl/src/event_store/crc.rs"
+    lines:
+      - 25
+      - 32
+    note: "the CRC32 starts from all ones and is finalized by complement"
+  - promptLines:
+      - 108
+      - 108
+    file: "crates/napl/src/event_store/crc.rs"
+    lines:
+      - 34
+      - 41
+    note: "the test pins that the bytes 123456789 check to CBF43926"
+  - promptLines:
+      - 107
+      - 108
+    file: "crates/napl/src/event_store/crc.rs"
+    lines:
+      - 43
+      - 46
+    note: "the test pins that empty input checksums to zero"
+  - promptLines:
+      - 104
+      - 105
+    file: "crates/napl/src/event_store/crc.rs"
+    lines:
+      - 48
+      - 55
+    note: "the test pins that one flipped bit changes the checksum"
+  - promptLines:
+      - 118
+      - 118
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 1
+      - 7
+    note: "the ulid module reads the random device, counts with an atomic and hashes with SHA-256 for its fallback"
+  - promptLines:
+      - 118
+      - 119
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 9
+      - 12
+    note: "a ULID is 48 bits of Unix milliseconds and 80 random bits written in the Crockford base32 alphabet"
+  - promptLines:
+      - 119
+      - 119
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 14
+      - 14
+    note: "a ULID is 26 characters"
+  - promptLines:
+      - 118
+      - 119
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 16
+      - 25
+    note: "a ULID is encoded as 26 characters with the time in the high bits and the random part below"
+  - promptLines:
+      - 124
+      - 125
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 27
+      - 31
+    note: "a string is a valid ULID when it has 26 characters from the alphabet and its first character is at most 7"
+  - promptLines:
+      - 122
+      - 123
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 33
+      - 40
+    note: "randomness comes from /dev/urandom and, if that cannot be read, from the SHA-256 fallback"
+  - promptLines:
+      - 118
+      - 119
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 42
+      - 46
+    note: "the random part of a ULID is 80 random bits"
+  - promptLines:
+      - 122
+      - 123
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 48
+      - 65
+    note: "the fallback is a SHA-256 expansion of the process id, the clock and a counter"
+  - promptLines:
+      - 119
+      - 120
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 67
+      - 72
+    note: "a generator holds the last millisecond and random part it issued"
+  - promptLines:
+      - 119
+      - 120
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 74
+      - 77
+    note: "a new generator has issued nothing"
+  - promptLines:
+      - 120
+      - 122
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 79
+      - 96
+    note: "a generator is strictly increasing inside one process: within the same millisecond it adds one to the previous random part, and on overflow it advances the millisecond"
+  - promptLines:
+      - 118
+      - 119
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 98
+      - 105
+    note: "the test pins that the zero value is twenty-six zeros"
+  - promptLines:
+      - 118
+      - 119
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 107
+      - 113
+    note: "the test pins that the time prefix is ten characters and orders by time"
+  - promptLines:
+      - 118
+      - 119
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 115
+      - 120
+    note: "the test pins that the random part fills the last sixteen characters"
+  - promptLines:
+      - 119
+      - 121
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 122
+      - 128
+    note: "the test pins that a generator is strictly increasing inside one millisecond"
+  - promptLines:
+      - 124
+      - 125
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 130
+      - 137
+    note: "the test pins that validity rejects the wrong length, an overflowing first character and foreign letters"
+  - promptLines:
+      - 122
+      - 123
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 139
+      - 143
+    note: "the test pins that the fallback expands to any length and differs between calls"
+  - promptLines:
+      - 122
+      - 123
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 145
+      - 151
+    note: "the test pins that two independent generators do not collide"
+  - promptLines:
+      - 127
+      - 127
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 1
+      - 1
+    note: "the clock reads the system time since the Unix epoch"
+  - promptLines:
+      - 129
+      - 129
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 3
+      - 3
+    note: "days are converted from milliseconds at 86 400 000 a day"
+  - promptLines:
+      - 127
+      - 127
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 5
+      - 9
+    note: "the clock reads the system time"
+  - promptLines:
+      - 127
+      - 127
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 11
+      - 13
+    note: "the clock reads the system time in milliseconds"
+  - promptLines:
+      - 128
+      - 128
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 15
+      - 24
+    note: "a time is rendered as an RFC 3339 UTC string with millisecond precision"
+  - promptLines:
+      - 129
+      - 129
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 26
+      - 42
+    note: "days are converted to a civil date without any calendar dependency"
+  - promptLines:
+      - 128
+      - 128
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 44
+      - 51
+    note: "the test pins that the epoch renders as the first instant"
+  - promptLines:
+      - 128
+      - 128
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 53
+      - 56
+    note: "the test pins that a leap day and a millisecond fraction render exactly"
+  - promptLines:
+      - 128
+      - 129
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 58
+      - 62
+    note: "the test pins that the end of a year rolls over"
+  - promptLines:
+      - 127
+      - 127
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 64
+      - 68
+    note: "the test pins that the clock reads a plausible present"
+  - promptLines:
+      - 133
+      - 133
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 1
+      - 9
+    note: "the writer module appends framed records to a file created by the layout module"
+  - promptLines:
+      - 136
+      - 136
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 11
+      - 11
+    note: "a name collision draws a new ULID up to 16 times"
+  - promptLines:
+      - 133
+      - 134
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 13
+      - 17
+    note: "a segment holds its own file, its name and its own id generator"
+  - promptLines:
+      - 134
+      - 136
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 19
+      - 32
+    note: "a writing process creates its own file named ulid-writer.jsonl in segments by exclusive create, and a name collision draws a new ULID up to 16 times"
+  - promptLines:
+      - 134
+      - 135
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 34
+      - 37
+    note: "a segment exposes the name of its own file"
+  - promptLines:
+      - 133
+      - 134
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 39
+      - 41
+    note: "a segment draws its ids from its own generator"
+  - promptLines:
+      - 136
+      - 139
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 43
+      - 47
+    note: "each record goes out in one write call followed by one fdatasync of the segment file"
+  - promptLines:
+      - 134
+      - 135
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 49
+      - 73
+    note: "the test pins that a segment is named by ULID and writer, created private"
+  - promptLines:
+      - 136
+      - 139
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 75
+      - 101
+    note: "the test pins that appended records are framed lines in id order"
+  - promptLines:
+      - 135
+      - 136
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 103
+      - 111
+    note: "the test pins that two segments in one process never share a name"
+  - promptLines:
+      - 143
+      - 143
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 1
+      - 10
+    note: "the reader reads segment files and checks names with the ulid module"
+  - promptLines:
+      - 150
+      - 154
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 12
+      - 16
+    note: "the gap reasons are torn-tail, corrupt-record, empty-segment, hook-incomplete and unreadable-segment"
+  - promptLines:
+      - 145
+      - 146
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 18
+      - 23
+    note: "a record read back holds its id, its segment name and its value"
+  - promptLines:
+      - 149
+      - 150
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 25
+      - 44
+    note: "a read reports each case it skips as a gap and returns the segments, the records and the gaps"
+  - promptLines:
+      - 143
+      - 144
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 46
+      - 51
+    note: "a segment file name is a valid ULID, a dash, a writer and .jsonl"
+  - promptLines:
+      - 154
+      - 155
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 53
+      - 70
+    note: "a writer is alive when its process id answers the null signal"
+  - promptLines:
+      - 154
+      - 155
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 72
+      - 74
+    note: "a process is alive when its id answers the null signal"
+  - promptLines:
+      - 150
+      - 150
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 76
+      - 86
+    note: "the bytes of a segment are split at newlines and the bytes after the last newline are kept apart"
+  - promptLines:
+      - 151
+      - 151
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 88
+      - 94
+    note: "a line with a bad checksum or no checksum is reported with its fault text"
+  - promptLines:
+      - 154
+      - 154
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 96
+      - 107
+    note: "a segment that cannot be read is an unreadable-segment gap"
+  - promptLines:
+      - 155
+      - 156
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 108
+      - 108
+    note: "a live writer is never reported empty or incomplete"
+  - promptLines:
+      - 152
+      - 152
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 109
+      - 115
+    note: "an empty segment whose writer is gone is an empty-segment gap"
+  - promptLines:
+      - 152
+      - 154
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 116
+      - 119
+    note: "a segment is split into lines, its kept records are counted and it tracks whether it has a started record and an event or gap record after it"
+  - promptLines:
+      - 151
+      - 151
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 120
+      - 123
+    note: "each line is parsed and kept only when it carries a valid id"
+  - promptLines:
+      - 152
+      - 154
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 124
+      - 125
+    note: "a started record and an event or gap record are noted"
+  - promptLines:
+      - 145
+      - 146
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 126
+      - 132
+    note: "a valid record is kept with its id and segment name"
+  - promptLines:
+      - 151
+      - 151
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 133
+      - 138
+    note: "a line with no valid id is a corrupt-record gap"
+  - promptLines:
+      - 151
+      - 151
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 139
+      - 145
+    note: "a line with a bad checksum or a body that is not JSON is a corrupt-record gap"
+  - promptLines:
+      - 150
+      - 150
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 146
+      - 152
+    note: "bytes after the last newline are a torn-tail gap"
+  - promptLines:
+      - 152
+      - 154
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 153
+      - 159
+    note: "a segment of a writer that is gone with a started record and no event or gap record after it is a hook-incomplete gap"
+  - promptLines:
+      - 143
+      - 143
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 160
+      - 165
+    note: "each segment read is summarised by its name, its kept records and its bytes"
+  - promptLines:
+      - 143
+      - 144
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 167
+      - 179
+    note: "it lists only files whose names are a valid ULID, a dash, a writer and .jsonl, and ignores every other file"
+  - promptLines:
+      - 145
+      - 146
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 181
+      - 194
+    note: "it merges every valid record of every segment by ULID, ties broken by segment name"
+  - promptLines:
+      - 143
+      - 146
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 196
+      - 199
+    note: "a scan lists the valid segments and merges their records"
+  - promptLines:
+      - 158
+      - 159
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 201
+      - 212
+    note: "the order digest is the SHA-256 of the merged record ids each followed by a newline"
+  - promptLines:
+      - 146
+      - 147
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 214
+      - 225
+    note: "the latest disposition record for an event, by ULID, wins"
+  - promptLines:
+      - 143
+      - 144
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 227
+      - 246
+    note: "the tests share imports, fixture ULIDs, a dead writer id and helpers that write a segment file and list the gap reasons"
+  - promptLines:
+      - 143
+      - 144
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 248
+      - 261
+    note: "the test pins that segment names split into ULID and writer and other names are refused"
+  - promptLines:
+      - 145
+      - 146
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 263
+      - 281
+    note: "the test pins that records from many segments merge by ULID"
+  - promptLines:
+      - 149
+      - 150
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 283
+      - 294
+    note: "the test pins that a torn last record is skipped and reported"
+  - promptLines:
+      - 149
+      - 151
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 296
+      - 308
+    note: "the test pins that a corrupt middle record is skipped and the rest survive"
+  - promptLines:
+      - 152
+      - 154
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 310
+      - 323
+    note: "the test pins that a dead writer with only a started record is hook-incomplete and an empty file is an empty-segment"
+  - promptLines:
+      - 155
+      - 156
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 325
+      - 336
+    note: "the test pins that a live writer is never reported incomplete"
+  - promptLines:
+      - 153
+      - 154
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 338
+      - 345
+    note: "the test pins that a gap record counts as a finished hook"
+  - promptLines:
+      - 143
+      - 144
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 347
+      - 369
+    note: "the test pins that a named scan reads only the named segments and other files are ignored"
+  - promptLines:
+      - 149
+      - 149
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 371
+      - 375
+    note: "the test pins that a missing segments directory is an empty scan"
+  - promptLines:
+      - 146
+      - 147
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 377
+      - 388
+    note: "the test pins that the latest disposition by ULID wins"
+  - promptLines:
+      - 158
+      - 159
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 390
+      - 401
+    note: "the test pins that the order digest depends on order and content"
+  - promptLines:
+      - 154
+      - 155
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 403
+      - 409
+    note: "the test pins that this process reads as alive and an absent process id as dead"
+  - promptLines:
+      - 163
+      - 163
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 1
+      - 10
+    note: "the indexer takes the lock with the layout helpers and scans with the reader"
+  - promptLines:
+      - 165
+      - 166
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 12
+      - 22
+    note: "a lock held by a live process fails the indexer at once with the holder's id"
+  - promptLines:
+      - 175
+      - 175
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 24
+      - 32
+    note: "the lock is released when the rebuild ends whatever its outcome"
+  - promptLines:
+      - 167
+      - 168
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 34
+      - 36
+    note: "a lock with no readable holder has no holder id"
+  - promptLines:
+      - 164
+      - 165
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 38
+      - 42
+    note: "it takes the lock by exclusive create and writes its own process id into it"
+  - promptLines:
+      - 165
+      - 168
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 44
+      - 64
+    note: "a live holder is never stolen, a holder that is gone is removed and the lock taken once, and a lock with no readable holder is treated as held"
+  - promptLines:
+      - 172
+      - 173
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 66
+      - 84
+    note: "the index holds the version, the segment names in ULID order, the record count, the order digest and the gaps"
+  - promptLines:
+      - 171
+      - 175
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 86
+      - 94
+    note: "a rebuild takes the lock, creates the workspace secret when it is absent, scans every segment, writes the index and releases the lock"
+  - promptLines:
+      - 171
+      - 172
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 96
+      - 117
+    note: "the tests share a helper that seeds a segment for the rebuild to scan"
+  - promptLines:
+      - 171
+      - 175
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 119
+      - 137
+    note: "the test pins that a rebuild writes an index and the key and leaves no lock"
+  - promptLines:
+      - 173
+      - 174
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 139
+      - 146
+    note: "the test pins that two rebuilds of the same segments are byte identical"
+  - promptLines:
+      - 165
+      - 166
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 148
+      - 160
+    note: "the test pins that a live holder blocks the indexer and is never stolen"
+  - promptLines:
+      - 166
+      - 167
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 162
+      - 168
+    note: "the test pins that a dead holder is stolen"
+  - promptLines:
+      - 167
+      - 168
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 170
+      - 179
+    note: "the test pins that a lock with no readable holder is never stolen"
+  - promptLines:
+      - 179
+      - 179
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 1
+      - 1
+    note: "the normalizer works over JSON objects"
+  - promptLines:
+      - 187
+      - 188
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 3
+      - 3
+    note: "the session is the first non-empty of session_id, sessionId, conversation_id and session"
+  - promptLines:
+      - 188
+      - 189
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 4
+      - 4
+    note: "the turn is the first of turn_id, prompt_id, generation_id and turn"
+  - promptLines:
+      - 183
+      - 183
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 5
+      - 5
+    note: "the event carries the transcript path when the payload has one"
+  - promptLines:
+      - 190
+      - 191
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 6
+      - 6
+    note: "the tool name is tool_name or toolName"
+  - promptLines:
+      - 193
+      - 194
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 7
+      - 7
+    note: "paths are taken from tool_input and toolArgs"
+  - promptLines:
+      - 192
+      - 193
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 8
+      - 14
+    note: "the paths are the strings found under file_path, path, notebook_path, filePath and target_file"
+  - promptLines:
+      - 193
+      - 193
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 15
+      - 15
+    note: "the lists under paths and files are paths"
+  - promptLines:
+      - 195
+      - 195
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 16
+      - 16
+    note: "the agent id is agent_id or subagent_id"
+  - promptLines:
+      - 195
+      - 196
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 17
+      - 17
+    note: "the agent type is agent_type, subagent_type or agentName"
+  - promptLines:
+      - 196
+      - 197
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 18
+      - 18
+    note: "the parent is parent_conversation_id or parent"
+  - promptLines:
+      - 188
+      - 188
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 20
+      - 20
+    note: "the session is unknown when no field names it"
+  - promptLines:
+      - 186
+      - 188
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 22
+      - 28
+    note: "a field is the first non-empty string of its precedence list"
+  - promptLines:
+      - 189
+      - 190
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 30
+      - 40
+    note: "the working directory is cwd, else the first of workspace_roots, else the directory the hook ran in"
+  - promptLines:
+      - 191
+      - 193
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 42
+      - 60
+    note: "the paths are the strings under the path fields and the lists under paths and files"
+  - promptLines:
+      - 190
+      - 194
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 62
+      - 82
+    note: "the tool carries its name and its paths taken from tool_input, toolArgs and the tool object, each path once and in order"
+  - promptLines:
+      - 179
+      - 179
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 84
+      - 90
+    note: "the normalizer maps a harness payload onto the normalized hook event"
+  - promptLines:
+      - 180
+      - 181
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 91
+      - 103
+    note: "the event carries v, harness, event, session, cwd and at"
+  - promptLines:
+      - 182
+      - 182
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 104
+      - 106
+    note: "the event carries the turn only when the payload has one"
+  - promptLines:
+      - 182
+      - 182
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 107
+      - 112
+    note: "the event carries the agent with its id and type only when the payload has an agent id"
+  - promptLines:
+      - 182
+      - 182
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 113
+      - 115
+    note: "the event carries the parent only when the payload has one"
+  - promptLines:
+      - 182
+      - 182
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 116
+      - 118
+    note: "the event carries the prompt only when the payload has one"
+  - promptLines:
+      - 183
+      - 183
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 119
+      - 121
+    note: "the event carries the tool only when the payload has one"
+  - promptLines:
+      - 183
+      - 183
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 122
+      - 124
+    note: "the event carries the transcript path only when the payload has one"
+  - promptLines:
+      - 184
+      - 184
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 125
+      - 126
+    note: "every other field is dropped"
+  - promptLines:
+      - 179
+      - 180
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 128
+      - 142
+    note: "the tests run the normalizer with a fixed time and a fallback directory"
+  - promptLines:
+      - 180
+      - 184
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 144
+      - 160
+    note: "the test pins that a claude-code prompt maps session, turn, prompt and transcript and drops other fields"
+  - promptLines:
+      - 190
+      - 194
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 162
+      - 171
+    note: "the test pins that a codex tool event carries the tool name and no paths for a shell command"
+  - promptLines:
+      - 191
+      - 194
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 173
+      - 181
+    note: "the test pins that a file tool lists its paths once"
+  - promptLines:
+      - 186
+      - 197
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 183
+      - 196
+    note: "the test pins that a cursor subagent event maps conversation, generation, workspace root, agent and parent"
+  - promptLines:
+      - 186
+      - 194
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 198
+      - 208
+    note: "the test pins that a copilot event reads its camel case fields"
+  - promptLines:
+      - 190
+      - 194
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 210
+      - 223
+    note: "the test pins that a generic event keeps its nested tool"
+  - promptLines:
+      - 187
+      - 190
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 225
+      - 234
+    note: "the test pins that a missing session and cwd take the defaults"
+  - promptLines:
+      - 197
+      - 197
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 236
+      - 243
+    note: "the test pins that a prompt that is not a string is dropped"
+  - promptLines:
+      - 184
+      - 184
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 244
+      - 246
+    note: "the test pins that unknown fields are dropped"
+  - promptLines:
+      - 201
+      - 201
+    file: "crates/napl/src/event_store/test_support.rs"
+    lines:
+      - 1
+      - 15
+    note: "the store's own tests live beside the code and build their scratch directories under the build target"
