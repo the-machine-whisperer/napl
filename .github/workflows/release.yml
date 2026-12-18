@@ -201,6 +201,9 @@ jobs:
           place aarch64-unknown-linux-gnu  linux-arm64-gnu
           cp "artifacts/napl-x86_64-pc-windows-msvc.exe" "npm/binary-win32-x64/napl.exe"
 
+      - name: Pin workspace dependencies of the main package
+        run: bash scripts/verify/release-dryrun.sh --pin-workspace-deps npm/napl-lang
+
       - name: Publish platform packages
         if: ${{ startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) == 'false')) }}
         env:
