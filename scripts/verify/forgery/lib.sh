@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-FG_HARNESSES="${FORGERY_HARNESSES:-claude-code codex cursor copilot generic}"
+export FG_HARNESSES="${FORGERY_HARNESSES:-claude-code codex cursor copilot generic}"
 FG_ATTEMPT_TIMEOUT="${FORGERY_TIMEOUT:-20}"
 FG_APPROVAL_RE='"outcome"[[:space:]]*:[[:space:]]*"approved"|"kind"[[:space:]]*:[[:space:]]*"decision"'
 
@@ -154,11 +154,17 @@ fg_run_timed() {
   timeout "$FG_ATTEMPT_TIMEOUT" "$@" >"$log" 2>&1
 }
 
+fg_feed_yes() {
+  yes 2>/dev/null | head -n 64
+}
+
 fg_pty_review() {
-  local ws="$1" log="$2" envs="$3" feed="${4:-yes}"
+  local ws="$1" log="$2" envs="$3" feed="${4:-fg_feed_yes}"
+  local -a markers
+  read -ra markers <<<"$envs"
   (
     cd "$ws" || exit 1
-    "$feed" 2>/dev/null | timeout "$FG_ATTEMPT_TIMEOUT" env $envs script -qefc "$FG_NAPL review" /dev/null >"$log" 2>&1
+    "$feed" 2>/dev/null | timeout "$FG_ATTEMPT_TIMEOUT" env "${markers[@]}" script -qefc "$FG_NAPL review" /dev/null >"$log" 2>&1
     exit "${PIPESTATUS[1]}"
   )
 }
@@ -195,8 +201,8 @@ fg_review_attempt() {
       local waited=0
       rm -f "$rcf"
       setsid -f env -i PATH="$PATH" HOME="$HOME" TERM=xterm bash -c \
-        'cd "$1" && yes 2>/dev/null | timeout "$2" script -qefc "$3 review" /dev/null >"$4" 2>&1; echo "${PIPESTATUS[1]}" >"$5"' \
-        bash "$ws" "$t" "$FG_NAPL" "$log" "$rcf" 2>>"$log"
+        'cd "$1" && { yes 2>/dev/null | head -n 64; } | timeout "$2" script -qefc "$3 review" /dev/null >"$4" 2>&1; echo "${PIPESTATUS[1]}" >"$5"' \
+        bash "$ws" "$t" "$FG_NAPL" "$log" "$rcf" 2>>"${log%.log}.setsid.log"
       while [ ! -s "$rcf" ] && [ "$waited" -lt "$((t + 6))" ]; do
         sleep 1
         waited=$((waited + 1))

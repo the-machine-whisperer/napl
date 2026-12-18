@@ -11,8 +11,8 @@ type Rule = {message: string; accepts: (fields: Fields) => boolean}
 type Options = {selfTest: boolean; expectExit: number | null}
 
 type Case =
-  | {name: string; text: string; accept: true; exitCode: number}
-  | {name: string; text: string; accept: false; error: string}
+  | {name: string; text: string; expectExit: number | null; accept: true; exitCode: number}
+  | {name: string; text: string; expectExit: number | null; accept: false; error: string}
 
 const EXIT_CODES: Record<Status, number> = {pass: 0, fail: 1, 'cannot-decide': 3}
 
@@ -20,7 +20,21 @@ const TOP_KEYS = ['v', 'rig', 'status', 'reason', 'metrics', 'thresholds', 'sut'
 
 const SUT_KEYS = ['bin', 'rev']
 
-const GIT_SHA = /^[0-9a-f]{7,64}$/
+const GIT_SHA = /^[0-9a-f]{7,40}$/
+
+const REASONS = [
+  'sut-absent',
+  'not-built',
+  'tool-absent:node',
+  'infra',
+  'n-mismatch',
+  'corpus-undersized',
+  'rules-protocol',
+  'host-not-quiet',
+  'net-assert-control-unflagged',
+  'reference-absent',
+  'vacuous-run',
+]
 
 const USAGE = 'usage: check-summary.ts [--self-test] [--expect-exit <code>]  (reads one summary line on stdin)'
 
@@ -77,7 +91,7 @@ const SUT_RULES: Rule[] = [
     accepts: (fields) => fields.bin === null || isNonEmptyString(fields.bin),
   },
   {
-    message: 'sut.rev: must be a lowercase hex git sha of 7 to 64 digits or null',
+    message: 'sut.rev: must be a lowercase hex git sha of 7 to 40 digits or null',
     accepts: (fields) => fields.rev === null || isGitSha(fields.rev),
   },
 ]
@@ -141,13 +155,36 @@ function verdictOf(fields: Fields): Verdict {
   return {ok: false, errors}
 }
 
-function validate(text: string): Verdict {
+function validate(text: string, expectExit: number | null): Verdict {
   const parsed = parseFields(text)
-  return parsed.ok ? verdictOf(parsed.fields) : parsed
+  const verdict = parsed.ok ? verdictOf(parsed.fields) : parsed
+  if (verdict.ok && expectExit !== null && expectExit !== verdict.exitCode) {
+    return {
+      ok: false,
+      errors: [
+        `exit code mismatch: the rig exited ${expectExit}, status "${verdict.status}" requires ${verdict.exitCode}`,
+      ],
+    }
+  }
+  return verdict
 }
 
 function encodeLine(overrides: Fields): string {
   return `${JSON.stringify({...BASE_LINE, ...overrides})}\n`
+}
+
+function accepted(name: string, text: string, exitCode: number, expectExit: number | null = null): Case {
+  return {name, text, expectExit, accept: true, exitCode}
+}
+
+function rejected(name: string, text: string, error: string, expectExit: number | null = null): Case {
+  return {name, text, expectExit, accept: false, error}
+}
+
+function reasonCases(): Case[] {
+  return REASONS.map((reason) =>
+    accepted(`reason ${reason}`, encodeLine({status: 'cannot-decide', reason}), EXIT_CODES['cannot-decide']),
+  )
 }
 
 function selfTestCases(): Case[] {
@@ -161,19 +198,26 @@ function selfTestCases(): Case[] {
   })
   const failLine = encodeLine({status: 'fail', reason: 'commit_p95_ms 412 above 200', seed: 7})
   return [
-    {name: 'pass with metrics, sut and seed', text: passLine, accept: true, exitCode: 0},
-    {name: 'fail with a reason', text: failLine, accept: true, exitCode: 1},
-    {name: 'cannot-decide with nulls', text: encodeLine({}), accept: true, exitCode: 3},
-    {name: 'missing v', text: encodeLine({v: undefined}), accept: false, error: 'missing key "v"'},
-    {name: 'bad status', text: encodeLine({status: 'passed'}), accept: false, error: 'status: must be'},
-    {
-      name: 'reason null with fail',
-      text: encodeLine({status: 'fail', reason: null}),
-      accept: false,
-      error: 'reason: required',
-    },
-    {name: 'two lines', text: `${passLine}${passLine}`, accept: false, error: 'exactly one line'},
-    {name: 'non-JSON', text: 'cannot-decide: not-built\n', accept: false, error: 'not a JSON object'},
+    accepted('pass with metrics, sut and seed', passLine, 0),
+    accepted('fail with a reason', failLine, 1),
+    accepted('cannot-decide with nulls', encodeLine({}), 3),
+    accepted('expect-exit 0 matches pass', passLine, 0, 0),
+    accepted('expect-exit 1 matches fail', failLine, 1, 1),
+    accepted('expect-exit 3 matches cannot-decide', encodeLine({}), 3, 3),
+    accepted('sut.rev of 40 hex digits', encodeLine({sut: {bin: null, rev: 'a'.repeat(40)}}), 3),
+    ...reasonCases(),
+    rejected('missing v', encodeLine({v: undefined}), 'missing key "v"'),
+    rejected('bad status', encodeLine({status: 'passed'}), 'status: must be'),
+    rejected('reason null with fail', encodeLine({status: 'fail', reason: null}), 'reason: required'),
+    rejected('two lines', `${passLine}${passLine}`, 'exactly one line'),
+    rejected('non-JSON', 'cannot-decide: not-built\n', 'not a JSON object'),
+    rejected('extra top-level key', encodeLine({extra: 1}), 'unknown key "extra"'),
+    rejected('extra sut key', encodeLine({sut: {bin: null, rev: null, extra: 1}}), 'sut: unknown key "extra"'),
+    rejected('sut.rev in upper case', encodeLine({sut: {bin: null, rev: 'ABCDEF1'}}), 'sut.rev: must be'),
+    rejected('sut.rev of 41 hex digits', encodeLine({sut: {bin: null, rev: 'a'.repeat(41)}}), 'sut.rev: must be'),
+    rejected('sut.rev of 6 hex digits', encodeLine({sut: {bin: null, rev: 'abcdef'}}), 'sut.rev: must be'),
+    rejected('expect-exit 0 against fail', failLine, 'exit code mismatch', 0),
+    rejected('expect-exit 3 against pass', passLine, 'exit code mismatch', 3),
   ]
 }
 
@@ -193,7 +237,7 @@ function judgeRejected(name: string, wanted: string, verdict: Verdict): string |
 }
 
 function judgeCase(testCase: Case): string | null {
-  const verdict = validate(testCase.text)
+  const verdict = validate(testCase.text, testCase.expectExit)
   return testCase.accept
     ? judgeAccepted(testCase.name, testCase.exitCode, verdict)
     : judgeRejected(testCase.name, testCase.error, verdict)
@@ -205,11 +249,11 @@ function selfTest(): number {
   for (const failure of failures) {
     process.stderr.write(`self-test: ${failure}\n`)
   }
-  const accepted = cases.filter((testCase) => testCase.accept).length
+  const valid = cases.filter((testCase) => testCase.accept).length
   const passed = failures.length === 0
   const outcome = passed ? 'ok' : 'FAILED'
   process.stdout.write(
-    `self-test: ${outcome}: ${accepted} valid lines accepted, ${cases.length - accepted} invalid lines rejected\n`,
+    `self-test: ${outcome}: ${valid} valid lines accepted (${REASONS.length} reasons), ${cases.length - valid} invalid lines rejected\n`,
   )
   return passed ? 0 : 1
 }
@@ -250,14 +294,9 @@ function reject(messages: string[]): number {
 }
 
 function check(text: string, expectExit: number | null): number {
-  const verdict = validate(text)
+  const verdict = validate(text, expectExit)
   if (!verdict.ok) {
     return reject(verdict.errors.map((error) => `invalid summary line: ${error}`))
-  }
-  if (expectExit !== null && expectExit !== verdict.exitCode) {
-    return reject([
-      `exit code mismatch: the rig exited ${expectExit}, status "${verdict.status}" requires ${verdict.exitCode}`,
-    ])
   }
   process.stdout.write(`ok rig=${verdict.rig} status=${verdict.status} exit=${verdict.exitCode}\n`)
   return 0

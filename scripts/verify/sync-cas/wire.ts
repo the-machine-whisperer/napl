@@ -1,9 +1,11 @@
 import {
   asNumber,
+  asString,
   errorText,
   isRecord,
   needArray,
   needNullableString,
+  needNumber,
   needObject,
   needString,
   needStringArray,
@@ -11,12 +13,16 @@ import {
   sha256,
 } from './util.ts'
 
+export type Subject = {kind: string; id: string}
+
 export type ObjectBody = {
   tx: string | null
   ref: string
   parents: string[]
   author: string
   note: string
+  subject?: Subject
+  outcome?: string
 }
 
 export type Move = {version: number; ref: string; before: string | null; after: string | null}
@@ -41,6 +47,12 @@ export type CasOutcome =
   | {kind: 'missing'; names: string[]}
   | {kind: 'rejected'; status: number}
   | {kind: 'error'; error: string}
+
+const EVENT_PAGE_LIMIT = 1000
+
+const EVENT_PAGE_CAP = 10000
+
+const MISSING_NAMES_MAX = 10000
 
 const KIND_STATUS: Record<'ok' | 'conflict' | 'missing' | 'error', number> = {
   ok: 200,
@@ -86,6 +98,29 @@ export function parseEnvelope(text: string): {kind: string; body: ObjectBody} | 
   return kind === null || body === null ? null : {kind, body}
 }
 
+export function approvedSubject(text: string): string | null {
+  const parsed = parseEnvelope(text)
+  if (parsed === null || parsed.kind !== 'decision') return null
+  const raw = parseJson(text.slice(text.indexOf('\n') + 1))
+  const subject = isRecord(raw) ? raw['subject'] : null
+  const approved = isRecord(raw) && raw['outcome'] === 'approved'
+  return approved && isRecord(subject) && subject['kind'] === 'proposal' ? asString(subject['id']) : null
+}
+
+export function decisionDefect(
+  ref: string,
+  next: string,
+  decisions: string[],
+  objectText: (name: string) => string | undefined,
+): string | null {
+  if (!ref.startsWith('proposals/')) return null
+  const named = decisions.some((name) => {
+    const text = objectText(name)
+    return text !== undefined && approvedSubject(text) === next
+  })
+  return named ? null : 'a CAS on proposals/* must name the decision that approves its next in decisions[]'
+}
+
 export function verifiedBody(name: string, text: string): ObjectBody | null {
   return sha256(text) === name ? (parseEnvelope(text)?.body ?? null) : null
 }
@@ -105,7 +140,7 @@ function requestParts(
   if (options.json !== undefined) {
     return {headers: {...headers, 'content-type': 'application/json'}, body: JSON.stringify(options.json)}
   }
-  return {headers: {...headers, 'content-type': 'text/plain'}, body: options.text}
+  return {headers: {...headers, 'content-type': 'application/octet-stream'}, body: options.text}
 }
 
 export async function send(
@@ -176,20 +211,53 @@ function parseMove(item: unknown): Move {
   }
 }
 
-function parseMoves(json: unknown): Move[] {
-  const moves = needArray(needObject(json, 'events body')['events'], 'events').map(parseMove)
+type EventPage = {moves: Move[]; last: number; more: boolean}
+
+function parsePage(json: unknown): EventPage {
+  const record = needObject(json, 'events body')
+  if (record['v'] !== 1) throw new Error('events body: "v" is not 1')
+  const moves = needArray(record['events'], 'events').map(parseMove)
   if (moves.some((move) => Number.isNaN(move.version))) throw new Error('an event has no version')
-  return moves.toSorted((a, b) => a.version - b.version)
+  const more = record['more']
+  if (typeof more !== 'boolean') throw new Error('events body: "more" is not a boolean')
+  return {moves, last: needNumber(record, 'last'), more}
+}
+
+function eventsPath(endpoint: Endpoint, after: number): string {
+  return projectPath(endpoint.project, `events?after=${after}&wait=0&limit=${EVENT_PAGE_LIMIT}`)
+}
+
+async function readEventPage(endpoint: Endpoint, after: number): Promise<Result<EventPage>> {
+  return decode(await send(endpoint, 'GET', eventsPath(endpoint, after)), parsePage)
 }
 
 export async function readEvents(endpoint: Endpoint): Promise<Result<Move[]>> {
-  const reply = await send(endpoint, 'GET', projectPath(endpoint.project, 'events?after=0&wait=0'))
-  return decode(reply, parseMoves)
+  const moves: Move[] = []
+  let after = 0
+  for (let pages = 0; pages < EVENT_PAGE_CAP; pages += 1) {
+    const page = await readEventPage(endpoint, after)
+    if (!page.ok) return page
+    moves.push(...page.value.moves)
+    if (!page.value.more) return {ok: true, value: moves.toSorted((a, b) => a.version - b.version)}
+    if (page.value.last <= after) return {ok: false, error: 'events: "more" is true but "last" did not advance'}
+    after = page.value.last
+  }
+  return {ok: false, error: `events: more than ${EVENT_PAGE_CAP} pages`}
+}
+
+async function missingChunk(endpoint: Endpoint, names: string[]): Promise<Result<string[]>> {
+  const reply = await send(endpoint, 'POST', projectPath(endpoint.project, 'objects:missing'), {json: {names}})
+  return decode(reply, (json) => needStringArray(needObject(json, 'missing body'), 'missing'))
 }
 
 export async function missingObjects(endpoint: Endpoint, names: string[]): Promise<Result<string[]>> {
-  const reply = await send(endpoint, 'POST', projectPath(endpoint.project, 'objects:missing'), {json: {names}})
-  return decode(reply, (json) => needStringArray(needObject(json, 'missing body'), 'missing'))
+  const missing: string[] = []
+  for (let start = 0; start < names.length; start += MISSING_NAMES_MAX) {
+    const chunk = await missingChunk(endpoint, names.slice(start, start + MISSING_NAMES_MAX))
+    if (!chunk.ok) return chunk
+    missing.push(...chunk.value)
+  }
+  return {ok: true, value: missing}
 }
 
 export async function putObject(
@@ -246,10 +314,10 @@ function outcomeOf(reply: Reply): CasOutcome {
 export async function casRef(
   endpoint: Endpoint,
   ref: string,
-  payload: {expected: string | null; next: string; closure: string[]},
+  payload: {expected: string | null; next: string; closure: string[]; decisions?: string[]},
   requestId: string,
 ): Promise<CasOutcome> {
-  const body = {...payload, promised: [], decisions: [], reason: 'rig'}
+  const body = {v: 1, ...payload, reason: 'rig'}
   const path = projectPath(endpoint.project, `refs/${ref}:cas`)
   return outcomeOf(await send(endpoint, 'POST', path, {json: body, requestId}))
 }

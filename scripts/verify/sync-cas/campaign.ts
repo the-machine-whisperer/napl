@@ -486,11 +486,46 @@ async function snapshotOf(ctx: Ctx, project: string): Promise<Snapshot> {
   return {refs: view.refs, moves: view.moves.length, audit: view.audit.length}
 }
 
-async function storeOrphan(endpoint: Endpoint, ref: string): Promise<string> {
-  const orphan = makeEnvelope('snapshot', {tx: null, ref, parents: [], author: 'rig-probe', note: 'orphan'})
-  const stored = await putObject(endpoint, orphan.name, orphan.text, `rig-probe-put-${orphan.name.slice(0, 8)}`)
+type Orphan = {next: string; decisions: string[]}
+
+async function putProbeObject(endpoint: Endpoint, item: {name: string; text: string}): Promise<void> {
+  const stored = await putObject(endpoint, item.name, item.text, `rig-probe-put-${item.name.slice(0, 8)}`)
   if (!stored.ok) throw new Error(`infra: probe object upload failed: ${stored.error}`)
-  return orphan.name
+}
+
+async function storeOrphan(endpoint: Endpoint, ref: string): Promise<Orphan> {
+  const kind = ref.startsWith('proposals/') ? 'proposal' : 'snapshot'
+  const orphan = makeEnvelope(kind, {tx: null, ref, parents: [], author: 'rig-probe', note: 'orphan'})
+  if (kind === 'snapshot') {
+    await putProbeObject(endpoint, orphan)
+    return {next: orphan.name, decisions: []}
+  }
+  const subject = {kind: 'proposal', id: orphan.name}
+  const decision = makeEnvelope('decision', {
+    tx: null,
+    ref,
+    parents: [],
+    author: 'rig-probe',
+    note: 'approve',
+    subject,
+    outcome: 'approved',
+  })
+  await putProbeObject(endpoint, decision)
+  await putProbeObject(endpoint, orphan)
+  return {next: orphan.name, decisions: [decision.name]}
+}
+
+function orphanPayload(
+  expected: string | null,
+  orphan: Orphan,
+): {
+  expected: string | null
+  next: string
+  closure: string[]
+  decisions?: string[]
+} {
+  const payload = {expected, next: orphan.next, closure: [orphan.next]}
+  return orphan.decisions.length > 0 ? {...payload, decisions: orphan.decisions} : payload
 }
 
 function staleExpected(obs: Observation, head: string, ref: string): string {
@@ -527,17 +562,16 @@ async function probeRef(
 ): Promise<ProbeDraft[]> {
   const endpoint = direct(ctx, project)
   const orphan = await storeOrphan(endpoint, ref)
-  const closure = [orphan]
   const stale = await casRef(
     endpoint,
     ref,
-    {expected: staleExpected(obs, head, ref), next: orphan, closure},
+    orphanPayload(staleExpected(obs, head, ref), orphan),
     `rig-probe-stale-${ref}`,
   )
   ctx.tally.probes.stale += 1
   const found = [probeOf(project, ref, 'stale', stale, head, before)]
   if (!ref.startsWith('branches/')) return found
-  const forced = await casRef(endpoint, ref, {expected: head, next: orphan, closure}, `rig-probe-nonff-${ref}`)
+  const forced = await casRef(endpoint, ref, orphanPayload(head, orphan), `rig-probe-nonff-${ref}`)
   ctx.tally.probes.nonFastForward += 1
   return [...found, probeOf(project, ref, 'non-fast-forward', forced, head, before)]
 }

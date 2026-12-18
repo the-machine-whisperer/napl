@@ -18,7 +18,7 @@ import {
   walkAncestors,
   writeAtomic,
 } from './util.ts'
-import {makeEnvelope, parseEnvelope, type AuditRow, type Move} from './wire.ts'
+import {approvedSubject, decisionDefect, makeEnvelope, parseEnvelope, type AuditRow, type Move} from './wire.ts'
 
 type RefState = {value: string | null; version: number}
 
@@ -27,6 +27,7 @@ type ProjectState = {
   moves: Move[]
   audit: AuditRow[]
   objects: Map<string, string>
+  approved: Set<string>
   version: number
 }
 
@@ -40,7 +41,7 @@ type Db = {
 
 type Config = {kind: LossyKind | null; port: number; dir: string; procMs: number}
 
-type CasRequest = {expected: string | null; next: string; closure: string[]}
+type CasRequest = {expected: string | null; next: string; closure: string[]; decisions: string[]}
 
 type JournalRecord = {
   t: 'cas' | 'audit'
@@ -106,7 +107,14 @@ function parseConfig(argv: string[]): Config {
 function projectState(db: Db, project: string): ProjectState {
   const existing = db.projects.get(project)
   if (existing !== undefined) return existing
-  const created: ProjectState = {refs: new Map(), moves: [], audit: [], objects: new Map(), version: 0}
+  const created: ProjectState = {
+    refs: new Map(),
+    moves: [],
+    audit: [],
+    objects: new Map(),
+    approved: new Set(),
+    version: 0,
+  }
   db.projects.set(project, created)
   return created
 }
@@ -160,11 +168,17 @@ function applyRecord(db: Db, raw: unknown): void {
   else applyMove(state, record, row)
 }
 
+function storeObject(state: ProjectState, name: string, text: string): void {
+  state.objects.set(name, text)
+  const proposal = approvedSubject(text)
+  if (proposal !== null) state.approved.add(proposal)
+}
+
 function loadProjectObjects(db: Db, objectsDir: string, project: string): void {
   const state = projectState(db, project)
   readdirSync(join(objectsDir, project))
     .filter((name) => HEX.test(name))
-    .forEach((name) => state.objects.set(name, readFileSync(join(objectsDir, project, name), 'utf8')))
+    .forEach((name) => storeObject(state, name, readFileSync(join(objectsDir, project, name), 'utf8')))
 }
 
 function loadObjects(db: Db): void {
@@ -207,10 +221,12 @@ function reply(response: ServerResponse, status: number, body: unknown): void {
 function parseCas(raw: unknown): CasRequest | null {
   try {
     const record = needObject(raw, 'cas body')
+    if (Object.hasOwn(record, 'decisions') && needStringArray(record, 'decisions').length === 0) return null
     return {
       expected: needNullableString(record, 'expected'),
       next: needString(record, 'next'),
       closure: needStringArray(record, 'closure'),
+      decisions: Object.hasOwn(record, 'decisions') ? needStringArray(record, 'decisions') : [],
     }
   } catch {
     return null
@@ -250,7 +266,9 @@ function isBranch(ref: string): boolean {
 }
 
 function absentObjects(state: ProjectState, request: CasRequest): string[] {
-  return [...new Set([request.next, ...request.closure])].filter((name) => !state.objects.has(name))
+  return [...new Set([request.next, ...request.closure, ...request.decisions])].filter(
+    (name) => !state.objects.has(name),
+  )
 }
 
 function isServerMerge(config: Config, ref: string, current: string | null): current is string {
@@ -309,6 +327,9 @@ function decide(req: Req, project: string, ref: string, request: CasRequest): De
   const current = currentOf(state, ref)
   const absent = absentObjects(state, request)
   if (absent.length > 0) return {status: 422, body: {missing: absent}}
+  const defect = decisionDefect(ref, request.next, request.decisions, (name) => state.objects.get(name))
+  if (defect !== null)
+    return {status: 422, body: {outcome: 'draft-not-syncable', names: [request.next], detail: defect}}
   if (isStale(req.config, current, request)) return staleDecision(req, project, ref, request)
   if (isNonFastForward(req.config, state, ref, request))
     return {status: 409, body: {current, reason: 'non-fast-forward'}}
@@ -355,7 +376,7 @@ async function handleMissing(req: Req, params: Params): Promise<void> {
   try {
     const names = needStringArray(needObject(body, 'missing body'), 'names')
     const state = projectState(req.db, params.project)
-    reply(req.response, 200, {missing: names.filter((name) => !state.objects.has(name))})
+    reply(req.response, 200, {v: 1, missing: names.filter((name) => !state.objects.has(name))})
   } catch (error) {
     reply(req.response, 400, {error: errorText(error)})
   }
@@ -367,14 +388,24 @@ function handleObjectGet(req: Req, params: Params): void {
   reply(req.response, 200, text)
 }
 
+function isDraft(state: ProjectState, name: string, text: string): boolean {
+  return parseEnvelope(text)?.kind === 'proposal' && !state.approved.has(name)
+}
+
 async function handleObjectPut(req: Req, params: Params): Promise<void> {
   const text = await readBody(req.request)
   if (sha256(text) !== params.name || parseEnvelope(text) === null) {
     return reply(req.response, 422, {error: 'name or envelope invalid'})
   }
+  const state = projectState(req.db, params.project)
+  if (isDraft(state, params.name, text)) {
+    return reply(req.response, 422, {outcome: 'draft-not-syncable', names: [params.name]})
+  }
+  const exists = state.objects.has(params.name)
   writeAtomic(join(req.db.dir, 'objects', params.project, params.name), text)
-  projectState(req.db, params.project).objects.set(params.name, text)
-  reply(req.response, 200, {name: params.name})
+  storeObject(state, params.name, text)
+  const kind = parseEnvelope(text)?.kind ?? ''
+  reply(req.response, exists ? 200 : 201, {v: 1, name: params.name, kind, stored: exists ? 'exists' : 'created'})
 }
 
 function handleRefs(req: Req, params: Params): void {
@@ -386,10 +417,19 @@ function handleRefGet(req: Req, params: Params): void {
   reply(req.response, 200, refBody(projectState(req.db, params.project), params.name))
 }
 
+function queryInt(req: Req, key: string, fallback: number): number {
+  const raw = req.url.searchParams.get(key)
+  const value = raw === null ? null : asNumber(Number(raw))
+  return value === null || !Number.isInteger(value) || value < 0 ? fallback : value
+}
+
 function handleEvents(req: Req, params: Params): void {
-  const after = asNumber(Number(req.url.searchParams.get('after') ?? '0')) ?? 0
-  const state = projectState(req.db, params.project)
-  reply(req.response, 200, {events: state.moves.filter((move) => move.version > after)})
+  const after = queryInt(req, 'after', 0)
+  const limit = Math.min(EVENT_LIMIT_MAX, Math.max(1, queryInt(req, 'limit', EVENT_LIMIT_MAX)))
+  const pending = projectState(req.db, params.project).moves.filter((move) => move.version > after)
+  const events = pending.slice(0, limit)
+  const last = events.at(-1)?.version ?? after
+  reply(req.response, 200, {v: 1, events, last, more: pending.length > events.length})
 }
 
 function handleHealth(req: Req): void {
@@ -416,6 +456,8 @@ function guarded(handler: Handler): Handler {
   return (req, params) =>
     req.db.down ? reply(req.response, 503, {error: 'database unavailable'}) : handler(req, params)
 }
+
+const EVENT_LIMIT_MAX = 1000
 
 type Route = {method: string; pattern: RegExp; handler: Handler}
 
