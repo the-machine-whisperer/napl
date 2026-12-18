@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/napl",
     "crates/napl-bench",
+    "crates/napl-redact",
     "crates/napl-store",
     "crates/napl-usage-proxy",
 ]

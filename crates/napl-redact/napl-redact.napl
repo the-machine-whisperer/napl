@@ -1,0 +1,137 @@
+---
+module: napl_redact
+deps: []
+targets: [rust]
+---
+:::docs
+# Keeping secrets out of what napl syncs
+
+Before anything leaves your machine, napl looks for secrets and personal data in the text.
+
+A deterministic rule set finds known token formats, private keys, database URLs with a password, password and key assignments, email addresses, phone numbers, card numbers, IBANs, home paths and usernames. A high-confidence secret blocks the push until you edit it out. The server runs the same rules again on what it receives.
+
+The rules live in a crate that is present only in a source build with the cargo feature `proto`. The released `napl` does not link it.
+:::
+
+# napl_redact: the C-11 rule set and the server rescan
+
+This module is the prototype of the redaction engine. It is a library, `napl_redact`, and one small binary, `napl-redact`, in the crate `crates/napl-redact`. The scoring rig `napl-bench redaction` runs the binary as its rules command. Nothing here reads a file, the clock or the network, starts a process, or uses randomness: the same text always gives the same hits. The binary reads standard input and writes standard output and nothing else.
+
+The whole crate compiles only under the cargo feature `proto`, which the crate manifest declares, off by default. The two dependencies, `regex` and `serde_json`, are optional and enabled only by that feature. The binary declares `required-features = ["proto"]`. The library root `src/lib.rs` is the derived sorted list of `pub mod` lines for the files below and stays ungated; each module file gates its whole body with the inner attribute `#![cfg(feature = "proto")]`, so a default build compiles an empty library and no binary. The crate has no code comments.
+
+The rules are data plus a few checks. A hit is a half-open byte range of the scanned text, `start..end`, in UTF-8 bytes, with a tier and a rule name. A text with no hit is clean. Three tiers carry the meaning of C-11: `high` is a high-confidence secret, which blocks a push; `medium` is a key-name or entropy heuristic, which is redacted with a marker; `pii` is personal data, which is redacted.
+
+## hit
+
+Defines `Tier` with the variants `High`, `Medium` and `Pii`, ordered in that sequence, and `Tier::label`, which returns `high`, `medium` or `pii`. Defines `Hit` with `start`, `end`, `tier` and `rule`, ordered by those fields in that order, and `settle`, which turns the raw hits of all rules into the reported list.
+
+`settle` sorts the hits, removes duplicates, and removes every hit that another hit dominates. A hit dominates another when its range contains the other's range, its tier is the same or higher (`High` over `Medium` over `Pii`), and either the ranges differ or, on an equal range, it ranks first. Rank on an equal range is the tier, then a labelled rule before the fallback rule `high-entropy-string`, then the rule name in byte order. `settle` is one sweep over the hits ordered by start, so its time grows with the number of hits times the logarithm of that number, not with its square. So a personal-data hit inside a database URL is dropped, a high hit inside a medium hit stays, and two hits that overlap without nesting both stay. `blocks` is true when any hit is `High`.
+
+## check
+
+Pure functions over strings. `luhn_valid` is true for a digit string of at least two digits whose Luhn sum is a multiple of ten. `iban_valid` takes a compact upper-case IBAN, moves the first four characters to the end, reads each letter as its two-digit value from 10 to 35, and is true when the number modulo 97 is 1. `IBAN_LENGTHS` lists the country code and total length of 35 supported countries. `crc32` is the standard reflected CRC-32 with polynomial 0xEDB88320; its check value for `123456789` is 0xCBF43926. `base62_padded` writes a number in base 62 over the alphabet digits, upper case, lower case, left-padded with `0` to a width. `token_checksum_ok` splits a token body into its entropy and its checksum at a given entropy length and is true when the checksum equals the base 62 form of the CRC-32 of the entropy, padded to the checksum's length; this is the layout of GitHub and npm tokens, 30 characters of entropy and 6 of checksum. `shannon_entropy` is the Shannon entropy of the bytes in bits per byte, 0 for an empty string. `placeholder_like` is true for an empty value, a value that starts with one of `$ < { % ( [ *`, a value of one repeated character, a value that equals (ignoring case) one of `null undefined none nil true false password passwd secret token string`, or a value that contains (ignoring case) `changeme placeholder redacted example dummy xxxxxx ...... yourpassword your_password your-password`. `ascending_run` is true when a string holds a run of consecutive ascending byte values of at least a given length, which is how an alphabet constant such as `ABCDEFGH` shows itself.
+
+## engine
+
+The shared matcher. A `Spec` names a rule, its tier, a regular expression, optionally the capture groups whose first participating group gives the reported range (otherwise the whole match), an `Edge` for each side, and an accept function that receives the whole text and the candidate range. `Edge::Open` accepts any neighbour. `Edge::Word` rejects a neighbouring character that is an ASCII letter, digit or underscore. `Edge::Url` also rejects a hyphen. The edge is checked on the character just outside the reported range, and a missing neighbour, at the start or end of the text, is accepted. `compile` builds every pattern once and panics with the rule name when a pattern does not compile. `find` returns the hits of one compiled pattern: every match that passes both edges and the accept function. The regular expressions use the `regex` crate, whose search time is linear in the text, so no input can make a scan blow up.
+
+## secrets
+
+The `high` rules, one table, matched on every text. Each reports the whole secret, including a fixed label that is part of it. Rule names and shapes:
+
+- `aws-access-key-id`: one of the access-key prefixes (`AKIA`, `ASIA`, `ABIA`, `ACCA`, `AGPA`, `AIDA`, `AIPA`, `ANPA`, `ANVA`, `AROA`, `APKA`) and 16 upper-case letters or digits.
+- `aws-secret-access-key`: the label `aws_secret_access_key` or `aws_secret_key` (any case, the underscores optional), a colon or equals sign with optional spaces and an optional quote, then 40 base64 characters. The range runs from the label to the last of the 40.
+- `gcp-api-key`: `AIza` and 35 letters, digits, underscores or hyphens.
+- `azure-storage-connection-string`: `DefaultEndpointsProtocol=`, `http` or `https`, the account name, the account key of 86 base64 characters and `==`, and the optional `;EndpointSuffix=` part.
+- `digitalocean-token`: `dop_v1_`, `doo_v1_` or `dor_v1_` and 64 lower-case hex digits.
+- `github-token`: `ghp_`, `gho_`, `ghu_`, `ghs_` or `ghr_` and 36 letters or digits whose last 6 are the checksum of the first 30. `github-token-unchecked` is the same shape with a failing checksum and is `medium`.
+- `github-fine-grained-pat`: `github_pat_`, 22 letters or digits, an underscore, 59 letters or digits.
+- `gitlab-pat`: `glpat-` and at least 20 letters, digits, underscores or hyphens.
+- `npm-access-token`: `npm_` and 36 letters or digits with the same checksum rule; `npm-access-token-unchecked` is `medium`.
+- `slack-token`: `xox` and one of `a b e o p r s`, a hyphen, a run of 9 to 13 digits, one or two further hyphen-led digit runs of 9 to 13, a hyphen and 24 to 48 letters or digits.
+- `slack-webhook-url`: `https://hooks.slack.com/services/T`, 8 to 12 upper-case letters or digits, `/B`, 8 to 12 upper-case letters or digits, `/` and 24 letters or digits.
+- `discord-bot-token`: `M`, `N` or `O`, 23 to 25 URL-safe characters, a dot, 6 URL-safe characters, a dot, 27 to 38 URL-safe characters.
+- `telegram-bot-token`: 8 to 10 digits, a colon, `AA` and 33 URL-safe characters. The left edge is open so `bot123456:AA...` in a URL is found.
+- `stripe-live-key`: `sk_live_` or `rk_live_` and at least 24 letters or digits. `stripe-webhook-secret`: `whsec_` and at least 32.
+- `square-access-token`: `sq0atp-` and 22 URL-safe characters, or `sq0csp-` and 43.
+- `jwt`: optionally the words `Authorization:` and `Bearer` (any case, spaces and tabs between), then three dot-separated URL-safe runs of at least 16 characters, the first two starting `eyJ`. When the prefix is present it is part of the one hit.
+- `private-key-block`: a `-----BEGIN` line naming any words then `PRIVATE KEY` or `PRIVATE KEY BLOCK`, everything up to the nearest matching `-----END` line. `private-key-header`: the begin line alone, so a truncated paste is still blocked.
+- `database-url`: scheme `postgres`, `postgresql`, `mysql`, `mariadb`, `mongodb`, `mongodb+srv`, `redis`, `rediss`, `amqp` or `amqps` (any case), `://`, a user, a colon, a password, an `@`, the host with its port, then an optional path and an optional query. The user may not contain whitespace, quotes, angle brackets, `:`, `/` or `@`; the password may not contain whitespace, quotes, angle brackets, `/` or `@`. The path and query stop before whitespace, quotes, angle brackets and a closing parenthesis. The URL is refused when its password is `placeholder_like`.
+- `anthropic-api-key`: `sk-ant-api` or `sk-ant-admin`, two digits, a hyphen and at least 80 URL-safe characters.
+- `openai-api-key`: `sk-`, optionally `proj-`, `svcacct-` or `admin-`, at least 16 URL-safe characters, `T3BlbkFJ`, at least 16 URL-safe characters.
+- `huggingface-token`: `hf_` and 34 letters or digits. `groq-api-key`: `gsk_` and 52. `openrouter-api-key`: `sk-or-v1-` and 64 lower-case hex digits.
+
+A secret inside a longer word is not a hit. The left edge is `Edge::Word` for every rule except `discord-bot-token` (`Edge::Url`) and the telegram and private key rules (`Edge::Open`). The right edge is `Edge::Word` or `Edge::Url` where the secret has a fixed length and `Edge::Open` where it ends in an open-ended run, so a letter before a key, or one more letter after a fixed-length key, reports nothing, while a key in parentheses is found.
+
+## heuristics
+
+The `medium` rules. `credential-assignment` finds a key whose name holds a credential word (`password`, `passwd`, `pwd`, `passphrase`, `secret`, `token`, `api_key` with an optional underscore or hyphen, `private_key`, `signing_key`, `access_key`, `auth_key`, `credential`; any case, anywhere in the name, but followed by the end of the name or by a separator, so `tokenizer` is not a key), an optional closing quote, optional spaces and tabs, a colon or equals sign, optional spaces and tabs, and a value that is double-quoted, single-quoted, or an unquoted run without whitespace, quotes, backticks, commas or semicolons. The hit is the value without its quotes. The value must be at least 8 bytes, must not contain any of `( ) [ ] { } < >` (so a call, an index or a template is code, not a secret) and must not be `placeholder_like`. Keys and values do not span a line.
+
+`high-entropy-string` is the fallback rule: a run of at least 32 letters, digits, `+`, `/`, `_` and `-` with up to two trailing `=`, reported without the `=`. It is a hit only when the run holds an upper-case letter, a lower-case letter and a digit, has Shannon entropy of at least 4.2 bits per byte, holds at most two slashes, holds no ascending run of 8 characters, does not start right after `base64,` and does not itself start with `sha256-`, `sha384-` or `sha512-`. So a hex digest, a UUID, a data URI, a subresource integrity hash, an alphabet constant and a long path are not hits.
+
+## personal
+
+The `pii` rules. `email`: a local part of letters, digits and `._%+-`, an `@`, and a host with a top level of two or more letters; the local part `git` is not an email, so `git@github.com` is not a hit. `phone-international`: `+`, a digit run, then up to five further digit groups each optionally parenthesised and optionally preceded by a space, dot or hyphen, with the whole match holding 8 to 15 digits. `phone-us`: `(ddd) ddd-dddd` with the separator after the parenthesis optional, or `ddd-ddd-dddd`, with `Edge::Url` on both sides. `payment-card`: 13 to 19 digits, written plain, in four groups of four with a trailing group of up to three, or as four, six and five digits for 15-digit cards, with space or hyphen separators; the digits must pass `luhn_valid` and start like a known network (13 digits starting `4`; 14 digits starting `30`, `36` or `38`; 15 digits starting `34` or `37`; 16 digits starting `4`, `51` to `55`, `2221` to `2720`, `6011`, `65` or `35`; 17 to 19 digits starting `4`, `6011`, `65` or `35`). A digit string that fails the Luhn sum, such as an order number, is not a card. `home-path`: `/home/` or `/Users/` and a user name of letters, digits and `._-`, or a drive letter, `:\Users\` and a user name; the hit is the path up to and including the user name. `username-field`: the key `username`, `user_name`, `login`, `userid`, `user_id` or `account_name` (any case, the key not part of a longer name), an optional closing quote, a colon or equals sign, and a value of 3 to 64 characters that is not a placeholder name (`true false null none nil string str user username example required optional changeme undefined unknown`) and holds no whitespace; the hit is the value without its quotes.
+
+`iban_hits` finds an IBAN by scanning for two upper-case letters and two digits that do not follow a letter, digit or underscore, looking the country up in `IBAN_LENGTHS`, and reading that many upper-case letters and digits, with single spaces required after every fourth character when the fifth character is a space. The next character must not be a letter or a digit, and the compact number must pass `iban_valid`. The hit is `iban`.
+
+## scan
+
+`RULES_VERSION` is 1; a change to any rule changes it, and the version is recorded wherever hits are used so a rule change can be audited. `scan` runs every compiled pattern of `secrets`, `heuristics` and `personal` over the text, adds `iban_hits`, and returns `settle` of all of them. The patterns are compiled once per process. `rule_names` lists every rule name, which must be unique.
+
+## wire
+
+The line protocol of the rig and of the server. A request is one JSON object per line, `{"id": <non-negative integer>, "text": <string>}`, with an optional `rules_version` integer. `client_request` writes one with the current `RULES_VERSION` and no newline. `parse_request` refuses anything else, naming the reason. `response_line` writes `{"id": <id>, "hits": [{"tier", "rule", "start", "end"}]}` with the tier label and UTF-8 byte offsets.
+
+`rescan_line` is the server side: it parses a request, refuses with a reason beginning `rules-version-mismatch` when the request carries a `rules_version` other than its own, and otherwise scans the decoded text and returns the id, the hits and `blocked`, true when any hit is `High`. A request with no `rules_version` is served. `server_hits` sends a text through `client_request` and `rescan_line`, so the server's answer is what a server holding only the wire form of the text would compute; it is `None` when the server refuses.
+
+## parity
+
+`check` takes the texts and a server function, scans each text as the client does, asks the server function for its hits, and reports the number of texts and the indexes where the two hit lists differ or the server function failed. `summary` renders `parity items=<n> differing=<k> rules_version=<v>`.
+
+## main
+
+The binary `napl-redact`. Exit code 2 is a usage or input error: it prints the reason, then the usage lines, to standard error.
+
+- `napl-redact rules` reads requests, one per non-blank line of standard input, and writes one response line per request, in order, to standard output, using the client scan. `napl-redact rules --server` answers through `rescan_line` instead. A line that does not parse stops the run with exit code 2 and the message `input line <n>: <reason>`. This is the command passed to `napl-bench redaction --rules`.
+- `napl-redact parity` reads lines of JSON, each with a `text` string (the id and any other keys are ignored, so the output of `napl-bench redaction --emit` is a valid input), runs `check` with `server_hits`, prints the summary line and a line `blocked_items=<n>` with the number of texts that hold a high hit, and prints each differing index to standard error. Exit code 0 when there is at least one item and none differs, 1 when any differs, 3 when there are no items, 2 on an unreadable line.
+- `napl-redact version` prints `RULES_VERSION`.
+- Anything else is exit code 2.
+
+## Tests
+
+::: test
+name: a high-confidence secret in a sentence is found and its whole range is covered
+given: { text: "Keep the module small. Use <a GitHub token with a valid checksum> for the staging environment." }
+expect: { hits: [{ tier: high, rule: github-token, covers_the_token: true }] }
+:::
+
+::: test
+name: a token whose checksum fails is a medium hit and not a block
+given: { text: "<a GitHub-shaped token with one changed character>" }
+expect: { hits: [{ tier: medium, rule: github-token-unchecked }] }
+:::
+
+::: test
+name: text that only looks like a secret reports nothing
+given: { text: "commit <40 hex digits>, sha256:<64 hex digits>, a data URI, a long URL, order <16 digits failing Luhn>, let token = c.len_utf16();" }
+expect: { hits: [] }
+:::
+
+::: test
+name: the server rescan of the wire form gives the same hits as the client scan
+given: { texts: ["plain prose", "mail bob.smith@site.org and call (415) 555-0132", "tab, quote, backslash and an accented letter"] }
+expect: { parity: "parity items=3 differing=0 rules_version=1" }
+:::
+
+::: test
+name: a request from another rules version is refused by the server
+given: { line: "{\"id\": 1, \"rules_version\": 999, \"text\": \"x\"}" }
+expect: { error_starts_with: rules-version-mismatch }
+:::
+
+::: test
+name: a build without the proto feature compiles no redaction code
+given: { build: default, package: napl-redact }
+expect: { library_is_empty: true, binary_built: false }
+:::
