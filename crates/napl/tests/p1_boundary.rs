@@ -5,21 +5,24 @@
 //! provider credential variable, (ii) the normal dependency tree, for the host
 //! and for every target, holds no outbound HTTP client or TLS crate, (iii)
 //! every spawn site is in a `cfg(feature = "agent")` item of `agent.rs` and
-//! nothing else spawns, (iv) the bytes of the binary this test builds without
-//! `--features agent` hold no provider endpoint or credential name, its
-//! `--help` lists no `agent` command, and `agent` is no default feature of
-//! `napl`. A crate on `p1-exempt.txt` is exempt from the source scan only,
-//! never from being linked into `napl`. The scan is of names that are calls or
-//! credentials, never of the word "claude": names that are data stay legal
-//! through `p1-allow.txt`.
+//! nothing else spawns (not through `std`, `libc`, `nix`, `rustix`, a raw
+//! `syscall`, a file that `#[path]` or `include!` pulls in even from inside a
+//! macro, a Cargo target outside `src`, or a path dependency crate), (iv) the
+//! bytes of the binary this test builds without `--features agent` hold no
+//! provider endpoint or credential name, its `--help` lists no `agent`
+//! command, and `agent` is no default feature of `napl`. A crate on
+//! `p1-exempt.txt` is exempt from the source scan only, never from being
+//! linked into `napl`. The scan is of names that are calls or credentials,
+//! never of the word "claude": names that are data stay legal through
+//! `p1-allow.txt`.
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use tree_sitter::{Node, Parser};
+use tree_sitter::{Node, Parser, Tree};
 
 const NAPL_BINARY: &str = env!("CARGO_BIN_EXE_napl");
 const SCRATCH_DIR: &str = env!("CARGO_TARGET_TMPDIR");
@@ -118,13 +121,42 @@ const SPAWN_FUNCTIONS: &[&str] = &[
 
 const SPAWN_FUNCTION_PREFIXES: &[&str] = &["ShellExecute"];
 
-const LIBC_ONLY_FUNCTIONS: &[&str] = &["system", "fork", "clone"];
+const LIBC_ONLY_FUNCTIONS: &[&str] = &["system", "fork", "clone", "syscall", "daemon"];
+
+const WRAPPER_CRATES: &[&str] = &["nix", "rustix"];
+
+const WRAPPER_MODULES: &[&str] = &["unistd", "runtime", "pty", "sched"];
+
+const WRAPPER_SPAWN_NAMES: &[&str] = &[
+    "fork",
+    "daemon",
+    "clone",
+    "kernel_fork",
+    "execveat",
+    "spawn",
+];
 
 const SPAWN_CRATES: &[&str] = &["async-process", "duct", "subprocess", "command-group"];
+
+const SHIPPED_TARGET_KINDS: &[&str] = &[
+    "lib",
+    "rlib",
+    "dylib",
+    "cdylib",
+    "staticlib",
+    "proc-macro",
+    "bin",
+];
 
 struct Member {
     name: String,
     dir: PathBuf,
+}
+
+struct LocalPackage {
+    name: String,
+    dir: PathBuf,
+    sources: Vec<PathBuf>,
 }
 
 struct Allowed {
@@ -152,6 +184,11 @@ struct SpawnSite {
     line: usize,
     spelling: String,
     gated: bool,
+}
+
+struct Link {
+    line: usize,
+    target: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -276,7 +313,159 @@ fn shipped_sources(root: &Path) -> Vec<PathBuf> {
     {
         collect_rust_files(&member.dir.join("src"), &mut files);
     }
+    let reached = crate_names(normal_tree(true));
+    for package in local_packages() {
+        let member = shipped.contains(&package.name);
+        let linked = reached.contains(&package.name) && !exempt.contains(&package.name);
+        if member || linked {
+            for file in package_files(package, !member) {
+                if !files.contains(&file) {
+                    files.push(file);
+                }
+            }
+        }
+    }
+    linked_sources(root, files)
+}
+
+fn package_files(package: &LocalPackage, scan_src_dir: bool) -> Vec<PathBuf> {
+    let source_dir = package.dir.join("src");
+    let mut files = Vec::new();
+    if scan_src_dir {
+        collect_rust_files(&source_dir, &mut files);
+    }
+    files.extend(
+        package
+            .sources
+            .iter()
+            .filter(|source| !source.starts_with(&source_dir))
+            .cloned(),
+    );
     files
+}
+
+fn parse_local_packages(metadata: &str) -> Vec<LocalPackage> {
+    let document: serde_json::Value =
+        serde_json::from_str(metadata).expect("cargo metadata prints one JSON document");
+    document["packages"]
+        .as_array()
+        .expect("the metadata lists packages")
+        .iter()
+        .filter(|package| package["source"].is_null())
+        .map(|package| {
+            let manifest = package["manifest_path"]
+                .as_str()
+                .expect("a package names its manifest");
+            LocalPackage {
+                name: package["name"]
+                    .as_str()
+                    .expect("a package has a name")
+                    .to_string(),
+                dir: Path::new(manifest)
+                    .parent()
+                    .expect("a manifest has a directory")
+                    .to_path_buf(),
+                sources: package["targets"]
+                    .as_array()
+                    .expect("a package lists targets")
+                    .iter()
+                    .filter(|target| {
+                        target["kind"].as_array().is_some_and(|kinds| {
+                            kinds.iter().any(|kind| {
+                                kind.as_str()
+                                    .is_some_and(|kind| SHIPPED_TARGET_KINDS.contains(&kind))
+                            })
+                        })
+                    })
+                    .filter_map(|target| target["src_path"].as_str().map(PathBuf::from))
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+fn run_cargo_metadata(root: &Path) -> Vec<LocalPackage> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(cargo)
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--locked",
+            "--manifest-path",
+        ])
+        .arg(root.join("Cargo.toml"))
+        .output()
+        .expect("cargo metadata runs");
+    assert!(
+        output.status.success(),
+        "cargo metadata failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    parse_local_packages(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn local_packages() -> &'static [LocalPackage] {
+    static PACKAGES: OnceLock<Vec<LocalPackage>> = OnceLock::new();
+    PACKAGES.get_or_init(|| run_cargo_metadata(&workspace_root()))
+}
+
+fn clean(path: &Path) -> PathBuf {
+    let mut parts: Vec<Component> = Vec::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if matches!(parts.last(), Some(Component::Normal(_))) => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.iter().collect()
+}
+
+fn linked_sources(root: &Path, files: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut all = files;
+    let mut next = 0;
+    while next < all.len() {
+        let file = all[next].clone();
+        next += 1;
+        for target in link_targets(root, &file) {
+            if !all.contains(&target) {
+                all.push(target);
+            }
+        }
+    }
+    all
+}
+
+fn link_targets(root: &Path, file: &Path) -> Vec<PathBuf> {
+    let path = relative(root, file);
+    let links =
+        links_in(&read_text(file)).unwrap_or_else(|error| panic!("P1 scope: {path}: {error}"));
+    links
+        .into_iter()
+        .map(|link| {
+            let name = link.target.unwrap_or_else(|| {
+                panic!(
+                    "P1 scope: {path}:{} pulls in a file by a path the scan cannot read, so the scan of the shipped source cannot be trusted",
+                    link.line
+                )
+            });
+            let target = clean(
+                &file
+                    .parent()
+                    .expect("a source file has a directory")
+                    .join(&name),
+            );
+            assert!(
+                target.is_file(),
+                "P1 scope: {path}:{} pulls in {name}, which is not a file",
+                link.line
+            );
+            target
+        })
+        .collect()
 }
 
 fn collect_rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -613,11 +802,11 @@ fn is_gated(node: Node, root: Node, source: &[u8]) -> bool {
 fn collect_tokens<'tree>(node: Node<'tree>, out: &mut Vec<Node<'tree>>) {
     if matches!(
         node.kind(),
-        "line_comment" | "block_comment" | "string_literal" | "raw_string_literal" | "char_literal"
+        "line_comment" | "block_comment" | "char_literal"
     ) {
         return;
     }
-    if node.child_count() == 0 {
+    if node.child_count() == 0 || matches!(node.kind(), "string_literal" | "raw_string_literal") {
         out.push(node);
         return;
     }
@@ -628,9 +817,13 @@ fn collect_tokens<'tree>(node: Node<'tree>, out: &mut Vec<Node<'tree>>) {
 }
 
 fn token_text<'a>(token: Option<&Node>, source: &'a [u8]) -> &'a str {
-    token
+    let text = token
         .and_then(|node| node.utf8_text(source).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    match text.strip_prefix("r#") {
+        Some(name) if !name.starts_with(['"', '#']) => name,
+        _ => text,
+    }
 }
 
 fn group_spelling(
@@ -680,6 +873,99 @@ fn spawn_crate_path(name: &str, previous: &str, following: &str) -> bool {
         && (previous == "crate" || following == "::" || following == "as")
 }
 
+fn path_tail<'a>(tokens: &[Node], start: usize, source: &'a [u8]) -> Vec<&'a str> {
+    let mut tail: Vec<&str> = Vec::new();
+    let mut depth = 0usize;
+    for token in &tokens[start..] {
+        let text = token_text(Some(token), source);
+        let word = text
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_alphanumeric() || ch == '_');
+        match text {
+            "{" if depth > 0 || tail.last() == Some(&"::") => depth += 1,
+            "}" if depth > 0 => depth -= 1,
+            "::" | "*" => {}
+            _ if word || depth > 0 => {}
+            _ => break,
+        }
+        tail.push(text);
+    }
+    tail
+}
+
+fn group_has_self(rest: &[&str]) -> bool {
+    let mut depth = 0usize;
+    for text in rest {
+        match *text {
+            "{" => depth += 1,
+            "}" if depth == 0 => return false,
+            "}" => depth -= 1,
+            "self" if depth == 0 => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn imported_wrapper_module<'a>(tail: &[&'a str]) -> Option<&'a str> {
+    tail.iter().enumerate().find_map(|(position, name)| {
+        if !WRAPPER_MODULES.contains(name) {
+            return None;
+        }
+        let imported = match tail.get(position + 1).copied() {
+            None | Some("as" | "," | "}") => true,
+            Some("::") => match tail.get(position + 2).copied() {
+                Some("*") => true,
+                Some("{") => group_has_self(&tail[position + 3..]),
+                _ => false,
+            },
+            _ => false,
+        };
+        imported.then_some(*name)
+    })
+}
+
+fn wrapper_spelling(tokens: &[Node], index: usize, source: &[u8], wrapper: &str) -> Option<String> {
+    let tail = path_tail(tokens, index + 1, source);
+    if tail.get(1) == Some(&"*") {
+        return Some(format!("{wrapper}::*"));
+    }
+    tail.iter()
+        .find(|name| WRAPPER_SPAWN_NAMES.contains(name))
+        .copied()
+        .or_else(|| imported_wrapper_module(&tail))
+        .map(|name| format!("{wrapper}::{name}"))
+        .or_else(|| {
+            if tail.get(1) == Some(&"{") {
+                group_spelling(tokens, index + 2, source, wrapper, &[])
+            } else {
+                None
+            }
+        })
+}
+
+fn string_value(literal: &str) -> Option<&str> {
+    let (quoted, raw) = match literal.strip_prefix('r') {
+        Some(rest) => (rest.trim_matches('#'), true),
+        None => (literal, false),
+    };
+    let inner = quoted.strip_prefix('"')?.strip_suffix('"')?;
+    (raw || !inner.contains('\\')).then_some(inner)
+}
+
+fn link_name_spelling(value: Option<&Node>, source: &[u8]) -> Option<String> {
+    let literal =
+        value.filter(|node| matches!(node.kind(), "string_literal" | "raw_string_literal"))?;
+    match string_value(token_text(Some(literal), source)) {
+        Some(name) if LIBC_ONLY_FUNCTIONS.contains(&name) || spawn_function_name(name) => {
+            Some(format!("link_name {name}"))
+        }
+        Some(_) => None,
+        None => Some("link_name unreadable".to_string()),
+    }
+}
+
 fn spawn_function_name(name: &str) -> bool {
     SPAWN_FUNCTIONS.contains(&name)
         || SPAWN_FUNCTION_PREFIXES
@@ -712,6 +998,15 @@ fn spawn_spelling(tokens: &[Node], index: usize, source: &[u8]) -> Option<String
         "libc" if at(1) == "::" && at(2) == "{" => {
             group_spelling(tokens, index + 2, source, "libc", LIBC_ONLY_FUNCTIONS)
         }
+        "link_name" if matches!(previous, "[" | ",") && at(1) == "=" => {
+            link_name_spelling(tokens.get(index + 2), source)
+        }
+        wrapper if WRAPPER_CRATES.contains(&wrapper) && previous != "." && at(1) == "as" => {
+            Some(format!("{wrapper} as {}", at(2)))
+        }
+        wrapper if WRAPPER_CRATES.contains(&wrapper) && previous != "." && at(1) == "::" => {
+            wrapper_spelling(tokens, index, source, wrapper)
+        }
         name if spawn_crate_path(name, previous, at(1)) => Some(format!("{name} crate")),
         name if previous != "." && spawn_function_name(name) => Some(name.to_string()),
         name if previous == "fn"
@@ -724,7 +1019,7 @@ fn spawn_spelling(tokens: &[Node], index: usize, source: &[u8]) -> Option<String
     }
 }
 
-fn spawn_sites(source: &str) -> Result<Vec<SpawnSite>, String> {
+fn parse_source(source: &str) -> Result<Tree, String> {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_rust::LANGUAGE.into())
@@ -732,12 +1027,124 @@ fn spawn_sites(source: &str) -> Result<Vec<SpawnSite>, String> {
     let tree = parser
         .parse(source, None)
         .ok_or_else(|| "the parser returned no tree".to_string())?;
-    let root = tree.root_node();
-    if root.has_error() {
+    if tree.root_node().has_error() {
         return Err(
             "the source does not parse cleanly, so no spawn scan can be trusted".to_string(),
         );
     }
+    Ok(tree)
+}
+
+fn literal_text(node: Node, source: &[u8]) -> Option<String> {
+    let text = node.utf8_text(source).ok()?;
+    let inner = text.strip_prefix('"')?.strip_suffix('"')?;
+    (!inner.contains('\\')).then(|| inner.to_string())
+}
+
+fn is_open(text: &str) -> bool {
+    matches!(text, "(" | "[" | "{")
+}
+
+fn is_close(text: &str) -> bool {
+    matches!(text, ")" | "]" | "}")
+}
+
+fn group_end(tokens: &[Node], open: usize, source: &[u8]) -> usize {
+    let mut depth = 0usize;
+    for (offset, token) in tokens[open..].iter().enumerate() {
+        let text = token_text(Some(token), source);
+        if is_open(text) {
+            depth += 1;
+        } else if is_close(text) {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return open + offset;
+            }
+        }
+    }
+    tokens.len()
+}
+
+fn include_aliases<'a>(tokens: &[Node], source: &'a [u8]) -> Vec<&'a str> {
+    tokens
+        .windows(3)
+        .filter(|window| {
+            token_text(Some(&window[0]), source) == "include"
+                && token_text(Some(&window[1]), source) == "as"
+        })
+        .map(|window| token_text(Some(&window[2]), source))
+        .filter(|alias| *alias != "_")
+        .collect()
+}
+
+fn include_target(tokens: &[Node], open: usize, source: &[u8]) -> Option<String> {
+    let end = group_end(tokens, open, source);
+    let literal = match &tokens[open + 1..end] {
+        [only] => only,
+        [only, comma] if token_text(Some(comma), source) == "," => only,
+        _ => return None,
+    };
+    literal_text(*literal, source)
+}
+
+fn names_path_attribute(tokens: &[Node], index: usize, open: Option<usize>, source: &[u8]) -> bool {
+    let Some(open) = open else {
+        return false;
+    };
+    let text = |position: Option<usize>| token_text(position.and_then(|at| tokens.get(at)), source);
+    match text(Some(open)) {
+        "[" => {
+            index == open + 1
+                && (text(open.checked_sub(1)) == "#"
+                    || (text(open.checked_sub(1)) == "!" && text(open.checked_sub(2)) == "#"))
+        }
+        "(" => text(open.checked_sub(1)) == "cfg_attr" && text(index.checked_sub(1)) == ",",
+        _ => false,
+    }
+}
+
+fn links_in(source: &str) -> Result<Vec<Link>, String> {
+    let tree = parse_source(source)?;
+    let bytes = source.as_bytes();
+    let mut tokens = Vec::new();
+    collect_tokens(tree.root_node(), &mut tokens);
+    let aliases = include_aliases(&tokens, bytes);
+    let mut open: Vec<usize> = Vec::new();
+    let mut links = Vec::new();
+    for index in 0..tokens.len() {
+        let text = |offset: usize| token_text(tokens.get(index + offset), bytes);
+        let line = tokens[index].start_position().row + 1;
+        let name = text(0);
+        if is_open(name) {
+            open.push(index);
+        } else if is_close(name) {
+            open.pop();
+        } else if (name == "include" || aliases.contains(&name))
+            && text(1) == "!"
+            && is_open(text(2))
+        {
+            links.push(Link {
+                line,
+                target: include_target(&tokens, index + 2, bytes),
+            });
+        } else if name == "path"
+            && text(1) == "="
+            && names_path_attribute(&tokens, index, open.last().copied(), bytes)
+        {
+            links.push(Link {
+                line,
+                target: tokens
+                    .get(index + 2)
+                    .and_then(|value| literal_text(*value, bytes)),
+            });
+        }
+    }
+    Ok(links)
+}
+
+fn spawn_sites(source: &str) -> Result<Vec<SpawnSite>, String> {
+    let tree = parse_source(source)?;
+    let root = tree.root_node();
     let bytes = source.as_bytes();
     let mut tokens = Vec::new();
     collect_tokens(root, &mut tokens);
@@ -1240,7 +1647,7 @@ fn p1_spawn_scan_names_the_exec_spawn_and_fork_families_and_their_declarations()
             "{name} declared by hand and called"
         );
     }
-    for name in ["system", "fork", "clone"] {
+    for name in ["system", "fork", "clone", "syscall", "daemon"] {
         assert_eq!(
             spellings_of(&format!("fn run() {{ unsafe {{ libc::{name}(a); }} }}\n")),
             vec![format!("libc::{name}")],
@@ -1278,7 +1685,7 @@ fn p1_spawn_scan_names_the_exec_spawn_and_fork_families_and_their_declarations()
     );
     assert_eq!(
         spellings_of("fn run() { unsafe { libc::syscall(libc::SYS_execve, a, b, c); } }\n"),
-        vec!["SYS_execve".to_string()]
+        vec!["libc::syscall".to_string(), "SYS_execve".to_string()]
     );
 }
 
@@ -1394,4 +1801,500 @@ fn p1_spawn_scan_ignores_lookalikes_comments_and_strings() {
 #[test]
 fn p1_spawn_scan_refuses_a_source_it_cannot_parse() {
     assert!(spawn_sites("fn broken( {").is_err());
+}
+
+#[test]
+fn p1_spawn_scan_names_a_hand_declared_syscall_with_raw_numbers() {
+    assert_eq!(
+        spellings_of(
+            "extern \"C\" { fn syscall(number: i64, ...) -> i64; }\nfn run() { unsafe { syscall(59, 0, 0, 0); } }\n"
+        ),
+        vec!["extern fn syscall".to_string()]
+    );
+    assert_eq!(
+        spellings_of("fn run() { unsafe { libc::syscall(59, a, b, c); } }\n"),
+        vec!["libc::syscall".to_string()]
+    );
+    assert_eq!(
+        spellings_of("use libc::syscall;\n"),
+        vec!["libc::syscall".to_string()]
+    );
+    assert!(spellings_of("fn run(syscall: u8) -> u8 { syscall + 1 }\n").is_empty());
+    assert!(spellings_of("fn run(t: Trace) { t.syscall(59); }\n").is_empty());
+}
+
+#[test]
+fn p1_spawn_scan_names_the_nix_and_rustix_wrappers_and_their_aliases() {
+    for (source, spellings) in [
+        (
+            "fn run() { let _ = unsafe { nix::unistd::fork() }; }\n",
+            vec!["nix::fork"],
+        ),
+        (
+            "fn run() { let _ = nix::unistd::execvp(a, b); }\n",
+            vec!["execvp"],
+        ),
+        (
+            "fn run() { let _ = nix::pty::forkpty(None, None); }\n",
+            vec!["forkpty"],
+        ),
+        (
+            "use nix::spawn::posix_spawn;\n",
+            vec!["nix::spawn", "posix_spawn"],
+        ),
+        ("use nix::sched::clone;\n", vec!["nix::clone"]),
+        ("use nix::unistd::{close, fork, Pid};\n", vec!["nix::fork"]),
+        (
+            "use nix::{sys::wait::waitpid, unistd::execve};\n",
+            vec!["execve"],
+        ),
+        ("use ::nix::unistd::daemon;\n", vec!["nix::daemon"]),
+        ("use nix::unistd;\n", vec!["nix::unistd"]),
+        ("use nix::unistd as u;\n", vec!["nix::unistd"]),
+        ("use nix::unistd::{self, Pid};\n", vec!["nix::unistd"]),
+        ("use nix::unistd::*;\n", vec!["nix::unistd"]),
+        ("use nix::{sys::stat, unistd};\n", vec!["nix::unistd"]),
+        ("use nix::*;\n", vec!["nix::*"]),
+        ("use nix as n;\n", vec!["nix as n"]),
+        ("extern crate nix as n;\n", vec!["nix as n"]),
+        (
+            "fn run() { let _ = unsafe { rustix::runtime::kernel_fork() }; }\n",
+            vec!["rustix::kernel_fork"],
+        ),
+        (
+            "fn run() { let _ = unsafe { rustix::runtime::execve(a, b, c) }; }\n",
+            vec!["execve"],
+        ),
+        (
+            "use rustix::runtime::{execveat, tkill};\n",
+            vec!["rustix::execveat"],
+        ),
+        ("use rustix::runtime;\n", vec!["rustix::runtime"]),
+        ("use rustix as r;\n", vec!["rustix as r"]),
+    ] {
+        assert_eq!(spellings_of(source), spellings, "{source}");
+    }
+}
+
+#[test]
+fn p1_spawn_scan_passes_nix_and_rustix_paths_that_do_not_spawn() {
+    for source in [
+        "fn run() { let _ = nix::unistd::getpid(); }\n",
+        "use nix::unistd::{getuid, Pid};\n",
+        "use nix::sys::signal::{kill, Signal};\n",
+        "use nix::errno::Errno;\n",
+        "use nix::sys::{stat, wait};\n",
+        "fn run() { let _ = rustix::fs::open(a, b, c); }\n",
+        "fn run() { let _ = rustix::process::getpid(); }\n",
+        "use rustix::runtime::tkill;\n",
+        "use rustix::io;\n",
+        "fn run(nix: u8) -> u8 { nix + 1 }\n",
+        "fn run(r: Repo) { let _ = r.fork(); let _ = r.nix; }\n",
+    ] {
+        assert!(spellings_of(source).is_empty(), "{source}");
+    }
+}
+
+fn link_targets_of(source: &str) -> Vec<(usize, Option<String>)> {
+    links_in(source)
+        .expect("the planted source parses")
+        .into_iter()
+        .map(|link| (link.line, link.target))
+        .collect()
+}
+
+#[test]
+fn p1_link_scan_reads_path_attributes_and_include_macros() {
+    assert_eq!(
+        link_targets_of("#[path = \"../extra/spawn.rs\"]\nmod spawn;\n"),
+        vec![(1, Some("../extra/spawn.rs".to_string()))]
+    );
+    assert_eq!(
+        link_targets_of("fn run() {}\n#[cfg_attr(unix, path = \"unix.rs\")]\nmod sys;\n"),
+        vec![(2, Some("unix.rs".to_string()))]
+    );
+    assert_eq!(
+        link_targets_of("#![path = \"inner.rs\"]\n"),
+        vec![(1, Some("inner.rs".to_string()))]
+    );
+    assert_eq!(
+        link_targets_of("include!(\"../extra/inc.rs\");\n"),
+        vec![(1, Some("../extra/inc.rs".to_string()))]
+    );
+    assert_eq!(
+        link_targets_of("fn run() { core::include!(\"x.rs\"); }\n"),
+        vec![(1, Some("x.rs".to_string()))]
+    );
+    assert_eq!(
+        link_targets_of("include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\n"),
+        vec![(1, None)]
+    );
+    assert_eq!(
+        link_targets_of("#[path = r\"raw.rs\"]\nmod raw;\n"),
+        vec![(1, None)]
+    );
+    assert!(link_targets_of(
+        "#[doc = \"path = x.rs\"]\nfn f() {}\nconst P: &str = include_str!(\"data.txt\");\nmod ordinary;\n"
+    )
+    .is_empty());
+    assert!(link_targets_of(
+        "#[utoipa::path(get, path = \"/q\")]\nfn q() {}\n#[cfg_attr(unix, utoipa::path(get, path = \"/r\"))]\nfn r() {}\n"
+    )
+    .is_empty());
+}
+
+#[test]
+fn p1_spawn_scan_names_a_self_alias_of_nix_and_rustix() {
+    for (source, spellings) in [
+        ("use nix::{self as n};\n", vec!["nix::{self as ..}"]),
+        ("use ::nix::{self as n};\n", vec!["nix::{self as ..}"]),
+        (
+            "use nix::{sys::stat, self as n};\n",
+            vec!["nix::{self as ..}"],
+        ),
+        ("use rustix::{self as rx};\n", vec!["rustix::{self as ..}"]),
+        (
+            "use ::rustix::{self as rx, io};\n",
+            vec!["rustix::{self as ..}"],
+        ),
+    ] {
+        assert_eq!(spellings_of(source), spellings, "{source}");
+    }
+    for source in [
+        "use nix::{self};\n",
+        "use nix::{self, sys::stat};\n",
+        "use nix::{sys::stat as s, errno::Errno};\n",
+        "use rustix::{io, fs};\n",
+    ] {
+        assert!(spellings_of(source).is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn p1_spawn_scan_reads_through_raw_identifiers() {
+    for (source, spellings) in [
+        (
+            "fn run() { let _ = unsafe { nix::unistd::r#fork() }; }\n",
+            vec!["nix::fork"],
+        ),
+        (
+            "fn run() { let _ = unsafe { rustix::runtime::r#fork() }; }\n",
+            vec!["rustix::fork"],
+        ),
+        (
+            "fn run() { unsafe { libc::r#syscall(59, a, b, c); } }\n",
+            vec!["libc::syscall"],
+        ),
+        ("fn run() { unsafe { libc::r#fork(); } }\n", vec!["libc::fork"]),
+        (
+            "fn run() { unsafe { libc::r#execve(a, b, c); } }\n",
+            vec!["execve"],
+        ),
+        (
+            "extern \"C\" { fn r#syscall(n: i64, ...) -> i64; }\nfn run() { unsafe { r#syscall(59, 0, 0, 0); } }\n",
+            vec!["extern fn syscall"],
+        ),
+        ("use std::process::r#Command;\n", vec!["process::Command"]),
+        ("use r#libc::r#system;\n", vec!["libc::system"]),
+        ("use r#nix::r#unistd::r#fork;\n", vec!["nix::fork"]),
+    ] {
+        assert_eq!(spellings_of(source), spellings, "{source}");
+    }
+    assert!(spellings_of("fn run() { let r#type = 1; let r#fork = r#type; }\n").is_empty());
+    assert!(spellings_of("const RAW: &str = r#\"libc::syscall\"#;\n").is_empty());
+}
+
+#[test]
+fn p1_spawn_scan_names_a_link_name_that_renames_a_spawn_function() {
+    for (source, spellings) in [
+        (
+            "extern \"C\" {\n    #[link_name = \"syscall\"]\n    fn sc(n: i64, ...) -> i64;\n}\n",
+            vec!["link_name syscall"],
+        ),
+        (
+            "extern \"C\" { #[link_name = \"fork\"] fn f() -> i32; }\n",
+            vec!["link_name fork"],
+        ),
+        (
+            "extern \"C\" { #[link_name = \"execve\"] fn e(a: u8); }\n",
+            vec!["link_name execve"],
+        ),
+        (
+            "extern \"C\" { #[link_name = \"daemon\"] fn d(a: i32, b: i32) -> i32; }\n",
+            vec!["link_name daemon"],
+        ),
+        (
+            "extern \"C\" { #[link_name = r\"syscall\"] fn sc(n: i64) -> i64; }\n",
+            vec!["link_name syscall"],
+        ),
+        (
+            "extern \"C\" { #[cfg_attr(unix, link_name = \"syscall\")] fn sc(n: i64) -> i64; }\n",
+            vec!["link_name syscall"],
+        ),
+        (
+            "extern \"C\" { #[link_name = \"sys\\x63all\"] fn sc(n: i64) -> i64; }\n",
+            vec!["link_name unreadable"],
+        ),
+    ] {
+        assert_eq!(spellings_of(source), spellings, "{source}");
+    }
+    for source in [
+        "extern \"C\" { #[link_name = \"getpid\"] fn gp() -> i32; }\n",
+        "fn run() { let link_name = \"fork\"; let _ = link_name; }\n",
+        "struct Item { link_name: String }\nfn run(item: Item) { let _ = item.link_name; }\n",
+        "fn run(mut link_name: String, other: String) { link_name = other; let _ = link_name; }\n",
+    ] {
+        assert!(spellings_of(source).is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn p1_link_scan_follows_include_and_path_inside_macros_and_through_aliases() {
+    assert_eq!(
+        link_targets_of("macro_rules! inc { () => { include!(\"../extra/a.rs\"); }; }\ninc!();\n"),
+        vec![(1, Some("../extra/a.rs".to_string()))]
+    );
+    assert_eq!(
+        link_targets_of(
+            "macro_rules! pm {\n    () => {\n        #[path = \"../extra/b.rs\"]\n        mod b;\n    };\n}\npm!();\n"
+        ),
+        vec![(3, Some("../extra/b.rs".to_string()))]
+    );
+    assert_eq!(
+        link_targets_of(
+            "macro_rules! cm { () => { #[cfg_attr(unix, path = \"../extra/c.rs\")] mod c; }; }\n"
+        ),
+        vec![(1, Some("../extra/c.rs".to_string()))]
+    );
+    assert_eq!(
+        link_targets_of("cfg_wrap! { include!(\"../extra/d.rs\"); }\n"),
+        vec![(1, Some("../extra/d.rs".to_string()))]
+    );
+    assert_eq!(
+        link_targets_of(
+            "cfg_if::cfg_if! {\n    if #[cfg(unix)] {\n        include!(\"unix.rs\");\n    } else {\n        #[path = \"other.rs\"]\n        mod other;\n    }\n}\n"
+        ),
+        vec![(3, Some("unix.rs".to_string())), (5, Some("other.rs".to_string()))]
+    );
+    assert_eq!(
+        link_targets_of("wrap!(wrap2!(include!(\"../extra/e.rs\")));\n"),
+        vec![(1, Some("../extra/e.rs".to_string()))]
+    );
+    assert_eq!(
+        link_targets_of("use core::include as inc;\ninc!(\"../extra/f.rs\");\n"),
+        vec![(2, Some("../extra/f.rs".to_string()))]
+    );
+    assert_eq!(
+        link_targets_of("use std::{io, include as inc};\nfn run() { inc!(\"g.rs\"); }\n"),
+        vec![(2, Some("g.rs".to_string()))]
+    );
+    assert_eq!(
+        link_targets_of("macro_rules! m { ($p:literal) => { include!($p); }; }\n"),
+        vec![(1, None)]
+    );
+    assert_eq!(
+        link_targets_of("macro_rules! m { () => { #[path = $p] mod p; }; }\n"),
+        vec![(1, None)]
+    );
+    assert_eq!(
+        link_targets_of("include!(\"trailing.rs\",);\n"),
+        vec![(1, Some("trailing.rs".to_string()))]
+    );
+    assert!(link_targets_of(
+        "use core::include as _;\nmacro_rules! m { () => { include_str!(\"d.txt\"); #[doc = \"path = x.rs\"] fn f() {} }; }\nwrap! { #[cfg(path = \"x\")] fn g() {} #[utoipa::path(get, path = \"/q\")] fn h() {} }\n"
+    )
+    .is_empty());
+}
+
+#[test]
+fn p1_linked_sources_follow_includes_and_paths_that_a_macro_carries() {
+    let scratch = Path::new(SCRATCH_DIR).join("p1-linked-macros");
+    let _ = fs::remove_dir_all(&scratch);
+    let src = scratch.join("crates/demo/src");
+    let extra = scratch.join("crates/demo/extra");
+    fs::create_dir_all(&src).expect("scratch src dir");
+    fs::create_dir_all(&extra).expect("scratch extra dir");
+    fs::write(
+        src.join("lib.rs"),
+        "macro_rules! inc { () => { include!(\"../extra/body.rs\"); }; }\n\
+         inc!();\n\
+         macro_rules! pm { () => { #[path = \"../extra/attr.rs\"] mod attr; }; }\n\
+         pm!();\n\
+         cfg_wrap! { include!(\"../extra/wrapped.rs\"); }\n\
+         use core::include as aliased;\n\
+         aliased!(\"../extra/alias.rs\");\n",
+    )
+    .expect("scratch lib");
+    for (name, body) in [
+        (
+            "body.rs",
+            "fn a() { let _ = std::process::Command::new(\"x\"); }\n",
+        ),
+        ("attr.rs", "fn b() { unsafe { libc::fork(); } }\n"),
+        ("wrapped.rs", "fn c() { unsafe { libc::daemon(0, 0); } }\n"),
+        ("alias.rs", "fn d() { let _ = nix::unistd::fork(); }\n"),
+    ] {
+        fs::write(extra.join(name), body).expect("scratch extra file");
+    }
+    let found = linked_sources(&scratch, vec![src.join("lib.rs")]);
+    let names: Vec<String> = found.iter().map(|file| relative(&scratch, file)).collect();
+    assert_eq!(
+        names,
+        vec![
+            "crates/demo/src/lib.rs",
+            "crates/demo/extra/body.rs",
+            "crates/demo/extra/attr.rs",
+            "crates/demo/extra/wrapped.rs",
+            "crates/demo/extra/alias.rs"
+        ]
+    );
+    let findings = spawn_findings(&scratch, &found);
+    assert_eq!(findings.len(), 4, "{findings:?}");
+}
+
+#[test]
+fn p1_package_listing_reads_the_shipped_target_sources_of_local_packages() {
+    let packages = parse_local_packages(
+        r#"{"packages":[
+            {"name":"napl","source":null,"manifest_path":"/w/crates/napl/Cargo.toml","targets":[
+                {"kind":["lib"],"src_path":"/w/crates/napl/src/lib.rs"},
+                {"kind":["bin"],"src_path":"/w/crates/napl/extra/bin.rs"},
+                {"kind":["test"],"src_path":"/w/crates/napl/tests/t.rs"},
+                {"kind":["example"],"src_path":"/w/crates/napl/examples/e.rs"},
+                {"kind":["bench"],"src_path":"/w/crates/napl/benches/b.rs"},
+                {"kind":["custom-build"],"src_path":"/w/crates/napl/build.rs"}]},
+            {"name":"serde","source":"registry+https://github.com/rust-lang/crates.io-index","manifest_path":"/c/serde/Cargo.toml","targets":[
+                {"kind":["lib"],"src_path":"/c/serde/src/lib.rs"}]},
+            {"name":"spawn-only","source":null,"manifest_path":"/w/crates/spawn-only/Cargo.toml","targets":[
+                {"kind":["proc-macro"],"src_path":"/w/crates/spawn-only/src/lib.rs"}]}
+        ]}"#,
+    );
+    let names: Vec<&str> = packages
+        .iter()
+        .map(|package| package.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["napl", "spawn-only"]);
+    assert_eq!(packages[0].dir, PathBuf::from("/w/crates/napl"));
+    assert_eq!(
+        packages[0].sources,
+        vec![
+            PathBuf::from("/w/crates/napl/src/lib.rs"),
+            PathBuf::from("/w/crates/napl/extra/bin.rs")
+        ]
+    );
+    assert_eq!(
+        package_files(&packages[0], false),
+        vec![PathBuf::from("/w/crates/napl/extra/bin.rs")]
+    );
+}
+
+#[test]
+fn p1_package_files_reach_a_target_outside_src_and_the_whole_src_of_a_path_dependency() {
+    let scratch = Path::new(SCRATCH_DIR).join("p1-package-files");
+    let _ = fs::remove_dir_all(&scratch);
+    let dir = scratch.join("crates/dep");
+    fs::create_dir_all(dir.join("src/inner")).expect("scratch src dir");
+    fs::create_dir_all(dir.join("extra")).expect("scratch extra dir");
+    fs::write(dir.join("src/lib.rs"), "pub mod inner;\n").expect("scratch lib");
+    fs::write(
+        dir.join("src/inner/mod.rs"),
+        "pub fn go() { let _ = std::process::Command::new(\"x\"); }\n",
+    )
+    .expect("scratch inner");
+    fs::write(
+        dir.join("extra/bin.rs"),
+        "fn main() { unsafe { libc::fork(); } }\n",
+    )
+    .expect("scratch bin");
+    let package = LocalPackage {
+        name: "dep".to_string(),
+        dir: dir.clone(),
+        sources: vec![dir.join("src/lib.rs"), dir.join("extra/bin.rs")],
+    };
+    let files = package_files(&package, true);
+    let names: Vec<String> = files.iter().map(|file| relative(&scratch, file)).collect();
+    assert_eq!(
+        names,
+        vec![
+            "crates/dep/src/inner/mod.rs",
+            "crates/dep/src/lib.rs",
+            "crates/dep/extra/bin.rs"
+        ]
+    );
+    let findings = spawn_findings(&scratch, &files);
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert!(findings[0].starts_with("crates/dep/src/inner/mod.rs:1 spawns a process"));
+    assert!(findings[1].starts_with("crates/dep/extra/bin.rs:1 spawns a process (libc::fork)"));
+}
+
+#[test]
+fn p1_linked_sources_follow_path_attributes_and_includes_out_of_src() {
+    let scratch = Path::new(SCRATCH_DIR).join("p1-linked-sources");
+    let _ = fs::remove_dir_all(&scratch);
+    let src = scratch.join("crates/demo/src");
+    let extra = scratch.join("crates/demo/extra");
+    fs::create_dir_all(&src).expect("scratch src dir");
+    fs::create_dir_all(&extra).expect("scratch extra dir");
+    fs::write(
+        src.join("lib.rs"),
+        "#[path = \"../extra/spawn.rs\"]\nmod spawn;\ninclude!(\"../extra/more.rs\");\n",
+    )
+    .expect("scratch lib");
+    fs::write(
+        extra.join("spawn.rs"),
+        "pub fn go() { let _ = std::process::Command::new(\"x\"); }\ninclude!(\"./more.rs\");\n",
+    )
+    .expect("scratch spawn");
+    fs::write(
+        extra.join("more.rs"),
+        "fn again() { unsafe { libc::fork(); } }\n",
+    )
+    .expect("scratch more");
+    let found = linked_sources(&scratch, vec![src.join("lib.rs")]);
+    let names: Vec<String> = found.iter().map(|file| relative(&scratch, file)).collect();
+    assert_eq!(
+        names,
+        vec![
+            "crates/demo/src/lib.rs",
+            "crates/demo/extra/spawn.rs",
+            "crates/demo/extra/more.rs"
+        ]
+    );
+    let findings = spawn_findings(&scratch, &found);
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert!(
+        findings[0].starts_with("crates/demo/extra/spawn.rs:1 spawns a process (process::Command)")
+    );
+    assert!(findings[1].starts_with("crates/demo/extra/more.rs:1 spawns a process (libc::fork)"));
+}
+
+#[test]
+#[should_panic(expected = "pulls in a file by a path the scan cannot read")]
+fn p1_linked_sources_refuse_an_include_whose_path_is_built_at_compile_time() {
+    let scratch = Path::new(SCRATCH_DIR).join("p1-linked-unreadable");
+    let _ = fs::remove_dir_all(&scratch);
+    fs::create_dir_all(&scratch).expect("scratch dir");
+    let lib = scratch.join("lib.rs");
+    fs::write(&lib, "include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\n").expect("scratch lib");
+    linked_sources(&scratch, vec![lib]);
+}
+
+#[test]
+#[should_panic(expected = "which is not a file")]
+fn p1_linked_sources_refuse_a_path_attribute_that_names_no_file() {
+    let scratch = Path::new(SCRATCH_DIR).join("p1-linked-missing");
+    let _ = fs::remove_dir_all(&scratch);
+    fs::create_dir_all(&scratch).expect("scratch dir");
+    let lib = scratch.join("lib.rs");
+    fs::write(&lib, "#[path = \"gone.rs\"]\nmod gone;\n").expect("scratch lib");
+    linked_sources(&scratch, vec![lib]);
+}
+
+#[test]
+fn p1_clean_resolves_dot_and_dotdot_without_touching_the_disk() {
+    assert_eq!(
+        clean(Path::new("/w/crates/napl/src/../extra/./spawn.rs")),
+        PathBuf::from("/w/crates/napl/extra/spawn.rs")
+    );
+    assert_eq!(clean(Path::new("/w/a/../../b")), PathBuf::from("/b"));
 }

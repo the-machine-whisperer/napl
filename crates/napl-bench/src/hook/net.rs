@@ -75,23 +75,24 @@ pub struct Tools {
 
 pub const SANDBOX_PROFILE: &str = "(version 1)(allow default)(deny network*)";
 
+const TRANSMIT_CALLS: [&str; 4] = ["send(", "sendto(", "sendmsg(", "sendmmsg("];
+
+const OBSERVED_CALLS: [&str; 5] = ["socket(", "connect(", "bind(", "accept(", "listen("];
+
 pub fn scan_strace(log: &str) -> (usize, Vec<String>) {
     let mut observed = 0;
     let mut violations = Vec::new();
     for line in log.lines() {
         let call = line.trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ');
-        let is_call = [
-            "socket(", "connect(", "bind(", "sendto(", "sendmsg(", "accept(", "listen(",
-        ]
-        .iter()
-        .any(|name| call.starts_with(name));
+        let transmits = TRANSMIT_CALLS.iter().any(|name| call.starts_with(name));
+        let is_call = transmits || OBSERVED_CALLS.iter().any(|name| call.starts_with(name));
         if !is_call {
             continue;
         }
         observed += 1;
         let inet = call.contains("AF_INET");
         let any_connect = call.starts_with("connect(");
-        if inet || any_connect {
+        if inet || any_connect || transmits {
             violations.push(call.chars().take(160).collect());
         }
     }
@@ -357,6 +358,46 @@ mod tests {
     }
 
     #[test]
+    fn a_send_on_a_socket_the_launcher_leaked_in_is_a_violation_without_any_socket_or_connect_line()
+    {
+        let log = "1234 sendto(9, \"x\", 1, 0, NULL, 0) = 1\n1234 +++ exited with 0 +++\n";
+        let (observed, violations) = scan_strace(log);
+        assert_eq!(observed, 1);
+        assert_eq!(violations.len(), 1);
+        assert!(violations[0].starts_with("sendto(9"), "{violations:?}");
+    }
+
+    #[test]
+    fn a_unix_datagram_sent_to_an_address_is_a_violation_without_a_connect() {
+        let log = "7 socket(AF_UNIX, SOCK_DGRAM|SOCK_CLOEXEC, 0) = 3\n7 sendto(3, \"x\", 1, 0, {sa_family=AF_UNIX, sun_path=\"dg.sock\"}, 9) = 1\n";
+        let (observed, violations) = scan_strace(log);
+        assert_eq!(observed, 2);
+        assert_eq!(violations.len(), 1);
+        assert!(violations[0].starts_with("sendto(3"), "{violations:?}");
+    }
+
+    #[test]
+    fn every_transmit_call_is_a_violation_whatever_its_address_or_family() {
+        for call in [
+            "send(4, \"x\", 1, 0) = 1",
+            "sendto(4, \"x\", 1, 0, NULL, 0) = 1",
+            "sendmsg(4, {msg_name=NULL, msg_namelen=0, msg_iov=[{iov_base=\"x\", iov_len=1}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, 0) = 1",
+            "sendmsg(4, {msg_name={sa_family=AF_UNIX, sun_path=\"dg.sock\"}, msg_namelen=9, msg_iov=[{iov_base=\"x\", iov_len=1}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, 0) = 1",
+            "sendmmsg(4, [{msg_hdr={msg_name=NULL, msg_namelen=0}, msg_len=1}], 1, 0) = 1",
+        ] {
+            let log = format!("21 {call}\n");
+            let (observed, violations) = scan_strace(&log);
+            assert_eq!((observed, violations.len()), (1, 1), "{call}");
+        }
+    }
+
+    #[test]
+    fn a_receive_or_a_plain_write_is_not_a_transmit() {
+        let log = "5 recvfrom(3, \"x\", 1, 0, NULL, NULL) = 1\n5 write(3, \"x\", 1) = 1\n5 sendfile(3, 4, NULL, 10) = 10\n";
+        assert_eq!(scan_strace(log), (0, vec![]));
+    }
+
+    #[test]
     fn a_failed_connect_is_still_a_violation() {
         let log = "4 connect(3, {sa_family=AF_UNIX, sun_path=\"/var/run/nscd/socket\"}, 110) = -1 ENOENT (No such file or directory)\n";
         assert_eq!(scan_strace(log).1.len(), 1);
@@ -369,6 +410,9 @@ mod tests {
         assert!(!control_flagged(Some("5 +++ exited with 0 +++\n")));
         assert!(!control_flagged(Some(
             "5 socket(AF_UNIX, SOCK_DGRAM, 0) = 3\n"
+        )));
+        assert!(control_flagged(Some(
+            "5 sendto(9, \"x\", 1, 0, NULL, 0) = 1\n"
         )));
         assert!(control_flagged(Some(
             "5 connect(3, {sa_family=AF_UNIX, sun_path=\"/run/systemd/resolve/io.systemd.Resolve\"}, 42) = 0\n"

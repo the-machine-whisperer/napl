@@ -421,6 +421,7 @@ fn kind_problem(found: &Value, kind: Kind) -> Option<&'static str> {
         Kind::Flag if !found.is_boolean() => Some("a boolean"),
         Kind::List if !found.is_array() => Some("an array"),
         Kind::Object if !found.is_object() => Some("an object"),
+        Kind::Nullable if !(found.is_null() || found.is_string()) => Some("a string or null"),
         Kind::Value if found.is_null() => Some("not null"),
         _ => None,
     }
@@ -810,6 +811,45 @@ mod tests {
                 .any(|p| p.contains("`loop_count` must be a number")),
             "{problems:?}"
         );
+    }
+
+    #[test]
+    fn a_nullable_field_must_be_text_or_null() {
+        let cursor = json!({
+            "conversation_id": "c", "generation_id": "g", "model": "m", "hook_event_name": "stop",
+            "cursor_version": "1", "workspace_roots": ["/w"], "user_email": null, "transcript_path": null,
+            "status": "completed", "loop_count": 0
+        });
+        let copilot = json!({
+            "sessionId": "s", "timestamp": 1, "cwd": "/w", "transcriptPath": "/t",
+            "stopReason": "end_turn", "stop_hook_active": false
+        });
+        for (harness, event, base, key) in [
+            ("cursor", "stop", &cursor, "user_email"),
+            ("cursor", "stop", &cursor, "transcript_path"),
+            ("copilot", "stop", &copilot, "transcriptPath"),
+        ] {
+            for ok in [json!(null), json!("/t")] {
+                let mut value = base.clone();
+                value[key] = ok;
+                let problems = validate_payload(harness, event, value.to_string().as_bytes());
+                assert!(
+                    problems.iter().all(|p| !p.contains(&format!("`{key}`"))),
+                    "{harness} {key}: {problems:?}"
+                );
+            }
+            for bad in [json!(5), json!({}), json!([]), json!(true)] {
+                let mut value = base.clone();
+                value[key] = bad.clone();
+                let problems = validate_payload(harness, event, value.to_string().as_bytes());
+                assert!(
+                    problems
+                        .iter()
+                        .any(|p| p.contains(&format!("`{key}` must be a string or null"))),
+                    "{harness} {key} {bad}: {problems:?}"
+                );
+            }
+        }
     }
 
     #[test]
