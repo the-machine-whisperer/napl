@@ -63,6 +63,51 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<String>) {
     }
 }
 
+fn feature_table(manifest: &str) -> Vec<(String, Vec<String>)> {
+    let section: Vec<&str> = manifest
+        .lines()
+        .skip_while(|line| line.trim() != "[features]")
+        .skip(1)
+        .take_while(|line| !line.trim_start().starts_with('['))
+        .map(|line| line.split('#').next().unwrap_or_default())
+        .collect();
+    section
+        .join("\n")
+        .split(']')
+        .filter_map(|entry| {
+            let (name, members) = entry.split_once('=')?;
+            let (_, list) = members.split_once('[')?;
+            let members = list
+                .split('"')
+                .skip(1)
+                .step_by(2)
+                .map(String::from)
+                .collect();
+            Some((name.trim().to_string(), members))
+        })
+        .collect()
+}
+
+fn default_features_include(manifest: &str, feature: &str) -> bool {
+    let table = feature_table(manifest);
+    let mut reached = vec!["default".to_string()];
+    let mut next = 0;
+    while next < reached.len() {
+        let members = table
+            .iter()
+            .find(|(name, _)| *name == reached[next])
+            .map(|(_, members)| members.clone())
+            .unwrap_or_default();
+        for member in members {
+            if !reached.contains(&member) {
+                reached.push(member);
+            }
+        }
+        next += 1;
+    }
+    reached.iter().any(|name| name == feature)
+}
+
 fn empty_dir(label: &str) -> (Scratch, PathBuf) {
     let scratch = scratch(label);
     let dir = scratch.root.join("dir");
@@ -108,6 +153,30 @@ fn watch_help_prints_usage_and_never_starts_the_watcher() {
     assert_eq!(footprint(&dir), before, "watch --help changed nothing");
 }
 
+/// The agent feature is opt-in: a feature list that reaches it from `default`, directly or
+/// through a chain of features, is the regression this reader exists to see.
+#[test]
+fn the_default_feature_reader_follows_chains_and_ignores_other_tables() {
+    let chained = "[package]\nname = \"x\"\n[features]\ndefault = [\"cli\"]\ncli = [\"tooling\"]\ntooling = [\n    \"agent\", # opt in\n]\nagent = []\n[dependencies]\n";
+    assert!(default_features_include(chained, "agent"));
+    assert!(default_features_include(
+        "[features]\ndefault = [\"agent\"]\nagent = []\n",
+        "agent"
+    ));
+    assert!(!default_features_include(
+        "[features]\nagent = []\nproto = [\"agent\"]\n",
+        "agent"
+    ));
+    assert!(!default_features_include(
+        "[package]\nname = \"x\"\n",
+        "agent"
+    ));
+    assert!(!default_features_include(
+        "[features]\ndefault = []\nagent = []\n[dependencies]\ndefault = [\"agent\"]\n",
+        "agent"
+    ));
+}
+
 /// The short spelling is the same read.
 #[test]
 fn the_short_help_flag_is_answered_the_same_way() {
@@ -141,6 +210,10 @@ fn help_lists_every_command_and_per_command_help_states_exact_usage() {
     ] {
         assert!(names.contains(&expected.to_string()), "help lists {expected}");
     }
+    assert!(
+        !default_features_include(include_str!("../Cargo.toml"), "agent"),
+        "agent is no default feature of napl, so the default build registers no agent command"
+    );
     assert_eq!(
         names.contains(&"agent".to_string()),
         cfg!(feature = "agent"),

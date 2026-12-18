@@ -324,7 +324,7 @@ the query surface, writes candidate code, and calls `napl add` then
 
 ::: test
 name: the binaries spawn no process and name no provider
-given: { crate_source: self }
+given: { crate_source: self, executed_by: p1_boundary }
 expect: { spawns_processes: false, provider_identifiers: [] }
 :::
 
