@@ -98,8 +98,8 @@ cases), then the lossy fakes, then the correct fake.
 | `phantom-409` | a losing CAS answers 409 but writes an audit row | `409-changed-state` |
 | `server-merge` | a stale branch CAS is merged by the server and answered 200 | `head-not-in-git` or `losing-cas-not-409` |
 | `audit-skip` | every third ref move has no audit row | `audit-ref-move-mismatch` |
-| `ack-early` | answers 200 and persists 150 ms later, so `kill -9` loses acknowledged moves | `lost-transition` |
-| `lww` without probes | as `lww`, but the post-convergence probes are off, so only writer contention can expose it | `lost-transition` |
+| `ack-early` | answers 200 and persists 150 ms later, so `kill -9` loses acknowledged moves | `lost-transition` or `audit-ref-move-mismatch` |
+| `lww` without probes | as `lww`, but the post-convergence probes are off, so only writer contention can expose it | `lost-transition` or `non-fast-forward-move` |
 | `server-merge` without probes | as `server-merge`, probes off | `head-not-in-git` |
 
 The correct fake journals the ref move, the event and the audit row in one appended line, so a `kill -9` or a simulated
@@ -116,9 +116,10 @@ These are rig assumptions, not facts about C-17. I-09 names the endpoints but no
 - Paths: `POST /v1/p/{project}/objects:missing` with `{names}` returning `{missing}`; `PUT` and `GET /v1/p/{project}/objects/{sha256}`
   with the envelope as the body; `GET /v1/p/{project}/refs` returning `{refs:[{ref,value,version}]}`;
   `GET /v1/p/{project}/refs/{ref}` returning `{ref,value,version}`; `POST /v1/p/{project}/refs/{ref}:cas` with
-  `{expected,next,closure,promised,decisions,reason}` returning 200 `{ref,value,version}`, 409 `{current}` or 422 `{missing}`.
-- `GET /v1/p/{project}/events?after=0&wait=0` returns `{events:[{version,ref,before,after}]}`, one event per ref move, so that
-  ref moves can be compared with audit rows without trusting the audit table.
+  `{v,expected,next,closure,reason}` (plus `decisions: [<hash>]` on `proposals/*` only; the field is omitted, never sent empty) returning 200 `{ref,value,version}`, 409 `{current}` or 422 `{missing}`.
+- `GET /v1/p/{project}/events?after=<n>&wait=0&limit=1000` returns the I-09 `EventPage` `{v,events:[{version,ref,before,after}],last,more}`,
+  one event per ref move, so that ref moves can be compared with audit rows without trusting the audit table. The rig starts at
+  `after=0` and repeats with `after=last` while `more` is true. `wait=0` is the public I-09 parameter (it never blocks), not a private one.
 - The audit rows are read from Postgres with `psql` through `docker compose exec`, by default from a table `audit(project,
   action, target, before, after, request_id)`. `--audit-sql <file>` replaces the query; it must return one JSON array of
   `{action,target,before,after,requestId}` and may use `{project}`.
@@ -126,6 +127,8 @@ These are rig assumptions, not facts about C-17. I-09 names the endpoints but no
   back to matching acknowledged CASes by `(ref, expected, next)` and skips the 409 request id check.
 - An object is `napl-store <kind> v1\n<JSON body>\n`, named by the sha256 of those bytes. The rig uses kinds `snapshot` and
   `proposal`; the body has `tx`, `ref`, `parents`, `author`, `note`.
+- A proposal is uploaded only after the approved `decision` object that names it (I-09 5.3, `subject.id` is the proposal hash), and
+  the CAS on `proposals/*` lists that decision in `decisions`. The fake refuses a proposal PUT without one (422 `draft-not-syncable`), refuses a CAS on `proposals/*` whose `decisions` do not name a stored approving decision for its `next` (422 `draft-not-syncable`), and refuses any CAS that sends an empty `decisions` list (400).
 - A CAS on `branches/*` whose `next` does not descend from `expected` is refused with 409 or 422. A CAS on `proposals/*` has
   no fast-forward rule.
 

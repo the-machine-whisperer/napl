@@ -254,13 +254,25 @@ async function uploadClosure(ctx: Ctx, head: string): Promise<string[]> {
   return candidates
 }
 
-type CasRequest = {ref: string; expected: string | null; next: string; tx: string | null; closure: string[]}
+type CasRequest = {
+  ref: string
+  expected: string | null
+  next: string
+  tx: string | null
+  closure: string[]
+  decisions: string[]
+}
 
 async function attemptCas(ctx: Ctx, request: CasRequest): Promise<CasOutcome> {
   const requestId = nextRequestId(ctx)
   const started = Date.now()
   const closure = request.closure.length > 0 ? request.closure : [request.next]
-  const payload = {expected: request.expected, next: request.next, closure}
+  const payload = {
+    expected: request.expected,
+    next: request.next,
+    closure,
+    ...(request.decisions.length > 0 ? {decisions: request.decisions} : {}),
+  }
   const outcome = await casRef(ctx.endpoint, request.ref, payload, requestId)
   const {ref, expected, next, tx} = request
   logEvent(ctx, {ev: 'cas', ref, requestId, expected, next, tx, status: statusOf(outcome), ms: Date.now() - started})
@@ -289,10 +301,11 @@ async function pushRef(
   expected: string | null,
   next: string,
   tx: string | null,
+  decisions: string[] = [],
 ): Promise<PushResult> {
   const closure = await uploadClosure(ctx, next)
   for (let attempt = 0; attempt < CAS_ATTEMPT_LIMIT && Date.now() < ctx.deadline; attempt += 1) {
-    const outcome = await attemptCas(ctx, {ref, expected, next, tx, closure})
+    const outcome = await attemptCas(ctx, {ref, expected, next, tx, closure, decisions})
     const result = settle(outcome)
     if (result !== null) return result
     await recoverCas(ctx, outcome)
@@ -404,25 +417,44 @@ function createProposal(ctx: Ctx, ref: string, tx: string, base: string | null, 
   return envelope.name
 }
 
+function approveProposal(ctx: Ctx, ref: string, tx: string, proposal: string): string {
+  const subject = {kind: 'proposal', id: proposal}
+  const body = {tx, ref, parents: [], author: ctx.spec.id, note: 'approve', subject, outcome: 'approved'}
+  const envelope = makeEnvelope('decision', body)
+  writeLocal(ctx, envelope.name, envelope.text)
+  return envelope.name
+}
+
+async function pushProposal(
+  ctx: Ctx,
+  ref: string,
+  expected: string | null,
+  tx: string,
+  note: string,
+): Promise<{name: string; pushed: PushResult}> {
+  const name = createProposal(ctx, ref, tx, expected, note)
+  const decision = approveProposal(ctx, ref, tx, name)
+  await putOne(ctx, decision)
+  return {name, pushed: await pushRef(ctx, ref, expected, name, tx, [decision])}
+}
+
 async function wasApplied(ctx: Ctx, ref: string, next: string, tx: string, current: string | null): Promise<boolean> {
   await noteConflict(ctx, ref, next, tx, current)
   return current !== null && ancestors(ctx, current).has(next)
 }
 
 async function retryOnce(ctx: Ctx, ref: string, tx: string, current: string | null): Promise<void> {
-  const second = createProposal(ctx, ref, tx, current, 'retry')
-  const pushed = await pushRef(ctx, ref, current, second, tx)
-  const converged = pushed.kind === 'ok' || (await wasApplied(ctx, ref, second, tx, pushed.current))
+  const {name, pushed} = await pushProposal(ctx, ref, current, tx, 'retry')
+  const converged = pushed.kind === 'ok' || (await wasApplied(ctx, ref, name, tx, pushed.current))
   logEvent(ctx, {ev: 'retry', ref, tx, converged})
   if (!converged) logEvent(ctx, {ev: 'abandon', ref, tx})
 }
 
 async function proposalTransition(ctx: Ctx, ref: string, tx: string): Promise<void> {
   const base = await hostedHead(ctx, ref)
-  const first = createProposal(ctx, ref, tx, base, 'transition')
-  const pushed = await pushRef(ctx, ref, base, first, tx)
+  const {name, pushed} = await pushProposal(ctx, ref, base, tx, 'transition')
   if (pushed.kind === 'ok') return
-  if (await wasApplied(ctx, ref, first, tx, pushed.current)) return
+  if (await wasApplied(ctx, ref, name, tx, pushed.current)) return
   await retryOnce(ctx, ref, tx, pushed.current)
 }
 

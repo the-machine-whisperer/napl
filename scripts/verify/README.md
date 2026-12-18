@@ -18,7 +18,7 @@ A rig prints exactly one line of JSON as the last line of its standard output. A
 | `reason` | non-empty string or `null` | Required unless `status` is `"pass"`. Optional when it is. |
 | `metrics` | object | What the rig measured. Free-form values. |
 | `thresholds` | object | The bars the metrics were judged against. Free-form values. |
-| `sut` | object with `bin` and `rev` | The system under test. `bin` is a non-empty path string or `null`. `rev` is a lowercase hex git sha of 7 to 64 digits or `null`. Both keys are always present. |
+| `sut` | object with `bin` and `rev` | The system under test. `bin` is a non-empty path string or `null`. `rev` is a lowercase hex git sha of 7 to 40 digits or `null`. Both keys are always present. |
 | `seed` | integer or `null` | The seed of a randomised run, `null` when nothing was randomised. |
 
 All eight keys are required and no other key is allowed. The validator rejects a missing key and an unknown key alike, so a typo cannot pass as a valid line.
@@ -44,6 +44,44 @@ Exit code 2 is a usage error (an unknown subcommand or a bad flag). A usage erro
 - `tool-absent:<name>`: a tool the run needs (`clippy`, `pnpm`, `strace`) is not installed.
 - `infra`: the host failed in a way unrelated to the system under test.
 
+The full list of eleven follows under "Reason vocabulary".
+
+## Reason vocabulary (Z-2 v2)
+
+`reason` stays an open string, and the validator accepts each of these eleven reasons on a line whose status needs one:
+
+- `sut-absent`, `not-built`, `tool-absent:<name>`, `infra`: as above.
+- `n-mismatch`: the corpus holds a different n from the one the plan pins.
+- `corpus-undersized`: the corpus holds fewer items than the rig needs.
+- `rules-protocol`: the rules command broke the redaction rig's command protocol.
+- `host-not-quiet`: fewer than the required number of timing samples survived the quiet-host filter.
+- `net-assert-control-unflagged`: the network assertion's control probe was not flagged, so a clean result proves nothing.
+- `reference-absent`: the reference binary or fixture a comparison needs is missing.
+- `vacuous-run`: the run executed no test or no case.
+
+The validator rejects a key outside the eight above, a `sut` key outside `bin` and `rev`, and a non-null `sut.rev` that is not 7 to 40 lowercase hex digits.
+
+## Command protocols of the rigs
+
+Two rigs run the system under test as an external command. Both pass a command line, never a path, so a shell-quoted argument list works.
+
+### `napl-bench drift --reanchor <oracle|null|command>`
+
+The re-anchorer under test for V-27 and S-05. `oracle` answers from `truth.jsonl` and `null` answers nothing. Any other value is a command the rig starts once per case. The rig writes one JSON line to the command's standard input and reads the last line of its standard output:
+
+```text
+request  {"v":1,"op":"reanchor","case":<id>,"kind":"commit"|"chain","repo":<id>,"base":<rev>,"head":<rev>,"via":[<sha>...],"before":<dir>,"after":<dir>,"claims":[{"id","file","start","end"}...]}
+reply    {"claims":[{"id","file","start","end"} or {"id","deleted":true}...],"uncovered":[{"file","start","end"}...]}
+```
+
+`before` and `after` hold the files the diff touches as of `base` and `head`, at their paths. Claim lines are 1-based and inclusive at `base`. A claim missing from the reply counts as lost. `uncovered` lists the changed lines at `head` that no claim covers (commit cases only) and may be left out. Exit 126 or 127 is `cannot-decide` with reason `sut-absent`, and any other failure is `cannot-decide` with reason `sut-error`. Without `--reanchor` the S-05 run is `cannot-decide: sut-absent`. `napl-bench drift --help` is the full text.
+
+### `napl-bench hook --hook-cmd <command>` and the hook-stub
+
+The hook rig runs `<command> <harness> <event>` once per replayed event, with the event payload on standard input, and judges the exit code and the latency. `--hook-cmd` and `--reference-stub` are exclusive, and one of them is required.
+
+`--reference-stub` swaps the command for the in-rig stub, `napl-bench hook stub <harness> <event>`. The stub reads standard input to its end, appends `{"harness","event","bytes"}` to the file named by `NAPL_BENCH_HOOK_LOG` (or to `stub.log` under `NAPL_BENCH_DATA_DIR`), and exits 0. A run against the stub measures the rig and a trivial fail-open hook, not napl's hook, so a `pass` carries `metrics.sut_kind` equal to `reference-stub` and a `reason` that begins `reference-stub:`. Only a run with `--hook-cmd` decides a hook budget.
+
 ## The validator
 
 ```sh
@@ -59,7 +97,7 @@ out=$(<rig>); code=$?
 printf '%s\n' "$out" | tail -1 | node --experimental-strip-types scripts/verify/check-summary.ts --expect-exit "$code"
 ```
 
-`--self-test` runs the validator against its own built-in lines and exits 0 when it accepts the 3 valid lines (one per status, with the exit code each derives) and rejects the 5 invalid ones (a missing `v`, a bad status, a null `reason` with `fail`, two lines, text that is not JSON), each for the reason it was written to test.
+`--self-test` runs the validator against its own built-in lines and exits 0 when it accepts every valid line (one per status, one per reason in the vocabulary, and `--expect-exit` matching the derived code) and rejects every invalid one (a missing `v`, a bad status, a null `reason` with `fail`, two lines, text that is not JSON, an extra top-level key, an extra `sut` key, a bad `sut.rev`, and `--expect-exit` differing from the derived code), each for the reason it was written to test.
 
 ## Emitting the line from Rust
 
