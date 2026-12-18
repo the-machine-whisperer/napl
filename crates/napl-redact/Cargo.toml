@@ -1,0 +1,24 @@
+[package]
+name = "napl-redact"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "napl_redact"
+path = "src/lib.rs"
+
+[[bin]]
+name = "napl-redact"
+path = "src/main.rs"
+required-features = ["proto"]
+
+[features]
+proto = ["dep:regex", "dep:serde_json"]
+
+[dependencies]
+regex = { version = "1", optional = true }
+serde_json = { version = "1", optional = true }
+
+[lints]
+workspace = true
