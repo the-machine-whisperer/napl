@@ -23,6 +23,8 @@ local_build_command="cargo build --release --locked -p napl --target ${host_trip
 provider_pattern='api\.anthropic\.com|api\.openai\.com|(ANTHROPIC|OPENAI|GEMINI)_'
 proxy_name='napl-usage-proxy'
 skipped_line='skipped: no Apple credentials'
+pin_command='bash scripts/verify/release-dryrun.sh --pin-workspace-deps npm/napl-lang'
+pin_job='publish-npm'
 
 metrics=''
 failures=''
@@ -34,18 +36,30 @@ usage() {
   printf '%s\n' \
     'usage: release-dryrun.sh --self-test [--out <dir>]' \
     '       release-dryrun.sh --local [--out <dir>]' \
-    '       release-dryrun.sh --dispatch <ref> --repo <owner/name> [--out <dir>]' \
+    '       release-dryrun.sh --dispatch <ref> --repo <owner/name> --plan [--out <dir>]' \
+    '       release-dryrun.sh --dispatch <ref> --repo <owner/name> --sha <40-hex> [--out <dir>]' \
     '       release-dryrun.sh --scan <path>...' \
+    '       release-dryrun.sh --pin-workspace-deps <package-dir>' \
     '' \
     '--self-test  static guard on .github/workflows/release.yml, mutation tests that prove the guard can fail,' \
-    '             and planted-literal tests of the byte scan, the proxy-name check and the help check.' \
-    '--local      Linux x86-64 only: the release build of napl, the release content check, npm pack --dry-run' \
-    '             for every package under npm/, install.sh from the local asset, napl --version, napl init.' \
-    '--dispatch   resolves <ref> in <owner/name> to a commit, checks the static guard of release.yml read at that' \
-    '             commit, dispatches it with dry_run=true, requires the run to be on that commit, waits, checks the' \
-    '             jobs, downloads the assets, verifies their attestations and repeats the --local checks on them.' \
+    '             and planted-literal tests of the byte scan, the proxy-name check, the help check and the' \
+    '             workspace-protocol pin.' \
+    '--local      Linux x86-64 only: the release build of napl, the release content check, the workspace-protocol' \
+    '             pin and npm pack --dry-run for every package under npm/, install.sh from the local asset,' \
+    '             napl --version, napl init.' \
+    '--dispatch   with --plan, at approval time: resolves <ref> in <owner/name> to a commit SHA, checks the static' \
+    '             guard of release.yml read at that SHA, prints the SHA and the exact approved command, and' \
+    '             dispatches nothing. With --sha, the approved command: requires <ref> to still resolve to that' \
+    '             SHA, checks the static guard at that SHA, dispatches release.yml with <ref> (the branch or tag' \
+    '             name, which is what GitHub accepts) as the ref and dry_run=true, requires the run it started' \
+    '             to be on that SHA and stops there if it is not, waits, checks the jobs, downloads the assets,' \
+    '             verifies their attestations against <owner/name> and repeats the --local checks on them.' \
+    '             <owner/name> must be the repository the origin remote points at.' \
     '--scan       the release content check on files: no provider endpoint or credential name in their bytes' \
     '             and no file named napl-usage-proxy.' \
+    '--pin-workspace-deps  rewrites every workspace: dependency specifier in <package-dir>/package.json to the' \
+    '             concrete version of the sibling package it names, as pnpm does at pack time. It edits that' \
+    '             copy in place, so it runs only on a staging copy or a CI checkout, never on a committed tree.' \
     '' \
     'The last line of standard output is the rig summary line (scripts/verify/README.md).' \
     'Exit 0 pass, 1 fail, 2 usage error, 3 cannot-decide.' >&2
@@ -112,7 +126,7 @@ cannot_decide() {
 require_tools() {
   for tool in "$@"; do
     if ! command -v "${tool}" >/dev/null 2>&1; then
-      cannot_decide "tool-absent:${tool}" '{}'
+      cannot_decide "tool-absent:${tool}" ''
     fi
   done
 }
@@ -142,7 +156,9 @@ workflow_facts() {
     -v want_group="${concurrency_group}" \
     -v want_cancel="${concurrency_cancel}" \
     -v want_ghrepo="${gh_repo_env}" \
-    -v want_tag="${release_tag_glob}" '
+    -v want_tag="${release_tag_glob}" \
+    -v want_pin="${pin_command}" \
+    -v pin_job="${pin_job}" '
     function indent(s) { match(s, /^ */); return RLENGTH }
     function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
     function bad(category, message) { printf "BAD\037%s\037%s\n", category, message }
@@ -164,6 +180,7 @@ workflow_facts() {
     function norm_cmd(t) {
       t = tolower(t)
       gsub(exprre, "x", t)
+      gsub("[" sq dq "]", "", t)
       gsub(/\\\n[ \t]*/, " ", t)
       gsub(/\n/, " ; ", t)
       gsub(/[ \t]+/, " ", t)
@@ -300,10 +317,34 @@ workflow_facts() {
       pend_label[pend_n] = label
       pend_need[pend_n] = need
       pend_if[pend_n] = step_if
+      pend_hasif[pend_n] = ("if" in step_keys)
+      pend_coe[pend_n] = (("continue-on-error" in step_keys) ? step_coe : "false")
+      pend_pin[pend_n] = (trim(step_run) == want_pin)
       pend_form[pend_n] = (pf != "" ? pf : (af != "" ? "publish action " af : "npm credential"))
       pend_gh[pend_n] = (has_gh(step_scan) && !step_gh_repo)
     }
-    function flush_job(   i, shown) {
+    function check_pin_job(   i, pins, pin_at, first_at) {
+      pins = 0; pin_at = 0; first_at = 0
+      for (i = 1; i <= pend_n; i++) {
+        if (pend_pin[i]) { pins++; if (pin_at == 0) pin_at = i }
+        if (pend_need[i] && first_at == 0) first_at = i
+      }
+      if (pins != 1) bad("pin", "job " job " must run the pin command (" want_pin ") in exactly one step, found " pins)
+      if (first_at == 0) bad("pin", "job " job " has no publishing step, so the pin order check would be vacuous")
+      if (pins == 1 && first_at > 0 && pin_at >= first_at) {
+        bad("pin", "the pin step (step " pin_at ") does not come before the first publishing step (step " first_at ": " pend_label[first_at] ")")
+      }
+      if (pin_at > 0) {
+        if (pend_hasif[pin_at]) bad("pin", pend_label[pin_at] " is conditional, if: " pend_if[pin_at])
+        if (pend_coe[pin_at] != "false") bad("pin", pend_label[pin_at] " sets continue-on-error: " pend_coe[pin_at] ", so a failed pin would not stop the job")
+      }
+      for (i = 1; i <= pend_n; i++) {
+        if (pend_need[i] && tolower(pend_if[i]) ~ /(always|failure|cancelled)[[:space:]]*[(]/) {
+          bad("pin", pend_label[i] " publishes under a status function in its if: " pend_if[i] ", so it can run after a failed pin")
+        }
+      }
+    }
+    function flush_job(   i, shown, job_publishes) {
       if (job == "") return
       shown = (job_if == "" ? "<none>" : job_if)
       if (!(job in np) && job_if != guard) {
@@ -319,6 +360,14 @@ workflow_facts() {
         }
         if (pend_gh[i] && !job_gh_repo) bad("structure", pend_label[i] " runs gh without GH_REPO: " want_ghrepo)
       }
+      job_publishes = 0
+      for (i = 1; i <= pend_n; i++) if (pend_need[i]) job_publishes = 1
+      for (i = 1; i <= pend_n; i++) {
+        if ((job == pin_job || job_publishes) && pend_coe[i] != "false") {
+          bad("guard", pend_label[i] " sets continue-on-error: " pend_coe[i] " in a job that publishes, so a failed step would not stop the job")
+        }
+      }
+      if (job == pin_job) check_pin_job()
       eval_perms(job, perm_inline, perm_kids)
       job = ""
       pend_n = 0
@@ -396,6 +445,7 @@ workflow_facts() {
         } else {
           account(txt, 0)
           if (k == "if") step_if = v
+          else if (k == "continue-on-error") step_coe = v
           else if (k == "uses") step_uses = unquote(v)
           else if (k == "run") step_run = step_run "\n" v
         }
@@ -413,7 +463,7 @@ workflow_facts() {
       }
       if (ind == item_ind && line ~ /^-([[:space:]]|$)/) {
         flush_step()
-        step_open = 1; step_text = ""; step_scan = ""; step_run = ""; step_name = ""; step_if = ""; step_uses = ""; step_key = ""; step_gh_repo = 0
+        step_open = 1; step_text = ""; step_scan = ""; step_run = ""; step_name = ""; step_if = ""; step_coe = ""; step_uses = ""; step_key = ""; step_gh_repo = 0
         split("", step_keys)
         match(line, /^-[[:space:]]*/)
         plen = RLENGTH
@@ -515,6 +565,7 @@ workflow_facts() {
       if (!jobs_seen) bad("guard", "no jobs: block found")
       if (!("permissions" in topseen)) bad("guard", "workflow-level permissions: {} is missing, so jobs would inherit the repository default token scopes")
       if (publishing == 0) bad("guard", "no publishing step found: the guard check would be vacuous")
+      if (!(pin_job in jobseen)) bad("pin", "no " pin_job " job found: nothing orders the workspace-protocol pin before a publish")
       if (!on_seen) bad("structure", "no on: block found")
       for (k in on_key_n) {
         if (k != "push" && k != "workflow_dispatch") bad("structure", "the trigger " k " is not allowed: only push of tags " want_tag " and workflow_dispatch")
@@ -673,6 +724,95 @@ help_has_no_agent() {
   '
 }
 
+pin_workspace_deps() {
+  node -e '
+    const fs = require("fs")
+    const path = require("path")
+    const dir = path.resolve(process.argv[1])
+    const file = path.join(dir, "package.json")
+    const pkg = JSON.parse(fs.readFileSync(file, "utf8"))
+    const parent = path.dirname(dir)
+    const versions = new Map()
+    for (const entry of fs.readdirSync(parent, { withFileTypes: true })) {
+      const sibling = path.join(parent, entry.name, "package.json")
+      if (!entry.isDirectory() || !fs.existsSync(sibling)) continue
+      const meta = JSON.parse(fs.readFileSync(sibling, "utf8"))
+      if (typeof meta.name === "string" && typeof meta.version === "string") versions.set(meta.name, meta.version)
+    }
+    const semver = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/
+    const prefixes = { "*": "", "^": "^", "~": "~" }
+    const numeric = "(?:0|[1-9][0-9]*)"
+    const wild = "(?:[xX*]|" + numeric + ")"
+    const full = numeric + "\\." + numeric + "\\." + numeric + "(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?"
+    const partial = "(?:" + full + "|" + wild + "(?:\\." + wild + "(?:\\." + wild + ")?)?)"
+    const comparator = "(?:<=|>=|<|>|=|\\^|~>?)?" + partial
+    const clause = "(?:" + partial + " - " + partial + "|" + comparator + "(?: " + comparator + ")*)"
+    const validRange = new RegExp("^" + clause + "(?: \\|\\| " + clause + ")*$")
+    let refused = 0
+    let pinned = 0
+    for (const field of ["dependencies", "optionalDependencies", "peerDependencies", "devDependencies"]) {
+      const deps = pkg[field]
+      if (deps === null || typeof deps !== "object") continue
+      for (const [name, spec] of Object.entries(deps)) {
+        if (typeof spec !== "string" || !spec.startsWith("workspace:")) continue
+        const range = spec.slice("workspace:".length)
+        const version = versions.get(name)
+        let concrete = ""
+        if (Object.hasOwn(prefixes, range)) {
+          if (version !== undefined && semver.test(version)) concrete = prefixes[range] + version
+        } else {
+          concrete = range
+        }
+        if (!validRange.test(concrete)) {
+          process.stderr.write("cannot pin " + field + "." + name + " " + spec + ": the result is not a semver version or range\n")
+          refused++
+          continue
+        }
+        deps[name] = concrete
+        pinned++
+        process.stderr.write("pinned " + field + "." + name + " " + spec + " -> " + concrete + "\n")
+      }
+    }
+    if (refused > 0) process.exit(1)
+    const text = JSON.stringify(pkg, null, 2) + "\n"
+    if (text.includes("\"workspace:")) process.exit(1)
+    fs.writeFileSync(file, text)
+    process.stdout.write(String(pinned) + "\n")
+  ' "$1"
+}
+
+workspace_specifiers() {
+  grep -c '"workspace:' "$1" 2>/dev/null || true
+}
+
+packed_file_size() {
+  node -e '
+    const fs = require("fs")
+    let parsed
+    try {
+      parsed = JSON.parse(fs.readFileSync(process.argv[1], "utf8"))
+    } catch {
+      process.exit(1)
+    }
+    const files = Array.isArray(parsed) && parsed.length === 1 && Array.isArray(parsed[0].files) ? parsed[0].files : []
+    const hit = files.find((entry) => entry && entry.path === process.argv[2])
+    if (hit === undefined || typeof hit.size !== "number") process.exit(1)
+    process.stdout.write(String(hit.size) + "\n")
+  ' "$1" "$2"
+}
+
+check_publish_pins() {
+  facts_check pin "$1"
+}
+
+version_line_ok() {
+  "$1" --version >"$2" 2>"$3"
+  version_exit=$?
+  [ "${version_exit}" -eq 0 ] || return 1
+  [ "$(wc -l <"$2" | tr -d '[:space:]')" = '1' ] || return 1
+  grep -qE '^napl [0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$' "$2"
+}
+
 smoke_binary() {
   asset="$1"
   "${asset}" --help >"${out}/logs/help.json" 2>"${out}/logs/help.err"
@@ -690,10 +830,10 @@ smoke_binary() {
   if [ "${install_exit}" -eq 0 ] && [ -x "${installed}" ] && cmp -s "${asset}" "${installed}"; then verdict=0; fi
   check install-from-local-asset "${verdict}" "install.sh exit ${install_exit}, see ${out}/logs/install.log"
 
-  "${installed}" --version >"${out}/logs/version.out" 2>"${out}/logs/version.err"
-  version_exit=$?
+  version_line_ok "${installed}" "${out}/logs/version.out" "${out}/logs/version.err"
+  verdict=$?
   measure version_exit "${version_exit}"
-  check napl-version "${version_exit}" "napl --version exit ${version_exit}, see ${out}/logs/version.out"
+  check napl-version "${verdict}" "napl --version exit ${version_exit}, want one stdout line 'napl <semver>', see ${out}/logs/version.out"
 
   rm -rf "${out}/fixture"
   mkdir -p "${out}/fixture"
@@ -709,7 +849,7 @@ smoke_binary() {
 
 run_self_test() {
   prepare_out self-test
-  require_tools awk grep sed find cmp node
+  require_tools awk grep sed find cmp node git
   sut_rev="$(local_rev)"
   sut_bin="${workflow_dir}/release.yml"
   scratch="${out}/scratch"
@@ -729,16 +869,17 @@ run_self_test() {
   check no-legacy-rust-or-napl-cli $?
   check_pins "${workflow_dir}"
   check actions-sha-pinned $?
+  check_publish_pins "${workflow_dir}/release.yml"
+  check publish-pins-workspace-deps $? "see the line above"
 
   mutations=0
   mutate() {
     name="$1"
     expect="$2"
-    shift 2
     dir="${scratch}/mutation-${name}"
     mkdir -p "${dir}"
     cp "${workflow_dir}"/*.yml "${dir}/"
-    "$@" "${workflow_dir}/release.yml" >"${dir}/release.yml"
+    printf '%s\n' "$3" >"${dir}/release.yml"
     if cmp -s "${workflow_dir}/release.yml" "${dir}/release.yml"; then
       record "mutation-${name}" fail "the mutation left release.yml unchanged, so it tests nothing"
       return
@@ -750,6 +891,7 @@ run_self_test() {
       build) check_build_commands "${dir}/release.yml" 2>/dev/null ;;
       pins) check_pins "${dir}" 2>/dev/null ;;
       legacy) check_legacy "${dir}" 2>/dev/null ;;
+      pin) check_publish_pins "${dir}/release.yml" 2>/dev/null ;;
     esac
     caught=$?
     mutations=$((mutations + 1))
@@ -786,48 +928,71 @@ run_self_test() {
     cat "$2"
     printf '%s\n' "$1"
   }
+  insert_before() {
+    ANCHOR="$1" TEXT="$2" awk 'index($0, ENVIRON["ANCHOR"]) && !done { print ENVIRON["TEXT"]; done = 1 } { print }' "$3"
+  }
+  pin_anchor='- name: Pin workspace dependencies of the main package'
+  pin_step_name="      ${pin_anchor}"
+  pin_step_run="        run: ${pin_command}"
+  move_pin_before() {
+    grep -vxF -e "${pin_step_name}" -e "${pin_step_run}" "$2" >"${scratch}/without-pin.yml"
+    insert_before "$1" "${pin_step_name}"$'\n'"${pin_step_run}" "${scratch}/without-pin.yml"
+  }
   sha_literal='0123456789abcdef0123456789abcdef01234567'
-  mutate step-guard-removed guard drop_if_after_step 'Publish main package'
-  mutate step-guard-weakened guard weaken_if_after_step 'Create GitHub release'
-  mutate job-guard-removed guard drop_job_if 'github-release'
-  mutate unguarded-publish-step guard insert_after 'subject-path: artifacts/napl-*' '      - run: npm publish --access public'
-  mutate publish-outside-steps guard insert_after 'NPM_CONFIG_PROVENANCE' '      PUBLISH_COMMAND: gh release create v0'
-  mutate token-in-unguarded-step guard insert_after 'merge-multiple: true' '        env: {NODE_AUTH_TOKEN: "${{ secrets.NPM_TOKEN }}"}'
-  mutate dispatch-default-false default replace_first 'default: true' 'default: false'
-  mutate dispatch-type-string default replace_first 'type: boolean' 'type: string'
-  mutate build-workspace build replace_first '-p napl --target' '--workspace --target'
-  mutate build-agent-feature build replace_first '-p napl --target' '-p napl --features agent --target'
-  mutate unpinned-action pins replace_first 'actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0' 'actions/checkout@v4'
-  mutate legacy-crate legacy replace_first '-p napl --target' '-p napl-cli --target'
-  mutate job-without-guard guard append_lines $'\n  extra:\n    needs: build\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hello'
-  mutate reusable-workflow-secrets-inherit guard append_lines $'\n  extra:\n    needs: build\n    uses: some-org/release-workflows/.github/workflows/npm.yml@'"${sha_literal}"$'\n    secrets: inherit'
-  mutate yaml-anchor guard replace_first 'NPM_CONFIG_PROVENANCE: "true"' 'NPM_CONFIG_PROVENANCE: &provenance "true"'
-  mutate yaml-alias guard replace_first 'NPM_CONFIG_PROVENANCE: "true"' 'NPM_CONFIG_PROVENANCE: *provenance'
-  mutate attest-run-step guard insert_after 'subject-path: artifacts/napl-*' '      - run: echo hello'
-  mutate attest-unlisted-action guard insert_after 'subject-path: artifacts/napl-*' '      - uses: some-org/ship-it@'"${sha_literal}"
-  mutate publish-release-api-script guard insert_after 'run: bash scripts/verify/release-dryrun.sh --scan dist' $'      - uses: actions/github-script@'"${sha_literal}"$'\n        with:\n          script: github.rest.repos.createRelease({})'
-  mutate guard-open-on-null guard replace_first "'workflow_dispatch' && format('{0}', inputs.dry_run) == 'false'" "'workflow_dispatch' && inputs.dry_run == false"
-  mutate publish-flag-before-verb guard insert_after 'run: bash scripts/verify/release-dryrun.sh --scan dist' '      - run: npm -w napl-lang publish --access public'
-  mutate publish-pnpm-recursive guard insert_after 'run: bash scripts/verify/release-dryrun.sh --scan dist' '      - run: pnpm -r publish --access public --no-git-checks'
-  mutate publish-changeset guard insert_after 'run: bash scripts/verify/release-dryrun.sh --scan dist' '      - run: pnpm changeset publish'
-  mutate publish-line-continuation guard insert_after 'run: bash scripts/verify/release-dryrun.sh --scan dist' $'      - run: |\n          npm \\\n            publish --access public'
-  mutate publish-gh-api-post guard insert_after 'run: bash scripts/verify/release-dryrun.sh --scan dist' '      - run: gh api -X POST repos/${{ github.repository }}/releases -f tag_name=v0'
-  mutate publish-action-npm guard insert_after 'run: bash scripts/verify/release-dryrun.sh --scan dist' '      - uses: JS-DevTools/npm-publish@'"${sha_literal}"
-  mutate publish-action-release guard insert_after 'run: bash scripts/verify/release-dryrun.sh --scan dist' '      - uses: ncipollo/release-action@'"${sha_literal}"
-  mutate secret-lowercase-name guard insert_after 'merge-multiple: true' '        env: {NODE_AUTH_TOKEN: "${{ secrets.npm_token }}"}'
-  mutate secret-to-json guard insert_after 'merge-multiple: true' '        env: {ALL: "${{ toJSON(secrets) }}"}'
-  mutate secret-off-allowlist guard insert_after 'merge-multiple: true' '        env: {OTHER: "${{ secrets.OTHER_TOKEN }}"}'
-  mutate secret-job-env guard insert_after 'NPM_CONFIG_PROVENANCE' '      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}'
-  mutate secret-workflow-env guard insert_after 'permissions: {}' $'env:\n  NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}'
-  mutate build-contents-write guard replace_first 'contents: read' 'contents: write'
-  mutate build-id-token-write guard insert_after 'contents: read' '      id-token: write'
-  mutate permissions-write-all guard replace_first 'permissions: {}' 'permissions: write-all'
-  mutate permissions-removed guard replace_first 'permissions: {}' ''
-  mutate trigger-workflow-call structure replace_first '  workflow_dispatch:' $'  workflow_call:\n  workflow_dispatch:'
-  mutate trigger-tag-glob-widened structure replace_first '- "v*"' '- "*"'
-  mutate concurrency-cancel-in-progress structure replace_first 'cancel-in-progress: false' 'cancel-in-progress: true'
-  mutate concurrency-group-unkeyed structure replace_first "-\${{ (github.event_name == 'push' || format('{0}', inputs.dry_run) == 'false') && 'release' || 'dry-run' }}" ''
-  mutate gh-repo-env-dropped structure replace_first 'GH_REPO:' 'GITHUB_REPOSITORY:'
+  workflow="${workflow_dir}/release.yml"
+  mutate step-guard-removed guard "$(drop_if_after_step 'Publish main package' "${workflow}")"
+  mutate step-guard-weakened guard "$(weaken_if_after_step 'Create GitHub release' "${workflow}")"
+  mutate job-guard-removed guard "$(drop_job_if 'github-release' "${workflow}")"
+  mutate unguarded-publish-step guard "$(insert_after 'subject-path: artifacts/napl-*' '      - run: npm publish --access public' "${workflow}")"
+  mutate publish-outside-steps guard "$(insert_after 'NPM_CONFIG_PROVENANCE' '      PUBLISH_COMMAND: gh release create v0' "${workflow}")"
+  mutate token-in-unguarded-step guard "$(insert_after 'merge-multiple: true' "        env: {NODE_AUTH_TOKEN: \"\${{ secrets.NPM_TOKEN }}\"}" "${workflow}")"
+  mutate dispatch-default-false default "$(replace_first 'default: true' 'default: false' "${workflow}")"
+  mutate dispatch-type-string default "$(replace_first 'type: boolean' 'type: string' "${workflow}")"
+  mutate build-workspace build "$(replace_first '-p napl --target' '--workspace --target' "${workflow}")"
+  mutate build-agent-feature build "$(replace_first '-p napl --target' '-p napl --features agent --target' "${workflow}")"
+  mutate unpinned-action pins "$(replace_first 'actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0' 'actions/checkout@v4' "${workflow}")"
+  mutate legacy-crate legacy "$(replace_first '-p napl --target' '-p napl-cli --target' "${workflow}")"
+  mutate job-without-guard guard "$(append_lines $'\n  extra:\n    needs: build\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hello' "${workflow}")"
+  mutate reusable-workflow-secrets-inherit guard "$(append_lines $'\n  extra:\n    needs: build\n    uses: some-org/release-workflows/.github/workflows/npm.yml@'"${sha_literal}"$'\n    secrets: inherit' "${workflow}")"
+  mutate yaml-anchor guard "$(replace_first 'NPM_CONFIG_PROVENANCE: "true"' 'NPM_CONFIG_PROVENANCE: &provenance "true"' "${workflow}")"
+  mutate yaml-alias guard "$(replace_first 'NPM_CONFIG_PROVENANCE: "true"' 'NPM_CONFIG_PROVENANCE: *provenance' "${workflow}")"
+  mutate attest-run-step guard "$(insert_after 'subject-path: artifacts/napl-*' '      - run: echo hello' "${workflow}")"
+  mutate attest-unlisted-action guard "$(insert_after 'subject-path: artifacts/napl-*' '      - uses: some-org/ship-it@'"${sha_literal}" "${workflow}")"
+  mutate publish-release-api-script guard "$(insert_after 'run: bash scripts/verify/release-dryrun.sh --scan dist' $'      - uses: actions/github-script@'"${sha_literal}"$'\n        with:\n          script: github.rest.repos.createRelease({})' "${workflow}")"
+  mutate guard-open-on-null guard "$(replace_first "'workflow_dispatch' && format('{0}', inputs.dry_run) == 'false'" "'workflow_dispatch' && inputs.dry_run == false" "${workflow}")"
+  mutate publish-flag-before-verb guard "$(insert_after 'run: bash scripts/verify/release-dryrun.sh --scan dist' '      - run: npm -w napl-lang publish --access public' "${workflow}")"
+  mutate publish-pnpm-recursive guard "$(insert_after 'run: bash scripts/verify/release-dryrun.sh --scan dist' '      - run: pnpm -r publish --access public --no-git-checks' "${workflow}")"
+  mutate publish-changeset guard "$(insert_after 'run: bash scripts/verify/release-dryrun.sh --scan dist' '      - run: pnpm changeset publish' "${workflow}")"
+  mutate publish-line-continuation guard "$(insert_after 'run: bash scripts/verify/release-dryrun.sh --scan dist' $'      - run: |\n          npm \\\n            publish --access public' "${workflow}")"
+  mutate publish-quoted-tool guard "$(insert_after 'run: bash scripts/verify/release-dryrun.sh --scan dist' $'      - run: \'"npm" publish --access public\'' "${workflow}")"
+  mutate publish-pin-dropped pin "$(replace_first 'run: bash scripts/verify/release-dryrun.sh --pin-workspace-deps npm/napl-lang' 'run: "true"' "${workflow}")"
+  mutate publish-pin-conditional pin "$(insert_after '- name: Pin workspace dependencies of the main package' '        if: false' "${workflow}")"
+  mutate publish-pin-continue-on-error pin "$(insert_after "${pin_anchor}" '        continue-on-error: true' "${workflow}")"
+  mutate publish-pin-continue-on-error-guard guard "$(insert_after "${pin_anchor}" '        continue-on-error: true' "${workflow}")"
+  mutate publish-pin-continue-on-error-quoted pin "$(insert_after "${pin_anchor}" '        continue-on-error: "true"' "${workflow}")"
+  mutate publish-pin-continue-on-error-expression pin "$(insert_after "${pin_anchor}" $'        continue-on-error: ${{ true }}' "${workflow}")"
+  mutate publish-runs-after-failed-pin pin "$(weaken_if_after_step 'Publish main package' "${workflow}")"
+  mutate publish-command-before-pin-other-name pin "$(insert_before "${pin_anchor}" $'      - name: Ship main package\n        if: '"${publish_guard}"$'\n        env:\n          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}\n        run: cd npm/napl-lang && npm pkg delete private && npm publish --provenance --access public' "${workflow}")"
+  mutate publish-action-before-pin pin "$(insert_before "${pin_anchor}" $'      - uses: JS-DevTools/npm-publish@'"${sha_literal}"$'\n        if: '"${publish_guard}" "${workflow}")"
+  mutate pin-after-platform-publish pin "$(move_pin_before '- name: Publish main package' "${workflow}")"
+  mutate pin-after-main-publish pin "$(move_pin_before '  github-release:' "${workflow}")"
+  mutate publish-gh-api-post guard "$(insert_after 'run: bash scripts/verify/release-dryrun.sh --scan dist' "      - run: gh api -X POST repos/\${{ github.repository }}/releases -f tag_name=v0" "${workflow}")"
+  mutate publish-action-npm guard "$(insert_after 'run: bash scripts/verify/release-dryrun.sh --scan dist' '      - uses: JS-DevTools/npm-publish@'"${sha_literal}" "${workflow}")"
+  mutate publish-action-release guard "$(insert_after 'run: bash scripts/verify/release-dryrun.sh --scan dist' '      - uses: ncipollo/release-action@'"${sha_literal}" "${workflow}")"
+  mutate secret-lowercase-name guard "$(insert_after 'merge-multiple: true' "        env: {NODE_AUTH_TOKEN: \"\${{ secrets.npm_token }}\"}" "${workflow}")"
+  mutate secret-to-json guard "$(insert_after 'merge-multiple: true' "        env: {ALL: \"\${{ toJSON(secrets) }}\"}" "${workflow}")"
+  mutate secret-off-allowlist guard "$(insert_after 'merge-multiple: true' "        env: {OTHER: \"\${{ secrets.OTHER_TOKEN }}\"}" "${workflow}")"
+  mutate secret-job-env guard "$(insert_after 'NPM_CONFIG_PROVENANCE' "      NODE_AUTH_TOKEN: \${{ secrets.NPM_TOKEN }}" "${workflow}")"
+  mutate secret-workflow-env guard "$(insert_after 'permissions: {}' $'env:\n  NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}' "${workflow}")"
+  mutate build-contents-write guard "$(replace_first 'contents: read' 'contents: write' "${workflow}")"
+  mutate build-id-token-write guard "$(insert_after 'contents: read' '      id-token: write' "${workflow}")"
+  mutate permissions-write-all guard "$(replace_first 'permissions: {}' 'permissions: write-all' "${workflow}")"
+  mutate permissions-removed guard "$(replace_first 'permissions: {}' '' "${workflow}")"
+  mutate trigger-workflow-call structure "$(replace_first '  workflow_dispatch:' $'  workflow_call:\n  workflow_dispatch:' "${workflow}")"
+  mutate trigger-tag-glob-widened structure "$(replace_first '- "v*"' '- "*"' "${workflow}")"
+  mutate concurrency-cancel-in-progress structure "$(replace_first 'cancel-in-progress: false' 'cancel-in-progress: true' "${workflow}")"
+  mutate concurrency-group-unkeyed structure "$(replace_first "-\${{ (github.event_name == 'push' || format('{0}', inputs.dry_run) == 'false') && 'release' || 'dry-run' }}" '' "${workflow}")"
+  mutate gh-repo-env-dropped structure "$(replace_first 'GH_REPO:' 'GITHUB_REPOSITORY:' "${workflow}")"
   measure mutations "${mutations}"
 
   plant() {
@@ -857,14 +1022,225 @@ run_self_test() {
   printf '{"commands":[]}' | help_has_no_agent
   if [ $? -eq 5 ]; then record help-check-rejects-empty pass; else record help-check-rejects-empty fail; fi
 
-  finish '"publish-steps-guarded":"every step and job that publishes carries the exact dry_run guard","dispatch-default":"true","mutations-caught":"all","planted-literals-found":5,"control-hits":0'
+  fake_version() {
+    printf '#!/bin/sh\nprintf %s\nexit %s\n' "'$2'" "$3" >"${scratch}/version-$1"
+    chmod +x "${scratch}/version-$1"
+    version_line_ok "${scratch}/version-$1" "${scratch}/version-$1.out" "${scratch}/version-$1.err"
+  }
+  fake_version good 'napl 0.1.0\n' 0
+  check version-check-accepts-one-line $?
+  for planted in 'two-lines|napl 0.1.0\nnapl 0.1.0\n|0' 'exit-nonzero|napl 0.1.0\n|3' 'other-name|napl-cli 0.1.0\n|0' 'no-newline|napl 0.1.0|0' 'empty||0'; do
+    name="${planted%%|*}"
+    rest="${planted#*|}"
+    if ! fake_version "${name}" "${rest%|*}" "${rest##*|}"; then
+      record "version-check-rejects-${name}" pass
+    else
+      record "version-check-rejects-${name}" fail
+    fi
+  done
+
+  pin_root="${scratch}/pin"
+  mkdir -p "${pin_root}/main" "${pin_root}/dep-a" "${pin_root}/dep-b" "${pin_root}/stray"
+  printf '{"name":"@x/dep-a","version":"1.2.3"}\n' >"${pin_root}/dep-a/package.json"
+  printf '{"name":"@x/dep-b","version":"4.5.6-rc.1"}\n' >"${pin_root}/dep-b/package.json"
+  printf '{"name":"main","version":"1.2.3","dependencies":{"@x/dep-a":"workspace:~"},"optionalDependencies":{"@x/dep-a":"workspace:*","@x/dep-b":"workspace:^"},"devDependencies":{"@x/dep-b":"workspace:>=4.0.0"}}\n' \
+    >"${pin_root}/main/package.json"
+  pinned="$(pin_workspace_deps "${pin_root}/main" 2>/dev/null)"
+  pin_exit=$?
+  verdict=1
+  if [ "${pin_exit}" -eq 0 ] && [ "${pinned}" = '4' ] && [ "$(workspace_specifiers "${pin_root}/main/package.json")" = '0' ] &&
+    grep -qF '"@x/dep-a": "~1.2.3"' "${pin_root}/main/package.json" &&
+    grep -qF '"@x/dep-a": "1.2.3"' "${pin_root}/main/package.json" &&
+    grep -qF '"@x/dep-b": "^4.5.6-rc.1"' "${pin_root}/main/package.json" &&
+    grep -qF '"@x/dep-b": ">=4.0.0"' "${pin_root}/main/package.json"; then
+    verdict=0
+  fi
+  check pin-rewrites-planted-workspace-specifiers "${verdict}" "pin exit ${pin_exit}, pinned ${pinned:-none}, see ${pin_root}/main/package.json"
+  printf '{"name":"stray","version":"1.0.0","optionalDependencies":{"@x/dep-a":"workspace:*","@x/absent":"workspace:*"}}\n' \
+    >"${pin_root}/stray/package.json"
+  cp "${pin_root}/stray/package.json" "${pin_root}/stray.before.json"
+  pin_workspace_deps "${pin_root}/stray" >/dev/null 2>&1
+  pin_exit=$?
+  verdict=1
+  if [ "${pin_exit}" -ne 0 ] && cmp -s "${pin_root}/stray/package.json" "${pin_root}/stray.before.json"; then verdict=0; fi
+  check pin-refuses-unknown-package "${verdict}" "pin exit ${pin_exit} on a specifier naming no sibling package"
+  pin_refuses() {
+    mkdir -p "${pin_root}/refuse-$1"
+    printf '%s\n' "$2" >"${pin_root}/refuse-$1/package.json"
+    cp "${pin_root}/refuse-$1/package.json" "${pin_root}/refuse-$1.before.json"
+    pin_workspace_deps "${pin_root}/refuse-$1" >/dev/null 2>&1
+    pin_exit=$?
+    verdict=1
+    if [ "${pin_exit}" -ne 0 ] && cmp -s "${pin_root}/refuse-$1/package.json" "${pin_root}/refuse-$1.before.json"; then verdict=0; fi
+    check "pin-refuses-$1" "${verdict}" "pin exit ${pin_exit}, want non-zero and the file unchanged"
+  }
+  mkdir -p "${pin_root}/dep-c"
+  printf '{"name":"@x/dep-c","version":"latest"}\n' >"${pin_root}/dep-c/package.json"
+  pin_head='"name":"refused","version":"1.2.3"'
+  pin_refuses overrides-field "{${pin_head},\"optionalDependencies\":{\"@x/dep-a\":\"workspace:*\"},\"overrides\":{\"left-pad\":\"workspace:*\"}}"
+  pin_refuses scripts-field "{${pin_head},\"optionalDependencies\":{\"@x/dep-a\":\"workspace:*\"},\"scripts\":{\"x\":\"echo \\\"workspace:*\\\"\"}}"
+  pin_refuses path-specifier "{${pin_head},\"optionalDependencies\":{\"@x/dep-a\":\"workspace:../dep-a\"}}"
+  pin_refuses space-in-range "{${pin_head},\"optionalDependencies\":{\"@x/dep-a\":\"workspace: *\"}}"
+  pin_refuses dist-tag "{${pin_head},\"optionalDependencies\":{\"@x/dep-a\":\"workspace:latest\"}}"
+  pin_refuses empty-range "{${pin_head},\"optionalDependencies\":{\"@x/dep-a\":\"workspace:\"}}"
+  pin_refuses sibling-version-not-semver "{${pin_head},\"optionalDependencies\":{\"@x/dep-c\":\"workspace:*\"}}"
+  mkdir -p "${pin_root}/accept"
+  printf '{"name":"accepted","version":"1.2.3","optionalDependencies":{"@x/dep-a":"workspace:>=1.0.0 <2.0.0 || ^3.0.0"}}\n' >"${pin_root}/accept/package.json"
+  pin_workspace_deps "${pin_root}/accept" >/dev/null 2>&1
+  pin_exit=$?
+  verdict=1
+  if [ "${pin_exit}" -eq 0 ] && grep -qF '"@x/dep-a": ">=1.0.0 <2.0.0 || ^3.0.0"' "${pin_root}/accept/package.json"; then verdict=0; fi
+  check pin-accepts-compound-range "${verdict}" "pin exit ${pin_exit}, see ${pin_root}/accept/package.json"
+
+  rm -rf "${scratch}/npm"
+  for package in ${npm_packages}; do
+    mkdir -p "${scratch}/npm/${package}"
+    cp "${root}/npm/${package}/package.json" "${scratch}/npm/${package}/package.json"
+  done
+  before="$(workspace_specifiers "${scratch}/npm/napl-lang/package.json")"
+  pinned="$(pin_workspace_deps "${scratch}/npm/napl-lang" 2>/dev/null)"
+  pin_exit=$?
+  after="$(workspace_specifiers "${scratch}/npm/napl-lang/package.json")"
+  measure napl_lang_workspace_specifiers_committed "${before:-null}"
+  measure napl_lang_workspace_specifiers_pinned_copy "${after:-null}"
+  verdict=1
+  if [ "${pin_exit}" -eq 0 ] && [ "${after}" = '0' ] && [ "${pinned}" = "${before}" ]; then verdict=0; fi
+  check pin-napl-lang-staging-copy "${verdict}" "pin exit ${pin_exit}, ${before:-?} specifiers before, ${after:-?} after, ${pinned:-?} pinned"
+
+  fake_sha='1111111111111111111111111111111111111111'
+  fake_other='2222222222222222222222222222222222222222'
+  fake_repo='fake-owner/fake-repo'
+  fake_root="${scratch}/dispatch"
+  rm -rf "${fake_root}"
+  mkdir -p "${fake_root}"
+  dispatch_case() {
+    case_dir="${fake_root}/$1"
+    mkdir -p "${case_dir}"
+    : >"${case_dir}/gh.log"
+    (
+      out="${case_dir}/out"
+      metrics=''
+      failures=''
+      fake_resolves="$2"
+      fake_head="$3"
+      fake_workflow="$4"
+      gh() {
+        printf 'gh' >>"${case_dir}/gh.log"
+        for fake_arg in "$@"; do printf ' [%s]' "${fake_arg}" >>"${case_dir}/gh.log"; done
+        printf '\n' >>"${case_dir}/gh.log"
+        case "$1 ${2:-}" in
+          'auth status') return 0 ;;
+          'workflow run')
+            fake_ref=''
+            fake_prev=''
+            for fake_arg in "$@"; do
+              if [ "${fake_prev}" = '--ref' ]; then fake_ref="${fake_arg}"; fi
+              fake_prev="${fake_arg}"
+            done
+            if is_sha "${fake_ref}"; then
+              printf 'could not create workflow dispatch event: HTTP 422: No ref found for: %s\n' "${fake_ref}" >&2
+              return 1
+            fi
+            touch "${case_dir}/dispatched"
+            return 0
+            ;;
+          'run list')
+            printf '4100\n'
+            if [ -f "${case_dir}/dispatched" ]; then printf '4242\n'; fi
+            return 0
+            ;;
+          'run view')
+            case "$*" in
+              *'--json headSha --jq'*) printf '%s\n' "${fake_head}" ;;
+              *) printf '{}\n' ;;
+            esac
+            return 0
+            ;;
+          'run watch') return 0 ;;
+          'api --method')
+            case "$*" in
+              *'/commits'*) printf '%s\n' "${fake_resolves}" ;;
+              *'/contents/.github/workflows/release.yml'*) cat "${fake_workflow}" ;;
+              *) return 1 ;;
+            esac
+            return 0
+            ;;
+        esac
+        return 1
+      }
+      origin_repo() { printf '%s\n' "${fake_repo}"; }
+      sleep() { :; }
+      run_dispatch "$5" "$6" "$7"
+    ) >"${case_dir}/stdout" 2>"${case_dir}/stderr"
+    dispatch_exit=$?
+  }
+  gh_calls() {
+    grep -c "^gh \[$2\] \[$3\]" "${fake_root}/$1/gh.log" || true
+  }
+  gh_dispatch_exact() {
+    grep -cxF "gh [workflow] [run] [release.yml] [--repo] [${fake_repo}] [--ref] [$2] [-f] [dry_run=true]" "${fake_root}/$1/gh.log" || true
+  }
+  dispatch_reason() {
+    grep -qF "\"reason\":\"failed:$2" "${fake_root}/$1/stdout"
+  }
+  dispatch_case plan "${fake_sha}" "${fake_sha}" "${workflow}" main "${fake_repo}" ''
+  verdict=1
+  if [ "${dispatch_exit}" -eq 0 ] && [ "$(gh_calls plan workflow run)" = '0' ] &&
+    grep -qxF "resolved-sha ${fake_sha}" "${fake_root}/plan/stdout" &&
+    grep -qxF "dispatches: gh workflow run release.yml --repo ${fake_repo} --ref main -f dry_run=true" "${fake_root}/plan/stdout"; then
+    verdict=0
+  fi
+  check dispatch-plan-dispatches-nothing-and-names-the-ref "${verdict}" "exit ${dispatch_exit}, see ${fake_root}/plan"
+  dispatch_case approved "${fake_sha}" "${fake_sha}" "${workflow}" main "${fake_repo}" "${fake_sha}"
+  verdict=1
+  if [ "$(gh_calls approved workflow run)" = '1' ] && [ "$(gh_dispatch_exact approved main)" = '1' ] &&
+    grep -qF '"ref-at-approved-sha":"pass"' "${fake_root}/approved/stdout" &&
+    grep -qF '"dispatch-accepted":"pass"' "${fake_root}/approved/stdout" &&
+    grep -qF '"run-head-is-approved-sha":"pass"' "${fake_root}/approved/stdout"; then
+    verdict=0
+  fi
+  check dispatch-approved-sends-ref-name-with-dry-run-true "${verdict}" "see ${fake_root}/approved/gh.log"
+  dispatch_case tag-approved "${fake_sha}" "${fake_sha}" "${workflow}" v0.1.0 "${fake_repo}" "${fake_sha}"
+  verdict=1
+  if [ "$(gh_calls tag-approved workflow run)" = '1' ] && [ "$(gh_dispatch_exact tag-approved v0.1.0)" = '1' ] &&
+    grep -qF '"run-head-is-approved-sha":"pass"' "${fake_root}/tag-approved/stdout"; then
+    verdict=0
+  fi
+  check dispatch-approved-sends-tag-name "${verdict}" "see ${fake_root}/tag-approved/gh.log"
+  dispatch_case ref-moved "${fake_other}" "${fake_sha}" "${workflow}" main "${fake_repo}" "${fake_sha}"
+  verdict=1
+  if [ "${dispatch_exit}" -ne 0 ] && [ "$(gh_calls ref-moved workflow run)" = '0' ] && dispatch_reason ref-moved ref-at-approved-sha; then verdict=0; fi
+  check dispatch-refuses-when-ref-moved "${verdict}" "exit ${dispatch_exit}, see ${fake_root}/ref-moved"
+  dispatch_case other-head "${fake_sha}" "${fake_other}" "${workflow}" main "${fake_repo}" "${fake_sha}"
+  verdict=1
+  if [ "${dispatch_exit}" -ne 0 ] && [ "$(gh_calls other-head workflow run)" = '1' ] && dispatch_reason other-head run-head-is-approved-sha &&
+    [ "$(gh_calls other-head run watch)" = '0' ] && [ "$(gh_calls other-head run download)" = '0' ]; then
+    verdict=0
+  fi
+  check dispatch-fails-closed-when-run-head-differs "${verdict}" "exit ${dispatch_exit}, see ${fake_root}/other-head"
+  dispatch_case other-repo "${fake_sha}" "${fake_sha}" "${workflow}" main other-owner/other-repo "${fake_sha}"
+  verdict=1
+  if [ "${dispatch_exit}" -ne 0 ] && [ "$(gh_calls other-repo workflow run)" = '0' ] && dispatch_reason other-repo repo-is-origin; then verdict=0; fi
+  check dispatch-refuses-repo-that-is-not-origin "${verdict}" "exit ${dispatch_exit}, see ${fake_root}/other-repo"
+  printf '%s\n' "$(drop_if_after_step 'Publish main package' "${workflow}")" >"${fake_root}/unguarded.yml"
+  dispatch_case unguarded "${fake_sha}" "${fake_sha}" "${fake_root}/unguarded.yml" main "${fake_repo}" "${fake_sha}"
+  verdict=1
+  if [ "${dispatch_exit}" -ne 0 ] && [ "$(gh_calls unguarded workflow run)" = '0' ] && dispatch_reason unguarded sha-publish-steps-guarded; then verdict=0; fi
+  check dispatch-refuses-unguarded-workflow-at-sha "${verdict}" "exit ${dispatch_exit}, see ${fake_root}/unguarded"
+  printf '%s\n' "$(replace_first "run: ${pin_command}" 'run: "true"' "${workflow}")" >"${fake_root}/unpinned.yml"
+  dispatch_case unpinned "${fake_sha}" "${fake_sha}" "${fake_root}/unpinned.yml" main "${fake_repo}" "${fake_sha}"
+  verdict=1
+  if [ "${dispatch_exit}" -ne 0 ] && [ "$(gh_calls unpinned workflow run)" = '0' ] && dispatch_reason unpinned sha-publish-pins-workspace-deps; then verdict=0; fi
+  check dispatch-refuses-unpinned-workflow-at-sha "${verdict}" "exit ${dispatch_exit}, see ${fake_root}/unpinned"
+
+  finish '"publish-steps-guarded":"every step and job that publishes carries the exact dry_run guard","dispatch-default":"true","mutations-caught":"all","planted-literals-found":5,"control-hits":0,"version-line":"napl <semver>","napl_lang_workspace_specifiers_pinned_copy":0,"dispatch-path":"driven against a fake gh"'
 }
 
 run_local() {
   prepare_out local
   require_tools cargo npm node git sh cmp awk find
   if [ "$(uname -s)" != 'Linux' ] || [ "$(uname -m)" != 'x86_64' ]; then
-    cannot_decide "host:$(uname -s)-$(uname -m)" '{}'
+    cannot_decide "host:$(uname -s)-$(uname -m)" ''
   fi
   sut_rev="$(local_rev)"
   target_dir="${CARGO_TARGET_DIR:-${root}/target}"
@@ -878,7 +1254,7 @@ run_local() {
   check release-build "${build_exit}" "see ${out}/logs/build.log"
   built="${target_dir}/${host_triple}/release/napl"
   if [ "${build_exit}" -ne 0 ] || [ ! -f "${built}" ]; then
-    finish '{}'
+    finish ''
   fi
 
   (cd "${root}" && cargo tree --locked -p napl -e features -i napl --target "${host_triple}") >"${out}/logs/features-default.txt" 2>&1
@@ -917,6 +1293,16 @@ run_local() {
   done
   cp "${staged}" "${out}/npm/binary-linux-x64-gnu/napl"
   chmod +x "${out}/npm/binary-linux-x64-gnu/napl"
+  manifest="${out}/npm/napl-lang/package.json"
+  pinned="$(pin_workspace_deps "${out}/npm/napl-lang" 2>"${out}/logs/pin-workspace-deps.err")"
+  pin_exit=$?
+  cp "${manifest}" "${out}/logs/napl-lang-packed-package.json"
+  remaining="$(workspace_specifiers "${manifest}")"
+  measure workspace_specifiers_pinned "${pinned:-0}"
+  measure workspace_specifiers_packed "${remaining:-null}"
+  verdict=1
+  if [ "${pin_exit}" -eq 0 ] && [ "${remaining}" = '0' ]; then verdict=0; fi
+  check napl-lang-manifest-pinned "${verdict}" "pin exit ${pin_exit}, ${remaining:-unreadable} workspace: specifiers left, see ${out}/logs/pin-workspace-deps.err"
   for package in ${npm_packages}; do
     (cd "${out}/npm/${package}" && npm_config_cache="${out}/npm-cache" npm pack --dry-run --json) \
       >"${out}/logs/npm-pack-${package}.json" 2>"${out}/logs/npm-pack-${package}.err"
@@ -940,23 +1326,56 @@ run_local() {
   verdict=1
   if [ "${packed}" -eq 6 ] && [ "${pack_bad}" -eq 0 ]; then verdict=0; fi
   check npm-pack-dry-run-all-6 "${verdict}" "packed ${packed} of 6, ${pack_bad} defects"
+  packed_size="$(packed_file_size "${out}/logs/npm-pack-napl-lang.json" package.json)"
+  verdict=1
+  if [ -n "${packed_size}" ] && [ "${packed_size}" = "$(wc -c <"${manifest}" | tr -d '[:space:]')" ]; then verdict=0; fi
+  check napl-lang-packs-pinned-manifest "${verdict}" "npm pack lists package.json at ${packed_size:-no} bytes, the pinned copy has $(wc -c <"${manifest}" | tr -d '[:space:]')"
 
   smoke_binary "${staged}"
 
-  finish '"packages":6,"provider_hits":0,"usage_proxy_files":0,"version_exit":0,"init_exit":0'
+  finish '"packages":6,"workspace_specifiers_packed":0,"provider_hits":0,"usage_proxy_files":0,"version_exit":0,"init_exit":0'
 }
 
 resolve_ref() {
   gh api --method GET "repos/$1/commits" -f sha="$2" -f per_page=1 --jq '.[0].sha' 2>"${out}/logs/resolve-ref.err"
 }
 
+is_sha() {
+  printf '%s' "$1" | grep -qE '^[0-9a-f]{40}$'
+}
+
+origin_repo() {
+  git -C "${root}" remote get-url origin 2>/dev/null | sed -E 's#.*github\.com[:/]##; s#\.git$##; s#/+$##'
+}
+
+check_workflow_at() {
+  gh api --method GET "repos/$1/contents/.github/workflows/release.yml" -f ref="$2" -H 'Accept: application/vnd.github.raw' \
+    >"${out}/logs/release.yml" 2>"${out}/logs/release.yml.err"
+  verdict=$?
+  check fetch-sha-workflow "${verdict}" "see ${out}/logs/release.yml.err"
+  [ "${verdict}" -eq 0 ] || finish ''
+  check_guards "${out}/logs/release.yml"
+  check sha-publish-steps-guarded $?
+  check_structure "${out}/logs/release.yml"
+  check sha-workflow-structure $?
+  check_dispatch_default "${out}/logs/release.yml"
+  check sha-dispatch-default-true $?
+  check_publish_pins "${out}/logs/release.yml"
+  check sha-publish-pins-workspace-deps $?
+  if [ -n "${failures}" ]; then
+    note "refusing to dispatch: the workflow at $2 fails the static guard"
+    finish ''
+  fi
+}
+
 run_dispatch() {
   ref="$1"
   repo="$2"
-  prepare_out dispatch
-  require_tools gh git node awk find cmp sh
+  approved="$3"
+  if [ -n "${approved}" ]; then prepare_out dispatch; else prepare_out dispatch-plan; fi
+  require_tools gh git node awk find cmp sh sed
   if ! gh auth status >/dev/null 2>&1; then
-    cannot_decide 'tool-absent:gh-auth' '{}'
+    cannot_decide 'tool-absent:gh-auth' ''
   fi
 
   case "${ref}" in
@@ -969,50 +1388,54 @@ run_dispatch() {
     note "refusing ref '${ref}': not a legal ref name"
     exit 2
   fi
+  if [ -n "${approved}" ] && ! is_sha "${approved}"; then
+    note "refusing --sha '${approved}': not a 40-character lowercase hex commit SHA"
+    exit 2
+  fi
+
+  origin="$(origin_repo || true)"
+  verdict=1
+  if [ -n "${origin}" ] && [ "${origin}" = "${repo}" ]; then verdict=0; fi
+  check repo-is-origin "${verdict}" "--repo ${repo}, origin ${origin:-<unresolved>}: dispatch and attestation verification name the repository origin points at (Z-9.1)"
+  [ "${verdict}" -eq 0 ] || finish ''
 
   resolved="$(resolve_ref "${repo}" "${ref}" || true)"
   verdict=1
-  if printf '%s' "${resolved}" | grep -qE '^[0-9a-f]{40}$'; then verdict=0; fi
+  if is_sha "${resolved}"; then verdict=0; fi
   check resolve-ref-to-sha "${verdict}" "see ${out}/logs/resolve-ref.err"
-  [ "${verdict}" -eq 0 ] || finish '{}'
-  sut_rev="${resolved}"
-  note "ref ${ref} resolved to ${resolved}"
+  [ "${verdict}" -eq 0 ] || finish ''
+  note "ref ${ref} in ${repo} resolved to ${resolved}"
+  printf 'resolved-sha %s\n' "${resolved}"
 
-  gh api --method GET "repos/${repo}/contents/.github/workflows/release.yml" -f ref="${resolved}" -H 'Accept: application/vnd.github.raw' \
-    >"${out}/logs/release.yml" 2>"${out}/logs/release.yml.err"
-  verdict=$?
-  check fetch-sha-workflow "${verdict}" "see ${out}/logs/release.yml.err"
-  [ "${verdict}" -eq 0 ] || finish '{}'
-  check_guards "${out}/logs/release.yml"
-  check ref-publish-steps-guarded $?
-  check_structure "${out}/logs/release.yml"
-  check ref-workflow-structure $?
-  check_dispatch_default "${out}/logs/release.yml"
-  check ref-dispatch-default-true $?
-  if [ -n "${failures}" ]; then
-    note 'refusing to dispatch: the workflow at the resolved commit fails the static guard'
-    finish '{}'
+  if [ -z "${approved}" ]; then
+    sut_rev="${resolved}"
+    check_workflow_at "${repo}" "${resolved}"
+    printf 'approve: bash scripts/verify/release-dryrun.sh --dispatch %s --repo %s --sha %s\n' "${ref}" "${repo}" "${resolved}"
+    printf 'dispatches: gh workflow run release.yml --repo %s --ref %s -f dry_run=true\n' "${repo}" "${ref}"
+    finish '"resolved-sha":"40-hex","dispatched":"nothing"'
   fi
 
-  again="$(resolve_ref "${repo}" "${ref}" || true)"
+  sut_rev="${approved}"
   verdict=1
-  if [ "${again}" = "${resolved}" ]; then verdict=0; fi
-  check ref-unmoved-before-dispatch "${verdict}" "${ref} moved from ${resolved} to ${again:-<unresolved>}"
-  [ "${verdict}" -eq 0 ] || finish '{}'
+  if [ "${resolved}" = "${approved}" ]; then verdict=0; fi
+  check ref-at-approved-sha "${verdict}" "${ref} now resolves to ${resolved}, approved ${approved}: re-run --plan and approve again"
+  [ "${verdict}" -eq 0 ] || finish ''
+  check_workflow_at "${repo}" "${approved}"
   before="$(gh run list --repo "${repo}" --workflow release.yml --limit 200 --json databaseId --jq '.[].databaseId' 2>/dev/null || true)"
 
-  note "dispatching release.yml on ${ref} in ${repo} with dry_run=true"
+  note "dispatching release.yml at ${ref} (approved ${approved}) in ${repo} with dry_run=true"
+  printf 'dispatching-ref %s approved-sha %s\n' "${ref}" "${approved}"
   gh workflow run release.yml --repo "${repo}" --ref "${ref}" -f dry_run=true >"${out}/logs/dispatch.log" 2>&1
   verdict=$?
   check dispatch-accepted "${verdict}" "see ${out}/logs/dispatch.log"
-  [ "${verdict}" -eq 0 ] || finish '{}'
+  [ "${verdict}" -eq 0 ] || finish ''
 
   run_id=''
   tries=0
   while [ -z "${run_id}" ] && [ "${tries}" -lt 60 ]; do
     sleep 5
     tries=$((tries + 1))
-    candidates="$(gh run list --repo "${repo}" --workflow release.yml --event workflow_dispatch --branch "${ref}" \
+    candidates="$(gh run list --repo "${repo}" --workflow release.yml --event workflow_dispatch \
       --limit 20 --json databaseId --jq '.[].databaseId' 2>/dev/null || true)"
     for candidate in ${candidates}; do
       if ! printf '%s\n' "${before}" | grep -qx "${candidate}"; then
@@ -1023,7 +1446,7 @@ run_dispatch() {
   done
   if [ -z "${run_id}" ]; then
     record run-found fail 'no new workflow_dispatch run appeared within 5 minutes'
-    finish '{}'
+    finish ''
   fi
   record run-found pass
   note "run ${run_id}: https://github.com/${repo}/actions/runs/${run_id}"
@@ -1031,9 +1454,9 @@ run_dispatch() {
 
   run_sha="$(gh run view "${run_id}" --repo "${repo}" --json headSha --jq '.headSha' 2>/dev/null || true)"
   verdict=1
-  if [ "${run_sha}" = "${resolved}" ]; then verdict=0; fi
-  check run-head-is-resolved-sha "${verdict}" "run ${run_id} head ${run_sha:-<unreadable>}, resolved ${resolved}: the guard was read from a different commit, inspect the run, this script never cancels it"
-  [ "${verdict}" -eq 0 ] || finish '{}'
+  if [ "${run_sha}" = "${approved}" ]; then verdict=0; fi
+  check run-head-is-approved-sha "${verdict}" "run ${run_id} head ${run_sha:-<unreadable>}, approved ${approved}: the guard was read from a different commit, inspect the run, this script never cancels it"
+  [ "${verdict}" -eq 0 ] || finish ''
 
   gh run watch "${run_id}" --repo "${repo}" --exit-status --interval 30 >"${out}/logs/watch.log" 2>&1
   measure watch_exit "$?"
@@ -1106,7 +1529,7 @@ run_dispatch() {
   linux_asset="$(find "${out}/artifacts" -type f -name "napl-${host_triple}" | head -1)"
   if [ "$(uname -s)" != 'Linux' ] || [ "$(uname -m)" != 'x86_64' ] || [ -z "${linux_asset}" ]; then
     record smoke-on-host fail "the Linux x86-64 smoke needs a Linux x86-64 host and the asset"
-    finish '{}'
+    finish ''
   fi
   rm -rf "${out}/dist"
   mkdir -p "${out}/dist"
@@ -1137,16 +1560,39 @@ run_scan() {
   finish '"provider_hits":0,"usage_proxy_files":0'
 }
 
+run_pin() {
+  require_tools node grep
+  if [ ! -f "$1/package.json" ]; then
+    note "no package.json in $1"
+    exit 2
+  fi
+  pinned="$(pin_workspace_deps "$1")"
+  pin_exit=$?
+  remaining="$(workspace_specifiers "$1/package.json")"
+  measure workspace_specifiers_pinned "${pinned:-null}"
+  measure workspace_specifiers_left "${remaining:-null}"
+  verdict=1
+  if [ "${pin_exit}" -eq 0 ] && [ "${remaining}" = '0' ]; then verdict=0; fi
+  check no-workspace-specifier-left "${verdict}" "pin exit ${pin_exit}, ${remaining:-unreadable} workspace: specifiers left in $1/package.json"
+  finish '"workspace_specifiers_left":0'
+}
+
 main() {
   [ "$#" -ge 1 ] || usage
   mode="$1"
   shift
   ref=''
   repo="${GH_REPO:-}"
+  approved=''
+  plan=0
   case "${mode}" in
     --scan)
       [ "$#" -ge 1 ] || usage
       run_scan "$@"
+      ;;
+    --pin-workspace-deps)
+      [ "$#" -eq 1 ] || usage
+      run_pin "$1"
       ;;
     --dispatch)
       [ "$#" -ge 1 ] || usage
@@ -1169,6 +1615,16 @@ main() {
         repo="$2"
         shift 2
         ;;
+      --sha)
+        [ "${mode}" = '--dispatch' ] && [ "$#" -ge 2 ] || usage
+        approved="$2"
+        shift 2
+        ;;
+      --plan)
+        [ "${mode}" = '--dispatch' ] || usage
+        plan=1
+        shift
+        ;;
       *) usage ;;
     esac
   done
@@ -1177,7 +1633,14 @@ main() {
     --local) run_local ;;
     --dispatch)
       [ -n "${repo}" ] || usage
-      run_dispatch "${ref}" "${repo}"
+      if [ "${plan}" -eq 1 ] && [ -z "${approved}" ]; then
+        run_dispatch "${ref}" "${repo}" ''
+      fi
+      if [ "${plan}" -eq 0 ] && [ -n "${approved}" ]; then
+        run_dispatch "${ref}" "${repo}" "${approved}"
+      fi
+      note '--dispatch needs exactly one of --plan (resolve and print the SHA to approve) or --sha <approved SHA>'
+      usage
       ;;
   esac
 }
