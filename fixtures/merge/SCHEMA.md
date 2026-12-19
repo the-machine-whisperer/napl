@@ -24,7 +24,7 @@ Exactly these keys, nothing else.
 | `category`  | string           | one of the six categories below                                                         |
 | `title`     | string           | one line, non-empty                                                                     |
 | `rule`      | string           | the primary 01 section 8.2 rule, one id from the rule table                             |
-| `ruleText`  | string           | the verbatim rule text from the table, so a reader sees what the case derives from      |
+| `ruleText`  | string           | the rule text from the table, so a reader sees what the case derives from               |
 | `alsoRules` | array of strings | other rule ids the case also exercises, each distinct from `rule`, possibly empty       |
 | `base`      | side             | the lowest common ancestor                                                              |
 | `ours`      | side             | the side the merge runs on                                                              |
@@ -63,7 +63,7 @@ The validator checks each of these for every case, not only the stated `expected
 
 ## Rule table (01 section 8.2)
 
-The ids are this fixture set's labels for the items and sub-bullets of section 8.2. `ruleText` must equal the text shown.
+The ids are this fixture set's labels for the items and sub-bullets of section 8.2. `ruleText` must equal the text shown. The text is the wording of section 8.2 without the plan's trailing finding citation: rule `8.2.5` is shown without the `(F0.1-23)` that the plan prints after its first sentence, and no `ruleText` carries a citation.
 
 | id         | ruleText                                                                                                              |
 | ---------- | --------------------------------------------------------------------------------------------------------------------- |
@@ -98,7 +98,7 @@ Items 8.2.1 (criss-cross refusal), 8.2.6 (attribution) and 8.2.7 (output) are no
 - Atoms and sentences are unique inside a module and inside an atom. Atom and sentence texts are exact bytes, trailing whitespace included.
 - Inserts at one position: at most one insert per side per position when both sides insert there. Identical inserts are taken once. Different inserts are ordered by ascending lowercase-hex SHA-256 of the exact inserted bytes (the `contentHash` of `store_blocks`). Cases are chosen so that ours sorts first in some and last in others, so a result that follows "ours first" or "theirs first" fails.
 - A replaced atom on both sides that differ descends into sentences when the atom is a paragraph or list item. A heading, or a deletion against a replacement, is an `atom` conflict. A sentence replaced differently, or deleted against replaced, is a `sentence` conflict. A change both sides made identically is taken once.
-- Frontmatter: all three sides hold the same fields in the same order. A field changed by one side takes that side's line verbatim, and one changed identically takes it once. A list field changed differently takes the union of additions and removals, as a sorted inline list `[a, b]`. A scalar changed differently is a `frontmatter-scalar` conflict.
+- Frontmatter: all three sides hold the same fields in the same order. A field changed by one side takes that side's line unchanged, and one changed identically takes it once. A list field changed differently takes the union of additions and removals, as a sorted inline list `[a, b]`. A scalar changed differently is a `frontmatter-scalar` conflict.
 - Generated code: a module that both sides changed differently is a `generated` conflict only when both sides regenerated it (their `generated` maps both differ from the base), and the maps must differ. A module changed by one side only, or changed identically, is item 8.2.2.
 
 ## Where 01 section 8.2 is silent (no golden case relies on these)

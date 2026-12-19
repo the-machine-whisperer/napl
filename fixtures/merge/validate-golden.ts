@@ -788,11 +788,7 @@ function checkCase(file: CaseFile): string[] {
 }
 
 function main(): number {
-  const directory = process.argv[2]
-  if (directory === undefined) {
-    process.stderr.write('usage: validate-golden.ts <golden directory>\n')
-    return 2
-  }
+  const directory = process.argv[2] ?? join(import.meta.dirname, 'golden')
   const names = readdirSync(directory).toSorted()
   let valid = 0
   const ids = new Set<string>()
