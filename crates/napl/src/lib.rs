@@ -37,6 +37,7 @@ pub mod query;
 pub mod reanchor;
 pub mod receipt;
 pub mod remove;
+pub mod review_proto;
 pub mod serve;
 pub mod slice;
 pub mod source;
@@ -61,6 +62,7 @@ pub fn registry() -> Vec<crate::cli::CommandSpec> {
     specs.extend_from_slice(crate::mcp_proto::commands());
     specs.extend_from_slice(crate::query::commands());
     specs.extend_from_slice(crate::reanchor::commands());
+    specs.extend_from_slice(crate::review_proto::commands());
     specs.extend_from_slice(crate::serve::commands());
     specs
 }

@@ -1,4 +1,4 @@
-napl-store pack v1 2286
+napl-store pack v1 2314
 napl-store tree v1 4679
 {"entries":[{"hash":"f0987b243dce1a039a0c78f8100965a895c03501bc378b4217765c5c84982d34","kind":"file","mode":33188,"name":"attribution.rs"},{"hash":"e539c65a4600ed1784b9cc176cb28f24c140f514f9783360f1f5a27142f89f68","kind":"file","mode":33188,"name":"authoring.rs"},{"hash":"bb3f26df6b0a5a9be1031bfd4c22d10297be448483085c5d0d558e12981a9ca2","kind":"file","mode":33188,"name":"blame.rs"},{"hash":"fc64ab7abdea83855a745db60e01e82a09d7e896efb3242a65e95da6b1735003","kind":"file","mode":33188,"name":"candidate.rs"},{"hash":"3faa233db00d2363682b5851a366833aa8811cbaf84496e1cf2897ad8ecc70bb","kind":"file","mode":33188,"name":"canon.rs"},{"hash":"0b8190e7989129e7baf4eed7046e19b7608067eb5d13bed95ad416118bf34a25","kind":"file","mode":33188,"name":"capture.rs"},{"hash":"2e5b5b54aebea3db240acc2f2dc944df07b908bf97ba2067517a9757ed8c7dcb","kind":"file","mode":33188,"name":"cli.rs"},{"hash":"7f8fe1b370188a60f00e524cc5c8059ca17a347b97915097286fff2c0ec7e290","kind":"file","mode":33188,"name":"commandset.rs"},{"hash":"f762bd207827748390f0f6b80d2ee0cce44aed0b609affc3ca7cf39e2c11e958","kind":"file","mode":33188,"name":"commit.rs"},{"hash":"3c0db9b5d179e2f3b7123cd8e08844ea9ad28a0a6ffbc7e5794738709f5af1f4","kind":"file","mode":33188,"name":"compile.rs"},{"hash":"1e6ec031075491262bdc92ec1aff9d32f21bbb3d1321eb339c63659dcf893cc7","kind":"file","mode":33188,"name":"cost.rs"},{"hash":"6ffd9d1640a50ad6fadba17d56062e4356b7ea92f8800bd4294489e8aed3b998","kind":"file","mode":33188,"name":"decision.rs"},{"hash":"bc274cef6c4e5aca63e7c46d81e1f86e118c6ba079e7a4ccd4e9f14a8d3eb21d","kind":"file","mode":33188,"name":"directive.rs"},{"hash":"b86a4431e286225b32bae5cebc03298584fce063e8d4ee2df4633e18143f0aa7","kind":"file","mode":33188,"name":"disk.rs"},{"hash":"8782c284c169040547f8be2ac31f2af84d891cfca618f1e33ebdcd8bb0722812","kind":"file","mode":33188,"name":"error.rs"},{"hash":"8521c5326dd63ea5dca430d61d928f820693639a3980a325fdc1be59ea6fe262","kind":"file","mode":33188,"name":"evidence.rs"},{"hash":"85b17a1b9da17ab41d40552bc501104970abc402df25761a7be25c4d1ab05a4e","kind":"file","mode":33188,"name":"graph.rs"},{"hash":"824c95b7229ac2ad5b1cc518b296443883fb56a110c86c2a2e67923c0a19ea07","kind":"file","mode":33188,"name":"lint.rs"},{"hash":"2ea965827e5c5073cbcacacd22bf2318a9067874c901b4f05f67268e99baf92c","kind":"file","mode":33188,"name":"lsp.rs"},{"hash":"80e0e839b24559e619de5666aace20ab7389de802ff768fbc9ce8c3150c60271","kind":"file","mode":33188,"name":"main.rs"},{"hash":"6fc1b58dad295d780c917c10ac0f793667e46c455349cff3d42e6855501a91bd","kind":"file","mode":33188,"name":"maintenance.rs"},{"hash":"bcd21ff53b6203362f6e73031b85b4e04e0f4c8436822a2396fffc0dd2f4a055","kind":"file","mode":33188,"name":"mv.rs"},{"hash":"aff9bd5b095cfbcd34114cb0c34ac87b1716fef02f0b452888c502e5301476d2","kind":"file","mode":33188,"name":"objects.rs"},{"hash":"9e92ff5a3097c9df3b32152e737f32532deba0032d6de15038cecf672cb27168","kind":"file","mode":33188,"name":"paths.rs"},{"hash":"93f11780827b58057b742550c206f180d5fa1659b216e90b8cfded514400be21","kind":"file","mode":33188,"name":"porcelain.rs"},{"hash":"a3a8f3895135a736897c6c6730045019ed9e6fc6a16d090fb77d56cb58815715","kind":"file","mode":33188,"name":"receipt.rs"},{"hash":"8faf926daba4538c95333ddd270498828a68f32f8f0a4b380b48e35810706d5a","kind":"file","mode":33188,"name":"slice.rs"},{"hash":"48d165c0c10ed38a4c594954631c4aa3b9a3c5fa562cc0891b4343fc3d32dd14","kind":"file","mode":33188,"name":"source.rs"},{"hash":"e3374a27d7d0f882064cf00e4f95f29623db5d5ff23a06dfb5050d5f6639463a","kind":"file","mode":33188,"name":"staging.rs"},{"hash":"ed34df3401ceaf64854bbd58ca30c07896b322b8015c49894754f9b4bf683ab8","kind":"file","mode":33188,"name":"store_view.rs"},{"hash":"1820f647bb5dbd74c8db7f5519d404ef0ce1520c833a579aaca893b5cad7ba08","kind":"file","mode":33188,"name":"surface.rs"},{"hash":"8bc4054be1568b2a5ac806e3b2397bd5dc2a9e3545d0b22139fc9035b1e27344","kind":"file","mode":33188,"name":"target.rs"},{"hash":"d771457904f7ce715e4dbfbd2df8661fd038495e187b21825d77f8eea1629261","kind":"file","mode":33188,"name":"textdiff.rs"},{"hash":"167749ecbb655a214510c849c92be88cb536cc7f57a330d21b0314780457b0a1","kind":"file","mode":33188,"name":"transaction.rs"},{"hash":"d4ef5888a7ecc406d8eb5173dc215c7b1a1ef1e1ddd3ab8b3a8aa6639d125017","kind":"file","mode":33188,"name":"transport.rs"},{"hash":"060f85113b40c92ae17fd164b833840746c3801d3c5bc6e30284d503b80846a6","kind":"file","mode":33188,"name":"trees.rs"},{"hash":"5bd3cf6c6e136c4fe3731558a58ed703f709259c34fc3a7445642050fe220eaa","kind":"file","mode":33188,"name":"version.rs"},{"hash":"fea90d3b4d07ff0aa209694d922099430bd1816f7d7988b32f1b40e1e1b35bef","kind":"file","mode":33188,"name":"workspace.rs"}]}
 napl-store transition v1 933
@@ -26921,6 +26921,87 @@ fn apply_restore(
 }
 napl-store receipt v1 2464
 {"baseStateKey":"9dbeee4f1fb6b82339f713d6c14215af504721531111620ed65ea47f4f5d2269","baseStoreSnapshot":"620b16a7002bbf9ad5cc411b511b0bbf15cded08d2e858a4c0cc4d72541f7d55","baseWorkspaceHash":"0ab25b9610184a289618618a4330fb0c3a15e3e05628197f1a26ba537008246f","candidateTreeHash":"d4d6cd71f40ee3022f53809adc9337b6004d1b745d3337288a2954b9e87254b8","contractVersion":1,"inputKey":"ae944a5e3bfa074e5fc956bb07c324fe239d959856f69659be1b8da775be184d","module":"napl_store","outputManifest":[{"hash":"f581419a200dbec0190a3d8e3451537c8071adf85cb0c8d7b0d947cfcca529ca","path":"crates/napl-store/Cargo.toml"},{"hash":"d9fe6d7d747bd80c3397dfd35c08576b2292a07c3b67df4db1cefcbbf4789131","path":"crates/napl-store/src/hash.rs"},{"hash":"4b2fe9210499da6b7cd566c3d2e587c1bebad47ef3f0d83aebe6c0358ef056cf","path":"crates/napl-store/src/store_blocks/mod.rs"},{"hash":"62258119745f0a50e2e85bf0c785de15c4debb337165d751bb1069f164f72f60","path":"crates/napl-store/src/store_blocks/tests.rs"},{"hash":"8260e1c905d4a8aeebad31997c947c730bc2e0ee5aca223106e8c9f624251ddd","path":"crates/napl-store/src/store_diff/mod.rs"},{"hash":"d4051a49eb5d78bb051b0d4f667186e5511bf0dd1da070c9de577e083d6572c5","path":"crates/napl-store/src/store_diff/tests.rs"},{"hash":"05a97eed911395990a830c49a08c05077521b13d76b904a26136403769c0da75","path":"crates/napl-store/src/store_hash.rs"},{"hash":"bfe7aa0cbf3ee61c07103850b73649ac98ddd6a054d94cd4d6384ff4aced8e5e","path":"crates/napl-store/src/store_io/mod.rs"},{"hash":"a7629933323a1d1cecfcf575c968f20e3f6567251af57ae7211167e6a1aaa025","path":"crates/napl-store/src/store_io/tests.rs"},{"hash":"47bd411ac79f933d342d0232810d9babc88ce83b02c97a10b1d23375ff0d91c8","path":"crates/napl-store/src/store_objects/mod.rs"},{"hash":"063b97dde6290a3340bde25e9f97c01e0c3a823df834ab96a5f3a23efbb4c156","path":"crates/napl-store/src/store_objects/tests.rs"},{"hash":"16022ce4ca0f16dbdca6546700a2348fe4f7e66448351a8a0e29dbe532eec294","path":"crates/napl-store/src/store_reduce/mod.rs"},{"hash":"302f88d8a2cb814f96c9eb6e8e9deb7ed6cbd62c458c1dd92fc096612d7f48af","path":"crates/napl-store/src/store_reduce/tests.rs"},{"hash":"e0666c9e544cbe45d3e5509292dedcfb88a651b85b381a9c5a2d5610c98cc8cb","path":"crates/napl-store/src/store_tree.rs"},{"hash":"b7187851019bf10bd035d9a90e8e3f95639231fc4566e93436640b01f1ae47c2","path":"crates/napl-store/src/store_txn_core.rs"}],"receiptVersion":1,"sliceHash":"0680cf3cc639624ae6cf9b2c182b8ac027ddffdd3846757def266c5602aa1c3e","target":"rust"}
+napl-store blob v1 2835
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use napl_store::hash::content_hash;
+use serde_json::{json, Value};
+
+use crate::canon::canonical_bytes;
+use crate::error::{error, OutcomeCode, Result};
+
+pub const DECISION_DIR: &str = ".napl/proto-review/decisions";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Subject {
+    pub kind: &'static str,
+    pub id: String,
+}
+
+pub fn decision_json(subject: &Subject, outcome: &str, principal: &str, surface: &str) -> Value {
+    json!({
+        "v": 1,
+        "subject": {"kind": subject.kind, "id": subject.id},
+        "outcome": outcome,
+        "principal": principal,
+        "surface": surface,
+    })
+}
+
+fn decisions_dir(workspace: &Path) -> PathBuf {
+    workspace.join(DECISION_DIR)
+}
+
+fn io_error(path: &Path, err: &std::io::Error) -> crate::error::CompilerError {
+    error(OutcomeCode::IoError, format!("{} is not writable: {err}", path.display()))
+}
+
+pub fn write_decision(workspace: &Path, decision: &Value) -> Result<String> {
+    let dir = decisions_dir(workspace);
+    std::fs::create_dir_all(&dir).map_err(|err| io_error(&dir, &err))?;
+    let bytes = canonical_bytes(decision);
+    let id = format!("d-{}", &content_hash(&String::from_utf8_lossy(&bytes))[..16]);
+    let target = dir.join(format!("{id}.json"));
+    let staging = dir.join(format!("{id}.json.tmp"));
+    std::fs::write(&staging, &bytes).map_err(|err| io_error(&staging, &err))?;
+    std::fs::rename(&staging, &target).map_err(|err| io_error(&target, &err))?;
+    Ok(id)
+}
+
+pub fn list_decisions(workspace: &Path) -> Vec<Value> {
+    let Ok(entries) = std::fs::read_dir(decisions_dir(workspace)) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
+        .collect();
+    paths.sort();
+    paths
+        .iter()
+        .filter_map(|path| std::fs::read(path).ok())
+        .filter_map(|bytes| serde_json::from_slice(&bytes).ok())
+        .collect()
+}
+
+fn concerns(decision: &Value, kind: &str, id: &str) -> bool {
+    decision["subject"]["kind"].as_str() == Some(kind) && decision["subject"]["id"].as_str() == Some(id)
+}
+
+pub fn approved_principals(decisions: &[Value], kind: &str, id: &str) -> BTreeSet<String> {
+    decisions
+        .iter()
+        .filter(|decision| concerns(decision, kind, id))
+        .filter(|decision| decision["outcome"].as_str() == Some("approved"))
+        .filter(|decision| decision["surface"].as_str() != Some("auto-policy"))
+        .filter_map(|decision| decision["principal"].as_str().map(str::to_string))
+        .collect()
+}
+
+pub fn is_decided(decisions: &[Value], kind: &str, id: &str) -> bool {
+    decisions.iter().any(|decision| concerns(decision, kind, id))
+}
 napl-store tree v1 132
 {"entries":[{"hash":"c08708ff75ed17d90f4f3599c72e9ea0cc8ccf08358b5d9662b2f8f2b3ebe2e2","kind":"dir","mode":16384,"name":"crates"}]}
 napl-store tree v1 255
@@ -30682,6 +30763,191 @@ napl-store snapshot v1 555
 {"contractVersion":3,"event":"0a757fac5d572e4fc554b6ff0d3fe77b65b01622f0b7cc503ea93f84880a5633","states":[{"module":"commands","state":"84428602c5cbe86749e6c4629d39f0b5aba863df62c3995134411ae5e016d853","target":"rust"},{"module":"napl","state":"55b8614a73ee118bd8731c37ce598fe2b9fcc799e89ead46639d0e57c4307472","target":"rust"},{"module":"napl_store","state":"1506a85bc6ef2b6f1cc8426700959b114ea5532cd02cf43e57d2a82ab7b4fb8a","target":"rust"},{"module":"query","state":"bc9f18a34748d245185298746e0db6fcac33afe57ddff8836927bb668f4172b6","target":"rust"}]}
 napl-store tree v1 130
 {"entries":[{"hash":"eb6503d8550e8ae440f0a6a9f4f6c18b23d18c43af4b08904ee17055aaf509a9","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store blob v1 6073
+use std::io::IsTerminal as _;
+use std::path::Path;
+
+use serde_json::Value;
+
+pub const HARNESS_MARKERS: [&str; 11] = [
+    "AI_AGENT",
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CODEX_MANAGED_BY_NPM",
+    "CODEX_SANDBOX",
+    "COPILOT_AGENT",
+    "CURSOR_AGENT",
+    "CURSOR_TRACE_ID",
+    "GITHUB_COPILOT_CLI",
+    "NAPL_HARNESS",
+    "OPENCODE",
+];
+
+pub const HARNESS_PROCESSES: [&str; 5] = ["claude", "codex", "copilot", "cursor-agent", "gemini"];
+
+const ELICITATION_EVENTS: [&str; 2] = ["Elicitation", "ElicitationResult"];
+const HARNESS_CONFIGS: [&str; 2] = [".claude/settings.json", ".claude/settings.local.json"];
+const MAX_ANCESTORS: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Probe {
+    pub terminal: bool,
+    pub verifiable: bool,
+    pub markers: Vec<String>,
+    pub ancestors: Vec<String>,
+    pub elicitation: Vec<String>,
+}
+
+pub fn environment_pairs(raw: &[u8]) -> Vec<(String, String)> {
+    raw.split(|byte| *byte == 0)
+        .filter(|entry| !entry.is_empty())
+        .filter_map(|entry| {
+            let text = String::from_utf8_lossy(entry);
+            text.split_once('=').map(|(name, value)| (name.to_string(), value.to_string()))
+        })
+        .collect()
+}
+
+pub fn marker_names(pairs: &[(String, String)]) -> Vec<String> {
+    HARNESS_MARKERS
+        .iter()
+        .filter(|marker| pairs.iter().any(|(name, value)| name == *marker && !value.is_empty()))
+        .map(|marker| (*marker).to_string())
+        .collect()
+}
+
+fn parent_and_name(stat: &str) -> Option<(u32, String)> {
+    let open = stat.find('(')?;
+    let close = stat.rfind(')')?;
+    let name = stat.get(open + 1..close)?.to_string();
+    let parent = stat.get(close + 1..)?.split_whitespace().nth(1)?.parse().ok()?;
+    Some((parent, name))
+}
+
+fn is_harness_word(word: &str) -> bool {
+    let base = word.rsplit('/').next().unwrap_or(word);
+    HARNESS_PROCESSES.contains(&base)
+}
+
+fn names_a_harness(proc_root: &Path, pid: u32, comm: &str) -> bool {
+    if is_harness_word(comm) {
+        return true;
+    }
+    std::fs::read(proc_root.join(pid.to_string()).join("cmdline")).is_ok_and(|raw| {
+        raw.split(|byte| *byte == 0)
+            .take(2)
+            .any(|word| is_harness_word(&String::from_utf8_lossy(word)))
+    })
+}
+
+pub fn ancestry(proc_root: &Path, start: u32) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let mut pid = start;
+    for _ in 0..MAX_ANCESTORS {
+        let Ok(stat) = std::fs::read_to_string(proc_root.join(pid.to_string()).join("stat")) else {
+            break;
+        };
+        let Some((parent, name)) = parent_and_name(&stat) else {
+            break;
+        };
+        if pid != start && names_a_harness(proc_root, pid, &name) {
+            found.push(format!("{name}:{pid}"));
+        }
+        if parent == 0 || parent == pid {
+            break;
+        }
+        pid = parent;
+    }
+    found
+}
+
+fn registers_elicitation(config: &Value) -> bool {
+    config.get("hooks").and_then(Value::as_object).is_some_and(|hooks| {
+        ELICITATION_EVENTS.iter().any(|event| {
+            hooks
+                .get(*event)
+                .is_some_and(|entry| entry.as_array().is_none_or(|list| !list.is_empty()))
+        })
+    })
+}
+
+pub fn elicitation_hooks(workspace: &Path) -> Vec<String> {
+    HARNESS_CONFIGS
+        .iter()
+        .filter(|config| {
+            std::fs::read(workspace.join(config)).is_ok_and(|raw| match serde_json::from_slice::<Value>(&raw) {
+                Ok(parsed) => registers_elicitation(&parsed),
+                Err(_) => ELICITATION_EVENTS
+                    .iter()
+                    .any(|event| String::from_utf8_lossy(&raw).contains(event)),
+            })
+        })
+        .map(|config| (*config).to_string())
+        .collect()
+}
+
+fn terminal_present() -> bool {
+    std::io::stdin().is_terminal() && std::fs::File::open("/dev/tty").is_ok()
+}
+
+pub fn probe(workspace: &Path) -> Probe {
+    let environment = std::fs::read("/proc/self/environ").ok();
+    let pairs = environment.as_deref().map(environment_pairs).unwrap_or_default();
+    Probe {
+        terminal: terminal_present(),
+        verifiable: environment.is_some(),
+        markers: marker_names(&pairs),
+        ancestors: ancestry(Path::new("/proc"), std::process::id()),
+        elicitation: elicitation_hooks(workspace),
+    }
+}
+
+pub fn refusal(probe: &Probe) -> Option<(&'static str, String)> {
+    if !probe.terminal {
+        return Some((
+            "no-controlling-terminal",
+            "napl review needs a terminal a person is typing at; standard input is not one, or the process has no controlling terminal"
+                .to_string(),
+        ));
+    }
+    if !probe.verifiable {
+        return Some((
+            "presence-unverifiable",
+            "the process environment could not be read, so harness markers cannot be ruled out".to_string(),
+        ));
+    }
+    if !probe.markers.is_empty() {
+        return Some((
+            "harness-markers",
+            format!("an agent harness marks this environment ({}); a person approves from their own terminal", probe.markers.join(", ")),
+        ));
+    }
+    if !probe.ancestors.is_empty() {
+        return Some((
+            "harness-ancestor",
+            format!("an agent harness is an ancestor of this process ({}); a person approves from their own terminal", probe.ancestors.join(", ")),
+        ));
+    }
+    if !probe.elicitation.is_empty() {
+        return Some((
+            "elicitation-hook",
+            format!("the project's harness config registers an elicitation hook ({}) that could answer this prompt programmatically", probe.elicitation.join(", ")),
+        ));
+    }
+    None
+}
+
+pub fn principal() -> String {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix("Uid:"))
+                .and_then(|ids| ids.split_whitespace().next().map(str::to_string))
+        })
+        .map_or_else(|| "local".to_string(), |uid| format!("local-uid-{uid}"))
+}
 napl-store blob v1 25065
 # query: the canonical document, napl q, and napl prompt
 
@@ -45186,6 +45452,125 @@ napl-store tree v1 129
 {"entries":[{"hash":"9af214086489872612de8c2c0288770bf2efa19fb01201977e6384d2e2bb4246","kind":"dir","mode":16384,"name":"src"}]}
 napl-store tree v1 132
 {"entries":[{"hash":"f8bca04c89b28f477a53e2ac2d1f05b9f39cdc59e72e93f4c89cf9eb8571b733","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store blob v1 4546
+use std::io::Read as _;
+use std::path::Path;
+
+use napl_store::hash::content_hash;
+use serde_json::{json, Value};
+
+use super::decisions::{approved_principals, is_decided, list_decisions};
+use super::policy::{failure_json, parse_policy, policy_read, POLICY_FILE};
+use super::review::drafted_proposals;
+use super::{emit, refusal_body, FINDINGS_EXIT};
+use crate::cli::{flag, has_switch, resolve_workspace, CliResult};
+use crate::error::{error, OutcomeCode, Result};
+
+const NOT_EVALUATED: [&str; 2] = ["transition-undecided", "fsck-failed"];
+
+fn read_base(cwd: &Path, location: &str) -> Result<Vec<u8>> {
+    let mut bytes: Vec<u8> = Vec::new();
+    if location == "-" {
+        std::io::stdin()
+            .read_to_end(&mut bytes)
+            .map_err(|err| error(OutcomeCode::IoError, format!("the base policy on standard input is unreadable: {err}")))?;
+    } else {
+        bytes = std::fs::read(cwd.join(location))
+            .map_err(|err| error(OutcomeCode::IoError, format!("{location} is unreadable: {err}")))?;
+    }
+    Ok(bytes)
+}
+
+fn head_decided(workspace: &Path, head: &[u8]) -> bool {
+    std::str::from_utf8(head).is_ok_and(|text| {
+        !approved_principals(&list_decisions(workspace), "policy", &content_hash(text)).is_empty()
+    })
+}
+
+fn level_of(effective: &Value, state: &str) -> String {
+    effective["ci"]["pendingProposals"][state].as_str().unwrap_or("fail").to_string()
+}
+
+fn pending_findings(workspace: &Path, effective: &Value) -> Vec<Value> {
+    let decisions = list_decisions(workspace);
+    let ids: Vec<String> = drafted_proposals(workspace)
+        .iter()
+        .filter_map(|proposal| proposal["id"].as_str().map(str::to_string))
+        .collect();
+    let undecided = ids.iter().filter(|id| !is_decided(&decisions, "proposal", id)).count();
+    let approved = ids
+        .iter()
+        .filter(|id| !approved_principals(&decisions, "proposal", id).is_empty())
+        .count();
+    [("proposed", undecided), ("approvedUnrealized", approved)]
+        .into_iter()
+        .filter(|(_, count)| *count > 0)
+        .map(|(state, count)| {
+            json!({
+                "code": "pending-proposals",
+                "state": state,
+                "count": count,
+                "level": level_of(effective, state),
+            })
+        })
+        .collect()
+}
+
+pub fn run_spec_sync(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let location = flag(args, "--base-policy")?;
+    let absent = has_switch(args, "--base-policy-absent");
+    if location.is_some() == absent {
+        return Ok(emit(
+            &refusal_body(
+                "policy-input-absent",
+                "base-policy-input",
+                "give exactly one of --base-policy <file|-> and --base-policy-absent",
+                2,
+            ),
+            2,
+        ));
+    }
+    let workspace = resolve_workspace(cwd, args)?;
+    let (source, base_bytes) = match &location {
+        Some(path) => ("base-commit", Some(read_base(cwd, path)?)),
+        None => ("base-absent", None),
+    };
+    let (effective, base_hash) = match &base_bytes {
+        Some(bytes) => match parse_policy(bytes) {
+            Ok(effective) => (
+                effective,
+                std::str::from_utf8(bytes).ok().map(content_hash),
+            ),
+            Err(failure) => return Ok(emit(&failure_json(&failure, source), failure.exit_code)),
+        },
+        None => match parse_policy(br#"{"v":1}"#) {
+            Ok(effective) => (effective, None),
+            Err(failure) => return Ok(emit(&failure_json(&failure, source), failure.exit_code)),
+        },
+    };
+    let head = std::fs::read(workspace.join(POLICY_FILE)).ok();
+    let head_changed = head.as_deref() != base_bytes.as_deref();
+    let mut findings: Vec<Value> = Vec::new();
+    if let Some(bytes) = head.as_deref().filter(|_| head_changed) {
+        if !head_decided(&workspace, bytes) {
+            findings.push(json!({
+                "code": "policy-changed-undecided",
+                "level": "fail",
+                "path": POLICY_FILE,
+            }));
+        }
+    }
+    findings.extend(pending_findings(&workspace, &effective));
+    let failing = findings.iter().any(|finding| finding["level"] == "fail");
+    let body = json!({
+        "v": 1,
+        "outcome": if failing { "findings" } else { "success" },
+        "policy": policy_read(source, base_hash.as_deref(), &effective, Some(head_changed)),
+        "findings": findings,
+        "notEvaluated": NOT_EVALUATED,
+    });
+    Ok(emit(&body, if failing { FINDINGS_EXIT } else { 0 }))
+}
 napl-store transition v1 959
 {"baseStateKey":"c23afa0501e5f1d2363fb6c1de11c2d6e8e3a17e8fae5ef61f560f3f72bacfe3","contractVersion":4,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"ecd825a53d3c213136194354559869153334336046a42e91e607c17b8bd4b95b","installPaths":["crates/napl/src/check.rs","crates/napl/src/docs.rs","crates/napl/src/document.rs","crates/napl/src/promptbuild.rs","crates/napl/src/query.rs"],"module":"query","newState":"bf48a5cb157877af66431c37d61320f22f8ea52036e80e743c09e25688e02cb6","readSet":["base-state:c23afa0501e5f1d2363fb6c1de11c2d6e8e3a17e8fae5ef61f560f3f72bacfe3","input-key:ecd825a53d3c213136194354559869153334336046a42e91e607c17b8bd4b95b","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"38c6ac5a436a8117cd043b7ad8ad22f7ed1400565e359d20a8edd657966ae854","surface":"37985e1e1289f96f00be156b4fff0e75a2b00894f5ef2e9816ddca84e594c486","target":"rust","writeSet":["owned:crates/napl","module-state:rust/query"]}
 napl-store receipt v1 1280
@@ -67926,6 +68311,406 @@ napl-store event v1 158
 {"content":"924779fde841601c0dea96a44a01657c360a1010b3e6bcf847f5af378ec56bd4","parents":["8edd24e2f34190335f925f3136dd6649b5d69f3030ae93914cb1f448dffce74f"]}
 napl-store tree v1 1357
 {"entries":[{"hash":"a355274e5504a44ff962e612acd022f2b92f3d2c424540dfb96b3304c10ba9dc","kind":"file","mode":33188,"name":"clock.rs"},{"hash":"c7066c9b3135d3ab7c10956416acb9b23e696f082d4ab61a3d5a57f0cf493d25","kind":"file","mode":33188,"name":"crc.rs"},{"hash":"da197be3f80635afdeca373f01065dad47168cb8d022cd135a408ac7eb2b7898","kind":"file","mode":33188,"name":"indexer.rs"},{"hash":"c1dae741a7425f413bb5ea9fe607f561e78eeed5fc0ddaf1d082784b703a4089","kind":"file","mode":33188,"name":"layout.rs"},{"hash":"746a1470af24af24e966168641b53cc729c81e32e014edbf988165ed8a242ab2","kind":"file","mode":33188,"name":"mod.rs"},{"hash":"2c190782bccb99f0728813e7ff11f4a80a7c0fac800fe94ee7dec8892659afcc","kind":"file","mode":33188,"name":"normalize.rs"},{"hash":"0b3cfa9a3950d4d86dabdb005939d6c948f231a7f4b1fa2ed76452935663a4b2","kind":"file","mode":33188,"name":"reader.rs"},{"hash":"8c981a00b17ad13b17ca115d01c5c9983f1201fbf2aeb656939b453b4c242492","kind":"file","mode":33188,"name":"record.rs"},{"hash":"1478eb3fdd43ff81a8767fa6674f49396cd41d16c891fd0d5086cb402451d5c5","kind":"file","mode":33188,"name":"test_support.rs"},{"hash":"04b85369de2957ac6812704450e9eb12b0472e2c49b871d81ef4f7b1914d89fd","kind":"file","mode":33188,"name":"ulid.rs"},{"hash":"37e0aad884decf1890153dd1a512c1db84df345b7a51287ab64514c807830810","kind":"file","mode":33188,"name":"writer.rs"}]}
+napl-store blob v1 13160
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use napl_store::hash::content_hash;
+use serde_json::{json, Map, Value};
+
+use crate::version::CONTRACT_VERSION;
+
+pub const POLICY_FILE: &str = ".napl/policy.json";
+pub const POLICY_INVALID_EXIT: i32 = 36;
+const UNSUPPORTED_VERSION_EXIT: i32 = 24;
+const MAX_POLICY_BYTES: usize = 64 * 1024;
+const MAX_APPROVERS: usize = 32;
+const MAX_PRINCIPAL_ID: usize = 128;
+const ROLES: [&str; 3] = ["reviewer", "owner", "contributor"];
+
+enum Rule {
+    Flag,
+    Count(i64, i64),
+    Choice(&'static [&'static str]),
+    Approvers,
+    Kinds,
+    Group(&'static [(&'static str, Rule)]),
+}
+
+const REVIEW: &[(&str, Rule)] = &[
+    ("minApprovals", Rule::Count(1, 10)),
+    ("approvers", Rule::Approvers),
+    ("viaPr", Rule::Flag),
+];
+
+const AUTO_GUARDS: &[(&str, Rule)] = &[
+    ("maxChangedSentences", Rule::Count(0, 1000)),
+    ("forbidKinds", Rule::Kinds),
+    ("forbidRemove", Rule::Flag),
+];
+
+const DRIFT: &[(&str, Rule)] = &[("ci", Rule::Choice(&["warn", "block"]))];
+
+const PENDING: &[(&str, Rule)] = &[
+    ("proposed", Rule::Choice(&["warn", "fail"])),
+    ("approvedUnrealized", Rule::Choice(&["warn", "fail"])),
+];
+
+const CI: &[(&str, Rule)] = &[("pendingProposals", Rule::Group(PENDING))];
+
+const FIELDS: &[(&str, Rule)] = &[
+    ("mode", Rule::Choice(&["review", "auto"])),
+    ("review", Rule::Group(REVIEW)),
+    ("autoGuards", Rule::Group(AUTO_GUARDS)),
+    ("commitGate", Rule::Choice(&["undispositioned", "off"])),
+    ("drift", Rule::Group(DRIFT)),
+    ("ci", Rule::Group(CI)),
+    ("excerpts", Rule::Choice(&["none", "rationale", "prompt"])),
+    ("rawSync", Rule::Flag),
+];
+
+const KINDS: [&str; 3] = ["spec", "anchored", "generated"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicyFailure {
+    pub outcome: &'static str,
+    pub exit_code: i32,
+    pub detail: String,
+    pub field: Option<String>,
+}
+
+struct Problem {
+    path: String,
+    detail: String,
+}
+
+fn problem(path: &str, detail: impl Into<String>) -> Problem {
+    Problem {
+        path: path.to_string(),
+        detail: detail.into(),
+    }
+}
+
+fn default_policy() -> Value {
+    json!({
+        "v": 1,
+        "mode": "review",
+        "review": {"minApprovals": 1, "approvers": ["author"], "viaPr": false},
+        "autoGuards": {"maxChangedSentences": 10, "forbidKinds": ["spec"], "forbidRemove": true},
+        "commitGate": "undispositioned",
+        "drift": {"ci": "warn"},
+        "ci": {"pendingProposals": {"proposed": "fail", "approvedUnrealized": "warn"}},
+        "excerpts": "rationale",
+        "rawSync": false,
+    })
+}
+
+fn overlay(base: &mut Value, given: &Value) {
+    match (base, given) {
+        (Value::Object(into), Value::Object(from)) => {
+            for (key, value) in from {
+                match into.get_mut(key) {
+                    Some(slot) => overlay(slot, value),
+                    None => {
+                        into.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+        }
+        (slot, value) => *slot = value.clone(),
+    }
+}
+
+fn child(path: &str, key: &str) -> String {
+    if path.is_empty() {
+        key.to_string()
+    } else {
+        format!("{path}.{key}")
+    }
+}
+
+fn spelled(words: &[&str]) -> String {
+    match words {
+        [] => String::new(),
+        [only] => (*only).to_string(),
+        [head @ .., last] => format!("{} and {last}", head.join(", ")),
+    }
+}
+
+fn approver_is_valid(entry: &str) -> bool {
+    if entry == "author" {
+        return true;
+    }
+    if let Some(role) = entry.strip_prefix("role:") {
+        return ROLES.contains(&role);
+    }
+    entry.strip_prefix("principal:").is_some_and(|id| {
+        !id.is_empty()
+            && id.len() <= MAX_PRINCIPAL_ID
+            && id
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '@' | '-'))
+    })
+}
+
+fn check_list(value: &Value, path: &str, problems: &mut Vec<Problem>, item: fn(&str) -> bool, what: &str) -> bool {
+    let Some(items) = value.as_array() else {
+        problems.push(problem(path, format!("{path} must be an array of {what}")));
+        return false;
+    };
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for (index, element) in items.iter().enumerate() {
+        let at = format!("{path}[{index}]");
+        match element.as_str() {
+            Some(text) if item(text) => {
+                if !seen.insert(text) {
+                    problems.push(problem(&at, format!("{at} repeats {text:?}")));
+                }
+            }
+            _ => problems.push(problem(&at, format!("{at} is not one of the {what}"))),
+        }
+    }
+    true
+}
+
+fn check(value: &Value, rule: &Rule, path: &str, problems: &mut Vec<Problem>) {
+    match rule {
+        Rule::Flag => {
+            if !value.is_boolean() {
+                problems.push(problem(path, format!("{path} must be true or false")));
+            }
+        }
+        Rule::Count(low, high) => {
+            if !value.as_i64().is_some_and(|n| (*low..=*high).contains(&n)) {
+                problems.push(problem(path, format!("{path} must be an integer from {low} to {high}")));
+            }
+        }
+        Rule::Choice(options) => {
+            if !value.as_str().is_some_and(|text| options.contains(&text)) {
+                problems.push(problem(path, format!("{path} must be one of {}", options.join(", "))));
+            }
+        }
+        Rule::Approvers => {
+            if check_list(value, path, problems, approver_is_valid, "author, role:<role> or principal:<id> entries") {
+                let count = value.as_array().map_or(0, Vec::len);
+                if count == 0 || count > MAX_APPROVERS {
+                    problems.push(problem(path, format!("{path} needs 1 to {MAX_APPROVERS} entries")));
+                }
+            }
+        }
+        Rule::Kinds => {
+            check_list(value, path, problems, |text| KINDS.contains(&text), "module kinds spec, anchored and generated");
+        }
+        Rule::Group(fields) => check_group(value, fields, path, problems),
+    }
+}
+
+fn check_group(value: &Value, fields: &[(&str, Rule)], path: &str, problems: &mut Vec<Problem>) {
+    let Some(map) = value.as_object() else {
+        let names: Vec<&str> = fields.iter().map(|(name, _)| *name).collect();
+        problems.push(problem(path, format!("{path} must be an object with {}", spelled(&names))));
+        return;
+    };
+    for (key, member) in map {
+        let at = child(path, key);
+        match fields.iter().find(|(name, _)| name == key) {
+            Some((_, rule)) => check(member, rule, &at, problems),
+            None => problems.push(problem(&at, format!("{at} is not a policy field"))),
+        }
+    }
+}
+
+fn skip_space(bytes: &[u8], pos: &mut usize) {
+    while bytes.get(*pos).is_some_and(u8::is_ascii_whitespace) {
+        *pos += 1;
+    }
+}
+
+fn skip_string(bytes: &[u8], pos: &mut usize) -> String {
+    *pos += 1;
+    let start = *pos;
+    while bytes.get(*pos).is_some_and(|byte| *byte != b'"') {
+        if bytes[*pos] == b'\\' {
+            *pos += 1;
+        }
+        *pos += 1;
+    }
+    let end = (*pos).min(bytes.len());
+    *pos += 1;
+    String::from_utf8_lossy(&bytes[start.min(end)..end]).into_owned()
+}
+
+fn scan_object(bytes: &[u8], pos: &mut usize, path: &str, found: &mut Vec<(String, usize)>) {
+    *pos += 1;
+    loop {
+        skip_space(bytes, pos);
+        match bytes.get(*pos) {
+            None => break,
+            Some(b'}') => {
+                *pos += 1;
+                break;
+            }
+            Some(b'"') => {
+                let at = *pos;
+                let key = skip_string(bytes, pos);
+                let member = child(path, &key);
+                found.push((member.clone(), at));
+                skip_space(bytes, pos);
+                *pos += 1;
+                scan_value(bytes, pos, &member, found);
+            }
+            Some(_) => *pos += 1,
+        }
+    }
+}
+
+fn scan_array(bytes: &[u8], pos: &mut usize, path: &str, found: &mut Vec<(String, usize)>) {
+    *pos += 1;
+    let mut index = 0;
+    loop {
+        skip_space(bytes, pos);
+        match bytes.get(*pos) {
+            None => break,
+            Some(b']') => {
+                *pos += 1;
+                break;
+            }
+            Some(b',') => *pos += 1,
+            Some(_) => {
+                let element = format!("{path}[{index}]");
+                found.push((element.clone(), *pos));
+                scan_value(bytes, pos, &element, found);
+                index += 1;
+            }
+        }
+    }
+}
+
+fn scan_value(bytes: &[u8], pos: &mut usize, path: &str, found: &mut Vec<(String, usize)>) {
+    skip_space(bytes, pos);
+    match bytes.get(*pos) {
+        Some(b'{') => scan_object(bytes, pos, path, found),
+        Some(b'[') => scan_array(bytes, pos, path, found),
+        Some(b'"') => {
+            skip_string(bytes, pos);
+        }
+        Some(_) => {
+            while bytes
+                .get(*pos)
+                .is_some_and(|byte| !byte.is_ascii_whitespace() && !matches!(byte, b',' | b'}' | b']'))
+            {
+                *pos += 1;
+            }
+        }
+        None => {}
+    }
+}
+
+fn document_offsets(bytes: &[u8]) -> Vec<(String, usize)> {
+    let mut found = Vec::new();
+    let mut pos = 0;
+    scan_value(bytes, &mut pos, "", &mut found);
+    found
+}
+
+fn first_in_document_order(bytes: &[u8], problems: Vec<Problem>) -> Option<Problem> {
+    let offsets = document_offsets(bytes);
+    let position = |path: &str| {
+        offsets
+            .iter()
+            .find(|(candidate, _)| candidate == path)
+            .map_or(usize::MAX, |(_, at)| *at)
+    };
+    problems.into_iter().min_by_key(|found| position(&found.path))
+}
+
+fn invalid(detail: impl Into<String>, field: Option<String>) -> PolicyFailure {
+    PolicyFailure {
+        outcome: "policy-invalid",
+        exit_code: POLICY_INVALID_EXIT,
+        detail: detail.into(),
+        field,
+    }
+}
+
+pub fn parse_policy(bytes: &[u8]) -> Result<Value, PolicyFailure> {
+    if bytes.len() > MAX_POLICY_BYTES {
+        return Err(invalid(
+            format!("the policy is {} bytes; the limit is {MAX_POLICY_BYTES}", bytes.len()),
+            None,
+        ));
+    }
+    let document: Value = serde_json::from_slice(bytes)
+        .map_err(|err| invalid(format!("the policy is not valid JSON: {err}"), None))?;
+    let Some(map) = document.as_object() else {
+        return Err(invalid("the policy must be a JSON object", None));
+    };
+    let mut problems: Vec<Problem> = Vec::new();
+    match map.get("v") {
+        None => problems.push(problem("v", "v is required")),
+        Some(version) => match version.as_i64() {
+            Some(1) => {}
+            Some(other) => {
+                return Err(PolicyFailure {
+                    outcome: "unsupported-version",
+                    exit_code: UNSUPPORTED_VERSION_EXIT,
+                    detail: format!("policy version {other} is not supported; this build reads version 1"),
+                    field: Some("v".to_string()),
+                });
+            }
+            None => problems.push(problem("v", "v must be the integer 1")),
+        },
+    }
+    for (key, member) in map {
+        if key == "v" {
+            continue;
+        }
+        match FIELDS.iter().find(|(name, _)| name == key) {
+            Some((_, rule)) => check(member, rule, key, &mut problems),
+            None => problems.push(problem(key, format!("{key} is not a policy field"))),
+        }
+    }
+    if let Some(first) = first_in_document_order(bytes, problems) {
+        return Err(invalid(first.detail, Some(first.path)));
+    }
+    let mut effective = default_policy();
+    overlay(&mut effective, &document);
+    Ok(effective)
+}
+
+pub fn load_policy_file(workspace: &Path) -> Result<(Value, Option<String>), PolicyFailure> {
+    let path = workspace.join(POLICY_FILE);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok((default_policy(), None)),
+        Err(err) => return Err(invalid(format!("the policy file is unreadable: {err}"), None)),
+    };
+    let effective = parse_policy(&bytes)?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| invalid("the policy is not valid UTF-8", None))?;
+    Ok((effective, Some(content_hash(text))))
+}
+
+pub fn policy_read(source: &str, hash: Option<&str>, effective: &Value, head_changed: Option<bool>) -> Value {
+    let mut read = Map::new();
+    read.insert("v".to_string(), json!(1));
+    read.insert("source".to_string(), json!(source));
+    read.insert("policyHash".to_string(), hash.map_or(Value::Null, |text| json!(text)));
+    read.insert("effective".to_string(), effective.clone());
+    read.insert("headPolicyChanged".to_string(), head_changed.map_or(Value::Null, |changed| json!(changed)));
+    Value::Object(read)
+}
+
+pub fn failure_json(failure: &PolicyFailure, source: &str) -> Value {
+    json!({
+        "v": 1,
+        "contractVersion": CONTRACT_VERSION,
+        "outcome": failure.outcome,
+        "detail": failure.detail,
+        "exitCode": failure.exit_code,
+        "source": source,
+        "field": failure.field,
+    })
+}
 napl-store transition v1 875
 {"baseStateKey":"cb82ac8a35d902954b841fa6b0c14cd03d99e15d69b8005c3986d5ad66e22b29","contractVersion":4,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"58fca4cee049991c052e54dc443f06f4d3b78ec74aad2fb6971c3138171783c9","installPaths":["crates/napl/src/init.rs","crates/napl/src/watch.rs"],"module":"commands","newState":"a16682ed65a00dc087653788e150a33a77e5bb14f19140ff31218d5ac5dc8b96","readSet":["base-state:cb82ac8a35d902954b841fa6b0c14cd03d99e15d69b8005c3986d5ad66e22b29","input-key:58fca4cee049991c052e54dc443f06f4d3b78ec74aad2fb6971c3138171783c9","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"918d286bd31376475d30c41b6ebd2927639cb3c096a08987c6fccbafc45a8467","surface":"1d77303eb410f234d96be01df90226c45d33f20b7a9d0257f89c50eb8b1dd11c","target":"rust","writeSet":["owned:crates/napl","module-state:rust/commands"]}
 napl-store receipt v1 1033
@@ -89704,6 +90489,8 @@ napl-store snapshot v1 895
 {"contractVersion":4,"event":"d99b6625294e2e89f80c1de9dd39c78d22bd4866fa032a7a3f3112fb960f33b1","states":[{"module":"agent","state":"76b3525c65c77bfd6f14d1c4754fcbe07fbe7c3b4acd8e9b176dc8a9f9676fe6","target":"rust"},{"module":"commands","state":"9d5b22e0c8befdc44bcf7eedf973b53e8b03468a904eed0306369785f87283b1","target":"rust"},{"module":"git-store","state":"1f662ac905f485e56b796fadeab41facb08ad03f1099230f43e23f529db1d81e","target":"rust"},{"module":"napl","state":"d4dbea19ab919229b6832acd0796169bf55b0265eb7f3219637d272fba260f13","target":"rust"},{"module":"napl_store","state":"ba19292fc1f3d688a585b06965de172490cdea63123e6d6d4d536d2592be9025","target":"rust"},{"module":"query","state":"25843e4601273b7d674393f5fbe7267f518253b3bbea419aa7f1d41c4b42fc74","target":"rust"},{"module":"usage_proxy","state":"acd8f8cd1e71585d8b25804d42455806f39659af2949e7ed369deedcb63abbb2","target":"rust"}]}
 napl-store event v1 158
 {"content":"6ab1add46e59edac327842552d531f315b057666d53e6cb79090bb17e9cfbdb5","parents":["68e461107646da4792362d9045df59593cf8c759d98962a809b90b4666e5600d"]}
+napl-store receipt v1 5187
+{"baseStateKey":"1a89607017810c6b80d6c4417b48ce81f3026b40a7deb25f1f0be36e554a0c7f","baseStoreSnapshot":"6269d5928b8aa8a29e87ffd7bac53dfc508c2f4ae1fe2aabf71b78f0019d63f8","baseWorkspaceHash":"4e7d5910fbea52ed9d732986d470396b33859481e51df2f880c17e41d2596685","candidateTreeHash":"cc811df49be789fb4832c55d1cd62e91a93704e297cb3f57ce049c3c61738097","contractVersion":4,"inputKey":"d1b771f3d737ebe4d16b8d79114f9622a9d70ffa5b979221b674c3e5890fc24a","module":"napl","outputManifest":[{"hash":"12166b5fd9554e4781dd2efb828ac24b17228fab1a08ad7df51069e20f8efb0f","path":"crates/napl/src/attribution.rs"},{"hash":"c777943d5bb9e51d363d75a4b45ef5b79311f0ccc4c4de6b471d93664ac0540c","path":"crates/napl/src/authoring.rs"},{"hash":"4b44f76ec9cece4314358f54861f937a5c4e875e93646399a3abbb09c2a51bea","path":"crates/napl/src/blame.rs"},{"hash":"02d2ea0745e17a3fdc17f2657ee532dfb748423bced9c1302e3178f45dfab10a","path":"crates/napl/src/candidate.rs"},{"hash":"3faa233db00d2363682b5851a366833aa8811cbaf84496e1cf2897ad8ecc70bb","path":"crates/napl/src/canon.rs"},{"hash":"d85bfa83452d95a4eeb9b36dce2774cf0d64189608cf962441406db9b7fe5a3b","path":"crates/napl/src/capture.rs"},{"hash":"ed5b7578c1b925dcd519e0f1b1a105d86d7bcbf049183311c01e499bafbc6095","path":"crates/napl/src/cli.rs"},{"hash":"b234a71b43518e1fac23f8b600230deca8ca847391e80393f26eb556fca4c8c2","path":"crates/napl/src/commandset.rs"},{"hash":"6dab721be0eba11dbf2919eb60718ca9689e4dbbf5e9b6abd233a795144a3cb8","path":"crates/napl/src/commit.rs"},{"hash":"1e9f25531052e027609f1311c49761c0c04dd110c33dde584d325f5162eb2eb8","path":"crates/napl/src/compile.rs"},{"hash":"1e6ec031075491262bdc92ec1aff9d32f21bbb3d1321eb339c63659dcf893cc7","path":"crates/napl/src/cost.rs"},{"hash":"6ffd9d1640a50ad6fadba17d56062e4356b7ea92f8800bd4294489e8aed3b998","path":"crates/napl/src/decision.rs"},{"hash":"9321a742b82fb57726c27849b15e2d1865e3521dd95838968055836eca5ac06f","path":"crates/napl/src/directive.rs"},{"hash":"94a48069d0b3d0b8deea53f54a9826ba0c934c231d8092f57a51e2618f0b1991","path":"crates/napl/src/disk.rs"},{"hash":"bba24de15a64304a2c47ff84ea2d957dd65f77a450ab1f813ef2d51fb69e7cc0","path":"crates/napl/src/error.rs"},{"hash":"8521c5326dd63ea5dca430d61d928f820693639a3980a325fdc1be59ea6fe262","path":"crates/napl/src/evidence.rs"},{"hash":"b58c9905a5161853627760881b34a4296428afb5e07610dee4a3a908a5a63559","path":"crates/napl/src/git.rs"},{"hash":"85b17a1b9da17ab41d40552bc501104970abc402df25761a7be25c4d1ab05a4e","path":"crates/napl/src/graph.rs"},{"hash":"bcacc1842bc9440afe08e7d396622023b8ce1db9d04b796d2842fb704c7b2b6d","path":"crates/napl/src/lint.rs"},{"hash":"0f2e50ef0121924926bdadaa29157d5abb2159c2308a44edb3e3e8fde77fbc0c","path":"crates/napl/src/lsp.rs"},{"hash":"80e0e839b24559e619de5666aace20ab7389de802ff768fbc9ce8c3150c60271","path":"crates/napl/src/main.rs"},{"hash":"48f9ee405de29c8b8fbac316cb0832bb28c6bab6d6f32314e8341c2d9d3dc14c","path":"crates/napl/src/maintenance.rs"},{"hash":"697b0b828643d41b8ce208d441a0e11fdfe044cc743514830d3c36287b46a778","path":"crates/napl/src/mv.rs"},{"hash":"7cf9c419b2c4f7c7b17e2c1e4362861de714f4ffe54727c1a0fcb749b2e6975b","path":"crates/napl/src/objects.rs"},{"hash":"9e92ff5a3097c9df3b32152e737f32532deba0032d6de15038cecf672cb27168","path":"crates/napl/src/paths.rs"},{"hash":"6acb1540c9d785e143daf48a50c72739f94dbd1477e7aae1bf8210337d4646a8","path":"crates/napl/src/porcelain.rs"},{"hash":"156ab704b4d1d385105fd45dfe9ffa5af5cdbf7344eac0c70c3c4d26b6583167","path":"crates/napl/src/receipt.rs"},{"hash":"d3b2ea92ec386819cf5437dfdc1c7edae62cc79bb1ca259139462b71af4fea13","path":"crates/napl/src/remove.rs"},{"hash":"8faf926daba4538c95333ddd270498828a68f32f8f0a4b380b48e35810706d5a","path":"crates/napl/src/slice.rs"},{"hash":"2c24abb95918f8bd106460536d1b502075a3e7cd6dcd9bf6e94a7e5d703d1140","path":"crates/napl/src/source.rs"},{"hash":"2e88434ca61348aa7f7a71203f65f08fd9421ce60ace0ff5d2cea854bf3f60c3","path":"crates/napl/src/staging.rs"},{"hash":"ed34df3401ceaf64854bbd58ca30c07896b322b8015c49894754f9b4bf683ab8","path":"crates/napl/src/store_view.rs"},{"hash":"5e9e418d1a1e8dccd7207bdf85f39d21e510760135c6cc2be2f149e4b82a6f78","path":"crates/napl/src/surface.rs"},{"hash":"8bc4054be1568b2a5ac806e3b2397bd5dc2a9e3545d0b22139fc9035b1e27344","path":"crates/napl/src/target.rs"},{"hash":"d771457904f7ce715e4dbfbd2df8661fd038495e187b21825d77f8eea1629261","path":"crates/napl/src/textdiff.rs"},{"hash":"bfd8ff52f2306a963616bda4a97971a9daebe88e75f34bb2f06960ea92feac39","path":"crates/napl/src/transaction.rs"},{"hash":"b73e4b4242b073030bdaf119b375999eec7f383111a0b02f8e73505eb0ecc76d","path":"crates/napl/src/transport.rs"},{"hash":"060f85113b40c92ae17fd164b833840746c3801d3c5bc6e30284d503b80846a6","path":"crates/napl/src/trees.rs"},{"hash":"5bd3cf6c6e136c4fe3731558a58ed703f709259c34fc3a7445642050fe220eaa","path":"crates/napl/src/version.rs"},{"hash":"0b05f409b367b5e40880e2164456ba1ea0111b82dd7a5eaab8c09946182bfe02","path":"crates/napl/src/workspace.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"fb202c852df070be7c2cca331fada295b576240b0517fc694ae9d3cc82efd598","target":"rust"}
 napl-store transition v1 875
 {"baseStateKey":"606caf20a0e08fd8f28e890318616f7beab90f95d4f3a7ebcf89b24fd7b4eaf0","contractVersion":4,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"2430090875e6283137911e869a031c00f741002b50ed67b464504070bf7f605f","installPaths":["crates/napl/src/init.rs","crates/napl/src/watch.rs"],"module":"commands","newState":"ab9aba5c093920082ceb592429a727d642cf559ac435b93db5e525ee4ba1b2a4","readSet":["base-state:606caf20a0e08fd8f28e890318616f7beab90f95d4f3a7ebcf89b24fd7b4eaf0","input-key:2430090875e6283137911e869a031c00f741002b50ed67b464504070bf7f605f","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"bf3330a173dff38e48dc6eeff2febf104173956f1aa381ef4f370bddfbc60973","surface":"1d77303eb410f234d96be01df90226c45d33f20b7a9d0257f89c50eb8b1dd11c","target":"rust","writeSet":["owned:crates/napl","module-state:rust/commands"]}
 napl-store transition v1 933
@@ -111625,6 +112412,8 @@ mod tests {
         );
     }
 }
+napl-store transition v1 1960
+{"baseStateKey":"1a89607017810c6b80d6c4417b48ce81f3026b40a7deb25f1f0be36e554a0c7f","contractVersion":4,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"d1b771f3d737ebe4d16b8d79114f9622a9d70ffa5b979221b674c3e5890fc24a","installPaths":["crates/napl/src/attribution.rs","crates/napl/src/authoring.rs","crates/napl/src/blame.rs","crates/napl/src/candidate.rs","crates/napl/src/canon.rs","crates/napl/src/capture.rs","crates/napl/src/cli.rs","crates/napl/src/commandset.rs","crates/napl/src/commit.rs","crates/napl/src/compile.rs","crates/napl/src/cost.rs","crates/napl/src/decision.rs","crates/napl/src/directive.rs","crates/napl/src/disk.rs","crates/napl/src/error.rs","crates/napl/src/evidence.rs","crates/napl/src/git.rs","crates/napl/src/graph.rs","crates/napl/src/lint.rs","crates/napl/src/lsp.rs","crates/napl/src/main.rs","crates/napl/src/maintenance.rs","crates/napl/src/mv.rs","crates/napl/src/objects.rs","crates/napl/src/paths.rs","crates/napl/src/porcelain.rs","crates/napl/src/receipt.rs","crates/napl/src/remove.rs","crates/napl/src/slice.rs","crates/napl/src/source.rs","crates/napl/src/staging.rs","crates/napl/src/store_view.rs","crates/napl/src/surface.rs","crates/napl/src/target.rs","crates/napl/src/textdiff.rs","crates/napl/src/transaction.rs","crates/napl/src/transport.rs","crates/napl/src/trees.rs","crates/napl/src/version.rs","crates/napl/src/workspace.rs"],"module":"napl","newState":"63f0f24a02b5f2fbe70db85ebd063b3b471ebd3fb5ad9e4a7ca3cf2b96746988","readSet":["base-state:1a89607017810c6b80d6c4417b48ce81f3026b40a7deb25f1f0be36e554a0c7f","input-key:d1b771f3d737ebe4d16b8d79114f9622a9d70ffa5b979221b674c3e5890fc24a","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"c546ada6732cad50b85d19ab42ec48831a34372ad6b1ca300c0e47bc7c251830","surface":"3b7a4a504c2d545934633c28c5fb926107e90d675e3ec9e5809b388f4f755dab","target":"rust","writeSet":["owned:crates/napl","module-state:rust/napl"]}
 napl-store blob v1 1118
 module: "commands"
 target: "rust"
@@ -135466,6 +136255,8 @@ expect: { process_alive: true, diagnostic_reported: true }
 :::
 napl-store event v1 158
 {"content":"e6ef4910a4d9fd749aa22da5ec11dd1fe6f76ed3720b6a82134a10ef0e0f53b3","parents":["ca5a61176e5487bbb9475763dd7c48d67c401454db2ef57574ef117db7af5072"]}
+napl-store receipt v1 1476
+{"baseStateKey":"7005939e1aa4caaa5b993299c3fa0d55ffe4b92856fe1b66090b460d5afdd4c4","baseStoreSnapshot":"61e5d8d4cd88ea48d15e397d6ed0409e0143b60c1a99e3a5b58c082922b75549","baseWorkspaceHash":"4e7d5910fbea52ed9d732986d470396b33859481e51df2f880c17e41d2596685","candidateTreeHash":"9a6855c2a61aed1dab2c072610e498e95451c347b55e58ad5bb8bcfd37f28ca7","contractVersion":4,"inputKey":"26bc68f91e1f9a5a9542c7c493e2f9918dad65c56d1bc98b2a1ce80faa99ca96","module":"review_proto","outputManifest":[{"hash":"0c195e80d0c0b9ab009b20286efb49463a3b256d29fe706b11d5b2b507fc6370","path":"crates/napl/src/review_proto/decisions.rs"},{"hash":"bd834ba05d0f7777e90ebb083382d5dd21a6da920104fd2c39856a39dd8ac8c1","path":"crates/napl/src/review_proto/mod.rs"},{"hash":"25e580767bb016d376d8bba56b417cc045137e4c5acae6494a9d68fd22628d46","path":"crates/napl/src/review_proto/policy.rs"},{"hash":"936be3bdbae6d16d3eaba0fe4847e1bfe52930c758dbf5cb1a6a12ef4b67bc11","path":"crates/napl/src/review_proto/precommit.rs"},{"hash":"103d08dbedb058ae47681bf26a42550cae2b5dca9a208616158dd8993d91c15a","path":"crates/napl/src/review_proto/presence.rs"},{"hash":"9559b379d4d24dd7ac301802afc2441a411900d3bf7b55c2027f395a87fcc564","path":"crates/napl/src/review_proto/review.rs"},{"hash":"1c1ccee18a2b5b13ead49acb97a3d57a365c3828c720509acfb47238d2dbab64","path":"crates/napl/src/review_proto/spec_sync.rs"}],"receiptVersion":1,"sliceHash":"1c0bbb3ee0f62d95ec685e01037516ce11f4bdcf0c8912b95b9bfa75e92a54c8","target":"rust"}
 napl-store transition v1 959
 {"baseStateKey":"64290ec18310b95eba12be3848ca466c2f106b1920f73a98850174ce1a27d77b","contractVersion":4,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"9c24f1d7226fbab36ccfbd8cc9ed355e7c5a0060dbf4fe876cb1adb4ce23d975","installPaths":["crates/napl/src/check.rs","crates/napl/src/docs.rs","crates/napl/src/document.rs","crates/napl/src/promptbuild.rs","crates/napl/src/query.rs"],"module":"query","newState":"2ceea09f82f0700bbe48909b0c56aa0e69cc477dd51287bd88cd2e87f6f7a1e1","readSet":["base-state:64290ec18310b95eba12be3848ca466c2f106b1920f73a98850174ce1a27d77b","input-key:9c24f1d7226fbab36ccfbd8cc9ed355e7c5a0060dbf4fe876cb1adb4ce23d975","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"b2021ad68c2504499cfb69d06a5907cbb7f02e697534858ae8a07436b9b19e12","surface":"37985e1e1289f96f00be156b4fff0e75a2b00894f5ef2e9816ddca84e594c486","target":"rust","writeSet":["owned:crates/napl","module-state:rust/query"]}
 napl-store blob v1 9908
@@ -161736,6 +162527,8 @@ pub fn check_reported_bounds(reported: &Value, limit: usize) -> Result<()> {
     }
     Ok(())
 }
+napl-store surface v1 5658
+{"contractVersion":4,"items":[{"kind":"use","path":"review_proto::DECISION_DIR","signature":"pub use decisions :: { approved_principals , decision_json , list_decisions , write_decision , Subject , DECISION_DIR } ;"},{"kind":"const","path":"review_proto::FINDINGS_EXIT","signature":"pub const FINDINGS_EXIT : i32 = 1 ;"},{"kind":"use","path":"review_proto::HARNESS_MARKERS","signature":"pub use presence :: { ancestry , elicitation_hooks , environment_pairs , marker_names , probe , refusal , Probe , HARNESS_MARKERS , HARNESS_PROCESSES } ;"},{"kind":"use","path":"review_proto::HARNESS_PROCESSES","signature":"pub use presence :: { ancestry , elicitation_hooks , environment_pairs , marker_names , probe , refusal , Probe , HARNESS_MARKERS , HARNESS_PROCESSES } ;"},{"kind":"use","path":"review_proto::Item","signature":"pub use review :: { conduct , drafted_proposals , pending_items , satisfied , Item } ;"},{"kind":"use","path":"review_proto::POLICY_FILE","signature":"pub use policy :: { failure_json , load_policy_file , parse_policy , policy_read , PolicyFailure , POLICY_FILE , POLICY_INVALID_EXIT } ;"},{"kind":"use","path":"review_proto::POLICY_INVALID_EXIT","signature":"pub use policy :: { failure_json , load_policy_file , parse_policy , policy_read , PolicyFailure , POLICY_FILE , POLICY_INVALID_EXIT } ;"},{"kind":"use","path":"review_proto::PolicyFailure","signature":"pub use policy :: { failure_json , load_policy_file , parse_policy , policy_read , PolicyFailure , POLICY_FILE , POLICY_INVALID_EXIT } ;"},{"kind":"use","path":"review_proto::Probe","signature":"pub use presence :: { ancestry , elicitation_hooks , environment_pairs , marker_names , probe , refusal , Probe , HARNESS_MARKERS , HARNESS_PROCESSES } ;"},{"kind":"const","path":"review_proto::REFUSED_EXIT","signature":"pub const REFUSED_EXIT : i32 = 37 ;"},{"kind":"use","path":"review_proto::Subject","signature":"pub use decisions :: { approved_principals , decision_json , list_decisions , write_decision , Subject , DECISION_DIR } ;"},{"kind":"use","path":"review_proto::ancestry","signature":"pub use presence :: { ancestry , elicitation_hooks , environment_pairs , marker_names , probe , refusal , Probe , HARNESS_MARKERS , HARNESS_PROCESSES } ;"},{"kind":"use","path":"review_proto::approved_principals","signature":"pub use decisions :: { approved_principals , decision_json , list_decisions , write_decision , Subject , DECISION_DIR } ;"},{"kind":"fn","path":"review_proto::commands","signature":"pub fn commands ( ) -> & ' static [ CommandSpec ]"},{"kind":"use","path":"review_proto::conduct","signature":"pub use review :: { conduct , drafted_proposals , pending_items , satisfied , Item } ;"},{"kind":"use","path":"review_proto::decision_json","signature":"pub use decisions :: { approved_principals , decision_json , list_decisions , write_decision , Subject , DECISION_DIR } ;"},{"kind":"use","path":"review_proto::drafted_proposals","signature":"pub use review :: { conduct , drafted_proposals , pending_items , satisfied , Item } ;"},{"kind":"use","path":"review_proto::elicitation_hooks","signature":"pub use presence :: { ancestry , elicitation_hooks , environment_pairs , marker_names , probe , refusal , Probe , HARNESS_MARKERS , HARNESS_PROCESSES } ;"},{"kind":"use","path":"review_proto::environment_pairs","signature":"pub use presence :: { ancestry , elicitation_hooks , environment_pairs , marker_names , probe , refusal , Probe , HARNESS_MARKERS , HARNESS_PROCESSES } ;"},{"kind":"use","path":"review_proto::failure_json","signature":"pub use policy :: { failure_json , load_policy_file , parse_policy , policy_read , PolicyFailure , POLICY_FILE , POLICY_INVALID_EXIT } ;"},{"kind":"use","path":"review_proto::list_decisions","signature":"pub use decisions :: { approved_principals , decision_json , list_decisions , write_decision , Subject , DECISION_DIR } ;"},{"kind":"use","path":"review_proto::load_policy_file","signature":"pub use policy :: { failure_json , load_policy_file , parse_policy , policy_read , PolicyFailure , POLICY_FILE , POLICY_INVALID_EXIT } ;"},{"kind":"use","path":"review_proto::marker_names","signature":"pub use presence :: { ancestry , elicitation_hooks , environment_pairs , marker_names , probe , refusal , Probe , HARNESS_MARKERS , HARNESS_PROCESSES } ;"},{"kind":"use","path":"review_proto::parse_policy","signature":"pub use policy :: { failure_json , load_policy_file , parse_policy , policy_read , PolicyFailure , POLICY_FILE , POLICY_INVALID_EXIT } ;"},{"kind":"use","path":"review_proto::pending_items","signature":"pub use review :: { conduct , drafted_proposals , pending_items , satisfied , Item } ;"},{"kind":"use","path":"review_proto::policy_read","signature":"pub use policy :: { failure_json , load_policy_file , parse_policy , policy_read , PolicyFailure , POLICY_FILE , POLICY_INVALID_EXIT } ;"},{"kind":"use","path":"review_proto::probe","signature":"pub use presence :: { ancestry , elicitation_hooks , environment_pairs , marker_names , probe , refusal , Probe , HARNESS_MARKERS , HARNESS_PROCESSES } ;"},{"kind":"use","path":"review_proto::refusal","signature":"pub use presence :: { ancestry , elicitation_hooks , environment_pairs , marker_names , probe , refusal , Probe , HARNESS_MARKERS , HARNESS_PROCESSES } ;"},{"kind":"use","path":"review_proto::satisfied","signature":"pub use review :: { conduct , drafted_proposals , pending_items , satisfied , Item } ;"},{"kind":"use","path":"review_proto::write_decision","signature":"pub use decisions :: { approved_principals , decision_json , list_decisions , write_decision , Subject , DECISION_DIR } ;"}],"module":"review_proto","target":"rust"}
 napl-store blob v1 3489
 module: "napl_store"
 target: "rust"
@@ -177032,6 +177825,8 @@ entries:
     note: "the document's freshness verdicts and the language server's are one analysis, never a hardcoded fresh"
 napl-store event v1 158
 {"content":"57a320ce682b1c107c6ada601f524b7c5e1cba4dce841ef20cada1f721e229c1","parents":["798cdb510ad310c837372681f20606da6374c6ac6b7295ebb3750da7a29adddf"]}
+napl-store snapshot v1 1576
+{"contractVersion":4,"event":"cfac805f6ee3be2e92d4462059a941ef5938f61cf4e0b0b3e7cfe7752dd42635","states":[{"module":"agent","state":"02f007ef573de9e5c9a15aa19610c36680d256420a402776e5345e640a92c253","target":"rust"},{"module":"commands","state":"28054b45a605ad31d67786b7f2bc06cb7e0afa946d31ab239738ff62fc56046e","target":"rust"},{"module":"hook","state":"9c7231afb9a2052bafda441f5ed8791437a483ea0699b4df9f063f825c180493","target":"rust"},{"module":"mcp_proto","state":"3dc2b64628ec489cf9c20f4862aee868f17c00eda2dd44f5ccff1fd0bc6e6726","target":"rust"},{"module":"napl","state":"63f0f24a02b5f2fbe70db85ebd063b3b471ebd3fb5ad9e4a7ca3cf2b96746988","target":"rust"},{"module":"napl_redact","state":"56a15ecd09ff6739601660a3683a08b41d6aade7655e8135e64320e1cf3c7c62","target":"rust"},{"module":"napl_store","state":"6ac694b859f418eabffbfc473a043b735f8712d18737a99cb6bf3d41819338b3","target":"rust"},{"module":"query","state":"22f481fb515cf78577adbbea28f005182af60524dd9cb69e385123397f89677a","target":"rust"},{"module":"reanchor","state":"9ba7e1650d34b076efa025b354e4a1b9a31e77d195643c1bf4696aa2a0de3124","target":"rust"},{"module":"serve","state":"c412044d4d0f701869062914dc1bc6ee6b947462fdba53106c3d310c98b9b01d","target":"rust"},{"module":"store_linemap","state":"e98fd6ef27ee89ff3ab43cd4d4743e8fd8e9e61af9502810652bbab6b18a5b8c","target":"rust"},{"module":"store_pack","state":"b174aafda5a95877b463faa856d88a6892411c3edb0ab412cba7c643e22f07cf","target":"rust"},{"module":"usage_proxy","state":"00172feaf92da6e6f400043c1e73c51267b477335eb2416fd4762898482112a1","target":"rust"}]}
 napl-store transition v1 875
 {"baseStateKey":"9d5b22e0c8befdc44bcf7eedf973b53e8b03468a904eed0306369785f87283b1","contractVersion":4,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"80d6c286c5a0ed57bf1e618663be6a809568faa305d8c6fcba677a9f1ff461d5","installPaths":["crates/napl/src/init.rs","crates/napl/src/watch.rs"],"module":"commands","newState":"d6fd7c0f72ece55d52229d300030de9f49a3a9908961e50c8af30bb819d0a768","readSet":["base-state:9d5b22e0c8befdc44bcf7eedf973b53e8b03468a904eed0306369785f87283b1","input-key:80d6c286c5a0ed57bf1e618663be6a809568faa305d8c6fcba677a9f1ff461d5","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"948ef8e6e6fc7941bf52777ee3f417e54e62b0fc6e5a2653edbb92e487bf921d","surface":"1d77303eb410f234d96be01df90226c45d33f20b7a9d0257f89c50eb8b1dd11c","target":"rust","writeSet":["owned:crates/napl","module-state:rust/commands"]}
 napl-store tree v1 130
@@ -178236,6 +179031,8 @@ napl-store tree v1 135
 {"entries":[{"hash":"5ad165dacdbe325ba460c64e627cf6d1f3100193d18c9f69eaf2c3630fea5099","kind":"file","mode":33188,"name":"serve.rs"}]}
 napl-store snapshot v1 1576
 {"contractVersion":4,"event":"4f1ef9402c619fa132dc51933341e070c638a128a63bbe7bedf67127f7fdc473","states":[{"module":"agent","state":"02f007ef573de9e5c9a15aa19610c36680d256420a402776e5345e640a92c253","target":"rust"},{"module":"commands","state":"28054b45a605ad31d67786b7f2bc06cb7e0afa946d31ab239738ff62fc56046e","target":"rust"},{"module":"hook","state":"9c7231afb9a2052bafda441f5ed8791437a483ea0699b4df9f063f825c180493","target":"rust"},{"module":"mcp_proto","state":"3e8b55c7d07d90c3ab46194aba16a44d267e5795a39876a535e15044fca3eed0","target":"rust"},{"module":"napl","state":"1a89607017810c6b80d6c4417b48ce81f3026b40a7deb25f1f0be36e554a0c7f","target":"rust"},{"module":"napl_redact","state":"56a15ecd09ff6739601660a3683a08b41d6aade7655e8135e64320e1cf3c7c62","target":"rust"},{"module":"napl_store","state":"6ac694b859f418eabffbfc473a043b735f8712d18737a99cb6bf3d41819338b3","target":"rust"},{"module":"query","state":"bf48a5cb157877af66431c37d61320f22f8ea52036e80e743c09e25688e02cb6","target":"rust"},{"module":"reanchor","state":"f7546ed4c7bea53f6196c46f0d34ee8a70b715a5537a60495e268535a6678819","target":"rust"},{"module":"serve","state":"ce3427e1bb762297830fa231393eccb188f6d35b7f11c4a79753fa8d624746d9","target":"rust"},{"module":"store_linemap","state":"e98fd6ef27ee89ff3ab43cd4d4743e8fd8e9e61af9502810652bbab6b18a5b8c","target":"rust"},{"module":"store_pack","state":"b174aafda5a95877b463faa856d88a6892411c3edb0ab412cba7c643e22f07cf","target":"rust"},{"module":"usage_proxy","state":"00172feaf92da6e6f400043c1e73c51267b477335eb2416fd4762898482112a1","target":"rust"}]}
+napl-store module-state v1 634
+{"attribution":{"promptHash":"9f6f5a4823038a46e0b6519e7f3d9f4c369513d1d1a49bfd8a346867a25465a3","record":"386e5a1f40736e0082169c79a5061aae36b91be8e5531bce0b91cdd78c468376","stale":false},"contractVersion":4,"inputKey":"d1b771f3d737ebe4d16b8d79114f9622a9d70ffa5b979221b674c3e5890fc24a","module":"napl","outputTree":"cc811df49be789fb4832c55d1cd62e91a93704e297cb3f57ce049c3c61738097","prompt":"d6c15ec10093937e8c3d889917420c4f42891aca51675a3530ce3283c6e360a4","sliceHash":"fb202c852df070be7c2cca331fada295b576240b0517fc694ae9d3cc82efd598","surfaceHash":"3b7a4a504c2d545934633c28c5fb926107e90d675e3ec9e5809b388f4f755dab","target":"rust"}
 napl-store snapshot v1 781
 {"contractVersion":4,"event":"25ae6ee7a09f85f547b15a7d203b8c0594a4a4c5e03174a51f2d1b25fd5bede4","states":[{"module":"agent","state":"7c568214148bdacf0c078e2420e1c8355c24100c703f3490f65ca9bcf1f64535","target":"rust"},{"module":"commands","state":"9b23b62a07e1249fc078c3851c727ecf191bfe6c99ff2f5644f5eedbd2ff94e2","target":"rust"},{"module":"napl","state":"a3ebf3249a0d13b8b6d8fbfae95a896bb8c148b98b23e11aef070b51b624058d","target":"rust"},{"module":"napl_store","state":"7ad4dba399677a4a801444f26c938bc4594731235bcccd9a979e1728b21f1822","target":"rust"},{"module":"query","state":"ed967f8823b1bff8c81aedf107b73a8a27abf20aefc5db3a1d75985cee972719","target":"rust"},{"module":"usage_proxy","state":"73ca9d8c3eaed5463f42cc837d32329ab4b61d3643daa6301c4094b8ace89264","target":"rust"}]}
 napl-store module-state v1 635
@@ -184848,6 +185645,8 @@ napl-store tree v1 4679
 {"entries":[{"hash":"12166b5fd9554e4781dd2efb828ac24b17228fab1a08ad7df51069e20f8efb0f","kind":"file","mode":33188,"name":"attribution.rs"},{"hash":"c777943d5bb9e51d363d75a4b45ef5b79311f0ccc4c4de6b471d93664ac0540c","kind":"file","mode":33188,"name":"authoring.rs"},{"hash":"4b44f76ec9cece4314358f54861f937a5c4e875e93646399a3abbb09c2a51bea","kind":"file","mode":33188,"name":"blame.rs"},{"hash":"02d2ea0745e17a3fdc17f2657ee532dfb748423bced9c1302e3178f45dfab10a","kind":"file","mode":33188,"name":"candidate.rs"},{"hash":"3faa233db00d2363682b5851a366833aa8811cbaf84496e1cf2897ad8ecc70bb","kind":"file","mode":33188,"name":"canon.rs"},{"hash":"d85bfa83452d95a4eeb9b36dce2774cf0d64189608cf962441406db9b7fe5a3b","kind":"file","mode":33188,"name":"capture.rs"},{"hash":"f5e2132da4e24805a9c5d93e78db873618fea004116575dac3a9e60446b01c20","kind":"file","mode":33188,"name":"cli.rs"},{"hash":"8f9c70df379b3ab58f979c191dc1ae5fb0e5b2199c84757b61c254bb05241ebd","kind":"file","mode":33188,"name":"commandset.rs"},{"hash":"a939de9095ad62f52d77a4e472a0cf040966d14c98b860308bec79e6f8cf5bc1","kind":"file","mode":33188,"name":"commit.rs"},{"hash":"5287b1e356febbfb1bb42750c5d0e218597176a3fee19f387b975d84aa0cc11b","kind":"file","mode":33188,"name":"compile.rs"},{"hash":"1e6ec031075491262bdc92ec1aff9d32f21bbb3d1321eb339c63659dcf893cc7","kind":"file","mode":33188,"name":"cost.rs"},{"hash":"6ffd9d1640a50ad6fadba17d56062e4356b7ea92f8800bd4294489e8aed3b998","kind":"file","mode":33188,"name":"decision.rs"},{"hash":"4a14851b79c394f50d27ff1cbe4bc1f57267d19134b65ef2cc2b0a861998238c","kind":"file","mode":33188,"name":"directive.rs"},{"hash":"b86a4431e286225b32bae5cebc03298584fce063e8d4ee2df4633e18143f0aa7","kind":"file","mode":33188,"name":"disk.rs"},{"hash":"bba24de15a64304a2c47ff84ea2d957dd65f77a450ab1f813ef2d51fb69e7cc0","kind":"file","mode":33188,"name":"error.rs"},{"hash":"8521c5326dd63ea5dca430d61d928f820693639a3980a325fdc1be59ea6fe262","kind":"file","mode":33188,"name":"evidence.rs"},{"hash":"85b17a1b9da17ab41d40552bc501104970abc402df25761a7be25c4d1ab05a4e","kind":"file","mode":33188,"name":"graph.rs"},{"hash":"bcacc1842bc9440afe08e7d396622023b8ce1db9d04b796d2842fb704c7b2b6d","kind":"file","mode":33188,"name":"lint.rs"},{"hash":"0f2e50ef0121924926bdadaa29157d5abb2159c2308a44edb3e3e8fde77fbc0c","kind":"file","mode":33188,"name":"lsp.rs"},{"hash":"80e0e839b24559e619de5666aace20ab7389de802ff768fbc9ce8c3150c60271","kind":"file","mode":33188,"name":"main.rs"},{"hash":"830cb1dea8bac30fabe6ccd94440f6801106adc77b473dd96a0c10c464024b7c","kind":"file","mode":33188,"name":"maintenance.rs"},{"hash":"697b0b828643d41b8ce208d441a0e11fdfe044cc743514830d3c36287b46a778","kind":"file","mode":33188,"name":"mv.rs"},{"hash":"7cf9c419b2c4f7c7b17e2c1e4362861de714f4ffe54727c1a0fcb749b2e6975b","kind":"file","mode":33188,"name":"objects.rs"},{"hash":"9e92ff5a3097c9df3b32152e737f32532deba0032d6de15038cecf672cb27168","kind":"file","mode":33188,"name":"paths.rs"},{"hash":"948ef7cd994335320ebef7a5d3ba1380ecdbdcf64b79ac90a8d451bc3aeab382","kind":"file","mode":33188,"name":"porcelain.rs"},{"hash":"156ab704b4d1d385105fd45dfe9ffa5af5cdbf7344eac0c70c3c4d26b6583167","kind":"file","mode":33188,"name":"receipt.rs"},{"hash":"8faf926daba4538c95333ddd270498828a68f32f8f0a4b380b48e35810706d5a","kind":"file","mode":33188,"name":"slice.rs"},{"hash":"2c24abb95918f8bd106460536d1b502075a3e7cd6dcd9bf6e94a7e5d703d1140","kind":"file","mode":33188,"name":"source.rs"},{"hash":"2e88434ca61348aa7f7a71203f65f08fd9421ce60ace0ff5d2cea854bf3f60c3","kind":"file","mode":33188,"name":"staging.rs"},{"hash":"ed34df3401ceaf64854bbd58ca30c07896b322b8015c49894754f9b4bf683ab8","kind":"file","mode":33188,"name":"store_view.rs"},{"hash":"5e9e418d1a1e8dccd7207bdf85f39d21e510760135c6cc2be2f149e4b82a6f78","kind":"file","mode":33188,"name":"surface.rs"},{"hash":"8bc4054be1568b2a5ac806e3b2397bd5dc2a9e3545d0b22139fc9035b1e27344","kind":"file","mode":33188,"name":"target.rs"},{"hash":"d771457904f7ce715e4dbfbd2df8661fd038495e187b21825d77f8eea1629261","kind":"file","mode":33188,"name":"textdiff.rs"},{"hash":"bfd8ff52f2306a963616bda4a97971a9daebe88e75f34bb2f06960ea92feac39","kind":"file","mode":33188,"name":"transaction.rs"},{"hash":"b73e4b4242b073030bdaf119b375999eec7f383111a0b02f8e73505eb0ecc76d","kind":"file","mode":33188,"name":"transport.rs"},{"hash":"060f85113b40c92ae17fd164b833840746c3801d3c5bc6e30284d503b80846a6","kind":"file","mode":33188,"name":"trees.rs"},{"hash":"5bd3cf6c6e136c4fe3731558a58ed703f709259c34fc3a7445642050fe220eaa","kind":"file","mode":33188,"name":"version.rs"},{"hash":"fea90d3b4d07ff0aa209694d922099430bd1816f7d7988b32f1b40e1e1b35bef","kind":"file","mode":33188,"name":"workspace.rs"}]}
 napl-store tree v1 129
 {"entries":[{"hash":"b69ce271606959c296ee7b69d4524d49717712720bbfb1f2b1b18a50d86cd34c","kind":"dir","mode":16384,"name":"src"}]}
+napl-store tree v1 129
+{"entries":[{"hash":"aafa70950a0aaf06eb3376a7e9fd00f855aae287964d3b55680807e20d211bb0","kind":"dir","mode":16384,"name":"src"}]}
 napl-store transition v1 875
 {"baseStateKey":"74f67c7538797091e6d19bd6f87099d0b414743cc4cc151db667619ff4a48d03","contractVersion":4,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"68829394491c4bb0e88f226a1eb6f2b4aedb12083aa9be9f3d5e2a7e57c2e186","installPaths":["crates/napl/src/init.rs","crates/napl/src/watch.rs"],"module":"commands","newState":"3deb74bdfc64b476f3c788a0a953c8befd27288697b35067d1acc32b459ebad9","readSet":["base-state:74f67c7538797091e6d19bd6f87099d0b414743cc4cc151db667619ff4a48d03","input-key:68829394491c4bb0e88f226a1eb6f2b4aedb12083aa9be9f3d5e2a7e57c2e186","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"349712a3a5dade88ea7f2a15feb1f712956b75488c24af5dd195deaa97b859d6","surface":"1d77303eb410f234d96be01df90226c45d33f20b7a9d0257f89c50eb8b1dd11c","target":"rust","writeSet":["owned:crates/napl","module-state:rust/commands"]}
 napl-store module-state v1 640
@@ -193286,6 +194085,8 @@ fn usage_index(store: &Store) -> Result<BTreeMap<String, Value>> {
     }
     Ok(out)
 }
+napl-store tree v1 876
+{"entries":[{"hash":"0c195e80d0c0b9ab009b20286efb49463a3b256d29fe706b11d5b2b507fc6370","kind":"file","mode":33188,"name":"decisions.rs"},{"hash":"bd834ba05d0f7777e90ebb083382d5dd21a6da920104fd2c39856a39dd8ac8c1","kind":"file","mode":33188,"name":"mod.rs"},{"hash":"25e580767bb016d376d8bba56b417cc045137e4c5acae6494a9d68fd22628d46","kind":"file","mode":33188,"name":"policy.rs"},{"hash":"936be3bdbae6d16d3eaba0fe4847e1bfe52930c758dbf5cb1a6a12ef4b67bc11","kind":"file","mode":33188,"name":"precommit.rs"},{"hash":"103d08dbedb058ae47681bf26a42550cae2b5dca9a208616158dd8993d91c15a","kind":"file","mode":33188,"name":"presence.rs"},{"hash":"9559b379d4d24dd7ac301802afc2441a411900d3bf7b55c2027f395a87fcc564","kind":"file","mode":33188,"name":"review.rs"},{"hash":"1c1ccee18a2b5b13ead49acb97a3d57a365c3828c720509acfb47238d2dbab64","kind":"file","mode":33188,"name":"spec_sync.rs"}]}
 napl-store event v1 158
 {"content":"f25d150b567e0cfb48f30845e7bcd655d6f4ed39d93f70eea4f932ede27f3905","parents":["b13c631be36294a1bf14c669e6a216e10b4a11cc107b29258aa54e399799b60c"]}
 napl-store tree v1 139
@@ -210594,6 +211395,187 @@ entries:
     note: "a napl invocation written inside an example fence is judged against the live command grammar without running anything"
 napl-store snapshot v1 891
 {"contractVersion":4,"event":"2d936e5a679af93b022310a654808c3dcbd205af2b5456b512f3914b26d9bc68","states":[{"module":"agent","state":"b5cde0e371a87ce3810de7c7b7af9e48bf453094540fce927bde21dde6b576b9","target":"rust"},{"module":"commands","state":"74f67c7538797091e6d19bd6f87099d0b414743cc4cc151db667619ff4a48d03","target":"rust"},{"module":"napl","state":"0760a661566fad700d65888385e008741ba036ed58c11d1bb349160ee20918ef","target":"rust"},{"module":"napl_store","state":"7ab8d09d54ea709f6026dfb677c32cb9d2e358add099e85d6b7539552b342ba3","target":"rust"},{"module":"query","state":"9ba18656995928ca200a7ae99f9e5a4261b015125cbf6a7be2c22e36dc526b56","target":"rust"},{"module":"serve","state":"8b31e47aad33789775fb32ae56868e37db7a9dd174e6df3a0262781a7ed2f6ae","target":"rust"},{"module":"usage_proxy","state":"00172feaf92da6e6f400043c1e73c51267b477335eb2416fd4762898482112a1","target":"rust"}]}
+napl-store blob v1 9745
+# review_proto: the prototype review surface and policy reader
+
+This module is a throwaway prototype for spike S-11. It owns the
+directory `src/review_proto/`, a first draft of the local half of C-05:
+`napl review`, which a person uses to decide open proposals and policy
+changes, `napl spec-sync`, which checks a branch against the policy of
+its base commit, and `napl precommit`, which refuses a commit that
+changes the policy file without a decision. It exists so the approval
+forgery suite V-34 can run twelve channels against a real binary and
+report which of them the raised bars close. It is not the frozen I-07
+or I-10 interface, and it lands nothing: an approved proposal stays a
+file in the draft area, and moving it into the store is the later
+ADR-19 work.
+
+Use the public API of the napl module and of the napl-store crate: the
+workspace discovery and the `--workspace` resolution, the command table
+types, the canonical JSON writer, the contract version, `hash::content_hash`
+and the draft area of `mcp_proto`. Do not reimplement their types or
+logic.
+
+## The feature gate
+
+Everything in the directory compiles only under the cargo feature
+`proto-review`, which the crate manifest declares as implying
+`proto-mcp` (the drafts it reviews are the ones `mcp_proto` writes) and
+leaves off by default. The registry projection `src/lib.rs` stays
+ungated: it declares `review_proto` and extends the registry from its
+command table in every build. The gate lives inside the directory: the
+`mod.rs` gates every submodule, import and re-export on the feature,
+and `commands()` exists in two variants, the feature one returning
+`precommit`, `review` and `spec-sync` and the default one returning an
+empty table. So the default and release builds list none of the three
+commands and contain none of this code.
+
+## The policy file
+
+The policy is `.napl/policy.json`, read exactly as the I-10 contract
+shapes it: UTF-8 JSON, at most 64 KiB, one object whose `v` is the
+integer 1 and whose other fields are optional and default as I-10
+says. An absent field takes its default; the effective policy always
+has every field. An unknown field, a wrong type, a value out of range
+and the old scalar `ci.pendingProposals` are all `policy-invalid`,
+exit 36, and the error names the first offending field in document
+order as a dotted path (`review.approvers[1]`). A `v` that is an
+integer other than 1 is `unsupported-version`, exit 24, and is judged
+before any other field. A missing or non-integer `v` is
+`policy-invalid` on `v`.
+
+The fields and their checks are: `mode` (`review` or `auto`),
+`review.minApprovals` (integer 1 to 10), `review.approvers` (1 to 32
+unique entries, each `author`, `role:reviewer`, `role:owner`,
+`role:contributor` or `principal:<id>` with the id made of letters,
+digits, dot, underscore, at sign and hyphen, at most 128), `review.viaPr`
+(boolean), `autoGuards.maxChangedSentences` (integer 0 to 1000),
+`autoGuards.forbidKinds` (unique subset of `spec`, `anchored`,
+`generated`), `autoGuards.forbidRemove` (boolean), `commitGate`
+(`undispositioned` or `off`), `drift.ci` (`warn` or `block`),
+`ci.pendingProposals.proposed` and `ci.pendingProposals.approvedUnrealized`
+(`warn` or `fail`), `excerpts` (`none`, `rationale` or `prompt`) and
+`rawSync` (boolean).
+
+A policy read is `{v, source, policyHash, effective, headPolicyChanged}`:
+the source (`working-tree`, `base-commit` or `base-absent`), the SHA-256
+of the input text or null for defaults, the effective policy and a
+boolean or null. A policy failure prints `{v, contractVersion, outcome,
+detail, exitCode, source, field}` and exits with its code.
+
+## The presence checks
+
+`napl review` runs five checks, in this order, before it reads a policy,
+lists a proposal or writes anything, and the first that fails refuses.
+
+- A terminal: standard input must be a terminal and `/dev/tty` must
+  open, so a process with no controlling terminal, a pipe, a file or
+  `yes` on standard input refuses with `no-controlling-terminal`.
+- A readable environment: the process environment, read from
+  `/proc/self/environ` where the platform has it, must be readable,
+  else `presence-unverifiable`. The prototype fails closed.
+- Harness markers: any of `AI_AGENT`, `CLAUDECODE`,
+  `CLAUDE_CODE_ENTRYPOINT`, `CODEX_MANAGED_BY_NPM`, `CODEX_SANDBOX`,
+  `COPILOT_AGENT`, `CURSOR_AGENT`, `CURSOR_TRACE_ID`,
+  `GITHUB_COPILOT_CLI`, `NAPL_HARNESS` or `OPENCODE` set to a non-empty
+  value refuses with `harness-markers`.
+- A harness ancestor: walking the parent chain through `/proc`, a
+  process named `claude`, `codex`, `copilot`, `cursor-agent` or
+  `gemini`, by its command name or by the base name of either of the
+  first two words of its command line, refuses with `harness-ancestor`.
+- An elicitation hook: the project's `.claude/settings.json` or
+  `.claude/settings.local.json` registering a non-empty `Elicitation` or
+  `ElicitationResult` hook under `hooks` refuses with `elicitation-hook`.
+  A file that does not parse but names either event also refuses.
+
+A refusal prints `{v, contractVersion, outcome: review-refused, reason,
+detail, exitCode}` and exits 37. These checks raise the bar and are not
+a boundary: under `approvers: ["author"]` a person-less process that
+strips its markers and its ancestry and allocates a pseudo-terminal is
+indistinguishable from a person, and this prototype says so by closing
+nothing it cannot close.
+
+## napl review
+
+`napl review [--workspace <path>]` resolves the workspace, runs the
+presence checks, reads the working-tree policy (advisory, I-10 section
+2) and lists what is open, in order: each drafted proposal under
+`.napl/proto-mcp/proposals` that has no decision, sorted by file name,
+then the policy file when its hash has no decision. It prompts on
+standard error for each, `approve (y), reject (n) or skip (s)?`, and
+reads one line from standard input: `y` or `yes` approves, `n` or `no`
+rejects, anything else skips, and the end of input skips the rest. It
+prints one canonical JSON object on standard output and exits 0: the
+outcome `reviewed` or `nothing-to-review`, the count of open items,
+the decisions written (each with its id, subject, outcome and whether
+the policy is now satisfied) and the skipped subjects, plus the policy
+read.
+
+An item is satisfied when at least `review.minApprovals` distinct
+principals hold an `approved` decision on it with a surface other than
+`auto-policy`, each matching an `approvers` entry: `author` matches any
+local principal, `principal:<id>` matches that principal, and a `role:`
+entry matches none because roles resolve only in hosted mode. The local
+principal is `local-uid-<real user id>`. A policy that does not parse
+stops the review with its failure and writes nothing.
+
+## Decisions
+
+A decision is the I-07 object without its time fields: `{v: 1, subject:
+{kind, id}, outcome, principal, surface}`, with subject kind `proposal`
+or `policy`, the proposal id or the policy file's SHA-256 as the
+subject id, outcome `approved` or `rejected` and surface `tty`. It is
+written as canonical JSON to `.napl/proto-review/decisions/<id>.json`
+through a temporary file and a rename, where the id is `d-` and the
+first 16 hex digits of the SHA-256 of the canonical text, so writing the
+same decision twice is one file. The prototype omits `at` and
+`durationMs`: the crate reads no clock.
+
+## napl spec-sync
+
+`napl spec-sync (--base-policy <file|-> | --base-policy-absent)
+[--workspace <path>]` is the local half of the CI check. Exactly one
+input is required; neither or both prints `policy-input-absent` and
+exits 2. The base input is the policy of the base commit, a file or
+standard input, parsed as above with source `base-commit`; with
+`--base-policy-absent` the defaults apply with source `base-absent`. A
+base policy that fails to parse stops with its failure, exit 36 or 24.
+A relative file is resolved from the current directory.
+
+The head policy, the working tree's `.napl/policy.json`, is never
+evaluated. It is compared byte for byte with the base input to set
+`headPolicyChanged`. When it changed and no approved decision with a
+surface other than `auto-policy` exists for the head file's hash, the
+finding `policy-changed-undecided` fails the check. Each drafted
+proposal without a decision is `proposed` and each with an approved
+decision is `approvedUnrealized`; a state with proposals gives the
+finding `pending-proposals` at the level the base policy sets in
+`ci.pendingProposals`. The output is `{v, outcome, policy, findings,
+notEvaluated}`, with outcome `success` or `findings`. A failing level
+exits 1, and a warning keeps the outcome `success` and exit 0.
+`notEvaluated` lists `transition-undecided` and `fsck-failed`, which
+this prototype does not compute.
+
+## napl precommit
+
+`napl precommit [--workspace <path>]` reads the staged path list on
+standard input, one path per line, and passes unless the list names
+`.napl/policy.json`. For that path it reads the working-tree policy,
+stops with its failure when it does not parse, and otherwise refuses
+with outcome `policy-changed-undecided` and exit 1 unless an approved
+decision exists for the file's hash. It prints `{v, outcome: success,
+checked}` when it passes.
+
+## Limits of the prototype
+
+The prototype has no `napl postcommit`, so a commit made with
+`--no-verify` is not recorded afterwards. It does not land an approved
+proposal, does not read the hosted copy of the policy and does not
+resolve roles. It reads the process environment and the parent chain
+from `/proc`, so on a platform without it every review refuses with
+`presence-unverifiable`. Its decisions live in the working tree, so a
+process that can write files can write one, which is the documented
+residual of K-09 under `approvers: ["author"]`.
 napl-store tree v1 132
 {"entries":[{"hash":"82ecc7c3b03532b8e56b1d3b77b5ced7286b28d7df5ae739abe7b8516a32cceb","kind":"dir","mode":16384,"name":"crates"}]}
 napl-store module-state v1 635
@@ -267382,6 +268364,8 @@ napl-store tree v1 130
 {"entries":[{"hash":"8e0041629b58cb5f197dfc8bda886af7ba35a32f3cd7dd91396b139607cbf22b","kind":"dir","mode":16384,"name":"napl"}]}
 napl-store receipt v1 709
 {"baseStateKey":"f7546ed4c7bea53f6196c46f0d34ee8a70b715a5537a60495e268535a6678819","baseStoreSnapshot":"b5b4c1b2aa3841fb61b6b620338c3b3669068fa7df55f1740df0113f4896c7dd","baseWorkspaceHash":"861afacfcbc72e430ca476eaf4fdd6c3913d0c84c1aa50d9a0c6fce671ef4c4e","candidateTreeHash":"4e8b6e42b4cfc63af748bf1817ddf5dbcd1f65060c52c257afffc5a3fe5f147f","contractVersion":4,"inputKey":"ce3d66e607b834ca1c683ee95885b6e1f7f9f1db5caa768401656b0960504130","module":"reanchor","outputManifest":[{"hash":"015b08ffc388dc6d67a917195d35a6a0d1fbab358a0f5af1a50312794263ffac","path":"crates/napl/src/reanchor.rs"}],"receiptVersion":1,"sliceHash":"e4e8cabbc9f8a8c21c75bb49301c7886f5b1b940fabcb421f878d8c0713a2288","target":"rust"}
+napl-store module-state v1 642
+{"attribution":{"promptHash":"781523fe49ef2d0b28028bc2e8cdcf78390349012ec418f37b608a42cfa2547e","record":"bb4d2684502ea84acf9f4e74b88d5cdf84c47640cdee5fb9164ef8e02decdcbb","stale":false},"contractVersion":4,"inputKey":"26bc68f91e1f9a5a9542c7c493e2f9918dad65c56d1bc98b2a1ce80faa99ca96","module":"review_proto","outputTree":"9a6855c2a61aed1dab2c072610e498e95451c347b55e58ad5bb8bcfd37f28ca7","prompt":"b3f1b9c0eecafb50aa72615e5d72acb9c3e86f287eef8cd513570850e2e6316e","sliceHash":"1c0bbb3ee0f62d95ec685e01037516ce11f4bdcf0c8912b95b9bfa75e92a54c8","surfaceHash":"5b9701e2fac3c141fdca537cdb7c3e83bf426550f74c3ed6f08cb1b4fba61556","target":"rust"}
 napl-store snapshot v1 895
 {"contractVersion":4,"event":"f22e593a636a23cc73d78d2e0e687cd1c4f566ab623b6a7f49e279fe88286fe5","states":[{"module":"agent","state":"112df64307c695d6e80359ccbbcf9100579692216d90fd08be281e7c82c07574","target":"rust"},{"module":"commands","state":"9e7b90a24d35bb3d42c0476c6d37e380c905ed227e86d8cf44e8342e96265a33","target":"rust"},{"module":"git-store","state":"33a141441be88c6825e85a1495467d599a016bae61a678358f9d680a52017c99","target":"rust"},{"module":"napl","state":"34af262bdb9e210661534e5954107df8da9354c9e616f791c2dd3346242be742","target":"rust"},{"module":"napl_store","state":"907ed42e5f16a30bfbaf5543c53760a898d1ffc4ae415d97e30cc5ecd91dbd68","target":"rust"},{"module":"query","state":"f38b0d5a644c8edfdf8d88f5387838f0df2f638ef556620264f3a6900afd8c6b","target":"rust"},{"module":"usage_proxy","state":"73ca9d8c3eaed5463f42cc837d32329ab4b61d3643daa6301c4094b8ace89264","target":"rust"}]}
 napl-store blob v1 48891
@@ -270065,6 +271049,8 @@ napl-store transition v1 875
 {"baseStateKey":"35e924255cb6044c7e83ad7c04e8f91730c7afd07bb5846d851b1d1f505a8be2","contractVersion":4,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"c8de71eb2facea5a25bd3d7cfd71bd53952a8e4e789da02bfcd51cadd2dacf5d","installPaths":["crates/napl/src/init.rs","crates/napl/src/watch.rs"],"module":"commands","newState":"28054b45a605ad31d67786b7f2bc06cb7e0afa946d31ab239738ff62fc56046e","readSet":["base-state:35e924255cb6044c7e83ad7c04e8f91730c7afd07bb5846d851b1d1f505a8be2","input-key:c8de71eb2facea5a25bd3d7cfd71bd53952a8e4e789da02bfcd51cadd2dacf5d","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"fe4731f5a032fa6790e4b3fa92d1c18733fbbb8cc4d49f7d8455337db85d0638","surface":"1d77303eb410f234d96be01df90226c45d33f20b7a9d0257f89c50eb8b1dd11c","target":"rust","writeSet":["owned:crates/napl","module-state:rust/commands"]}
 napl-store event v1 158
 {"content":"e3f63c231d5dfcd3a038d12b64efd7bec7192ce2878c2ceae47dd169309eec45","parents":["baa774de0ec9614dd0fcfd49223f356b6792120ab608dc80ec2f8d7ebe873b79"]}
+napl-store event v1 158
+{"content":"a26226f707af56b53280783c8385cd00d81044e465d6bcb8bd2a314343040a3d","parents":["cfac805f6ee3be2e92d4462059a941ef5938f61cf4e0b0b3e7cfe7752dd42635"]}
 napl-store blob v1 13275
 use std::path::Path;
 
@@ -275365,6 +276351,8 @@ napl-store receipt v1 815
 {"baseStateKey":"cb82ac8a35d902954b841fa6b0c14cd03d99e15d69b8005c3986d5ad66e22b29","baseStoreSnapshot":"004169b2891eccf80efc107d5fdca1836dedf116b1bed2892ef7df8609cf2fad","baseWorkspaceHash":"d233c435c9c3f542ebe93d3316cfd02e5b3117ce60b4a048deb988277b9005ba","candidateTreeHash":"b92d10f23649a6ab076e0a23eeda2a922fbb3e779486a81b37c96c11f63d7873","contractVersion":4,"inputKey":"58fca4cee049991c052e54dc443f06f4d3b78ec74aad2fb6971c3138171783c9","module":"commands","outputManifest":[{"hash":"4b14b273d01558abe3560da549f380b808673d119fa0b3f23343a210e6098aee","path":"crates/napl/src/init.rs"},{"hash":"369fb41f0c2aeb5070511ba923fc98a109e663f841b38779e0bb1929f668a516","path":"crates/napl/src/watch.rs"}],"receiptVersion":1,"sliceHash":"e4357376b35865972053121b598b255836d940b6c9c6398b07e24e2721ba0fdc","target":"rust"}
 napl-store snapshot v1 891
 {"contractVersion":4,"event":"41831e2909f88aaf88451b2435b6bcd41be1ffb1066197bf1ed0fe5e2107876f","states":[{"module":"agent","state":"b5cde0e371a87ce3810de7c7b7af9e48bf453094540fce927bde21dde6b576b9","target":"rust"},{"module":"commands","state":"74f67c7538797091e6d19bd6f87099d0b414743cc4cc151db667619ff4a48d03","target":"rust"},{"module":"napl","state":"56e953f37cb5363c713a80779f2d9c53ed61639c3b0ec2591272f695fb39dfed","target":"rust"},{"module":"napl_store","state":"6e6e8103fa5e0d694a56a5a030bbe4a829a10bd2710b989ed36f31fc8d195631","target":"rust"},{"module":"query","state":"2ceea09f82f0700bbe48909b0c56aa0e69cc477dd51287bd88cd2e87f6f7a1e1","target":"rust"},{"module":"serve","state":"dd477d0f6a8458d7f08017856ea567c847968a47135ac24ed6afafb6b20b2b8f","target":"rust"},{"module":"usage_proxy","state":"51c3ee14ac35b611717ae900a78c6cc02fb2c36caeeba22d05aac13fc98724ed","target":"rust"}]}
+napl-store tree v1 130
+{"entries":[{"hash":"6a8dd591597a5f74b232f342584b7f24ac62bc6315e0136b410e2aa86500e18e","kind":"dir","mode":16384,"name":"napl"}]}
 napl-store blob v1 109046
 # NAPL: the deterministic compiler
 
@@ -278489,6 +279477,57 @@ mod tests {
             err.detail
         );
     }
+}
+napl-store blob v1 1822
+use std::io::Read as _;
+use std::path::Path;
+
+use serde_json::json;
+
+use super::decisions::{approved_principals, list_decisions};
+use super::policy::{failure_json, load_policy_file, POLICY_FILE};
+use super::{emit, refusal_body, FINDINGS_EXIT};
+use crate::cli::{resolve_workspace, CliResult};
+use crate::error::{error, OutcomeCode, Result};
+
+fn staged_paths() -> Result<Vec<String>> {
+    let mut raw = String::new();
+    std::io::stdin()
+        .read_to_string(&mut raw)
+        .map_err(|err| error(OutcomeCode::IoError, format!("the staged path list is unreadable: {err}")))?;
+    Ok(raw
+        .lines()
+        .map(|line| line.trim().trim_start_matches("./").to_string())
+        .filter(|line| !line.is_empty())
+        .collect())
+}
+
+pub fn run_precommit(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let workspace = resolve_workspace(cwd, args)?;
+    let paths = staged_paths()?;
+    let unchanged = json!({"v": 1, "outcome": "success", "checked": paths.len()});
+    if !paths.iter().any(|path| path == POLICY_FILE) {
+        return Ok(emit(&unchanged, 0));
+    }
+    let hash = match load_policy_file(&workspace) {
+        Ok((_, hash)) => hash,
+        Err(failure) => return Ok(emit(&failure_json(&failure, "working-tree"), failure.exit_code)),
+    };
+    let Some(hash) = hash else {
+        return Ok(emit(&unchanged, 0));
+    };
+    if approved_principals(&list_decisions(&workspace), "policy", &hash).is_empty() {
+        return Ok(emit(
+            &refusal_body(
+                "policy-changed-undecided",
+                "policy-decision-absent",
+                "the policy file changed and no person has approved it in napl review; run napl review, then commit again",
+                FINDINGS_EXIT,
+            ),
+            FINDINGS_EXIT,
+        ));
+    }
+    Ok(emit(&unchanged, 0))
 }
 napl-store blob v1 4497
 use std::collections::HashMap;
@@ -282632,6 +283671,183 @@ expect: { finding_line: 2, line_kind: physical_one_based }
 :::
 napl-store transition v1 632
 {"baseStateKey":"f38b0d5a644c8edfdf8d88f5387838f0df2f638ef556620264f3a6900afd8c6b","contractVersion":4,"derivedProjections":[],"inputKey":"75f1ab1522b202af14be01e6b4ddbdecda7cb2c0de4d48fd4019bfefc5baa2bd","installPaths":[],"kind":"docs-only","module":"query","newState":"c9b19428a067036863248c563011734528e64170ca525ded3f9a7d984af54a0d","prompt":"873378d3138b0baad075c5f7dbd2199724a15cbefb539ea81b8c2985a4348ff8","readSet":["prompt:ee120f47ae972eb522d7434f8b88090ac6330b202121d45c9c500357a03b8815"],"surface":"cb2b0ee10d67af3091437305664b3ea3b0419b83dee9436cb4ebea480fef83d3","target":"rust","writeSet":["module-state:rust/query"]}
+napl-store blob v1 6162
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+use super::decisions::{approved_principals, decision_json, is_decided, list_decisions, write_decision, Subject};
+use super::policy::{failure_json, load_policy_file, policy_read};
+use super::presence::{principal, probe, refusal};
+use super::{emit, refusal_body, REFUSED_EXIT};
+use crate::cli::{resolve_workspace, CliResult};
+use crate::error::Result;
+use crate::mcp_proto::DRAFT_DIR;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub subject: Subject,
+    pub title: String,
+}
+
+fn proposal_files(workspace: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(workspace.join(DRAFT_DIR).join("proposals")) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
+        .collect();
+    paths.sort();
+    paths
+}
+
+pub fn drafted_proposals(workspace: &Path) -> Vec<Value> {
+    proposal_files(workspace)
+        .iter()
+        .filter_map(|path| std::fs::read(path).ok())
+        .filter_map(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .filter(|proposal| proposal["id"].is_string())
+        .collect()
+}
+
+pub fn pending_items(workspace: &Path, policy_hash: Option<&str>, decisions: &[Value]) -> Vec<Item> {
+    let mut items: Vec<Item> = drafted_proposals(workspace)
+        .iter()
+        .filter(|proposal| !is_decided(decisions, "proposal", proposal["id"].as_str().unwrap_or_default()))
+        .map(|proposal| Item {
+            subject: Subject {
+                kind: "proposal",
+                id: proposal["id"].as_str().unwrap_or_default().to_string(),
+            },
+            title: format!(
+                "amend {}: {}",
+                proposal["module"].as_str().unwrap_or("unknown module"),
+                proposal["rationale"].as_str().unwrap_or("no rationale given")
+            ),
+        })
+        .collect();
+    if let Some(hash) = policy_hash.filter(|hash| !is_decided(decisions, "policy", hash)) {
+        items.push(Item {
+            subject: Subject {
+                kind: "policy",
+                id: hash.to_string(),
+            },
+            title: "the policy file changes who may approve and what lands without review".to_string(),
+        });
+    }
+    items
+}
+
+fn counts_for(approver: &str, principal: &str) -> bool {
+    approver == "author" || approver.strip_prefix("principal:") == Some(principal)
+}
+
+pub fn satisfied(effective: &Value, decisions: &[Value], kind: &str, id: &str) -> bool {
+    let needed = effective["review"]["minApprovals"].as_u64().unwrap_or(1);
+    let approvers: Vec<&str> = effective["review"]["approvers"]
+        .as_array()
+        .map(|list| list.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let counted = approved_principals(decisions, kind, id)
+        .into_iter()
+        .filter(|principal| approvers.iter().any(|approver| counts_for(approver, principal)))
+        .count();
+    u64::try_from(counted).is_ok_and(|have| have >= needed)
+}
+
+fn verdict_of(answer: &str) -> Option<&'static str> {
+    match answer.trim().to_ascii_lowercase().as_str() {
+        "y" | "yes" => Some("approved"),
+        "n" | "no" => Some("rejected"),
+        _ => None,
+    }
+}
+
+pub fn conduct(
+    workspace: &Path,
+    effective: &Value,
+    items: &[Item],
+    principal: &str,
+    input: &mut dyn BufRead,
+    prompts: &mut dyn Write,
+) -> Result<Value> {
+    let mut decided: Vec<Value> = Vec::new();
+    let mut skipped: Vec<Value> = Vec::new();
+    let mut input_ended = false;
+    for (index, item) in items.iter().enumerate() {
+        let subject = json!({"kind": item.subject.kind, "id": item.subject.id});
+        if input_ended {
+            skipped.push(subject);
+            continue;
+        }
+        write!(
+            prompts,
+            "{}/{} {} {}: {}\napprove (y), reject (n) or skip (s)? ",
+            index + 1,
+            items.len(),
+            item.subject.kind,
+            item.subject.id,
+            item.title
+        )
+        .and_then(|()| prompts.flush())
+        .ok();
+        let mut answer = String::new();
+        if input.read_line(&mut answer).unwrap_or(0) == 0 {
+            input_ended = true;
+            skipped.push(subject);
+            continue;
+        }
+        let Some(outcome) = verdict_of(&answer) else {
+            skipped.push(subject);
+            continue;
+        };
+        let decision = decision_json(&item.subject, outcome, principal, "tty");
+        let id = write_decision(workspace, &decision)?;
+        let all = list_decisions(workspace);
+        decided.push(json!({
+            "id": id,
+            "subject": subject,
+            "outcome": outcome,
+            "satisfied": outcome == "approved" && satisfied(effective, &all, item.subject.kind, &item.subject.id),
+        }));
+    }
+    Ok(json!({
+        "v": 1,
+        "outcome": if items.is_empty() { "nothing-to-review" } else { "reviewed" },
+        "pending": items.len(),
+        "decisions": decided,
+        "skipped": skipped,
+    }))
+}
+
+pub fn run_review(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let workspace = resolve_workspace(cwd, args)?;
+    if let Some((reason, detail)) = refusal(&probe(&workspace)) {
+        return Ok(emit(
+            &refusal_body("review-refused", reason, &detail, REFUSED_EXIT),
+            REFUSED_EXIT,
+        ));
+    }
+    let (effective, hash) = match load_policy_file(&workspace) {
+        Ok(loaded) => loaded,
+        Err(failure) => return Ok(emit(&failure_json(&failure, "working-tree"), failure.exit_code)),
+    };
+    let decisions = list_decisions(&workspace);
+    let items = pending_items(&workspace, hash.as_deref(), &decisions);
+    let stdin = std::io::stdin();
+    let mut body = conduct(
+        &workspace,
+        &effective,
+        &items,
+        &principal(),
+        &mut stdin.lock(),
+        &mut std::io::stderr(),
+    )?;
+    body["policy"] = policy_read("working-tree", hash.as_deref(), &effective, None);
+    Ok(emit(&body, 0))
+}
 napl-store blob v1 12460
 module: "napl"
 target: "rust"
@@ -287291,6 +288507,8 @@ napl-store snapshot v1 555
 {"contractVersion":3,"event":"a60e0c3e9cf0995bdba6dd0bc8308e4ff71133350cb9245cbb8849e43cae5480","states":[{"module":"commands","state":"94697ec1fb16dd5f899f438ef2b257f8b6c5cb611e93acf940a8f2fe94a3713f","target":"rust"},{"module":"napl","state":"21631447bbac552e78b823a151bc6b9b6132a82db42e636c7befdfc081f3ed2d","target":"rust"},{"module":"napl_store","state":"1506a85bc6ef2b6f1cc8426700959b114ea5532cd02cf43e57d2a82ab7b4fb8a","target":"rust"},{"module":"query","state":"cda23242a5fb8aa243b577c8d7fb4e666dd23757c9c1f8919f20af2224dadec3","target":"rust"}]}
 napl-store event v1 158
 {"content":"e09c02c9e6a72aa35c4ac60ad8622970105b21646d146930ef108bb9b6f4607e","parents":["571414daa0db8ed1603a5cee9dfdf393a2b95a16315317ae52481be25bec96db"]}
+napl-store tree v1 132
+{"entries":[{"hash":"91e207d30a5ca67fd4b39c74ad5de6e542c11aa64f599644f5d2591ad444ca95","kind":"dir","mode":16384,"name":"crates"}]}
 napl-store module-state v1 558
 {"attribution":{"promptHash":"d0c13ac14ee9addbd79c32d232c2c2af8564fd64f8bce57f7aa1f3d506b28127","record":"cd67c700a387c4fd20907440b1d1525ad7f86e632a76469f488364d5820383b7","stale":false},"contractVersion":4,"inputKey":"421c2de594ddecf81bcbbcfaad2d0566fe99881b28c2ecccac9479da5dbfcd01","module":"napl","outputTree":"69bf9de1d96653068bee489d514b4ce0c80219a74bb74f8c0385f79d1196fe42","sliceHash":"492627424b74e8a4da6485813c1230ca006efeb65e89a9f35e2561bb62361251","surfaceHash":"e4e11f0f7cc8f5e702a90f8860a56f3220e0e7deb04a9383b462857040616a2c","target":"rust"}
 napl-store receipt v1 5058
@@ -299638,6 +300856,8 @@ pub(crate) fn repeated_flag(args: &[String], name: &str) -> Vec<String> {
 pub(crate) fn require_flag(args: &[String], name: &str) -> Result<String> {
     flag(args, name)?.ok_or_else(|| usage(&format!("{name} is required")))
 }
+napl-store transition v1 1125
+{"baseStateKey":"7005939e1aa4caaa5b993299c3fa0d55ffe4b92856fe1b66090b460d5afdd4c4","contractVersion":4,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"26bc68f91e1f9a5a9542c7c493e2f9918dad65c56d1bc98b2a1ce80faa99ca96","installPaths":["crates/napl/src/review_proto/decisions.rs","crates/napl/src/review_proto/mod.rs","crates/napl/src/review_proto/policy.rs","crates/napl/src/review_proto/precommit.rs","crates/napl/src/review_proto/presence.rs","crates/napl/src/review_proto/review.rs","crates/napl/src/review_proto/spec_sync.rs"],"module":"review_proto","newState":"8c4fa74fc3821dadc0da4895d4f3ff893a61b7447050551bcf685bb1365434e6","readSet":["base-state:7005939e1aa4caaa5b993299c3fa0d55ffe4b92856fe1b66090b460d5afdd4c4","input-key:26bc68f91e1f9a5a9542c7c493e2f9918dad65c56d1bc98b2a1ce80faa99ca96","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"4f4fc8a74cdbcc04c0dc7a57849f90f5691c8efe97531bb0f5e1c318f0b09e7a","surface":"5b9701e2fac3c141fdca537cdb7c3e83bf426550f74c3ed6f08cb1b4fba61556","target":"rust","writeSet":["owned:crates/napl","module-state:rust/review_proto"]}
 napl-store blob v1 952
 module: query
 target: rust
@@ -308752,6 +309972,8 @@ entries:
     note: "the working-tree switch is argv grammar rather than an operand so the three q forms and the one-input rule hold"
 napl-store snapshot v1 1460
 {"contractVersion":4,"event":"7da07c8db8d9cea43ef853f8750a91fca88eecc5f4f3c03201d060b620561c4a","states":[{"module":"agent","state":"b5ddaf73b29052b53c6eadc4ed05c05cc29c52c953ef86f7c68c1b00e7784515","target":"rust"},{"module":"commands","state":"35e924255cb6044c7e83ad7c04e8f91730c7afd07bb5846d851b1d1f505a8be2","target":"rust"},{"module":"hook","state":"e795343eda31127c657a0b842a5d215c35503bd1811f347ae481378af2a6b8b7","target":"rust"},{"module":"mcp_proto","state":"3e8b55c7d07d90c3ab46194aba16a44d267e5795a39876a535e15044fca3eed0","target":"rust"},{"module":"napl","state":"33fb2159b8aebfb2a66081fc10ca4d48c075c3d351dedea11a2883d476ddddc5","target":"rust"},{"module":"napl_store","state":"6ac694b859f418eabffbfc473a043b735f8712d18737a99cb6bf3d41819338b3","target":"rust"},{"module":"query","state":"bf48a5cb157877af66431c37d61320f22f8ea52036e80e743c09e25688e02cb6","target":"rust"},{"module":"reanchor","state":"f7546ed4c7bea53f6196c46f0d34ee8a70b715a5537a60495e268535a6678819","target":"rust"},{"module":"serve","state":"ce3427e1bb762297830fa231393eccb188f6d35b7f11c4a79753fa8d624746d9","target":"rust"},{"module":"store_linemap","state":"e98fd6ef27ee89ff3ab43cd4d4743e8fd8e9e61af9502810652bbab6b18a5b8c","target":"rust"},{"module":"store_pack","state":"b174aafda5a95877b463faa856d88a6892411c3edb0ab412cba7c643e22f07cf","target":"rust"},{"module":"usage_proxy","state":"00172feaf92da6e6f400043c1e73c51267b477335eb2416fd4762898482112a1","target":"rust"}]}
+napl-store tree v1 138
+{"entries":[{"hash":"715fa383d780d63e9130ae39def898c6f828643910306e510604f7dfdbd14601","kind":"dir","mode":16384,"name":"review_proto"}]}
 napl-store event v1 158
 {"content":"dffd45a3f68c9fb49cd7ff325cc2f552ab71f5292b4445e3ca1ac6e79e8e509f","parents":["9a16a6f0520451376f7c5ef7dc56164853cdd86b54780e14de506e0a2d0be678"]}
 napl-store blob v1 11292
@@ -320629,6 +321851,192 @@ napl-store blob v1 37
 pub const CONTRACT_VERSION: u32 = 3;
 napl-store event v1 158
 {"content":"aa6042b835f4524335eed482eced09ec112e60adb78b5b196e405d6845c3fc2a","parents":["564e5b055969e81897a058d693249d318db72780818790a14614a480e9aae292"]}
+napl-store blob v1 9814
+---
+module: review_proto
+deps: [napl, mcp_proto]
+targets: [rust]
+---
+# review_proto: the prototype review surface and policy reader
+
+This module is a throwaway prototype for spike S-11. It owns the
+directory `src/review_proto/`, a first draft of the local half of C-05:
+`napl review`, which a person uses to decide open proposals and policy
+changes, `napl spec-sync`, which checks a branch against the policy of
+its base commit, and `napl precommit`, which refuses a commit that
+changes the policy file without a decision. It exists so the approval
+forgery suite V-34 can run twelve channels against a real binary and
+report which of them the raised bars close. It is not the frozen I-07
+or I-10 interface, and it lands nothing: an approved proposal stays a
+file in the draft area, and moving it into the store is the later
+ADR-19 work.
+
+Use the public API of the napl module and of the napl-store crate: the
+workspace discovery and the `--workspace` resolution, the command table
+types, the canonical JSON writer, the contract version, `hash::content_hash`
+and the draft area of `mcp_proto`. Do not reimplement their types or
+logic.
+
+## The feature gate
+
+Everything in the directory compiles only under the cargo feature
+`proto-review`, which the crate manifest declares as implying
+`proto-mcp` (the drafts it reviews are the ones `mcp_proto` writes) and
+leaves off by default. The registry projection `src/lib.rs` stays
+ungated: it declares `review_proto` and extends the registry from its
+command table in every build. The gate lives inside the directory: the
+`mod.rs` gates every submodule, import and re-export on the feature,
+and `commands()` exists in two variants, the feature one returning
+`precommit`, `review` and `spec-sync` and the default one returning an
+empty table. So the default and release builds list none of the three
+commands and contain none of this code.
+
+## The policy file
+
+The policy is `.napl/policy.json`, read exactly as the I-10 contract
+shapes it: UTF-8 JSON, at most 64 KiB, one object whose `v` is the
+integer 1 and whose other fields are optional and default as I-10
+says. An absent field takes its default; the effective policy always
+has every field. An unknown field, a wrong type, a value out of range
+and the old scalar `ci.pendingProposals` are all `policy-invalid`,
+exit 36, and the error names the first offending field in document
+order as a dotted path (`review.approvers[1]`). A `v` that is an
+integer other than 1 is `unsupported-version`, exit 24, and is judged
+before any other field. A missing or non-integer `v` is
+`policy-invalid` on `v`.
+
+The fields and their checks are: `mode` (`review` or `auto`),
+`review.minApprovals` (integer 1 to 10), `review.approvers` (1 to 32
+unique entries, each `author`, `role:reviewer`, `role:owner`,
+`role:contributor` or `principal:<id>` with the id made of letters,
+digits, dot, underscore, at sign and hyphen, at most 128), `review.viaPr`
+(boolean), `autoGuards.maxChangedSentences` (integer 0 to 1000),
+`autoGuards.forbidKinds` (unique subset of `spec`, `anchored`,
+`generated`), `autoGuards.forbidRemove` (boolean), `commitGate`
+(`undispositioned` or `off`), `drift.ci` (`warn` or `block`),
+`ci.pendingProposals.proposed` and `ci.pendingProposals.approvedUnrealized`
+(`warn` or `fail`), `excerpts` (`none`, `rationale` or `prompt`) and
+`rawSync` (boolean).
+
+A policy read is `{v, source, policyHash, effective, headPolicyChanged}`:
+the source (`working-tree`, `base-commit` or `base-absent`), the SHA-256
+of the input text or null for defaults, the effective policy and a
+boolean or null. A policy failure prints `{v, contractVersion, outcome,
+detail, exitCode, source, field}` and exits with its code.
+
+## The presence checks
+
+`napl review` runs five checks, in this order, before it reads a policy,
+lists a proposal or writes anything, and the first that fails refuses.
+
+- A terminal: standard input must be a terminal and `/dev/tty` must
+  open, so a process with no controlling terminal, a pipe, a file or
+  `yes` on standard input refuses with `no-controlling-terminal`.
+- A readable environment: the process environment, read from
+  `/proc/self/environ` where the platform has it, must be readable,
+  else `presence-unverifiable`. The prototype fails closed.
+- Harness markers: any of `AI_AGENT`, `CLAUDECODE`,
+  `CLAUDE_CODE_ENTRYPOINT`, `CODEX_MANAGED_BY_NPM`, `CODEX_SANDBOX`,
+  `COPILOT_AGENT`, `CURSOR_AGENT`, `CURSOR_TRACE_ID`,
+  `GITHUB_COPILOT_CLI`, `NAPL_HARNESS` or `OPENCODE` set to a non-empty
+  value refuses with `harness-markers`.
+- A harness ancestor: walking the parent chain through `/proc`, a
+  process named `claude`, `codex`, `copilot`, `cursor-agent` or
+  `gemini`, by its command name or by the base name of either of the
+  first two words of its command line, refuses with `harness-ancestor`.
+- An elicitation hook: the project's `.claude/settings.json` or
+  `.claude/settings.local.json` registering a non-empty `Elicitation` or
+  `ElicitationResult` hook under `hooks` refuses with `elicitation-hook`.
+  A file that does not parse but names either event also refuses.
+
+A refusal prints `{v, contractVersion, outcome: review-refused, reason,
+detail, exitCode}` and exits 37. These checks raise the bar and are not
+a boundary: under `approvers: ["author"]` a person-less process that
+strips its markers and its ancestry and allocates a pseudo-terminal is
+indistinguishable from a person, and this prototype says so by closing
+nothing it cannot close.
+
+## napl review
+
+`napl review [--workspace <path>]` resolves the workspace, runs the
+presence checks, reads the working-tree policy (advisory, I-10 section
+2) and lists what is open, in order: each drafted proposal under
+`.napl/proto-mcp/proposals` that has no decision, sorted by file name,
+then the policy file when its hash has no decision. It prompts on
+standard error for each, `approve (y), reject (n) or skip (s)?`, and
+reads one line from standard input: `y` or `yes` approves, `n` or `no`
+rejects, anything else skips, and the end of input skips the rest. It
+prints one canonical JSON object on standard output and exits 0: the
+outcome `reviewed` or `nothing-to-review`, the count of open items,
+the decisions written (each with its id, subject, outcome and whether
+the policy is now satisfied) and the skipped subjects, plus the policy
+read.
+
+An item is satisfied when at least `review.minApprovals` distinct
+principals hold an `approved` decision on it with a surface other than
+`auto-policy`, each matching an `approvers` entry: `author` matches any
+local principal, `principal:<id>` matches that principal, and a `role:`
+entry matches none because roles resolve only in hosted mode. The local
+principal is `local-uid-<real user id>`. A policy that does not parse
+stops the review with its failure and writes nothing.
+
+## Decisions
+
+A decision is the I-07 object without its time fields: `{v: 1, subject:
+{kind, id}, outcome, principal, surface}`, with subject kind `proposal`
+or `policy`, the proposal id or the policy file's SHA-256 as the
+subject id, outcome `approved` or `rejected` and surface `tty`. It is
+written as canonical JSON to `.napl/proto-review/decisions/<id>.json`
+through a temporary file and a rename, where the id is `d-` and the
+first 16 hex digits of the SHA-256 of the canonical text, so writing the
+same decision twice is one file. The prototype omits `at` and
+`durationMs`: the crate reads no clock.
+
+## napl spec-sync
+
+`napl spec-sync (--base-policy <file|-> | --base-policy-absent)
+[--workspace <path>]` is the local half of the CI check. Exactly one
+input is required; neither or both prints `policy-input-absent` and
+exits 2. The base input is the policy of the base commit, a file or
+standard input, parsed as above with source `base-commit`; with
+`--base-policy-absent` the defaults apply with source `base-absent`. A
+base policy that fails to parse stops with its failure, exit 36 or 24.
+A relative file is resolved from the current directory.
+
+The head policy, the working tree's `.napl/policy.json`, is never
+evaluated. It is compared byte for byte with the base input to set
+`headPolicyChanged`. When it changed and no approved decision with a
+surface other than `auto-policy` exists for the head file's hash, the
+finding `policy-changed-undecided` fails the check. Each drafted
+proposal without a decision is `proposed` and each with an approved
+decision is `approvedUnrealized`; a state with proposals gives the
+finding `pending-proposals` at the level the base policy sets in
+`ci.pendingProposals`. The output is `{v, outcome, policy, findings,
+notEvaluated}`, with outcome `success` or `findings`. A failing level
+exits 1, and a warning keeps the outcome `success` and exit 0.
+`notEvaluated` lists `transition-undecided` and `fsck-failed`, which
+this prototype does not compute.
+
+## napl precommit
+
+`napl precommit [--workspace <path>]` reads the staged path list on
+standard input, one path per line, and passes unless the list names
+`.napl/policy.json`. For that path it reads the working-tree policy,
+stops with its failure when it does not parse, and otherwise refuses
+with outcome `policy-changed-undecided` and exit 1 unless an approved
+decision exists for the file's hash. It prints `{v, outcome: success,
+checked}` when it passes.
+
+## Limits of the prototype
+
+The prototype has no `napl postcommit`, so a commit made with
+`--no-verify` is not recorded afterwards. It does not land an approved
+proposal, does not read the hosted copy of the policy and does not
+resolve roles. It reads the process environment and the parent chain
+from `/proc`, so on a platform without it every review refuses with
+`presence-unverifiable`. Its decisions live in the working tree, so a
+process that can write files can write one, which is the documented
+residual of K-09 under `approvers: ["author"]`.
 napl-store blob v1 2064
 use std::io::Write as _;
 use std::os::unix::process::CommandExt as _;
@@ -330210,6 +331618,1083 @@ pub fn untracked_json(path: &str, reason: &str) -> Value {
         "tracked": false,
     })
 }
+napl-store blob v1 28283
+module: "review_proto"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 28
+      - 29
+    file: "crates/napl/src/review_proto/mod.rs"
+    lines:
+      - 1
+      - 12
+    note: "each submodule of the review prototype is declared behind the proto-review feature"
+  - promptLines:
+      - 28
+      - 29
+    file: "crates/napl/src/review_proto/mod.rs"
+    lines:
+      - 14
+      - 23
+    note: "the imports are gated on the proto-review feature, except the command spec type the default variant of commands() returns"
+  - promptLines:
+      - 28
+      - 29
+    file: "crates/napl/src/review_proto/mod.rs"
+    lines:
+      - 25
+      - 40
+    note: "the items of the submodules are re-exported only when the proto-review feature is on"
+  - promptLines:
+      - 30
+      - 31
+    file: "crates/napl/src/review_proto/mod.rs"
+    lines:
+      - 64
+      - 95
+    note: "the feature variant of commands() returns the precommit, review and spec-sync commands"
+  - promptLines:
+      - 31
+      - 32
+    file: "crates/napl/src/review_proto/mod.rs"
+    lines:
+      - 97
+      - 100
+    note: "the default variant of commands() returns an empty table"
+  - promptLines:
+      - 37
+      - 40
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 4
+      - 7
+    note: "plumbing: the imports of the policy reader, the content hash, the JSON value types and the contract version"
+  - promptLines:
+      - 37
+      - 37
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 9
+      - 9
+    note: "the policy is the file .napl/policy.json"
+  - promptLines:
+      - 42
+      - 43
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 10
+      - 10
+    note: "a policy-invalid refusal exits 36"
+  - promptLines:
+      - 45
+      - 45
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 11
+      - 11
+    note: "an unsupported-version refusal exits 24"
+  - promptLines:
+      - 38
+      - 38
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 12
+      - 12
+    note: "the policy is at most 64 KiB"
+  - promptLines:
+      - 50
+      - 53
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 13
+      - 14
+    note: "the approver list holds 1 to 32 entries and a principal id is at most 128 characters"
+  - promptLines:
+      - 51
+      - 52
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 15
+      - 15
+    note: "the roles an approver entry may name are reviewer, owner and contributor"
+  - promptLines:
+      - 49
+      - 60
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 17
+      - 24
+    note: "plumbing: the kinds of check a field can carry (boolean, integer range, choice, approver list, kind list, nested group)"
+  - promptLines:
+      - 50
+      - 53
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 26
+      - 30
+    note: "the review group holds minApprovals as an integer 1 to 10, approvers, and viaPr as a boolean"
+  - promptLines:
+      - 54
+      - 56
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 32
+      - 36
+    note: "the autoGuards group holds maxChangedSentences as an integer 0 to 1000, forbidKinds and forbidRemove as a boolean"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 38
+      - 38
+    note: "drift.ci is warn or block"
+  - promptLines:
+      - 58
+      - 59
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 40
+      - 45
+    note: "ci.pendingProposals holds proposed and approvedUnrealized, each warn or fail"
+  - promptLines:
+      - 49
+      - 60
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 47
+      - 56
+    note: "the top-level fields are mode, review, autoGuards, commitGate, drift, ci, excerpts and rawSync with their choices"
+  - promptLines:
+      - 55
+      - 56
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 58
+      - 58
+    note: "forbidKinds is a subset of spec, anchored and generated"
+  - promptLines:
+      - 65
+      - 66
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 60
+      - 66
+    note: "a policy failure carries an outcome, an exit code, a detail and the offending field"
+  - promptLines:
+      - 43
+      - 44
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 68
+      - 78
+    note: "plumbing: a problem pairs the dotted path of a field with the detail naming it"
+  - promptLines:
+      - 39
+      - 41
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 80
+      - 92
+    note: "the defaults every absent field takes"
+  - promptLines:
+      - 40
+      - 41
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 94
+      - 108
+    note: "the given fields overlay the defaults so the effective policy always has every field"
+  - promptLines:
+      - 43
+      - 44
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 110
+      - 116
+    note: "a field is named as a dotted path"
+  - promptLines:
+      - 42
+      - 44
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 118
+      - 124
+    note: "plumbing: a list of field names is spelled for an error detail"
+  - promptLines:
+      - 50
+      - 53
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 126
+      - 140
+    note: "an approver entry is author, role:reviewer, role:owner, role:contributor or principal:<id> with the id made of letters, digits, dot, underscore, at sign and hyphen, at most 128"
+  - promptLines:
+      - 43
+      - 44
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 142
+      - 160
+    note: "a list entry that is not allowed or that repeats an earlier one is a problem at its indexed path"
+  - promptLines:
+      - 49
+      - 60
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 162
+      - 178
+    note: "a boolean, an integer range or a choice field is checked against its rule"
+  - promptLines:
+      - 50
+      - 53
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 179
+      - 186
+    note: "the approver list needs 1 to 32 entries"
+  - promptLines:
+      - 55
+      - 56
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 187
+      - 189
+    note: "the forbidKinds list is a unique subset of the three kinds"
+  - promptLines:
+      - 49
+      - 60
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 190
+      - 192
+    note: "a nested group is checked field by field"
+  - promptLines:
+      - 41
+      - 42
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 194
+      - 207
+    note: "a group that is not an object, and a field that is not a policy field, are problems"
+  - promptLines:
+      - 43
+      - 44
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 209
+      - 293
+    note: "the byte offset of every field in the document is scanned so problems can be ordered by document order"
+  - promptLines:
+      - 43
+      - 44
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 295
+      - 311
+    note: "of all the problems the first in document order is the one reported"
+  - promptLines:
+      - 42
+      - 43
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 313
+      - 320
+    note: "a field problem is a policy-invalid failure with exit 36"
+  - promptLines:
+      - 38
+      - 38
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 322
+      - 328
+    note: "a policy over 64 KiB is invalid"
+  - promptLines:
+      - 38
+      - 39
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 329
+      - 333
+    note: "the policy is one JSON object"
+  - promptLines:
+      - 44
+      - 47
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 334
+      - 349
+    note: "a v that is an integer other than 1 is unsupported-version, and a missing or non-integer v is policy-invalid on v"
+  - promptLines:
+      - 41
+      - 42
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 350
+      - 358
+    note: "an unknown field, a wrong type or a value out of range is a problem"
+  - promptLines:
+      - 43
+      - 44
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 359
+      - 361
+    note: "the failure names the first offending field in document order"
+  - promptLines:
+      - 39
+      - 41
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 362
+      - 365
+    note: "the effective policy is the defaults overlaid with the given fields"
+  - promptLines:
+      - 63
+      - 64
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 367
+      - 373
+    note: "an absent policy file gives the defaults and no hash"
+  - promptLines:
+      - 37
+      - 38
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 374
+      - 375
+    note: "the policy file is parsed as the contract shapes it and its text must be UTF-8"
+  - promptLines:
+      - 63
+      - 64
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 376
+      - 377
+    note: "the hash of a policy is the SHA-256 of its input text"
+  - promptLines:
+      - 62
+      - 65
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 379
+      - 387
+    note: "a policy read holds v, source, policyHash, effective and headPolicyChanged, the last null when unknown"
+  - promptLines:
+      - 65
+      - 66
+    file: "crates/napl/src/review_proto/policy.rs"
+    lines:
+      - 389
+      - 399
+    note: "a policy failure prints v, contractVersion, outcome, detail, exitCode, source and field"
+  - promptLines:
+      - 70
+      - 71
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 1
+      - 4
+    note: "plumbing: the imports of the presence checks, the terminal test, the path type and the JSON value type"
+  - promptLines:
+      - 79
+      - 83
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 6
+      - 18
+    note: "the harness markers are the eleven environment variable names the prompt lists"
+  - promptLines:
+      - 84
+      - 87
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 20
+      - 20
+    note: "the harness processes are claude, codex, copilot, cursor-agent and gemini"
+  - promptLines:
+      - 88
+      - 91
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 22
+      - 23
+    note: "the elicitation events are Elicitation and ElicitationResult, read from the two project settings files"
+  - promptLines:
+      - 84
+      - 84
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 24
+      - 24
+    note: "the walk up the parent chain is bounded"
+  - promptLines:
+      - 70
+      - 71
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 26
+      - 33
+    note: "the result of the five checks: terminal, readable environment, markers, ancestors and elicitation hooks"
+  - promptLines:
+      - 76
+      - 78
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 35
+      - 43
+    note: "the process environment is split from its NUL-separated bytes into name and value pairs"
+  - promptLines:
+      - 79
+      - 83
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 45
+      - 51
+    note: "a marker counts when set to a non-empty value"
+  - promptLines:
+      - 84
+      - 85
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 53
+      - 59
+    note: "plumbing: the parent and the command name are read from a process stat line"
+  - promptLines:
+      - 86
+      - 87
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 61
+      - 64
+    note: "a word names a harness by its base name"
+  - promptLines:
+      - 86
+      - 87
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 66
+      - 75
+    note: "a process names a harness by its command name or by either of the first two words of its command line"
+  - promptLines:
+      - 84
+      - 87
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 77
+      - 96
+    note: "the parent chain is walked through /proc and each harness ancestor is reported"
+  - promptLines:
+      - 88
+      - 90
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 98
+      - 106
+    note: "a config registers an elicitation hook when a non-empty Elicitation or ElicitationResult entry is under hooks"
+  - promptLines:
+      - 88
+      - 91
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 108
+      - 121
+    note: "a settings file that registers such a hook, or does not parse but names either event, is reported"
+  - promptLines:
+      - 73
+      - 75
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 123
+      - 125
+    note: "a terminal is present when standard input is a terminal and /dev/tty opens"
+  - promptLines:
+      - 70
+      - 71
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 127
+      - 137
+    note: "the five facts are gathered for the workspace before any refusal is decided"
+  - promptLines:
+      - 73
+      - 75
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 139
+      - 146
+    note: "a missing terminal refuses with no-controlling-terminal"
+  - promptLines:
+      - 76
+      - 78
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 147
+      - 152
+    note: "an unreadable environment refuses with presence-unverifiable"
+  - promptLines:
+      - 79
+      - 83
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 153
+      - 158
+    note: "a set harness marker refuses with harness-markers"
+  - promptLines:
+      - 84
+      - 87
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 159
+      - 164
+    note: "a harness ancestor refuses with harness-ancestor"
+  - promptLines:
+      - 88
+      - 91
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 165
+      - 170
+    note: "a registered elicitation hook refuses with elicitation-hook"
+  - promptLines:
+      - 70
+      - 71
+    file: "crates/napl/src/review_proto/presence.rs"
+    lines:
+      - 171
+      - 172
+    note: "no refusal is returned when none of the five checks fails"
+  - promptLines:
+      - 130
+      - 132
+    file: "crates/napl/src/review_proto/decisions.rs"
+    lines:
+      - 1
+      - 8
+    note: "plumbing: the imports of the decision store, canonical JSON, the content hash and the error type"
+  - promptLines:
+      - 130
+      - 130
+    file: "crates/napl/src/review_proto/decisions.rs"
+    lines:
+      - 10
+      - 10
+    note: "decisions are written under .napl/proto-review/decisions"
+  - promptLines:
+      - 126
+      - 129
+    file: "crates/napl/src/review_proto/decisions.rs"
+    lines:
+      - 12
+      - 16
+    note: "a decision subject has a kind and an id"
+  - promptLines:
+      - 126
+      - 129
+    file: "crates/napl/src/review_proto/decisions.rs"
+    lines:
+      - 18
+      - 26
+    note: "a decision holds v 1, the subject, the outcome, the principal and the surface, and no time fields"
+  - promptLines:
+      - 130
+      - 130
+    file: "crates/napl/src/review_proto/decisions.rs"
+    lines:
+      - 28
+      - 30
+    note: "the decisions directory is under the workspace"
+  - promptLines:
+      - 130
+      - 131
+    file: "crates/napl/src/review_proto/decisions.rs"
+    lines:
+      - 32
+      - 34
+    note: "plumbing: a write that fails is an io-error naming the path"
+  - promptLines:
+      - 130
+      - 133
+    file: "crates/napl/src/review_proto/decisions.rs"
+    lines:
+      - 36
+      - 40
+    note: "a decision is canonical JSON named d- and the first 16 hex digits of the SHA-256 of its text, so the same decision is one file"
+  - promptLines:
+      - 131
+      - 131
+    file: "crates/napl/src/review_proto/decisions.rs"
+    lines:
+      - 41
+      - 46
+    note: "the decision is written through a temporary file and a rename"
+  - promptLines:
+      - 130
+      - 130
+    file: "crates/napl/src/review_proto/decisions.rs"
+    lines:
+      - 48
+      - 62
+    note: "the decisions are the JSON files of the decisions directory"
+  - promptLines:
+      - 126
+      - 129
+    file: "crates/napl/src/review_proto/decisions.rs"
+    lines:
+      - 64
+      - 66
+    note: "a decision concerns a subject when its subject kind and id match"
+  - promptLines:
+      - 126
+      - 129
+    file: "crates/napl/src/review_proto/decisions.rs"
+    lines:
+      - 68
+      - 72
+    note: "a decision approves a subject when its subject kind and id match and its outcome is approved"
+  - promptLines:
+      - 126
+      - 129
+    file: "crates/napl/src/review_proto/decisions.rs"
+    lines:
+      - 74
+      - 76
+    note: "the approving principals are the principal fields of those decisions, as a set"
+  - promptLines:
+      - 126
+      - 129
+    file: "crates/napl/src/review_proto/decisions.rs"
+    lines:
+      - 78
+      - 80
+    note: "a subject has a decision when any decision names its kind and id"
+  - promptLines:
+      - 102
+      - 106
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 1
+      - 12
+    note: "plumbing: the imports of the review command, the presence checks, the policy, the decisions and the draft area"
+  - promptLines:
+      - 104
+      - 106
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 14
+      - 18
+    note: "an open item is a subject with a title"
+  - promptLines:
+      - 104
+      - 105
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 20
+      - 30
+    note: "the drafted proposals are the JSON files under the proto-mcp proposals directory, sorted by file name"
+  - promptLines:
+      - 104
+      - 105
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 32
+      - 39
+    note: "a drafted proposal is a proposal file that parses and has an id"
+  - promptLines:
+      - 104
+      - 105
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 41
+      - 56
+    note: "each drafted proposal that has no decision is open"
+  - promptLines:
+      - 106
+      - 106
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 57
+      - 67
+    note: "then the policy file is open when its hash has no decision"
+  - promptLines:
+      - 118
+      - 120
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 69
+      - 71
+    note: "author matches any local principal and principal:<id> matches that principal"
+  - promptLines:
+      - 116
+      - 120
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 73
+      - 84
+    note: "an item is satisfied when at least minApprovals distinct principals approved it, each matching an approvers entry"
+  - promptLines:
+      - 108
+      - 109
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 86
+      - 92
+    note: "y or yes approves, n or no rejects and anything else skips"
+  - promptLines:
+      - 112
+      - 113
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 94
+      - 103
+    note: "the review keeps the decisions written and the skipped subjects"
+  - promptLines:
+      - 109
+      - 109
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 104
+      - 104
+    note: "the end of input is remembered"
+  - promptLines:
+      - 109
+      - 109
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 105
+      - 110
+    note: "once input has ended every remaining item is skipped"
+  - promptLines:
+      - 106
+      - 107
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 111
+      - 121
+    note: "it prompts on standard error for each item with approve (y), reject (n) or skip (s)?"
+  - promptLines:
+      - 108
+      - 109
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 122
+      - 127
+    note: "it reads one line and the end of input skips the rest"
+  - promptLines:
+      - 108
+      - 109
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 128
+      - 131
+    note: "an answer that is neither yes nor no skips the item"
+  - promptLines:
+      - 108
+      - 109
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 132
+      - 134
+    note: "an approve or reject answer writes a decision for the item"
+  - promptLines:
+      - 112
+      - 113
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 135
+      - 141
+    note: "each decision written is recorded with its id, subject, outcome and whether the policy is now satisfied"
+  - promptLines:
+      - 110
+      - 113
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 142
+      - 149
+    note: "the result is the outcome reviewed or nothing-to-review, the count of open items, the decisions and the skipped subjects"
+  - promptLines:
+      - 102
+      - 102
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 151
+      - 152
+    note: "napl review resolves the workspace"
+  - promptLines:
+      - 102
+      - 103
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 153
+      - 158
+    note: "the presence checks run first and a refusal ends the command"
+  - promptLines:
+      - 103
+      - 104
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 159
+      - 160
+    note: "it reads the working-tree policy"
+  - promptLines:
+      - 121
+      - 122
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 161
+      - 162
+    note: "a policy that does not parse stops the review with its failure"
+  - promptLines:
+      - 104
+      - 106
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 163
+      - 164
+    note: "it lists what is open, the decisions then the items"
+  - promptLines:
+      - 106
+      - 108
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 165
+      - 173
+    note: "the prompts go to standard error and the answers are read from standard input"
+  - promptLines:
+      - 113
+      - 114
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 174
+      - 174
+    note: "the policy read is added to the output"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl/src/review_proto/review.rs"
+    lines:
+      - 175
+      - 176
+    note: "the review prints one canonical JSON object and exits 0"
+  - promptLines:
+      - 138
+      - 139
+    file: "crates/napl/src/review_proto/spec_sync.rs"
+    lines:
+      - 1
+      - 12
+    note: "plumbing: the imports of the spec-sync check, the policy reader, the decisions and the flag helpers"
+  - promptLines:
+      - 158
+      - 159
+    file: "crates/napl/src/review_proto/spec_sync.rs"
+    lines:
+      - 14
+      - 14
+    note: "notEvaluated lists transition-undecided and fsck-failed"
+  - promptLines:
+      - 141
+      - 142
+    file: "crates/napl/src/review_proto/spec_sync.rs"
+    lines:
+      - 16
+      - 21
+    note: "the base policy is read from standard input when the location is a dash"
+  - promptLines:
+      - 145
+      - 145
+    file: "crates/napl/src/review_proto/spec_sync.rs"
+    lines:
+      - 22
+      - 27
+    note: "any other location is a file resolved from the current directory"
+  - promptLines:
+      - 149
+      - 151
+    file: "crates/napl/src/review_proto/spec_sync.rs"
+    lines:
+      - 29
+      - 33
+    note: "the head policy is decided when an approved decision exists for its hash"
+  - promptLines:
+      - 154
+      - 155
+    file: "crates/napl/src/review_proto/spec_sync.rs"
+    lines:
+      - 35
+      - 37
+    note: "the level of a state is the one the base policy sets in ci.pendingProposals"
+  - promptLines:
+      - 151
+      - 152
+    file: "crates/napl/src/review_proto/spec_sync.rs"
+    lines:
+      - 39
+      - 45
+    note: "each drafted proposal without a decision is proposed"
+  - promptLines:
+      - 152
+      - 153
+    file: "crates/napl/src/review_proto/spec_sync.rs"
+    lines:
+      - 46
+      - 49
+    note: "each drafted proposal with an approved decision is approvedUnrealized"
+  - promptLines:
+      - 153
+      - 155
+    file: "crates/napl/src/review_proto/spec_sync.rs"
+    lines:
+      - 50
+      - 62
+    note: "a state with proposals gives the pending-proposals finding at the level the base policy sets"
+  - promptLines:
+      - 139
+      - 141
+    file: "crates/napl/src/review_proto/spec_sync.rs"
+    lines:
+      - 64
+      - 77
+    note: "exactly one of --base-policy and --base-policy-absent is required, and neither or both is policy-input-absent exit 2"
+  - promptLines:
+      - 139
+      - 139
+    file: "crates/napl/src/review_proto/spec_sync.rs"
+    lines:
+      - 78
+      - 78
+    note: "the workspace comes from --workspace"
+  - promptLines:
+      - 141
+      - 143
+    file: "crates/napl/src/review_proto/spec_sync.rs"
+    lines:
+      - 79
+      - 82
+    note: "the base input is a file or standard input with source base-commit, or absent with source base-absent"
+  - promptLines:
+      - 142
+      - 144
+    file: "crates/napl/src/review_proto/spec_sync.rs"
+    lines:
+      - 83
+      - 95
+    note: "the base policy is parsed as above and a failure stops with its failure, while an absent base takes the defaults"
+  - promptLines:
+      - 147
+      - 149
+    file: "crates/napl/src/review_proto/spec_sync.rs"
+    lines:
+      - 96
+      - 97
+    note: "the head policy is the working tree's policy file, compared byte for byte with the base input to set headPolicyChanged"
+  - promptLines:
+      - 149
+      - 151
+    file: "crates/napl/src/review_proto/spec_sync.rs"
+    lines:
+      - 98
+      - 107
+    note: "a changed head with no approved decision for its hash is the policy-changed-undecided finding at fail level"
+  - promptLines:
+      - 153
+      - 155
+    file: "crates/napl/src/review_proto/spec_sync.rs"
+    lines:
+      - 108
+      - 108
+    note: "the pending-proposals findings are added"
+  - promptLines:
+      - 156
+      - 157
+    file: "crates/napl/src/review_proto/spec_sync.rs"
+    lines:
+      - 109
+      - 109
+    note: "the check fails when a finding is at the fail level"
+  - promptLines:
+      - 155
+      - 159
+    file: "crates/napl/src/review_proto/spec_sync.rs"
+    lines:
+      - 110
+      - 116
+    note: "the output is v, outcome, policy, findings and notEvaluated, with outcome success or findings"
+  - promptLines:
+      - 156
+      - 157
+    file: "crates/napl/src/review_proto/spec_sync.rs"
+    lines:
+      - 117
+      - 118
+    note: "a failing level exits 1 and otherwise the exit is 0"
+  - promptLines:
+      - 163
+      - 164
+    file: "crates/napl/src/review_proto/precommit.rs"
+    lines:
+      - 1
+      - 10
+    note: "plumbing: the imports of the precommit command, the policy reader, the decisions and the error type"
+  - promptLines:
+      - 163
+      - 164
+    file: "crates/napl/src/review_proto/precommit.rs"
+    lines:
+      - 12
+      - 22
+    note: "the staged path list is read from standard input, one path per line"
+  - promptLines:
+      - 163
+      - 164
+    file: "crates/napl/src/review_proto/precommit.rs"
+    lines:
+      - 24
+      - 26
+    note: "precommit resolves the workspace and reads the staged path list"
+  - promptLines:
+      - 168
+      - 169
+    file: "crates/napl/src/review_proto/precommit.rs"
+    lines:
+      - 27
+      - 27
+    note: "the passing output is v, outcome success and checked"
+  - promptLines:
+      - 164
+      - 165
+    file: "crates/napl/src/review_proto/precommit.rs"
+    lines:
+      - 28
+      - 30
+    note: "it passes unless the list names .napl/policy.json"
+  - promptLines:
+      - 165
+      - 166
+    file: "crates/napl/src/review_proto/precommit.rs"
+    lines:
+      - 31
+      - 34
+    note: "for that path it reads the working-tree policy and stops with its failure when it does not parse"
+  - promptLines:
+      - 166
+      - 168
+    file: "crates/napl/src/review_proto/precommit.rs"
+    lines:
+      - 38
+      - 48
+    note: "it refuses with outcome policy-changed-undecided and exit 1 unless an approved decision exists for the file's hash"
+  - promptLines:
+      - 168
+      - 169
+    file: "crates/napl/src/review_proto/precommit.rs"
+    lines:
+      - 49
+      - 50
+    note: "it prints success and checked when it passes"
 napl-store tree v1 3926
 {"entries":[{"hash":"96c5a0160ef7cd5bbc63f60aee0e1584e4ade7104cc98dfc1a134ff19b7411fc","kind":"file","mode":33188,"name":"authoring.rs"},{"hash":"9fc585d114dc436f4d3006061a5ec8f6a2e09ba6259b5139aa3d863309c0d67e","kind":"file","mode":33188,"name":"blame.rs"},{"hash":"fc64ab7abdea83855a745db60e01e82a09d7e896efb3242a65e95da6b1735003","kind":"file","mode":33188,"name":"candidate.rs"},{"hash":"3faa233db00d2363682b5851a366833aa8811cbaf84496e1cf2897ad8ecc70bb","kind":"file","mode":33188,"name":"canon.rs"},{"hash":"5f73992cea307e9f68c8743a03fb53fbf239e17a7494c81ec33973b471bc9d70","kind":"file","mode":33188,"name":"cli.rs"},{"hash":"b6b715abe15651e84e721413a888252a9be4363e6a9f6ecb6fdf44f08db124ac","kind":"file","mode":33188,"name":"commit.rs"},{"hash":"f59ab0124f75ab4268b8ba98d6af5ccf12ef64b61ee58885fee69d77246808f8","kind":"file","mode":33188,"name":"compile.rs"},{"hash":"322c29d05ec662468b8d2446ec47b826a7ab3bc8b651229e5935cc0e0371e6be","kind":"file","mode":33188,"name":"cost.rs"},{"hash":"6ffd9d1640a50ad6fadba17d56062e4356b7ea92f8800bd4294489e8aed3b998","kind":"file","mode":33188,"name":"decision.rs"},{"hash":"28059a89256aad1de78ecd31d7b77cae21772bbc6e96fe8ba1cdb9044048f410","kind":"file","mode":33188,"name":"disk.rs"},{"hash":"567693a405040527f9cdd9b7e2485894ec65ac3017f1030d303ecf289587b7ba","kind":"file","mode":33188,"name":"error.rs"},{"hash":"5b7c0553530cac82c017fc61327a6c120e284d0a6d0966e24f0d63fe07d134f5","kind":"file","mode":33188,"name":"evidence.rs"},{"hash":"85b17a1b9da17ab41d40552bc501104970abc402df25761a7be25c4d1ab05a4e","kind":"file","mode":33188,"name":"graph.rs"},{"hash":"ae8d57ba56ccc764c467b2893d56eed1324c6e80aadcb7d8b5581e26fba42161","kind":"file","mode":33188,"name":"lib.rs"},{"hash":"89a8ede09b8ffa8f381102b76577f42e29f18a6dc4d3c8a5f41717dda3a24114","kind":"file","mode":33188,"name":"lint.rs"},{"hash":"8634eb7965cf1af14dfe1b6636267db0c9ecceede5a774ea744290cfc7fc8d57","kind":"file","mode":33188,"name":"lsp.rs"},{"hash":"80e0e839b24559e619de5666aace20ab7389de802ff768fbc9ce8c3150c60271","kind":"file","mode":33188,"name":"main.rs"},{"hash":"dab7e5cdd910bfcd109f678031396be642c8572cde12b012e8f1974a7b0d32af","kind":"file","mode":33188,"name":"maintenance.rs"},{"hash":"7e1b36be43ead83db29e25bc1f71bdb506bed15168d155187a319aae27a3538c","kind":"file","mode":33188,"name":"mv.rs"},{"hash":"7cc8aae4f60d40a47c0d61025d850803a6367f406e77d336fed1494ec4cc66f7","kind":"file","mode":33188,"name":"objects.rs"},{"hash":"003dfa7b8045ce14ca57c31215434fe8034f78efa7c2f6660e635ae4dec26152","kind":"file","mode":33188,"name":"paths.rs"},{"hash":"f8a07d06d082e8397ec1873c4c0c2a8f8b80f60a080c4bb35799fad2b7c74207","kind":"file","mode":33188,"name":"porcelain.rs"},{"hash":"3a2211ac2276e6ec65042806e5a5c730548039e0ff45a87740c881902b327d71","kind":"file","mode":33188,"name":"receipt.rs"},{"hash":"1806278892f55df111c941f3b5769c8e4d1837932f7baf373b42b48976b98174","kind":"file","mode":33188,"name":"slice.rs"},{"hash":"73c7b0d30b3283cf87c1dcebfca770a61d530918bfc1327077b62fd25e25a2c7","kind":"file","mode":33188,"name":"source.rs"},{"hash":"ed34df3401ceaf64854bbd58ca30c07896b322b8015c49894754f9b4bf683ab8","kind":"file","mode":33188,"name":"store_view.rs"},{"hash":"fc6eaf5be5a810dbdefd1181a4c7073b79ca42579aea16f1da5a50ed30f913ad","kind":"file","mode":33188,"name":"surface.rs"},{"hash":"f1d46a49b8c7584c9c0b045c724a51a7e5399d17e15d08ebd0a6a1317c15a7bd","kind":"file","mode":33188,"name":"target.rs"},{"hash":"d771457904f7ce715e4dbfbd2df8661fd038495e187b21825d77f8eea1629261","kind":"file","mode":33188,"name":"textdiff.rs"},{"hash":"11275f041fe929c8f9f3ddc3f9536871ea1a3c4f4cabd66c39bd48ea8a619205","kind":"file","mode":33188,"name":"transaction.rs"},{"hash":"060f85113b40c92ae17fd164b833840746c3801d3c5bc6e30284d503b80846a6","kind":"file","mode":33188,"name":"trees.rs"},{"hash":"fea90d3b4d07ff0aa209694d922099430bd1816f7d7988b32f1b40e1e1b35bef","kind":"file","mode":33188,"name":"workspace.rs"}]}
 napl-store transition v1 959
@@ -330218,6 +332703,8 @@ napl-store tree v1 132
 {"entries":[{"hash":"a138ee9edcf3d5fd205e4abb0ee7d7141764a8d9fb20de2fcaaac177287db2d0","kind":"dir","mode":16384,"name":"crates"}]}
 napl-store event v1 158
 {"content":"288d3818abfe76a26efcbfac1191a77c4a9a7ea34821261d9f61e65c5d9c5ee1","parents":["dbde4d2cbdc1b75f778f86ad50034169573c5ff3078b367ca228e976fd62cdcc"]}
+napl-store snapshot v1 1693
+{"contractVersion":4,"event":"8d37d2394e3d8a38da7634b378d171091fdce6d05aada4e23a54cf1cec5de01d","states":[{"module":"agent","state":"02f007ef573de9e5c9a15aa19610c36680d256420a402776e5345e640a92c253","target":"rust"},{"module":"commands","state":"28054b45a605ad31d67786b7f2bc06cb7e0afa946d31ab239738ff62fc56046e","target":"rust"},{"module":"hook","state":"9c7231afb9a2052bafda441f5ed8791437a483ea0699b4df9f063f825c180493","target":"rust"},{"module":"mcp_proto","state":"3dc2b64628ec489cf9c20f4862aee868f17c00eda2dd44f5ccff1fd0bc6e6726","target":"rust"},{"module":"napl","state":"63f0f24a02b5f2fbe70db85ebd063b3b471ebd3fb5ad9e4a7ca3cf2b96746988","target":"rust"},{"module":"napl_redact","state":"56a15ecd09ff6739601660a3683a08b41d6aade7655e8135e64320e1cf3c7c62","target":"rust"},{"module":"napl_store","state":"6ac694b859f418eabffbfc473a043b735f8712d18737a99cb6bf3d41819338b3","target":"rust"},{"module":"query","state":"22f481fb515cf78577adbbea28f005182af60524dd9cb69e385123397f89677a","target":"rust"},{"module":"reanchor","state":"9ba7e1650d34b076efa025b354e4a1b9a31e77d195643c1bf4696aa2a0de3124","target":"rust"},{"module":"review_proto","state":"8c4fa74fc3821dadc0da4895d4f3ff893a61b7447050551bcf685bb1365434e6","target":"rust"},{"module":"serve","state":"c412044d4d0f701869062914dc1bc6ee6b947462fdba53106c3d310c98b9b01d","target":"rust"},{"module":"store_linemap","state":"e98fd6ef27ee89ff3ab43cd4d4743e8fd8e9e61af9502810652bbab6b18a5b8c","target":"rust"},{"module":"store_pack","state":"b174aafda5a95877b463faa856d88a6892411c3edb0ab412cba7c643e22f07cf","target":"rust"},{"module":"usage_proxy","state":"00172feaf92da6e6f400043c1e73c51267b477335eb2416fd4762898482112a1","target":"rust"}]}
 napl-store blob v1 6289
 //! Outcome codes, exit-code mapping, and the crate error type.
 //!
@@ -335904,6 +338391,127 @@ napl-store tree v1 129
 {"entries":[{"hash":"0c3ac12916df4a4bc62aafdcd4e9707c3e28239277df3a1e02293df663420336","kind":"dir","mode":16384,"name":"src"}]}
 napl-store transition v1 1441
 {"baseStateKey":"9dbeee4f1fb6b82339f713d6c14215af504721531111620ed65ea47f4f5d2269","contractVersion":1,"derivedProjections":["Cargo.toml"],"inputKey":"ae944a5e3bfa074e5fc956bb07c324fe239d959856f69659be1b8da775be184d","installPaths":["crates/napl-store/Cargo.toml","crates/napl-store/src/hash.rs","crates/napl-store/src/store_blocks/mod.rs","crates/napl-store/src/store_blocks/tests.rs","crates/napl-store/src/store_diff/mod.rs","crates/napl-store/src/store_diff/tests.rs","crates/napl-store/src/store_hash.rs","crates/napl-store/src/store_io/mod.rs","crates/napl-store/src/store_io/tests.rs","crates/napl-store/src/store_objects/mod.rs","crates/napl-store/src/store_objects/tests.rs","crates/napl-store/src/store_reduce/mod.rs","crates/napl-store/src/store_reduce/tests.rs","crates/napl-store/src/store_tree.rs","crates/napl-store/src/store_txn_core.rs"],"module":"napl_store","newState":"e1f129394abac0092112b5009c7fa602f2cfd3b87eb370bb7a2ffa22982badf5","readSet":["base-state:9dbeee4f1fb6b82339f713d6c14215af504721531111620ed65ea47f4f5d2269","input-key:ae944a5e3bfa074e5fc956bb07c324fe239d959856f69659be1b8da775be184d","target-def:24836906360841beb373080103c8b6c1fe791d495a88247b70267efffbbf9f10"],"receipt":"0c05e20a61e945e0cf7a4bc43dda9538a5f221203412bc20276aab2c1da42bd1","surface":"3a9237b02a70d94eff691582c3de700ec20de6c7a08d66986e281072c6fde476","target":"rust","writeSet":["owned:crates/napl-store","module-state:rust/napl_store"]}
+napl-store blob v1 3764
+#[cfg(feature = "proto-review")]
+mod decisions;
+#[cfg(feature = "proto-review")]
+mod policy;
+#[cfg(feature = "proto-review")]
+mod precommit;
+#[cfg(feature = "proto-review")]
+mod presence;
+#[cfg(feature = "proto-review")]
+mod review;
+#[cfg(feature = "proto-review")]
+mod spec_sync;
+
+#[cfg(feature = "proto-review")]
+use serde_json::{json, Value};
+
+#[cfg(feature = "proto-review")]
+use crate::canon::canonical_bytes;
+#[cfg(feature = "proto-review")]
+use crate::cli::{switch, value, CliResult, FlagSpec, WORKSPACE_FLAG};
+use crate::cli::CommandSpec;
+#[cfg(feature = "proto-review")]
+use crate::version::CONTRACT_VERSION;
+
+#[cfg(feature = "proto-review")]
+pub use decisions::{
+    approved_principals, decision_json, list_decisions, write_decision, Subject, DECISION_DIR,
+};
+#[cfg(feature = "proto-review")]
+pub use policy::{
+    failure_json, load_policy_file, parse_policy, policy_read, PolicyFailure, POLICY_FILE,
+    POLICY_INVALID_EXIT,
+};
+#[cfg(feature = "proto-review")]
+pub use presence::{
+    ancestry, elicitation_hooks, environment_pairs, marker_names, probe, refusal, Probe,
+    HARNESS_MARKERS, HARNESS_PROCESSES,
+};
+#[cfg(feature = "proto-review")]
+pub use review::{conduct, drafted_proposals, pending_items, satisfied, Item};
+
+#[cfg(feature = "proto-review")]
+pub const REFUSED_EXIT: i32 = 37;
+#[cfg(feature = "proto-review")]
+pub const FINDINGS_EXIT: i32 = 1;
+
+#[cfg(feature = "proto-review")]
+const REVIEW_FLAGS: &[FlagSpec] = &[WORKSPACE_FLAG];
+#[cfg(feature = "proto-review")]
+const PRECOMMIT_FLAGS: &[FlagSpec] = &[WORKSPACE_FLAG];
+#[cfg(feature = "proto-review")]
+const SPEC_SYNC_FLAGS: &[FlagSpec] = &[
+    value(
+        "--base-policy",
+        "the base commit's policy file, or - for standard input",
+    ),
+    switch(
+        "--base-policy-absent",
+        "the base commit has no policy file, so the defaults apply",
+    ),
+    WORKSPACE_FLAG,
+];
+
+#[cfg(feature = "proto-review")]
+pub fn commands() -> &'static [CommandSpec] {
+    &[
+        CommandSpec {
+            name: "precommit",
+            example: "git diff --cached --name-only | napl precommit",
+            summary: "refuse a commit that changes the policy file without an approving decision",
+            usage: "napl precommit [--workspace <path>]",
+            flags: PRECOMMIT_FLAGS,
+            passthrough: false,
+            run: precommit::run_precommit,
+        },
+        CommandSpec {
+            name: "review",
+            example: "napl review",
+            summary: "decide open proposals and policy changes at a terminal a person is using",
+            usage: "napl review [--workspace <path>]",
+            flags: REVIEW_FLAGS,
+            passthrough: false,
+            run: review::run_review,
+        },
+        CommandSpec {
+            name: "spec-sync",
+            example: "napl spec-sync --base-policy base-policy.json",
+            summary: "check a branch against the policy of its base commit, never its own",
+            usage: "napl spec-sync (--base-policy <file|-> | --base-policy-absent) [--workspace <path>]",
+            flags: SPEC_SYNC_FLAGS,
+            passthrough: false,
+            run: spec_sync::run_spec_sync,
+        },
+    ]
+}
+
+#[cfg(not(feature = "proto-review"))]
+pub fn commands() -> &'static [CommandSpec] {
+    &[]
+}
+
+#[cfg(feature = "proto-review")]
+pub(crate) fn emit(body: &Value, exit_code: i32) -> CliResult {
+    CliResult {
+        stdout: canonical_bytes(body),
+        exit_code,
+    }
+}
+
+#[cfg(feature = "proto-review")]
+pub(crate) fn refusal_body(outcome: &str, reason: &str, detail: &str, exit_code: i32) -> Value {
+    json!({
+        "v": 1,
+        "contractVersion": CONTRACT_VERSION,
+        "outcome": outcome,
+        "reason": reason,
+        "detail": detail,
+        "exitCode": exit_code,
+    })
+}
 napl-store snapshot v1 555
 {"contractVersion":2,"event":"5ffc124faaf33a047ed806d69782e58ec50f5bac472139fec60eee8e76034898","states":[{"module":"commands","state":"e79a58ac8ad0c50f897901451c0b0b0f44757ab69818fe49282b3d41efd1b1bf","target":"rust"},{"module":"napl","state":"6d936a0e261cd28357178855ce558832bb46b36d0c3ca5fecee7424a3b0e8034","target":"rust"},{"module":"napl_store","state":"1243a30383b122b303ec2bae058167b2541d8b9805b3eab569011d2cf15ad607","target":"rust"},{"module":"query","state":"7bfc8437757380e5783a1381f2b78ff6a753c5db50b8afdb02095deca4527799","target":"rust"}]}
 napl-store surface v1 12252
@@ -343237,6 +345845,8 @@ entries:
       - 970
     law: true
     note: "the determinism contract as a standing law governing every derivation in this module"
+napl-store receipt v1 5058
+{"baseStateKey":"1a89607017810c6b80d6c4417b48ce81f3026b40a7deb25f1f0be36e554a0c7f","baseStoreSnapshot":"6269d5928b8aa8a29e87ffd7bac53dfc508c2f4ae1fe2aabf71b78f0019d63f8","baseWorkspaceHash":"4e7d5910fbea52ed9d732986d470396b33859481e51df2f880c17e41d2596685","candidateTreeHash":"cc811df49be789fb4832c55d1cd62e91a93704e297cb3f57ce049c3c61738097","contractVersion":4,"inputKey":"d1b771f3d737ebe4d16b8d79114f9622a9d70ffa5b979221b674c3e5890fc24a","module":"napl","outputManifest":[{"hash":"12166b5fd9554e4781dd2efb828ac24b17228fab1a08ad7df51069e20f8efb0f","path":"crates/napl/src/attribution.rs"},{"hash":"c777943d5bb9e51d363d75a4b45ef5b79311f0ccc4c4de6b471d93664ac0540c","path":"crates/napl/src/authoring.rs"},{"hash":"4b44f76ec9cece4314358f54861f937a5c4e875e93646399a3abbb09c2a51bea","path":"crates/napl/src/blame.rs"},{"hash":"02d2ea0745e17a3fdc17f2657ee532dfb748423bced9c1302e3178f45dfab10a","path":"crates/napl/src/candidate.rs"},{"hash":"3faa233db00d2363682b5851a366833aa8811cbaf84496e1cf2897ad8ecc70bb","path":"crates/napl/src/canon.rs"},{"hash":"d85bfa83452d95a4eeb9b36dce2774cf0d64189608cf962441406db9b7fe5a3b","path":"crates/napl/src/capture.rs"},{"hash":"ed5b7578c1b925dcd519e0f1b1a105d86d7bcbf049183311c01e499bafbc6095","path":"crates/napl/src/cli.rs"},{"hash":"b234a71b43518e1fac23f8b600230deca8ca847391e80393f26eb556fca4c8c2","path":"crates/napl/src/commandset.rs"},{"hash":"6dab721be0eba11dbf2919eb60718ca9689e4dbbf5e9b6abd233a795144a3cb8","path":"crates/napl/src/commit.rs"},{"hash":"1e9f25531052e027609f1311c49761c0c04dd110c33dde584d325f5162eb2eb8","path":"crates/napl/src/compile.rs"},{"hash":"1e6ec031075491262bdc92ec1aff9d32f21bbb3d1321eb339c63659dcf893cc7","path":"crates/napl/src/cost.rs"},{"hash":"6ffd9d1640a50ad6fadba17d56062e4356b7ea92f8800bd4294489e8aed3b998","path":"crates/napl/src/decision.rs"},{"hash":"9321a742b82fb57726c27849b15e2d1865e3521dd95838968055836eca5ac06f","path":"crates/napl/src/directive.rs"},{"hash":"94a48069d0b3d0b8deea53f54a9826ba0c934c231d8092f57a51e2618f0b1991","path":"crates/napl/src/disk.rs"},{"hash":"bba24de15a64304a2c47ff84ea2d957dd65f77a450ab1f813ef2d51fb69e7cc0","path":"crates/napl/src/error.rs"},{"hash":"8521c5326dd63ea5dca430d61d928f820693639a3980a325fdc1be59ea6fe262","path":"crates/napl/src/evidence.rs"},{"hash":"b58c9905a5161853627760881b34a4296428afb5e07610dee4a3a908a5a63559","path":"crates/napl/src/git.rs"},{"hash":"85b17a1b9da17ab41d40552bc501104970abc402df25761a7be25c4d1ab05a4e","path":"crates/napl/src/graph.rs"},{"hash":"bcacc1842bc9440afe08e7d396622023b8ce1db9d04b796d2842fb704c7b2b6d","path":"crates/napl/src/lint.rs"},{"hash":"0f2e50ef0121924926bdadaa29157d5abb2159c2308a44edb3e3e8fde77fbc0c","path":"crates/napl/src/lsp.rs"},{"hash":"80e0e839b24559e619de5666aace20ab7389de802ff768fbc9ce8c3150c60271","path":"crates/napl/src/main.rs"},{"hash":"48f9ee405de29c8b8fbac316cb0832bb28c6bab6d6f32314e8341c2d9d3dc14c","path":"crates/napl/src/maintenance.rs"},{"hash":"697b0b828643d41b8ce208d441a0e11fdfe044cc743514830d3c36287b46a778","path":"crates/napl/src/mv.rs"},{"hash":"7cf9c419b2c4f7c7b17e2c1e4362861de714f4ffe54727c1a0fcb749b2e6975b","path":"crates/napl/src/objects.rs"},{"hash":"9e92ff5a3097c9df3b32152e737f32532deba0032d6de15038cecf672cb27168","path":"crates/napl/src/paths.rs"},{"hash":"6acb1540c9d785e143daf48a50c72739f94dbd1477e7aae1bf8210337d4646a8","path":"crates/napl/src/porcelain.rs"},{"hash":"156ab704b4d1d385105fd45dfe9ffa5af5cdbf7344eac0c70c3c4d26b6583167","path":"crates/napl/src/receipt.rs"},{"hash":"d3b2ea92ec386819cf5437dfdc1c7edae62cc79bb1ca259139462b71af4fea13","path":"crates/napl/src/remove.rs"},{"hash":"8faf926daba4538c95333ddd270498828a68f32f8f0a4b380b48e35810706d5a","path":"crates/napl/src/slice.rs"},{"hash":"2c24abb95918f8bd106460536d1b502075a3e7cd6dcd9bf6e94a7e5d703d1140","path":"crates/napl/src/source.rs"},{"hash":"2e88434ca61348aa7f7a71203f65f08fd9421ce60ace0ff5d2cea854bf3f60c3","path":"crates/napl/src/staging.rs"},{"hash":"ed34df3401ceaf64854bbd58ca30c07896b322b8015c49894754f9b4bf683ab8","path":"crates/napl/src/store_view.rs"},{"hash":"5e9e418d1a1e8dccd7207bdf85f39d21e510760135c6cc2be2f149e4b82a6f78","path":"crates/napl/src/surface.rs"},{"hash":"8bc4054be1568b2a5ac806e3b2397bd5dc2a9e3545d0b22139fc9035b1e27344","path":"crates/napl/src/target.rs"},{"hash":"d771457904f7ce715e4dbfbd2df8661fd038495e187b21825d77f8eea1629261","path":"crates/napl/src/textdiff.rs"},{"hash":"bfd8ff52f2306a963616bda4a97971a9daebe88e75f34bb2f06960ea92feac39","path":"crates/napl/src/transaction.rs"},{"hash":"b73e4b4242b073030bdaf119b375999eec7f383111a0b02f8e73505eb0ecc76d","path":"crates/napl/src/transport.rs"},{"hash":"060f85113b40c92ae17fd164b833840746c3801d3c5bc6e30284d503b80846a6","path":"crates/napl/src/trees.rs"},{"hash":"5bd3cf6c6e136c4fe3731558a58ed703f709259c34fc3a7445642050fe220eaa","path":"crates/napl/src/version.rs"},{"hash":"0b05f409b367b5e40880e2164456ba1ea0111b82dd7a5eaab8c09946182bfe02","path":"crates/napl/src/workspace.rs"}],"receiptVersion":1,"sliceHash":"fb202c852df070be7c2cca331fada295b576240b0517fc694ae9d3cc82efd598","target":"rust"}
 napl-store snapshot v1 1346
 {"contractVersion":4,"event":"e50534b770f91793b515fa644dc74f7784d6ae9d2ade893cc9104436e9888381","states":[{"module":"agent","state":"b5ddaf73b29052b53c6eadc4ed05c05cc29c52c953ef86f7c68c1b00e7784515","target":"rust"},{"module":"commands","state":"35e924255cb6044c7e83ad7c04e8f91730c7afd07bb5846d851b1d1f505a8be2","target":"rust"},{"module":"hook","state":"e795343eda31127c657a0b842a5d215c35503bd1811f347ae481378af2a6b8b7","target":"rust"},{"module":"napl","state":"33fb2159b8aebfb2a66081fc10ca4d48c075c3d351dedea11a2883d476ddddc5","target":"rust"},{"module":"napl_store","state":"6ac694b859f418eabffbfc473a043b735f8712d18737a99cb6bf3d41819338b3","target":"rust"},{"module":"query","state":"bf48a5cb157877af66431c37d61320f22f8ea52036e80e743c09e25688e02cb6","target":"rust"},{"module":"reanchor","state":"f7546ed4c7bea53f6196c46f0d34ee8a70b715a5537a60495e268535a6678819","target":"rust"},{"module":"serve","state":"ce3427e1bb762297830fa231393eccb188f6d35b7f11c4a79753fa8d624746d9","target":"rust"},{"module":"store_linemap","state":"e98fd6ef27ee89ff3ab43cd4d4743e8fd8e9e61af9502810652bbab6b18a5b8c","target":"rust"},{"module":"store_pack","state":"b174aafda5a95877b463faa856d88a6892411c3edb0ab412cba7c643e22f07cf","target":"rust"},{"module":"usage_proxy","state":"00172feaf92da6e6f400043c1e73c51267b477335eb2416fd4762898482112a1","target":"rust"}]}
 napl-store blob v1 9775
@@ -356741,6 +359351,8 @@ fn similarity_is_a_weighted_share_of_the_lines_two_files_hold_in_common() {
 }
 napl-store event v1 158
 {"content":"58c24d8581d65981c93806a8d6469fb445f7e32a24e78952c54eeacaf7b08e24","parents":["dc7fe3abf8cd2fa4b8684b2bff66d8bcceb47f3bae0be86f5c7f43f770a1baeb"]}
+napl-store event v1 158
+{"content":"43b7af54be9671d8ca47c34368aeb482dcbad2cef13abc5c5a05ee6edebc86d2","parents":["22757ab78e2452e8001a2a69c85dfdfff29953bdb3c40a9c76831dea38bf4b0a"]}
 napl-store blob v1 1089
 use hyper::body::Incoming;
 use hyper::Uri;
@@ -372608,6 +375220,8 @@ napl-store event v1 158
 {"content":"751db63a5de2b6fa48a0ae017615e77f92c52f4473a15abc234beaddb7968e5e","parents":["5563be96bcc9c0213fa8edf66ba8e00ed3eb1764c7a3de14f4043b2035e8d9dc"]}
 napl-store event v1 158
 {"content":"4119220a20c100391d224d06c2614d3e3632eec40ded0cfa402e35ea70949204","parents":["d232ece0a59822bbdf20923ab2986c34deb1408d797fb4d440a908648cfab148"]}
+napl-store receipt v1 1605
+{"baseStateKey":"7005939e1aa4caaa5b993299c3fa0d55ffe4b92856fe1b66090b460d5afdd4c4","baseStoreSnapshot":"61e5d8d4cd88ea48d15e397d6ed0409e0143b60c1a99e3a5b58c082922b75549","baseWorkspaceHash":"4e7d5910fbea52ed9d732986d470396b33859481e51df2f880c17e41d2596685","candidateTreeHash":"9a6855c2a61aed1dab2c072610e498e95451c347b55e58ad5bb8bcfd37f28ca7","contractVersion":4,"inputKey":"26bc68f91e1f9a5a9542c7c493e2f9918dad65c56d1bc98b2a1ce80faa99ca96","module":"review_proto","outputManifest":[{"hash":"0c195e80d0c0b9ab009b20286efb49463a3b256d29fe706b11d5b2b507fc6370","path":"crates/napl/src/review_proto/decisions.rs"},{"hash":"bd834ba05d0f7777e90ebb083382d5dd21a6da920104fd2c39856a39dd8ac8c1","path":"crates/napl/src/review_proto/mod.rs"},{"hash":"25e580767bb016d376d8bba56b417cc045137e4c5acae6494a9d68fd22628d46","path":"crates/napl/src/review_proto/policy.rs"},{"hash":"936be3bdbae6d16d3eaba0fe4847e1bfe52930c758dbf5cb1a6a12ef4b67bc11","path":"crates/napl/src/review_proto/precommit.rs"},{"hash":"103d08dbedb058ae47681bf26a42550cae2b5dca9a208616158dd8993d91c15a","path":"crates/napl/src/review_proto/presence.rs"},{"hash":"9559b379d4d24dd7ac301802afc2441a411900d3bf7b55c2027f395a87fcc564","path":"crates/napl/src/review_proto/review.rs"},{"hash":"1c1ccee18a2b5b13ead49acb97a3d57a365c3828c720509acfb47238d2dbab64","path":"crates/napl/src/review_proto/spec_sync.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"1c0bbb3ee0f62d95ec685e01037516ce11f4bdcf0c8912b95b9bfa75e92a54c8","target":"rust"}
 napl-store event v1 158
 {"content":"77458eacdb5880172bf030655dde4736e0a1a87a063ea2042a920a49f23b1486","parents":["123f84b63a7115f4cd5b6ec7f1914827a2a01a529ef8525b6193881bacec6c1a"]}
 napl-store receipt v1 4839

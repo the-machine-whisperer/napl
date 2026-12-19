@@ -103,6 +103,7 @@ fn the_napl_crates_installed_lib_equals_its_derivation() {
             "mcp_proto".to_string(),
             "query".to_string(),
             "reanchor".to_string(),
+            "review_proto".to_string(),
             "serve".to_string(),
         ],
     );

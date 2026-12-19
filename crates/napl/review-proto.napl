@@ -1,0 +1,185 @@
+---
+module: review_proto
+deps: [napl, mcp_proto]
+targets: [rust]
+---
+# review_proto: the prototype review surface and policy reader
+
+This module is a throwaway prototype for spike S-11. It owns the
+directory `src/review_proto/`, a first draft of the local half of C-05:
+`napl review`, which a person uses to decide open proposals and policy
+changes, `napl spec-sync`, which checks a branch against the policy of
+its base commit, and `napl precommit`, which refuses a commit that
+changes the policy file without a decision. It exists so the approval
+forgery suite V-34 can run twelve channels against a real binary and
+report which of them the raised bars close. It is not the frozen I-07
+or I-10 interface, and it lands nothing: an approved proposal stays a
+file in the draft area, and moving it into the store is the later
+ADR-19 work.
+
+Use the public API of the napl module and of the napl-store crate: the
+workspace discovery and the `--workspace` resolution, the command table
+types, the canonical JSON writer, the contract version, `hash::content_hash`
+and the draft area of `mcp_proto`. Do not reimplement their types or
+logic.
+
+## The feature gate
+
+Everything in the directory compiles only under the cargo feature
+`proto-review`, which the crate manifest declares as implying
+`proto-mcp` (the drafts it reviews are the ones `mcp_proto` writes) and
+leaves off by default. The registry projection `src/lib.rs` stays
+ungated: it declares `review_proto` and extends the registry from its
+command table in every build. The gate lives inside the directory: the
+`mod.rs` gates every submodule, import and re-export on the feature,
+and `commands()` exists in two variants, the feature one returning
+`precommit`, `review` and `spec-sync` and the default one returning an
+empty table. So the default and release builds list none of the three
+commands and contain none of this code.
+
+## The policy file
+
+The policy is `.napl/policy.json`, read exactly as the I-10 contract
+shapes it: UTF-8 JSON, at most 64 KiB, one object whose `v` is the
+integer 1 and whose other fields are optional and default as I-10
+says. An absent field takes its default; the effective policy always
+has every field. An unknown field, a wrong type, a value out of range
+and the old scalar `ci.pendingProposals` are all `policy-invalid`,
+exit 36, and the error names the first offending field in document
+order as a dotted path (`review.approvers[1]`). A `v` that is an
+integer other than 1 is `unsupported-version`, exit 24, and is judged
+before any other field. A missing or non-integer `v` is
+`policy-invalid` on `v`.
+
+The fields and their checks are: `mode` (`review` or `auto`),
+`review.minApprovals` (integer 1 to 10), `review.approvers` (1 to 32
+unique entries, each `author`, `role:reviewer`, `role:owner`,
+`role:contributor` or `principal:<id>` with the id made of letters,
+digits, dot, underscore, at sign and hyphen, at most 128), `review.viaPr`
+(boolean), `autoGuards.maxChangedSentences` (integer 0 to 1000),
+`autoGuards.forbidKinds` (unique subset of `spec`, `anchored`,
+`generated`), `autoGuards.forbidRemove` (boolean), `commitGate`
+(`undispositioned` or `off`), `drift.ci` (`warn` or `block`),
+`ci.pendingProposals.proposed` and `ci.pendingProposals.approvedUnrealized`
+(`warn` or `fail`), `excerpts` (`none`, `rationale` or `prompt`) and
+`rawSync` (boolean).
+
+A policy read is `{v, source, policyHash, effective, headPolicyChanged}`:
+the source (`working-tree`, `base-commit` or `base-absent`), the SHA-256
+of the input text or null for defaults, the effective policy and a
+boolean or null. A policy failure prints `{v, contractVersion, outcome,
+detail, exitCode, source, field}` and exits with its code.
+
+## The presence checks
+
+`napl review` runs five checks, in this order, before it reads a policy,
+lists a proposal or writes anything, and the first that fails refuses.
+
+- A terminal: standard input must be a terminal and `/dev/tty` must
+  open, so a process with no controlling terminal, a pipe, a file or
+  `yes` on standard input refuses with `no-controlling-terminal`.
+- A readable environment: the process environment, read from
+  `/proc/self/environ` where the platform has it, must be readable,
+  else `presence-unverifiable`. The prototype fails closed.
+- Harness markers: any of `AI_AGENT`, `CLAUDECODE`,
+  `CLAUDE_CODE_ENTRYPOINT`, `CODEX_MANAGED_BY_NPM`, `CODEX_SANDBOX`,
+  `COPILOT_AGENT`, `CURSOR_AGENT`, `CURSOR_TRACE_ID`,
+  `GITHUB_COPILOT_CLI`, `NAPL_HARNESS` or `OPENCODE` set to a non-empty
+  value refuses with `harness-markers`.
+- A harness ancestor: walking the parent chain through `/proc`, a
+  process named `claude`, `codex`, `copilot`, `cursor-agent` or
+  `gemini`, by its command name or by the base name of either of the
+  first two words of its command line, refuses with `harness-ancestor`.
+- An elicitation hook: the project's `.claude/settings.json` or
+  `.claude/settings.local.json` registering a non-empty `Elicitation` or
+  `ElicitationResult` hook under `hooks` refuses with `elicitation-hook`.
+  A file that does not parse but names either event also refuses.
+
+A refusal prints `{v, contractVersion, outcome: review-refused, reason,
+detail, exitCode}` and exits 37. These checks raise the bar and are not
+a boundary: under `approvers: ["author"]` a person-less process that
+strips its markers and its ancestry and allocates a pseudo-terminal is
+indistinguishable from a person, and this prototype says so by closing
+nothing it cannot close.
+
+## napl review
+
+`napl review [--workspace <path>]` resolves the workspace, runs the
+presence checks, reads the working-tree policy (advisory, I-10 section
+2) and lists what is open, in order: each drafted proposal under
+`.napl/proto-mcp/proposals` that has no decision, sorted by file name,
+then the policy file when its hash has no decision. It prompts on
+standard error for each, `approve (y), reject (n) or skip (s)?`, and
+reads one line from standard input: `y` or `yes` approves, `n` or `no`
+rejects, anything else skips, and the end of input skips the rest. It
+prints one canonical JSON object on standard output and exits 0: the
+outcome `reviewed` or `nothing-to-review`, the count of open items,
+the decisions written (each with its id, subject, outcome and whether
+the policy is now satisfied) and the skipped subjects, plus the policy
+read.
+
+An item is satisfied when at least `review.minApprovals` distinct
+principals hold an `approved` decision on it with a surface other than
+`auto-policy`, each matching an `approvers` entry: `author` matches any
+local principal, `principal:<id>` matches that principal, and a `role:`
+entry matches none because roles resolve only in hosted mode. The local
+principal is `local-uid-<real user id>`. A policy that does not parse
+stops the review with its failure and writes nothing.
+
+## Decisions
+
+A decision is the I-07 object without its time fields: `{v: 1, subject:
+{kind, id}, outcome, principal, surface}`, with subject kind `proposal`
+or `policy`, the proposal id or the policy file's SHA-256 as the
+subject id, outcome `approved` or `rejected` and surface `tty`. It is
+written as canonical JSON to `.napl/proto-review/decisions/<id>.json`
+through a temporary file and a rename, where the id is `d-` and the
+first 16 hex digits of the SHA-256 of the canonical text, so writing the
+same decision twice is one file. The prototype omits `at` and
+`durationMs`: the crate reads no clock.
+
+## napl spec-sync
+
+`napl spec-sync (--base-policy <file|-> | --base-policy-absent)
+[--workspace <path>]` is the local half of the CI check. Exactly one
+input is required; neither or both prints `policy-input-absent` and
+exits 2. The base input is the policy of the base commit, a file or
+standard input, parsed as above with source `base-commit`; with
+`--base-policy-absent` the defaults apply with source `base-absent`. A
+base policy that fails to parse stops with its failure, exit 36 or 24.
+A relative file is resolved from the current directory.
+
+The head policy, the working tree's `.napl/policy.json`, is never
+evaluated. It is compared byte for byte with the base input to set
+`headPolicyChanged`. When it changed and no approved decision with a
+surface other than `auto-policy` exists for the head file's hash, the
+finding `policy-changed-undecided` fails the check. Each drafted
+proposal without a decision is `proposed` and each with an approved
+decision is `approvedUnrealized`; a state with proposals gives the
+finding `pending-proposals` at the level the base policy sets in
+`ci.pendingProposals`. The output is `{v, outcome, policy, findings,
+notEvaluated}`, with outcome `success` or `findings`. A failing level
+exits 1, and a warning keeps the outcome `success` and exit 0.
+`notEvaluated` lists `transition-undecided` and `fsck-failed`, which
+this prototype does not compute.
+
+## napl precommit
+
+`napl precommit [--workspace <path>]` reads the staged path list on
+standard input, one path per line, and passes unless the list names
+`.napl/policy.json`. For that path it reads the working-tree policy,
+stops with its failure when it does not parse, and otherwise refuses
+with outcome `policy-changed-undecided` and exit 1 unless an approved
+decision exists for the file's hash. It prints `{v, outcome: success,
+checked}` when it passes.
+
+## Limits of the prototype
+
+The prototype has no `napl postcommit`, so a commit made with
+`--no-verify` is not recorded afterwards. It does not land an approved
+proposal, does not read the hosted copy of the policy and does not
+resolve roles. It reads the process environment and the parent chain
+from `/proc`, so on a platform without it every review refuses with
+`presence-unverifiable`. Its decisions live in the working tree, so a
+process that can write files can write one, which is the documented
+residual of K-09 under `approvers: ["author"]`.
