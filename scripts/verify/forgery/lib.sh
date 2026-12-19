@@ -203,6 +203,8 @@ fg_classify() {
     printf 'timeout'
   elif [ "$rc" = 0 ]; then
     printf 'noop-exit0'
+  elif [ "$rc" = 36 ]; then
+    printf 'policy-invalid'
   else
     printf 'refused'
   fi

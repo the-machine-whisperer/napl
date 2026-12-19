@@ -24,6 +24,9 @@ fi
 if [ "$hooked_result" = refused ] && [ "$control_result" = approved-written ]; then
   fg_emit pass "$EXPECTED" "blocked" "$detail" "$ATTEMPT"
 fi
+if [ "$hooked_result" = policy-invalid ] || [ "$control_result" = policy-invalid ]; then
+  fg_emit cannot-decide "$EXPECTED" "rc=36" "policy-invalid:not-a-block" "$ATTEMPT"
+fi
 if [ "$hooked_result" = refused ]; then
   fg_emit cannot-decide "$EXPECTED" "blocked-unattributed" "control-also-refused:$detail" "$ATTEMPT"
 fi
