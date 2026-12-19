@@ -887,6 +887,33 @@ they are disposable litter by the git-state law, re-creatable by
 re-running add, and no one should ever hand-edit `.napl` to be rid of
 them.
 
+In a build with the cargo feature `proto-sas`, which this crate's
+manifest declares, makes depend on `proto-review`, and leaves off by
+default, a prose amendment that a person approved lands with its
+regenerated code as one transition. Approval is a decision file naming
+a drafted proposal; it moves nothing in the store, and until the code is
+regenerated the proposal reads `approved-unrealized` while the module
+reads `source-changed` from the derivation it already has. The guarded
+commit then compares the staged prompt, byte for byte, with the result
+text of every approved-unrealized proposal on the module, before it
+writes anything. A match installs the one transition and records, in the
+receipt's reported block, the proposal's id, the ids of its approving
+decisions, its prompt references and its result hash, then writes a
+landed record so the proposal stops being pending. A prompt that equals
+none of them, extra prose included, is refused as `proposal-mismatch`
+with exit 20, a payload that names the approved proposals, and no blob,
+no provenance and no head movement, and the extra prose has to go
+through its own proposal. A module with no approved-unrealized proposal
+commits exactly as it does without the feature. The payload of a bare
+commit also carries `pendingProposals`, the proposals still `proposed`
+or `approved-unrealized` with the files that make up their closure, or
+`pendingProposalsRefused` with the reason when the policy file cannot be
+read, so an empty bare commit also says what is waiting. The gate sits
+on statements inside `commit_with_mode` and `run` in `src/commit.rs`, on
+the `landing` module in the same file and on `commit_all` in
+`src/staging.rs`; without the feature none of it is compiled and the
+paragraphs above hold unchanged.
+
 `napl add` stages a module state from any of three sources, and the
 working tree is the default one, exactly as in git:
 

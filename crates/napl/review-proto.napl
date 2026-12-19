@@ -13,9 +13,11 @@ its base commit, and `napl precommit`, which refuses a commit that
 changes the policy file without a decision. It exists so the approval
 forgery suite V-34 can run twelve channels against a real binary and
 report which of them the raised bars close. It is not the frozen I-07
-or I-10 interface, and it lands nothing: an approved proposal stays a
-file in the draft area, and moving it into the store is the later
-ADR-19 work.
+or I-10 interface. On its own it lands nothing: an approved proposal
+stays a file in the draft area. With the cargo feature `proto-sas`, an
+approval that satisfies the policy also writes the proposal's approved
+prose into its module's prompt, and `napl commit` lands it (ADR-19, the
+landing described in the napl module).
 
 Use the public API of the napl module and of the napl-store crate: the
 workspace discovery and the `--workspace` resolution, the command table
@@ -117,6 +119,13 @@ outcome `reviewed` or `nothing-to-review`, the count of open items,
 the decisions written (each with its id, subject, outcome and whether
 the policy is now satisfied) and the skipped subjects, plus the policy
 read.
+
+In a build with the cargo feature `proto-sas`, a decision entry for a
+proposal whose approval now satisfies the policy also carries either
+`realized`, the prompt path the approved prose was written to (the
+file is replaced only when it still has the bytes the proposal was
+drafted against, or already holds the prose), or `unrealized`, the
+reason the prose was not written.
 
 An item is satisfied when at least `review.minApprovals` distinct
 principals hold an `approved` decision on it with a surface other than
