@@ -20,12 +20,15 @@ import {
 } from './util.ts'
 import {
   casRef,
+  fixtures,
   getObject,
   makeEnvelope,
   missingObjects,
   putObject,
   readRef,
+  seqAfter,
   statusOf,
+  strictBody,
   verifiedBody,
   type CasOutcome,
   type Endpoint,
@@ -184,7 +187,7 @@ async function objectText(ctx: Ctx, name: string): Promise<Step<string>> {
 
 async function downloadObject(ctx: Ctx, name: string): Promise<{text: string; body: ObjectBody}> {
   const text = await until(ctx, `get object ${name}`, () => objectText(ctx, name))
-  const body = verifiedBody(name, text)
+  const body = strictBody(name, text)
   if (body === null) throw new Error(`corrupt:hosted object ${name} does not hash to its name`)
   return {text, body}
 }
@@ -239,7 +242,16 @@ async function uploadObjects(ctx: Ctx, names: string[]): Promise<void> {
   for (const name of names) await putOne(ctx, name)
 }
 
+function pendingFixtures(ctx: Ctx): string[] {
+  const pending = fixtures().objects.filter((entry) => !ctx.pushed.has(entry.name))
+  for (const entry of pending) {
+    if (!existsSync(objectFile(ctx, entry.name))) writeAtomic(objectFile(ctx, entry.name), entry.text)
+  }
+  return pending.map((entry) => entry.name)
+}
+
 async function uploadClosure(ctx: Ctx, head: string): Promise<string[]> {
+  await uploadObjects(ctx, pendingFixtures(ctx))
   const candidates = unpushed(ctx, head)
   if (candidates.length === 0) return []
   const missing = await until(ctx, 'objects missing', async () => {
@@ -361,7 +373,9 @@ function planBranch(ctx: Ctx, hosted: string | null, local: string | null): Plan
 }
 
 function mergeBranch(ctx: Ctx, ref: string, local: string, hosted: string): void {
-  const merge = makeEnvelope('snapshot', {tx: null, ref, parents: [local, hosted], author: ctx.spec.id, note: 'merge'})
+  const parents = [local, hosted]
+  const seq = seqAfter(parents.map((name) => readLocal(ctx, name)))
+  const merge = makeEnvelope('snapshot', {tx: null, tag: `merge:${ref}:${ctx.spec.id}`, parents, seq})
   writeLocal(ctx, merge.name, merge.text)
   commitHead(ctx.spec.dir, merge.name, `merge ${local} ${hosted}`)
   logEvent(ctx, {ev: 'merge', ref, name: merge.name, parents: [local, hosted]})
@@ -402,7 +416,8 @@ async function branchTransition(ctx: Ctx, ref: string, tx: string): Promise<void
   await reconcileBranch(ctx, ref)
   const parent = readHeadFile(ctx.spec.dir)
   const parents = parent === null ? [] : [parent]
-  const envelope = makeEnvelope('snapshot', {tx, ref, parents, author: ctx.spec.id, note: 'transition'})
+  const seq = seqAfter(parents.map((name) => readLocal(ctx, name)))
+  const envelope = makeEnvelope('snapshot', {tx, tag: `transition:${ref}`, parents, seq})
   writeLocal(ctx, envelope.name, envelope.text)
   commitHead(ctx.spec.dir, envelope.name, `tx ${tx}`)
   logEvent(ctx, {ev: 'tx', ref, tx, name: envelope.name})
@@ -411,7 +426,7 @@ async function branchTransition(ctx: Ctx, ref: string, tx: string): Promise<void
 
 function createProposal(ctx: Ctx, ref: string, tx: string, base: string | null, note: string): string {
   const parents = base === null ? [] : [base]
-  const envelope = makeEnvelope('proposal', {tx, ref, parents, author: ctx.spec.id, note})
+  const envelope = makeEnvelope('proposal', {tx, tag: `${note}:${ref}`, parents})
   writeLocal(ctx, envelope.name, envelope.text)
   logEvent(ctx, {ev: 'tx', ref, tx, name: envelope.name})
   return envelope.name
@@ -419,8 +434,7 @@ function createProposal(ctx: Ctx, ref: string, tx: string, base: string | null, 
 
 function approveProposal(ctx: Ctx, ref: string, tx: string, proposal: string): string {
   const subject = {kind: 'proposal', id: proposal}
-  const body = {tx, ref, parents: [], author: ctx.spec.id, note: 'approve', subject, outcome: 'approved'}
-  const envelope = makeEnvelope('decision', body)
+  const envelope = makeEnvelope('decision', {tx, tag: ctx.spec.id, parents: [], subject, outcome: 'approved'})
   writeLocal(ctx, envelope.name, envelope.text)
   return envelope.name
 }

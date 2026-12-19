@@ -38,13 +38,14 @@ import {
 } from './util.ts'
 import {
   casRef,
+  fixtures,
   getObject,
   makeEnvelope,
   putObject,
   readEvents,
   readRefs,
   statusOf,
-  verifiedBody,
+  strictBody,
   type AuditRow,
   type CasOutcome,
   type Endpoint,
@@ -314,7 +315,7 @@ async function fetchObjectText(endpoint: Endpoint, name: string): Promise<string
 
 async function learnObject(ctx: Ctx, endpoint: Endpoint, name: string): Promise<string[]> {
   const text = await fetchObjectText(endpoint, name)
-  const body = text === null ? null : verifiedBody(name, text)
+  const body = text === null ? null : strictBody(name, text)
   if (body === null) {
     ctx.unreadable.add(name)
     return []
@@ -494,8 +495,9 @@ async function putProbeObject(endpoint: Endpoint, item: {name: string; text: str
 }
 
 async function storeOrphan(endpoint: Endpoint, ref: string): Promise<Orphan> {
+  for (const entry of fixtures().objects) await putProbeObject(endpoint, entry)
   const kind = ref.startsWith('proposals/') ? 'proposal' : 'snapshot'
-  const orphan = makeEnvelope(kind, {tx: null, ref, parents: [], author: 'rig-probe', note: 'orphan'})
+  const orphan = makeEnvelope(kind, {tx: null, tag: `orphan:${ref}`, parents: []})
   if (kind === 'snapshot') {
     await putProbeObject(endpoint, orphan)
     return {next: orphan.name, decisions: []}
@@ -503,10 +505,8 @@ async function storeOrphan(endpoint: Endpoint, ref: string): Promise<Orphan> {
   const subject = {kind: 'proposal', id: orphan.name}
   const decision = makeEnvelope('decision', {
     tx: null,
-    ref,
+    tag: `rig-probe:${ref}`,
     parents: [],
-    author: 'rig-probe',
-    note: 'approve',
     subject,
     outcome: 'approved',
   })
@@ -529,7 +529,7 @@ function orphanPayload(
 }
 
 function staleExpected(obs: Observation, head: string, ref: string): string {
-  const bogus = makeEnvelope('snapshot', {tx: null, ref, parents: [], author: 'rig-probe', note: 'bogus'})
+  const bogus = makeEnvelope('snapshot', {tx: null, tag: `bogus:${ref}`, parents: []})
   return obs.graph.get(head)?.parents[0] ?? bogus.name
 }
 

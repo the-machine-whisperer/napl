@@ -7,15 +7,19 @@ import {test} from 'node:test'
 import {crashSchedule} from './campaign.ts'
 import {CRASH_KINDS, type CrashKind} from './kinds.ts'
 import {checkerCases, startFake} from './self-test.ts'
-import {makeRng, needObject, needStringArray, parseJson, percentile, readJsonl} from './util.ts'
+import {makeRng, needObject, needStringArray, parseJson, percentile, readJsonl, sha256} from './util.ts'
 import {
   casRef,
   decisionDefect,
+  fixtures,
   makeEnvelope,
   missingObjects,
   parseEnvelope,
   putObject,
   readEvents,
+  seqAfter,
+  strictBody,
+  strictEnvelope,
   verifiedBody,
   type CasOutcome,
   type Endpoint,
@@ -46,12 +50,56 @@ test('twenty cycles cover every crash kind and the quiet slot', () => {
   assert.equal(schedule.length, 20)
 })
 
-test('an object envelope round-trips and a flipped byte fails verification', () => {
-  const made = makeEnvelope('snapshot', {tx: 'c0.1.2', ref: 'branches/main', parents: [], author: 'c0', note: 'x'})
+test('an object envelope round-trips through the napl-store bridge and a flipped byte fails verification', () => {
+  const made = makeEnvelope('snapshot', {tx: 'c0.1.2', tag: 'transition:branches/main', parents: [], seq: 1})
   assert.deepEqual(parseEnvelope(made.text)?.body.parents, [])
+  assert.equal(parseEnvelope(made.text)?.body.tx, 'c0.1.2')
   assert.notEqual(verifiedBody(made.name, made.text), null)
+  assert.equal(strictEnvelope(made.name, made.text)?.kind, 'snapshot')
   assert.equal(verifiedBody(made.name, made.text.replace('c0.1.2', 'c0.1.3')), null)
+  assert.equal(strictBody(made.name, made.text.replace('c0.1.2', 'c0.1.3')), null)
   assert.equal(parseEnvelope('not an envelope'), null)
+})
+
+test('every rig object has the napl-store header with the payload byte length and hashes to its name', () => {
+  const proposal = makeEnvelope('proposal', {tx: 't', tag: 'p', parents: []})
+  const decision = decisionFor(proposal.name)
+  const snapshot = makeEnvelope('snapshot', {tx: 't', tag: 's', parents: [], seq: 1})
+  const expected: [string, string][] = [
+    ['proposal', proposal.text],
+    ['decision', decision.text],
+    ['snapshot', snapshot.text],
+  ]
+  for (const [kind, text] of expected) {
+    const split = text.indexOf('\n')
+    assert.equal(text.slice(0, split), `napl-store ${kind} v1 ${Buffer.byteLength(text.slice(split + 1))}`)
+    assert.equal(strictEnvelope(sha256(text), text)?.kind, kind)
+  }
+})
+
+test('the bridge refuses an object whose declared length or payload bytes are wrong', () => {
+  const made = makeEnvelope('decision', {
+    tx: null,
+    tag: 'x',
+    parents: [],
+    subject: {kind: 'proposal', id: 'f'.repeat(64)},
+    outcome: 'approved',
+  })
+  const split = made.text.indexOf('\n')
+  const longer = `${made.text.slice(0, split)}0${made.text.slice(split)}`
+  const loose = made.text.replace('"outcome"', '"outcome" ')
+  assert.equal(strictEnvelope(sha256(longer), longer), null)
+  assert.equal(strictEnvelope(sha256(loose), loose), null)
+  assert.equal(strictEnvelope('0'.repeat(64), made.text), null)
+})
+
+test('the fixtures are napl-store objects and a snapshot names the module state and event among them', () => {
+  const rig = fixtures()
+  assert.equal(rig.objects.length, 5)
+  for (const entry of rig.objects) assert.notEqual(strictEnvelope(entry.name, entry.text), null)
+  const made = makeEnvelope('snapshot', {tx: 't', tag: 's', parents: [rig.genesis], seq: 2})
+  assert.ok(made.text.includes(rig.moduleState) && made.text.includes(rig.eventHead))
+  assert.equal(seqAfter([parseEnvelope(made.text)?.body ?? null, null]), 3)
 })
 
 test('a torn last line of a log is left for the next read', () => {
@@ -178,19 +226,11 @@ test('objects:missing is asked in chunks of at most 10,000 names', async () => {
 
 function decisionFor(proposal: string): {name: string; text: string} {
   const subject = {kind: 'proposal', id: proposal}
-  return makeEnvelope('decision', {
-    tx: 't',
-    ref: 'proposals/pr-1',
-    parents: [],
-    author: 'c0',
-    note: 'a',
-    subject,
-    outcome: 'approved',
-  })
+  return makeEnvelope('decision', {tx: 't', tag: 'c0', parents: [], subject, outcome: 'approved'})
 }
 
 test('the decision rule needs an approving decision on proposals only', () => {
-  const proposal = makeEnvelope('proposal', {tx: 't', ref: 'proposals/pr-1', parents: [], author: 'c0', note: 'p'})
+  const proposal = makeEnvelope('proposal', {tx: 't', tag: 'p', parents: []})
   const decision = decisionFor(proposal.name)
   const other = decisionFor('f'.repeat(64))
   const stored = new Map([
@@ -211,9 +251,9 @@ test('the fake refuses a proposal cas that omits or empties decisions and an exp
   const fake = await startFake(dir, null)
   const endpoint: Endpoint = {base: fake.api, project: 'rig-p1', client: 'test', timeoutMs: 5000}
   try {
-    const proposal = makeEnvelope('proposal', {tx: 't', ref: 'proposals/pr-1', parents: [], author: 'c0', note: 'p'})
+    const proposal = makeEnvelope('proposal', {tx: 't', tag: 'p', parents: []})
     const decision = decisionFor(proposal.name)
-    const snapshot = makeEnvelope('snapshot', {tx: 't', ref: 'branches/main', parents: [], author: 'c0', note: 's'})
+    const snapshot = makeEnvelope('snapshot', {tx: 't', tag: 's', parents: [], seq: 1})
     for (const item of [decision, proposal, snapshot]) {
       assert.equal((await putObject(endpoint, item.name, item.text, `r-${item.name.slice(0, 6)}`)).ok, true)
     }

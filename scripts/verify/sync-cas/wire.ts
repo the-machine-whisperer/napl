@@ -1,5 +1,9 @@
+import {spawnSync} from 'node:child_process'
+import process from 'node:process'
+import {fileURLToPath} from 'node:url'
 import {
   asNumber,
+  asStringArray,
   asString,
   errorText,
   isRecord,
@@ -17,13 +21,24 @@ export type Subject = {kind: string; id: string}
 
 export type ObjectBody = {
   tx: string | null
-  ref: string
   parents: string[]
-  author: string
-  note: string
+  seq: number
+}
+
+export type NewObject = {
+  tx: string | null
+  tag: string
+  parents: string[]
+  seq?: number
   subject?: Subject
   outcome?: string
 }
+
+export type ObjectKind = 'snapshot' | 'proposal' | 'decision'
+
+export type Named = {name: string; text: string}
+
+type Fixtures = {objects: Named[]; moduleState: string; eventHead: string; genesis: string}
 
 export type Move = {version: number; ref: string; before: string | null; after: string | null}
 
@@ -65,27 +80,111 @@ export function statusOf(outcome: CasOutcome): number {
   return outcome.kind === 'rejected' ? outcome.status : KIND_STATUS[outcome.kind]
 }
 
-export function makeEnvelope(kind: string, body: ObjectBody): {name: string; text: string} {
-  const text = `napl-store ${kind} v1\n${JSON.stringify(body)}\n`
+const BRIDGE_DEFAULT = fileURLToPath(new URL('../../../target/release/napl-bench', import.meta.url))
+const BRIDGE_MAX_BYTES = 64 * 1024 * 1024
+const LABEL_SEPARATOR = '|'
+const NO_TX = 'none'
+const DECISION_TIME = '2026-12-19T00:00:00Z'
+const FIXTURE_CACHE = new Map<string, Fixtures>()
+const VERIFIED = new Map<string, {kind: string; body: ObjectBody} | null>()
+
+function runBridge(args: string[], input: string): Result<string> {
+  const bin = process.env['NAPL_BENCH'] ?? BRIDGE_DEFAULT
+  const run = spawnSync(bin, ['envelope', ...args], {input, encoding: 'utf8', maxBuffer: BRIDGE_MAX_BYTES})
+  if (run.error !== undefined) return {ok: false, error: `bridge-absent: ${bin}: ${errorText(run.error)}`}
+  return run.status === 0 ? {ok: true, value: run.stdout} : {ok: false, error: `bridge: ${run.stderr.trim()}`}
+}
+
+function needBridge(result: Result<string>): string {
+  if (!result.ok) throw new Error(result.error)
+  return result.value
+}
+
+function frameBody(kind: ObjectKind, body: unknown): Named {
+  const text = needBridge(runBridge(['frame', kind], JSON.stringify(body)))
   return {name: sha256(text), text}
 }
 
-function headerKind(header: string): string | null {
-  const [tag, kind, version] = header.split(' ')
-  const valid = tag === 'napl-store' && version === 'v1'
-  return valid && kind !== undefined ? kind : null
+function labelOf(spec: NewObject): string {
+  return `${spec.tx ?? NO_TX}${LABEL_SEPARATOR}${spec.tag}`
 }
 
-function parseBody(raw: unknown): ObjectBody | null {
+function labelTx(label: string): string | null {
+  const tx = label.split(LABEL_SEPARATOR)[0]
+  return tx === undefined || tx === NO_TX ? null : tx
+}
+
+function snapshotBody(spec: NewObject, moduleState: string, eventHead: string): unknown {
+  const root = {[labelOf(spec)]: {moduleState, eventHead}}
+  return {parents: spec.parents, seq: spec.seq ?? 1, root}
+}
+
+function proposalBody(spec: NewObject, genesis: string): unknown {
+  const base = {v: 1, base: genesis, module: 'rig', ops: [], attribution: [], disposition: 'rig', promptRefs: []}
+  return {...base, rationale: labelOf(spec), parents: spec.parents}
+}
+
+function decisionBody(spec: NewObject): unknown {
+  const principal = {local: spec.tag}
+  const base = {v: 1, subject: spec.subject, outcome: spec.outcome, principal, surface: 'auto-policy'}
+  return {...base, at: DECISION_TIME, note: labelOf(spec)}
+}
+
+export function fixtures(): Fixtures {
+  const cached = FIXTURE_CACHE.get('rig')
+  if (cached !== undefined) return cached
+  const texts = asStringArray(parseJson(needBridge(runBridge(['fixtures'], '')))) ?? []
+  const objects = texts.map((text) => ({name: sha256(text), text}))
+  const moduleState = objects[2]?.name
+  const eventHead = objects[3]?.name
+  if (moduleState === undefined || eventHead === undefined) throw new Error('bridge: fixtures answered too few objects')
+  const genesis = frameBody('snapshot', snapshotBody({tx: null, tag: 'genesis', parents: []}, moduleState, eventHead))
+  const made = {objects: [...objects, genesis], moduleState, eventHead, genesis: genesis.name}
+  FIXTURE_CACHE.set('rig', made)
+  return made
+}
+
+export function makeEnvelope(kind: ObjectKind, spec: NewObject): Named {
+  const refs = fixtures()
+  const bodies: Record<ObjectKind, () => unknown> = {
+    snapshot: () => snapshotBody(spec, refs.moduleState, refs.eventHead),
+    proposal: () => proposalBody(spec, refs.genesis),
+    decision: () => decisionBody(spec),
+  }
+  return frameBody(kind, bodies[kind]())
+}
+
+export function seqAfter(parents: (ObjectBody | null)[]): number {
+  return 1 + Math.max(0, ...parents.map((body) => body?.seq ?? 0))
+}
+
+function readSnapshot(raw: Record<string, unknown>): ObjectBody {
+  const label = Object.keys(needObject(raw['root'], 'root'))[0]
+  return {
+    tx: label === undefined ? null : labelTx(label),
+    parents: needStringArray(raw, 'parents'),
+    seq: needNumber(raw, 'seq'),
+  }
+}
+
+function readProposal(raw: Record<string, unknown>): ObjectBody {
+  return {tx: labelTx(needString(raw, 'rationale')), parents: needStringArray(raw, 'parents'), seq: 0}
+}
+
+function readDecision(raw: Record<string, unknown>): ObjectBody {
+  return {tx: labelTx(needString(raw, 'note')), parents: [], seq: 0}
+}
+
+const BODY_READERS: Record<string, (raw: Record<string, unknown>) => ObjectBody> = {
+  snapshot: readSnapshot,
+  proposal: readProposal,
+  decision: readDecision,
+}
+
+function parseBody(kind: string, raw: unknown): ObjectBody | null {
   try {
-    const record = needObject(raw, 'object body')
-    return {
-      tx: needNullableString(record, 'tx'),
-      ref: needString(record, 'ref'),
-      parents: needStringArray(record, 'parents'),
-      author: needString(record, 'author'),
-      note: needString(record, 'note'),
-    }
+    const reader = BODY_READERS[kind]
+    return reader === undefined ? {tx: null, parents: [], seq: 0} : reader(needObject(raw, 'object body'))
   } catch {
     return null
   }
@@ -93,9 +192,23 @@ function parseBody(raw: unknown): ObjectBody | null {
 
 export function parseEnvelope(text: string): {kind: string; body: ObjectBody} | null {
   const split = text.indexOf('\n')
-  const kind = headerKind(text.slice(0, Math.max(split, 0)))
-  const body = parseBody(parseJson(text.slice(split + 1)))
-  return kind === null || body === null ? null : {kind, body}
+  const kind = split < 0 ? undefined : text.slice(0, split).split(' ')[1]
+  const body = kind === undefined ? null : parseBody(kind, parseJson(text.slice(split + 1)))
+  return kind === undefined || body === null ? null : {kind, body}
+}
+
+export function strictEnvelope(name: string, text: string): {kind: string; body: ObjectBody} | null {
+  if (sha256(text) !== name) return null
+  const known = VERIFIED.get(name)
+  if (known !== undefined) return known
+  const checked = runBridge(['verify', name], text)
+  const parsed = checked.ok ? parseEnvelope(text) : null
+  VERIFIED.set(name, parsed)
+  return parsed
+}
+
+export function strictBody(name: string, text: string): ObjectBody | null {
+  return strictEnvelope(name, text)?.body ?? null
 }
 
 export function approvedSubject(text: string): string | null {

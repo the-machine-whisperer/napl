@@ -1,4 +1,5 @@
 mod drift;
+mod envelope;
 mod hook;
 mod redaction;
 mod store;
@@ -19,6 +20,7 @@ fn main() -> ExitCode {
             "hook" => hook::run(rest),
             "redaction" => redaction::run(rest),
             "drift" => drift::run(rest),
+            "envelope" => envelope::run(rest),
             other => usage_error(&format!("unknown subcommand `{other}`")),
         },
         None => usage_error("missing subcommand"),

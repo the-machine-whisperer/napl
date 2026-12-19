@@ -21,16 +21,21 @@ not exist yet.
 | `compose.ts` | `docker compose exec` wrappers: `psql`, `pg_isready`, `mc ready`, Postgres restart |
 | `fake-server.ts` | the in-rig correct fake and the lossy fakes (`--mode correct`, `--mode lossy --kind <k>`) |
 | `self-test.ts` | checker cases plus the lossy and correct fake runs |
-| `rig.test.ts` | unit tests (`node:test`) of the checker cases, the schedule, the object envelope, the log reader and the percentile |
-| `git.ts`, `wire.ts`, `util.ts`, `kinds.ts`, `summary.ts` | helpers and shared types |
+| `rig.test.ts` | unit tests (`node:test`) of the checker cases, the schedule, the object envelope and its napl-store bridge round trip, the log reader and the percentile |
+| `git.ts`, `wire.ts`, `util.ts`, `kinds.ts`, `summary.ts` | helpers and shared types; `wire.ts` also holds the object bodies and the calls to the envelope bridge |
+| `crates/napl-bench/src/envelope.rs` | the envelope bridge, `napl-bench envelope frame\|verify\|fixtures`: napl-store's own framing and verification, so the rig never frames an object itself |
 
 ## Run
 
 ```sh
+cargo build --release --locked -p napl-bench
 node --experimental-strip-types scripts/verify/sync-cas/run.ts --self-test
 node --experimental-strip-types --test scripts/verify/sync-cas/rig.test.ts
 node --experimental-strip-types scripts/verify/sync-cas/run.ts --api http://127.0.0.1:8787 --api-cmd '<command that starts the API>'
 ```
+
+The rig frames and verifies every object with `napl-bench envelope`. It reads the binary from `NAPL_BENCH`, else from
+`target/release/napl-bench` under the repository root, so build `napl-bench` first or point `NAPL_BENCH` at a built copy.
 
 The last line of stdout is one JSON line in the Z-2 shape (`rig` is `s19`). Exit codes: 0 pass, 1 fail, 2 usage error,
 3 cannot-decide. Everything else goes to stderr. `--help` lists the options.
@@ -125,8 +130,19 @@ These are rig assumptions, not facts about C-17. I-09 names the endpoints but no
   `{action,target,before,after,requestId}` and may use `{project}`.
 - The API copies the `x-request-id` request header into `request_id`. If no audit row carries a `rig-` id the checker falls
   back to matching acknowledged CASes by `(ref, expected, next)` and skips the 409 request id check.
-- An object is `napl-store <kind> v1\n<JSON body>\n`, named by the sha256 of those bytes. The rig uses kinds `snapshot` and
-  `proposal`; the body has `tx`, `ref`, `parents`, `author`, `note`.
+- Objects are real v5 envelopes: `napl-store <kind> v1 <len>` (`<len>` the payload's byte length), a newline, then the payload
+  as canonical JSON, named by the sha256 of those bytes (I-09 1, 5.1). The rig never writes that framing: `wire.ts` hands a body
+  to `napl-bench envelope frame <kind>`, which frames it with `napl-store`'s `canonical_json` and `envelope_bytes`, and the
+  server side of the fake and the driver check every object they accept with `napl-bench envelope verify <name>`, which runs
+  `verify_object`. Re-reading an object the rig already verified only checks its sha256 and reads its body.
+- The rig uses kinds `snapshot`, `proposal` and `decision`, plus a fixed set of fixture objects (`blob`, `block-index`,
+  `module-state`, `event` and a genesis `snapshot`) that every client uploads once so that a snapshot's `root` and a proposal's
+  `base` name objects the server holds. A `snapshot` body is `napl-store`'s own `{parents, seq, root}` (0..2 `parents`, I-11;
+  `seq` is one more than the largest parent `seq`), and its one `root` entry is keyed by the rig's transaction label. A `proposal`
+  body is the I-06 `Proposal` fields plus the rig's `parents` (the amendment chain of `proposals/pr-1`, which I-06 does not
+  have) and a `rationale` that holds the transaction label. A `decision` body is the I-07 `Decision` fields, its `note` holding the label.
+  `proposal` and `decision` are not kinds of `napl-store`'s `ObjectKind` yet, so the bridge frames them in the same grammar
+  (`napl-store <kind> v1 <len>`) and `napl fsck` cannot check them until the kinds land (s35, G7-7).
 - A proposal is uploaded only after the approved `decision` object that names it (I-09 5.3, `subject.id` is the proposal hash), and
   the CAS on `proposals/*` lists that decision in `decisions`. The fake refuses a proposal PUT without one (422 `draft-not-syncable`), refuses a CAS on `proposals/*` whose `decisions` do not name a stored approving decision for its `next` (422 `draft-not-syncable`), and refuses any CAS that sends an empty `decisions` list (400).
 - A CAS on `branches/*` whose `next` does not descend from `expected` is refused with 409 or 422. A CAS on `proposals/*` has
