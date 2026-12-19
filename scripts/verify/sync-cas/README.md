@@ -36,7 +36,7 @@ node --experimental-strip-types scripts/verify/sync-cas/run.ts --api http://127.
 
 The rig frames and verifies every object with `napl-bench envelope`. It reads the binary from `NAPL_BENCH`, else from
 `target/release/napl-bench` under the repository root, so build `napl-bench` first or point `NAPL_BENCH` at a built copy.
-If the bridge is missing or does not answer `envelope fixtures`, the rig prints `cannot-decide` with reason `tool-absent:napl-bench` and exits 3 before it measures anything, in a real run and in `--self-test`.
+If the bridge is missing, hangs past 10 s on a call, or does not answer `envelope fixtures` and one `frame` then `verify` round trip, the rig prints `cannot-decide` with reason `tool-absent:napl-bench` and exits 3 before it measures anything, in a real run and in `--self-test`.
 
 The last line of stdout is one JSON line in the Z-2 shape (`rig` is `s19`). Exit codes: 0 pass, 1 fail, 2 usage error,
 3 cannot-decide. Everything else goes to stderr. `--help` lists the options.

@@ -82,23 +82,53 @@ export function statusOf(outcome: CasOutcome): number {
 
 const BRIDGE_DEFAULT = fileURLToPath(new URL('../../../target/release/napl-bench', import.meta.url))
 const BRIDGE_MAX_BYTES = 64 * 1024 * 1024
+const BRIDGE_TIMEOUT_MS = 10000
+const BRIDGE_ABSENT = 'bridge-absent:'
 const FIXTURE_OBJECTS = 4
+const PROBE_BODY = {
+  v: 1,
+  subject: {kind: 'proposal', id: '0'.repeat(64)},
+  outcome: 'approved',
+  principal: {local: 'probe'},
+  surface: 'auto-policy',
+  at: '2026-12-19T00:00:00Z',
+  note: 'probe',
+}
 const LABEL_SEPARATOR = '|'
 const NO_TX = 'none'
 const DECISION_TIME = '2026-12-19T00:00:00Z'
 const FIXTURE_CACHE = new Map<string, Fixtures>()
 const VERIFIED = new Map<string, {kind: string; body: ObjectBody} | null>()
 
+export function bridgeBin(): string {
+  return process.env['NAPL_BENCH'] ?? BRIDGE_DEFAULT
+}
+
 function runBridge(args: string[], input: string): Result<string> {
-  const bin = process.env['NAPL_BENCH'] ?? BRIDGE_DEFAULT
-  const run = spawnSync(bin, ['envelope', ...args], {input, encoding: 'utf8', maxBuffer: BRIDGE_MAX_BYTES})
-  if (run.error !== undefined) return {ok: false, error: `bridge-absent: ${bin}: ${errorText(run.error)}`}
+  const bin = bridgeBin()
+  const run = spawnSync(bin, ['envelope', ...args], {
+    input,
+    encoding: 'utf8',
+    maxBuffer: BRIDGE_MAX_BYTES,
+    timeout: BRIDGE_TIMEOUT_MS,
+    killSignal: 'SIGKILL',
+  })
+  if (run.error !== undefined) return {ok: false, error: `${BRIDGE_ABSENT} ${bin}: ${errorText(run.error)}`}
   return run.status === 0 ? {ok: true, value: run.stdout} : {ok: false, error: `bridge: ${run.stderr.trim()}`}
 }
 
-export function bridgeAvailable(): boolean {
+function fixturesAnswered(): boolean {
   const answered = runBridge(['fixtures'], '')
   return answered.ok && (asStringArray(parseJson(answered.value)) ?? []).length >= FIXTURE_OBJECTS
+}
+
+function roundTrips(): boolean {
+  const framed = runBridge(['frame', 'decision'], JSON.stringify(PROBE_BODY))
+  return framed.ok && runBridge(['verify', sha256(framed.value)], framed.value).ok
+}
+
+export function bridgeAvailable(): boolean {
+  return fixturesAnswered() && roundTrips()
 }
 
 function needBridge(result: Result<string>): string {
@@ -208,6 +238,7 @@ export function strictEnvelope(name: string, text: string): {kind: string; body:
   const known = VERIFIED.get(name)
   if (known !== undefined) return known
   const checked = runBridge(['verify', name], text)
+  if (!checked.ok && checked.error.startsWith(BRIDGE_ABSENT)) throw new Error(checked.error)
   const parsed = checked.ok ? parseEnvelope(text) : null
   VERIFIED.set(name, parsed)
   return parsed

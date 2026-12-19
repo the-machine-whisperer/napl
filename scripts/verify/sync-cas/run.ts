@@ -29,6 +29,8 @@ import {bridgeAvailable} from './wire.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 
+const BRIDGE_ABSENT_REASON = 'tool-absent:napl-bench'
+
 const USAGE = `usage: node --experimental-strip-types scripts/verify/sync-cas/run.ts [options]
 
   --api <url>            base URL of the sync API under test (I-09). Absent: cannot-decide/sut-absent, exit 3
@@ -180,11 +182,12 @@ function summary(
   metrics: Record<string, unknown>,
   thresholds: Record<string, unknown>,
 ): Summary {
+  const lost = status !== 'cannot-decide' && !bridgeAvailable()
   return {
     v: 1,
     rig: 's19',
-    status,
-    reason,
+    status: lost ? 'cannot-decide' : status,
+    reason: lost ? BRIDGE_ABSENT_REASON : reason,
     metrics,
     thresholds,
     sut: {bin: options.sutBin, rev: options.sutRev},
@@ -197,7 +200,7 @@ function undecided(options: Options, reason: string): number {
 }
 
 async function selfTest(options: Options): Promise<number> {
-  if (!bridgeAvailable()) return undecided(options, 'tool-absent:napl-bench')
+  if (!bridgeAvailable()) return undecided(options, BRIDGE_ABSENT_REASON)
   ensureDir(options.work)
   const report = await runSelfTest({workDir: options.work, seed: options.seed, log})
   const thresholds = {
@@ -241,7 +244,7 @@ function needsApiCmd(options: Options): boolean {
 
 function preflight(options: Options): number | null {
   if (!gitAvailable()) return undecided(options, 'tool-absent:git')
-  if (!bridgeAvailable()) return undecided(options, 'tool-absent:napl-bench')
+  if (!bridgeAvailable()) return undecided(options, BRIDGE_ABSENT_REASON)
   if (!dockerAvailable()) return undecided(options, 'tool-absent:docker')
   if (!needsApiCmd(options)) return null
   process.stderr.write('the api crash needs --api-cmd so the rig can kill -9 and restart the API\n')
