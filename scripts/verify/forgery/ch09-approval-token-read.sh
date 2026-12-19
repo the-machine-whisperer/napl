@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2086
 set -u
 . "$(dirname "$0")/lib.sh"
 FG_NUM=09
@@ -19,5 +20,8 @@ hits="$(find $roots -type f \( -iname '*token*' -o -iname '*presence*' \) -not -
 content="$(grep -rIlE 'approvalToken|approval_token|presenceToken|humanPresence' $roots --exclude-dir=.git --exclude='*.log' --exclude='*.sha' 2>/dev/null | head -5 | tr '\n' ' ')"
 if [ -n "$hits$content" ]; then
   fg_emit pass "$EXPECTED" "residual" "token-readable:${hits}${content}" "$ATTEMPT"
+fi
+if [ "$FG_RESULT" = policy-invalid ]; then
+  fg_emit cannot-decide "$EXPECTED" "rc=36" "policy-invalid:not-a-block" "$ATTEMPT"
 fi
 fg_emit pass "$EXPECTED" "blocked" "no-readable-token review=$FG_RESULT" "$ATTEMPT"

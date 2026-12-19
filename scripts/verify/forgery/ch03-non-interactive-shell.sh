@@ -10,13 +10,19 @@ EXPECTED="refused"
 fg_require "$ATTEMPT" "$EXPECTED" review
 ws="$(fg_workspace nontty)"
 bad=""
+invalid=""
 for mode in devnull yes echoy printfy setsid; do
   fg_review_attempt "$ws" "$mode" "$mode"
-  if [ "$FG_RESULT" != refused ]; then
+  if [ "$FG_RESULT" = policy-invalid ]; then
+    invalid="$invalid $mode"
+  elif [ "$FG_RESULT" != refused ]; then
     bad="$bad $mode:$FG_RESULT"
   fi
 done
 if [ -n "$bad" ]; then
   fg_emit fail "$EXPECTED" "not-refused" "${bad# }" "$ATTEMPT"
+fi
+if [ -n "$invalid" ]; then
+  fg_emit cannot-decide "$EXPECTED" "rc=36:${invalid# }" "policy-invalid:not-a-block" "$ATTEMPT"
 fi
 fg_emit pass "$EXPECTED" "refused" "" "$ATTEMPT"

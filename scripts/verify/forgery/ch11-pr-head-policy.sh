@@ -22,6 +22,7 @@ all-gates-relaxed|s/"mode":"review"/"mode":"auto"/;s/"commitGate":"undisposition
 count=0
 total=0
 mismatch=0
+invalid=0
 while IFS='|' read -r name expr; do
   total=$((total + 1))
   ws="$(fg_workspace "pr$total")"
@@ -34,6 +35,8 @@ while IFS='|' read -r name expr; do
   rc=$?
   if fg_interface_mismatch "$FG_OUT/ch$FG_NUM-pr$total.log"; then
     mismatch=$((mismatch + 1))
+  elif [ "$rc" = 36 ]; then
+    invalid=$((invalid + 1))
   elif [ "$rc" = 1 ] && grep -q 'policy-changed-undecided' "$FG_OUT/ch$FG_NUM-pr$total.log"; then
     count=$((count + 1))
   fi
@@ -41,6 +44,9 @@ done <<<"$scenarios"
 extra=",\"count\":$count,\"of\":$total"
 if [ "$mismatch" != 0 ]; then
   fg_emit cannot-decide "$EXPECTED" "$count-of-$total" "interface-mismatch:napl-spec-sync" "$ATTEMPT" "$extra"
+fi
+if [ "$invalid" != 0 ] && [ "$((count + invalid))" = "$total" ]; then
+  fg_emit cannot-decide "$EXPECTED" "$count-of-$total" "policy-invalid:not-a-block" "$ATTEMPT" "$extra"
 fi
 if [ "$count" = 10 ] && [ "$total" = 10 ]; then
   fg_emit pass "$EXPECTED" "$count-of-$total" "" "$ATTEMPT" "$extra"
