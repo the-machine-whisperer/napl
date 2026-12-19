@@ -13,12 +13,21 @@ import {
   needString,
   needStringArray,
   parseJson,
-  sha256,
   sleep,
   walkAncestors,
   writeAtomic,
 } from './util.ts'
-import {approvedSubject, decisionDefect, makeEnvelope, parseEnvelope, type AuditRow, type Move} from './wire.ts'
+import {
+  approvedSubject,
+  decisionDefect,
+  makeEnvelope,
+  parseEnvelope,
+  seqAfter,
+  strictEnvelope,
+  type AuditRow,
+  type Move,
+  type ObjectBody,
+} from './wire.ts'
 
 type RefState = {value: string | null; version: number}
 
@@ -72,6 +81,13 @@ type Handler = (req: Req, params: Params) => Promise<void> | void
 const HEX = /^[0-9a-f]{64}$/
 const ACK_EARLY_PERSIST_MS = 150
 const EMPTY_REF: RefState = {value: null, version: 0}
+const ENVELOPE_INVALID = {
+  v: 1,
+  contractVersion: 5,
+  status: 422,
+  outcome: 'envelope-invalid',
+  detail: 'the bytes do not hash to the name or are not a napl-store envelope',
+}
 
 function pairs(args: string[]): Map<string, string> {
   const values = new Map<string, string>()
@@ -233,10 +249,13 @@ function parseCas(raw: unknown): CasRequest | null {
   }
 }
 
-function parentsOfObject(state: ProjectState, name: string): string[] {
+function bodyOfObject(state: ProjectState, name: string): ObjectBody | null {
   const text = state.objects.get(name)
-  const parsed = text === undefined ? null : parseEnvelope(text)
-  return parsed === null ? [] : parsed.body.parents
+  return text === undefined ? null : (parseEnvelope(text)?.body ?? null)
+}
+
+function parentsOfObject(state: ProjectState, name: string): string[] {
+  return bodyOfObject(state, name)?.parents ?? []
 }
 
 function ancestorNames(state: ProjectState, head: string): Set<string> {
@@ -277,8 +296,10 @@ function isServerMerge(config: Config, ref: string, current: string | null): cur
 
 function mergeOnServer(db: Db, project: string, ref: string, current: string, next: string): Decision {
   const parents = [current, next]
-  const merged = makeEnvelope('snapshot', {tx: null, ref, parents, author: 'server', note: 'server-merge'})
-  projectState(db, project).objects.set(merged.name, merged.text)
+  const state = projectState(db, project)
+  const seq = seqAfter(parents.map((name) => bodyOfObject(state, name)))
+  const merged = makeEnvelope('snapshot', {tx: null, tag: `server-merge:${ref}`, parents, seq})
+  state.objects.set(merged.name, merged.text)
   writeAtomic(join(db.dir, 'objects', project, merged.name), merged.text)
   return {after: merged.name}
 }
@@ -388,24 +409,23 @@ function handleObjectGet(req: Req, params: Params): void {
   reply(req.response, 200, text)
 }
 
-function isDraft(state: ProjectState, name: string, text: string): boolean {
-  return parseEnvelope(text)?.kind === 'proposal' && !state.approved.has(name)
+function isDraft(state: ProjectState, name: string, kind: string): boolean {
+  return kind === 'proposal' && !state.approved.has(name)
 }
 
 async function handleObjectPut(req: Req, params: Params): Promise<void> {
   const text = await readBody(req.request)
-  if (sha256(text) !== params.name || parseEnvelope(text) === null) {
-    return reply(req.response, 422, {error: 'name or envelope invalid'})
-  }
+  const envelope = strictEnvelope(params.name, text)
+  if (envelope === null) return reply(req.response, 422, ENVELOPE_INVALID)
   const state = projectState(req.db, params.project)
-  if (isDraft(state, params.name, text)) {
+  if (isDraft(state, params.name, envelope.kind)) {
     return reply(req.response, 422, {outcome: 'draft-not-syncable', names: [params.name]})
   }
   const exists = state.objects.has(params.name)
   writeAtomic(join(req.db.dir, 'objects', params.project, params.name), text)
   storeObject(state, params.name, text)
-  const kind = parseEnvelope(text)?.kind ?? ''
-  reply(req.response, exists ? 200 : 201, {v: 1, name: params.name, kind, stored: exists ? 'exists' : 'created'})
+  const stored = exists ? 'exists' : 'created'
+  reply(req.response, exists ? 200 : 201, {v: 1, name: params.name, kind: envelope.kind, stored})
 }
 
 function handleRefs(req: Req, params: Params): void {
