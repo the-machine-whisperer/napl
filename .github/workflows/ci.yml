@@ -81,9 +81,9 @@ jobs:
       - name: V-03 clippy agent feature
         run: cargo clippy -p napl --all-targets --features agent --locked -- -D warnings
       - name: AMB-6 test landed proto features
-        run: cargo test --workspace --locked --no-fail-fast --features napl-bench/proto-linemap-bench,napl-redact/proto,napl-store/proto-linemap,napl-store/proto-merge,napl-store/proto-packs,napl/proto-anchor,napl/proto-hook,napl/proto-mcp,napl/proto-merge,napl/proto-packs,napl/proto-review
+        run: cargo test --workspace --locked --no-fail-fast --features napl-bench/proto-linemap-bench,napl-redact/proto,napl-store/proto-linemap,napl-store/proto-merge,napl-store/proto-packs,napl/proto-anchor,napl/proto-hook,napl/proto-mcp,napl/proto-merge,napl/proto-packs,napl/proto-review,napl/proto-sas
       - name: AMB-6 clippy landed proto features
-        run: cargo clippy --workspace --all-targets --locked --features napl-bench/proto-linemap-bench,napl-redact/proto,napl-store/proto-linemap,napl-store/proto-merge,napl-store/proto-packs,napl/proto-anchor,napl/proto-hook,napl/proto-mcp,napl/proto-merge,napl/proto-packs,napl/proto-review -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked --features napl-bench/proto-linemap-bench,napl-redact/proto,napl-store/proto-linemap,napl-store/proto-merge,napl-store/proto-packs,napl/proto-anchor,napl/proto-hook,napl/proto-mcp,napl/proto-merge,napl/proto-packs,napl/proto-review,napl/proto-sas -- -D warnings
       - name: V-06 serve test
         run: cargo test -p napl --test serve --locked
 
