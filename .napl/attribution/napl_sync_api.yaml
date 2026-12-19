@@ -1,0 +1,76 @@
+module: "napl_sync_api"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 45
+      - 45
+    file: "crates/napl-sync-api/src/auth.rs"
+    lines:
+      - 1
+      - 133
+    note: "open and token auth modes, SHA-256 bearer lookup, project-absent for another project's token, mint_token and token_hash"
+  - promptLines:
+      - 37
+      - 41
+    file: "crates/napl-sync-api/src/cas.rs"
+    lines:
+      - 1
+      - 397
+    note: "cas moves one ref in one transaction: project row lock, evaluation order, presence walk and closed, promised rules, draft rule, stale and fast-forward checks, the single-transaction write"
+  - promptLines:
+      - 31
+      - 33
+    file: "crates/napl-sync-api/src/db.rs"
+    lines:
+      - 1
+      - 552
+    note: "Db pool limits and timeouts, schema tables with the audit trigger, the single-statement queries, database failures reported as unavailable"
+  - promptLines:
+      - 19
+      - 23
+    file: "crates/napl-sync-api/src/envelope.rs"
+    lines:
+      - 1
+      - 378
+    note: "inspect judges an uploaded object in order, the kind allowlist, per-kind body parse, edges with roles and promisable flags, the I-07 decision shape"
+  - promptLines:
+      - 55
+      - 58
+    file: "crates/napl-sync-api/src/main.rs"
+    lines:
+      - 1
+      - 91
+    note: "the napl-sync-api binary: serve and provision, the SYNC_CAS environment variables, exit code 2 for usage or configuration errors"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-sync-api/src/refname.rs"
+    lines:
+      - 1
+      - 77
+    note: "parse_ref classifies a ref name: the branches, proposals and conflicts families and their character sets and length limits"
+  - promptLines:
+      - 27
+      - 27
+    file: "crates/napl-sync-api/src/s3.rs"
+    lines:
+      - 1
+      - 111
+    note: "ObjectStore bucket client: object_key layout, put_if_absent with If-None-Match star and precondition answers as Exists, get, unavailable otherwise"
+  - promptLines:
+      - 49
+      - 51
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 1
+      - 540
+    note: "the router and the routes: path parsing, request-id handling, body parsing, error answers, the object and ref and events routes with the long-poll feed"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-sync-api/src/wire.rs"
+    lines:
+      - 1
+      - 190
+    note: "SyncError and the status and outcome pairs, the request limits, is_hash and is_request_id"

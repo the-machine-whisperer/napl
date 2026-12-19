@@ -4,107 +4,107 @@ stale: false
 entries:
   - promptLines:
       - 10
-      - 408
+      - 416
     file: "crates/napl-store/src/store_hash.rs"
     lines:
       - 1
-      - 764
+      - 806
     note: "store_hash section, the typed versioned length-prefixed envelope, object naming, canonical JSON, and the read verifier with its inline tests"
   - promptLines:
-      - 409
-      - 1555
+      - 417
+      - 1563
     file: "crates/napl-store/src/store_objects/mod.rs"
     lines: whole
     note: "store_objects section, strict serde types for module-state, event, and snapshot, the enums, provenance, price table, and validation"
   - promptLines:
-      - 1556
-      - 2302
+      - 1564
+      - 2310
     file: "crates/napl-store/src/store_objects/tests.rs"
     lines: whole
     note: "store_objects fixtures the tests pin and test and code discipline, the pinned envelopes and provenance case discipline"
   - promptLines:
-      - 2303
-      - 2992
+      - 2311
+      - 3000
     file: "crates/napl-store/src/store_blocks/mod.rs"
     lines:
       - 1
       - 558
     note: "store_blocks section, the block-index object, two-level segmentation into regions atoms and sub-spans, the sentence splitter, and reconstruction"
   - promptLines:
-      - 2344
-      - 2346
+      - 2352
+      - 2354
     file: "crates/napl-store/src/hash.rs"
     lines:
       - 5
       - 10
     note: "the hash module exposes content_hash, the bare lowercase hexadecimal SHA-256 content digest over the UTF-8 bytes"
   - promptLines:
-      - 2993
-      - 3392
+      - 3001
+      - 3400
     file: "crates/napl-store/src/store_blocks/tests.rs"
     lines:
       - 1
       - 1173
     note: "store_blocks fixtures the tests pin and test and code discipline"
   - promptLines:
-      - 3393
-      - 4462
+      - 3401
+      - 4470
     file: "crates/napl-store/src/store_tree.rs"
     lines:
       - 1
       - 1471
     note: "store_tree section, git-style Merkle directory trees, entry kinds and mode constants, tree building and diffing, with its inline tests"
   - promptLines:
-      - 4463
-      - 5399
+      - 4471
+      - 5407
     file: "crates/napl-store/src/store_reduce/mod.rs"
     lines:
       - 1
       - 833
     note: "store_reduce section, the typed query layer over the content-addressed store and the object provider"
   - promptLines:
-      - 5400
-      - 5710
+      - 5408
+      - 5718
     file: "crates/napl-store/src/store_reduce/tests.rs"
     lines:
       - 1
       - 1111
     note: "store_reduce fixtures the tests pin and test and code discipline"
   - promptLines:
-      - 5711
-      - 6610
+      - 5719
+      - 6618
     file: "crates/napl-store/src/store_txn_core.rs"
     lines:
       - 1
       - 1114
     note: "store_txn_core section, markers locks recovery and install planning as a pure decision core, with its inline tests"
   - promptLines:
-      - 6611
-      - 7521
+      - 6619
+      - 7529
     file: "crates/napl-store/src/store_io/mod.rs"
     lines:
       - 1
       - 1516
     note: "store_io section, the on-disk object store, publication, HEAD, markers, and recovery"
   - promptLines:
-      - 7522
-      - 7982
+      - 7530
+      - 7990
     file: "crates/napl-store/src/store_io/tests.rs"
     lines:
       - 1
       - 1131
     note: "store_io fixtures the tests pin and test and code discipline"
   - promptLines:
-      - 7983
-      - 8541
+      - 7991
+      - 8549
     file: "crates/napl-store/src/store_diff/mod.rs"
     lines:
       - 1
       - 724
     note: "store_diff section, hierarchical prompt alignment, attribution ownership resolution, and the LLM bundle assembly and rendering"
   - promptLines:
-      - 8542
-      - 8907
+      - 8550
+      - 8915
     file: "crates/napl-store/src/store_diff/tests.rs"
     lines:
       - 1

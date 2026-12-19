@@ -16,6 +16,7 @@ tempfile = "3"
 proto-linemap = []
 proto-merge = []
 proto-packs = []
+proto-sync-kinds = []
 
 [lints]
 workspace = true
