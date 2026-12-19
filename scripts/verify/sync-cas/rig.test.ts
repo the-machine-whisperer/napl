@@ -7,7 +7,7 @@ import {join} from 'node:path'
 import process from 'node:process'
 import {fileURLToPath} from 'node:url'
 import {test} from 'node:test'
-import {crashSchedule} from './campaign.ts'
+import {crashSchedule, makePlan} from './campaign.ts'
 import {CRASH_KINDS, type CrashKind} from './kinds.ts'
 import {checkerCases, startFake} from './self-test.ts'
 import {makeRng, needObject, needStringArray, parseJson, percentile, readJsonl, sha256} from './util.ts'
@@ -44,6 +44,45 @@ test('the generator is deterministic for a seed and differs across seeds', () =>
   const draw = (rng: ReturnType<typeof makeRng>): number[] => [rng.int(0, 1000), rng.int(0, 1000), rng.int(0, 1000)]
   assert.deepEqual(draw(first), draw(second))
   assert.notDeepEqual(draw(makeRng(7)), draw(other))
+})
+
+test('a plan never repeats a proposals item at adjacent positions and keeps its length and items', () => {
+  const known = new Set(['branches/main', 'branches/dev', 'proposals/pr-1'])
+  let seeds = 0
+  let proposalItems = 0
+  let adjacentBranches = 0
+  let plans = 0
+  const lengths = new Set<number>()
+  for (let seed = 1; seed <= 2000; seed += 1) {
+    const rng = makeRng(seed)
+    const replay = makeRng(seed)
+    const counter = makeRng(seed)
+    for (let client = 0; client < 4; client += 1) {
+      const plan = makePlan(rng)
+      assert.deepEqual(plan, makePlan(replay))
+      plans += 1
+      lengths.add(plan.length)
+      for (let draw = 0; draw < 1 + plan.length; draw += 1) counter.next()
+      assert.ok(plan.length >= 1 && plan.length <= 5, `seed ${seed}: length ${plan.length}`)
+      for (const [index, item] of plan.entries()) {
+        assert.ok(known.has(item), `seed ${seed}: unknown item ${item}`)
+        if (item.startsWith('proposals/')) proposalItems += 1
+        if (index > 0 && item === plan[index - 1]) {
+          assert.ok(!item.startsWith('proposals/'), `seed ${seed}: ${item} twice in a row in ${plan.join(',')}`)
+          adjacentBranches += 1
+        }
+      }
+    }
+    assert.equal(rng.next(), counter.next(), `seed ${seed}: rng draws per plan changed`)
+    seeds += 1
+  }
+  assert.equal(seeds, 2000)
+  assert.equal(plans, 8000)
+  assert.deepEqual([...lengths].toSorted(), [1, 2, 3, 4, 5])
+  const meanProposals = proposalItems / plans
+  assert.ok(meanProposals > 0.75 && meanProposals < 0.9, `mean proposals items per plan ${meanProposals}`)
+  assert.ok(proposalItems > 0)
+  assert.ok(adjacentBranches > 0)
 })
 
 test('twenty cycles cover every crash kind and the quiet slot', () => {
