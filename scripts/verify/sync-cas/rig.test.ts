@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
+import {chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {createServer} from 'node:http'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -13,6 +13,7 @@ import {checkerCases, startFake} from './self-test.ts'
 import {makeRng, needObject, needStringArray, parseJson, percentile, readJsonl, sha256} from './util.ts'
 import {
   bridgeAvailable,
+  bridgeBin,
   casRef,
   decisionDefect,
   fixtures,
@@ -278,9 +279,12 @@ test('the fake refuses a proposal cas that omits or empties decisions and an exp
 
 const RUN_FILE = fileURLToPath(new URL('./run.ts', import.meta.url))
 
+const RIG_TIMEOUT_MS = 90000
+
 function runRig(args: string[], bridge: string): {status: number | null; last: Record<string, unknown>} {
   const env = {...process.env, NAPL_BENCH: bridge}
-  const run = spawnSync(process.execPath, ['--experimental-strip-types', RUN_FILE, ...args], {env, encoding: 'utf8'})
+  const command = ['--experimental-strip-types', RUN_FILE, ...args]
+  const run = spawnSync(process.execPath, command, {env, encoding: 'utf8', timeout: RIG_TIMEOUT_MS})
   const lines = run.stdout.trim().split('\n')
   return {status: run.status, last: needObject(parseJson(lines[lines.length - 1] ?? ''), 'summary')}
 }
@@ -305,6 +309,169 @@ test('a missing bridge is cannot-decide with exit 3 in the self-test and before 
     assert.equal(measuring.status, 3)
     assert.equal(measuring.last['status'], 'cannot-decide')
     assert.equal(measuring.last['reason'], 'tool-absent:napl-bench')
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
+function withBridge<T>(bridge: string, run: () => T): T {
+  const previous = process.env['NAPL_BENCH']
+  process.env['NAPL_BENCH'] = bridge
+  try {
+    return run()
+  } finally {
+    if (previous === undefined) delete process.env['NAPL_BENCH']
+    else process.env['NAPL_BENCH'] = previous
+  }
+}
+
+function writeExecutable(file: string, text: string): string {
+  writeFileSync(file, text)
+  chmodSync(file, 0o755)
+  return file
+}
+
+function writeBridge(dir: string, name: string, script: string): string {
+  return writeExecutable(join(dir, name), `#!/bin/sh\n${script}\n`)
+}
+
+const SLOW_MS = 30000
+
+function slowBridge(dir: string): string {
+  const source = [
+    `#!${process.execPath}`,
+    `import {spawnSync} from 'node:child_process'`,
+    `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${SLOW_MS})`,
+    `const run = spawnSync(${JSON.stringify(bridgeBin())}, process.argv.slice(2), {stdio: 'inherit'})`,
+    `process.exit(run.status ?? 1)`,
+    ``,
+  ].join('\n')
+  return writeExecutable(join(dir, 'slow.mjs'), source)
+}
+
+function passThrough(): string {
+  return `exec ${JSON.stringify(bridgeBin())} "$@"`
+}
+
+function bridgeAnswering(verb: string, answer: string): string {
+  return `case "$2" in\n  ${verb}) ${answer} ;;\n  *) ${passThrough()} ;;\nesac`
+}
+
+test('a bridge that answers fewer than four fixtures is unavailable', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sync-cas-fixtures-'))
+  try {
+    assert.equal(bridgeAvailable(), true)
+    const short = writeBridge(dir, 'short', bridgeAnswering('fixtures', `echo '["a","b","c"]'`))
+    assert.equal(
+      withBridge(short, () => bridgeAvailable()),
+      false,
+    )
+    const enough = writeBridge(dir, 'enough', bridgeAnswering('fixtures', `echo '["a","b","c","d"]'`))
+    assert.equal(
+      withBridge(enough, () => bridgeAvailable()),
+      true,
+    )
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
+test('a bridge that answers fixtures but fails frame or verify is cannot-decide with exit 3', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sync-cas-roundtrip-'))
+  try {
+    for (const verb of ['frame', 'verify']) {
+      const broken = writeBridge(dir, `no-${verb}`, bridgeAnswering(verb, 'exit 1'))
+      assert.equal(
+        withBridge(broken, () => bridgeAvailable()),
+        false,
+        `${verb} fails`,
+      )
+      const selfTest = runRig(['--self-test', '--work', join(dir, `w-${verb}`)], broken)
+      assert.equal(selfTest.status, 3, `${verb} self-test exit`)
+      assert.equal(selfTest.last['status'], 'cannot-decide')
+      assert.equal(selfTest.last['reason'], 'tool-absent:napl-bench')
+    }
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
+test('a hung bridge times out into cannot-decide with exit 3 and never hangs or passes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sync-cas-hang-'))
+  try {
+    const hung = slowBridge(dir)
+    assert.equal(
+      withBridge(hung, () => bridgeAvailable()),
+      false,
+    )
+    const selfTest = runRig(['--self-test', '--work', join(dir, 'w')], hung)
+    assert.equal(selfTest.status, 3)
+    assert.equal(selfTest.last['status'], 'cannot-decide')
+    assert.equal(selfTest.last['reason'], 'tool-absent:napl-bench')
+    const measuring = runRig(['--api', 'http://127.0.0.1:9', '--work', join(dir, 'm')], hung)
+    assert.equal(measuring.status, 3)
+    assert.equal(measuring.last['reason'], 'tool-absent:napl-bench')
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
+test('a bridge call that times out after the preflight throws instead of reading as an invalid object', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sync-cas-late-hang-'))
+  try {
+    const made = makeEnvelope('snapshot', {tx: 't', tag: 'late', parents: [], seq: 1})
+    const unseen = makeEnvelope('snapshot', {tx: 't', tag: 'late-unseen', parents: [], seq: 1})
+    const hung = slowBridge(dir)
+    withBridge(hung, () => {
+      assert.throws(() => makeEnvelope('snapshot', {tx: 't', tag: 'late-new', parents: [], seq: 1}), /bridge-absent/)
+      assert.throws(() => strictEnvelope(unseen.name, unseen.text), /bridge-absent/)
+    })
+    assert.notEqual(strictEnvelope(made.name, made.text), null)
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
+const PREFLIGHT_CALLS = 3
+const IGNORED_SIGTERM_SLEEP_S = 45
+const HUNG_CALL_BUDGET_MS = 25000
+
+function failsAfterPreflight(dir: string): {bridge: string; calls: string} {
+  const calls = join(dir, 'calls')
+  const script = [
+    `COUNT=${JSON.stringify(calls)}`,
+    `n=$(cat "$COUNT" 2>/dev/null || echo 0)`,
+    `n=$((n+1))`,
+    `echo "$n" > "$COUNT"`,
+    `if [ "$n" -gt ${PREFLIGHT_CALLS} ]; then exit 1; fi`,
+    passThrough(),
+  ].join('\n')
+  return {bridge: writeBridge(dir, 'late-fail', script), calls}
+}
+
+test('a bridge that passes the preflight and then fails turns a finished self-test into cannot-decide with exit 3', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sync-cas-lost-'))
+  try {
+    const {bridge, calls} = failsAfterPreflight(dir)
+    const selfTest = runRig(['--self-test', '--work', join(dir, 'w')], bridge)
+    assert.ok(Number(readFileSync(calls, 'utf8')) > PREFLIGHT_CALLS, 'the bridge was called after the preflight')
+    assert.equal(selfTest.status, 3)
+    assert.equal(selfTest.last['status'], 'cannot-decide')
+    assert.equal(selfTest.last['reason'], 'tool-absent:napl-bench')
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
+test('a bridge that ignores SIGTERM is killed at the timeout and reads as unavailable', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sync-cas-sigterm-'))
+  try {
+    const stubborn = writeBridge(dir, 'stubborn', `trap '' TERM\nexec sleep ${IGNORED_SIGTERM_SLEEP_S}`)
+    const started = Date.now()
+    const available = withBridge(stubborn, () => bridgeAvailable())
+    const elapsed = Date.now() - started
+    assert.equal(available, false)
+    assert.ok(elapsed < HUNG_CALL_BUDGET_MS, `the hung call took ${elapsed} ms`)
   } finally {
     rmSync(dir, {recursive: true, force: true})
   }
