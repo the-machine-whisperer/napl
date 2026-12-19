@@ -3,6 +3,7 @@ mod content;
 mod fsx;
 mod generate;
 mod git;
+mod linemap;
 mod model;
 mod objects;
 mod report;
