@@ -505,6 +505,8 @@ fn the_binaries_spawn_no_process_and_name_no_provider() {
         let clock_by_contract = file == "clock.rs"
             && path.parent().and_then(|dir| dir.file_name()) == Some(std::ffi::OsStr::new("event_store"));
         let env_by_contract = file == "hook.rs";
+        let environ_by_contract = file == "presence.rs"
+            && path.parent().and_then(|dir| dir.file_name()) == Some(std::ffi::OsStr::new("review_proto"));
         for forbidden in [
             "SystemTime::now",
             "Instant::now",
@@ -527,6 +529,32 @@ fn the_binaries_spawn_no_process_and_name_no_provider() {
                 process_spawn_spelling(&text),
                 None,
                 "{} spawns a process",
+                path.display()
+            );
+        }
+        if environ_by_contract {
+            assert_eq!(
+                proc_environ_reads(&text),
+                1,
+                "{} reads a process environment other than the one /proc/self/environ lookup the harness probe allows",
+                path.display()
+            );
+            assert!(
+                text.contains("std::fs::read(\"/proc/self/environ\")"),
+                "{} reads a process environment other than /proc/self/environ",
+                path.display()
+            );
+            assert_eq!(
+                declared_harness_markers(&text),
+                Some((HARNESS_MARKER_COUNT, HARNESS_MARKERS.map(str::to_string).to_vec())),
+                "{} changed the closed harness marker list the probe pins",
+                path.display()
+            );
+        } else {
+            assert_eq!(
+                proc_environ_reads(&text),
+                0,
+                "{} reads a process environment through /proc",
                 path.display()
             );
         }
@@ -558,6 +586,42 @@ fn the_binaries_spawn_no_process_and_name_no_provider() {
             assert_eq!(reads, 0, "{} reads the environment", path.display());
         }
     }
+}
+
+const HARNESS_MARKER_COUNT: usize = 11;
+
+const HARNESS_MARKERS: [&str; HARNESS_MARKER_COUNT] = [
+    "AI_AGENT",
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CODEX_MANAGED_BY_NPM",
+    "CODEX_SANDBOX",
+    "COPILOT_AGENT",
+    "CURSOR_AGENT",
+    "CURSOR_TRACE_ID",
+    "GITHUB_COPILOT_CLI",
+    "NAPL_HARNESS",
+    "OPENCODE",
+];
+
+fn proc_environ_reads(text: &str) -> usize {
+    if text.contains("/proc/") {
+        text.matches("/environ").count()
+    } else {
+        0
+    }
+}
+
+fn declared_harness_markers(text: &str) -> Option<(usize, Vec<String>)> {
+    let declaration = text.split("HARNESS_MARKERS: [&str; ").nth(1)?;
+    let (length, rest) = declaration.split_once("] = [")?;
+    let (body, _) = rest.split_once("];")?;
+    let entries = body
+        .split(',')
+        .map(|entry| entry.trim().trim_matches('"').to_string())
+        .filter(|entry| !entry.is_empty())
+        .collect();
+    Some((length.trim().parse().ok()?, entries))
 }
 
 /// Every spelling that reaches the one type able to spawn a child process.

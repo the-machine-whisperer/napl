@@ -24,7 +24,11 @@ fn run(ws: &Path, args: &[&str], stdin: Option<&str>) -> (i32, String, String) {
     {
         let mut sink = child.stdin.take().expect("stdin is piped");
         if let Some(text) = stdin {
-            sink.write_all(text.as_bytes()).expect("stdin writes");
+            match sink.write_all(text.as_bytes()) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
+                Err(error) => panic!("stdin writes: {error}"),
+            }
         }
     }
     let out = child.wait_with_output().expect("the binary runs to completion");
