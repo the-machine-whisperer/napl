@@ -179,13 +179,23 @@ function writeSpec(ctx: Ctx, info: ClientInfo, mode: 'cycle' | 'converge', cycle
   return file
 }
 
-function makePlan(rng: Rng): string[] {
-  const choices = [
-    {item: 'branches/main', weight: 4},
-    {item: 'branches/dev', weight: 2},
-    {item: 'proposals/pr-1', weight: 3},
-  ]
-  return Array.from({length: rng.int(1, 5)}, () => rng.weighted(choices))
+const PLAN_CHOICES = [
+  {item: 'branches/main', weight: 4},
+  {item: 'branches/dev', weight: 2},
+  {item: 'proposals/pr-1', weight: 3},
+]
+
+export function makePlan(rng: Rng): string[] {
+  const length = rng.int(1, 5)
+  const plan: string[] = []
+  for (let position = 0; position < length; position += 1) {
+    const previous = plan[position - 1]
+    const allowed = PLAN_CHOICES.filter(
+      (choice) => !(previous !== undefined && previous.startsWith('proposals/') && choice.item === previous),
+    )
+    plan.push(rng.weighted(allowed))
+  }
+  return plan
 }
 
 async function projectsReadable(ctx: Ctx): Promise<boolean> {

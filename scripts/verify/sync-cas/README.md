@@ -56,7 +56,7 @@ Scratch state (client checkouts, logs, specs) goes under `target/rigs/sync-cas`,
 ## What a cycle does
 
 1. Each of the 4 clients gets 1 to 5 transitions on `branches/main`, `branches/dev` or `proposals/pr-1` of its project.
-   Clients on the same project contend.
+   Clients on the same project contend. A plan never repeats the same `proposals/*` item at two adjacent positions.
 2. A branch transition is: pull (fast-forward or merge in git), write the snapshot object, `git commit`, upload the
    missing objects, CAS with `expected` set to the hosted head. A 409 pulls the objects, merges in git (the stand-in for
    `napl merge --repair-head`) and pushes again by fast-forward. A transition on `proposals/pr-1` retries once after a
