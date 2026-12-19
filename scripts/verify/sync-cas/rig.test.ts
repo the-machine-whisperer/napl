@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict'
+import {spawnSync} from 'node:child_process'
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {createServer} from 'node:http'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import process from 'node:process'
+import {fileURLToPath} from 'node:url'
 import {test} from 'node:test'
 import {crashSchedule} from './campaign.ts'
 import {CRASH_KINDS, type CrashKind} from './kinds.ts'
 import {checkerCases, startFake} from './self-test.ts'
 import {makeRng, needObject, needStringArray, parseJson, percentile, readJsonl, sha256} from './util.ts'
 import {
+  bridgeAvailable,
   casRef,
   decisionDefect,
   fixtures,
@@ -268,6 +272,40 @@ test('the fake refuses a proposal cas that omits or empties decisions and an exp
     assert.equal((await move('proposals/pr-1', proposal.name, [decision.name])).kind, 'ok')
   } finally {
     await fake.control.stop()
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
+const RUN_FILE = fileURLToPath(new URL('./run.ts', import.meta.url))
+
+function runRig(args: string[], bridge: string): {status: number | null; last: Record<string, unknown>} {
+  const env = {...process.env, NAPL_BENCH: bridge}
+  const run = spawnSync(process.execPath, ['--experimental-strip-types', RUN_FILE, ...args], {env, encoding: 'utf8'})
+  const lines = run.stdout.trim().split('\n')
+  return {status: run.status, last: needObject(parseJson(lines[lines.length - 1] ?? ''), 'summary')}
+}
+
+test('a missing bridge is cannot-decide with exit 3 in the self-test and before a measuring run', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sync-cas-nobridge-'))
+  const missing = join(dir, 'no-such-bench')
+  try {
+    const previous = process.env['NAPL_BENCH']
+    process.env['NAPL_BENCH'] = missing
+    try {
+      assert.equal(bridgeAvailable(), false)
+    } finally {
+      if (previous === undefined) delete process.env['NAPL_BENCH']
+      else process.env['NAPL_BENCH'] = previous
+    }
+    const selfTest = runRig(['--self-test', '--work', join(dir, 'w')], missing)
+    assert.equal(selfTest.status, 3)
+    assert.equal(selfTest.last['status'], 'cannot-decide')
+    assert.equal(selfTest.last['reason'], 'tool-absent:napl-bench')
+    const measuring = runRig(['--api', 'http://127.0.0.1:9', '--work', join(dir, 'm')], missing)
+    assert.equal(measuring.status, 3)
+    assert.equal(measuring.last['status'], 'cannot-decide')
+    assert.equal(measuring.last['reason'], 'tool-absent:napl-bench')
+  } finally {
     rmSync(dir, {recursive: true, force: true})
   }
 })

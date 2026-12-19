@@ -25,6 +25,7 @@ import {CRASH_KINDS, type CrashKind, type Invariant} from './kinds.ts'
 import {runSelfTest, SELF_TEST_CORRECT_CYCLES} from './self-test.ts'
 import {emit, type Status, type Summary} from './summary.ts'
 import {errorText, ensureDir, isRecord, log} from './util.ts'
+import {bridgeAvailable} from './wire.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 
@@ -196,6 +197,7 @@ function undecided(options: Options, reason: string): number {
 }
 
 async function selfTest(options: Options): Promise<number> {
+  if (!bridgeAvailable()) return undecided(options, 'tool-absent:napl-bench')
   ensureDir(options.work)
   const report = await runSelfTest({workDir: options.work, seed: options.seed, log})
   const thresholds = {
@@ -239,6 +241,7 @@ function needsApiCmd(options: Options): boolean {
 
 function preflight(options: Options): number | null {
   if (!gitAvailable()) return undecided(options, 'tool-absent:git')
+  if (!bridgeAvailable()) return undecided(options, 'tool-absent:napl-bench')
   if (!dockerAvailable()) return undecided(options, 'tool-absent:docker')
   if (!needsApiCmd(options)) return null
   process.stderr.write('the api crash needs --api-cmd so the rig can kill -9 and restart the API\n')

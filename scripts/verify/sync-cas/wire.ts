@@ -82,6 +82,7 @@ export function statusOf(outcome: CasOutcome): number {
 
 const BRIDGE_DEFAULT = fileURLToPath(new URL('../../../target/release/napl-bench', import.meta.url))
 const BRIDGE_MAX_BYTES = 64 * 1024 * 1024
+const FIXTURE_OBJECTS = 4
 const LABEL_SEPARATOR = '|'
 const NO_TX = 'none'
 const DECISION_TIME = '2026-12-19T00:00:00Z'
@@ -93,6 +94,11 @@ function runBridge(args: string[], input: string): Result<string> {
   const run = spawnSync(bin, ['envelope', ...args], {input, encoding: 'utf8', maxBuffer: BRIDGE_MAX_BYTES})
   if (run.error !== undefined) return {ok: false, error: `bridge-absent: ${bin}: ${errorText(run.error)}`}
   return run.status === 0 ? {ok: true, value: run.stdout} : {ok: false, error: `bridge: ${run.stderr.trim()}`}
+}
+
+export function bridgeAvailable(): boolean {
+  const answered = runBridge(['fixtures'], '')
+  return answered.ok && (asStringArray(parseJson(answered.value)) ?? []).length >= FIXTURE_OBJECTS
 }
 
 function needBridge(result: Result<string>): string {
