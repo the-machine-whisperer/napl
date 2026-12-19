@@ -1,4 +1,5 @@
 use super::args::{Config, Mode};
+use super::linemap;
 use super::session::{Generated, Row, Session};
 use super::stats::{default_window, median, pack_bound, percentile, window_ratio, write_bound};
 use crate::summary::{Status, Summary, Sut};
@@ -169,7 +170,7 @@ fn session_metrics(metrics: &mut Map<String, Value>, config: &Config, session: &
     }
     let written = column(&session.rows, |row| row.bytes_written as f64);
     let fresh = column(&session.rows, |row| row.new_object_bytes as f64);
-    let growth = column(&session.rows, |row| row.growth_bytes as f64);
+    let growth = growth_column(&session.rows);
     metrics.insert(
         "bytes_written_p95".to_string(),
         round(percentile(&written, 95.0).unwrap_or(0.0)),
@@ -225,6 +226,20 @@ fn session_metrics(metrics: &mut Map<String, Value>, config: &Config, session: &
     metrics.insert("wall_seconds".to_string(), round(session.wall_seconds));
 }
 
+fn growth_column(rows: &[Row]) -> Vec<f64> {
+    column(rows, |row| {
+        row.growth_bytes as f64 + row.linemap.bytes as f64
+    })
+}
+
+fn fresh_bytes(session: &Session) -> u64 {
+    session
+        .rows
+        .iter()
+        .map(|row| row.new_object_bytes + row.linemap.bytes)
+        .sum()
+}
+
 fn write_violations(rows: &[Row]) -> usize {
     rows.iter()
         .filter(|row| row.bytes_written > write_bound(row.new_object_bytes))
@@ -255,6 +270,14 @@ fn judge_shared(verdict: &mut Verdict, session: &Session) {
         verdict
             .missed
             .push(format!("{} q document differences", q_diffs(session)));
+    }
+    for check in &session.checks {
+        if check.linemap_on_disk != check.linemap_present {
+            verdict.missed.push(format!(
+                "fsck at step {} found {} line-map objects on disk where the ledger holds {}",
+                check.step, check.linemap_on_disk, check.linemap_present
+            ));
+        }
     }
 }
 
@@ -287,7 +310,7 @@ fn judge_store(
             session.rows.len()
         ));
     }
-    let growth = column(&session.rows, |row| row.growth_bytes as f64);
+    let growth = growth_column(&session.rows);
     let growth_p95 = percentile(&growth, 95.0).unwrap_or(0.0);
     if growth_p95 > GROWTH_P95_MAX_BYTES as f64 {
         verdict.missed.push(format!(
@@ -323,7 +346,7 @@ fn judge_history(verdict: &mut Verdict, session: &Session) {
         .finish
         .size_pack_bytes
         .saturating_sub(git.base.size_pack_bytes);
-    let fresh: u64 = session.rows.iter().map(|row| row.new_object_bytes).sum();
+    let fresh = fresh_bytes(session);
     if delta > GIT_BYTES_MAX {
         verdict.missed.push(format!(
             "B-13 size-pack grew {delta} bytes, above {GIT_BYTES_MAX}"
@@ -359,7 +382,7 @@ fn history_metrics(metrics: &mut Map<String, Value>, session: &Session) {
         .finish
         .size_pack_bytes
         .saturating_sub(git.base.size_pack_bytes);
-    let fresh: u64 = session.rows.iter().map(|row| row.new_object_bytes).sum();
+    let fresh = fresh_bytes(session);
     metrics.insert("gc_runs".to_string(), json!(git.gc_runs));
     metrics.insert("new_object_bytes_total".to_string(), json!(fresh));
     metrics.insert(
@@ -416,6 +439,7 @@ pub fn summarize(config: &Config, bin: &Path, session: &Session) -> Summary {
     generated_metrics(&mut metrics, config, &session.generated);
     session_metrics(&mut metrics, config, session);
     schedule_metrics(&mut metrics, session);
+    linemap::metrics(&mut metrics, session);
     let mut verdict = Verdict {
         missed: Vec::new(),
         undecided: Vec::new(),
@@ -485,6 +509,7 @@ mod tests {
             tracked_bytes: 1000,
             packs: 1,
             objects: 10,
+            linemap: linemap::Written::default(),
         }
     }
 
@@ -508,6 +533,8 @@ mod tests {
             fsck_failures: fsck,
             packs_after_gc: packs,
             q_sha256: "dd".repeat(32),
+            linemap_present: 0,
+            linemap_on_disk: 0,
         }
     }
 
@@ -532,6 +559,7 @@ mod tests {
             incomplete: None,
             wall_seconds: 12.0,
             run_dir: PathBuf::from("run"),
+            linemap: linemap::Totals::default(),
         }
     }
 
@@ -655,6 +683,77 @@ mod tests {
         );
     }
 
+    fn mapped(rows: Vec<Row>, bytes: u64) -> Vec<Row> {
+        rows.into_iter()
+            .map(|mut row| {
+                row.linemap = linemap::Written {
+                    objects: 1,
+                    bytes,
+                    lines: 100,
+                };
+                row
+            })
+            .collect()
+    }
+
+    #[test]
+    fn line_map_bytes_count_toward_in_tree_growth_so_a_run_just_under_32_kib_can_miss_b04() {
+        let config = config(Mode::Store, "");
+        let rows = || {
+            (1..=100)
+                .map(|step| row(step, 100.0, 2000, 1500, 31_000))
+                .collect::<Vec<Row>>()
+        };
+        let bare = summarize(
+            &config,
+            Path::new("napl"),
+            &session(rows(), vec![check(100, 0, 0, Some(1))]),
+        );
+        assert_eq!(bare.status, Status::Pass);
+        let with_maps = summarize(
+            &config,
+            Path::new("napl"),
+            &session(mapped(rows(), 2000), vec![check(100, 0, 0, Some(1))]),
+        );
+        assert_eq!(with_maps.status, Status::Fail);
+        assert!(with_maps
+            .reason
+            .unwrap()
+            .contains("B-04 in-tree growth p95 33000 bytes"));
+    }
+
+    #[test]
+    fn line_map_bytes_join_the_new_object_bytes_the_git_growth_factor_divides_by() {
+        let config = config(Mode::History, "--amendments 50");
+        let rows = |bytes| {
+            mapped(
+                (1..=50)
+                    .map(|step| row(step, 100.0, 2000, 10_000, 1500))
+                    .collect::<Vec<Row>>(),
+                bytes,
+            )
+        };
+        let bare = summarize(
+            &config,
+            Path::new("napl"),
+            &with_git(session(rows(0), vec![check(50, 0, 0, None)]), 100, 1300),
+        );
+        let with_maps = summarize(
+            &config,
+            Path::new("napl"),
+            &with_git(session(rows(2000), vec![check(50, 0, 0, None)]), 100, 1300),
+        );
+        assert_eq!(line_of(&bare)["metrics"]["new_object_bytes_total"], 500_000);
+        assert_eq!(
+            line_of(&with_maps)["metrics"]["new_object_bytes_total"],
+            600_000
+        );
+        assert!(
+            line_of(&with_maps)["metrics"]["git_growth_factor"].as_f64()
+                < line_of(&bare)["metrics"]["git_growth_factor"].as_f64()
+        );
+    }
+
     #[test]
     fn an_fsck_failure_or_a_q_difference_is_a_failure_in_either_mode() {
         let store = summarize(
@@ -668,6 +767,35 @@ mod tests {
             reason.contains("fsck reported 2 failures")
                 && reason.contains("1 q document differences")
         );
+    }
+
+    #[test]
+    fn an_fsck_that_read_fewer_line_maps_than_the_ledger_holds_fails_the_run() {
+        let mut starved = check(100, 0, 0, Some(1));
+        starved.linemap_present = 37;
+        starved.linemap_on_disk = 0;
+        let summary = summarize(
+            &config(Mode::Store, ""),
+            Path::new("napl"),
+            &session(flat_rows(100, 100.0), vec![starved]),
+        );
+        assert_eq!(summary.status, Status::Fail);
+        assert!(summary
+            .reason
+            .unwrap()
+            .contains("fsck at step 100 found 0 line-map objects on disk where the ledger holds 37"));
+        let mut matched = check(100, 0, 0, Some(1));
+        matched.linemap_present = 37;
+        matched.linemap_on_disk = 37;
+        let steady = summarize(
+            &config(Mode::Store, ""),
+            Path::new("napl"),
+            &session(flat_rows(100, 100.0), vec![matched]),
+        );
+        assert!(!steady
+            .reason
+            .unwrap_or_default()
+            .contains("line-map objects on disk"));
     }
 
     #[test]

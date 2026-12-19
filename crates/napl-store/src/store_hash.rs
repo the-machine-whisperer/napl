@@ -27,6 +27,8 @@ pub enum ObjectKind {
     Receipt,
     Surface,
     TargetDef,
+    #[cfg(feature = "proto-linemap")]
+    LineMap,
 }
 
 impl ObjectKind {
@@ -43,6 +45,8 @@ impl ObjectKind {
             ObjectKind::Receipt => "receipt",
             ObjectKind::Surface => "surface",
             ObjectKind::TargetDef => "target-def",
+            #[cfg(feature = "proto-linemap")]
+            ObjectKind::LineMap => "line-map",
         }
     }
 
@@ -59,6 +63,8 @@ impl ObjectKind {
             "receipt" => Some(ObjectKind::Receipt),
             "surface" => Some(ObjectKind::Surface),
             "target-def" => Some(ObjectKind::TargetDef),
+            #[cfg(feature = "proto-linemap")]
+            "line-map" => Some(ObjectKind::LineMap),
             _ => None,
         }
     }
@@ -171,7 +177,7 @@ pub fn verify_object(name: &str, bytes: &[u8]) -> Result<VerifiedObject, VerifyE
         return Err(VerifyError::HashMismatch);
     }
 
-    if kind != ObjectKind::Blob {
+    if carries_json(kind) {
         let value: Value =
             serde_json::from_slice(payload).map_err(|_| VerifyError::NonCanonicalJson)?;
         if canonical_json(&value) != payload {
@@ -183,6 +189,16 @@ pub fn verify_object(name: &str, bytes: &[u8]) -> Result<VerifiedObject, VerifyE
         kind,
         payload: payload.to_vec(),
     })
+}
+
+#[cfg(feature = "proto-linemap")]
+fn carries_json(kind: ObjectKind) -> bool {
+    !matches!(kind, ObjectKind::Blob | ObjectKind::LineMap)
+}
+
+#[cfg(not(feature = "proto-linemap"))]
+fn carries_json(kind: ObjectKind) -> bool {
+    kind != ObjectKind::Blob
 }
 
 fn hex_digest(bytes: &[u8]) -> String {
@@ -255,6 +271,34 @@ mod tests {
             assert_eq!(ObjectKind::from_wire(token), Some(kind));
             assert!(!token.contains(' '));
         }
+    }
+
+    #[cfg(feature = "proto-linemap")]
+    #[test]
+    fn the_line_map_kind_round_trips_and_its_binary_payload_verifies() {
+        assert_eq!(ObjectKind::LineMap.as_wire(), "line-map");
+        assert_eq!(ObjectKind::from_wire("line-map"), Some(ObjectKind::LineMap));
+        assert_eq!(
+            ObjectKind::from_wire(ObjectKind::LineMap.as_wire()),
+            Some(ObjectKind::LineMap)
+        );
+        let payload: Vec<u8> = vec![3, 0xff, 0x00, 0x7b, 0x0a, 0x80];
+        let bytes = envelope_bytes(ObjectKind::LineMap, &payload);
+        assert_eq!(&bytes[..22], b"napl-store line-map v1");
+        let name = object_name(ObjectKind::LineMap, &payload);
+        assert_eq!(
+            verify_object(&name, &bytes),
+            Ok(VerifiedObject {
+                kind: ObjectKind::LineMap,
+                payload
+            })
+        );
+    }
+
+    #[cfg(not(feature = "proto-linemap"))]
+    #[test]
+    fn the_line_map_token_is_unknown_on_the_default_build() {
+        assert_eq!(ObjectKind::from_wire("line-map"), None);
     }
 
     #[test]
