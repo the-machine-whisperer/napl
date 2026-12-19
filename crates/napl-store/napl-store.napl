@@ -1438,7 +1438,8 @@ Expose a public struct `Snapshot` (deriving `Debug`, `Clone`, `PartialEq`, `Eq`,
 `#[serde(deny_unknown_fields)]`), a commit. Public fields:
 
 - `parents: Vec<String>`, serde field name `parents`. One parent, or two at a
-  merge. Always present.
+  merge. Always present. In a build with the cargo feature `proto-merge` a
+  root snapshot carries none, so the count is zero, one or two.
 - `seq: u64`, serde field name `seq`. The sequence number, equal to the committed
   ordinal. It is a `u64`.
 - `root: std::collections::BTreeMap<String, RootEntry>`, serde field name `root`.
@@ -1462,6 +1463,9 @@ StoreObjectError>`: deserialize into a `Snapshot`, returning
 semantic checks, returning the first failure:
 
 - `parents` must have length 1 or 2, else `StoreObjectError::InvalidParentCount`.
+  Under the cargo feature `proto-merge` the lower bound is 0, held in a private
+  constant chosen by the feature, so a root snapshot with no parents validates;
+  three or more parents still fail.
 - Every parent hash, and every root entry's `moduleState` and `eventHead`, must be
   a well-formed object name (sixty-four lowercase hex), else
   `StoreObjectError::MalformedHash`.
@@ -1476,8 +1480,14 @@ expect: { error: Malformed }
 
 ::: test
 name: a snapshot with zero parents is rejected
-given: { json: "the SNAP object with parents set to []" }
+given: { json: "the SNAP object with parents set to []", feature: "not proto-merge" }
 expect: { error: InvalidParentCount }
+:::
+
+::: test
+name: under proto-merge a snapshot with zero or two parents validates
+given: { json: "the SNAP object with parents set to [] and then to [H6, H7]", feature: proto-merge }
+expect: { accepts: true }
 :::
 
 ::: test

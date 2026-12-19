@@ -1150,6 +1150,18 @@ pub fn fsck_store(workspace: &Path) -> Result<(bool, Value)> {
     findings.extend(disk::verify_packs(&store)?.into_iter().map(pack_finding));
     findings.sort();
     findings.dedup();
+    #[cfg(feature = "proto-merge")]
+    {
+        let head = crate::maintenance::head_findings(&store)?;
+        let mut report = fsck_json(&findings);
+        let healthy = findings.is_empty() && head.is_empty();
+        if let Some(entries) = report["findings"].as_array_mut() {
+            entries.extend(head);
+        }
+        report["healthy"] = json!(healthy);
+        Ok((healthy, report))
+    }
+    #[cfg(not(feature = "proto-merge"))]
     Ok((findings.is_empty(), fsck_json(&findings)))
 }
 

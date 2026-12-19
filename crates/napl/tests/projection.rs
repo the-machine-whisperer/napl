@@ -101,6 +101,7 @@ fn the_napl_crates_installed_lib_equals_its_derivation() {
             "hook".to_string(),
             "init".to_string(),
             "mcp_proto".to_string(),
+            "merge".to_string(),
             "query".to_string(),
             "reanchor".to_string(),
             "review_proto".to_string(),
