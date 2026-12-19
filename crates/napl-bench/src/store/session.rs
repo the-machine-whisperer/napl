@@ -1,6 +1,7 @@
 use super::args::{Config, Mode};
 use super::fsx::{self, Tree};
 use super::git::{Counts, Git};
+use super::linemap::{self, Ledger};
 use super::objects;
 use super::runner::{Napl, Outcome};
 use super::script::Script;
@@ -27,6 +28,7 @@ pub struct Row {
     pub tracked_bytes: u64,
     pub packs: usize,
     pub objects: usize,
+    pub linemap: linemap::Written,
 }
 
 pub struct Check {
@@ -35,6 +37,10 @@ pub struct Check {
     pub fsck_failures: usize,
     pub packs_after_gc: Option<usize>,
     pub q_sha256: String,
+    #[cfg_attr(not(feature = "proto-linemap-bench"), allow(dead_code))]
+    pub linemap_present: usize,
+    #[cfg_attr(not(feature = "proto-linemap-bench"), allow(dead_code))]
+    pub linemap_on_disk: usize,
 }
 
 pub struct GcSchedule {
@@ -76,6 +82,8 @@ pub struct Session {
     pub incomplete: Option<String>,
     pub wall_seconds: f64,
     pub run_dir: PathBuf,
+    #[cfg_attr(not(feature = "proto-linemap-bench"), allow(dead_code))]
+    pub linemap: linemap::Totals,
 }
 
 fn progress(message: &str) {
@@ -209,6 +217,7 @@ struct Context<'a> {
     napl_dir: PathBuf,
     git: Option<Git>,
     last: usize,
+    ledger: Ledger,
 }
 
 impl Context<'_> {
@@ -239,9 +248,15 @@ impl Context<'_> {
                 git.commit_napl(u64::try_from(step).unwrap_or(0), &format!("gc-{step}"))?;
             }
         }
-        let failures = fsck_failures(&self.napl)?;
+        let restored = self.ledger.materialize()?;
+        let linemap_present = restored.present;
+        if linemap_present > 0 {
+            q_diffs += usize::from(q_digest(&self.napl)? != first);
+        }
+        let (failures, linemap_on_disk) = self.fsck_after_scan()?;
+        self.ledger.withdraw(restored)?;
         progress(&format!(
-            "checkpoint step {step}: q diffs {q_diffs}, fsck failures {failures}, packs after gc {packs_after_gc:?}"
+            "checkpoint step {step}: q diffs {q_diffs}, fsck failures {failures}, line maps held {linemap_present}, line maps on disk at fsck {linemap_on_disk}, packs after gc {packs_after_gc:?}"
         ));
         Ok(Check {
             step,
@@ -249,7 +264,14 @@ impl Context<'_> {
             fsck_failures: failures,
             packs_after_gc,
             q_sha256: first,
+            linemap_present,
+            linemap_on_disk,
         })
+    }
+
+    fn fsck_after_scan(&self) -> Result<(usize, usize), String> {
+        let on_disk = self.ledger.on_disk()?;
+        Ok((fsck_failures(&self.napl)?, on_disk))
     }
 }
 
@@ -257,10 +279,14 @@ fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
+fn series_header() -> String {
+    format!("{SERIES_HEADER}{}", linemap::HEADER_TAIL)
+}
+
 fn write_row(file: &mut File, row: &Row) -> Result<(), String> {
     writeln!(
         file,
-        "{},{},{},{:.3},{:.3},{},{},{},{},{},{},{},{},{}",
+        "{},{},{},{:.3},{:.3},{},{},{},{},{},{},{},{},{}{}",
         row.step,
         row.module,
         row.kind,
@@ -275,7 +301,8 @@ fn write_row(file: &mut File, row: &Row) -> Result<(), String> {
         row.growth_bytes,
         row.tracked_bytes,
         row.packs,
-        row.objects
+        row.objects,
+        linemap::columns(&row.linemap)
     )
     .and_then(|()| file.flush())
     .map_err(|error| format!("cannot write the series file: {error}"))
@@ -306,6 +333,7 @@ pub fn run(config: &Config, bin: &Path) -> Result<Session, String> {
             None
         },
         last: config.steps,
+        ledger: Ledger::new(&ws.join(".napl").join("store")),
     };
     fs::create_dir_all(ws.join(".napl"))
         .map_err(|error| format!("cannot create the .napl marker: {error}"))?;
@@ -331,7 +359,7 @@ pub fn run(config: &Config, bin: &Path) -> Result<Session, String> {
     let series = dir.join("series.csv");
     let mut series_file =
         File::create(&series).map_err(|error| format!("cannot create the series file: {error}"))?;
-    writeln!(series_file, "{SERIES_HEADER}").map_err(|error| error.to_string())?;
+    writeln!(series_file, "{}", series_header()).map_err(|error| error.to_string())?;
 
     let populate_started = Instant::now();
     for name in script.module_names() {
@@ -377,6 +405,7 @@ pub fn run(config: &Config, bin: &Path) -> Result<Session, String> {
     let mut incomplete = None;
     let mut stamps = fsx::stamps(&context.napl_dir).map_err(|error| error.to_string())?;
     let populate_store_bytes = fsx::tracked_bytes(&stamps);
+    let populate_linemap = context.ledger.record(&initial)?;
     while let Some(amendment) = script.advance() {
         if config
             .max_seconds
@@ -416,6 +445,7 @@ pub fn run(config: &Config, bin: &Path) -> Result<Session, String> {
         let after_stamps = fsx::stamps(&context.napl_dir).map_err(|error| error.to_string())?;
         let changed = fsx::changed_bytes(&stamps, &after_stamps);
         let tracked_after = fsx::tracked_bytes(&after_stamps);
+        let linemap = context.ledger.record(&amendment.files)?;
         let polled = commit.wchar.unwrap_or(0);
         let (bytes_written, bytes_source) = if polled >= changed {
             (polled, "proc-io-wchar")
@@ -438,6 +468,7 @@ pub fn run(config: &Config, bin: &Path) -> Result<Session, String> {
             tracked_bytes: tracked_after,
             packs: objects::pack_count(&context.store)?,
             objects: after_sizes.len(),
+            linemap,
         };
         write_row(&mut series_file, &row)?;
         progress(&format!(
@@ -499,6 +530,7 @@ pub fn run(config: &Config, bin: &Path) -> Result<Session, String> {
         incomplete,
         wall_seconds: started.elapsed().as_secs_f64(),
         run_dir: dir,
+        linemap: context.ledger.totals(populate_linemap),
     })
 }
 
@@ -581,18 +613,20 @@ mod tests {
             tracked_bytes: 7,
             packs: 8,
             objects: 9,
+            linemap: linemap::Written::default(),
         };
         let path = fsx::rigs_root().join(format!("unit-series-{}.csv", std::process::id()));
         fs::create_dir_all(fsx::rigs_root()).unwrap();
         let mut file = File::create(&path).unwrap();
         write_row(&mut file, &row).unwrap();
         let text = fs::read_to_string(&path).unwrap();
+        let tail = linemap::columns(&row.linemap);
         assert_eq!(
             text,
-            "1,m000,extend,1.500,2.500,2300,3,proc-io-wchar,4,5,-6,7,8,9\n"
+            format!("1,m000,extend,1.500,2.500,2300,3,proc-io-wchar,4,5,-6,7,8,9{tail}\n")
         );
         assert_eq!(
-            SERIES_HEADER.split(',').count(),
+            series_header().split(',').count(),
             text.trim_end().split(',').count()
         );
         fs::remove_file(&path).unwrap();
@@ -607,6 +641,7 @@ mod tests {
             napl_dir: PathBuf::new(),
             git: None,
             last: config.steps,
+            ledger: Ledger::new(Path::new(".")),
         }
     }
 
@@ -641,5 +676,60 @@ mod tests {
         let on_never = context(&never);
         assert!(!on_never.gc_due(100));
         assert!(on_never.checkpoint_due(250));
+    }
+
+    #[cfg(all(unix, feature = "proto-linemap-bench"))]
+    const SWEEPING_SUT: &str = r#"#!/bin/sh
+objects=.napl/store/objects
+case "$1" in
+  gc) find "$objects" -type f -delete 2>/dev/null; printf '{}' ;;
+  fsck)
+    hits=$(grep -rl 'napl-store line-map' "$objects" 2>/dev/null | wc -l)
+    if [ "$hits" -gt 0 ]; then printf '{"findings":[{"kind":"line-map-read"}]}'; exit 1; fi
+    printf '{"findings":[]}' ;;
+  *) printf '{"ok":true}' ;;
+esac
+"#;
+
+    #[cfg(all(unix, feature = "proto-linemap-bench"))]
+    #[test]
+    fn a_checkpoint_runs_fsck_only_after_the_swept_line_maps_are_back_on_disk() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = fsx::rigs_root().join(format!("unit-checkpoint-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let ws = dir.join("ws");
+        fs::create_dir_all(ws.join(".napl").join("store")).unwrap();
+        let sut = dir.join("sweeping-sut.sh");
+        fs::write(&sut, SWEEPING_SUT).unwrap();
+        fs::set_permissions(&sut, fs::Permissions::from_mode(0o755)).unwrap();
+        let settings = config("--transitions 5", Mode::Store);
+        let store = ws.join(".napl").join("store");
+        let mut context = Context {
+            config: &settings,
+            gc_every: None,
+            napl: Napl::new(&sut, &ws, Duration::from_secs(30)),
+            store: store.clone(),
+            napl_dir: ws.join(".napl"),
+            git: None,
+            last: settings.steps,
+            ledger: Ledger::new(&store),
+        };
+        let mut tree = Tree::new();
+        for module in 0..3 {
+            let source: String = (0..12)
+                .map(|line| format!("pub const C_{module}_{line}: u32 = {line};\n"))
+                .collect();
+            tree.insert(format!("ws/m00{module}/src/m00{module}.rs"), source.into_bytes());
+        }
+        context.ledger.record(&tree).unwrap();
+        assert_eq!(context.ledger.on_disk().unwrap(), 3);
+        let mut gc_runs = 0;
+        let check = context.checkpoint(5, true, &mut gc_runs).unwrap();
+        assert_eq!(gc_runs, 1);
+        assert_eq!(check.linemap_present, 3);
+        assert_eq!(check.linemap_on_disk, 3);
+        assert!(check.fsck_failures >= 1);
+        assert_eq!(context.ledger.on_disk().unwrap(), 0);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

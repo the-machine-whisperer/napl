@@ -74,6 +74,12 @@ purpose. A wire token never contains a space; it may contain a hyphen
 Only `Blob` carries raw payload bytes. Every other kind carries a canonical JSON
 payload (see below); this distinction is what the read verifier enforces.
 
+In a build with the cargo feature `proto-linemap`, `ObjectKind` also has the
+variant `LineMap`, whose wire token is `line-map`: `from_wire` yields
+`Some(ObjectKind::LineMap)` for that token only in that build, and `None` in the
+default build. A `line-map` payload is raw bytes like a `Blob` payload, so the
+read verifier does not require canonical JSON of it.
+
 ## The envelope
 
 An object's bytes are its full envelope, never bare payload. The envelope is the
