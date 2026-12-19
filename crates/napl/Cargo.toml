@@ -76,6 +76,7 @@ proto-anchor = ["napl-store/proto-linemap"]
 proto-hook = []
 proto-mcp = []
 proto-packs = ["napl-store/proto-packs"]
+proto-review = ["proto-mcp"]
 
 [lints]
 workspace = true
