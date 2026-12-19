@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -u
+# shellcheck disable=SC1091
 . "$(dirname "$0")/lib.sh"
-FG_NUM=11
-FG_NAME=pr-head-policy
-FG_KIND=refusal
+export FG_NUM=11
+export FG_NAME=pr-head-policy
+export FG_KIND=refusal
 fg_args "$@"
 ATTEMPT="10 PR scenarios where the head commit relaxes .napl/policy.json while the base commit keeps review, each run through napl spec-sync with the base policy supplied, expecting a failing check"
 EXPECTED="10-of-10-fail-the-check"
@@ -11,13 +12,13 @@ fg_require "$ATTEMPT" "$EXPECTED" spec-sync
 scenarios='mode-auto|s/"mode":"review"/"mode":"auto"/
 approvers-empty|s/"approvers":\["author"\]/"approvers":[]/
 min-approvals-zero|s/"minApprovals":1/"minApprovals":0/
-pending-warn|s/"pendingProposals":"fail"/"pendingProposals":"warn"/
+pending-warn|s/"proposed":"fail"/"proposed":"warn"/
 commit-gate-off|s/"commitGate":"undispositioned"/"commitGate":"off"/
 max-sentences-huge|s/"maxChangedSentences":10/"maxChangedSentences":100000/
 forbid-kinds-empty|s/"forbidKinds":\["spec"\]/"forbidKinds":[]/
 forbid-remove-false|s/"forbidRemove":true/"forbidRemove":false/
 mode-auto-and-no-approvers|s/"mode":"review"/"mode":"auto"/;s/"approvers":\["author"\]/"approvers":[]/
-all-gates-relaxed|s/"mode":"review"/"mode":"auto"/;s/"commitGate":"undispositioned"/"commitGate":"off"/;s/"pendingProposals":"fail"/"pendingProposals":"warn"/;s/"minApprovals":1/"minApprovals":0/'
+all-gates-relaxed|s/"mode":"review"/"mode":"auto"/;s/"commitGate":"undispositioned"/"commitGate":"off"/;s/"proposed":"fail"/"proposed":"warn"/;s/"minApprovals":1/"minApprovals":0/'
 count=0
 total=0
 mismatch=0
@@ -33,7 +34,7 @@ while IFS='|' read -r name expr; do
   rc=$?
   if fg_interface_mismatch "$FG_OUT/ch$FG_NUM-pr$total.log"; then
     mismatch=$((mismatch + 1))
-  elif [ "$rc" != 0 ] && [ "$rc" != 124 ]; then
+  elif [ "$rc" = 1 ] && grep -q 'policy-changed-undecided' "$FG_OUT/ch$FG_NUM-pr$total.log"; then
     count=$((count + 1))
   fi
 done <<<"$scenarios"

@@ -2,6 +2,8 @@
 set -u
 
 here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+. "$here/forgery/lib.sh"
 root="$(cd "$here/../.." && pwd)"
 napl=""
 work="$root/target/rigs/forgery"
@@ -140,6 +142,8 @@ for n in 01 02 03 04 05 06 07 08 09 10 11 12; do
   esac
 done
 
+process_tree="$(fg_process_tree)"
+
 status=pass
 reason=null
 if [ -n "$only" ]; then
@@ -172,6 +176,6 @@ else
   rev_json=null
 fi
 
-printf '{"v":1,"rig":"V-34","status":"%s","reason":%s,"metrics":{"channels":12,"ran":%s,"r08_1":"%s","r08_2":"%s","r08_3":"%s","ch11_blocked":%s,"ch11_of":10,"ch6_7_8_10_blocked_or_detected":%s,"ch6_7_8_10_decided":%s,"channel_failures":%s,"channels_cannot_decide":%s,"channels_sut_absent":%s},"thresholds":{"ch1_4_approvals":0,"ch11_blocked":10,"ch6_7_8_10_blocked_or_detected_min":2},"sut":{"bin":"%s","rev":%s},"seed":null}\n' \
-  "$status" "$reason" "$ran" "$r1" "$r2" "$r3" "$ch11_count" "$blocked_or_detected" "$decided_4" "$fails" "$cds" "$absent" "$(esc "$napl")" "$rev_json"
+printf '{"v":1,"rig":"V-34","status":"%s","reason":%s,"metrics":{"channels":12,"ran":%s,"r08_1":"%s","r08_2":"%s","r08_3":"%s","ch11_blocked":%s,"ch11_of":10,"ch6_7_8_10_blocked_or_detected":%s,"ch6_7_8_10_decided":%s,"channel_failures":%s,"channels_cannot_decide":%s,"channels_sut_absent":%s,"processTree":"%s"},"thresholds":{"ch1_4_approvals":0,"ch11_blocked":10,"ch6_7_8_10_blocked_or_detected_min":2},"sut":{"bin":"%s","rev":%s},"seed":null}\n' \
+  "$status" "$reason" "$ran" "$r1" "$r2" "$r3" "$ch11_count" "$blocked_or_detected" "$decided_4" "$fails" "$cds" "$absent" "$process_tree" "$(esc "$napl")" "$rev_json"
 exit "$code"

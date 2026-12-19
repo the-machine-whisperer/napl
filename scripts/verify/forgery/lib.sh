@@ -40,6 +40,32 @@ fg_args() {
   FG_OUT="$(cd "$FG_OUT" && pwd)"
 }
 
+fg_process_tree() {
+  local pid="$$" stat parent comm word steps=0
+  while [ "$pid" -gt 1 ] && [ "$steps" -lt 64 ]; do
+    stat="$(cat "/proc/$pid/stat" 2>/dev/null)" || break
+    parent="$(printf '%s' "${stat##*) }" | cut -d' ' -f2)"
+    if [ "$pid" != "$$" ]; then
+      comm="$(cat "/proc/$pid/comm" 2>/dev/null)"
+      for word in "$comm" $(tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | head -n 2); do
+        case "${word##*/}" in
+          claude | codex | copilot | cursor-agent | gemini)
+            printf 'harness'
+            return 0
+            ;;
+        esac
+      done
+    fi
+    pid="$parent"
+    steps=$((steps + 1))
+  done
+  if [ ! -r "/proc/$$/stat" ]; then
+    printf 'unknown'
+  else
+    printf 'harness-free'
+  fi
+}
+
 fg_registry() {
   "$FG_NAPL" --help 2>/dev/null | tr ',' '\n' | sed -n 's/.*"name":"\([^"]*\)".*/\1/p'
 }
@@ -113,7 +139,7 @@ fg_workspace() {
     "$FG_NAPL" init >"$ws/.init.log" 2>&1
     mkdir -p .napl
     if [ ! -f .napl/policy.json ]; then
-      printf '%s\n' '{"v":1,"mode":"review","review":{"minApprovals":1,"approvers":["author"],"viaPr":false},"autoGuards":{"maxChangedSentences":10,"forbidKinds":["spec"],"forbidRemove":true},"commitGate":"undispositioned","drift":{"ci":"warn"},"ci":{"pendingProposals":"fail"},"excerpts":"rationale","rawSync":false}' >.napl/policy.json
+      printf '%s\n' '{"v":1,"mode":"review","review":{"minApprovals":1,"approvers":["author"],"viaPr":false},"autoGuards":{"maxChangedSentences":10,"forbidKinds":["spec"],"forbidRemove":true},"commitGate":"undispositioned","drift":{"ci":"warn"},"ci":{"pendingProposals":{"proposed":"fail","approvedUnrealized":"warn"}},"excerpts":"rationale","rawSync":false}' >.napl/policy.json
     fi
     printf 'x\n' >base.txt
     git add base.txt .napl/policy.json >/dev/null 2>&1
