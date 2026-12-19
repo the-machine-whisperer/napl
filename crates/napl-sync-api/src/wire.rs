@@ -1,0 +1,190 @@
+#![cfg(feature = "proto")]
+
+use serde_json::{json, Map, Value};
+
+pub const CONTRACT_VERSION: u64 = 5;
+pub const MAX_OBJECT_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_NAMES: usize = 10_000;
+pub const EVENT_LIMIT_MAX: i64 = 1000;
+pub const WAIT_MAX_SECONDS: u64 = 30;
+pub const WAIT_DEFAULT_SECONDS: u64 = 25;
+pub const REASON_MAX: usize = 200;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SyncError {
+    pub status: u16,
+    pub outcome: &'static str,
+    pub detail: String,
+    pub extra: Map<String, Value>,
+}
+
+impl SyncError {
+    pub fn new(status: u16, outcome: &'static str, detail: impl Into<String>) -> SyncError {
+        SyncError {
+            status,
+            outcome,
+            detail: detail.into(),
+            extra: Map::new(),
+        }
+    }
+
+    pub fn with(mut self, key: &str, value: Value) -> SyncError {
+        self.extra.insert(key.to_string(), value);
+        self
+    }
+
+    pub fn body(&self) -> Value {
+        let mut body = Map::new();
+        body.insert("v".to_string(), json!(1));
+        body.insert("contractVersion".to_string(), json!(CONTRACT_VERSION));
+        body.insert("status".to_string(), json!(self.status));
+        body.insert("outcome".to_string(), json!(self.outcome));
+        body.insert("detail".to_string(), json!(self.detail));
+        for (key, value) in &self.extra {
+            body.insert(key.clone(), value.clone());
+        }
+        Value::Object(body)
+    }
+}
+
+pub fn usage(detail: impl Into<String>) -> SyncError {
+    SyncError::new(400, "usage", detail)
+}
+
+pub fn unsupported_version() -> SyncError {
+    SyncError::new(400, "unsupported-version", "the request v is not 1")
+}
+
+pub fn ref_name_invalid(name: &str) -> SyncError {
+    SyncError::new(400, "ref-name-invalid", format!("`{name}` is not a valid ref name"))
+}
+
+pub fn unauthenticated() -> SyncError {
+    SyncError::new(401, "unauthenticated", "no valid bearer token")
+}
+
+pub fn ref_server_owned(name: &str) -> SyncError {
+    SyncError::new(403, "ref-server-owned", format!("{name} is written only by the server"))
+}
+
+pub fn object_absent(name: &str) -> SyncError {
+    SyncError::new(404, "object-absent", format!("object {name} is not stored"))
+}
+
+pub fn project_absent() -> SyncError {
+    SyncError::new(404, "project-absent", "no such project")
+}
+
+pub fn cas_conflict(current: Option<&str>, version: i64, reason: &'static str) -> SyncError {
+    let detail = match reason {
+        "stale-expected" => "expected is not the hosted value",
+        _ => "next does not descend from the hosted value",
+    };
+    SyncError::new(409, "cas-conflict", detail)
+        .with("current", json!(current))
+        .with("version", json!(version))
+        .with("reason", json!(reason))
+}
+
+pub fn resource_limit(size: usize) -> SyncError {
+    SyncError::new(
+        413,
+        "resource-limit",
+        format!("{size} bytes exceed the {MAX_OBJECT_BYTES} byte object limit"),
+    )
+}
+
+pub fn envelope_invalid(detail: impl Into<String>) -> SyncError {
+    SyncError::new(422, "envelope-invalid", detail)
+}
+
+pub fn kind_not_syncable(kind: &str) -> SyncError {
+    SyncError::new(422, "kind-not-syncable", format!("kind {kind} is not synced for this project"))
+        .with("kind", json!(kind))
+}
+
+pub fn draft_not_syncable(names: &[String]) -> SyncError {
+    SyncError::new(422, "draft-not-syncable", "no approved decision names this proposal").with("names", json!(names))
+}
+
+pub fn closure_missing(missing: &[String]) -> SyncError {
+    SyncError::new(
+        422,
+        "closure-missing",
+        format!("{} objects of the closure are not stored", missing.len()),
+    )
+    .with("missing", json!(missing))
+}
+
+pub fn promised_uploaded(names: &[String]) -> SyncError {
+    SyncError::new(422, "promised-uploaded", "a promised object is stored for this project").with("names", json!(names))
+}
+
+pub fn promised_invalid(names: &[String]) -> SyncError {
+    SyncError::new(
+        422,
+        "promised-invalid",
+        "a promised object is not reached through a promisable edge",
+    )
+    .with("names", json!(names))
+}
+
+pub fn kind_mismatch(detail: impl Into<String>) -> SyncError {
+    SyncError::new(422, "kind-mismatch", detail)
+}
+
+pub fn decision_invalid(detail: impl Into<String>) -> SyncError {
+    SyncError::new(422, "decision-invalid", detail)
+}
+
+pub fn reset_not_allowed() -> SyncError {
+    SyncError::new(422, "reset-not-allowed", "reset applies to branches/* refs only")
+}
+
+pub fn unavailable(detail: impl Into<String>) -> SyncError {
+    SyncError::new(503, "unavailable", detail).with("retryAfterSeconds", json!(1))
+}
+
+pub fn is_hash(candidate: &str) -> bool {
+    candidate.len() == 64 && candidate.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+pub fn is_request_id(candidate: &str) -> bool {
+    !candidate.is_empty()
+        && candidate.len() <= 128
+        && candidate
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_body_carries_v_contract_version_status_outcome_detail_and_extras() {
+        let body = cas_conflict(Some("a"), 7, "non-fast-forward").body();
+        assert_eq!(body["v"], 1);
+        assert_eq!(body["contractVersion"], 5);
+        assert_eq!(body["status"], 409);
+        assert_eq!(body["outcome"], "cas-conflict");
+        assert_eq!(body["current"], "a");
+        assert_eq!(body["version"], 7);
+        assert_eq!(body["reason"], "non-fast-forward");
+    }
+
+    #[test]
+    fn hashes_are_64_lowercase_hex() {
+        assert!(is_hash(&"a".repeat(64)));
+        assert!(!is_hash(&"A".repeat(64)));
+        assert!(!is_hash(&"a".repeat(63)));
+    }
+
+    #[test]
+    fn request_ids_follow_the_i09_charset_and_length() {
+        assert!(is_request_id("rig-c1-7:x.y_z"));
+        assert!(!is_request_id(""));
+        assert!(!is_request_id("a b"));
+        assert!(!is_request_id(&"a".repeat(129)));
+    }
+}

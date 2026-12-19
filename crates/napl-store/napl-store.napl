@@ -80,6 +80,14 @@ variant `LineMap`, whose wire token is `line-map`: `from_wire` yields
 default build. A `line-map` payload is raw bytes like a `Blob` payload, so the
 read verifier does not require canonical JSON of it.
 
+In a build with the cargo feature `proto-sync-kinds`, which the hosted sync
+prototype enables, `ObjectKind` also has the variants `Proposal` and `Decision`,
+whose wire tokens are `proposal` and `decision`: `from_wire` yields them for
+those tokens only in that build, and `None` in the default build. A `proposal`
+is the payload of an amendment proposal and a `decision` the payload of a
+decision about one. Both carry a canonical JSON payload like every kind but a
+`Blob`, so the read verifier applies the same canonical JSON check to them.
+
 ## The envelope
 
 An object's bytes are its full envelope, never bare payload. The envelope is the

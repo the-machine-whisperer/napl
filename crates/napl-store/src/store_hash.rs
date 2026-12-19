@@ -29,6 +29,10 @@ pub enum ObjectKind {
     TargetDef,
     #[cfg(feature = "proto-linemap")]
     LineMap,
+    #[cfg(feature = "proto-sync-kinds")]
+    Proposal,
+    #[cfg(feature = "proto-sync-kinds")]
+    Decision,
 }
 
 impl ObjectKind {
@@ -47,6 +51,10 @@ impl ObjectKind {
             ObjectKind::TargetDef => "target-def",
             #[cfg(feature = "proto-linemap")]
             ObjectKind::LineMap => "line-map",
+            #[cfg(feature = "proto-sync-kinds")]
+            ObjectKind::Proposal => "proposal",
+            #[cfg(feature = "proto-sync-kinds")]
+            ObjectKind::Decision => "decision",
         }
     }
 
@@ -65,6 +73,10 @@ impl ObjectKind {
             "target-def" => Some(ObjectKind::TargetDef),
             #[cfg(feature = "proto-linemap")]
             "line-map" => Some(ObjectKind::LineMap),
+            #[cfg(feature = "proto-sync-kinds")]
+            "proposal" => Some(ObjectKind::Proposal),
+            #[cfg(feature = "proto-sync-kinds")]
+            "decision" => Some(ObjectKind::Decision),
             _ => None,
         }
     }
@@ -299,6 +311,36 @@ mod tests {
     #[test]
     fn the_line_map_token_is_unknown_on_the_default_build() {
         assert_eq!(ObjectKind::from_wire("line-map"), None);
+    }
+
+    #[cfg(feature = "proto-sync-kinds")]
+    #[test]
+    fn the_proposal_and_decision_kinds_round_trip_and_verify_as_canonical_json() {
+        for (kind, token) in [
+            (ObjectKind::Proposal, "proposal"),
+            (ObjectKind::Decision, "decision"),
+        ] {
+            assert_eq!(kind.as_wire(), token);
+            assert_eq!(ObjectKind::from_wire(token), Some(kind));
+            let payload = canonical_json(&json!({"v": 1, "note": "n"}));
+            let bytes = envelope_bytes(kind, &payload);
+            let header = format!("napl-store {token} v1 {}\n", payload.len());
+            assert_eq!(&bytes[..header.len()], header.as_bytes());
+            let name = object_name(kind, &payload);
+            assert_eq!(verify_object(&name, &bytes), Ok(VerifiedObject { kind, payload }));
+            let loose = envelope_bytes(kind, b"{\"v\": 1}\n");
+            assert_eq!(
+                verify_object(&hex_digest(&loose), &loose),
+                Err(VerifyError::NonCanonicalJson)
+            );
+        }
+    }
+
+    #[cfg(not(feature = "proto-sync-kinds"))]
+    #[test]
+    fn the_proposal_and_decision_tokens_are_unknown_on_the_default_build() {
+        assert_eq!(ObjectKind::from_wire("proposal"), None);
+        assert_eq!(ObjectKind::from_wire("decision"), None);
     }
 
     #[test]

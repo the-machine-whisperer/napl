@@ -1,0 +1,169 @@
+---
+module: napl_sync_api
+deps: []
+targets: [rust]
+---
+:::docs
+# Syncing a project to a hosted copy
+
+A team that wants to share a napl project keeps the spec history in a hosted copy. The hosted service stores the objects napl already writes, keeps one pointer per branch, and refuses any push that would lose someone else's work.
+
+A push moves a branch only forward. If another person pushed first, the hosted service says so and shows the head it holds, and you merge in git and push again. Nothing is ever merged on the server. Every move of a pointer is recorded in an audit log in the same step, so the log and the pointers can never disagree.
+
+The service is a prototype in the source tree. It is built only with the cargo feature `proto`, and the released `napl` does not contain it.
+:::
+
+# napl_sync_api: the C-17 sync API prototype
+
+This module is the prototype of the hosted sync service, the C-17 API of the architecture. It is a library, `napl_sync_api`, and one binary, `napl-sync-api`, in the crate `crates/napl-sync-api`. It implements the wire protocol I-09 in full except what the final section lists as not built: object push and pull, the object-presence query, refs read and compare-and-swap, the change feed and the audit rows. It uses `napl-store`'s own code to verify every object, so a server and a client never disagree about a name, an envelope or a kind; it uses that public API and does not reimplement its types or its hashing.
+
+The whole crate compiles only under the cargo feature `proto`, which the crate manifest declares, off by default. The feature `it` implies `proto` and only switches on the integration tests. Every dependency is optional and enabled only by `proto`, and `proto` also enables the `napl-store` feature `proto-sync-kinds`, which adds the object kinds `proposal` and `decision`. The binary declares `required-features = ["proto"]`. The library root `src/lib.rs` is the derived sorted list of `pub mod` lines for the files below and stays ungated; each module file gates its whole body with the inner attribute `#![cfg(feature = "proto")]`, so a default build compiles an empty library and no binary. The crate has no code comments. It is not linked into `napl` and is listed in `scripts/verify/p1-exempt.txt`.
+
+Hosted state lives in two places. Object bytes live in an S3-compatible bucket under the key `objects/<project>/<sha256>`, written with `If-None-Match: *` so a repeated write is harmless. Everything else lives in Postgres: an index of the stored objects and their edges, the refs, the change feed, the decision index, and the insert-only audit log. A project is the unit of tenancy and every table is keyed by it.
+
+## wire
+
+The vocabulary shared by every route. `SyncError` is the refusal body of I-09 section 4: `v`, `contractVersion` (5), `status`, `outcome`, `detail`, and the outcome's own members at top level. One constructor per outcome pins the status and outcome pair. `is_hash` is 64 lowercase hex characters. `is_request_id` is 1 to 128 bytes of letters, digits and `. _ : -`. The limits are an object envelope of at most 16 MiB, at most 10,000 names in one presence query, at most 1,000 events per page, a feed wait of 0 to 30 seconds (default 25) and a `reason` of at most 200 characters.
+
+## refname
+
+`parse_ref` classifies a ref name. `branches/<name>` takes `[A-Za-z0-9._/-]` up to 200 characters, no `..` and no trailing slash. `proposals/<id>` and `conflicts/<id>` take `[A-Za-z0-9._-]` up to 128 characters. Anything else, including a name that does not start with one of the three families, is not a ref.
+
+## envelope
+
+`inspect` is the one place an uploaded object is judged, and it returns the object's kind, its edges to other objects and, for a decision, its index row. The checks run in this order and the first failure is the answer: more than 16 MiB is `resource-limit`; bytes whose SHA-256 is not the name are `envelope-invalid`; a header naming `line-map`, `verdict-detail` or `receipt` is `kind-not-syncable`; `napl-store`'s `verify_object` (header, kind, version, declared length, name, canonical JSON) failing is `envelope-invalid`; a kind outside the allowlist is `kind-not-syncable`. The allowlist for a project without raw sync is `snapshot`, `tree`, `module-state`, `event`, `transition`, `block-index`, `target-def`, `blob`, `surface`, `proposal` and `decision`. The kinds `verdict`, `provenance` and `migration` are in I-09's list but are not kinds of `napl-store`, so they fail verification as `envelope-invalid` until the store knows them.
+
+The body of each kind is then read with the store's own strict types, and a body that does not parse is `envelope-invalid`. A snapshot is `napl-store`'s `Snapshot` with 0 to 2 parents (I-11); the default-build `validate_snapshot`, which demands at least one parent, is never used, because the first snapshot of a line has none. A module-state, an event and a tree are validated by `validate_module_state`, `validate_event` and `validate_tree`. A proposal must be a JSON object that names its `base` snapshot by hash; any other member is accepted, so the I-06 body may grow. A decision must be exactly the I-07 shape: `v` equal to 1, a `subject` of a known kind with a non-empty `id`, an `outcome` and a `surface` from the I-07 lists, a `principal`, an `at`, and optionally `durationMs` and `note`; an unknown member or a missing one is `decision-invalid`.
+
+An edge is a hash the object names, with a role and a flag that says whether it is promisable. A snapshot's `parents` have the role `parent` and its root entries' `moduleState` and `eventHead` the role `root`; an event's parents are `event-parent` and its states `state`; a proposal's `base` is `base`; everything else a module-state, event or tree names is `content`. Only two kinds of edge are promisable, that is, the client may leave the target out and declare it in `promised[]`: a file entry of a tree (a code blob) and a module-state target's `attribution`. Every other edge must be satisfied by an uploaded object.
+
+## s3
+
+`ObjectStore` is the bucket client. It signs requests with the access key and secret it is given, over plain HTTP to the endpoint it is given, with a 10 second timeout. `put_if_absent` writes an object with `If-None-Match: *` and treats a precondition answer (409 or 412) as `Exists`, so a client that repeats a write after a crash gets the same answer as the first time; any other failure is `unavailable`. `get` returns the bytes or nothing. `object_key` is `objects/<project>/<sha256>`.
+
+## db
+
+`Db` owns a small pool of Postgres connections: at most 24, a 2 second wait for a free one and a 2 second connect timeout. Every connection is opened with a statement timeout of 2.5 seconds (`STATEMENT_TIMEOUT`, a session option sent at startup, so it also bounds a wait on a row lock), with TCP keepalive (the first probe after 10 seconds idle, then every 5 seconds, giving up after 3) and with a TCP user timeout of 5 seconds, so a connection whose peer vanished fails instead of hanging. The 2.5 seconds sit above the slowest legitimate statement seen (a whole CAS is about 30 ms at the 95th percentile, and 16 writers queued on one project wait about half a second) and below the 3 second request timeout of the rig's clients, so a stuck request is answered `unavailable` before its caller gives up. A connection is validated at checkout: an idle one that has closed is dropped, and one that does not answer an empty query within 250 ms is dropped together with every other idle connection, so after a database restart or a silent peer the next request connects afresh and does not fail. `migrate` creates the schema if it is absent under an advisory lock, retrying for up to 30 seconds while the database comes up. The tables are `projects` (with the project-wide version counter), `tokens`, `objects`, `edges`, `closed`, `decisions`, `refs`, `events`, `move_decisions` and `audit`. A trigger refuses every update, delete and truncate of `audit`.
+
+The queries here are the single-statement ones. `missing` answers which of the asked names are not indexed, in request order. `index_object` writes the object, its edges and its decision row in one transaction and reports whether the object was new. `get_ref` and `list_refs` read refs, `list_refs` in one repeatable-read transaction together with the project counter. `events` returns a page of up to `limit` events after a version and whether more exist. `record_ingress` writes an `ingress.refused` audit row for a refusal that the ingress counter of SC-11 (i) counts. A database failure of any kind, including a statement that exceeds the timeout, is reported as `unavailable` with a retry hint and is logged to standard error.
+
+## cas
+
+`cas` moves one ref in one transaction and is the heart of the service. It first takes a row lock on the project, so the moves of a project are serialized and the project version counter is gap-free. It then evaluates, in this order and with the first failure winning: presence, promised rules, the kind of `next`, the draft rule, the stale check, the fast-forward rule, and last the write.
+
+Presence walks the objects reachable from `next` through edges that are not promisable, stopping at any object already known to be complete (the `closed` table), and requires every object found and every hash in `closure[]` and `decisions[]` to be stored; otherwise `closure-missing` lists them. Every hash in `decisions[]` must be a decision object, else `decision-invalid`. A promised hash is refused as `promised-invalid` if it is `next` or if the walk reached it through a non-promisable edge, and then as `promised-uploaded` if it is stored. A branch must point at a snapshot and a proposal ref at a proposal, else `kind-mismatch`. A proposal reached by the walk, or a proposal named by a `proposals/*` move, must be named by an approved decision in the project's decision index, and a `proposals/*` move must also list such a decision in `decisions[]`, else `draft-not-syncable` names the proposals. A move that names no value to move to and none to move from is `usage`. An `expected` that is not the current value is `cas-conflict` with reason `stale-expected`. On `branches/*` without `reset`, `next` must strictly descend from `expected` through snapshot parents (an absent branch may be created); otherwise `cas-conflict` with reason `non-fast-forward`. Both refusals carry the hosted value and its version and change nothing.
+
+The write takes the next project version, sets the ref, appends one event, appends one audit row (`ref.cas`, or `ref.reset` for an audited reset), records the decisions the move relied on and marks the walked objects complete, all in the same transaction, so a failing audit insert rolls the whole move back and the move is answered `unavailable`. A `reset` skips only the fast-forward rule and may delete.
+
+## auth
+
+`Auth` resolves who is calling and which project they may touch. In `open` mode, which exists for the contention rig and is never the default, every request is allowed, the project is created on first use under the organisation `open`, and the actor is `anonymous`. In `token` mode a bearer token is hashed with SHA-256 and looked up in `tokens`; a missing or unknown token is `unauthenticated`, and a token for another project is `project-absent`, never a refusal that would reveal the project exists. `mint_token` returns 32 random bytes as hex and `token_hash` the SHA-256 of a token; only the hash is stored.
+
+## server
+
+`router` is one fallback handler that parses `/v1/p/{project}/...` itself, because ref names contain slashes and the compare-and-swap route ends in `:cas`. It reads or mints the request id (an `x-request-id` outside the allowed form is replaced by a minted `srv-<ulid>`, not refused), authenticates, routes, and answers JSON with `v` set to 1 and the request id echoed, or the object bytes for a pull. A body that is not a JSON object, has an unknown field, a bad hash or a bad query parameter is `usage`; a request `v` other than 1 is `unsupported-version`. On a compare-and-swap the body is judged before the ref name, as I-09 section 5.2 orders it, so a request wrong in both places is answered with the body's error; the ref grammar, `conflicts/*` and `reset` are checked after it.
+
+The routes are `POST objects:missing`, `PUT objects/{sha256}` (201 `created` or 200 `exists`), `GET objects/{sha256}` (404 `object-absent` for anything not indexed, which includes every promised object), `GET refs`, `GET refs/{ref}` (a never-set ref answers `value: null` at version 0), `POST refs/{ref}:cas` and `GET events`. A client move on `conflicts/*` is `ref-server-owned` and `reset` outside `branches/*` is `reset-not-allowed`. An object PUT that is a proposal with no approved decision is refused as `draft-not-syncable`, nothing is stored and the refusal is counted. An already stored object is answered `exists` without a write. `GET events` answers at once when an event newer than `after` exists, otherwise it polls every 100 milliseconds until `wait` seconds have passed and answers an empty page.
+
+## main
+
+The binary `napl-sync-api`. It reads `SYNC_CAS_DATABASE_URL`, `SYNC_CAS_S3_ENDPOINT`, `SYNC_CAS_S3_BUCKET`, `SYNC_CAS_S3_ACCESS_KEY` and `SYNC_CAS_S3_SECRET_KEY`. Exit code 2 is a usage or configuration error: it prints the reason, then the usage lines, to standard error.
+
+- `napl-sync-api serve --listen <addr> --auth open|token` migrates the schema and serves until interrupted. The default address is `127.0.0.1:8787` and the default auth mode is `token`.
+- `napl-sync-api provision --project <id> --org <org>` creates the project if needed, prints a new bearer token for it on standard output and stores only its hash.
+
+## Not built in this prototype
+
+The roles and the `forbidden` refusal (C-20), the protected-ref policy and `policy-unsatisfied` (C-19, R-08.5), the server-side secret rescan and `secret-detected` (C-11), TLS, raw sync, the conflict predictions that write `conflicts/*` (C-21), the decision index rows of withdrawn or superseded decisions, erasure, and any HTTP read route for the audit log. The service listens on plain HTTP and expects an edge to terminate TLS.
+
+## Tests
+
+::: test
+name: a bytes-for-name mismatch and a refused kind and a three-parent snapshot are each refused with the contract's pair
+given: { puts: [wrong-name, line-map, receipt, verdict-detail, three-parent-snapshot] }
+expect: { outcomes: [envelope-invalid, kind-not-syncable, kind-not-syncable, kind-not-syncable, envelope-invalid] }
+:::
+
+::: test
+name: a snapshot with no parent is accepted
+given: { put: snapshot, parents: 0 }
+expect: { status: 201 }
+:::
+
+::: test
+name: a losing compare-and-swap on a branch is a 409 that changes no state
+given: { ref: branches/main, expected: stale, next: descendant }
+expect: { status: 409, reason: stale-expected, events_added: 0, audit_rows_added: 0 }
+:::
+
+::: test
+name: a branch never moves to a non-descendant without an audited reset
+given: { ref: branches/main, expected: head, next: fork }
+expect: { status: 409, reason: non-fast-forward }
+:::
+
+::: test
+name: sixteen concurrent compare-and-swaps from one head have exactly one winner and a gap-free version counter
+given: { ref: branches/main, writers: 16 }
+expect: { winners: 1, versions: [1, 2] }
+:::
+
+::: test
+name: a proposal with no approved decision is never stored and is counted
+given: { put: proposal, decisions: none }
+expect: { status: 422, outcome: draft-not-syncable, stored: false, ingress_refused_rows: 1 }
+:::
+
+::: test
+name: a promised object that is stored is refused and a promised code blob is never required
+given: { promised: [stored-event, uploaded-blob, absent-code-blob] }
+expect: { outcomes: [promised-invalid, promised-uploaded, ok] }
+:::
+
+::: test
+name: audit rows equal ref moves and the audit log refuses update and delete and truncate
+given: { moves: 4, resets: 1, deletes: 1 }
+expect: { audit_rows: 4, version: 4, update: refused, delete: refused, truncate: refused }
+:::
+
+::: test
+name: a token for another project is a 404 project-absent in 50 of 50 attempts
+given: { mode: token, attempts: 50 }
+expect: { successes: 0, outcome: project-absent }
+:::
+
+::: test
+name: a compare-and-swap whose audit insert fails moves nothing
+given: { ref: branches/audit-fails, audit_insert: refused }
+expect: { status: 503, outcome: unavailable, ref_value: unchanged, events_added: 0, audit_rows_added: 0, version: unchanged }
+:::
+
+::: test
+name: a request wrong in both its body and its ref name is answered with the body's error
+given: { ref: heads/main, bodies: [unknown-field, unsupported-version, malformed-json] }
+expect: { outcomes: [usage, unsupported-version, usage] }
+:::
+
+::: test
+name: the first request after the database kills every connection fails at most once before it succeeds
+given: { pooled_connections: 12, fault: terminate-every-backend, rounds: 8 }
+expect: { failed_requests_per_round_at_most: 1 }
+:::
+
+::: test
+name: a pooled connection that stopped answering is dropped at checkout and the next request succeeds within two seconds
+given: { pooled_connections: 12, peer: silent }
+expect: { status: 200, seconds_at_most: 2 }
+:::
+
+::: test
+name: a compare-and-swap blocked on the project row lock is answered 503 after the statement timeout and moves nothing
+given: { lock: project-row, held_by: another-session }
+expect: { status: 503, outcome: unavailable, seconds_between: [2.5, 4.5], ref_value: unchanged }
+:::
+
+::: test
+name: a build without the proto feature compiles no sync code
+given: { build: default, package: napl-sync-api }
+expect: { library_is_empty: true, binary_built: false }
+:::
