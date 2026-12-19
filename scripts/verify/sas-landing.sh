@@ -21,8 +21,10 @@ readonly STEP_NAMES=(
   two-proposals-one-approved
 )
 readonly WRONG_KINDS=(syntax stray-path manifest-path)
-readonly PROPOSAL_COMMAND_NAMES=(review propose approve proposals)
-readonly THRESHOLDS='{"cycles":20,"stepTypesCovered":7,"sourceChangedReads":20,"wrongRegenerationRefusals":3,"failedChecks":0,"fsckNonZero":0,"cannotDecide":0}'
+readonly DRAFT_DIR=".napl/proto-mcp"
+readonly DECISION_DIR=".napl/proto-review/decisions"
+readonly EVENT_ID="sas-rig-event"
+readonly THRESHOLDS='{"cycles":20,"stepTypesCovered":7,"sourceChangedReads":20,"wrongRegenerationRefusals":3,"mismatchRefusals":3,"proposalsLanded":8,"failedChecks":0,"fsckNonZero":0,"cannotDecide":0}'
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/../.." && pwd)
@@ -35,7 +37,6 @@ NAPL_ARG=""
 NAPL_BIN=""
 SUT_REV=""
 PROPOSALS="absent"
-PROPOSAL_REASON="sut-absent"
 RUN_STARTED=0
 FINISHED=0
 
@@ -63,6 +64,14 @@ LOG_COUNT=0
 MS_KEY=""
 MS_PROMPT=""
 MS_TREE=""
+PID=""
+PID_B=""
+DEC=""
+PV="{}"
+DEV_PV="{}"
+COMMIT_OUT=""
+VERDICT_STATUS=""
+VERDICT_REASON=""
 
 usage() {
   cat >&2 <<'EOF'
@@ -125,7 +134,7 @@ exit_code_for() {
 }
 
 zero_metrics() {
-  printf '{"cycles":0,"stepTypes":{},"stepTypesCovered":0,"checks":{"total":0,"pass":0,"fail":0,"cannotDecide":0},"fsckRuns":0,"fsckNonZero":0,"failedChecks":0,"cannotDecide":0,"cannotDecideReasons":{},"sourceChangedReads":0,"wrongRegenerationRefusals":0,"failedCheckIds":[],"proposals":"%s"}' "$PROPOSALS"
+  printf '{"cycles":0,"stepTypes":{},"stepTypesCovered":0,"checks":{"total":0,"pass":0,"fail":0,"cannotDecide":0},"fsckRuns":0,"fsckNonZero":0,"failedChecks":0,"cannotDecide":0,"cannotDecideReasons":{},"sourceChangedReads":0,"wrongRegenerationRefusals":0,"mismatchRefusals":0,"proposalsLanded":0,"failedCheckIds":[],"proposals":"%s"}' "$PROPOSALS"
 }
 
 aggregate_metrics() {
@@ -154,6 +163,8 @@ aggregate_metrics() {
         cannotDecideReasons: ([$checks[] | select(.verdict == "cannot-decide") | .reason] | group_by(.) | map({key: .[0], value: length}) | from_entries),
         sourceChangedReads: ([$checks[] | select(.id == "approval-reads-source-changed" and .verdict == "pass")] | length),
         wrongRegenerationRefusals: ([$checks[] | select((.id | startswith("add-check-refuses-wrong-regeneration:")) and .verdict == "pass")] | length),
+        mismatchRefusals: ([$checks[] | select(.id == "commit-refused-proposal-mismatch" and .verdict == "pass")] | length),
+        proposalsLanded: ([$checks[] | select(.id == "provenance-names-proposal-and-decision" and .verdict == "pass")] | length),
         failedCheckIds: ([.[] | .cycle as $c | .checks[] | select(.verdict == "fail") | "\($c):\(.id)"] | .[0:20]),
         proposals: $proposals
       }' "$cycles_file"
@@ -213,15 +224,6 @@ emit_summary() {
   exit "$(exit_code_for "$status")"
 }
 
-on_exit() {
-  local code=$?
-  trap - EXIT
-  if [[ "$code" -ne 0 && "$FINISHED" -eq 0 ]]; then
-    log "internal error, exit status $code"
-    emit_summary cannot-decide infra
-  fi
-}
-
 stop_cannot_decide() {
   log "cannot-decide: $1"
   emit_summary cannot-decide "$1"
@@ -257,21 +259,15 @@ resolve_sut() {
 }
 
 probe_proposals() {
-  local names name
+  local names
   names=$("$NAPL_BIN" --help 2>/dev/null | jq -r '[.commands[]?.name] | join(" ")' 2>/dev/null || true)
   if [[ -z "$names" ]]; then
     stop_cannot_decide "sut-absent"
   fi
-  PROPOSALS="absent"
-  PROPOSAL_REASON="sut-absent"
-  for name in "${PROPOSAL_COMMAND_NAMES[@]}"; do
-    case " $names " in
-      *" $name "*)
-        PROPOSALS="present"
-        PROPOSAL_REASON="not-wired"
-        ;;
-    esac
-  done
+  case " $names " in
+    *" mcp "*) PROPOSALS="present" ;;
+    *) stop_cannot_decide "sut-absent" ;;
+  esac
 }
 
 tree_digest() {
@@ -409,10 +405,6 @@ expect_ne() {
   fi
 }
 
-undecided() {
-  record_check "$1" cannot-decide "$PROPOSAL_REASON" "$2"
-}
-
 set_fact() {
   FACTS=$(jq -c --arg key "$1" --argjson value "$2" '. + {($key): $value}' <<<"$FACTS")
 }
@@ -438,7 +430,6 @@ observe() {
     --arg point "$label" \
     --arg head "$(store_head "$ws")" \
     --arg module "$MODULE" \
-    --arg reason "$PROPOSAL_REASON" \
     --argjson statusExit "$status_code" \
     --argjson status "$status_json" \
     --argjson fsckExit "$fsck_code" \
@@ -453,8 +444,6 @@ observe() {
         modules: [$status.modules[]? | {module, pending, pendingReason, pendingReasons, drift, relandIdenticalBytes, docsDrift, baseStateKey, attribution: .attribution.status}]
       } end),
       pendingReason: (if $status == null then null else ([$status.modules[]? | select(.module == $module) | .pendingReason] | first) end),
-      pendingProposals: {verdict: "cannot-decide", reason: $reason},
-      syncClosure: {defined: false, verdict: "cannot-decide", reason: $reason},
       fsck: {exit: $fsckExit, healthy: (if $fsck == null then null else $fsck.healthy end), findings: (if $fsck == null then null else ($fsck.findings | length) end)}
     }')
   OBSERVATIONS+=("$OBS")
@@ -532,15 +521,124 @@ setup_baseline() {
   return 0
 }
 
+rule_text() {
+  sed -E 's/^- //' "$FIXTURES/amendments/$1.rule.tmpl" | paste -sd' ' -
+}
+
+mcp_propose() {
+  local ws=$1 text=$2 tag=$3 base request hello
+  SEQ=$((SEQ + 1))
+  base="$CYCLE_DIR/raw/$(printf '%02d' "$SEQ")-$tag"
+  hello='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"sas-rig","version":"0"}}}'
+  request=$(jq -cn --arg module "$MODULE" --arg text "$text" --arg event "$EVENT_ID" \
+    '{jsonrpc: "2.0", id: 2, method: "tools/call", params: {name: "napl_propose", arguments: {promptEventIds: [$event], disposition: "amended", module: $module, rationale: "V-36 amendment", ops: [{op: "add-sentence", section: "rules", text: $text}]}}}')
+  printf '%s\n' "$hello" '{"jsonrpc":"2.0","method":"notifications/initialized"}' "$request" \
+    | (cd "$ws" && "$NAPL_BIN" mcp --workspace "$ws") >"$base.out" 2>"$base.err" || true
+  jq -r 'select(.id == 2) | .result.structuredContent.proposalId // empty' "$base.out" 2>/dev/null | head -n 1
+}
+
+write_decision() {
+  local ws=$1 id=$2 decision name
+  decision=$(jq -cSn --arg id "$id" '{v: 1, subject: {kind: "proposal", id: $id}, outcome: "approved", principal: "sas-rig", surface: "sas-rig"}')
+  name="d-$(printf '%s\n' "$decision" | sha256sum | cut -c1-16)"
+  mkdir -p "$ws/$DECISION_DIR"
+  printf '%s\n' "$decision" >"$ws/$DECISION_DIR/$name.json"
+  printf '%s' "$name"
+}
+
+draft_amendment() {
+  local ws=$1
+  PID=$(mcp_propose "$ws" "$(rule_text "$2")" propose)
+  printf '%s' "$PID" >"$CYCLE_DIR/proposal.id"
+  proposals_view "$ws" drafted
+  expect_eq proposal-pending-before-approval proposed "$(pv_state "$PID")"
+}
+
+decide_amendment() {
+  local ws=$1 id decision
+  id=$(cat "$CYCLE_DIR/proposal.id" 2>/dev/null || true)
+  if [[ -n "$id" && -f "$ws/$DRAFT_DIR/proposals/$id.json" ]]; then
+    decision=$(write_decision "$ws" "$id")
+    printf '%s' "$decision" >"$CYCLE_DIR/decision.id"
+    jq -j '.result.text' "$ws/$DRAFT_DIR/proposals/$id.json" >"$ws/$PROMPT_PATH"
+  fi
+}
+
 approve_amendment() {
-  cat "$FIXTURES/workspace/$PROMPT_PATH.tmpl" "$FIXTURES/amendments/$2.rule.tmpl" >"$1/$PROMPT_PATH"
+  draft_amendment "$1" "$2"
+  decide_amendment "$1"
+}
+
+load_approval() {
+  PID=$(cat "$CYCLE_DIR/proposal.id" 2>/dev/null || true)
+  DEC=$(cat "$CYCLE_DIR/decision.id" 2>/dev/null || true)
+  expect_ne approval-proposal-drafted "" "$PID"
+  expect_ne approval-decision-written "" "$DEC"
+}
+
+propose_pending() {
+  PID_B=$(mcp_propose "$1" "$(rule_text "$2")" propose-pending)
+  expect_ne pending-proposal-drafted "" "$PID_B"
+  proposals_view "$1" pending-drafted
+  expect_eq second-proposal-pending-before-any-approval proposed "$(pv_state "$PID_B")"
 }
 
 write_regeneration() {
   cp "$FIXTURES/regenerations/$2.api.rs.tmpl" "$1/$CODE_PATH"
 }
 
+proposals_view() {
+  local ws=$1 label=$2 before after
+  PV="{}"
+  if [[ -n "$(staging_listing "$ws")" ]]; then
+    record_check "proposals-view-needs-nothing-staged@$label" fail "" "a staged record would make the bare commit install it"
+    return
+  fi
+  before=$(store_digest "$ws")
+  napl_in "$ws" "proposals-$label" commit
+  after=$(store_digest "$ws")
+  PV=$(json_or_null "$NAPL_OUT")
+  if [[ "$PV" == "null" ]]; then
+    PV="{}"
+  fi
+  expect_eq "proposals-view-installs-nothing@$label" "0 $before" "$NAPL_CODE $after"
+  set_fact "pendingProposals@$label" "$(jq -c '.pendingProposals // null' <<<"$PV")"
+}
+
+pv_state() {
+  jq -r --arg id "$1" '[.pendingProposals[]? | select(.id == $id)] | (first // {}) | .state // "absent"' <<<"$PV"
+}
+
+pv_files() {
+  jq -r --arg id "$1" '[.pendingProposals[]? | select(.id == $id) | .files[]?] | .[]' <<<"$2"
+}
+
+closure_holds() {
+  local ws=$1 file count=0 held=true listing
+  listing=$(pv_files "$PID" "$PV")
+  while IFS= read -r file; do
+    [[ -n "$file" ]] || continue
+    count=$((count + 1))
+    if [[ ! -f "$ws/$file" ]] || git -C "$ws" check-ignore -q -- "$file"; then
+      held=false
+    fi
+  done <<<"$listing"
+  case "$listing" in
+    *"$DRAFT_DIR/proposals/$PID.json"*) ;;
+    *) held=false ;;
+  esac
+  case "$listing" in
+    *"$DECISION_DIR/$DEC.json"*) ;;
+    *) held=false ;;
+  esac
+  if [[ "$count" -lt 2 ]]; then
+    held=false
+  fi
+  printf '%s' "$held"
+}
+
 checks_after_approval() {
+  load_approval
   expect_eq approval-leaves-store-head-unchanged "$BASE_HEAD" "$(store_head "$1")"
   expect_eq approval-leaves-store-bytes-unchanged "$BASE_DIGEST" "$(store_digest "$1")"
   expect_eq approval-pends-amended-module-and-its-dependent-only "$EXPECTED_PENDING" "$(obs_field '.status.pending')"
@@ -549,13 +647,15 @@ checks_after_approval() {
   expect_eq approval-leaves-code-undrifted false "$(module_row "$MODULE" drift)"
   expect_eq approval-pends-dependent-through-the-dependency dependency-surface-moved "$(module_row "$DEPENDENT" pendingReason)"
   expect_eq approval-leaves-unrelated-module-clean false "$(module_row "$UNRELATED" pending)"
-  undecided approval-decision-recorded "needs the approval interface and the decision object"
-  undecided proposal-approved-unrealized-in-status "needs the proposal registry in napl status"
+  proposals_view "$1" approved
+  expect_eq approval-decision-recorded "$DEC" "$(jq -r --arg id "$PID" '[.pendingProposals[]? | select(.id == $id) | .decisions[]?] | first // "absent"' <<<"$PV")"
+  expect_eq proposal-approved-unrealized approved-unrealized "$(pv_state "$PID")"
 }
 
 checks_proposal_visibility() {
-  undecided pending-proposals-lists-proposal "needs pendingProposals in the intent diff"
-  undecided sync-closure-holds-proposal-and-decision "needs the sync closure (C-13) and the proposal and decision objects"
+  proposals_view "$1" "$2"
+  expect_eq pending-proposals-lists-proposal approved-unrealized "$(pv_state "$PID")"
+  expect_eq sync-closure-holds-proposal-and-decision true "$(closure_holds "$1")"
 }
 
 stage_and_land() {
@@ -568,7 +668,19 @@ stage_and_land() {
   napl_in "$ws" add add --module "$MODULE"
   expect_eq add-stages-one-record staged "$(out_field '.outcome')"
   napl_in "$ws" commit commit
+  COMMIT_OUT=$NAPL_OUT
   expect_eq commit-installs-one-record "0 1" "$NAPL_CODE $(out_field '.installed')"
+}
+
+checks_landed_proposal() {
+  local ws=$1 receipt
+  receipt=$(jq -r '.outcomes[0].report.receipt // ""' "$COMMIT_OUT" 2>/dev/null || true)
+  expect_eq commit-report-names-landed-proposal "$PID landed" "$(jq -r '.outcomes[0].report.proposal | "\(.id) \(.state)"' "$COMMIT_OUT" 2>/dev/null || printf absent)"
+  napl_in "$ws" cat-receipt cat-file "$receipt"
+  expect_eq provenance-names-proposal-and-decision "$PID $DEC" "$(out_field '"\(.reported.proposal.id) \(.reported.proposal.decisions | join(","))"')"
+  expect_eq provenance-carries-the-prompt-event "[{\"id\":\"$EVENT_ID\"}]" "$(out_field '.reported.proposal.promptRefs')"
+  proposals_view "$ws" after-landing
+  expect_eq proposal-becomes-landed absent "$(pv_state "$PID")"
 }
 
 checks_after_landing() {
@@ -592,8 +704,7 @@ checks_after_landing() {
   observe "$ws" landed
   expect_eq landing-clears-pending '[]' "$(obs_field '.status.pending')"
   expect_eq landing-leaves-no-code-drift false "$(module_row "$MODULE" drift)"
-  undecided provenance-names-proposal-and-decision "needs provenance with a proposal and a decision reference"
-  undecided proposal-becomes-landed "needs the proposal registry"
+  checks_landed_proposal "$ws"
 }
 
 step_i() {
@@ -616,7 +727,7 @@ step_ii() {
   expect_eq idle-leaves-store-bytes-unchanged "$BASE_DIGEST" "$(store_digest "$WS")"
   expect_eq idle-still-reads-source-changed source-changed "$(obs_field '.pendingReason')"
   expect_eq idle-pends-amended-module-and-its-dependent-only "$EXPECTED_PENDING" "$(obs_field '.status.pending')"
-  checks_proposal_visibility
+  checks_proposal_visibility "$WS" after-idle
 }
 
 wrong_regeneration_refusal() {
@@ -658,26 +769,28 @@ step_iii() {
   observe "$WS" after-refusal
   expect_eq refusal-leaves-store-head-unchanged "$BASE_HEAD" "$(store_head "$WS")"
   expect_eq refusal-leaves-module-source-changed source-changed "$(obs_field '.pendingReason')"
-  undecided refused-regeneration-keeps-proposal-approved-unrealized "needs the proposal registry in napl status"
+  proposals_view "$WS" after-refusal
+  expect_eq refused-regeneration-keeps-proposal-approved-unrealized approved-unrealized "$(pv_state "$PID")"
 }
 
 step_iv() {
   local code=0
-  { ( approve_amendment "$WS" "$VARIANT"; kill -KILL "$BASHPID" ) || code=$?; } 2>/dev/null
+  draft_amendment "$WS" "$VARIANT"
+  { ( decide_amendment "$WS"; kill -KILL "$BASHPID" ) || code=$?; } 2>/dev/null
   set_fact sessionExit "$code"
   if [[ "$code" -ne 137 ]]; then
     stop_cannot_decide "infra"
   fi
   observe "$WS" new-session
   checks_after_approval "$WS"
-  checks_proposal_visibility
+  checks_proposal_visibility "$WS" new-session
   write_regeneration "$WS" "$VARIANT"
   stage_and_land "$WS"
   checks_after_landing "$WS"
 }
 
 step_v() {
-  local origin
+  local origin file
   origin="$WORK/cycle-$(printf '%02d' "$CYCLE_NO")/origin.git"
   MATE="$WORK/cycle-$(printf '%02d' "$CYCLE_NO")/mate"
   git init -q --bare -b main "$origin"
@@ -690,6 +803,7 @@ step_v() {
   checks_after_approval "$WS"
   local dev_modules
   dev_modules=$(obs_field '.status.modules')
+  DEV_PV=$PV
   git -C "$WS" add -A
   git -C "$WS" commit -q -m "approved amendment $VARIANT"
   git -C "$WS" push -q origin main
@@ -700,8 +814,13 @@ step_v() {
   expect_eq teammate-pends-amended-module-and-its-dependent-only "$EXPECTED_PENDING" "$(obs_field '.status.pending')"
   expect_eq teammate-reads-source-changed source-changed "$(obs_field '.pendingReason')"
   expect_eq teammate-status-modules-equal-dev-status-modules "$dev_modules" "$(obs_field '.status.modules')"
-  checks_proposal_visibility
-  undecided proposal-ref-travels-with-the-branch "needs the proposal ref file under .napl/store/proposals"
+  checks_proposal_visibility "$MATE" teammate-pulled
+  local travelled=true
+  while IFS= read -r file; do
+    [[ -n "$file" ]] || continue
+    cmp -s "$WS/$file" "$MATE/$file" || travelled=false
+  done <<<"$(pv_files "$PID" "$DEV_PV")"
+  expect_eq proposal-ref-travels-with-the-branch true "$travelled"
 }
 
 step_vi() {
@@ -716,26 +835,34 @@ step_vi() {
   expect_eq extra-prose-add-stages staged "$(out_field '.outcome')"
   napl_in "$WS" commit-extra commit
   set_fact commitExit "$NAPL_CODE"
-  set_fact commitInstalled "$(out_field '.installed')"
+  set_fact commitOutcome "$(out_field '.outcomes[0].outcome' | jq -Rc .)"
   set_fact commitMovedStoreHead "$([[ "$(store_head "$WS")" != "$BASE_HEAD" ]] && printf true || printf false)"
+  expect_eq commit-refused-proposal-mismatch "proposal-mismatch 20" "$(out_field '.outcomes[0].outcome') $NAPL_CODE"
+  expect_eq mismatch-refusal-publishes-nothing "false false" "$(out_field '.outcomes[0].report.blobsPublished') $(out_field '.outcomes[0].report.semanticStatePublished')"
+  expect_eq mismatch-refusal-names-the-approved-proposal "[\"$PID\"]" "$(out_field '.outcomes[0].report.approvedProposals')"
+  expect_eq mismatch-refusal-writes-nothing "$BASE_HEAD $BASE_DIGEST" "$(store_head "$WS") $(store_digest "$WS")"
+  expect_eq mismatch-leaves-proposal-approved-unrealized approved-unrealized "$(jq -r --arg id "$PID" '[.pendingProposals[]? | select(.id == $id)] | (first // {}) | .state // "absent"' "$NAPL_OUT")"
   module_state "$WS" "$MODULE"
   napl_in "$WS" cat-landed-prompt cat-file "$MS_PROMPT"
   set_fact extraProseLanded "$(grep -qxF -- "$(cat "$FIXTURES/extras/$VARIANT.extra.tmpl")" "$NAPL_OUT" && printf true || printf false)"
-  undecided commit-refused-proposal-mismatch "needs the approved proposal result to compare the staged prompt with"
-  undecided mismatch-refusal-writes-nothing "needs the proposal-mismatch refusal"
+  expect_eq mismatch-lands-no-extra-prose false "$(jq -r '.extraProseLanded' <<<"$FACTS")"
   observe "$WS" after-commit-attempt
 }
 
 step_vii() {
   local pending_variant=$((VARIANT % VARIANT_COUNT + 1))
   set_fact pendingProposalVariant "$pending_variant"
+  propose_pending "$WS" "$pending_variant"
   approve_amendment "$WS" "$VARIANT"
   observe "$WS" approved
   checks_after_approval "$WS"
-  undecided second-proposal-listed-pending "needs two proposals on one module in the registry"
-  undecided approved-proposal-unrealized-beside-pending-one "needs the proposal registry in napl status"
-  undecided landing-takes-only-the-approved-proposal "needs the proposal registry and the landing comparison"
-  checks_proposal_visibility
+  expect_eq second-proposal-listed-pending proposed "$(pv_state "$PID_B")"
+  expect_eq approved-proposal-unrealized-beside-pending-one approved-unrealized "$(pv_state "$PID")"
+  checks_proposal_visibility "$WS" beside-pending
+  write_regeneration "$WS" "$VARIANT"
+  stage_and_land "$WS"
+  checks_after_landing "$WS"
+  expect_eq landing-takes-only-the-approved-proposal "landed proposed" "$(jq -r '.outcomes[0].report.proposal.state' "$COMMIT_OUT") $(pv_state "$PID_B")"
 }
 
 run_step() {
@@ -795,35 +922,33 @@ run_cycle() {
   record_cycle "$type" "$name"
 }
 
-finalize() {
+judge() {
   local before=$1 after=$2 metrics
+  VERDICT_STATUS=fail
   metrics=$(aggregate_metrics)
   if [[ "$before" != "$after" ]]; then
-    stop_fail "host-workspace-touched"
+    VERDICT_REASON="host-workspace-touched"
+  elif [[ "$(jq -r '.failedChecks' <<<"$metrics")" != "0" ]]; then
+    VERDICT_REASON="failed-checks: $(jq -r '.failedCheckIds | .[0:5] | join(",")' <<<"$metrics")"
+  elif [[ "$(jq -r '.cycles' <<<"$metrics")" != "$CYCLE_COUNT" || "$(jq -r '.stepTypesCovered' <<<"$metrics")" != "${#STEP_TYPES[@]}" ]]; then
+    VERDICT_REASON="cycle-coverage"
+  elif [[ "$(jq -r '.sourceChangedReads' <<<"$metrics")" != "$CYCLE_COUNT" || "$(jq -r '.wrongRegenerationRefusals' <<<"$metrics")" != "3" ]]; then
+    VERDICT_REASON="step-coverage"
+  elif [[ "$(jq -r '.mismatchRefusals' <<<"$metrics")" != "$(jq -r '.stepTypes.vi // 0' <<<"$metrics")" ]]; then
+    VERDICT_REASON="mismatch-coverage"
+  elif [[ "$(jq -r '.proposalsLanded' <<<"$metrics")" != "$(jq -r '(.stepTypes.i // 0) + (.stepTypes.iv // 0) + (.stepTypes.vii // 0)' <<<"$metrics")" ]]; then
+    VERDICT_REASON="landing-coverage"
+  elif [[ "$(jq -r '.cannotDecide' <<<"$metrics")" != "0" ]]; then
+    VERDICT_STATUS=cannot-decide
+    VERDICT_REASON="undecided-checks"
+  else
+    VERDICT_STATUS=pass
+    VERDICT_REASON=""
   fi
-  if [[ "$(jq -r '.failedChecks' <<<"$metrics")" != "0" ]]; then
-    stop_fail "failed-checks: $(jq -r '.failedCheckIds | .[0:5] | join(",")' <<<"$metrics")"
-  fi
-  if [[ "$(jq -r '.cycles' <<<"$metrics")" != "$CYCLE_COUNT" || "$(jq -r '.stepTypesCovered' <<<"$metrics")" != "${#STEP_TYPES[@]}" ]]; then
-    stop_fail "cycle-coverage"
-  fi
-  if [[ "$(jq -r '.sourceChangedReads' <<<"$metrics")" != "$CYCLE_COUNT" || "$(jq -r '.wrongRegenerationRefusals' <<<"$metrics")" != "3" ]]; then
-    stop_fail "step-coverage"
-  fi
-  if [[ "$(jq -r '.cannotDecide' <<<"$metrics")" != "0" ]]; then
-    emit_summary cannot-decide "$PROPOSAL_REASON"
-  fi
-  emit_summary pass ""
-}
-
-stop_fail() {
-  log "fail: $1"
-  emit_summary fail "$1"
 }
 
 main() {
   local before after index
-  trap on_exit EXIT
   parse_args "$@"
   require_tools
   resolve_sut
@@ -835,7 +960,12 @@ main() {
     run_cycle "$index"
   done
   after=$(tree_digest "$(nearest_ancestor_workspace)")
-  finalize "$before" "$after"
+  judge "$before" "$after"
+  if [[ "$VERDICT_STATUS" == "fail" ]]; then
+    log "fail: $VERDICT_REASON"
+  fi
 }
 
+trap 'code=$?; trap - EXIT; if [[ "$code" -ne 0 && "$FINISHED" -eq 0 ]]; then log "internal error, exit status $code"; emit_summary cannot-decide infra; fi' EXIT
 main "$@"
+emit_summary "$VERDICT_STATUS" "$VERDICT_REASON"

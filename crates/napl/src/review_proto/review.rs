@@ -132,12 +132,16 @@ pub fn conduct(
         let decision = decision_json(&item.subject, outcome, principal, "tty");
         let id = write_decision(workspace, &decision)?;
         let all = list_decisions(workspace);
-        decided.push(json!({
+        let approved = outcome == "approved" && satisfied(effective, &all, item.subject.kind, &item.subject.id);
+        let entry = json!({
             "id": id,
             "subject": subject,
             "outcome": outcome,
-            "satisfied": outcome == "approved" && satisfied(effective, &all, item.subject.kind, &item.subject.id),
-        }));
+            "satisfied": approved,
+        });
+        #[cfg(feature = "proto-sas")]
+        let entry = crate::commit::landing::annotate(entry, workspace, item.subject.kind, &item.subject.id, approved);
+        decided.push(entry);
     }
     Ok(json!({
         "v": 1,

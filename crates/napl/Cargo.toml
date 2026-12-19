@@ -78,6 +78,7 @@ proto-mcp = []
 proto-merge = ["napl-store/proto-merge"]
 proto-packs = ["napl-store/proto-packs"]
 proto-review = ["proto-mcp"]
+proto-sas = ["proto-review"]
 
 [lints]
 workspace = true
