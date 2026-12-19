@@ -1897,7 +1897,14 @@ expect: { status_answers: true, fsck_findings: 0, objects_readable: true }
 :::
 
 `napl fsck` envelope hashes, kind validity,
-causal parent links. `napl restore` deterministic repair plans from
+causal parent links. In a build with the cargo feature `proto-merge`, fsck
+also checks HEAD itself: when HEAD names a snapshot the store does not hold,
+or an object that is not a snapshot, the report carries a `head-absent`
+finding with `head` and `detail` and fsck exits with the store-integrity
+code, so a merge snapshot whose pack was never committed fails CI (I-12
+section 6 (c)). Under the same feature a snapshot's structural references
+also include its `event` and, for a merge snapshot, each of its `parents`.
+`napl restore` deterministic repair plans from
 persisted evidence; unambiguous moves install, ambiguity blocks; liveness
 and wall time never decide recovery. `napl mv <module> <dest>` relocation
 as a semantic operation: moves a module's installed files to a new
@@ -2103,6 +2110,12 @@ expect: { reports_equal: true, unknown_model_cost: unknown }
 name: gc never deletes an object reachable from the current head and never blocks a concurrent commit
 given: { workspace: fixture_two_modules, concurrent: [gc, valid_commit] }
 expect: { reachable_deleted: false, commit_blocked: false, unreachable_swept: true }
+:::
+
+::: test
+name: under proto-merge fsck fails when HEAD names an absent snapshot
+given: { workspace: fixture_two_modules, head: "a snapshot hash the store does not hold", feature: proto-merge }
+expect: { findings: [head_absent], exit_nonzero: true }
 :::
 
 ::: test

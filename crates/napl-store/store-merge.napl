@@ -1,0 +1,168 @@
+---
+module: store_merge
+deps: [napl_store]
+targets: [rust]
+---
+:::docs
+# Merging two lines of prompt history
+
+When two branches change the same prompts, napl merges them the way a
+careful reviewer would: block by block, and sentence by sentence inside a
+paragraph both sides touched. Two edits to different sentences both land.
+Two different rewrites of one sentence are a conflict for a person to
+resolve. Generated code is never merged as text: if both sides changed a
+module and its code moved, that module is a conflict.
+
+This is a prototype available only in a source build with
+`--features proto-merge`. The released `napl` does not include it.
+:::
+# store_merge: the C-10 three-way merge engine
+
+This module is the pure merge engine of the napl-store crate (01 section
+8.2). It owns `src/store_merge/mod.rs`, `src/store_merge/segment.rs`,
+`src/store_merge/align.rs`, `src/store_merge/engine.rs`,
+`src/store_merge/json.rs`, `src/store_merge/predict.rs`,
+`src/store_merge/claims.rs` and `src/store_merge/dag.rs`. It reads no
+file, takes no lock and writes nothing: the CLI, the CI update-branch job
+and the hosted preview worker run the same functions, so a retry anywhere
+gives the same result.
+
+## The feature gate
+
+Everything here exists only in a build with the cargo feature
+`proto-merge`, which the napl-store manifest declares and leaves off by
+default, and which the napl crate forwards under the same name. The module
+root stays declared in the crate's `lib.rs` in every build, because that
+file is the sorted list of every top-level stem; the gate sits inside the
+module root, on each private submodule and on each re-export. Without the
+feature the module is empty.
+
+## Segmentation
+
+`atoms_of(source)` cuts a prompt into atoms, each with its exact bytes, a
+region (frontmatter or body), a kind and, for a frontmatter field, its key.
+A source that opens with a `---` line and closes it with another has
+frontmatter atoms: the opening fence, one atom per top-level field (a line
+matching a key of letters, digits, `_` and `-` followed by a colon, with
+its continuation lines), and the closing fence. A source without a closed
+frontmatter block is all body. Body atoms are a heading, a fenced block
+(fence to fence), a list item, or a paragraph; blank lines are absorbed
+into the atom they follow, and a non-blank line starts a new atom only
+after a blank line, a heading or a closed fence. The atoms concatenate back
+to the source.
+
+`sentences_of(text)` splits an atom after `.`, `!` or `?` when whitespace
+and then an uppercase letter or a digit follow; the cut falls before that
+letter, so every sentence keeps its trailing whitespace and the sentences
+concatenate back to the text.
+
+## Alignment and the three-way walk
+
+`align(base, side)` aligns a side against the base by the longest common
+subsequence of exact elements. Between two matches the first elements of
+the two gaps pair up positionally as replacements; an unpaired base element
+is a deletion and an unpaired side element is an insertion at the gap's
+end. Inserts at one position from both sides are merged by
+`merge_inserts`, as a multiset. One side's inserts alone are taken as they
+are, in order and with their repeats. When both sides inserted, each
+distinct insert is kept as many times as the side that holds it most often
+does, so an insert both sides made counts once and a paragraph one side
+inserted twice stays twice whichever side is ours; the result is ordered by
+the ascending lowercase-hex SHA-256 of each insert's exact bytes
+(`content_hash`), so the order does not depend on which side is ours.
+
+`merge_sequence` walks the base: an element kept by both stays, an element
+one side replaced takes the replacement, an identical replacement is taken
+once, a deletion on either side against a keep or a deletion drops it, and
+an element both sides changed differently, or deleted on one side and
+replaced on the other, is handed to a descend function the caller supplies.
+
+## The module merge
+
+`merge_modules(base, ours, theirs)` merges two sides of modules, each a
+`ModuleInput` with the exact `source` and an optional `generated` map, over
+every module path any side holds, in ascending path order:
+
+- If ours equals theirs, or theirs equals the base, take ours; if ours
+  equals the base, take theirs.
+- A module absent from any of the three sides after those rules (added on
+  both sides differently, or deleted on one side and changed on the other)
+  is a `module` conflict and is left out of the merged modules.
+- When the module changed differently on both sides, and either side's
+  `generated` differs from the base's, that is a `generated` conflict,
+  because code is never text-merged; this covers both sides regenerating
+  differently and the cases 01 section 8.2 item 5 leaves open (one side
+  regenerated and the other changed only prose, or both regenerated to
+  identical code from different prose). The merged prose is still computed.
+- The source: equal on both sides, or changed on one side only, takes that
+  text. Otherwise frontmatter atoms are walked first and body atoms second.
+  A frontmatter field both sides changed differently takes, for a list field
+  (`deps`, `covers`, `satisfies`) written as an inline list on all three
+  sides, the set union of additions and removals as a sorted inline list
+  `key: [a, b]`; any other field is a `frontmatter-scalar` conflict carrying
+  the three values after `key: `. A body atom both sides changed differently
+  descends into sentences when it is a paragraph or a list item replaced on
+  both sides; a heading, a fenced block, or a deletion against a replacement
+  is an `atom` conflict. A sentence replaced differently, or deleted against
+  replaced, is a `sentence` conflict.
+- A module whose prose merged keeps the base's `generated` when no side
+  regenerated, and carries none when its only conflict is `generated`; a
+  module with a prose conflict is left out of the merged modules.
+
+The outcome is `Merged(modules)` or `Conflicted { conflicts, merged }`, the
+conflicts ordered by module path, then document position, with a module's
+`generated` conflict last. `Outcome::swapped` and `Conflict::swapped`
+exchange ours and theirs inside every conflict; the merge is symmetric in
+that merge(B, T, O) swapped equals merge(B, O, T).
+
+## JSON
+
+`outcome_json`, `modules_json`, `modules_from_json` and `conflict_json`
+read and write the shape of the golden fixtures in `fixtures/merge`
+(`SCHEMA.md`): a side is `{"modules": {path: {source, generated?}}}`; a
+merged outcome adds `"outcome": "merged"` and `"parents": "ours+theirs"`; a
+conflict outcome is `{"outcome": "conflict", "conflicts": [...], "merged":
+{"modules": ...}}`. A conflict entry carries `module` and `level`, plus
+`atomIndex`, `subIndex` or `field` where the level has them, and the three
+texts or generated maps (`null` where a side deleted or lacked it).
+
+## The predictor
+
+`predict(base, ours, theirs)` returns the set of conflict sites
+(`ConflictSite`: a whole module, a module's generated code, or one base
+atom) without assembling any text and without descending into sentences: a
+prose atom both sides changed differently is predicted to conflict even
+when its sentences would merge. `site_of` projects a merge conflict onto
+the same sites, a sentence conflict onto its atom, and `site_token` renders
+a site as `<module>#module`, `<module>#generated` or `<module>#atom/<n>`.
+
+## Attribution and the merge base
+
+`merge_claims(merged, ours, theirs)` takes the union of both sides'
+`Claim`s (a module, a sentence, a code range) and keeps each whose sentence
+is a sentence of the merged module's source, reporting every other as
+dropped; two sentences claiming one range are both kept.
+
+`relate(ours, theirs, parents_of)` relates two nodes of a DAG given by a
+parent function: `Same`, `UpToDate` (theirs is an ancestor of ours),
+`FastForward` (ours is an ancestor of theirs), or `Diverged { bases }`
+with the lowest common ancestors sorted, empty when the two share no
+history; more than one base is a criss-cross, which callers refuse.
+`ancestors` is the inclusive closure the relation is built on.
+
+## Tests
+
+`tests/merge_props.rs` is V-13: a property test over random atom,
+sentence, frontmatter and generated-code edits applied to windows of
+napl's own prompt files and to synthetic prompts, checking that the merge
+is deterministic, symmetric, idempotent (merge(B, O, O) and merge(B, O, B)
+are O) and safe (every kept claim's sentence is in the result, and every
+dropped claim's sentence is not). The edits include inserting one pooled
+paragraph and inserting it twice, so both sides often insert equal
+paragraphs, and two further properties check that nothing is lost or
+invented: with inserts only, the merge never conflicts, holds every atom
+either side holds, and holds each inserted paragraph as often as the
+larger of the two sides' runs at each position; and a paragraph conflicts
+exactly when both sides rewrote it differently, with every one-sided
+rewrite landing. It runs `PROPTEST_CASES` cases and writes no
+failure-persistence file.

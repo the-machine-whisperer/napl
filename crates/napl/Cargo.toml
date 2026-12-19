@@ -75,6 +75,7 @@ agent = []
 proto-anchor = ["napl-store/proto-linemap"]
 proto-hook = []
 proto-mcp = []
+proto-merge = ["napl-store/proto-merge"]
 proto-packs = ["napl-store/proto-packs"]
 proto-review = ["proto-mcp"]
 

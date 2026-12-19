@@ -1,0 +1,144 @@
+---
+module: merge
+deps: [napl, store_merge]
+targets: [rust]
+---
+:::docs
+# Repairing the spec head after a git merge
+
+`.napl/store/HEAD` is marked binary, so when two branches both changed the
+spec, `git merge`, `git rebase` and `git cherry-pick` stop on it. Run
+`napl merge --repair-head --theirs "$(git show MERGE_HEAD:.napl/store/HEAD)"`,
+stage what it prints with `git add .napl/store`, and continue. `napl merge
+<ours> <theirs>` previews a merge without writing anything.
+
+This is a prototype available only in a source build with
+`--features proto-merge`. The released `napl` does not include it.
+:::
+# merge: the `napl merge` command (I-12)
+
+This module owns `src/merge.rs`, the `napl merge` provider of the napl
+crate. It drives the store_merge engine over real snapshots and writes the
+merge snapshot after git stopped on `.napl/store/HEAD`. It runs no git
+process: theirs arrives as a flag, or is inferred from the store.
+
+## Registration and the feature gate
+
+The module exposes `pub fn commands()` in both cfg variants: with the cargo
+feature `proto-merge` it returns the one `merge` command spec, and without
+it an empty slice, so the default binary lists no `merge`. Every other item
+is gated per item on `proto-merge`. `lib.rs` calls `commands()` from
+`registry()` like every provider.
+
+## Grammar
+
+The flags are `--repair-head` (switch), `--theirs <hash>`, `--dry-run`
+(switch), `--predict` (switch) and the global `--workspace`. The forms are
+`napl merge --repair-head [--theirs <hash>] [--dry-run]`, `napl merge <ours>
+<theirs>` and `napl merge --predict <ours> <theirs>`. A positional with
+`--repair-head`, `--predict` with `--repair-head`, `--theirs` or `--dry-run`
+without `--repair-head`, a preview without exactly two snapshots, an unknown
+flag, or a hash that is not 64 lowercase hex after trimming ASCII whitespace
+is a usage refusal (exit 2). Repair from git's stages is not offered:
+`--from-stages` is not declared, so it is an unknown flag and exit 34 is
+never produced.
+
+## Reading a snapshot as merge input
+
+A snapshot's history is its event's causal graph: snapshot A is an
+ancestor of B when A's event is an ancestor of B's. Each `(target,
+module)` state becomes one merge input keyed `target:module`: its source
+is the text of the state's `prompt` blob (empty when it has none), and its
+generated part is one entry `state` holding the canonical JSON of the
+module state with `prompt` removed, so any change other than the prompt
+counts as regenerated code.
+
+## The merge
+
+The two sides' events are related with `relate`. An event the walk needs
+that is absent, damaged, or without a list of parents is exit 25
+`store-integrity` naming it, so a truncated history is never read as a
+root. Theirs an ancestor of ours (or the same) is `up-to-date`; ours an
+ancestor of theirs is `fast-forward`. Diverged sides with more than one base are refused with
+exit 32 `criss-cross` listing `bases` (the snapshot recording each base
+event); with no base the base is empty; with one base its snapshot is the
+store's snapshot recording that event, and a base event no snapshot
+records is exit 25. A conflict is exit 30 `merge-conflict` listing
+`conflicts`, each the engine's entry with `module` and `target` split from
+the key, a `site` token and a `detail`; texts are omitted for `generated`
+and `module` conflicts. Otherwise every merged module reuses the state of
+whichever side (ours, theirs, base) has the same input, and a prose-merged
+module gets a new prompt blob and a new module state equal to the base
+state with `prompt` pointing at it. The merge records a transition object
+of kind `merge` (empty `installPaths` and `derivedProjections`, `readSet`
+the two sorted side hashes, `writeSet` the state write keys of modules
+whose merged state differs from either side), an event whose content is
+that transition and whose parents are the two side events, and a snapshot
+equal to the ordinary snapshot body plus `parents`, the two side snapshot
+hashes in ascending order (I-12 ruling M-1), so the merge hash does not
+depend on which side is ours.
+
+## Theirs, and the refusals
+
+`--theirs` names theirs. Without it, theirs is inferred: the snapshots
+whose event is not an ancestor of ours' event, other than ours, are the
+candidates, and the candidates no other candidate descends from are the
+tips. Exactly one tip is theirs. No tip means every snapshot the store
+holds is already part of ours' history, so theirs is ours: the result is
+`up-to-date` with `theirsSource` `inferred`, and nothing is written. Two or
+more tips are exit 31 `theirs-ambiguous` with `candidates` (never empty)
+and a `hint` naming `git show MERGE_HEAD:.napl/store/HEAD`.
+Theirs absent from the store is exit 33 `theirs-absent` with `theirs`;
+ours absent, or HEAD naming nothing, is exit 25. Every refusal is the
+canonical object `v`, `contractVersion`, `outcome`, `detail`, `exitCode`
+and `written: false` plus its extra fields; a failure the compiler raises
+(a held lock is 13) keeps its own code in the same shape. Every refusal (13,
+25 and 30 to 33) leaves `.napl/` byte for byte as it was.
+
+## Writing and the result
+
+`--repair-head` reads ours from the working tree's `.napl/store/HEAD` and
+creates no store directory of its own. Unless `--dry-run`, once the merge
+has decided, it takes the pointer lock, checks that HEAD is still ours,
+publishes the merge snapshot's new objects loose, and moves HEAD from ours
+to the merge snapshot with the store's compare-and-set. No file under
+`.napl/` is written before that check: a HEAD that moved since the decision
+is exit 13 and a held pointer lock is exit 13. During the decision, an
+object the merge would publish that the store already holds, loose or
+packed, is verified to hash to its name: one that does not is exit 25
+`store-integrity` naming it, before any file changes, for a dry run as for a
+real run. A fast-forward moves HEAD to theirs; an up-to-date result moves
+nothing. `--dry-run` is the same decision with nothing applied, so it exits
+with the code the real run exits with and prints the same body but for
+`written`. The result is `MergeResult`: `v` 1, `outcome` `success`, `mode`
+(`repair-head` or `preview`), `ours`, `theirs`, `theirsSource` (`flag`,
+`inferred` or `argument`), `result`, `head`, `parents` (the sorted pair for
+`merged`, else empty), `stage` (HEAD and each object file the store did not
+hold, sorted), `remove` and `repairedFromStages` (both always empty, since
+repair from git's stages is not offered) and `written`, which is false for
+`--dry-run` and for an up-to-date result. A writing repair also prints one
+line on stderr naming what to `git add`. The preview writes nothing and
+reports the merge snapshot's hash as `head`; `--predict` reports the
+predictor's sites as `conflicts` with `result` `merged` or `conflict`, and
+exits 0.
+
+## Tests
+
+`tests/merge_repair.rs` runs the 40 golden cases of `fixtures/merge`
+through the engine, one test each, plus their symmetry and idempotence;
+the repair on real stores built with `napl add` and `napl commit`
+(two-parent HEAD that fsck accepts and `napl show` reports, the preview
+hash equal in both side orders, fast-forward, up-to-date, inference, each
+refusal 30 to 33, the criss-cross); that each refusal (25, 30 to 33) leaves
+`.napl/` untouched, and a workspace without a store gets none; that a dry
+run, for merged and fast-forward repairs, writes nothing, moves nothing and
+reports what the real run does; that no tip to merge is `up-to-date`; that
+a missing or damaged ancestor event is exit 25; that a corrupt object under
+a name the merge would publish (the first and the last in name order) is
+exit 25 for a dry run and a real run with `.napl/` byte for byte as it was;
+that the apply phase writes nothing under `.napl/` when HEAD moved after the
+decision or the pointer lock is held (exit 13); that the flag for repair
+from git's stages is refused as unknown (exit 2) in every form and changes
+nothing under `.napl/`; the fsck HEAD rule; and the predictor against the
+merge preview on 100 divergent pairs cut from napl's own prompts, printing
+the agreement table.

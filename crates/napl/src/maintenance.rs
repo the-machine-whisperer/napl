@@ -428,6 +428,10 @@ fn structural_refs(kind: ObjectKind, value: &Value) -> BTreeSet<String> {
             for entry in value["states"].as_array().cloned().unwrap_or_default() {
                 take(entry["state"].as_str());
             }
+            #[cfg(feature = "proto-merge")]
+            for name in merge_snapshot_refs(value) {
+                take(Some(name.as_str()));
+            }
         }
         ObjectKind::ModuleState => {
             take(value["outputTree"].as_str());
@@ -442,6 +446,37 @@ fn structural_refs(kind: ObjectKind, value: &Value) -> BTreeSet<String> {
         _ => {}
     }
     out
+}
+
+/// The objects a snapshot names beyond its states under `proto-merge`: the event
+/// that produced it and, for a merge snapshot, its parent snapshots.
+#[cfg(feature = "proto-merge")]
+fn merge_snapshot_refs(value: &Value) -> Vec<String> {
+    let mut out: Vec<String> = value["event"].as_str().map(str::to_string).into_iter().collect();
+    for parent in value["parents"].as_array().cloned().unwrap_or_default() {
+        if let Some(parent) = parent.as_str() {
+            out.push(parent.to_string());
+        }
+    }
+    out
+}
+
+/// The `head-absent` finding (I-12 section 6 (c)): HEAD names a snapshot the
+/// store does not hold, or an object that is not a snapshot.
+#[cfg(feature = "proto-merge")]
+pub fn head_findings(source: &dyn ObjectSource) -> Result<Vec<Value>> {
+    let Some(head) = source.head()? else {
+        return Ok(Vec::new());
+    };
+    let detail = match source.envelope(&head)? {
+        None => "HEAD names a snapshot the store does not hold",
+        Some(bytes) => match verify_object(&head, &bytes) {
+            Ok(verified) if verified.kind == ObjectKind::Snapshot => return Ok(Vec::new()),
+            Ok(_) => "HEAD names an object that is not a snapshot",
+            Err(_) => "HEAD names an object whose bytes do not verify",
+        },
+    };
+    Ok(vec![json!({ "detail": detail, "head": head, "kind": "head-absent" })])
 }
 
 /// The canonical JSON body of an fsck report.

@@ -23,6 +23,12 @@ const KIND_KEY: &str = "kind";
 
 const FIELDS_KEY: &str = "fields";
 
+#[cfg(not(feature = "proto-merge"))]
+const MIN_SNAPSHOT_PARENTS: usize = 1;
+
+#[cfg(feature = "proto-merge")]
+const MIN_SNAPSHOT_PARENTS: usize = 0;
+
 /// Why a store object failed validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreObjectError {
@@ -657,7 +663,7 @@ pub fn validate_event(value: Value) -> Result<Event, StoreObjectError> {
 pub fn validate_snapshot(value: Value) -> Result<Snapshot, StoreObjectError> {
     let snapshot: Snapshot = serde_json::from_value(value).map_err(malformed)?;
 
-    if snapshot.parents.len() != 1 && snapshot.parents.len() != 2 {
+    if !(MIN_SNAPSHOT_PARENTS..=2).contains(&snapshot.parents.len()) {
         return Err(StoreObjectError::InvalidParentCount);
     }
     for parent in &snapshot.parents {
