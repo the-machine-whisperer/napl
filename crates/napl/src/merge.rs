@@ -693,7 +693,6 @@ fn result_json(
         "outcome": "success",
         "parents": parents,
         "remove": [],
-        "repairedFromStages": [],
         "result": result,
         "stage": stage,
         "theirs": sides.theirs,
