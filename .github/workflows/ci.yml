@@ -47,6 +47,9 @@ jobs:
         run: pnpm --filter @napl-lang/sdk build
       - name: V-06 sdk typecheck
         run: pnpm --filter @napl-lang/sdk typecheck
+      - name: shellcheck
+        run: |
+          { git ls-files '*.sh'; echo scripts/git-hooks/pre-commit; } | sort -u | xargs shellcheck -x -P SCRIPTDIR -S warning
       - run: pnpm lint
       - run: pnpm test
       - run: pnpm --filter site typecheck
