@@ -536,181 +536,181 @@ entries:
     file: "crates/napl/src/merge.rs"
     lines:
       - 695
-      - 696
-    note: "remove and repairedFromStages are both always empty"
+      - 695
+    note: "remove is always empty"
   - promptLines:
       - 98
       - 102
     file: "crates/napl/src/merge.rs"
     lines:
-      - 697
-      - 704
+      - 696
+      - 703
     note: "result, stage, theirsSource and written complete the result"
   - promptLines:
       - 99
       - 100
     file: "crates/napl/src/merge.rs"
     lines:
-      - 706
-      - 709
+      - 705
+      - 708
     note: "each object file the store did not hold is named by its loose path"
   - promptLines:
       - 93
       - 94
     file: "crates/napl/src/merge.rs"
     lines:
-      - 711
-      - 717
+      - 710
+      - 716
     note: "plumbing: what a decided repair does, keep HEAD, fast-forward it or move it to the merge snapshot"
   - promptLines:
       - 90
       - 91
     file: "crates/napl/src/merge.rs"
     lines:
-      - 719
-      - 727
+      - 718
+      - 726
     note: "an object the merge would publish that the store already holds, loose or packed, is found by reading its loose file"
   - promptLines:
       - 90
       - 92
     file: "crates/napl/src/merge.rs"
     lines:
-      - 729
-      - 743
+      - 728
+      - 742
     note: "a held object is verified to hash to its name, and one that does not is exit 25 store-integrity naming it"
   - promptLines:
       - 99
       - 100
     file: "crates/napl/src/merge.rs"
     lines:
-      - 745
-      - 754
+      - 744
+      - 753
     note: "stage lists the object files the store did not hold"
   - promptLines:
       - 86
       - 87
     file: "crates/napl/src/merge.rs"
     lines:
-      - 756
-      - 762
+      - 755
+      - 761
     note: "publishes the merge snapshot's new objects loose and moves HEAD from ours to the merge snapshot with compare-and-set"
   - promptLines:
       - 88
       - 89
     file: "crates/napl/src/merge.rs"
     lines:
-      - 764
-      - 775
+      - 763
+      - 774
     note: "a HEAD that moved since the decision is exit 13"
   - promptLines:
       - 93
       - 94
     file: "crates/napl/src/merge.rs"
     lines:
-      - 776
-      - 778
+      - 775
+      - 777
     note: "an up-to-date result moves nothing and a fast-forward moves HEAD to theirs"
   - promptLines:
       - 86
       - 87
     file: "crates/napl/src/merge.rs"
     lines:
-      - 779
-      - 781
+      - 778
+      - 780
     note: "a merge publishes its objects and moves HEAD with compare-and-set"
   - promptLines:
       - 84
       - 89
     file: "crates/napl/src/merge.rs"
     lines:
-      - 783
-      - 792
+      - 782
+      - 791
     note: "once the merge has decided it takes the pointer lock and checks that HEAD is still ours, and a held pointer lock is exit 13"
   - promptLines:
       - 84
       - 84
     file: "crates/napl/src/merge.rs"
     lines:
-      - 794
-      - 796
+      - 793
+      - 795
     note: "unless dry-run the repair is applied"
   - promptLines:
       - 83
       - 84
     file: "crates/napl/src/merge.rs"
     lines:
-      - 798
-      - 798
+      - 797
+      - 797
     note: "repair-head reads ours from the working tree's store HEAD and creates no store directory of its own"
   - promptLines:
       - 75
       - 75
     file: "crates/napl/src/merge.rs"
     lines:
-      - 799
-      - 808
+      - 798
+      - 807
     note: "HEAD naming nothing, or a snapshot the store does not hold, is exit 25"
   - promptLines:
       - 66
       - 66
     file: "crates/napl/src/merge.rs"
     lines:
-      - 809
-      - 812
+      - 808
+      - 811
     note: "theirs is the flag, or inferred when the flag is absent"
   - promptLines:
       - 41
       - 41
     file: "crates/napl/src/merge.rs"
     lines:
+      - 812
       - 813
-      - 814
     note: "the two sides are loaded and merged"
   - promptLines:
       - 99
       - 100
     file: "crates/napl/src/merge.rs"
     lines:
-      - 815
-      - 815
+      - 814
+      - 814
     note: "stage lists HEAD and each object file the store did not hold, sorted"
   - promptLines:
       - 93
       - 94
     file: "crates/napl/src/merge.rs"
     lines:
-      - 816
-      - 818
+      - 815
+      - 817
     note: "an up-to-date result keeps HEAD and a fast-forward moves HEAD to theirs"
   - promptLines:
       - 99
       - 100
     file: "crates/napl/src/merge.rs"
     lines:
-      - 819
-      - 826
+      - 818
+      - 825
     note: "a merged repair stages its new object files and HEAD, sorted"
   - promptLines:
       - 93
       - 95
     file: "crates/napl/src/merge.rs"
     lines:
-      - 827
-      - 830
+      - 826
+      - 829
     note: "the repair is applied only when not a dry run and the result moves the store"
   - promptLines:
       - 102
       - 103
     file: "crates/napl/src/merge.rs"
     lines:
-      - 831
-      - 833
+      - 830
+      - 832
     note: "a writing repair prints one line on stderr naming what to git add"
   - promptLines:
       - 96
       - 102
     file: "crates/napl/src/merge.rs"
     lines:
-      - 834
-      - 844
+      - 833
+      - 843
     note: "the result reports written only for a writing repair that moved the store"
