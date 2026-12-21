@@ -187,6 +187,41 @@ fn theirs_is_inferred_when_one_tip_is_not_an_ancestor_of_ours() {
     assert_eq!(out["theirs"], json!(theirs));
 }
 
+fn result_keys(body: &Value) -> Vec<&str> {
+    body.as_object().unwrap().keys().map(String::as_str).collect()
+}
+
+#[test]
+fn the_merge_result_has_exactly_the_contract_keys_and_no_repaired_from_stages() {
+    let (_scratch, ws, ours, theirs) = diverged("result-keys");
+    let expected = [
+        "head",
+        "mode",
+        "ours",
+        "outcome",
+        "parents",
+        "remove",
+        "result",
+        "stage",
+        "theirs",
+        "theirsSource",
+        "v",
+        "written",
+    ];
+    let removed = ["repaired", "From", "Stages"].concat();
+    for args in [
+        vec!["merge", ours.as_str(), theirs.as_str()],
+        vec!["merge", "--repair-head", "--theirs", theirs.as_str(), "--dry-run"],
+        vec!["merge", "--repair-head", "--theirs", theirs.as_str()],
+    ] {
+        let (code, out) = run(&ws, &args);
+        assert_eq!(code, 0, "{args:?}: {out}");
+        assert!(out.get(removed.as_str()).is_none(), "{args:?}: {out}");
+        assert_eq!(result_keys(&out), expected, "{args:?}");
+        assert_eq!(out["remove"], json!([]), "{args:?}");
+    }
+}
+
 fn ambiguous(label: &str) -> (Scratch, PathBuf) {
     let (scratch, ws, _ours, _theirs) = diverged(label);
     let third = branch(&scratch, &scratch.root.join("theirs"), "third");

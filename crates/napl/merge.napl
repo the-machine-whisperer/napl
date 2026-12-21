@@ -114,8 +114,8 @@ with the code the real run exits with and prints the same body but for
 (`repair-head` or `preview`), `ours`, `theirs`, `theirsSource` (`flag`,
 `inferred` or `argument`), `result`, `head`, `parents` (the sorted pair for
 `merged`, else empty), `stage` (HEAD and each object file the store did not
-hold, sorted), `remove` and `repairedFromStages` (both always empty, since
-repair from git's stages is not offered) and `written`, which is false for
+hold, sorted), `remove` (always empty, since repair from git's stages is not
+offered) and `written`, which is false for
 `--dry-run` and for an up-to-date result. A writing repair also prints one
 line on stderr naming what to `git add`. The preview writes nothing and
 reports the merge snapshot's hash as `head`; `--predict` reports the

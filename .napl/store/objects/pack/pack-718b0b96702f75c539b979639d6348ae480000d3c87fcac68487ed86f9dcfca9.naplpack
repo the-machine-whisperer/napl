@@ -1,4 +1,4 @@
-napl-store pack v1 2636
+napl-store pack v1 2650
 napl-store tree v1 4679
 {"entries":[{"hash":"f0987b243dce1a039a0c78f8100965a895c03501bc378b4217765c5c84982d34","kind":"file","mode":33188,"name":"attribution.rs"},{"hash":"e539c65a4600ed1784b9cc176cb28f24c140f514f9783360f1f5a27142f89f68","kind":"file","mode":33188,"name":"authoring.rs"},{"hash":"bb3f26df6b0a5a9be1031bfd4c22d10297be448483085c5d0d558e12981a9ca2","kind":"file","mode":33188,"name":"blame.rs"},{"hash":"fc64ab7abdea83855a745db60e01e82a09d7e896efb3242a65e95da6b1735003","kind":"file","mode":33188,"name":"candidate.rs"},{"hash":"3faa233db00d2363682b5851a366833aa8811cbaf84496e1cf2897ad8ecc70bb","kind":"file","mode":33188,"name":"canon.rs"},{"hash":"0b8190e7989129e7baf4eed7046e19b7608067eb5d13bed95ad416118bf34a25","kind":"file","mode":33188,"name":"capture.rs"},{"hash":"2e5b5b54aebea3db240acc2f2dc944df07b908bf97ba2067517a9757ed8c7dcb","kind":"file","mode":33188,"name":"cli.rs"},{"hash":"7f8fe1b370188a60f00e524cc5c8059ca17a347b97915097286fff2c0ec7e290","kind":"file","mode":33188,"name":"commandset.rs"},{"hash":"f762bd207827748390f0f6b80d2ee0cce44aed0b609affc3ca7cf39e2c11e958","kind":"file","mode":33188,"name":"commit.rs"},{"hash":"3c0db9b5d179e2f3b7123cd8e08844ea9ad28a0a6ffbc7e5794738709f5af1f4","kind":"file","mode":33188,"name":"compile.rs"},{"hash":"1e6ec031075491262bdc92ec1aff9d32f21bbb3d1321eb339c63659dcf893cc7","kind":"file","mode":33188,"name":"cost.rs"},{"hash":"6ffd9d1640a50ad6fadba17d56062e4356b7ea92f8800bd4294489e8aed3b998","kind":"file","mode":33188,"name":"decision.rs"},{"hash":"bc274cef6c4e5aca63e7c46d81e1f86e118c6ba079e7a4ccd4e9f14a8d3eb21d","kind":"file","mode":33188,"name":"directive.rs"},{"hash":"b86a4431e286225b32bae5cebc03298584fce063e8d4ee2df4633e18143f0aa7","kind":"file","mode":33188,"name":"disk.rs"},{"hash":"8782c284c169040547f8be2ac31f2af84d891cfca618f1e33ebdcd8bb0722812","kind":"file","mode":33188,"name":"error.rs"},{"hash":"8521c5326dd63ea5dca430d61d928f820693639a3980a325fdc1be59ea6fe262","kind":"file","mode":33188,"name":"evidence.rs"},{"hash":"85b17a1b9da17ab41d40552bc501104970abc402df25761a7be25c4d1ab05a4e","kind":"file","mode":33188,"name":"graph.rs"},{"hash":"824c95b7229ac2ad5b1cc518b296443883fb56a110c86c2a2e67923c0a19ea07","kind":"file","mode":33188,"name":"lint.rs"},{"hash":"2ea965827e5c5073cbcacacd22bf2318a9067874c901b4f05f67268e99baf92c","kind":"file","mode":33188,"name":"lsp.rs"},{"hash":"80e0e839b24559e619de5666aace20ab7389de802ff768fbc9ce8c3150c60271","kind":"file","mode":33188,"name":"main.rs"},{"hash":"6fc1b58dad295d780c917c10ac0f793667e46c455349cff3d42e6855501a91bd","kind":"file","mode":33188,"name":"maintenance.rs"},{"hash":"bcd21ff53b6203362f6e73031b85b4e04e0f4c8436822a2396fffc0dd2f4a055","kind":"file","mode":33188,"name":"mv.rs"},{"hash":"aff9bd5b095cfbcd34114cb0c34ac87b1716fef02f0b452888c502e5301476d2","kind":"file","mode":33188,"name":"objects.rs"},{"hash":"9e92ff5a3097c9df3b32152e737f32532deba0032d6de15038cecf672cb27168","kind":"file","mode":33188,"name":"paths.rs"},{"hash":"93f11780827b58057b742550c206f180d5fa1659b216e90b8cfded514400be21","kind":"file","mode":33188,"name":"porcelain.rs"},{"hash":"a3a8f3895135a736897c6c6730045019ed9e6fc6a16d090fb77d56cb58815715","kind":"file","mode":33188,"name":"receipt.rs"},{"hash":"8faf926daba4538c95333ddd270498828a68f32f8f0a4b380b48e35810706d5a","kind":"file","mode":33188,"name":"slice.rs"},{"hash":"48d165c0c10ed38a4c594954631c4aa3b9a3c5fa562cc0891b4343fc3d32dd14","kind":"file","mode":33188,"name":"source.rs"},{"hash":"e3374a27d7d0f882064cf00e4f95f29623db5d5ff23a06dfb5050d5f6639463a","kind":"file","mode":33188,"name":"staging.rs"},{"hash":"ed34df3401ceaf64854bbd58ca30c07896b322b8015c49894754f9b4bf683ab8","kind":"file","mode":33188,"name":"store_view.rs"},{"hash":"1820f647bb5dbd74c8db7f5519d404ef0ce1520c833a579aaca893b5cad7ba08","kind":"file","mode":33188,"name":"surface.rs"},{"hash":"8bc4054be1568b2a5ac806e3b2397bd5dc2a9e3545d0b22139fc9035b1e27344","kind":"file","mode":33188,"name":"target.rs"},{"hash":"d771457904f7ce715e4dbfbd2df8661fd038495e187b21825d77f8eea1629261","kind":"file","mode":33188,"name":"textdiff.rs"},{"hash":"167749ecbb655a214510c849c92be88cb536cc7f57a330d21b0314780457b0a1","kind":"file","mode":33188,"name":"transaction.rs"},{"hash":"d4ef5888a7ecc406d8eb5173dc215c7b1a1ef1e1ddd3ab8b3a8aa6639d125017","kind":"file","mode":33188,"name":"transport.rs"},{"hash":"060f85113b40c92ae17fd164b833840746c3801d3c5bc6e30284d503b80846a6","kind":"file","mode":33188,"name":"trees.rs"},{"hash":"5bd3cf6c6e136c4fe3731558a58ed703f709259c34fc3a7445642050fe220eaa","kind":"file","mode":33188,"name":"version.rs"},{"hash":"fea90d3b4d07ff0aa209694d922099430bd1816f7d7988b32f1b40e1e1b35bef","kind":"file","mode":33188,"name":"workspace.rs"}]}
 napl-store transition v1 933
@@ -2788,6 +2788,8 @@ mod tests {
         assert!((4 * 4 + 33..4 * 4 + 33 + 40).contains(&bytes), "{bytes}");
     }
 }
+napl-store event v1 158
+{"content":"39d0871d9aebc4cda1213cb72f0e43d20b0740a43e2a97641d43a2e7acd55ec7","parents":["2c22c4501246e32a22bdb64d0ac20850a825924bcd1121726a49dc4b49caabfa"]}
 napl-store module-state v1 640
 {"attribution":{"promptHash":"5adc2748c58d9c75bbacbd2c6f8dc5a866f3d702895fa2ff5322879f167df0e9","record":"5f6cad6eea174e55b677a78a47875df9aab8ebf9e5e8f476061410cfde994fe9","stale":false},"contractVersion":4,"inputKey":"54d12b575a45293918c3d0aa3bd6b8c5981cc1997602f380460961cdf567678a","module":"store_pack","outputTree":"afd0d9c3e668e62b666a53b37580f533491d062052a462cc9ba3169e3de81e7a","prompt":"dd6a437d21c54c48f51758a7e00ee37053d9918efc6e170b42728db282b907ec","sliceHash":"8b081fdd006d50cd4838f1684f3a3309bcbbac7f61cccdd27312e620b94a9f2d","surfaceHash":"5a9da6d110e4c6d38a2695273b371d4a30b3b6a3402c7812dfd916e4b953b31e","target":"rust"}
 napl-store tree v1 4554
@@ -109091,6 +109093,8 @@ napl-store tree v1 129
 {"entries":[{"hash":"b8a49bce6929cd49f8283af6ee7199677f58b4790c3a4a1ffa0f47d36dc8e9bb","kind":"dir","mode":16384,"name":"src"}]}
 napl-store tree v1 627
 {"entries":[{"hash":"deff13703dd0b3c630077edaffafc1fa9f2fdfde297b9a84b45841a428715965","kind":"file","mode":33188,"name":"check.rs"},{"hash":"7c26384c4adc5b5c857d0811275db450218c8f05177ae35a898ec59a5a5a5e03","kind":"file","mode":33188,"name":"docs.rs"},{"hash":"10e5da11ba32be43c889a2e79e82615ede2fd4774217e4321d2b37d1a2988563","kind":"file","mode":33188,"name":"document.rs"},{"hash":"5ec2c2137f45d02c8e8bf78ecf0652966850772097b41f3835a99116f3b78f57","kind":"file","mode":33188,"name":"promptbuild.rs"},{"hash":"be629fe4418f4226c3119cf486d936741c11b644241c9c358df2172131c722c1","kind":"file","mode":33188,"name":"query.rs"}]}
+napl-store transition v1 843
+{"baseStateKey":"ad5552cf04651a7483ed6a2da38e3cc6f5fe6c2a5beeb51ef25bdcf97fb7c481","contractVersion":4,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"2472784446830c470b76ab1cc5fda9fcdc52d6d5b94cd9daa2363fea482984bc","installPaths":["crates/napl/src/merge.rs"],"module":"merge","newState":"df25daabadf63e1e2a2000ab7320bf5603109304a811218d1da110c42ecea4b3","readSet":["base-state:ad5552cf04651a7483ed6a2da38e3cc6f5fe6c2a5beeb51ef25bdcf97fb7c481","input-key:2472784446830c470b76ab1cc5fda9fcdc52d6d5b94cd9daa2363fea482984bc","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"f7b76d1f7ab5e2719d0ff5510d4cc99d025166df771029703c3f8f5c01469cdf","surface":"02bd421568fa23d2f6d9835bed1f126d5a7dac6791f400d8a201af651af6f01b","target":"rust","writeSet":["owned:crates/napl","module-state:rust/merge"]}
 napl-store transition v1 1847
 {"baseStateKey":"e835eab10ec5f271af85dce966538f70e343c0d2e6442c3b736ef58a5647d5b9","contractVersion":3,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"6dbe41713821596b6ee59a4f077384bd47a5e4202e04779b9f5e047a77f54048","installPaths":["crates/napl/src/attribution.rs","crates/napl/src/authoring.rs","crates/napl/src/blame.rs","crates/napl/src/candidate.rs","crates/napl/src/canon.rs","crates/napl/src/cli.rs","crates/napl/src/commandset.rs","crates/napl/src/commit.rs","crates/napl/src/compile.rs","crates/napl/src/cost.rs","crates/napl/src/decision.rs","crates/napl/src/directive.rs","crates/napl/src/disk.rs","crates/napl/src/error.rs","crates/napl/src/evidence.rs","crates/napl/src/graph.rs","crates/napl/src/lint.rs","crates/napl/src/lsp.rs","crates/napl/src/main.rs","crates/napl/src/maintenance.rs","crates/napl/src/mv.rs","crates/napl/src/objects.rs","crates/napl/src/paths.rs","crates/napl/src/porcelain.rs","crates/napl/src/receipt.rs","crates/napl/src/slice.rs","crates/napl/src/source.rs","crates/napl/src/staging.rs","crates/napl/src/store_view.rs","crates/napl/src/surface.rs","crates/napl/src/target.rs","crates/napl/src/textdiff.rs","crates/napl/src/transaction.rs","crates/napl/src/trees.rs","crates/napl/src/version.rs","crates/napl/src/workspace.rs"],"module":"napl","newState":"21631447bbac552e78b823a151bc6b9b6132a82db42e636c7befdfc081f3ed2d","readSet":["base-state:e835eab10ec5f271af85dce966538f70e343c0d2e6442c3b736ef58a5647d5b9","input-key:6dbe41713821596b6ee59a4f077384bd47a5e4202e04779b9f5e047a77f54048","target-def:2ed3fe80bffabcc2e24f4abae5f3289d37d725496f0e890b12f14a15217c9dd6"],"receipt":"d2af7eb28bd334a8c338672ddc304d208ea2b45b5a695dd6f10a408de9099e07","surface":"8e473c44da5b454765bf8f2d1bce38a1d96283090f6ecb57eecbf8b701e381ab","target":"rust","writeSet":["owned:crates/napl","module-state:rust/napl"]}
 napl-store blob v1 7170
@@ -118348,6 +118352,8 @@ mod tests {
         assert!(!secret_looking_run(alphabet, 0, alphabet.len()));
     }
 }
+napl-store tree v1 129
+{"entries":[{"hash":"a23789f0bf2882ae734ad36a1c33ac96325c429e08b28f33835b78dcea6d166d","kind":"dir","mode":16384,"name":"src"}]}
 napl-store tree v1 129
 {"entries":[{"hash":"eee0fc991bc4a3fc88b79d587ac7ad8847a161ade7cc3b964a8ca39df6a2ee8e","kind":"dir","mode":16384,"name":"src"}]}
 napl-store blob v1 105721
@@ -179420,6 +179426,151 @@ napl-store tree v1 4920
 {"entries":[{"hash":"12166b5fd9554e4781dd2efb828ac24b17228fab1a08ad7df51069e20f8efb0f","kind":"file","mode":33188,"name":"attribution.rs"},{"hash":"c777943d5bb9e51d363d75a4b45ef5b79311f0ccc4c4de6b471d93664ac0540c","kind":"file","mode":33188,"name":"authoring.rs"},{"hash":"4b44f76ec9cece4314358f54861f937a5c4e875e93646399a3abbb09c2a51bea","kind":"file","mode":33188,"name":"blame.rs"},{"hash":"02d2ea0745e17a3fdc17f2657ee532dfb748423bced9c1302e3178f45dfab10a","kind":"file","mode":33188,"name":"candidate.rs"},{"hash":"3faa233db00d2363682b5851a366833aa8811cbaf84496e1cf2897ad8ecc70bb","kind":"file","mode":33188,"name":"canon.rs"},{"hash":"d85bfa83452d95a4eeb9b36dce2774cf0d64189608cf962441406db9b7fe5a3b","kind":"file","mode":33188,"name":"capture.rs"},{"hash":"f5e2132da4e24805a9c5d93e78db873618fea004116575dac3a9e60446b01c20","kind":"file","mode":33188,"name":"cli.rs"},{"hash":"b234a71b43518e1fac23f8b600230deca8ca847391e80393f26eb556fca4c8c2","kind":"file","mode":33188,"name":"commandset.rs"},{"hash":"a939de9095ad62f52d77a4e472a0cf040966d14c98b860308bec79e6f8cf5bc1","kind":"file","mode":33188,"name":"commit.rs"},{"hash":"5287b1e356febbfb1bb42750c5d0e218597176a3fee19f387b975d84aa0cc11b","kind":"file","mode":33188,"name":"compile.rs"},{"hash":"1e6ec031075491262bdc92ec1aff9d32f21bbb3d1321eb339c63659dcf893cc7","kind":"file","mode":33188,"name":"cost.rs"},{"hash":"6ffd9d1640a50ad6fadba17d56062e4356b7ea92f8800bd4294489e8aed3b998","kind":"file","mode":33188,"name":"decision.rs"},{"hash":"9321a742b82fb57726c27849b15e2d1865e3521dd95838968055836eca5ac06f","kind":"file","mode":33188,"name":"directive.rs"},{"hash":"15ce7fcc3a890869080c340a7b701d6a0a2ff47f1511f9dd5ce07b6297140be2","kind":"file","mode":33188,"name":"disk.rs"},{"hash":"bba24de15a64304a2c47ff84ea2d957dd65f77a450ab1f813ef2d51fb69e7cc0","kind":"file","mode":33188,"name":"error.rs"},{"hash":"8521c5326dd63ea5dca430d61d928f820693639a3980a325fdc1be59ea6fe262","kind":"file","mode":33188,"name":"evidence.rs"},{"hash":"b58c9905a5161853627760881b34a4296428afb5e07610dee4a3a908a5a63559","kind":"file","mode":33188,"name":"git.rs"},{"hash":"85b17a1b9da17ab41d40552bc501104970abc402df25761a7be25c4d1ab05a4e","kind":"file","mode":33188,"name":"graph.rs"},{"hash":"bcacc1842bc9440afe08e7d396622023b8ce1db9d04b796d2842fb704c7b2b6d","kind":"file","mode":33188,"name":"lint.rs"},{"hash":"0f2e50ef0121924926bdadaa29157d5abb2159c2308a44edb3e3e8fde77fbc0c","kind":"file","mode":33188,"name":"lsp.rs"},{"hash":"80e0e839b24559e619de5666aace20ab7389de802ff768fbc9ce8c3150c60271","kind":"file","mode":33188,"name":"main.rs"},{"hash":"830cb1dea8bac30fabe6ccd94440f6801106adc77b473dd96a0c10c464024b7c","kind":"file","mode":33188,"name":"maintenance.rs"},{"hash":"697b0b828643d41b8ce208d441a0e11fdfe044cc743514830d3c36287b46a778","kind":"file","mode":33188,"name":"mv.rs"},{"hash":"7cf9c419b2c4f7c7b17e2c1e4362861de714f4ffe54727c1a0fcb749b2e6975b","kind":"file","mode":33188,"name":"objects.rs"},{"hash":"9e92ff5a3097c9df3b32152e737f32532deba0032d6de15038cecf672cb27168","kind":"file","mode":33188,"name":"paths.rs"},{"hash":"49fb56a448e3a6fda34c106f9c211b2e6c0e17c366e430bf25970e3695febce3","kind":"file","mode":33188,"name":"porcelain.rs"},{"hash":"156ab704b4d1d385105fd45dfe9ffa5af5cdbf7344eac0c70c3c4d26b6583167","kind":"file","mode":33188,"name":"receipt.rs"},{"hash":"9f74928956693748a8d6dc438f7b167b6f5c605090c12e5941e73993283d5471","kind":"file","mode":33188,"name":"remove.rs"},{"hash":"8faf926daba4538c95333ddd270498828a68f32f8f0a4b380b48e35810706d5a","kind":"file","mode":33188,"name":"slice.rs"},{"hash":"2c24abb95918f8bd106460536d1b502075a3e7cd6dcd9bf6e94a7e5d703d1140","kind":"file","mode":33188,"name":"source.rs"},{"hash":"2e88434ca61348aa7f7a71203f65f08fd9421ce60ace0ff5d2cea854bf3f60c3","kind":"file","mode":33188,"name":"staging.rs"},{"hash":"ed34df3401ceaf64854bbd58ca30c07896b322b8015c49894754f9b4bf683ab8","kind":"file","mode":33188,"name":"store_view.rs"},{"hash":"5e9e418d1a1e8dccd7207bdf85f39d21e510760135c6cc2be2f149e4b82a6f78","kind":"file","mode":33188,"name":"surface.rs"},{"hash":"8bc4054be1568b2a5ac806e3b2397bd5dc2a9e3545d0b22139fc9035b1e27344","kind":"file","mode":33188,"name":"target.rs"},{"hash":"d771457904f7ce715e4dbfbd2df8661fd038495e187b21825d77f8eea1629261","kind":"file","mode":33188,"name":"textdiff.rs"},{"hash":"bfd8ff52f2306a963616bda4a97971a9daebe88e75f34bb2f06960ea92feac39","kind":"file","mode":33188,"name":"transaction.rs"},{"hash":"b73e4b4242b073030bdaf119b375999eec7f383111a0b02f8e73505eb0ecc76d","kind":"file","mode":33188,"name":"transport.rs"},{"hash":"060f85113b40c92ae17fd164b833840746c3801d3c5bc6e30284d503b80846a6","kind":"file","mode":33188,"name":"trees.rs"},{"hash":"5bd3cf6c6e136c4fe3731558a58ed703f709259c34fc3a7445642050fe220eaa","kind":"file","mode":33188,"name":"version.rs"},{"hash":"fea90d3b4d07ff0aa209694d922099430bd1816f7d7988b32f1b40e1e1b35bef","kind":"file","mode":33188,"name":"workspace.rs"}]}
 napl-store tree v1 862
 {"entries":[{"hash":"ead4df332762e071006b3f1bc50a85a80e9dce3f9aa343de842c1edcc7c32b5b","kind":"file","mode":33188,"name":"claims.rs"},{"hash":"704fad67eda3d838a2aa45924b568521ac66079e8be37512f834834e02c0517f","kind":"file","mode":33188,"name":"engine.rs"},{"hash":"2b904fed0da398c2cdc8045382873d54aa4d1c4b0877a6019d90186171f944cb","kind":"file","mode":33188,"name":"mod.rs"},{"hash":"5d74c1e71413fc98339d161e1482637f18417d51e6b22870828e6292971391a0","kind":"file","mode":33188,"name":"ops.rs"},{"hash":"ddbb614d1915872345d7f112b59511f942883f110125dd2bf25ad395fa4ecfd3","kind":"file","mode":33188,"name":"outline.rs"},{"hash":"5f23cf7e500ee8cb66bee2176df7fa10a9e0c39c303aa594e953176e2026183b","kind":"file","mode":33188,"name":"pins.rs"},{"hash":"a8718e05c7ec1f20ea9e02505b9b3071ce4acff4932ab374a9de1df532f031b4","kind":"file","mode":33188,"name":"refusal.rs"}]}
+napl-store blob v1 8073
+---
+module: merge
+deps: [napl, store_merge]
+targets: [rust]
+---
+:::docs
+# Repairing the spec head after a git merge
+
+`.napl/store/HEAD` is marked binary, so when two branches both changed the
+spec, `git merge`, `git rebase` and `git cherry-pick` stop on it. Run
+`napl merge --repair-head --theirs "$(git show MERGE_HEAD:.napl/store/HEAD)"`,
+stage what it prints with `git add .napl/store`, and continue. `napl merge
+<ours> <theirs>` previews a merge without writing anything.
+
+This is a prototype available only in a source build with
+`--features proto-merge`. The released `napl` does not include it.
+:::
+# merge: the `napl merge` command (I-12)
+
+This module owns `src/merge.rs`, the `napl merge` provider of the napl
+crate. It drives the store_merge engine over real snapshots and writes the
+merge snapshot after git stopped on `.napl/store/HEAD`. It runs no git
+process: theirs arrives as a flag, or is inferred from the store.
+
+## Registration and the feature gate
+
+The module exposes `pub fn commands()` in both cfg variants: with the cargo
+feature `proto-merge` it returns the one `merge` command spec, and without
+it an empty slice, so the default binary lists no `merge`. Every other item
+is gated per item on `proto-merge`. `lib.rs` calls `commands()` from
+`registry()` like every provider.
+
+## Grammar
+
+The flags are `--repair-head` (switch), `--theirs <hash>`, `--dry-run`
+(switch), `--predict` (switch) and the global `--workspace`. The forms are
+`napl merge --repair-head [--theirs <hash>] [--dry-run]`, `napl merge <ours>
+<theirs>` and `napl merge --predict <ours> <theirs>`. A positional with
+`--repair-head`, `--predict` with `--repair-head`, `--theirs` or `--dry-run`
+without `--repair-head`, a preview without exactly two snapshots, an unknown
+flag, or a hash that is not 64 lowercase hex after trimming ASCII whitespace
+is a usage refusal (exit 2). Repair from git's stages is not offered:
+`--from-stages` is not declared, so it is an unknown flag and exit 34 is
+never produced.
+
+## Reading a snapshot as merge input
+
+A snapshot's history is its event's causal graph: snapshot A is an
+ancestor of B when A's event is an ancestor of B's. Each `(target,
+module)` state becomes one merge input keyed `target:module`: its source
+is the text of the state's `prompt` blob (empty when it has none), and its
+generated part is one entry `state` holding the canonical JSON of the
+module state with `prompt` removed, so any change other than the prompt
+counts as regenerated code.
+
+## The merge
+
+The two sides' events are related with `relate`. An event the walk needs
+that is absent, damaged, or without a list of parents is exit 25
+`store-integrity` naming it, so a truncated history is never read as a
+root. Theirs an ancestor of ours (or the same) is `up-to-date`; ours an
+ancestor of theirs is `fast-forward`. Diverged sides with more than one base are refused with
+exit 32 `criss-cross` listing `bases` (the snapshot recording each base
+event); with no base the base is empty; with one base its snapshot is the
+store's snapshot recording that event, and a base event no snapshot
+records is exit 25. A conflict is exit 30 `merge-conflict` listing
+`conflicts`, each the engine's entry with `module` and `target` split from
+the key, a `site` token and a `detail`; texts are omitted for `generated`
+and `module` conflicts. Otherwise every merged module reuses the state of
+whichever side (ours, theirs, base) has the same input, and a prose-merged
+module gets a new prompt blob and a new module state equal to the base
+state with `prompt` pointing at it. The merge records a transition object
+of kind `merge` (empty `installPaths` and `derivedProjections`, `readSet`
+the two sorted side hashes, `writeSet` the state write keys of modules
+whose merged state differs from either side), an event whose content is
+that transition and whose parents are the two side events, and a snapshot
+equal to the ordinary snapshot body plus `parents`, the two side snapshot
+hashes in ascending order (I-12 ruling M-1), so the merge hash does not
+depend on which side is ours.
+
+## Theirs, and the refusals
+
+`--theirs` names theirs. Without it, theirs is inferred: the snapshots
+whose event is not an ancestor of ours' event, other than ours, are the
+candidates, and the candidates no other candidate descends from are the
+tips. Exactly one tip is theirs. No tip means every snapshot the store
+holds is already part of ours' history, so theirs is ours: the result is
+`up-to-date` with `theirsSource` `inferred`, and nothing is written. Two or
+more tips are exit 31 `theirs-ambiguous` with `candidates` (never empty)
+and a `hint` naming `git show MERGE_HEAD:.napl/store/HEAD`.
+Theirs absent from the store is exit 33 `theirs-absent` with `theirs`;
+ours absent, or HEAD naming nothing, is exit 25. Every refusal is the
+canonical object `v`, `contractVersion`, `outcome`, `detail`, `exitCode`
+and `written: false` plus its extra fields; a failure the compiler raises
+(a held lock is 13) keeps its own code in the same shape. Every refusal (13,
+25 and 30 to 33) leaves `.napl/` byte for byte as it was.
+
+## Writing and the result
+
+`--repair-head` reads ours from the working tree's `.napl/store/HEAD` and
+creates no store directory of its own. Unless `--dry-run`, once the merge
+has decided, it takes the pointer lock, checks that HEAD is still ours,
+publishes the merge snapshot's new objects loose, and moves HEAD from ours
+to the merge snapshot with the store's compare-and-set. No file under
+`.napl/` is written before that check: a HEAD that moved since the decision
+is exit 13 and a held pointer lock is exit 13. During the decision, an
+object the merge would publish that the store already holds, loose or
+packed, is verified to hash to its name: one that does not is exit 25
+`store-integrity` naming it, before any file changes, for a dry run as for a
+real run. A fast-forward moves HEAD to theirs; an up-to-date result moves
+nothing. `--dry-run` is the same decision with nothing applied, so it exits
+with the code the real run exits with and prints the same body but for
+`written`. The result is `MergeResult`: `v` 1, `outcome` `success`, `mode`
+(`repair-head` or `preview`), `ours`, `theirs`, `theirsSource` (`flag`,
+`inferred` or `argument`), `result`, `head`, `parents` (the sorted pair for
+`merged`, else empty), `stage` (HEAD and each object file the store did not
+hold, sorted), `remove` (always empty, since repair from git's stages is not
+offered) and `written`, which is false for
+`--dry-run` and for an up-to-date result. A writing repair also prints one
+line on stderr naming what to `git add`. The preview writes nothing and
+reports the merge snapshot's hash as `head`; `--predict` reports the
+predictor's sites as `conflicts` with `result` `merged` or `conflict`, and
+exits 0.
+
+## Tests
+
+`tests/merge_repair.rs` runs the 40 golden cases of `fixtures/merge`
+through the engine, one test each, plus their symmetry and idempotence;
+the repair on real stores built with `napl add` and `napl commit`
+(two-parent HEAD that fsck accepts and `napl show` reports, the preview
+hash equal in both side orders, fast-forward, up-to-date, inference, each
+refusal 30 to 33, the criss-cross); that each refusal (25, 30 to 33) leaves
+`.napl/` untouched, and a workspace without a store gets none; that a dry
+run, for merged and fast-forward repairs, writes nothing, moves nothing and
+reports what the real run does; that no tip to merge is `up-to-date`; that
+a missing or damaged ancestor event is exit 25; that a corrupt object under
+a name the merge would publish (the first and the last in name order) is
+exit 25 for a dry run and a real run with `.napl/` byte for byte as it was;
+that the apply phase writes nothing under `.napl/` when HEAD moved after the
+decision or the pointer lock is held (exit 13); that the flag for repair
+from git's stages is refused as unknown (exit 2) in every form and changes
+nothing under `.napl/`; the fsck HEAD rule; and the predictor against the
+merge preview on 100 divergent pairs cut from napl's own prompts, printing
+the agreement table.
 napl-store tree v1 132
 {"entries":[{"hash":"c2fa30034482a973d867b5dad2dc637b129a189132dd9c88b692c7949aac842d","kind":"dir","mode":16384,"name":"crates"}]}
 napl-store blob v1 32150
@@ -180520,6 +180671,8 @@ napl-store module-state v1 634
 {"attribution":{"promptHash":"d2144b53ac5692a9b9c6729faa592bf9ab5b16924277f525abc2a1bdf2efdf85","record":"75382ce3f665c0d4ee845b428d96a5eb0d1916b8255b74a9a54d9cedd53e67f4","stale":false},"contractVersion":4,"inputKey":"00439679ed6cdfff8e492c48c9f604d2a7b7b4f3d41174e7faf72241baab25ea","module":"napl","outputTree":"a46f1dc2a6668f3431a4af7ea4da100f5c414ea3f5667c54610ecc195b41108b","prompt":"07c940ba4b8297935f1bdad7898d0317e140ed38548d190ac9df34887332899e","sliceHash":"bb7bc39b4232735303c5c2d4e8b7d8265edc263d38f614e80fda32b26d4bb973","surfaceHash":"19842377a5884b5b4dc94a7445d915f6aa844478502b531010361228d326a2ed","target":"rust"}
 napl-store event v1 158
 {"content":"7dbbaba46fdbfb1a9803d4b627e73727baaa8c487dcf773847e823c0d0c65c4b","parents":["5a7720f12127eff147249aac85ccebab13c8db985113f59bff0b188f360a2a27"]}
+napl-store tree v1 130
+{"entries":[{"hash":"423aaf628067265b907a6935bc3e16dc49358803afe85a2abc33fa7805cd7362","kind":"dir","mode":16384,"name":"napl"}]}
 napl-store tree v1 4679
 {"entries":[{"hash":"0eea5540821dae7e1b0bfac2288b074227c4d4333a6c8cb2cd2fd86f2f15e70f","kind":"file","mode":33188,"name":"attribution.rs"},{"hash":"e539c65a4600ed1784b9cc176cb28f24c140f514f9783360f1f5a27142f89f68","kind":"file","mode":33188,"name":"authoring.rs"},{"hash":"bb3f26df6b0a5a9be1031bfd4c22d10297be448483085c5d0d558e12981a9ca2","kind":"file","mode":33188,"name":"blame.rs"},{"hash":"fc64ab7abdea83855a745db60e01e82a09d7e896efb3242a65e95da6b1735003","kind":"file","mode":33188,"name":"candidate.rs"},{"hash":"3faa233db00d2363682b5851a366833aa8811cbaf84496e1cf2897ad8ecc70bb","kind":"file","mode":33188,"name":"canon.rs"},{"hash":"0d9c017cf2140f1b865bfc058e6ab2b23f1fadfbc6873e57a9fe804a9d4c604f","kind":"file","mode":33188,"name":"capture.rs"},{"hash":"f622e04cd14d3558fdc638dc1ce64ee7198a43d6bfb7c9e91df1dff816f4c87c","kind":"file","mode":33188,"name":"cli.rs"},{"hash":"8a531c225444ee9eacf6b1e281cc90d27656ac4fb9e1b4298aaf29dee579df6e","kind":"file","mode":33188,"name":"commandset.rs"},{"hash":"b151c3a18fb9dcae20fbaaddabd221bf11d62aa67578d2a100e67aa8b41408d4","kind":"file","mode":33188,"name":"commit.rs"},{"hash":"51a5efd09235e6a66de7381faaa217a51136ca9c7d2b10285f99af8ebe4ffc6f","kind":"file","mode":33188,"name":"compile.rs"},{"hash":"1e6ec031075491262bdc92ec1aff9d32f21bbb3d1321eb339c63659dcf893cc7","kind":"file","mode":33188,"name":"cost.rs"},{"hash":"6ffd9d1640a50ad6fadba17d56062e4356b7ea92f8800bd4294489e8aed3b998","kind":"file","mode":33188,"name":"decision.rs"},{"hash":"04a648a127be983c89a99181ee26e28401ee00f84ea0b10b6c050ecd263a1b2c","kind":"file","mode":33188,"name":"directive.rs"},{"hash":"28059a89256aad1de78ecd31d7b77cae21772bbc6e96fe8ba1cdb9044048f410","kind":"file","mode":33188,"name":"disk.rs"},{"hash":"8782c284c169040547f8be2ac31f2af84d891cfca618f1e33ebdcd8bb0722812","kind":"file","mode":33188,"name":"error.rs"},{"hash":"8521c5326dd63ea5dca430d61d928f820693639a3980a325fdc1be59ea6fe262","kind":"file","mode":33188,"name":"evidence.rs"},{"hash":"85b17a1b9da17ab41d40552bc501104970abc402df25761a7be25c4d1ab05a4e","kind":"file","mode":33188,"name":"graph.rs"},{"hash":"e92c8773dc9d09a3289e877e97f76a056b8dd9d4822b6c224b327cf747972b35","kind":"file","mode":33188,"name":"lint.rs"},{"hash":"06ea8b59aa2e892091970f13eb8cb88f621256b3f5ec25cc90edb2927ebf723f","kind":"file","mode":33188,"name":"lsp.rs"},{"hash":"80e0e839b24559e619de5666aace20ab7389de802ff768fbc9ce8c3150c60271","kind":"file","mode":33188,"name":"main.rs"},{"hash":"86fabd45da78a46bbfa7e92465788159360c0abaa4402f10ca433779b419ee0d","kind":"file","mode":33188,"name":"maintenance.rs"},{"hash":"bcd21ff53b6203362f6e73031b85b4e04e0f4c8436822a2396fffc0dd2f4a055","kind":"file","mode":33188,"name":"mv.rs"},{"hash":"3ae089b923327032845c386f2332ff653a08f25ccec28e0786094fa05fd77a00","kind":"file","mode":33188,"name":"objects.rs"},{"hash":"9e92ff5a3097c9df3b32152e737f32532deba0032d6de15038cecf672cb27168","kind":"file","mode":33188,"name":"paths.rs"},{"hash":"67d29f3452dc33ea626392f33c0d2f405f0047a410f0da75306a93e5c354df21","kind":"file","mode":33188,"name":"porcelain.rs"},{"hash":"a3a8f3895135a736897c6c6730045019ed9e6fc6a16d090fb77d56cb58815715","kind":"file","mode":33188,"name":"receipt.rs"},{"hash":"8faf926daba4538c95333ddd270498828a68f32f8f0a4b380b48e35810706d5a","kind":"file","mode":33188,"name":"slice.rs"},{"hash":"3449a4f70b81e24d112bc3287490470a526c9c728bba82cc7ee4dbf4597b354c","kind":"file","mode":33188,"name":"source.rs"},{"hash":"bc6995a2438e7ed1740d2d806d137e433b3ce07708bf2941f9b6774812f0af3d","kind":"file","mode":33188,"name":"staging.rs"},{"hash":"ed34df3401ceaf64854bbd58ca30c07896b322b8015c49894754f9b4bf683ab8","kind":"file","mode":33188,"name":"store_view.rs"},{"hash":"9ae420e34160e7c2a6c2ba092aaa9c9ff1df622ece595849d95bf5c5eb7cbe81","kind":"file","mode":33188,"name":"surface.rs"},{"hash":"8bc4054be1568b2a5ac806e3b2397bd5dc2a9e3545d0b22139fc9035b1e27344","kind":"file","mode":33188,"name":"target.rs"},{"hash":"d771457904f7ce715e4dbfbd2df8661fd038495e187b21825d77f8eea1629261","kind":"file","mode":33188,"name":"textdiff.rs"},{"hash":"cd15f0d80168975552d87c075819d485d3bb65daa0da7f4b3958aa9abd2ecd05","kind":"file","mode":33188,"name":"transaction.rs"},{"hash":"ef8a8e2f8e545de2a663607bba55de512815c8f948c21176a48210c201aae4a6","kind":"file","mode":33188,"name":"transport.rs"},{"hash":"060f85113b40c92ae17fd164b833840746c3801d3c5bc6e30284d503b80846a6","kind":"file","mode":33188,"name":"trees.rs"},{"hash":"5bd3cf6c6e136c4fe3731558a58ed703f709259c34fc3a7445642050fe220eaa","kind":"file","mode":33188,"name":"version.rs"},{"hash":"fea90d3b4d07ff0aa209694d922099430bd1816f7d7988b32f1b40e1e1b35bef","kind":"file","mode":33188,"name":"workspace.rs"}]}
 napl-store blob v1 102989
@@ -289666,6 +289819,850 @@ napl-store snapshot v1 895
 {"contractVersion":4,"event":"717c6c9ca5e5a66e3259378328118cfc63e688bb38d21e1b8859fa8fd0555a3f","states":[{"module":"agent","state":"a16fdf3bc7ab489d5610d2f9cf9917b2501ce06cc5b8dd236cc5464f6c93d7f1","target":"rust"},{"module":"commands","state":"4e824e27683f5d080669059f13638d525c487f908177b242acf5b4feb022d7db","target":"rust"},{"module":"git-store","state":"33a141441be88c6825e85a1495467d599a016bae61a678358f9d680a52017c99","target":"rust"},{"module":"napl","state":"9a941aafe5dcd0afb546da021ad7f6ea2583dbf4398e88cd73799b5c124865e7","target":"rust"},{"module":"napl_store","state":"907ed42e5f16a30bfbaf5543c53760a898d1ffc4ae415d97e30cc5ecd91dbd68","target":"rust"},{"module":"query","state":"32812b7dc48cdba647dd60846a7204e6e6a76eee25b75a16aab0e8779497d214","target":"rust"},{"module":"usage_proxy","state":"73ca9d8c3eaed5463f42cc837d32329ab4b61d3643daa6301c4094b8ace89264","target":"rust"}]}
 napl-store snapshot v1 781
 {"contractVersion":4,"event":"b6ab7ee76ef6a054f59c640a774ae5b174ee477e0e453dce7c06b98a3a0af939","states":[{"module":"agent","state":"335cdc8da2bee5a1ea22ebd01ce3aeb652efa002f052617fb3123eb318193597","target":"rust"},{"module":"commands","state":"2354c58048f64831cc4e160fab474657cd729c89a21d81320e7f221d3b1bc127","target":"rust"},{"module":"napl","state":"a7c9e9d31b6e607131ee2e9ab67a7bab812bbd82e9af137bdf034ab00fcde4fb","target":"rust"},{"module":"napl_store","state":"907ed42e5f16a30bfbaf5543c53760a898d1ffc4ae415d97e30cc5ecd91dbd68","target":"rust"},{"module":"query","state":"06e076725f8e997478f279e24eaa7ed1c09d8fb7765ec4f5aa4f783e35fdbd3b","target":"rust"},{"module":"usage_proxy","state":"73ca9d8c3eaed5463f42cc837d32329ab4b61d3643daa6301c4094b8ace89264","target":"rust"}]}
+napl-store blob v1 29870
+//! `napl merge`: the C-10 three-way merge over snapshots, the post-git
+//! `--repair-head` flow and the conflict predictor (I-12). A prototype behind
+//! the `proto-merge` cargo feature.
+
+#[cfg(feature = "proto-merge")]
+use std::collections::{BTreeMap, BTreeSet};
+#[cfg(feature = "proto-merge")]
+use std::path::Path;
+
+#[cfg(feature = "proto-merge")]
+use napl_store::store_hash::{object_name, verify_object, ObjectKind};
+#[cfg(feature = "proto-merge")]
+use napl_store::store_merge::{
+    ancestors, merge_modules, predict, relate, site_of, site_token, Conflict, ModuleInput, Modules, Outcome,
+    Relation,
+};
+#[cfg(feature = "proto-merge")]
+use serde_json::{json, Map, Value};
+
+#[cfg(feature = "proto-merge")]
+use crate::canon::{canonical_bytes, hash_json, is_object_name};
+#[cfg(feature = "proto-merge")]
+use crate::cli::{flag, has_switch, positionals_from, resolve_workspace, switch, usage, value, CliResult, FlagSpec, WORKSPACE_FLAG};
+use crate::cli::CommandSpec;
+#[cfg(feature = "proto-merge")]
+use crate::disk::{self, Store, POINTER_LOCK, STORE_DIR};
+#[cfg(feature = "proto-merge")]
+use crate::error::{outcome_exit_code, outcome_slug, CompilerError, OutcomeCode, Result};
+#[cfg(feature = "proto-merge")]
+use crate::store_view::{get_blob, get_json, get_object, ObjectSource};
+
+#[cfg(feature = "proto-merge")]
+const MERGE_FLAGS: &[FlagSpec] = &[
+    switch(
+        "--repair-head",
+        "write the merge snapshot after git stopped on .napl/store/HEAD in a merge, rebase or cherry-pick",
+    ),
+    value("--theirs", "the other side's snapshot hash, as git show MERGE_HEAD:.napl/store/HEAD prints it"),
+    switch("--dry-run", "with --repair-head, compute and report without writing"),
+    switch("--predict", "with two snapshots, predict the conflict sites without merging"),
+    WORKSPACE_FLAG,
+];
+
+#[cfg(feature = "proto-merge")]
+pub fn commands() -> &'static [CommandSpec] {
+    &[CommandSpec {
+        name: "merge",
+        example: "napl merge --repair-head --theirs \"$(git show MERGE_HEAD:.napl/store/HEAD)\"",
+        summary: "three-way merge two snapshots, or repair .napl/store/HEAD after git stops on it",
+        usage: "napl merge --repair-head [--theirs <hash>] [--dry-run] | napl merge [--predict] <ours> <theirs>",
+        flags: MERGE_FLAGS,
+        passthrough: false,
+        run: run_merge,
+    }]
+}
+
+#[cfg(not(feature = "proto-merge"))]
+pub fn commands() -> &'static [CommandSpec] {
+    &[]
+}
+
+#[cfg(feature = "proto-merge")]
+const RESULT_VERSION: u64 = 1;
+
+#[cfg(feature = "proto-merge")]
+const HEAD_PATH: &str = ".napl/store/HEAD";
+
+#[cfg(feature = "proto-merge")]
+const OBJECTS_PREFIX: &str = ".napl/store/objects/";
+
+#[cfg(feature = "proto-merge")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Repair,
+    Preview,
+    Predict,
+}
+
+#[cfg(feature = "proto-merge")]
+#[derive(Debug, Clone)]
+struct Request {
+    mode: Mode,
+    ours: Option<String>,
+    theirs: Option<String>,
+    dry_run: bool,
+}
+
+/// A refusal with its pinned exit code and the extra fields I-12 names.
+#[cfg(feature = "proto-merge")]
+#[derive(Debug, Clone)]
+struct Refusal {
+    exit: i32,
+    outcome: &'static str,
+    detail: String,
+    extra: Map<String, Value>,
+}
+
+#[cfg(feature = "proto-merge")]
+fn refusal(exit: i32, outcome: &'static str, detail: String, extra: Value) -> Refusal {
+    Refusal {
+        exit,
+        outcome,
+        detail,
+        extra: extra.as_object().cloned().unwrap_or_default(),
+    }
+}
+
+#[cfg(feature = "proto-merge")]
+fn from_error(err: CompilerError) -> Refusal {
+    refusal(outcome_exit_code(err.code), outcome_slug(err.code), err.detail, json!({}))
+}
+
+#[cfg(feature = "proto-merge")]
+type Step<T> = std::result::Result<T, Refusal>;
+
+#[cfg(feature = "proto-merge")]
+fn snapshot_hash_arg(raw: &str, label: &str) -> Result<String> {
+    let trimmed = raw.trim_matches(|c: char| c.is_ascii_whitespace());
+    if is_object_name(trimmed) {
+        Ok(trimmed.to_string())
+    } else {
+        Err(usage(&format!("{label} must be a snapshot hash of 64 lowercase hex characters")))
+    }
+}
+
+#[cfg(feature = "proto-merge")]
+fn parse_request(args: &[String]) -> Result<Request> {
+    let positionals = positionals_from(args, 1);
+    let repair = has_switch(args, "--repair-head");
+    let predict = has_switch(args, "--predict");
+    let dry_run = has_switch(args, "--dry-run");
+    let theirs = flag(args, "--theirs")?;
+    if repair {
+        if !positionals.is_empty() {
+            return Err(usage("--repair-head takes no positional snapshots"));
+        }
+        if predict {
+            return Err(usage("--predict cannot be combined with --repair-head"));
+        }
+        let theirs = theirs.map(|raw| snapshot_hash_arg(&raw, "--theirs")).transpose()?;
+        return Ok(Request {
+            mode: Mode::Repair,
+            ours: None,
+            theirs,
+            dry_run,
+        });
+    }
+    if theirs.is_some() || dry_run {
+        return Err(usage("--theirs and --dry-run need --repair-head"));
+    }
+    let [ours, theirs] = positionals.as_slice() else {
+        return Err(usage("napl merge needs --repair-head or exactly two snapshot hashes"));
+    };
+    Ok(Request {
+        mode: if predict { Mode::Predict } else { Mode::Preview },
+        ours: Some(snapshot_hash_arg(ours, "<ours>")?),
+        theirs: Some(snapshot_hash_arg(theirs, "<theirs>")?),
+        dry_run: false,
+    })
+}
+
+#[cfg(feature = "proto-merge")]
+fn run_merge(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let request = parse_request(args)?;
+    let workspace = resolve_workspace(cwd, args)?;
+    let outcome = match request.mode {
+        Mode::Repair => repair_head(&workspace, &request),
+        Mode::Preview | Mode::Predict => compare(&workspace, &request),
+    };
+    Ok(match outcome {
+        Ok(value) => CliResult {
+            stdout: canonical_bytes(&value),
+            exit_code: 0,
+        },
+        Err(refused) => {
+            let mut body = refused.extra;
+            body.insert("v".into(), json!(RESULT_VERSION));
+            body.insert("contractVersion".into(), json!(crate::version::CONTRACT_VERSION));
+            body.insert("outcome".into(), json!(refused.outcome));
+            body.insert("detail".into(), json!(refused.detail));
+            body.insert("exitCode".into(), json!(refused.exit));
+            body.insert("written".into(), json!(false));
+            CliResult {
+                stdout: canonical_bytes(&Value::Object(body)),
+                exit_code: refused.exit,
+            }
+        }
+    })
+}
+
+/// One snapshot as the merge reads it.
+#[cfg(feature = "proto-merge")]
+#[derive(Debug, Clone)]
+struct SnapshotView {
+    event: String,
+    states: BTreeMap<(String, String), String>,
+}
+
+#[cfg(feature = "proto-merge")]
+fn read_snapshot(source: &dyn ObjectSource, name: &str) -> Result<SnapshotView> {
+    let event = crate::objects::snapshot_event(source, name)?;
+    let states = crate::objects::snapshot_states(source, name)?;
+    Ok(SnapshotView { event, states })
+}
+
+#[cfg(feature = "proto-merge")]
+fn require_snapshot(source: &dyn ObjectSource, name: &str, absent: Refusal) -> Step<SnapshotView> {
+    match source.envelope(name).map_err(from_error)? {
+        None => Err(absent),
+        Some(_) => read_snapshot(source, name).map_err(from_error),
+    }
+}
+
+#[cfg(feature = "proto-merge")]
+fn integrity_refusal(detail: String) -> Refusal {
+    refusal(25, "store-integrity", detail, json!({}))
+}
+
+#[cfg(feature = "proto-merge")]
+fn event_parents(source: &dyn ObjectSource, event: &str) -> Step<Vec<String>> {
+    let value = get_json(source, event, ObjectKind::Event).map_err(from_error)?;
+    let listed = value["parents"]
+        .as_array()
+        .ok_or_else(|| integrity_refusal(format!("event {event} has no parents list")))?;
+    listed
+        .iter()
+        .map(|parent| {
+            parent
+                .as_str()
+                .map(str::to_string)
+                .ok_or_else(|| integrity_refusal(format!("event {event} names a parent that is not a hash")))
+        })
+        .collect()
+}
+
+/// The event DAG as `relate` and `ancestors` walk it. Those walks cannot fail,
+/// so the first unreadable event is kept here and `finish` turns it into the
+/// refusal; a truncated ancestry never silently becomes a root.
+#[cfg(feature = "proto-merge")]
+struct Ancestry<'a> {
+    source: &'a dyn ObjectSource,
+    cache: BTreeMap<String, Vec<String>>,
+    failure: Option<Refusal>,
+}
+
+#[cfg(feature = "proto-merge")]
+impl<'a> Ancestry<'a> {
+    fn new(source: &'a dyn ObjectSource) -> Self {
+        Ancestry {
+            source,
+            cache: BTreeMap::new(),
+            failure: None,
+        }
+    }
+
+    fn parents(&mut self, event: &str) -> Vec<String> {
+        if let Some(known) = self.cache.get(event) {
+            return known.clone();
+        }
+        let parents = match event_parents(self.source, event) {
+            Ok(parents) => parents,
+            Err(refused) => {
+                self.failure.get_or_insert(refused);
+                Vec::new()
+            }
+        };
+        self.cache.insert(event.to_string(), parents.clone());
+        parents
+    }
+
+    fn finish<T>(self, value: T) -> Step<T> {
+        match self.failure {
+            Some(refused) => Err(refused),
+            None => Ok(value),
+        }
+    }
+}
+
+#[cfg(feature = "proto-merge")]
+fn relate_events(source: &dyn ObjectSource, ours: &str, theirs: &str) -> Step<Relation> {
+    let mut ancestry = Ancestry::new(source);
+    let relation = relate(ours, theirs, &mut |event: &str| ancestry.parents(event));
+    ancestry.finish(relation)
+}
+
+/// Every snapshot the store holds, paired with the event it records.
+#[cfg(feature = "proto-merge")]
+fn snapshot_index(source: &dyn ObjectSource) -> Result<BTreeMap<String, String>> {
+    let mut out: BTreeMap<String, String> = BTreeMap::new();
+    for name in source.names()? {
+        let Ok((kind, payload)) = get_object(source, &name) else {
+            continue;
+        };
+        if kind != ObjectKind::Snapshot {
+            continue;
+        }
+        if let Some(event) = serde_json::from_slice::<Value>(&payload)
+            .ok()
+            .and_then(|value| value["event"].as_str().map(str::to_string))
+        {
+            out.insert(name, event);
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(feature = "proto-merge")]
+fn snapshot_of_event(index: &BTreeMap<String, String>, event: &str) -> Option<String> {
+    index
+        .iter()
+        .find(|(_, recorded)| recorded.as_str() == event)
+        .map(|(snapshot, _)| snapshot.clone())
+}
+
+/// The one snapshot tip that is not an ancestor of ours, or `None` when every
+/// snapshot in the store is already part of ours' history.
+#[cfg(feature = "proto-merge")]
+fn infer_theirs(source: &dyn ObjectSource, ours: &SnapshotView, ours_name: &str) -> Step<Option<String>> {
+    let index = snapshot_index(source).map_err(from_error)?;
+    let mut ancestry = Ancestry::new(source);
+    let ours_anc = ancestors(&ours.event, &mut |event: &str| ancestry.parents(event));
+    let candidates: BTreeMap<String, String> = index
+        .into_iter()
+        .filter(|(snapshot, event)| snapshot != ours_name && !ours_anc.contains(event))
+        .collect();
+    let mut covered: BTreeSet<String> = BTreeSet::new();
+    for event in candidates.values() {
+        let mut above = ancestors(event, &mut |parent: &str| ancestry.parents(parent));
+        above.remove(event);
+        covered.extend(above);
+    }
+    ancestry.finish(())?;
+    let tips: Vec<String> = candidates
+        .iter()
+        .filter(|(_, event)| !covered.contains(*event))
+        .map(|(snapshot, _)| snapshot.clone())
+        .collect();
+    match tips.as_slice() {
+        [] => Ok(None),
+        [only] => Ok(Some(only.clone())),
+        _ => Err(refusal(
+            31,
+            "theirs-ambiguous",
+            format!("{} snapshot tips are not ancestors of ours", tips.len()),
+            json!({
+                "candidates": tips,
+                "hint": format!("pass --theirs \"$(git show MERGE_HEAD:{HEAD_PATH})\""),
+            }),
+        )),
+    }
+}
+
+#[cfg(feature = "proto-merge")]
+fn module_key(target: &str, module: &str) -> String {
+    format!("{target}:{module}")
+}
+
+#[cfg(feature = "proto-merge")]
+fn split_key(key: &str) -> (String, String) {
+    match key.split_once(':') {
+        Some((target, module)) => (target.to_string(), module.to_string()),
+        None => (String::new(), key.to_string()),
+    }
+}
+
+/// A side's module states as merge inputs: the prompt blob's text is the
+/// source, and the rest of the module state is the generated part.
+#[cfg(feature = "proto-merge")]
+fn side_modules(source: &dyn ObjectSource, states: &BTreeMap<(String, String), String>) -> Result<Modules> {
+    let mut out = Modules::new();
+    for ((target, module), state) in states {
+        let mut value = get_json(source, state, ObjectKind::ModuleState)?;
+        let prompt = value
+            .as_object_mut()
+            .and_then(|body| body.remove("prompt"))
+            .and_then(|prompt| prompt.as_str().map(str::to_string));
+        let text = match prompt {
+            Some(blob) => String::from_utf8_lossy(&get_blob(source, &blob)?).into_owned(),
+            None => String::new(),
+        };
+        let mut generated = BTreeMap::new();
+        generated.insert(
+            "state".to_string(),
+            String::from_utf8_lossy(&canonical_bytes(&value)).into_owned(),
+        );
+        out.insert(
+            module_key(target, module),
+            ModuleInput {
+                source: text,
+                generated: Some(generated),
+            },
+        );
+    }
+    Ok(out)
+}
+
+/// The objects a merge writes, by name, with their kind and payload.
+#[cfg(feature = "proto-merge")]
+type Pending = BTreeMap<String, (ObjectKind, Vec<u8>)>;
+
+#[cfg(feature = "proto-merge")]
+fn pending_json(pending: &mut Pending, kind: ObjectKind, value: &Value) -> String {
+    let (name, payload) = hash_json(kind, value);
+    pending.insert(name.clone(), (kind, payload));
+    name
+}
+
+#[cfg(feature = "proto-merge")]
+type StateTable = BTreeMap<(String, String), String>;
+
+#[cfg(feature = "proto-merge")]
+fn merged_state(
+    module: &ModuleInput,
+    sides: &[(&Modules, &StateTable)],
+    key: &str,
+    pending: &mut Pending,
+) -> Result<String> {
+    let (target, name) = split_key(key);
+    for (modules, states) in sides {
+        if modules.get(key) == Some(module) {
+            if let Some(state) = states.get(&(target.clone(), name.clone())) {
+                return Ok(state.clone());
+            }
+        }
+    }
+    let body = module
+        .generated
+        .as_ref()
+        .and_then(|files| files.get("state"))
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .ok_or_else(|| crate::error::error(OutcomeCode::StoreIntegrity, format!("module {key} has no state to merge into")))?;
+    let mut body = body;
+    let blob = object_name(ObjectKind::Blob, module.source.as_bytes());
+    pending.insert(blob.clone(), (ObjectKind::Blob, module.source.as_bytes().to_vec()));
+    if let Some(map) = body.as_object_mut() {
+        map.insert("prompt".into(), json!(blob));
+    }
+    Ok(pending_json(pending, ObjectKind::ModuleState, &body))
+}
+
+/// What a diverged merge computed: the merged snapshot's name and the objects
+/// that make it up.
+#[cfg(feature = "proto-merge")]
+struct MergedSnapshot {
+    head: String,
+    parents: Vec<String>,
+    pending: Pending,
+}
+
+#[cfg(feature = "proto-merge")]
+struct Sides {
+    ours: String,
+    theirs: String,
+    ours_view: SnapshotView,
+    theirs_view: SnapshotView,
+}
+
+#[cfg(feature = "proto-merge")]
+fn base_view(source: &dyn ObjectSource, bases: &[String]) -> Step<SnapshotView> {
+    let index = snapshot_index(source).map_err(from_error)?;
+    let mut named: Vec<String> = bases
+        .iter()
+        .map(|event| snapshot_of_event(&index, event).unwrap_or_else(|| event.clone()))
+        .collect();
+    named.sort();
+    match bases {
+        [] => Ok(SnapshotView {
+            event: String::new(),
+            states: BTreeMap::new(),
+        }),
+        [only] => match snapshot_of_event(&index, only) {
+            Some(snapshot) => read_snapshot(source, &snapshot).map_err(from_error),
+            None => Err(refusal(
+                25,
+                "store-integrity",
+                format!("the merge base event {only} has no snapshot in the store"),
+                json!({}),
+            )),
+        },
+        _ => Err(refusal(
+            32,
+            "criss-cross",
+            format!("{} merge bases; a criss-cross history is refused in beta", bases.len()),
+            json!({ "bases": named }),
+        )),
+    }
+}
+
+#[cfg(feature = "proto-merge")]
+fn conflict_entry(conflict: &Conflict) -> Value {
+    let (target, module) = split_key(conflict.module());
+    let mut entry = napl_store::store_merge::conflict_json(conflict);
+    entry["module"] = json!(module);
+    entry["target"] = json!(target);
+    entry["site"] = json!(site_token(&site_of(conflict)));
+    let detail = match conflict {
+        Conflict::Sentence { .. } => "the same sentence changed differently on both sides",
+        Conflict::Atom { .. } => "the same block changed differently on both sides, or was deleted on one",
+        Conflict::FrontmatterScalar { .. } => "a frontmatter scalar changed differently on both sides",
+        Conflict::Generated { .. } => "both sides changed the module and its generated code moved",
+        Conflict::Module { .. } => "the module was added differently on both sides, or deleted on one and changed on the other",
+    };
+    if let Some(map) = entry.as_object_mut() {
+        if matches!(conflict, Conflict::Generated { .. } | Conflict::Module { .. }) {
+            map.remove("base");
+            map.remove("ours");
+            map.remove("theirs");
+        }
+        map.insert("detail".into(), json!(detail));
+    }
+    entry
+}
+
+#[cfg(feature = "proto-merge")]
+fn merge_snapshot(source: &dyn ObjectSource, sides: &Sides, base: &SnapshotView) -> Step<MergedSnapshot> {
+    let base_modules = side_modules(source, &base.states).map_err(from_error)?;
+    let ours_modules = side_modules(source, &sides.ours_view.states).map_err(from_error)?;
+    let theirs_modules = side_modules(source, &sides.theirs_view.states).map_err(from_error)?;
+    let merged = match merge_modules(&base_modules, &ours_modules, &theirs_modules) {
+        Outcome::Merged(modules) => modules,
+        Outcome::Conflicted { conflicts, .. } => {
+            let entries: Vec<Value> = conflicts.iter().map(conflict_entry).collect();
+            return Err(refusal(
+                30,
+                "merge-conflict",
+                format!("{} conflict(s) between the two sides", conflicts.len()),
+                json!({ "conflicts": entries }),
+            ));
+        }
+    };
+    let mut pending: Pending = BTreeMap::new();
+    let side_list = [
+        (&ours_modules, &sides.ours_view.states),
+        (&theirs_modules, &sides.theirs_view.states),
+        (&base_modules, &base.states),
+    ];
+    let mut states: BTreeMap<(String, String), String> = BTreeMap::new();
+    for (key, module) in &merged {
+        let state = merged_state(module, &side_list, key, &mut pending).map_err(from_error)?;
+        states.insert(split_key(key), state);
+    }
+    let mut parents = vec![sides.ours.clone(), sides.theirs.clone()];
+    parents.sort();
+    let write_set: BTreeSet<String> = states
+        .iter()
+        .filter(|(key, state)| {
+            sides.ours_view.states.get(*key) != Some(*state) || sides.theirs_view.states.get(*key) != Some(*state)
+        })
+        .map(|((target, module), _)| crate::objects::state_write_key(target, module))
+        .collect();
+    let transition = json!({
+        "contractVersion": crate::version::CONTRACT_VERSION,
+        "derivedProjections": [],
+        "installPaths": [],
+        "kind": "merge",
+        "readSet": parents,
+        "writeSet": write_set,
+    });
+    let transition_id = pending_json(&mut pending, ObjectKind::Transition, &transition);
+    let event_parents = vec![sides.ours_view.event.clone(), sides.theirs_view.event.clone()];
+    let event = pending_json(
+        &mut pending,
+        ObjectKind::Event,
+        &crate::objects::event_json(&transition_id, &event_parents),
+    );
+    let mut snapshot = crate::objects::snapshot_json(&event, &states);
+    snapshot["parents"] = json!(parents);
+    let head = pending_json(&mut pending, ObjectKind::Snapshot, &snapshot);
+    Ok(MergedSnapshot { head, parents, pending })
+}
+
+/// The result of merging two sides: the relation, and the merged snapshot when
+/// they diverged.
+#[cfg(feature = "proto-merge")]
+enum Merged {
+    UpToDate,
+    FastForward,
+    Snapshot(MergedSnapshot),
+}
+
+#[cfg(feature = "proto-merge")]
+fn merge_sides(source: &dyn ObjectSource, sides: &Sides) -> Step<Merged> {
+    match relate_events(source, &sides.ours_view.event, &sides.theirs_view.event)? {
+        Relation::Same | Relation::UpToDate => Ok(Merged::UpToDate),
+        Relation::FastForward => Ok(Merged::FastForward),
+        Relation::Diverged { bases } => {
+            let base = base_view(source, &bases)?;
+            merge_snapshot(source, sides, &base).map(Merged::Snapshot)
+        }
+    }
+}
+
+#[cfg(feature = "proto-merge")]
+fn absent_theirs(theirs: &str) -> Refusal {
+    refusal(
+        33,
+        "theirs-absent",
+        format!("snapshot {theirs} is not in the store; check out its pack"),
+        json!({ "theirs": theirs }),
+    )
+}
+
+#[cfg(feature = "proto-merge")]
+fn load_sides(source: &dyn ObjectSource, ours: &str, theirs: &str) -> Step<Sides> {
+    let ours_absent = refusal(
+        25,
+        "store-integrity",
+        format!("ours {ours} is not in the store"),
+        json!({}),
+    );
+    let ours_view = require_snapshot(source, ours, ours_absent)?;
+    let theirs_view = require_snapshot(source, theirs, absent_theirs(theirs))?;
+    Ok(Sides {
+        ours: ours.to_string(),
+        theirs: theirs.to_string(),
+        ours_view,
+        theirs_view,
+    })
+}
+
+#[cfg(feature = "proto-merge")]
+fn compare(workspace: &Path, request: &Request) -> Step<Value> {
+    let store = disk::open(workspace);
+    let ours = request.ours.clone().unwrap_or_default();
+    let theirs = request.theirs.clone().unwrap_or_default();
+    let sides = load_sides(&store, &ours, &theirs)?;
+    if request.mode == Mode::Predict {
+        return predict_sides(&store, &sides);
+    }
+    let (result, head, parents) = match merge_sides(&store, &sides)? {
+        Merged::UpToDate => ("up-to-date", ours.clone(), Vec::new()),
+        Merged::FastForward => ("fast-forward", theirs.clone(), Vec::new()),
+        Merged::Snapshot(merged) => ("merged", merged.head, merged.parents),
+    };
+    Ok(result_json(
+        "preview",
+        &sides,
+        "argument",
+        result,
+        &head,
+        &parents,
+        &[],
+        false,
+    ))
+}
+
+#[cfg(feature = "proto-merge")]
+fn predict_sides(source: &dyn ObjectSource, sides: &Sides) -> Step<Value> {
+    let relation = relate_events(source, &sides.ours_view.event, &sides.theirs_view.event)?;
+    let (result, sites) = match relation {
+        Relation::Same | Relation::UpToDate => ("up-to-date", Vec::new()),
+        Relation::FastForward => ("fast-forward", Vec::new()),
+        Relation::Diverged { bases } => {
+            let base = base_view(source, &bases)?;
+            let modules = |states| side_modules(source, states).map_err(from_error);
+            let found = predict(
+                &modules(&base.states)?,
+                &modules(&sides.ours_view.states)?,
+                &modules(&sides.theirs_view.states)?,
+            );
+            let tokens: Vec<String> = found.iter().map(site_token).collect();
+            (if tokens.is_empty() { "merged" } else { "conflict" }, tokens)
+        }
+    };
+    Ok(json!({
+        "conflicts": sites,
+        "mode": "predict",
+        "outcome": "success",
+        "ours": sides.ours,
+        "result": result,
+        "theirs": sides.theirs,
+        "v": RESULT_VERSION,
+        "written": false,
+    }))
+}
+
+#[cfg(feature = "proto-merge")]
+#[allow(clippy::too_many_arguments)]
+fn result_json(
+    mode: &str,
+    sides: &Sides,
+    theirs_source: &str,
+    result: &str,
+    head: &str,
+    parents: &[String],
+    stage: &[String],
+    written: bool,
+) -> Value {
+    json!({
+        "head": head,
+        "mode": mode,
+        "ours": sides.ours,
+        "outcome": "success",
+        "parents": parents,
+        "remove": [],
+        "result": result,
+        "stage": stage,
+        "theirs": sides.theirs,
+        "theirsSource": theirs_source,
+        "v": RESULT_VERSION,
+        "written": written,
+    })
+}
+
+#[cfg(feature = "proto-merge")]
+fn loose_path(name: &str) -> String {
+    format!("{OBJECTS_PREFIX}{}/{}", &name[..2], &name[2..])
+}
+
+/// What a repair does to the store once the merge has decided.
+#[cfg(feature = "proto-merge")]
+enum Action<'a> {
+    Keep,
+    FastForward(&'a str),
+    Merge(&'a MergedSnapshot),
+}
+
+#[cfg(feature = "proto-merge")]
+fn read_loose(store: &Store, name: &str) -> Step<Option<Vec<u8>>> {
+    let path = store.root.join("objects").join(&name[..2]).join(&name[2..]);
+    match std::fs::read(&path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(from_error(disk::io(&path, &err))),
+    }
+}
+
+#[cfg(feature = "proto-merge")]
+fn is_held_intact(store: &Store, source: &dyn ObjectSource, name: &str) -> Step<bool> {
+    let loose = read_loose(store, name)?;
+    let viewed = source.envelope(name).map_err(from_error)?;
+    let mut held = false;
+    for bytes in loose.iter().chain(viewed.iter()) {
+        if verify_object(name, bytes).is_err() {
+            return Err(integrity_refusal(format!(
+                "object {name} is already in the store and its bytes do not hash to its name"
+            )));
+        }
+        held = true;
+    }
+    Ok(held)
+}
+
+#[cfg(feature = "proto-merge")]
+fn new_object_paths(store: &Store, source: &dyn ObjectSource, merged: &MergedSnapshot) -> Step<Vec<String>> {
+    let mut paths: Vec<String> = Vec::new();
+    for name in merged.pending.keys() {
+        if !is_held_intact(store, source, name)? {
+            paths.push(loose_path(name));
+        }
+    }
+    Ok(paths)
+}
+
+#[cfg(feature = "proto-merge")]
+fn publish_and_move(store: &Store, ours: &str, merged: &MergedSnapshot) -> Step<()> {
+    for (kind, payload) in merged.pending.values() {
+        disk::publish(store, *kind, payload, "merge").map_err(from_error)?;
+    }
+    disk::compare_and_set_head(store, Some(ours), &merged.head).map_err(from_error)
+}
+
+#[cfg(feature = "proto-merge")]
+fn write_repair(store: &Store, ours: &str, action: &Action) -> Step<()> {
+    let found = store.head().map_err(from_error)?;
+    if found.as_deref() != Some(ours) {
+        return Err(from_error(crate::error::error(
+            OutcomeCode::LockContended,
+            format!(
+                "head moved under the pointer lock: expected {ours}, found {}",
+                found.as_deref().unwrap_or("none")
+            ),
+        )));
+    }
+    match action {
+        Action::Keep => Ok(()),
+        Action::FastForward(theirs) => disk::compare_and_set_head(store, Some(ours), theirs).map_err(from_error),
+        Action::Merge(merged) => publish_and_move(store, ours, merged),
+    }
+}
+
+/// Apply a decided repair under the pointer lock: nothing is written before
+/// the lock is held and HEAD is confirmed to still be ours.
+#[cfg(feature = "proto-merge")]
+fn apply_repair(workspace: &Path, ours: &str, action: &Action) -> Step<()> {
+    let store = disk::init(workspace).map_err(from_error)?;
+    let guard = disk::take_lock(&store, POINTER_LOCK).map_err(from_error)?;
+    let outcome = write_repair(&store, ours, action);
+    let released = disk::release_lock(guard).map_err(from_error);
+    outcome.and(released)
+}
+
+#[cfg(feature = "proto-merge")]
+fn repair_head(workspace: &Path, request: &Request) -> Step<Value> {
+    let write = !request.dry_run;
+    crate::git::guard_legacy_store_ref(workspace).map_err(from_error)?;
+    let store = disk::open(workspace);
+    let ours = store.head().map_err(from_error)?.ok_or_else(|| {
+        refusal(25, "store-integrity", format!("{STORE_DIR}/HEAD names no snapshot"), json!({}))
+    })?;
+    let ours_absent = refusal(
+        25,
+        "store-integrity",
+        format!("{STORE_DIR}/HEAD names {ours}, which the store does not hold"),
+        json!({}),
+    );
+    let ours_view = require_snapshot(&store, &ours, ours_absent)?;
+    let (theirs, theirs_source) = match &request.theirs {
+        Some(theirs) => (theirs.clone(), "flag"),
+        None => (infer_theirs(&store, &ours_view, &ours)?.unwrap_or_else(|| ours.clone()), "inferred"),
+    };
+    let sides = load_sides(&store, &ours, &theirs)?;
+    let merged = merge_sides(&store, &sides)?;
+    let mut stage: Vec<String> = Vec::new();
+    let (result, head, parents, action) = match &merged {
+        Merged::UpToDate => ("up-to-date", ours.clone(), Vec::new(), Action::Keep),
+        Merged::FastForward => ("fast-forward", theirs.clone(), Vec::new(), Action::FastForward(&theirs)),
+        Merged::Snapshot(snapshot) => {
+            stage.extend(new_object_paths(&store, &store, snapshot)?);
+            ("merged", snapshot.head.clone(), snapshot.parents.clone(), Action::Merge(snapshot))
+        }
+    };
+    stage.push(HEAD_PATH.to_string());
+    stage.sort();
+    stage.dedup();
+    let moves_store = result != "up-to-date";
+    if write && moves_store {
+        apply_repair(workspace, &ours, &action)?;
+    }
+    if write {
+        eprintln!("napl merge: {result}; stage with git add -- {}", stage.join(" "));
+    }
+    Ok(result_json(
+        "repair-head",
+        &sides,
+        theirs_source,
+        result,
+        &head,
+        &parents,
+        &stage,
+        write && moves_store,
+    ))
+}
 napl-store tree v1 130
 {"entries":[{"hash":"53509adfb5ae0f67f9f6fac51d35dcf4f609eb293fe7412b1a367b5e8090aa5d","kind":"dir","mode":16384,"name":"napl"}]}
 napl-store receipt v1 4839
@@ -289678,6 +290675,8 @@ napl-store tree v1 4920
 {"entries":[{"hash":"12166b5fd9554e4781dd2efb828ac24b17228fab1a08ad7df51069e20f8efb0f","kind":"file","mode":33188,"name":"attribution.rs"},{"hash":"c777943d5bb9e51d363d75a4b45ef5b79311f0ccc4c4de6b471d93664ac0540c","kind":"file","mode":33188,"name":"authoring.rs"},{"hash":"4b44f76ec9cece4314358f54861f937a5c4e875e93646399a3abbb09c2a51bea","kind":"file","mode":33188,"name":"blame.rs"},{"hash":"02d2ea0745e17a3fdc17f2657ee532dfb748423bced9c1302e3178f45dfab10a","kind":"file","mode":33188,"name":"candidate.rs"},{"hash":"3faa233db00d2363682b5851a366833aa8811cbaf84496e1cf2897ad8ecc70bb","kind":"file","mode":33188,"name":"canon.rs"},{"hash":"d85bfa83452d95a4eeb9b36dce2774cf0d64189608cf962441406db9b7fe5a3b","kind":"file","mode":33188,"name":"capture.rs"},{"hash":"f5e2132da4e24805a9c5d93e78db873618fea004116575dac3a9e60446b01c20","kind":"file","mode":33188,"name":"cli.rs"},{"hash":"b234a71b43518e1fac23f8b600230deca8ca847391e80393f26eb556fca4c8c2","kind":"file","mode":33188,"name":"commandset.rs"},{"hash":"90c2a12221a5d13b21346e2818bea79b2a17f3efc39ecdf23c483a6fd73e4cd5","kind":"file","mode":33188,"name":"commit.rs"},{"hash":"5287b1e356febbfb1bb42750c5d0e218597176a3fee19f387b975d84aa0cc11b","kind":"file","mode":33188,"name":"compile.rs"},{"hash":"1e6ec031075491262bdc92ec1aff9d32f21bbb3d1321eb339c63659dcf893cc7","kind":"file","mode":33188,"name":"cost.rs"},{"hash":"6ffd9d1640a50ad6fadba17d56062e4356b7ea92f8800bd4294489e8aed3b998","kind":"file","mode":33188,"name":"decision.rs"},{"hash":"9321a742b82fb57726c27849b15e2d1865e3521dd95838968055836eca5ac06f","kind":"file","mode":33188,"name":"directive.rs"},{"hash":"7d93a802662e32fcf39c96ae1a512d7c159acb157f7cd565c36a9c03f030533b","kind":"file","mode":33188,"name":"disk.rs"},{"hash":"bba24de15a64304a2c47ff84ea2d957dd65f77a450ab1f813ef2d51fb69e7cc0","kind":"file","mode":33188,"name":"error.rs"},{"hash":"8521c5326dd63ea5dca430d61d928f820693639a3980a325fdc1be59ea6fe262","kind":"file","mode":33188,"name":"evidence.rs"},{"hash":"b58c9905a5161853627760881b34a4296428afb5e07610dee4a3a908a5a63559","kind":"file","mode":33188,"name":"git.rs"},{"hash":"85b17a1b9da17ab41d40552bc501104970abc402df25761a7be25c4d1ab05a4e","kind":"file","mode":33188,"name":"graph.rs"},{"hash":"bcacc1842bc9440afe08e7d396622023b8ce1db9d04b796d2842fb704c7b2b6d","kind":"file","mode":33188,"name":"lint.rs"},{"hash":"0f2e50ef0121924926bdadaa29157d5abb2159c2308a44edb3e3e8fde77fbc0c","kind":"file","mode":33188,"name":"lsp.rs"},{"hash":"80e0e839b24559e619de5666aace20ab7389de802ff768fbc9ce8c3150c60271","kind":"file","mode":33188,"name":"main.rs"},{"hash":"830cb1dea8bac30fabe6ccd94440f6801106adc77b473dd96a0c10c464024b7c","kind":"file","mode":33188,"name":"maintenance.rs"},{"hash":"697b0b828643d41b8ce208d441a0e11fdfe044cc743514830d3c36287b46a778","kind":"file","mode":33188,"name":"mv.rs"},{"hash":"7cf9c419b2c4f7c7b17e2c1e4362861de714f4ffe54727c1a0fcb749b2e6975b","kind":"file","mode":33188,"name":"objects.rs"},{"hash":"9e92ff5a3097c9df3b32152e737f32532deba0032d6de15038cecf672cb27168","kind":"file","mode":33188,"name":"paths.rs"},{"hash":"c65f25b8fe16ab74d385aea88a06d6225b1499b177c56edb9605fb74e0e043d6","kind":"file","mode":33188,"name":"porcelain.rs"},{"hash":"156ab704b4d1d385105fd45dfe9ffa5af5cdbf7344eac0c70c3c4d26b6583167","kind":"file","mode":33188,"name":"receipt.rs"},{"hash":"d3b2ea92ec386819cf5437dfdc1c7edae62cc79bb1ca259139462b71af4fea13","kind":"file","mode":33188,"name":"remove.rs"},{"hash":"8faf926daba4538c95333ddd270498828a68f32f8f0a4b380b48e35810706d5a","kind":"file","mode":33188,"name":"slice.rs"},{"hash":"2c24abb95918f8bd106460536d1b502075a3e7cd6dcd9bf6e94a7e5d703d1140","kind":"file","mode":33188,"name":"source.rs"},{"hash":"2e88434ca61348aa7f7a71203f65f08fd9421ce60ace0ff5d2cea854bf3f60c3","kind":"file","mode":33188,"name":"staging.rs"},{"hash":"ed34df3401ceaf64854bbd58ca30c07896b322b8015c49894754f9b4bf683ab8","kind":"file","mode":33188,"name":"store_view.rs"},{"hash":"5e9e418d1a1e8dccd7207bdf85f39d21e510760135c6cc2be2f149e4b82a6f78","kind":"file","mode":33188,"name":"surface.rs"},{"hash":"8bc4054be1568b2a5ac806e3b2397bd5dc2a9e3545d0b22139fc9035b1e27344","kind":"file","mode":33188,"name":"target.rs"},{"hash":"d771457904f7ce715e4dbfbd2df8661fd038495e187b21825d77f8eea1629261","kind":"file","mode":33188,"name":"textdiff.rs"},{"hash":"bfd8ff52f2306a963616bda4a97971a9daebe88e75f34bb2f06960ea92feac39","kind":"file","mode":33188,"name":"transaction.rs"},{"hash":"b73e4b4242b073030bdaf119b375999eec7f383111a0b02f8e73505eb0ecc76d","kind":"file","mode":33188,"name":"transport.rs"},{"hash":"060f85113b40c92ae17fd164b833840746c3801d3c5bc6e30284d503b80846a6","kind":"file","mode":33188,"name":"trees.rs"},{"hash":"5bd3cf6c6e136c4fe3731558a58ed703f709259c34fc3a7445642050fe220eaa","kind":"file","mode":33188,"name":"version.rs"},{"hash":"fea90d3b4d07ff0aa209694d922099430bd1816f7d7988b32f1b40e1e1b35bef","kind":"file","mode":33188,"name":"workspace.rs"}]}
 napl-store transition v1 1324
 {"baseStateKey":"73d6b8a7b259ac8b1b8aea5cf22486fe59d8642e393480b8900456e0b2e2239e","contractVersion":4,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"dbd5873185ab946d0ca2b129bde46385759b5b03bdb0c1bc4806923960655f23","installPaths":["crates/napl/src/amend_proto/claims.rs","crates/napl/src/amend_proto/engine.rs","crates/napl/src/amend_proto/mod.rs","crates/napl/src/amend_proto/ops.rs","crates/napl/src/amend_proto/outline.rs","crates/napl/src/amend_proto/pins.rs","crates/napl/src/amend_proto/refusal.rs","crates/napl/src/mcp_proto/drafts.rs","crates/napl/src/mcp_proto/mod.rs","crates/napl/src/mcp_proto/propose.rs","crates/napl/src/mcp_proto/protocol.rs","crates/napl/src/mcp_proto/state.rs","crates/napl/src/mcp_proto/tools.rs"],"module":"mcp_proto","newState":"6a3d70ee5b74599d149fe0106a0d241c0742e5823277703a5fe8bd7a64f26cda","readSet":["base-state:73d6b8a7b259ac8b1b8aea5cf22486fe59d8642e393480b8900456e0b2e2239e","input-key:dbd5873185ab946d0ca2b129bde46385759b5b03bdb0c1bc4806923960655f23","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"52d85308b8c534e29400d86209f97eedb403980c8b2c5e52ca24348ebb955fd3","surface":"7c6a11cb6a34bfb405af17a43d311360ecb8b5670940a205c8a9aa0711203605","target":"rust","writeSet":["owned:crates/napl","module-state:rust/mcp_proto"]}
+napl-store snapshot v1 2037
+{"contractVersion":4,"event":"0186d9d866f1a1df2a62d61ef17c3e4145d0e8476dd41266c1d0a03f706af477","states":[{"module":"agent","state":"cec3f36b562a292d83ffce85f9a7d875aef040c93138f7faa9e9c3b69bb4a57e","target":"rust"},{"module":"commands","state":"06126893d160eea2e50e4d5079b61ee0f918ff76e350f160343e7d9d388daf74","target":"rust"},{"module":"hook","state":"d9982214f5b0f448e120518edb33a719d46c8e975fe13907292dc1672e928267","target":"rust"},{"module":"mcp_proto","state":"6a3d70ee5b74599d149fe0106a0d241c0742e5823277703a5fe8bd7a64f26cda","target":"rust"},{"module":"merge","state":"df25daabadf63e1e2a2000ab7320bf5603109304a811218d1da110c42ecea4b3","target":"rust"},{"module":"napl","state":"2aee7f945d6d8a62aa4e2fbea9a5f0328ab6dc742d81278c7be711daa06be6ce","target":"rust"},{"module":"napl_redact","state":"56a15ecd09ff6739601660a3683a08b41d6aade7655e8135e64320e1cf3c7c62","target":"rust"},{"module":"napl_store","state":"2a38de596ce9190baf67964a226666347b977ed1d40bd4ff6f5644d5a916a9a4","target":"rust"},{"module":"napl_sync_api","state":"da7b1c1553a0f6f6da25f5bfabe0484fc3d94f9fd1faab6a134f2cf58b01cec5","target":"rust"},{"module":"query","state":"b4234a8c78b880b8d81cace07788b8d6b63680cedc5e79dd8c002268aa910fb2","target":"rust"},{"module":"reanchor","state":"fd39471f695eaa8e9ca8477cabebeba6675afd1e67447f966b61efe2706b2e76","target":"rust"},{"module":"review_proto","state":"2f03c59e0457dfd0c07a1ee459f95ddbaa652b4ec7a925f7ff627676f904491d","target":"rust"},{"module":"serve","state":"9f0a7d94c17e6dae4df74891d18aee2136a69545fafe9c8cf5f45a66842c9496","target":"rust"},{"module":"store_linemap","state":"8d1e70e389b7889555089b71fd89f3c39eb5547286a9b9a942ae5e4aa39e0f3a","target":"rust"},{"module":"store_merge","state":"33d00a988fdfde5d14d8be1f36bf7f65b29fc41deeecc783aef91a225011472e","target":"rust"},{"module":"store_pack","state":"c9488e14a2729d20a654a1d869cdfe1bb66f5bee9f04b6a9d977a2e7292a10f0","target":"rust"},{"module":"usage_proxy","state":"00172feaf92da6e6f400043c1e73c51267b477335eb2416fd4762898482112a1","target":"rust"}]}
 napl-store transition v1 933
 {"baseStateKey":"bc53b1a015afda4574efb81103b417c0bf8de879a57bfb3bcc3bcdfb3f2b639f","contractVersion":4,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"fb44ec46f3176a39cabab88bbd85efe70a3b3c2651e501ecee87e32c6890b2b8","installPaths":["crates/napl/src/check.rs","crates/napl/src/document.rs","crates/napl/src/promptbuild.rs","crates/napl/src/query.rs"],"module":"query","newState":"06e076725f8e997478f279e24eaa7ed1c09d8fb7765ec4f5aa4f783e35fdbd3b","readSet":["base-state:bc53b1a015afda4574efb81103b417c0bf8de879a57bfb3bcc3bcdfb3f2b639f","input-key:fb44ec46f3176a39cabab88bbd85efe70a3b3c2651e501ecee87e32c6890b2b8","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"3107172db0f2cf7a2f9eaddfb70f25e2702f7cd4f2689a30fe1d76aa460a771c","surface":"cb2b0ee10d67af3091437305664b3ea3b0419b83dee9436cb4ebea480fef83d3","target":"rust","writeSet":["owned:crates/napl","module-state:rust/query"]}
 napl-store blob v1 590
@@ -337334,6 +338333,134 @@ pub fn recompute_slice_hash(body: &Value) -> String {
     stripped.remove("wave");
     json_hash(ObjectKind::Blob, &Value::Object(stripped))
 }
+napl-store blob v1 7467
+# merge: the `napl merge` command (I-12)
+
+This module owns `src/merge.rs`, the `napl merge` provider of the napl
+crate. It drives the store_merge engine over real snapshots and writes the
+merge snapshot after git stopped on `.napl/store/HEAD`. It runs no git
+process: theirs arrives as a flag, or is inferred from the store.
+
+## Registration and the feature gate
+
+The module exposes `pub fn commands()` in both cfg variants: with the cargo
+feature `proto-merge` it returns the one `merge` command spec, and without
+it an empty slice, so the default binary lists no `merge`. Every other item
+is gated per item on `proto-merge`. `lib.rs` calls `commands()` from
+`registry()` like every provider.
+
+## Grammar
+
+The flags are `--repair-head` (switch), `--theirs <hash>`, `--dry-run`
+(switch), `--predict` (switch) and the global `--workspace`. The forms are
+`napl merge --repair-head [--theirs <hash>] [--dry-run]`, `napl merge <ours>
+<theirs>` and `napl merge --predict <ours> <theirs>`. A positional with
+`--repair-head`, `--predict` with `--repair-head`, `--theirs` or `--dry-run`
+without `--repair-head`, a preview without exactly two snapshots, an unknown
+flag, or a hash that is not 64 lowercase hex after trimming ASCII whitespace
+is a usage refusal (exit 2). Repair from git's stages is not offered:
+`--from-stages` is not declared, so it is an unknown flag and exit 34 is
+never produced.
+
+## Reading a snapshot as merge input
+
+A snapshot's history is its event's causal graph: snapshot A is an
+ancestor of B when A's event is an ancestor of B's. Each `(target,
+module)` state becomes one merge input keyed `target:module`: its source
+is the text of the state's `prompt` blob (empty when it has none), and its
+generated part is one entry `state` holding the canonical JSON of the
+module state with `prompt` removed, so any change other than the prompt
+counts as regenerated code.
+
+## The merge
+
+The two sides' events are related with `relate`. An event the walk needs
+that is absent, damaged, or without a list of parents is exit 25
+`store-integrity` naming it, so a truncated history is never read as a
+root. Theirs an ancestor of ours (or the same) is `up-to-date`; ours an
+ancestor of theirs is `fast-forward`. Diverged sides with more than one base are refused with
+exit 32 `criss-cross` listing `bases` (the snapshot recording each base
+event); with no base the base is empty; with one base its snapshot is the
+store's snapshot recording that event, and a base event no snapshot
+records is exit 25. A conflict is exit 30 `merge-conflict` listing
+`conflicts`, each the engine's entry with `module` and `target` split from
+the key, a `site` token and a `detail`; texts are omitted for `generated`
+and `module` conflicts. Otherwise every merged module reuses the state of
+whichever side (ours, theirs, base) has the same input, and a prose-merged
+module gets a new prompt blob and a new module state equal to the base
+state with `prompt` pointing at it. The merge records a transition object
+of kind `merge` (empty `installPaths` and `derivedProjections`, `readSet`
+the two sorted side hashes, `writeSet` the state write keys of modules
+whose merged state differs from either side), an event whose content is
+that transition and whose parents are the two side events, and a snapshot
+equal to the ordinary snapshot body plus `parents`, the two side snapshot
+hashes in ascending order (I-12 ruling M-1), so the merge hash does not
+depend on which side is ours.
+
+## Theirs, and the refusals
+
+`--theirs` names theirs. Without it, theirs is inferred: the snapshots
+whose event is not an ancestor of ours' event, other than ours, are the
+candidates, and the candidates no other candidate descends from are the
+tips. Exactly one tip is theirs. No tip means every snapshot the store
+holds is already part of ours' history, so theirs is ours: the result is
+`up-to-date` with `theirsSource` `inferred`, and nothing is written. Two or
+more tips are exit 31 `theirs-ambiguous` with `candidates` (never empty)
+and a `hint` naming `git show MERGE_HEAD:.napl/store/HEAD`.
+Theirs absent from the store is exit 33 `theirs-absent` with `theirs`;
+ours absent, or HEAD naming nothing, is exit 25. Every refusal is the
+canonical object `v`, `contractVersion`, `outcome`, `detail`, `exitCode`
+and `written: false` plus its extra fields; a failure the compiler raises
+(a held lock is 13) keeps its own code in the same shape. Every refusal (13,
+25 and 30 to 33) leaves `.napl/` byte for byte as it was.
+
+## Writing and the result
+
+`--repair-head` reads ours from the working tree's `.napl/store/HEAD` and
+creates no store directory of its own. Unless `--dry-run`, once the merge
+has decided, it takes the pointer lock, checks that HEAD is still ours,
+publishes the merge snapshot's new objects loose, and moves HEAD from ours
+to the merge snapshot with the store's compare-and-set. No file under
+`.napl/` is written before that check: a HEAD that moved since the decision
+is exit 13 and a held pointer lock is exit 13. During the decision, an
+object the merge would publish that the store already holds, loose or
+packed, is verified to hash to its name: one that does not is exit 25
+`store-integrity` naming it, before any file changes, for a dry run as for a
+real run. A fast-forward moves HEAD to theirs; an up-to-date result moves
+nothing. `--dry-run` is the same decision with nothing applied, so it exits
+with the code the real run exits with and prints the same body but for
+`written`. The result is `MergeResult`: `v` 1, `outcome` `success`, `mode`
+(`repair-head` or `preview`), `ours`, `theirs`, `theirsSource` (`flag`,
+`inferred` or `argument`), `result`, `head`, `parents` (the sorted pair for
+`merged`, else empty), `stage` (HEAD and each object file the store did not
+hold, sorted), `remove` (always empty, since repair from git's stages is not
+offered) and `written`, which is false for
+`--dry-run` and for an up-to-date result. A writing repair also prints one
+line on stderr naming what to `git add`. The preview writes nothing and
+reports the merge snapshot's hash as `head`; `--predict` reports the
+predictor's sites as `conflicts` with `result` `merged` or `conflict`, and
+exits 0.
+
+## Tests
+
+`tests/merge_repair.rs` runs the 40 golden cases of `fixtures/merge`
+through the engine, one test each, plus their symmetry and idempotence;
+the repair on real stores built with `napl add` and `napl commit`
+(two-parent HEAD that fsck accepts and `napl show` reports, the preview
+hash equal in both side orders, fast-forward, up-to-date, inference, each
+refusal 30 to 33, the criss-cross); that each refusal (25, 30 to 33) leaves
+`.napl/` untouched, and a workspace without a store gets none; that a dry
+run, for merged and fast-forward repairs, writes nothing, moves nothing and
+reports what the real run does; that no tip to merge is `up-to-date`; that
+a missing or damaged ancestor event is exit 25; that a corrupt object under
+a name the merge would publish (the first and the last in name order) is
+exit 25 for a dry run and a real run with `.napl/` byte for byte as it was;
+that the apply phase writes nothing under `.napl/` when HEAD moved after the
+decision or the pointer lock is held (exit 13); that the flag for repair
+from git's stages is refused as unknown (exit 2) in every form and changes
+nothing under `.napl/`; the fsck HEAD rule; and the predictor against the
+merge preview on 100 divergent pairs cut from napl's own prompts, printing
+the agreement table.
 napl-store blob v1 66932
 //! `napl add`: stage a module state; `napl commit --staged`: install what add staged.
 //!
@@ -365676,6 +366803,8 @@ expect: { process_alive: true, diagnostic_reported: true }
 :::
 napl-store event v1 158
 {"content":"61e8b6efad6476fce80ae02829837faedd4a8659d47c23e9d69d77eed1c47dbb","parents":["20b2e6829a8ebdfd38ef09505a5a4f978dd5c83f40711ec1cd09bfbd0ecc4372"]}
+napl-store tree v1 135
+{"entries":[{"hash":"7fca664eee8f05b18d0c7c720d718971f7c4a603a5f7e50e9de841861cc0b603","kind":"file","mode":33188,"name":"merge.rs"}]}
 napl-store blob v1 14306
 //! The `.napl` source model: frontmatter and normalized body.
 //!
@@ -422713,6 +423842,8 @@ napl-store tree v1 4679
 {"entries":[{"hash":"1a5de49301e4c6d47619ec0e44eab914b1846735830b07483c031e6a8c3dc67b","kind":"file","mode":33188,"name":"attribution.rs"},{"hash":"e539c65a4600ed1784b9cc176cb28f24c140f514f9783360f1f5a27142f89f68","kind":"file","mode":33188,"name":"authoring.rs"},{"hash":"bb3f26df6b0a5a9be1031bfd4c22d10297be448483085c5d0d558e12981a9ca2","kind":"file","mode":33188,"name":"blame.rs"},{"hash":"fc64ab7abdea83855a745db60e01e82a09d7e896efb3242a65e95da6b1735003","kind":"file","mode":33188,"name":"candidate.rs"},{"hash":"3faa233db00d2363682b5851a366833aa8811cbaf84496e1cf2897ad8ecc70bb","kind":"file","mode":33188,"name":"canon.rs"},{"hash":"7db5dde61083a0f2604dd4146d097c08eea778c6ec755a14b9e81d56297fd963","kind":"file","mode":33188,"name":"capture.rs"},{"hash":"085f7e2d366c1756ff8f4e7bfdccbb8139c49779fd8ab00f91e3d6c787569c23","kind":"file","mode":33188,"name":"cli.rs"},{"hash":"af5f2ddacab2e1aeabb910fa5bb7df1345d97b7c89e16793c9277d1fd114df30","kind":"file","mode":33188,"name":"commandset.rs"},{"hash":"b151c3a18fb9dcae20fbaaddabd221bf11d62aa67578d2a100e67aa8b41408d4","kind":"file","mode":33188,"name":"commit.rs"},{"hash":"51a5efd09235e6a66de7381faaa217a51136ca9c7d2b10285f99af8ebe4ffc6f","kind":"file","mode":33188,"name":"compile.rs"},{"hash":"1e6ec031075491262bdc92ec1aff9d32f21bbb3d1321eb339c63659dcf893cc7","kind":"file","mode":33188,"name":"cost.rs"},{"hash":"6ffd9d1640a50ad6fadba17d56062e4356b7ea92f8800bd4294489e8aed3b998","kind":"file","mode":33188,"name":"decision.rs"},{"hash":"04a648a127be983c89a99181ee26e28401ee00f84ea0b10b6c050ecd263a1b2c","kind":"file","mode":33188,"name":"directive.rs"},{"hash":"28059a89256aad1de78ecd31d7b77cae21772bbc6e96fe8ba1cdb9044048f410","kind":"file","mode":33188,"name":"disk.rs"},{"hash":"8782c284c169040547f8be2ac31f2af84d891cfca618f1e33ebdcd8bb0722812","kind":"file","mode":33188,"name":"error.rs"},{"hash":"8521c5326dd63ea5dca430d61d928f820693639a3980a325fdc1be59ea6fe262","kind":"file","mode":33188,"name":"evidence.rs"},{"hash":"85b17a1b9da17ab41d40552bc501104970abc402df25761a7be25c4d1ab05a4e","kind":"file","mode":33188,"name":"graph.rs"},{"hash":"824c95b7229ac2ad5b1cc518b296443883fb56a110c86c2a2e67923c0a19ea07","kind":"file","mode":33188,"name":"lint.rs"},{"hash":"40689b2560d6c445afd552c2f470ba3ce0d427622d96ed2cf2ad8cfdb4286321","kind":"file","mode":33188,"name":"lsp.rs"},{"hash":"80e0e839b24559e619de5666aace20ab7389de802ff768fbc9ce8c3150c60271","kind":"file","mode":33188,"name":"main.rs"},{"hash":"e9007f3c3ed117b885b5693d3b5aa763f563b986c61a05b4a77b70ca7193d3d5","kind":"file","mode":33188,"name":"maintenance.rs"},{"hash":"bcd21ff53b6203362f6e73031b85b4e04e0f4c8436822a2396fffc0dd2f4a055","kind":"file","mode":33188,"name":"mv.rs"},{"hash":"3ae089b923327032845c386f2332ff653a08f25ccec28e0786094fa05fd77a00","kind":"file","mode":33188,"name":"objects.rs"},{"hash":"9e92ff5a3097c9df3b32152e737f32532deba0032d6de15038cecf672cb27168","kind":"file","mode":33188,"name":"paths.rs"},{"hash":"2c69107b7db7bf7c0b074ae598725925b50e349c57779aa5a3f91bcf71a23e92","kind":"file","mode":33188,"name":"porcelain.rs"},{"hash":"a3a8f3895135a736897c6c6730045019ed9e6fc6a16d090fb77d56cb58815715","kind":"file","mode":33188,"name":"receipt.rs"},{"hash":"8faf926daba4538c95333ddd270498828a68f32f8f0a4b380b48e35810706d5a","kind":"file","mode":33188,"name":"slice.rs"},{"hash":"a24eb1b3fc59a87a34e7f343c3396da60352ece50b6688c36b04da55351f1312","kind":"file","mode":33188,"name":"source.rs"},{"hash":"5d14eaeb4dfb33d8251ae6917abd8757c40ff2e3d24eb064437fbfbd29f0ffa6","kind":"file","mode":33188,"name":"staging.rs"},{"hash":"ed34df3401ceaf64854bbd58ca30c07896b322b8015c49894754f9b4bf683ab8","kind":"file","mode":33188,"name":"store_view.rs"},{"hash":"1820f647bb5dbd74c8db7f5519d404ef0ce1520c833a579aaca893b5cad7ba08","kind":"file","mode":33188,"name":"surface.rs"},{"hash":"8bc4054be1568b2a5ac806e3b2397bd5dc2a9e3545d0b22139fc9035b1e27344","kind":"file","mode":33188,"name":"target.rs"},{"hash":"d771457904f7ce715e4dbfbd2df8661fd038495e187b21825d77f8eea1629261","kind":"file","mode":33188,"name":"textdiff.rs"},{"hash":"ca46ca78bcb2940f23d3aede83fdee2d10b6910dfb0eaa9de6a8ca83a2209427","kind":"file","mode":33188,"name":"transaction.rs"},{"hash":"88a51481760d8a0f4d417b213aaf78603811e36b46733ab15d2e2c0d93aef194","kind":"file","mode":33188,"name":"transport.rs"},{"hash":"060f85113b40c92ae17fd164b833840746c3801d3c5bc6e30284d503b80846a6","kind":"file","mode":33188,"name":"trees.rs"},{"hash":"5bd3cf6c6e136c4fe3731558a58ed703f709259c34fc3a7445642050fe220eaa","kind":"file","mode":33188,"name":"version.rs"},{"hash":"fea90d3b4d07ff0aa209694d922099430bd1816f7d7988b32f1b40e1e1b35bef","kind":"file","mode":33188,"name":"workspace.rs"}]}
 napl-store tree v1 130
 {"entries":[{"hash":"2c67c4e7d9746584274b1fc7dcd3fec9a9bb837f8bdbca8e0d31ae9c40a11e7e","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store receipt v1 832
+{"baseStateKey":"ad5552cf04651a7483ed6a2da38e3cc6f5fe6c2a5beeb51ef25bdcf97fb7c481","baseStoreSnapshot":"cf7ebb3c9a9881a74e24a8a7968846ba8758ff461af45f7addd28ab64fc752cf","baseWorkspaceHash":"ed85d43b907c063411bb52f01ed20469313fa592a0c36339d03585702a816c65","candidateTreeHash":"cc526910ce223e12eab61bc84cb821eb45480e46b174d1696b1e4c93f4bca660","contractVersion":4,"inputKey":"2472784446830c470b76ab1cc5fda9fcdc52d6d5b94cd9daa2363fea482984bc","module":"merge","outputManifest":[{"hash":"7fca664eee8f05b18d0c7c720d718971f7c4a603a5f7e50e9de841861cc0b603","path":"crates/napl/src/merge.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"6817fb556cd2d4a2b2fbea229a5c3e7ad3ca98f33f3b17241f9dba25fc6fd852","target":"rust"}
 napl-store transition v1 1907
 {"baseStateKey":"34af262bdb9e210661534e5954107df8da9354c9e616f791c2dd3346242be742","contractVersion":4,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"e46c07adf315b5cb7a6bcc5b4db55d4db1ba049ca2f796d73a172f4da26e3e43","installPaths":["crates/napl/src/attribution.rs","crates/napl/src/authoring.rs","crates/napl/src/blame.rs","crates/napl/src/candidate.rs","crates/napl/src/canon.rs","crates/napl/src/capture.rs","crates/napl/src/cli.rs","crates/napl/src/commandset.rs","crates/napl/src/commit.rs","crates/napl/src/compile.rs","crates/napl/src/cost.rs","crates/napl/src/decision.rs","crates/napl/src/directive.rs","crates/napl/src/disk.rs","crates/napl/src/error.rs","crates/napl/src/evidence.rs","crates/napl/src/graph.rs","crates/napl/src/lint.rs","crates/napl/src/lsp.rs","crates/napl/src/main.rs","crates/napl/src/maintenance.rs","crates/napl/src/mv.rs","crates/napl/src/objects.rs","crates/napl/src/paths.rs","crates/napl/src/porcelain.rs","crates/napl/src/receipt.rs","crates/napl/src/slice.rs","crates/napl/src/source.rs","crates/napl/src/staging.rs","crates/napl/src/store_view.rs","crates/napl/src/surface.rs","crates/napl/src/target.rs","crates/napl/src/textdiff.rs","crates/napl/src/transaction.rs","crates/napl/src/transport.rs","crates/napl/src/trees.rs","crates/napl/src/version.rs","crates/napl/src/workspace.rs"],"module":"napl","newState":"5f1c9b541e2c41fd0010eefce51efefc117e4ccd5a352d99a13b99aac0426e0a","readSet":["base-state:34af262bdb9e210661534e5954107df8da9354c9e616f791c2dd3346242be742","input-key:e46c07adf315b5cb7a6bcc5b4db55d4db1ba049ca2f796d73a172f4da26e3e43","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"d9e7cf7aaff6afd819af4338ad677da4a161234f425644e90e80584a4961f06d","surface":"02292969e5eb3209dc6de000dc41717c2727ce1c6e7ffaf45f45c6d55d607758","target":"rust","writeSet":["owned:crates/napl","module-state:rust/napl"]}
 napl-store blob v1 18006
@@ -435641,6 +436772,8 @@ expect: { status: 404, body_canonical_json: true }
 :::
 napl-store receipt v1 703
 {"baseStateKey":"5e49b52bd0580eb08cbf1f8285d6dfe03c78dc5faf0a93c7f8162cde8aea7148","baseStoreSnapshot":"23bdd3a6b2dc0fa449177c9000c454dd081e50eb02fb5441fff2f8ee17bd0f4f","baseWorkspaceHash":"c1bc4ceb7dd94935167da527341884db5bfaf360c055ecba03baaaf2e6efec3f","candidateTreeHash":"ad147ab625a98df115ea2f8e9911ee5338b01906b7bd8d751df831a580ea8fa1","contractVersion":4,"inputKey":"84ad810fe772f3f6e3e0cb4f907db1d1c4544d9a324edc92a17dc603f6817c89","module":"merge","outputManifest":[{"hash":"4899817413f8eef6e986bf0169e4e41e5a844343a5dddfd078bee13289376d82","path":"crates/napl/src/merge.rs"}],"receiptVersion":1,"sliceHash":"24b98d5e87fd772463963436216c27e44a4acd7393c811a2d70fd2028004eb92","target":"rust"}
+napl-store tree v1 132
+{"entries":[{"hash":"571640164aa15ce45bfe82d2c17e9614484da562bd4309218f888d19130c768f","kind":"dir","mode":16384,"name":"crates"}]}
 napl-store tree v1 132
 {"entries":[{"hash":"5b338e0cb01224e185f11331d47a78d6096b790f149de360b4d6bebf47b22416","kind":"dir","mode":16384,"name":"crates"}]}
 napl-store module-state v1 562
@@ -459109,6 +460242,8 @@ entries:
       - 305
       - 371
     note: "the document's freshness verdicts and the language server's are one analysis, never a hardcoded fresh"
+napl-store module-state v1 635
+{"attribution":{"promptHash":"8faff5c59d6da66b72b0bda0aa4a20a06a3ad96fbd7af8bde089e2114eb76606","record":"e3e5df62142d0f1da4646e3995689086541bbb454f213d8d6953d3adaab92b40","stale":false},"contractVersion":4,"inputKey":"2472784446830c470b76ab1cc5fda9fcdc52d6d5b94cd9daa2363fea482984bc","module":"merge","outputTree":"cc526910ce223e12eab61bc84cb821eb45480e46b174d1696b1e4c93f4bca660","prompt":"55fe756819904c220cc6e9a3d649da7c4588670020714d29983d2b83f6c57f83","sliceHash":"6817fb556cd2d4a2b2fbea229a5c3e7ad3ca98f33f3b17241f9dba25fc6fd852","surfaceHash":"02bd421568fa23d2f6d9835bed1f126d5a7dac6791f400d8a201af651af6f01b","target":"rust"}
 napl-store tree v1 132
 {"entries":[{"hash":"cf096d276756e704a019f2243c3c18f4e508304ca9e28327c1c44dd5462e196a","kind":"dir","mode":16384,"name":"crates"}]}
 napl-store blob v1 24179
@@ -466681,6 +467816,723 @@ napl-store surface v1 775
 {"contractVersion":3,"items":[{"kind":"const","path":"check::CHECK_VERSION","signature":"pub const CHECK_VERSION : u32 = 1 ;"},{"kind":"const","path":"document::DOC_VERSION","signature":"pub const DOC_VERSION : u32 = 1 ;"},{"kind":"fn","path":"document::build_document","signature":"pub fn build_document ( workspace : & Path ) -> Result < Value >"},{"kind":"fn","path":"document::build_document_view","signature":"pub fn build_document_view ( workspace : & Path , working_tree : bool ) -> Result < Value >"},{"kind":"const","path":"query::OUTPUT_CEILING_BYTES","signature":"pub const OUTPUT_CEILING_BYTES : usize = 64 * 1024 * 1024 ;"},{"kind":"fn","path":"query::commands","signature":"pub fn commands ( ) -> & ' static [ CommandSpec ]"}],"module":"query","target":"rust"}
 napl-store snapshot v1 891
 {"contractVersion":4,"event":"0f6b0502d13bbafc1900fbd338f83dbb777c74e5090a0c1a2aa9092964660bb8","states":[{"module":"agent","state":"9902378156a0c89d3debe4bc67532502bc2c924db1706287682342dc702d4ce2","target":"rust"},{"module":"commands","state":"3deb74bdfc64b476f3c788a0a953c8befd27288697b35067d1acc32b459ebad9","target":"rust"},{"module":"napl","state":"5fa7abae7feb54e33ff226cec0fad5483de1778c260ae4f0d7e04cebc2187fa7","target":"rust"},{"module":"napl_store","state":"7ab8d09d54ea709f6026dfb677c32cb9d2e358add099e85d6b7539552b342ba3","target":"rust"},{"module":"query","state":"c23afa0501e5f1d2363fb6c1de11c2d6e8e3a17e8fae5ef61f560f3f72bacfe3","target":"rust"},{"module":"serve","state":"12a0aaf9ba74755cf3afa183c8d9e88841c870b463a802dd540fa91d4d8c116e","target":"rust"},{"module":"usage_proxy","state":"00172feaf92da6e6f400043c1e73c51267b477335eb2416fd4762898482112a1","target":"rust"}]}
+napl-store blob v1 17944
+module: "merge"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 12
+      - 13
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1
+      - 3
+    note: "the merge provider is a prototype behind the proto-merge feature that drives the store_merge engine over real snapshots"
+  - promptLines:
+      - 12
+      - 13
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 5
+      - 30
+    note: "plumbing: the imports are each gated on proto-merge, except the command spec type the default variant returns"
+  - promptLines:
+      - 18
+      - 19
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 32
+      - 42
+    note: "the flags are repair-head, theirs, dry-run, predict and the global workspace"
+  - promptLines:
+      - 10
+      - 11
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 44
+      - 55
+    note: "with the proto-merge feature commands returns the one merge command spec"
+  - promptLines:
+      - 11
+      - 12
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 57
+      - 60
+    note: "without the feature commands returns an empty slice so the default binary lists no merge"
+  - promptLines:
+      - 96
+      - 96
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 62
+      - 63
+    note: "the result carries v 1"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 65
+      - 66
+    note: "repair-head reads ours from the working tree's .napl/store/HEAD"
+  - promptLines:
+      - 99
+      - 100
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 68
+      - 69
+    note: "stage lists each object file the store did not hold, named under the store's objects directory"
+  - promptLines:
+      - 20
+      - 21
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 71
+      - 86
+    note: "plumbing: the three forms of the command, repair-head, preview of two snapshots and predict, and the request they parse into"
+  - promptLines:
+      - 76
+      - 78
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 88
+      - 111
+    note: "every refusal is one object with its exit code and extra fields, and a compiler failure keeps its own code in the same shape"
+  - promptLines:
+      - 76
+      - 78
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 113
+      - 114
+    note: "plumbing: a decision step yields a value or a refusal"
+  - promptLines:
+      - 24
+      - 25
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 116
+      - 124
+    note: "a hash that is not 64 lowercase hex after trimming ASCII whitespace is a usage refusal"
+  - promptLines:
+      - 18
+      - 19
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 126
+      - 132
+    note: "the switches and the theirs value the grammar lists are read from the arguments"
+  - promptLines:
+      - 21
+      - 22
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 133
+      - 139
+    note: "a positional with repair-head, or predict with repair-head, is a usage refusal"
+  - promptLines:
+      - 24
+      - 25
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 140
+      - 147
+    note: "the theirs value of a repair is validated as a snapshot hash"
+  - promptLines:
+      - 22
+      - 23
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 148
+      - 150
+    note: "theirs or dry-run without repair-head is a usage refusal"
+  - promptLines:
+      - 23
+      - 23
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 151
+      - 153
+    note: "a preview without exactly two snapshots is a usage refusal"
+  - promptLines:
+      - 20
+      - 21
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 154
+      - 160
+    note: "the two-snapshot forms are the preview and the predict"
+  - promptLines:
+      - 20
+      - 21
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 162
+      - 169
+    note: "the command runs the repair form or the two-snapshot forms against the resolved workspace"
+  - promptLines:
+      - 96
+      - 96
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 170
+      - 174
+    note: "a successful result is printed as the canonical result and exits 0"
+  - promptLines:
+      - 76
+      - 78
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 175
+      - 189
+    note: "a refusal prints v, contractVersion, outcome, detail, exitCode and written false plus its extra fields, with its own exit code"
+  - promptLines:
+      - 31
+      - 33
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 191
+      - 197
+    note: "a snapshot is read as its event and its module states"
+  - promptLines:
+      - 31
+      - 33
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 199
+      - 204
+    note: "a snapshot's history is its event's causal graph, and its states are the merge input"
+  - promptLines:
+      - 74
+      - 75
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 206
+      - 212
+    note: "a theirs or ours that the store does not hold is the absent refusal the caller names"
+  - promptLines:
+      - 42
+      - 43
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 214
+      - 217
+    note: "an event the walk needs that is absent or damaged is exit 25 store-integrity"
+  - promptLines:
+      - 41
+      - 43
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 219
+      - 234
+    note: "an event without a list of parents is exit 25 store-integrity naming it"
+  - promptLines:
+      - 43
+      - 44
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 236
+      - 277
+    note: "the first unreadable event is kept so a truncated history is never read as a root"
+  - promptLines:
+      - 41
+      - 41
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 279
+      - 284
+    note: "the two sides' events are related with relate"
+  - promptLines:
+      - 66
+      - 67
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 286
+      - 305
+    note: "every snapshot the store holds paired with its event, from which the snapshots whose event is not an ancestor of ours are chosen"
+  - promptLines:
+      - 47
+      - 48
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 307
+      - 313
+    note: "with one base its snapshot is the store's snapshot recording that event"
+  - promptLines:
+      - 66
+      - 69
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 315
+      - 337
+    note: "theirs is inferred: the snapshots whose event is not an ancestor of ours' event, other than ours, are the candidates and the ones no other candidate descends from are the tips"
+  - promptLines:
+      - 69
+      - 71
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 338
+      - 340
+    note: "exactly one tip is theirs, and no tip means theirs is ours"
+  - promptLines:
+      - 71
+      - 73
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 341
+      - 351
+    note: "two or more tips are exit 31 theirs-ambiguous with candidates and a hint naming git show MERGE_HEAD:.napl/store/HEAD"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 353
+      - 356
+    note: "each state becomes one merge input keyed target:module"
+  - promptLines:
+      - 50
+      - 51
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 358
+      - 364
+    note: "module and target are split from the key"
+  - promptLines:
+      - 33
+      - 37
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 366
+      - 395
+    note: "a state's source is the text of its prompt blob, and its generated part is one entry state holding the module state without prompt"
+  - promptLines:
+      - 86
+      - 86
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 397
+      - 406
+    note: "plumbing: the objects a merge publishes, by name with kind and payload"
+  - promptLines:
+      - 52
+      - 55
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 408
+      - 409
+    note: "plumbing: the table of merged module states"
+  - promptLines:
+      - 52
+      - 53
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 411
+      - 425
+    note: "every merged module reuses the state of whichever side has the same input"
+  - promptLines:
+      - 53
+      - 55
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 426
+      - 439
+    note: "a prose-merged module gets a new prompt blob and a new module state equal to the base state with prompt pointing at it"
+  - promptLines:
+      - 59
+      - 61
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 441
+      - 448
+    note: "the merged snapshot's hash, its sorted parents and the objects that make it up"
+  - promptLines:
+      - 41
+      - 41
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 450
+      - 456
+    note: "plumbing: the two sides, each with its snapshot hash and its view"
+  - promptLines:
+      - 46
+      - 47
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 458
+      - 465
+    note: "the bases are named by the snapshot recording each base event"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 466
+      - 470
+    note: "with no base the base is empty"
+  - promptLines:
+      - 47
+      - 49
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 471
+      - 479
+    note: "with one base its snapshot is the store's snapshot recording that event, and a base event no snapshot records is exit 25"
+  - promptLines:
+      - 45
+      - 47
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 480
+      - 487
+    note: "more than one base is refused with exit 32 criss-cross listing bases"
+  - promptLines:
+      - 50
+      - 51
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 489
+      - 495
+    note: "a conflict entry is the engine's entry with module and target split from the key and a site token"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 496
+      - 502
+    note: "each conflict carries a detail"
+  - promptLines:
+      - 51
+      - 52
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 503
+      - 512
+    note: "texts are omitted for generated and module conflicts"
+  - promptLines:
+      - 33
+      - 37
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 514
+      - 518
+    note: "the three sides' module states are read as merge inputs"
+  - promptLines:
+      - 49
+      - 50
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 519
+      - 530
+    note: "a conflict is exit 30 merge-conflict listing conflicts"
+  - promptLines:
+      - 52
+      - 55
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 531
+      - 541
+    note: "every merged module reuses a side's state or gets a new prompt blob and module state"
+  - promptLines:
+      - 60
+      - 62
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 542
+      - 543
+    note: "the two side snapshot hashes in ascending order, so the merge hash does not depend on which side is ours"
+  - promptLines:
+      - 57
+      - 58
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 544
+      - 550
+    note: "the write set is the state write keys of modules whose merged state differs from either side"
+  - promptLines:
+      - 55
+      - 57
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 551
+      - 558
+    note: "the merge records a transition of kind merge with empty install paths and derived projections and the two sorted side hashes as read set"
+  - promptLines:
+      - 58
+      - 59
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 559
+      - 565
+    note: "an event whose content is that transition and whose parents are the two side events"
+  - promptLines:
+      - 59
+      - 61
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 566
+      - 570
+    note: "a snapshot equal to the ordinary snapshot body plus parents"
+  - promptLines:
+      - 44
+      - 45
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 572
+      - 579
+    note: "plumbing: the result of merging is up-to-date, fast-forward or a merged snapshot"
+  - promptLines:
+      - 44
+      - 45
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 581
+      - 591
+    note: "theirs an ancestor of ours or the same is up-to-date, and ours an ancestor of theirs is fast-forward"
+  - promptLines:
+      - 74
+      - 74
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 593
+      - 601
+    note: "theirs absent from the store is exit 33 theirs-absent with theirs"
+  - promptLines:
+      - 74
+      - 75
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 603
+      - 619
+    note: "theirs absent is exit 33 and ours absent is exit 25"
+  - promptLines:
+      - 103
+      - 104
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 621
+      - 626
+    note: "the preview reads both snapshots from the store and writes nothing"
+  - promptLines:
+      - 104
+      - 106
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 627
+      - 629
+    note: "predict reports the predictor's sites without merging"
+  - promptLines:
+      - 103
+      - 104
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 630
+      - 645
+    note: "the preview reports the merge snapshot's hash as head and writes nothing"
+  - promptLines:
+      - 104
+      - 106
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 647
+      - 675
+    note: "predict reports the predictor's sites as conflicts with result merged or conflict"
+  - promptLines:
+      - 96
+      - 99
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 677
+      - 694
+    note: "the result is MergeResult with v, outcome, mode, ours, theirs, theirsSource, result, head, parents and stage"
+  - promptLines:
+      - 100
+      - 101
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 695
+      - 695
+    note: "remove is always empty"
+  - promptLines:
+      - 98
+      - 102
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 696
+      - 703
+    note: "result, stage, theirsSource and written complete the result"
+  - promptLines:
+      - 99
+      - 100
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 705
+      - 708
+    note: "each object file the store did not hold is named by its loose path"
+  - promptLines:
+      - 93
+      - 94
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 710
+      - 716
+    note: "plumbing: what a decided repair does, keep HEAD, fast-forward it or move it to the merge snapshot"
+  - promptLines:
+      - 90
+      - 91
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 718
+      - 726
+    note: "an object the merge would publish that the store already holds, loose or packed, is found by reading its loose file"
+  - promptLines:
+      - 90
+      - 92
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 728
+      - 742
+    note: "a held object is verified to hash to its name, and one that does not is exit 25 store-integrity naming it"
+  - promptLines:
+      - 99
+      - 100
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 744
+      - 753
+    note: "stage lists the object files the store did not hold"
+  - promptLines:
+      - 86
+      - 87
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 755
+      - 761
+    note: "publishes the merge snapshot's new objects loose and moves HEAD from ours to the merge snapshot with compare-and-set"
+  - promptLines:
+      - 88
+      - 89
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 763
+      - 774
+    note: "a HEAD that moved since the decision is exit 13"
+  - promptLines:
+      - 93
+      - 94
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 775
+      - 777
+    note: "an up-to-date result moves nothing and a fast-forward moves HEAD to theirs"
+  - promptLines:
+      - 86
+      - 87
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 778
+      - 780
+    note: "a merge publishes its objects and moves HEAD with compare-and-set"
+  - promptLines:
+      - 84
+      - 89
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 782
+      - 791
+    note: "once the merge has decided it takes the pointer lock and checks that HEAD is still ours, and a held pointer lock is exit 13"
+  - promptLines:
+      - 84
+      - 84
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 793
+      - 795
+    note: "unless dry-run the repair is applied"
+  - promptLines:
+      - 83
+      - 84
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 797
+      - 797
+    note: "repair-head reads ours from the working tree's store HEAD and creates no store directory of its own"
+  - promptLines:
+      - 75
+      - 75
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 798
+      - 807
+    note: "HEAD naming nothing, or a snapshot the store does not hold, is exit 25"
+  - promptLines:
+      - 66
+      - 66
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 808
+      - 811
+    note: "theirs is the flag, or inferred when the flag is absent"
+  - promptLines:
+      - 41
+      - 41
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 812
+      - 813
+    note: "the two sides are loaded and merged"
+  - promptLines:
+      - 99
+      - 100
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 814
+      - 814
+    note: "stage lists HEAD and each object file the store did not hold, sorted"
+  - promptLines:
+      - 93
+      - 94
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 815
+      - 817
+    note: "an up-to-date result keeps HEAD and a fast-forward moves HEAD to theirs"
+  - promptLines:
+      - 99
+      - 100
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 818
+      - 825
+    note: "a merged repair stages its new object files and HEAD, sorted"
+  - promptLines:
+      - 93
+      - 95
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 826
+      - 829
+    note: "the repair is applied only when not a dry run and the result moves the store"
+  - promptLines:
+      - 102
+      - 103
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 830
+      - 832
+    note: "a writing repair prints one line on stderr naming what to git add"
+  - promptLines:
+      - 96
+      - 102
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 833
+      - 843
+    note: "the result reports written only for a writing repair that moved the store"
 napl-store transition v1 1960
 {"baseStateKey":"f6c444d624fc168f380a85a9e7abd8cb370b0b4792eefc205cbe2aa0aa597e97","contractVersion":4,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"d1b771f3d737ebe4d16b8d79114f9622a9d70ffa5b979221b674c3e5890fc24a","installPaths":["crates/napl/src/attribution.rs","crates/napl/src/authoring.rs","crates/napl/src/blame.rs","crates/napl/src/candidate.rs","crates/napl/src/canon.rs","crates/napl/src/capture.rs","crates/napl/src/cli.rs","crates/napl/src/commandset.rs","crates/napl/src/commit.rs","crates/napl/src/compile.rs","crates/napl/src/cost.rs","crates/napl/src/decision.rs","crates/napl/src/directive.rs","crates/napl/src/disk.rs","crates/napl/src/error.rs","crates/napl/src/evidence.rs","crates/napl/src/git.rs","crates/napl/src/graph.rs","crates/napl/src/lint.rs","crates/napl/src/lsp.rs","crates/napl/src/main.rs","crates/napl/src/maintenance.rs","crates/napl/src/mv.rs","crates/napl/src/objects.rs","crates/napl/src/paths.rs","crates/napl/src/porcelain.rs","crates/napl/src/receipt.rs","crates/napl/src/remove.rs","crates/napl/src/slice.rs","crates/napl/src/source.rs","crates/napl/src/staging.rs","crates/napl/src/store_view.rs","crates/napl/src/surface.rs","crates/napl/src/target.rs","crates/napl/src/textdiff.rs","crates/napl/src/transaction.rs","crates/napl/src/transport.rs","crates/napl/src/trees.rs","crates/napl/src/version.rs","crates/napl/src/workspace.rs"],"module":"napl","newState":"1a89607017810c6b80d6c4417b48ce81f3026b40a7deb25f1f0be36e554a0c7f","readSet":["base-state:f6c444d624fc168f380a85a9e7abd8cb370b0b4792eefc205cbe2aa0aa597e97","input-key:d1b771f3d737ebe4d16b8d79114f9622a9d70ffa5b979221b674c3e5890fc24a","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"d6c8bd5c442203cd01213bc1268a0ab3d9786c5be015e79a8ec93e2797b256ab","surface":"3b7a4a504c2d545934633c28c5fb926107e90d675e3ec9e5809b388f4f755dab","target":"rust","writeSet":["owned:crates/napl","module-state:rust/napl"]}
 napl-store receipt v1 5187
@@ -507999,6 +509851,8 @@ fn placement_of(sources: &[SourceModule], module: &str) -> Result<String> {
 }
 napl-store transition v1 843
 {"baseStateKey":"399c8948e176a5be18ee9218251c3236c4a5e4d92ec144361e61ce32c7bdf543","contractVersion":4,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"57553ee213da62293f7bd5e58973b264a5d43842e8ced8a006c075909b4e46c1","installPaths":["crates/napl/src/serve.rs"],"module":"serve","newState":"dc62dc04b6d519a8cccdd4d4a3f1b1fa1a0fd830ca0ae5b01058e9d7b5347b98","readSet":["base-state:399c8948e176a5be18ee9218251c3236c4a5e4d92ec144361e61ce32c7bdf543","input-key:57553ee213da62293f7bd5e58973b264a5d43842e8ced8a006c075909b4e46c1","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"2c38197e3585a3cdca90f0eb7b8227aceef3120cf064ec0651f611690c7e3bad","surface":"5523f25c93225c10d09b247f1e832c61e58b505b80a4254d7f54f4a488b3acba","target":"rust","writeSet":["owned:crates/napl","module-state:rust/serve"]}
+napl-store receipt v1 703
+{"baseStateKey":"ad5552cf04651a7483ed6a2da38e3cc6f5fe6c2a5beeb51ef25bdcf97fb7c481","baseStoreSnapshot":"cf7ebb3c9a9881a74e24a8a7968846ba8758ff461af45f7addd28ab64fc752cf","baseWorkspaceHash":"ed85d43b907c063411bb52f01ed20469313fa592a0c36339d03585702a816c65","candidateTreeHash":"cc526910ce223e12eab61bc84cb821eb45480e46b174d1696b1e4c93f4bca660","contractVersion":4,"inputKey":"2472784446830c470b76ab1cc5fda9fcdc52d6d5b94cd9daa2363fea482984bc","module":"merge","outputManifest":[{"hash":"7fca664eee8f05b18d0c7c720d718971f7c4a603a5f7e50e9de841861cc0b603","path":"crates/napl/src/merge.rs"}],"receiptVersion":1,"sliceHash":"6817fb556cd2d4a2b2fbea229a5c3e7ad3ca98f33f3b17241f9dba25fc6fd852","target":"rust"}
 napl-store blob v1 2309
 module: "query"
 target: "rust"
