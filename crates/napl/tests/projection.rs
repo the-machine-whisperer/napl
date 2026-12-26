@@ -107,6 +107,7 @@ fn the_napl_crates_installed_lib_equals_its_derivation() {
         &files,
         &[
             "agent".to_string(),
+            "ci".to_string(),
             "commandset".to_string(),
             "doctor".to_string(),
             "drift".to_string(),

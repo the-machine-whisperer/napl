@@ -66,7 +66,8 @@ A generated reference a capture verb recorded with content hashes is judged by
 hunks added or changed, dropping it when they touched none. A finding with no lines
 stays when the diff names its file. Every other finding is untouched. Paths in the
 diff are read from the repository root, so a workspace below it matches. The exit
-code is 0 whatever was found.
+code is 0 whatever was found. The same cut is public, so the ci module applies it
+to the findings it reports for a pull request.
 
 ::: test
 name: an edited claim is stale and the changed lines no claim covers are reported

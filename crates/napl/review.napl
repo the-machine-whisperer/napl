@@ -186,6 +186,28 @@ exits 1, and a warning keeps the outcome `success` and exit 0.
 `notEvaluated` lists `transition-undecided` and `fsck-failed`, which
 this command does not compute.
 
+The ci module runs the same check with a base snapshot, the spec head at
+the merge base, or with none when the base has no store, and then nothing
+is left unevaluated. The store is checked as `napl fsck` checks it, and a
+failure is the finding `fsck-failed`. The spec the branch would land is
+compared with the base snapshot, module by module and sentence by sentence
+over the prose without docs fences, a module committed for several targets
+read as one. A sentence added must be in the result of a proposal that the
+provenance of a transition new on the branch names and that the base policy
+finds approved, and a sentence removed must be one such a proposal removes;
+otherwise the module gets the finding `transition-undecided`, naming the
+new transitions of the module and up to five of the sentences each way. It
+judges what would land, so a sentence written and later removed does not
+fail, and a spec sentence lost by keeping one side of a conflicted HEAD
+does. The finding only warns when the base has no store, or when the module
+is gone and a removal transition on the branch took it, since a removal
+records no decision. An unreadable history is a failing finding, never a
+pass.
+
+The public functions this gives the ci module are the base policy input and
+its evaluation, the transitions new since a base, the provenance of a
+transition, the sentence changes between two snapshots and the check itself.
+
 ## napl precommit
 
 `napl precommit [--workspace <path>]` reads the staged path list on

@@ -141,6 +141,7 @@ build registers exactly these:
 | `napl mcp`         | serve the `napl_state` and `napl_propose` tools over MCP on stdio                                  |
 | `napl review`      | decide open proposals and policy changes at a terminal a person is using                           |
 | `napl spec-sync`   | check a branch against the policy of its base commit, never its own                                |
+| `napl ci`          | report a pull request's spec changes, approval state and drift, for a CI job                       |
 | `napl watch`       | re-derive the compile output whenever a prompt's content changes                                   |
 | `napl serve`       | serve the workspace over local HTTP, with a spec generated from the server                         |
 | `napl lsp`         | serve the language server over stdio for editor extensions                                         |

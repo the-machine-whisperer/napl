@@ -1,20 +1,71 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
 use std::path::Path;
 
 use napl_store::hash::content_hash;
+use napl_store::store_hash::ObjectKind;
 use serde_json::{json, Value};
 
-use super::decisions::{policy_decisions, policy_subject, Judge};
+use super::decisions::{judged_approved, policy_decisions, policy_subject, Judge};
 use super::policy::{failure_json, parse_policy, policy_read, POLICY_FILE};
 use super::queue::satisfied;
 use super::{emit, refusal_body, FINDINGS_EXIT};
+use crate::amend::sentence_diff;
+use crate::canon::is_object_name;
 use crate::cli::{flag, has_switch, resolve_workspace, CliResult};
+use crate::disk::{self, Store};
 use crate::error::{error, OutcomeCode, Result};
-use crate::proposals::{self, Proposal, APPROVED};
+use crate::objects::{
+    event_transition, read_module_state, snapshot_event, snapshot_states, walk_events,
+};
+use crate::porcelain::{causal_order, fsck_store};
+use crate::proposals::{self, Proposal, APPROVED, PROVENANCE_DIR};
+use crate::source::parse_source;
+use crate::store_view::{get_blob, get_json, has_object, ObjectSource as _};
 
 const NOT_EVALUATED: [&str; 2] = ["transition-undecided", "fsck-failed"];
+const REMOVAL_KIND: &str = "module-removed";
+const SHOWN: usize = 5;
 
-fn read_base(cwd: &Path, location: &str) -> Result<Vec<u8>> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Since {
+    Absent,
+    Snapshot(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BasePolicy {
+    pub source: &'static str,
+    pub bytes: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PolicyInput {
+    None,
+    Both,
+    Given(BasePolicy),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Governing {
+    pub source: &'static str,
+    pub effective: Value,
+    pub hash: Option<String>,
+    pub head_changed: bool,
+}
+
+impl Governing {
+    pub fn read(&self) -> Value {
+        policy_read(
+            self.source,
+            self.hash.as_deref(),
+            &self.effective,
+            Some(self.head_changed),
+        )
+    }
+}
+
+fn read_input(cwd: &Path, location: &str) -> Result<Vec<u8>> {
     let mut bytes: Vec<u8> = Vec::new();
     if location == "-" {
         std::io::stdin().read_to_end(&mut bytes).map_err(|err| {
@@ -34,6 +85,74 @@ fn read_base(cwd: &Path, location: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+pub fn base_policy_input(cwd: &Path, args: &[String]) -> Result<PolicyInput> {
+    let location = flag(args, "--base-policy")?;
+    let absent = has_switch(args, "--base-policy-absent");
+    Ok(match (location, absent) {
+        (Some(_), true) => PolicyInput::Both,
+        (Some(path), false) => PolicyInput::Given(BasePolicy {
+            source: "base-commit",
+            bytes: Some(read_input(cwd, &path)?),
+        }),
+        (None, true) => PolicyInput::Given(BasePolicy {
+            source: "base-absent",
+            bytes: None,
+        }),
+        (None, false) => PolicyInput::None,
+    })
+}
+
+pub fn policy_input_refusal() -> CliResult {
+    emit(
+        &refusal_body(
+            "policy-input-absent",
+            "base-policy-input",
+            "give exactly one of --base-policy <file|-> and --base-policy-absent",
+            2,
+        ),
+        2,
+    )
+}
+
+pub fn govern(workspace: &Path, base: &BasePolicy) -> std::result::Result<Governing, CliResult> {
+    let text: &[u8] = base.bytes.as_deref().unwrap_or(br#"{"v":1}"#);
+    let effective = parse_policy(text)
+        .map_err(|failure| emit(&failure_json(&failure, base.source), failure.exit_code))?;
+    let hash = base
+        .bytes
+        .as_deref()
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .map(content_hash);
+    let head = std::fs::read(workspace.join(POLICY_FILE)).ok();
+    Ok(Governing {
+        source: base.source,
+        effective,
+        hash,
+        head_changed: head.as_deref() != base.bytes.as_deref(),
+    })
+}
+
+fn policy_findings(workspace: &Path, governing: &Governing) -> Vec<Value> {
+    let head = std::fs::read(workspace.join(POLICY_FILE)).ok();
+    let subject = policy_subject(head.as_deref());
+    let undecided = governing.head_changed
+        && !satisfied(
+            &governing.effective,
+            &policy_decisions(workspace),
+            subject.kind,
+            &subject.id,
+        );
+    if undecided {
+        vec![json!({
+            "code": "policy-changed-undecided",
+            "level": "fail",
+            "path": POLICY_FILE,
+        })]
+    } else {
+        Vec::new()
+    }
+}
+
 fn level_of(effective: &Value, state: &str) -> String {
     effective["ci"]["pendingProposals"][state]
         .as_str()
@@ -41,12 +160,15 @@ fn level_of(effective: &Value, state: &str) -> String {
         .to_string()
 }
 
-fn pending_findings(workspace: &Path, effective: &Value) -> Result<Vec<Value>> {
-    let judge = Judge {
+fn judge_of(effective: &Value) -> Judge {
+    Judge {
         auto: effective["mode"].as_str() == Some("auto"),
         effective: effective.clone(),
-    };
-    let shared: Vec<Proposal> = proposals::load_judged(workspace, &judge, None)?
+    }
+}
+
+fn pending_findings(workspace: &Path, effective: &Value) -> Result<Vec<Value>> {
+    let shared: Vec<Proposal> = proposals::load_judged(workspace, &judge_of(effective), None)?
         .into_iter()
         .filter(|proposal| proposal.shared)
         .collect();
@@ -71,61 +193,343 @@ fn pending_findings(workspace: &Path, effective: &Value) -> Result<Vec<Value>> {
     .collect())
 }
 
-pub fn run_spec_sync(cwd: &Path, args: &[String]) -> Result<CliResult> {
-    let location = flag(args, "--base-policy")?;
-    let absent = has_switch(args, "--base-policy-absent");
-    if location.is_some() == absent {
-        return Ok(emit(
-            &refusal_body(
-                "policy-input-absent",
-                "base-policy-input",
-                "give exactly one of --base-policy <file|-> and --base-policy-absent",
-                2,
-            ),
-            2,
-        ));
+pub fn semantic_prompt(module: &str, text: &str) -> String {
+    parse_source(&format!("{module}.napl"), text)
+        .map(|parsed| parsed.normalized_body)
+        .unwrap_or_else(|_| text.to_string())
+}
+
+pub fn sentences_in(text: &str) -> Vec<String> {
+    sentence_diff("", text).added
+}
+
+pub fn prompt_at(store: &Store, state: &str) -> Result<Option<String>> {
+    if state.is_empty() || !has_object(store, state) {
+        return Ok(None);
     }
-    let workspace = resolve_workspace(cwd, args)?;
-    let (source, base_bytes) = match &location {
-        Some(path) => ("base-commit", Some(read_base(cwd, path)?)),
-        None => ("base-absent", None),
+    let Some(prompt) = read_module_state(store, state)?.prompt else {
+        return Ok(None);
     };
-    let (effective, base_hash) = match &base_bytes {
-        Some(bytes) => match parse_policy(bytes) {
-            Ok(effective) => (effective, std::str::from_utf8(bytes).ok().map(content_hash)),
-            Err(failure) => return Ok(emit(&failure_json(&failure, source), failure.exit_code)),
-        },
-        None => match parse_policy(br#"{"v":1}"#) {
-            Ok(effective) => (effective, None),
-            Err(failure) => return Ok(emit(&failure_json(&failure, source), failure.exit_code)),
-        },
+    Ok(Some(
+        String::from_utf8_lossy(&get_blob(store, &prompt)?).into_owned(),
+    ))
+}
+
+pub fn new_transitions(store: &Store, since: &Since) -> Result<Vec<(String, Value)>> {
+    let Some(head) = store.head()? else {
+        return Ok(Vec::new());
     };
-    let head = std::fs::read(workspace.join(POLICY_FILE)).ok();
-    let head_changed = head.as_deref() != base_bytes.as_deref();
-    let mut findings: Vec<Value> = Vec::new();
-    let subject = policy_subject(head.as_deref());
-    if head_changed
-        && !satisfied(
-            &effective,
-            &policy_decisions(&workspace),
-            subject.kind,
-            &subject.id,
+    let seen: BTreeSet<String> = match since {
+        Since::Absent => BTreeSet::new(),
+        Since::Snapshot(base) => {
+            if !has_object(store, base) {
+                return Err(error(
+                    OutcomeCode::ReferenceUnresolvable,
+                    format!("the base snapshot {base} is not in this store; fetch the full history of the base branch"),
+                ));
+            }
+            walk_events(store, &snapshot_event(store, base)?, None)?
+                .into_iter()
+                .collect()
+        }
+    };
+    causal_order(store, &head)?
+        .into_iter()
+        .filter(|event| !seen.contains(event))
+        .map(|event| {
+            let id = event_transition(store, &event)?;
+            let body = get_json(store, &id, ObjectKind::Transition)?;
+            Ok((id, body))
+        })
+        .collect()
+}
+
+fn names_listed(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|one| one.as_str().map(str::to_string))
+        .collect()
+}
+
+pub fn provenance_records(store: &Store, transition: &str) -> Vec<Value> {
+    let path = store.root.join(PROVENANCE_DIR).join(transition);
+    let Ok(bytes) = std::fs::read(path) else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&bytes)
+        .split_whitespace()
+        .filter(|name| is_object_name(name))
+        .filter_map(|name| get_json(store, name, ObjectKind::Provenance).ok())
+        .filter(|record| record["transition"].as_str() == Some(transition))
+        .collect()
+}
+
+fn proposal_draft(store: &Store, object: &str) -> Option<Value> {
+    let mut draft = get_json(store, object, ObjectKind::Proposal).ok()?;
+    let text = |name: &Value| -> Option<String> {
+        String::from_utf8(get_blob(store, name.as_str()?).ok()?).ok()
+    };
+    let (base, result) = (text(&draft["basePrompt"])?, text(&draft["resultPrompt"])?);
+    draft["baseText"] = json!(base);
+    draft["result"] = json!({"text": result});
+    Some(draft)
+}
+
+#[derive(Debug, Default)]
+struct Approved {
+    written: BTreeSet<String>,
+    removed: BTreeSet<String>,
+}
+
+fn approved_changes(
+    store: &Store,
+    effective: &Value,
+    transitions: &[(String, Value)],
+) -> BTreeMap<String, Approved> {
+    let judge = judge_of(effective);
+    let mut approved: BTreeMap<String, Approved> = BTreeMap::new();
+    for (id, _) in transitions {
+        for record in provenance_records(store, id) {
+            let decisions: Vec<(String, Value)> = names_listed(&record["decisions"])
+                .into_iter()
+                .filter_map(|name| {
+                    let decision = get_json(store, &name, ObjectKind::Decision).ok()?;
+                    Some((name, decision))
+                })
+                .collect();
+            for object in names_listed(&record["proposals"]) {
+                let Some(draft) = proposal_draft(store, &object) else {
+                    continue;
+                };
+                if !judged_approved(&judge, &decisions, &object, &draft) {
+                    continue;
+                }
+                let module = draft["module"].as_str().unwrap_or_default().to_string();
+                let base = semantic_prompt(&module, draft["baseText"].as_str().unwrap_or_default());
+                let result = semantic_prompt(
+                    &module,
+                    draft["result"]["text"].as_str().unwrap_or_default(),
+                );
+                let entry = approved.entry(module).or_default();
+                entry.written.extend(sentences_in(&result));
+                entry.removed.extend(sentence_diff(&base, &result).removed);
+            }
+        }
+    }
+    approved
+}
+
+type Prompts = BTreeMap<String, BTreeSet<String>>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleChange {
+    pub module: String,
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    pub gone: bool,
+}
+
+fn prompts_at(store: &Store, snapshot: Option<&str>) -> Result<Prompts> {
+    let mut found = Prompts::new();
+    let Some(snapshot) = snapshot else {
+        return Ok(found);
+    };
+    for ((_, module), state) in snapshot_states(store, snapshot)? {
+        if let Some(text) = prompt_at(store, &state)? {
+            let text = semantic_prompt(&module, &text);
+            found.entry(module).or_default().insert(text);
+        }
+    }
+    Ok(found)
+}
+
+fn union_of<'a>(texts: impl Iterator<Item = &'a String>) -> Vec<String> {
+    let mut have: BTreeMap<String, usize> = BTreeMap::new();
+    let mut union = Vec::new();
+    for text in texts {
+        let mut local: BTreeMap<String, usize> = BTreeMap::new();
+        for sentence in sentences_in(text) {
+            let seen = local.entry(sentence.clone()).or_default();
+            *seen += 1;
+            let kept = have.entry(sentence.clone()).or_default();
+            if *seen > *kept {
+                *kept = *seen;
+                union.push(sentence);
+            }
+        }
+    }
+    union
+}
+
+fn beyond(sentences: &[String], other: &[String]) -> Vec<String> {
+    let mut left: BTreeMap<&str, usize> = BTreeMap::new();
+    for sentence in other {
+        *left.entry(sentence.as_str()).or_default() += 1;
+    }
+    sentences
+        .iter()
+        .filter(|sentence| match left.get_mut(sentence.as_str()) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                false
+            }
+            _ => true,
+        })
+        .cloned()
+        .collect()
+}
+
+pub fn module_changes(
+    store: &Store,
+    base: Option<&str>,
+    head: Option<&str>,
+) -> Result<Vec<ModuleChange>> {
+    let (before, after) = (prompts_at(store, base)?, prompts_at(store, head)?);
+    let modules: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+    let none = BTreeSet::new();
+    let mut changes = Vec::new();
+    for module in modules {
+        let old = before.get(module).unwrap_or(&none);
+        let new = after.get(module).unwrap_or(&none);
+        if old == new {
+            continue;
+        }
+        let fresh: Vec<&String> = new.difference(old).collect();
+        let was = union_of(old.iter());
+        let now = if fresh.is_empty() {
+            union_of(new.iter())
+        } else {
+            union_of(fresh.into_iter())
+        };
+        changes.push(ModuleChange {
+            module: module.clone(),
+            added: beyond(&now, &was),
+            removed: beyond(&was, &now),
+            gone: new.is_empty(),
+        });
+    }
+    Ok(changes)
+}
+
+fn uncovered(sentences: &[String], covered: Option<&BTreeSet<String>>) -> Vec<String> {
+    sentences
+        .iter()
+        .filter(|sentence| !covered.is_some_and(|covered| covered.contains(*sentence)))
+        .cloned()
+        .collect()
+}
+
+fn verdict_on(since: &Since, gone_by_removal: bool) -> (&'static str, &'static str) {
+    if *since == Since::Absent {
+        ("warn", "the base has no napl store, so this is adoption")
+    } else if gone_by_removal {
+        ("warn", "a module removal records no decision")
+    } else {
+        (
+            "fail",
+            "no decision satisfying the base policy covers these sentences",
         )
-    {
+    }
+}
+
+fn transition_findings(workspace: &Path, effective: &Value, since: &Since) -> Result<Vec<Value>> {
+    let store = disk::open(workspace);
+    let transitions = new_transitions(&store, since)?;
+    let approved = approved_changes(&store, effective, &transitions);
+    let base = match since {
+        Since::Absent => None,
+        Since::Snapshot(hash) => Some(hash.as_str()),
+    };
+    let mut findings = Vec::new();
+    for change in module_changes(&store, base, store.head()?.as_deref())? {
+        let grant = approved.get(&change.module);
+        let added = uncovered(&change.added, grant.map(|grant| &grant.written));
+        let removed = uncovered(&change.removed, grant.map(|grant| &grant.removed));
+        if added.is_empty() && removed.is_empty() {
+            continue;
+        }
+        let of_module: Vec<&(String, Value)> = transitions
+            .iter()
+            .filter(|(_, body)| body["module"].as_str() == Some(change.module.as_str()))
+            .collect();
+        let removed_by_verb = change.gone
+            && of_module
+                .iter()
+                .any(|(_, body)| body["kind"].as_str() == Some(REMOVAL_KIND));
+        let (level, reason) = verdict_on(since, removed_by_verb);
         findings.push(json!({
-            "code": "policy-changed-undecided",
-            "level": "fail",
-            "path": POLICY_FILE,
+            "code": "transition-undecided",
+            "level": level,
+            "reason": reason,
+            "module": change.module,
+            "transitions": of_module.iter().map(|(id, _)| id).collect::<Vec<_>>(),
+            "added": added.iter().take(SHOWN).collect::<Vec<_>>(),
+            "addedCount": added.len(),
+            "removed": removed.iter().take(SHOWN).collect::<Vec<_>>(),
+            "removedCount": removed.len(),
         }));
     }
-    findings.extend(pending_findings(&workspace, &effective)?);
+    Ok(findings)
+}
+
+fn fsck_findings(workspace: &Path) -> Vec<Value> {
+    match fsck_store(workspace) {
+        Ok((true, _)) => Vec::new(),
+        Ok((false, report)) => vec![json!({
+            "code": "fsck-failed",
+            "level": "fail",
+            "findings": report["findings"],
+        })],
+        Err(err) => vec![json!({
+            "code": "fsck-failed",
+            "level": "fail",
+            "detail": err.detail,
+        })],
+    }
+}
+
+fn unreadable(code: &str, detail: String) -> Value {
+    json!({"code": code, "level": "fail", "detail": detail})
+}
+
+pub fn spec_sync(workspace: &Path, base: &BasePolicy, since: Option<&Since>) -> Result<CliResult> {
+    let governing = match govern(workspace, base) {
+        Ok(governing) => governing,
+        Err(refused) => return Ok(refused),
+    };
+    let mut findings = policy_findings(workspace, &governing);
+    match pending_findings(workspace, &governing.effective) {
+        Ok(found) => findings.extend(found),
+        Err(err) if since.is_some() => {
+            findings.push(unreadable("pending-proposals", err.detail));
+        }
+        Err(err) => return Err(err),
+    }
+    if let Some(since) = since {
+        match transition_findings(workspace, &governing.effective, since) {
+            Ok(found) => findings.extend(found),
+            Err(err) => findings.push(unreadable("transition-undecided", err.detail)),
+        }
+        findings.extend(fsck_findings(workspace));
+    }
     let failing = findings.iter().any(|finding| finding["level"] == "fail");
     let body = json!({
         "v": 1,
         "outcome": if failing { "findings" } else { "success" },
-        "policy": policy_read(source, base_hash.as_deref(), &effective, Some(head_changed)),
+        "policy": governing.read(),
         "findings": findings,
-        "notEvaluated": NOT_EVALUATED,
+        "notEvaluated": if since.is_some() { &NOT_EVALUATED[..0] } else { &NOT_EVALUATED[..] },
     });
     Ok(emit(&body, if failing { FINDINGS_EXIT } else { 0 }))
+}
+
+pub fn run_spec_sync(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let base = match base_policy_input(cwd, args)? {
+        PolicyInput::Given(base) => base,
+        PolicyInput::None | PolicyInput::Both => return Ok(policy_input_refusal()),
+    };
+    let workspace = resolve_workspace(cwd, args)?;
+    spec_sync(&workspace, &base, None)
 }

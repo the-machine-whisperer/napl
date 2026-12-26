@@ -1,0 +1,106 @@
+name: napl
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+permissions: {}
+
+concurrency:
+  group: napl-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  intent-diff:
+    name: napl intent diff
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: conciv-dev/napl/action@0000000000000000000000000000000000000000
+        with:
+          mode: intent-diff
+          napl-version: v0.0.0
+          napl-sha256: '0000000000000000000000000000000000000000000000000000000000000000'
+
+  spec-sync:
+    name: napl spec sync
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: conciv-dev/napl/action@0000000000000000000000000000000000000000
+        with:
+          mode: spec-sync
+          napl-version: v0.0.0
+          napl-sha256: '0000000000000000000000000000000000000000000000000000000000000000'
+
+  drift:
+    name: napl drift
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: conciv-dev/napl/action@0000000000000000000000000000000000000000
+        with:
+          mode: drift
+          napl-version: v0.0.0
+          napl-sha256: '0000000000000000000000000000000000000000000000000000000000000000'
+
+  update-branch:
+    name: napl update branches
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: conciv-dev/napl/action@0000000000000000000000000000000000000000
+        with:
+          mode: update-branch
+          push-token: ${{ secrets.NAPL_PUSH_TOKEN }}
+          napl-version: v0.0.0
+          napl-sha256: '0000000000000000000000000000000000000000000000000000000000000000'
+
+  land:
+    name: napl land
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: conciv-dev/napl/action@0000000000000000000000000000000000000000
+        with:
+          mode: land
+          napl-version: v0.0.0
+          napl-sha256: '0000000000000000000000000000000000000000000000000000000000000000'
