@@ -127,7 +127,23 @@ pub fn status(workspace: &Path, target: &str) -> Result<Value> {
     if let Some((member, open)) = crate::proposals::status_view(workspace) {
         report[member] = open;
     }
+    if let Some(sync) = sync_state(workspace) {
+        report["sync"] = sync;
+    }
     Ok(report)
+}
+
+/// The hosted head `napl-sync` last saw, when it has recorded one.
+fn sync_state(workspace: &Path) -> Option<Value> {
+    let bytes = std::fs::read(workspace.join(disk::SYNC_STATE_FILE)).ok()?;
+    let recorded: Value = serde_json::from_slice(&bytes).ok()?;
+    let mut shown = serde_json::Map::new();
+    for member in ["branch", "local", "remote", "relation"] {
+        if let Some(value) = recorded.get(member).filter(|value| value.is_string()) {
+            shown.insert(member.to_string(), value.clone());
+        }
+    }
+    (!shown.is_empty()).then_some(Value::Object(shown))
 }
 
 /// What status observes about a module's code side, so status judges both ends.

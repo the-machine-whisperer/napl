@@ -49,6 +49,8 @@ pub struct DocsFence {
 pub struct BodySplit {
     pub semantic: String,
     pub docs: Vec<DocsFence>,
+    /// The physical body line each semantic line was, in semantic order.
+    pub kept: Vec<u32>,
 }
 
 /// One directive case, with its block range in body-normalized 1-based inclusive
@@ -95,6 +97,10 @@ struct Line {
 /// Extract every `::: test` case from a normalized body, or the highest
 /// precedence compile error naming the exact body line.
 pub fn extract_cases(normalized_body: &str) -> Result<Vec<DirectiveCase>> {
+    cases_of(normalized_body).map_err(|diag| compile_error(&diag))
+}
+
+fn cases_of(normalized_body: &str) -> std::result::Result<Vec<DirectiveCase>, Diag> {
     let lines: Vec<&str> = normalized_body.lines().collect();
     let mut diags: Vec<Diag> = Vec::new();
     let mut cases: Vec<DirectiveCase> = Vec::new();
@@ -168,7 +174,7 @@ pub fn extract_cases(normalized_body: &str) -> Result<Vec<DirectiveCase>> {
         i = closer as usize;
     }
     if let Some(diag) = worst(diags) {
-        return Err(compile_error(&diag));
+        return Err(diag);
     }
     Ok(cases)
 }
@@ -180,7 +186,28 @@ pub fn extract_validated(
     normalized_body: &str,
     frontmatter_names: &[String],
 ) -> Result<Vec<DirectiveCase>> {
-    let cases = extract_cases(normalized_body)?;
+    validated(normalized_body, frontmatter_names).map_err(|diag| compile_error(&diag))
+}
+
+/// [`extract_validated`] over a split body, with a failure naming the physical
+/// body line, the one an editor counts, rather than the semantic one.
+pub fn extract_from_split(
+    split: &BodySplit,
+    frontmatter_names: &[String],
+) -> Result<Vec<DirectiveCase>> {
+    validated(&split.semantic, frontmatter_names).map_err(|mut diag| {
+        if let Some(physical) = split.kept.get((diag.line as usize).wrapping_sub(1)) {
+            diag.line = *physical;
+        }
+        compile_error(&diag)
+    })
+}
+
+fn validated(
+    normalized_body: &str,
+    frontmatter_names: &[String],
+) -> std::result::Result<Vec<DirectiveCase>, Diag> {
+    let cases = cases_of(normalized_body)?;
     let mut seen: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new();
     for name in frontmatter_names {
         seen.entry(normalize_case_name(name)).or_insert(0);
@@ -188,11 +215,11 @@ pub fn extract_validated(
     for case in &cases {
         let key = normalize_case_name(&case.name);
         if seen.contains_key(&key) {
-            return Err(compile_error(&Diag {
+            return Err(Diag {
                 rank: 7,
                 line: case.line_start,
                 msg: format!("duplicate case name {:?} within the module", case.name),
-            }));
+            });
         }
         seen.insert(key, case.line_start);
     }
@@ -825,7 +852,15 @@ fn split_body(body: &str) -> std::result::Result<BodySplit, Diag> {
     for fence in &mut docs {
         fence.anchor = anchors[fence.line_start as usize - 1].min(semantic_lines);
     }
-    Ok(BodySplit { semantic, docs })
+    let physical: Vec<u32> = (1..=lines.len() as u32)
+        .filter(|line| !removed[*line as usize - 1])
+        .take(semantic_lines as usize)
+        .collect();
+    Ok(BodySplit {
+        semantic,
+        docs,
+        kept: physical,
+    })
 }
 
 /// The verbatim body of one fence: every line between the opener and the closer,

@@ -21,8 +21,9 @@ use crate::cli::{
     flag, has_switch, resolve_workspace, switch, switch_short, value, CliResult, CommandSpec,
     FlagSpec, WORKSPACE_FLAG,
 };
-use crate::document::build_document_view;
+use crate::document::build_document_for;
 use crate::error::Result;
+use crate::records::Audience;
 
 /// The compiled-in output ceiling: exceeding it is `resource-limit`.
 pub const OUTPUT_CEILING_BYTES: usize = 64 * 1024 * 1024;
@@ -31,7 +32,12 @@ pub const OUTPUT_CEILING_BYTES: usize = 64 * 1024 * 1024;
 /// the argv grammar keeps its exactly-three forms and one-input rule. The short
 /// spellings `-r` and `-c` normalize to `--raw-output` and `--compact-output`
 /// before this body sees it, so only the long names appear here.
-const Q_SWITCHES: [&str; 3] = ["--compact-output", "--raw-output", "--working-tree"];
+const Q_SWITCHES: [&str; 4] = [
+    "--compact-output",
+    "--raw-output",
+    "--shareable",
+    "--working-tree",
+];
 
 /// Impure builtins the argv pre-scan names explicitly, so a well-known name is
 /// refused with a message that names it. These mirror the prompt's enumerated
@@ -88,6 +94,10 @@ const Q_FLAGS: &[FlagSpec] = &[
         "render the selected modules' docs as one markdown envelope instead of JSON results",
     ),
     switch("--working-tree", "read the working tree's prompts instead of the committed records"),
+    switch(
+        "--shareable",
+        "leave out every local-only record, such as an unshared draft, as napl serve does",
+    ),
     WORKSPACE_FLAG,
 ];
 
@@ -112,7 +122,7 @@ pub fn commands() -> &'static [CommandSpec] {
             name: "q",
             example: "napl q '.modules[].name'",
             summary: "evaluate a jq expression over the canonical document",
-            usage: "napl q <expression> [<input-file>|-] [-c|--compact-output] [-r|--raw-output] [--output=markdown] [--working-tree]",
+            usage: "napl q <expression> [<input-file>|-] [-c|--compact-output] [-r|--raw-output] [--output=markdown] [--working-tree] [--shareable]",
             flags: Q_FLAGS,
             passthrough: false,
             run: run_q,
@@ -182,14 +192,18 @@ fn run_q(cwd: &Path, args: &[String]) -> Result<CliResult> {
         }
         let workspace = resolve_workspace(cwd, args)?;
         let working_tree = has_switch(args, "--working-tree");
-        let document = build_document_view(&workspace, working_tree)?;
+        let document = build_document_for(&workspace, working_tree, audience(args))?;
         return run_markdown(&workspace, &expr, &document, working_tree);
     }
     let input_bytes = match &input {
         None => {
             let workspace = resolve_workspace(cwd, args)?;
             let working_tree = has_switch(args, "--working-tree");
-            canonical_bytes(&build_document_view(&workspace, working_tree)?)
+            canonical_bytes(&build_document_for(
+                &workspace,
+                working_tree,
+                audience(args),
+            )?)
         }
         Some(Input::Stdin) => {
             let mut buf = Vec::new();
@@ -210,6 +224,14 @@ fn run_q(cwd: &Path, args: &[String]) -> Result<CliResult> {
             exit_code: 0,
         }),
         Err((code, kind, msg)) => Ok(fail(code, kind, &msg)),
+    }
+}
+
+fn audience(args: &[String]) -> Audience {
+    if has_switch(args, "--shareable") {
+        Audience::Shared
+    } else {
+        Audience::Local
     }
 }
 

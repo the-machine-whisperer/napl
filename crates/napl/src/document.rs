@@ -35,6 +35,7 @@ use crate::objects::{event_transition, read_module_state, snapshot_states, Modul
 use crate::porcelain::{causal_order, status};
 use crate::reanchor::file_hash_hex;
 use crate::receipt::{parse_receipt, receipt_semantic_hash};
+use crate::records::{self, Audience};
 use crate::source::SourceModule;
 use crate::store_view::{get_blob, get_json, get_object, has_object, ObjectSource};
 use crate::transport::{line_map, transport_range, Range, Transported};
@@ -52,6 +53,16 @@ pub fn build_document(workspace: &Path) -> Result<Value> {
 /// prompt bodies when `working_tree` is set. Store-derived facts are committed
 /// either way, so the two views differ only where the prompt does.
 pub fn build_document_view(workspace: &Path, working_tree: bool) -> Result<Value> {
+    build_document_for(workspace, working_tree, Audience::Local)
+}
+
+/// [`build_document_view`] for one audience: the network reading holds no
+/// local-only record.
+pub fn build_document_for(
+    workspace: &Path,
+    working_tree: bool,
+    audience: Audience,
+) -> Result<Value> {
     let store = disk::open(workspace);
     let head = store.head()?;
     let sources = discover_sources(workspace)?;
@@ -101,7 +112,8 @@ pub fn build_document_view(workspace: &Path, working_tree: bool) -> Result<Value
     }
 
     let history = build_history(&store, head.as_deref(), &usage_by_receipt)?;
-    let state_block = status(workspace, target)?;
+    let mut state_block = status(workspace, target)?;
+    records::attach(&mut state_block, workspace, audience);
 
     let mut document = json!({
         "docVersion": DOC_VERSION,

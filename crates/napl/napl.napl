@@ -1726,7 +1726,8 @@ judges both ends: per module it reports `drift: true` when the
 committed output differs from the working tree, and the module's stale
 reference count, the same derivations diff and the lsp already serve,
 so status can never read clean while the query surface reads stale.
-A module fresh on the prompt side and drifted on the code side says
+When `napl-sync` has recorded `.napl/sync-state.json`, status shows it as
+`sync`, `{branch, local, remote, relation}`. A module fresh on the prompt side and drifted on the code side says
 so in one payload. `napl status --module <name>` answers with the
 module's live state beside its plan, tracked or pending, drift, stale
 reference count, attribution status, in the same payload as the owned
@@ -2140,7 +2141,31 @@ the workspace root; hover on a prompt line presents the attributed
 generated spans with their notes, hover on a generated line presents the
 owning prompt lines and note, definition jumps across the mapping in both
 directions, references enumerates every attributed span, code lens counts
-attributed files per prompt section. The server publishes diagnostics
+attributed files per prompt section. Every line the server speaks or
+reads is a file line, so a prompt's frontmatter and docs fences are
+counted, and attribution's semantic body lines are mapped both ways. On a
+covered line of an anchored module, hover, definition and references
+follow the claim to where its lines stand now: the hover names each
+sentence, its place in the prompt, and why the module says it, the
+rationale and decisions of the latest landed proposal that wrote it.
+
+Each open proposal of a module carries a code lens at the head of its
+prompt. A proposal waiting for a person carries the `napl.approve`
+command, which the server advertises and which approves through the one
+editor decision surface, with every presence bar that applies to it; a
+refusal is returned as the command's error, and after an approval the
+open documents are published again and the lenses refreshed. The server
+approves nothing on its own.
+
+The server also publishes the drift report's D0 and D1 findings, anchored
+claims among them, one diagnostic on the lines each names, and a stale
+reference on its sentence too. A claim a reference diagnostic already
+marks is not marked twice, byte drift is noted only on an open document
+nothing else marks, at information severity, and every other finding is a
+warning. The findings are read from disk when a document is opened, saved
+or reloaded, not on every keystroke, and a change to a buffer that is not
+a prompt and not yet on disk publishes nothing, because its diagnostics
+follow the disk. A healed document is published empty. The server publishes diagnostics
 derived from reference staleness: for every stale reference it emits one
 diagnostic on each endpoint, the prompt span whose code moved and the
 code span whose prompt changed, so sync debt is visible where the edit
@@ -2184,6 +2209,24 @@ compiled-in constants; exceeding any is `resource-limit` before anything
 publishes.
 
 ::: test
+name: a finding and a reference after a docs fence sit on their file lines
+given: { workspace: prompt_with_docs_fence, lsp: [hover, definition, diagnostics] }
+expect: { lines_are_file_lines: true }
+:::
+
+::: test
+name: "an open proposal carries an approve lens and the command answers with the surface's verdict"
+given: { workspace: fixture_anchored, records: [proposed_draft], lsp: [code_lens, execute_command] }
+expect: { lens_command: napl.approve, landed_without_a_person: false }
+:::
+
+::: test
+name: a covered line hovers to its sentence and why it says it
+given: { workspace: fixture_anchored, landed: approved_proposal, lsp: [hover_covered_line] }
+expect: { sentence_shown: true, rationale_shown: true }
+:::
+
+::: test
 name: a stale reference publishes one diagnostic on each endpoint
 given: { workspace: fixture_two_modules, working_tree_edit: referenced_code_line_touched, lsp: [open_prompt, open_code] }
 expect: { prompt_diagnostics: 1, code_diagnostics: 1, severity: warning }
@@ -2210,7 +2253,7 @@ expect: { diagnostics: 0, error_responses: 0, server_alive: true }
 ::: test
 name: committing the drifted code clears both endpoints' diagnostics on refresh
 given: { workspace: fixture_two_modules, working_tree_edit: referenced_code_line_touched, then: commit_module, lsp: [change_code_document] }
-expect: { prompt_diagnostics: 0, code_diagnostics: 0 }
+expect: { prompt_diagnostics: 0, code_reference_diagnostics: 0 }
 :::
 
 ::: test
