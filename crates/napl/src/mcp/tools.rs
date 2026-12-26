@@ -12,7 +12,6 @@ use super::resources::{digest_uri, module_link, module_uri};
 use super::state::napl_state;
 use crate::amend::Refusal;
 use crate::canon::canonical_bytes;
-use crate::verdicts;
 
 const LARGE_STATE_BYTES: usize = 40_000;
 const MAX_LINKS: usize = 20;
@@ -52,9 +51,6 @@ fn state(workspace: Option<&Path>, arguments: &Value) -> Value {
         Ok(answer) => answer,
         Err(refusal) => return respond(Err(refusal)),
     };
-    answer["drift"]["d2Open"] = workspace
-        .and_then(|workspace| verdicts::awaiting_direction(workspace).ok())
-        .map_or(Value::Null, |waiting| json!(waiting.len()));
     let links = linked(&mut answer);
     let mut result = tool_result(answer, false);
     if let Some(content) = result["content"].as_array_mut() {

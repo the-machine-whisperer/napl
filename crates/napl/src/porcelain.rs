@@ -124,6 +124,10 @@ pub fn status(workspace: &Path, target: &str) -> Result<Value> {
     {
         report["driftFindings"] = drift["findings"].clone();
     }
+    let waiting = crate::verdicts::awaiting_direction(workspace)?;
+    if !waiting.is_empty() {
+        report["awaitingDirection"] = Value::Array(waiting);
+    }
     if let Some((member, open)) = crate::proposals::status_view(workspace) {
         report[member] = open;
     }
@@ -1465,6 +1469,7 @@ pub fn add_note(workspace: &Path, transition: &str, note: &str) -> Result<Value>
         return Err(not_an_object_name(transition));
     }
     get_json(&store, transition, ObjectKind::Transition)?;
+    let (note, rules) = crate::scrub::scrub(workspace, note)?;
     let body = json!({ "note": note, "transition": transition });
     let payload = crate::canon::canonical_bytes(&body);
     let name = disk::publish(&store, ObjectKind::Blob, &payload, transition)?;
@@ -1473,12 +1478,16 @@ pub fn add_note(workspace: &Path, transition: &str, note: &str) -> Result<Value>
     names.insert(name.clone());
     let listed: Vec<String> = names.into_iter().collect();
     disk::write_note_index(&store, transition, &listed)?;
-    Ok(json!({
+    let mut added = json!({
         "note": name,
         "outcome": "success",
         "semanticStatePublished": false,
         "transition": transition,
-    }))
+    });
+    if !rules.is_empty() {
+        added["redacted"] = json!(rules);
+    }
+    Ok(added)
 }
 
 /// The events reachable from a head, ordered oldest first by causal depth.

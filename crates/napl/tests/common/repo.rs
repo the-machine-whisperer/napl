@@ -115,10 +115,14 @@ pub fn spec_head(ws: &Path) -> String {
 }
 
 pub fn propose(ws: &Path, section: &str, text: &str) -> String {
+    propose_in(ws, "pricing", section, text)
+}
+
+pub fn propose_in(ws: &Path, module: &str, section: &str, text: &str) -> String {
     let mut session = napl::mcp::Session::new(Some(ws.to_path_buf()));
     let event = capture_prompt(ws, text);
     let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "napl_propose", "arguments": {
-        "promptEventIds": [event], "disposition": "amended", "module": "pricing", "rationale": text,
+        "promptEventIds": [event], "disposition": "amended", "module": module, "rationale": text,
         "ops": [{"op": "add-sentence", "section": section, "text": text}],
     }}});
     let reply = napl::mcp::handle_line(&mut session, &call.to_string()).unwrap();
@@ -129,7 +133,11 @@ pub fn propose(ws: &Path, section: &str, text: &str) -> String {
 }
 
 pub fn approve(ws: &Path, section: &str, text: &str) {
-    let id = propose(ws, section, text);
+    approve_in(ws, "pricing", section, text);
+}
+
+pub fn approve_in(ws: &Path, module: &str, section: &str, text: &str) {
+    let id = propose_in(ws, module, section, text);
     let reviewed = conduct(ws, "me", &mut Cursor::new("y\n"), &mut Vec::new()).unwrap();
     assert_eq!(
         reviewed["decisions"][0]["proposal"],

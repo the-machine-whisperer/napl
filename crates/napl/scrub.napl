@@ -28,7 +28,9 @@ Both come from the `HOME` the installers module reads; the user name is the
 last part of that path. A config that does not read is an error and nothing
 is stored, because a deny list that cannot be read cannot be honoured.
 
-Today the amendment rationale passes through it, before the proposal is
-hashed and drafted. No surface writes a decision note or verdict evidence
-yet; one that does passes it through here first. Spec text (the sentences of
-an op) is not rewritten: changing it would change the requirement.
+These pass through it before anything is hashed or stored: the amendment
+rationale, the question and the answer summary of a decision note, the
+evidence and the judge's names of a drift verdict, and the text of `napl
+notes add`. A surface that writes a new free text passes it through here
+first. Spec text (the sentences of an op) is not rewritten: changing it
+would change the requirement.

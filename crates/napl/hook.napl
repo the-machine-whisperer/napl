@@ -300,9 +300,8 @@ prompt event of the same session and turn, or of the matching subagent, as
 `editedPaths` relative to the workspace when they are inside it.
 
 `lookup` answers whether ids are all captured prompt events, which are
-unknown, or that nothing was ever captured here. `record_uncaptured_server`
-records a `no-hook-events` gap for a server whose lifetime saw no hook, and
-`harness_activity` gives the span of each session, from its first event to
+unknown, or that nothing was ever captured here. `harness_activity` gives
+the span of each session, from its first event to
 its `session-end` or ten minutes past its last, with every path a prompt
 event lists. `dispose` writes one
 disposition per id into a fresh segment, so a disposition is always newer

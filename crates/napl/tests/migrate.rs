@@ -2,6 +2,8 @@
 //! binary over the bytes a contract-4 napl wrote.
 
 mod common;
+#[path = "common/repo.rs"]
+mod repo;
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -13,6 +15,7 @@ use napl::disk;
 use napl::objects::event_json;
 use napl::store_view::ObjectSource as _;
 use napl_store::store_hash::ObjectKind;
+use repo::{approve_in, ci, commit_all, git, land as land_module, spec_head};
 use serde_json::{json, Value};
 
 const PIN: &str = ".napl/requires.json";
@@ -320,6 +323,62 @@ fn migrated_branches_merge_and_an_open_contract_4_branch_joins_a_migrated_one_fr
     }
     land(&main, "middle", "pub fn middle() -> u32 { 9 }\n");
     healthy(&main);
+}
+
+#[cfg(unix)]
+#[test]
+fn two_migrated_branches_git_merges_repair_the_head_and_pass_fsck_and_spec_sync() {
+    let (_scratch, ws) = workspace("git-branches");
+    ok(&ws, &["migrate"]);
+    write(
+        &ws.join("glossary.napl"),
+        "---\nmodule: glossary\nkind: spec\n---\n# Words\n\nA greeting is one sentence.\n",
+    );
+    git(&ws, &["init", "--quiet", "-b", "main"]);
+    land_module(&ws, "glossary");
+    commit_all(&ws, "migrated base");
+
+    git(&ws, &["switch", "--quiet", "-c", "feature"]);
+    approve_in(&ws, "rules", "tone", "Every message names the reader.");
+    commit_all(&ws, "feature");
+    git(&ws, &["switch", "--quiet", "main"]);
+    approve_in(&ws, "glossary", "words", "A farewell is one sentence.");
+    commit_all(&ws, "main");
+    let base = spec_head(&ws);
+
+    git(&ws, &["switch", "--quiet", "feature"]);
+    let merged = repo::run(
+        &ws,
+        "git",
+        &["merge", "--no-ff", "--no-commit", "main"],
+        &[],
+        "",
+    );
+    assert!(!merged.status.success(), "the spec head conflicts");
+    assert_eq!(
+        git(&ws, &["diff", "--name-only", "--diff-filter=U"]),
+        ".napl/store/HEAD"
+    );
+    let theirs = git(&ws, &["show", "MERGE_HEAD:.napl/store/HEAD"]);
+    assert_eq!(theirs, base);
+
+    let repaired = ok(&ws, &["merge", "--repair-head", "--theirs", &theirs]);
+    assert_eq!(repaired["result"], "merged", "{repaired}");
+    commit_all(&ws, "merge main");
+    healthy(&ws);
+    let (code, checked) = ci(
+        &ws,
+        &["spec-sync", "--base", &base, "--base-policy-absent"],
+        "",
+    );
+    assert_eq!(code, 0, "{checked}");
+    assert_eq!(checked["findings"], json!([]), "{checked}");
+    for (module, sentence) in [
+        ("rules.napl", "Every message names the reader."),
+        ("glossary.napl", "A farewell is one sentence."),
+    ] {
+        assert!(read(&ws.join(module)).contains(sentence), "{module}");
+    }
 }
 
 #[test]

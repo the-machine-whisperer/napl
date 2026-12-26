@@ -178,6 +178,25 @@ fn a_foreign_host_or_origin_is_refused_on_every_route() {
 }
 
 #[test]
+fn an_import_or_include_over_http_is_a_refusal_and_the_server_keeps_answering() {
+    let (_scratch, ws) = workspace("serve-modules");
+    write(&ws.join("secret.json"), "\"CANARYFILE\"\n");
+    let server = start(&ws);
+    let own = format!("Host: 127.0.0.1:{}", server.port);
+    for expr in [
+        "import%20%22secret%22%20as%20%24data%3B%20%24data",
+        "include%20%22secret%22%3B%20.",
+    ] {
+        let (status, body) = ask(&server, &format!("/q?expr={expr}"), &[&own]);
+        assert_eq!(status, 400, "{expr}: {body}");
+        assert!(body.contains("import and include"), "{expr}: {body}");
+        assert!(!body.contains("CANARYFILE"), "{expr}: {body}");
+    }
+    let (status, _) = ask(&server, "/q?expr=.head", &[&own]);
+    assert_eq!(status, 200);
+}
+
+#[test]
 fn no_route_serves_prompt_text_a_transcript_path_or_an_unshared_draft() {
     let (_scratch, ws) = workspace("serve-local-only");
     let event = prompted(&ws);

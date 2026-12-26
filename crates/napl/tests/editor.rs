@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use common::{data_home, injected_event_id, scratch, write, Scratch};
-use napl::lsp::serve;
-use napl::review::conduct;
+use napl::lsp::{serve, serve_with_presence};
+use napl::review::{conduct, Probe};
 use serde_json::{json, Value};
 
 const REFUNDS_PY: &str = "\"\"\"Refund rules.\"\"\"\n\nLIMIT = 50\n\n\ndef refund(order, amount):\n    if amount > order.total:\n        raise ValueError(\"too much\")\n    order.balance -= amount\n    return order\n";
@@ -65,25 +65,30 @@ fn propose(ws: &Path, event: &str, rationale: &str, sentence: &str, lines: [u32;
         .lines()
         .count()
         + 4;
-    let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "napl_propose", "arguments": {
-        "promptEventIds": [event],
-        "disposition": "amended",
-        "module": "refunds",
-        "rationale": rationale,
-        "ops": [{"op": "add-section", "title": sentence.split(' ').next_back().unwrap(), "level": 2, "sentences": [sentence]}],
-        "attribution": [{"sentence": {"promptLines": [added_at, added_at]}, "path": "app/refunds.py", "lines": lines}],
-    }}});
+    let structured = tool(
+        ws,
+        "napl_propose",
+        json!({
+            "promptEventIds": [event], "disposition": "amended", "module": "refunds", "rationale": rationale,
+            "ops": [{"op": "add-section", "title": sentence.split(' ').next_back().unwrap(), "level": 2, "sentences": [sentence]}],
+            "attribution": [{"sentence": {"promptLines": [added_at, added_at]}, "path": "app/refunds.py", "lines": lines}],
+        }),
+    );
+    structured["proposalId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no proposal: {structured}"))
+        .to_string()
+}
+
+fn tool(ws: &Path, name: &str, arguments: Value) -> Value {
+    let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}});
     let reply: Value = serde_json::from_str(&pipe(
         ws,
         &["mcp", "--workspace", ws.to_str().unwrap()],
         &format!("{call}\n"),
     ))
     .unwrap();
-    let structured = &reply["result"]["structuredContent"];
-    structured["proposalId"]
-        .as_str()
-        .unwrap_or_else(|| panic!("no proposal: {reply}"))
-        .to_string()
+    reply["result"]["structuredContent"].clone()
 }
 
 fn anchored(label: &str, prompt: &str) -> (Scratch, PathBuf) {
@@ -136,7 +141,7 @@ fn decode(bytes: &[u8]) -> Vec<Value> {
     out
 }
 
-fn drive(messages: Vec<Value>) -> Vec<Value> {
+fn session(messages: Vec<Value>) -> Vec<u8> {
     let mut input = Vec::new();
     input.extend(frame(
         &json!({"id": 1, "jsonrpc": "2.0", "method": "initialize", "params": {}}),
@@ -145,9 +150,72 @@ fn drive(messages: Vec<Value>) -> Vec<Value> {
         input.extend(frame(&message));
     }
     input.extend(frame(&json!({"jsonrpc": "2.0", "method": "exit"})));
+    input
+}
+
+fn drive(messages: Vec<Value>) -> Vec<Value> {
     let mut output = Vec::new();
-    serve(&mut Cursor::new(input), &mut output);
+    serve(&mut Cursor::new(session(messages)), &mut output);
     decode(&output)
+}
+
+fn drive_present(presence: Probe, messages: Vec<Value>) -> Vec<Value> {
+    let mut output = Vec::new();
+    serve_with_presence(&mut Cursor::new(session(messages)), &mut output, presence);
+    decode(&output)
+}
+
+fn person() -> Probe {
+    Probe {
+        terminal: false,
+        verifiable: true,
+        markers: Vec::new(),
+        ancestors: Vec::new(),
+        elicitation: Vec::new(),
+    }
+}
+
+fn lenses(ws: &Path) -> Vec<Value> {
+    let request = json!({"id": 2, "jsonrpc": "2.0", "method": "textDocument/codeLens", "params": {"textDocument": {"uri": uri(ws, PROMPT_PATH)}}});
+    let messages = drive(vec![request]);
+    assert_eq!(
+        answer(&messages, 1)["result"]["capabilities"]["executeCommandProvider"]["commands"],
+        json!(["napl.approve"])
+    );
+    answer(&messages, 2)["result"].as_array().unwrap().clone()
+}
+
+/// The command the approve lens of a proposed amendment carries, as a client
+/// would send it back.
+fn approve_command(ws: &Path, id: &str) -> Value {
+    let offered = lenses(ws);
+    let lens = offered
+        .iter()
+        .find(|lens| lens["command"]["command"] == json!("napl.approve"))
+        .unwrap_or_else(|| panic!("an approve lens: {offered:?}"));
+    assert_eq!(lens["command"]["arguments"][0]["proposal"], json!(id));
+    json!({"id": 3, "jsonrpc": "2.0", "method": "workspace/executeCommand", "params": {"command": "napl.approve", "arguments": lens["command"]["arguments"]}})
+}
+
+/// An anchored module with a proposed amendment waiting for a person.
+fn waiting(label: &str) -> (Scratch, PathBuf, String) {
+    let (scratch, ws) = anchored(label, PROMPT);
+    let event = prompted(&ws, "allow partial refunds");
+    write(
+        &ws.join("app/refunds.py"),
+        &format!("{REFUNDS_PY}{PARTIAL}"),
+    );
+    let id = propose(&ws, &event, "partial refunds", ADDED, [13, 14]);
+    (scratch, ws, id)
+}
+
+fn untouched(ws: &Path, id: &str) {
+    assert_eq!(
+        std::fs::read_to_string(ws.join(PROMPT_PATH)).unwrap(),
+        PROMPT,
+        "nothing landed"
+    );
+    assert_eq!(napl(ws, &["proposal", "show", id])["state"], "proposed");
 }
 
 fn uri(ws: &Path, rel: &str) -> String {
@@ -243,48 +311,162 @@ fn byte_drift_alone_informs_an_open_covered_file_and_clears_when_healed() {
 }
 
 #[test]
-fn an_open_proposal_carries_an_approve_lens_and_the_command_asks_the_decision_surface() {
-    let (_scratch, ws) = anchored("editor-approve", PROMPT);
-    let event = prompted(&ws, "allow partial refunds");
-    write(
-        &ws.join("app/refunds.py"),
-        &format!("{REFUNDS_PY}{PARTIAL}"),
-    );
-    let id = propose(&ws, &event, "partial refunds", ADDED, [13, 14]);
-
-    let lens_request = json!({"id": 2, "jsonrpc": "2.0", "method": "textDocument/codeLens", "params": {"textDocument": {"uri": uri(&ws, PROMPT_PATH)}}});
-    let execute = json!({"id": 3, "jsonrpc": "2.0", "method": "workspace/executeCommand", "params": {"command": "napl.approve", "arguments": [{"proposal": id, "uri": uri(&ws, PROMPT_PATH)}]}});
+fn a_person_approves_from_the_approve_lens_and_the_amendment_lands() {
+    let (_scratch, ws, id) = waiting("editor-approve");
+    let execute = approve_command(&ws, &id);
     let nameless = json!({"id": 4, "jsonrpc": "2.0", "method": "workspace/executeCommand", "params": {"command": "napl.approve", "arguments": [{"proposal": id}]}});
-    let messages = drive(vec![lens_request, execute, nameless]);
+
+    let messages = drive_present(person(), vec![nameless, execute]);
+
     assert_eq!(
         answer(&messages, 4)["error"]["code"],
         json!(-32602),
         "no workspace is guessed from the server's own directory"
     );
-
-    assert_eq!(
-        answer(&messages, 1)["result"]["capabilities"]["executeCommandProvider"]["commands"],
-        json!(["napl.approve"])
+    let done = answer(&messages, 3)["result"].clone();
+    assert_eq!(done["satisfied"], true, "{done}");
+    assert!(done["landed"].is_string(), "{done}");
+    assert!(std::fs::read_to_string(ws.join(PROMPT_PATH))
+        .unwrap()
+        .contains(ADDED));
+    assert_eq!(napl(&ws, &["proposal", "show", &id])["state"], "landed");
+    let state = napl(&ws, &["q", ".state"]);
+    assert!(
+        state["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|decision| decision["outcome"] == "approved" && decision["surface"] == "ide"),
+        "{state}"
     );
-    let lenses = answer(&messages, 2)["result"].as_array().unwrap().clone();
-    let approve = lenses
-        .iter()
-        .find(|lens| lens["command"]["command"] == json!("napl.approve"))
-        .unwrap_or_else(|| panic!("an approve lens: {lenses:?}"));
-    assert_eq!(approve["command"]["arguments"][0]["proposal"], json!(id));
+    assert!(
+        lenses(&ws).is_empty(),
+        "a landed proposal offers no approval"
+    );
+}
+
+#[test]
+fn an_approval_under_a_harness_ancestor_is_refused_and_nothing_lands() {
+    let (scratch, ws, id) = waiting("editor-refused");
+    let execute = approve_command(&ws, &id);
+    let under_agent = Probe {
+        ancestors: vec!["claude:7".to_string()],
+        ..person()
+    };
+
+    let messages = drive_present(under_agent, vec![execute.clone()]);
+
     let refused = answer(&messages, 3);
     assert!(
         refused["error"]["message"]
             .as_str()
-            .is_some_and(|message| message.contains("review-refused")),
-        "the surface answers: {refused}"
+            .is_some_and(|message| message.starts_with("review-refused (harness-ancestor)")),
+        "{refused}"
     );
+    untouched(&ws, &id);
+
+    #[cfg(target_os = "linux")]
+    {
+        let harness = scratch.root.join("claude");
+        std::os::unix::fs::symlink("/bin/sh", &harness).unwrap();
+        let mut child = Command::new(&harness)
+            .args(["-c", "\"$0\" lsp; :", env!("CARGO_BIN_EXE_napl")])
+            .current_dir(&ws)
+            .env_clear()
+            .env("XDG_DATA_HOME", data_home())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(&session(vec![execute]))
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        let refused = answer(&decode(&output.stdout), 3);
+        assert!(
+            refused["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.starts_with("review-refused (harness-ancestor)")),
+            "the server probes its own process: {refused}"
+        );
+        untouched(&ws, &id);
+    }
+}
+
+#[test]
+fn a_verdict_awaiting_a_direction_reaches_status_the_digest_the_state_tool_the_editor_and_ci() {
+    let (_scratch, ws) = anchored("editor-verdict", PROMPT);
+    land_partial(&ws, "partial refunds");
+    let bundle = tool(&ws, "napl_drift_bundle", json!({}));
+    let item = bundle["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["sentenceText"].as_str().unwrap().contains(ADDED))
+        .unwrap_or_else(|| panic!("the claimed sentence: {bundle}"));
+    let sentence = item["sentenceRef"].as_str().unwrap().to_string();
+    let judged = tool(
+        &ws,
+        "napl_drift_verdict",
+        json!({"bundleId": bundle["bundleId"], "judge": {"harness": "test-harness"},
+            "verdicts": [{"sentenceRef": sentence, "verdict": "code-deviates", "evidence": "no partial path"}]}),
+    );
+    assert_eq!(judged["awaitingDirection"], json!([sentence]), "{judged}");
+
+    let status = napl(&ws, &["status"]);
     assert_eq!(
-        std::fs::read_to_string(ws.join(PROMPT_PATH)).unwrap(),
-        PROMPT,
-        "nothing landed"
+        status["awaitingDirection"][0]["sentence"],
+        json!(sentence),
+        "{status}"
     );
-    assert_eq!(napl(&ws, &["proposal", "show", &id])["state"], "proposed");
+
+    let started: Value = serde_json::from_str(&pipe(
+        &ws,
+        &["hook", "claude-code", "session-start"],
+        &json!({"session_id": "s2", "cwd": ws}).to_string(),
+    ))
+    .unwrap();
+    let digest = started["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(
+        digest.contains("drift verdicts awaiting a person's direction in napl review: 1"),
+        "{digest}"
+    );
+    assert!(
+        digest.contains(&format!("- {sentence}: code-deviates")),
+        "{digest}"
+    );
+
+    let state = tool(&ws, "napl_state", json!({}));
+    assert_eq!(state["drift"]["d2Open"], 1, "{state}");
+
+    let published = drive(vec![open(&ws, PROMPT_PATH), open(&ws, "app/refunds.py")]);
+    for (rel, line) in [
+        (PROMPT_PATH, line_of(&ws, PROMPT_PATH, ADDED)),
+        ("app/refunds.py", 12),
+    ] {
+        let found = diagnostics(&published, &ws, rel);
+        assert!(
+            found
+                .iter()
+                .any(|one| one["code"] == json!("semantic-drift")
+                    && one["severity"] == json!(2)
+                    && one["range"]["start"]["line"] == json!(line)),
+            "{rel}: {found:?}"
+        );
+    }
+
+    let checked = napl(&ws, &["ci", "drift", "--base-policy-absent"]);
+    assert_eq!(
+        checked["verdicts"][0]["sentence"],
+        json!(sentence),
+        "{checked}"
+    );
+    assert_eq!(checked["conclusion"], "warning", "{checked}");
 }
 
 #[test]

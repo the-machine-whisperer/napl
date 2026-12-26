@@ -41,14 +41,10 @@ or else from the nearest ancestor of the current directory holding a
 When it served at least one tool call and no hook event arrived while it
 ran, counting the ten minutes before it started so that a restarted or
 per-call server invents nothing, it records a `no-hook-events` capture
-gap before it exits.
+gap before it exits: hooks that are missing or untrusted are otherwise
+silent.
 A missing workspace does not stop the server: every tool call then
-answers with an `io-error` refusal. When input ends after the server
-answered at least one tool call for a workspace, and no hook event arrived
-from 60 seconds before it started until then, it records a
-`no-hook-events` capture gap, once: hooks that are missing or untrusted
-are otherwise silent. The margin covers a harness whose hooks run before
-it starts its servers. It reads one JSON-RPC 2.0 message
+answers with an `io-error` refusal. It reads one JSON-RPC 2.0 message
 per line and writes each reply as one line of canonical JSON on
 standard output, flushing after each, and writes nothing else there.
 
@@ -252,8 +248,9 @@ awaitingDirection}`. A bundle or sentence it does not know refuses with
 `reference-unresolvable`, a sentence or code that changed since the
 bundle with `op-not-applicable`, and a bad verdict, an empty or
 over-long evidence, a sentence judged twice or a bad judge with `usage`,
-all before anything is written. The evidence passes redaction, and the
-`verdicts` module records each verdict. The server judges nothing.
+all before anything is written. The evidence and the judge's names pass
+redaction, and the `verdicts` module records each verdict. The server
+judges nothing.
 
 ## napl_note_decision
 

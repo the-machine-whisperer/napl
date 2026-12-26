@@ -135,7 +135,12 @@ impl<'a> Reader<'a> {
     }
 
     fn lines(&mut self, path: &str, first: u32, last: u32) -> Result<Vec<Value>, Refusal> {
-        if !self.sources.iter().any(|source| covers(source, path)) {
+        let workspace = self.workspace;
+        if !self
+            .sources
+            .iter()
+            .any(|source| covers(workspace, source, path))
+        {
             return Err(Refusal::new(
                 "reference-unresolvable",
                 "refs",

@@ -7,7 +7,7 @@ use crate::amend::{Refusal, REFUSAL_CODES};
 use crate::error::{CompilerError, OutcomeCode};
 use crate::kinds::ModuleKind;
 use crate::source::SourceModule;
-use crate::workspace::glob_matches;
+use crate::workspace::covers_path;
 
 pub struct Scope {
     pub modules: Option<Vec<String>>,
@@ -33,9 +33,9 @@ fn under(scoped: &str, path: &str) -> bool {
     scoped.is_empty() || path == scoped || path.starts_with(&format!("{scoped}/"))
 }
 
-pub fn covers(source: &SourceModule, path: &str) -> bool {
+pub fn covers(workspace: &Path, source: &SourceModule, path: &str) -> bool {
     match source.kind {
-        ModuleKind::Anchored => source.covers.iter().any(|glob| glob_matches(glob, path)),
+        ModuleKind::Anchored => covers_path(workspace, &source.covers, path),
         ModuleKind::Generated => {
             let dir = source.path.rsplit_once('/').map_or("", |(dir, _)| dir);
             under(dir, path)

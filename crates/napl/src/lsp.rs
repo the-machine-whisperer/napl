@@ -10,6 +10,7 @@ use crate::attribution::{
 use crate::editor::{self, Mark, APPROVE_COMMAND, BYTE, STALE_REF};
 use crate::kinds::ModuleKind;
 use crate::lines::BodyLines;
+use crate::review::Probe;
 use crate::source::SOURCE_EXTENSION;
 
 /// The banner a hover carries when the record it resolved is marked stale, so a
@@ -26,6 +27,16 @@ struct Shown {
 }
 
 pub fn serve<R: BufRead, W: Write>(reader: &mut R, writer: &mut W) {
+    answer(reader, writer, None);
+}
+
+/// [`serve`] with the presence an approval is judged by given rather than
+/// probed, for tests in this process. `napl lsp` always probes.
+pub fn serve_with_presence<R: BufRead, W: Write>(reader: &mut R, writer: &mut W, presence: Probe) {
+    answer(reader, writer, Some(presence));
+}
+
+fn answer<R: BufRead, W: Write>(reader: &mut R, writer: &mut W, presence: Option<Probe>) {
     let mut docs: BTreeMap<String, String> = BTreeMap::new();
     let mut shown = Shown::default();
     let mut refresh_lenses = false;
@@ -68,7 +79,7 @@ pub fn serve<R: BufRead, W: Write>(reader: &mut R, writer: &mut W) {
                 let workspace = editor::approval_uri(params)
                     .filter(|uri| uri.starts_with("file:///"))
                     .and_then(resolve_workspace);
-                match editor::approve(workspace.as_deref(), params) {
+                match editor::approve(workspace.as_deref(), params, presence.as_ref()) {
                     Ok(done) => {
                         respond(writer, id, done);
                         let open: Vec<String> = docs.keys().cloned().collect();

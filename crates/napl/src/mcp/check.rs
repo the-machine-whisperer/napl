@@ -23,7 +23,7 @@ fn levels(value: Option<&Value>) -> Result<Vec<String>, Refusal> {
     Ok(levels)
 }
 
-fn in_scope(finding: &Value, scope: &Scope, sources: &[SourceModule]) -> bool {
+fn in_scope(workspace: &Path, finding: &Value, scope: &Scope, sources: &[SourceModule]) -> bool {
     let module = finding["module"].as_str().unwrap_or_default();
     if !scope.module(module) {
         return false;
@@ -34,7 +34,7 @@ fn in_scope(finding: &Value, scope: &Scope, sources: &[SourceModule]) -> bool {
         (None, Some(paths)) => sources
             .iter()
             .find(|source| source.module == module)
-            .is_some_and(|source| paths.iter().any(|path| covers(source, path))),
+            .is_some_and(|source| paths.iter().any(|path| covers(workspace, source, path))),
     }
 }
 
@@ -77,7 +77,7 @@ pub fn napl_check(workspace: Option<&Path>, arguments: &Value) -> Result<Value, 
                 .iter()
                 .any(|level| finding["level"] == level.as_str())
         })
-        .filter(|finding| in_scope(finding, &scope, &sources))
+        .filter(|finding| in_scope(workspace, finding, &scope, &sources))
         .cloned()
         .collect();
     Ok(json!({

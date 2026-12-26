@@ -19,7 +19,6 @@ pub const DELEGATION_EVENT: &str = "subagent-start";
 pub const STOP_EVENT: &str = "stop";
 pub const SESSION_END_EVENT: &str = "session-end";
 pub const NO_HOOK_GAP: &str = "no-hook-events";
-pub const HOOK_GRACE_MILLIS: u64 = 60_000;
 const ACTIVE_SLACK_MILLIS: u64 = 10 * 60 * 1000;
 const TOOL_DONE_EVENT: &str = "post-tool";
 const EDITING_TOOLS: [&str; 16] = [
@@ -379,35 +378,6 @@ pub fn dispose(
         segment.append(&value)?;
     }
     Ok(())
-}
-
-fn made_of(name: &str) -> Option<u64> {
-    name.get(..ulid::LENGTH).and_then(ulid::millis_of)
-}
-
-pub fn record_uncaptured_server(workspace: &Path, started_millis: u64) -> io::Result<bool> {
-    let dir = segments_dir(&data_dir(workspace)?);
-    let floor = started_millis.saturating_sub(HOOK_GRACE_MILLIS);
-    let recent: Vec<String> = reader::list_segments(&dir)?
-        .into_iter()
-        .filter(|name| made_of(name).is_some_and(|made| made >= floor))
-        .collect();
-    let accounted = reader::scan_named(&dir, &recent)
-        .records
-        .iter()
-        .any(|found| {
-            record::kind_of(&found.value) == Some("started")
-                || found.value["reason"] == json!(NO_HOOK_GAP)
-        });
-    if accounted {
-        return Ok(false);
-    }
-    record_gap(
-        workspace,
-        NO_HOOK_GAP,
-        "napl mcp served tool calls and no hook event arrived while it ran: check that the napl hooks are installed and trusted",
-    )?;
-    Ok(true)
 }
 
 pub fn harness_activity(workspace: &Path) -> io::Result<Activity> {

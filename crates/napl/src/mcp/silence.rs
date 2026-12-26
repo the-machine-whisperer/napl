@@ -2,9 +2,9 @@ use std::io;
 use std::path::Path;
 
 use crate::event_store::layout::segments_dir;
-use crate::event_store::{links, reader, record, ulid};
+use crate::event_store::links::{self, NO_HOOK_GAP};
+use crate::event_store::{reader, record, ulid};
 
-pub const NO_HOOK_EVENTS: &str = "no-hook-events";
 const GRACE_MILLIS: u64 = 600_000;
 const SCANNED_SEGMENTS: usize = 512;
 
@@ -22,7 +22,7 @@ pub fn note_silence(workspace: &Path, started_millis: u64, calls: u64) -> io::Re
     }
     links::record_gap(
         workspace,
-        NO_HOOK_EVENTS,
+        NO_HOOK_GAP,
         &format!(
             "napl mcp served {calls} tool call(s) and no hook event arrived while it ran; hooks are likely not installed or not firing (napl init --agent <harness>)"
         ),

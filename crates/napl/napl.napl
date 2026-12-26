@@ -1269,6 +1269,8 @@ candidate tree hash, the output manifest, then optional reported fields;
 the compiler recomputes everything derivable and rejects on mismatch;
 absent telemetry is `unavailable`, never zero. `napl notes add --to
 <transition>` attaches later provenance without touching semantic state.
+The note text passes through `scrub::scrub` before it is stored, and the
+answer names the rules that hit as `redacted`, only when one did.
 A note is kept for as long as its index names it: every attached note,
 and the transition it is attached to, is a root of `gc` and of every
 repack, whatever HEAD names, so no commit, removal, repack, sweep or
@@ -1742,7 +1744,10 @@ dir), so the obvious wrong first move, hand-writing the entry file,
 is warned against before it is made. Status lists anchored and spec
 modules beside the target's own, each naming its `kind`, and carries
 `driftFindings`, the `drift` module's findings, only when there are any,
-so a workspace with nothing drifted keeps its bytes. The add refusal for a module
+so a workspace with nothing drifted keeps its bytes. The same way it
+carries `awaitingDirection`, the standing drift verdicts of the
+`verdicts` module that wait for a person's direction, only when one does.
+The add refusal for a module
 whose owned tree holds nothing stageable says the same thing: which
 paths present are projections, and what the first legal file would
 be.
@@ -2155,11 +2160,16 @@ command, which the server advertises and which approves through the one
 editor decision surface, with every presence bar that applies to it; a
 refusal is returned as the command's error, and after an approval the
 open documents are published again and the lenses refreshed. The server
-approves nothing on its own.
+approves nothing on its own. The presence the surface judges is probed
+from the server's own process; only `serve_with_presence`, the in-process
+entry tests use, takes it as given.
 
 The server also publishes the drift report's D0 and D1 findings, anchored
 claims among them, one diagnostic on the lines each names, and a stale
-reference on its sentence too. A claim a reference diagnostic already
+reference on its sentence too. A standing verdict of the `verdicts`
+module that awaits a direction is published the same way, as
+`semantic-drift` on the judged sentence and on the lines that claim it,
+at warning severity. A claim a reference diagnostic already
 marks is not marked twice, byte drift is noted only on an open document
 nothing else marks, at information severity, and every other finding is a
 warning. The findings are read from disk when a document is opened, saved

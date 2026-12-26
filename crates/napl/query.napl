@@ -320,6 +320,8 @@ upgraded only through a normal committed change). Impure builtins are
 rejected at expression compile time (`env`, `$ENV`, `now`, `input`,
 `inputs`, `debug`, `stderr`, `input_line_number`, and anything else doing
 I/O or randomness), so an expression is a pure function of its input.
+`import` and `include`, of a module or a data file, are refused the same
+way, with exit 3: no file is ever read for an expression.
 
 Argv grammar, exactly three forms; more than one input is a usage
 error; `--` is accepted before a path starting with a dash; the
@@ -397,8 +399,9 @@ napl q -r '.modules[0].name'
 Errors are canonical JSON on stderr with pinned exit codes: 2 for
 usage, 3 for a broken or impure expression, 4 for unparseable input,
 5 for a runtime error. Impure builtins (`now`, `env`, `input`,
-anything doing I/O or randomness) are refused at compile time, so an
-expression is a pure function of its input, every time.
+anything doing I/O or randomness), `import` and `include` are refused at
+compile time, so an expression is a pure function of its input, every
+time.
 
 ## Piping
 

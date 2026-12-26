@@ -1,6 +1,7 @@
-//! What an editor is shown beyond recorded references: drift findings at the
-//! lines they name, the sentence behind a covered line and why it says what it
-//! says, the open proposals of a prompt, and the person's approval of one.
+//! What an editor is shown beyond recorded references: drift findings and
+//! verdicts awaiting a direction at the lines they name, the sentence behind a
+//! covered line and why it says what it says, the open proposals of a prompt,
+//! and the person's approval of one.
 //!
 //! Everything here but the approval reads. The approval goes through the one
 //! decision surface every editor shares, which runs every presence bar that
@@ -17,8 +18,9 @@ use crate::disk::{self, Store};
 use crate::objects::event_transition;
 use crate::porcelain::causal_order;
 use crate::proposals::{self, APPROVED, CONFLICT, PROPOSED};
+use crate::review::{surfaces, Probe};
 use crate::store_view::{get_blob, get_json, ObjectSource};
-use crate::{drift, kinds, records};
+use crate::{drift, kinds, records, verdicts};
 
 /// The editor command that approves a proposal.
 pub const APPROVE_COMMAND: &str = "napl.approve";
@@ -34,6 +36,8 @@ const REQUEST_FAILED: i64 = -32803;
 pub const BYTE: &str = "byte";
 /// The finding type of a claim whose lines can no longer be followed.
 pub const STALE_REF: &str = "stale-ref";
+/// The code of a standing semantic verdict that waits for a person's direction.
+pub const SEMANTIC: &str = "semantic-drift";
 
 /// One drift finding placed on the lines of one workspace-relative document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,9 +97,52 @@ fn sentence_lines(workspace: &Path, prompt: &str, sentence: &str) -> Option<(u32
         .map(|statement| statement.lines)
 }
 
-/// Every D0 and D1 finding of a workspace as marks. A stale reference is marked
-/// on the claimed lines and on the sentence that claims them.
+/// Each standing verdict awaiting a direction, on the sentence it judged and on
+/// the lines that claim it.
+fn verdict_marks(workspace: &Path, prompts: &BTreeMap<String, String>) -> Vec<Mark> {
+    let waiting = verdicts::standing(workspace).unwrap_or_default();
+    let mut marks: Vec<Mark> = Vec::new();
+    for one in waiting.iter().filter(|one| one.is_awaiting()) {
+        let judged = &one.judged;
+        let message = format!(
+            "semantic drift: a judge says {} for {}; decide in napl review",
+            one.verdict, judged.sentence
+        );
+        let mark = |path: &str, lines: (u32, u32)| Mark {
+            path: path.to_string(),
+            module: judged.module.clone(),
+            code: SEMANTIC.to_string(),
+            severity: WARNING,
+            start: lines.0,
+            end: lines.1,
+            message: message.clone(),
+        };
+        let prompt = prompts.get(&judged.module);
+        if let Some(prompt) = prompt {
+            if let Some(lines) = sentence_lines(workspace, prompt, &judged.sentence) {
+                marks.push(mark(prompt, lines));
+            }
+        }
+        marks.extend(
+            judged
+                .code
+                .iter()
+                .map(|range| mark(&range.path, (range.first, range.last))),
+        );
+    }
+    marks
+}
+
+/// Every finding of a workspace as marks: the D0 and D1 findings of the drift
+/// report, a stale reference on the claimed lines and on the sentence that
+/// claims them, and each verdict awaiting a direction.
 pub fn drift_marks(workspace: &Path, prompts: &BTreeMap<String, String>) -> Vec<Mark> {
+    let mut marks = reference_marks(workspace, prompts);
+    marks.extend(verdict_marks(workspace, prompts));
+    marks
+}
+
+fn reference_marks(workspace: &Path, prompts: &BTreeMap<String, String>) -> Vec<Mark> {
     let Ok(report) = drift::report(workspace) else {
         return Vec::new();
     };
@@ -296,10 +343,12 @@ pub fn approval_uri(params: &Value) -> Option<&str> {
 }
 
 /// Approve the proposal an editor command names, through the shared decision
-/// surface. A refusal is returned as a protocol error code and its detail.
+/// surface, which probes this process unless a presence is given. A refusal is
+/// returned as a protocol error code and its detail.
 pub fn approve(
     workspace: Option<&Path>,
     params: &Value,
+    presence: Option<&Probe>,
 ) -> std::result::Result<Value, (i64, String)> {
     if params["command"].as_str() != Some(APPROVE_COMMAND) {
         return Err((
@@ -315,6 +364,17 @@ pub fn approve(
             format!("{APPROVE_COMMAND} takes a proposal id and a document inside a workspace"),
         ));
     };
-    crate::review::surfaces::decide(workspace, proposal, true, SURFACE)
-        .map_err(|refused| (REQUEST_FAILED, refused.detail))
+    let decided = match presence {
+        None => surfaces::decide(workspace, proposal, true, SURFACE),
+        Some(probe) => surfaces::decide_shown(
+            workspace,
+            proposal,
+            None,
+            true,
+            SURFACE,
+            probe.clone(),
+            None,
+        ),
+    };
+    decided.map_err(|refused| (REQUEST_FAILED, refused.detail))
 }

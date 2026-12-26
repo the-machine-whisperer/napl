@@ -11,7 +11,7 @@ use std::io::Read as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use jaq_core::load::{Arena, File, Loader};
+use jaq_core::load::{Arena, Error as LoadError, File, Loader};
 use jaq_core::{data, unwrap_valr, Compiler, Ctx, Vars};
 use jaq_json::Val;
 use serde_json::{json, Value};
@@ -266,6 +266,11 @@ fn run_markdown(
     })
 }
 
+/// The detail an expression that imports or includes a module or a data file is
+/// refused with: loading one would read a file the caller chose.
+const NO_MODULES: &str =
+    "import and include are not permitted: napl q evaluates the expression alone and reads no file";
+
 /// The compiled filter for one expression, with every impure builtin removed
 /// from the definition and function sets by construction.
 fn compile_filter<'a>(
@@ -284,7 +289,16 @@ fn compile_filter<'a>(
     let loader = Loader::new(defs);
     let modules = loader
         .load(arena, File { code: expr, path: () })
-        .map_err(|errs| (3, "expression", format!("invalid expression: {errs:?}")))?;
+        .map_err(|errs| {
+            let loads = errs.iter().any(|(_, err)| matches!(err, LoadError::Io(_)));
+            if loads {
+                (3, "expression", NO_MODULES.to_string())
+            } else {
+                (3, "expression", format!("invalid expression: {errs:?}"))
+            }
+        })?;
+    jaq_core::load::import(&modules, |_| Err(String::new()))
+        .map_err(|_| (3, "expression", NO_MODULES.to_string()))?;
     Compiler::default()
         .with_funs(funs)
         .compile(modules)

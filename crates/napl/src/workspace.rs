@@ -130,6 +130,55 @@ pub fn covered_files(root: &Path, covers: &[String]) -> Result<BTreeMap<String, 
     Ok(out)
 }
 
+/// Whether these covers globs reach `path`, a workspace-relative file or
+/// directory, under the exclusions [`covered_files`] walks by. A path that does
+/// not exist is read as a file, and a directory is reached when a file beneath
+/// it could be covered.
+pub fn covers_path(root: &Path, covers: &[String], path: &str) -> bool {
+    let named = path.strip_prefix("./").unwrap_or(path);
+    let trimmed = named.trim_end_matches('/');
+    if covers.is_empty() || trimmed.is_empty() || trimmed.starts_with('/') {
+        return false;
+    }
+    let directory = trimmed.len() < named.len() || root.join(trimmed).is_dir();
+    let reached = covers.iter().any(|glob| {
+        if directory {
+            glob_reaches_into(glob, trimmed)
+        } else {
+            glob_matches(glob, trimmed)
+        }
+    });
+    reached && admitted(root, trimmed, directory)
+}
+
+fn admitted(root: &Path, path: &str, directory: bool) -> bool {
+    let Ok(mut ignores) = Ignores::at_root(root) else {
+        return false;
+    };
+    let mut at = String::new();
+    let mut names = path.split('/').peekable();
+    while let Some(name) = names.next() {
+        at = crate::paths::join_root(&at, name);
+        let holds_more = directory || names.peek().is_some();
+        let full = root.join(&at);
+        if never_covered(name, &at)
+            || full.is_symlink()
+            || ignores.ignored(&at, holds_more)
+            || (holds_more && (full.join(".napl").is_dir() || ignores.enter(root, &at).is_err()))
+        {
+            return false;
+        }
+    }
+    directory || Path::new(path).extension().and_then(|e| e.to_str()) != Some(SOURCE_EXTENSION)
+}
+
+fn never_covered(name: &str, path: &str) -> bool {
+    name.is_empty()
+        || name.starts_with('.')
+        || name == "node_modules"
+        || classify_path(path) == PathClass::BuildLocalEphemera
+}
+
 /// The leading directory of a glob that holds no wildcard.
 fn literal_base(glob: &str) -> String {
     let segments: Vec<&str> = glob.split('/').collect();
@@ -183,10 +232,7 @@ fn walk_covered(
             continue;
         };
         let path = crate::paths::join_root(dir, &name);
-        if name.starts_with('.')
-            || name == "node_modules"
-            || classify_path(&path) == PathClass::BuildLocalEphemera
-        {
+        if never_covered(&name, &path) {
             continue;
         }
         let kind = entry.file_type().map_err(|e| io(&entry.path(), &e))?;
@@ -215,6 +261,24 @@ pub fn glob_matches(glob: &str, path: &str) -> bool {
     let pattern: Vec<&str> = glob.split('/').collect();
     let segments: Vec<&str> = path.split('/').collect();
     segments_match(&pattern, &segments)
+}
+
+fn glob_reaches_into(glob: &str, dir: &str) -> bool {
+    let pattern: Vec<&str> = glob.split('/').collect();
+    let segments: Vec<&str> = dir.split('/').collect();
+    segments_reach(&pattern, &segments)
+}
+
+fn segments_reach(pattern: &[&str], dir: &[&str]) -> bool {
+    match (pattern.split_first(), dir.split_first()) {
+        (None, _) => false,
+        (Some((&"**", _)), _) | (Some(_), None) => true,
+        (Some((first, rest)), Some((segment, others))) => {
+            let wanted: Vec<char> = first.chars().collect();
+            let given: Vec<char> = segment.chars().collect();
+            segment_matches(&wanted, &given) && segments_reach(rest, others)
+        }
+    }
 }
 
 fn segments_match(pattern: &[&str], segments: &[&str]) -> bool {

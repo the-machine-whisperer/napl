@@ -210,7 +210,7 @@ fn read_bundle(workspace: &Path, id: &str) -> Result<Value, Refusal> {
     serde_json::from_slice(&bytes).map_err(|_| missing())
 }
 
-fn judge(value: Option<&Value>) -> Result<Value, Refusal> {
+fn judge(workspace: &Path, value: Option<&Value>) -> Result<Value, Refusal> {
     let empty = Value::Null;
     let map = members(value.unwrap_or(&empty), "judge", &["harness", "model"])?;
     let plain = |key: &str| -> Result<String, Refusal> {
@@ -218,7 +218,8 @@ fn judge(value: Option<&Value>) -> Result<Value, Refusal> {
         if value.chars().any(char::is_control) {
             return Err(usage(key, format!("{key} holds no control characters")));
         }
-        Ok(value.to_string())
+        let (clean, _) = scrub(workspace, value).map_err(|err| failed(key, err))?;
+        Ok(clean)
     };
     let mut judge = json!({"harness": plain("harness")?});
     if map.contains_key("model") {
@@ -340,9 +341,9 @@ pub fn napl_drift_verdict(workspace: Option<&Path>, arguments: &Value) -> Result
         .get("bundleId")
         .and_then(Value::as_str)
         .ok_or_else(|| usage("bundleId", "bundleId is the id napl_drift_bundle answered"))?;
-    let judge = judge(map.get("judge"))?;
     let rows = rows(map.get("verdicts"))?;
     let workspace = root(workspace)?;
+    let judge = judge(workspace, map.get("judge"))?;
     let bundle = read_bundle(workspace, id)?;
     let fresh = fresh(workspace, &bundle, &rows)?;
     let bundle_hash = bundle["bundleHash"].as_str().unwrap_or_default();

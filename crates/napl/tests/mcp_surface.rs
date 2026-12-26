@@ -795,3 +795,127 @@ fn a_state_too_large_to_return_links_its_modules_and_a_long_amendment_is_not_sho
         .unwrap();
     assert!(hint.contains("too-long-to-show"), "{reply}");
 }
+
+fn shown(ws: &Path, object: &str) -> Value {
+    napl_json(ws, &["show", object])["body"].clone()
+}
+
+#[test]
+fn every_free_text_that_enters_a_store_object_is_scrubbed() {
+    const KEY: &str = "AKIAIOSFODNN7EXAMPLE";
+    let (_scratch, ws) = refunds("surface-scrub");
+    let event = capture_prompt(&ws, "is a partial refund allowed");
+    let mut session = Session::new(Some(ws.clone()));
+    let noted = call(
+        &mut session,
+        "napl_note_decision",
+        json!({"kind": "question", "question": format!("may we use {KEY}?"),
+            "answerPromptEventId": event, "summary": format!("no, {KEY} is revoked")}),
+    );
+    let decision = shown(&ws, noted["decisionId"].as_str().unwrap()).to_string();
+
+    let bundle = call(&mut session, "napl_drift_bundle", json!({}));
+    let judged = call(
+        &mut session,
+        "napl_drift_verdict",
+        json!({"bundleId": bundle["bundleId"], "judge": {"harness": format!("h {KEY}")},
+            "verdicts": [{"sentenceRef": bundle["items"][0]["sentenceRef"], "verdict": "unclear",
+                "evidence": format!("the code hardcodes {KEY}")}]}),
+    );
+    assert_eq!(judged["recorded"], 1, "{judged}");
+    let refs: Vec<String> = std::fs::read_dir(ws.join(".napl/store/verdicts"))
+        .unwrap()
+        .flat_map(|entry| {
+            read(&entry.unwrap().path())
+                .lines()
+                .map(str::to_string)
+                .collect::<Vec<String>>()
+        })
+        .collect();
+    let verdicts: Vec<String> = refs
+        .iter()
+        .map(|name| shown(&ws, name).to_string())
+        .collect();
+
+    let transition = napl_json(&ws, &["log"])["entries"][0]["transition"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let added = napl_json(
+        &ws,
+        &[
+            "notes",
+            "add",
+            "--to",
+            &transition,
+            "--note",
+            &format!("rotate {KEY}"),
+        ],
+    );
+    assert_eq!(added["redacted"], json!(["aws-access-key-id"]), "{added}");
+    let note = napl(&ws, &["cat-file", added["note"].as_str().unwrap()]);
+    let note = String::from_utf8_lossy(&note.stdout).into_owned();
+
+    let stored = [decision, verdicts.join(" "), note];
+    for text in &stored {
+        assert!(text.contains("[redacted:"), "{text}");
+        assert!(!text.contains(KEY), "{text}");
+    }
+}
+
+#[test]
+fn a_file_git_ignores_is_covered_by_no_tool_and_no_prompt_note() {
+    let (_scratch, ws) = refunds("surface-ignored");
+    write(&ws.join(".gitignore"), "*.log\n");
+    write(&ws.join("app/noise.log"), "noise\n");
+    let mut session = Session::new(Some(ws.clone()));
+
+    let named = |session: &mut Session, path: &str| {
+        let state = call(session, "napl_state", json!({"scope": {"paths": [path]}}));
+        state["modules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|module| module["name"].as_str().unwrap().to_string())
+            .collect::<Vec<String>>()
+    };
+    assert_eq!(named(&mut session, "app/noise.log"), Vec::<String>::new());
+    assert_eq!(named(&mut session, "app/refunds.py"), ["refunds"]);
+    assert_eq!(named(&mut session, "app"), ["refunds"]);
+
+    let context = call(
+        &mut session,
+        "napl_context",
+        json!({"refs": ["app/noise.log:1-1"]}),
+    );
+    assert_eq!(
+        context["refusal"]["code"], "reference-unresolvable",
+        "{context}"
+    );
+
+    let prompted = |path: &str| {
+        let payload = json!({"session_id": "s", "cwd": ws, "prompt": format!("look at {path}")});
+        let mut child = Command::new(env!("CARGO_BIN_EXE_napl"))
+            .args(["hook", "claude-code", "prompt"])
+            .current_dir(&ws)
+            .env("XDG_DATA_HOME", data_home())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(payload.to_string().as_bytes())
+            .unwrap();
+        let reply: Value =
+            serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap();
+        reply["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert!(!prompted("app/noise.log").contains("refunds#"));
+    assert!(prompted("app/refunds.py").contains("refunds#"));
+}

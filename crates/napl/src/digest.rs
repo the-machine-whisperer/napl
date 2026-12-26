@@ -8,7 +8,8 @@ use crate::error::Result;
 use crate::event_store::links::PromptEvent;
 use crate::proposals::{self, ProposalView};
 use crate::source::{parse_source, MAX_SOURCE_BYTES, SOURCE_EXTENSION};
-use crate::{drift, kinds};
+use crate::workspace::covers_path;
+use crate::{drift, kinds, verdicts};
 
 pub const DIGEST_LIMIT_CHARS: usize = 8000;
 pub const PROMPT_LIMIT_TOKENS: usize = 600;
@@ -171,6 +172,25 @@ fn catalog(root: &Path) -> Catalog {
     }
 }
 
+fn verdict_lines(root: &Path) -> Vec<String> {
+    let waiting = match verdicts::awaiting_direction(root) {
+        Ok(waiting) => waiting,
+        Err(_) => return vec!["drift verdicts awaiting a direction: unavailable".to_string()],
+    };
+    if waiting.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![format!(
+        "drift verdicts awaiting a person's direction in napl review: {}",
+        waiting.len()
+    )];
+    lines.extend(waiting.iter().take(LISTED_LIMIT).map(|one| {
+        let field = |name: &str| inline(one[name].as_str().unwrap_or_default(), LINE_CHARS);
+        format!("- {}: {}", field("sentence"), field("verdict"))
+    }));
+    lines
+}
+
 fn digest_lines(root: &Path, open: &[PromptEvent]) -> Vec<String> {
     let mut lines = vec![format!(
         "undispositioned prompt events in the recent log: {}",
@@ -205,6 +225,7 @@ fn digest_lines(root: &Path, open: &[PromptEvent]) -> Vec<String> {
         || "drift: unavailable".to_string(),
         |(d0, d1)| format!("drift: d0 {d0}, d1 {d1}"),
     ));
+    lines.extend(verdict_lines(root));
     let catalog = catalog(root);
     lines.push(format!("modules: {}", catalog.modules.len()));
     lines.extend(catalog.modules.iter().map(|module| {
@@ -303,48 +324,21 @@ fn path_tokens(root: &Path, prompt: &str) -> BTreeSet<String> {
         .collect()
 }
 
-fn name_matches(pattern: &[char], name: &[char]) -> bool {
-    match pattern.split_first() {
-        None => name.is_empty(),
-        Some(('*', rest)) => {
-            name_matches(rest, name) || (!name.is_empty() && name_matches(pattern, &name[1..]))
-        }
-        Some((head, rest)) => name.split_first().is_some_and(|(first, tail)| {
-            (*head == '?' || head == first) && name_matches(rest, tail)
-        }),
-    }
-}
-
-fn segments_match(pattern: &[&str], path: &[&str]) -> bool {
-    match pattern.split_first() {
-        None => path.is_empty(),
-        Some((&"**", rest)) => {
-            segments_match(rest, path) || (!path.is_empty() && segments_match(pattern, &path[1..]))
-        }
-        Some((head, rest)) => path.split_first().is_some_and(|(first, tail)| {
-            let head: Vec<char> = head.chars().collect();
-            let first: Vec<char> = first.chars().collect();
-            name_matches(&head, &first) && segments_match(rest, tail)
-        }),
-    }
-}
-
-fn glob_matches(pattern: &str, path: &str) -> bool {
-    segments_match(
-        &pattern.split('/').collect::<Vec<&str>>(),
-        &path.split('/').collect::<Vec<&str>>(),
-    )
-}
-
 fn under(cover: &str, path: &str) -> bool {
     !cover.is_empty() && (path == cover || path.starts_with(&format!("{cover}/")))
 }
 
-fn module_score(module: &Module, said: &[String], paths: &BTreeSet<String>, cwd: &str) -> usize {
+fn module_score(
+    root: &Path,
+    module: &Module,
+    said: &[String],
+    paths: &BTreeSet<String>,
+    cwd: &str,
+) -> usize {
     let named = if mentions(said, &module.name) { 4 } else { 0 };
-    let covered = paths.iter().any(|path| {
-        under(&module.cover, path) || module.covers.iter().any(|glob| glob_matches(glob, path))
-    });
+    let covered = paths
+        .iter()
+        .any(|path| under(&module.cover, path) || covers_path(root, &module.covers, path));
     let touched = if covered { 3 } else { 0 };
     let placed = usize::from(under(&module.cover, cwd));
     named + touched + placed
@@ -361,7 +355,7 @@ fn related(root: &Path, cwd: &Path, prompt: &str) -> Vec<String> {
     let catalog = catalog(root);
     let mut scored: Vec<(usize, &str, usize, &Heading)> = Vec::new();
     for module in &catalog.modules {
-        let base = module_score(module, &said, &paths, &cwd);
+        let base = module_score(root, module, &said, &paths, &cwd);
         for (order, heading) in module.headings.iter().enumerate() {
             let titled = mentions(&said, &heading.title);
             if titled || (base > 0 && order < UNTITLED_SECTIONS) {
@@ -413,6 +407,7 @@ pub fn prompt_context(root: &Path, cwd: &Path, id: &str, prompt: &str) -> String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workspace::glob_matches;
 
     #[test]
     fn data_cannot_close_its_own_delimiter() {
