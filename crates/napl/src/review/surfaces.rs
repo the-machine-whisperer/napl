@@ -64,7 +64,7 @@ fn fingerprint(proposal: &Proposal) -> String {
 }
 
 pub fn shown_as(workspace: &Path, proposal: &Proposal) -> Option<String> {
-    waits(proposal, &principal(workspace).id).then(|| fingerprint(proposal))
+    waits(workspace, proposal, &principal(workspace).id).then(|| fingerprint(proposal))
 }
 
 pub fn legible(text: &str) -> String {
