@@ -1,0 +1,53 @@
+---
+module: store_kinds
+deps: [napl_store, store_linemap]
+targets: [rust]
+---
+:::docs
+# What each store record must hold
+
+An object's name proves its bytes, not its meaning. For the record kinds that carry decisions, napl also checks that the
+payload is the record its kind says it is, once before the object is written and again whenever `napl fsck` runs.
+:::
+
+# store_kinds: strict payload rules for the record kinds
+
+This module owns `src/store_kinds.rs` in the napl-store crate. It is pure: it reads a payload and answers, and it opens
+no file. The read verifier of the napl_store module proves an object's bytes against its name and stops there; this
+module answers the second question. Use the public API of both dependencies, do not reimplement their types or logic.
+
+Expose `validate_payload(kind: ObjectKind, payload: &[u8]) -> Result<(), String>`, whose error is the first reason the
+payload is not a valid record, and the constants `PARENTED_CONTRACT`, 5, and `MAX_SNAPSHOT_PARENTS`, 2. A kind without a
+rule below passes. A record with a rule must be a JSON object, must hold every required member with the type named, and
+must hold no member the rule does not name. A null member counts as absent.
+
+- `proposal`: `v` 1, `id`, `module` and `modulePath` non-empty strings, `base` a snapshot name or absent, `basePrompt`
+  and `resultPrompt` blob names, `ops` a list of objects whose `op` is one of the six amendment ops, `disposition`
+  `amended`, and optionally `attribution` and `promptRefs` as lists of objects, `claimFiles` as content hashes by path,
+  `rationale` and `resolves` as strings.
+- `decision`: `v` 1, `subject` holding `kind` (`proposal`, `verdict`, `conflict`, `question` or `policy`) and a non-empty
+  `id`, `outcome` and `surface` from their closed lists, `principal` a name or an object, `at`, and optionally
+  `durationMs` and `note`.
+- `provenance`: `v` 1, `transition` a transition name, `principal` holding `local` and optionally `hosted`, `agent`
+  holding at most `harness` and `model`, `promptRefs`, and optionally `decision`, `decisions` and `proposals` as names.
+- `verdict`: `v` 1, `sentence` a `module#anchor/sentence` reference, `verdict` one of `consistent`, `code-deviates`,
+  `spec-outdated` and `unclear`, `judge` holding `harness` and optionally `model`, `specHash` and `detail` as hashes.
+- `verdict-detail`: `bundleHash` a hash, `evidence` a string, `codeFingerprint` of any type but null, and optionally `v`.
+- `migration`: `from` 4, `to` 5, `base` a snapshot name, and `equivalences`, a list of entries holding exactly `module`,
+  `target`, `oldInputKey` and `newInputKey`.
+- `line-map`: whatever the line-map decoder of the store_linemap module accepts.
+- `snapshot`: only one whose `contractVersion` is 5 or more is judged. It names its `event`, its `states` and its
+  `parents`, a list of zero to two snapshot names, and its `migrations`, when present, are names. Other members are left
+  alone, and an older snapshot passes as it is.
+
+::: test
+name: "each record kind accepts its own shape and refuses a missing or unknown member"
+given: { kinds: [proposal, decision, provenance, verdict, verdict-detail, migration] }
+expect: { own_shape: accepted, missing_member: refused, unknown_member: refused }
+:::
+
+::: test
+name: "a contract 5 snapshot has at most two parents and an older one is left alone"
+given: { contract_5_parents: 3, contract_4_parents: absent }
+expect: { contract_5: refused, contract_4: accepted }
+:::

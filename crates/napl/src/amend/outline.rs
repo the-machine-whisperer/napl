@@ -1,3 +1,4 @@
+use napl_store::hash::content_hash;
 use napl_store::store_blocks::{segment, SubSpanRecord, SEG_VERSION};
 
 use crate::directive::split_docs;
@@ -315,11 +316,12 @@ fn sentence_of(text: &str, record: &SubSpanRecord, sections: &[Section], body_st
     let end = record.byte_end as usize;
     let body = &text[start..end];
     let text_end = start + body.trim_end().len();
+    let hash = content_hash(&text[start..text_end]);
     Sentence {
-        id: sentence_id(record.parent_atom_index, record.sub_index, &record.content_hash),
+        id: sentence_id(record.parent_atom_index, record.sub_index, &hash),
         atom: record.parent_atom_index,
         sub: record.sub_index,
-        hash: record.content_hash.clone(),
+        hash,
         start,
         text_end,
         end,

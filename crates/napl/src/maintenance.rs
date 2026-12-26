@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use napl_store::store_hash::{verify_object, ObjectKind};
+use napl_store::store_kinds::validate_payload;
 use serde_json::{json, Value};
 
 use crate::disk::STORE_DIR;
@@ -410,6 +411,65 @@ pub enum FsckFinding {
     MissingObject { from: String, missing: String },
     /// A pack's own name, its index, or one of its members is wrong.
     PackDamaged { pack: String, detail: String },
+    /// A record's payload is not what its kind says it holds.
+    InvalidRecord { object: String, detail: String },
+    /// A transition of an older contract stands on a parent of this one: a napl
+    /// from before the migration wrote onto a migrated branch.
+    ContractRegression {
+        event: String,
+        transition: String,
+        parent: String,
+    },
+}
+
+/// The contract an event was written under: its transition's, or this one's for
+/// the event of a migration. An event whose content does not read has none.
+fn event_contract(source: &dyn ObjectSource, content: &str) -> Option<u64> {
+    let (kind, payload) = crate::store_view::get_object(source, content).ok()?;
+    match kind {
+        ObjectKind::Migration => Some(u64::from(crate::version::CONTRACT_VERSION)),
+        ObjectKind::Transition => {
+            serde_json::from_slice::<Value>(&payload).ok()?["contractVersion"].as_u64()
+        }
+        _ => None,
+    }
+}
+
+/// Every transition of an older contract whose parent is of this one.
+fn contract_regressions(
+    source: &dyn ObjectSource,
+    events: &BTreeMap<String, Value>,
+) -> Vec<FsckFinding> {
+    let current = u64::from(crate::version::CONTRACT_VERSION);
+    let contracts: BTreeMap<&String, u64> = events
+        .iter()
+        .filter_map(|(name, event)| {
+            Some((name, event_contract(source, event["content"].as_str()?)?))
+        })
+        .collect();
+    let mut out: Vec<FsckFinding> = Vec::new();
+    for (name, event) in events {
+        if contracts
+            .get(name)
+            .is_none_or(|contract| *contract >= current)
+        {
+            continue;
+        }
+        let parents = event["parents"].as_array().into_iter().flatten();
+        for parent in parents.filter_map(Value::as_str) {
+            if contracts
+                .get(&parent.to_string())
+                .is_some_and(|contract| *contract >= current)
+            {
+                out.push(FsckFinding::ContractRegression {
+                    event: name.clone(),
+                    transition: event["content"].as_str().unwrap_or_default().to_string(),
+                    parent: parent.to_string(),
+                });
+            }
+        }
+    }
+    out
 }
 
 /// Verify every object's envelope and every causal parent link, and that every
@@ -418,6 +478,7 @@ pub fn fsck(source: &dyn ObjectSource) -> Result<Vec<FsckFinding>> {
     let mut findings: Vec<FsckFinding> = Vec::new();
     let names = source.names()?;
     let present: BTreeSet<&String> = names.iter().collect();
+    let mut events: BTreeMap<String, Value> = BTreeMap::new();
 
     for name in &names {
         let Some(bytes) = source.envelope(name)? else {
@@ -433,6 +494,12 @@ pub fn fsck(source: &dyn ObjectSource) -> Result<Vec<FsckFinding>> {
                 continue;
             }
         };
+        if let Err(detail) = validate_payload(verified.kind, &verified.payload) {
+            findings.push(FsckFinding::InvalidRecord {
+                object: name.clone(),
+                detail: format!("not a valid {}: {detail}", verified.kind.as_wire()),
+            });
+        }
         if verified.kind == ObjectKind::Blob {
             continue;
         }
@@ -440,6 +507,7 @@ pub fn fsck(source: &dyn ObjectSource) -> Result<Vec<FsckFinding>> {
             continue;
         };
         if verified.kind == ObjectKind::Event {
+            events.insert(name.clone(), value.clone());
             for parent in value["parents"].as_array().cloned().unwrap_or_default() {
                 if let Some(parent) = parent.as_str() {
                     if !present.contains(&parent.to_string()) {
@@ -460,6 +528,7 @@ pub fn fsck(source: &dyn ObjectSource) -> Result<Vec<FsckFinding>> {
             }
         }
     }
+    findings.extend(contract_regressions(source, &events));
     for index in source.note_indexes()? {
         for note in &index.notes {
             if !present.contains(note) {
@@ -552,7 +621,7 @@ fn structural_refs(kind: ObjectKind, value: &Value) -> BTreeSet<String> {
             for entry in value["states"].as_array().cloned().unwrap_or_default() {
                 take(entry["state"].as_str());
             }
-            for name in merge_snapshot_refs(value) {
+            for name in lineage_refs(value) {
                 take(Some(name.as_str()));
             }
         }
@@ -573,23 +642,23 @@ fn structural_refs(kind: ObjectKind, value: &Value) -> BTreeSet<String> {
             }
         }
         ObjectKind::Event => take(value["content"].as_str()),
+        ObjectKind::Migration => take(value["base"].as_str()),
         _ => {}
     }
     out
 }
 
-/// The objects a snapshot names beyond its states: the event that produced it
-/// and, for a merge snapshot, its parent snapshots.
-fn merge_snapshot_refs(value: &Value) -> Vec<String> {
+/// The objects a snapshot names beyond its states: the event that produced it,
+/// its parent snapshots and the migrations its branch has been through.
+fn lineage_refs(value: &Value) -> Vec<String> {
     let mut out: Vec<String> = value["event"]
         .as_str()
         .map(str::to_string)
         .into_iter()
         .collect();
-    for parent in value["parents"].as_array().cloned().unwrap_or_default() {
-        if let Some(parent) = parent.as_str() {
-            out.push(parent.to_string());
-        }
+    for key in ["parents", "migrations"] {
+        let named = value[key].as_array().into_iter().flatten();
+        out.extend(named.filter_map(|name| name.as_str().map(str::to_string)));
     }
     out
 }
@@ -637,6 +706,25 @@ pub fn fsck_json(findings: &[FsckFinding]) -> Value {
                 "detail": detail,
                 "kind": "pack-damaged",
                 "pack": pack,
+            }),
+            FsckFinding::InvalidRecord { object, detail } => json!({
+                "detail": detail,
+                "kind": "invalid-record",
+                "object": object,
+            }),
+            FsckFinding::ContractRegression {
+                event,
+                transition,
+                parent,
+            } => json!({
+                "detail": format!(
+                    "a napl from before contract {} wrote this transition on a migrated branch; reset the branch to before it and land the change again with a current napl",
+                    crate::version::CONTRACT_VERSION
+                ),
+                "event": event,
+                "kind": "contract-regression",
+                "parent": parent,
+                "transition": transition,
             }),
         })
         .collect();

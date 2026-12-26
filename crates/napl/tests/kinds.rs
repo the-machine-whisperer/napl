@@ -592,3 +592,28 @@ fn findings_of_kind(report: &Value, kind: &str) -> usize {
         .filter(|finding| finding["kind"] == kind)
         .count()
 }
+
+#[test]
+fn appending_a_section_leaves_the_reference_of_the_sentence_before_it() {
+    let scratch = scratch("trailing");
+    let ws = scratch.root.join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    ok(&ws, &["init"]);
+    let body = "# Tone\n\nEvery message is polite. No message shouts.\n";
+    let references = |body: &str| -> Vec<Value> {
+        write(
+            &ws.join("rules.napl"),
+            &prompt("rules", "kind: spec\n", body),
+        );
+        let plan = ok(&ws, &["status", "--module", "rules"]);
+        let sentences = plan["plan"]["sentences"].as_array().unwrap();
+        sentences
+            .iter()
+            .map(|one| json!([one["id"], one["sentence"]]))
+            .collect()
+    };
+    let before = references(body);
+    let after = references(&format!("{body}\n# Length\n\nMessages are short.\n"));
+    assert_eq!(before.len(), 2);
+    assert_eq!(before[..], after[..2]);
+}

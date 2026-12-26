@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 /// The environment variable that overrides the shipped geometric base.
-pub const BASE_ENV: &str = "NAPL_PROTO_PACK_BASE";
+pub const BASE_ENV: &str = "NAPL_PACK_BASE";
 
 /// The geometric base a scheduled `gc` merges by when no override is set.
 pub const SHIPPED_BASE: u64 = 2;

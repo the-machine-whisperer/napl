@@ -5,7 +5,8 @@ use serde_json::{json, Value};
 
 use crate::canon::canonical_bytes;
 use crate::cli::{flag, has_switch, positionals_from, CliResult};
-use crate::error::{error_payload, error_with, outcome_exit_code, OutcomeCode};
+use crate::contract::{workspace_contract, MIGRATED_FROM};
+use crate::error::{error_payload, error_with, outcome_exit_code, CompilerError, OutcomeCode};
 use crate::version::CONTRACT_VERSION;
 use crate::workspace::find_workspace_root;
 
@@ -14,12 +15,14 @@ pub const SKEW_REASON: &str = "version-skew";
 pub const INSTALLED: &str = env!("CARGO_PKG_VERSION");
 
 const PIN_VERSION: u64 = 1;
+const MIGRATE_COMMAND: &str = "napl migrate";
 const PACKAGE: &str = "napl-lang";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pin {
     Absent,
     Ok,
+    Behind { pinned: bool },
     Mismatch { range: String, installed: String },
     Invalid(String),
 }
@@ -39,26 +42,67 @@ struct PinFile {
 
 pub fn check(workspace: &Path) -> Pin {
     match read(workspace) {
+        Ok(None) if workspace_contract(workspace).is_some_and(|found| found < CONTRACT_VERSION) => {
+            Pin::Behind { pinned: false }
+        }
         Ok(None) => Pin::Absent,
         Ok(Some(file)) => judge(&file, INSTALLED),
         Err(detail) => Pin::Invalid(detail),
     }
 }
 
-pub fn default_pin() -> Vec<u8> {
+pub fn pinned_contract(workspace: &Path) -> Option<u64> {
+    read(workspace).ok()?.map(|file| file.contract)
+}
+
+fn pin_at(contract: u32) -> Value {
     let (major, minor, patch) = parse_version(INSTALLED).unwrap_or_default();
-    canonical_bytes(&json!({
-        "contract": CONTRACT_VERSION,
+    json!({
+        "contract": contract,
         "napl": format!("^{major}.{minor}.{patch}"),
         "v": PIN_VERSION,
-    }))
+    })
+}
+
+pub fn default_pin(workspace: &Path) -> Vec<u8> {
+    canonical_bytes(&pin_at(
+        workspace_contract(workspace).unwrap_or(CONTRACT_VERSION),
+    ))
+}
+
+pub fn raise(workspace: &Path) -> crate::error::Result<bool> {
+    if pinned_contract(workspace) == Some(u64::from(CONTRACT_VERSION)) {
+        return Ok(false);
+    }
+    let path = workspace.join(PIN_FILE);
+    let mut pin = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .unwrap_or_else(|| pin_at(CONTRACT_VERSION));
+    pin["contract"] = json!(CONTRACT_VERSION);
+    crate::disk::replace_output(&path, &canonical_bytes(&pin))?;
+    Ok(true)
+}
+
+pub fn refusal(pin: &Pin) -> CompilerError {
+    let data = json!({"install": install_command(pin), "pin": PIN_FILE});
+    error_with(
+        OutcomeCode::UnsupportedVersion,
+        refusal_detail(pin).unwrap_or_else(|| format!("{PIN_FILE} does not allow this write")),
+        data,
+    )
+}
+
+pub fn tool_refusal(workspace: &Path) -> Option<String> {
+    match check(workspace) {
+        pin @ Pin::Behind { .. } => refusal_detail(&pin),
+        _ => None,
+    }
 }
 
 pub fn install_command(pin: &Pin) -> String {
     let spec = match pin {
-        Pin::Mismatch { range, .. } if range.contains(" with store contract ") => {
-            "latest".to_string()
-        }
+        Pin::Behind { .. } => return MIGRATE_COMMAND.to_string(),
         Pin::Mismatch { range, .. } => range.replace(',', " "),
         _ => "latest".to_string(),
     };
@@ -68,6 +112,15 @@ pub fn install_command(pin: &Pin) -> String {
 pub fn refusal_detail(pin: &Pin) -> Option<String> {
     match pin {
         Pin::Absent | Pin::Ok => None,
+        Pin::Behind { pinned } => Some(format!(
+            "{} store contract {MIGRATED_FROM} and this napl writes only contract {CONTRACT_VERSION}, so the store is read-only here; run `{MIGRATE_COMMAND}`, then commit {} and {PIN_FILE} (`{MIGRATE_COMMAND} --plan` prints the team procedure)",
+            if *pinned {
+                format!("{PIN_FILE} pins")
+            } else {
+                format!("this workspace has no {PIN_FILE} and holds")
+            },
+            crate::disk::STORE_DIR,
+        )),
         Pin::Mismatch { range, installed } => Some(format!(
             "this workspace pins napl {range} in {PIN_FILE}, and the installed napl is {installed}; install a matching one with `{}`, then run the command again",
             install_command(pin)
@@ -82,6 +135,11 @@ pub fn status_member(workspace: &Path) -> Option<Value> {
     let pin = check(workspace);
     match &pin {
         Pin::Absent | Pin::Ok => None,
+        Pin::Behind { .. } => Some(json!({
+            "contract": MIGRATED_FROM,
+            "fix": install_command(&pin),
+            "state": "behind",
+        })),
         Pin::Mismatch { range, installed } => Some(json!({
             "fix": install_command(&pin),
             "installed": installed,
@@ -102,10 +160,15 @@ pub(crate) fn guard(command: &str, cwd: &Path, args: &[String]) -> Option<CliRes
     }
     let workspace = workspace_of(cwd, args)?;
     let pin = check(&workspace);
-    let detail = refusal_detail(&pin)?;
-    match command {
-        "mcp" => Some(serve_refusal(&workspace, &detail)),
-        _ => Some(refuse(&pin, detail)),
+    let reads_while_behind = matches!(command, "mcp" | "migrate" | "precommit");
+    match refusal_detail(&pin) {
+        Some(_) if reads_while_behind && matches!(pin, Pin::Behind { .. }) => None,
+        Some(detail) if command == "mcp" => Some(serve_refusal(&workspace, &detail)),
+        Some(_) => Some(refuse(&refusal(&pin))),
+        None if reads_while_behind || matches!(command, "merge" | "review") => None,
+        None => crate::migrate::before_a_write(&workspace)
+            .err()
+            .map(|err| refuse(&err)),
     }
 }
 
@@ -113,6 +176,7 @@ fn writes_the_store(command: &str, args: &[String]) -> bool {
     match command {
         "commit" | "mv" | "notes" | "precommit" | "recover" | "remove" | "review" => true,
         "add" => !has_switch(args, "--check"),
+        "migrate" => !has_switch(args, "--plan"),
         "gc" => has_switch(args, "--apply"),
         "lint" => has_switch(args, "--fix"),
         "merge" => has_switch(args, "--repair-head") && !has_switch(args, "--dry-run"),
@@ -131,11 +195,9 @@ fn workspace_of(cwd: &Path, args: &[String]) -> Option<PathBuf> {
     }
 }
 
-fn refuse(pin: &Pin, detail: String) -> CliResult {
-    let data = json!({"install": install_command(pin), "pin": PIN_FILE});
-    let err = error_with(OutcomeCode::UnsupportedVersion, detail, data);
+fn refuse(err: &CompilerError) -> CliResult {
     CliResult {
-        stdout: canonical_bytes(&error_payload(&err, false, false)),
+        stdout: canonical_bytes(&error_payload(err, false, false)),
         exit_code: outcome_exit_code(err.code),
     }
 }
@@ -219,10 +281,7 @@ fn judge(file: &PinFile, installed: &str) -> Pin {
             range: file.range.clone(),
             installed: installed.to_string(),
         },
-        Ok(true) if file.contract > u64::from(CONTRACT_VERSION) => Pin::Mismatch {
-            range: format!("{} with store contract {}", file.range, file.contract),
-            installed: format!("{installed} (store contract {CONTRACT_VERSION})"),
-        },
+        Ok(true) if file.contract < u64::from(CONTRACT_VERSION) => Pin::Behind { pinned: true },
         Ok(true) => Pin::Ok,
     }
 }
@@ -392,11 +451,15 @@ mod tests {
     }
 
     #[test]
-    fn a_newer_store_contract_is_a_mismatch() {
-        let file = PinFile {
-            range: "^0.1.0".to_string(),
-            contract: 5,
+    fn a_pin_below_this_contract_is_behind_and_one_at_it_is_ok() {
+        let at = |contract: u64| {
+            let file = PinFile {
+                range: "^0.1.0".to_string(),
+                contract,
+            };
+            judge(&file, "0.1.0")
         };
-        assert!(matches!(judge(&file, "0.1.0"), Pin::Mismatch { .. }));
+        assert_eq!(at(4), Pin::Behind { pinned: true });
+        assert_eq!(at(5), Pin::Ok);
     }
 }

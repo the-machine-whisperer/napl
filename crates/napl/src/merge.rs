@@ -19,7 +19,10 @@ use crate::cli::{
 };
 use crate::disk::{self, Store, POINTER_LOCK, STORE_DIR};
 use crate::error::{outcome_exit_code, outcome_slug, CompilerError, OutcomeCode, Result};
+use crate::objects::Lineage;
+use crate::source::SourceModule;
 use crate::store_view::{get_blob, get_json, get_object, ObjectSource};
+use crate::workspace::discover_sources;
 
 const MERGE_FLAGS: &[FlagSpec] = &[
     switch(
@@ -184,12 +187,17 @@ fn run_merge(cwd: &Path, args: &[String]) -> Result<CliResult> {
 struct SnapshotView {
     event: String,
     states: BTreeMap<(String, String), String>,
+    contract: u32,
+    migrations: Vec<String>,
 }
 
 fn read_snapshot(source: &dyn ObjectSource, name: &str) -> Result<SnapshotView> {
-    let event = crate::objects::snapshot_event(source, name)?;
-    let states = crate::objects::snapshot_states(source, name)?;
-    Ok(SnapshotView { event, states })
+    Ok(SnapshotView {
+        event: crate::objects::snapshot_event(source, name)?,
+        states: crate::objects::snapshot_states(source, name)?,
+        contract: crate::contract::snapshot_contract(source, name)?,
+        migrations: crate::objects::snapshot_migrations(source, name)?,
+    })
 }
 
 fn require_snapshot(source: &dyn ObjectSource, name: &str, absent: Refusal) -> Step<SnapshotView> {
@@ -437,7 +445,8 @@ fn split_key(key: &str) -> (String, String) {
 }
 
 /// A side's module states as merge inputs: the prompt blob's text is the
-/// source, and the rest of the module state is the generated part.
+/// source, and the rest of the module state is the generated part, without the
+/// contract it was written under, which is no change a side made.
 fn side_modules(
     source: &dyn ObjectSource,
     states: &BTreeMap<(String, String), String>,
@@ -447,7 +456,10 @@ fn side_modules(
         let mut value = get_json(source, state, ObjectKind::ModuleState)?;
         let prompt = value
             .as_object_mut()
-            .and_then(|body| body.remove("prompt"))
+            .and_then(|body| {
+                body.remove("contractVersion");
+                body.remove("prompt")
+            })
             .and_then(|prompt| prompt.as_str().map(str::to_string));
         let text = match prompt {
             Some(blob) => String::from_utf8_lossy(&get_blob(source, &blob)?).into_owned(),
@@ -486,13 +498,13 @@ fn merged_state(
     key: &str,
     pending: &mut Pending,
 ) -> Result<String> {
-    let (target, name) = split_key(key);
-    for (modules, states) in sides {
-        if modules.get(key) == Some(module) {
-            if let Some(state) = states.get(&(target.clone(), name.clone())) {
-                return Ok(state.clone());
-            }
-        }
+    let held = sides
+        .iter()
+        .filter(|(modules, _)| modules.get(key) == Some(module))
+        .filter_map(|(_, states)| states.get(&split_key(key)))
+        .min();
+    if let Some(state) = held {
+        return Ok(state.clone());
     }
     let body = module
         .generated
@@ -513,6 +525,10 @@ fn merged_state(
     );
     if let Some(map) = body.as_object_mut() {
         map.insert("prompt".into(), json!(blob));
+        map.insert(
+            "contractVersion".into(),
+            json!(crate::version::CONTRACT_VERSION),
+        );
     }
     Ok(pending_json(pending, ObjectKind::ModuleState, &body))
 }
@@ -543,6 +559,8 @@ fn base_view(source: &dyn ObjectSource, bases: &[String]) -> Step<SnapshotView> 
         [] => Ok(SnapshotView {
             event: String::new(),
             states: BTreeMap::new(),
+            contract: crate::version::CONTRACT_VERSION,
+            migrations: Vec::new(),
         }),
         [only] => match snapshot_of_event(&index, only) {
             Some(snapshot) => read_snapshot(source, &snapshot).map_err(from_error),
@@ -592,8 +610,34 @@ fn conflict_entry(conflict: &Conflict) -> Value {
     entry
 }
 
+/// A side as the merge joins it: a side from before this contract stands on its
+/// own migration, whose objects the merge publishes with its own.
+fn converted(
+    source: &dyn ObjectSource,
+    sources: &[SourceModule],
+    name: &str,
+    view: &SnapshotView,
+    pending: &mut Pending,
+) -> Result<(String, SnapshotView)> {
+    if view.contract == crate::version::CONTRACT_VERSION {
+        return Ok((name.to_string(), view.clone()));
+    }
+    let done = crate::migrate::convert(source, name, sources)?;
+    for object in done.objects {
+        pending.insert(object.name, (object.kind, object.payload));
+    }
+    let view = SnapshotView {
+        event: done.event,
+        states: view.states.clone(),
+        contract: crate::version::CONTRACT_VERSION,
+        migrations: done.lineage.migrations,
+    };
+    Ok((done.snapshot, view))
+}
+
 fn merge_snapshot(
     source: &dyn ObjectSource,
+    sources: &[SourceModule],
     sides: &Sides,
     base: &SnapshotView,
 ) -> Step<MergedSnapshot> {
@@ -613,6 +657,11 @@ fn merge_snapshot(
         }
     };
     let mut pending: Pending = BTreeMap::new();
+    let mut join = |name: &str, view: &SnapshotView| {
+        converted(source, sources, name, view, &mut pending).map_err(from_error)
+    };
+    let (ours, ours_view) = join(&sides.ours, &sides.ours_view)?;
+    let (theirs, theirs_view) = join(&sides.theirs, &sides.theirs_view)?;
     let side_list = [
         (&ours_modules, &sides.ours_view.states),
         (&theirs_modules, &sides.theirs_view.states),
@@ -623,7 +672,7 @@ fn merge_snapshot(
         let state = merged_state(module, &side_list, key, &mut pending).map_err(from_error)?;
         states.insert(split_key(key), state);
     }
-    let mut parents = vec![sides.ours.clone(), sides.theirs.clone()];
+    let mut parents = vec![ours, theirs];
     parents.sort();
     let write_set: BTreeSet<String> = states
         .iter()
@@ -642,17 +691,22 @@ fn merge_snapshot(
         "writeSet": write_set,
     });
     let transition_id = pending_json(&mut pending, ObjectKind::Transition, &transition);
-    let event_parents = vec![
-        sides.ours_view.event.clone(),
-        sides.theirs_view.event.clone(),
-    ];
+    let event_parents = vec![ours_view.event, theirs_view.event];
     let event = pending_json(
         &mut pending,
         ObjectKind::Event,
         &crate::objects::event_json(&transition_id, &event_parents),
     );
-    let mut snapshot = crate::objects::snapshot_json(&event, &states);
-    snapshot["parents"] = json!(parents);
+    let migrations: BTreeSet<String> = ours_view
+        .migrations
+        .into_iter()
+        .chain(theirs_view.migrations)
+        .collect();
+    let lineage = Lineage {
+        parents: parents.clone(),
+        migrations: migrations.into_iter().collect(),
+    };
+    let snapshot = crate::objects::snapshot_json(&event, &states, &lineage);
     let head = pending_json(&mut pending, ObjectKind::Snapshot, &snapshot);
     Ok(MergedSnapshot {
         head,
@@ -669,13 +723,14 @@ enum Merged {
     Snapshot(MergedSnapshot),
 }
 
-fn merge_sides(source: &dyn ObjectSource, sides: &Sides) -> Step<Merged> {
+fn merge_sides(workspace: &Path, source: &dyn ObjectSource, sides: &Sides) -> Step<Merged> {
     match relate_events(source, &sides.ours_view.event, &sides.theirs_view.event)? {
         Relation::Same | Relation::UpToDate => Ok(Merged::UpToDate),
         Relation::FastForward => Ok(Merged::FastForward),
         Relation::Diverged { bases } => {
             let base = base_view(source, &bases)?;
-            merge_snapshot(source, sides, &base).map(Merged::Snapshot)
+            let sources = discover_sources(workspace).unwrap_or_default();
+            merge_snapshot(source, &sources, sides, &base).map(Merged::Snapshot)
         }
     }
 }
@@ -714,7 +769,7 @@ fn compare(workspace: &Path, request: &Request) -> Step<Value> {
     if request.mode == Mode::Predict {
         return predict_sides(&store, &sides);
     }
-    let (result, head, parents) = match merge_sides(&store, &sides)? {
+    let (result, head, parents) = match merge_sides(workspace, &store, &sides)? {
         Merged::UpToDate => ("up-to-date", ours.clone(), Vec::new()),
         Merged::FastForward => ("fast-forward", theirs.clone(), Vec::new()),
         Merged::Snapshot(merged) => ("merged", merged.head, merged.parents),
@@ -873,7 +928,7 @@ fn write_repair(store: &Store, ours: &str, action: &Action) -> Step<()> {
 /// Apply a decided repair under the pointer lock: nothing is written before
 /// the lock is held and HEAD is confirmed to still be ours.
 fn apply_repair(workspace: &Path, ours: &str, action: &Action) -> Step<()> {
-    let store = disk::init(workspace).map_err(from_error)?;
+    let store = disk::skeleton(workspace).map_err(from_error)?;
     let guard = disk::take_lock(&store, POINTER_LOCK).map_err(from_error)?;
     let outcome = crate::commit::recover(&store)
         .map_err(from_error)
@@ -916,7 +971,7 @@ fn repair_head(workspace: &Path, request: &Request) -> Step<Value> {
         ),
     };
     let sides = load_sides(&store, &ours, &theirs)?;
-    let merged = merge_sides(&store, &sides)?;
+    let merged = merge_sides(workspace, &store, &sides)?;
     let mut stage: Vec<String> = Vec::new();
     let (result, head, parents, action) = match &merged {
         Merged::UpToDate => ("up-to-date", ours.clone(), Vec::new(), Action::Keep),

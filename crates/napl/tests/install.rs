@@ -216,7 +216,7 @@ fn init_merges_into_existing_settings_is_a_noop_the_second_time_and_removes_to_t
         .file(".gitattributes")
         .contains(".napl/store/proposals/** -text\n"));
     let pin: Value = serde_json::from_str(&rig.file(".napl/requires.json")).unwrap();
-    assert_eq!(pin, json!({"v": 1, "napl": "^0.1.0", "contract": 4}));
+    assert_eq!(pin, json!({"v": 1, "napl": "^0.1.0", "contract": 5}));
     assert_eq!(rig.file("CLAUDE.md"), "my own instructions\n");
 
     let installed = rig.footprint();
@@ -440,7 +440,7 @@ fn the_pin_refuses_store_writes_precommit_and_mcp_and_lets_hooks_through_with_a_
     assert_eq!(code, 0, "{out}");
     rig.put(
         ".napl/requires.json",
-        "{\"v\":1,\"napl\":\">=9.0.0\",\"contract\":4}\n",
+        "{\"v\":1,\"napl\":\">=9.0.0\",\"contract\":5}\n",
     );
 
     for args in [vec!["commit"], vec!["precommit"], vec!["gc", "--apply"]] {
@@ -478,7 +478,7 @@ fn the_pin_refuses_store_writes_precommit_and_mcp_and_lets_hooks_through_with_a_
 
     rig.put(
         ".napl/requires.json",
-        "{\"v\":1,\"napl\":\"^0.1.0\",\"contract\":4}\n",
+        "{\"v\":1,\"napl\":\"^0.1.0\",\"contract\":5}\n",
     );
     let (code, status) = rig.run(&["status"]);
     assert_eq!(code, 0, "{status}");

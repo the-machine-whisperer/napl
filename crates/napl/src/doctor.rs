@@ -265,6 +265,12 @@ fn pin_check(root: &Path) -> Check {
             format!("no {PIN_FILE}, so any napl version is accepted"),
         )
         .fix("run napl init --agent <harness>, which writes one, and commit it"),
+        Pin::Behind { .. } => Check::new(
+            "pin",
+            Status::Warn,
+            requires::refusal_detail(&pin).unwrap_or_default(),
+        )
+        .fix(requires::install_command(&pin)),
         Pin::Mismatch { .. } => Check::new(
             "pin",
             Status::Fail,

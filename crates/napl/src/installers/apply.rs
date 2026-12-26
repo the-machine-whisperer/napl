@@ -323,7 +323,7 @@ fn apply_shared(root: &Path, lines: Option<&[&str]>, manifest: &mut Manifest, ou
     if !root.join(PIN_FILE).exists() {
         if let Some(target) = open(root, PIN_FILE, out) {
             let mut record = Record::of(Kind::Owned);
-            let applied = apply_owned(target, &default_pin(), &mut record, manifest, out);
+            let applied = apply_owned(target, &default_pin(root), &mut record, manifest, out);
             keep(PIN_FILE, record, applied, &mut shared, out);
         }
     }

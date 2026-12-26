@@ -60,7 +60,7 @@ pub fn surface_json(module: &str, target: &str, items: &[SurfaceItem]) -> Value 
         })
         .collect();
     json!({
-        "contractVersion": crate::version::CONTRACT_VERSION,
+        "contractVersion": crate::version::DEFINITION_CONTRACT,
         "items": encoded,
         "module": module,
         "target": target,

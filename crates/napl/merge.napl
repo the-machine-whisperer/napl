@@ -1,6 +1,6 @@
 ---
 module: merge
-deps: [napl, store_merge]
+deps: [napl, store_merge, migrate]
 targets: [rust]
 ---
 :::docs
@@ -45,8 +45,9 @@ ancestor of B when A's event is an ancestor of B's. Each `(target,
 module)` state becomes one merge input keyed `target:module`: its source
 is the text of the state's `prompt` blob (empty when it has none), and its
 generated part is one entry `state` holding the canonical JSON of the
-module state with `prompt` removed, so any change other than the prompt
-counts as regenerated code.
+module state with `prompt` and `contractVersion` removed, so any change
+other than the prompt counts as regenerated code and the contract a side
+wrote under counts as none.
 
 ## The merge
 
@@ -71,7 +72,15 @@ whose merged state differs from either side), an event whose content is
 that transition and whose parents are the two side events, and a snapshot
 equal to the ordinary snapshot body plus `parents`, the two side snapshot
 hashes in ascending order (I-12 ruling M-1), so the merge hash does not
-depend on which side is ours.
+depend on which side is ours. When both sides hold the same input under two
+states, the state whose name sorts first is kept, for the same reason.
+
+A diverged side still at contract 4 is converted first, by the migrate
+module's `convert`: the merge joins that side's migration snapshot, publishes
+its objects with its own and never moves HEAD to it alone. The base stays the
+snapshot the two sides share, whatever its contract. The merge snapshot is at
+contract 5 and its `migrations` is the union of the two sides'. A fast-forward
+and an up-to-date result convert nothing.
 
 ## Theirs, and the refusals
 

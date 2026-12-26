@@ -262,8 +262,10 @@ fn can_block(harness: &str) -> bool {
 }
 
 fn skewed(root: &Path, event: &str) -> std::result::Result<bool, String> {
-    let detail = match requires::check(root) {
+    let pin = requires::check(root);
+    let detail = match &pin {
         Pin::Absent | Pin::Ok => return Ok(false),
+        Pin::Behind { .. } => requires::refusal_detail(&pin).unwrap_or_default(),
         Pin::Mismatch { range, installed } => {
             format!("the workspace requires napl {range}, {installed} is installed")
         }
@@ -273,7 +275,7 @@ fn skewed(root: &Path, event: &str) -> std::result::Result<bool, String> {
         links::record_gap(root, requires::SKEW_REASON, &detail)
             .map_err(|error| format!("cannot record the version gap: {error}"))?;
     }
-    Ok(true)
+    Ok(!matches!(pin, Pin::Behind { .. }))
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {

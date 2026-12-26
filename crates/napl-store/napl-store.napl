@@ -88,6 +88,14 @@ three carry a canonical JSON payload like every kind but a `Blob` and a
 `line-map`, so the read verifier applies the same canonical JSON check to
 them.
 
+`ObjectKind` also has the variants `Verdict`, `VerdictDetail` and
+`Migration`, whose wire tokens are `verdict`, `verdict-detail` and
+`migration`. A `verdict` is an external judge's answer about one sentence, a
+`verdict-detail` the evidence behind it, and a `migration` the record of one
+store's move from contract 4 to contract 5. All three carry canonical JSON.
+What the payload of each kind must hold is the store_kinds module's business,
+not the read verifier's.
+
 ## The envelope
 
 An object's bytes are its full envelope, never bare payload. The envelope is the

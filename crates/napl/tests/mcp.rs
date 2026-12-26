@@ -615,6 +615,16 @@ fn each_refusal_code_is_produced_with_a_location_and_a_hint() {
     assert_eq!(bad_scope["refusal"]["code"], "reference-unresolvable");
     let (bad_depth, _) = call(&mut session, "napl_state", json!({"depth": "deep"}));
     assert_eq!(bad_depth["refusal"]["code"], "usage");
+    write(
+        &root.join(".napl/requires.json"),
+        "{\"contract\":4,\"napl\":\"^0.1.0\",\"v\":1}\n",
+    );
+    let refused = refusal(
+        &mut session,
+        json!({"promptEventIds": [], "disposition": "transient"}),
+    );
+    assert_eq!(refused["code"], "unsupported-version");
+    seen.insert("unsupported-version");
     assert_eq!(seen, REFUSAL_CODES.into_iter().collect::<BTreeSet<&str>>());
     assert!(
         !local_area(&root).join("proposals").exists(),

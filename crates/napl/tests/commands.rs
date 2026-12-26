@@ -58,7 +58,10 @@ fn init_in_an_empty_directory_creates_the_store_skeleton_with_no_head() {
     assert_eq!(result.exit_code, 0);
     let payload: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(payload["outcome"], json!("initialized"));
-    assert_eq!(payload["created"], json!([".napl/store"]));
+    assert_eq!(
+        payload["created"],
+        json!([".napl/store", ".napl/requires.json"])
+    );
     assert!(
         dir.join(".napl/store/objects").is_dir(),
         "store skeleton exists"

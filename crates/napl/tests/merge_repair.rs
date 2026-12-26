@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use common::{napl, scratch, write, Scratch};
-use napl::objects::{event_json, snapshot_json};
+use napl::objects::{event_json, snapshot_json, Lineage};
 use napl_store::store_hash::ObjectKind;
 use napl_store::store_merge::{atoms_of, merge_modules, modules_from_json, outcome_json, sentences_of, AtomKind};
 use serde_json::{json, Value};
@@ -479,7 +479,7 @@ fn snapshot_for(ws: &Path, label: &str, parents: &[String], modules: &BTreeMap<S
     for (module, (source, tree)) in modules {
         states.insert(("rust".to_string(), module.clone()), state_for(ws, module, source, tree));
     }
-    (publish_json(ws, ObjectKind::Snapshot, &snapshot_json(&event, &states)), event)
+    (publish_json(ws, ObjectKind::Snapshot, &snapshot_json(&event, &states, &Lineage::default())), event)
 }
 
 fn sites(value: &Value, key: &str, field: Option<&str>) -> BTreeSet<String> {

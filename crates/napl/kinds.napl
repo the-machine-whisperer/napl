@@ -79,7 +79,9 @@ covered; `.git/info/exclude` and the user's global excludes are not read.
 A sentence of a prompt is one the block index segments, outside headings, code
 fences, docs fences and `::: test` blocks. Its durable reference is
 `module#anchor/hash`, the section anchor and the first 16 hex digits of the
-sentence's hash, with `~n` only where the section repeats it.
+sentence's hash, with `~n` only where the section repeats it. The hash leaves out
+the blanks after the sentence, so appending a section never changes it. A claim a
+contract 4 landing recorded hashed them too, and still finds its sentence.
 
 A claim is an I-06 claim: `{sentence, path, lines, direction?}`. `sentence` is a
 sentence id, a durable reference, or `{promptLines: [first, last]}` in lines of

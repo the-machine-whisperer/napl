@@ -28,7 +28,8 @@ the `query` module.
 
 Run `napl init` once, in the directory that should become the
 workspace. It creates the `.napl/` records directory with an empty
-store and touches nothing else. Running it again is safe: an existing
+store and the version pin `.napl/requires.json`, and touches nothing
+else. Running it again is safe: an existing
 workspace reports `already_initialized` and no file changes.
 
 The payload teaches the first mile. `nextSteps` carries one complete
@@ -144,7 +145,7 @@ expect: { exit_code: 2, names: [claude-code, codex, cursor, copilot], nothing_wr
 ::: test
 name: init in an empty directory creates the records skeleton with no head
 given: { directory: empty }
-expect: { created: [".napl/store"], head: absent, exit_zero: true, workspace_root_reported: true }
+expect: { created: [".napl/store", ".napl/requires.json"], head: absent, exit_zero: true, workspace_root_reported: true }
 :::
 
 ::: test

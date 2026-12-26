@@ -31,7 +31,8 @@ fix.
 - `install`: a `napl` on `PATH`, since the hooks run it by name, and
   whether it is the one running; a wrapper script such as the npm shim
   counts.
-- `pin`: the version pin; a missing pin is a warning.
+- `pin`: the version pin; a missing pin is a warning, and so is a store or
+  a pin still at contract 4, whose fix is `napl migrate`.
 - `hooks:<harness>`, `mcp:<harness>`, `instructions:<harness>` for each
   harness napl set up or that runs a napl hook: all eight events
   registered, no `disableAllHooks`, the server registered and the

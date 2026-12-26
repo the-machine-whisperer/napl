@@ -27,8 +27,8 @@ fn dep(module: &str, marker: &str) -> DepSurface {
 }
 
 #[test]
-fn contract_version_is_four() {
-    assert_eq!(napl::version::CONTRACT_VERSION, 4);
+fn contract_version_is_five() {
+    assert_eq!(napl::version::CONTRACT_VERSION, 5);
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn input_key_covers_exactly_the_declared_components() {
     assert_eq!(manifest["target"], json!("rust"));
     assert_eq!(manifest["targetDefHash"], json!(target_def_hash(&target)));
     assert_eq!(manifest["entryPointVersion"], json!(1));
-    assert_eq!(manifest["contractVersion"], json!(4));
+    assert_eq!(manifest["contractVersion"], json!(5));
     assert_eq!(manifest["placement"]["root"], json!("crates/consumer"));
 }
 
