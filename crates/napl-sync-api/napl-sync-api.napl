@@ -1,6 +1,6 @@
 ---
 module: napl_sync_api
-deps: []
+deps: [napl, napl_store, store_merge]
 targets: [rust]
 ---
 :::docs
@@ -10,20 +10,22 @@ A team that wants to share a napl project keeps the spec history in a hosted cop
 
 A push moves a branch only forward. If another person pushed first, the hosted service says so and shows the head it holds, and you merge in git and push again. Nothing is ever merged on the server. Every move of a pointer is recorded in an audit log in the same step, so the log and the pointers can never disagree.
 
-The service is a prototype in the source tree. It is built only with the cargo feature `proto`, and the released `napl` does not contain it.
+You sign in with a short code from a second window. A project has owners, contributors, reviewers and CI tokens, and an owner can require that someone other than the author approve before a protected branch moves. The hosted copy answers the same questions `napl q` answers on your machine, warns when a branch or an approved proposal would conflict with the main branch, and can erase a person from its records.
+
+The service is separate from `napl` and no released `napl` binary contains it. The `deploy/` directory runs it with Postgres and an S3-compatible bucket.
 :::
 
-# napl_sync_api: the C-17 sync API prototype
+# napl_sync_api: the hosted sync service
 
-This module is the prototype of the hosted sync service, the C-17 API of the architecture. It is a library, `napl_sync_api`, and one binary, `napl-sync-api`, in the crate `crates/napl-sync-api`. It implements the wire protocol I-09 in full except what the final section lists as not built: object push and pull, the object-presence query, refs read and compare-and-swap, the change feed and the audit rows. It uses `napl-store`'s own code to verify every object, so a server and a client never disagree about a name, an envelope or a kind; it uses that public API and does not reimplement its types or its hashing.
+This module is the hosted service of the architecture, C-17 to C-21 and C-23. It is a library, `napl_sync_api`, and one binary, `napl-sync-api`, in the crate `crates/napl-sync-api`. It implements the wire protocol I-09, the device-flow seam C20-v1, the read query I-14 and the parts of the policy contract I-10 that hosted enforces. It uses `napl-store`'s own code to verify every object and to merge, and the `napl` library to build and query the canonical document, so a server and a client never disagree about a name, an envelope, a merge or a query; it uses those public APIs and does not reimplement their types or their logic.
 
-The whole crate compiles only under the cargo feature `proto`, which the crate manifest declares, off by default. The feature `it` implies `proto` and only switches on the integration tests. Every dependency is optional and enabled only by `proto`, and `proto` also enables the `napl-store` feature `proto-sync-kinds`, which adds the object kinds `proposal` and `decision`. The binary declares `required-features = ["proto"]`. The library root `src/lib.rs` is the derived sorted list of `pub mod` lines for the files below and stays ungated; each module file gates its whole body with the inner attribute `#![cfg(feature = "proto")]`, so a default build compiles an empty library and no binary. The crate has no code comments. It is not linked into `napl` and is listed in `scripts/verify/p1-exempt.txt`.
+The crate is an ordinary workspace member with no `proto` feature. The one feature, `it`, switches on the integration tests that need Postgres and S3. The `napl-store` features `proto-merge` and `proto-sync-kinds` are enabled on the one `napl-store` dependency line of the manifest. The library root `src/lib.rs` is the derived sorted list of `pub mod` lines. The crate has no code comments. It is not linked into `napl` and is listed in `scripts/verify/p1-exempt.txt`. Its clock and randomness serve sign-in secrets, expiry, request ids, log lines and scratch names; the semantic paths (the compare-and-swap rules, the policy, the merge preview and the query document) read neither.
 
-Hosted state lives in two places. Object bytes live in an S3-compatible bucket under the key `objects/<project>/<sha256>`, written with `If-None-Match: *` so a repeated write is harmless. Everything else lives in Postgres: an index of the stored objects and their edges, the refs, the change feed, the decision index, and the insert-only audit log. A project is the unit of tenancy and every table is keyed by it.
+Hosted state lives in two places. Object bytes live in an S3-compatible bucket under the key `objects/<project>/<sha256>`, written with `If-None-Match: *` so a repeated write is harmless. Everything else lives in Postgres. A project belongs to an org, and every tenant row carries its org.
 
 ## wire
 
-The vocabulary shared by every route. `SyncError` is the refusal body of I-09 section 4: `v`, `contractVersion` (5), `status`, `outcome`, `detail`, and the outcome's own members at top level. One constructor per outcome pins the status and outcome pair. `is_hash` is 64 lowercase hex characters. `is_request_id` is 1 to 128 bytes of letters, digits and `. _ : -`. The limits are an object envelope of at most 16 MiB, at most 10,000 names in one presence query, at most 1,000 events per page, a feed wait of 0 to 30 seconds (default 25) and a `reason` of at most 200 characters.
+The vocabulary shared by every route. `SyncError` is the refusal body of I-09 section 4: `v`, `contractVersion` (5), `status`, `outcome`, `detail`, and the outcome's own members at top level. One constructor per outcome pins the status and outcome pair. Besides the I-09 outcomes the service answers `policy-invalid` (422, with `field`), `last-owner` (409) and the C20 outcomes `authorization-pending`, `slow-down`, `expired-token` and `access-denied`. `is_hash` is 64 lowercase hex characters. `is_request_id` is 1 to 128 bytes of letters, digits and `. _ : -`. The limits are an object envelope of at most 16 MiB, at most 10,000 names in one presence query, at most 1,000 events per page, a feed wait of 0 to 30 seconds (default 25) and a `reason` of at most 200 characters.
 
 ## refname
 
@@ -31,50 +33,87 @@ The vocabulary shared by every route. `SyncError` is the refusal body of I-09 se
 
 ## envelope
 
-`inspect` is the one place an uploaded object is judged, and it returns the object's kind, its edges to other objects and, for a decision, its index row. The checks run in this order and the first failure is the answer: more than 16 MiB is `resource-limit`; bytes whose SHA-256 is not the name are `envelope-invalid`; a header naming `line-map`, `verdict-detail` or `receipt` is `kind-not-syncable`; `napl-store`'s `verify_object` (header, kind, version, declared length, name, canonical JSON) failing is `envelope-invalid`; a kind outside the allowlist is `kind-not-syncable`. The allowlist for a project without raw sync is `snapshot`, `tree`, `module-state`, `event`, `transition`, `block-index`, `target-def`, `blob`, `surface`, `proposal` and `decision`. The kinds `verdict`, `provenance` and `migration` are in I-09's list but are not kinds of `napl-store`, so they fail verification as `envelope-invalid` until the store knows them.
+`inspect` is the one place an uploaded object is judged, and it returns the object's kind, its edges to other objects, for a decision its index row and for a proposal its prompt references. The checks run in this order and the first failure is the answer: more than 16 MiB is `resource-limit`; bytes whose SHA-256 is not the name are `envelope-invalid`; a header naming `line-map`, `verdict-detail` or `receipt` is `kind-not-syncable`; `napl-store`'s `verify_object` failing is `envelope-invalid`; a kind outside the allowlist is `kind-not-syncable`. The allowlist is `snapshot`, `tree`, `module-state`, `event`, `transition`, `block-index`, `target-def`, `blob`, `surface`, `proposal` and `decision`.
 
-The body of each kind is then read with the store's own strict types, and a body that does not parse is `envelope-invalid`. A snapshot is `napl-store`'s `Snapshot` with 0 to 2 parents (I-11); the default-build `validate_snapshot`, which demands at least one parent, is never used, because the first snapshot of a line has none. A module-state, an event and a tree are validated by `validate_module_state`, `validate_event` and `validate_tree`. A proposal must be a JSON object that names its `base` snapshot by hash; any other member is accepted, so the I-06 body may grow. A decision must be exactly the I-07 shape: `v` equal to 1, a `subject` of a known kind with a non-empty `id`, an `outcome` and a `surface` from the I-07 lists, a `principal`, an `at`, and optionally `durationMs` and `note`; an unknown member or a missing one is `decision-invalid`.
+The service accepts two body families. The shapes `napl` writes are a snapshot `{contractVersion, event, states}`, a module-state with an `outputTree`, an event `{content, parents}` and a transition. The strict `napl-store` shapes, a snapshot with 0 to 2 `parents` and a `root`, a module-state with `promptBlob` and an event with a `payload`, are accepted too, and the default-build `validate_snapshot` is never used because a first snapshot has no parent. A body that does not parse is `envelope-invalid`. A proposal is a JSON object that names its `base` snapshot by hash, and each entry of its `promptRefs` with an `id` is indexed with its `hmac`, `harness`, `session` and `excerpt`. A decision is exactly the I-07 shape; an unknown or missing member is `decision-invalid`, and the `principal` it declares is indexed but never trusted as an identity.
 
-An edge is a hash the object names, with a role and a flag that says whether it is promisable. A snapshot's `parents` have the role `parent` and its root entries' `moduleState` and `eventHead` the role `root`; an event's parents are `event-parent` and its states `state`; a proposal's `base` is `base`; everything else a module-state, event or tree names is `content`. Only two kinds of edge are promisable, that is, the client may leave the target out and declare it in `promised[]`: a file entry of a tree (a code blob) and a module-state target's `attribution`. Every other edge must be satisfied by an uploaded object.
+An edge is a hash the object names, with a role and a flag that says whether the client may leave the target out. Required in a compiled store are a snapshot's `event` and state entries, a module-state's `outputTree`, `prompt` and `attribution.record`, an event's `content` and `parents`, a transition's `newState` and `prompt`, and a tree's directories. Optional are a tree's files (code blobs, role `code`), a surface, and a module-state's `attribution.promptHash`, which real stores do not always hold. A transition's `receipt` is not an edge, because receipts never sync. The strict shapes keep their edges: a snapshot's `parents` and root entries, an event's parents and states, and a module-state's content, of which only a target's `attribution` is optional.
 
 ## s3
 
-`ObjectStore` is the bucket client. It signs requests with the access key and secret it is given, over plain HTTP to the endpoint it is given, with a 10 second timeout. `put_if_absent` writes an object with `If-None-Match: *` and treats a precondition answer (409 or 412) as `Exists`, so a client that repeats a write after a crash gets the same answer as the first time; any other failure is `unavailable`. `get` returns the bytes or nothing. `object_key` is `objects/<project>/<sha256>`.
+`ObjectStore` is the bucket client. It signs requests with the access key and secret it is given, over plain HTTP to the endpoint it is given, with a 10 second timeout. `put_if_absent` writes with `If-None-Match: *` and treats a precondition answer (409 or 412) as `Exists`; any other failure is `unavailable`. `get` returns the bytes or nothing. `delete` removes an object and treats an absent one as removed. `object_key` is `objects/<project>/<sha256>`.
 
 ## db
 
-`Db` owns a small pool of Postgres connections: at most 24, a 2 second wait for a free one and a 2 second connect timeout. Every connection is opened with a statement timeout of 2.5 seconds (`STATEMENT_TIMEOUT`, a session option sent at startup, so it also bounds a wait on a row lock), with TCP keepalive (the first probe after 10 seconds idle, then every 5 seconds, giving up after 3) and with a TCP user timeout of 5 seconds, so a connection whose peer vanished fails instead of hanging. The 2.5 seconds sit above the slowest legitimate statement seen (a whole CAS is about 30 ms at the 95th percentile, and 16 writers queued on one project wait about half a second) and below the 3 second request timeout of the rig's clients, so a stuck request is answered `unavailable` before its caller gives up. A connection is validated at checkout: an idle one that has closed is dropped, and one that does not answer an empty query within 250 ms is dropped together with every other idle connection, so after a database restart or a silent peer the next request connects afresh and does not fail. `migrate` creates the schema if it is absent under an advisory lock, retrying for up to 30 seconds while the database comes up. The tables are `projects` (with the project-wide version counter), `tokens`, `objects`, `edges`, `closed`, `decisions`, `refs`, `events`, `move_decisions` and `audit`. A trigger refuses every update, delete and truncate of `audit`.
+`Db` owns a small pool of Postgres connections for the service role and can open an administrative connection for migrations and operator commands. The pool is at most 24 connections, with a 2 second wait for a free one and a 2 second connect timeout; every connection has a statement timeout of 2.5 seconds (`STATEMENT_TIMEOUT`), TCP keepalive (first probe after 10 seconds idle, then every 5, giving up after 3) and a TCP user timeout of 5 seconds. A connection is validated at checkout: a closed one is dropped, and one that does not answer an empty query within 250 ms is dropped with every other idle connection, so after a database restart or a silent peer the next request connects afresh.
 
-The queries here are the single-statement ones. `missing` answers which of the asked names are not indexed, in request order. `index_object` writes the object, its edges and its decision row in one transaction and reports whether the object was new. `get_ref` and `list_refs` read refs, `list_refs` in one repeatable-read transaction together with the project counter. `events` returns a page of up to `limit` events after a version and whether more exist. `record_ingress` writes an `ingress.refused` audit row for a refusal that the ingress counter of SC-11 (i) counts. A database failure of any kind, including a statement that exceeds the timeout, is reported as `unavailable` with a retry hint and is logged to standard error.
+The schema is the versioned SQL files under `migrations/`, applied at start in order under a transaction advisory lock and recorded in `schema_migrations`, retrying for up to 30 seconds while the database comes up. Every table that holds tenant data (`orgs`, `projects`, `members`, `grants`, `objects`, `edges`, `closed`, `decisions`, `decision_uploads`, `prompt_refs`, `refs`, `events`, `move_decisions`, `policies`, `audit`) has row-level security enabled and forced, and its one tenant policy compares `org` with the transaction setting `app.org`. Two narrow read policies let a lookup find a grant by the hash it presents (`app.token_hash`) and a member's own memberships (`app.principal`). The administrative role has its own permissive policy. The service role is never a superuser, never has `BYPASSRLS`, owns no table, is not a member of the owner, has no update, delete or truncate right on `audit` and cannot change `schema_migrations`; the service refuses to start if its role could bypass row-level security. A trigger refuses every update, delete and truncate of `audit` for every role, with one exception: an erasure may replace `actor`, `before` and `after` and nothing else.
 
-## cas
+With both URLs set the service logs in as the role named in the service URL, which migrate creates with that password. With only one URL, the one for development and the contention rig, the service switches each pooled connection to the restricted role `napl_sync_service` with `SET ROLE`. `check_migrated` only verifies that the schema is at the latest version and that the role is safe.
 
-`cas` moves one ref in one transaction and is the heart of the service. It first takes a row lock on the project, so the moves of a project are serialized and the project version counter is gap-free. It then evaluates, in this order and with the first failure winning: presence, promised rules, the kind of `next`, the draft rule, the stale check, the fast-forward rule, and last the write.
-
-Presence walks the objects reachable from `next` through edges that are not promisable, stopping at any object already known to be complete (the `closed` table), and requires every object found and every hash in `closure[]` and `decisions[]` to be stored; otherwise `closure-missing` lists them. Every hash in `decisions[]` must be a decision object, else `decision-invalid`. A promised hash is refused as `promised-invalid` if it is `next` or if the walk reached it through a non-promisable edge, and then as `promised-uploaded` if it is stored. A branch must point at a snapshot and a proposal ref at a proposal, else `kind-mismatch`. A proposal reached by the walk, or a proposal named by a `proposals/*` move, must be named by an approved decision in the project's decision index, and a `proposals/*` move must also list such a decision in `decisions[]`, else `draft-not-syncable` names the proposals. A move that names no value to move to and none to move from is `usage`. An `expected` that is not the current value is `cas-conflict` with reason `stale-expected`. On `branches/*` without `reset`, `next` must strictly descend from `expected` through snapshot parents (an absent branch may be created); otherwise `cas-conflict` with reason `non-fast-forward`. Both refusals carry the hosted value and its version and change nothing.
-
-The write takes the next project version, sets the ref, appends one event, appends one audit row (`ref.cas`, or `ref.reset` for an audited reset), records the decisions the move relied on and marks the walked objects complete, all in the same transaction, so a failing audit insert rolls the whole move back and the move is answered `unavailable`. A `reset` skips only the fast-forward rule and may delete.
+A database failure of any kind, including a statement that exceeds the timeout, is `unavailable` with a retry hint and is logged to standard error.
 
 ## auth
 
-`Auth` resolves who is calling and which project they may touch. In `open` mode, which exists for the contention rig and is never the default, every request is allowed, the project is created on first use under the organisation `open`, and the actor is `anonymous`. In `token` mode a bearer token is hashed with SHA-256 and looked up in `tokens`; a missing or unknown token is `unauthenticated`, and a token for another project is `project-absent`, never a refusal that would reveal the project exists. `mint_token` returns 32 random bytes as hex and `token_hash` the SHA-256 of a token; only the hash is stored.
+`caller` resolves who is calling a project route and with which role. In `open` mode, which exists for the contention rig and is never the default, every request is an owner of an org named `open`, the project is created on first use and the actor is `anonymous`. In `token` mode a bearer token is hashed with SHA-256 and looked up first as a project grant and then as a signed-in session. A grant names one project and one role, and its actor is `token:<first 8 hex of the hash>`. A session's role is the principal's membership of the project. A missing or unknown or expired token is `unauthenticated`. A grant for another project, and a session with no membership, are `project-absent`, never a refusal that would reveal the project exists. Roles are `owner`, `contributor`, `reviewer` and `ci`: only an owner manages members, grants and policy; a reviewer reads and uploads decisions only and moves no ref. Principals are `[A-Za-z0-9._@-]` up to 128 characters.
+
+## device
+
+The C20-v1 device flow. A device code is 32 random bytes and a user code is `XXXX-XXXX` over `BCDFGHJKLMNPQRSTVWXZ`; both live 600 seconds. A poll of `/v1/auth/token` answers `authorization-pending` until the code is approved, `slow-down` when it comes within 5 seconds of the previous one, `expired-token` for an unknown, used or expired code and `access-denied` if the approving principal no longer exists. An approved code is redeemed once for an access token (1 hour) and a refresh token (30 days) of one chain. A refresh issues a new pair and marks the old refresh token used; using it again is `unauthenticated` and revokes every token of the chain. Revoking ends the chain of the calling session, or the calling grant. A user code is approved only by a signed-in session or by the operator command. A session that fails 5 approvals within 10 minutes is refused with 429 `slow-down`. Only SHA-256 hashes of device codes, user codes, access tokens, refresh tokens and grants are stored.
+
+## tenancy
+
+`POST /v1/p/{project}/tokens` `{role, expiresIn?}` mints a project grant and returns it once. `GET members` lists them; `PUT members/{principal}` `{role}` adds a member or changes a role, `DELETE members/{principal}` removes one, and neither leaves a project without an owner who has not been erased (`last-owner`). `GET policy` returns `{policy, protectedRefs, retentionDays}`, the defaults when none is set. `PUT policy` replaces it (the audited `policy.set`): `policy` is the I-10 document, `protectedRefs` is a list of `branches/` patterns where a trailing `*` matches any suffix (default `branches/*`) and `retentionDays` is 1 to 3650. Every one of these changes writes an audit row in the same transaction.
+
+## policy
+
+The I-10 parser refuses an unknown field, a wrong type or an out-of-range value and names the first offender. Hosted enforces `mode` and `approvers`: when `mode` is `review` and either `minApprovals` is above 1 or an approver other than `author` is listed, a ref that matches `protectedRefs` moves only when at least `minApprovals` distinct principals hold an `approved` proposal decision, listed in `decisions[]`, and each matches an approver. The counted principal is the authenticated uploader of the decision object, never the name inside it. The authors are the caller and the first uploader of `next`; `author` matches them, and `role:<role>` and `principal:<id>` never do. Under the default `["author"]` nothing is enforced, because a presence check is no boundary. A reset of an enforced ref needs the owner role.
+
+## cas
+
+`cas` moves one ref in one transaction and is the heart of the service. It first takes a row lock on the project, so the moves of a project are serialized and the project version counter is gap-free. It then evaluates, in this order and with the first failure winning: presence, promised rules, the kind of `next`, the draft rule, the stale check, the fast-forward rule, the policy, and last the write.
+
+Presence walks the objects reachable from `next` through required edges, stopping at any object already known to be complete (the `closed` table), and requires every object found and every hash in `closure[]` and `decisions[]` to be stored; otherwise `closure-missing` lists them. Every hash in `decisions[]` must be a decision object, else `decision-invalid`. A promised hash is refused as `promised-invalid` if it is `next` or if the walk reached it, and then, unless the project's policy sets `rawSync`, as `promised-uploaded` if it is stored. A branch must point at a snapshot and a proposal ref at a proposal, else `kind-mismatch`. A proposal reached by the walk, or named by a `proposals/*` move, must be named by an approved decision in the project's decision index, and a `proposals/*` move must also list such a decision in `decisions[]`, else `draft-not-syncable`. A move with no value to move to and none to move from is `usage`. An `expected` that is not the current value is `cas-conflict` with reason `stale-expected`. On `branches/*` without `reset`, `next` must strictly descend from `expected`: through snapshot `parents`, or for a compiled store through the event graph, where the event of `expected` must be a proper ancestor of the event of `next`; otherwise `cas-conflict` with reason `non-fast-forward`. Refusals change nothing.
+
+The write takes the next project version, sets the ref, appends one event and one audit row (`ref.cas`, or `ref.reset` for an audited reset), records the decisions the move relied on and marks the walked objects complete, all in the same transaction, so a failing audit insert rolls the whole move back.
 
 ## server
 
-`router` is one fallback handler that parses `/v1/p/{project}/...` itself, because ref names contain slashes and the compare-and-swap route ends in `:cas`. It reads or mints the request id (an `x-request-id` outside the allowed form is replaced by a minted `srv-<ulid>`, not refused), authenticates, routes, and answers JSON with `v` set to 1 and the request id echoed, or the object bytes for a pull. A body that is not a JSON object, has an unknown field, a bad hash or a bad query parameter is `usage`; a request `v` other than 1 is `unsupported-version`. On a compare-and-swap the body is judged before the ref name, as I-09 section 5.2 orders it, so a request wrong in both places is answered with the body's error; the ref grammar, `conflicts/*` and `reset` are checked after it.
+`router` is one fallback handler. It serves `GET /healthz` (the process is up), `GET /readyz` (the database and the bucket answer), the routes under `/v1/auth` and everything under `/v1/p/{project}`. It reads or mints the request id (an `x-request-id` outside the allowed form is replaced by a minted `srv-<ulid>`), authenticates, routes and answers JSON with the request id echoed, or the object bytes for a pull. A body that is not a JSON object, has an unknown field, a bad hash or a bad query parameter is `usage`; a request `v` other than 1 is `unsupported-version`. On a compare-and-swap the role is judged first, then the body before the ref name, as I-09 section 5.2 orders it.
 
-The routes are `POST objects:missing`, `PUT objects/{sha256}` (201 `created` or 200 `exists`), `GET objects/{sha256}` (404 `object-absent` for anything not indexed, which includes every promised object), `GET refs`, `GET refs/{ref}` (a never-set ref answers `value: null` at version 0), `POST refs/{ref}:cas` and `GET events`. A client move on `conflicts/*` is `ref-server-owned` and `reset` outside `branches/*` is `reset-not-allowed`. An object PUT that is a proposal with no approved decision is refused as `draft-not-syncable`, nothing is stored and the refusal is counted. An already stored object is answered `exists` without a write. `GET events` answers at once when an event newer than `after` exists, otherwise it polls every 100 milliseconds until `wait` seconds have passed and answers an empty page.
+The wire routes are `POST objects:missing`, `PUT objects/{sha256}` (201 `created` or 200 `exists`), `GET objects/{sha256}` (404 `object-absent` for anything not indexed, which includes every promised object), `GET refs`, `GET refs/{ref}` (a never-set ref answers `value: null` at version 0), `POST refs/{ref}:cas` and `GET events`. A client move on `conflicts/*` is `ref-server-owned` and `reset` outside `branches/*` is `reset-not-allowed`. An object PUT of a proposal with no approved decision is `draft-not-syncable`, nothing is stored and the refusal is counted as an `ingress.refused` row. Every upload of a decision records its uploader and an audit `decision` row. A reviewer may upload only decisions. `GET events` answers at once when an event newer than `after` exists, otherwise it polls every 100 milliseconds until `wait` seconds have passed.
+
+Each request writes one JSON line to standard output with the time, request id, method, route template, project, status, outcome and duration. It never holds a body, a token, a principal or a ref value.
+
+## query
+
+`GET /v1/p/{project}/q?ref=&expr=` (I-14) answers what `napl q <expr>` answers for the closure of a branch (`ref` defaults to `branches/main`; a branch never set answers as an empty store). It fetches the closure from the bucket, leaving transitions' own references behind, and writes it as a throwaway workspace: the loose store, `HEAD`, the generated files, each module's prompt at `<crate directory>/<module>.napl` (the crate directory is where the module's files were installed, and a directory whose underscored name is the module names the file) and an empty manifest per crate, so no manifest diagnostic is invented. A code blob that was promised is replaced by a placeholder, and the trees, module-states and snapshot that lead to it are rewritten; the answer is mapped back to the real hashes, each promised file in `modules[].files` reads as `{path, promised}` and each section file carries `promised`. Every path from the store, including every file an attribution record claims, is checked to stay inside the workspace, else the query is refused.
+
+The evaluation runs in a child process of the service, `napl-sync-api evaluate`, which builds the document with `napl`'s own code and evaluates the expression with `napl q`'s own evaluator, so the clock, environment and input builtins are refused exactly as locally. The child has an empty environment, a memory limit and a processor limit, and is killed after the timeout (default 30 seconds) or past 16 MiB of output: `resource-limit`. A refused expression is `query-error` with `exitCode`. At most 4 evaluations run at once.
+
+## merge
+
+An in-process queue worker (C-21) previews after every client ref move, and never writes a `branches/*` ref. The target is `branches/main`, else `branches/master`. For every other branch whose head diverged from the target's through the event graph, it merges the two against their merge base with `napl-store`'s merge. For every approved proposal ref it reports the sentences and sections the proposal edits that the target's prompt no longer holds. Conflicts become a canonical JSON blob (the source and target refs and values, and the conflicts) at `conflicts/<first 32 hex of the source ref's sha256>`, moved and audited like any ref with the actor `merge-worker`; a conflict that is gone removes its ref.
+
+## maintenance
+
+The operator work (C-23). `provision` creates an org and a project, optionally makes a principal its owner, and prints an owner grant. `erase` replaces a principal in one transaction: in every member, grant, upload, decision, ref, policy and audit row by `erased:<random id>` (a policy approver becomes `principal:erased-<id>`), deletes its prompt references, sessions, refresh tokens, device codes and principal row, and writes an `erase` audit row per affected project that names only the tombstone. Objects mirrored from git are not rewritten. `gc` marks objects that no ref, decision or move reaches, along every edge and keeping past snapshots whose event is reached, clears the completeness mark of every unreachable object, deletes objects unreachable for more than 30 days (`--older-than-days`) from the bucket and the index, sweeps expired sessions, refresh tokens, device codes, grants and old approval failures, and deletes prompt references older than the project's retention (default 90 days).
 
 ## main
 
-The binary `napl-sync-api`. It reads `SYNC_CAS_DATABASE_URL`, `SYNC_CAS_S3_ENDPOINT`, `SYNC_CAS_S3_BUCKET`, `SYNC_CAS_S3_ACCESS_KEY` and `SYNC_CAS_S3_SECRET_KEY`. Exit code 2 is a usage or configuration error: it prints the reason, then the usage lines, to standard error.
+The binary `napl-sync-api`. It reads `SYNC_CAS_DATABASE_URL` (the service login), `SYNC_CAS_ADMIN_DATABASE_URL` (the database owner, optional) and `SYNC_CAS_S3_ENDPOINT`, `SYNC_CAS_S3_BUCKET`, `SYNC_CAS_S3_ACCESS_KEY` and `SYNC_CAS_S3_SECRET_KEY`. Exit code 2 is a usage or configuration error: it prints the reason, then the usage lines, to standard error.
 
-- `napl-sync-api serve --listen <addr> --auth open|token` migrates the schema and serves until interrupted. The default address is `127.0.0.1:8787` and the default auth mode is `token`.
-- `napl-sync-api provision --project <id> --org <org>` creates the project if needed, prints a new bearer token for it on standard output and stores only its hash.
+- `serve [--listen <addr>] [--auth open|token] [--public-url <url>] [--q-timeout <seconds>] [--no-migrate]` migrates the schema, unless `--no-migrate`, and serves until interrupted. The defaults are `127.0.0.1:8787` and `token`.
+- `migrate` applies the migrations and creates the service role.
+- `provision --project <id> --org <org> [--owner <principal>]`, `approve <userCode> --principal <id>`, `erase --principal <id>` and `gc [--older-than-days <n>]` are the operator commands.
 
-## Not built in this prototype
+## deploy
 
-The roles and the `forbidden` refusal (C-20), the protected-ref policy and `policy-unsatisfied` (C-19, R-08.5), the server-side secret rescan and `secret-detected` (C-11), TLS, raw sync, the conflict predictions that write `conflicts/*` (C-21), the decision index rows of withdrawn or superseded decisions, erasure, and any HTTP read route for the audit log. The service listens on plain HTTP and expects an edge to terminate TLS.
+`deploy/` holds a Dockerfile, a compose file with Postgres, MinIO, a one-shot migration, the service (service login only) and an operator profile, and a README. Nothing in it needs a cloud account or publishes anything.
+
+## Not built
+
+The server-side secret rescan and `secret-detected` (C-11), TLS (an edge terminates it), a golden OpenAPI document for I-14, decision index rows of withdrawn or superseded decisions, binding an approval to the snapshot it lands, a CI-recorded `pr-review` decision counting for someone other than its uploader, audit export, any HTTP read route for the audit log and the web read surface (C-22).
 
 ## Tests
 
@@ -163,7 +202,55 @@ expect: { status: 503, outcome: unavailable, seconds_between: [2.5, 4.5], ref_va
 :::
 
 ::: test
-name: a build without the proto feature compiles no sync code
-given: { build: default, package: napl-sync-api }
-expect: { library_is_empty: true, binary_built: false }
+name: a device code is pending, then slows a fast poller, then issues tokens once
+given: { polls: [before-approval, immediately-again, after-approval, again] }
+expect: { outcomes: [authorization-pending, slow-down, tokens, expired-token] }
+:::
+
+::: test
+name: a refresh token works once and its reuse revokes the chain
+given: { refresh: [token, same-token] }
+expect: { first: 200, second: 401, chain_access_tokens: revoked }
+:::
+
+::: test
+name: the sixth wrong user code within ten minutes is rate limited and no secret is stored in clear
+given: { wrong_guesses: 6 }
+expect: { sixth: 429, stored: hashes-only }
+:::
+
+::: test
+name: a token of one org reads nothing of another and row level security hides it from the service role
+given: { orgs: 2, attempts: every-route }
+expect: { api: 404-project-absent, sql_rows: 0, set_role_and_alter_table: refused }
+:::
+
+::: test
+name: a protected ref needs an approval by someone other than the author
+given: { approvers: [role:reviewer], decisions: [none, authors-own, authors-own-claiming-a-reviewer, reviewers] }
+expect: { outcomes: [policy-unsatisfied, policy-unsatisfied, policy-unsatisfied, moved] }
+:::
+
+::: test
+name: hosted q is byte identical to napl q on the same store and marks promised code
+given: { exprs: [identity, names, history, pending], code_blobs: [uploaded, promised] }
+expect: { uploaded: identical, promised: identical-apart-from-promised-markers }
+:::
+
+::: test
+name: an expression that cannot finish or floods the output is refused
+given: { expr: [recursion, unbounded-output, env] }
+expect: { outcomes: [resource-limit, resource-limit, query-error] }
+:::
+
+::: test
+name: a diverged branch and a stale approved proposal each get a conflict ref and no branch moves
+given: { main: one-sentence-edit, feature: the-same-sentence-edit, proposal: the-same-sentence-edit }
+expect: { conflict_refs: 2, branches_moved_by_worker: 0 }
+:::
+
+::: test
+name: erasure leaves no trace of the principal outside tombstones and gc drops unreachable objects
+given: { principal: erased, gc: [default-grace, zero-grace] }
+expect: { principal_in_any_column: false, deleted: [0, unreachable] }
 :::

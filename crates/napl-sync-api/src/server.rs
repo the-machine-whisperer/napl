@@ -1,43 +1,71 @@
-#![cfg(feature = "proto")]
-
-use crate::auth::{project_name_ok, Auth, Principal};
+use crate::auth::{caller, project_name_ok, AuthMode, Caller, OpenProjects, Role};
 use crate::cas::{cas, CasContext, CasRequest};
-use crate::db::Db;
-use crate::envelope::inspect;
+use crate::db::{db_err, scoped, set, Db, EventRow};
+use crate::envelope::{inspect, Inspected};
+use crate::merge::MergeQueue;
+use crate::query::QueryConfig;
 use crate::refname::{parse_ref, RefKind};
 use crate::s3::{ObjectStore, Stored};
 use crate::wire::{
-    draft_not_syncable, is_hash, is_request_id, object_absent, project_absent, ref_name_invalid, ref_server_owned,
-    reset_not_allowed, resource_limit, unsupported_version, usage, SyncError, EVENT_LIMIT_MAX, MAX_NAMES,
-    MAX_OBJECT_BYTES, REASON_MAX, WAIT_DEFAULT_SECONDS, WAIT_MAX_SECONDS,
+    draft_not_syncable, forbidden, is_hash, is_request_id, object_absent, project_absent,
+    ref_name_invalid, ref_server_owned, reset_not_allowed, resource_limit, unauthenticated,
+    unsupported_version, usage, SyncError, EVENT_LIMIT_MAX, MAX_NAMES, MAX_OBJECT_BYTES,
+    REASON_MAX, WAIT_DEFAULT_SECONDS, WAIT_MAX_SECONDS,
 };
+use crate::{device, query, tenancy};
 use axum::body::{to_bytes, Body};
-use axum::extract::{Request, State};
-use axum::http::{HeaderMap, HeaderValue, Method, Response, StatusCode};
+use axum::extract::{Query, Request, State};
+use axum::http::{HeaderMap, HeaderValue, Method, Response, StatusCode, Uri};
 use axum::Router;
 use serde_json::{json, Map, Value};
+use std::io::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::sync::Semaphore;
 
 const JSON_BODY_LIMIT: usize = 4 * 1024 * 1024;
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const CAS_MEMBERS: [&str; 8] = ["v", "expected", "next", "closure", "promised", "decisions", "reason", "reset"];
+const CAS_MEMBERS: [&str; 8] = [
+    "v",
+    "expected",
+    "next",
+    "closure",
+    "promised",
+    "decisions",
+    "reason",
+    "reset",
+];
+const QUERY_SLOTS: usize = 4;
+const HEALTH_PROJECT: &str = "_health";
+
+pub struct Settings {
+    pub mode: AuthMode,
+    pub public_url: String,
+    pub query: QueryConfig,
+}
 
 pub struct App {
     pub db: Db,
     pub store: ObjectStore,
-    pub auth: Auth,
+    pub settings: Settings,
+    pub merges: MergeQueue,
+    pub query_slots: Semaphore,
+    open_projects: OpenProjects,
     minted: AtomicU64,
 }
 
 impl App {
-    pub fn new(db: Db, store: ObjectStore, auth: Auth) -> App {
+    pub fn new(db: Db, store: ObjectStore, settings: Settings) -> App {
+        let merges = MergeQueue::start(db.clone(), store.clone());
         App {
             db,
             store,
-            auth,
+            settings,
+            merges,
+            query_slots: Semaphore::new(QUERY_SLOTS),
+            open_projects: OpenProjects::default(),
             minted: AtomicU64::new(0),
         }
     }
@@ -64,7 +92,16 @@ impl App {
     }
 }
 
-enum Route {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Route {
+    Health,
+    Ready,
+    Device,
+    DeviceToken,
+    Refresh,
+    Revoke,
+    Approve,
+    Me,
     Missing,
     ObjectPut(String),
     ObjectGet(String),
@@ -72,6 +109,78 @@ enum Route {
     RefGet(String),
     RefCas(String),
     Events,
+    Tokens,
+    Members,
+    Member(String),
+    Policy,
+    PolicySet,
+    MemberRemove(String),
+    Query,
+}
+
+impl Route {
+    fn template(&self) -> &'static str {
+        match self {
+            Route::Health => "/healthz",
+            Route::Ready => "/readyz",
+            Route::Device => "/v1/auth/device",
+            Route::DeviceToken => "/v1/auth/token",
+            Route::Refresh => "/v1/auth/refresh",
+            Route::Revoke => "/v1/auth/revoke",
+            Route::Approve => "/v1/auth/device/approve",
+            Route::Me => "/v1/auth/me",
+            Route::Missing => "/v1/p/{project}/objects:missing",
+            Route::ObjectPut(_) | Route::ObjectGet(_) => "/v1/p/{project}/objects/{sha256}",
+            Route::Refs => "/v1/p/{project}/refs",
+            Route::RefGet(_) => "/v1/p/{project}/refs/{ref}",
+            Route::RefCas(_) => "/v1/p/{project}/refs/{ref}:cas",
+            Route::Events => "/v1/p/{project}/events",
+            Route::Tokens => "/v1/p/{project}/tokens",
+            Route::Members => "/v1/p/{project}/members",
+            Route::Member(_) | Route::MemberRemove(_) => "/v1/p/{project}/members/{principal}",
+            Route::Policy | Route::PolicySet => "/v1/p/{project}/policy",
+            Route::Query => "/v1/p/{project}/q",
+        }
+    }
+}
+
+fn parse_global_route(method: &Method, path: &str) -> Option<Route> {
+    let route = match (method, path) {
+        (&Method::GET, "/healthz") => Route::Health,
+        (&Method::GET, "/readyz") => Route::Ready,
+        (&Method::POST, "/v1/auth/device") => Route::Device,
+        (&Method::POST, "/v1/auth/token") => Route::DeviceToken,
+        (&Method::POST, "/v1/auth/refresh") => Route::Refresh,
+        (&Method::POST, "/v1/auth/revoke") => Route::Revoke,
+        (&Method::POST, "/v1/auth/device/approve") => Route::Approve,
+        (&Method::GET, "/v1/auth/me") => Route::Me,
+        _ => return None,
+    };
+    Some(route)
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let decoded = (bytes[index] == b'%')
+            .then(|| bytes.get(index + 1..index + 3))
+            .flatten()
+            .and_then(|pair| std::str::from_utf8(pair).ok())
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        match decoded {
+            Some(byte) => {
+                out.push(byte);
+                index += 3;
+            }
+            None => {
+                out.push(bytes[index]);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn parse_route(method: &Method, rest: &str) -> Option<Route> {
@@ -94,12 +203,28 @@ fn parse_route(method: &Method, rest: &str) -> Option<Route> {
         }
         return (method == Method::GET).then(|| Route::RefGet(name.to_string()));
     }
-    (rest == "events" && method == Method::GET).then_some(Route::Events)
+    if let Some(principal) = rest.strip_prefix("members/") {
+        return match *method {
+            Method::PUT => Some(Route::Member(percent_decode(principal))),
+            Method::DELETE => Some(Route::MemberRemove(percent_decode(principal))),
+            _ => None,
+        };
+    }
+    match (method, rest) {
+        (&Method::GET, "events") => Some(Route::Events),
+        (&Method::POST, "tokens") => Some(Route::Tokens),
+        (&Method::GET, "members") => Some(Route::Members),
+        (&Method::GET, "policy") => Some(Route::Policy),
+        (&Method::PUT, "policy") => Some(Route::PolicySet),
+        (&Method::GET, "q") => Some(Route::Query),
+        _ => None,
+    }
 }
 
 fn json_response(status: u16, body: &Value, request_id: &str) -> Response<Body> {
     let mut response = Response::new(Body::from(body.to_string()));
-    *response.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    *response.status_mut() =
+        StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let headers = response.headers_mut();
     headers.insert("content-type", HeaderValue::from_static("application/json"));
     if let Ok(value) = HeaderValue::from_str(request_id) {
@@ -108,12 +233,21 @@ fn json_response(status: u16, body: &Value, request_id: &str) -> Response<Body> 
     response
 }
 
-fn bytes_response(bytes: Vec<u8>, request_id: &str) -> Response<Body> {
+fn bytes_response(content: &'static str, bytes: Vec<u8>, request_id: &str) -> Response<Body> {
     let mut response = Response::new(Body::from(bytes));
     let headers = response.headers_mut();
-    headers.insert("content-type", HeaderValue::from_static("application/octet-stream"));
+    headers.insert("content-type", HeaderValue::from_static(content));
     if let Ok(value) = HeaderValue::from_str(request_id) {
         headers.insert("x-request-id", value);
+    }
+    response
+}
+
+fn empty_response(request_id: &str) -> Response<Body> {
+    let mut response = Response::new(Body::empty());
+    *response.status_mut() = StatusCode::NO_CONTENT;
+    if let Ok(value) = HeaderValue::from_str(request_id) {
+        response.headers_mut().insert("x-request-id", value);
     }
     response
 }
@@ -121,7 +255,9 @@ fn bytes_response(bytes: Vec<u8>, request_id: &str) -> Response<Body> {
 fn error_response(error: &SyncError, request_id: &str) -> Response<Body> {
     let mut response = json_response(error.status, &error.body(), request_id);
     if let Some(seconds) = error.extra.get("retryAfterSeconds").and_then(Value::as_u64) {
-        response.headers_mut().insert("retry-after", HeaderValue::from(seconds));
+        response
+            .headers_mut()
+            .insert("retry-after", HeaderValue::from(seconds));
     }
     response
 }
@@ -164,7 +300,11 @@ fn nullable_hash(object: &Map<String, Value>, field: &str) -> Result<Option<Stri
     }
 }
 
-fn hash_list(object: &Map<String, Value>, field: &str, required: bool) -> Result<Vec<String>, SyncError> {
+fn hash_list(
+    object: &Map<String, Value>,
+    field: &str,
+    required: bool,
+) -> Result<Vec<String>, SyncError> {
     match object.get(field) {
         None if required => Err(usage(format!("`{field}` is required"))),
         None => Ok(Vec::new()),
@@ -219,14 +359,20 @@ fn parse_events_query(query: Option<&str>) -> Result<EventsQuery, SyncError> {
         wait: WAIT_DEFAULT_SECONDS,
         limit: EVENT_LIMIT_MAX,
     };
-    for pair in query.unwrap_or("").split('&').filter(|pair| !pair.is_empty()) {
+    for pair in query
+        .unwrap_or("")
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+    {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
         let number: i64 = value
             .parse()
             .map_err(|_| usage(format!("query parameter `{key}` is not an integer")))?;
         match key {
             "after" if number >= 0 => parsed.after = number,
-            "wait" if (0..=WAIT_MAX_SECONDS as i64).contains(&number) => parsed.wait = number as u64,
+            "wait" if (0..=WAIT_MAX_SECONDS as i64).contains(&number) => {
+                parsed.wait = number as u64
+            }
             "limit" if (1..=EVENT_LIMIT_MAX).contains(&number) => parsed.limit = number,
             _ => return Err(usage(format!("bad query parameter `{key}={value}`"))),
         }
@@ -241,15 +387,204 @@ async fn read_body(body: Body, limit: usize) -> Result<Vec<u8>, SyncError> {
     }
 }
 
-async fn objects_missing(app: &App, project: &str, body: Body) -> Result<(u16, Value), SyncError> {
+async fn objects_missing(
+    app: &App,
+    who: &Caller,
+    project: &str,
+    body: Body,
+) -> Result<(u16, Value), SyncError> {
     let names = parse_missing(&read_body(body, JSON_BODY_LIMIT).await?)?;
-    let missing = app.db.missing(project, &names).await?;
+    let mut conn = app.db.conn().await?;
+    let tx = scoped(&mut conn, &who.org).await?;
+    let rows = tx
+        .query(
+            "select hash from objects where project = $1 and hash = any($2)",
+            &[&project, &names],
+        )
+        .await
+        .map_err(db_err)?;
+    tx.commit().await.map_err(db_err)?;
+    let stored: std::collections::HashSet<String> = rows.iter().map(|row| row.get(0)).collect();
+    let missing: Vec<&String> = names
+        .iter()
+        .filter(|name| !stored.contains(*name))
+        .collect();
     Ok((200, json!({"v": 1, "missing": missing})))
+}
+
+async fn record_ingress(
+    app: &App,
+    who: &Caller,
+    project: &str,
+    reason: &str,
+    names: &[String],
+    request_id: &str,
+) -> Result<(), SyncError> {
+    let mut conn = app.db.conn().await?;
+    let tx = scoped(&mut conn, &who.org).await?;
+    let target = format!(
+        "{reason}:{}",
+        names.first().map(String::as_str).unwrap_or("")
+    );
+    tx.execute(
+        "insert into audit (org, project, actor, action, target, request_id) \
+         values ($1, $2, 'server', 'ingress.refused', $3, $4)",
+        &[&who.org, &project, &target, &request_id],
+    )
+    .await
+    .map_err(db_err)?;
+    tx.commit().await.map_err(db_err)
+}
+
+struct Upload<'a> {
+    project: &'a str,
+    name: &'a str,
+    inspected: &'a Inspected,
+    size: usize,
+    request_id: &'a str,
+}
+
+async fn record_decision(
+    tx: &tokio_postgres::Transaction<'_>,
+    who: &Caller,
+    upload: &Upload<'_>,
+) -> Result<(), SyncError> {
+    let Some(decision) = &upload.inspected.decision else {
+        return Ok(());
+    };
+    let added = tx
+        .execute(
+            "insert into decision_uploads (org, project, hash, principal) values ($1, $2, $3, $4) \
+             on conflict do nothing",
+            &[&who.org, &upload.project, &upload.name, &who.actor],
+        )
+        .await
+        .map_err(db_err)?;
+    if added == 0 {
+        return Ok(());
+    }
+    let target = format!("{}:{}", decision.subject_kind, decision.subject_id);
+    tx.execute(
+        "insert into audit (org, project, actor, action, target, after, request_id) \
+         values ($1, $2, $3, 'decision', $4, $5, $6)",
+        &[
+            &who.org,
+            &upload.project,
+            &who.actor,
+            &target,
+            &upload.name,
+            &upload.request_id,
+        ],
+    )
+    .await
+    .map_err(db_err)?;
+    Ok(())
+}
+
+async fn existing_object(app: &App, who: &Caller, upload: &Upload<'_>) -> Result<bool, SyncError> {
+    let mut conn = app.db.conn().await?;
+    let tx = scoped(&mut conn, &who.org).await?;
+    let found = tx
+        .execute(
+            "update objects set unreachable_since = null where project = $1 and hash = $2",
+            &[&upload.project, &upload.name],
+        )
+        .await
+        .map_err(db_err)?;
+    if found == 1 {
+        record_decision(&tx, who, upload).await?;
+    }
+    tx.commit().await.map_err(db_err)?;
+    Ok(found == 1)
+}
+
+async fn proposal_approved(
+    app: &App,
+    who: &Caller,
+    project: &str,
+    name: &str,
+) -> Result<bool, SyncError> {
+    let mut conn = app.db.conn().await?;
+    let tx = scoped(&mut conn, &who.org).await?;
+    let row = tx
+        .query_opt(
+            "select 1 from decisions where project = $1 and subject_kind = 'proposal' \
+             and outcome = 'approved' and subject_id = $2 limit 1",
+            &[&project, &name],
+        )
+        .await
+        .map_err(db_err)?;
+    tx.commit().await.map_err(db_err)?;
+    Ok(row.is_some())
+}
+
+async fn index_object(app: &App, who: &Caller, upload: &Upload<'_>) -> Result<bool, SyncError> {
+    let mut conn = app.db.conn().await?;
+    let tx = scoped(&mut conn, &who.org).await?;
+    let size = i32::try_from(upload.size).unwrap_or(i32::MAX);
+    let (project, name, inspected) = (upload.project, upload.name, upload.inspected);
+    let created = tx
+        .execute(
+            "insert into objects (org, project, hash, kind, size, uploaded_by) values ($1, $2, $3, $4, $5, $6) \
+             on conflict do nothing",
+            &[&who.org, &project, &name, &inspected.kind.as_wire(), &size, &who.actor],
+        )
+        .await
+        .map_err(db_err)?
+        == 1;
+    for edge in &inspected.edges {
+        tx.execute(
+            "insert into edges (org, project, src, dst, role, promisable) values ($1, $2, $3, $4, $5, $6) \
+             on conflict do nothing",
+            &[&who.org, &project, &name, &edge.dst, &edge.role, &edge.promisable],
+        )
+        .await
+        .map_err(db_err)?;
+    }
+    if let Some(decision) = &inspected.decision {
+        tx.execute(
+            "insert into decisions (org, project, hash, subject_kind, subject_id, outcome, declared_principal) \
+             values ($1, $2, $3, $4, $5, $6, $7) on conflict do nothing",
+            &[
+                &who.org,
+                &project,
+                &name,
+                &decision.subject_kind,
+                &decision.subject_id,
+                &decision.outcome,
+                &decision.declared_principal,
+            ],
+        )
+        .await
+        .map_err(db_err)?;
+    }
+    for reference in &inspected.prompt_refs {
+        tx.execute(
+            "insert into prompt_refs (org, project, proposal, ref_id, hmac, harness, session, excerpt, principal) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict do nothing",
+            &[
+                &who.org,
+                &project,
+                &name,
+                &reference.id,
+                &reference.hmac,
+                &reference.harness,
+                &reference.session,
+                &reference.excerpt,
+                &who.actor,
+            ],
+        )
+        .await
+        .map_err(db_err)?;
+    }
+    record_decision(&tx, who, upload).await?;
+    tx.commit().await.map_err(db_err)?;
+    Ok(created)
 }
 
 async fn object_put(
     app: &App,
-    who: &Principal,
+    who: &Caller,
     project: &str,
     name: &str,
     body: Body,
@@ -261,57 +596,127 @@ async fn object_put(
     let bytes = read_body(body, MAX_OBJECT_BYTES).await?;
     let inspected = inspect(name, &bytes)?;
     let kind = inspected.kind.as_wire();
-    if app.db.has_object(project, name).await? {
-        return Ok((200, json!({"v": 1, "name": name, "kind": kind, "stored": "exists"})));
+    if who.role == Role::Reviewer && kind != "decision" {
+        return Err(forbidden("a reviewer uploads decisions only"));
     }
-    if kind == "proposal" && !app.db.is_approved_proposal(project, name).await? {
+    let upload = Upload {
+        project,
+        name,
+        inspected: &inspected,
+        size: bytes.len(),
+        request_id,
+    };
+    if existing_object(app, who, &upload).await? {
+        return Ok((
+            200,
+            json!({"v": 1, "name": name, "kind": kind, "stored": "exists"}),
+        ));
+    }
+    if kind == "proposal" && !proposal_approved(app, who, project, name).await? {
         let names = [name.to_string()];
-        app.db
-            .record_ingress(project, &who.org, "draft-not-syncable", &names, request_id)
-            .await?;
+        record_ingress(app, who, project, "draft-not-syncable", &names, request_id).await?;
         return Err(draft_not_syncable(&names));
     }
-    let size = bytes.len();
     let stored = app.store.put_if_absent(project, name, bytes).await?;
-    let created = app.db.index_object(project, name, &inspected, size).await?;
-    let outcome = if created || stored == Stored::Created { "created" } else { "exists" };
+    let created = index_object(app, who, &upload).await?;
+    let outcome = if created || stored == Stored::Created {
+        "created"
+    } else {
+        "exists"
+    };
     let status = if outcome == "created" { 201 } else { 200 };
-    Ok((status, json!({"v": 1, "name": name, "kind": kind, "stored": outcome})))
+    Ok((
+        status,
+        json!({"v": 1, "name": name, "kind": kind, "stored": outcome}),
+    ))
 }
 
-async fn object_get(app: &App, project: &str, name: &str) -> Result<Vec<u8>, SyncError> {
+async fn object_get(
+    app: &App,
+    who: &Caller,
+    project: &str,
+    name: &str,
+) -> Result<Vec<u8>, SyncError> {
     if !is_hash(name) {
         return Err(usage("the object name is a 64 hex hash"));
     }
-    if !app.db.has_object(project, name).await? {
-        return Err(object_absent(name));
-    }
-    app.store.get(project, name).await?.ok_or_else(|| object_absent(name))
+    let mut conn = app.db.conn().await?;
+    let tx = scoped(&mut conn, &who.org).await?;
+    let row = tx
+        .query_opt(
+            "select 1 from objects where project = $1 and hash = $2",
+            &[&project, &name],
+        )
+        .await
+        .map_err(db_err)?;
+    tx.commit().await.map_err(db_err)?;
+    row.ok_or_else(|| object_absent(name))?;
+    app.store
+        .get(project, name)
+        .await?
+        .ok_or_else(|| object_absent(name))
 }
 
-async fn refs_list(app: &App, project: &str) -> Result<(u16, Value), SyncError> {
-    let (refs, version) = app.db.list_refs(project).await?;
-    let entries: Vec<Value> = refs
+async fn refs_list(app: &App, who: &Caller, project: &str) -> Result<(u16, Value), SyncError> {
+    let mut conn = app.db.conn().await?;
+    let tx = conn
+        .build_transaction()
+        .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await
+        .map_err(db_err)?;
+    set(&tx, "app.org", &who.org).await?;
+    let rows = tx
+        .query(
+            "select name, value, version from refs where project = $1 and value is not null order by name",
+            &[&project],
+        )
+        .await
+        .map_err(db_err)?;
+    let counter = tx
+        .query_opt("select version from projects where id = $1", &[&project])
+        .await
+        .map_err(db_err)?;
+    tx.commit().await.map_err(db_err)?;
+    let entries: Vec<Value> = rows
         .iter()
-        .map(|(name, value, version)| json!({"ref": name, "value": value, "version": version}))
+        .map(|row| {
+            json!({"ref": row.get::<_, String>(0), "value": row.get::<_, String>(1), "version": row.get::<_, i64>(2)})
+        })
         .collect();
+    let version: i64 = counter.map(|row| row.get(0)).unwrap_or(0);
     Ok((200, json!({"v": 1, "refs": entries, "version": version})))
 }
 
-async fn ref_get(app: &App, project: &str, name: &str) -> Result<(u16, Value), SyncError> {
+async fn ref_get(
+    app: &App,
+    who: &Caller,
+    project: &str,
+    name: &str,
+) -> Result<(u16, Value), SyncError> {
     parse_ref(name).ok_or_else(|| ref_name_invalid(name))?;
-    let state = app.db.get_ref(project, name).await?;
-    Ok((200, json!({"v": 1, "ref": name, "value": state.value, "version": state.version})))
+    let mut conn = app.db.conn().await?;
+    let tx = scoped(&mut conn, &who.org).await?;
+    let state = crate::cas::current_ref(&tx, project, name).await?;
+    tx.commit().await.map_err(db_err)?;
+    Ok((
+        200,
+        json!({"v": 1, "ref": name, "value": state.value, "version": state.version}),
+    ))
 }
 
 async fn ref_cas(
     app: &App,
-    who: &Principal,
+    who: &Caller,
     project: &str,
     name: &str,
     body: Body,
     request_id: &str,
 ) -> Result<(u16, Value), SyncError> {
+    if !who.role.moves_refs() {
+        return Err(forbidden("a reviewer does not move refs"));
+    }
     let request = parse_cas(&read_body(body, JSON_BODY_LIMIT).await?)?;
     let kind = parse_ref(name).ok_or_else(|| ref_name_invalid(name))?;
     if kind == RefKind::Conflict {
@@ -324,18 +729,25 @@ async fn ref_cas(
         project: project.to_string(),
         org: who.org.clone(),
         actor: who.actor.clone(),
+        role: who.role,
         request_id: request_id.to_string(),
     };
     match cas(&app.db, &ctx, name, kind, &request).await {
-        Ok(done) => Ok((200, json!({"v": 1, "ref": name, "value": done.value, "version": done.version}))),
+        Ok(done) => {
+            app.merges.enqueue(&who.org, project);
+            Ok((
+                200,
+                json!({"v": 1, "ref": name, "value": done.value, "version": done.version}),
+            ))
+        }
         Err(error) => {
-            note_ingress(app, &ctx, &error).await;
+            note_ingress(app, who, project, request_id, &error).await;
             Err(error)
         }
     }
 }
 
-async fn note_ingress(app: &App, ctx: &CasContext, error: &SyncError) {
+async fn note_ingress(app: &App, who: &Caller, project: &str, request_id: &str, error: &SyncError) {
     if error.outcome != "draft-not-syncable" && error.outcome != "promised-uploaded" {
         return;
     }
@@ -343,15 +755,17 @@ async fn note_ingress(app: &App, ctx: &CasContext, error: &SyncError) {
         .extra
         .get("names")
         .and_then(Value::as_array)
-        .map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default();
-    let _ = app
-        .db
-        .record_ingress(&ctx.project, &ctx.org, error.outcome, &names, &ctx.request_id)
-        .await;
+    let _ = record_ingress(app, who, project, error.outcome, &names, request_id).await;
 }
 
-fn event_json(event: &crate::db::EventRow) -> Value {
+fn event_json(event: &EventRow) -> Value {
     let mut body = json!({
         "version": event.version,
         "ref": event.ref_name,
@@ -366,15 +780,62 @@ fn event_json(event: &crate::db::EventRow) -> Value {
     body
 }
 
-async fn events_feed(app: &App, project: &str, query: Option<&str>) -> Result<(u16, Value), SyncError> {
+async fn read_events(
+    app: &App,
+    who: &Caller,
+    project: &str,
+    after: i64,
+    limit: i64,
+) -> Result<(Vec<EventRow>, bool), SyncError> {
+    let mut conn = app.db.conn().await?;
+    let tx = scoped(&mut conn, &who.org).await?;
+    let rows = tx
+        .query(
+            "select version, ref, before, after, reset, \
+             to_char(at at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), request_id \
+             from events where project = $1 and version > $2 order by version limit $3",
+            &[&project, &after, &(limit + 1)],
+        )
+        .await
+        .map_err(db_err)?;
+    tx.commit().await.map_err(db_err)?;
+    let more = rows.len() as i64 > limit;
+    let events = rows
+        .iter()
+        .take(limit as usize)
+        .map(|row| EventRow {
+            version: row.get(0),
+            ref_name: row.get(1),
+            before: row.get(2),
+            after: row.get(3),
+            reset: row.get(4),
+            at: row.get(5),
+            request_id: row.get(6),
+        })
+        .collect();
+    Ok((events, more))
+}
+
+async fn events_feed(
+    app: &App,
+    who: &Caller,
+    project: &str,
+    query: Option<&str>,
+) -> Result<(u16, Value), SyncError> {
     let parsed = parse_events_query(query)?;
     let deadline = Instant::now() + Duration::from_secs(parsed.wait);
     loop {
-        let (events, more) = app.db.events(project, parsed.after, parsed.limit).await?;
+        let (events, more) = read_events(app, who, project, parsed.after, parsed.limit).await?;
         if !events.is_empty() || Instant::now() >= deadline {
-            let last = events.last().map(|event| event.version).unwrap_or(parsed.after);
+            let last = events
+                .last()
+                .map(|event| event.version)
+                .unwrap_or(parsed.after);
             let items: Vec<Value> = events.iter().map(event_json).collect();
-            return Ok((200, json!({"v": 1, "events": items, "last": last, "more": more})));
+            return Ok((
+                200,
+                json!({"v": 1, "events": items, "last": last, "more": more}),
+            ));
         }
         tokio::time::sleep(POLL_INTERVAL).await;
     }
@@ -382,34 +843,168 @@ async fn events_feed(app: &App, project: &str, query: Option<&str>) -> Result<(u
 
 enum Reply {
     Json(u16, Value),
-    Bytes(Vec<u8>),
+    Bytes(&'static str, Vec<u8>),
+    Empty,
 }
 
-async fn dispatch(
-    app: &App,
-    route: Route,
-    who: &Principal,
-    project: &str,
-    query: Option<&str>,
+fn json_reply((status, value): (u16, Value)) -> Reply {
+    Reply::Json(status, value)
+}
+
+async fn string_body<const N: usize>(
     body: Body,
-    request_id: &str,
+    fields: [&str; N],
+) -> Result<[String; N], SyncError> {
+    let object = parse_body(&read_body(body, JSON_BODY_LIMIT).await?)?;
+    let mut allowed: Vec<&str> = vec!["v"];
+    allowed.extend(fields);
+    reject_unknown(&object, &allowed)?;
+    let mut out: [String; N] = std::array::from_fn(|_| String::new());
+    for (slot, field) in out.iter_mut().zip(fields) {
+        *slot = object
+            .get(field)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| usage(format!("`{field}` is a non-empty string")))?
+            .to_string();
+    }
+    Ok(out)
+}
+
+async fn ready(app: &App) -> Result<Reply, SyncError> {
+    app.db.ping().await?;
+    app.store
+        .put_if_absent(HEALTH_PROJECT, "probe", b"probe".to_vec())
+        .await?;
+    Ok(Reply::Json(200, json!({"status": "ok"})))
+}
+
+async fn global(
+    app: &App,
+    route: &Route,
+    headers: &HeaderMap,
+    body: Body,
 ) -> Result<Reply, SyncError> {
-    let json_reply = |(status, value): (u16, Value)| Reply::Json(status, value);
     match route {
-        Route::Missing => objects_missing(app, project, body).await.map(json_reply),
-        Route::ObjectPut(name) => object_put(app, who, project, &name, body, request_id)
-            .await
-            .map(json_reply),
-        Route::ObjectGet(name) => object_get(app, project, &name).await.map(Reply::Bytes),
-        Route::Refs => refs_list(app, project).await.map(json_reply),
-        Route::RefGet(name) => ref_get(app, project, &name).await.map(json_reply),
-        Route::RefCas(name) => ref_cas(app, who, project, &name, body, request_id).await.map(json_reply),
-        Route::Events => events_feed(app, project, query).await.map(json_reply),
+        Route::Health => Ok(Reply::Json(200, json!({"status": "ok"}))),
+        Route::Ready => ready(app).await,
+        Route::Device => {
+            let [client] = string_body(body, ["client"]).await?;
+            if client != device::CLIENT_NAME {
+                return Err(usage(format!("`client` is `{}`", device::CLIENT_NAME)));
+            }
+            Ok(Reply::Json(
+                200,
+                device::start(&app.db, &app.settings.public_url).await?,
+            ))
+        }
+        Route::DeviceToken => {
+            let [code] = string_body(body, ["deviceCode"]).await?;
+            Ok(Reply::Json(200, device::poll(&app.db, &code).await?))
+        }
+        Route::Refresh => {
+            let [token] = string_body(body, ["refreshToken"]).await?;
+            Ok(Reply::Json(200, device::refresh(&app.db, &token).await?))
+        }
+        Route::Revoke => {
+            tenancy::revoke(&app.db, headers).await?;
+            Ok(Reply::Empty)
+        }
+        Route::Approve => {
+            let session = crate::auth::session(&app.db, headers).await?;
+            let [code] = string_body(body, ["userCode"]).await?;
+            device::approve(&app.db, &session, &code).await?;
+            Ok(Reply::Empty)
+        }
+        Route::Me => {
+            let session = crate::auth::session(&app.db, headers).await?;
+            Ok(Reply::Json(200, device::me(&app.db, &session).await?))
+        }
+        _ => Err(project_absent()),
     }
 }
 
+struct ProjectRequest<'a> {
+    project: &'a str,
+    uri: &'a Uri,
+    request_id: &'a str,
+}
+
+async fn in_project(
+    app: &App,
+    route: Route,
+    who: &Caller,
+    request: &ProjectRequest<'_>,
+    body: Body,
+) -> Result<Reply, SyncError> {
+    let ProjectRequest {
+        project,
+        uri,
+        request_id,
+    } = *request;
+    match route {
+        Route::Missing => objects_missing(app, who, project, body)
+            .await
+            .map(json_reply),
+        Route::ObjectPut(name) => object_put(app, who, project, &name, body, request_id)
+            .await
+            .map(json_reply),
+        Route::ObjectGet(name) => object_get(app, who, project, &name)
+            .await
+            .map(|bytes| Reply::Bytes("application/octet-stream", bytes)),
+        Route::Refs => refs_list(app, who, project).await.map(json_reply),
+        Route::RefGet(name) => ref_get(app, who, project, &name).await.map(json_reply),
+        Route::RefCas(name) => ref_cas(app, who, project, &name, body, request_id)
+            .await
+            .map(json_reply),
+        Route::Events => events_feed(app, who, project, uri.query())
+            .await
+            .map(json_reply),
+        Route::Tokens => tenancy::mint(app, who, project, body_object(body).await?, request_id)
+            .await
+            .map(json_reply),
+        Route::Members => tenancy::members(app, who, project).await.map(json_reply),
+        Route::Member(principal) => tenancy::put_member(
+            app,
+            who,
+            project,
+            &principal,
+            body_object(body).await?,
+            request_id,
+        )
+        .await
+        .map(json_reply),
+        Route::MemberRemove(principal) => {
+            tenancy::remove_member(app, who, project, &principal, request_id)
+                .await
+                .map(|()| Reply::Empty)
+        }
+        Route::Policy => tenancy::get_policy(app, who, project).await.map(json_reply),
+        Route::PolicySet => {
+            tenancy::set_policy(app, who, project, body_object(body).await?, request_id)
+                .await
+                .map(json_reply)
+        }
+        Route::Query => {
+            let Query(params) = Query::<Vec<(String, String)>>::try_from_uri(uri)
+                .map_err(|_| usage("the query string is malformed"))?;
+            query::answer(app, who, project, &params)
+                .await
+                .map(|bytes| Reply::Bytes("application/json", bytes))
+        }
+        _ => Err(project_absent()),
+    }
+}
+
+async fn body_object(body: Body) -> Result<Map<String, Value>, SyncError> {
+    parse_body(&read_body(body, JSON_BODY_LIMIT).await?)
+}
+
 fn request_id_of(app: &App, headers: &HeaderMap) -> String {
-    match headers.get("x-request-id").and_then(|value| value.to_str().ok()) {
+    match headers
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+    {
         Some(text) if is_request_id(text) => text.to_string(),
         _ => app.mint_request_id(),
     }
@@ -420,15 +1015,9 @@ fn split_path(path: &str) -> Option<(&str, &str)> {
     rest.split_once('/')
 }
 
-async fn handle(State(app): State<Arc<App>>, request: Request) -> Response<Body> {
-    let (parts, body) = request.into_parts();
-    let request_id = request_id_of(&app, &parts.headers);
-    let outcome = answer(&app, &parts, body, &request_id).await;
-    match outcome {
-        Ok(Reply::Json(status, value)) => json_response(status, &value, &request_id),
-        Ok(Reply::Bytes(bytes)) => bytes_response(bytes, &request_id),
-        Err(error) => error_response(&error, &request_id),
-    }
+struct Trace {
+    route: &'static str,
+    project: Option<String>,
 }
 
 async fn answer(
@@ -436,24 +1025,100 @@ async fn answer(
     parts: &axum::http::request::Parts,
     body: Body,
     request_id: &str,
+    trace: &mut Trace,
 ) -> Result<Reply, SyncError> {
-    let (project, rest) = split_path(parts.uri.path()).ok_or_else(project_absent)?;
+    let path = parts.uri.path();
+    if let Some(route) = parse_global_route(&parts.method, path) {
+        trace.route = route.template();
+        return global(app, &route, &parts.headers, body).await;
+    }
+    let (project, rest) = split_path(path).ok_or_else(project_absent)?;
     if !project_name_ok(project) {
         return Err(project_absent());
     }
-    let who = app.auth.principal(&app.db, &parts.headers, project).await?;
-    let route = parse_route(&parts.method, rest).ok_or_else(|| usage(format!("no route for {} {rest}", parts.method)))?;
-    dispatch(app, route, &who, project, parts.uri.query(), body, request_id).await
+    trace.project = Some(project.to_string());
+    let route = parse_route(&parts.method, rest);
+    if let Some(route) = &route {
+        trace.route = route.template();
+    }
+    if app.settings.mode == AuthMode::Token && crate::auth::bearer(&parts.headers).is_none() {
+        return Err(unauthenticated());
+    }
+    let who = caller(
+        &app.db,
+        app.settings.mode,
+        &app.open_projects,
+        &parts.headers,
+        project,
+    )
+    .await?;
+    let route = route.ok_or_else(|| usage(format!("no route for {} {rest}", parts.method)))?;
+    let request = ProjectRequest {
+        project,
+        uri: &parts.uri,
+        request_id,
+    };
+    in_project(app, route, &who, &request, body).await
+}
+
+fn log_line(
+    method: &Method,
+    trace: &Trace,
+    status: u16,
+    outcome: &str,
+    request_id: &str,
+    started: Instant,
+) {
+    let at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0);
+    let line = json!({
+        "at": at,
+        "level": "info",
+        "requestId": request_id,
+        "method": method.as_str(),
+        "route": trace.route,
+        "project": trace.project,
+        "status": status,
+        "outcome": outcome,
+        "ms": started.elapsed().as_millis() as u64,
+    });
+    let _ = writeln!(std::io::stdout().lock(), "{line}");
+}
+
+async fn handle(State(app): State<Arc<App>>, request: Request) -> Response<Body> {
+    let started = Instant::now();
+    let (parts, body) = request.into_parts();
+    let request_id = request_id_of(&app, &parts.headers);
+    let mut trace = Trace {
+        route: "unmatched",
+        project: None,
+    };
+    let outcome = answer(&app, &parts, body, &request_id, &mut trace).await;
+    let (response, label) = match outcome {
+        Ok(Reply::Json(status, value)) => (json_response(status, &value, &request_id), "ok"),
+        Ok(Reply::Bytes(content, bytes)) => (bytes_response(content, bytes, &request_id), "ok"),
+        Ok(Reply::Empty) => (empty_response(&request_id), "ok"),
+        Err(error) => (error_response(&error, &request_id), error.outcome),
+    };
+    log_line(
+        &parts.method,
+        &trace,
+        response.status().as_u16(),
+        label,
+        &request_id,
+        started,
+    );
+    response
 }
 
 pub fn router(app: Arc<App>) -> Router {
     Router::new().fallback(handle).with_state(app)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::AuthMode;
     use crate::s3::S3Config;
 
     fn hash(digit: char) -> String {
@@ -462,41 +1127,80 @@ mod tests {
 
     #[test]
     fn routes_split_on_the_colon_suffixes_and_methods() {
-        assert!(matches!(parse_route(&Method::POST, "objects:missing"), Some(Route::Missing)));
+        assert!(matches!(
+            parse_route(&Method::POST, "objects:missing"),
+            Some(Route::Missing)
+        ));
         assert!(parse_route(&Method::GET, "objects:missing").is_none());
-        assert!(matches!(parse_route(&Method::POST, "refs/branches/main:cas"), Some(Route::RefCas(name)) if name == "branches/main"));
-        assert!(matches!(parse_route(&Method::GET, "refs/branches/main"), Some(Route::RefGet(name)) if name == "branches/main"));
+        assert!(
+            matches!(parse_route(&Method::POST, "refs/branches/main:cas"), Some(Route::RefCas(name)) if name == "branches/main")
+        );
+        assert!(
+            matches!(parse_route(&Method::GET, "refs/branches/main"), Some(Route::RefGet(name)) if name == "branches/main")
+        );
         assert!(parse_route(&Method::DELETE, "refs").is_none());
     }
 
     #[test]
     fn a_cas_body_is_parsed_strictly() {
-        let good = json!({"expected": null, "next": hash('a'), "closure": [hash('a')], "reason": "sync"}).to_string();
+        let good =
+            json!({"expected": null, "next": hash('a'), "closure": [hash('a')], "reason": "sync"})
+                .to_string();
         let parsed = parse_cas(good.as_bytes()).expect("valid");
-        assert_eq!((parsed.expected, parsed.next.as_deref()), (None, Some(hash('a').as_str())));
-        let unknown = json!({"expected": null, "next": null, "closure": [], "merge": true}).to_string();
-        assert_eq!(parse_cas(unknown.as_bytes()).expect_err("unknown").outcome, "usage");
+        assert_eq!(
+            (parsed.expected, parsed.next.as_deref()),
+            (None, Some(hash('a').as_str()))
+        );
+        let unknown =
+            json!({"expected": null, "next": null, "closure": [], "merge": true}).to_string();
+        assert_eq!(
+            parse_cas(unknown.as_bytes()).expect_err("unknown").outcome,
+            "usage"
+        );
         let short = json!({"expected": "1111", "next": null, "closure": []}).to_string();
-        assert_eq!(parse_cas(short.as_bytes()).expect_err("short hash").outcome, "usage");
+        assert_eq!(
+            parse_cas(short.as_bytes()).expect_err("short hash").outcome,
+            "usage"
+        );
         let version = json!({"v": 2, "expected": null, "next": null, "closure": []}).to_string();
-        assert_eq!(parse_cas(version.as_bytes()).expect_err("v").outcome, "unsupported-version");
+        assert_eq!(
+            parse_cas(version.as_bytes()).expect_err("v").outcome,
+            "unsupported-version"
+        );
         let missing = json!({"expected": null, "next": null}).to_string();
-        assert_eq!(parse_cas(missing.as_bytes()).expect_err("closure").outcome, "usage");
+        assert_eq!(
+            parse_cas(missing.as_bytes()).expect_err("closure").outcome,
+            "usage"
+        );
     }
 
     #[test]
     fn the_events_query_is_bounded() {
         let parsed = parse_events_query(Some("after=7&wait=0&limit=10")).expect("valid");
         assert_eq!((parsed.after, parsed.wait, parsed.limit), (7, 0, 10));
-        for bad in ["wait=31", "limit=0", "limit=1001", "after=-1", "after=x", "foo=1"] {
-            assert_eq!(parse_events_query(Some(bad)).err().map(|e| e.outcome), Some("usage"), "{bad}");
+        for bad in [
+            "wait=31",
+            "limit=0",
+            "limit=1001",
+            "after=-1",
+            "after=x",
+            "foo=1",
+        ] {
+            assert_eq!(
+                parse_events_query(Some(bad)).err().map(|e| e.outcome),
+                Some("usage"),
+                "{bad}"
+            );
         }
         let defaults = parse_events_query(None).expect("defaults");
-        assert_eq!((defaults.after, defaults.wait, defaults.limit), (0, 25, 1000));
+        assert_eq!(
+            (defaults.after, defaults.wait, defaults.limit),
+            (0, 25, 1000)
+        );
     }
 
     fn offline_app() -> App {
-        let db = Db::connect("postgres://nobody@127.0.0.1:1/none").expect("a parsable url");
+        let db = Db::connect("postgres://nobody@127.0.0.1:1/none", None).expect("a parsable url");
         let store = ObjectStore::new(&S3Config {
             endpoint: "http://127.0.0.1:1".to_string(),
             bucket: "none".to_string(),
@@ -504,15 +1208,33 @@ mod tests {
             secret_key: "none".to_string(),
         })
         .expect("a store that never connects");
-        App::new(db, store, Auth::new(AuthMode::Open))
+        App::new(
+            db,
+            store,
+            Settings {
+                mode: AuthMode::Open,
+                public_url: "http://127.0.0.1".to_string(),
+                query: QueryConfig::new(std::path::PathBuf::from("unused")),
+            },
+        )
     }
 
     async fn cas_outcome(name: &str, body: &str) -> &'static str {
-        let who = Principal {
+        let who = Caller {
             org: "open".to_string(),
             actor: "anonymous".to_string(),
+            role: Role::Owner,
         };
-        match ref_cas(&offline_app(), &who, "p", name, Body::from(body.to_string()), "rid").await {
+        match ref_cas(
+            &offline_app(),
+            &who,
+            "p",
+            name,
+            Body::from(body.to_string()),
+            "rid",
+        )
+        .await
+        {
             Ok(_) => "ok",
             Err(error) => error.outcome,
         }
@@ -521,20 +1243,44 @@ mod tests {
     #[tokio::test]
     async fn a_bad_body_is_answered_before_a_bad_ref_name_as_i09_orders_the_checks() {
         let valid = json!({"expected": null, "next": hash('a'), "closure": []}).to_string();
-        let unknown = json!({"expected": null, "next": null, "closure": [], "merge": true}).to_string();
+        let unknown =
+            json!({"expected": null, "next": null, "closure": [], "merge": true}).to_string();
         let version = json!({"v": 2, "expected": null, "next": null, "closure": []}).to_string();
         assert_eq!(cas_outcome("heads/main", "{not json").await, "usage");
         assert_eq!(cas_outcome("heads/main", &unknown).await, "usage");
-        assert_eq!(cas_outcome("heads/main", &version).await, "unsupported-version");
+        assert_eq!(
+            cas_outcome("heads/main", &version).await,
+            "unsupported-version"
+        );
         assert_eq!(cas_outcome("conflicts/c1", &unknown).await, "usage");
         assert_eq!(cas_outcome("heads/main", &valid).await, "ref-name-invalid");
-        assert_eq!(cas_outcome("conflicts/c1", &valid).await, "ref-server-owned");
+        assert_eq!(
+            cas_outcome("conflicts/c1", &valid).await,
+            "ref-server-owned"
+        );
+    }
+
+    #[test]
+    fn member_routes_decode_the_principal_and_logs_use_templates() {
+        let route = parse_route(&Method::PUT, "members/lead%40example.org").expect("member");
+        assert_eq!(route, Route::Member("lead@example.org".to_string()));
+        assert_eq!(route.template(), "/v1/p/{project}/members/{principal}");
+        assert!(parse_route(&Method::GET, "q").is_some());
+    }
+
+    #[tokio::test]
+    async fn offline_app_starts_its_merge_worker() {
+        offline_app().merges.enqueue("open", "p");
     }
 
     #[test]
     fn a_missing_body_needs_one_to_ten_thousand_hashes() {
         assert!(parse_missing(json!({"names": []}).to_string().as_bytes()).is_err());
-        assert!(parse_missing(json!({"v": 1, "names": [hash('a')]}).to_string().as_bytes()).is_ok());
-        assert!(parse_missing(json!({"names": [hash('a')], "x": 1}).to_string().as_bytes()).is_err());
+        assert!(
+            parse_missing(json!({"v": 1, "names": [hash('a')]}).to_string().as_bytes()).is_ok()
+        );
+        assert!(
+            parse_missing(json!({"names": [hash('a')], "x": 1}).to_string().as_bytes()).is_err()
+        );
     }
 }
