@@ -5,20 +5,22 @@ use crate::envelope::{inspect, Inspected};
 use crate::merge::MergeQueue;
 use crate::query::QueryConfig;
 use crate::refname::{parse_ref, RefKind};
+use crate::rescan::{blocking_rules, refuse_secrets};
 use crate::s3::{ObjectStore, Stored};
 use crate::wire::{
     draft_not_syncable, forbidden, is_hash, is_request_id, object_absent, project_absent,
-    ref_name_invalid, ref_server_owned, reset_not_allowed, resource_limit, unauthenticated,
-    unsupported_version, usage, SyncError, EVENT_LIMIT_MAX, MAX_NAMES, MAX_OBJECT_BYTES,
-    REASON_MAX, WAIT_DEFAULT_SECONDS, WAIT_MAX_SECONDS,
+    ref_name_invalid, ref_server_owned, reset_not_allowed, resource_limit, secret_detected,
+    unauthenticated, unsupported_version, usage, SyncError, EVENT_LIMIT_MAX, MAX_NAMES,
+    MAX_OBJECT_BYTES, REASON_MAX, WAIT_DEFAULT_SECONDS, WAIT_MAX_SECONDS,
 };
 use crate::{device, query, tenancy};
 use axum::body::{to_bytes, Body};
-use axum::extract::{Query, Request, State};
+use axum::extract::{ConnectInfo, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, Response, StatusCode, Uri};
 use axum::Router;
 use serde_json::{json, Map, Value};
 use std::io::Write as _;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -43,6 +45,7 @@ const HEALTH_PROJECT: &str = "_health";
 pub struct Settings {
     pub mode: AuthMode,
     pub public_url: String,
+    pub client_address_header: Option<String>,
     pub query: QueryConfig,
 }
 
@@ -96,6 +99,7 @@ impl App {
 pub enum Route {
     Health,
     Ready,
+    OpenApi,
     Device,
     DeviceToken,
     Refresh,
@@ -123,6 +127,7 @@ impl Route {
         match self {
             Route::Health => "/healthz",
             Route::Ready => "/readyz",
+            Route::OpenApi => "/openapi.json",
             Route::Device => "/v1/auth/device",
             Route::DeviceToken => "/v1/auth/token",
             Route::Refresh => "/v1/auth/refresh",
@@ -148,6 +153,7 @@ fn parse_global_route(method: &Method, path: &str) -> Option<Route> {
     let route = match (method, path) {
         (&Method::GET, "/healthz") => Route::Health,
         (&Method::GET, "/readyz") => Route::Ready,
+        (&Method::GET, "/openapi.json") => Route::OpenApi,
         (&Method::POST, "/v1/auth/device") => Route::Device,
         (&Method::POST, "/v1/auth/token") => Route::DeviceToken,
         (&Method::POST, "/v1/auth/refresh") => Route::Refresh,
@@ -442,6 +448,7 @@ struct Upload<'a> {
     inspected: &'a Inspected,
     size: usize,
     request_id: &'a str,
+    relayed: bool,
 }
 
 async fn record_decision(
@@ -449,7 +456,12 @@ async fn record_decision(
     who: &Caller,
     upload: &Upload<'_>,
 ) -> Result<(), SyncError> {
-    let Some(decision) = &upload.inspected.decision else {
+    let Some(decision) = upload
+        .inspected
+        .decision
+        .as_ref()
+        .filter(|_| !upload.relayed)
+    else {
         return Ok(());
     };
     let added = tx
@@ -543,8 +555,8 @@ async fn index_object(app: &App, who: &Caller, upload: &Upload<'_>) -> Result<bo
     }
     if let Some(decision) = &inspected.decision {
         tx.execute(
-            "insert into decisions (org, project, hash, subject_kind, subject_id, outcome, declared_principal) \
-             values ($1, $2, $3, $4, $5, $6, $7) on conflict do nothing",
+            "insert into decisions (org, project, hash, subject_kind, subject_id, outcome, declared_principal, surface) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict do nothing",
             &[
                 &who.org,
                 &project,
@@ -553,6 +565,7 @@ async fn index_object(app: &App, who: &Caller, upload: &Upload<'_>) -> Result<bo
                 &decision.subject_id,
                 &decision.outcome,
                 &decision.declared_principal,
+                &decision.surface,
             ],
         )
         .await
@@ -582,14 +595,27 @@ async fn index_object(app: &App, who: &Caller, upload: &Upload<'_>) -> Result<bo
     Ok(created)
 }
 
+fn relayed(query: Option<&str>) -> Result<bool, SyncError> {
+    match query.unwrap_or("") {
+        "" | "relayed=false" => Ok(false),
+        "relayed=true" => Ok(true),
+        other => Err(usage(format!("bad query parameter `{other}`"))),
+    }
+}
+
 async fn object_put(
     app: &App,
     who: &Caller,
-    project: &str,
+    request: &ProjectRequest<'_>,
     name: &str,
     body: Body,
-    request_id: &str,
 ) -> Result<(u16, Value), SyncError> {
+    let ProjectRequest {
+        project,
+        uri,
+        request_id,
+    } = *request;
+    let relayed = relayed(uri.query())?;
     if !is_hash(name) {
         return Err(usage("the object name is a 64 hex hash"));
     }
@@ -599,12 +625,21 @@ async fn object_put(
     if who.role == Role::Reviewer && kind != "decision" {
         return Err(forbidden("a reviewer uploads decisions only"));
     }
+    let bytes = match refuse_secrets(name, bytes).await {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let names = [name.to_string()];
+            record_ingress(app, who, project, error.outcome, &names, request_id).await?;
+            return Err(error);
+        }
+    };
     let upload = Upload {
         project,
         name,
         inspected: &inspected,
         size: bytes.len(),
         request_id,
+        relayed,
     };
     if existing_object(app, who, &upload).await? {
         return Ok((
@@ -725,6 +760,12 @@ async fn ref_cas(
     if request.reset && kind != RefKind::Branch {
         return Err(reset_not_allowed());
     }
+    if let Some(reason) = &request.reason {
+        let rules = blocking_rules(reason.as_bytes());
+        if !rules.is_empty() {
+            return Err(secret_detected("the reason", &rules));
+        }
+    }
     let ctx = CasContext {
         project: project.to_string(),
         org: who.org.clone(),
@@ -732,7 +773,7 @@ async fn ref_cas(
         role: who.role,
         request_id: request_id.to_string(),
     };
-    match cas(&app.db, &ctx, name, kind, &request).await {
+    match cas(&app.db, &app.store, &ctx, name, kind, &request).await {
         Ok(done) => {
             app.merges.enqueue(&who.org, project);
             Ok((
@@ -879,15 +920,38 @@ async fn ready(app: &App) -> Result<Reply, SyncError> {
     Ok(Reply::Json(200, json!({"status": "ok"})))
 }
 
+fn client_source(app: &App, parts: &axum::http::request::Parts) -> String {
+    let forwarded = app
+        .settings
+        .client_address_header
+        .as_ref()
+        .and_then(|name| parts.headers.get(name))
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.rsplit(',').next())
+        .and_then(|value| value.trim().parse::<IpAddr>().ok());
+    let peer = parts
+        .extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(address)| address.ip());
+    let network = match forwarded.or(peer).map(|address| address.to_canonical()) {
+        Some(IpAddr::V6(address)) => format!("{:x?}", &address.segments()[..4]),
+        Some(IpAddr::V4(address)) => address.to_string(),
+        None => "unknown".to_string(),
+    };
+    crate::auth::token_hash(&network)
+}
+
 async fn global(
     app: &App,
     route: &Route,
-    headers: &HeaderMap,
+    parts: &axum::http::request::Parts,
     body: Body,
 ) -> Result<Reply, SyncError> {
+    let headers = &parts.headers;
     match route {
         Route::Health => Ok(Reply::Json(200, json!({"status": "ok"}))),
         Route::Ready => ready(app).await,
+        Route::OpenApi => Ok(Reply::Json(200, crate::openapi::document())),
         Route::Device => {
             let [client] = string_body(body, ["client"]).await?;
             if client != device::CLIENT_NAME {
@@ -895,7 +959,12 @@ async fn global(
             }
             Ok(Reply::Json(
                 200,
-                device::start(&app.db, &app.settings.public_url).await?,
+                device::start(
+                    &app.db,
+                    &app.settings.public_url,
+                    &client_source(app, parts),
+                )
+                .await?,
             ))
         }
         Route::DeviceToken => {
@@ -946,7 +1015,7 @@ async fn in_project(
         Route::Missing => objects_missing(app, who, project, body)
             .await
             .map(json_reply),
-        Route::ObjectPut(name) => object_put(app, who, project, &name, body, request_id)
+        Route::ObjectPut(name) => object_put(app, who, request, &name, body)
             .await
             .map(json_reply),
         Route::ObjectGet(name) => object_get(app, who, project, &name)
@@ -1030,7 +1099,7 @@ async fn answer(
     let path = parts.uri.path();
     if let Some(route) = parse_global_route(&parts.method, path) {
         trace.route = route.template();
-        return global(app, &route, &parts.headers, body).await;
+        return global(app, &route, parts, body).await;
     }
     let (project, rest) = split_path(path).ok_or_else(project_absent)?;
     if !project_name_ok(project) {
@@ -1116,10 +1185,12 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response<Body>
 pub fn router(app: Arc<App>) -> Router {
     Router::new().fallback(handle).with_state(app)
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::s3::S3Config;
+    use crate::transport::Transport;
 
     fn hash(digit: char) -> String {
         digit.to_string().repeat(64)
@@ -1200,20 +1271,23 @@ mod tests {
     }
 
     fn offline_app() -> App {
-        let db = Db::connect("postgres://nobody@127.0.0.1:1/none", None).expect("a parsable url");
-        let store = ObjectStore::new(&S3Config {
+        let transport = Transport::new(false, None).expect("transport");
+        let db = Db::connect("postgres://nobody@127.0.0.1:1/none", None, &transport)
+            .expect("a parsable url");
+        let config = S3Config {
             endpoint: "http://127.0.0.1:1".to_string(),
             bucket: "none".to_string(),
             access_key: "none".to_string(),
             secret_key: "none".to_string(),
-        })
-        .expect("a store that never connects");
+        };
+        let store = ObjectStore::new(&config, &transport).expect("a store that never connects");
         App::new(
             db,
             store,
             Settings {
                 mode: AuthMode::Open,
                 public_url: "http://127.0.0.1".to_string(),
+                client_address_header: None,
                 query: QueryConfig::new(std::path::PathBuf::from("unused")),
             },
         )
@@ -1282,5 +1356,77 @@ mod tests {
         assert!(
             parse_missing(json!({"names": [hash('a')], "x": 1}).to_string().as_bytes()).is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn the_served_openapi_document_matches_its_golden_and_names_every_route() {
+        let request = Request::builder()
+            .uri("/openapi.json")
+            .body(Body::empty())
+            .expect("a request");
+        let served = handle(State(Arc::new(offline_app())), request).await;
+        assert_eq!(served.status(), 200);
+        let bytes = to_bytes(served.into_body(), JSON_BODY_LIMIT)
+            .await
+            .expect("a body");
+        let served: Value = serde_json::from_slice(&bytes).expect("JSON");
+        let golden: Value =
+            serde_json::from_str(include_str!("../tests/snapshots/openapi.json")).expect("golden");
+        assert_eq!(served, golden, "{served:#}");
+
+        let hash = hash('a');
+        let project = [
+            ("POST", "objects:missing".to_string()),
+            ("PUT", format!("objects/{hash}")),
+            ("GET", format!("objects/{hash}")),
+            ("GET", "refs".to_string()),
+            ("GET", "refs/branches/main".to_string()),
+            ("POST", "refs/branches/main:cas".to_string()),
+            ("GET", "events".to_string()),
+            ("POST", "tokens".to_string()),
+            ("GET", "members".to_string()),
+            ("PUT", "members/a".to_string()),
+            ("DELETE", "members/a".to_string()),
+            ("GET", "policy".to_string()),
+            ("PUT", "policy".to_string()),
+            ("GET", "q".to_string()),
+        ];
+        let global = [
+            ("GET", "/healthz"),
+            ("GET", "/readyz"),
+            ("GET", "/openapi.json"),
+            ("POST", "/v1/auth/device"),
+            ("POST", "/v1/auth/token"),
+            ("POST", "/v1/auth/refresh"),
+            ("POST", "/v1/auth/revoke"),
+            ("POST", "/v1/auth/device/approve"),
+            ("GET", "/v1/auth/me"),
+        ];
+        let method = |name: &str| Method::from_bytes(name.as_bytes()).expect("a method");
+        let routed = project
+            .iter()
+            .map(|(name, rest)| (*name, parse_route(&method(name), rest)))
+            .chain(
+                global
+                    .iter()
+                    .map(|(name, path)| (*name, parse_global_route(&method(name), path))),
+            );
+        let mut described = 0;
+        for (name, route) in routed {
+            let template = route.expect("a route").template();
+            assert!(
+                served["paths"][template][name.to_lowercase()].is_object(),
+                "{name} {template} is not described"
+            );
+            described += 1;
+        }
+        let operations: usize = served["paths"]
+            .as_object()
+            .expect("paths")
+            .values()
+            .filter_map(Value::as_object)
+            .map(|item| item.keys().filter(|key| *key != "parameters").count())
+            .sum();
+        assert_eq!(operations, described);
     }
 }

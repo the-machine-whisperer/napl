@@ -38,6 +38,14 @@ select w.hash, o.kind,
     exists (select 1 from edges c where c.project = $1 and c.dst = w.hash and not c.promisable)
 from walk w left join objects o on o.project = $1 and o.hash = w.hash";
 
+const MAX_PLACED_PROPOSALS: i64 = 500;
+const PLACED_SQL: &str = "
+select l.dst, p.dst from edges l
+join edges p on p.project = l.project and p.src = l.src and p.role = 'proposal'
+join objects o on o.project = p.project and o.hash = p.dst
+where l.project = $1 and l.role = 'landing' and l.dst = any($2)
+order by o.created_at desc, p.dst limit $3";
+
 #[derive(Debug, Clone)]
 pub struct QueryConfig {
     pub evaluator: PathBuf,
@@ -60,6 +68,7 @@ pub struct Closure {
     pub head: Option<String>,
     pub objects: BTreeMap<String, (ObjectKind, Vec<u8>)>,
     pub promised: BTreeSet<String>,
+    pub placed: BTreeMap<String, String>,
 }
 
 fn too_large() -> SyncError {
@@ -118,6 +127,18 @@ async fn closure(
         .query(CLOSURE_SQL, &[&project, &head])
         .await
         .map_err(db_err)?;
+    let transitions: Vec<String> = rows
+        .iter()
+        .filter(|row| row.get::<_, Option<String>>(1).as_deref() == Some("transition"))
+        .map(|row| row.get(0))
+        .collect();
+    let landed: Vec<(String, String)> = tx
+        .query(PLACED_SQL, &[&project, &transitions, &MAX_PLACED_PROPOSALS])
+        .await
+        .map_err(db_err)?
+        .iter()
+        .map(|row| (row.get(0), row.get(1)))
+        .collect();
     tx.commit().await.map_err(db_err)?;
     if rows.len() > MAX_CLOSURE_OBJECTS {
         return Err(too_large());
@@ -152,7 +173,53 @@ async fn closure(
             .objects
             .insert(name, (verified.kind, verified.payload));
     }
+    found.placed = placed(app, project, &found, landed).await?;
     Ok(found)
+}
+
+fn module_of(value: &Value) -> Option<&str> {
+    value.get("module").and_then(Value::as_str)
+}
+
+async fn placed(
+    app: &App,
+    project: &str,
+    found: &Closure,
+    landed: Vec<(String, String)>,
+) -> Result<BTreeMap<String, String>, SyncError> {
+    let names: BTreeSet<String> = landed
+        .iter()
+        .map(|(_, proposal)| proposal.clone())
+        .collect();
+    let mut proposals: HashMap<String, Value> = HashMap::new();
+    for (name, bytes) in fetch(app, project, names.into_iter().collect()).await? {
+        let body = verify_object(&name, &bytes)
+            .ok()
+            .filter(|verified| verified.kind == ObjectKind::Proposal)
+            .and_then(|verified| serde_json::from_slice(&verified.payload).ok());
+        proposals.extend(body.map(|body| (name, body)));
+    }
+    let mut out = BTreeMap::new();
+    for (transition, proposal) in &landed {
+        let landed_module = found
+            .objects
+            .get(transition)
+            .and_then(|(_, payload)| serde_json::from_slice::<Value>(payload).ok());
+        let Some(proposal) = proposals.get(proposal) else {
+            continue;
+        };
+        let (Some(module), Some(path)) = (
+            module_of(proposal),
+            proposal.get("modulePath").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        if landed_module.as_ref().and_then(module_of) == Some(module) {
+            out.entry(module.to_string())
+                .or_insert_with(|| path.to_string());
+        }
+    }
+    Ok(out)
 }
 
 pub fn safe_relative(path: &str) -> bool {
@@ -353,6 +420,21 @@ fn prompt_file(root: &str, module: &str) -> String {
     }
 }
 
+fn recorded_path(state: &Value, placed: Option<&String>, root: Option<&str>) -> Option<String> {
+    let usable = |path: &&str| path.ends_with(".napl") && safe_relative(path);
+    if let Some(path) = state
+        .get("promptPath")
+        .and_then(Value::as_str)
+        .filter(usable)
+    {
+        return Some(path.to_string());
+    }
+    let path = placed.map(String::as_str).filter(usable)?;
+    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    root.is_none_or(|root| root == folder)
+        .then(|| path.to_string())
+}
+
 fn write_file(dir: &Path, relative: &str, bytes: &[u8]) -> Result<(), SyncError> {
     if !safe_relative(relative) {
         return Err(incomplete(format!(
@@ -404,6 +486,7 @@ fn materialize(dir: &Path, closure: Closure) -> Result<(), SyncError> {
         renamed: BTreeMap::new(),
         trees: HashMap::new(),
     };
+    let placed = closure.placed;
     let original = closure.head.clone();
     let head = match &original {
         Some(head) => Some(workspace.rewrite_head(head)?),
@@ -475,18 +558,18 @@ fn materialize(dir: &Path, closure: Closure) -> Result<(), SyncError> {
                 .ok_or_else(|| incomplete(format!("blob {hash} is missing")))?;
             write_file(dir, path, payload)?;
         }
-        let root = source_root(files.keys().map(String::as_str))
-            .or_else(|| {
-                source_root(
-                    installed_paths(&workspace, original_hash)
-                        .iter()
-                        .map(String::as_str),
-                )
-            })
-            .unwrap_or_default();
+        let root = source_root(files.keys().map(String::as_str)).or_else(|| {
+            source_root(
+                installed_paths(&workspace, original_hash)
+                    .iter()
+                    .map(String::as_str),
+            )
+        });
+        let recorded = recorded_path(&state, placed.get(module), root.as_deref());
+        let root = root.unwrap_or_default();
         let prompt = state.get("prompt").and_then(Value::as_str);
         if let Some((_, payload)) = prompt.and_then(|prompt| workspace.objects.get(prompt)) {
-            let relative = prompt_file(&root, module);
+            let relative = recorded.unwrap_or_else(|| prompt_file(&root, module));
             if module.contains('/') {
                 return Err(incomplete(format!("module `{module}` is not a file name")));
             }
@@ -796,6 +879,26 @@ mod tests {
         for bad in ["/etc/passwd", "../../secrets", "crates/../../x"] {
             assert!(!claims_stay_inside(record(bad).as_bytes()), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_recorded_prompt_path_beats_the_module_name_and_a_moved_or_unsafe_one_is_ignored() {
+        let state = |path: &str| json!({ "module": "m", "promptPath": path });
+        let landed = "docs/intro.napl".to_string();
+        let choose = |state: &Value, root: Option<&str>| recorded_path(state, Some(&landed), root);
+        assert_eq!(
+            choose(&state("spec/other.napl"), Some("crates/m")).as_deref(),
+            Some("spec/other.napl")
+        );
+        assert_eq!(
+            choose(&json!({"module": "m"}), None).as_deref(),
+            Some("docs/intro.napl")
+        );
+        assert_eq!(choose(&json!({"module": "m"}), Some("crates/m")), None);
+        assert_eq!(
+            choose(&state("../../x.napl"), None).as_deref(),
+            Some("docs/intro.napl")
+        );
     }
 
     #[test]

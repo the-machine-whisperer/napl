@@ -1,4 +1,6 @@
-use crate::auth::{bearer, mint_token, principal_ok, token_hash, Caller, Role};
+use crate::auth::{
+    bearer, mint_token, principal_ok, token_hash, Caller, Role, ANONYMOUS, OPEN_ORG,
+};
 use crate::cas::lock_project;
 use crate::db::{db_err, scoped, set, Db};
 use crate::policy::{self, DEFAULT_PROTECTED, MAX_POLICY_BYTES};
@@ -17,6 +19,62 @@ fn owner(who: &Caller) -> Result<(), SyncError> {
         Role::Owner => Ok(()),
         _ => Err(forbidden("this route needs the owner role")),
     }
+}
+
+async fn still_owner(tx: &Transaction<'_>, who: &Caller, project: &str) -> Result<(), SyncError> {
+    if who.org == OPEN_ORG && who.actor == ANONYMOUS {
+        return Ok(());
+    }
+    let held = tx
+        .query_opt(
+            "select 1 from members where project = $1 and principal = $2 and role = 'owner' \
+             union all select 1 from grants where project = $1 and 'token:' || left(hash, 8) = $2 and role = 'owner' \
+             and (expires_at is null or expires_at > now()) limit 1",
+            &[&project, &who.actor],
+        )
+        .await
+        .map_err(db_err)?;
+    held.map(|_| ()).ok_or_else(unauthenticated)
+}
+
+pub async fn revoke_grants(
+    tx: &Transaction<'_>,
+    principal: &str,
+    project: Option<&str>,
+) -> Result<(), SyncError> {
+    tx.execute(
+        "with recursive doomed (hash, project) as ( \
+         select hash, project from grants where created_by = $1 and ($2::text is null or project = $2) \
+         union select g.hash, g.project from doomed d \
+         join grants g on g.project = d.project and g.created_by = 'token:' || left(d.hash, 8)) \
+         delete from grants g using doomed d where g.hash = d.hash",
+        &[&principal, &project],
+    )
+    .await
+    .map_err(db_err)?;
+    Ok(())
+}
+
+async fn end_member(tx: &Transaction<'_>, project: &str, principal: &str) -> Result<(), SyncError> {
+    revoke_grants(tx, principal, Some(project)).await?;
+    tx.query_opt(
+        "select 1 from principals where id = $1 for update",
+        &[&principal],
+    )
+    .await
+    .map_err(db_err)?;
+    set(tx, "app.principal", principal).await?;
+    let elsewhere = tx
+        .query_opt(
+            "select 1 from members where principal = $1 limit 1",
+            &[&principal],
+        )
+        .await
+        .map_err(db_err)?;
+    if elsewhere.is_none() {
+        crate::device::end_sign_ins(tx, principal).await?;
+    }
+    Ok(())
 }
 
 struct Audit<'a> {
@@ -87,6 +145,8 @@ pub async fn mint(
     let token = mint_token()?;
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
+    lock_project(&tx, project).await?;
+    still_owner(&tx, who, project).await?;
     tx.execute(
         "insert into grants (hash, org, project, role, created_by, expires_at) \
          values ($1, $2, $3, $4, $5, now() + make_interval(secs => $6::float8))",
@@ -194,9 +254,11 @@ pub async fn put_member(
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
     lock_project(&tx, project).await?;
+    still_owner(&tx, who, project).await?;
     let previous = role_in(&tx, project, principal).await?;
     if previous == Some(Role::Owner) && role != Role::Owner {
         keeps_an_owner(&tx, project, principal).await?;
+        revoke_grants(&tx, principal, Some(project)).await?;
     }
     tx.execute(
         "insert into members (org, project, principal, role) values ($1, $2, $3, $4) \
@@ -240,6 +302,7 @@ pub async fn remove_member(
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
     lock_project(&tx, project).await?;
+    still_owner(&tx, who, project).await?;
     let Some(previous) = role_in(&tx, project, principal).await? else {
         return Ok(());
     };
@@ -252,6 +315,7 @@ pub async fn remove_member(
     )
     .await
     .map_err(db_err)?;
+    end_member(&tx, project, principal).await?;
     record(
         &tx,
         who,
@@ -355,7 +419,8 @@ pub async fn set_policy(
     if text.len() > MAX_POLICY_BYTES {
         return Err(policy_invalid("policy", "a policy is at most 64 KiB"));
     }
-    policy::parse(document).map_err(|invalid| policy_invalid(&invalid.field, invalid.detail))?;
+    let parsed = policy::parse(document)
+        .map_err(|invalid| policy_invalid(&invalid.field, invalid.detail))?;
     let protected = protected_of(&body)?;
     let retention = match body.get("retentionDays") {
         None | Some(Value::Null) => None,
@@ -370,6 +435,7 @@ pub async fn set_policy(
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
     lock_project(&tx, project).await?;
+    still_owner(&tx, who, project).await?;
     let before = stored(&tx, project).await?;
     tx.execute(
         "insert into policies (org, project, document, protected_refs, retention_days, updated_by) \
@@ -380,9 +446,17 @@ pub async fn set_policy(
     )
     .await
     .map_err(db_err)?;
+    let rules = (parsed, protected);
+    crate::landing::spend_protected(&tx, &who.org, project, &rules).await?;
+    tx.execute(
+        "delete from verified_landings where project = $1",
+        &[&project],
+    )
+    .await
+    .map_err(db_err)?;
     let after = Stored {
         document: document.clone(),
-        protected,
+        protected: rules.1,
         retention_days: retention,
     };
     record(

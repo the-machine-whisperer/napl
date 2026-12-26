@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
+use napl_store::store_hash::ObjectKind;
 use serde_json::{json, Value};
 
 use crate::closure::{walk, Gaps, Load};
@@ -18,12 +19,14 @@ pub struct Proposal {
     pub id: String,
     pub object: Object,
     pub decisions: Vec<Object>,
+    pub prompts: Vec<Object>,
     pub base: String,
 }
 
 #[derive(Debug, Default)]
 pub struct Plan {
     pub pending: Vec<Proposal>,
+    pub own: Vec<Object>,
     pub landed: Vec<String>,
     pub skipped: Vec<(String, &'static str)>,
 }
@@ -33,7 +36,7 @@ struct Rule {
     approvers: Vec<String>,
 }
 
-fn record_files(dir: &Path) -> Vec<(String, Vec<String>)> {
+pub fn record_files(dir: &Path) -> Vec<(String, Vec<String>)> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -54,7 +57,17 @@ fn record_files(dir: &Path) -> Vec<(String, Vec<String>)> {
     found
 }
 
-fn object_of(name: &str, kind: &str, load: &mut Load<'_>) -> Result<Option<Object>> {
+pub fn prompts_of(proposal: &Object) -> Result<Vec<String>> {
+    let value = proposal.value()?;
+    Ok(["basePrompt", "resultPrompt"]
+        .iter()
+        .filter_map(|key| value[*key].as_str())
+        .filter(|name| objects::is_hash(name))
+        .map(str::to_string)
+        .collect())
+}
+
+fn object_of(name: &str, kind: ObjectKind, load: &mut Load<'_>) -> Result<Option<Object>> {
     let Some(bytes) = load(name)? else {
         return Ok(None);
     };
@@ -68,7 +81,7 @@ fn landed_ids(store: &Path, load: &mut Load<'_>) -> Result<BTreeSet<String>> {
         .into_iter()
         .flat_map(|(_, names)| names);
     for name in provenances {
-        let Some(provenance) = object_of(&name, "provenance", load)? else {
+        let Some(provenance) = object_of(&name, ObjectKind::Provenance, load)? else {
             continue;
         };
         let listed = provenance.value()?["proposals"].clone();
@@ -78,7 +91,7 @@ fn landed_ids(store: &Path, load: &mut Load<'_>) -> Result<BTreeSet<String>> {
             .flatten()
             .filter_map(Value::as_str)
         {
-            if let Some(object) = object_of(proposal, "proposal", load)? {
+            if let Some(object) = object_of(proposal, ObjectKind::Proposal, load)? {
                 ids.extend(object.value()?["id"].as_str().map(str::to_string));
             }
         }
@@ -150,6 +163,7 @@ pub fn plan(workspace: &Workspace, load: &mut Load<'_>) -> Result<Plan> {
         landed: landed.iter().filter(|id| valid_id(id)).cloned().collect(),
         ..Plan::default()
     };
+    let own = workspace.own_decisions();
     let rule = rule(&workspace.napl());
     for (id, names) in record_files(&store.join(REF_DIR)) {
         if !valid_id(&id) || landed.contains(&id) {
@@ -160,12 +174,18 @@ pub fn plan(workspace: &Workspace, load: &mut Load<'_>) -> Result<Plan> {
         for name in &names {
             let Some(bytes) = load(name)? else { continue };
             let found = objects::parse(name, bytes)?;
-            match found.kind.as_str() {
-                "proposal" if object.is_none() => object = Some(found),
-                "decision" => decisions.push(found),
+            match found.kind {
+                ObjectKind::Proposal if object.is_none() => object = Some(found),
+                ObjectKind::Decision => decisions.push(found),
                 _ => {}
             }
         }
+        plan.own.extend(
+            decisions
+                .iter()
+                .filter(|decision| own.contains(&decision.name))
+                .cloned(),
+        );
         let Some(object) = object else {
             plan.skipped.push((id, "proposal-missing"));
             continue;
@@ -185,10 +205,15 @@ pub fn plan(workspace: &Workspace, load: &mut Load<'_>) -> Result<Plan> {
             plan.skipped.push((id, "base-not-committed"));
             continue;
         };
+        let mut prompts = Vec::new();
+        for name in prompts_of(&object)? {
+            prompts.extend(object_of(&name, ObjectKind::Blob, load)?);
+        }
         plan.pending.push(Proposal {
             id,
             object,
             decisions,
+            prompts,
             base: base.to_string(),
         });
     }

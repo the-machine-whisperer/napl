@@ -17,6 +17,9 @@ const USER_CODE_ALPHABET: &[u8; 20] = b"BCDFGHJKLMNPQRSTVWXZ";
 const USER_CODE_LENGTH: usize = 8;
 const GUESS_LIMIT: i64 = 5;
 const GUESS_WINDOW: &str = "10 minutes";
+const LIVE_CODES_PER_SOURCE: i64 = 20;
+const LIVE_CODES: i64 = 10_000;
+const DEVICE_LOCK: &str = "device-codes";
 
 pub fn new_user_code() -> Result<String, SyncError> {
     let mut code = String::new();
@@ -46,21 +49,42 @@ pub fn normalize_user_code(text: &str) -> Option<String> {
         .then_some(code)
 }
 
-pub async fn start(db: &Db, public_url: &str) -> Result<Value, SyncError> {
+async fn serialize(tx: &Transaction<'_>, key: &str) -> Result<(), SyncError> {
+    tx.execute("select pg_advisory_xact_lock(hashtext($1))", &[&key])
+        .await
+        .map_err(db_err)?;
+    Ok(())
+}
+
+pub async fn start(db: &Db, public_url: &str, source: &str) -> Result<Value, SyncError> {
     let device_code = mint_token()?;
     let user_code = new_user_code()?;
-    let conn = db.conn().await?;
-    conn.execute(
-        "insert into device_codes (device_hash, user_hash, expires_at) \
-         values ($1, $2, now() + make_interval(secs => $3::float8))",
+    let mut conn = db.conn().await?;
+    let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
+    serialize(&tx, DEVICE_LOCK).await?;
+    let live = tx
+        .query_one(
+            "select count(*), count(*) filter (where source = $1) from device_codes where expires_at > now()",
+            &[&source],
+        )
+        .await
+        .map_err(db_err)?;
+    if live.get::<_, i64>(0) >= LIVE_CODES || live.get::<_, i64>(1) >= LIVE_CODES_PER_SOURCE {
+        return Err(slow_down(429));
+    }
+    tx.execute(
+        "insert into device_codes (device_hash, user_hash, source, expires_at) \
+         values ($1, $2, $3, now() + make_interval(secs => $4::float8))",
         &[
             &token_hash(&device_code),
             &token_hash(&user_code),
+            &source,
             &(DEVICE_SECONDS as f64),
         ],
     )
     .await
     .map_err(db_err)?;
+    tx.commit().await.map_err(db_err)?;
     Ok(json!({
         "deviceCode": device_code,
         "userCode": display_user_code(&user_code),
@@ -68,6 +92,17 @@ pub async fn start(db: &Db, public_url: &str) -> Result<Value, SyncError> {
         "interval": POLL_SECONDS,
         "expiresIn": DEVICE_SECONDS,
     }))
+}
+
+async fn hold_principal(tx: &Transaction<'_>, principal: &str) -> Result<bool, SyncError> {
+    let held = tx
+        .query_opt(
+            "select 1 from principals where id = $1 for key share",
+            &[&principal],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(held.is_some())
 }
 
 async fn issue(tx: &Transaction<'_>, principal: &str, chain: &str) -> Result<Value, SyncError> {
@@ -109,9 +144,21 @@ async fn poll_in(
     tx: &Transaction<'_>,
     device_hash: &str,
 ) -> Result<Result<Value, SyncError>, SyncError> {
+    let approver: Option<String> = tx
+        .query_opt(
+            "select principal from device_codes where device_hash = $1",
+            &[&device_hash],
+        )
+        .await
+        .map_err(db_err)?
+        .and_then(|row| row.get(0));
+    let known = match &approver {
+        Some(principal) => hold_principal(tx, principal).await?,
+        None => false,
+    };
     let row = tx
         .query_opt(
-            "select principal, consumed or expires_at <= now(), \
+            "select consumed or expires_at <= now(), \
              last_poll_at is not null and now() - last_poll_at < make_interval(secs => $2::float8) \
              from device_codes where device_hash = $1 for update",
             &[&device_hash, &(POLL_SECONDS as f64)],
@@ -121,8 +168,7 @@ async fn poll_in(
     let Some(row) = row else {
         return Ok(Err(expired_token()));
     };
-    let principal: Option<String> = row.get(0);
-    if row.get(1) {
+    if row.get(0) {
         return Ok(Err(expired_token()));
     }
     tx.execute(
@@ -131,17 +177,13 @@ async fn poll_in(
     )
     .await
     .map_err(db_err)?;
-    if row.get(2) {
+    if row.get(1) {
         return Ok(Err(slow_down(400)));
     }
-    let Some(principal) = principal else {
+    let Some(principal) = approver else {
         return Ok(Err(authorization_pending()));
     };
-    let known = tx
-        .query_opt("select 1 from principals where id = $1", &[&principal])
-        .await
-        .map_err(db_err)?;
-    if known.is_none() {
+    if !known {
         return Ok(Err(access_denied()));
     }
     tx.execute(
@@ -176,9 +218,21 @@ async fn refresh_in(
     tx: &Transaction<'_>,
     hash: &str,
 ) -> Result<Result<Value, SyncError>, SyncError> {
+    let owner: Option<String> = tx
+        .query_opt(
+            "select principal from refresh_tokens where hash = $1",
+            &[&hash],
+        )
+        .await
+        .map_err(db_err)?
+        .map(|row| row.get(0));
+    let Some(principal) = owner else {
+        return Ok(Err(unauthenticated()));
+    };
+    let known = hold_principal(tx, &principal).await?;
     let row = tx
         .query_opt(
-            "select principal, chain, used, expires_at <= now() from refresh_tokens where hash = $1 for update",
+            "select chain, used, expires_at <= now() from refresh_tokens where hash = $1 for update",
             &[&hash],
         )
         .await
@@ -186,13 +240,12 @@ async fn refresh_in(
     let Some(row) = row else {
         return Ok(Err(unauthenticated()));
     };
-    let principal: String = row.get(0);
-    let chain: String = row.get(1);
-    if row.get(2) {
+    let chain: String = row.get(0);
+    if row.get(1) {
         revoke_chain(tx, &chain).await?;
         return Ok(Err(unauthenticated()));
     }
-    if row.get(3) {
+    if row.get(2) || !known {
         return Ok(Err(unauthenticated()));
     }
     tx.execute(
@@ -210,6 +263,17 @@ pub async fn refresh(db: &Db, refresh_token: &str) -> Result<Value, SyncError> {
     let outcome = refresh_in(&tx, &token_hash(refresh_token)).await?;
     tx.commit().await.map_err(db_err)?;
     outcome
+}
+
+pub async fn end_sign_ins(tx: &Transaction<'_>, principal: &str) -> Result<(), SyncError> {
+    for statement in [
+        "delete from device_codes where principal = $1",
+        "delete from refresh_tokens where principal = $1",
+        "delete from sessions where principal = $1",
+    ] {
+        tx.execute(statement, &[&principal]).await.map_err(db_err)?;
+    }
+    Ok(())
 }
 
 pub async fn revoke(db: &Db, session: &Session) -> Result<(), SyncError> {
@@ -236,6 +300,7 @@ async fn approve_in(
     user_code: &str,
     principal: &str,
 ) -> Result<Result<(), SyncError>, SyncError> {
+    serialize(tx, principal).await?;
     let recent: i64 = tx
         .query_one(
             &format!(

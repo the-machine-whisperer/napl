@@ -3,13 +3,13 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 
-use napl_store::store_hash::ObjectKind;
 use napl_store::store_io::{
     acquire_lock, publish_object, read_object, release_lock, LockGuard, StoreIoError, PUBLISH_LOCK,
 };
 use serde_json::{json, Map, Value};
 
 use crate::closure::{head_of, local_loader, relate, walk, Closure, Gaps};
+use crate::contract::require_current;
 use crate::outcome::{integrity, io_error, object, Result};
 use crate::remote::Remote;
 use crate::workspace::Workspace;
@@ -96,14 +96,8 @@ pub fn publish(store: &Path, fetched: &Fetched) -> Result<usize> {
         if held {
             continue;
         }
-        let Some(kind) = ObjectKind::from_wire(&found.kind) else {
-            return Err(integrity(format!(
-                "the server sent a {} object this store cannot hold",
-                found.kind
-            )));
-        };
         let token = format!("sync-{}-{}", std::process::id(), found.name);
-        publish_object(store, kind, found.payload(), &token)
+        publish_object(store, found.kind, found.payload(), &token)
             .map_err(|error| integrity(error.to_string()))?;
         written += usize::from(arrived);
     }
@@ -117,6 +111,9 @@ pub fn pull(
     let branch = workspace.branch()?;
     let store = workspace.store();
     let local = head_of(&store)?;
+    if let Some(head) = &local {
+        require_current(head, &mut local_loader(&store))?;
+    }
     let hosted = remote.get_ref(&format!("branches/{branch}"))?;
     let downloaded = match &hosted {
         Some(value) if local.as_ref() != Some(value) => Some(fetch(remote, &store, value)?),

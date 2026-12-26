@@ -1,6 +1,9 @@
 #![allow(dead_code)]
 
+pub mod service;
+
 use napl_sync_api::s3::S3Config;
+use napl_sync_api::transport::Transport;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -87,4 +90,8 @@ impl Drop for Infra {
     fn drop(&mut self) {
         let _ = compose(&self.compose_project, &["down", "-v"]);
     }
+}
+
+pub fn plain() -> Transport {
+    Transport::new(false, None).expect("transport")
 }

@@ -18,8 +18,27 @@ pub const ROLE_STATE: &str = "state";
 pub const ROLE_CONTENT: &str = "content";
 pub const ROLE_EVENT: &str = "event";
 pub const ROLE_CODE: &str = "code";
+pub const ROLE_PROMPT: &str = "prompt";
+pub const ROLE_LANDING: &str = "landing";
+pub const ROLE_PROPOSAL: &str = "proposal";
+pub const ROLE_DECISION: &str = "decision";
 
-const REFUSED_TOKENS: [&str; 3] = ["line-map", "verdict-detail", "receipt"];
+const REFUSED_TOKENS: [&str; 4] = ["line-map", "verdict-detail", "surface", "receipt"];
+const SYNCABLE_TOKENS: [&str; 13] = [
+    "snapshot",
+    "tree",
+    "module-state",
+    "event",
+    "transition",
+    "block-index",
+    "target-def",
+    "blob",
+    "proposal",
+    "decision",
+    "provenance",
+    "verdict",
+    "migration",
+];
 const DECISION_SUBJECTS: [&str; 5] = ["proposal", "verdict", "conflict", "question", "policy"];
 const DECISION_OUTCOMES: [&str; 8] = [
     "approved",
@@ -64,6 +83,7 @@ pub struct DecisionRow {
     pub subject_id: String,
     pub outcome: String,
     pub declared_principal: String,
+    pub surface: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +115,14 @@ pub fn kind_token(bytes: &[u8]) -> Option<&str> {
     let header = std::str::from_utf8(&bytes[..newline]).ok()?;
     let fields: Vec<&str> = header.split(' ').collect();
     (fields.len() == 4).then(|| fields[1])
+}
+
+pub fn payload_of(bytes: &[u8]) -> &[u8] {
+    let start = bytes
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .map_or(0, |at| at + 1);
+    &bytes[start..]
 }
 
 fn edge(dst: &str, role: &'static str, promisable: bool) -> Edge {
@@ -129,6 +157,20 @@ fn optional_hash<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|hash| is_hash(hash))
 }
 
+fn hash_list<'a>(value: &'a Value, what: &str) -> Result<Vec<&'a str>, SyncError> {
+    value
+        .as_array()
+        .ok_or_else(|| envelope_invalid(format!("{what} is named in a list")))?
+        .iter()
+        .map(|entry| {
+            entry
+                .as_str()
+                .filter(|name| is_hash(name))
+                .ok_or_else(|| envelope_invalid(format!("{what} is not an object name")))
+        })
+        .collect()
+}
+
 fn compiled_snapshot_edges(value: &Value) -> Result<Vec<Edge>, SyncError> {
     let mut edges = vec![edge(
         &hash_field(value, "event", "a snapshot")?,
@@ -153,6 +195,20 @@ fn compiled_snapshot_edges(value: &Value) -> Result<Vec<Edge>, SyncError> {
             ROLE_ROOT,
             false,
         ));
+    }
+    if let Some(parents) = value.get("parents") {
+        let parents = hash_list(parents, "a snapshot parent")?;
+        if parents.len() > MAX_SNAPSHOT_PARENTS {
+            return Err(envelope_invalid("a snapshot has 0 to 2 parents"));
+        }
+        edges.extend(
+            parents
+                .into_iter()
+                .map(|parent| edge(parent, ROLE_PARENT, false)),
+        );
+    }
+    if let Some(migration) = optional_hash(value, "migration") {
+        edges.push(edge(migration, ROLE_CONTENT, false));
     }
     Ok(edges)
 }
@@ -341,12 +397,47 @@ fn tree_edges(value: Value) -> Result<Vec<Edge>, SyncError> {
 }
 
 fn proposal_edges(value: &Value) -> Result<Vec<Edge>, SyncError> {
-    let base = value
-        .get("base")
-        .and_then(Value::as_str)
-        .ok_or_else(|| envelope_invalid("a proposal names its base snapshot"))?;
-    require_hash(base, "a proposal base")?;
-    Ok(vec![edge(base, ROLE_BASE, false)])
+    let mut edges = match value.get("base") {
+        Some(Value::Null) => Vec::new(),
+        Some(Value::String(base)) => {
+            require_hash(base, "a proposal base")?;
+            vec![edge(base, ROLE_BASE, false)]
+        }
+        _ => return Err(envelope_invalid("a proposal names its base snapshot")),
+    };
+    for key in ["basePrompt", "resultPrompt"] {
+        if let Some(prompt) = value.get(key).filter(|prompt| !prompt.is_null()) {
+            let prompt = prompt
+                .as_str()
+                .filter(|prompt| is_hash(prompt))
+                .ok_or_else(|| {
+                    envelope_invalid(format!("a proposal {key} is not an object name"))
+                })?;
+            edges.push(edge(prompt, ROLE_PROMPT, false));
+        }
+    }
+    Ok(edges)
+}
+
+fn provenance_edges(value: &Value) -> Result<Vec<Edge>, SyncError> {
+    let mut edges = vec![edge(
+        &hash_field(value, "transition", "a provenance")?,
+        ROLE_LANDING,
+        true,
+    )];
+    for (key, role) in [("proposals", ROLE_PROPOSAL), ("decisions", ROLE_DECISION)] {
+        if let Some(listed) = value.get(key) {
+            edges.extend(
+                hash_list(listed, "a provenance reference")?
+                    .into_iter()
+                    .map(|name| edge(name, role, true)),
+            );
+        }
+    }
+    if let Some(decision) = optional_hash(value, "decision") {
+        edges.push(edge(decision, ROLE_DECISION, true));
+    }
+    Ok(edges)
 }
 
 fn text_of<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -378,8 +469,9 @@ fn decision_row(value: &Value) -> Result<DecisionRow, SyncError> {
         .filter(|principal| !principal.is_null());
     let at = text_of(value, "at");
     match (subject_kind, subject_id, outcome, surface, principal, at) {
-        (Some(kind), Some(id), Some(outcome), Some(_), Some(principal), Some(_)) => {
+        (Some(kind), Some(id), Some(outcome), Some(surface), Some(principal), Some(_)) => {
             Ok(DecisionRow {
+                surface: surface.to_string(),
                 subject_kind: kind.to_string(),
                 subject_id: id.to_string(),
                 outcome: outcome.to_string(),
@@ -394,23 +486,6 @@ fn decision_row(value: &Value) -> Result<DecisionRow, SyncError> {
     }
 }
 
-fn syncable(kind: ObjectKind) -> bool {
-    matches!(
-        kind,
-        ObjectKind::Snapshot
-            | ObjectKind::Tree
-            | ObjectKind::ModuleState
-            | ObjectKind::Event
-            | ObjectKind::Transition
-            | ObjectKind::BlockIndex
-            | ObjectKind::TargetDef
-            | ObjectKind::Blob
-            | ObjectKind::Surface
-            | ObjectKind::Proposal
-            | ObjectKind::Decision
-    )
-}
-
 pub fn inspect(name: &str, bytes: &[u8]) -> Result<Inspected, SyncError> {
     if bytes.len() > MAX_OBJECT_BYTES {
         return Err(resource_limit(bytes.len()));
@@ -423,8 +498,9 @@ pub fn inspect(name: &str, bytes: &[u8]) -> Result<Inspected, SyncError> {
     }
     let verified =
         verify_object(name, bytes).map_err(|error| envelope_invalid(error.to_string()))?;
-    if !syncable(verified.kind) {
-        return Err(kind_not_syncable(verified.kind.as_wire()));
+    let token = verified.kind.as_wire();
+    if !SYNCABLE_TOKENS.contains(&token) {
+        return Err(kind_not_syncable(token));
     }
     let value: Value = if verified.kind == ObjectKind::Blob {
         Value::Null
@@ -455,6 +531,15 @@ pub fn inspect(name: &str, bytes: &[u8]) -> Result<Inspected, SyncError> {
             decision = Some(decision_row(&value)?);
             Vec::new()
         }
+        _ if token == "provenance" => provenance_edges(&value)?,
+        _ if token == "verdict" => optional_hash(&value, "detail")
+            .map(|detail| edge(detail, ROLE_CONTENT, true))
+            .into_iter()
+            .collect(),
+        _ if token == "migration" => optional_hash(&value, "base")
+            .map(|base| edge(base, ROLE_BASE, true))
+            .into_iter()
+            .collect(),
         _ => Vec::new(),
     };
     Ok(Inspected {
@@ -553,6 +638,29 @@ mod tests {
     }
 
     #[test]
+    fn a_provenance_names_its_landing_its_proposals_and_its_decisions() {
+        let body = json!({"v": 1, "transition": h('1'), "principal": {"local": "a"}, "agent": {"harness": null},
+            "promptRefs": [], "proposals": [h('2')], "decisions": [h('3')]});
+        let (name, bytes) = frame(ObjectKind::Provenance, &body);
+        assert_eq!(
+            inspect(&name, &bytes).expect("a provenance").edges,
+            vec![
+                edge(&h('1'), ROLE_LANDING, true),
+                edge(&h('2'), ROLE_PROPOSAL, true),
+                edge(&h('3'), ROLE_DECISION, true)
+            ]
+        );
+        let (name, bytes) = frame(
+            ObjectKind::Provenance,
+            &json!({"v": 1, "proposals": [h('2')]}),
+        );
+        assert_eq!(
+            inspect(&name, &bytes).expect_err("no transition").outcome,
+            "envelope-invalid"
+        );
+    }
+
+    #[test]
     fn a_decision_is_parsed_as_i07_and_indexed_by_subject_and_outcome() {
         let (name, bytes) = decision(json!({"note": "n", "durationMs": 5}));
         let row = inspect(&name, &bytes)
@@ -596,7 +704,7 @@ mod tests {
 
     #[test]
     fn the_compiled_store_shapes_yield_their_edges() {
-        let snapshot = json!({"contractVersion": 4, "event": h('1'), "states": [{"module": "m", "state": h('2'), "target": "rust"}]});
+        let snapshot = json!({"contractVersion": napl::version::CONTRACT_VERSION, "event": h('1'), "states": [{"module": "m", "state": h('2'), "target": "rust"}]});
         let (name, bytes) = frame(ObjectKind::Snapshot, &snapshot);
         let edges = inspect(&name, &bytes).expect("a compiled snapshot").edges;
         assert_eq!(
