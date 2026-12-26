@@ -25,6 +25,8 @@ const STDERR_LIMIT: usize = 64 * 1024;
 const MEMORY_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 const MAP_FILE: &str = ".q-map.json";
 const DOCUMENT_FILE: &str = ".q-document.json";
+const NO_DIFF: &str = "none";
+const BASE_ABSENT: &str = "absent";
 
 const CLOSURE_SQL: &str = "
 with recursive walk (hash) as (
@@ -774,13 +776,18 @@ fn refused(exit: Option<i32>, stderr: &[u8]) -> SyncError {
     }
 }
 
-async fn evaluate(config: &QueryConfig, dir: &Path, expr: &str) -> Result<Vec<u8>, SyncError> {
+async fn evaluate(
+    config: &QueryConfig,
+    dir: &Path,
+    mode: &str,
+    argument: &str,
+) -> Result<Vec<u8>, SyncError> {
     let seconds = config.timeout.as_secs().max(1);
     let mut child = tokio::process::Command::new(&config.evaluator)
-        .arg("evaluate")
+        .arg(mode)
         .arg(dir)
         .arg(seconds.to_string())
-        .arg(expr)
+        .arg(argument)
         .env_clear()
         .current_dir(dir)
         .stdin(Stdio::null())
@@ -864,12 +871,54 @@ pub async fn answer(
         .await
         .map_err(|error| unavailable(error.to_string()))?;
     let found = closure(app, who, project, &reference).await?;
+    let dir = laid_down(found).await?;
+    evaluate(&app.settings.query, &dir.0, "evaluate", &expr).await
+}
+
+async fn laid_down(found: Closure) -> Result<Scratch, SyncError> {
     let dir = scratch()?;
     let path = dir.0.clone();
     tokio::task::spawn_blocking(move || materialize(&path, found))
         .await
         .map_err(|error| incomplete(error.to_string()))??;
-    evaluate(&app.settings.query, &dir.0, &expr).await
+    Ok(dir)
+}
+
+/// The document `q` evaluates against, with the prompts and sentences of the
+/// branch and, when `base` names a second branch, the intent diff from its head.
+pub async fn view(
+    app: &App,
+    who: &Caller,
+    project: &str,
+    reference: &str,
+    base: Option<&str>,
+) -> Result<Value, SyncError> {
+    let branch = |name: &str| parse_ref(name) == Some(RefKind::Branch);
+    if let Some(name) = [Some(reference), base]
+        .into_iter()
+        .flatten()
+        .find(|name| !branch(name))
+    {
+        return Err(ref_name_invalid(name));
+    }
+    let _slot = app
+        .query_slots
+        .acquire()
+        .await
+        .map_err(|error| unavailable(error.to_string()))?;
+    let mut found = closure(app, who, project, reference).await?;
+    let since = match base {
+        None => NO_DIFF.to_string(),
+        Some(base) => {
+            let earlier = closure(app, who, project, base).await?;
+            found.objects.extend(earlier.objects);
+            found.promised.extend(earlier.promised);
+            earlier.head.unwrap_or_else(|| BASE_ABSENT.to_string())
+        }
+    };
+    let dir = laid_down(found).await?;
+    let out = evaluate(&app.settings.query, &dir.0, "view", &since).await?;
+    serde_json::from_slice(&out).map_err(|error| incomplete(error.to_string()))
 }
 
 fn restore(value: &mut Value, renamed: &Map<String, Value>) {
@@ -930,10 +979,11 @@ fn limit_resources(seconds: u64) {
     apply(libc::RLIMIT_CPU, seconds + 1);
 }
 
-fn document_of(dir: &Path) -> Result<Vec<u8>, (i32, String)> {
-    let failed = |error: napl::error::CompilerError| {
-        (napl::error::outcome_exit_code(error.code), error.detail)
-    };
+fn failed(error: napl::error::CompilerError) -> (i32, String) {
+    (napl::error::outcome_exit_code(error.code), error.detail)
+}
+
+fn document_of(dir: &Path) -> Result<(Value, Map<String, Value>), (i32, String)> {
     let mut document =
         napl::document::build_document_for(dir, false, napl::records::Audience::Shared)
             .map_err(failed)?;
@@ -943,18 +993,109 @@ fn document_of(dir: &Path) -> Result<Vec<u8>, (i32, String)> {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .ok_or((4, "the evaluation map is unreadable".to_string()))?;
-    let empty = Map::new();
-    let renamed = map
-        .get("renamed")
-        .and_then(Value::as_object)
-        .unwrap_or(&empty);
-    let promised = map
-        .get("promised")
-        .and_then(Value::as_object)
-        .unwrap_or(&empty);
-    restore(&mut document, renamed);
-    mark_promised(&mut document, promised);
-    Ok(napl::canon::canonical_bytes(&document))
+    let object = |key: &str| {
+        map.get(key)
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let renamed = object("renamed");
+    restore(&mut document, &renamed);
+    mark_promised(&mut document, &object("promised"));
+    Ok((document, renamed))
+}
+
+fn intent_diff(dir: &Path, since: &str) -> Result<Value, (i32, String)> {
+    let workspace = dir.to_string_lossy().into_owned();
+    let base: Vec<String> = match since {
+        BASE_ABSENT => vec!["--base-absent".to_string()],
+        hash => vec!["--base".to_string(), hash.to_string()],
+    };
+    let mut argv = vec!["ci".to_string(), "intent-diff".to_string()];
+    argv.extend(base);
+    argv.extend(["--workspace".to_string(), workspace]);
+    let result = napl::cli::run_cli(dir, &argv);
+    if result.exit_code != 0 {
+        return Err((result.exit_code, "the intent diff failed".to_string()));
+    }
+    serde_json::from_slice(&result.stdout).map_err(|error| (20, error.to_string()))
+}
+
+fn awaited_sentences(dir: &Path, document: &Value, shown: bool) -> Map<String, Value> {
+    let awaited: BTreeSet<&str> = document["state"]["awaitingDirection"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|verdict| verdict["sentence"].as_str())
+        .collect();
+    if !shown || awaited.is_empty() {
+        return Map::new();
+    }
+    let modules: BTreeSet<String> = awaited
+        .iter()
+        .filter_map(|reference| reference.split_once('#'))
+        .map(|(module, _)| module.to_string())
+        .collect();
+    napl::verdicts::sentences(dir, Some(&modules))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|judged| awaited.contains(judged.sentence.as_str()))
+        .map(|judged| (judged.sentence, Value::String(judged.text)))
+        .collect()
+}
+
+fn view_of(dir: &Path, since: &str) -> Result<Vec<u8>, (i32, String)> {
+    let (mut document, renamed) = document_of(dir)?;
+    if let Some(members) = document.as_object_mut() {
+        members.remove("history");
+    }
+    let shown = since == NO_DIFF;
+    let mut prompts = Map::new();
+    for module in document["modules"].as_array().into_iter().flatten() {
+        let (Some(name), Some(path)) = (module["name"].as_str(), module["promptPath"].as_str())
+        else {
+            continue;
+        };
+        if shown && safe_relative(path) {
+            let text = std::fs::read_to_string(dir.join(path)).map_err(|e| (20, e.to_string()))?;
+            prompts.insert(name.to_string(), Value::String(text));
+        }
+    }
+    let sentences = awaited_sentences(dir, &document, shown);
+    let diff = match since {
+        NO_DIFF => Value::Null,
+        since => {
+            let mut diff = intent_diff(dir, since)?;
+            restore(&mut diff, &renamed);
+            diff
+        }
+    };
+    let view = json!({
+        "document": document,
+        "prompts": prompts,
+        "sentences": sentences,
+        "diff": diff,
+    });
+    Ok(napl::canon::canonical_bytes(&view))
+}
+
+pub fn run_viewer(args: &[String]) -> i32 {
+    use std::io::Write as _;
+
+    let [dir, seconds, since] = args else {
+        return 2;
+    };
+    limit_resources(seconds.parse().unwrap_or(DEFAULT_TIMEOUT.as_secs()));
+    match view_of(&PathBuf::from(dir), since) {
+        Ok(bytes) => match std::io::stdout().write_all(&bytes) {
+            Ok(()) => 0,
+            Err(_) => 20,
+        },
+        Err((code, detail)) => {
+            eprintln!("{}", json!({ "detail": detail }));
+            code
+        }
+    }
 }
 
 pub fn run_evaluator(args: &[String]) -> i32 {
@@ -966,8 +1107,10 @@ pub fn run_evaluator(args: &[String]) -> i32 {
     let dir = PathBuf::from(dir);
     limit_resources(seconds.parse().unwrap_or(DEFAULT_TIMEOUT.as_secs()));
     let input = dir.join(DOCUMENT_FILE);
-    let prepared = document_of(&dir)
-        .and_then(|bytes| std::fs::write(&input, bytes).map_err(|e| (20, e.to_string())));
+    let prepared = document_of(&dir).and_then(|(document, _)| {
+        std::fs::write(&input, napl::canon::canonical_bytes(&document))
+            .map_err(|e| (20, e.to_string()))
+    });
     if let Err((code, detail)) = prepared {
         eprintln!("{}", json!({ "detail": detail }));
         return code;

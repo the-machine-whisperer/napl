@@ -102,6 +102,10 @@ fn auth_paths() -> Value {
             "requestBody", request("ApproveRequest"),
         )},
         "/v1/auth/me": {"get": operation("me", answers(&[("200", "the principal and its projects", Some(json_body("Me")))], &["401", "503"]))},
+        "/v1/auth/web-links": {"post": with(
+            operation("webLink", answers(&[("200", "a single-use sign-in link for the web read surface", Some(json_body("WebLink")))], &["400", "401", "404", "429", "503"])),
+            "requestBody", request("WebLinkRequest"),
+        )},
     })
 }
 
@@ -315,6 +319,8 @@ fn account_schemas() -> Value {
             "expiresIn": {"type": "integer"},
             "principal": {"type": "string"},
         }), &["accessToken", "refreshToken", "expiresIn", "principal"]),
+        "WebLinkRequest": exact(json!({"v": {"const": 1}, "project": {"type": "string"}}), &[]),
+        "WebLink": exact(json!({"v": {"const": 1}, "url": {"type": "string", "format": "uri"}, "expiresIn": {"type": "integer", "maximum": 300}}), &["v", "url", "expiresIn"]),
         "Me": exact(json!({
             "principal": {"type": "string"},
             "projects": {"type": "array", "items": exact(json!({"project": {"type": "string"}, "role": schema("Role")}), &["project", "role"])},
