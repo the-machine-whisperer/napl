@@ -1,0 +1,79 @@
+---
+title: Spec-only modules and PRDs
+description: A prompt that owns no code, the modules that satisfy it, and how you hear about it when a requirement moves.
+---
+
+A module has a `kind`:
+
+| `kind`      | Owns                                                                   | Use it for                                  |
+| ----------- | ---------------------------------------------------------------------- | ------------------------------------------- |
+| `generated` | The code its prompt describes, `rust` or `typescript`. The default.    | [Writing code from prompts](/docs/quickstart) |
+| `anchored`  | Sentences about code you own, named by `covers`, in any language.      | [An existing codebase](/docs/first-session) |
+| `spec`      | No code at all.                                                        | A PRD, a design note, house rules.          |
+
+## A requirements document
+
+```napl title="specs/checkout.napl"
+---
+module: checkout
+kind: spec
+---
+
+# Discount rules
+
+No discount takes an order below zero.
+```
+
+A module says which sections it answers to with `satisfies`, as `module#section`. The section
+name is the heading, lowercased, with dashes.
+
+```napl title="pricing.napl"
+---
+module: pricing
+kind: anchored
+covers: ["pricing/cart.py"]
+satisfies: [checkout#discount-rules]
+---
+
+# Discounts
+
+A discount takes a percentage off an amount.
+```
+
+Land both:
+
+```bash
+napl add --module checkout
+napl add --module pricing
+napl commit
+```
+
+When somebody changes the discount rules and lands that, `napl drift` reports
+`satisfies-stale` on `pricing` until `pricing` lands again. That is the point of the link:
+the requirement moved, so someone should look at the code.
+
+A spec prompt can sit in any directory. It declares no `targets`, `deps` or `covers`, and
+takes no claims.
+
+## Starting from AGENTS.md
+
+```bash
+napl import agents-md --module conventions
+```
+
+That writes `conventions.napl`, a spec module holding the text of your `AGENTS.md`. It never
+overwrites a file. Land it like any other spec.
+
+In the other direction, `napl export agents-block --write` puts a short state block in
+`AGENTS.md`: the modules, their section titles and what is open. No requirement sentence is
+copied into it. napl keeps an existing block up to date after each commit and approval.
+
+## Changing a spec through your agent
+
+Agents amend spec modules the same way as any other, with `napl_propose`, and a person
+[approves](/docs/approving). Approval lands a spec module at once. For a `generated` module,
+approval writes the prose and waits for the regenerated code, so you see the proposal as
+`approved-unrealized` until `napl add` and `napl commit`.
+
+Under `mode: auto`, spec modules are still not approved automatically unless the policy says
+so: `autoGuards.forbidKinds` defaults to `["spec"]`.

@@ -44,11 +44,33 @@ expressions over everything recorded: modules, transitions, attribution, history
 editors and tools. This site's reference pages are rendered from that same store: the
 [compiler documents itself](/docs/reference/napl).
 
+## Working with an agent
+
+`napl init --agent` hooks napl into Claude Code, Codex, Cursor or Copilot. It records what
+you ask, lets the agent propose what each request means for the requirements, and waits for
+you to approve it. Code you already have can stay yours: napl describes it instead of
+generating it.
+
 <Cards>
+  <Card
+    title="Install from source"
+    href="/docs/install"
+    description="The only way to install napl today."
+  />
+  <Card
+    title="Your first session"
+    href="/docs/first-session"
+    description="An existing codebase, a real transcript, and three proposals."
+  />
   <Card
     title="Quickstart"
     href="/docs/quickstart"
-    description="Install, write one prompt, land verified code through the guarded door."
+    description="Write one prompt, land verified code through the guarded door."
+  />
+  <Card
+    title="Data flow"
+    href="/docs/data-flow"
+    description="What stays local, what is committed, and what a sync would send."
   />
   <Card
     title="Writing prompts that hold"

@@ -1,0 +1,33 @@
+---
+title: Migrating a store
+description: When napl changes its store format, napl migrate moves a branch to it. Prompts and code stay as they were.
+---
+
+This napl writes store contract 5. A project created by an earlier build holds contract 4. It
+can be read, and every write is refused with `unsupported-version` until you move it.
+
+Look first. This writes nothing:
+
+```bash
+napl migrate --plan
+```
+
+It prints what the conversion would add and the steps for a team. Then:
+
+```bash
+napl migrate
+git add .napl/store .napl/requires.json
+```
+
+The old objects stay, byte for byte. No module becomes pending because of the migration, and
+nothing needs landing again. `.napl/requires.json` now says `contract: 5`.
+
+## For a team
+
+1. Everyone updates napl first, by [building from source](/docs/install).
+2. One pull request runs `napl migrate` on the main branch.
+3. Each open branch merges the main branch. Where git stops on `.napl/store/HEAD`,
+   [`napl merge --repair-head`](/docs/teams#merging) converts the older side and joins the
+   two.
+4. The pull request check runs `napl fsck`, which refuses anything an older napl wrote onto a
+   migrated branch.

@@ -1,0 +1,114 @@
+---
+title: Setting up your agent
+description: Claude Code, Codex, Cursor and Copilot, what napl init writes for each, and what each one cannot do.
+---
+
+One command per harness writes the hooks, the MCP server entry and the instructions the
+agent needs. Run it in the root of your project, after
+[installing napl](/docs/install). The files are meant to be committed, so a teammate who
+clones the repository has the same setup.
+
+```bash
+napl init --agent claude-code
+```
+
+`--agent` takes `claude-code`, `codex`, `cursor` or `copilot`, and may be repeated. Existing
+files are merged into, never rewritten: your keys keep their order and their bytes. A file
+napl cannot parse is left alone and named under `skipped`.
+
+| Harness       | Hooks                     | MCP server           | Instructions                                |
+| ------------- | ------------------------- | -------------------- | ------------------------------------------- |
+| `claude-code` | `.claude/settings.json`   | `.mcp.json`          | `.claude/rules/napl.md`                     |
+| `codex`       | `.codex/hooks.json`       | `.codex/config.toml` | a block in `AGENTS.md`                      |
+| `cursor`      | `.cursor/hooks.json`      | `.cursor/mcp.json`   | `.cursor/rules/napl.mdc`                    |
+| `copilot`     | `.github/hooks/napl.json` | `.github/mcp.json`   | `.github/instructions/napl.instructions.md` |
+
+Then one step in the harness itself:
+
+- **Claude Code:** start it in the project and approve the napl MCP server when it asks.
+- **Codex:** trust the project, then run `/hooks` and trust the napl hooks.
+- **Cursor:** reload, so it reads the new files.
+- **Copilot:** trust the folder.
+
+Every setup also writes `.napl/requires.json` (which napl versions this project accepts),
+`.napl/install.json` (what napl added, so it can take it back), and, inside a git repository,
+the `.gitattributes` lines that keep the store safe.
+
+Then ask napl whether it is wired up:
+
+```bash
+napl doctor
+```
+
+## How much each one can do
+
+Only the Claude Code setup has been run against a live client. The Codex, Cursor and Copilot
+setups follow each product's documented configuration and payloads, and have not been run
+against the real thing. Treat them as untried.
+
+|                                                   | Claude Code | Codex | Cursor            | Copilot                           |
+| ------------------------------------------------- | ----------- | ----- | ----------------- | --------------------------------- |
+| Records your prompts                              | yes         | yes   | yes               | yes                               |
+| State digest at session start                     | yes         | yes   | yes               | yes                               |
+| State digest for subagents                        | yes         | yes   | no                | yes                               |
+| Note on each prompt, with its id and matching spec | yes         | yes   | no                | no                                |
+| Reminder before a turn ends with a prompt unrecorded | yes       | yes   | yes, as a follow-up message | yes                     |
+| Approving from inside the harness                 | no          | no    | do not rely on it | do not rely on it                 |
+
+### Claude Code
+
+- It cannot approve a proposal. Approval is `napl review` in your own terminal.
+- A file changed by a shell command is not attached to the prompt. Only the edit tools
+  report paths, so `napl` cannot point out unclaimed lines in such a file.
+- A project that registers an `Elicitation` or `ElicitationResult` hook cannot use
+  `napl review` at all until the hook is removed.
+
+There is also a plugin directory in the checkout, with the same hooks and server plus a skill
+on writing amendments. It is not listed in any marketplace. Load it from your checkout:
+
+```bash
+claude --plugin-dir plugins/claude-code
+```
+
+Use the plugin or `napl init --agent claude-code`, not both. With both, every prompt is
+recorded twice. The project still needs a workspace (`napl init`).
+
+### Codex
+
+- Project hooks run only in a trusted project, and Codex skips a new or changed hook until
+  you trust it again with `/hooks`. napl cannot read that state. If prompts stop being
+  recorded after an update, this is the first thing to check.
+- It cannot approve a proposal, and shell edits are not attached to the prompt, as above.
+- `plugins/codex/` holds the same settings for administrators who distribute them with a
+  managed `requirements.toml`. Those hooks call `/usr/local/bin/napl`.
+
+### Cursor
+
+- Cursor takes injected context at session start only. The agent gets no note on a prompt,
+  so it learns the prompt's id from `napl_state` or from the stop reminder.
+- Subagents get no digest.
+- A terminal inside Cursor may carry its environment markers, and `napl review` then refuses
+  and names them. Use a terminal outside the editor.
+
+### Copilot
+
+- Context is injected at session start and subagent start only, with no note on a prompt.
+- Copilot denies a tool call when its `preToolUse` hook fails. The hook napl writes there
+  checks that `napl` is on `PATH` first, so a missing binary does not block your tools.
+
+### Anything else
+
+A client that speaks MCP can run `napl mcp`, which gives it the same tools. Without hooks
+nothing records your prompts, and napl says so by recording a
+[`no-hook-events` gap](/docs/troubleshooting#no-hook-events).
+
+## Removing a setup
+
+```bash
+napl init --agent claude-code --remove
+```
+
+It undoes exactly what was added. A file napl created is deleted, a file it merged into gets
+its original bytes back, and anything someone changed since is left and reported.
+
+Next: [your first session](/docs/first-session).

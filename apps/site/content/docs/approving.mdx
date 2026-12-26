@@ -1,0 +1,128 @@
+---
+title: Approving a proposal
+description: Approval is a person's act, at a terminal or in the editor. What you see, what lands, and why an agent cannot do it for you.
+---
+
+An agent can propose a change to the requirements. It cannot make one. A proposal stays a
+private draft on your machine until you approve it.
+
+```bash
+napl proposal list
+napl proposal show p-85586cab4d95f7a2
+```
+
+`show` gives the ops, the claims, and the sentences that would be added and removed.
+
+## In a terminal
+
+```bash
+napl review
+```
+
+`review` walks everything that is waiting: proposals, changes to the
+[policy](/docs/teams#the-policy-file), and [drift verdicts](/docs/drift#behavioural-drift).
+For each proposal it prints the module, the reason, the prompt behind it and the sentences
+that change, then asks. The layout is this, filled in here with the first proposal of the
+[first session](/docs/first-session):
+
+```text
+1/3 proposal p-85586cab4d95f7a2 amends pricing
+  why: A discount must never take the amount below zero.
+  prompt 01MASVRYTTHV2RYK504QDKDDM0 (claude-code): A discount must never take the amount below zero. Please make that so.
+  + A discount never takes the amount below zero.
+approve (y), reject (n), edit (e) or skip (s)?
+```
+
+- `y` approves it.
+- `n` rejects it. The rejection stays on your machine.
+- `e` lets you rewrite each proposed sentence, then asks again.
+- `s`, or anything else, leaves it waiting.
+
+## In the editor
+
+The VS Code extension is in the checkout and is not listed in any marketplace. Bundle it and
+start VS Code with it loaded, from the napl checkout:
+
+```bash
+corepack pnpm install
+node --experimental-strip-types apps/vscode/build.ts
+code --extensionDevelopmentPath="$PWD/apps/vscode"
+```
+
+It runs `napl lsp`, so `napl` must be on `PATH`, or set `napl.cliPath`. A `.napl` file with a
+waiting proposal shows a line above the text, "Approve proposal" with its id and reason.
+Clicking it shows exactly what will change and asks you to confirm. It approves only what it
+showed you: if the proposal or the module changed meanwhile, the approval is refused.
+
+## What approval does
+
+| Module kind           | On approval                                                                                               |
+| --------------------- | --------------------------------------------------------------------------------------------------------- |
+| `anchored` and `spec` | The sentences are written to the prompt file and landed in the store at once, claims included.            |
+| `generated`           | The sentences are written to the prompt file. The proposal waits, `approved-unrealized`, for the code.    |
+
+For a `generated` module, have the agent write the code and then run `napl add` and
+`napl commit`. The commit lands prose and code together. If the prompt no longer says
+exactly what was approved, the commit is refused as `proposal-mismatch`.
+
+After approving, commit the change, including `.napl/store`, to git.
+
+A proposal is in one of six states: `proposed`, `approved-unrealized`, `landed`, `rejected`,
+`superseded` or `conflict`. To drop one without deciding it:
+
+```bash
+napl proposal withdraw p-85586cab4d95f7a2
+```
+
+## Why an agent cannot approve
+
+The requirements are the thing you check the agent against. If the agent could approve its
+own change to them, the check would be empty. So there is no tool that approves, and
+`napl review` refuses, with exit code 37, when it finds any of these:
+
+| Reason in the refusal     | What it saw                                                                  |
+| ------------------------- | ---------------------------------------------------------------------------- |
+| `no-controlling-terminal` | Input is not a terminal, for example a pipe or `yes` on standard input.      |
+| `presence-unverifiable`   | The process environment could not be read.                                   |
+| `harness-markers`         | An environment variable a harness sets, such as `CLAUDECODE`.                |
+| `harness-ancestor`        | A harness process among the parents of this one.                             |
+| `elicitation-hook`        | A project hook that could answer the question by itself.                     |
+
+Run inside a Claude Code session, even with a pseudo-terminal (`detail` is wrapped here):
+
+```text
+{
+  "outcome": "review-refused",
+  "reason": "harness-markers",
+  "detail": "an agent harness marks this environment
+    (AI_AGENT, CLAUDECODE, CLAUDE_CODE_ENTRYPOINT);
+    a person approves from their own terminal",
+  "exitCode": 37
+}
+```
+
+The editor approval runs the same checks except the terminal one. So an editor started from
+inside an agent session refuses too.
+
+These checks raise the bar. They are not a security boundary: a process with your user
+account that strips its environment and leaves the harness can pass them, and it can write
+the store files directly. Where approval has to be enforced, enforce it on the
+[pull request](/docs/teams#ci-checks).
+
+## Where approval works
+
+The checks read the environment and the process tree from `/proc`. macOS has no `/proc`, so
+there `napl review` and the editor both refuse with `presence-unverifiable`. Today, approval
+works on Linux only.
+
+## Who you are recorded as
+
+A decision stores a principal. By default it is your git `user.email`, or `user.name` without
+one. To set it yourself:
+
+```bash
+napl config principal alice@example.com
+napl config principal
+```
+
+It is what your machine claims. napl does not verify it.
