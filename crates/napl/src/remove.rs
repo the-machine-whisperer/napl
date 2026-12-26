@@ -26,8 +26,9 @@ use crate::compile::{base_output_files, head_states};
 use crate::disk::{self, Store};
 use crate::error::{error, error_payload, OutcomeCode, Result};
 use crate::objects::{
-    event_hash, event_json, ownership_write_key, read_module_state, snapshot_hash, snapshot_json,
-    state_write_key, transition_hash, transition_json, Footprint, ModuleState, Transition,
+    event_hash, event_json, lineage_over, ownership_write_key, read_module_state, snapshot_hash,
+    snapshot_json, state_write_key, transition_hash, transition_json, Footprint, ModuleState,
+    Transition,
 };
 use crate::store_view::{get_blob, has_object, ObjectSource};
 use crate::target::{builtin_target, is_manifest_path, projection_owned_paths, TargetDef};
@@ -352,11 +353,15 @@ fn locked_remove(
         None => Vec::new(),
     };
     let event = event_hash(transition_id, &parents);
-    let snapshot = snapshot_hash(&event, &states);
+    let lineage = lineage_over(store, &Vec::from_iter(head.as_deref()))?;
+    let snapshot = snapshot_hash(&event, &states, &lineage);
 
     let mut objects = vec![
         json_pending(ObjectKind::Event, &event_json(transition_id, &parents)),
-        json_pending(ObjectKind::Snapshot, &snapshot_json(&event, &states)),
+        json_pending(
+            ObjectKind::Snapshot,
+            &snapshot_json(&event, &states, &lineage),
+        ),
     ];
 
     let mut changes = plan.changes.clone();

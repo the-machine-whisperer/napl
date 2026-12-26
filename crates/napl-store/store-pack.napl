@@ -25,7 +25,7 @@ not reimplement its types or logic.
 
 ## The schedule and the base
 
-Expose `BASE_ENV`, the name `NAPL_PROTO_PACK_BASE`; `SHIPPED_BASE: u64`,
+Expose `BASE_ENV`, the name `NAPL_PACK_BASE`; `SHIPPED_BASE: u64`,
 the base a scheduled `gc` merges by when nothing overrides it, 2; and
 `SHIPPED_GC_EVERY: u64`, how many commits the shipped schedule lets
 pass between two `gc` runs, 100. The schedule is what the toolchain

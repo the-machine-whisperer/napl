@@ -149,6 +149,7 @@ build registers exactly these:
 | `napl gc`          | report, or with `--apply` sweep, what no head reaches; `--drop-tips` sweeps unmerged branches too  |
 | `napl restore`     | derive, or with `--apply` install, a repair plan from persisted evidence                           |
 | `napl recover`     | replay the persisted markers a crash left, deterministically                                       |
+| `napl migrate`     | move a branch's store to the contract this napl writes; `--plan` prints the team procedure         |
 
 Usage capture is a separate build: compiled with the cargo feature `agent`, the binary gains one more verb that runs
 any agent session in front of `napl-usage-proxy`, a local proxy that records each call's token usage in

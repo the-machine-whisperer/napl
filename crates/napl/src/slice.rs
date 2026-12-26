@@ -85,6 +85,7 @@ pub fn receipt_requirements() -> Value {
 }
 
 /// Build a module's compile slice.
+#[allow(clippy::too_many_arguments)]
 pub fn build_slice(
     source: &SourceModule,
     target: &TargetDef,
@@ -93,8 +94,8 @@ pub fn build_slice(
     base_state_key: &str,
     base_files: &[(String, String)],
     wave: usize,
+    input_key: String,
 ) -> CompileSlice {
-    let input_key = input_key(source, target, deps);
     let dependencies: Vec<Value> = deps
         .iter()
         .map(|dep| {

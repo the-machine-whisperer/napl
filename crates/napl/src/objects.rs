@@ -248,23 +248,67 @@ pub fn event_hash(content: &str, parents: &[String]) -> String {
     json_hash(ObjectKind::Event, &event_json(content, parents))
 }
 
-/// The canonical JSON body of a snapshot: the event that produced it, plus every
-/// module state it names.
-pub fn snapshot_json(event: &str, states: &BTreeMap<(String, String), String>) -> Value {
+/// Where a snapshot stands in the history: the snapshots it follows, and the
+/// migrations its branch has been through.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Lineage {
+    pub parents: Vec<String>,
+    pub migrations: Vec<String>,
+}
+
+/// The lineage of a snapshot written over `parents`, none, one or two of them.
+pub fn lineage_over(source: &dyn ObjectSource, parents: &[&str]) -> Result<Lineage> {
+    let mut migrations: BTreeSet<String> = BTreeSet::new();
+    for parent in parents {
+        migrations.extend(snapshot_migrations(source, parent)?);
+    }
+    let named: BTreeSet<&str> = parents.iter().copied().collect();
+    Ok(Lineage {
+        parents: named.into_iter().map(str::to_string).collect(),
+        migrations: migrations.into_iter().collect(),
+    })
+}
+
+/// The migration records a snapshot carries, none for one from before contract 5.
+pub fn snapshot_migrations(source: &dyn ObjectSource, snapshot: &str) -> Result<Vec<String>> {
+    Ok(get_json(source, snapshot, ObjectKind::Snapshot)?["migrations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|name| name.as_str().map(str::to_string))
+        .collect())
+}
+
+/// The canonical JSON body of a snapshot: the event that produced it, every
+/// module state it names, and its lineage.
+pub fn snapshot_json(
+    event: &str,
+    states: &BTreeMap<(String, String), String>,
+    lineage: &Lineage,
+) -> Value {
     let encoded: Vec<Value> = states
         .iter()
         .map(|((target, module), state)| json!({ "module": module, "state": state, "target": target }))
         .collect();
-    json!({
+    let mut body = json!({
         "contractVersion": crate::version::CONTRACT_VERSION,
         "event": event,
+        "parents": lineage.parents,
         "states": encoded,
-    })
+    });
+    if !lineage.migrations.is_empty() {
+        body["migrations"] = json!(lineage.migrations);
+    }
+    body
 }
 
 /// The content identity of a snapshot.
-pub fn snapshot_hash(event: &str, states: &BTreeMap<(String, String), String>) -> String {
-    json_hash(ObjectKind::Snapshot, &snapshot_json(event, states))
+pub fn snapshot_hash(
+    event: &str,
+    states: &BTreeMap<(String, String), String>,
+    lineage: &Lineage,
+) -> String {
+    json_hash(ObjectKind::Snapshot, &snapshot_json(event, states, lineage))
 }
 
 /// Read a snapshot's state table, keyed by `(target, module)`.

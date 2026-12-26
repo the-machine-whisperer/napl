@@ -354,11 +354,15 @@ seams no operation reads as identity or writes at all.
 
 ## Identity
 
-Expose `pub const CONTRACT_VERSION: u32 = 4` in napl-core (bumped from 1
+Expose `pub const CONTRACT_VERSION: u32 = 5` in napl-core (bumped from 1
 by the body-directive grammar, which changes how the same source bytes
 are interpreted, from 2 by the relaxed module-name rule below, which
-accepts sources contract 2 rejected, and from 3 by the capture verbs,
-whose three refusal outcomes join the closed terminal-outcome table). Per module and
+accepts sources contract 2 rejected, from 3 by the capture verbs,
+whose three refusal outcomes join the closed terminal-outcome table, and
+from 4 by store v5: snapshots that name their parents and the record
+kinds the store_kinds module checks). A store written at contract 4 is
+read as it stands and converted by the migrate module, which leaves no
+module pending. Per module and
 target: `surfaceHash` (hash of the recorded public surface), `inputKey`
 (hash of the canonical closure manifest over normalized source hash, direct
 dependencies' surfaceHashes, placement facts, entry-point version, target
@@ -483,7 +487,8 @@ prompts; candidate-dependent validation belongs to `add`, never the plan.
 Pending is never a bare boolean. A pending module names its reason
 from a closed vocabulary: `never-committed`, `source-changed`,
 `dependency-surface-moved`, `placement-changed`, `target-changed`,
-`contract-version-changed`; the reason is derived by comparing the
+`contract-version-changed` (never read because of a migration, which the
+migrate module settles); the reason is derived by comparing the
 current derivation's inputKey components against the identities the
 committed state records, the same facts the store already holds,
 never a guess. And because an undrifted working tree stages exactly
@@ -1912,7 +1917,7 @@ more keys: `packs`, with `applied`, the `rolled` pack names, the
 `merged` pack in the repack report's shape, and `packsAfter`; and
 `schedule`, with `gcEvery` (the commits the shipped schedule lets pass
 between two `gc` runs), `base` (the geometric base in force) and
-`baseSource` (`shipped`, or `env` when `NAPL_PROTO_PACK_BASE` overrides
+`baseSource` (`shipped`, or `env` when `NAPL_PACK_BASE` overrides
 it). An override that is not a whole number of at least 2 is a usage
 error.
 
@@ -2042,7 +2047,16 @@ hold, or an object that is not a snapshot, the report carries a
 `head-absent` finding with `head` and `detail` and fsck exits with the
 store-integrity code, so a merge snapshot whose pack was never committed
 fails CI (I-12 section 6 (c)). A snapshot's structural references also
-include its `event` and, for a merge snapshot, each of its `parents`.
+include its `event`, each of its `parents` and each of its `migrations`.
+Every snapshot a commit, a landing or a removal writes names the head it
+follows as its one parent, the first of a workspace names none, and a
+merge names two.
+A record whose payload the store_kinds module refuses is an
+`invalid-record` finding with `object` and `detail`; the same check keeps
+napl from publishing one. A transition of an older contract whose parent
+event was written at contract 5 is a `contract-regression` finding naming
+the `event`, the `transition` and the `parent`: a napl from before the
+migration wrote onto a migrated branch.
 fsck also reports a `missing-object` finding for an attached note whose
 blob the store does not hold, and for a note whose transition it does not
 hold.

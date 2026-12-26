@@ -13,6 +13,13 @@ pub fn call_tool(workspace: Option<&Path>, name: &str, arguments: &Value) -> Opt
             Err(refusal) => tool_result(json!({"refusal": refusal.to_json()}), true),
         }),
         "napl_propose" => {
+            if let Some(hint) = workspace.and_then(crate::requires::tool_refusal) {
+                let refusal = Refusal::new("unsupported-version", "workspace", hint);
+                return Some(tool_result(
+                    super::propose::refused(workspace, &refusal),
+                    true,
+                ));
+            }
             let (outcome, failed) = napl_propose(workspace, arguments);
             Some(tool_result(outcome, failed))
         }

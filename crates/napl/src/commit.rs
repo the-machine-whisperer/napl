@@ -562,7 +562,8 @@ fn locked_docs_install(
         None => Vec::new(),
     };
     let event = crate::objects::event_hash(transition_id, &parents);
-    let snapshot = crate::objects::snapshot_hash(&event, &states);
+    let lineage = crate::objects::lineage_over(store, &Vec::from_iter(head.as_deref()))?;
+    let snapshot = crate::objects::snapshot_hash(&event, &states, &lineage);
     publish_all(
         store,
         &[
@@ -572,7 +573,7 @@ fn locked_docs_install(
             ),
             json_pending(
                 napl_store::store_hash::ObjectKind::Snapshot,
-                &crate::objects::snapshot_json(&event, &states),
+                &crate::objects::snapshot_json(&event, &states, &lineage),
             ),
         ],
         transition_id,

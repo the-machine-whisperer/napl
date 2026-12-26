@@ -22,6 +22,7 @@ use crate::error::{error, CompilerError, OutcomeCode, Result};
 use crate::store_view::{note_names, NoteIndex, ObjectSource};
 use napl_store::store_hash::ObjectKind;
 use napl_store::store_io::{self, LockGuard, PackFinding, RepackOutcome, StoreIoError};
+use napl_store::store_kinds::validate_payload;
 use napl_store::store_txn_core::{marker_references, CommitMarker};
 
 /// The store directory, relative to the workspace root.
@@ -72,12 +73,22 @@ pub fn open(workspace: &Path) -> Store {
     }
 }
 
-/// Point at a store, creating its directory skeleton.
+/// Point at a store to write to it, creating its directory skeleton.
 ///
 /// This is the door every store-writing verb passes through, so it is where a
 /// legacy clone is turned away: a repository still carrying the retired store
-/// ref is refused here, before a lock is taken or an object is published.
+/// ref is refused here, before a lock is taken or an object is published. It is
+/// also where a branch from before this contract is converted, or refused while
+/// its pin has not been raised.
 pub fn init(workspace: &Path) -> Result<Store> {
+    crate::git::guard_legacy_store_ref(workspace)?;
+    crate::migrate::before_a_write(workspace)?;
+    skeleton(workspace)
+}
+
+/// Point at a store, creating its directory skeleton and converting nothing: for
+/// a new workspace, and for the two verbs that convert a side themselves.
+pub fn skeleton(workspace: &Path) -> Result<Store> {
     crate::git::guard_legacy_store_ref(workspace)?;
     let store = open(workspace);
     for dir in ["objects", "locks", "markers", "attempts", "tmp", "notes"] {
@@ -249,7 +260,16 @@ pub fn verify_packs(store: &Store) -> Result<Vec<PackFinding>> {
 
 /// Publish one object; publishing an existing object is an idempotent no-op and
 /// a byte mismatch under an existing name is a loud store-integrity failure.
+///
+/// A record whose payload is not what its kind says is refused before a byte is
+/// written.
 pub fn publish(store: &Store, kind: ObjectKind, payload: &[u8], owner: &str) -> Result<String> {
+    validate_payload(kind, payload).map_err(|detail| {
+        error(
+            OutcomeCode::StoreIntegrity,
+            format!("this is not a valid {} object: {detail}", kind.as_wire()),
+        )
+    })?;
     store_io::publish_object(&store.root, kind, payload, owner).map_err(store_error)
 }
 

@@ -22,13 +22,14 @@ use napl_store::store_hash::ObjectKind;
 use serde_json::{json, Map, Value};
 
 use crate::canon::json_hash;
+use crate::contract::{contract_at, key_under, StoreContract};
 use crate::error::{error, OutcomeCode, Result};
 use crate::graph::{build_graph, changed_frontier, topological_levels, Graph};
 use crate::objects::{
     empty_module_state, event_transition, module_state_hash, read_module_state, snapshot_event,
     snapshot_states, walk_events, ModuleState,
 };
-use crate::slice::{build_slice, closure_manifest, input_key, CompileSlice, DepSurface};
+use crate::slice::{build_slice, closure_manifest, CompileSlice, DepSurface};
 use crate::source::SourceModule;
 use crate::store_view::{flatten_tree, get_json, has_object, ObjectSource};
 use crate::surface::{surface_items_from_json, SurfaceItem};
@@ -41,6 +42,9 @@ pub struct CompileArtifact {
     pub artifact_hash: String,
     pub value: Value,
     pub slices: Vec<CompileSlice>,
+    /// The modules whose committed `inputKey` still stands, themselves clean
+    /// even where a dependency in flight puts them in the frontier.
+    pub standing: BTreeSet<String>,
 }
 
 /// Compile a source set for one target, optionally narrowing to one module.
@@ -53,6 +57,7 @@ pub fn compile(
     let target = builtin_target(target_name)?;
     let head = source.head()?;
     let states = head_states(source, head.as_deref())?;
+    let contract = contract_at(source, head.as_deref())?;
 
     let graph = build_graph(sources, &target)?;
     let levels = topological_levels(&graph)?;
@@ -64,16 +69,26 @@ pub fn compile(
 
     let mut input_keys: BTreeMap<String, String> = BTreeMap::new();
     let mut dep_surfaces: BTreeMap<String, Vec<DepSurface>> = BTreeMap::new();
+    let mut standing: BTreeSet<String> = BTreeSet::new();
+    let mut committed_keys: BTreeMap<String, Option<String>> = BTreeMap::new();
     for (module, declared) in &graph {
         let deps = collect_dep_surfaces(source, declared, &committed)?;
-        input_keys.insert(module.clone(), input_key(declared, &target, &deps));
+        let manifest = closure_manifest(declared, &target, &deps);
+        let current = contract.input_key(&manifest);
+        let recorded = committed[module].0.input_key.clone();
+        let stands = recorded
+            .as_deref()
+            .is_some_and(|key| contract.stands(&target.name, module, key, &manifest));
+        if stands {
+            standing.insert(module.clone());
+        }
+        committed_keys.insert(
+            module.clone(),
+            if stands { Some(current.clone()) } else { recorded },
+        );
+        input_keys.insert(module.clone(), current);
         dep_surfaces.insert(module.clone(), deps);
     }
-
-    let committed_keys: BTreeMap<String, Option<String>> = committed
-        .iter()
-        .map(|(module, (state, _))| (module.clone(), state.input_key.clone()))
-        .collect();
     let frontier = changed_frontier(&graph, &committed_keys, &input_keys, only_module)?;
 
     let present_levels: std::collections::BTreeSet<usize> =
@@ -97,6 +112,7 @@ pub fn compile(
             state_key,
             &base_files,
             wave_of[&levels[module]],
+            input_keys[module].clone(),
         ));
     }
     slices.sort_by_key(|slice| (slice.wave, slice.module.clone()));
@@ -127,6 +143,7 @@ pub fn compile(
         artifact_hash,
         value: Value::Object(body),
         slices,
+        standing,
     })
 }
 
@@ -162,8 +179,10 @@ pub fn slice_at(
     let deps = collect_dep_surfaces(source, declared, &committed)?;
     let (state, state_key) = &committed[module];
     let base_files = base_output_files(source, state)?;
+    let input_key = contract_at(source, snapshot)?
+        .input_key(&closure_manifest(declared, &target, &deps));
     Ok(build_slice(
-        declared, &target, &deps, state, state_key, &base_files, 0,
+        declared, &target, &deps, state, state_key, &base_files, 0, input_key,
     ))
 }
 
@@ -330,15 +349,22 @@ impl Verdict {
     }
 }
 
-/// A map from a state's object name to the transition body that installed it.
-///
+/// What the recorded history says about the states a head holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Installs {
+    /// Each state's object name beside the transition body that installed it.
+    transitions: BTreeMap<String, Value>,
+    /// The contract the store is at, and the ones it came from.
+    contract: StoreContract,
+}
+
 /// Built once per read, because the reasons for every module in a target come
 /// out of the same walk of the same history.
-pub fn install_index(
-    source: &dyn ObjectSource,
-    head: Option<&str>,
-) -> Result<BTreeMap<String, Value>> {
-    let mut out: BTreeMap<String, Value> = BTreeMap::new();
+pub fn install_index(source: &dyn ObjectSource, head: Option<&str>) -> Result<Installs> {
+    let mut out = Installs {
+        transitions: BTreeMap::new(),
+        contract: contract_at(source, head)?,
+    };
     let Some(head) = head else {
         return Ok(out);
     };
@@ -354,7 +380,7 @@ pub fn install_index(
             continue;
         };
         if let Some(new_state) = transition["newState"].as_str() {
-            out.insert(new_state.to_string(), transition);
+            out.transitions.insert(new_state.to_string(), transition);
         }
     }
     Ok(out)
@@ -372,7 +398,7 @@ pub fn verdict(
     target: &TargetDef,
     module: &str,
     states: &BTreeMap<(String, String), String>,
-    installs: &BTreeMap<String, Value>,
+    installs: &Installs,
     frontier: &BTreeSet<String>,
     drift: bool,
 ) -> Result<Verdict> {
@@ -401,7 +427,8 @@ pub fn verdict(
 
     let deps = dep_surfaces(source, declared, target, states)?;
     let current = closure_manifest(declared, target, &deps);
-    let transition = installs.get(state_key);
+    let contract = &installs.contract;
+    let transition = installs.transitions.get(state_key);
 
     let recorded_source = state.attribution.as_ref().map(|record| record.prompt_hash.clone());
     let recorded_root = transition.and_then(|body| installed_root(body, target));
@@ -434,7 +461,7 @@ pub fn verdict(
         unrecorded.push(TARGET_CHANGED);
     }
     match recorded_contract {
-        Some(recorded) if recorded != u64::from(crate::version::CONTRACT_VERSION) => {
+        Some(recorded) if !contract.accepts(recorded) => {
             reasons.push(CONTRACT_VERSION_CHANGED)
         }
         Some(_) => {}
@@ -450,7 +477,10 @@ pub fn verdict(
         target,
         &state,
     );
-    let reproduces = json_hash(ObjectKind::Blob, &reconstructed) == committed_key;
+    let reproduces = json_hash(ObjectKind::Blob, &reconstructed) == committed_key
+        || contract
+            .versions()
+            .any(|version| key_under(&reconstructed, version) == committed_key);
     let pinned = !target_moved && unrecorded.is_empty();
     if !reproduces {
         if pinned {
@@ -459,7 +489,7 @@ pub fn verdict(
             reasons.push(DEPENDENCY_SURFACE_MOVED);
             reasons.extend(unrecorded.iter().copied());
         }
-    } else if json_hash(ObjectKind::Blob, &current) == committed_key {
+    } else if contract.stands(&target.name, module, &committed_key, &current) {
         reasons.push(DEPENDENCY_SURFACE_MOVED);
     }
     reasons.sort_by_key(|name| vocabulary().iter().position(|entry| entry == name));
@@ -473,7 +503,7 @@ pub fn verdict(
 
 /// The dependency surfaces the current derivation reads: every direct
 /// dependency's recorded surface hash, exactly as the compiler takes them.
-fn dep_surfaces(
+pub(crate) fn dep_surfaces(
     source: &dyn ObjectSource,
     declared: &SourceModule,
     target: &TargetDef,

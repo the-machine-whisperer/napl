@@ -24,7 +24,7 @@ use crate::compile::{base_output_files, head_states, read_surface_items, slice_a
 use crate::error::{error, OutcomeCode, Result};
 use crate::evidence::{evidence_report, validate_all};
 use crate::objects::{
-    event_hash, event_json, module_state_hash, module_state_json, ownership_write_key,
+    event_hash, event_json, lineage_over, module_state_hash, module_state_json, ownership_write_key,
     read_module_state, snapshot_hash, snapshot_json, state_write_key, transition_hash,
     transition_json, AttributionState, Footprint, ModuleState, Transition,
 };
@@ -336,11 +336,12 @@ pub fn accept(
         None => Vec::new(),
     };
     let event = event_hash(&derived.transition_id, &parents);
-    let snapshot = snapshot_hash(&event, &states);
+    let lineage = lineage_over(source, &Vec::from_iter(head))?;
+    let snapshot = snapshot_hash(&event, &states, &lineage);
 
     let mut objects = vec![
         json_object(ObjectKind::Event, &event_json(&derived.transition_id, &parents)),
-        json_object(ObjectKind::Snapshot, &snapshot_json(&event, &states)),
+        json_object(ObjectKind::Snapshot, &snapshot_json(&event, &states, &lineage)),
     ];
 
     let (crate_files, providers) = crate_module_facts(source, target, &states, root)?;
@@ -481,6 +482,7 @@ pub fn intervening_write_set(
         return Ok(BTreeSet::new());
     };
     let head_event = crate::objects::snapshot_event(source, head)?;
+    let migrations = crate::objects::snapshot_migrations(source, head)?;
     let base_event = match base {
         Some(snapshot) => Some(crate::objects::snapshot_event(source, snapshot)?),
         None => None,
@@ -488,7 +490,9 @@ pub fn intervening_write_set(
     let mut out: BTreeSet<String> = BTreeSet::new();
     for event in crate::objects::walk_events(source, &head_event, base_event.as_deref())? {
         let transition = crate::objects::event_transition(source, &event)?;
-        out.extend(crate::objects::transition_write_set(source, &transition)?);
+        if !migrations.contains(&transition) {
+            out.extend(crate::objects::transition_write_set(source, &transition)?);
+        }
     }
     Ok(out)
 }

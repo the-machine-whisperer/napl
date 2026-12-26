@@ -66,15 +66,16 @@ enum Link {
 pub fn napl_propose(workspace: Option<&Path>, arguments: &Value) -> (Value, bool) {
     match propose(workspace, arguments) {
         Ok(outcome) => (outcome, false),
-        Err(refusal) => (
-            json!({
-                "outcome": "invalid",
-                "refusal": refusal.to_json(),
-                "policy": policy(workspace, false, ""),
-            }),
-            true,
-        ),
+        Err(refusal) => (refused(workspace, &refusal), true),
     }
+}
+
+pub fn refused(workspace: Option<&Path>, refusal: &Refusal) -> Value {
+    json!({
+        "outcome": "invalid",
+        "refusal": refusal.to_json(),
+        "policy": policy(workspace, false, ""),
+    })
 }
 
 fn policy(workspace: Option<&Path>, needs_approval: bool, hint: &str) -> Value {

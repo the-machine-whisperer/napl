@@ -22,7 +22,8 @@ use crate::maintenance::{
     RestoreStep,
 };
 use crate::objects::{
-    event_transition, read_module_state, snapshot_event, snapshot_states, walk_events, ModuleState,
+    event_transition, read_module_state, snapshot_event, snapshot_migrations, snapshot_states,
+    walk_events, ModuleState,
 };
 use crate::receipt::normalize_reported;
 use crate::slice::receipt_requirements;
@@ -989,12 +990,23 @@ pub fn lint_workspace(workspace: &Path, target: &str) -> Result<(Graph, LintRepo
         None => BTreeMap::new(),
     };
 
+    let current_input_keys: BTreeMap<String, String> = artifact
+        .slices
+        .iter()
+        .map(|slice| (slice.module.clone(), slice.input_key.clone()))
+        .collect();
     let mut committed_input_keys: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut referenced_names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut surface_names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for module in graph.keys() {
         let (state, _) = state_of(&store, &states, &definition, module)?;
-        committed_input_keys.insert(module.clone(), state.input_key.clone());
+        committed_input_keys.insert(
+            module.clone(),
+            match current_input_keys.get(module) {
+                Some(current) if artifact.standing.contains(module) => Some(current.clone()),
+                _ => state.input_key.clone(),
+            },
+        );
         surface_names.insert(
             module.clone(),
             read_surface_items(&store, &state.surface_hash)?
@@ -1004,12 +1016,6 @@ pub fn lint_workspace(workspace: &Path, target: &str) -> Result<(Graph, LintRepo
         );
         referenced_names.insert(module.clone(), identifiers(&store, &state)?);
     }
-    let current_input_keys: BTreeMap<String, String> = artifact
-        .slices
-        .iter()
-        .map(|slice| (slice.module.clone(), slice.input_key.clone()))
-        .collect();
-
     let roots = declared_roots(&sources);
     let report = lint(
         &graph,
@@ -1122,7 +1128,11 @@ fn window_log(workspace: &Path, log_path: &str) -> Option<String> {
 /// by re-running `add`, and reachable from no head. `--apply` sweeps them, so
 /// nobody ever hand-edits `.napl` to be rid of one.
 pub fn gc(workspace: &Path, apply: bool, drop_tips: bool) -> Result<Value> {
-    let store = disk::init(workspace)?;
+    let store = if apply {
+        disk::init(workspace)?
+    } else {
+        disk::open(workspace)
+    };
     let _held = apply.then(|| disk::hold_for_sweep(&store)).transpose()?;
     let all: BTreeSet<String> = store.names()?.into_iter().collect();
     let head = store.head()?;
@@ -1430,12 +1440,25 @@ pub fn add_note(workspace: &Path, transition: &str, note: &str) -> Result<Value>
 }
 
 /// The events reachable from a head, ordered oldest first by causal depth.
+///
+/// Every event here carries a transition. The event of a store migration carries
+/// the migration record instead, moved no module, and is left out.
 pub fn causal_order(store: &Store, head: &str) -> Result<Vec<String>> {
     let head_event = snapshot_event(store, head)?;
-    let events = walk_events(store, &head_event, None)?;
+    let migrations = snapshot_migrations(store, head)?;
+    let mut events = walk_events(store, &head_event, None)?;
     let mut depths: BTreeMap<String, usize> = BTreeMap::new();
     for event in &events {
         depth_of(store, event, &mut depths)?;
+    }
+    if !migrations.is_empty() {
+        let mut kept: Vec<String> = Vec::new();
+        for event in events {
+            if !migrations.contains(&event_transition(store, &event)?) {
+                kept.push(event);
+            }
+        }
+        events = kept;
     }
     let mut ordered = events;
     ordered.sort_by(|a, b| (depths[a], a).cmp(&(depths[b], b)));

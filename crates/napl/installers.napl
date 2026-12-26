@@ -58,7 +58,9 @@ The shared files are written whichever harness is set up: inside a git
 repository, the `.gitattributes` lines init writes, adding only those that
 are missing and among them `.napl/store/proposals/** -text`; and
 `.napl/requires.json`, written only when there is none, holding
-`{v: 1, napl: "^<this version>", contract: <CONTRACT_VERSION>}`.
+`{v: 1, napl: "^<this version>", contract: <the store's contract>}`, which
+is CONTRACT_VERSION in a new workspace, so setting up a harness never
+raises an older store's pin.
 
 ## Merging into a file the user owns
 
@@ -120,22 +122,30 @@ anything.
 
 ## The version pin
 
-`requires::check(workspace)` answers `Absent`, `Ok`, `Mismatch` or
-`Invalid`. The pin is I-18: `{v: 1, napl: <range>, contract: 4 | 5}`. The
+`requires::check(workspace)` answers `Absent`, `Ok`, `Behind`, `Mismatch`
+or `Invalid`. The pin is I-18: `{v: 1, napl: <range>, contract: 4 | 5}`. The
 range reads `^`, `~`, `>=`, `>`, `<=`, `<`, `=`, `x` wildcards, spaces or
-commas for "and" and `||` for "or", comparing the three version numbers. A
-store contract above this binary's is a mismatch too.
+commas for "and" and `||` for "or", comparing the three version numbers.
+Inside the range, a pin of contract 4 is `Behind`, and so is a contract 4
+store with no pin.
 
 Outside the pin, a command that writes the store is refused with
 `unsupported-version`, exit 24, naming the range, the installed version and
 `npm install -g "napl-lang@<range>"`: `add` without `--check`, `commit`,
 `gc --apply`, `lint --fix`, `merge --repair-head` without `--dry-run`,
-`mv`, `notes`, `precommit`, `proposal share` and `withdraw`, `recover`,
+`migrate` without `--plan`, `mv`, `notes`, `precommit`, `proposal share` and `withdraw`, `recover`,
 `remove`, `review`, and `edit` or `write` with `--ref`. Reading stays open.
 `napl status` adds `pin` with its state, and omits it otherwise. `napl
 mcp` still speaks the protocol, answers every tool call with the refusal
 and exits 24. `napl hook` never refuses: it captures as usual and records
 a `version-skew` gap.
+
+Behind, the same commands are refused the same way, naming `napl migrate`,
+except `migrate` itself and `precommit`, which writes nothing. `napl mcp`
+serves its reads, and `napl_propose` answers with an `unsupported-version`
+refusal. `napl status` says `behind`. A command the pin allows then asks
+the migrate module's `before_a_write`, which converts a branch whose raised
+pin is ahead of its store; `merge` and `review` do that at their own write.
 
 ::: test
 name: "init merges into existing files, is a no-op the second time and removes to the original bytes"

@@ -116,7 +116,9 @@ is not a prompt event.
 Before responding, the hook asks the requires module whether the installed
 napl is inside the workspace's pin. Outside it, or with an unreadable pin,
 the hook still records the event, allows, and records a `version-skew` gap
-on `session-start` and `prompt`.
+on `session-start` and `prompt`. On a branch whose store has not been
+migrated it records the same gap, naming `napl migrate`, and still answers,
+since reading such a store works.
 
 The hook makes every record durable before it returns: the writer calls
 `fdatasync` on the segment file once per appended record, that is once per

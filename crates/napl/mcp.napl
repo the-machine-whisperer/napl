@@ -218,7 +218,9 @@ Every sentence sub-span is a sentence. Its id is
 `<parentAtomIndex>.<subIndex>:<first 16 hex digits of its content
 hash>`, the positional occurrence identity of I-06 against the pinned
 base. Its text ends at its last non-whitespace byte; its trailing
-whitespace is kept with it. It belongs to the section whose own text
+whitespace is kept with it but is not part of the content hash, so a
+section appended after the sentence changes neither its id nor its
+durable reference. It belongs to the section whose own text
 holds its first byte, or to none before the body starts.
 
 ## Ops
@@ -310,9 +312,11 @@ A refusal is `{code, where, hint}`: `where` names the argument path the
 refusal is about, and `hint` says how to repair the call. The closed
 vocabulary is, in order: `usage`, `reference-unresolvable`,
 `sentence-not-found`, `op-not-applicable`, `anchor-collision`,
-`attribution-out-of-cover`, `prompt-invalid` and `io-error`. Four come
-from napl's outcome vocabulary (`usage`, `reference-unresolvable`,
-`prompt-invalid`, `io-error`) and four are new codes of the amendment
+`attribution-out-of-cover`, `prompt-invalid`, `io-error` and
+`unsupported-version`. Five come from napl's outcome vocabulary (`usage`,
+`reference-unresolvable`, `prompt-invalid`, `io-error`,
+`unsupported-version`, which `napl_propose` answers on a store that has
+not been migrated) and four are new codes of the amendment
 protocol (`sentence-not-found`, `op-not-applicable`, `anchor-collision`,
 `attribution-out-of-cover`). The fifth new code, `proposal-mismatch`,
 belongs to landing, which is `napl commit`'s job and not this server's,
