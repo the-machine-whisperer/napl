@@ -554,3 +554,66 @@ fn covers_warnings_and_frontmatter_refusals_name_the_repair() {
         );
     }
 }
+
+#[test]
+fn covers_honour_ignore_files_and_skip_nested_workspaces() {
+    let scratch = scratch("kinds-ignore");
+    let ws = scratch.root.join("ws");
+    write(&ws.join(".gitignore"), "*.log\ndist/\n");
+    write(&ws.join("app/.gitignore"), "/local.py\n!keep.log\n");
+    write(&ws.join("app/refunds.py"), REFUNDS_PY);
+    write(&ws.join("app/keep.log"), "kept\n");
+    write(&ws.join("app/noise.log"), "noise\n");
+    write(&ws.join("app/local.py"), "local = 1\n");
+    write(&ws.join("app/dist/out.py"), "out = 1\n");
+    write(&ws.join("app/inner/.napl/keep"), "");
+    write(&ws.join("app/inner/deep/nested.py"), "nested = 1\n");
+
+    let seeded = ok(&ws, &["init", "--seed", "app"]);
+    assert_eq!(seeded["seed"]["coveredFiles"], 2, "{seeded}");
+
+    write(
+        &ws.join("skipped.napl"),
+        &prompt(
+            "skipped",
+            "kind: anchored\ncovers: [\"app/dist/**\", \"app/inner/deep/**\"]\n",
+            "One thing.\n",
+        ),
+    );
+    let lint = ok(&ws, &["lint", "rust"]);
+    assert_eq!(findings_of_kind(&lint, "covers-match-nothing"), 2, "{lint}");
+}
+
+fn findings_of_kind(report: &Value, kind: &str) -> usize {
+    report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["kind"] == kind)
+        .count()
+}
+
+#[test]
+fn appending_a_section_leaves_the_reference_of_the_sentence_before_it() {
+    let scratch = scratch("trailing");
+    let ws = scratch.root.join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    ok(&ws, &["init"]);
+    let body = "# Tone\n\nEvery message is polite. No message shouts.\n";
+    let references = |body: &str| -> Vec<Value> {
+        write(
+            &ws.join("rules.napl"),
+            &prompt("rules", "kind: spec\n", body),
+        );
+        let plan = ok(&ws, &["status", "--module", "rules"]);
+        let sentences = plan["plan"]["sentences"].as_array().unwrap();
+        sentences
+            .iter()
+            .map(|one| json!([one["id"], one["sentence"]]))
+            .collect()
+    };
+    let before = references(body);
+    let after = references(&format!("{body}\n# Length\n\nMessages are short.\n"));
+    assert_eq!(before.len(), 2);
+    assert_eq!(before[..], after[..2]);
+}

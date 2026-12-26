@@ -133,6 +133,31 @@ its `kind` and its `outcome`, so any reader of the document tells
 prose history from semantic history without dereferencing the
 transition object.
 
+`state` is the status report plus the records the workspace holds beside
+its code. `proposals` lists each proposal as `{id, module, state, shared,
+object, summary, promptRefs, decisions}`, `decisions` each recorded
+decision as `{id, subject, outcome, principal, surface, at, durationMs,
+note}`, and `promptRefs` each referenced prompt once, as `{id, hmac,
+harness, session, turn, parent, proposals, transitions}`: a name for a
+prompt, never its text. `driftFindings` is the drift report's findings,
+`awaitingDirection` the verdicts waiting for a person to choose a side,
+and `captureGaps` `{total, byReason}`, counts and nothing else. `sync`
+is `.napl/sync-state.json` as `{branch, local, remote, relation}`, present
+when that file is. Both are this machine's, so the shareable reading has no
+`sync` and counts no capture gap. Proposals come from the local drafts, the shared and
+approved records of the store and the provenance of what has landed;
+prompt references and decisions come from the same places.
+
+`--shareable` reads the document for the network, which is what `napl
+serve` does: only published proposals, those a ref names or a provenance
+record lists, with the summary and references of the stored object, and
+no decision on a local draft. A landed proposal no ref names reads from its
+provenance record, as any clone reads it, not from the draft of the machine
+that wrote it. Without it, on a standard input and output
+surface, drafts are served too. Every member copied into these records is
+named by the builder, so a field a record gains later stays off the wire
+until it is listed.
+
 Canonical serialization throughout: sorted keys, total ordering for every
 array (modules by name; sections by start then end line; files and cases
 by path and name; history by transition sequence, transition hash as
@@ -298,6 +323,8 @@ upgraded only through a normal committed change). Impure builtins are
 rejected at expression compile time (`env`, `$ENV`, `now`, `input`,
 `inputs`, `debug`, `stderr`, `input_line_number`, and anything else doing
 I/O or randomness), so an expression is a pure function of its input.
+`import` and `include`, of a module or a data file, are refused the same
+way, with exit 3: no file is ever read for an expression.
 
 Argv grammar, exactly three forms; more than one input is a usage
 error; `--` is accepted before a path starting with a dash; the
@@ -311,6 +338,9 @@ filter the same way:
     napl q <expr>           expression over the canonical document
     napl q <expr> -         expression over stdin
     napl q <expr> <file>    expression over a JSON file
+
+`--shareable` and `--working-tree` change which document the first form
+reads and nothing else.
 
 Input may be a single JSON value or a stream of values (JSONL); the
 expression applies per value exactly as jq does. Each result value is
@@ -372,8 +402,9 @@ napl q -r '.modules[0].name'
 Errors are canonical JSON on stderr with pinned exit codes: 2 for
 usage, 3 for a broken or impure expression, 4 for unparseable input,
 5 for a runtime error. Impure builtins (`now`, `env`, `input`,
-anything doing I/O or randomness) are refused at compile time, so an
-expression is a pure function of its input, every time.
+anything doing I/O or randomness), `import` and `include` are refused at
+compile time, so an expression is a pure function of its input, every
+time.
 
 ## Piping
 
@@ -824,8 +855,9 @@ never be a legal module name (path-metacharacters, a bare `[`, empty
 after trimming) is a finding at check time, never a surprise later.
 Findings are canonical JSON on stdout, each naming the file,
 the line, and what failed; every reported line is the physical
-1-based line in the file as an editor counts it, frontmatter
-included, never a body-normalized offset. Exit codes are pinned: 0 for a valid prompt,
+1-based line in the file as an editor counts it, frontmatter and docs
+fences included, never a body-normalized offset. A refusal that names a
+body line names the physical one for the same reason. Exit codes are pinned: 0 for a valid prompt,
 1 when findings exist, 2 for usage including an unreadable path. The
 store is never touched and nothing stages. `check` passing means the
 prompt parses under the same reader `add` uses; it does not predict
@@ -914,4 +946,16 @@ expect: { exit_code: 1, finding_names_module_grammar: true }
 name: findings report physical file lines as an editor counts them
 given: { workspace: fixture_two_modules, prompt: empty_module_value_on_file_line_2 }
 expect: { finding_line: 2, line_kind: physical_one_based }
+:::
+
+::: test
+name: a finding after a docs fence names the file line
+given: { workspace: fixture_two_modules, prompt: docs_fence_then_broken_case }
+expect: { finding_line: broken_case_file_line, body_line: physical }
+:::
+
+::: test
+name: the document serves proposals and counts capture gaps and serves the sync state
+given: { workspace: fixture_anchored, records: [shared_and_unshared_proposals, capture_gap, sync_state] }
+expect: { local_proposals: 2, shareable_proposals: 1, capture_gap_total: 1, sync_relation: behind, shareable_capture_gap_total: 0 }
 :::

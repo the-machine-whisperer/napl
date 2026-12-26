@@ -11,7 +11,8 @@ use crate::event_store::links::{self, PromptEvent};
 use crate::kinds::ModuleKind;
 use crate::proposals::ProposalView;
 use crate::source::SourceModule;
-use crate::workspace::{discover_sources, glob_matches};
+use crate::verdicts;
+use crate::workspace::{covers_path, discover_sources};
 
 const LISTED_LIMIT: usize = 50;
 const PREVIEW_CHARS: usize = 120;
@@ -26,7 +27,7 @@ pub fn napl_state(workspace: Option<&Path>, arguments: &Value) -> Result<Value, 
     let scope = parse_scope(arguments)?;
     let workspace = workspace.ok_or_else(no_workspace)?;
     let sources = discover(workspace)?;
-    let selected = select(&sources, &scope)?;
+    let selected = select(workspace, &sources, &scope)?;
     let mut modules = Vec::with_capacity(selected.len());
     for source in selected {
         let text = read_module(workspace, source)?;
@@ -50,7 +51,7 @@ pub fn napl_state(workspace: Option<&Path>, arguments: &Value) -> Result<Value, 
         "drift": {
             "d0": drift.map(|(d0, _)| d0),
             "d1": drift.map(|(_, d1)| d1),
-            "d2Open": null,
+            "d2Open": verdicts::awaiting_direction(workspace).ok().map(|waiting| waiting.len()),
         },
         "captureGaps": gaps.into_iter().skip(omitted_gaps).collect::<Vec<Value>>(),
     });
@@ -165,18 +166,16 @@ fn cover_of(source: &SourceModule) -> &str {
     source.path.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
-fn covers(source: &SourceModule, path: &str) -> bool {
+fn covers(workspace: &Path, source: &SourceModule, path: &str) -> bool {
     if source.kind == ModuleKind::Anchored {
-        return source
-            .covers
-            .iter()
-            .any(|glob| glob_matches(glob, path) || glob.starts_with(&format!("{path}/")));
+        return covers_path(workspace, &source.covers, path);
     }
     let cover = cover_of(source);
     cover.is_empty() || path == cover || path.starts_with(&format!("{cover}/"))
 }
 
 fn select<'a>(
+    workspace: &Path,
     sources: &'a [SourceModule],
     scope: &Scope,
 ) -> Result<Vec<&'a SourceModule>, Refusal> {
@@ -200,7 +199,7 @@ fn select<'a>(
             scope
                 .paths
                 .as_ref()
-                .is_none_or(|paths| paths.iter().any(|path| covers(source, path)))
+                .is_none_or(|paths| paths.iter().any(|path| covers(workspace, source, path)))
         })
         .collect())
 }

@@ -13,7 +13,7 @@ use crate::objects::{event_transition, read_module_state, ModuleState};
 use crate::porcelain::causal_order;
 use crate::store_view::{flatten_tree, get_blob, get_json, has_object};
 
-const VERSION: &str = "0.1.0";
+const VERSION: &str = "0.1";
 const UNKNOWN_TIME: &str = "1970-01-01T00:00:00Z";
 
 pub fn import(workspace: &Path, text: &str) -> Result<Value> {

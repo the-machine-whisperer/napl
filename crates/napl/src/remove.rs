@@ -26,8 +26,9 @@ use crate::compile::{base_output_files, head_states};
 use crate::disk::{self, Store};
 use crate::error::{error, error_payload, OutcomeCode, Result};
 use crate::objects::{
-    event_hash, event_json, ownership_write_key, read_module_state, snapshot_hash, snapshot_json,
-    state_write_key, transition_hash, transition_json, Footprint, ModuleState, Transition,
+    event_hash, event_json, lineage_over, ownership_write_key, read_module_state, snapshot_hash,
+    snapshot_json, state_write_key, transition_hash, transition_json, Footprint, ModuleState,
+    Transition,
 };
 use crate::store_view::{get_blob, has_object, ObjectSource};
 use crate::target::{builtin_target, is_manifest_path, projection_owned_paths, TargetDef};
@@ -311,7 +312,7 @@ fn install(
     leaving: &str,
     plan: &RemovalPlan,
 ) -> Result<Value> {
-    under_locks(store, &target.name, module, || {
+    let mut removed = under_locks(store, &target.name, module, || {
         locked_remove(
             store,
             workspace,
@@ -322,7 +323,9 @@ fn install(
             leaving,
             plan,
         )
-    })
+    })?;
+    crate::interop::agents_block::refresh_after_landing(workspace, &mut removed);
+    Ok(removed)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -352,15 +355,30 @@ fn locked_remove(
         None => Vec::new(),
     };
     let event = event_hash(transition_id, &parents);
-    let snapshot = snapshot_hash(&event, &states);
+    let lineage = lineage_over(store, &Vec::from_iter(head.as_deref()))?;
+    let snapshot = snapshot_hash(&event, &states, &lineage);
 
     let mut objects = vec![
         json_pending(ObjectKind::Event, &event_json(transition_id, &parents)),
-        json_pending(ObjectKind::Snapshot, &snapshot_json(&event, &states)),
+        json_pending(
+            ObjectKind::Snapshot,
+            &snapshot_json(&event, &states, &lineage),
+        ),
     ];
 
     let mut changes = plan.changes.clone();
-    let (projection, bytes) = re_derive(store, target, leaving, &states)?;
+    let retired: Vec<String> = changes
+        .iter()
+        .filter_map(|change| match change {
+            TreeChange::Removed { path, .. } => Some(path.clone()),
+            _ => None,
+        })
+        .collect();
+    let leaver = crate::transaction::Leaver {
+        module,
+        files: &retired,
+    };
+    let (projection, bytes) = re_derive(workspace, store, target, leaving, &states, &leaver)?;
     let vacated = if bytes.is_empty() {
         changes.push(TreeChange::Removed {
             path: projection,
@@ -450,10 +468,12 @@ fn ready_to_delete(workspace: &Path, module: &str, vacated: Option<String>) -> V
 /// the removal emptied derives to no bytes at all, which is how the caller knows
 /// the entry file should leave rather than be rewritten empty.
 fn re_derive(
+    workspace: &Path,
     store: &Store,
     target: &TargetDef,
     root: &str,
     states: &BTreeMap<(String, String), String>,
+    leaver: &crate::transaction::Leaver,
 ) -> Result<(String, Vec<u8>)> {
     let src_root = crate::paths::join_root(root, &target.source_dir);
     let mut files: Vec<String> = Vec::new();
@@ -485,6 +505,15 @@ fn re_derive(
             }
         }
     }
+    crate::transaction::keep_unrecorded(
+        workspace,
+        target,
+        root,
+        states,
+        leaver,
+        &mut files,
+        &mut providers,
+    )?;
     Ok(crate::target::derive_lib_projection(
         target, root, &files, &providers,
     ))

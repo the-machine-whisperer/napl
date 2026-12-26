@@ -221,15 +221,14 @@ pub fn parse_source(path: &str, text: &str) -> Result<SourceModule> {
         .first()
         .filter(|fence| fence.line_start < first_heading(&physical_body))
         .cloned();
+    let directive_cases = crate::directive::extract_from_split(&split, &tests).map_err(|err| {
+        error(
+            OutcomeCode::MappingIntegrity,
+            format!("{path}: {}", err.detail),
+        )
+    })?;
     let normalized_body = split.semantic;
     let normalized_source_hash = object_name(ObjectKind::Blob, normalized_body.as_bytes());
-    let directive_cases =
-        crate::directive::extract_validated(&normalized_body, &tests).map_err(|err| {
-            error(
-                OutcomeCode::MappingIntegrity,
-                format!("{path}: {}", err.detail),
-            )
-        })?;
     let frontmatter_cases: Vec<serde_json::Value> = fields
         .front_cases
         .iter()

@@ -64,14 +64,14 @@ pub fn commands() -> &'static [CommandSpec] {
 fn run_drift(cwd: &Path, args: &[String]) -> Result<CliResult> {
     let workspace = resolve_workspace(cwd, args)?;
     let only = flag(args, "--module")?;
-    let hunks = match flag(args, "--hunks")?.as_deref() {
+    let diff = match flag(args, "--hunks")?.as_deref() {
         None => None,
         Some("-") => {
             let mut diff = String::new();
             std::io::stdin()
                 .read_to_string(&mut diff)
                 .map_err(|err| usage(&format!("--hunks - could not read a diff on stdin: {err}")))?;
-            Some(parse_hunks(&diff, &repository_prefix(&workspace)))
+            Some(diff)
         }
         Some(other) => {
             return Err(usage(&format!(
@@ -90,17 +90,24 @@ fn run_drift(cwd: &Path, args: &[String]) -> Result<CliResult> {
     if let Some(module) = &only {
         findings.retain(|finding| finding["module"].as_str() == Some(module));
     }
-    if let Some(hunks) = &hunks {
-        findings = findings
-            .into_iter()
-            .flat_map(|finding| within_hunks(finding, hunks))
-            .collect();
+    if let Some(diff) = &diff {
+        findings = cut_to_diff(&workspace, findings, diff);
     }
     report["findings"] = Value::Array(findings);
     Ok(CliResult {
         stdout: canonical_bytes(&report),
         exit_code: 0,
     })
+}
+
+/// The findings as a `git diff --unified=0` cuts them: an uncovered change keeps
+/// only the lines the diff touched.
+pub fn cut_to_diff(workspace: &Path, findings: Vec<Value>, diff: &str) -> Vec<Value> {
+    let hunks = parse_hunks(diff, &repository_prefix(workspace));
+    findings
+        .into_iter()
+        .flat_map(|finding| within_hunks(finding, &hunks))
+        .collect()
 }
 
 /// The kinds of finding, each with its level.
@@ -590,7 +597,7 @@ type Hunks = BTreeMap<String, Vec<(u32, u32)>>;
 
 /// Where the workspace sits inside its git repository, as a path prefix ending in
 /// a slash, because a diff names paths from the repository's root.
-fn repository_prefix(workspace: &Path) -> String {
+pub(crate) fn repository_prefix(workspace: &Path) -> String {
     crate::git::enclosing_repository(workspace)
         .and_then(|root| workspace.strip_prefix(root).ok().map(Path::to_path_buf))
         .map(|inner| inner.to_string_lossy().replace('\\', "/"))
@@ -663,7 +670,7 @@ fn diffed_path(named: &str) -> Option<String> {
 }
 
 /// Undo git's C-style path quoting.
-fn unquote(quoted: &str) -> Option<String> {
+pub(crate) fn unquote(quoted: &str) -> Option<String> {
     let mut out: Vec<u8> = Vec::new();
     let mut bytes = quoted.bytes();
     while let Some(byte) = bytes.next() {

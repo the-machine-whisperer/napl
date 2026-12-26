@@ -20,14 +20,21 @@ axum = { version = "0.8", features = ["query"] }
 getrandom = "0.4"
 libc = "0.2"
 napl = { path = "../napl" }
+napl-redact = { path = "../napl-redact" }
 napl-store = { path = "../napl-store" }
-reqwest = { version = "0.12", default-features = false }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-manual-roots"] }
 rusty-s3 = { version = "0.12", default-features = false, features = ["rustcrypto"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-postgres = "0.7"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
+
+[dev-dependencies]
+napl-sync = { path = "../napl-sync" }
 
 [lints]
 workspace = true

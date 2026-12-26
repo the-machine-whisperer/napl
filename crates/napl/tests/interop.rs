@@ -291,7 +291,7 @@ fn landed_transitions_export_as_agent_trace_records_that_import_again() {
     let all = run(&scratch, &root, &["export", "agent-trace"], None);
     let records = lines_of(&all);
     assert_eq!(records.len(), 2);
-    assert_eq!(records[0]["version"], "0.1.0");
+    assert_eq!(records[0]["version"], "0.1");
     assert_eq!(
         records[0]["metadata"]["dev.napl"]["transition"],
         json!(first)

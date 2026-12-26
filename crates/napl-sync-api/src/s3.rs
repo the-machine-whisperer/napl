@@ -1,3 +1,4 @@
+use crate::transport::Transport;
 use crate::wire::{unavailable, SyncError};
 use rusty_s3::actions::{DeleteObject, GetObject, PutObject, S3Action};
 use rusty_s3::{Bucket, Credentials, UrlStyle};
@@ -37,7 +38,8 @@ fn outage(error: impl std::fmt::Display) -> SyncError {
 }
 
 impl ObjectStore {
-    pub fn new(config: &S3Config) -> Result<ObjectStore, String> {
+    pub fn new(config: &S3Config, transport: &Transport) -> Result<ObjectStore, String> {
+        transport.secure_endpoint(&config.endpoint)?;
         let endpoint = config
             .endpoint
             .parse()
@@ -46,6 +48,8 @@ impl ObjectStore {
             .map_err(|error| format!("S3 bucket: {error}"))?;
         let http = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .use_preconfigured_tls(transport.client_config())
             .build()
             .map_err(|error| format!("http client: {error}"))?;
         Ok(ObjectStore {
@@ -124,6 +128,7 @@ mod tests {
             access_key: "k".to_string(),
             secret_key: "s".to_string(),
         };
-        assert!(ObjectStore::new(&config).is_err());
+        let transport = Transport::new(false, None).expect("transport");
+        assert!(ObjectStore::new(&config, &transport).is_err());
     }
 }

@@ -35,7 +35,7 @@ pub fn create(segments_dir: &Path, writer: &str) -> io::Result<Segment> {
 }
 
 #[cfg(unix)]
-fn sync_directory(dir: &Path) -> io::Result<()> {
+pub(super) fn sync_directory(dir: &Path) -> io::Result<()> {
     match File::open(dir)?.sync_all() {
         Err(error) if error.kind() != io::ErrorKind::InvalidInput => Err(error),
         _ => Ok(()),
@@ -43,7 +43,7 @@ fn sync_directory(dir: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn sync_directory(_dir: &Path) -> io::Result<()> {
+pub(super) fn sync_directory(_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 

@@ -13,7 +13,7 @@ pub const MAX_OBJECT_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Object {
     pub name: String,
-    pub kind: String,
+    pub kind: ObjectKind,
     pub envelope: Vec<u8>,
 }
 
@@ -44,9 +44,9 @@ pub fn is_hash(candidate: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-pub fn syncable(kind: &str) -> bool {
+pub fn syncable(kind: ObjectKind) -> bool {
     matches!(
-        kind,
+        kind.as_wire(),
         "snapshot"
             | "tree"
             | "module-state"
@@ -55,42 +55,20 @@ pub fn syncable(kind: &str) -> bool {
             | "block-index"
             | "target-def"
             | "blob"
-            | "surface"
+            | "proposal"
+            | "decision"
+            | "provenance"
+            | "verdict"
+            | "migration"
     )
 }
 
-fn header_kind(envelope: &[u8]) -> Option<&str> {
-    let newline = envelope.iter().position(|byte| *byte == b'\n')?;
-    let fields: Vec<&str> = std::str::from_utf8(&envelope[..newline])
-        .ok()?
-        .split(' ')
-        .collect();
-    match fields.as_slice() {
-        ["napl-store", kind, "v1", length]
-            if length.parse() == Ok(envelope.len() - newline - 1) =>
-        {
-            Some(kind)
-        }
-        _ => None,
-    }
-}
-
 pub fn parse(name: &str, envelope: Vec<u8>) -> Result<Object> {
-    if sha256_hex(&envelope) != name {
-        return Err(integrity(format!(
-            "object {name} does not hash to its name"
-        )));
-    }
-    let kind = header_kind(&envelope)
-        .ok_or_else(|| integrity(format!("object {name} has a malformed envelope")))?
-        .to_string();
-    if ObjectKind::from_wire(&kind).is_some() {
-        verify_object(name, &envelope)
-            .map_err(|error| integrity(format!("object {name}: {error}")))?;
-    }
+    let verified = verify_object(name, &envelope)
+        .map_err(|error| integrity(format!("object {name}: {error}")))?;
     Ok(Object {
         name: name.to_string(),
-        kind,
+        kind: verified.kind,
         envelope,
     })
 }
@@ -118,6 +96,13 @@ fn required(name: &str) -> Edge {
     }
 }
 
+fn promised<'a>(value: &'a Value, keys: &'a [&str]) -> impl Iterator<Item = Edge> + 'a {
+    hashes(value, keys).map(|edge| Edge {
+        need: Need::Promised,
+        ..edge
+    })
+}
+
 fn hashes<'a>(value: &'a Value, keys: &'a [&str]) -> impl Iterator<Item = Edge> + 'a {
     keys.iter()
         .filter_map(|key| value[*key].as_str())
@@ -136,7 +121,8 @@ fn listed<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a str> {
 fn malformed(object: &Object, detail: impl std::fmt::Debug) -> crate::outcome::Failure {
     integrity(format!(
         "object {} is not a {} body: {detail:?}",
-        object.name, object.kind
+        object.name,
+        object.kind.as_wire()
     ))
 }
 
@@ -148,6 +134,7 @@ fn snapshot_edges(object: &Object, value: Value) -> Result<Vec<Edge>> {
             .flat_map(|state| hashes(state, &["state"]))
             .chain(hashes(&value, &["event"]))
             .chain(listed(&value, "parents").map(required))
+            .chain(listed(&value, "migrations").map(required))
             .collect());
     }
     let snapshot: Snapshot =
@@ -171,10 +158,12 @@ fn module_state_edges(object: &Object, value: Value) -> Result<Vec<Edge>> {
         need: Need::Attribution,
     };
     if value.get("outputTree").is_some() {
-        return Ok(hashes(&value, &["outputTree", "surfaceHash", "prompt"])
+        return Ok(hashes(&value, &["outputTree", "prompt"])
+            .chain(promised(&value, &["surfaceHash"]))
             .chain(
-                value["attribution"]["record"]
-                    .as_str()
+                ["record", "promptHash"]
+                    .iter()
+                    .filter_map(|key| value["attribution"][*key].as_str())
                     .filter(|name| is_hash(name))
                     .map(attributed),
             )
@@ -245,25 +234,18 @@ fn tree_edges(object: &Object, value: Value) -> Result<Vec<Edge>> {
 }
 
 fn transition_edges(value: &Value) -> Vec<Edge> {
-    let receipt = value["receipt"]
-        .as_str()
-        .filter(|name| is_hash(name))
-        .map(|name| Edge {
-            name: name.to_string(),
-            need: Need::Promised,
-        });
-    hashes(value, &["newState", "surface", "prompt"])
-        .chain(receipt)
+    hashes(value, &["newState", "prompt"])
+        .chain(promised(value, &["surface", "receipt"]))
         .collect()
 }
 
 pub fn edges(object: &Object) -> Result<Vec<Edge>> {
-    match object.kind.as_str() {
-        "snapshot" => snapshot_edges(object, object.value()?),
-        "module-state" => module_state_edges(object, object.value()?),
-        "event" => event_edges(object, object.value()?),
-        "tree" => tree_edges(object, object.value()?),
-        "transition" => Ok(transition_edges(&object.value()?)),
+    match object.kind {
+        ObjectKind::Snapshot => snapshot_edges(object, object.value()?),
+        ObjectKind::ModuleState => module_state_edges(object, object.value()?),
+        ObjectKind::Event => event_edges(object, object.value()?),
+        ObjectKind::Tree => tree_edges(object, object.value()?),
+        ObjectKind::Transition => Ok(transition_edges(&object.value()?)),
         _ => Ok(Vec::new()),
     }
 }

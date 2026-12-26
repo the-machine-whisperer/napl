@@ -22,7 +22,8 @@ use crate::maintenance::{
     RestoreStep,
 };
 use crate::objects::{
-    event_transition, read_module_state, snapshot_event, snapshot_states, walk_events, ModuleState,
+    event_transition, read_module_state, snapshot_event, snapshot_migrations, snapshot_states,
+    walk_events, ModuleState,
 };
 use crate::receipt::normalize_reported;
 use crate::slice::receipt_requirements;
@@ -123,10 +124,30 @@ pub fn status(workspace: &Path, target: &str) -> Result<Value> {
     {
         report["driftFindings"] = drift["findings"].clone();
     }
+    let waiting = crate::verdicts::awaiting_direction(workspace)?;
+    if !waiting.is_empty() {
+        report["awaitingDirection"] = Value::Array(waiting);
+    }
     if let Some((member, open)) = crate::proposals::status_view(workspace) {
         report[member] = open;
     }
+    if let Some(sync) = sync_state(workspace) {
+        report["sync"] = sync;
+    }
     Ok(report)
+}
+
+/// The hosted head `napl-sync` last saw, when it has recorded one.
+fn sync_state(workspace: &Path) -> Option<Value> {
+    let bytes = std::fs::read(workspace.join(disk::SYNC_STATE_FILE)).ok()?;
+    let recorded: Value = serde_json::from_slice(&bytes).ok()?;
+    let mut shown = serde_json::Map::new();
+    for member in ["branch", "local", "remote", "relation"] {
+        if let Some(value) = recorded.get(member).filter(|value| value.is_string()) {
+            shown.insert(member.to_string(), value.clone());
+        }
+    }
+    (!shown.is_empty()).then_some(Value::Object(shown))
 }
 
 /// What status observes about a module's code side, so status judges both ends.
@@ -222,6 +243,18 @@ fn pending_body(sources: &[crate::source::SourceModule], module: &str) -> String
 /// line a new file needs in a shared entry file is read from the tool rather than
 /// composed by hand.
 pub fn module_plan(workspace: &Path, target_name: &str, module: &str) -> Result<Value> {
+    let mut report = planned(workspace, target_name, module)?;
+    let waiting: Vec<Value> = crate::verdicts::awaiting_direction(workspace)?
+        .into_iter()
+        .filter(|one| one["module"].as_str() == Some(module))
+        .collect();
+    if !waiting.is_empty() {
+        report["awaitingDirection"] = Value::Array(waiting);
+    }
+    Ok(report)
+}
+
+fn planned(workspace: &Path, target_name: &str, module: &str) -> Result<Value> {
     let sources = discover_sources(workspace)?;
     let target = builtin_target(target_name)?;
     let source = sources.iter().find(|s| s.module == module).ok_or_else(|| {
@@ -447,6 +480,20 @@ fn working_tree_projection(
         }
     }
     files.extend(working.into_keys());
+    let mut planned = states.clone();
+    planned.insert((target.name.clone(), module.to_string()), String::new());
+    crate::transaction::keep_unrecorded(
+        workspace,
+        target,
+        root,
+        &planned,
+        &crate::transaction::Leaver {
+            module: "",
+            files: &[],
+        },
+        &mut files,
+        &mut providers,
+    )?;
     Ok(crate::target::derive_lib_projection(
         target, root, &files, &providers,
     ))
@@ -989,12 +1036,23 @@ pub fn lint_workspace(workspace: &Path, target: &str) -> Result<(Graph, LintRepo
         None => BTreeMap::new(),
     };
 
+    let current_input_keys: BTreeMap<String, String> = artifact
+        .slices
+        .iter()
+        .map(|slice| (slice.module.clone(), slice.input_key.clone()))
+        .collect();
     let mut committed_input_keys: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut referenced_names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut surface_names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for module in graph.keys() {
         let (state, _) = state_of(&store, &states, &definition, module)?;
-        committed_input_keys.insert(module.clone(), state.input_key.clone());
+        committed_input_keys.insert(
+            module.clone(),
+            match current_input_keys.get(module) {
+                Some(current) if artifact.standing.contains(module) => Some(current.clone()),
+                _ => state.input_key.clone(),
+            },
+        );
         surface_names.insert(
             module.clone(),
             read_surface_items(&store, &state.surface_hash)?
@@ -1004,12 +1062,6 @@ pub fn lint_workspace(workspace: &Path, target: &str) -> Result<(Graph, LintRepo
         );
         referenced_names.insert(module.clone(), identifiers(&store, &state)?);
     }
-    let current_input_keys: BTreeMap<String, String> = artifact
-        .slices
-        .iter()
-        .map(|slice| (slice.module.clone(), slice.input_key.clone()))
-        .collect();
-
     let roots = declared_roots(&sources);
     let report = lint(
         &graph,
@@ -1122,7 +1174,11 @@ fn window_log(workspace: &Path, log_path: &str) -> Option<String> {
 /// by re-running `add`, and reachable from no head. `--apply` sweeps them, so
 /// nobody ever hand-edits `.napl` to be rid of one.
 pub fn gc(workspace: &Path, apply: bool, drop_tips: bool) -> Result<Value> {
-    let store = disk::init(workspace)?;
+    let store = if apply {
+        disk::init(workspace)?
+    } else {
+        disk::open(workspace)
+    };
     let _held = apply.then(|| disk::hold_for_sweep(&store)).transpose()?;
     let all: BTreeSet<String> = store.names()?.into_iter().collect();
     let head = store.head()?;
@@ -1367,8 +1423,20 @@ fn committed_projections(store: &Store, target: &str) -> Result<BTreeMap<String,
         if projection_owned_paths(&definition, &root).is_empty() {
             continue;
         }
-        let (files, providers) =
+        let (mut files, mut providers) =
             crate::transaction::crate_module_facts(store, &definition, &states, &root)?;
+        crate::transaction::keep_unrecorded(
+            &store.workspace,
+            &definition,
+            &root,
+            &states,
+            &crate::transaction::Leaver {
+                module: "",
+                files: &[],
+            },
+            &mut files,
+            &mut providers,
+        )?;
         let (path, bytes) =
             crate::target::derive_lib_projection(&definition, &root, &files, &providers);
         out.insert(path, bytes);
@@ -1413,6 +1481,7 @@ pub fn add_note(workspace: &Path, transition: &str, note: &str) -> Result<Value>
         return Err(not_an_object_name(transition));
     }
     get_json(&store, transition, ObjectKind::Transition)?;
+    let (note, rules) = crate::scrub::scrub(workspace, note)?;
     let body = json!({ "note": note, "transition": transition });
     let payload = crate::canon::canonical_bytes(&body);
     let name = disk::publish(&store, ObjectKind::Blob, &payload, transition)?;
@@ -1421,21 +1490,38 @@ pub fn add_note(workspace: &Path, transition: &str, note: &str) -> Result<Value>
     names.insert(name.clone());
     let listed: Vec<String> = names.into_iter().collect();
     disk::write_note_index(&store, transition, &listed)?;
-    Ok(json!({
+    let mut added = json!({
         "note": name,
         "outcome": "success",
         "semanticStatePublished": false,
         "transition": transition,
-    }))
+    });
+    if !rules.is_empty() {
+        added["redacted"] = json!(rules);
+    }
+    Ok(added)
 }
 
 /// The events reachable from a head, ordered oldest first by causal depth.
+///
+/// Every event here carries a transition. The event of a store migration carries
+/// the migration record instead, moved no module, and is left out.
 pub fn causal_order(store: &Store, head: &str) -> Result<Vec<String>> {
     let head_event = snapshot_event(store, head)?;
-    let events = walk_events(store, &head_event, None)?;
+    let migrations = snapshot_migrations(store, head)?;
+    let mut events = walk_events(store, &head_event, None)?;
     let mut depths: BTreeMap<String, usize> = BTreeMap::new();
     for event in &events {
         depth_of(store, event, &mut depths)?;
+    }
+    if !migrations.is_empty() {
+        let mut kept: Vec<String> = Vec::new();
+        for event in events {
+            if !migrations.contains(&event_transition(store, &event)?) {
+                kept.push(event);
+            }
+        }
+        events = kept;
     }
     let mut ordered = events;
     ordered.sort_by(|a, b| (depths[a], a).cmp(&(depths[b], b)));

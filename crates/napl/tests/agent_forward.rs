@@ -53,13 +53,26 @@ fn marker(name: &str) -> String {
     format!("#!/bin/sh\nprintf '{name}\\n'\nexit 0\n")
 }
 
-/// Run the staged `napl` with an explicit PATH and working directory.
+/// Run the staged `napl` with an explicit PATH and working directory. A sibling
+/// test forking while the copy is still open for writing makes the kernel answer
+/// busy for a moment, so that one answer is retried.
 fn run(home: &Path, path_env: &Path, cwd: &Path, args: &[&str]) -> Output {
-    Command::new(home.join("napl"))
-        .args(args)
-        .current_dir(cwd)
-        .env("PATH", path_env)
-        .output()
+    let attempt = || {
+        Command::new(home.join("napl"))
+            .args(args)
+            .current_dir(cwd)
+            .env("PATH", path_env)
+            .output()
+    };
+    (0..50)
+        .find_map(|_| match attempt() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                None
+            }
+            settled => Some(settled),
+        })
+        .expect("the staged napl binary stops being busy")
         .expect("the staged napl binary runs")
 }
 

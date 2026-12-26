@@ -105,8 +105,26 @@ fn telemetry_differences_never_change_transition_identity() {
 
     let target = builtin_target("rust").unwrap();
     let candidate = rust_candidate("base", "pub fn greet() {}\n");
-    let a = derive_commit(&target, "crates/base", &without, &candidate, None, None).unwrap();
-    let b = derive_commit(&target, "crates/base", &with, &candidate, None, None).unwrap();
+    let a = derive_commit(
+        &target,
+        "crates/base",
+        &without,
+        &candidate,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    let b = derive_commit(
+        &target,
+        "crates/base",
+        &with,
+        &candidate,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(a.transition_id, b.transition_id);
 }
 

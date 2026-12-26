@@ -1,5 +1,6 @@
 use crate::auth::{random_bytes, Caller};
 use crate::db::{db_err, scoped};
+use crate::records::{self, Records};
 use crate::refname::{parse_ref, RefKind};
 use crate::server::App;
 use crate::wire::{ref_name_invalid, unavailable, usage, SyncError};
@@ -38,6 +39,23 @@ select w.hash, o.kind,
     exists (select 1 from edges c where c.project = $1 and c.dst = w.hash and not c.promisable)
 from walk w left join objects o on o.project = $1 and o.hash = w.hash";
 
+const RECORDS_SQL: &str = "
+with recursive walk (hash) as (
+    select unnest($2::text[])
+    union
+    select e.dst from walk w
+    join edges e on e.project = $1 and e.src = w.hash and e.role in ('proposal', 'decision', 'prompt')
+)
+select w.hash from walk w join objects o on o.project = $1 and o.hash = w.hash";
+
+const MAX_PLACED_PROPOSALS: i64 = 500;
+const PLACED_SQL: &str = "
+select l.dst, p.dst from edges l
+join edges p on p.project = l.project and p.src = l.src and p.role = 'proposal'
+join objects o on o.project = p.project and o.hash = p.dst
+where l.project = $1 and l.role = 'landing' and l.dst = any($2)
+order by o.created_at desc, p.dst limit $3";
+
 #[derive(Debug, Clone)]
 pub struct QueryConfig {
     pub evaluator: PathBuf,
@@ -60,6 +78,8 @@ pub struct Closure {
     pub head: Option<String>,
     pub objects: BTreeMap<String, (ObjectKind, Vec<u8>)>,
     pub promised: BTreeSet<String>,
+    pub placed: BTreeMap<String, String>,
+    pub records: Records,
 }
 
 fn too_large() -> SyncError {
@@ -118,12 +138,33 @@ async fn closure(
         .query(CLOSURE_SQL, &[&project, &head])
         .await
         .map_err(db_err)?;
+    let transitions: Vec<String> = rows
+        .iter()
+        .filter(|row| row.get::<_, Option<String>>(1).as_deref() == Some("transition"))
+        .map(|row| row.get(0))
+        .collect();
+    let landed: Vec<(String, String)> = tx
+        .query(PLACED_SQL, &[&project, &transitions, &MAX_PLACED_PROPOSALS])
+        .await
+        .map_err(db_err)?
+        .iter()
+        .map(|row| (row.get(0), row.get(1)))
+        .collect();
+    let listed = records::stored(&tx, project, reference).await?;
+    let recorded: Vec<String> = tx
+        .query(RECORDS_SQL, &[&project, &records::object_names(&listed)])
+        .await
+        .map_err(db_err)?
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
     tx.commit().await.map_err(db_err)?;
-    if rows.len() > MAX_CLOSURE_OBJECTS {
+    if rows.len() + recorded.len() > MAX_CLOSURE_OBJECTS {
         return Err(too_large());
     }
     let mut found = Closure {
         head: Some(head),
+        records: listed,
         ..Closure::default()
     };
     let mut wanted = Vec::new();
@@ -140,6 +181,12 @@ async fn closure(
             None => {}
         }
     }
+    let walked: BTreeSet<&String> = wanted.iter().collect();
+    let more: Vec<String> = recorded
+        .into_iter()
+        .filter(|name| !walked.contains(name))
+        .collect();
+    wanted.extend(more);
     let mut total = 0usize;
     for (name, bytes) in fetch(app, project, wanted).await? {
         total += bytes.len();
@@ -152,7 +199,53 @@ async fn closure(
             .objects
             .insert(name, (verified.kind, verified.payload));
     }
+    found.placed = placed(app, project, &found, landed).await?;
     Ok(found)
+}
+
+fn module_of(value: &Value) -> Option<&str> {
+    value.get("module").and_then(Value::as_str)
+}
+
+async fn placed(
+    app: &App,
+    project: &str,
+    found: &Closure,
+    landed: Vec<(String, String)>,
+) -> Result<BTreeMap<String, String>, SyncError> {
+    let names: BTreeSet<String> = landed
+        .iter()
+        .map(|(_, proposal)| proposal.clone())
+        .collect();
+    let mut proposals: HashMap<String, Value> = HashMap::new();
+    for (name, bytes) in fetch(app, project, names.into_iter().collect()).await? {
+        let body = verify_object(&name, &bytes)
+            .ok()
+            .filter(|verified| verified.kind == ObjectKind::Proposal)
+            .and_then(|verified| serde_json::from_slice(&verified.payload).ok());
+        proposals.extend(body.map(|body| (name, body)));
+    }
+    let mut out = BTreeMap::new();
+    for (transition, proposal) in &landed {
+        let landed_module = found
+            .objects
+            .get(transition)
+            .and_then(|(_, payload)| serde_json::from_slice::<Value>(payload).ok());
+        let Some(proposal) = proposals.get(proposal) else {
+            continue;
+        };
+        let (Some(module), Some(path)) = (
+            module_of(proposal),
+            proposal.get("modulePath").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        if landed_module.as_ref().and_then(module_of) == Some(module) {
+            out.entry(module.to_string())
+                .or_insert_with(|| path.to_string());
+        }
+    }
+    Ok(out)
 }
 
 pub fn safe_relative(path: &str) -> bool {
@@ -173,6 +266,81 @@ struct Workspace {
 }
 
 impl Workspace {
+    fn rename(&mut self, new: String, old: String) {
+        let original = self.renamed.get(&old).cloned().unwrap_or(old);
+        self.renamed.insert(new, original);
+    }
+
+    /// Stand a placeholder in for every covered file of an anchored module, which
+    /// the hosted copy never holds, and name the placeholder in the state, so
+    /// what did not move reads as unmoved.
+    fn cover(
+        &mut self,
+        dir: &Path,
+        head: &str,
+        promised: &mut BTreeMap<String, String>,
+    ) -> Result<String, SyncError> {
+        let mut snapshot = self.json(head)?;
+        let states = snapshot
+            .get("states")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut changed = false;
+        let mut rewritten = Vec::with_capacity(states.len());
+        for mut entry in states {
+            let hash = entry
+                .get("state")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let mut state = self.json(&hash)?;
+            let covered: Vec<(String, String)> = state
+                .get("coverage")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(path, held)| {
+                    Some((path.clone(), held.get("fileHash")?.as_str()?.to_string()))
+                })
+                .collect();
+            if covered.is_empty() {
+                rewritten.push(entry);
+                continue;
+            }
+            for (path, original) in covered {
+                if !safe_relative(&path) {
+                    return Err(incomplete(format!(
+                        "`{path}` is not a path the store may name"
+                    )));
+                }
+                let bytes = match std::fs::read(dir.join(&path)) {
+                    Ok(bytes) => bytes,
+                    Err(_) => {
+                        let bytes = canonical_json(&json!({ "promised": original }));
+                        write_file(dir, &path, &bytes)?;
+                        promised.insert(path.clone(), original);
+                        bytes
+                    }
+                };
+                state["coverage"][&path]["fileHash"] =
+                    Value::String(napl::reanchor::file_hash_hex(&bytes));
+            }
+            let new = self.add(ObjectKind::ModuleState, canonical_json(&state));
+            self.rename(new.clone(), hash);
+            entry["state"] = Value::String(new);
+            changed = true;
+            rewritten.push(entry);
+        }
+        if !changed {
+            return Ok(head.to_string());
+        }
+        snapshot["states"] = Value::Array(rewritten);
+        let new = self.add(ObjectKind::Snapshot, canonical_json(&snapshot));
+        self.rename(new.clone(), head.to_string());
+        Ok(new)
+    }
+
     fn json(&self, name: &str) -> Result<Value, SyncError> {
         let (_, payload) = self
             .objects
@@ -353,6 +521,21 @@ fn prompt_file(root: &str, module: &str) -> String {
     }
 }
 
+fn recorded_path(state: &Value, placed: Option<&String>, root: Option<&str>) -> Option<String> {
+    let usable = |path: &&str| path.ends_with(".napl") && safe_relative(path);
+    if let Some(path) = state
+        .get("promptPath")
+        .and_then(Value::as_str)
+        .filter(usable)
+    {
+        return Some(path.to_string());
+    }
+    let path = placed.map(String::as_str).filter(usable)?;
+    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    root.is_none_or(|root| root == folder)
+        .then(|| path.to_string())
+}
+
 fn write_file(dir: &Path, relative: &str, bytes: &[u8]) -> Result<(), SyncError> {
     if !safe_relative(relative) {
         return Err(incomplete(format!(
@@ -397,6 +580,32 @@ fn publish(dir: &Path, workspace: &Workspace, head: Option<&str>) -> Result<(), 
     Ok(())
 }
 
+/// Lay down the record files the branch's last push mirrored, and the policy
+/// its record says governs.
+fn write_records(dir: &Path, workspace: &Workspace, listed: &Records) -> Result<(), SyncError> {
+    let store = dir.join(napl::disk::STORE_DIR);
+    for (path, names) in listed {
+        if !records::safe_path(path) {
+            return Err(incomplete("a record names a file the store does not keep"));
+        }
+        let file = store.join(path);
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| incomplete(error.to_string()))?;
+        }
+        let lines: String = names.iter().map(|name| format!("{name}\n")).collect();
+        std::fs::write(file, lines).map_err(|error| incomplete(error.to_string()))?;
+    }
+    let governing = listed
+        .get(records::POLICY)
+        .and_then(|names| names.first())
+        .and_then(|name| workspace.objects.get(name));
+    if let Some((ObjectKind::Blob, bytes)) = governing {
+        std::fs::write(dir.join(napl::review::POLICY_FILE), bytes)
+            .map_err(|error| incomplete(error.to_string()))?;
+    }
+    Ok(())
+}
+
 fn materialize(dir: &Path, closure: Closure) -> Result<(), SyncError> {
     let mut workspace = Workspace {
         objects: closure.objects,
@@ -404,6 +613,7 @@ fn materialize(dir: &Path, closure: Closure) -> Result<(), SyncError> {
         renamed: BTreeMap::new(),
         trees: HashMap::new(),
     };
+    let placed = closure.placed;
     let original = closure.head.clone();
     let head = match &original {
         Some(head) => Some(workspace.rewrite_head(head)?),
@@ -475,18 +685,18 @@ fn materialize(dir: &Path, closure: Closure) -> Result<(), SyncError> {
                 .ok_or_else(|| incomplete(format!("blob {hash} is missing")))?;
             write_file(dir, path, payload)?;
         }
-        let root = source_root(files.keys().map(String::as_str))
-            .or_else(|| {
-                source_root(
-                    installed_paths(&workspace, original_hash)
-                        .iter()
-                        .map(String::as_str),
-                )
-            })
-            .unwrap_or_default();
+        let root = source_root(files.keys().map(String::as_str)).or_else(|| {
+            source_root(
+                installed_paths(&workspace, original_hash)
+                    .iter()
+                    .map(String::as_str),
+            )
+        });
+        let recorded = recorded_path(&state, placed.get(module), root.as_deref());
+        let root = root.unwrap_or_default();
         let prompt = state.get("prompt").and_then(Value::as_str);
         if let Some((_, payload)) = prompt.and_then(|prompt| workspace.objects.get(prompt)) {
-            let relative = prompt_file(&root, module);
+            let relative = recorded.unwrap_or_else(|| prompt_file(&root, module));
             if module.contains('/') {
                 return Err(incomplete(format!("module `{module}` is not a file name")));
             }
@@ -498,7 +708,12 @@ fn materialize(dir: &Path, closure: Closure) -> Result<(), SyncError> {
             }
         }
     }
+    let head = match head {
+        Some(head) => Some(workspace.cover(dir, &head, &mut mapping.promised)?),
+        None => None,
+    };
     publish(dir, &workspace, head.as_deref())?;
+    write_records(dir, &workspace, &closure.records)?;
     mapping.renamed = workspace.renamed;
     let map = json!({"renamed": mapping.renamed, "promised": mapping.promised}).to_string();
     std::fs::write(dir.join(MAP_FILE), map).map_err(|error| incomplete(error.to_string()))
@@ -719,7 +934,11 @@ fn document_of(dir: &Path) -> Result<Vec<u8>, (i32, String)> {
     let failed = |error: napl::error::CompilerError| {
         (napl::error::outcome_exit_code(error.code), error.detail)
     };
-    let mut document = napl::document::build_document(dir).map_err(failed)?;
+    let mut document =
+        napl::document::build_document_for(dir, false, napl::records::Audience::Shared)
+            .map_err(failed)?;
+    document["state"]["awaitingDirection"] =
+        Value::Array(napl::verdicts::awaiting_on_spec(dir).map_err(failed)?);
     let map: Value = std::fs::read(dir.join(MAP_FILE))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -796,6 +1015,26 @@ mod tests {
         for bad in ["/etc/passwd", "../../secrets", "crates/../../x"] {
             assert!(!claims_stay_inside(record(bad).as_bytes()), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_recorded_prompt_path_beats_the_module_name_and_a_moved_or_unsafe_one_is_ignored() {
+        let state = |path: &str| json!({ "module": "m", "promptPath": path });
+        let landed = "docs/intro.napl".to_string();
+        let choose = |state: &Value, root: Option<&str>| recorded_path(state, Some(&landed), root);
+        assert_eq!(
+            choose(&state("spec/other.napl"), Some("crates/m")).as_deref(),
+            Some("spec/other.napl")
+        );
+        assert_eq!(
+            choose(&json!({"module": "m"}), None).as_deref(),
+            Some("docs/intro.napl")
+        );
+        assert_eq!(choose(&json!({"module": "m"}), Some("crates/m")), None);
+        assert_eq!(
+            choose(&state("../../x.napl"), None).as_deref(),
+            Some("docs/intro.napl")
+        );
     }
 
     #[test]

@@ -1,8 +1,18 @@
+mod approval;
+mod bundle;
+mod check;
+mod common;
+mod context;
 mod drafts;
+mod note;
+mod prompts;
 mod propose;
 mod protocol;
+mod resources;
+mod silence;
 mod state;
 mod tools;
+mod unclaimed;
 
 use std::io::{BufRead as _, Write as _};
 use std::path::Path;
@@ -11,6 +21,7 @@ use crate::canon::canonical_bytes;
 use crate::cli::CommandSpec;
 use crate::cli::{flag, CliResult, FlagSpec, WORKSPACE_FLAG};
 use crate::error::{error, OutcomeCode, Result};
+use crate::event_store::clock;
 use crate::workspace::find_workspace_root;
 
 pub use protocol::{handle_bytes, handle_line, Session, PROTOCOL_VERSIONS};
@@ -22,7 +33,7 @@ pub fn commands() -> &'static [CommandSpec] {
     &[CommandSpec {
         name: "mcp",
         example: "napl mcp",
-        summary: "serve the napl_state and napl_propose tools over MCP on stdio",
+        summary: "serve the napl tools, resources and reconcile prompt over MCP on stdio",
         usage: "napl mcp [--workspace <path>]",
         flags: MCP_FLAGS,
         passthrough: false,
@@ -35,7 +46,8 @@ fn run_mcp(cwd: &Path, args: &[String]) -> Result<CliResult> {
         Some(explicit) => Some(cwd.join(explicit)),
         None => find_workspace_root(cwd),
     };
-    let mut session = Session::new(workspace);
+    let started = clock::now_millis();
+    let mut session = Session::new(workspace.clone());
     let mut input = std::io::stdin().lock();
     let mut stdout = std::io::stdout();
     let mut line: Vec<u8> = Vec::new();
@@ -54,6 +66,14 @@ fn run_mcp(cwd: &Path, args: &[String]) -> Result<CliResult> {
                 .map_err(|err| {
                     error(OutcomeCode::IoError, format!("stdout is unwritable: {err}"))
                 })?;
+        }
+    }
+    if let (Some(workspace), calls @ 1..) = (&workspace, session.tool_calls) {
+        if let Err(err) = silence::note_silence(workspace, started, calls) {
+            let _ = writeln!(
+                std::io::stderr(),
+                "napl mcp: the capture gap is not writable: {err}"
+            );
         }
     }
     Ok(CliResult {

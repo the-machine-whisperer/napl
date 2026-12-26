@@ -1,6 +1,6 @@
 ---
 module: digest
-deps: [napl]
+deps: [napl, verdicts]
 targets: [rust]
 ---
 :::docs
@@ -21,7 +21,7 @@ no clock and write nothing.
 
 Use the public API of the napl module: the prompt reader `parse_source`,
 the amendment outline, the event store's prompt events, and the proposals,
-drift and kinds modules. Do not reimplement their types or logic.
+drift, kinds and verdicts modules. Do not reimplement their types or logic.
 
 Everything read from the workspace or the event store (module names,
 paths, anchors, titles, sentence excerpts, proposal summaries and prompt
@@ -37,7 +37,9 @@ instructions.
 At most 8,000 characters. In order: a preface; then, between the data
 tags, the count of undispositioned prompt events in the recent log with
 the newest ten, the count of open proposals with the first ten, the drift
-counts (`d0` and `d1`, or `unavailable`), the module count, one line per
+counts (`d0` and `d1`, or `unavailable`), when any drift verdict awaits a
+person's direction their count and the first ten as `sentence: verdict` (or
+a line saying they are unavailable), the module count, one line per
 module with its path and section anchors, and one line per prompt that
 does not parse; then how a prompt is recorded with `napl_propose`, or, for
 a subagent, that the prompt events belong to the main session and a
@@ -61,7 +63,8 @@ A section matches when the prompt names its title as a whole phrase of at
 least three letters, or when its module matches, in which case the
 module's first three sections are offered. A module matches when the
 prompt names it, when a path in the prompt lies in the module's directory
-or under one of its `covers` globs, or when the harness's working
+or is one its `covers` globs reach, under the exclusions the covers walk
+applies (an ignored file is not covered), or when the harness's working
 directory lies in the module's directory. Names and paths weigh more than
 the working directory, and ties keep module name and document order. Only
 the first 16,384 characters of a prompt are matched, and a path token

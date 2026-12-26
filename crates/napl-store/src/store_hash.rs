@@ -31,6 +31,9 @@ pub enum ObjectKind {
     Proposal,
     Decision,
     Provenance,
+    Verdict,
+    VerdictDetail,
+    Migration,
 }
 
 impl ObjectKind {
@@ -51,6 +54,9 @@ impl ObjectKind {
             ObjectKind::Proposal => "proposal",
             ObjectKind::Decision => "decision",
             ObjectKind::Provenance => "provenance",
+            ObjectKind::Verdict => "verdict",
+            ObjectKind::VerdictDetail => "verdict-detail",
+            ObjectKind::Migration => "migration",
         }
     }
 
@@ -71,6 +77,9 @@ impl ObjectKind {
             "proposal" => Some(ObjectKind::Proposal),
             "decision" => Some(ObjectKind::Decision),
             "provenance" => Some(ObjectKind::Provenance),
+            "verdict" => Some(ObjectKind::Verdict),
+            "verdict-detail" => Some(ObjectKind::VerdictDetail),
+            "migration" => Some(ObjectKind::Migration),
             _ => None,
         }
     }
@@ -295,11 +304,14 @@ mod tests {
     }
 
     #[test]
-    fn the_proposal_decision_and_provenance_kinds_round_trip_and_verify_as_canonical_json() {
+    fn the_store_v5_record_kinds_round_trip_and_verify_as_canonical_json() {
         for (kind, token) in [
             (ObjectKind::Proposal, "proposal"),
             (ObjectKind::Decision, "decision"),
             (ObjectKind::Provenance, "provenance"),
+            (ObjectKind::Verdict, "verdict"),
+            (ObjectKind::VerdictDetail, "verdict-detail"),
+            (ObjectKind::Migration, "migration"),
         ] {
             assert_eq!(kind.as_wire(), token);
             assert_eq!(ObjectKind::from_wire(token), Some(kind));

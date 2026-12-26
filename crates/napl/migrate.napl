@@ -1,0 +1,119 @@
+---
+module: migrate
+deps: [napl, kinds, installers, napl_store, store_kinds]
+targets: [rust]
+---
+:::docs
+# Moving a store to a new contract
+
+When napl changes the format of its store, `napl migrate` moves your branch to it. Your code, your prompts and every
+module stay exactly as they were, and nothing needs landing again. Commit `.napl/store` and `.napl/requires.json`
+afterwards.
+
+`napl migrate --plan` writes nothing. It prints what the conversion would add and the steps a team follows, open
+branches included.
+
+Until a branch is migrated, napl reads it and refuses to write to it.
+:::
+
+# migrate: contract 5 and the way to it
+
+This module owns `src/contract.rs` and `src/migrate.rs` in the napl crate (C-02, C-25, I-11, I-18, ADR-23). The version
+pin itself is the installers module's. Nothing with an older contract was ever released, so there is no bridge release
+and nothing here serves an older binary. Use the public API of the dependencies, do not reimplement their types or
+logic. It calls no model, spawns no process, reads no git object and reads no clock.
+
+## What contract a store is at
+
+A store is at the contract its HEAD snapshot records: 5 when `contractVersion` is 5 or more, and 4 for anything older.
+`contract_at(source, snapshot)` answers a `StoreContract`: the version, the contracts the branch came from, and the
+inputKey equivalences of every migration the snapshot names. No snapshot is contract 5.
+
+Reading goes by that answer, not by the binary's own constant. The contract component of an inputKey computed for a
+module is the store's, and a transition's recorded contract counts as moved only when it is neither the store's nor one
+the branch was migrated from. A committed inputKey still stands when it equals the current one, when a migration pairs
+the two, or when the module's current components give it under a contract the branch came from. The last rule is what
+lets a prompt edited before the migration and put back after it read as clean. So no module reads
+`contract-version-changed` because of the bump, on either side of it, and a module pending for another reason keeps
+that reason.
+
+`DEFINITION_CONTRACT`, 4, is the contract a recorded surface and a target definition name in their bodies. Their shape
+did not change in contract 5, and both hashes are components of a dependent's inputKey, so naming the new contract
+there would leave every dependent pending after its dependency's next landing.
+
+## The conversion
+
+`convert(source, head, sources)` is pure. It answers these new objects and changes no other:
+
+- a `migration`, `{from: 4, to: 5, base, equivalences}`, where `base` is the old head and `equivalences` holds
+  `{module, target, oldInputKey, newInputKey}` for each committed generated module whose current components, at
+  contract 4, give its committed inputKey. A module pending for its own sake has no entry;
+- an event whose content is that migration and whose one parent is the old head's event. It carries no transition, so
+  history, blame and every other reader of transitions leaves it out;
+- for every state whose module the workspace holds a prompt for, and which names no `promptPath`, a copy that adds
+  it and names contract 5; a state of a module with no prompt left stays as it is;
+- a contract 5 snapshot over those states, the old head as its one parent, and the migration listed in
+  `migrations`. Every later snapshot carries that list on, and a merge joins the lists of its two sides, so a reader
+  finds the record without walking the history.
+
+A transition names the state it installed as it stood when it landed. The reasons a module is pending are read from the
+transition of its state, so a state with no transition of its own is looked up under the name it had before its
+`promptPath`: without the member, at contract 4.
+
+The older objects stay where they are, byte for byte. The conversion runs under the publication and pointer locks. It
+first rolls forward a dead writer's marker, and refuses a store whose `fsck` finds a damaged object or a missing parent
+event. HEAD moves once, by compare-and-set, at the end, so a crash before that leaves the branch at contract 4.
+
+## Eager and lazy
+
+`napl migrate` converts the branch and raises the pin: `contract` becomes 5 in `.napl/requires.json`, whose other
+members are kept, or the default pin is written when there is none. It answers `{contractVersion, outcome, head, pin,
+stage, migration?}`, with `outcome` `migrated`, or `unchanged` when there was nothing to do, which exits 0 and writes
+nothing. `stage` lists what to `git add`.
+
+`before_a_write(workspace)` runs before any store write. A branch that is behind and whose pin says contract 5 is
+converted there, giving the store `napl migrate` would. A branch whose pin says 4, or a contract 4 store with no pin,
+is refused with `unsupported-version`, exit 24, and the `napl migrate` hint, and not a byte of `.napl/` changes. A
+store with no head is a new workspace and is written at contract 5.
+
+`napl migrate --plan` writes nothing. It answers `branch` (its contract, head and the counts of modules, objects and
+packs), `conversion` (the objects, bytes and equivalences it would add, or null), `pin`, `unmergedTips` (each snapshot
+tip in the store that HEAD's history lacks, with its contract) and `procedure`, the steps of the team: everyone
+installs a napl that writes contract 5, one pull request runs `napl migrate`, each open branch merges it, and the pull
+request check runs `napl fsck`. It lists no git branches, because napl reads no git object.
+
+::: test
+name: an unmigrated store answers every read and refuses every write until it is migrated
+given: { store: contract_4, pin: [absent, contract_4], then: [status, log, fsck, add, commit, remove, gc_apply, mcp_propose, hook] }
+expect: { reads: answered, contract_version_changed: 0, writes_exit: 24, hint: napl migrate, gap: version-skew, store_bytes_unchanged: true }
+:::
+
+::: test
+name: migrate converts a store without moving a module and the next commit lands on it
+given: { store: contract_4, pending: [top], then: [migrate, migrate, commit] }
+expect: { status_unchanged: true, history_unchanged: true, second_run: unchanged, fsck_findings: 0 }
+:::
+
+::: test
+name: every state records its prompt path after migration and after a landing
+given: { store: contract_4, then: [migrate, land_generated, land_spec] }
+expect: { prompt_paths: each_module_prompt, pending: [] }
+:::
+
+::: test
+name: a raised pin lets the first write convert the branch to the store migrate gives
+given: { store: contract_4, pin: contract_5, then: recover }
+expect: { head_equals_eager_head: true }
+:::
+
+::: test
+name: migrated branches merge and an open contract 4 branch joins a migrated one from either side
+given: { main: migrated, branches: [migrated, contract_4], directions: [into_main, into_branch] }
+expect: { result: merged, parents: 2, pending: [], fsck_findings: 0 }
+:::
+
+::: test
+name: fsck refuses a contract 4 transition on a contract 5 parent
+given: { store: migrated, forged: contract_4_transition }
+expect: { exit_code: 25, finding: contract-regression }
+:::

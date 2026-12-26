@@ -11,6 +11,11 @@
 //! requests. The server binds the loopback interface and nothing else, and no
 //! route writes to the store or the working tree: it is a reader, which is what
 //! makes an unauthenticated local port sane.
+//!
+//! Loopback binding does not stop a web page: a name that resolves to 127.0.0.1
+//! reaches the port from a browser. Every request therefore names this server in
+//! its `Host` header, and a loopback origin in any `Origin` header, or is
+//! refused. What the server answers holds no local-only record.
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
@@ -21,8 +26,9 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use axum::extract::{Query, State};
-use axum::http::{header, StatusCode};
+use axum::extract::{Query, Request, State};
+use axum::http::{header, HeaderMap, StatusCode, Uri};
+use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -41,6 +47,10 @@ use crate::cli::{
 };
 use crate::disk;
 use crate::error::{error, error_payload, OutcomeCode, Result};
+use crate::records::{
+    NaplCaptureGaps, NaplDecision, NaplDriftFinding, NaplPromptRef, NaplProposal, NaplRecords,
+    NaplSubject, NaplSync, NaplVerdict,
+};
 use crate::source::SOURCE_EXTENSION;
 use crate::store_view::ObjectSource;
 
@@ -72,6 +82,15 @@ pub const ROUTES: [&str; 3] = [Q_ROUTE, EVENTS_ROUTE, OPENAPI_ROUTE];
 /// than called directly, so the route reaches the verb through the same table
 /// `main` dispatches through.
 const Q_COMMAND: &str = "q";
+
+/// The host names that reach this server from this machine.
+const LOOPBACK_HOSTS: [&str; 3] = ["127.0.0.1", "[::1]", "localhost"];
+
+/// The port a `Host` header may leave out.
+const DEFAULT_HTTP_PORT: u16 = 80;
+
+/// The switch every served reading carries.
+const SHAREABLE_SWITCH: &str = "--shareable";
 
 /// The query parameter carrying the expression, required exactly as the command
 /// line requires it. It is not defaulted here: a bare `/q` assembles an argv with
@@ -163,6 +182,7 @@ fn serve(cwd: &Path, workspace: &Path, port: u16) -> Result<CliResult> {
         workspace: Arc::new(absolute(cwd, workspace)),
         events,
         stopping: stopping.clone(),
+        port: bound,
     };
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -265,6 +285,7 @@ struct ServeState {
     workspace: Arc<PathBuf>,
     events: broadcast::Sender<Value>,
     stopping: Arc<watch::Sender<bool>>,
+    port: u16,
 }
 
 fn router(state: ServeState) -> Router {
@@ -273,7 +294,81 @@ fn router(state: ServeState) -> Router {
         .route(EVENTS_ROUTE, get(get_events))
         .route(OPENAPI_ROUTE, get(get_openapi))
         .fallback(unknown_route)
+        .layer(middleware::from_fn_with_state(state.clone(), admit))
         .with_state(state)
+}
+
+/// Refuse, before any route runs, a request that does not name this server.
+async fn admit(State(state): State<ServeState>, request: Request, next: Next) -> Response {
+    if admitted(request.headers(), request.uri(), state.port) {
+        return next.run(request).await;
+    }
+    Refusal {
+        status: StatusCode::FORBIDDEN,
+        body: canonical_bytes(&usage_json(
+            None,
+            "the Host and Origin of this request do not name this loopback server",
+            None,
+            None,
+        )),
+    }
+    .into()
+}
+
+/// True when the request names a loopback host with the bound port, in its
+/// `Host` header and in any authority its target carries, and every `Origin` it
+/// carries is a loopback origin.
+fn admitted(headers: &HeaderMap, uri: &Uri, port: u16) -> bool {
+    let mut hosts = headers.get_all(header::HOST).iter();
+    let host = hosts.next();
+    if hosts.next().is_some() {
+        return false;
+    }
+    let target = uri.authority().map(|authority| authority.as_str());
+    let named: Vec<Option<&str>> = host
+        .map(|host| host.to_str().ok())
+        .into_iter()
+        .chain(target.map(Some))
+        .collect();
+    !named.is_empty()
+        && named
+            .into_iter()
+            .all(|authority| authority.is_some_and(|authority| names_server(authority, port)))
+        && headers
+            .get_all(header::ORIGIN)
+            .iter()
+            .all(|origin| origin.to_str().is_ok_and(loopback_origin))
+}
+
+/// A `host` or `host:port` authority split, or `None` when its port is not one.
+fn authority_parts(authority: &str) -> Option<(&str, Option<u16>)> {
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if !port.contains(']') => (host, Some(port)),
+        _ => (authority, None),
+    };
+    match port {
+        Some(port) => Some((host, Some(port.parse().ok()?))),
+        None => Some((host, None)),
+    }
+}
+
+fn loopback(host: &str) -> bool {
+    LOOPBACK_HOSTS
+        .iter()
+        .any(|name| host.eq_ignore_ascii_case(name))
+}
+
+fn names_server(authority: &str, port: u16) -> bool {
+    authority_parts(authority)
+        .is_some_and(|(host, named)| loopback(host) && named.unwrap_or(DEFAULT_HTTP_PORT) == port)
+}
+
+fn loopback_origin(origin: &str) -> bool {
+    origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"))
+        .and_then(authority_parts)
+        .is_some_and(|(host, _)| loopback(host))
 }
 
 /// The docs envelope's identifying shape, declared so the generated description
@@ -321,7 +416,19 @@ pub struct CanonicalError {
         description = "the command line's read grammar over local HTTP, for one napl workspace"
     ),
     paths(get_q, get_events, get_openapi),
-    components(schemas(CanonicalError, DocsEnvelope))
+    components(schemas(
+        CanonicalError,
+        DocsEnvelope,
+        NaplCaptureGaps,
+        NaplDecision,
+        NaplDriftFinding,
+        NaplPromptRef,
+        NaplProposal,
+        NaplRecords,
+        NaplSubject,
+        NaplSync,
+        NaplVerdict
+    ))
 )]
 struct ApiDoc;
 
@@ -347,7 +454,8 @@ pub fn openapi_document() -> Value {
         ("raw" = Option<bool>, Query, description = "--raw-output: emit string results as their raw contents, exactly as jq does")
     ),
     responses(
-        (status = 200, description = "the invocation's own output bytes: canonical JSON results, a DocsEnvelope under output=markdown, or raw text under raw=true", body = Value),
+        (status = 200, description = "the invocation's own output bytes: canonical JSON results, a DocsEnvelope under output=markdown, or raw text under raw=true. The document is read as napl q --shareable reads it, and its state holds the NaplRecords members", body = Value),
+        (status = 403, description = "the request's Host or Origin does not name this loopback server", body = CanonicalError),
         (status = 400, description = "the invocation the parameters spell is one the command line refuses", body = CanonicalError),
         (status = 404, description = "the invocation names something that does not exist", body = CanonicalError),
         (status = 500, description = "the invocation failed at runtime", body = CanonicalError)
@@ -377,7 +485,8 @@ async fn get_q(
     path = "/events",
     operation_id = "events",
     responses(
-        (status = 200, description = "a server-sent-events stream of store and prompt changes", content_type = "text/event-stream")
+        (status = 200, description = "a server-sent-events stream of store and prompt changes", content_type = "text/event-stream"),
+        (status = 403, description = "the request's Host or Origin does not name this loopback server", body = CanonicalError)
     )
 )]
 async fn get_events(
@@ -413,7 +522,8 @@ async fn get_events(
     path = "/openapi.json",
     operation_id = "openapi",
     responses(
-        (status = 200, description = "the server's own OpenAPI 3 description", body = Value)
+        (status = 200, description = "the server's own OpenAPI 3 description", body = Value),
+        (status = 403, description = "the request's Host or Origin does not name this loopback server", body = CanonicalError)
     )
 )]
 async fn get_openapi() -> Response {
@@ -439,13 +549,14 @@ async fn unknown_route(uri: axum::http::Uri) -> Response {
 
 /// The argv one `/q` request spells: the words a terminal invocation of the same
 /// reading would carry, in the order the command line's own normalization leaves
-/// them.
+/// them, plus `--shareable`.
 ///
-/// Nothing is defaulted and nothing is validated beyond the parameter names
-/// themselves. A missing expression produces an argv with no operand, a second
-/// `expr` produces a second operand, and an `output` nobody offers rides through
-/// verbatim, so each of those is refused by the command line in the command
-/// line's own words rather than judged twice.
+/// A missing expression produces an argv with no operand and an `output` nobody
+/// offers rides through verbatim, so each of those is refused by the command
+/// line in its own words. Two things the command line would read as something
+/// else are settled here: a second `expr` would name an input file, so it is
+/// refused, and an expression opening with `-` would read as a flag, so it is
+/// passed behind a space.
 fn q_argv(
     params: &[(String, String)],
     workspace: &Path,
@@ -454,7 +565,19 @@ fn q_argv(
     let mut flags: Vec<String> = Vec::new();
     for (name, given) in params {
         match name.as_str() {
-            EXPR_PARAM => operands.push(given.clone()),
+            EXPR_PARAM => {
+                if !operands.is_empty() {
+                    return Err(Refusal::usage(
+                        "expr is given once: this route reads the workspace and no other input",
+                    ));
+                }
+                let opens_like_a_flag = given.starts_with('-');
+                operands.push(if opens_like_a_flag {
+                    format!(" {given}")
+                } else {
+                    given.clone()
+                });
+            }
             OUTPUT_PARAM => {
                 flags.push("--output".to_string());
                 flags.push(given.clone());
@@ -480,6 +603,7 @@ fn q_argv(
     let mut argv = vec![Q_COMMAND.to_string()];
     argv.extend(operands);
     argv.extend(flags);
+    argv.push(SHAREABLE_SWITCH.to_string());
     argv.push("--workspace".to_string());
     argv.push(workspace.to_string_lossy().into_owned());
     Ok(argv)
@@ -904,6 +1028,7 @@ mod tests {
                 "q".to_string(),
                 ".modules[0].name".to_string(),
                 "--raw-output".to_string(),
+                "--shareable".to_string(),
                 "--workspace".to_string(),
                 "/w".to_string(),
             ]
@@ -917,11 +1042,82 @@ mod tests {
             argv,
             vec![
                 "q".to_string(),
+                "--shareable".to_string(),
                 "--workspace".to_string(),
                 "/w".to_string()
             ],
             "the route defaults no expression: the command line teaches the explicit dot"
         );
+    }
+
+    #[test]
+    fn a_second_expression_is_refused_and_a_dash_never_reads_as_a_flag() {
+        let refusal = q_argv(
+            &params(&[("expr", "."), ("expr", "/etc/hosts")]),
+            Path::new("/w"),
+        )
+        .expect_err("a second expression would name a file");
+        assert_eq!(refusal.status, StatusCode::BAD_REQUEST);
+        let argv = q_argv(&params(&[("expr", "--workspace")]), Path::new("/w"))
+            .expect("the expression is passed as an operand");
+        assert_eq!(argv[1], " --workspace");
+    }
+
+    #[test]
+    fn only_a_loopback_host_with_the_bound_port_and_a_loopback_origin_are_admitted() {
+        let admit = |pairs: &[(&str, &str)]| {
+            let mut headers = HeaderMap::new();
+            for (name, given) in pairs {
+                headers.append(
+                    axum::http::HeaderName::from_bytes(name.as_bytes()).expect("a header name"),
+                    given.parse().expect("a header value"),
+                );
+            }
+            admitted(&headers, &Uri::from_static("/q"), 4700)
+        };
+        for host in [
+            "127.0.0.1:4700",
+            "[::1]:4700",
+            "localhost:4700",
+            "LocalHost:4700",
+        ] {
+            assert!(admit(&[("host", host)]), "{host}");
+        }
+        for host in [
+            "127.0.0.1",
+            "127.0.0.1:4701",
+            "evil.test:4700",
+            "::1:4700",
+            "[::1]",
+        ] {
+            assert!(!admit(&[("host", host)]), "{host}");
+        }
+        assert!(!admit(&[]));
+        assert!(!admit(&[
+            ("host", "localhost:4700"),
+            ("host", "evil.test:4700")
+        ]));
+        let local = ("host", "localhost:4700");
+        for origin in [
+            "http://localhost:4700",
+            "http://127.0.0.1:3000",
+            "https://[::1]",
+        ] {
+            assert!(admit(&[local, ("origin", origin)]), "{origin}");
+        }
+        for origin in [
+            "null",
+            "http://evil.test",
+            "http://localhost.evil.test",
+            "file://",
+        ] {
+            assert!(!admit(&[local, ("origin", origin)]), "{origin}");
+        }
+        assert!(!admitted(
+            &HeaderMap::from_iter([(header::HOST, "localhost:4700".parse().unwrap())]),
+            &Uri::from_static("http://evil.test:4700/q"),
+            4700
+        ));
     }
 
     #[test]

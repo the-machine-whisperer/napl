@@ -5,6 +5,7 @@ pub const EXIT_OK: i32 = 0;
 pub const EXIT_USAGE: i32 = 2;
 pub const EXIT_MOVED: i32 = 12;
 pub const EXIT_RESOURCE_LIMIT: i32 = 23;
+pub const EXIT_CONTRACT: i32 = 24;
 pub const EXIT_INTEGRITY: i32 = 25;
 pub const EXIT_IO: i32 = 26;
 pub const EXIT_UNAUTHENTICATED: i32 = 30;

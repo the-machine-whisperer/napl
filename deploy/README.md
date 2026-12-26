@@ -16,6 +16,8 @@ docker compose -f deploy/compose.yaml up --build
 
 Keep the two passwords: a later run needs the same ones.
 
+This file is for one machine. Postgres and MinIO run beside the service without TLS, so every command in it carries `--allow-plaintext`. In production drop that flag, give the service a database and a bucket that speak TLS, and name a private authority in `SYNC_CAS_CA_FILE`: without the flag the service refuses to send a password or an object in clear to any host but loopback.
+
 ## Operate it
 
 ```sh
@@ -34,11 +36,16 @@ docker compose -f deploy/compose.yaml run --rm operator gc
 | `SYNC_CAS_DATABASE_URL` | all | the service login |
 | `SYNC_CAS_ADMIN_DATABASE_URL` | migrate and operator commands | the database owner |
 | `SYNC_CAS_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY`, `_SECRET_KEY` | serve, gc | the bucket |
+| `SYNC_CAS_CA_FILE` | all | PEM authorities to trust for Postgres and the bucket, besides the web roots; optional |
 
-`serve` also takes `--auth open|token` (default `token`; `open` is for the contention rig only and lets anyone read and write the `open` org), `--public-url` and `--q-timeout`.
+`serve` also takes `--auth open|token` (default `token`; `open` is for the contention rig only and lets anyone read and write the `open` org), `--public-url`, `--q-timeout` and `--client-address-header <name>`. An address may hold 20 unused sign-in codes, so behind a TLS edge name the header in which the edge puts the client address, for example `x-forwarded-for`; without it every client counts as the edge.
 
 ## What it does not do
 
-The service speaks plain HTTP to clients, Postgres and the bucket. Put it behind a TLS edge and keep the database and bucket on a private network. It does not rescan uploads for secrets. Logs are JSON lines on standard output with the route template, status and timing, and never a body, token or ref value.
+The service speaks plain HTTP to clients: put it behind a TLS edge. Logs are JSON lines on standard output with the route template, status and timing, and never a body, token or ref value.
 
-Probes are `GET /healthz` and `GET /readyz`.
+Probes are `GET /healthz` and `GET /readyz`. `GET /openapi.json` describes every route.
+
+## Protected branches
+
+When the policy asks for an approver other than the author, a branch in `protectedRefs` takes a spec change only as the landing of a proposal that enough of those approvers approved, each approval once. A second approver adds theirs with `napl review` in their own linked checkout, which offers a proposal approved but not yet landed, and then runs `napl-sync push`. History that was never proposed, such as the first push of an existing project, needs an owner: push it before the policy is set, or move the ref with `"reset": true`.

@@ -298,7 +298,9 @@ impl Policy {
         self.approvers.iter().any(|approver| match approver {
             Approver::Author => candidate.is_author,
             Approver::Role(role) => !candidate.is_author && candidate.role == Some(*role),
-            Approver::Principal(id) => !candidate.is_author && &candidate.principal == id,
+            Approver::Principal(id) => {
+                !candidate.is_author && candidate.role.is_some() && &candidate.principal == id
+            }
         })
     }
 

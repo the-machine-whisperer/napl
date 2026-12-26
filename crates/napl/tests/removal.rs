@@ -274,3 +274,23 @@ fn removing_a_crates_last_module_reports_the_crate_it_emptied() {
         "and it really is still there"
     );
 }
+
+#[test]
+fn a_removal_refreshes_the_agents_block() {
+    let (scratch, ws) = workspace("remove-block");
+    let leaf = rust_candidate(&scratch, "leaf", "leaf", LEAF_LIB);
+    commit_ok(&scratch, &ws, "leaf", "leaf", &leaf);
+    let consumer = rust_candidate(&scratch, "consumer", "consumer", CONSUMER_LIB);
+    commit_ok(&scratch, &ws, "consumer", "consumer", &consumer);
+    assert_eq!(
+        napl(&ws, &["export", "agents-block", "--write"]).exit_code,
+        0
+    );
+    napl_source(&ws, "latecomer", &[], "The latecomer.");
+
+    let (code, payload) = remove(&ws, "consumer");
+
+    assert_eq!(code, 0, "{payload}");
+    let block = std::fs::read_to_string(ws.join("AGENTS.md")).unwrap();
+    assert!(block.contains("- latecomer"), "{block}");
+}

@@ -43,6 +43,7 @@ pub const PUBLISH_LOCK: &str = "publish";
 const HEAD_LOCK: &str = "HEAD";
 const INSTALL_LOCK: &str = "install";
 const JANITOR_LOCK: &str = "janitor";
+const JANITOR_CLAIM: &str = "janitor.claim.";
 const STOLEN_SUFFIX: &str = ".stolen";
 const OBJECT_STAGE: &str = "object";
 const PACK_STAGE: &str = "naplpack";
@@ -658,8 +659,9 @@ pub fn acquire_lock(
     if store_txn_core::acquire_decision(observed) != AcquireDecision::ContendStaleEligible {
         return Err(lock_held(&path));
     }
-    if name == JANITOR_LOCK {
-        return Err(lock_held(&path));
+    if name == JANITOR_LOCK || name.starts_with(JANITOR_CLAIM) {
+        reap_janitor_lock(root, &path, name, &bytes, this_host, is_alive)?;
+        return Ok(guard);
     }
 
     let janitor_lock = acquire_lock(root, JANITOR_LOCK, this_host, is_alive)?;
@@ -1052,6 +1054,27 @@ fn steal_lock(
         return Err(lock_held(path));
     }
     sync_parent(path)
+}
+
+fn reap_janitor_lock(
+    root: &Path,
+    path: &Path,
+    name: &str,
+    bytes: &[u8],
+    this_host: &str,
+    is_alive: &dyn Fn(u64) -> bool,
+) -> Result<(), StoreIoError> {
+    let stale = read_optional(path)?.unwrap_or_default();
+    let digest = store_hash::object_name(store_hash::ObjectKind::Blob, &stale);
+    let claim_name = format!("{JANITOR_CLAIM}{}", digest.get(..16).unwrap_or(&digest));
+    let claim = acquire_lock(root, &claim_name, this_host, is_alive)?;
+    let outcome = if read_optional(path)?.is_some_and(|now| now != stale) {
+        Err(lock_held(path))
+    } else {
+        steal_lock(root, path, name, bytes, this_host, is_alive)
+    };
+    release_lock(claim)?;
+    outcome
 }
 
 fn lock_path(root: &Path, name: &str) -> PathBuf {

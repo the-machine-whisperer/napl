@@ -1,12 +1,14 @@
 use crate::auth::Role;
 use crate::db::{db_err, scoped, Db, RefState};
-use crate::policy::{self, Candidate, Policy};
+use crate::landing::{self, Audited};
+use crate::policy::{self, Policy};
+use crate::records::{self, Records};
 use crate::refname::RefKind;
+use crate::s3::ObjectStore;
 use crate::wire::{
     cas_conflict, closure_missing, decision_invalid, draft_not_syncable, forbidden, kind_mismatch,
-    policy_unsatisfied, promised_invalid, promised_uploaded, usage, SyncError,
+    promised_invalid, promised_uploaded, usage, SyncError,
 };
-use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use tokio_postgres::Transaction;
 
@@ -43,6 +45,7 @@ pub struct CasRequest {
     pub decisions: Vec<String>,
     pub reason: Option<String>,
     pub reset: bool,
+    pub records: Option<Records>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -337,79 +340,29 @@ pub async fn stored_policy(
     Ok((parsed, row.get(1)))
 }
 
-async fn candidates(
-    tx: &Transaction<'_>,
-    ctx: &CasContext,
-    request: &CasRequest,
-    next: &str,
-) -> Result<Vec<Candidate>, SyncError> {
-    let uploader = tx
-        .query_opt(
-            "select uploaded_by from objects where project = $1 and hash = $2",
-            &[&ctx.project, &next],
-        )
-        .await
-        .map_err(db_err)?;
-    let mut authors = vec![ctx.actor.clone()];
-    authors.extend(uploader.map(|row| row.get::<_, String>(0)));
-    let rows = tx
-        .query(
-            "select u.principal, m.role from decisions d \
-             join decision_uploads u on u.project = d.project and u.hash = d.hash \
-             left join members m on m.project = d.project and m.principal = u.principal \
-             where d.project = $1 and d.hash = any($2) and d.outcome = 'approved' and d.subject_kind = 'proposal'",
-            &[&ctx.project, &request.decisions],
-        )
-        .await
-        .map_err(db_err)?;
-    Ok(rows
-        .iter()
-        .map(|row| {
-            let principal: String = row.get(0);
-            Candidate {
-                is_author: authors.contains(&principal),
-                role: row
-                    .get::<_, Option<String>>(1)
-                    .as_deref()
-                    .and_then(Role::parse),
-                principal,
-            }
-        })
-        .collect())
-}
-
 async fn check_policy(
     tx: &Transaction<'_>,
     ctx: &CasContext,
     ref_name: &str,
     request: &CasRequest,
     rules: &(Policy, Vec<String>),
+    version: i64,
+    audited: Option<&Audited>,
 ) -> Result<(), SyncError> {
-    let (rules, protected) = rules;
-    if !rules.requires_independent_approval()
-        || !protected.iter().any(|p| policy::ref_matches(p, ref_name))
-    {
+    if !landing::enforced(ref_name, rules) {
         return Ok(());
     }
     if request.reset {
-        return match ctx.role {
-            Role::Owner => Ok(()),
-            _ => Err(forbidden("only an owner may reset a protected ref")),
-        };
+        if ctx.role != Role::Owner {
+            return Err(forbidden("only an owner may reset a protected ref"));
+        }
+        let heads: Vec<String> = request.next.iter().cloned().collect();
+        return landing::spend_history(tx, &ctx.org, &ctx.project, &heads).await;
     }
-    let Some(next) = &request.next else {
-        return Ok(());
-    };
-    let satisfied = rules.satisfied_by(&candidates(tx, ctx, request, next).await?);
-    if satisfied.len() >= rules.min_approvals {
+    if request.next.is_none() {
         return Ok(());
     }
-    Err(policy_unsatisfied(json!({
-        "mode": rules.mode,
-        "minApprovals": rules.min_approvals,
-        "approvers": rules.approver_names,
-        "satisfiedBy": satisfied,
-    })))
+    landing::admit(tx, ctx, &rules.0, version, audited).await
 }
 
 pub async fn write_move(
@@ -437,6 +390,16 @@ pub async fn write_move(
     )
     .await
     .map_err(db_err)?;
+    if request.next.is_none() {
+        tx.execute(
+            "update refs set records = null where project = $1 and name = $2",
+            &[project, &ref_name],
+        )
+        .await
+        .map_err(db_err)?;
+    } else if let Some(listed) = &request.records {
+        write_records(tx, project, ref_name, listed).await?;
+    }
     tx.execute(
         "insert into events (org, project, version, ref, before, after, reset, request_id) \
          values ($1, $2, $3, $4, $5, $6, $7, $8)",
@@ -498,6 +461,86 @@ pub async fn write_move(
     })
 }
 
+async fn write_records(
+    tx: &Transaction<'_>,
+    project: &str,
+    ref_name: &str,
+    listed: &Records,
+) -> Result<(), SyncError> {
+    let text = records::stored_text(listed)?;
+    tx.execute(
+        "update refs set records = $3 where project = $1 and name = $2",
+        &[&project, &ref_name, &text],
+    )
+    .await
+    .map_err(db_err)?;
+    Ok(())
+}
+
+async fn check_records(
+    tx: &Transaction<'_>,
+    ctx: &CasContext,
+    kind: RefKind,
+    request: &CasRequest,
+) -> Result<(), SyncError> {
+    let Some(listed) = &request.records else {
+        return Ok(());
+    };
+    if kind != RefKind::Branch {
+        return Err(usage("`records` goes with a branch"));
+    }
+    records::check(tx, &ctx.project, listed).await
+}
+
+fn carries_records_only(kind: RefKind, request: &CasRequest) -> bool {
+    kind == RefKind::Branch
+        && !request.reset
+        && request.records.is_some()
+        && request.next.is_some()
+        && request.next == request.expected
+}
+
+async fn set_records(
+    db: &Db,
+    ctx: &CasContext,
+    ref_name: &str,
+    request: &CasRequest,
+) -> Result<CasOk, SyncError> {
+    let mut conn = db.conn().await?;
+    let tx = scoped(&mut conn, &ctx.org).await?;
+    lock_project(&tx, &ctx.project).await?;
+    let current = current_ref(&tx, &ctx.project, ref_name).await?;
+    if current.value != request.expected {
+        return Err(cas_conflict(
+            current.value.as_deref(),
+            current.version,
+            "stale-expected",
+        ));
+    }
+    check_records(&tx, ctx, RefKind::Branch, request).await?;
+    let listed = request.records.clone().unwrap_or_default();
+    write_records(&tx, &ctx.project, ref_name, &listed).await?;
+    tx.execute(
+        "insert into audit (org, project, actor, action, target, after, request_id) \
+         values ($1, $2, $3, 'records.set', $4, $5, $6)",
+        &[
+            &ctx.org,
+            &ctx.project,
+            &ctx.actor,
+            &ref_name,
+            &current.value,
+            &ctx.request_id,
+        ],
+    )
+    .await
+    .map_err(db_err)?;
+    tx.commit().await.map_err(db_err)?;
+    Ok(CasOk {
+        value: current.value,
+        version: current.version,
+    })
+}
+
 pub async fn current_ref(
     tx: &Transaction<'_>,
     project: &str,
@@ -534,6 +577,7 @@ pub async fn lock_project(tx: &Transaction<'_>, project: &str) -> Result<(), Syn
 
 pub async fn cas(
     db: &Db,
+    store: &ObjectStore,
     ctx: &CasContext,
     ref_name: &str,
     kind: RefKind,
@@ -544,6 +588,10 @@ pub async fn cas(
             "a CAS that moves nothing: expected and next are both null",
         ));
     }
+    if carries_records_only(kind, request) {
+        return set_records(db, ctx, ref_name, request).await;
+    }
+    let audited = landing::audit(db, store, ctx, ref_name, kind, request).await?;
     let mut conn = db.conn().await?;
     let tx = scoped(&mut conn, &ctx.org).await?;
     lock_project(&tx, &ctx.project).await?;
@@ -565,7 +613,17 @@ pub async fn cas(
     if kind == RefKind::Branch && !request.reset {
         check_fast_forward(&tx, ctx, request, &current).await?;
     }
-    check_policy(&tx, ctx, ref_name, request, &rules).await?;
+    check_records(&tx, ctx, kind, request).await?;
+    check_policy(
+        &tx,
+        ctx,
+        ref_name,
+        request,
+        &rules,
+        current.version,
+        audited.as_ref(),
+    )
+    .await?;
     let done = write_move(&tx, ctx, ref_name, request, walk.as_ref()).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(done)

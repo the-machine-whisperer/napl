@@ -183,6 +183,26 @@ fn q_refuses_every_clock_timezone_env_and_io_builtin() {
     }
 }
 
+#[test]
+fn q_refuses_import_and_include_and_reads_no_file() {
+    let (_s, ws) = two_committed("q-modules");
+    std::fs::write(ws.join("secret.json"), "\"CANARYFILE\"\n").unwrap();
+    std::fs::write(ws.join("secret.jq"), "def leak: \"CANARYFILE\";\n").unwrap();
+    for expr in [
+        "import \"secret\" as $data; $data",
+        "import \"secret\" as $data; .",
+        "import \"secret\" as s; s::leak",
+        "include \"secret\"; leak",
+        "include \"secret\" {search: \"./\"}; leak",
+    ] {
+        let (code, out, err) = run(&ws, &["q", expr], None);
+        assert_eq!(code, 3, "{expr:?}: {err}");
+        assert!(out.is_empty(), "{expr:?}: {out}");
+        assert!(err.contains("import and include"), "{expr:?}: {err}");
+        assert!(!err.contains("CANARYFILE"), "{expr:?}: {err}");
+    }
+}
+
 /// Assert no string value anywhere in the tree begins with `/`, walking every
 /// nested value so an absolute path cannot hide inside an array or object.
 fn assert_no_absolute_string_value(value: &Value) {

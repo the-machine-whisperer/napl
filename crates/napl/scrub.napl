@@ -1,0 +1,36 @@
+---
+module: scrub
+deps: [napl, napl_redact]
+targets: [rust]
+---
+:::docs
+# Keeping secrets out of the record
+
+Text your agent writes about a change, such as the reason for an amendment,
+is checked for secrets and personal data before napl keeps it. What the
+rules find is replaced by a marker such as `[redacted:secret]`, and the
+answer names the rules that fired, never the text they removed.
+
+A project can list its own words to remove in `.napl/redact.json`.
+:::
+
+# scrub: the redaction door for store text
+
+This module owns `src/scrub.rs`. Every free text written into a store
+object passes `scrub(workspace, text)` before it is stored, and `scrub`
+answers the clean text and the names of the rules that hit, sorted and each
+once. The rules are those of `napl_redact`: use its `load_config` and
+`redact`, do not reimplement them.
+
+The config is the workspace's `.napl/redact.json` with the home directory
+and the user name added, so the person's own paths and name are removed too.
+Both come from the `HOME` the installers module reads; the user name is the
+last part of that path. A config that does not read is an error and nothing
+is stored, because a deny list that cannot be read cannot be honoured.
+
+These pass through it before anything is hashed or stored: the amendment
+rationale, the question and the answer summary of a decision note, the
+evidence and the judge's names of a drift verdict, and the text of `napl
+notes add`. A surface that writes a new free text passes it through here
+first. Spec text (the sentences of an op) is not rewritten: changing it
+would change the requirement.

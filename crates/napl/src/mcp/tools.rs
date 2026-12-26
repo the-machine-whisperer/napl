@@ -2,26 +2,94 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
+use super::bundle::{bundle_definition, napl_drift_bundle, napl_drift_verdict, verdict_definition};
+use super::check::{self, napl_check};
+use super::common::{answered_or_refused, refusal_schema, scope_schema, string_list};
+use super::context::{self, napl_context};
+use super::note::{self, napl_note_decision};
 use super::propose::napl_propose;
+use super::resources::{digest_uri, module_link, module_uri};
 use super::state::napl_state;
-use crate::amend::{Refusal, REFUSAL_CODES};
+use crate::amend::Refusal;
+use crate::canon::canonical_bytes;
+
+const LARGE_STATE_BYTES: usize = 40_000;
+const MAX_LINKS: usize = 20;
 
 pub fn call_tool(workspace: Option<&Path>, name: &str, arguments: &Value) -> Option<Value> {
     match name {
-        "napl_state" => Some(match napl_state(workspace, arguments) {
-            Ok(state) => tool_result(state, false),
-            Err(refusal) => tool_result(json!({"refusal": refusal.to_json()}), true),
-        }),
+        "napl_state" => Some(state(workspace, arguments)),
+        "napl_context" => Some(respond(napl_context(workspace, arguments))),
         "napl_propose" => {
+            if let Some(hint) = workspace.and_then(crate::requires::tool_refusal) {
+                let refusal = Refusal::new("unsupported-version", "workspace", hint);
+                return Some(tool_result(
+                    super::propose::refused(workspace, &refusal),
+                    true,
+                ));
+            }
             let (outcome, failed) = napl_propose(workspace, arguments);
             Some(tool_result(outcome, failed))
         }
+        "napl_check" => Some(respond(napl_check(workspace, arguments))),
+        "napl_drift_bundle" => Some(respond(napl_drift_bundle(workspace, arguments))),
+        "napl_drift_verdict" => Some(respond(napl_drift_verdict(workspace, arguments))),
+        "napl_note_decision" => Some(respond(napl_note_decision(workspace, arguments))),
         _ => None,
     }
 }
 
-fn tool_result(structured: Value, is_error: bool) -> Value {
-    let text = String::from_utf8_lossy(&crate::canon::canonical_bytes(&structured))
+fn respond(answer: Result<Value, Refusal>) -> Value {
+    match answer {
+        Ok(answer) => tool_result(answer, false),
+        Err(refusal) => tool_result(json!({"refusal": refusal.to_json()}), true),
+    }
+}
+
+fn state(workspace: Option<&Path>, arguments: &Value) -> Value {
+    let mut answer = match napl_state(workspace, arguments) {
+        Ok(answer) => answer,
+        Err(refusal) => return respond(Err(refusal)),
+    };
+    let links = linked(&mut answer);
+    let mut result = tool_result(answer, false);
+    if let Some(content) = result["content"].as_array_mut() {
+        content.extend(links);
+    }
+    result
+}
+
+fn linked(state: &mut Value) -> Vec<Value> {
+    if canonical_bytes(state).len() <= LARGE_STATE_BYTES {
+        return Vec::new();
+    }
+    let mut dropped: Vec<String> = Vec::new();
+    for module in state["modules"].as_array_mut().into_iter().flatten() {
+        let mut had = false;
+        for section in module["sections"].as_array_mut().into_iter().flatten() {
+            had |= section
+                .as_object_mut()
+                .is_some_and(|section| section.remove("sentences").is_some());
+        }
+        if had {
+            dropped.extend(module["name"].as_str().map(str::to_string));
+        }
+    }
+    let uri = match dropped.as_slice() {
+        [] => return Vec::new(),
+        [only] => module_uri(only),
+        _ => digest_uri().to_string(),
+    };
+    state["resourceLink"] = json!(uri);
+    dropped
+        .iter()
+        .take(MAX_LINKS)
+        .map(|module| module_link(module))
+        .collect()
+}
+
+pub fn tool_result(structured: Value, is_error: bool) -> Value {
+    let text = String::from_utf8_lossy(&canonical_bytes(&structured))
         .trim_end()
         .to_string();
     json!({
@@ -39,33 +107,12 @@ pub fn no_workspace() -> Refusal {
     )
 }
 
-fn refusal_schema() -> Value {
-    json!({
-        "type": "object",
-        "required": ["code", "where", "hint"],
-        "additionalProperties": false,
-        "properties": {
-            "code": {"enum": REFUSAL_CODES},
-            "where": {"type": "string"},
-            "hint": {"type": "string"},
-        },
-    })
-}
-
-fn string_list() -> Value {
-    json!({"type": "array", "items": {"type": "string"}})
-}
-
 fn state_input_schema() -> Value {
     json!({
         "type": "object",
         "additionalProperties": false,
         "properties": {
-            "scope": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {"modules": string_list(), "paths": string_list()},
-            },
+            "scope": scope_schema(),
             "depth": {"enum": ["digest", "full"]},
         },
     })
@@ -172,17 +219,14 @@ fn state_output_schema() -> Value {
             },
             "captureGaps": {"type": "array", "items": gap_schema()},
             "proposalsRefused": {"type": "string"},
+            "resourceLink": {"type": "string"},
             "omitted": {
                 "type": "object",
                 "properties": {"undispositioned": {"type": "integer"}, "captureGaps": {"type": "integer"}},
             },
         },
     });
-    json!({"type": "object", "anyOf": [state, refused()]})
-}
-
-fn refused() -> Value {
-    json!({"type": "object", "required": ["refusal"], "properties": {"refusal": refusal_schema()}})
+    answered_or_refused(state)
 }
 
 fn propose_input_schema() -> Value {
@@ -218,6 +262,16 @@ fn propose_output_schema() -> Value {
             "refusal": refusal_schema(),
             "agentsBlockRefused": {"type": "string"},
             "provenanceRefused": {"type": "string"},
+            "redacted": string_list(),
+            "unclaimed": {
+                "type": "array",
+                "items": {"type": "object", "required": ["path", "lines"]},
+            },
+            "hint": {"type": "string"},
+            "attribution": {
+                "type": "array",
+                "items": {"type": "object", "required": ["sentence", "path", "lines"]},
+            },
             "policy": {
                 "type": "object",
                 "required": ["mode", "needsApproval", "approveHint"],
@@ -241,6 +295,7 @@ pub fn tool_definitions() -> Value {
             "inputSchema": state_input_schema(),
             "outputSchema": state_output_schema(),
         },
+        context::definition(),
         {
             "name": "napl_propose",
             "title": "Propose a requirements amendment or record a disposition",
@@ -248,5 +303,9 @@ pub fn tool_definitions() -> Value {
             "inputSchema": propose_input_schema(),
             "outputSchema": propose_output_schema(),
         },
+        check::definition(),
+        bundle_definition(),
+        verdict_definition(),
+        note::definition(),
     ])
 }

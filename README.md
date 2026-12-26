@@ -138,9 +138,10 @@ build registers exactly these:
 | `napl p`           | the short spelling of `prompt`                                                                     |
 | `napl cost`        | price an explicit receipt set under a pinned pricing table                                         |
 | `napl hook`        | append one harness event to the local prompt event store and always allow                          |
-| `napl mcp`         | serve the `napl_state` and `napl_propose` tools over MCP on stdio                                  |
+| `napl mcp`         | serve the napl tools, resources and reconcile prompt over MCP on stdio                             |
 | `napl review`      | decide open proposals and policy changes at a terminal a person is using                           |
 | `napl spec-sync`   | check a branch against the policy of its base commit, never its own                                |
+| `napl ci`          | report a pull request's spec changes, approval state and drift, for a CI job                       |
 | `napl watch`       | re-derive the compile output whenever a prompt's content changes                                   |
 | `napl serve`       | serve the workspace over local HTTP, with a spec generated from the server                         |
 | `napl lsp`         | serve the language server over stdio for editor extensions                                         |
@@ -149,6 +150,7 @@ build registers exactly these:
 | `napl gc`          | report, or with `--apply` sweep, what no head reaches; `--drop-tips` sweeps unmerged branches too  |
 | `napl restore`     | derive, or with `--apply` install, a repair plan from persisted evidence                           |
 | `napl recover`     | replay the persisted markers a crash left, deterministically                                       |
+| `napl migrate`     | move a branch's store to the contract this napl writes; `--plan` prints the team procedure         |
 
 Usage capture is a separate build: compiled with the cargo feature `agent`, the binary gains one more verb that runs
 any agent session in front of `napl-usage-proxy`, a local proxy that records each call's token usage in

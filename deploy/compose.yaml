@@ -49,7 +49,7 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
     image: napl-sync-api:local
-    command: ['migrate']
+    command: ['migrate', '--allow-plaintext']
     environment:
       <<: [*service-database, *admin-database]
     depends_on:
@@ -59,7 +59,7 @@ services:
   sync-api:
     image: napl-sync-api:local
     pull_policy: never
-    command: ['serve', '--listen', '0.0.0.0:8787', '--public-url', '${PUBLIC_URL:-http://127.0.0.1:8787}', '--no-migrate']
+    command: ['serve', '--listen', '0.0.0.0:8787', '--public-url', '${PUBLIC_URL:-http://127.0.0.1:8787}', '--no-migrate', '--allow-plaintext']
     environment:
       <<: [*service-database, *object-store]
     ports:
@@ -75,6 +75,7 @@ services:
     image: napl-sync-api:local
     pull_policy: never
     profiles: ['operator']
+    entrypoint: ['sh', '-c', 'exec napl-sync-api "$$@" --allow-plaintext', 'napl-sync-api']
     environment:
       <<: [*service-database, *admin-database, *object-store]
     depends_on:

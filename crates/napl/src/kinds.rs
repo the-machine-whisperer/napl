@@ -30,9 +30,9 @@ use crate::directive::{extract_cases, split_docs};
 use crate::disk::{self, Store};
 use crate::error::{error, error_payload, error_with, CompilerError, OutcomeCode, Result};
 use crate::objects::{
-    event_hash, event_json, module_state_json, snapshot_event, snapshot_hash, snapshot_json,
-    state_write_key, transition_hash, transition_json, AttributionState, Footprint, ModuleState,
-    Transition,
+    event_hash, event_json, lineage_over, module_state_json, snapshot_event, snapshot_hash,
+    snapshot_json, state_write_key, transition_hash, transition_json, AttributionState, Footprint,
+    ModuleState, Transition,
 };
 use crate::reanchor::{file_hash_hex, follow, Moved, Tracked};
 use crate::source::{
@@ -124,6 +124,9 @@ pub struct Statement {
     /// The durable reference inside the module: `anchor/hash`, with `~n` only
     /// where the section repeats the sentence.
     pub reference: String,
+    /// The reference as a store before contract 5 recorded it, its hash taken
+    /// over the blanks after the sentence too.
+    former: String,
     pub text: String,
     /// Lines of the prompt file, frontmatter included.
     pub lines: (u32, u32),
@@ -164,6 +167,12 @@ pub fn statements(path: &str, text: &str) -> Result<Vec<Statement>> {
     let mapped = semantic_lines(&physical, &split.semantic, &fences);
 
     let shape = outline(text);
+    let hashes: Vec<String> = shape.sentences.iter().map(|one| one.hash.clone()).collect();
+    let former: Vec<String> = shape
+        .sentences
+        .iter()
+        .map(|one| napl_store::hash::content_hash(&text[one.start..one.end]))
+        .collect();
     let mut out: Vec<Statement> = Vec::new();
     for (index, sentence) in shape.sentences.iter().enumerate() {
         if sentence.section.is_none() || !sentence.text.chars().any(char::is_alphanumeric) {
@@ -182,7 +191,8 @@ pub fn statements(path: &str, text: &str) -> Result<Vec<Statement>> {
         };
         out.push(Statement {
             id: sentence.id.clone(),
-            reference: reference_of(&shape, index),
+            reference: reference_of(&shape, &hashes, index),
+            former: reference_of(&shape, &former, index),
             text: sentence.text.clone(),
             lines: (sentence.line_start, sentence.line_end),
             body_lines: (*first, *last),
@@ -219,17 +229,17 @@ fn semantic_lines(physical: &str, semantic: &str, fences: &[(u32, u32)]) -> BTre
 
 /// The durable reference of one sentence: its section anchor and the first 16 hex
 /// digits of its hash, with an ordinal only when the section repeats it.
-fn reference_of(shape: &Outline, index: usize) -> String {
+fn reference_of(shape: &Outline, hashes: &[String], index: usize) -> String {
     let sentence = &shape.sentences[index];
     let anchor = sentence
         .section
         .map_or("", |section| shape.sections[section].anchor.as_str());
-    let short = &sentence.hash[..16];
+    let short = &hashes[index][..16];
     let twins: Vec<usize> = shape
         .sentences
         .iter()
         .enumerate()
-        .filter(|(_, other)| other.section == sentence.section && other.hash.starts_with(short))
+        .filter(|(at, other)| other.section == sentence.section && hashes[*at].starts_with(short))
         .map(|(position, _)| position)
         .collect();
     match twins.iter().position(|position| *position == index) {
@@ -480,7 +490,9 @@ pub fn observe(
             recorded: claim.clone(),
             statement: committed
                 .iter()
-                .position(|statement| statement.reference == claim.sentence)
+                .position(|statement| {
+                    [&statement.reference, &statement.former].contains(&&claim.sentence)
+                })
                 .and_then(|at| matched.same[at]),
             place: None,
         })
@@ -888,6 +900,7 @@ fn prepare(
         output_tree: tree.root,
         attribution,
         prompt: Some(prompt.clone()),
+        prompt_path: Some(parsed.path.clone()),
     });
     if kind == ModuleKind::Anchored {
         let rows: Vec<Value> = claims
@@ -1107,10 +1120,14 @@ fn swap(
         None => Vec::new(),
     };
     let event = event_hash(transition, &parents);
-    let snapshot = snapshot_hash(&event, &states);
+    let lineage = lineage_over(store, &Vec::from_iter(head.as_deref()))?;
+    let snapshot = snapshot_hash(&event, &states, &lineage);
     for object in [
         pending(ObjectKind::Event, &event_json(transition, &parents)),
-        pending(ObjectKind::Snapshot, &snapshot_json(&event, &states)),
+        pending(
+            ObjectKind::Snapshot,
+            &snapshot_json(&event, &states, &lineage),
+        ),
     ] {
         disk::publish(store, object.kind, &object.payload, transition)?;
     }
@@ -1176,6 +1193,18 @@ pub fn land(
     Ok(landed)
 }
 
+/// The name a committed state has when only the contract it was written under is
+/// brought up to this one, and the prompt path it lacks is filled in, so a
+/// landing that changes nothing else reads as none.
+fn restamped(store: &Store, state: &str, prompt_path: &str) -> Result<String> {
+    let mut body = get_json(store, state, ObjectKind::ModuleState)?;
+    body["contractVersion"] = json!(crate::version::CONTRACT_VERSION);
+    if body.get("promptPath").is_none() {
+        body["promptPath"] = json!(prompt_path);
+    }
+    Ok(pending(ObjectKind::ModuleState, &body).name)
+}
+
 /// `napl add` for an anchored or spec module: work the landing out against the
 /// working tree as it stands and stage it whole.
 ///
@@ -1196,7 +1225,11 @@ pub fn stage(
         None => Vec::new(),
     };
     let landing = prepare(workspace, &store, &sources, prompt, &text, &claims)?;
-    if landing.base.as_deref() == Some(landing.state.as_str()) {
+    let unchanged = match &landing.base {
+        Some(base) => restamped(&store, base, &landing.prompt_path)? == landing.state,
+        None => false,
+    };
+    if unchanged {
         return Err(error(
             OutcomeCode::InvalidCandidate,
             format!(
@@ -1357,6 +1390,12 @@ fn read_record(dir: &Path) -> Result<Prepared> {
         );
         if object.name != name {
             return Err(damaged("objects"));
+        }
+        if object_kind == ObjectKind::Transition {
+            let body: Value = serde_json::from_slice(&object.payload).unwrap_or_default();
+            if body["contractVersion"] != json!(crate::version::CONTRACT_VERSION) {
+                return Err(damaged("transition of this store contract"));
+            }
         }
         objects.push(object);
     }

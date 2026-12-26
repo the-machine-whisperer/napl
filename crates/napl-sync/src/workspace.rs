@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -6,14 +7,17 @@ use napl_store::store_hash::canonical_json;
 use serde_json::{json, Value};
 
 use crate::config::normalize_server;
+use crate::objects::is_hash;
 use crate::outcome::{integrity, io_error, prerequisite, Result};
 
 pub const REMOTE_FILE: &str = "remote.json";
 pub const SYNC_STATE_FILE: &str = "sync-state.json";
+const OWN_DECISIONS: &str = "decisions";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workspace {
     pub root: PathBuf,
+    pub data: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,13 +34,15 @@ pub fn find_workspace(cwd: &Path, explicit: Option<&str>) -> Result<Workspace> {
             .find(|dir| dir.join(".napl").is_dir())
             .map(Path::to_path_buf),
     };
-    found.map(|root| Workspace { root }).ok_or_else(|| {
-        let at = explicit.map_or_else(|| cwd.to_path_buf(), |given| cwd.join(given));
-        prerequisite(
-            "workspace",
-            format!("no .napl directory at {}", at.display()),
-        )
-    })
+    found
+        .map(|root| Workspace { root, data: None })
+        .ok_or_else(|| {
+            let at = explicit.map_or_else(|| cwd.to_path_buf(), |given| cwd.join(given));
+            prerequisite(
+                "workspace",
+                format!("no .napl directory at {}", at.display()),
+            )
+        })
 }
 
 pub fn valid_project(project: &str) -> bool {
@@ -173,6 +179,48 @@ impl Workspace {
         )
     }
 
+    fn sync_state(&self) -> Value {
+        fs::read(self.napl().join(SYNC_STATE_FILE))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or(Value::Null)
+    }
+
+    pub fn attested(&self) -> BTreeMap<String, BTreeSet<String>> {
+        serde_json::from_value(self.sync_state()["attested"].clone()).unwrap_or_default()
+    }
+
+    pub fn write_attested(&self, remote: &str, decisions: BTreeSet<String>) -> Result<()> {
+        self.ignore_local_state()?;
+        let mut body = self.sync_state();
+        if !body.is_object() {
+            body = json!({"v": 1});
+        }
+        body["attested"] = json!(BTreeMap::from([(remote, decisions)]));
+        write_atomic(&self.napl().join(SYNC_STATE_FILE), &canonical_json(&body))
+    }
+
+    pub fn own_decisions(&self) -> BTreeSet<String> {
+        let Some(entries) = self
+            .data
+            .as_ref()
+            .and_then(|data| fs::read_dir(data.join(OWN_DECISIONS)).ok())
+        else {
+            return BTreeSet::new();
+        };
+        entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry
+                    .file_name()
+                    .to_str()?
+                    .strip_suffix(".json")?
+                    .to_string();
+                is_hash(&name).then_some(name)
+            })
+            .collect()
+    }
+
     pub fn write_sync_state(
         &self,
         branch: &str,
@@ -181,7 +229,11 @@ impl Workspace {
         relation: &str,
     ) -> Result<()> {
         self.ignore_local_state()?;
-        let body = json!({"v": 1, "branch": branch, "local": local, "remote": remote, "relation": relation});
+        let mut body = json!({"v": 1, "branch": branch, "local": local, "remote": remote, "relation": relation});
+        let attested = self.attested();
+        if !attested.is_empty() {
+            body["attested"] = json!(attested);
+        }
         write_atomic(&self.napl().join(SYNC_STATE_FILE), &canonical_json(&body))
     }
 }

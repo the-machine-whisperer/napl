@@ -4,6 +4,7 @@ pub mod indexer;
 pub mod layout;
 pub mod links;
 pub mod normalize;
+pub mod origin;
 pub mod reader;
 pub mod record;
 #[cfg(test)]

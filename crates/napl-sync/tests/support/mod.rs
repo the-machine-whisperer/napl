@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use napl_store::store_hash::{canonical_json, ObjectKind};
 use napl_store::store_io::publish_object;
 use napl_sync::app::{run, Env};
+use napl_sync::config::data_dir;
+use napl_sync::contract::CONTRACT;
 use napl_sync::outcome::Reply;
 use napl_sync::Filter;
 use serde_json::{json, Value};
@@ -52,6 +54,7 @@ pub struct Request {
 pub struct State {
     pub objects: BTreeMap<String, Vec<u8>>,
     pub refs: BTreeMap<String, String>,
+    pub records: BTreeMap<String, Value>,
     pub version: u64,
     pub log: Vec<Request>,
     pub approved: BTreeSet<String>,
@@ -171,7 +174,7 @@ fn serve(mut stream: TcpStream, state: &Arc<Mutex<State>>, base: &str) {
 fn error(status: u16, outcome: &str) -> (u16, Vec<u8>) {
     (
         status,
-        json!({"v": 1, "contractVersion": 5, "status": status, "outcome": outcome, "detail": outcome})
+        json!({"v": 1, "contractVersion": CONTRACT, "status": status, "outcome": outcome, "detail": outcome})
             .to_string()
             .into_bytes(),
     )
@@ -290,7 +293,7 @@ fn descends(state: &State, next: &str, ancestor: &str) -> bool {
 
 fn conflict(state: &State, reference: &str, reason: &str) -> (u16, Vec<u8>) {
     let body = json!({
-        "v": 1, "contractVersion": 5, "status": 409, "outcome": "cas-conflict", "detail": reason,
+        "v": 1, "contractVersion": CONTRACT, "status": 409, "outcome": "cas-conflict", "detail": reason,
         "current": state.refs.get(reference), "version": state.version, "reason": reason,
     });
     (409, body.to_string().into_bytes())
@@ -331,6 +334,19 @@ fn cas(state: &mut State, reference: &str, body: &[u8]) -> (u16, Vec<u8>) {
     if current != expected {
         return conflict(state, reference, "stale-expected");
     }
+    if let Some(listed) = request.get("records") {
+        for names in listed.as_object().expect("records").values() {
+            for name in hashes(names) {
+                if !state.objects.contains_key(&name) {
+                    return error(422, "closure-missing");
+                }
+            }
+        }
+        state.records.insert(reference.to_string(), listed.clone());
+        if current == next {
+            return ok(json!({"v": 1, "ref": reference, "value": next, "version": state.version}));
+        }
+    }
     if reference.starts_with("branches/") {
         if let (Some(old), Some(new)) = (&current, &next) {
             if !descends(state, new, old) {
@@ -351,7 +367,10 @@ fn put(state: &mut State, name: &str, bytes: &[u8]) -> (u16, Vec<u8>) {
         return error(422, "envelope-invalid");
     }
     let (kind, body) = kind_and_body(bytes);
-    if matches!(kind.as_str(), "line-map" | "verdict-detail" | "receipt") {
+    if matches!(
+        kind.as_str(),
+        "line-map" | "verdict-detail" | "surface" | "receipt"
+    ) {
         return error(422, "kind-not-syncable");
     }
     if kind == "proposal" && !state.approved.contains(name) {
@@ -403,6 +422,7 @@ fn route(
         return ok(json!({"v": 1, "missing": missing}));
     }
     if let Some(name) = rest.strip_prefix("objects/") {
+        let name = name.trim_end_matches("?relayed=true");
         return match method {
             "PUT" => put(state, name, body),
             _ => match state.objects.get(name) {
@@ -424,9 +444,13 @@ fn route(
     };
     match reference.strip_suffix(":cas") {
         Some(name) => cas(state, name, body),
-        None => ok(
-            json!({"v": 1, "ref": reference, "value": state.refs.get(reference), "version": state.version}),
-        ),
+        None => {
+            let mut entry = json!({"v": 1, "ref": reference, "value": state.refs.get(reference), "version": state.version});
+            if let Some(listed) = state.records.get(reference) {
+                entry["records"] = listed.clone();
+            }
+            ok(entry)
+        }
     }
 }
 
@@ -540,6 +564,10 @@ impl Repo {
             "XDG_CONFIG_HOME".to_string(),
             self.config.display().to_string(),
         );
+        vars.insert(
+            "XDG_DATA_HOME".to_string(),
+            self.path().join("data").display().to_string(),
+        );
         Env {
             cwd: self.path().to_path_buf(),
             vars,
@@ -550,6 +578,12 @@ impl Repo {
     pub fn run(&self, args: &[&str]) -> Reply {
         let argv: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
         run(&argv, &self.env(), Some(filter().as_ref()))
+    }
+
+    pub fn decided_here(&self, decision: &str) {
+        let data = data_dir(&self.env().vars, self.path()).expect("data dir");
+        std::fs::create_dir_all(data.join("decisions")).expect("decisions");
+        std::fs::write(data.join(format!("decisions/{decision}.json")), "{}").expect("decision");
     }
 
     pub fn sync_state(&self) -> Value {

@@ -35,8 +35,9 @@ block takes the file's line ending. A begin marker with no end marker is
 refused and nothing is written. Markers inside a fenced code block do not
 open a block. The refresh entry point rewrites an existing block and does
 nothing when the file or its markers are absent; it answers whether the
-file changed. Every commit and every approval calls it afterwards, and a
-refresh that fails never fails them: the payload carries
+file changed. Every commit, every approval, `napl merge --repair-head` when it
+moves HEAD and `napl remove` call it afterwards, and a refresh that fails never
+fails them: the payload carries
 `agentsBlockRefused` with the reason.
 
 The block is at most 2 KiB, markers included. It states that it is data and
@@ -73,7 +74,9 @@ local data directory, one file per commit or record id, readable only by
 their owner; importing the same input again replaces the file.
 
 `napl export agent-trace [--since <transition>]` prints one Agent Trace
-0.1.0 record per landed transition, oldest first, one JSON object per line.
+record per landed transition, oldest first, one JSON object per line. Its
+`version` is `0.1`, because the published schema accepts a major and a minor
+number only.
 A record lists the files the transition changed that carry attribution,
 with the attributed line ranges, grouped by the recorded model: a range
 with a model is contributed by `ai` and one without by `unknown`. The id is

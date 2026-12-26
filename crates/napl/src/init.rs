@@ -150,7 +150,7 @@ fn run_setup(cwd: &Path, request: &Setup) -> Result<CliResult> {
         ));
     }
     if created {
-        disk::init(&root)?;
+        disk::skeleton(&root)?;
     }
     let mut outcome = Outcome::default();
     if !request.harnesses.is_empty() {
@@ -217,11 +217,12 @@ fn bootstrap(cwd: &Path) -> Result<CliResult> {
             exit_code: 0,
         });
     }
-    disk::init(&dir)?;
+    disk::skeleton(&dir)?;
+    crate::requires::raise(&dir)?;
     let scaffold = scaffold_agent_glue(&dir)?;
     let mut payload = json!({
         "contractVersion": crate::version::CONTRACT_VERSION,
-        "created": [".napl/store"],
+        "created": [".napl/store", crate::requires::PIN_FILE],
         "head": Value::Null,
         "nextSteps": next_steps(),
         "outcome": "initialized",

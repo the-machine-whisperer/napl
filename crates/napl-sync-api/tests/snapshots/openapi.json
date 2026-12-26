@@ -1,0 +1,1610 @@
+{
+  "components": {
+    "responses": {
+      "Error": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SyncError"
+            }
+          }
+        },
+        "description": "a refusal; status and outcome are a fixed pair"
+      }
+    },
+    "schemas": {
+      "ApproveRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "userCode": {
+            "type": "string"
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["userCode"],
+        "type": "object"
+      },
+      "CasRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "closure": {
+            "items": {
+              "$ref": "#/components/schemas/Hash"
+            },
+            "type": "array"
+          },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/Hash"
+            },
+            "type": "array"
+          },
+          "expected": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": ["string", "null"]
+          },
+          "next": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": ["string", "null"]
+          },
+          "promised": {
+            "items": {
+              "$ref": "#/components/schemas/Hash"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "records": {
+            "additionalProperties": {
+              "items": {
+                "pattern": "^([0-9a-f]{64}|absent)$",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "the record files of the branch's store, by path under .napl/store: provenance/<transition>, proposals/<id>, verdicts/<key>, questions/<id> and policy, each listing object names (absent only in policy)",
+            "type": "object"
+          },
+          "reset": {
+            "type": "boolean"
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["expected", "next", "closure"],
+        "type": "object"
+      },
+      "CasResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "v": {
+            "const": 1
+          },
+          "value": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": ["string", "null"]
+          },
+          "version": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": ["v", "ref", "value", "version"],
+        "type": "object"
+      },
+      "DeviceCode": {
+        "additionalProperties": false,
+        "properties": {
+          "deviceCode": {
+            "type": "string"
+          },
+          "expiresIn": {
+            "type": "integer"
+          },
+          "interval": {
+            "type": "integer"
+          },
+          "userCode": {
+            "pattern": "^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$",
+            "type": "string"
+          },
+          "verificationUri": {
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "required": ["deviceCode", "userCode", "verificationUri", "interval", "expiresIn"],
+        "type": "object"
+      },
+      "DeviceRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "client": {
+            "const": "napl-sync"
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["client"],
+        "type": "object"
+      },
+      "DeviceTokenRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "deviceCode": {
+            "type": "string"
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["deviceCode"],
+        "type": "object"
+      },
+      "Event": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": ["string", "null"]
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "before": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": ["string", "null"]
+          },
+          "ref": {
+            "type": "string"
+          },
+          "requestId": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "reset": {
+            "type": "boolean"
+          },
+          "version": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": ["version", "ref", "before", "after", "reset"],
+        "type": "object"
+      },
+      "EventPage": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/Event"
+            },
+            "type": "array"
+          },
+          "last": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["v", "events", "last", "more"],
+        "type": "object"
+      },
+      "Grant": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["v", "token"],
+        "type": "object"
+      },
+      "GrantRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresIn": {
+            "maximum": 31622400,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["role"],
+        "type": "object"
+      },
+      "Hash": {
+        "pattern": "^[0-9a-f]{64}$",
+        "type": "string"
+      },
+      "HostedPolicy": {
+        "additionalProperties": false,
+        "properties": {
+          "policy": {
+            "description": "the I-10 policy document",
+            "type": "object"
+          },
+          "protectedRefs": {
+            "items": {
+              "pattern": "^branches/",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "type": "array"
+          },
+          "retentionDays": {
+            "maximum": 3650,
+            "minimum": 1,
+            "type": ["integer", "null"]
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["v", "policy", "protectedRefs", "retentionDays"],
+        "type": "object"
+      },
+      "Me": {
+        "additionalProperties": false,
+        "properties": {
+          "principal": {
+            "type": "string"
+          },
+          "projects": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "project": {
+                  "type": "string"
+                },
+                "role": {
+                  "$ref": "#/components/schemas/Role"
+                }
+              },
+              "required": ["project", "role"],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["principal", "projects"],
+        "type": "object"
+      },
+      "MemberEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "principal": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["principal", "role"],
+        "type": "object"
+      },
+      "MemberList": {
+        "additionalProperties": false,
+        "properties": {
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/MemberEntry"
+            },
+            "type": "array"
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["v", "members"],
+        "type": "object"
+      },
+      "MemberRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["role"],
+        "type": "object"
+      },
+      "ObjectPutResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Hash"
+          },
+          "stored": {
+            "enum": ["created", "exists"]
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["v", "name", "kind", "stored"],
+        "type": "object"
+      },
+      "ObjectsMissingRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "names": {
+            "items": {
+              "$ref": "#/components/schemas/Hash"
+            },
+            "maxItems": 10000,
+            "minItems": 1,
+            "type": "array"
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["names"],
+        "type": "object"
+      },
+      "ObjectsMissingResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/Hash"
+            },
+            "type": "array"
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["v", "missing"],
+        "type": "object"
+      },
+      "PolicyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "policy": {
+            "description": "the I-10 policy document",
+            "type": "object"
+          },
+          "protectedRefs": {
+            "items": {
+              "pattern": "^branches/",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "type": "array"
+          },
+          "retentionDays": {
+            "maximum": 3650,
+            "minimum": 1,
+            "type": ["integer", "null"]
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["policy"],
+        "type": "object"
+      },
+      "RefEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "records": {
+            "additionalProperties": {
+              "items": {
+                "pattern": "^([0-9a-f]{64}|absent)$",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "the record files of the branch's store, by path under .napl/store: provenance/<transition>, proposals/<id>, verdicts/<key>, questions/<id> and policy, each listing object names (absent only in policy)",
+            "type": "object"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "v": {
+            "const": 1
+          },
+          "value": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": ["string", "null"]
+          },
+          "version": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["ref", "value", "version"],
+        "type": "object"
+      },
+      "RefList": {
+        "additionalProperties": false,
+        "properties": {
+          "refs": {
+            "items": {
+              "$ref": "#/components/schemas/RefEntry"
+            },
+            "type": "array"
+          },
+          "v": {
+            "const": 1
+          },
+          "version": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["v", "refs", "version"],
+        "type": "object"
+      },
+      "RefreshRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "refreshToken": {
+            "type": "string"
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["refreshToken"],
+        "type": "object"
+      },
+      "Role": {
+        "enum": ["owner", "contributor", "reviewer", "ci"]
+      },
+      "Status": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "const": "ok"
+          }
+        },
+        "required": ["status"],
+        "type": "object"
+      },
+      "SyncError": {
+        "properties": {
+          "contractVersion": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "current": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": ["string", "null"]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "exitCode": {
+            "type": "integer"
+          },
+          "field": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/Hash"
+            },
+            "type": "array"
+          },
+          "names": {
+            "items": {
+              "$ref": "#/components/schemas/Hash"
+            },
+            "type": "array"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/UnsatisfiedPolicy"
+          },
+          "reason": {
+            "enum": ["stale-expected", "non-fast-forward"]
+          },
+          "retryAfterSeconds": {
+            "type": "integer"
+          },
+          "rules": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "v": {
+            "const": 1
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": ["v", "contractVersion", "status", "outcome", "detail"],
+        "type": "object"
+      },
+      "Tokens": {
+        "additionalProperties": false,
+        "properties": {
+          "accessToken": {
+            "type": "string"
+          },
+          "expiresIn": {
+            "type": "integer"
+          },
+          "principal": {
+            "type": "string"
+          },
+          "refreshToken": {
+            "type": "string"
+          }
+        },
+        "required": ["accessToken", "refreshToken", "expiresIn", "principal"],
+        "type": "object"
+      },
+      "UnsatisfiedPolicy": {
+        "properties": {
+          "approvers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "minApprovals": {
+            "type": "integer"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "satisfiedBy": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "unapproved": {
+            "items": {
+              "properties": {
+                "module": {
+                  "type": ["string", "null"]
+                },
+                "proposals": {
+                  "items": {
+                    "$ref": "#/components/schemas/Hash"
+                  },
+                  "type": "array"
+                },
+                "reason": {
+                  "enum": [
+                    "no-proposal",
+                    "not-the-approved-change",
+                    "approvals-missing",
+                    "module-removed",
+                    "merge-differs",
+                    "history-unreadable"
+                  ]
+                },
+                "snapshot": {
+                  "$ref": "#/components/schemas/Hash"
+                }
+              },
+              "required": ["snapshot", "module", "reason", "proposals"],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["mode", "minApprovals", "approvers", "satisfiedBy", "unapproved"],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "The hosted sync service: the wire protocol I-09 v2, the read query I-14 and the sign-in seam C20-v1. A ref name holds slashes and is sent as it is, not percent-encoded.",
+    "license": {
+      "name": ""
+    },
+    "title": "napl sync",
+    "version": "2.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/healthz": {
+      "get": {
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            },
+            "description": "the process is up"
+          }
+        },
+        "security": []
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "operationId": "openapi",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "this document"
+          }
+        },
+        "security": []
+      }
+    },
+    "/readyz": {
+      "get": {
+        "operationId": "ready",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            },
+            "description": "the database and the bucket answer"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": []
+      }
+    },
+    "/v1/auth/device": {
+      "post": {
+        "operationId": "deviceStart",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceCode"
+                }
+              }
+            },
+            "description": "a device code and the user code to show"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": []
+      }
+    },
+    "/v1/auth/device/approve": {
+      "post": {
+        "operationId": "deviceApprove",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "the code signs the caller in"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/auth/me": {
+      "get": {
+        "operationId": "me",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "the principal and its projects"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/auth/refresh": {
+      "post": {
+        "operationId": "refresh",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tokens"
+                }
+              }
+            },
+            "description": "a new pair; the presented refresh token is dead"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": []
+      }
+    },
+    "/v1/auth/revoke": {
+      "post": {
+        "operationId": "revoke",
+        "responses": {
+          "204": {
+            "description": "the chain or the grant is revoked"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/auth/token": {
+      "post": {
+        "operationId": "deviceToken",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tokens"
+                }
+              }
+            },
+            "description": "the tokens of an approved code"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": []
+      }
+    },
+    "/v1/p/{project}/events": {
+      "get": {
+        "operationId": "events",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "wait",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 30,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventPage"
+                }
+              }
+            },
+            "description": "one page of ref moves"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "project",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/v1/p/{project}/members": {
+      "get": {
+        "operationId": "memberList",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberList"
+                }
+              }
+            },
+            "description": "the members"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "project",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/v1/p/{project}/members/{principal}": {
+      "delete": {
+        "operationId": "memberRemove",
+        "responses": {
+          "204": {
+            "description": "removed, with every grant it minted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "project",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "principal",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "memberPut",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberEntry"
+                }
+              }
+            },
+            "description": "the member with its role"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/p/{project}/objects/{sha256}": {
+      "get": {
+        "operationId": "objectGet",
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "the envelope bytes"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "project",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "sha256",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "objectPut",
+        "parameters": [
+          {
+            "description": "true for a decision the caller carries for someone else: it is stored and never counts as the caller's approval",
+            "in": "query",
+            "name": "relayed",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectPutResponse"
+                }
+              }
+            },
+            "description": "already stored"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectPutResponse"
+                }
+              }
+            },
+            "description": "stored"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/p/{project}/objects:missing": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "project",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "objectsMissing",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ObjectsMissingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectsMissingResponse"
+                }
+              }
+            },
+            "description": "the names not stored"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/p/{project}/policy": {
+      "get": {
+        "operationId": "policyGet",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostedPolicy"
+                }
+              }
+            },
+            "description": "the hosted policy"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "project",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "policySet",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostedPolicy"
+                }
+              }
+            },
+            "description": "the policy as stored"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/p/{project}/q": {
+      "get": {
+        "operationId": "query",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "ref",
+            "required": false,
+            "schema": {
+              "default": "branches/main",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expr",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "what `napl q <expr>` prints for the branch, promised files marked"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "project",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/v1/p/{project}/refs": {
+      "get": {
+        "operationId": "refList",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefList"
+                }
+              }
+            },
+            "description": "every set ref"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "project",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/v1/p/{project}/refs/{ref}": {
+      "get": {
+        "operationId": "refGet",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefEntry"
+                }
+              }
+            },
+            "description": "the ref, value null when unset"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "project",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "ref",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/v1/p/{project}/refs/{ref}:cas": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "project",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "ref",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "refCas",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CasRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CasResponse"
+                }
+              }
+            },
+            "description": "moved"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/p/{project}/tokens": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "project",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "tokenMint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Grant"
+                }
+              }
+            },
+            "description": "the grant, shown once"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    }
+  },
+  "security": [
+    {
+      "bearer": []
+    }
+  ]
+}

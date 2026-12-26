@@ -61,16 +61,33 @@ anchored module declares at least one covers glob. Any module may declare
 A glob is a workspace-relative path separated by `/`, where `**` alone between
 slashes spans any number of directories, `*` any run inside one segment and `?`
 one character. A covered file is a text file a glob matches. A hidden file or
-directory, a link, `node_modules`, a nested workspace, a build-local path, a
-`.napl` prompt and a file holding a NUL byte are never covered. An ignore file is
-not read, so a generated directory inside a cover is covered; narrow the glob.
+directory (so `.git` and `.napl` always), a link, `node_modules`, a nested
+workspace, a build-local path, a `.napl` prompt, a file holding a NUL byte and a
+path a `.gitignore` file ignores are never covered, also when a glob names the
+skipped directory itself.
+
+`src/ignore_rules.rs` reads the `.gitignore` files as files and runs no git
+process: the ones from the enclosing repository down to the workspace root and
+the ones inside it, with git's pattern syntax, the last matching pattern winning,
+a deeper file over a shallower one, and nothing re-included inside an ignored
+directory. When the outer files ignore the workspace itself they are not applied.
+Git's index is not consulted, so a tracked file that a pattern ignores is not
+covered; `.git/info/exclude` and the user's global excludes are not read.
+
+Where one path is asked about rather than the whole tree (the scope of
+`napl_state` and `napl_check`, the lines `napl_context` reads and the note on
+a prompt), `covers_path` of the workspace module answers it under the same
+exclusions, read for that path alone: a path that does not exist reads as a
+file, and a directory is reached when a file beneath it could be covered.
 
 ## Sentences and claims
 
 A sentence of a prompt is one the block index segments, outside headings, code
 fences, docs fences and `::: test` blocks. Its durable reference is
 `module#anchor/hash`, the section anchor and the first 16 hex digits of the
-sentence's hash, with `~n` only where the section repeats it.
+sentence's hash, with `~n` only where the section repeats it. The hash leaves out
+the blanks after the sentence, so appending a section never changes it. A claim a
+contract 4 landing recorded hashed them too, and still finds its sentence.
 
 A claim is an I-06 claim: `{sentence, path, lines, direction?}`. `sentence` is a
 sentence id, a durable reference, or `{promptLines: [first, last]}` in lines of
@@ -87,10 +104,12 @@ now holds the same text, and failing that to the sentence rewritten in its place
 
 A landing records the prompt, the claims and one `line-map` object per covered
 file, never the code's bytes. The state sits in the snapshot under the kind's name
-in the target position, so a reader asking about a target never sees it. The state
-body carries `claims`, `coverage` (path to `fileHash` and `lineMap`) and, when the
-module declares any, `satisfies` with each section's hash at this landing. A spec
-state records its prompt alone. The claims are also recorded as an attribution
+in the target position, so a reader asking about a target never sees it. Every state
+body, of every kind, names its prompt object and, as `promptPath`, where that file
+stood when it landed, which is how a reader without the working tree places it. The
+state body carries `claims`, `coverage` (path to `fileHash` and `lineMap`) and, when
+the module declares any, `satisfies` with each section's hash at this landing. A spec
+state records no claims. The claims are also recorded as an attribution
 record, so `napl log`, `napl show` and `napl q` read them like any reference.
 
 Claims carry over. Each recorded claim follows its lines through the line maps

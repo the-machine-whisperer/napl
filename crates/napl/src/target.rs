@@ -207,7 +207,7 @@ pub fn surface_grammar(target: &TargetDef) -> Value {
 /// The canonical JSON body of a target definition object.
 pub fn target_def_json(target: &TargetDef) -> Value {
     json!({
-        "contractVersion": crate::version::CONTRACT_VERSION,
+        "contractVersion": crate::version::DEFINITION_CONTRACT,
         "entryPointVersion": target.entry_point_version,
         "manifestFile": target.manifest_file,
         "name": target.name,

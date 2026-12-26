@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::candidate::{EntryKind, ScannedEntry};
 use crate::error::{error, OutcomeCode, Result};
+use crate::ignore_rules::Ignores;
 use crate::paths::check_canonical_path;
 use crate::source::{parse_source, SourceModule, MAX_SOURCE_BYTES, SOURCE_EXTENSION};
 use napl_store::store_txn_core::{classify_path, InstallStep, PathClass};
@@ -99,9 +100,9 @@ pub fn read_working_text(root: &Path, paths: &[String]) -> BTreeMap<String, Stri
 ///
 /// The walk starts at each glob's literal directory, so a narrow glob never
 /// reads the whole tree. A hidden entry, a link, `node_modules`, a nested
-/// workspace, build-local ephemera, a prompt and a file holding a NUL byte are
-/// never covered: a line range means nothing in the last, and the rest are not
-/// code an author describes.
+/// workspace, build-local ephemera, a path a `.gitignore` file ignores, a prompt
+/// and a file holding a NUL byte are never covered: a line range means nothing in
+/// the last, and the rest are not code an author describes.
 pub fn covered_files(root: &Path, covers: &[String]) -> Result<BTreeMap<String, Vec<u8>>> {
     let mut paths: BTreeSet<String> = BTreeSet::new();
     for glob in covers {
@@ -109,7 +110,10 @@ pub fn covered_files(root: &Path, covers: &[String]) -> Result<BTreeMap<String, 
         if base.split('/').any(|segment| segment.starts_with('.')) {
             continue;
         }
-        walk_covered(root, &base, glob, &mut paths)?;
+        let Some(ignores) = enter_base(root, &base)? else {
+            continue;
+        };
+        walk_covered(root, &base, glob, &ignores, &mut paths)?;
     }
     let mut out: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for path in paths {
@@ -126,6 +130,55 @@ pub fn covered_files(root: &Path, covers: &[String]) -> Result<BTreeMap<String, 
     Ok(out)
 }
 
+/// Whether these covers globs reach `path`, a workspace-relative file or
+/// directory, under the exclusions [`covered_files`] walks by. A path that does
+/// not exist is read as a file, and a directory is reached when a file beneath
+/// it could be covered.
+pub fn covers_path(root: &Path, covers: &[String], path: &str) -> bool {
+    let named = path.strip_prefix("./").unwrap_or(path);
+    let trimmed = named.trim_end_matches('/');
+    if covers.is_empty() || trimmed.is_empty() || trimmed.starts_with('/') {
+        return false;
+    }
+    let directory = trimmed.len() < named.len() || root.join(trimmed).is_dir();
+    let reached = covers.iter().any(|glob| {
+        if directory {
+            glob_reaches_into(glob, trimmed)
+        } else {
+            glob_matches(glob, trimmed)
+        }
+    });
+    reached && admitted(root, trimmed, directory)
+}
+
+fn admitted(root: &Path, path: &str, directory: bool) -> bool {
+    let Ok(mut ignores) = Ignores::at_root(root) else {
+        return false;
+    };
+    let mut at = String::new();
+    let mut names = path.split('/').peekable();
+    while let Some(name) = names.next() {
+        at = crate::paths::join_root(&at, name);
+        let holds_more = directory || names.peek().is_some();
+        let full = root.join(&at);
+        if never_covered(name, &at)
+            || full.is_symlink()
+            || ignores.ignored(&at, holds_more)
+            || (holds_more && (full.join(".napl").is_dir() || ignores.enter(root, &at).is_err()))
+        {
+            return false;
+        }
+    }
+    directory || Path::new(path).extension().and_then(|e| e.to_str()) != Some(SOURCE_EXTENSION)
+}
+
+fn never_covered(name: &str, path: &str) -> bool {
+    name.is_empty()
+        || name.starts_with('.')
+        || name == "node_modules"
+        || classify_path(path) == PathClass::BuildLocalEphemera
+}
+
 /// The leading directory of a glob that holds no wildcard.
 fn literal_base(glob: &str) -> String {
     let segments: Vec<&str> = glob.split('/').collect();
@@ -137,7 +190,29 @@ fn literal_base(glob: &str) -> String {
     literal.join("/")
 }
 
-fn walk_covered(root: &Path, dir: &str, glob: &str, out: &mut BTreeSet<String>) -> Result<()> {
+fn enter_base(root: &Path, base: &str) -> Result<Option<Ignores>> {
+    let mut ignores = Ignores::at_root(root)?;
+    let mut dir = String::new();
+    for name in base.split('/').filter(|name| !name.is_empty()) {
+        dir = crate::paths::join_root(&dir, name);
+        if name == "node_modules"
+            || root.join(&dir).join(".napl").is_dir()
+            || ignores.ignored(&dir, true)
+        {
+            return Ok(None);
+        }
+        ignores.enter(root, &dir)?;
+    }
+    Ok(Some(ignores))
+}
+
+fn walk_covered(
+    root: &Path,
+    dir: &str,
+    glob: &str,
+    ignores: &Ignores,
+    out: &mut BTreeSet<String>,
+) -> Result<()> {
     let full = root.join(dir);
     let entries = match std::fs::read_dir(&full) {
         Ok(entries) => entries,
@@ -157,16 +232,18 @@ fn walk_covered(root: &Path, dir: &str, glob: &str, out: &mut BTreeSet<String>) 
             continue;
         };
         let path = crate::paths::join_root(dir, &name);
-        if name.starts_with('.')
-            || name == "node_modules"
-            || classify_path(&path) == PathClass::BuildLocalEphemera
-        {
+        if never_covered(&name, &path) {
             continue;
         }
         let kind = entry.file_type().map_err(|e| io(&entry.path(), &e))?;
+        if ignores.ignored(&path, kind.is_dir()) {
+            continue;
+        }
         if kind.is_dir() {
             if !entry.path().join(".napl").is_dir() {
-                walk_covered(root, &path, glob, out)?;
+                let mut inner = ignores.clone();
+                inner.enter(root, &path)?;
+                walk_covered(root, &path, glob, &inner, out)?;
             }
         } else if kind.is_file()
             && Path::new(&name).extension().and_then(|e| e.to_str()) != Some(SOURCE_EXTENSION)
@@ -184,6 +261,24 @@ pub fn glob_matches(glob: &str, path: &str) -> bool {
     let pattern: Vec<&str> = glob.split('/').collect();
     let segments: Vec<&str> = path.split('/').collect();
     segments_match(&pattern, &segments)
+}
+
+fn glob_reaches_into(glob: &str, dir: &str) -> bool {
+    let pattern: Vec<&str> = glob.split('/').collect();
+    let segments: Vec<&str> = dir.split('/').collect();
+    segments_reach(&pattern, &segments)
+}
+
+fn segments_reach(pattern: &[&str], dir: &[&str]) -> bool {
+    match (pattern.split_first(), dir.split_first()) {
+        (None, _) => false,
+        (Some((&"**", _)), _) | (Some(_), None) => true,
+        (Some((first, rest)), Some((segment, others))) => {
+            let wanted: Vec<char> = first.chars().collect();
+            let given: Vec<char> = segment.chars().collect();
+            segment_matches(&wanted, &given) && segments_reach(rest, others)
+        }
+    }
 }
 
 fn segments_match(pattern: &[&str], segments: &[&str]) -> bool {

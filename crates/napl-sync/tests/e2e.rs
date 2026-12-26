@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 
 use napl_store::store_hash::ObjectKind;
 use napl_store::store_io::{acquire_lock, release_lock, PUBLISH_LOCK};
+use napl_sync::contract::CONTRACT;
 use serde_json::{json, Value};
 use support::{writes, Fake, Repo, MARKER};
 
@@ -448,27 +449,27 @@ fn a_dead_access_token_is_refreshed_once_and_an_unreachable_server_changes_nothi
     );
 }
 
-#[test]
-fn a_contract_4_store_walks_its_whole_history_and_keeps_code_and_receipts_local() {
-    let fake = Fake::start();
-    let repo = Repo::logged_in(&fake);
+fn compiled(repo: &Repo, contract: u32) -> (String, String) {
     let blob = |text: &str| repo.object(ObjectKind::Blob, text.as_bytes());
-    let code = blob("fn v4() {}\n");
-    let prompt = blob("# V4\n");
+    let code = blob("fn compiled() {}\n");
+    let prompt = blob("# Compiled\n");
     let tree = repo.json(
         ObjectKind::Tree,
         &json!({"entries": [{"name": "lib.rs", "kind": "file", "hash": code, "mode": 33188}]}),
     );
-    let surface = repo.json(ObjectKind::Surface, &json!({"items": []}));
+    let surface = repo.json(
+        ObjectKind::Surface,
+        &json!({"items": ["compiled signature"]}),
+    );
     let receipt = repo.json(ObjectKind::Receipt, &json!({"reported": {}}));
     let state = repo.json(
         ObjectKind::ModuleState,
-        &json!({"contractVersion": 4, "module": "m", "target": "rust", "outputTree": tree,
+        &json!({"contractVersion": contract, "module": "m", "target": "rust", "outputTree": tree,
                 "surfaceHash": surface, "prompt": prompt, "inputKey": null, "sliceHash": null}),
     );
     let transition = repo.json(
         ObjectKind::Transition,
-        &json!({"contractVersion": 4, "newState": state, "receipt": receipt, "surface": surface}),
+        &json!({"contractVersion": contract, "newState": state, "receipt": receipt, "surface": surface}),
     );
     let first_event = repo.json(
         ObjectKind::Event,
@@ -479,20 +480,30 @@ fn a_contract_4_store_walks_its_whole_history_and_keeps_code_and_receipts_local(
         &json!({"content": transition, "parents": [first_event]}),
     );
     let states = json!([{"module": "m", "state": state, "target": "rust"}]);
-    let first = repo.json(
-        ObjectKind::Snapshot,
-        &json!({"contractVersion": 4, "event": first_event, "states": states}),
-    );
-    let second = repo.json(
-        ObjectKind::Snapshot,
-        &json!({"contractVersion": 4, "event": second_event, "states": states}),
-    );
+    let snapshot = |event: &str| {
+        repo.json(
+            ObjectKind::Snapshot,
+            &json!({"contractVersion": contract, "event": event, "states": states}),
+        )
+    };
+    let (first, second) = (snapshot(&first_event), snapshot(&second_event));
     repo.set_head(&second);
+    (first, second)
+}
+
+#[test]
+fn a_compiled_store_walks_its_history_and_keeps_code_surfaces_and_receipts_local() {
+    let fake = Fake::start();
+    let repo = Repo::logged_in(&fake);
+    let (first, _) = compiled(&repo, CONTRACT);
 
     let dry = repo.run(&["push", "--dry-run"]);
     assert_eq!(dry.body["outcome"], "dry-run", "{}", dry.body);
-    assert_eq!(dry.body["objects"], 8, "{}", dry.body);
-    assert_eq!(dry.body["promised"], 2, "{}", dry.body);
+    assert_eq!(dry.body["objects"], 7, "{}", dry.body);
+    assert_eq!(dry.body["promised"], 3, "{}", dry.body);
+    let pushed = repo.run(&["push"]);
+    assert_eq!(pushed.body["outcome"], "pushed", "{}", pushed.body);
+    assert!(!fake.sent_bytes("compiled signature"));
 
     fake.state()
         .refs
@@ -500,6 +511,97 @@ fn a_contract_4_store_walks_its_whole_history_and_keeps_code_and_receipts_local(
     let ahead = repo.run(&["push", "--dry-run"]);
     assert_eq!(ahead.body["outcome"], "dry-run", "{}", ahead.body);
     assert_eq!(ahead.body["from"], first.as_str());
+}
+
+#[test]
+fn a_store_of_an_older_contract_stops_with_the_migrate_hint_before_any_request() {
+    let fake = Fake::start();
+    let repo = Repo::logged_in(&fake);
+    compiled(&repo, CONTRACT - 1);
+    let mark = fake.mark();
+    for args in [&["push"][..], &["pull"], &["run", "--interval", "1"]] {
+        let stopped = repo.run(args);
+        assert_eq!(
+            (stopped.exit_code, stopped.body["outcome"].as_str()),
+            (24, Some("unsupported-version")),
+            "{}",
+            stopped.body
+        );
+        assert_eq!(stopped.body["hint"], "napl migrate");
+    }
+    assert!(fake.since(mark).is_empty());
+}
+
+#[test]
+fn a_landing_goes_with_its_proposal_and_only_a_decision_made_here_is_attested() {
+    let fake = Fake::start();
+    let repo = Repo::logged_in(&fake);
+    let (_, head) = compiled(&repo, CONTRACT);
+    let transition = transition_of(&repo, &head);
+    let prompt = repo.object(ObjectKind::Blob, b"# Compiled\n");
+    let proposal = repo.json(
+        ObjectKind::Proposal,
+        &json!({"v": 1, "id": "p", "base": null, "basePrompt": prompt, "resultPrompt": prompt, "module": "m"}),
+    );
+    let decided = |principal: &str| {
+        repo.json(
+            ObjectKind::Decision,
+            &json!({"v": 1, "subject": {"kind": "proposal", "id": proposal}, "outcome": "approved",
+                    "principal": principal, "surface": "tty", "at": "2026-01-01T00:00:00Z"}),
+        )
+    };
+    let (mine, theirs) = (decided("me"), decided("them"));
+    repo.decided_here(&mine);
+    let provenance = repo.json(
+        ObjectKind::Provenance,
+        &json!({"v": 1, "transition": transition, "proposals": [proposal], "decisions": [mine, theirs]}),
+    );
+    let records = repo.store().join("provenance");
+    std::fs::create_dir_all(&records).unwrap();
+    std::fs::write(records.join(&transition), format!("{provenance}\n")).unwrap();
+
+    for branch in ["topic", "main"] {
+        std::fs::write(
+            repo.path().join(".git/HEAD"),
+            format!("ref: refs/heads/{branch}\n"),
+        )
+        .unwrap();
+        let pushed = repo.run(&["push"]);
+        assert_eq!(pushed.body["outcome"], "pushed", "{}", pushed.body);
+        assert_eq!(pushed.body["landings"], 1);
+    }
+    let state = fake.state();
+    for name in [&proposal, &provenance, &mine, &theirs] {
+        assert!(state.objects.contains_key(name));
+    }
+    let puts = |name: &str| {
+        state
+            .log
+            .iter()
+            .filter(|request| request.method == "PUT" && request.path.contains(name))
+            .map(|request| request.path.ends_with("?relayed=true"))
+            .collect::<Vec<bool>>()
+    };
+    assert_eq!((puts(&mine), puts(&theirs)), (vec![false], vec![true]));
+    let cas = state
+        .log
+        .iter()
+        .find(|request| request.path.ends_with("branches/main:cas"))
+        .expect("a compare-and-swap");
+    let request: Value = serde_json::from_slice(&cas.body).unwrap();
+    assert_eq!(request["decisions"].as_array().unwrap().len(), 2);
+}
+
+fn transition_of(repo: &Repo, snapshot: &str) -> String {
+    let read = |name: &str| -> Value {
+        let bytes = napl_store::store_io::read_object(&repo.store(), name)
+            .unwrap()
+            .unwrap();
+        let start = bytes.iter().position(|byte| *byte == b'\n').unwrap() + 1;
+        serde_json::from_slice(&bytes[start..]).unwrap()
+    };
+    let event = read(snapshot)["event"].as_str().unwrap().to_string();
+    read(&event)["content"].as_str().unwrap().to_string()
 }
 
 #[test]

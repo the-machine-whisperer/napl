@@ -14,6 +14,7 @@ pub const CORRUPT_RECORD: &str = "corrupt-record";
 pub const EMPTY_SEGMENT: &str = "empty-segment";
 pub const HOOK_INCOMPLETE: &str = "hook-incomplete";
 pub const UNREADABLE_SEGMENT: &str = "unreadable-segment";
+const READ_ATTEMPTS: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Record {
@@ -41,6 +42,7 @@ pub struct Scan {
     pub segments: Vec<SegmentSummary>,
     pub records: Vec<Record>,
     pub gaps: Vec<Gap>,
+    pub vanished: bool,
 }
 
 pub fn segment_writer(name: &str) -> Option<&str> {
@@ -96,6 +98,10 @@ fn fault_text(fault: LineFault) -> &'static str {
 fn read_segment(dir: &Path, name: &str, writer: &str, scan: &mut Scan) {
     let bytes = match fs::read(dir.join(name)) {
         Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            scan.vanished = true;
+            return;
+        }
         Err(error) => {
             scan.gaps.push(Gap {
                 segment: name.to_string(),
@@ -191,11 +197,26 @@ pub fn scan_named(segments_dir: &Path, names: &[String]) -> Scan {
             .then_with(|| left.segment.cmp(&right.segment))
     });
     scanned
+        .records
+        .dedup_by(|later, first| later.id == first.id && later.value == first.value);
+    scanned
+}
+
+pub fn scan_newest(segments_dir: &Path, newest: Option<usize>) -> io::Result<Scan> {
+    let mut attempts = 1;
+    loop {
+        let names = list_segments(segments_dir)?;
+        let skip = newest.map_or(0, |count| names.len().saturating_sub(count));
+        let scanned = scan_named(segments_dir, &names[skip..]);
+        if !scanned.vanished || attempts >= READ_ATTEMPTS {
+            return Ok(scanned);
+        }
+        attempts += 1;
+    }
 }
 
 pub fn scan(segments_dir: &Path) -> io::Result<Scan> {
-    let names = list_segments(segments_dir)?;
-    Ok(scan_named(segments_dir, &names))
+    scan_newest(segments_dir, None)
 }
 
 pub fn order_digest(records: &[Record]) -> String {

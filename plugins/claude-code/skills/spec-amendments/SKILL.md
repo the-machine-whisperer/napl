@@ -44,13 +44,24 @@ Call `napl_state` with `depth: "full"` (narrow it with `scope.modules` or `scope
 
 ## Say why, and point at the code
 
-Add a one line `rationale`. When you also changed code, add `attribution` claims so the sentence can be traced:
+Add a one line `rationale`. When you also changed code, add `attribution` claims so the sentence can be traced to it. Claims are optional, but without them napl cannot say which sentence a line answers to.
+
+A worked example. The module `pricing.napl` has `covers: ["pricing/**/*.py"]` and a `Discounts` section. The user asks that a discount never take the amount below zero, and you change line 6 of `pricing/cart.py` to `return max(0, amount - amount * percent / 100)`. The call that states both is:
 
 ```json
-{"sentence": "3.1:9f2c4a1b7d6e5f80", "path": "src/limits.rs", "lines": [12, 30]}
+{
+  "promptEventIds": ["<the id from napl's note>"],
+  "disposition": "amended",
+  "module": "pricing",
+  "ops": [{"op": "add-sentence", "section": "discounts", "text": "A discount never takes the amount below zero."}],
+  "rationale": "Discounts must not produce negative amounts.",
+  "attribution": [{"sentence": {"promptLines": [15, 15]}, "path": "pricing/cart.py", "lines": [6, 6]}]
+}
 ```
 
-`lines` may be `"file"` for a whole file. To claim a sentence this call adds, give `sentence` as `{"promptLines": [a, b]}`.
+`lines` are code lines (or `"file"` for a whole file). `sentence` is a sentence id for a sentence that exists, as in a `modify-sentence`, and `{"promptLines": [a, b]}` for a sentence this call adds, where the lines are its lines in the amended module file.
+
+When the answer carries `unclaimed`, those are changed lines of files you edited that no claim names. Send the same call again (same module, ops and ids) with claims for the lines your sentences implement; the draft is replaced, not added. Leave out a line that implements no sentence. `unclaimed` is a hint, not a refusal. The list is measured from the last landing, so a change an earlier turn made and never claimed can show up again; claim it only if a sentence here implements it.
 
 ## When a call is refused
 

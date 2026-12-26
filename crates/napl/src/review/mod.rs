@@ -5,6 +5,8 @@ mod precommit;
 mod presence;
 mod queue;
 mod spec_sync;
+mod unattributed;
+pub mod surfaces;
 
 use serde_json::{json, Value};
 
@@ -28,6 +30,10 @@ pub use presence::{
 };
 pub use precommit::undispositioned_refusal;
 pub use queue::{conduct, pending_items, satisfied, Item};
+pub use spec_sync::{
+    base_policy_input, govern, module_changes, new_transitions, policy_input_refusal,
+    provenance_records, spec_sync, BasePolicy, Governing, ModuleChange, PolicyInput, Since,
+};
 
 pub const REFUSED_EXIT: i32 = 37;
 pub const FINDINGS_EXIT: i32 = 1;

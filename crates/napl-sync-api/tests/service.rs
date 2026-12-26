@@ -2,510 +2,13 @@
 
 mod common;
 
-use common::Infra;
-use napl::store_view::ObjectSource;
+use common::service::*;
 use napl_store::store_blocks::{segment, SEG_VERSION};
-use napl_store::store_hash::{
-    canonical_json, envelope_bytes, object_name, verify_object, ObjectKind,
-};
+use napl_store::store_hash::ObjectKind;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
-use std::net::TcpListener;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::collections::BTreeMap;
+use std::path::Path;
 use std::time::{Duration, Instant};
-
-const ALICE: &str = "alice@example.org";
-const BOB: &str = "bob@example.org";
-const CAROL: &str = "carol@example.org";
-const DAVE: &str = "dave@example.org";
-
-static NEXT: AtomicUsize = AtomicUsize::new(0);
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(label: &str) -> Scratch {
-        let unique = NEXT.fetch_add(1, Ordering::SeqCst);
-        let root = std::env::temp_dir().join(format!(
-            "napl-sync-it-{}-{label}-{unique}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).expect("scratch");
-        Scratch(root)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-struct Service {
-    child: Child,
-    base: String,
-    log: PathBuf,
-    http: reqwest::Client,
-    runtime: tokio::runtime::Runtime,
-    infra: Infra,
-    _scratch: Scratch,
-}
-
-impl Drop for Service {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-struct Reply {
-    status: u16,
-    bytes: Vec<u8>,
-}
-
-impl Reply {
-    fn json(&self) -> Value {
-        serde_json::from_slice(&self.bytes).unwrap_or(Value::Null)
-    }
-
-    fn text(&self) -> String {
-        String::from_utf8_lossy(&self.bytes).into_owned()
-    }
-
-    #[track_caller]
-    fn expect(&self, status: u16) -> &Reply {
-        assert_eq!(self.status, status, "{}", self.text());
-        self
-    }
-
-    #[track_caller]
-    fn refused(&self, status: u16, outcome: &str) -> Value {
-        let body = self.json();
-        assert_eq!(
-            (self.status, body["outcome"].as_str()),
-            (status, Some(outcome)),
-            "{}",
-            self.text()
-        );
-        body
-    }
-}
-
-fn environment(infra: &Infra, command: &mut Command) {
-    command
-        .env("SYNC_CAS_DATABASE_URL", infra.service_url())
-        .env("SYNC_CAS_ADMIN_DATABASE_URL", infra.admin_url())
-        .env("SYNC_CAS_S3_ENDPOINT", infra.s3_config().endpoint)
-        .env("SYNC_CAS_S3_BUCKET", common::S3_BUCKET)
-        .env("SYNC_CAS_S3_ACCESS_KEY", common::S3_USER)
-        .env("SYNC_CAS_S3_SECRET_KEY", common::S3_SECRET);
-}
-
-fn operator(infra: &Infra, args: &[&str]) -> (bool, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_napl-sync-api"));
-    command.args(args);
-    environment(infra, &mut command);
-    let output = command.output().expect("the binary runs");
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let shown = if output.status.success() {
-        String::from_utf8_lossy(&output.stdout).trim().to_string()
-    } else {
-        text
-    };
-    (output.status.success(), shown)
-}
-
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .expect("a free port")
-        .local_addr()
-        .expect("address")
-        .port()
-}
-
-impl Service {
-    fn start() -> Service {
-        let infra = Infra::up().expect("docker compose up --wait");
-        let (ok, message) = operator(&infra, &["migrate"]);
-        assert!(ok, "{message}");
-        let scratch = Scratch::new("service");
-        let log = scratch.0.join("server.log");
-        let file = std::fs::File::create(&log).expect("log file");
-        let port = free_port();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_napl-sync-api"));
-        command
-            .args([
-                "serve",
-                "--listen",
-                &format!("127.0.0.1:{port}"),
-                "--q-timeout",
-                "20",
-                "--no-migrate",
-            ])
-            .stdout(Stdio::from(file.try_clone().expect("clone")))
-            .stderr(Stdio::from(file));
-        environment(&infra, &mut command);
-        command.env_remove("SYNC_CAS_ADMIN_DATABASE_URL");
-        let child = command.spawn().expect("the server starts");
-        let service = Service {
-            child,
-            base: format!("http://127.0.0.1:{port}"),
-            log,
-            http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(400))
-                .build()
-                .expect("client"),
-            runtime: tokio::runtime::Runtime::new().expect("runtime"),
-            infra,
-            _scratch: scratch,
-        };
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while service.try_send("GET", "/healthz", None, None).is_none() {
-            assert!(
-                Instant::now() < deadline,
-                "the server never answered: {}",
-                service.logs()
-            );
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        service
-    }
-
-    fn logs(&self) -> String {
-        std::fs::read_to_string(&self.log).unwrap_or_default()
-    }
-
-    fn try_send(
-        &self,
-        method: &str,
-        path: &str,
-        token: Option<&str>,
-        body: Option<Vec<u8>>,
-    ) -> Option<Reply> {
-        self.runtime.block_on(async {
-            let method = reqwest::Method::from_bytes(method.as_bytes()).expect("method");
-            let mut request = self.http.request(method, format!("{}{path}", self.base));
-            if let Some(token) = token {
-                request = request.header("authorization", format!("Bearer {token}"));
-            }
-            if let Some(body) = body {
-                request = request.body(body);
-            }
-            let response = request.send().await.ok()?;
-            let status = response.status().as_u16();
-            let bytes = response.bytes().await.ok()?.to_vec();
-            Some(Reply { status, bytes })
-        })
-    }
-
-    #[track_caller]
-    fn send(&self, method: &str, path: &str, token: Option<&str>, body: Option<Vec<u8>>) -> Reply {
-        self.try_send(method, path, token, body)
-            .expect("the server answers")
-    }
-
-    fn post(&self, path: &str, token: Option<&str>, body: Value) -> Reply {
-        self.send("POST", path, token, Some(body.to_string().into_bytes()))
-    }
-
-    fn put_json(&self, path: &str, token: &str, body: Value) -> Reply {
-        self.send(
-            "PUT",
-            path,
-            Some(token),
-            Some(body.to_string().into_bytes()),
-        )
-    }
-
-    fn get(&self, path: &str, token: Option<&str>) -> Reply {
-        self.send("GET", path, token, None)
-    }
-
-    fn put_object(&self, project: &str, token: &str, object: &Obj) -> Reply {
-        let path = format!("/v1/p/{project}/objects/{}", object.0);
-        self.send("PUT", &path, Some(token), Some(object.1.clone()))
-    }
-
-    fn upload(&self, project: &str, token: &str, objects: &[Obj]) {
-        for object in objects {
-            let reply = self.put_object(project, token, object);
-            assert!(
-                matches!(reply.status, 200 | 201),
-                "PUT {}: {}",
-                object.0,
-                reply.text()
-            );
-        }
-    }
-
-    fn cas(&self, project: &str, token: &str, name: &str, body: Value) -> Reply {
-        self.post(
-            &format!("/v1/p/{project}/refs/{name}:cas"),
-            Some(token),
-            body,
-        )
-    }
-
-    fn device_code(&self) -> (String, String) {
-        let reply = self.post("/v1/auth/device", None, json!({"client": "napl-sync"}));
-        let body = reply.expect(200).json();
-        (
-            body["deviceCode"]
-                .as_str()
-                .expect("device code")
-                .to_string(),
-            body["userCode"].as_str().expect("user code").to_string(),
-        )
-    }
-
-    fn poll(&self, device: &str) -> Reply {
-        self.post("/v1/auth/token", None, json!({"deviceCode": device}))
-    }
-
-    fn sign_in(&self, principal: &str) -> Value {
-        let (device, user) = self.device_code();
-        let (ok, message) = operator(&self.infra, &["approve", &user, "--principal", principal]);
-        assert!(ok, "{message}");
-        self.poll(&device).expect(200).json()
-    }
-
-    fn token(&self, principal: &str) -> String {
-        self.sign_in(principal)["accessToken"]
-            .as_str()
-            .expect("access token")
-            .to_string()
-    }
-
-    fn provision(&self, org: &str, project: &str, owner: &str) -> String {
-        let (ok, token) = operator(
-            &self.infra,
-            &[
-                "provision",
-                "--org",
-                org,
-                "--project",
-                project,
-                "--owner",
-                owner,
-            ],
-        );
-        assert!(ok, "{token}");
-        token
-    }
-
-    fn admin_rows(&self, sql: &str) -> Vec<tokio_postgres::Row> {
-        self.runtime.block_on(async {
-            let (client, connection) =
-                tokio_postgres::connect(&self.infra.admin_url(), tokio_postgres::NoTls)
-                    .await
-                    .expect("admin connection");
-            tokio::spawn(async move {
-                let _ = connection.await;
-            });
-            client.query(sql, &[]).await.expect("admin query")
-        })
-    }
-}
-
-type Obj = (String, Vec<u8>);
-
-fn frame(kind: ObjectKind, body: &Value) -> Obj {
-    let payload = canonical_json(body);
-    (object_name(kind, &payload), envelope_bytes(kind, &payload))
-}
-
-fn blob(text: &str) -> Obj {
-    (
-        object_name(ObjectKind::Blob, text.as_bytes()),
-        envelope_bytes(ObjectKind::Blob, text.as_bytes()),
-    )
-}
-
-fn gen_snapshot(label: &str, parents: &[&str]) -> (Vec<Obj>, Obj) {
-    let prompt = blob(&format!("prompt {label}"));
-    let index = frame(ObjectKind::BlockIndex, &json!({"atoms": [], "tag": label}));
-    let state = frame(
-        ObjectKind::ModuleState,
-        &json!({"promptBlob": prompt.0, "blockIndex": index.0, "targets": {}}),
-    );
-    let event = frame(
-        ObjectKind::Event,
-        &json!({"parents": [], "module": "m", "ordinal": 1, "timestamp": "t", "engine": "e",
-            "payload": {"kind": "move", "fields": {"context": label}}}),
-    );
-    let root = json!({label: {"moduleState": state.0, "eventHead": event.0}});
-    let snapshot = frame(
-        ObjectKind::Snapshot,
-        &json!({"parents": parents, "seq": 1, "root": root}),
-    );
-    (vec![prompt, index, state, event], snapshot)
-}
-
-fn decision(subject: &str, outcome: &str, declared: &str) -> Obj {
-    frame(
-        ObjectKind::Decision,
-        &json!({"v": 1, "subject": {"kind": "proposal", "id": subject}, "outcome": outcome,
-            "principal": {"local": declared}, "surface": "tty", "at": "2026-12-19T00:00:00Z"}),
-    )
-}
-
-fn placement(module: &str) -> String {
-    format!("crates/{module}")
-}
-
-fn write(path: &Path, contents: &str) {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).expect("parent");
-    }
-    std::fs::write(path, contents).expect("write");
-}
-
-fn cli(workspace: &Path, args: &[&str]) -> (i32, Vec<u8>) {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let result = napl::cli::run_cli(workspace, &args);
-    (result.exit_code, result.stdout)
-}
-
-fn write_prompt(workspace: &Path, module: &str, deps: &[&str], body: &str) {
-    write(
-        &workspace
-            .join(placement(module))
-            .join(format!("{module}.napl")),
-        &format!(
-            "---\nmodule: {module}\ndeps: [{}]\ntargets: [rust]\n---\n{body}\n",
-            deps.join(", ")
-        ),
-    );
-    write(
-        &workspace.join(placement(module)).join("Cargo.toml"),
-        "[package]\n",
-    );
-}
-
-fn land(workspace: &Path, scratch: &Path, module: &str, code: &str) {
-    let candidate = scratch.join(format!("candidate-{}", NEXT.fetch_add(1, Ordering::SeqCst)));
-    write(&candidate.join(placement(module)).join("src/api.rs"), code);
-    let attribution = scratch.join(format!(
-        "attribution-{}.yaml",
-        NEXT.fetch_add(1, Ordering::SeqCst)
-    ));
-    write(
-        &attribution,
-        &format!(
-            "module: {module}\ntarget: rust\nstale: false\nentries:\n  - promptLines: [2, 2]\n    file: \"crates/{module}/src/api.rs\"\n    lines: [1, 1]\n"
-        ),
-    );
-    let (code, out) = cli(
-        workspace,
-        &[
-            "add",
-            candidate.to_str().expect("path"),
-            "--module",
-            module,
-            "--attribution",
-            attribution.to_str().expect("path"),
-        ],
-    );
-    assert_eq!(code, 0, "add: {}", String::from_utf8_lossy(&out));
-    let record = serde_json::from_slice::<Value>(&out).expect("json")["record"]
-        .as_str()
-        .expect("record")
-        .to_string();
-    let (code, out) = cli(workspace, &["commit", "--staged", &record]);
-    assert_eq!(code, 0, "commit: {}", String::from_utf8_lossy(&out));
-}
-
-fn head_of(workspace: &Path) -> String {
-    napl::disk::open(workspace)
-        .head()
-        .expect("head")
-        .expect("committed")
-}
-
-struct Closure {
-    objects: Vec<Obj>,
-    code: BTreeSet<String>,
-}
-
-fn closure_of(workspace: &Path) -> Closure {
-    let store = napl::disk::open(workspace);
-    let mut objects = Vec::new();
-    let mut code = BTreeSet::new();
-    for name in store.names().expect("names") {
-        let bytes = store.envelope(&name).expect("read").expect("present");
-        let verified = verify_object(&name, &bytes).expect("verified");
-        if verified.kind == ObjectKind::Receipt {
-            continue;
-        }
-        if verified.kind == ObjectKind::Tree {
-            let tree: Value = serde_json::from_slice(&verified.payload).expect("tree");
-            for entry in tree["entries"].as_array().expect("entries") {
-                if entry["kind"] == "file" {
-                    code.insert(entry["hash"].as_str().expect("hash").to_string());
-                }
-            }
-        }
-        objects.push((name, bytes));
-    }
-    Closure { objects, code }
-}
-
-fn greeting_workspace(scratch: &Scratch) -> PathBuf {
-    let workspace = scratch.0.join("ws");
-    std::fs::create_dir_all(workspace.join(".napl")).expect("ws");
-    write_prompt(
-        &workspace,
-        "base",
-        &[],
-        "## Greeting\nSay hello. Wave goodbye.",
-    );
-    land(
-        &workspace,
-        &scratch.0,
-        "base",
-        "pub fn greet() -> u8 { 1 }\n",
-    );
-    workspace
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).expect("dir");
-    for entry in std::fs::read_dir(from).expect("read") {
-        let entry = entry.expect("entry");
-        let target = to.join(entry.file_name());
-        if entry.file_type().expect("type").is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).expect("copy");
-        }
-    }
-}
-
-fn advance(
-    service: &Service,
-    project: &str,
-    token: &str,
-    name: &str,
-    workspace: &Path,
-    expected: Option<&str>,
-) -> Reply {
-    let closure = closure_of(workspace);
-    service.upload(project, token, &closure.objects);
-    let head = head_of(workspace);
-    service.cas(
-        project,
-        token,
-        name,
-        json!({"expected": expected, "next": head, "closure": [head]}),
-    )
-}
 
 #[test]
 fn the_device_flow_issues_rotates_and_revokes_tokens() {
@@ -801,26 +304,49 @@ fn a_protected_ref_needs_an_approval_by_someone_other_than_the_author() {
     );
     assert_eq!(stored["protectedRefs"], json!(["branches/*"]));
 
-    let (objects, snapshot) = gen_snapshot("s1", &[]);
-    service.upload("p-a", &bob, &objects);
-    service.upload("p-a", &bob, std::slice::from_ref(&snapshot));
-    let body = |decisions: Vec<&str>| json!({"expected": null, "next": snapshot.0, "closure": [snapshot.0], "decisions": decisions});
-    let bare = service
-        .cas("p-a", &bob, "branches/main", body(Vec::new()))
+    let scratch = Scratch::new("policy");
+    let workspace = greeting_workspace(&scratch);
+    let first = head_of(&workspace);
+    let mut body = json!({"expected": null, "next": first, "closure": [first]});
+    service.upload("p-a", &bob, &closure_of(&workspace).objects);
+    let refused = service
+        .cas("p-a", &bob, "branches/main", body.clone())
         .refused(403, "policy-unsatisfied");
-    assert_eq!(bare["policy"]["satisfiedBy"], json!([]));
+    assert_eq!(refused["policy"]["unapproved"][0]["reason"], "no-proposal");
+    body["reset"] = json!(true);
+    service
+        .cas("p-a", &bob, "branches/main", body.clone())
+        .refused(403, "forbidden");
+    service
+        .cas("p-a", &alice, "branches/main", body)
+        .expect(200);
 
-    let subject = "a".repeat(64);
-    let own = decision(&subject, "approved", BOB);
-    service.upload("p-a", &bob, std::slice::from_ref(&own));
-    service
-        .cas("p-a", &bob, "branches/main", body(vec![&own.0]))
-        .refused(403, "policy-unsatisfied");
-    let forged = decision(&subject, "approved", CAROL);
-    service.upload("p-a", &bob, std::slice::from_ref(&forged));
-    service
-        .cas("p-a", &bob, "branches/main", body(vec![&forged.0]))
-        .refused(403, "policy-unsatisfied");
+    let (proposal, approval) = approve(&workspace, "p-1", "Say hello warmly.", CAROL);
+    let second = amend_base(&workspace, &scratch.0, "Say hello warmly.");
+    let landed = closure_of(&workspace);
+    service.upload("p-a", &bob, &landed.objects);
+    service.relay("p-a", &bob, &landed.decisions);
+    service.upload("p-a", &bob, &landed.records);
+    let body = |decisions: Vec<&String>| json!({"expected": first, "next": second, "closure": [second], "decisions": decisions});
+    let refused = |decisions: Vec<&String>, why: &str| {
+        let reply = service.cas("p-a", &bob, "branches/main", body(decisions));
+        let policy = reply.refused(403, "policy-unsatisfied")["policy"].clone();
+        assert_eq!(policy["satisfiedBy"], json!([]), "{why}");
+        assert_eq!(
+            policy["unapproved"],
+            json!([{"snapshot": second, "module": "base", "reason": "approvals-missing", "proposals": [proposal]}]),
+            "{why}"
+        );
+    };
+    refused(vec![], "no decision is named");
+    refused(vec![&approval], "a relayed decision is nobody's approval");
+    let own = decision(&proposal, "approved", BOB);
+    let forged = decision(&proposal, "approved", CAROL);
+    service.upload("p-a", &bob, &[own.clone(), forged.clone()]);
+    refused(
+        vec![&own.0, &forged.0],
+        "the author approves under any name",
+    );
     service
         .cas("p-a", &carol, "branches/main", body(Vec::new()))
         .refused(403, "forbidden");
@@ -828,12 +354,14 @@ fn a_protected_ref_needs_an_approval_by_someone_other_than_the_author() {
     service
         .put_object("p-a", &carol, &draft[0])
         .refused(403, "forbidden");
-
-    let approval = decision(&subject, "approved", "reviewer-machine");
-    service.upload("p-a", &carol, std::slice::from_ref(&approval));
+    let other = decision(&"a".repeat(64), "approved", CAROL);
+    service.upload("p-a", &carol, std::slice::from_ref(&other));
+    refused(vec![&other.0], "an approval of another proposal");
+    service.upload("p-a", &carol, &landed.decisions);
     service
-        .cas("p-a", &bob, "branches/main", body(vec![&approval.0]))
+        .cas("p-a", &bob, "branches/main", body(vec![&approval]))
         .expect(200);
+    let snapshot = (second, ());
     let reset = json!({"expected": snapshot.0, "next": null, "closure": [], "reset": true});
     service
         .cas("p-a", &bob, "branches/main", reset.clone())
@@ -861,8 +389,171 @@ fn a_protected_ref_needs_an_approval_by_someone_other_than_the_author() {
     }
 }
 
+#[test]
+fn an_approval_lands_only_its_own_change_and_only_once() {
+    let service = Service::start();
+    service.provision("org-1", "p-a", ALICE);
+    let alice = service.token(ALICE);
+    let bob = service.token(BOB);
+    let carol = service.token(CAROL);
+    for (principal, role) in [(BOB, "contributor"), (CAROL, "reviewer")] {
+        service
+            .put_json(
+                &format!("/v1/p/p-a/members/{principal}"),
+                &alice,
+                json!({"role": role}),
+            )
+            .expect(200);
+    }
+    let scratch = Scratch::new("landing");
+    let workspace = greeting_workspace(&scratch);
+    let plain = "Say hello. Wave twice.";
+    let mut head = head_of(&workspace);
+    advance(&service, "p-a", &alice, "branches/main", &workspace, None).expect(200);
+    let (_, early_approval) = approve(&workspace, "p-early", plain, CAROL);
+    amend_base(&workspace, &scratch.0, plain);
+    advance(
+        &service,
+        "p-a",
+        &alice,
+        "branches/main",
+        &workspace,
+        Some(&head),
+    )
+    .expect(200);
+    head = head_of(&workspace);
+    let strict = json!({"policy": {"v": 1, "review": {"approvers": ["role:reviewer"]}}});
+    service
+        .put_json("/v1/p/p-a/policy", &alice, strict)
+        .expect(200);
+    let spent = service.admin_rows("select decision, landing from spent_approvals");
+    assert_eq!(spent.len(), 1, "a policy spends what already landed");
+    assert_eq!(spent[0].get::<_, String>(0), early_approval);
+    assert_eq!(spent[0].get::<_, String>(1), head);
+
+    let send = |workspace: &Path, expected: &str, extra: &[Obj], decisions: &[&String]| {
+        let closure = closure_of(workspace);
+        service.upload("p-a", &bob, &closure.objects);
+        service.relay("p-a", &bob, &closure.decisions);
+        service.upload("p-a", &bob, &closure.records);
+        service.upload("p-a", &bob, extra);
+        let next = head_of(workspace);
+        service.cas(
+            "p-a",
+            &bob,
+            "branches/main",
+            json!({"expected": expected, "next": next, "closure": [next], "decisions": decisions}),
+        )
+    };
+    let reason = |reply: Reply| {
+        reply.refused(403, "policy-unsatisfied")["policy"]["unapproved"][0]["reason"].clone()
+    };
+
+    let unproposed = scratch.0.join("unproposed");
+    copy_tree(&workspace, &unproposed);
+    amend_base(&unproposed, &scratch.0, "Say nothing at all.");
+    assert_eq!(reason(send(&unproposed, &head, &[], &[])), "no-proposal");
+
+    let (warm, warm_approval) = approve(&workspace, "p-warm", "Say hello warmly.", CAROL);
+    service.upload("p-a", &carol, &closure_of(&workspace).decisions);
+    let borrowed = forged_provenance(&transition_at_head(&unproposed), &warm, &warm_approval);
+    service.upload("p-a", &bob, &closure_of(&workspace).objects);
+    service.upload("p-a", &bob, &closure_of(&workspace).records);
+    assert_eq!(
+        reason(send(&unproposed, &head, &[borrowed], &[&warm_approval])),
+        "not-the-approved-change"
+    );
+
+    amend_base(&workspace, &scratch.0, "Say hello warmly.");
+    send(&workspace, &head, &[], &[&warm_approval]).expect(200);
+    head = head_of(&workspace);
+
+    let (_, back_approval) = approve(&workspace, "p-back", plain, CAROL);
+    service.upload("p-a", &carol, &closure_of(&workspace).decisions);
+    amend_base(&workspace, &scratch.0, plain);
+    send(&workspace, &head, &[], &[&back_approval]).expect(200);
+    head = head_of(&workspace);
+
+    amend_base(&workspace, &scratch.0, "Say hello warmly.");
+    let replayed = forged_provenance(&transition_at_head(&workspace), &warm, &warm_approval);
+    let again = send(
+        &workspace,
+        &head,
+        std::slice::from_ref(&replayed),
+        &[&warm_approval],
+    );
+    assert_eq!(reason(again), "approvals-missing");
+    let refs = service
+        .get("/v1/p/p-a/refs/branches/main", Some(&bob))
+        .expect(200)
+        .json();
+    assert_eq!(refs["value"], head.as_str());
+
+    let fork = json!({"expected": null, "next": head, "closure": [head]});
+    service
+        .cas("p-a", &bob, "branches/feature", fork)
+        .expect(200);
+    let renewed = decision(&warm, "approved", CAROL);
+    service.upload("p-a", &carol, std::slice::from_ref(&renewed));
+    send(&workspace, &head, &[replayed], &[&renewed.0]).expect(200);
+    head = head_of(&workspace);
+
+    let topic = scratch.0.join("topic");
+    copy_tree(&workspace, &topic);
+    write_prompt(&topic, "other", &[], "## Other\nBe brief.");
+    let polite =
+        "---\nmodule: other\ndeps: []\ntargets: [rust]\n---\n## Other\nBe brief and polite.\n";
+    let (_, other_approval) = approve_text(&topic, "p-other", "other", polite, CAROL);
+    service.upload("p-a", &carol, &closure_of(&topic).decisions);
+    write(&topic.join("crates/other/other.napl"), polite);
+    land(&topic, &scratch.0, "other", "pub fn other() {}\n");
+    let mine = closure_of(&topic);
+    service.upload("p-a", &bob, &mine.objects);
+    service.relay("p-a", &bob, &mine.decisions);
+    service.upload("p-a", &bob, &mine.records);
+    let theirs = head_of(&topic);
+    let create = json!({"expected": null, "next": theirs, "closure": [theirs], "decisions": [other_approval]});
+    service
+        .cas("p-a", &bob, "branches/topic", create)
+        .expect(200);
+
+    let (_, wave_approval) = approve(&workspace, "p-wave", "Say hello warmly. Wave.", CAROL);
+    service.upload("p-a", &carol, &closure_of(&workspace).decisions);
+    amend_base(&workspace, &scratch.0, "Say hello warmly. Wave.");
+    send(&workspace, &head, &[], &[&wave_approval]).expect(200);
+    head = head_of(&workspace);
+
+    copy_tree(
+        &topic.join(".napl/store/objects"),
+        &workspace.join(".napl/store/objects"),
+    );
+    let (code, out) = cli(&workspace, &["merge", "--repair-head", "--theirs", &theirs]);
+    assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));
+    let store = napl::disk::open(&workspace);
+    let merged = head_of(&workspace);
+    let states = |store: &napl::disk::Store, snapshot: &str| {
+        napl::objects::snapshot_states(store, snapshot).expect("states")
+    };
+    let slipped = states(&napl::disk::open(&unproposed), &head_of(&unproposed));
+    let mut table = states(&store, &merged);
+    table.extend(slipped);
+    let event = napl::objects::snapshot_event(&store, &merged).expect("event");
+    let lineage = napl::objects::lineage_over(&store, &[&head, &theirs]).expect("lineage");
+    let mut body = napl::objects::snapshot_json(&event, &table, &lineage);
+    body["parents"] = json!([head, theirs]);
+    let slipped = frame(ObjectKind::Snapshot, &body);
+    service.upload("p-a", &bob, &closure_of(&workspace).objects);
+    service.upload("p-a", &bob, std::slice::from_ref(&slipped));
+    let sneak = json!({"expected": head, "next": slipped.0, "closure": [slipped.0]});
+    assert_eq!(
+        reason(service.cas("p-a", &bob, "branches/main", sneak)),
+        "merge-differs"
+    );
+    send(&workspace, &head, &[], &[]).expect(200);
+}
+
 fn local_q(workspace: &Path, expr: &str) -> Vec<u8> {
-    let (code, out) = cli(workspace, &["q", expr]);
+    let (code, out) = cli(workspace, &["q", "--shareable", expr]);
     assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));
     out
 }
@@ -1169,15 +860,12 @@ fn erasure_leaves_tombstones_only_and_gc_drops_unreachable_objects() {
             json!({"role": "owner"}),
         )
         .expect(200);
-    let policy = json!({"policy": {"v": 1, "review": {"approvers": ["author", format!("principal:{BOB}")]}}});
-    service
-        .put_json("/v1/p/p-a/policy", &bob, policy)
-        .expect(200);
     let grant = service
         .post("/v1/p/p-a/tokens", Some(&bob), json!({"role": "ci"}))
         .expect(200)
         .json();
-    assert!(grant["token"].is_string());
+    let grant = grant["token"].as_str().expect("a grant").to_string();
+    service.get("/v1/p/p-a/refs", Some(&grant)).expect(200);
 
     let (objects, first) = gen_snapshot("one", &[]);
     service.upload("p-a", &bob, &objects);
@@ -1193,6 +881,10 @@ fn erasure_leaves_tombstones_only_and_gc_drops_unreachable_objects() {
     let body =
         json!({"expected": null, "next": first.0, "closure": [first.0], "decisions": [approval.0]});
     service.cas("p-a", &bob, "branches/main", body).expect(200);
+    let policy = json!({"policy": {"v": 1, "review": {"approvers": ["author", format!("principal:{BOB}")]}}});
+    service
+        .put_json("/v1/p/p-a/policy", &bob, policy)
+        .expect(200);
     assert_eq!(service.admin_rows("select 1 from prompt_refs").len(), 1);
     service.admin_rows("update prompt_refs set created_at = now() - interval '2 days'");
     let (ok, message) = operator(&service.infra, &["gc"]);
@@ -1225,6 +917,9 @@ fn erasure_leaves_tombstones_only_and_gc_drops_unreachable_objects() {
         .refused(401, "unauthenticated");
     service
         .get("/v1/p/p-a/refs", Some(&bob))
+        .refused(401, "unauthenticated");
+    service
+        .get("/v1/p/p-a/refs", Some(&grant))
         .refused(401, "unauthenticated");
     let refresh = bob_session["refreshToken"].as_str().expect("refresh");
     service

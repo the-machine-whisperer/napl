@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde_json::{json, Map, Value};
 
 use crate::auth::{login, open_session, Session};
-use crate::config::{config_dir, normalize_server};
+use crate::config::{config_dir, data_dir, normalize_server};
 use crate::credentials::{file_store, CredentialStore, FileStore};
 use crate::filter::Filter;
 use crate::http::new_http;
@@ -119,7 +119,9 @@ fn parse(argv: &[String]) -> Result<Args> {
 }
 
 fn workspace(args: &Args, env: &Env) -> Result<Workspace> {
-    find_workspace(&env.cwd, args.get("workspace"))
+    let found = find_workspace(&env.cwd, args.get("workspace"))?;
+    let data = data_dir(&env.vars, &found.root);
+    Ok(Workspace { data, ..found })
 }
 
 fn store(env: &Env) -> Result<FileStore> {

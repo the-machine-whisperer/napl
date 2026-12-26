@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 
-pub const REFUSAL_CODES: [&str; 8] = [
+pub const REFUSAL_CODES: [&str; 9] = [
     "usage",
     "reference-unresolvable",
     "sentence-not-found",
@@ -9,6 +9,7 @@ pub const REFUSAL_CODES: [&str; 8] = [
     "attribution-out-of-cover",
     "prompt-invalid",
     "io-error",
+    "unsupported-version",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
