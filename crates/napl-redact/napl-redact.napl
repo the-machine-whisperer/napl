@@ -155,7 +155,7 @@ expect: { classes: [secret, email, home-path], second_pass_changes: nothing }
 :::
 
 ::: test
-name: the deny list, home and user of the config are scrubbed as whole tokens
+name: "the deny list, home and user of the config are scrubbed as whole tokens"
 given: { config: { deny: [acme], home: "/srv/people/jodoe", user: jodoe }, text: "/srv/people/jodoe/x, JoDoe, acme-corp, acmeville" }
 expect: { classes: [home-path, username, deny], untouched: [acmeville] }
 :::
