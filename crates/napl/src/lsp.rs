@@ -86,15 +86,15 @@ fn answer<R: BufRead, W: Write>(reader: &mut R, writer: &mut W, presence: Option
                         for uri in open {
                             publish_uri(writer, &docs, &mut shown, &uri, true);
                         }
-                        if refresh_lenses {
-                            requests += 1;
-                            write_message(
-                                writer,
-                                &json!({"id": format!("napl-{requests}"), "jsonrpc": "2.0", "method": "workspace/codeLens/refresh"}),
-                            );
-                        }
                     }
                     Err((code, detail)) => refuse(writer, id, code, &detail),
+                }
+                if refresh_lenses {
+                    requests += 1;
+                    write_message(
+                        writer,
+                        &json!({"id": format!("napl-{requests}"), "jsonrpc": "2.0", "method": "workspace/codeLens/refresh"}),
+                    );
                 }
             }
             "textDocument/hover" => respond(writer, id, hover(&docs, &message)),

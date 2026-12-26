@@ -5,21 +5,25 @@
 //!
 //! Everything here but the approval reads. The approval goes through the one
 //! decision surface every editor shares, which runs every presence bar that
-//! applies to it and refuses in its own words.
+//! applies to it and refuses in its own words. It carries the fingerprint of
+//! what its lens showed, so only that can be approved.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use napl_store::store_hash::ObjectKind;
+use napl_store::store_merge::{atoms_of, sentences_of};
 use serde_json::{json, Value};
 
+use crate::amend::Rebase;
 use crate::digest::inline;
 use crate::disk::{self, Store};
 use crate::objects::event_transition;
 use crate::porcelain::causal_order;
-use crate::proposals::{self, APPROVED, CONFLICT, PROPOSED};
-use crate::review::{surfaces, Probe};
+use crate::proposals::{self, Proposal, APPROVED, CONFLICT, PROPOSED};
+use crate::review::{self, surfaces, Probe};
 use crate::store_view::{get_blob, get_json, ObjectSource};
+use crate::textdiff::{diff_lines, Edit};
 use crate::{drift, kinds, records, verdicts};
 
 /// The editor command that approves a proposal.
@@ -304,8 +308,58 @@ fn lens(command: &str, title: String, arguments: Vec<Value>) -> Value {
     })
 }
 
+fn document_sentences(text: &str) -> Vec<String> {
+    atoms_of(text)
+        .iter()
+        .flat_map(|atom| sentences_of(&atom.text))
+        .map(|sentence| sentence.split_whitespace().collect::<Vec<&str>>().join(" "))
+        .filter(|sentence| !sentence.is_empty())
+        .collect()
+}
+
+/// The sentences added, changed and removed between two texts of a prompt. A
+/// sentence that took the place of another is a change of it.
+fn sentence_changes(before: &str, after: &str) -> Value {
+    let (before, after) = (document_sentences(before), document_sentences(after));
+    let (mut added, mut changed, mut removed) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut gone, mut came): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
+    let edits = diff_lines(&before, &after);
+    for edit in edits.iter().map(Some).chain([None]) {
+        match edit {
+            Some(Edit::Delete(at)) => gone.push(&before[*at]),
+            Some(Edit::Insert(at)) => came.push(&after[*at]),
+            Some(Edit::Keep(..)) | None => {
+                let paired = gone.len().min(came.len());
+                changed.extend(gone.iter().zip(&came).map(|(from, to)| {
+                    json!({"from": surfaces::legible(from), "to": surfaces::legible(to)})
+                }));
+                removed.extend(gone.drain(..).skip(paired).map(surfaces::legible));
+                added.extend(came.drain(..).skip(paired).map(surfaces::legible));
+            }
+        }
+    }
+    json!({"added": added, "changed": changed, "removed": removed})
+}
+
+/// What an approve command carries: what a client shows before approving, and
+/// the fingerprint it sends back.
+fn approval_arguments(proposal: &Proposal, uri: &str, shown: String) -> Value {
+    let (before, after) = match (&proposal.current, &proposal.rebase) {
+        (Some(current), Rebase::Clean { text, .. }) if text != current => (current, text),
+        _ => (&proposal.base, &proposal.result),
+    };
+    let mut arguments = sentence_changes(before, after);
+    arguments["module"] = json!(surfaces::legible(&proposal.module));
+    arguments["note"] = json!(proposal.reason.as_deref().map(surfaces::legible));
+    arguments["proposal"] = json!(proposal.id);
+    arguments["rationale"] = json!(surfaces::legible(&proposal.summary()));
+    arguments["shown"] = json!(shown);
+    arguments["uri"] = json!(uri);
+    arguments
+}
+
 /// One lens per open proposal of a module, at the head of its prompt. A
-/// proposal waiting for a person carries the approval command.
+/// proposal waiting for this person carries the approval command.
 pub fn proposal_lenses(workspace: &Path, module: &str, uri: &str) -> Vec<Value> {
     proposals::load(workspace, Some(module))
         .unwrap_or_default()
@@ -313,14 +367,21 @@ pub fn proposal_lenses(workspace: &Path, module: &str, uri: &str) -> Vec<Value> 
         .filter_map(|proposal| {
             let id = &proposal.id;
             match proposal.state {
-                PROPOSED => {
-                    let summary = inline(&proposal.summary(), TITLE_CHARS);
-                    Some(lens(
+                PROPOSED => Some(match surfaces::shown_as(workspace, proposal) {
+                    Some(shown) => lens(
                         APPROVE_COMMAND,
-                        format!("Approve proposal {id}: {summary}"),
-                        vec![json!({"proposal": id, "summary": summary, "uri": uri})],
-                    ))
-                }
+                        format!(
+                            "Approve proposal {id}: {}",
+                            inline(&proposal.summary(), TITLE_CHARS)
+                        ),
+                        vec![approval_arguments(proposal, uri, shown)],
+                    ),
+                    None => lens(
+                        "",
+                        format!("Proposal {id} has your approval and waits for another approver"),
+                        Vec::new(),
+                    ),
+                }),
                 APPROVED => Some(lens(
                     "",
                     format!("Proposal {id} is approved and waits for its code"),
@@ -342,9 +403,9 @@ pub fn approval_uri(params: &Value) -> Option<&str> {
     params["arguments"][0]["uri"].as_str()
 }
 
-/// Approve the proposal an editor command names, through the shared decision
-/// surface, which probes this process unless a presence is given. A refusal is
-/// returned as a protocol error code and its detail.
+/// Approve the proposal an editor command names, as its lens showed it, through
+/// the shared decision surface, which probes this process unless a presence is
+/// given. A refusal is returned as a protocol error code and its detail.
 pub fn approve(
     workspace: Option<&Path>,
     params: &Value,
@@ -364,17 +425,24 @@ pub fn approve(
             format!("{APPROVE_COMMAND} takes a proposal id and a document inside a workspace"),
         ));
     };
-    let decided = match presence {
-        None => surfaces::decide(workspace, proposal, true, SURFACE),
-        Some(probe) => surfaces::decide_shown(
-            workspace,
-            proposal,
-            None,
-            true,
-            SURFACE,
-            probe.clone(),
-            None,
-        ),
+    let Some(shown) = params["arguments"][0]["shown"].as_str() else {
+        return Err((
+            REQUEST_FAILED,
+            "review-refused (not-shown): the approval does not say what was shown; use the approve lens"
+                .to_string(),
+        ));
     };
+    let presence = presence
+        .cloned()
+        .unwrap_or_else(|| review::probe(workspace));
+    let decided = surfaces::decide_shown(
+        workspace,
+        proposal,
+        Some(shown),
+        true,
+        SURFACE,
+        presence,
+        None,
+    );
     decided.map_err(|refused| (REQUEST_FAILED, refused.detail))
 }

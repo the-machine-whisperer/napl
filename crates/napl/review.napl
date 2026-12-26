@@ -189,8 +189,10 @@ in conflict can only be rejected.
 module, the rationale, the linked prompts and the sentences removed and
 added, with control and text-reordering characters replaced, and a
 fingerprint of the proposal as shown. A decision made against an offer
-whose proposal or module changed since is refused. A proposal too long
-to show whole is offered to no one on these surfaces.
+whose proposal, rationale or module changed since is refused. A proposal
+too long to show whole is offered to no one through `offer`. The editor
+lens takes the same fingerprint from `surfaces::shown_as`, with no such
+bound, because its client can open a long diff as a document.
 
 A harness that launches the server is a harness ancestor and sets its
 markers, so inside Claude Code, Codex or another listed harness these

@@ -243,6 +243,18 @@ fn pending_body(sources: &[crate::source::SourceModule], module: &str) -> String
 /// line a new file needs in a shared entry file is read from the tool rather than
 /// composed by hand.
 pub fn module_plan(workspace: &Path, target_name: &str, module: &str) -> Result<Value> {
+    let mut report = planned(workspace, target_name, module)?;
+    let waiting: Vec<Value> = crate::verdicts::awaiting_direction(workspace)?
+        .into_iter()
+        .filter(|one| one["module"].as_str() == Some(module))
+        .collect();
+    if !waiting.is_empty() {
+        report["awaitingDirection"] = Value::Array(waiting);
+    }
+    Ok(report)
+}
+
+fn planned(workspace: &Path, target_name: &str, module: &str) -> Result<Value> {
     let sources = discover_sources(workspace)?;
     let target = builtin_target(target_name)?;
     let source = sources.iter().find(|s| s.module == module).ok_or_else(|| {

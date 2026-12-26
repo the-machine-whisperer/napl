@@ -1734,7 +1734,9 @@ so in one payload. `napl status --module <name>` answers with the
 module's live state beside its plan, tracked or pending, drift, stale
 reference count, attribution status, in the same payload as the owned
 globs and wave position, so the command named status never answers
-with a plan alone; and the payload carries the derived entry-file
+with a plan alone; its standing drift verdicts that await a direction are
+listed as `awaitingDirection`, as whole-workspace status lists every
+module's; and the payload carries the derived entry-file
 projection, path and exact content, so the line a new file needs in a
 shared entry file is read from the tool, never composed by hand.
 Every projection path the plan mentions is labeled what it is,
@@ -2155,12 +2157,23 @@ sentence, its place in the prompt, and why the module says it, the
 rationale and decisions of the latest landed proposal that wrote it.
 
 Each open proposal of a module carries a code lens at the head of its
-prompt. A proposal waiting for a person carries the `napl.approve`
+prompt. A proposal waiting for this person carries the `napl.approve`
 command, which the server advertises and which approves through the one
-editor decision surface, with every presence bar that applies to it; a
-refusal is returned as the command's error, and after an approval the
-open documents are published again and the lenses refreshed. The server
-approves nothing on its own. The presence the surface judges is probed
+editor decision surface, with every presence bar that applies to it. The
+command's argument is what a client shows before approving, the module,
+the rationale, a note when the module moved, and the sentences `added`,
+`changed` (each `from` and `to`, a sentence that took the place of
+another) and `removed`, with control and text-reordering characters
+replaced, beside `shown`, the fingerprint of the proposal as offered. An
+approval without `shown`, or whose `shown` no longer matches, is refused
+with the reason, so nothing is approved that differs from what was shown.
+A refusal is returned as the command's error, after an approval the open
+documents are published again, and the lenses are refreshed after either.
+The server approves nothing on its own. The VS Code extension shows that
+argument in a modal before it sends the command, with approving never the
+default button; a diff too long for a modal opens first as a read-only
+document, and the question waits beside it. A command whose argument it
+cannot show whole is not sent. The presence the surface judges is probed
 from the server's own process; only `serve_with_presence`, the in-process
 entry tests use, takes it as given.
 
