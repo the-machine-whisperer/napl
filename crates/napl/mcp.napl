@@ -1,26 +1,31 @@
 ---
 module: mcp
-deps: [napl]
+deps: [napl, drift, digest, kinds, interop, verdicts]
 targets: [rust]
 ---
 # mcp: the MCP server and amendment engine
 
 This module owns two directories of the napl crate: `src/mcp/`, the
-`napl mcp` server (C-06) exposing exactly two tools, `napl_state` and
-`napl_propose`, and `src/amend/`, the amendment engine (C-04) that
-turns amendment ops into canonical atom and sentence ops with the
+`napl mcp` server (C-06), and `src/amend/`, the amendment engine (C-04)
+that turns amendment ops into canonical atom and sentence ops with the
 store's `store_blocks` and `store_diff` and validates them against the
-module as it stands. A scripted client or a live harness drives it over
-stdio. It is not the frozen I-01 or I-06 interface, and nothing here
-approves, lands, syncs or captures prompts.
+module as it stands. The server exposes the I-01 tools `napl_state`,
+`napl_context`, `napl_propose`, `napl_check`, `napl_drift_bundle`,
+`napl_drift_verdict` and `napl_note_decision`, the I-02 resources and the
+`napl-reconcile` prompt. No tool approves, rejects, chooses a drift
+direction or resolves a conflict: a person does, in `napl review` or,
+where the client supports it and no presence check refuses, through an
+elicitation the server raises. The server calls no model, spawns no
+process and never syncs or captures prompts.
 
 Use the public API of the napl module and of the napl-store crate: the
 workspace discovery, the prompt reader `parse_source`, the canonical
 JSON writer, the command table types, `store_blocks::segment`,
 `store_diff::diff_prompt` and `hash::content_hash`, and of the modules
-that own the event store's links, the proposals, the drift report, the
-module kinds, the digest and `scrub`. Do not reimplement their types or
-logic.
+that own the event store's links, the proposals, the review surfaces and
+decisions, the drift report, the module kinds, the digest, the AGENTS.md
+state block, the verdicts and `scrub`. Do not reimplement their types
+or logic.
 
 ## Registration
 
@@ -33,6 +38,10 @@ extends the registry from `mcp`'s command table, which holds the one
 `napl mcp [--workspace <path>]` resolves the workspace from the flag,
 or else from the nearest ancestor of the current directory holding a
 `.napl` directory, and serves until standard input ends, then exits 0.
+When it served at least one tool call and no hook event arrived while it
+ran, counting the ten minutes before it started so that a restarted or
+per-call server invents nothing, it records a `no-hook-events` capture
+gap before it exits.
 A missing workspace does not stop the server: every tool call then
 answers with an `io-error` refusal. When input ends after the server
 answered at least one tool call for a workspace, and no hook event arrived
@@ -49,19 +58,26 @@ per request. A request whose `_meta` names a protocol version other than
 `2026-07-28`: any version but `2026-07-28` answers -32022 with the
 supported and requested versions, and a request without
 `io.modelcontextprotocol/clientCapabilities` answers -32602. Its methods
-are `server/discover`, `tools/list` and `tools/call`; each result carries
-`resultType` `complete` and the server identity in `_meta`, and the first
-two carry `ttlMs` and `cacheScope`. Every other request follows the
+are `server/discover`, `tools/list`, `tools/call`, `resources/list`,
+`resources/templates/list`, `resources/read`, `prompts/list` and
+`prompts/get`; each result carries `resultType` `complete`, or
+`input_required` for an approval, and the server identity in `_meta`,
+and the discovery, list and read results carry `ttlMs` and `cacheScope`,
+zero for what changes with the workspace. Every other request follows the
 `2025-11-25` rules below, and `server/discover` without `_meta` answers
 -32602.
 
 - `initialize` answers `2025-11-25`, the only handshake revision,
-  declaring the tools capability without list-change notifications, naming
-  the server and carrying short instructions for the agent.
-- `notifications/initialized` marks the session initialized; no
+  declaring the tools, resources and prompts capabilities without
+  list-change notifications or subscriptions, naming the server and
+  carrying short instructions for the agent. It remembers whether the
+  client declared form elicitation.
+- `notifications/initialized` marks the session initialized and
+  `notifications/cancelled` drops an approval waiting on that call; no
   notification is ever answered.
-- `ping` answers an empty object; `tools/list` answers the two tool
-  definitions; `tools/call` runs a tool.
+- `ping` answers an empty object; `tools/list` answers the seven tool
+  definitions; `tools/call` runs a tool; the resource and prompt methods
+  serve what is described below.
 - A line that is not JSON, or not valid UTF-8, answers error -32700 with
   a null id and the session goes on with the next line. A batch, a
   message without `"jsonrpc": "2.0"` and a message that is neither a
@@ -69,7 +85,8 @@ two carry `ttlMs` and `cacheScope`. Every other request follows the
   (no result and no error) answers -32600, with the message's id or a
   null one. An unknown method answers -32601, and an unknown tool or a
   missing tool name or non-object arguments -32602. A client reply, a
-  message with a result or an error and no method, is ignored.
+  message with a result or an error and no method, answers an approval the
+  server asked for and is otherwise ignored.
 
 ## The tools and their schemas
 
@@ -78,8 +95,9 @@ Each tool definition carries a name, a title, a description, an
 A tool result carries `structuredContent`, a single text content block
 holding the same value as canonical JSON, and `isError`, true exactly
 when the tool refused. The refusal object is `{code, where, hint}` and
-its code schema enumerates the closed refusal vocabulary below.
-`napl_state`'s output schema admits either the state or `{refusal}`.
+its code schema enumerates the closed refusal vocabulary below. Every
+output schema but `napl_propose`'s admits either the answer or
+`{refusal}`, and every tool refuses a key it does not take with `usage`.
 
 ## napl_state
 
@@ -107,10 +125,15 @@ empty and `proposalsRefused` says why.
 as `{promptEventId, preview, at, editedPaths}`; `captureGaps` lists the
 newest 50 capture gaps; `omitted` counts what was left out and is present
 only then. `drift` counts the findings of the drift report at levels `d0`
-and `d1`, null when the report cannot be made, and `d2Open` is null
-because this server records no judged verdicts. A prompt that does not
-parse refuses with `prompt-invalid`; an unreadable workspace or event
-store with `io-error`.
+and `d1`, null when the report cannot be made, and `d2Open`, the number
+of standing verdicts awaiting a direction, null when they cannot be read.
+A prompt that does not parse refuses with `prompt-invalid`; an unreadable
+workspace or event store with `io-error`.
+
+A state longer than 40,000 bytes of canonical JSON drops every sentence
+list, keeps the counts, names a `resourceLink`, the module when only one
+lost its sentences and `napl://state/digest` otherwise, and adds a
+`resource_link` content block for up to 20 of the modules.
 
 ## napl_propose
 
@@ -189,6 +212,97 @@ event id), rationale, resolves, and `result` with the amended prompt
 text and its hash. Its id is `p-` and the first 16 hex digits of the
 SHA-256 of the canonical JSON of that object, so an identical request
 drafts the identical proposal.
+
+## napl_context
+
+It takes `{refs}`, 1 to 20 references, each a module name, `module#anchor`,
+`module#anchor/<16 hex>` with its `~n`, or `path:lines`, and answers
+`{blocks: [{ref, text, source: {module, kind}}]}`, one block per distinct
+reference. A module's text is its prompt without frontmatter, a section's
+its heading and everything under it, a sentence's its words; `path:lines`
+answers each sentence claiming any of those lines of a covered file. Every
+text is wrapped in `napl-data` tags with every `<` escaped, so it reads
+as data. Texts are cut at 40,000 characters together. An unknown module or
+section, or a path no module covers, refuses with
+`reference-unresolvable`, and an unknown sentence with
+`sentence-not-found`.
+
+## napl_check
+
+It takes `{scope?, levels?}`, levels among `d0` and `d1`, and answers the
+I-08 report `{head, findings}` narrowed to the scope, with `verdicts`, the
+standing verdicts that are not `consistent`, each `{sentence, module,
+verdict, judge, direction}` with a null direction while it waits.
+
+## napl_drift_bundle and napl_drift_verdict
+
+`napl_drift_bundle` takes `{findingIds?, scope?}` and answers `{bundleId,
+items: [{sentenceRef, sentenceText, codeRanges: [{path, lines, text}]}],
+omitted?}`, the code read from the working tree and returned to the local
+client only. With no finding ids it holds every sentence some code
+claims; with them, the sentences the findings name. A bundle holds at most
+40 items and 60,000 characters, each range at most 4,000, and `omitted`
+counts the rest. The id is a hash of the sentences and code it holds, and
+the server keeps each item's hashes, never its text, in the local data
+directory. An unknown finding id refuses with `reference-unresolvable`.
+
+`napl_drift_verdict` takes `{bundleId, verdicts: [{sentenceRef, verdict,
+evidence}], judge: {harness, model?}}` and answers `{recorded,
+awaitingDirection}`. A bundle or sentence it does not know refuses with
+`reference-unresolvable`, a sentence or code that changed since the
+bundle with `op-not-applicable`, and a bad verdict, an empty or
+over-long evidence, a sentence judged twice or a bad judge with `usage`,
+all before anything is written. The evidence passes redaction, and the
+`verdicts` module records each verdict. The server judges nothing.
+
+## napl_note_decision
+
+It takes `{kind: "question", question, answerPromptEventId, summary}` and
+answers `{decisionId}`. The prompt event must be one this workspace
+captured. It records a `decision` with subject `{kind: "question", id}`,
+outcome `answered`, surface `tty`, where the person answered, and the
+redacted question and summary as its note; the same question and event
+answer the same id. Any other kind refuses with `usage`, so it can record
+neither an approval nor a drift direction.
+
+## Resources and the reconcile prompt
+
+The resources are `napl://state/digest` (the session digest),
+`napl://drift/latest` (the `napl_check` answer for everything),
+`napl://agents-block`, `napl://module/{name}` for each module (sections,
+sentences and ids) and `napl://proposal/{id}` for each open proposal,
+whose template any proposal id answers. Spec text in them is wrapped in
+`napl-data` tags as above. A URI naming nothing answers -32002 on
+`2025-11-25` and -32602 on `2026-07-28`, with the URI in `data`.
+
+The prompt `napl-reconcile` takes no argument and asks the agent to
+record every open prompt event with `napl_propose`, listing the newest 20
+and, as data, the standing verdicts whose direction a person chose as
+`update-spec` or `update-code`.
+
+## Approval by elicitation
+
+When `napl_propose` leaves a proposal waiting for a person, the client
+declared form elicitation and every presence check of the `elicitation`
+surface of the `review` module passes, the server asks the person:
+`mode: form`, the message `surfaces::offer` builds, and none for a
+proposal too long to show whole or one this principal already approved,
+and a required
+`decision` among `later`, `reject` and `approve`, in that order so an
+automatic first choice approves nothing. On `2025-11-25` it sends
+`elicitation/create` and answers the tool call when the reply arrives; on
+`2026-07-28` it answers `input_required` with the request under the key
+`approval` and an opaque `requestState` naming the call it holds, and the
+retried call, with the same name and arguments, carries the answer. A
+state that is unknown, used or for other arguments answers -32602.
+
+Only an accepted `approve` approves and only an accepted `reject`
+rejects, both through `review::surfaces`, which checks the presence bars
+again and refuses a proposal changed since it was shown; anything else
+leaves it waiting. When a check refuses, the hint says which and that a
+person approves in `napl review`. A harness that runs the server marks
+its environment and is its ancestor, so inside Claude Code or Codex
+elicitation is never offered; that is the specified outcome.
 
 ## The local draft area
 
@@ -357,3 +471,15 @@ protocol (`sentence-not-found`, `op-not-applicable`, `anchor-collision`,
 `attribution-out-of-cover`). The fifth new code, `proposal-mismatch`,
 belongs to landing, which is `napl commit`'s job and not this server's,
 so this server never produces it.
+
+::: test
+name: a whole drift round waits for a person and expires when either side changes
+given: { verdict: code-deviates, then: [napl_review_update_spec, edit_code, edit_sentence] }
+expect: { d2_open: [1, 0, 0], tool_that_chose: none }
+:::
+
+::: test
+name: "a person approves through the client, and a harness is never asked"
+given: { client: elicitation, environment: [clean, "CLAUDECODE=1"] }
+expect: { clean: landed, marked: waits_with_reason }
+:::

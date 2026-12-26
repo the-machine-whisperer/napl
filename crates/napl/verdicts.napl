@@ -1,0 +1,100 @@
+---
+module: verdicts
+deps: [napl, kinds, reanchor, napl_store]
+targets: [rust]
+---
+# verdicts: what a judge said about code and sentences, and whether it still holds
+
+This module owns `src/verdicts.rs`, the D2 half of C-09. napl never
+judges. An external judge, the developer's agent, says whether the code a
+sentence claims still answers it, and this module records that verdict,
+decides from the bytes whether it still holds, and keeps the direction a
+person chose. It calls no model, spawns no process, reads no clock and
+builds no decision of its own: the caller passes the decision it built.
+
+Use the public API of the napl module, of the `kinds` and `reanchor`
+modules and of the napl-store crate: the sentences and the claims of a
+module, the line-map follow, the committed module states and trees, the
+object envelope, the store's locks and its crash-safe file replacement.
+Do not reimplement their types or logic.
+
+## Registration
+
+The registry projection `src/lib.rs` declares `verdicts`. The module adds
+no command.
+
+## A sentence and its code
+
+`sentences(workspace, only)` lists every sentence of the named modules,
+or of all of them: its durable reference `module#anchor/hash`, its text,
+the content hash of the sentence, and the code that answers it now as
+`{path, first, last, text}` ranges read from the working tree.
+
+For an anchored module the ranges are the live claims of its committed
+state, followed to the files as they stand. For a generated module they
+are the attribution entries of each committed target state whose prompt
+lines hold the sentence, followed from the committed bytes to the working
+files by line map; a whole-prompt entry holds every sentence and a
+whole-file entry every line of its file. A spec module has no code. A
+claim no fingerprint carried gives no range.
+
+## What is recorded
+
+A verdict is the object `{v: 1, sentence, verdict, judge: {harness,
+model?}, specHash, detail}`, where `verdict` is `consistent`,
+`code-deviates`, `spec-outdated` or `unclear`, `specHash` is the content
+hash of the sentence and `detail` names a `verdict-detail` object
+`{bundleHash, evidence, codeFingerprint}`. The code fingerprint covers
+the sorted content hashes of the claimed lines and neither paths nor line
+numbers, so lines that only move keep it.
+
+The ref file `.napl/store/verdicts/<key>`, where `<key>` is the first 32
+hex digits of the SHA-256 of the sentence reference, lists object names
+one per line, oldest first. The last verdict it lists is the current one,
+and a listed decision whose subject is that verdict gives its direction.
+Older names stay listed. A question a person answered keeps the name of
+its one decision in `.napl/store/questions/<id>`, and recording it again
+returns that name. `napl gc` and the repack that follows every commit
+keep every name both directories list, and `napl fsck` reports a missing
+one. Every writer holds the publication lock and a lock named `verdicts`.
+
+## Standing and expiry
+
+A verdict stands while its sentence reference resolves, its spec hash is
+the sentence's and its code fingerprint is the claimed code's. Otherwise
+it has expired: it is listed by no one, and it stands again if the old
+bytes come back. A verdict whose detail this machine does not hold has
+expired too.
+
+`awaiting_direction(workspace)` lists the standing verdicts that are not
+`consistent` and have no direction, each `{sentence, verdict, module,
+judge}`. A verdict that repeats a directed one, the same sentence,
+verdict, spec hash and code fingerprint, records nothing, so a direction
+is not reopened by asking the judge again; a different verdict replaces
+it and waits.
+
+## Direction
+
+A direction is `update-spec`, `update-code` or `accept-divergence`, a
+`decision` whose subject is `{kind: "verdict", id}` with the verdict
+object's name, which only a person records, through `napl review`. A
+direction for a verdict that another has replaced since it was read is
+refused.
+
+::: test
+name: "a verdict expires when the code or the sentence changes, and stands again with the old bytes"
+given: { verdict: code-deviates, edits: [code, code_restored, sentence] }
+expect: { awaiting_after_each: [0, 1, 0] }
+:::
+
+::: test
+name: a directed verdict repeated on the same bytes is not reopened
+given: { direction: update-spec, then: [same_verdict, other_verdict] }
+expect: { awaiting_after_each: [0, 1] }
+:::
+
+::: test
+name: gc keeps the verdict records
+given: { recorded_verdict: true, then: [gc_apply] }
+expect: { fsck_healthy: true, awaiting: 1 }
+:::

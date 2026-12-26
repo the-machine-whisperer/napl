@@ -6,6 +6,7 @@ mod presence;
 mod queue;
 mod spec_sync;
 mod unattributed;
+pub mod surfaces;
 
 use serde_json::{json, Value};
 

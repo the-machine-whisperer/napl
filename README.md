@@ -138,7 +138,7 @@ build registers exactly these:
 | `napl p`           | the short spelling of `prompt`                                                                     |
 | `napl cost`        | price an explicit receipt set under a pinned pricing table                                         |
 | `napl hook`        | append one harness event to the local prompt event store and always allow                          |
-| `napl mcp`         | serve the `napl_state` and `napl_propose` tools over MCP on stdio                                  |
+| `napl mcp`         | serve the napl tools, resources and reconcile prompt over MCP on stdio                             |
 | `napl review`      | decide open proposals and policy changes at a terminal a person is using                           |
 | `napl spec-sync`   | check a branch against the policy of its base commit, never its own                                |
 | `napl ci`          | report a pull request's spec changes, approval state and drift, for a CI job                       |

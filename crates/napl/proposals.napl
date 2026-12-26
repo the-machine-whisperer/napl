@@ -1,6 +1,6 @@
 ---
 module: proposals
-deps: [napl, mcp]
+deps: [napl, mcp, verdicts]
 targets: [rust]
 ---
 # proposals: the life of an amendment from draft to landed
@@ -70,8 +70,9 @@ draft, an object or a ref. A prompt event this machine cannot look up is
 referenced by its id alone.
 
 `napl gc`, and the repack that follows every commit, keep every object a
-ref file, a provenance file or the policy record names, and `napl fsck`
-reports one that is missing as `missing-object` from that file.
+ref file, a provenance file, the policy record or a verdict or question
+record of the `verdicts` module names, and `napl fsck` reports one that
+is missing as `missing-object` from that file.
 
 ## States
 

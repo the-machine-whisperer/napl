@@ -9,19 +9,23 @@ use super::decisions::{
 };
 use super::policy::{failure_json, load_policy_file, policy_read, POLICY_FILE};
 use super::presence::{probe, refusal};
+use super::surfaces::{approve_proposal, reject_proposal};
 use super::{emit, refusal_body, REFUSED_EXIT};
 use crate::amend::{amend, AmendInput};
 use crate::cli::{resolve_workspace, CliResult};
-use crate::error::Result;
+use crate::error::{OutcomeCode, Result};
 use crate::event_store::clock;
-use crate::landing::annotate;
 use crate::principal::principal;
-use crate::proposals::{self, Proposal, APPROVED, CONFLICT, PROPOSED, REJECTED};
+use crate::proposals::{self, Proposal, CONFLICT, PROPOSED};
+use crate::verdicts::{self, Standing};
+
+const SHOWN_CODE_LINES: usize = 40;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
     Proposal(String),
     Policy(Subject),
+    Verdict(String),
 }
 
 enum Answer {
@@ -40,6 +44,10 @@ struct Desk<'a> {
 }
 
 pub fn pending_items(workspace: &Path, principal: &str) -> Result<Vec<Item>> {
+    listed(workspace, principal).map(|(items, _)| items)
+}
+
+fn listed(workspace: &Path, principal: &str) -> Result<(Vec<Item>, Option<String>)> {
     let mut items: Vec<Item> = proposals::load(workspace, None)?
         .iter()
         .filter(|proposal| waits_for(proposal, principal))
@@ -50,7 +58,19 @@ pub fn pending_items(workspace: &Path, principal: &str) -> Result<Vec<Item>> {
             .contains(principal)
     });
     items.extend(policy.map(Item::Policy));
-    Ok(items)
+    let unread = match verdicts::awaiting_direction(workspace) {
+        Ok(waiting) => {
+            items.extend(
+                waiting
+                    .iter()
+                    .filter_map(|one| one["sentence"].as_str())
+                    .map(|sentence| Item::Verdict(sentence.to_string())),
+            );
+            None
+        }
+        Err(err) => Some(err.detail),
+    };
+    Ok((items, unread))
 }
 
 fn waits_for(proposal: &Proposal, principal: &str) -> bool {
@@ -91,7 +111,7 @@ pub fn satisfied(effective: &Value, decisions: &[Value], kind: &str, id: &str) -
     u64::try_from(counted).is_ok_and(|have| have >= needed)
 }
 
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     text.chars()
         .map(|ch| if ch.is_control() { ' ' } else { ch })
         .filter(|ch| !matches!(ch, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}'))
@@ -239,30 +259,24 @@ impl Desk<'_> {
                     self.say("  a proposal in conflict cannot be approved; reject it, or have the agent propose again with resolves");
                 }
                 Answer::Approve => {
-                    if proposal.is_altered() {
-                        proposal = adopted(self.workspace, &proposal)?;
-                    }
-                    let decision = self.decision(&proposal, "approved", duration());
-                    let name = proposals::record(self.workspace, &proposal, Some(&decision))?;
-                    let approved = proposals::find(self.workspace, id)?.state == APPROVED;
-                    let entry = entry_for(&proposal, name, &decision, approved);
-                    return Ok(Some(if approved {
-                        annotate(entry, self.workspace, id)
-                    } else {
-                        entry
-                    }));
+                    return approve_proposal(
+                        self.workspace,
+                        self.principal,
+                        proposal,
+                        "tty",
+                        duration(),
+                    )
+                    .map(Some);
                 }
                 Answer::Reject => {
-                    let decision = self.decision(&proposal, "rejected", duration());
-                    let name = proposals::write_local_decision(self.workspace, &decision)?;
-                    proposals::settle(
+                    return reject_proposal(
                         self.workspace,
+                        self.principal,
                         &proposal,
-                        REJECTED,
-                        None,
-                        json!({"decision": decision}),
-                    )?;
-                    return Ok(Some(entry_for(&proposal, Some(name), &decision, false)));
+                        "tty",
+                        duration(),
+                    )
+                    .map(Some);
                 }
                 Answer::Edit => {
                     let decision = self.decision(&proposal, "edited", duration());
@@ -284,6 +298,76 @@ impl Desk<'_> {
             "tty",
             duration,
         )
+    }
+
+    fn show_verdict(&mut self, heading: &str, one: &Standing) {
+        self.say(&format!(
+            "{heading} drift verdict {} on {}",
+            plain(&one.verdict),
+            plain(&one.judged.sentence)
+        ));
+        let judge = ["harness", "model"]
+            .iter()
+            .filter_map(|key| one.judge[*key].as_str())
+            .collect::<Vec<&str>>()
+            .join(" ");
+        self.say(&format!("  judged by: {}", plain(&judge)));
+        self.say(&format!("  the sentence: {}", plain(&one.judged.text)));
+        self.say(&format!("  evidence: {}", plain(&one.evidence)));
+        for range in &one.judged.code {
+            self.say(&format!(
+                "  {}:{}-{}",
+                plain(&range.path),
+                range.first,
+                range.last
+            ));
+            for line in range.text.lines().take(SHOWN_CODE_LINES) {
+                self.say(&format!("    {}", plain(line)));
+            }
+        }
+    }
+
+    fn verdict(&mut self, heading: &str, sentence: &str) -> Result<Option<Value>> {
+        let Some(one) = verdicts::standing(self.workspace)?
+            .into_iter()
+            .find(|one| one.judged.sentence == sentence && one.is_awaiting())
+        else {
+            return Ok(None);
+        };
+        let shown_at = clock::now_millis();
+        self.show_verdict(heading, &one);
+        let Some(answer) = self.ask(
+            "update the spec (u), update the code (c), accept the divergence (a) or skip (s)?",
+        ) else {
+            return Ok(None);
+        };
+        let outcome = match answer.trim().to_ascii_lowercase().as_str() {
+            "u" | "update-spec" => "update-spec",
+            "c" | "update-code" => "update-code",
+            "a" | "accept-divergence" => "accept-divergence",
+            _ => return Ok(None),
+        };
+        let subject = Subject {
+            kind: "verdict",
+            id: one.object.clone(),
+        };
+        let duration = Some(clock::now_millis().saturating_sub(shown_at));
+        let decision = decision_json(&subject, outcome, self.principal, "tty", duration);
+        let name = match verdicts::direct(self.workspace, sentence, &one.object, &decision) {
+            Ok(name) => name,
+            Err(err) if err.code == OutcomeCode::WriteConflict => {
+                self.say(&format!("  {}; review it again", plain(&err.detail)));
+                return Ok(None);
+            }
+            Err(err) => return Err(err),
+        };
+        Ok(Some(json!({
+            "id": name,
+            "subject": decision["subject"],
+            "sentence": sentence,
+            "outcome": outcome,
+            "satisfied": true,
+        })))
     }
 
     fn policy(&mut self, heading: &str, subject: &Subject) -> Result<Option<Value>> {
@@ -327,42 +411,25 @@ impl Desk<'_> {
     }
 }
 
-fn adopted(workspace: &Path, proposal: &Proposal) -> Result<Proposal> {
-    let (Some(current), crate::amend::Rebase::Clean { text, .. }) =
-        (&proposal.current, &proposal.rebase)
-    else {
-        return Ok(proposal.clone());
-    };
-    let changes = json!({
-        "attribution": crate::landing::claims_on(proposal, text),
-        "result": {"hash": napl_store::hash::content_hash(text), "text": text},
-    });
-    proposals::revise(workspace, proposal, changes, current)
-}
-
-fn entry_for(proposal: &Proposal, name: Option<String>, decision: &Value, approved: bool) -> Value {
-    json!({
-        "id": name,
-        "proposal": proposal.id,
-        "subject": decision["subject"],
-        "outcome": decision["outcome"],
-        "satisfied": approved,
-    })
-}
-
 pub fn conduct(
     workspace: &Path,
     principal: &str,
     input: &mut dyn BufRead,
     screen: &mut dyn Write,
 ) -> Result<Value> {
-    let items = pending_items(workspace, principal)?;
+    let (items, unread) = listed(workspace, principal)?;
     let mut desk = Desk {
         workspace,
         principal,
         input,
         screen,
     };
+    if let Some(detail) = unread {
+        desk.say(&format!(
+            "drift verdicts could not be read: {}",
+            plain(&detail)
+        ));
+    }
     let mut decided: Vec<Value> = Vec::new();
     let mut skipped: Vec<Value> = Vec::new();
     for (index, item) in items.iter().enumerate() {
@@ -375,6 +442,10 @@ pub fn conduct(
             Item::Policy(subject) => (
                 desk.policy(&heading, subject)?,
                 json!({"kind": subject.kind, "id": subject.id}),
+            ),
+            Item::Verdict(sentence) => (
+                desk.verdict(&heading, sentence)?,
+                json!({"kind": "verdict", "id": sentence}),
             ),
         };
         match entry {
