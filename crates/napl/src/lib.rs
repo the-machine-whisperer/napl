@@ -61,6 +61,7 @@ pub mod serve;
 pub mod slice;
 pub mod source;
 pub mod staging;
+pub mod stats;
 pub mod store_view;
 pub mod surface;
 pub mod target;
@@ -92,5 +93,6 @@ pub fn registry() -> Vec<crate::cli::CommandSpec> {
     specs.extend_from_slice(crate::reanchor::commands());
     specs.extend_from_slice(crate::review::commands());
     specs.extend_from_slice(crate::serve::commands());
+    specs.extend_from_slice(crate::stats::commands());
     specs
 }

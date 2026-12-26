@@ -123,6 +123,7 @@ fn the_napl_crates_installed_lib_equals_its_derivation() {
             "reanchor".to_string(),
             "review".to_string(),
             "serve".to_string(),
+            "stats".to_string(),
         ],
     );
     let on_disk = std::fs::read(src.join("lib.rs")).unwrap();

@@ -110,6 +110,7 @@ build registers exactly these:
 | `napl check`       | report what would stop a prompt file from being added                                              |
 | `napl status`      | classify what needs doing, observationally and with zero mutation                                  |
 | `napl doctor`      | check the install, pin, harness hooks, store and event log, naming each fix                        |
+| `napl stats`       | count one week's napl activity for the project; nothing is sent anywhere                           |
 | `napl add`         | stage working-tree files, a module's whole owned tree, or an explicit candidate directory          |
 | `napl commit`      | install every staged record in wave order, or one named record, through the one guarded transaction |
 | `napl precommit`   | refuse a commit with an undecided policy change, an unanswered prompt or unstaged store objects    |
@@ -155,6 +156,10 @@ build registers exactly these:
 Usage capture is a separate build: compiled with the cargo feature `agent`, the binary gains one more verb that runs
 any agent session in front of `napl-usage-proxy`, a local proxy that records each call's token usage in
 `.napl/usage-proxy.jsonl` for `napl cost` to price. The default build spawns no process.
+
+`napl stats --export <YYYY-Www>` writes one JSON file of project-wide counts, with no prompt text, code, names or
+per-person figures. Nothing is sent anywhere. The consent text for sharing these files with the napl beta is not
+written yet, and a person must approve it before any partner is asked to export.
 
 ## The workspace on disk
 
