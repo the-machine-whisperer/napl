@@ -597,6 +597,9 @@ fn i13_the_binary_emits_an_intent_diff_of_that_shape() {
 fn telemetry_schema() -> Value {
     let count = json!({"type": "integer", "minimum": 0});
     let counts = json!({"type": "object", "additionalProperties": count});
+    let outcomes = ["captured", "amended", "no-spec-change", "transient", "deferred", "abandoned", "other"];
+    let members: serde_json::Map<String, Value> = outcomes.iter().map(|name| (name.to_string(), count.clone())).collect();
+    let per_harness = json!({"type": "object", "required": outcomes, "additionalProperties": false, "properties": members});
     let group = |member: &str, inner: Value| json!({"type": "object", "required": [member], "additionalProperties": false, "properties": {member: inner}});
     json!({
         "type": "object",
@@ -608,7 +611,7 @@ fn telemetry_schema() -> Value {
             "week": {"type": "string"},
             "napl": {"type": "string"},
             "proposals": {"type": "object", "required": ["byOutcome", "byAttempt"], "additionalProperties": false, "properties": {"byOutcome": counts, "byAttempt": counts}},
-            "dispositions": group("byHarness", counts.clone()),
+            "dispositions": group("byHarness", json!({"type": "object", "additionalProperties": per_harness})),
             "captureGaps": group("byType", counts.clone()),
             "decisions": {"type": "object", "required": ["byOutcome", "durationMsHistogram"], "additionalProperties": false, "properties": {
                 "byOutcome": counts,

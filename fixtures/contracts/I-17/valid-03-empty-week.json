@@ -10,7 +10,15 @@
     },
     "dispositions": {
       "byHarness": {
-        "claude-code": 5
+        "claude-code": {
+          "captured": 5,
+          "amended": 2,
+          "no-spec-change": 2,
+          "transient": 1,
+          "deferred": 0,
+          "abandoned": 0,
+          "other": 0
+        }
       }
     },
     "captureGaps": {
