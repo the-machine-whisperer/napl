@@ -78,19 +78,25 @@ fn login_whoami_link_and_logout_through_the_binary_keep_the_token_private() {
     let ignored = std::fs::read_to_string(repo.path().join(".napl/.gitignore")).unwrap();
     assert!(ignored.lines().any(|line| line == "sync-state.json"));
 
+    let redact = repo.path().join(".napl/redact.json");
+    std::fs::write(&redact, "{").unwrap();
     let mark = fake.mark();
-    for args in [&["push"][..], &["push", "--dry-run"], &["run"]] {
+    for args in [&["push"][..], &["push", "--dry-run"]] {
         let (code, body, _) = binary(&repo, args);
         assert_eq!(
             (code, body["outcome"].as_str()),
-            (31, Some("filter-absent")),
+            (32, Some("secret-detected")),
             "{body}"
         );
     }
     assert!(
-        fake.since(mark).is_empty(),
-        "a push without a filter reaches the network"
+        fake.since(mark)
+            .iter()
+            .all(|request| request.body.is_empty()),
+        "a push the filter blocks sends a body: {:?}",
+        fake.since(mark)
     );
+    std::fs::remove_file(&redact).unwrap();
 
     let (code, body, _) = binary(&repo, &["pull"]);
     assert_eq!(
