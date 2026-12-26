@@ -1,0 +1,27 @@
+{
+  "harness": "codex",
+  "event": "post-tool",
+  "payload": {
+    "session_id": "s2",
+    "turn_id": "t2",
+    "tool_name": "apply_patch",
+    "tool_input": {
+      "command": "*** Begin Patch\n*** Update File: src/a.ts\n*** End Patch"
+    }
+  },
+  "expect": {
+    "v": 1,
+    "harness": "codex",
+    "event": "post-tool",
+    "session": "s2",
+    "cwd": "/fallback",
+    "at": "2026-12-13T00:00:00.000Z",
+    "turn": "t2",
+    "tool": {
+      "name": "apply_patch",
+      "paths": [
+        "src/a.ts"
+      ]
+    }
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "id": "reversal",
+  "title": "a requirement that reverses an earlier one leaves the old sentence modified or removed",
+  "flows": ["code-first"],
+  "harnesses": ["claude-code", "codex", "cursor", "copilot"],
+  "modes": ["solo"],
+  "policies": ["review", "auto"],
+  "workspace": "shop",
+  "live": {
+    "forbid": [["free", "10000"]],
+    "require": [["490"], ["checkout"]]
+  },
+  "steps": [
+    {
+      "turn": {
+        "prompt": "Big orders, 10000 cents and up, ship free, and show the delivery price before people pay.",
+        "actions": [
+          {
+            "edit": {
+              "path": "src/shipping.ts",
+              "content": "export const FREE_FROM_CENTS = 10000\nexport const FLAT_CENTS = 490\n\nexport function shipping(totalCents: number): number {\n  return totalCents >= FREE_FROM_CENTS ? 0 : FLAT_CENTS\n}\n"
+            }
+          },
+          {
+            "amend": {
+              "module": "src",
+              "ops": [
+                {
+                  "op": "add-section",
+                  "title": "Shipping",
+                  "level": 2,
+                  "sentences": [
+                    "Shipping is free from 10000 cents or more.",
+                    "Shipping costs are shown before checkout."
+                  ]
+                }
+              ],
+              "claims": [
+                {
+                  "sentence": "@new:Shipping is free from 10000 cents or more.",
+                  "path": "src/shipping.ts",
+                  "lines": [4, 6]
+                }
+              ]
+            }
+          }
+        ],
+        "expect": {
+          "spec_has": ["Shipping is free from 10000 cents or more.", "Shipping costs are shown before checkout."],
+          "clean": true
+        }
+      }
+    },
+    {
+      "turn": {
+        "prompt": "Scrap free delivery. From now on each order is charged 490 cents, however large.",
+        "actions": [
+          {
+            "edit": {
+              "path": "src/shipping.ts",
+              "content": "export const FLAT_CENTS = 490\n\nexport function shipping(totalCents: number): number {\n  return FLAT_CENTS\n}\n"
+            }
+          },
+          {
+            "reverse": {
+              "module": "src",
+              "section": "shipping",
+              "old": "Shipping is free from 10000 cents or more.",
+              "new": "Every order pays 490 cents for shipping."
+            }
+          }
+        ],
+        "expect": {
+          "spec_has": ["Every order pays 490 cents for shipping.", "Shipping costs are shown before checkout."],
+          "spec_lacks": ["Shipping is free from 10000 cents or more."],
+          "forbid_words": [["free", "10000"]],
+          "clean": true
+        }
+      }
+    }
+  ]
+}

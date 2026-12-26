@@ -1,0 +1,13 @@
+{
+  "params": [
+    [
+      "expr",
+      "."
+    ],
+    [
+      "expr",
+      ".head"
+    ]
+  ],
+  "outcome": "usage"
+}

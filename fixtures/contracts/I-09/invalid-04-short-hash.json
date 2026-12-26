@@ -1,0 +1,17 @@
+{
+  "route": "cas",
+  "body": {
+    "v": 1,
+    "expected": null,
+    "next": "abc",
+    "closure": [
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ],
+    "promised": [
+      "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    ],
+    "decisions": [],
+    "reason": "push"
+  },
+  "outcome": "usage"
+}

@@ -1,0 +1,8 @@
+{
+  "ops": [
+    {
+      "op": "remove-section",
+      "section": "tax"
+    }
+  ]
+}

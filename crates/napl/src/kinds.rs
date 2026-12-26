@@ -1014,6 +1014,167 @@ fn attribution_record(
     })
 }
 
+/// One anchored or spec module's state where both sides of a merge landed it.
+pub(crate) struct Rejoined {
+    pub body: Value,
+    pub objects: Vec<PendingObject>,
+}
+
+type JoinedClaim = (String, String, Option<(u32, u32)>);
+
+fn joined_claims(body: &Value) -> BTreeSet<JoinedClaim> {
+    body["claims"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|claim| {
+            let lines = match &claim["lines"] {
+                Value::String(whole) if whole == "file" => None,
+                pair => Some(line_pair(pair)?),
+            };
+            Some((
+                claim["sentence"].as_str()?.to_string(),
+                claim["path"].as_str()?.to_string(),
+                lines,
+            ))
+        })
+        .collect()
+}
+
+fn three_way<'a>(
+    base: Option<&'a Value>,
+    ours: Option<&'a Value>,
+    theirs: Option<&'a Value>,
+) -> Option<Option<&'a Value>> {
+    if ours == theirs || theirs == base {
+        Some(ours)
+    } else if ours == base {
+        Some(theirs)
+    } else {
+        None
+    }
+}
+
+fn joined_entries<'a>(
+    sides: [&'a Value; 3],
+    member: &str,
+    keys: impl IntoIterator<Item = &'a String>,
+) -> std::result::Result<Map<String, Value>, String> {
+    let [base, ours, theirs] = sides;
+    let mut out = Map::new();
+    for key in keys {
+        let entry = three_way(
+            base[member].get(key),
+            ours[member].get(key),
+            theirs[member].get(key),
+        )
+        .ok_or_else(|| key.clone())?;
+        if let Some(entry) = entry {
+            out.insert(key.clone(), entry.clone());
+        }
+    }
+    Ok(out)
+}
+
+fn members_of<'a>(sides: [&'a Value; 3], member: &str) -> BTreeSet<&'a String> {
+    sides
+        .into_iter()
+        .filter_map(|side| side[member].as_object())
+        .flat_map(|map| map.keys())
+        .collect()
+}
+
+/// The join of the base, ours and theirs states of a module both sides landed,
+/// with `text` the merged prompt. A claim or covered file one side changed is
+/// taken from that side; a claim must be held by a side that saw the file as the
+/// join keeps it, and a claim whose sentence did not survive is dropped. The
+/// reason a join is impossible is returned instead.
+pub(crate) fn rejoin(
+    module: &str,
+    kind: ModuleKind,
+    prompt_path: &str,
+    text: &str,
+    sides: [&Value; 3],
+) -> std::result::Result<Rejoined, String> {
+    let [base, ours, theirs] = sides;
+    let parsed = parse_source(prompt_path, text).map_err(|err| err.detail)?;
+    let coverage = joined_entries(sides, "coverage", members_of(sides, "coverage"))
+        .map_err(|path| format!("both sides changed the covered file {path}"))?;
+    let satisfies = joined_entries(sides, "satisfies", members_of(sides, "satisfies"))
+        .map_err(|reference| format!("both sides landed against a different {reference}"))?;
+    let landed = statements(prompt_path, text).map_err(|err| err.detail)?;
+    let [was, mine, yours] = [
+        joined_claims(base),
+        joined_claims(ours),
+        joined_claims(theirs),
+    ];
+    let mut kept: BTreeSet<JoinedClaim> = mine.intersection(&yours).cloned().collect();
+    kept.extend(mine.difference(&was).cloned());
+    kept.extend(yours.difference(&was).cloned());
+    let mut claims: BTreeSet<ClaimRow> = BTreeSet::new();
+    for claim in &kept {
+        let (sentence, path, lines) = claim;
+        let joined = coverage.get(path);
+        let seen = |side: &Value, held: &BTreeSet<JoinedClaim>| {
+            held.contains(claim) && side["coverage"].get(path) == joined
+        };
+        if !seen(ours, &mine) && !seen(theirs, &yours) {
+            return Err(format!(
+                "a claim on {path} was made against another version of the file"
+            ));
+        }
+        if let Some(statement) = landed.iter().position(|one| one.reference == *sentence) {
+            claims.insert((statement, path.clone(), *lines));
+        }
+    }
+    let record = attribution_record(module, kind, &landed, &claims);
+    let mut objects = vec![
+        pending_bytes(ObjectKind::Blob, text.as_bytes().to_vec()),
+        pending_bytes(ObjectKind::Blob, parsed.normalized_body.as_bytes().to_vec()),
+    ];
+    if let Some(record) = &record {
+        objects.push(pending_bytes(
+            ObjectKind::Blob,
+            attribution::to_yaml(record),
+        ));
+    }
+    let named = |key: &str| base[key].as_str().unwrap_or_default().to_string();
+    let mut body = module_state_json(&ModuleState {
+        module: module.to_string(),
+        target: kind.as_str().to_string(),
+        input_key: None,
+        slice_hash: None,
+        surface_hash: named("surfaceHash"),
+        output_tree: named("outputTree"),
+        attribution: record.as_ref().map(|record| AttributionState {
+            record: attribution::record_hash(record),
+            prompt_hash: parsed.normalized_source_hash.clone(),
+            stale: false,
+        }),
+        prompt: Some(objects[0].name.clone()),
+        prompt_path: Some(parsed.path.clone()),
+    });
+    if kind == ModuleKind::Anchored {
+        body["claims"] = claims
+            .iter()
+            .map(|(statement, path, lines)| {
+                RecordedClaim {
+                    sentence: landed[*statement].reference.clone(),
+                    path: path.clone(),
+                    lines: *lines,
+                }
+                .json()
+            })
+            .collect::<Vec<Value>>()
+            .into();
+        body["coverage"] = Value::Object(coverage);
+    }
+    if !satisfies.is_empty() {
+        body["satisfies"] = Value::Object(satisfies);
+    }
+    Ok(Rejoined { body, objects })
+}
+
 /// A module with generated output keeps it until its tenancy ends: a state under
 /// another kind beside it would have two owners answering for one module.
 fn refuse_generated_tenancy(states: &States, module: &str, kind: ModuleKind) -> Result<()> {

@@ -1,0 +1,18 @@
+{
+  "event": {
+    "id": "01J2K000000000000000000002",
+    "harness": "codex",
+    "session": "session-one",
+    "turn": "t2",
+    "parent": null,
+    "prompt": "add VAT",
+    "at": "2026-12-13T00:00:00.000Z"
+  },
+  "ref": {
+    "id": "01J2K000000000000000000002",
+    "hmac": "37450d537fb1da2bd210f80caa0b91105be4e5a03564da17afff85fbca35a3bd",
+    "harness": "codex",
+    "session": "1f09e52a486b773f6a03479ddab6f0ff7402b85cad3e3278f59439b96232dce0",
+    "turn": "t2"
+  }
+}

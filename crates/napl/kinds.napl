@@ -143,6 +143,17 @@ A module that holds generated output cannot become anchored or spec until
 reverse, replaces its state in the same transaction. `napl remove` of an anchored
 or spec module ends its tenancy and touches no file.
 
+## Joining two landings
+
+The merge command joins the base, ours and theirs states of an anchored or
+spec module both sides landed, once their prose merged. Claims form a
+three-way set on sentence, path and lines; each surviving claim must be held
+by a side whose recorded file is the one the join keeps, so its line numbers
+still mean that file, and a claim whose sentence did not survive is dropped.
+Each covered file and each satisfied section takes the one side that changed
+it. Where that cannot be done, one file changed by both or a claim made against
+another version of its file, no state is made and the reason is returned.
+
 ## Reading
 
 - `napl status` lists each committed anchored or spec module with its `kind`,
@@ -172,8 +183,10 @@ inside the workspace, and never writes over a prompt.
 
 - A claim follows its lines, not their meaning. An edit inside a claimed range
   keeps the claim and reads as `byte` drift only.
-- `napl merge` treats an anchored state as it treats generated output, so two
-  branches that both landed one module conflict at module level.
+- `napl merge` joins two landings of one anchored module claim by claim, but
+  keeps the conflict when both changed one covered file, because the store holds
+  fingerprints of the code and not its bytes. The hosted merge preview still
+  reports any such pair.
 - `napl q --output=markdown` leaves the excerpt of a covered file empty.
 - The language server serves generated modules' references only.
 

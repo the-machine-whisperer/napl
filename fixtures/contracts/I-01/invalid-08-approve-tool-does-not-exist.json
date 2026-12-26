@@ -1,0 +1,7 @@
+{
+  "tool": "napl_approve",
+  "arguments": {
+    "proposalId": "p-1"
+  },
+  "rpcError": -32602
+}

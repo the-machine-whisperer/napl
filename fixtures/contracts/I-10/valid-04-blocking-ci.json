@@ -1,0 +1,14 @@
+{
+  "policy": {
+    "v": 1,
+    "drift": {
+      "ci": "block"
+    },
+    "ci": {
+      "pendingProposals": {
+        "proposed": "fail",
+        "approvedUnrealized": "fail"
+      }
+    }
+  }
+}

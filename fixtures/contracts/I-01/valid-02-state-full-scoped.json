@@ -1,0 +1,11 @@
+{
+  "tool": "napl_state",
+  "arguments": {
+    "depth": "full",
+    "scope": {
+      "modules": [
+        "pricing"
+      ]
+    }
+  }
+}

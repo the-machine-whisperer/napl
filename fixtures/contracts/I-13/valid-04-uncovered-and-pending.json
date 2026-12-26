@@ -1,0 +1,27 @@
+{
+  "body": {
+    "sentencesAdded": [],
+    "sentencesChanged": [],
+    "sentencesRemoved": [],
+    "uncoveredHunks": [
+      {
+        "module": "m",
+        "path": "src/a.py",
+        "lines": [
+          3,
+          4
+        ]
+      }
+    ],
+    "promptRefs": [],
+    "undispositioned": null,
+    "pendingProposals": [
+      {
+        "id": "p-1",
+        "module": "m",
+        "state": "proposed"
+      }
+    ],
+    "policyChanged": false
+  }
+}

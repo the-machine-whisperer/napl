@@ -1,0 +1,10 @@
+{
+  "harness": "codex",
+  "event": "stop",
+  "reply": {
+    "allow": true
+  },
+  "output": {
+    "decision": "approve"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "tool": "napl_propose",
+  "arguments": {
+    "promptEventIds": [],
+    "disposition": "amended",
+    "module": "pricing",
+    "ops": [
+      {
+        "op": "add-sentence",
+        "section": "tax",
+        "text": "The quote reports the VAT rate."
+      }
+    ],
+    "rationale": "report the rate"
+  }
+}

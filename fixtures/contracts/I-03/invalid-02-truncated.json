@@ -1,0 +1,6 @@
+{
+  "harness": "codex",
+  "event": "prompt",
+  "raw": "{\"session_id\": \"s",
+  "reason": "malformed-payload"
+}

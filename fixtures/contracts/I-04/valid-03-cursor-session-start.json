@@ -1,0 +1,10 @@
+{
+  "harness": "cursor",
+  "event": "session-start",
+  "reply": {
+    "inject": "c"
+  },
+  "output": {
+    "additional_context": "c"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "kind": "merge",
+  "args": [
+    "merge",
+    "--theirs",
+    "$THEIRS"
+  ],
+  "exit": 2
+}

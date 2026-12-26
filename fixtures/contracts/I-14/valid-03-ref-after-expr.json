@@ -1,0 +1,12 @@
+{
+  "params": [
+    [
+      "expr",
+      ".head"
+    ],
+    [
+      "ref",
+      "branches/main"
+    ]
+  ]
+}

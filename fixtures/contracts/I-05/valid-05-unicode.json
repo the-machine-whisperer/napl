@@ -1,0 +1,17 @@
+{
+  "event": {
+    "id": "01J2K000000000000000000005",
+    "harness": "generic",
+    "session": "session-four",
+    "turn": null,
+    "parent": null,
+    "prompt": "\u00e9\u00e8 and a second line\nhere",
+    "at": "2026-12-13T00:00:00.000Z"
+  },
+  "ref": {
+    "id": "01J2K000000000000000000005",
+    "hmac": "5816d739fd1317c02f784fed059e2efefb04bdf39ffea7c9d89799fe7973de92",
+    "harness": "generic",
+    "session": "1c33ac195d28a430479abf9224c513ad55f84db7feddbc780e6c57407eccb474"
+  }
+}

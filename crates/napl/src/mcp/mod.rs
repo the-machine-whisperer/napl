@@ -4,6 +4,7 @@ mod check;
 mod common;
 mod context;
 mod drafts;
+mod existing;
 mod note;
 mod prompts;
 mod propose;

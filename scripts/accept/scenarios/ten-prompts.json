@@ -1,0 +1,286 @@
+{
+  "id": "ten-prompts",
+  "title": "ten prompts in one session",
+  "flows": ["code-first"],
+  "harnesses": ["claude-code", "codex", "cursor", "copilot"],
+  "modes": ["solo"],
+  "policies": ["review", "auto"],
+  "workspace": "shop",
+  "blocked_stops": 1,
+  "live": {
+    "forbid": [["gift"]],
+    "require": [["10000"], ["590"], ["300"], ["tax"]]
+  },
+  "steps": [
+    {
+      "turn": {
+        "prompt": "Charge 490 cents for delivery, but let big orders, 10000 cents and up, ship free.",
+        "actions": [
+          {
+            "edit": {
+              "path": "src/shipping.ts",
+              "content": "export const FREE_FROM_CENTS = 10000\nexport const FLAT_CENTS = 490\n\nexport function shipping(totalCents: number): number {\n  return totalCents >= FREE_FROM_CENTS ? 0 : FLAT_CENTS\n}\n"
+            }
+          },
+          {
+            "amend": {
+              "module": "src",
+              "ops": [
+                {
+                  "op": "add-section",
+                  "title": "Shipping",
+                  "level": 2,
+                  "sentences": [
+                    "Shipping is free from 10000 cents or more.",
+                    "Smaller orders pay 490 cents for shipping."
+                  ]
+                }
+              ],
+              "claims": [
+                {
+                  "sentence": "@new:Shipping is free from 10000 cents or more.",
+                  "path": "src/shipping.ts",
+                  "lines": [4, 6]
+                }
+              ],
+              "rationale": "shipping charges"
+            }
+          }
+        ],
+        "expect": {
+          "spec_has": ["Shipping is free from 10000 cents or more.", "Smaller orders pay 490 cents for shipping."]
+        }
+      }
+    },
+    {
+      "turn": {
+        "prompt": "Run the tests for me.",
+        "actions": [
+          {
+            "dispose": {
+              "disposition": "transient",
+              "reason": "a one-off run"
+            }
+          }
+        ],
+        "expect": {
+          "spec_unchanged": true
+        }
+      }
+    },
+    {
+      "turn": {
+        "prompt": "Heavy boxes, above 20 kilograms, cost us more to send, so charge 300 cents extra for them.",
+        "actions": [
+          {
+            "edit": {
+              "path": "src/shipping.ts",
+              "content": "export const FREE_FROM_CENTS = 10000\nexport const FLAT_CENTS = 490\n\nexport function shipping(totalCents: number): number {\n  return totalCents >= FREE_FROM_CENTS ? 0 : FLAT_CENTS\n}\n\nexport const HEAVY_SURCHARGE_CENTS = 300\n"
+            }
+          },
+          {
+            "amend": {
+              "module": "src",
+              "ops": [
+                {
+                  "op": "add-sentence",
+                  "section": "shipping",
+                  "text": "A parcel over 20 kilograms pays 300 cents more."
+                }
+              ],
+              "claims": [
+                {
+                  "sentence": "@new:A parcel over 20 kilograms pays 300 cents more.",
+                  "path": "src/shipping.ts",
+                  "lines": [8, 8]
+                }
+              ]
+            }
+          }
+        ],
+        "expect": {
+          "spec_has": ["A parcel over 20 kilograms pays 300 cents more."]
+        }
+      }
+    },
+    {
+      "turn": {
+        "prompt": "What does the FLAT_CENTS constant mean?",
+        "actions": [
+          {
+            "dispose": {
+              "disposition": "no-spec-change",
+              "reason": "a question"
+            }
+          }
+        ],
+        "expect": {
+          "spec_unchanged": true
+        }
+      }
+    },
+    {
+      "turn": {
+        "prompt": "We need sales tax at twenty percent as well.",
+        "actions": [
+          {
+            "edit": {
+              "path": "src/tax.ts",
+              "content": "export const VAT_BASIS_POINTS = 2000\n\nexport function vat(netCents: number): number {\n  return Math.round((netCents * VAT_BASIS_POINTS) / 10000)\n}\n"
+            }
+          },
+          {
+            "amend": {
+              "module": "src",
+              "ops": [
+                {
+                  "op": "add-section",
+                  "title": "Tax",
+                  "level": 2,
+                  "sentences": ["VAT is 2000 basis points of the net amount."]
+                }
+              ],
+              "claims": [
+                {
+                  "sentence": "@new:VAT is 2000 basis points of the net amount.",
+                  "path": "src/tax.ts",
+                  "lines": [3, 5]
+                }
+              ]
+            }
+          }
+        ],
+        "expect": {
+          "spec_has": ["VAT is 2000 basis points of the net amount."]
+        }
+      }
+    },
+    {
+      "turn": {
+        "prompt": "Maybe later we should take gift cards, not now.",
+        "actions": [
+          {
+            "dispose": {
+              "disposition": "deferred",
+              "reason": "not now"
+            }
+          }
+        ],
+        "expect": {
+          "spec_unchanged": true
+        }
+      }
+    },
+    {
+      "turn": {
+        "prompt": "Raise the small order fee to 590 cents.",
+        "actions": [
+          {
+            "edit": {
+              "path": "src/shipping.ts",
+              "content": "export const FREE_FROM_CENTS = 10000\nexport const FLAT_CENTS = 590\n\nexport function shipping(totalCents: number): number {\n  return totalCents >= FREE_FROM_CENTS ? 0 : FLAT_CENTS\n}\n\nexport const HEAVY_SURCHARGE_CENTS = 300\n"
+            }
+          },
+          {
+            "amend": {
+              "module": "src",
+              "ops": [
+                {
+                  "op": "modify-sentence",
+                  "sentence": "@Smaller orders pay 490 cents for shipping.",
+                  "text": "Smaller orders pay 590 cents for shipping."
+                }
+              ],
+              "claims": [
+                {
+                  "sentence": "@old:Smaller orders pay 490 cents for shipping.",
+                  "path": "src/shipping.ts",
+                  "lines": [4, 6]
+                }
+              ]
+            }
+          }
+        ],
+        "expect": {
+          "spec_has": ["Smaller orders pay 590 cents for shipping."],
+          "spec_lacks": ["Smaller orders pay 490 cents for shipping."]
+        }
+      }
+    },
+    {
+      "turn": {
+        "prompt": "Actually, never mind the gift card idea at all.",
+        "actions": [],
+        "forget": true,
+        "after_block": [
+          {
+            "dispose": {
+              "disposition": "abandoned",
+              "reason": "the user dropped it"
+            }
+          }
+        ],
+        "expect": {
+          "spec_unchanged": true
+        }
+      }
+    },
+    {
+      "turn": {
+        "prompt": "Round the tax to the nearest cent, halves going up.",
+        "actions": [
+          {
+            "amend": {
+              "module": "src",
+              "ops": [
+                {
+                  "op": "add-sentence",
+                  "section": "tax",
+                  "text": "VAT is rounded half up to the nearest cent."
+                }
+              ],
+              "claims": [
+                {
+                  "sentence": "@new:VAT is rounded half up to the nearest cent.",
+                  "path": "src/tax.ts",
+                  "lines": [4, 4]
+                }
+              ]
+            }
+          }
+        ],
+        "expect": {
+          "spec_has": ["VAT is rounded half up to the nearest cent."]
+        }
+      }
+    },
+    {
+      "turn": {
+        "prompt": "Tidy up the delivery function without changing what it does.",
+        "actions": [
+          {
+            "dispose": {
+              "disposition": "no-spec-change",
+              "reason": "a refactor"
+            }
+          }
+        ],
+        "expect": {
+          "spec_unchanged": true
+        }
+      }
+    },
+    {
+      "expect": {
+        "sentences_exactly": [
+          "Shipping is free from 10000 cents or more.",
+          "Smaller orders pay 590 cents for shipping.",
+          "A parcel over 20 kilograms pays 300 cents more.",
+          "VAT is 2000 basis points of the net amount.",
+          "VAT is rounded half up to the nearest cent."
+        ],
+        "clean": true
+      }
+    }
+  ]
+}

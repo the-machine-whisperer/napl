@@ -1,0 +1,15 @@
+{
+  "tool": "napl_propose",
+  "arguments": {
+    "promptEventIds": [],
+    "disposition": "amended",
+    "module": "nowhere",
+    "ops": [
+      {
+        "op": "remove-section",
+        "section": "tax"
+      }
+    ]
+  },
+  "code": "reference-unresolvable"
+}

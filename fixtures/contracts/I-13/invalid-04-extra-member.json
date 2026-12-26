@@ -1,0 +1,15 @@
+{
+  "body": {
+    "sentencesAdded": [],
+    "sentencesChanged": [],
+    "sentencesRemoved": [],
+    "uncoveredHunks": [],
+    "promptRefs": [],
+    "undispositioned": null,
+    "pendingProposals": [],
+    "policyChanged": false,
+    "promptText": [
+      "make shipping free"
+    ]
+  }
+}

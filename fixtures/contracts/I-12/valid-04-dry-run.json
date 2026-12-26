@@ -1,0 +1,14 @@
+{
+  "kind": "merge",
+  "args": [
+    "merge",
+    "--repair-head",
+    "--theirs",
+    "$THEIRS",
+    "--dry-run"
+  ],
+  "exit": 0,
+  "result": "merged",
+  "written": false,
+  "theirsSource": "flag"
+}

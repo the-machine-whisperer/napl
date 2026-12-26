@@ -402,6 +402,59 @@ mod tests {
     use crate::event_store::reader::scan;
     use crate::event_store::test_support::scratch;
 
+    fn contract_fixtures() -> Vec<(String, bool, Value)> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/contracts/I-04");
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                let valid = name.starts_with("valid-");
+                assert!(valid || name.starts_with("invalid-"), "{name}");
+                (
+                    name,
+                    valid,
+                    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn i04_replies_render_as_the_contract_fixtures_say() {
+        let found = contract_fixtures();
+        for wanted in [true, false] {
+            assert!(
+                found
+                    .iter()
+                    .filter(|(_, valid, _)| *valid == wanted)
+                    .count()
+                    >= 5
+            );
+        }
+        for (name, valid, fixture) in found {
+            let harness = fixture["harness"].as_str().unwrap();
+            let event = fixture["event"].as_str().unwrap();
+            let said = |key: &str| fixture["reply"][key].as_str().map(str::to_string);
+            let reply = match (said("inject"), said("block")) {
+                (Some(context), _) => Reply::Inject(context),
+                (None, Some(reason)) => Reply::Block(reason),
+                _ => Reply::Allow,
+            };
+            let permitted = match reply {
+                Reply::Allow => true,
+                Reply::Inject(_) => can_inject(harness, event),
+                Reply::Block(_) => event == STOP && can_block(harness),
+            };
+            let expected = match &fixture["output"] {
+                Value::Null => Vec::new(),
+                output => canonical_bytes(output),
+            };
+            let conforms = permitted && render(harness, event, &reply) == expected;
+            assert_eq!(conforms, valid, "{name}");
+        }
+    }
+
     fn words(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| item.to_string()).collect()
     }

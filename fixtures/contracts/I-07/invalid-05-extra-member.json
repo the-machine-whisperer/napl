@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "subject": {
+    "kind": "proposal",
+    "id": "p-1"
+  },
+  "outcome": "approved",
+  "principal": "dev@example.org",
+  "surface": "tty",
+  "at": "2026-12-26T00:00:00Z",
+  "reason": "because"
+}

@@ -1,0 +1,10 @@
+{
+  "harness": "copilot",
+  "event": "subagent-start",
+  "reply": {
+    "inject": "c"
+  },
+  "output": {
+    "additionalContext": "c"
+  }
+}

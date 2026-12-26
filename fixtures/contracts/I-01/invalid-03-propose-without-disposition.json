@@ -1,0 +1,7 @@
+{
+  "tool": "napl_propose",
+  "arguments": {
+    "promptEventIds": []
+  },
+  "code": "usage"
+}

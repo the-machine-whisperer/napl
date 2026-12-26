@@ -1,0 +1,42 @@
+{
+  "body": {
+    "v": 1,
+    "project": "p",
+    "week": "2026-W52",
+    "napl": "0.1.0",
+    "proposals": {
+      "byOutcome": {
+        "landed": 3
+      },
+      "byAttempt": {
+        "1": 2
+      }
+    },
+    "dispositions": {
+      "byHarness": {
+        "claude-code": 5
+      }
+    },
+    "captureGaps": {
+      "byType": {}
+    },
+    "decisions": {
+      "byOutcome": {},
+      "durationMsHistogram": [
+        {
+          "leMs": 500,
+          "count": 1
+        }
+      ]
+    },
+    "mcpSessions": {
+      "byRevision": {
+        "2026-07-28": 1,
+        "2025-11-25": 0,
+        "other": 0
+      }
+    },
+    "sessions": 4,
+    "activePrincipals": 2
+  }
+}

@@ -1038,6 +1038,44 @@ mod tests {
     }
 
     #[test]
+    fn i14_query_parameter_fixtures_are_read_or_refused_with_their_outcome() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/contracts/I-14");
+        let mut counted = (0, 0);
+        for entry in std::fs::read_dir(dir).expect("the fixtures are readable") {
+            let path = entry.expect("an entry").path();
+            let name = path
+                .file_name()
+                .expect("a name")
+                .to_string_lossy()
+                .into_owned();
+            let valid = name.starts_with("valid-");
+            assert!(valid || name.starts_with("invalid-"), "{name}");
+            counted = (
+                counted.0 + usize::from(valid),
+                counted.1 + usize::from(!valid),
+            );
+            let fixture: Value =
+                serde_json::from_str(&std::fs::read_to_string(path).expect("readable"))
+                    .expect("JSON");
+            let params: Vec<(String, String)> =
+                serde_json::from_value(fixture["params"].clone()).expect("pairs");
+            let read = parameters(&params).and_then(|(reference, _)| match parse_ref(&reference) {
+                Some(RefKind::Branch) => Ok(()),
+                _ => Err(ref_name_invalid(&reference)),
+            });
+            match read {
+                Ok(()) => assert!(valid, "{name} was accepted"),
+                Err(error) => {
+                    assert!(!valid, "{name} was refused: {}", error.detail);
+                    assert_eq!(Some(error.outcome), fixture["outcome"].as_str(), "{name}");
+                }
+            }
+        }
+        assert!(counted.0 >= 5 && counted.1 >= 5, "{counted:?}");
+    }
+
+    #[test]
     fn a_prompt_file_takes_the_crate_name_when_the_module_is_its_underscored_form() {
         assert_eq!(
             prompt_file("crates/napl-store", "napl_store"),

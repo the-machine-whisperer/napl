@@ -1,0 +1,9 @@
+{
+  "tool": "napl_context",
+  "arguments": {
+    "refs": [
+      "pricing",
+      "pricing#shipping"
+    ]
+  }
+}
