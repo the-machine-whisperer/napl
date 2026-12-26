@@ -636,6 +636,37 @@
         },
         "required": ["mode", "minApprovals", "approvers", "satisfiedBy", "unapproved"],
         "type": "object"
+      },
+      "WebLink": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresIn": {
+            "maximum": 300,
+            "type": "integer"
+          },
+          "url": {
+            "format": "uri",
+            "type": "string"
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["v", "url", "expiresIn"],
+        "type": "object"
+      },
+      "WebLinkRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": [],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -889,6 +920,48 @@
           }
         },
         "security": []
+      }
+    },
+    "/v1/auth/web-links": {
+      "post": {
+        "operationId": "webLink",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebLink"
+                }
+              }
+            },
+            "description": "a single-use sign-in link for the web read surface"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/v1/p/{project}/events": {

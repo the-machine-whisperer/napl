@@ -59,7 +59,7 @@ fn json_of(answer: &Answer) -> Result<Value> {
         .map_err(|_| unavailable("the server answered something that is not JSON"))
 }
 
-fn refused(answer: &Answer) -> Failure {
+pub fn refused_by_server(answer: &Answer) -> Failure {
     let body = json_of(answer).unwrap_or(Value::Null);
     let server_outcome = body["outcome"].as_str().unwrap_or("unknown");
     let detail = body["detail"]
@@ -93,7 +93,7 @@ impl Remote<'_> {
     fn get(&self, rest: &str) -> Result<Value> {
         let answer = self.session.send(Method::GET, &self.path(rest), None)?;
         if answer.status != 200 {
-            return Err(refused(&answer));
+            return Err(refused_by_server(&answer));
         }
         json_of(&answer)
     }
@@ -127,7 +127,7 @@ impl Remote<'_> {
                 self.session
                     .send(Method::POST, &self.path("objects:missing"), Some(&payload))?;
             if answer.status != 200 {
-                return Err(refused(&answer));
+                return Err(refused_by_server(&answer));
             }
             let body = json_of(&answer)?;
             let listed = body["missing"]
@@ -159,7 +159,7 @@ impl Remote<'_> {
         let answer = self.session.send(Method::PUT, &path, Some(&payload))?;
         match answer.status {
             200 | 201 => Ok(()),
-            _ => Err(refused(&answer)
+            _ => Err(refused_by_server(&answer)
                 .with("object", json!(object.name))
                 .with("kind", json!(object.kind.as_wire()))),
         }
@@ -174,7 +174,7 @@ impl Remote<'_> {
             404 if json_of(&answer).is_ok_and(|body| body["outcome"] == "object-absent") => {
                 Ok(None)
             }
-            _ => Err(refused(&answer)),
+            _ => Err(refused_by_server(&answer)),
         }
     }
 
@@ -186,13 +186,13 @@ impl Remote<'_> {
             409 => {
                 let body = json_of(&answer)?;
                 if body["outcome"] != "cas-conflict" {
-                    return Err(refused(&answer));
+                    return Err(refused_by_server(&answer));
                 }
                 Ok(CasOutcome::Conflict {
                     current: text_of(&body, "current"),
                 })
             }
-            _ => Err(refused(&answer)),
+            _ => Err(refused_by_server(&answer)),
         }
     }
 }

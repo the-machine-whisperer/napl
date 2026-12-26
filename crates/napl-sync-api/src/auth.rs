@@ -179,6 +179,39 @@ async fn open_caller(db: &Db, known: &OpenProjects, project: &str) -> Result<Cal
     })
 }
 
+pub async fn member_of(
+    tx: &Transaction<'_>,
+    principal: &str,
+    project: &str,
+) -> Result<Option<Caller>, SyncError> {
+    let row = tx
+        .query_opt(
+            "select org, role from members where project = $1 and principal = $2",
+            &[&project, &principal],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(row.and_then(|row| {
+        Some(Caller {
+            org: row.get(0),
+            actor: principal.to_string(),
+            role: Role::parse(row.get(1))?,
+        })
+    }))
+}
+
+pub async fn member_caller(db: &Db, principal: &str, project: &str) -> Result<Caller, SyncError> {
+    if !project_name_ok(project) {
+        return Err(project_absent());
+    }
+    let mut conn = db.conn().await?;
+    let tx = scoped(&mut conn, "").await?;
+    set(&tx, "app.principal", principal).await?;
+    let found = member_of(&tx, principal, project).await?;
+    tx.commit().await.map_err(db_err)?;
+    found.ok_or_else(project_absent)
+}
+
 async fn token_caller(db: &Db, headers: &HeaderMap, project: &str) -> Result<Caller, SyncError> {
     let hash = token_hash(bearer(headers).ok_or_else(unauthenticated)?);
     let mut conn = db.conn().await?;
@@ -206,20 +239,9 @@ async fn token_caller(db: &Db, headers: &HeaderMap, project: &str) -> Result<Cal
     }
     let session = session_of(&tx, &hash).await?.ok_or_else(unauthenticated)?;
     set(&tx, "app.principal", &session.principal).await?;
-    let member = tx
-        .query_opt(
-            "select org, role from members where project = $1 and principal = $2",
-            &[&project, &session.principal],
-        )
-        .await
-        .map_err(db_err)?;
+    let member = member_of(&tx, &session.principal, project).await?;
     tx.commit().await.map_err(db_err)?;
-    let member = member.ok_or_else(project_absent)?;
-    Ok(Caller {
-        org: member.get(0),
-        actor: session.principal,
-        role: Role::parse(member.get(1)).ok_or_else(project_absent)?,
-    })
+    member.ok_or_else(project_absent)
 }
 
 pub async fn caller(

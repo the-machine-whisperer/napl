@@ -8,18 +8,18 @@ use crate::auth::{login, open_session, Session};
 use crate::config::{config_dir, data_dir, normalize_server};
 use crate::credentials::{file_store, CredentialStore, FileStore};
 use crate::filter::Filter;
-use crate::http::new_http;
+use crate::http::{json_payload, new_http};
 use crate::outcome::{
     failed, filter_absent, object, success, unauthenticated, usage, Failure, Reply, Result,
     EXIT_MOVED, EXIT_REFUSED,
 };
-use crate::remote::Remote;
+use crate::remote::{refused_by_server, Remote};
 use crate::runner::run_loop;
 use crate::service::{native, unit, Format};
 use crate::workspace::{find_workspace, valid_project, Link, Workspace};
 
 const DEFAULT_INTERVAL: u64 = 60;
-const USAGE: [&str; 8] = [
+const USAGE: [&str; 9] = [
     "napl-sync login --server <url>",
     "napl-sync logout [--server <url>]",
     "napl-sync whoami [--server <url>]",
@@ -27,6 +27,7 @@ const USAGE: [&str; 8] = [
     "napl-sync push [--dry-run]",
     "napl-sync pull",
     "napl-sync run [--interval <seconds>]",
+    "napl-sync web [--server <url>] [--project <id>]",
     "napl-sync service print [--interval <seconds>] [--format systemd|launchd]",
 ];
 const SWITCHES: [&str; 1] = ["dry-run"];
@@ -77,7 +78,7 @@ impl Args {
 fn allowed(command: &str) -> Option<&'static [&'static str]> {
     Some(match command {
         "login" | "logout" | "whoami" => &["server"],
-        "link" => &["project", "server"],
+        "link" | "web" => &["project", "server"],
         "push" => &["dry-run"],
         "pull" => &[],
         "run" => &["interval"],
@@ -219,6 +220,53 @@ fn who_am_i(args: &Args, env: &Env) -> Result<Reply> {
     ))
 }
 
+fn web_link(args: &Args, env: &Env) -> Result<Reply> {
+    let credentials = store(env)?;
+    let server = server(args, env, &credentials)?;
+    let linked = workspace(args, env)
+        .and_then(|found| found.link())
+        .ok()
+        .filter(|link| link.server == server)
+        .map(|link| link.project);
+    let project = args.get("project").map(str::to_string).or(linked);
+    if project
+        .as_deref()
+        .is_some_and(|project| !valid_project(project))
+    {
+        return Err(usage(
+            "a project id is letters, digits, dot, underscore or hyphen",
+        ));
+    }
+    let http = new_http()?;
+    let session = open_session(&http, &credentials, &server)?;
+    let body = match &project {
+        Some(project) => json!({"v": 1, "project": project}),
+        None => json!({"v": 1}),
+    };
+    let answer = session.send(
+        hyper::Method::POST,
+        "/v1/auth/web-links",
+        Some(&json_payload(body.to_string().into_bytes())),
+    )?;
+    if answer.status != 200 {
+        return Err(refused_by_server(&answer));
+    }
+    let made: Value = serde_json::from_slice(&answer.body).map_err(|_| {
+        crate::outcome::unavailable("the server answered something that is not JSON")
+    })?;
+    let url = made["url"]
+        .as_str()
+        .ok_or_else(|| crate::outcome::unavailable("the answer has no `url`"))?;
+    say(&format!(
+        "Open {url} within five minutes to sign in. The link works once."
+    ));
+    let mut reply = object(json!({"server": server, "url": url, "expiresIn": made["expiresIn"]}));
+    if let Some(project) = project {
+        reply.insert("project".to_string(), json!(project));
+    }
+    Ok(success(reply, "web-link"))
+}
+
 fn link(args: &Args, env: &Env) -> Result<Reply> {
     let project = args
         .get("project")
@@ -348,6 +396,7 @@ fn dispatch(args: &Args, env: &Env, filter: Option<&Filter>) -> Result<Reply> {
         "push" => push(args, env, require(filter)?),
         "pull" => pull(args, env),
         "run" => run_forever(args, env, require(filter)?),
+        "web" => web_link(args, env),
         "service print" => print_service(args, env),
         other => Err(usage(format!("unknown command `{other}`"))),
     }

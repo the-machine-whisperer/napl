@@ -13,7 +13,7 @@ use crate::wire::{
     unauthenticated, unsupported_version, usage, SyncError, EVENT_LIMIT_MAX, MAX_NAMES,
     MAX_OBJECT_BYTES, REASON_MAX, WAIT_DEFAULT_SECONDS, WAIT_MAX_SECONDS,
 };
-use crate::{device, query, records, tenancy};
+use crate::{device, query, records, tenancy, web};
 use axum::body::{to_bytes, Body};
 use axum::extract::{ConnectInfo, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, Response, StatusCode, Uri};
@@ -107,6 +107,7 @@ pub enum Route {
     Revoke,
     Approve,
     Me,
+    WebLink,
     Missing,
     ObjectPut(String),
     ObjectGet(String),
@@ -135,6 +136,7 @@ impl Route {
             Route::Revoke => "/v1/auth/revoke",
             Route::Approve => "/v1/auth/device/approve",
             Route::Me => "/v1/auth/me",
+            Route::WebLink => "/v1/auth/web-links",
             Route::Missing => "/v1/p/{project}/objects:missing",
             Route::ObjectPut(_) | Route::ObjectGet(_) => "/v1/p/{project}/objects/{sha256}",
             Route::Refs => "/v1/p/{project}/refs",
@@ -161,6 +163,7 @@ fn parse_global_route(method: &Method, path: &str) -> Option<Route> {
         (&Method::POST, "/v1/auth/revoke") => Route::Revoke,
         (&Method::POST, "/v1/auth/device/approve") => Route::Approve,
         (&Method::GET, "/v1/auth/me") => Route::Me,
+        (&Method::POST, "/v1/auth/web-links") => Route::WebLink,
         _ => return None,
     };
     Some(route)
@@ -668,7 +671,7 @@ async fn object_put(
     ))
 }
 
-async fn object_get(
+pub(crate) async fn object_get(
     app: &App,
     who: &Caller,
     project: &str,
@@ -694,7 +697,11 @@ async fn object_get(
         .ok_or_else(|| object_absent(name))
 }
 
-async fn refs_list(app: &App, who: &Caller, project: &str) -> Result<(u16, Value), SyncError> {
+pub(crate) async fn refs_list(
+    app: &App,
+    who: &Caller,
+    project: &str,
+) -> Result<(u16, Value), SyncError> {
     let mut conn = app.db.conn().await?;
     let tx = conn
         .build_transaction()
@@ -890,6 +897,7 @@ enum Reply {
     Json(u16, Value),
     Bytes(&'static str, Vec<u8>),
     Empty,
+    Page(web::Served),
 }
 
 fn json_reply((status, value): (u16, Value)) -> Reply {
@@ -993,8 +1001,35 @@ async fn global(
             let session = crate::auth::session(&app.db, headers).await?;
             Ok(Reply::Json(200, device::me(&app.db, &session).await?))
         }
+        Route::WebLink => {
+            let session = crate::auth::session(&app.db, headers).await?;
+            let object = body_object(body).await?;
+            web_link(app, &session, object).await
+        }
         _ => Err(project_absent()),
     }
+}
+
+async fn web_link(
+    app: &App,
+    session: &crate::auth::Session,
+    body: Map<String, Value>,
+) -> Result<Reply, SyncError> {
+    reject_unknown(&body, &["v", "project"])?;
+    let project = match body.get("project") {
+        None => None,
+        Some(Value::String(project)) => Some(project.as_str()),
+        Some(_) => return Err(usage("`project` is a string")),
+    };
+    let token = web::session::mint(&app.db, session, project).await?;
+    let url = format!(
+        "{}/app/sign-in?token={token}",
+        app.settings.public_url.trim_end_matches('/')
+    );
+    Ok(Reply::Json(
+        200,
+        json!({"v": 1, "url": url, "expiresIn": web::session::LINK_SECONDS}),
+    ))
 }
 
 struct ProjectRequest<'a> {
@@ -1101,6 +1136,12 @@ async fn answer(
     trace: &mut Trace,
 ) -> Result<Reply, SyncError> {
     let path = parts.uri.path();
+    if web::owns(path) {
+        let served = web::handle(app, parts, body).await;
+        trace.route = served.route;
+        trace.project = served.project.clone();
+        return Ok(Reply::Page(served));
+    }
     if let Some(route) = parse_global_route(&parts.method, path) {
         trace.route = route.template();
         return global(app, &route, parts, body).await;
@@ -1173,6 +1214,10 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response<Body>
         Ok(Reply::Json(status, value)) => (json_response(status, &value, &request_id), "ok"),
         Ok(Reply::Bytes(content, bytes)) => (bytes_response(content, bytes, &request_id), "ok"),
         Ok(Reply::Empty) => (empty_response(&request_id), "ok"),
+        Ok(Reply::Page(served)) => {
+            let outcome = served.outcome;
+            (served.into_response(&request_id), outcome)
+        }
         Err(error) => (error_response(&error, &request_id), error.outcome),
     };
     log_line(
@@ -1405,6 +1450,7 @@ mod tests {
             ("POST", "/v1/auth/revoke"),
             ("POST", "/v1/auth/device/approve"),
             ("GET", "/v1/auth/me"),
+            ("POST", "/v1/auth/web-links"),
         ];
         let method = |name: &str| Method::from_bytes(name.as_bytes()).expect("a method");
         let routed = project

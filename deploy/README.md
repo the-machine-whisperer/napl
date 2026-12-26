@@ -1,6 +1,6 @@
 # napl sync API
 
-The hosted sync service: auth, tenancy, the I-09 wire protocol, the read query, merge previews and erasure. It runs against Postgres and an S3-compatible bucket. Nothing here needs a cloud account and nothing is published.
+The hosted sync service: auth, tenancy, the I-09 wire protocol, the read query, the read-only web pages, merge previews and erasure. It runs against Postgres and an S3-compatible bucket. Nothing here needs a cloud account and nothing is published.
 
 ## Run it
 
@@ -39,6 +39,12 @@ docker compose -f deploy/compose.yaml run --rm operator gc
 | `SYNC_CAS_CA_FILE` | all | PEM authorities to trust for Postgres and the bucket, besides the web roots; optional |
 
 `serve` also takes `--auth open|token` (default `token`; `open` is for the contention rig only and lets anyone read and write the `open` org), `--public-url`, `--q-timeout` and `--client-address-header <name>`. An address may hold 20 unused sign-in codes, so behind a TLS edge name the header in which the edge puts the client address, for example `x-forwarded-for`; without it every client counts as the edge.
+
+## Read it in a browser
+
+The service also serves read-only pages under `/app`: the spec of a branch, the difference between two branches, drift, decisions, approved proposals still waiting and predicted conflicts. There is no password and no sign-up. In a linked checkout, `napl-sync web` prints a link that signs you in once, for five minutes, and the session lasts an hour.
+
+`PUBLIC_URL` must be the root of the service, because the pages link from `/`. Over anything but loopback the session cookie is `Secure`, so sign-in needs the TLS edge. An edge that logs query strings logs the sign-in links, which are dead after one use or five minutes.
 
 ## What it does not do
 

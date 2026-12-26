@@ -94,7 +94,7 @@ pub async fn start(db: &Db, public_url: &str, source: &str) -> Result<Value, Syn
     }))
 }
 
-async fn hold_principal(tx: &Transaction<'_>, principal: &str) -> Result<bool, SyncError> {
+pub async fn hold_principal(tx: &Transaction<'_>, principal: &str) -> Result<bool, SyncError> {
     let held = tx
         .query_opt(
             "select 1 from principals where id = $1 for key share",
@@ -270,6 +270,8 @@ pub async fn end_sign_ins(tx: &Transaction<'_>, principal: &str) -> Result<(), S
         "delete from device_codes where principal = $1",
         "delete from refresh_tokens where principal = $1",
         "delete from sessions where principal = $1",
+        "delete from web_links where principal = $1",
+        "delete from web_sessions where principal = $1",
     ] {
         tx.execute(statement, &[&principal]).await.map_err(db_err)?;
     }
