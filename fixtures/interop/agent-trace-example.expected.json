@@ -1,0 +1,58 @@
+{
+  "hints": [
+    {
+      "contentHash": "murmur3:9f2e8a1b",
+      "kind": "ai",
+      "lines": [
+        [
+          42,
+          67
+        ]
+      ],
+      "model": "anthropic/claude-opus-4-5-20251101",
+      "path": "src/utils/parser.ts",
+      "url": "https://api.cursor.com/v1/conversations/12345"
+    },
+    {
+      "contentHash": null,
+      "kind": "ai",
+      "lines": [
+        [
+          10,
+          25
+        ]
+      ],
+      "model": "openai/gpt-4o",
+      "path": "src/utils/helpers.ts",
+      "url": "https://api.cursor.com/v1/conversations/12345"
+    }
+  ],
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "refs": [
+    {
+      "related": [
+        {
+          "type": "session",
+          "url": "https://api.cursor.com/v1/sessions/67890"
+        }
+      ],
+      "url": "https://api.cursor.com/v1/conversations/12345"
+    },
+    {
+      "related": [],
+      "url": "https://api.cursor.com/v1/conversations/12345"
+    }
+  ],
+  "source": "agent-trace",
+  "timestamp": "2026-01-23T14:30:00Z",
+  "tool": {
+    "name": "cursor",
+    "version": "2.4.0"
+  },
+  "v": 1,
+  "vcs": {
+    "revision": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0",
+    "type": "git"
+  },
+  "version": "0.1.0"
+}
