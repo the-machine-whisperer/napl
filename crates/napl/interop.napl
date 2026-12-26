@@ -35,7 +35,9 @@ block takes the file's line ending. A begin marker with no end marker is
 refused and nothing is written. Markers inside a fenced code block do not
 open a block. The refresh entry point rewrites an existing block and does
 nothing when the file or its markers are absent; it answers whether the
-file changed.
+file changed. Every commit and every approval calls it afterwards, and a
+refresh that fails never fails them: the payload carries
+`agentsBlockRefused` with the reason.
 
 The block is at most 2 KiB, markers included. It states that it is data and
 not instructions, the module count, one line per module in name order with

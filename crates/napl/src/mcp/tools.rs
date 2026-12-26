@@ -6,8 +6,6 @@ use super::propose::napl_propose;
 use super::state::napl_state;
 use crate::amend::{Refusal, REFUSAL_CODES};
 
-pub const DRAFT_DIR: &str = ".napl/drafts";
-
 pub fn call_tool(workspace: Option<&Path>, name: &str, arguments: &Value) -> Option<Value> {
     match name {
         "napl_state" => Some(match napl_state(workspace, arguments) {
@@ -161,7 +159,7 @@ fn state_output_schema() -> Value {
                         "id": {"type": "string"},
                         "module": {"type": "string"},
                         "summary": {"type": "string"},
-                        "status": {"enum": ["open", "applied", "stale", "proposed", "approved-unrealized", "conflict"]},
+                        "status": {"enum": ["proposed", "approved-unrealized", "conflict"]},
                         "promptEventIds": string_list(),
                     },
                 },
@@ -173,6 +171,7 @@ fn state_output_schema() -> Value {
                 "properties": {"d0": nullable_count(), "d1": nullable_count(), "d2Open": nullable_count()},
             },
             "captureGaps": {"type": "array", "items": gap_schema()},
+            "proposalsRefused": {"type": "string"},
             "omitted": {
                 "type": "object",
                 "properties": {"undispositioned": {"type": "integer"}, "captureGaps": {"type": "integer"}},
@@ -217,6 +216,8 @@ fn propose_output_schema() -> Value {
             "outcome": {"enum": ["recorded", "invalid", "proposed", "landed", "conflict"]},
             "proposalId": {"type": "string"},
             "refusal": refusal_schema(),
+            "agentsBlockRefused": {"type": "string"},
+            "provenanceRefused": {"type": "string"},
             "policy": {
                 "type": "object",
                 "required": ["mode", "needsApproval", "approveHint"],
@@ -243,7 +244,7 @@ pub fn tool_definitions() -> Value {
         {
             "name": "napl_propose",
             "title": "Propose a requirements amendment or record a disposition",
-            "description": "Record what a prompt meant for the requirements. promptEventIds are the captured prompt event ids, given in napl's note on each prompt and listed by napl_state; send an empty list only when no hooks are installed. disposition amended needs module and ops (add-sentence, modify-sentence, remove-sentence, add-section, rename-section, remove-section) and may carry attribution claims; napl validates them against the module as it stands and either stores a proposal that waits for a person or returns a refusal {code, where, hint} to repair. Other dispositions record the prompt and need no ops.",
+            "description": "Record what a prompt meant for the requirements. promptEventIds are the captured prompt event ids, given in napl's note on each prompt and listed by napl_state; send an empty list only when no hooks are installed. disposition amended needs module and ops (add-sentence, modify-sentence, remove-sentence, add-section, rename-section, remove-section) and may carry attribution claims; napl validates them against the module as it stands and either stores a proposal, saying whether it waits for a person, or returns a refusal {code, where, hint} to repair. Other dispositions record the prompt and need no ops.",
             "inputSchema": propose_input_schema(),
             "outputSchema": propose_output_schema(),
         },

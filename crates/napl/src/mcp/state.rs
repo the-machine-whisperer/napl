@@ -3,16 +3,15 @@ use std::path::Path;
 use napl_store::hash::content_hash;
 use serde_json::{json, Map, Value};
 
-use super::drafts::list_proposals;
 use super::tools::no_workspace;
 use crate::amend::{outline, Outline, Refusal, Sentence};
 use crate::digest::{drift_counts, inline, open_proposals};
 use crate::error::OutcomeCode;
 use crate::event_store::links::{self, PromptEvent};
-use crate::kinds::{kind_of, ModuleKind};
+use crate::kinds::ModuleKind;
 use crate::proposals::ProposalView;
 use crate::source::SourceModule;
-use crate::workspace::discover_sources;
+use crate::workspace::{discover_sources, glob_matches};
 
 const LISTED_LIMIT: usize = 50;
 const PREVIEW_CHARS: usize = 120;
@@ -38,11 +37,15 @@ pub fn napl_state(workspace: Option<&Path>, arguments: &Value) -> Result<Value, 
     let omitted_events = events.len().saturating_sub(LISTED_LIMIT);
     let omitted_gaps = gaps.len().saturating_sub(LISTED_LIMIT);
     let drift = drift_counts(workspace);
+    let (proposals, refused) = match open_proposals(workspace) {
+        Ok(views) => (views, None),
+        Err(err) => (Vec::new(), Some(err.detail)),
+    };
     let mut state = json!({
         "head": read_head(workspace),
         "branch": read_branch(workspace),
         "modules": modules,
-        "openProposals": proposals_json(workspace, &sources),
+        "openProposals": proposals.iter().map(proposal_json).collect::<Vec<Value>>(),
         "undispositioned": events.iter().skip(omitted_events).map(event_json).collect::<Vec<Value>>(),
         "drift": {
             "d0": drift.map(|(d0, _)| d0),
@@ -51,6 +54,9 @@ pub fn napl_state(workspace: Option<&Path>, arguments: &Value) -> Result<Value, 
         },
         "captureGaps": gaps.into_iter().skip(omitted_gaps).collect::<Vec<Value>>(),
     });
+    if let Some(detail) = refused {
+        state["proposalsRefused"] = Value::String(detail);
+    }
     if omitted_events + omitted_gaps > 0 {
         state["omitted"] = json!({"undispositioned": omitted_events, "captureGaps": omitted_gaps});
     }
@@ -155,11 +161,17 @@ fn parse_scope(arguments: &Value) -> Result<Scope, Refusal> {
     })
 }
 
-pub fn cover_of(source: &SourceModule) -> &str {
+fn cover_of(source: &SourceModule) -> &str {
     source.path.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
 fn covers(source: &SourceModule, path: &str) -> bool {
+    if source.kind == ModuleKind::Anchored {
+        return source
+            .covers
+            .iter()
+            .any(|glob| glob_matches(glob, path) || glob.starts_with(&format!("{path}/")));
+    }
     let cover = cover_of(source);
     cover.is_empty() || path == cover || path.starts_with(&format!("{cover}/"))
 }
@@ -236,14 +248,6 @@ fn sentence_json(module: &str, shape: &Outline, sentence: &Sentence) -> Value {
     })
 }
 
-fn kind_name(text: &str) -> &'static str {
-    match kind_of(text) {
-        Ok(ModuleKind::Anchored) => "anchored",
-        Ok(ModuleKind::Spec) => "spec",
-        _ => "generated",
-    }
-}
-
 fn module_json(source: &SourceModule, text: &str, full: bool) -> Value {
     let shape = outline(text);
     let sections: Vec<Value> = shape
@@ -269,7 +273,7 @@ fn module_json(source: &SourceModule, text: &str, full: bool) -> Value {
         .collect();
     json!({
         "name": source.module,
-        "kind": kind_name(text),
+        "kind": source.kind.as_str(),
         "path": source.path,
         "base": content_hash(text),
         "sections": sections,
@@ -303,36 +307,4 @@ fn proposal_json(view: &ProposalView) -> Value {
         "status": view.state,
         "promptEventIds": view.prompt_event_ids,
     })
-}
-
-fn proposals_json(workspace: &Path, sources: &[SourceModule]) -> Vec<Value> {
-    open_proposals(workspace).map_or_else(
-        || drafted_proposals(workspace, sources),
-        |views| views.iter().map(proposal_json).collect(),
-    )
-}
-
-fn drafted_proposals(workspace: &Path, sources: &[SourceModule]) -> Vec<Value> {
-    list_proposals(workspace)
-        .into_iter()
-        .map(|proposal| {
-            let module = proposal["module"].as_str().unwrap_or_default().to_string();
-            let current = sources
-                .iter()
-                .find(|source| source.module == module)
-                .and_then(|source| std::fs::read_to_string(workspace.join(&source.path)).ok())
-                .map(|text| content_hash(&text));
-            let status = match current {
-                Some(hash) if proposal["base"].as_str() == Some(hash.as_str()) => "open",
-                Some(hash) if proposal["result"]["hash"].as_str() == Some(hash.as_str()) => "applied",
-                _ => "stale",
-            };
-            json!({
-                "id": proposal["id"],
-                "module": module,
-                "summary": proposal["rationale"].as_str().unwrap_or("an amendment with no rationale"),
-                "status": status,
-            })
-        })
-        .collect()
 }

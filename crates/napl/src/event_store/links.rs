@@ -10,6 +10,7 @@ use super::layout::{
 };
 use super::reader::{self, Record};
 use super::{clock, record, ulid, writer};
+use crate::workspace::find_workspace_root;
 
 pub const REMINDER_MARKER: &str = "napl stop reminder:";
 pub const PROMPT_EVENT: &str = "prompt";
@@ -70,7 +71,8 @@ struct Journal {
 }
 
 fn canonical(workspace: &Path) -> PathBuf {
-    fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf())
+    let resolved = fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    find_workspace_root(&resolved).unwrap_or(resolved)
 }
 
 pub fn data_dir(workspace: &Path) -> io::Result<PathBuf> {

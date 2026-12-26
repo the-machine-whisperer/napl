@@ -21,9 +21,7 @@ readonly STEP_NAMES=(
   two-proposals-one-approved
 )
 readonly WRONG_KINDS=(syntax stray-path manifest-path)
-readonly DRAFT_DIR=".napl/drafts"
-readonly DECISION_DIR=".napl/decisions"
-readonly EVENT_ID="sas-rig-event"
+readonly REF_DIR=".napl/store/proposals"
 readonly THRESHOLDS='{"cycles":20,"stepTypesCovered":7,"sourceChangedReads":20,"wrongRegenerationRefusals":3,"mismatchRefusals":3,"proposalsLanded":8,"failedChecks":0,"fsckNonZero":0,"cannotDecide":0}'
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -54,7 +52,7 @@ FACTS="{}"
 WS=""
 MATE=""
 BASE_HEAD=""
-BASE_DIGEST=""
+APPROVED_DIGEST=""
 BASE_COUNT=0
 BASE_PROMPT=""
 BASE_TREE=""
@@ -305,6 +303,7 @@ setup_environment() {
   export GIT_COMMITTER_EMAIL="sas-rig@example.invalid"
   export GIT_AUTHOR_DATE="2026-01-01T00:00:00Z"
   export GIT_COMMITTER_DATE="2026-01-01T00:00:00Z"
+  export XDG_DATA_HOME="$RIG_ROOT/data-home"
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE NAPL_SESSION
 }
 
@@ -313,7 +312,7 @@ prepare_dirs() {
     "$RIG_ROOT"/*) ;;
     *) stop_cannot_decide "infra" ;;
   esac
-  rm -rf "$WORK"
+  rm -rf "$WORK" "$XDG_DATA_HOME"
   mkdir -p "$WORK" "$OUT"
   OUT=$(cd "$OUT" && pwd)
   rm -rf "$OUT"/cycle-* "$OUT/cycles.jsonl" "$OUT/summary.json"
@@ -514,7 +513,6 @@ setup_baseline() {
   log_count "$ws"
   BASE_COUNT=$LOG_COUNT
   BASE_HEAD=$(store_head "$ws")
-  BASE_DIGEST=$(store_digest "$ws")
   expect_eq baseline-three-transitions 3 "$BASE_COUNT"
   expect_ne baseline-prompt-recorded "" "$BASE_PROMPT"
   expect_ne baseline-output-tree-recorded "" "$BASE_TREE"
@@ -525,25 +523,57 @@ rule_text() {
   sed -E 's/^- //' "$FIXTURES/amendments/$1.rule.tmpl" | paste -sd' ' -
 }
 
+capture_event() {
+  local ws=$1 tag=$2 base
+  SEQ=$((SEQ + 1))
+  base="$CYCLE_DIR/raw/$(printf '%02d' "$SEQ")-$tag"
+  jq -cn --arg cwd "$ws" '{session_id: "sas-rig", prompt: "amend the greeting rules", cwd: $cwd}' \
+    | (cd "$ws" && "$NAPL_BIN" hook claude-code prompt) >"$base.out" 2>"$base.err" || true
+  jq -r '.hookSpecificOutput.additionalContext // ""' "$base.out" 2>/dev/null \
+    | sed -nE 's/.*this prompt is event ([0-9A-Z]{26}).*/\1/p' | head -n 1
+}
+
 mcp_propose() {
-  local ws=$1 text=$2 tag=$3 base request hello
+  local ws=$1 text=$2 tag=$3 base request hello event
+  event=$(capture_event "$ws" "$tag-prompt")
+  printf '%s' "$event" >"$CYCLE_DIR/$tag.event"
   SEQ=$((SEQ + 1))
   base="$CYCLE_DIR/raw/$(printf '%02d' "$SEQ")-$tag"
   hello='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"sas-rig","version":"0"}}}'
-  request=$(jq -cn --arg module "$MODULE" --arg text "$text" --arg event "$EVENT_ID" \
+  request=$(jq -cn --arg module "$MODULE" --arg text "$text" --arg event "$event" \
     '{jsonrpc: "2.0", id: 2, method: "tools/call", params: {name: "napl_propose", arguments: {promptEventIds: [$event], disposition: "amended", module: $module, rationale: "V-36 amendment", ops: [{op: "add-sentence", section: "rules", text: $text}]}}}')
   printf '%s\n' "$hello" '{"jsonrpc":"2.0","method":"notifications/initialized"}' "$request" \
     | (cd "$ws" && "$NAPL_BIN" mcp --workspace "$ws") >"$base.out" 2>"$base.err" || true
   jq -r 'select(.id == 2) | .result.structuredContent.proposalId // empty' "$base.out" 2>/dev/null | head -n 1
 }
 
-write_decision() {
-  local ws=$1 id=$2 decision name
-  decision=$(jq -cSn --arg id "$id" '{v: 1, subject: {kind: "proposal", id: $id}, outcome: "approved", principal: "sas-rig", surface: "sas-rig"}')
-  name="d-$(printf '%s\n' "$decision" | sha256sum | cut -c1-16)"
-  mkdir -p "$ws/$DECISION_DIR"
-  printf '%s\n' "$decision" >"$ws/$DECISION_DIR/$name.json"
+put_object() {
+  local ws=$1 kind=$2 payload=$3 envelope name
+  envelope="$CYCLE_DIR/raw/envelope"
+  printf 'napl-store %s v1 %d\n%s\n' "$kind" "$(($(printf '%s' "$payload" | wc -c) + 1))" "$payload" >"$envelope"
+  name=$(sha256sum "$envelope" | cut -d' ' -f1)
+  mkdir -p "$ws/.napl/store/objects/${name:0:2}"
+  cp "$envelope" "$ws/.napl/store/objects/${name:0:2}/${name:2}"
   printf '%s' "$name"
+}
+
+record_approval() {
+  local ws=$1 id=$2 object payload name
+  napl_in "$ws" share proposal share "$id"
+  object=$(head -n 1 "$ws/$REF_DIR/$id" 2>/dev/null || true)
+  payload=$(jq -cSn --arg id "$object" '{v: 1, subject: {kind: "proposal", id: $id}, outcome: "approved", principal: "sas-rig", surface: "sas-rig", at: "2026-01-01T00:00:00Z"}')
+  name=$(put_object "$ws" decision "$payload")
+  printf '%s\n' "$name" >>"$ws/$REF_DIR/$id"
+  printf '%s' "$name"
+}
+
+write_approved_prose() {
+  local ws=$1 id=$2 object result
+  object=$(head -n 1 "$ws/$REF_DIR/$id" 2>/dev/null || true)
+  napl_in "$ws" cat-proposal cat-file "$object"
+  result=$(out_field '.resultPrompt')
+  napl_in "$ws" cat-result cat-file "$result"
+  cp "$NAPL_OUT" "$ws/$PROMPT_PATH"
 }
 
 draft_amendment() {
@@ -557,10 +587,10 @@ draft_amendment() {
 decide_amendment() {
   local ws=$1 id decision
   id=$(cat "$CYCLE_DIR/proposal.id" 2>/dev/null || true)
-  if [[ -n "$id" && -f "$ws/$DRAFT_DIR/proposals/$id.json" ]]; then
-    decision=$(write_decision "$ws" "$id")
+  if [[ -n "$id" ]]; then
+    decision=$(record_approval "$ws" "$id")
     printf '%s' "$decision" >"$CYCLE_DIR/decision.id"
-    jq -j '.result.text' "$ws/$DRAFT_DIR/proposals/$id.json" >"$ws/$PROMPT_PATH"
+    write_approved_prose "$ws" "$id"
   fi
 }
 
@@ -614,7 +644,7 @@ pv_files() {
 }
 
 closure_holds() {
-  local ws=$1 file count=0 held=true listing
+  local ws=$1 file count=0 held=true listing name
   listing=$(pv_files "$PID" "$PV")
   while IFS= read -r file; do
     [[ -n "$file" ]] || continue
@@ -624,14 +654,14 @@ closure_holds() {
     fi
   done <<<"$listing"
   case "$listing" in
-    *"$DRAFT_DIR/proposals/$PID.json"*) ;;
+    *"$REF_DIR/$PID"*) ;;
     *) held=false ;;
   esac
-  case "$listing" in
-    *"$DECISION_DIR/$DEC.json"*) ;;
-    *) held=false ;;
-  esac
-  if [[ "$count" -lt 2 ]]; then
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    (cd "$ws" && "$NAPL_BIN" cat-file "$name") >/dev/null 2>&1 || held=false
+  done < <(cat "$ws/$REF_DIR/$PID" 2>/dev/null)
+  if [[ "$count" -lt 1 ]] || ! grep -qx "$DEC" "$ws/$REF_DIR/$PID" 2>/dev/null; then
     held=false
   fi
   printf '%s' "$held"
@@ -639,8 +669,10 @@ closure_holds() {
 
 checks_after_approval() {
   load_approval
+  APPROVED_DIGEST=$(store_digest "$1")
   expect_eq approval-leaves-store-head-unchanged "$BASE_HEAD" "$(store_head "$1")"
-  expect_eq approval-leaves-store-bytes-unchanged "$BASE_DIGEST" "$(store_digest "$1")"
+  log_count "$1"
+  expect_eq approval-records-no-transition "$BASE_COUNT" "$LOG_COUNT"
   expect_eq approval-pends-amended-module-and-its-dependent-only "$EXPECTED_PENDING" "$(obs_field '.status.pending')"
   expect_eq approval-reads-source-changed source-changed "$(obs_field '.pendingReason')"
   expect_eq approval-reason-set-is-source-changed-only '["source-changed"]' "$(module_row "$MODULE" pendingReasons)"
@@ -675,10 +707,10 @@ stage_and_land() {
 checks_landed_proposal() {
   local ws=$1 receipt
   receipt=$(jq -r '.outcomes[0].report.receipt // ""' "$COMMIT_OUT" 2>/dev/null || true)
-  expect_eq commit-report-names-landed-proposal "$PID landed" "$(jq -r '.outcomes[0].report.proposal | "\(.id) \(.state)"' "$COMMIT_OUT" 2>/dev/null || printf absent)"
+  expect_eq commit-report-names-landed-proposal "$PID landed" "$(jq -r '.outcomes[0].report.proposals[0] | "\(.id) \(.state)"' "$COMMIT_OUT" 2>/dev/null || printf absent)"
   napl_in "$ws" cat-receipt cat-file "$receipt"
-  expect_eq provenance-names-proposal-and-decision "$PID $DEC" "$(out_field '"\(.reported.proposal.id) \(.reported.proposal.decisions | join(","))"')"
-  expect_eq provenance-carries-the-prompt-event "[{\"id\":\"$EVENT_ID\"}]" "$(out_field '.reported.proposal.promptRefs')"
+  expect_eq provenance-names-proposal-and-decision "$PID $DEC" "$(out_field '"\(.reported.proposals[0].id) \(.reported.proposals[0].decisions | join(","))"')"
+  expect_eq provenance-carries-the-prompt-event "[\"$(cat "$CYCLE_DIR/propose.event" 2>/dev/null || true)\"]" "$(out_field '[.reported.proposals[0].promptRefs[].id]')"
   proposals_view "$ws" after-landing
   expect_eq proposal-becomes-landed absent "$(pv_state "$PID")"
 }
@@ -724,7 +756,7 @@ step_ii() {
   expect_eq idle-commit-installs-nothing "0 0" "$NAPL_CODE $(out_field '.installed')"
   observe "$WS" after-idle
   expect_eq idle-leaves-store-head-unchanged "$BASE_HEAD" "$(store_head "$WS")"
-  expect_eq idle-leaves-store-bytes-unchanged "$BASE_DIGEST" "$(store_digest "$WS")"
+  expect_eq idle-leaves-store-bytes-unchanged "$APPROVED_DIGEST" "$(store_digest "$WS")"
   expect_eq idle-still-reads-source-changed source-changed "$(obs_field '.pendingReason')"
   expect_eq idle-pends-amended-module-and-its-dependent-only "$EXPECTED_PENDING" "$(obs_field '.status.pending')"
   checks_proposal_visibility "$WS" after-idle
@@ -840,7 +872,7 @@ step_vi() {
   expect_eq commit-refused-proposal-mismatch "proposal-mismatch 20" "$(out_field '.outcomes[0].outcome') $NAPL_CODE"
   expect_eq mismatch-refusal-publishes-nothing "false false" "$(out_field '.outcomes[0].report.blobsPublished') $(out_field '.outcomes[0].report.semanticStatePublished')"
   expect_eq mismatch-refusal-names-the-approved-proposal "[\"$PID\"]" "$(out_field '.outcomes[0].report.approvedProposals')"
-  expect_eq mismatch-refusal-writes-nothing "$BASE_HEAD $BASE_DIGEST" "$(store_head "$WS") $(store_digest "$WS")"
+  expect_eq mismatch-refusal-writes-nothing "$BASE_HEAD $APPROVED_DIGEST" "$(store_head "$WS") $(store_digest "$WS")"
   expect_eq mismatch-leaves-proposal-approved-unrealized approved-unrealized "$(jq -r --arg id "$PID" '[.pendingProposals[]? | select(.id == $id)] | (first // {}) | .state // "absent"' "$NAPL_OUT")"
   module_state "$WS" "$MODULE"
   napl_in "$WS" cat-landed-prompt cat-file "$MS_PROMPT"
@@ -862,7 +894,7 @@ step_vii() {
   write_regeneration "$WS" "$VARIANT"
   stage_and_land "$WS"
   checks_after_landing "$WS"
-  expect_eq landing-takes-only-the-approved-proposal "landed proposed" "$(jq -r '.outcomes[0].report.proposal.state' "$COMMIT_OUT") $(pv_state "$PID_B")"
+  expect_eq landing-takes-only-the-approved-proposal "landed proposed" "$(jq -r '.outcomes[0].report.proposals[0].state' "$COMMIT_OUT") $(pv_state "$PID_B")"
 }
 
 run_step() {

@@ -45,7 +45,8 @@ subagent records only an event it was given. When
 the data does not fit, lines are dropped from the end and the last line
 says how many and points at `napl_state`. Open proposals are those of the
 proposals module whose state is `proposed`, `approved-unrealized` or
-`conflict`.
+`conflict`; when the policy file cannot be judged the line reads
+`open proposals: unavailable`.
 
 ## The note on a prompt
 

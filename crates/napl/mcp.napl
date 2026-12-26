@@ -81,7 +81,8 @@ It takes `{scope?: {modules?, paths?}, depth?: 'digest' | 'full'}` and
 refuses any other key with `usage`. It lists every discovered module,
 or only the named ones (an unknown name refuses with
 `reference-unresolvable`), or only those whose cover holds one of the
-given paths. Each module carries its name, its kind (`generated`,
+given paths, the cover of an anchored module being what its `covers`
+globs match and that of any other module being its prompt's directory. Each module carries its name, its kind (`generated`,
 `anchored` or `spec`), its prompt path, `base` (the SHA-256 of
 the prompt file's bytes) and its sections in document order, each with
 anchor, title, heading level and sentence count. With depth `full` every
@@ -93,10 +94,8 @@ The state also carries `head` (the store's HEAD file, or null),
 `branch` (read from `.git/HEAD` as a file, or null) and
 `openProposals`. They come from the proposals module, those `proposed`,
 `approved-unrealized` or in `conflict`, with id, module, summary, status
-and prompt event ids. When that module lists nothing, the drafted
-proposals of the draft area are listed instead, with status `open` while
-the module still hashes to the proposal's base, `applied` when it hashes to
-the proposal's result and `stale` otherwise.
+and prompt event ids. When the policy file cannot be judged, the list is
+empty and `proposalsRefused` says why.
 
 `undispositioned` lists the newest 50 prompt events with no disposition,
 as `{promptEventId, preview, at, editedPaths}`; `captureGaps` lists the
@@ -111,9 +110,17 @@ store with `io-error`.
 
 It takes the I-01 draft input `{promptEventIds, disposition, reason?,
 module?, ops?, fromWorkingTree?, attribution?, rationale?, resolves?}`
-and answers `{outcome, proposalId?, refusal?, policy}`. Policy mode is
-always `review`; `needsApproval` is true only for a drafted proposal,
-whose hint tells the agent to stop and that a person approves it.
+and answers `{outcome, proposalId?, refusal?, policy}`. `policy.mode` is
+`auto` only under an approved auto policy, else `review`. The outcome and
+`needsApproval` of a drafted proposal are read from the state the
+proposals module computes after drafting: a `proposed` one answers
+`proposed` and needs a person, whose hint tells the agent to stop; one the
+policy approved answers `proposed` with `needsApproval` false and a hint to
+write the code and land it; one the policy landed, as it does an anchored
+or spec module, answers `landed`; one in conflict answers `conflict`. When
+a policy landing could not refresh the AGENTS.md block or record its
+provenance, the answer carries `agentsBlockRefused` or `provenanceRefused`
+with the reason.
 
 - A key outside that list, a `promptEventIds` that is missing or not a
   list of non-empty strings, or a disposition outside `amended`,
@@ -127,17 +134,17 @@ whose hint tells the agent to stop and that a person approves it.
   capture gap; any id is unknown there.
 - Any disposition but `amended` must carry none of `module`, `ops`,
   `attribution`, `resolves` and `fromWorkingTree`, else `usage`. It writes
-  one disposition per id to the event store, appends one record to the
-  draft area's log and answers `recorded`.
+  one disposition per id to the event store, the only record of it, and
+  answers `recorded`.
 - `amended` needs `module` and `ops`, else `usage`. `fromWorkingTree:
   true` refuses with `usage`: this server drafts from ops only. An
   unknown module, or a `resolves` naming no drafted proposal, refuses
   with `reference-unresolvable`.
 - Otherwise the engine amends the module's prompt file as it stands. A
   refusal answers `invalid` and writes nothing. A success writes the
-  proposal to the draft area, records a disposition naming it in the event
-  store for every id and in the draft area's log, and answers `proposed`
-  with the proposal id. The module file is never edited.
+  proposal to the draft area, lets an approved auto policy land it, records
+  a disposition naming it in the event store for every id, and answers with
+  the proposal id. The server itself edits no module file.
 
 The proposal object holds `v: 1`, `base`, `module`, `modulePath`, the
 ops as sent, `canonical` (the changed blocks), the validated
@@ -151,9 +158,8 @@ drafts the identical proposal.
 
 Drafts live in the workspace's local data directory, never in the
 repository: one canonical JSON file per proposal in `proposals/<id>.json`,
-written to a temporary name and renamed into place, and an append-only
-`dispositions.jsonl` holding one canonical record per recorded or proposed
-call. `src/mcp/drafts.rs` is the door to that area, which the proposals
+written to a temporary name and renamed into place.
+`src/mcp/drafts.rs` is the door to that area, which the proposals
 module describes. A module whose file changed while its amendment was
 drafted refuses with `op-not-applicable`, and a draft area that cannot be
 created or written refuses with `io-error`.
@@ -287,11 +293,15 @@ A claim is `{sentence, path, lines, direction?}` and nothing else, else
 either a base sentence id, which must resolve and must not be one the
 proposal removes (`reference-unresolvable`), or `{promptLines: [first,
 last]}` naming lines of the amended prompt, which must lie inside it
-(`reference-unresolvable`). The cover is every file under the
-directory holding the module's prompt: the path must be canonical
-and relative, inside that directory, free of hidden segments, not a
-`.napl` file, and an existing regular file, else
-`attribution-out-of-cover`. Lines are `file` or a 1-based inclusive
+(`reference-unresolvable`). The path must be canonical and relative and lie in the module's cover,
+else `attribution-out-of-cover`. The cover of a generated module is every
+file under the directory holding its prompt, free of hidden segments, not
+a `.napl` file, and an existing regular file. The cover of an anchored
+module is every file its `covers` globs match, as the kinds module reads
+them, wherever the prompt sits; its claims must also name a sentence a
+landing can hold, so a heading or a test block is
+`reference-unresolvable`. A spec module takes no claims and refuses one
+as `attribution-out-of-cover`. Lines are `file` or a 1-based inclusive
 pair inside the file, else `reference-unresolvable`.
 
 ## The refusal vocabulary

@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use super::claims::{line_count, validate_claims, ClaimContext};
 use super::ops::{
-    apply_edits, heading_title, inline_text, new_section_anchor, paragraph_at, parse_ops, removal_start,
-    resolve_heading, resolve_section, resolve_sentence, Edit, Op,
+    apply_edits, heading_title, inline_text, new_section_anchor, paragraph_at, parse_ops,
+    removal_start, resolve_heading, resolve_section, resolve_sentence, Edit, Op,
 };
 use super::outline::{outline, slug, Outline};
 use super::pins::{keep_anchors, survivors};
@@ -41,20 +41,34 @@ pub fn amend(input: &AmendInput) -> Result<Amendment, Refusal> {
     let edits = resolve_edits(base, &shape, &ops, &removed)?;
     let applied = apply_edits(base, &edits)?;
     if applied == base {
-        return Err(Refusal::new("op-not-applicable", "ops", "the ops leave the module unchanged"));
-    }
-    let result = keep_anchors(&shape, survivors(&shape, &removed.sections, &edits), applied)?;
-    if let Err(err) = parse_source(input.module_path, &result) {
         return Err(Refusal::new(
+            "op-not-applicable",
+            "ops",
+            "the ops leave the module unchanged",
+        ));
+    }
+    let result = keep_anchors(
+        &shape,
+        survivors(&shape, &removed.sections, &edits),
+        applied,
+    )?;
+    let module = parse_source(input.module_path, &result).map_err(|err| {
+        Refusal::new(
             "prompt-invalid",
             "result",
             format!("the amended prompt would not parse: {}", err.detail),
-        ));
-    }
-    let cover = input.module_path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        )
+    })?;
+    let cover = input
+        .module_path
+        .rsplit_once('/')
+        .map_or("", |(dir, _)| dir);
     let context = ClaimContext {
         workspace: input.workspace,
         cover,
+        module: &module,
+        base,
+        result: &result,
         outline: &shape,
         removed: &removed.sentences,
         result_lines: line_count(result.as_bytes()),
@@ -69,8 +83,13 @@ pub fn amend(input: &AmendInput) -> Result<Amendment, Refusal> {
         &segment(&result, SEG_VERSION),
         &result,
     );
-    let canonical = serde_json::to_value(blocks)
-        .map_err(|err| Refusal::new("io-error", "result", format!("the canonical ops do not serialize: {err}")))?;
+    let canonical = serde_json::to_value(blocks).map_err(|err| {
+        Refusal::new(
+            "io-error",
+            "result",
+            format!("the canonical ops do not serialize: {err}"),
+        )
+    })?;
     Ok(Amendment {
         base_hash: content_hash(base),
         result_hash: content_hash(&result),
@@ -95,11 +114,15 @@ fn removed_targets(shape: &Outline, ops: &[Op]) -> Result<Removed, Refusal> {
     for (index, op) in ops.iter().enumerate() {
         match op {
             Op::RemoveSection { section } => {
-                let (position, _) = resolve_heading(shape, section, &format!("ops[{index}].section"))?;
+                let (position, _) =
+                    resolve_heading(shape, section, &format!("ops[{index}].section"))?;
                 removed.sections.push(position);
-                removed
-                    .sentences
-                    .extend(shape.sentences_within(position).iter().map(|sentence| sentence.id.clone()));
+                removed.sentences.extend(
+                    shape
+                        .sentences_within(position)
+                        .iter()
+                        .map(|sentence| sentence.id.clone()),
+                );
             }
             Op::RemoveSentence { sentence } => {
                 let at = format!("ops[{index}].sentence");
@@ -109,7 +132,9 @@ fn removed_targets(shape: &Outline, ops: &[Op]) -> Result<Removed, Refusal> {
                     return Err(Refusal::new(
                         "op-not-applicable",
                         at,
-                        format!("sentence {sentence} is removed twice; send one remove-sentence for it"),
+                        format!(
+                            "sentence {sentence} is removed twice; send one remove-sentence for it"
+                        ),
                     ));
                 }
                 removed.sentences.push(found.id.clone());
@@ -131,7 +156,12 @@ fn touches_removed(shape: &Outline, op: &Op, removed: &Removed) -> Option<String
         _ => None,
     });
     if let Some((anchor, position)) = named {
-        if let Some(outer) = removed.sections.iter().copied().find(|outer| shape.contains(*outer, position)) {
+        if let Some(outer) = removed
+            .sections
+            .iter()
+            .copied()
+            .find(|outer| shape.contains(*outer, position))
+        {
             return Some(if outer == position {
                 format!("another op of this proposal removes section {anchor:?}")
             } else {
@@ -157,7 +187,12 @@ fn touches_removed(shape: &Outline, op: &Op, removed: &Removed) -> Option<String
     hit.map(|position| format!("another op of this proposal removes sentence {position}"))
 }
 
-fn resolve_edits(base: &str, shape: &Outline, ops: &[Op], removed: &Removed) -> Result<Vec<Edit>, Refusal> {
+fn resolve_edits(
+    base: &str,
+    shape: &Outline,
+    ops: &[Op],
+    removed: &Removed,
+) -> Result<Vec<Edit>, Refusal> {
     let mut created: BTreeSet<String> = BTreeSet::new();
     let mut edits = Vec::with_capacity(ops.len());
     for (index, op) in ops.iter().enumerate() {
@@ -175,7 +210,12 @@ fn resolve_edits(base: &str, shape: &Outline, ops: &[Op], removed: &Removed) -> 
     Ok(edits)
 }
 
-fn removal_edits(base: &str, shape: &Outline, atom: u32, removed: &BTreeMap<u32, usize>) -> Vec<Edit> {
+fn removal_edits(
+    base: &str,
+    shape: &Outline,
+    atom: u32,
+    removed: &BTreeMap<u32, usize>,
+) -> Vec<Edit> {
     let siblings = shape.siblings(atom);
     let first_op = removed.values().copied().min().unwrap_or(0);
     if removed.len() == siblings.len() {
@@ -236,7 +276,11 @@ fn edit_for(
         })
     };
     match op {
-        Op::AddSentence { section, after, text } => {
+        Op::AddSentence {
+            section,
+            after,
+            text,
+        } => {
             let (position, target) = resolve_section(shape, section, &format!("{at}.section"))?;
             let text = inline_text(text, &format!("{at}.text"))?;
             match after {
@@ -249,7 +293,11 @@ fn edit_for(
                             format!("sentence {id} is not in section {section:?}; name a sentence of that section or drop after"),
                         ));
                     }
-                    Ok(edit(sentence.text_end, sentence.text_end, format!(" {text}")))
+                    Ok(edit(
+                        sentence.text_end,
+                        sentence.text_end,
+                        format!(" {text}"),
+                    ))
                 }
                 None => Ok(edit(
                     target.body_end,
@@ -289,19 +337,31 @@ fn edit_for(
             }
             let mut lines = Vec::with_capacity(sentences.len());
             for (position, sentence) in sentences.iter().enumerate() {
-                lines.push(inline_text(sentence, &format!("{at}.sentences[{position}]"))?);
+                lines.push(inline_text(
+                    sentence,
+                    &format!("{at}.sentences[{position}]"),
+                )?);
             }
-            let suffix = anchor.as_ref().map_or(String::new(), |_| format!(" {{#{chosen}}}"));
+            let suffix = anchor
+                .as_ref()
+                .map_or(String::new(), |_| format!(" {{#{chosen}}}"));
             let mut block = format!("{} {title}{suffix}", "#".repeat(*level));
             if !lines.is_empty() {
                 block.push_str("\n\n");
                 block.push_str(&lines.join(" "));
             }
             let position = match after {
-                Some(anchor) => resolve_section(shape, anchor, &format!("{at}.after"))?.1.end,
+                Some(anchor) => {
+                    resolve_section(shape, anchor, &format!("{at}.after"))?
+                        .1
+                        .end
+                }
                 None => base.len(),
             };
-            if let Some(adopted) = shape.heading_from(position).filter(|next| next.level > *level) {
+            if let Some(adopted) = shape
+                .heading_from(position)
+                .filter(|next| next.level > *level)
+            {
                 return Err(Refusal::new(
                     "op-not-applicable",
                     format!("{at}.level"),
@@ -311,7 +371,11 @@ fn edit_for(
                     ),
                 ));
             }
-            Ok(edit(position, position, paragraph_at(base, position, &block)))
+            Ok(edit(
+                position,
+                position,
+                paragraph_at(base, position, &block),
+            ))
         }
         Op::RenameSection { section, title } => {
             let (_, target) = resolve_heading(shape, section, &format!("{at}.section"))?;

@@ -1,6 +1,6 @@
 ---
 module: drift
-deps: [napl, kinds, reanchor, store_diff]
+deps: [napl, kinds, reanchor, napl_store]
 targets: [rust]
 ---
 :::docs

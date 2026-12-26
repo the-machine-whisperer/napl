@@ -5,7 +5,9 @@
 #[cfg(target_os = "linux")]
 pub mod terminal;
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Once;
 
@@ -50,13 +52,55 @@ impl Drop for Scratch {
 pub fn scratch(label: &str) -> Scratch {
     DATA_HOME.call_once(|| std::env::set_var("XDG_DATA_HOME", data_home()));
     let unique = NEXT.fetch_add(1, Ordering::SeqCst);
-    let root = std::env::temp_dir().join(format!(
-        "napl-test-{}-{label}-{unique}",
-        std::process::id()
-    ));
+    let root =
+        std::env::temp_dir().join(format!("napl-test-{}-{label}-{unique}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("scratch directory is creatable");
     Scratch { root }
+}
+
+/// Capture a prompt through the real hook and return the event id the hook
+/// injects, so a proposal names it exactly as an agent would.
+pub fn capture_prompt(workspace: &Path, prompt: &str) -> String {
+    DATA_HOME.call_once(|| std::env::set_var("XDG_DATA_HOME", data_home()));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_napl"))
+        .args(["hook", "claude-code", "prompt"])
+        .current_dir(workspace)
+        .env("XDG_DATA_HOME", data_home())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the hook starts");
+    let payload =
+        serde_json::json!({"session_id": "test-session", "prompt": prompt, "cwd": workspace});
+    child
+        .stdin
+        .take()
+        .expect("stdin is piped")
+        .write_all(payload.to_string().as_bytes())
+        .expect("the payload is written");
+    let output = child.wait_with_output().expect("the hook ends");
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
+        panic!(
+            "the hook answered no JSON ({err}): {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    injected_event_id(
+        reply["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .expect("a prompt hook injects context"),
+    )
+}
+
+/// The event id in napl's note on a prompt.
+pub fn injected_event_id(context: &str) -> String {
+    context
+        .split_once("this prompt is event ")
+        .and_then(|(_, rest)| rest.get(..26))
+        .expect("the note names the event")
+        .to_string()
 }
 
 /// Write a file, creating parents.
@@ -76,7 +120,9 @@ pub fn read(path: &Path) -> String {
 pub fn napl_source(workspace: &Path, module: &str, deps: &[&str], body: &str) {
     let deps = deps.join(", ");
     write(
-        &workspace.join(placement(module)).join(format!("{module}.napl")),
+        &workspace
+            .join(placement(module))
+            .join(format!("{module}.napl")),
         &format!("---\nmodule: {module}\ndeps: [{deps}]\ntargets: [rust]\n---\n{body}\n"),
     );
 }
@@ -212,12 +258,16 @@ pub fn commit(
     candidate: &Path,
 ) -> CliResult {
     let receipt = draft(scratch, workspace, label, module, candidate, None);
-    report_result(napl::commit::commit(workspace, &receipt, candidate, None, true))
+    report_result(napl::commit::commit(
+        workspace, &receipt, candidate, None, true,
+    ))
 }
 
 /// Install a receipt already written to a path, through the guarded engine.
 pub fn commit_receipt(workspace: &Path, receipt: &Path, candidate: &Path) -> CliResult {
-    report_result(napl::commit::commit(workspace, receipt, candidate, None, true))
+    report_result(napl::commit::commit(
+        workspace, receipt, candidate, None, true,
+    ))
 }
 
 /// Commit with an attribution update supplied through the guarded path.
@@ -304,5 +354,7 @@ pub fn display(path: &Path) -> String {
 /// The store's current head, or `None`.
 pub fn head(workspace: &Path) -> Option<String> {
     use napl::store_view::ObjectSource;
-    napl::disk::open(workspace).head().expect("head is readable")
+    napl::disk::open(workspace)
+        .head()
+        .expect("head is readable")
 }

@@ -8,13 +8,13 @@ use std::io::{BufRead as _, Write as _};
 use std::path::Path;
 
 use crate::canon::canonical_bytes;
-use crate::cli::{flag, CliResult, FlagSpec, WORKSPACE_FLAG};
 use crate::cli::CommandSpec;
+use crate::cli::{flag, CliResult, FlagSpec, WORKSPACE_FLAG};
 use crate::error::{error, OutcomeCode, Result};
 use crate::workspace::find_workspace_root;
 
 pub use protocol::{handle_bytes, handle_line, Session, PROTOCOL_VERSIONS};
-pub use tools::{tool_definitions, DRAFT_DIR};
+pub use tools::tool_definitions;
 
 const MCP_FLAGS: &[FlagSpec] = &[WORKSPACE_FLAG];
 
@@ -51,7 +51,9 @@ fn run_mcp(cwd: &Path, args: &[String]) -> Result<CliResult> {
             stdout
                 .write_all(&canonical_bytes(&reply))
                 .and_then(|()| stdout.flush())
-                .map_err(|err| error(OutcomeCode::IoError, format!("stdout is unwritable: {err}")))?;
+                .map_err(|err| {
+                    error(OutcomeCode::IoError, format!("stdout is unwritable: {err}"))
+                })?;
         }
     }
     Ok(CliResult {

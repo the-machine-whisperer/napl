@@ -140,7 +140,11 @@ hook captures nothing and reports it.
 The workspace directory is `napl/workspaces/<workspace-id>` under the data
 home. The workspace id is the first 16 lowercase hex digits of the SHA-256
 of the canonical workspace root path, so every reader and writer of one
-workspace finds the same store. The root is the nearest ancestor of the working
+workspace finds the same store. `data_dir` resolves the directory it is
+handed before hashing it: symbolic links are followed and the nearest
+ancestor holding a `.napl` directory is taken, so the hook, the MCP server,
+review, precommit and status agree about a workspace reached through a
+link or a subdirectory. The root is the nearest ancestor of the working
 directory that contains a `.napl` directory, or the working directory
 itself when none does. The same project always maps to the same
 directory, and two checkouts of one repository map to two.
@@ -246,7 +250,7 @@ prompt event of the same session and turn, or of the matching subagent, as
 `lookup` answers whether ids are all captured prompt events, which are
 unknown, or that nothing was ever captured here. `dispose` writes one
 disposition per id into a fresh segment, so a disposition is always newer
-than its event. `undispositioned` lists the prompt events with no
+than its event, and nothing else records one. `undispositioned` lists the prompt events with no
 disposition. `capture_gaps` lists the reader's gaps, among them
 `hook-incomplete` for a `started` record with no event, and the `gap`
 records. `record_gap` writes one. `workspace_secret` creates

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::amend::{outline, Outline};
+use crate::error::Result;
 use crate::event_store::links::PromptEvent;
 use crate::proposals::{self, ProposalView};
 use crate::source::{parse_source, MAX_SOURCE_BYTES, SOURCE_EXTENSION};
@@ -62,14 +63,11 @@ pub fn inline(text: &str, limit: usize) -> String {
     format!("{clipped}{marker}").replace('<', "&lt;")
 }
 
-pub fn open_proposals(workspace: &Path) -> Option<Vec<ProposalView>> {
-    let views = proposals::list(workspace).unwrap_or_default();
-    (!views.is_empty()).then(|| {
-        views
-            .into_iter()
-            .filter(|view| OPEN_STATES.contains(&view.state))
-            .collect()
-    })
+pub fn open_proposals(workspace: &Path) -> Result<Vec<ProposalView>> {
+    Ok(proposals::list(workspace)?
+        .into_iter()
+        .filter(|view| OPEN_STATES.contains(&view.state))
+        .collect())
 }
 
 pub fn drift_counts(workspace: &Path) -> Option<(u64, u64)> {
@@ -185,8 +183,15 @@ fn digest_lines(root: &Path, open: &[PromptEvent]) -> Vec<String> {
             inline(&event.prompt, PREVIEW_CHARS)
         )
     }));
-    let proposals = open_proposals(root).unwrap_or_default();
-    lines.push(format!("open proposals: {}", proposals.len()));
+    let (proposals, unavailable) = match open_proposals(root) {
+        Ok(views) => (views, false),
+        Err(_) => (Vec::new(), true),
+    };
+    lines.push(if unavailable {
+        "open proposals: unavailable".to_string()
+    } else {
+        format!("open proposals: {}", proposals.len())
+    });
     lines.extend(proposals.iter().take(LISTED_LIMIT).map(|view| {
         format!(
             "- {} {} ({}): {}",

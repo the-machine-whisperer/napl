@@ -198,6 +198,7 @@ fn push_proposal(
     remote: &Remote<'_>,
     proposal: &Proposal,
     hosted: Option<String>,
+    promised: &[String],
 ) -> Result<&'static str> {
     for decision in &proposal.decisions {
         remote.put(decision)?;
@@ -219,7 +220,7 @@ fn push_proposal(
             expected.as_deref(),
             Some(&next),
             &closure,
-            &[],
+            promised,
             &decisions,
             REASON,
         );
@@ -238,6 +239,7 @@ fn sync_proposals(
     remote: &Remote<'_>,
     plan: &Plan,
     refs: &BTreeMap<String, String>,
+    promised: &[String],
 ) -> Result<Vec<Value>> {
     let mut done = Vec::new();
     for proposal in &plan.pending {
@@ -246,7 +248,7 @@ fn sync_proposals(
         let result = if hosted.as_ref() == Some(&proposal.object.name) {
             "up-to-date"
         } else {
-            push_proposal(remote, proposal, hosted)?
+            push_proposal(remote, proposal, hosted, promised)?
         };
         done.push(json!({"id": proposal.id, "ref": ref_name, "result": result}));
     }
@@ -302,25 +304,27 @@ pub fn push(
         }
     }
     let moving = hosted.as_deref() != Some(branch.head.as_str());
-    let plan = plan(workspace, &branch.head, &mut local_loader(&store))?;
-    let closure = if moving {
-        walk(
-            std::slice::from_ref(&branch.head),
-            &mut local_loader(&store),
-            Gaps::Fail,
-        )?
-    } else {
+    let plan = plan(workspace, &mut local_loader(&store))?;
+    let pending = pending_uploads(&plan, &refs);
+    let roots: Vec<String> = moving
+        .then(|| branch.head.clone())
+        .into_iter()
+        .chain(pending.iter().map(|proposal| proposal.base.clone()))
+        .collect();
+    let closure = if roots.is_empty() {
         Closure::default()
+    } else {
+        walk(&roots, &mut local_loader(&store), Gaps::Fail)?
     };
-    let known = if moving {
-        let roots: Vec<String> = refs
+    let known = if roots.is_empty() {
+        BTreeSet::new()
+    } else {
+        let hosted_heads: Vec<String> = refs
             .iter()
             .filter(|(name, _)| name.starts_with("branches/"))
             .map(|(_, value)| value.clone())
             .collect();
-        walk(&roots, &mut local_loader(&store), Gaps::Skip)?.names
-    } else {
-        BTreeSet::new()
+        walk(&hosted_heads, &mut local_loader(&store), Gaps::Skip)?.names
     };
     let fresh: BTreeSet<&str> = closure
         .objects
@@ -329,7 +333,6 @@ pub fn push(
         .map(|found| found.name.as_str())
         .collect();
     let modules = module_names(&closure);
-    let pending = pending_uploads(&plan, &refs);
     let mut findings: Vec<Value> = closure
         .objects
         .iter()
@@ -373,13 +376,14 @@ pub fn push(
     let mut uploaded = 0;
     let mut uploaded_bytes = 0;
     let mut declared = 0;
-    if moving {
+    let mut unheld: Vec<String> = Vec::new();
+    if !closure.objects.is_empty() {
         let candidates = promised_by(&closure, |_| true);
         let query: Vec<String> = closure
             .objects
             .iter()
             .map(|found| found.name.clone())
-            .chain(candidates)
+            .chain(candidates.iter().cloned())
             .collect();
         blocked(
             text_finding(
@@ -391,6 +395,11 @@ pub fn push(
             .collect(),
         )?;
         let missing = remote.missing(&query)?;
+        unheld = candidates
+            .into_iter()
+            .filter(|name| missing.contains(name))
+            .take(MAX_HINTED)
+            .collect();
         let upload: Vec<&Object> = closure
             .objects
             .iter()
@@ -410,47 +419,53 @@ pub fn push(
             .filter(|name| missing.contains(name))
             .take(MAX_HINTED)
             .collect();
-        let mut names: Vec<String> = upload.iter().map(|found| found.name.clone()).collect();
-        if names.len() > MAX_HINTED {
-            names.clear();
-        }
-        if !names.contains(&branch.head) {
-            names.push(branch.head.clone());
-        }
-        let body = cas_body(
-            hosted.as_deref(),
-            Some(&branch.head),
-            &names,
-            &declare,
-            &[],
-            REASON,
-        );
-        blocked(
-            text_finding(
-                filter,
-                "compare-and-swap",
-                &String::from_utf8_lossy(&body.bytes),
+        let swap = moving.then(|| {
+            let mut names: Vec<String> = upload.iter().map(|found| found.name.clone()).collect();
+            if names.len() > MAX_HINTED {
+                names.clear();
+            }
+            if !names.contains(&branch.head) {
+                names.push(branch.head.clone());
+            }
+            cas_body(
+                hosted.as_deref(),
+                Some(&branch.head),
+                &names,
+                &declare,
+                &[],
+                REASON,
             )
-            .into_iter()
-            .collect(),
-        )?;
+        });
+        if let Some(body) = &swap {
+            blocked(
+                text_finding(
+                    filter,
+                    "compare-and-swap",
+                    &String::from_utf8_lossy(&body.bytes),
+                )
+                .into_iter()
+                .collect(),
+            )?;
+        }
         for found in &upload {
             remote.put(found)?;
             uploaded += 1;
             uploaded_bytes += found.envelope.len();
         }
-        declared = declare.len();
-        match remote.cas(&branch.ref_name, &body)? {
-            CasOutcome::Moved => {}
-            CasOutcome::Conflict { current } if current.as_ref() == Some(&branch.head) => {}
-            CasOutcome::Conflict { current } => {
-                let relation = settle(workspace, remote, &branch, current.as_deref(), false)?;
-                return Err(moved(relation, &branch.head, current.as_deref()));
+        if let Some(body) = swap {
+            declared = declare.len();
+            match remote.cas(&branch.ref_name, &body)? {
+                CasOutcome::Moved => {}
+                CasOutcome::Conflict { current } if current.as_ref() == Some(&branch.head) => {}
+                CasOutcome::Conflict { current } => {
+                    let relation = settle(workspace, remote, &branch, current.as_deref(), false)?;
+                    return Err(moved(relation, &branch.head, current.as_deref()));
+                }
             }
         }
     }
     workspace.write_sync_state(&branch.name, Some(&branch.head), Some(&branch.head), "same")?;
-    let proposals = sync_proposals(remote, &plan, &refs)
+    let proposals = sync_proposals(remote, &plan, &refs, &unheld)
         .map_err(|failure| failure.with("branchMoved", json!(moving)))?;
     let changed = moving
         || proposals

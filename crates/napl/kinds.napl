@@ -104,8 +104,10 @@ claims is legal, and `orphanSentences` lists the sentences no code answers to.
 works the landing out and stages it whole, line maps included, so an edit made
 between add and commit changes nothing commit installs. `--check` works it out
 and writes nothing. A landing that would change nothing is refused. `napl commit`
-installs it beside every other staged record, spec modules first. A covered code
-path given to `napl add` is refused naming the module that covers it.
+installs it beside every other staged record, spec modules first, and then
+refreshes the AGENTS.md state block; a refresh that fails is reported as
+`agentsBlockRefused` and the landing stands. A covered code path given to
+`napl add` is refused naming the module that covers it.
 
 `land(workspace, module, prompt_text, claims)` is the same landing for a caller
 that holds the text, such as an approved proposal: it writes the prompt file and

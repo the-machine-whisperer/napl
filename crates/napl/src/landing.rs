@@ -7,7 +7,8 @@ use serde_json::{json, Value};
 use crate::amend::{outline, rebase, Rebase, Sentence};
 use crate::disk::{self, Store};
 use crate::error::{error, error_with, CompilerError, OutcomeCode, Result};
-use crate::kinds::{self, ModuleKind};
+use crate::interop::agents_block;
+use crate::kinds::{self, ModuleKind, Statement};
 use crate::objects::{read_module_state, snapshot_states};
 use crate::principal::principal;
 use crate::proposals::{self, Proposal, APPROVED, CONFLICT, LANDED, SUPERSEDED};
@@ -195,11 +196,15 @@ fn finish(
             json!({"transition": transition, "provenance": provenance}),
         )?;
     }
-    crate::interop::agents_block::refresh(workspace)?;
     Ok(provenance)
 }
 
 pub fn land(store: &Store, workspace: &Path, linked: &[Proposal], payload: &mut Value) {
+    record_linked(store, workspace, linked, payload);
+    agents_block::refresh_after_landing(workspace, payload);
+}
+
+fn record_linked(store: &Store, workspace: &Path, linked: &[Proposal], payload: &mut Value) {
     if linked.is_empty() {
         return;
     }
@@ -359,12 +364,104 @@ pub fn claims_on(proposal: &Proposal, text: &str) -> Vec<Value> {
         .collect()
 }
 
+fn covering(statements: &[Statement], first: u32, last: u32) -> impl Iterator<Item = &Statement> {
+    statements
+        .iter()
+        .filter(move |one| one.lines.0 <= last && first <= one.lines.1)
+}
+
+fn anchor_of(statement: &Statement) -> &str {
+    statement.reference.split('/').next().unwrap_or_default()
+}
+
+fn named_sentences<'a>(
+    proposal: &Proposal,
+    base: &'a [Statement],
+    result: &'a [Statement],
+    named: &Value,
+) -> Vec<(&'a str, String)> {
+    let spoken = |one: &'a Statement| (anchor_of(one), one.text.clone());
+    if let Some(pair) = named["promptLines"].as_array() {
+        let line = |at: usize| pair.get(at).and_then(Value::as_u64).unwrap_or(0) as u32;
+        return covering(result, line(0), line(1)).map(spoken).collect();
+    }
+    let Some(id) = named.as_str() else {
+        return Vec::new();
+    };
+    let Some(before) = base.iter().find(|one| one.id == id) else {
+        return Vec::new();
+    };
+    let replaced = proposal.draft["ops"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|op| op["op"] == "modify-sentence" && op["sentence"].as_str() == Some(id))
+        .and_then(|op| op["text"].as_str())
+        .map(|text| text.split_whitespace().collect::<Vec<&str>>().join(" "));
+    vec![(
+        anchor_of(before),
+        replaced.unwrap_or_else(|| before.text.clone()),
+    )]
+}
+
+fn landed_claims(proposal: &Proposal, text: &str) -> Result<Vec<Value>> {
+    let base = kinds::statements(&proposal.module_path, &proposal.base)?;
+    let result = kinds::statements(&proposal.module_path, &proposal.result)?;
+    let landed = kinds::statements(&proposal.module_path, text)?;
+    let mut claims = Vec::new();
+    for claim in proposal.draft["attribution"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        for (anchor, words) in named_sentences(proposal, &base, &result, &claim["sentence"]) {
+            let found = landed
+                .iter()
+                .find(|one| one.text == words && anchor_of(one) == anchor)
+                .or_else(|| landed.iter().find(|one| one.text == words));
+            if let Some(statement) = found {
+                let mut one = claim.clone();
+                one["sentence"] = json!(statement.id);
+                claims.push(one);
+            }
+        }
+    }
+    Ok(claims)
+}
+
+fn land_without_code(
+    workspace: &Path,
+    store: &Store,
+    proposal: &Proposal,
+    current: &str,
+) -> Result<Value> {
+    let text = realized_text(store, workspace, proposal, current)?;
+    let landed = kinds::land(
+        workspace,
+        &proposal.module,
+        &text,
+        &landed_claims(proposal, &text)?,
+    )?;
+    let mut done = json!({"landed": landed.transition, "head": landed.head});
+    match finish(
+        store,
+        workspace,
+        std::slice::from_ref(proposal),
+        &landed.transition,
+    ) {
+        Ok(provenance) => done["provenance"] = json!(provenance),
+        Err(err) => done["provenanceRefused"] = json!(err.detail),
+    }
+    crate::porcelain::repack_if_loose(store)?;
+    Ok(done)
+}
+
 pub fn enact(workspace: &Path, id: &str) -> Result<Value> {
     let (proposal, current) = required(workspace, id)?;
     let store = disk::init(workspace)?;
     let already = committed_prompt(&store, &proposal.module)?
         .is_some_and(|committed| committed == current && proposal.held_by(&committed));
-    let done = if already {
+    let mut done = if already {
         proposals::settle(
             workspace,
             &proposal,
@@ -376,25 +473,12 @@ pub fn enact(workspace: &Path, id: &str) -> Result<Value> {
     } else if kinds::kind_of(&proposal.result)? == ModuleKind::Generated {
         json!({"realized": realize(workspace, id)?})
     } else {
-        let text = realized_text(&store, workspace, &proposal, &current)?;
-        let landed = kinds::land(
-            workspace,
-            &proposal.module,
-            &text,
-            &claims_on(&proposal, &text),
-        )?;
-        let provenance = finish(
-            &store,
-            workspace,
-            std::slice::from_ref(&proposal),
-            &landed.transition,
-        )?;
-        crate::porcelain::repack_if_loose(&store)?;
-        json!({"landed": landed.transition, "head": landed.head, "provenance": provenance})
+        land_without_code(workspace, &store, &proposal, &current)?
     };
     if let Some(resolved) = proposal.draft["resolves"].as_str() {
         supersede(workspace, resolved, id)?;
     }
+    agents_block::refresh_after_landing(workspace, &mut done);
     Ok(done)
 }
 
@@ -488,6 +572,13 @@ mod tests {
             current: None,
             rebase: Rebase::Conflict(Vec::new()),
         };
+        let statements = kinds::statements(&proposal.module_path, &landed).unwrap();
+        let id_of =
+            |words: &str| json!(statements.iter().find(|one| one.text == words).unwrap().id);
+        let restated = landed_claims(&proposal, &landed).unwrap();
+        assert_eq!(restated[0]["sentence"], id_of("Two moves."));
+        assert_eq!(restated[1]["sentence"], id_of("One stays."));
+        assert_eq!(restated.len(), 2);
         let claims = claims_on(&proposal, &landed);
         assert_eq!(claims[0]["sentence"], json!({"promptLines": [11, 11]}));
         assert_eq!(claims[1]["sentence"], json!({"promptLines": [9, 9]}));

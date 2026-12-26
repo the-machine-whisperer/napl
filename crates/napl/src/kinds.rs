@@ -1331,6 +1331,7 @@ fn run_commit_record(workspace: &Path, record: &Path) -> Result<Value> {
     });
     merge(&mut payload, &landing.report);
     crate::porcelain::repack_if_loose(&store)?.record(&mut payload);
+    crate::interop::agents_block::refresh_after_landing(workspace, &mut payload);
     Ok(payload)
 }
 

@@ -161,10 +161,13 @@ any agent session in front of `napl-usage-proxy`, a local proxy that records eac
   append-only, and `HEAD` moves by compare-and-swap.
 - `.napl/attribution/<module>.yaml`: the attribution view of each committed module, the prompt-line to code-line
   mapping the language server reads.
-- `.napl/drafts/`: the proposals `napl mcp` drafts and the log of how each prompt event was disposed of.
-- `.napl/decisions/`: the approvals and rejections `napl review` records.
-- `.napl/landed/`: one record per approved proposal that `napl commit` has landed.
+- `.napl/store/proposals/<id>`: the object names of a proposal a person approved or `napl proposal share` published,
+  with its approving decisions.
+- `.napl/store/provenance/<transition>`: who asked for each landed proposal, and who decided.
 - `.napl/policy.json`: the optional review policy.
+
+A draft, a rejection, the captured prompts and how each was disposed of stay on your machine, in the workspace's data
+directory under `$XDG_DATA_HOME/napl/workspaces/`.
 
 Manifests (`Cargo.toml`, `package.json`) are yours: the toolchain never owns, installs or rewrites one, and `napl status`
 only diagnoses a crate directory missing its manifest or a module placed in a crate the workspace manifest does not

@@ -1,9 +1,11 @@
 mod common;
 
-use common::{local_area, napl, read, scratch, write, Scratch};
+use common::{capture_prompt, local_area, napl, read, scratch, write, Scratch};
 use napl::amend::REFUSAL_CODES;
+use napl::event_store::links;
 use napl::mcp::{handle_bytes, handle_line, tool_definitions, Session, PROTOCOL_VERSIONS};
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -22,6 +24,22 @@ fn help_names(dir: &std::path::Path) -> Vec<String> {
 
 const PRICING: &str = "---\nmodule: pricing\ndeps: []\ntargets: [typescript]\n---\n# Pricing\n\nA quote takes order lines.\n\n## Shipping\n\nShipping is free from 10000 cents. Otherwise shipping is 490 cents. An empty order ships free.\n\n## Tax\n\nVAT is 2000 basis points.\n";
 
+thread_local! {
+    static CAPTURED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+fn captured(index: usize) -> String {
+    CAPTURED.with(|events| events.borrow()[index].clone())
+}
+
+fn e1() -> String {
+    captured(0)
+}
+
+fn e2() -> String {
+    captured(1)
+}
+
 fn workspace(label: &str) -> (Scratch, PathBuf) {
     workspace_of(label, PRICING)
 }
@@ -31,8 +49,16 @@ fn workspace_of(label: &str, module_text: &str) -> (Scratch, PathBuf) {
     let root = dir.root.join("ws");
     std::fs::create_dir_all(root.join(".napl")).unwrap();
     write(&root.join("quote/pricing.napl"), module_text);
-    write(&root.join("quote/src/pricing.ts"), "export const a = 1\nexport const b = 2\nexport const c = 3\n");
+    write(
+        &root.join("quote/src/pricing.ts"),
+        "export const a = 1\nexport const b = 2\nexport const c = 3\n",
+    );
     write(&root.join("README.md"), "outside the cover\n");
+    let events = vec![
+        capture_prompt(&root, "quote the shipping rules"),
+        capture_prompt(&root, "quote the tax rules"),
+    ];
+    CAPTURED.with(|slot| *slot.borrow_mut() = events);
     (dir, root)
 }
 
@@ -46,11 +72,21 @@ fn request(session: &mut Session, method: &str, params: Value) -> Value {
 }
 
 fn call(session: &mut Session, tool: &str, arguments: Value) -> (Value, bool) {
-    let reply = request(session, "tools/call", json!({"name": tool, "arguments": arguments}));
+    let reply = request(
+        session,
+        "tools/call",
+        json!({"name": tool, "arguments": arguments}),
+    );
     let result = &reply["result"];
     let text: Value = serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(text, result["structuredContent"], "the text content mirrors structuredContent");
-    (result["structuredContent"].clone(), result["isError"].as_bool().unwrap())
+    assert_eq!(
+        text, result["structuredContent"],
+        "the text content mirrors structuredContent"
+    );
+    (
+        result["structuredContent"].clone(),
+        result["isError"].as_bool().unwrap(),
+    )
 }
 
 fn state(session: &mut Session) -> Value {
@@ -61,16 +97,27 @@ fn state(session: &mut Session) -> Value {
 
 fn sentence_id(state: &Value, anchor: &str, index: usize) -> String {
     let sections = state["modules"][0]["sections"].as_array().unwrap();
-    let section = sections.iter().find(|section| section["anchor"] == anchor).unwrap();
-    section["sentences"][index]["id"].as_str().unwrap().to_string()
+    let section = sections
+        .iter()
+        .find(|section| section["anchor"] == anchor)
+        .unwrap();
+    section["sentences"][index]["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 fn amended(ops: Value) -> Value {
-    json!({"promptEventIds": ["e1"], "disposition": "amended", "module": "pricing", "ops": ops})
+    json!({"promptEventIds": [e1()], "disposition": "amended", "module": "pricing", "ops": ops})
 }
 
 fn proposal(root: &Path, id: &str) -> Value {
-    serde_json::from_str(&read(&local_area(root).join("proposals").join(format!("{id}.json")))).unwrap()
+    serde_json::from_str(&read(
+        &local_area(root)
+            .join("proposals")
+            .join(format!("{id}.json")),
+    ))
+    .unwrap()
 }
 
 fn propose_ok(session: &mut Session, root: &Path, arguments: Value) -> Value {
@@ -96,16 +143,34 @@ fn result_text(proposal: &Value) -> String {
 fn initialize_negotiates_the_revision_and_lists_both_tools_with_schemas() {
     let (_dir, root) = workspace("mcp-init");
     let mut session = session(&root);
-    let reply = request(&mut session, "initialize", json!({"protocolVersion": "2025-11-25"}));
+    let reply = request(
+        &mut session,
+        "initialize",
+        json!({"protocolVersion": "2025-11-25"}),
+    );
     assert_eq!(reply["result"]["protocolVersion"], "2025-11-25");
-    assert_eq!(reply["result"]["capabilities"]["tools"]["listChanged"], false);
-    let fallback = request(&mut session, "initialize", json!({"protocolVersion": "1999-01-01"}));
-    assert_eq!(fallback["result"]["protocolVersion"], PROTOCOL_VERSIONS[0]);
-    assert!(handle_line(&mut session, r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
+    assert_eq!(
+        reply["result"]["capabilities"]["tools"]["listChanged"],
+        false
+    );
+    let fallback = request(
+        &mut session,
+        "initialize",
+        json!({"protocolVersion": "1999-01-01"}),
+    );
+    assert_eq!(fallback["result"]["protocolVersion"], PROTOCOL_VERSIONS[1]);
+    assert!(handle_line(
+        &mut session,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
+    )
+    .is_none());
     assert!(session.initialized);
     let listed = request(&mut session, "tools/list", json!({}));
     let tools = listed["result"]["tools"].as_array().unwrap();
-    let names: Vec<&str> = tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect();
+    let names: Vec<&str> = tools
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
     assert_eq!(names, ["napl_state", "napl_propose"]);
     for tool in tools {
         assert_eq!(tool["inputSchema"]["type"], "object");
@@ -126,10 +191,20 @@ fn protocol_errors_are_json_rpc_errors_and_notifications_get_no_reply() {
     assert_eq!(batch["error"]["code"], -32600);
     let version = handle_line(&mut session, r#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#).unwrap();
     assert_eq!(version["error"]["code"], -32600);
-    assert_eq!(request(&mut session, "nope", json!({}))["error"]["code"], -32601);
-    let unknown = request(&mut session, "tools/call", json!({"name": "napl_land", "arguments": {}}));
+    assert_eq!(
+        request(&mut session, "nope", json!({}))["error"]["code"],
+        -32601
+    );
+    let unknown = request(
+        &mut session,
+        "tools/call",
+        json!({"name": "napl_land", "arguments": {}}),
+    );
     assert_eq!(unknown["error"]["code"], -32602);
-    assert_eq!(request(&mut session, "ping", json!({}))["result"], json!({}));
+    assert_eq!(
+        request(&mut session, "ping", json!({}))["result"],
+        json!({})
+    );
     assert!(handle_line(&mut session, r#"{"jsonrpc":"2.0","id":3,"result":{}}"#).is_none());
 }
 
@@ -155,10 +230,25 @@ fn napl_state_lists_modules_sections_and_full_sentence_ids() {
     let full = state(&mut session);
     let shipping = &full["modules"][0]["sections"][1]["sentences"];
     assert_eq!(shipping[1]["text"], "Otherwise shipping is 490 cents.");
-    assert!(shipping[1]["ref"].as_str().unwrap().starts_with("pricing#shipping/"));
-    assert_eq!(full["drift"], json!({"d0": null, "d1": null, "d2Open": null}));
+    assert!(shipping[1]["ref"]
+        .as_str()
+        .unwrap()
+        .starts_with("pricing#shipping/"));
+    assert_eq!(full["drift"], json!({"d0": 0, "d1": 0, "d2Open": null}));
+    let open: Vec<&str> = full["undispositioned"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["promptEventId"].as_str().unwrap())
+        .collect();
+    assert_eq!(open, [e1(), e2()]);
+    assert_eq!(module["kind"], "generated");
     assert_eq!(full["openProposals"], json!([]));
-    let (scoped, _) = call(&mut session, "napl_state", json!({"scope": {"paths": ["elsewhere/x.ts"]}}));
+    let (scoped, _) = call(
+        &mut session,
+        "napl_state",
+        json!({"scope": {"paths": ["elsewhere/x.ts"]}}),
+    );
     assert_eq!(scoped["modules"], json!([]));
 }
 
@@ -170,14 +260,26 @@ fn napl_propose_records_a_disposition_that_needs_no_ops() {
         let (outcome, failed) = call(
             &mut session,
             "napl_propose",
-            json!({"promptEventIds": ["e1"], "disposition": disposition, "reason": "run"}),
+            json!({"promptEventIds": [e1()], "disposition": disposition, "reason": "run"}),
         );
         assert!(!failed);
         assert_eq!(outcome["outcome"], "recorded");
         assert_eq!(outcome["policy"]["needsApproval"], false);
     }
-    let log = read(&local_area(&root).join("dispositions.jsonl"));
-    assert_eq!(log.lines().count(), 4);
+    let open: Vec<String> = links::undispositioned(&root)
+        .unwrap()
+        .into_iter()
+        .map(|event| event.id)
+        .collect();
+    assert_eq!(
+        open,
+        [e2()],
+        "one disposition per named id, in the event store"
+    );
+    assert!(
+        !local_area(&root).join("dispositions.jsonl").exists(),
+        "there is no second log"
+    );
     assert_eq!(read(&root.join("quote/pricing.napl")), PRICING);
 }
 
@@ -193,7 +295,7 @@ fn every_op_kind_drafts_a_proposal_that_validates_against_its_base() {
         &mut session,
         &root,
         json!({
-            "promptEventIds": ["e1", "e2"],
+            "promptEventIds": [e1(), e2()],
             "disposition": "amended",
             "module": "pricing",
             "ops": [
@@ -218,11 +320,23 @@ fn every_op_kind_drafts_a_proposal_that_validates_against_its_base() {
     );
     napl::source::parse_source("quote/pricing.napl", &result).unwrap();
     assert_eq!(drafted["base"], napl_store::hash::content_hash(PRICING));
-    assert_eq!(drafted["result"]["hash"], napl_store::hash::content_hash(&result));
-    assert_eq!(drafted["promptRefs"], json!([{"id": "e1"}, {"id": "e2"}]));
+    assert_eq!(
+        drafted["result"]["hash"],
+        napl_store::hash::content_hash(&result)
+    );
+    let refs = drafted["promptRefs"].as_array().unwrap();
+    let ids: Vec<&str> = refs.iter().map(|one| one["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, [e1(), e2()]);
+    assert!(refs
+        .iter()
+        .all(|one| one["harness"] == "claude-code" && one["hmac"].is_string()));
     let canonical = drafted["canonical"].as_array().unwrap();
-    assert!(canonical.iter().any(|block| block["level"] == "subSpan" && block["change"] == "removed"));
-    assert!(canonical.iter().any(|block| block["level"] == "atom" && block["change"] == "added"));
+    assert!(canonical
+        .iter()
+        .any(|block| block["level"] == "subSpan" && block["change"] == "removed"));
+    assert!(canonical
+        .iter()
+        .any(|block| block["level"] == "atom" && block["change"] == "added"));
     for block in canonical {
         if let Some(old) = block["old"]["text"].as_str() {
             assert!(PRICING.contains(old));
@@ -231,9 +345,13 @@ fn every_op_kind_drafts_a_proposal_that_validates_against_its_base() {
             assert!(result.contains(new));
         }
     }
-    assert_eq!(read(&root.join("quote/pricing.napl")), PRICING, "proposing never edits the module");
+    assert_eq!(
+        read(&root.join("quote/pricing.napl")),
+        PRICING,
+        "proposing never edits the module"
+    );
     let listed = state(&mut session);
-    assert_eq!(listed["openProposals"][0]["status"], "open");
+    assert_eq!(listed["openProposals"][0]["status"], "proposed");
     assert_eq!(listed["openProposals"][0]["summary"], "every op kind");
 }
 
@@ -242,13 +360,19 @@ fn removing_sentences_and_sections_keeps_the_prompt_well_formed() {
     let (_dir, root) = workspace("mcp-remove");
     let mut session = session(&root);
     let full = state(&mut session);
-    let ids: Vec<String> = (0..3).map(|index| sentence_id(&full, "shipping", index)).collect();
+    let ids: Vec<String> = (0..3)
+        .map(|index| sentence_id(&full, "shipping", index))
+        .collect();
     let tail = propose_ok(
         &mut session,
         &root,
-        amended(json!([{"op": "remove-sentence", "sentence": ids[1]}, {"op": "remove-sentence", "sentence": ids[2]}])),
+        amended(
+            json!([{"op": "remove-sentence", "sentence": ids[1]}, {"op": "remove-sentence", "sentence": ids[2]}]),
+        ),
     );
-    assert!(result_text(&tail).contains("## Shipping\n\nShipping is free from 10000 cents.\n\n## Tax"));
+    assert!(
+        result_text(&tail).contains("## Shipping\n\nShipping is free from 10000 cents.\n\n## Tax")
+    );
     let all = propose_ok(
         &mut session,
         &root,
@@ -259,7 +383,11 @@ fn removing_sentences_and_sections_keeps_the_prompt_well_formed() {
         ])),
     );
     assert!(result_text(&all).contains("## Shipping\n\n## Tax"));
-    let section = propose_ok(&mut session, &root, amended(json!([{"op": "remove-section", "section": "tax"}])));
+    let section = propose_ok(
+        &mut session,
+        &root,
+        amended(json!([{"op": "remove-section", "section": "tax"}])),
+    );
     assert!(result_text(&section).ends_with("An empty order ships free.\n"));
     let renamed = propose_ok(
         &mut session,
@@ -270,18 +398,30 @@ fn removing_sentences_and_sections_keeps_the_prompt_well_formed() {
 }
 
 #[test]
-fn a_proposal_whose_base_moved_is_reported_applied_or_stale() {
+fn a_proposal_whose_base_moved_reports_the_state_the_proposals_module_computes() {
     let (_dir, root) = workspace("mcp-stale");
     let mut session = session(&root);
+    let full = state(&mut session);
+    let otherwise = sentence_id(&full, "shipping", 1);
     let drafted = propose_ok(
         &mut session,
         &root,
-        amended(json!([{"op": "add-sentence", "section": "tax", "text": "VAT is shown per line."}])),
+        amended(
+            json!([{"op": "modify-sentence", "sentence": otherwise, "text": "Otherwise shipping is 450 cents."}]),
+        ),
     );
     write(&root.join("quote/pricing.napl"), &result_text(&drafted));
-    assert_eq!(state(&mut session)["openProposals"][0]["status"], "applied");
-    write(&root.join("quote/pricing.napl"), &PRICING.replace("490", "500"));
-    assert_eq!(state(&mut session)["openProposals"][0]["status"], "stale");
+    let listed = state(&mut session);
+    assert_eq!(listed["openProposals"][0]["status"], "proposed");
+    assert_eq!(listed["openProposals"][0]["promptEventIds"], json!([e1()]));
+    write(
+        &root.join("quote/pricing.napl"),
+        &PRICING.replace("490", "500"),
+    );
+    assert_eq!(
+        state(&mut session)["openProposals"][0]["status"],
+        "conflict"
+    );
 }
 
 fn refusal_cases(state: &Value) -> Vec<(&'static str, Value)> {
@@ -291,43 +431,155 @@ fn refusal_cases(state: &Value) -> Vec<(&'static str, Value)> {
     let tax = sentence_id(state, "tax", 0);
     let claim = |path: &str| json!([{"sentence": first, "path": path, "lines": "file"}]);
     let add = json!([{"op": "add-sentence", "section": "tax", "text": "One more."}]);
-    let with_claims = |claims: Value| {
-        json!({"promptEventIds": ["e1"], "disposition": "amended", "module": "pricing", "ops": add, "attribution": claims})
-    };
+    let with_claims = |claims: Value| json!({"promptEventIds": [e1()], "disposition": "amended", "module": "pricing", "ops": add, "attribution": claims});
     vec![
-        ("usage", json!({"promptEventIds": ["e1"]})),
-        ("usage", json!({"promptEventIds": [], "disposition": "transient"})),
-        ("usage", json!({"promptEventIds": ["e1"], "disposition": "transient", "ops": []})),
-        ("usage", json!({"promptEventIds": ["e1"], "disposition": "amended", "module": "pricing"})),
-        ("usage", json!({"promptEventIds": ["e1"], "disposition": "amended", "module": "pricing", "fromWorkingTree": true})),
+        ("usage", json!({"promptEventIds": [e1()]})),
+        (
+            "reference-unresolvable",
+            json!({"promptEventIds": [], "disposition": "transient"}),
+        ),
+        (
+            "reference-unresolvable",
+            json!({"promptEventIds": ["01J00000000000000000000000"], "disposition": "transient"}),
+        ),
+        (
+            "usage",
+            json!({"promptEventIds": [e1()], "disposition": "transient", "ops": []}),
+        ),
+        (
+            "usage",
+            json!({"promptEventIds": [e1()], "disposition": "amended", "module": "pricing"}),
+        ),
+        (
+            "usage",
+            json!({"promptEventIds": [e1()], "disposition": "amended", "module": "pricing", "fromWorkingTree": true}),
+        ),
         ("usage", amended(json!([{"op": "split-sentence"}]))),
-        ("usage", amended(json!([{"op": "remove-sentence", "sentence": "shipping"}]))),
-        ("usage", amended(json!([{"op": "add-section", "title": "X", "level": 9, "sentences": []}]))),
-        ("usage", json!({"promptEventIds": ["e1"], "disposition": "transient", "extra": 1})),
-        ("reference-unresolvable", json!({"promptEventIds": ["e1"], "disposition": "amended", "module": "billing", "ops": add})),
-        ("reference-unresolvable", amended(json!([{"op": "add-sentence", "section": "nowhere", "text": "X."}]))),
-        ("reference-unresolvable", with_claims(json!([{"sentence": {"promptLines": [90, 91]}, "path": "quote/src/pricing.ts", "lines": "file"}]))),
-        ("reference-unresolvable", with_claims(json!([{"sentence": first, "path": "quote/src/pricing.ts", "lines": [2, 40]}]))),
-        ("reference-unresolvable", json!({"promptEventIds": ["e1"], "disposition": "amended", "module": "pricing", "ops": add, "resolves": "p-0"})),
-        ("sentence-not-found", amended(json!([{"op": "remove-sentence", "sentence": stale}]))),
-        ("sentence-not-found", amended(json!([{"op": "modify-sentence", "sentence": moved, "text": "X."}]))),
-        ("op-not-applicable", amended(json!([{"op": "modify-sentence", "sentence": first, "text": "Shipping is free from 10000 cents."}]))),
-        ("op-not-applicable", amended(json!([{"op": "modify-sentence", "sentence": first, "text": "A\nB"}]))),
-        ("op-not-applicable", amended(json!([{"op": "add-sentence", "section": "tax", "text": "# Heading"}]))),
-        ("op-not-applicable", amended(json!([{"op": "add-sentence", "section": "shipping", "after": tax, "text": "X."}]))),
-        ("op-not-applicable", amended(json!([{"op": "remove-sentence", "sentence": first}, {"op": "modify-sentence", "sentence": first, "text": "Y."}]))),
-        ("op-not-applicable", amended(json!([{"op": "remove-section", "section": "tax"}, {"op": "add-sentence", "section": "tax", "text": "Y."}]))),
-        ("op-not-applicable", amended(json!([{"op": "remove-section", "section": "shipping"}, {"op": "remove-sentence", "sentence": tax}, {"op": "modify-sentence", "sentence": first, "text": "Z."}]))),
-        ("op-not-applicable", amended(json!([{"op": "rename-section", "section": "tax", "title": "Tax"}]))),
-        ("anchor-collision", amended(json!([{"op": "add-section", "title": "Tax", "level": 2, "sentences": ["X."]}]))),
-        ("anchor-collision", amended(json!([{"op": "add-section", "title": "New", "anchor": "shipping", "level": 2, "sentences": []}]))),
-        ("anchor-collision", amended(json!([{"op": "add-section", "title": "New", "level": 2, "sentences": []}, {"op": "add-section", "title": "new", "level": 3, "sentences": []}]))),
-        ("attribution-out-of-cover", with_claims(claim("../outside.ts"))),
+        (
+            "usage",
+            amended(json!([{"op": "remove-sentence", "sentence": "shipping"}])),
+        ),
+        (
+            "usage",
+            amended(json!([{"op": "add-section", "title": "X", "level": 9, "sentences": []}])),
+        ),
+        (
+            "usage",
+            json!({"promptEventIds": [e1()], "disposition": "transient", "extra": 1}),
+        ),
+        (
+            "reference-unresolvable",
+            json!({"promptEventIds": [e1()], "disposition": "amended", "module": "billing", "ops": add}),
+        ),
+        (
+            "reference-unresolvable",
+            amended(json!([{"op": "add-sentence", "section": "nowhere", "text": "X."}])),
+        ),
+        (
+            "reference-unresolvable",
+            with_claims(
+                json!([{"sentence": {"promptLines": [90, 91]}, "path": "quote/src/pricing.ts", "lines": "file"}]),
+            ),
+        ),
+        (
+            "reference-unresolvable",
+            with_claims(
+                json!([{"sentence": first, "path": "quote/src/pricing.ts", "lines": [2, 40]}]),
+            ),
+        ),
+        (
+            "reference-unresolvable",
+            json!({"promptEventIds": [e1()], "disposition": "amended", "module": "pricing", "ops": add, "resolves": "p-0"}),
+        ),
+        (
+            "sentence-not-found",
+            amended(json!([{"op": "remove-sentence", "sentence": stale}])),
+        ),
+        (
+            "sentence-not-found",
+            amended(json!([{"op": "modify-sentence", "sentence": moved, "text": "X."}])),
+        ),
+        (
+            "op-not-applicable",
+            amended(
+                json!([{"op": "modify-sentence", "sentence": first, "text": "Shipping is free from 10000 cents."}]),
+            ),
+        ),
+        (
+            "op-not-applicable",
+            amended(json!([{"op": "modify-sentence", "sentence": first, "text": "A\nB"}])),
+        ),
+        (
+            "op-not-applicable",
+            amended(json!([{"op": "add-sentence", "section": "tax", "text": "# Heading"}])),
+        ),
+        (
+            "op-not-applicable",
+            amended(
+                json!([{"op": "add-sentence", "section": "shipping", "after": tax, "text": "X."}]),
+            ),
+        ),
+        (
+            "op-not-applicable",
+            amended(
+                json!([{"op": "remove-sentence", "sentence": first}, {"op": "modify-sentence", "sentence": first, "text": "Y."}]),
+            ),
+        ),
+        (
+            "op-not-applicable",
+            amended(
+                json!([{"op": "remove-section", "section": "tax"}, {"op": "add-sentence", "section": "tax", "text": "Y."}]),
+            ),
+        ),
+        (
+            "op-not-applicable",
+            amended(
+                json!([{"op": "remove-section", "section": "shipping"}, {"op": "remove-sentence", "sentence": tax}, {"op": "modify-sentence", "sentence": first, "text": "Z."}]),
+            ),
+        ),
+        (
+            "op-not-applicable",
+            amended(json!([{"op": "rename-section", "section": "tax", "title": "Tax"}])),
+        ),
+        (
+            "anchor-collision",
+            amended(
+                json!([{"op": "add-section", "title": "Tax", "level": 2, "sentences": ["X."]}]),
+            ),
+        ),
+        (
+            "anchor-collision",
+            amended(
+                json!([{"op": "add-section", "title": "New", "anchor": "shipping", "level": 2, "sentences": []}]),
+            ),
+        ),
+        (
+            "anchor-collision",
+            amended(
+                json!([{"op": "add-section", "title": "New", "level": 2, "sentences": []}, {"op": "add-section", "title": "new", "level": 3, "sentences": []}]),
+            ),
+        ),
+        (
+            "attribution-out-of-cover",
+            with_claims(claim("../outside.ts")),
+        ),
         ("attribution-out-of-cover", with_claims(claim("README.md"))),
-        ("attribution-out-of-cover", with_claims(claim("quote/pricing.napl"))),
-        ("attribution-out-of-cover", with_claims(claim("quote/src/missing.ts"))),
-        ("attribution-out-of-cover", with_claims(claim("/etc/passwd"))),
-        ("prompt-invalid", amended(json!([{"op": "add-sentence", "section": "tax", "text": ":::docs"}]))),
+        (
+            "attribution-out-of-cover",
+            with_claims(claim("quote/pricing.napl")),
+        ),
+        (
+            "attribution-out-of-cover",
+            with_claims(claim("quote/src/missing.ts")),
+        ),
+        (
+            "attribution-out-of-cover",
+            with_claims(claim("/etc/passwd")),
+        ),
+        (
+            "prompt-invalid",
+            amended(json!([{"op": "add-sentence", "section": "tax", "text": ":::docs"}])),
+        ),
     ]
 }
 
@@ -345,19 +597,29 @@ fn each_refusal_code_is_produced_with_a_location_and_a_hint() {
         seen.insert(code);
     }
     let mut none = Session::new(None);
-    let refused = refusal(&mut none, json!({"promptEventIds": ["e1"], "disposition": "transient"}));
+    let refused = refusal(
+        &mut none,
+        json!({"promptEventIds": [e1()], "disposition": "transient"}),
+    );
     assert_eq!(refused["code"], "io-error");
     let (state_refusal, failed) = call(&mut none, "napl_state", json!({}));
     assert!(failed);
     assert_eq!(state_refusal["refusal"]["code"], "io-error");
     seen.insert("io-error");
-    let (bad_scope, failed) = call(&mut session, "napl_state", json!({"scope": {"modules": ["billing"]}}));
+    let (bad_scope, failed) = call(
+        &mut session,
+        "napl_state",
+        json!({"scope": {"modules": ["billing"]}}),
+    );
     assert!(failed);
     assert_eq!(bad_scope["refusal"]["code"], "reference-unresolvable");
     let (bad_depth, _) = call(&mut session, "napl_state", json!({"depth": "deep"}));
     assert_eq!(bad_depth["refusal"]["code"], "usage");
     assert_eq!(seen, REFUSAL_CODES.into_iter().collect::<BTreeSet<&str>>());
-    assert!(!local_area(&root).join("proposals").exists(), "no refusal drafts a proposal");
+    assert!(
+        !local_area(&root).join("proposals").exists(),
+        "no refusal drafts a proposal"
+    );
 }
 
 #[test]
@@ -369,20 +631,30 @@ fn a_moved_sentence_refusal_names_the_id_to_retry_with() {
     let moved = format!("9.0:{}", first.split(':').nth(1).unwrap());
     let refused = refusal(
         &mut session,
-        amended(json!([{"op": "modify-sentence", "sentence": moved, "text": "Shipping is free from 7500 cents."}])),
+        amended(
+            json!([{"op": "modify-sentence", "sentence": moved, "text": "Shipping is free from 7500 cents."}]),
+        ),
     );
-    assert!(refused["hint"].as_str().unwrap().contains(&first), "{refused}");
+    assert!(
+        refused["hint"].as_str().unwrap().contains(&first),
+        "{refused}"
+    );
     propose_ok(
         &mut session,
         &root,
-        amended(json!([{"op": "modify-sentence", "sentence": first, "text": "Shipping is free from 7500 cents."}])),
+        amended(
+            json!([{"op": "modify-sentence", "sentence": first, "text": "Shipping is free from 7500 cents."}]),
+        ),
     );
 }
 
 #[test]
 fn an_unwritable_draft_area_and_an_unreadable_workspace_refuse_with_io_or_prompt_codes() {
     let (_dir, root) = workspace("mcp-io");
-    write(&local_area(&root), "a file where the draft directory belongs");
+    write(
+        &local_area(&root).join("proposals"),
+        "a file where the draft directory belongs",
+    );
     let mut session = session(&root);
     let refused = refusal(
         &mut session,
@@ -415,7 +687,7 @@ fn napl_mcp_serves_line_delimited_json_rpc_on_stdio_and_exits_zero_at_end_of_inp
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}}),
         json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
         json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "napl_state", "arguments": {}}}),
-        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "napl_propose", "arguments": {"promptEventIds": ["e"], "disposition": "transient"}}}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "napl_propose", "arguments": {"promptEventIds": [e1()], "disposition": "transient"}}}),
     ];
     let mut stdin = child.stdin.take().unwrap();
     for message in &script {
@@ -431,8 +703,14 @@ fn napl_mcp_serves_line_delimited_json_rpc_on_stdio_and_exits_zero_at_end_of_inp
         .collect();
     assert_eq!(replies.len(), 3);
     assert_eq!(replies[0]["id"], 1);
-    assert_eq!(replies[1]["result"]["structuredContent"]["modules"][0]["name"], "pricing");
-    assert_eq!(replies[2]["result"]["structuredContent"]["outcome"], "recorded");
+    assert_eq!(
+        replies[1]["result"]["structuredContent"]["modules"][0]["name"],
+        "pricing"
+    );
+    assert_eq!(
+        replies[2]["result"]["structuredContent"]["outcome"],
+        "recorded"
+    );
 }
 
 const NESTED: &str = "---\nmodule: pricing\ndeps: []\ntargets: [typescript]\n---\n# Pricing\n\nA quote takes order lines.\n\n## Shipping\n\nShipping is free from 10000 cents. Otherwise shipping is 490 cents.\n\n### Zones\n\nZone A ships in 2 days.\n\n## Tax\n\nVAT is 2000 basis points.\n\n## Alpha\n\n### Notes\n\nAlpha note.\n\n## Beta\n\n### Notes\n\nBeta note.\n";
@@ -477,7 +755,10 @@ fn exchange(root: &Path, input: &[u8]) -> Vec<Value> {
     stdin.write_all(input).unwrap();
     drop(stdin);
     let output = child.wait_with_output().unwrap();
-    assert!(output.status.success(), "the server exits 0 at end of input");
+    assert!(
+        output.status.success(),
+        "the server exits 0 at end of input"
+    );
     String::from_utf8(output.stdout)
         .unwrap()
         .lines()
@@ -518,7 +799,10 @@ fn levels_of(state: &Value) -> Vec<u64> {
 
 fn texts_of(state: &Value, anchor: &str) -> Vec<String> {
     let sections = state["modules"][0]["sections"].as_array().unwrap();
-    let section = sections.iter().find(|section| section["anchor"] == anchor).unwrap();
+    let section = sections
+        .iter()
+        .find(|section| section["anchor"] == anchor)
+        .unwrap();
     section["sentences"]
         .as_array()
         .unwrap()
@@ -531,7 +815,7 @@ fn drafted(root: &Path, ops: Value) -> String {
     let outcome = served(
         root,
         "napl_propose",
-        json!({"promptEventIds": ["e1"], "disposition": "amended", "module": "pricing", "ops": ops}),
+        json!({"promptEventIds": [e1()], "disposition": "amended", "module": "pricing", "ops": ops}),
     );
     assert_eq!(outcome["outcome"], "proposed", "{outcome}");
     result_text(&proposal(root, outcome["proposalId"].as_str().unwrap()))
@@ -541,7 +825,7 @@ fn refused(root: &Path, ops: Value) -> Value {
     let outcome = served(
         root,
         "napl_propose",
-        json!({"promptEventIds": ["e1"], "disposition": "amended", "module": "pricing", "ops": ops}),
+        json!({"promptEventIds": [e1()], "disposition": "amended", "module": "pricing", "ops": ops}),
     );
     assert_eq!(outcome["outcome"], "invalid", "{outcome}");
     outcome["refusal"].clone()
@@ -559,46 +843,97 @@ fn a_section_runs_to_the_next_heading_of_equal_or_higher_level() {
     let state = served_state(&root);
     assert_eq!(
         anchors_of(&state),
-        ["pricing", "shipping", "zones", "tax", "alpha", "pricing.alpha.notes", "beta", "pricing.beta.notes"]
+        [
+            "pricing",
+            "shipping",
+            "zones",
+            "tax",
+            "alpha",
+            "pricing.alpha.notes",
+            "beta",
+            "pricing.beta.notes"
+        ]
     );
     assert_eq!(levels_of(&state), [1, 2, 3, 2, 2, 3, 2, 3]);
     let shipping_block = "## Shipping\n\nShipping is free from 10000 cents. Otherwise shipping is 490 cents.\n\n### Zones\n\nZone A ships in 2 days.\n\n";
-    let removed = drafted(&root, json!([{"op": "remove-section", "section": "shipping"}]));
+    let removed = drafted(
+        &root,
+        json!([{"op": "remove-section", "section": "shipping"}]),
+    );
     assert_eq!(removed, NESTED.replace(shipping_block, ""));
-    let after_remove = applied(&root, json!([{"op": "remove-section", "section": "shipping"}]));
+    let after_remove = applied(
+        &root,
+        json!([{"op": "remove-section", "section": "shipping"}]),
+    );
     assert_eq!(
         anchors_of(&after_remove),
-        ["pricing", "tax", "alpha", "pricing.alpha.notes", "beta", "pricing.beta.notes"]
+        [
+            "pricing",
+            "tax",
+            "alpha",
+            "pricing.alpha.notes",
+            "beta",
+            "pricing.beta.notes"
+        ]
     );
     write(&root.join("quote/pricing.napl"), NESTED);
     let leaf = drafted(&root, json!([{"op": "remove-section", "section": "zones"}]));
-    assert_eq!(leaf, NESTED.replace("### Zones\n\nZone A ships in 2 days.\n\n", ""));
-    let tail = drafted(&root, json!([{"op": "remove-section", "section": "pricing.beta.notes"}]));
+    assert_eq!(
+        leaf,
+        NESTED.replace("### Zones\n\nZone A ships in 2 days.\n\n", "")
+    );
+    let tail = drafted(
+        &root,
+        json!([{"op": "remove-section", "section": "pricing.beta.notes"}]),
+    );
     assert_eq!(
         tail,
-        NESTED
-            .replace("\n### Notes\n\nBeta note.\n", "")
-            .replace("### Notes\n\nAlpha note.", "### Notes {#pricing.alpha.notes}\n\nAlpha note.")
+        NESTED.replace("\n### Notes\n\nBeta note.\n", "").replace(
+            "### Notes\n\nAlpha note.",
+            "### Notes {#pricing.alpha.notes}\n\nAlpha note."
+        )
     );
-    let everything = drafted(&root, json!([{"op": "remove-section", "section": "pricing"}]));
-    assert_eq!(everything, "---\nmodule: pricing\ndeps: []\ntargets: [typescript]\n---\n");
+    let everything = drafted(
+        &root,
+        json!([{"op": "remove-section", "section": "pricing"}]),
+    );
+    assert_eq!(
+        everything,
+        "---\nmodule: pricing\ndeps: []\ntargets: [typescript]\n---\n"
+    );
     let added = drafted(
         &root,
         json!([{"op": "add-section", "after": "shipping", "title": "Returns", "level": 2, "sentences": ["Returns are free."]}]),
     );
     assert_eq!(
         added,
-        NESTED.replace("Zone A ships in 2 days.\n\n", "Zone A ships in 2 days.\n\n## Returns\n\nReturns are free.\n\n")
+        NESTED.replace(
+            "Zone A ships in 2 days.\n\n",
+            "Zone A ships in 2 days.\n\n## Returns\n\nReturns are free.\n\n"
+        )
     );
     write(&root.join("quote/pricing.napl"), &added);
     let after_add = served_state(&root);
     assert_eq!(
         anchors_of(&after_add),
-        ["pricing", "shipping", "zones", "returns", "tax", "alpha", "pricing.alpha.notes", "beta", "pricing.beta.notes"]
+        [
+            "pricing",
+            "shipping",
+            "zones",
+            "returns",
+            "tax",
+            "alpha",
+            "pricing.alpha.notes",
+            "beta",
+            "pricing.beta.notes"
+        ]
     );
     assert_eq!(levels_of(&after_add), [1, 2, 3, 2, 2, 2, 3, 2, 3]);
     write(&root.join("quote/pricing.napl"), NESTED);
-    let own_text = drafted(&root, json!([{"op": "add-sentence", "section": "shipping", "text": "Zones are listed below."}]));
+    let own_text = drafted(
+        &root,
+        json!([{"op": "add-sentence", "section": "shipping", "text": "Zones are listed below."}]),
+    );
     assert_eq!(
         own_text,
         NESTED.replace(
@@ -621,15 +956,21 @@ fn removing_a_section_refuses_ops_that_reach_into_what_it_removes() {
         json!({"op": "rename-section", "section": "zones", "title": "Regions"}),
     ] {
         let refusal = refused(&root, json!([remove, reaching]));
-        assert_eq!(refusal["code"], "op-not-applicable", "{reaching}: {refusal}");
+        assert_eq!(
+            refusal["code"], "op-not-applicable",
+            "{reaching}: {refusal}"
+        );
     }
     let claim = json!([{"sentence": zone, "path": "quote/src/pricing.ts", "lines": "file"}]);
     let outcome = served(
         &root,
         "napl_propose",
-        json!({"promptEventIds": ["e1"], "disposition": "amended", "module": "pricing", "ops": [remove], "attribution": claim}),
+        json!({"promptEventIds": [e1()], "disposition": "amended", "module": "pricing", "ops": [remove], "attribution": claim}),
     );
-    assert_eq!(outcome["refusal"]["code"], "reference-unresolvable", "{outcome}");
+    assert_eq!(
+        outcome["refusal"]["code"], "reference-unresolvable",
+        "{outcome}"
+    );
 }
 
 #[test]
@@ -646,7 +987,10 @@ fn a_new_section_may_not_take_in_the_sections_that_follow_it() {
             &root,
             json!([{"op": "add-section", "after": "zones", "title": "Extra", "level": level, "sentences": ["Extra text."]}]),
         );
-        assert!(result.contains(&format!("Zone A ships in 2 days.\n\n{} Extra\n\nExtra text.\n\n## Tax", "#".repeat(level))));
+        assert!(result.contains(&format!(
+            "Zone A ships in 2 days.\n\n{} Extra\n\nExtra text.\n\n## Tax",
+            "#".repeat(level)
+        )));
     }
     let appended = drafted(
         &root,
@@ -674,7 +1018,10 @@ fn anchors_follow_the_slug_rules_of_the_architecture() {
             "chosen"
         ]
     );
-    let refusal = refused(&root, json!([{"op": "add-section", "title": "?!", "level": 2, "sentences": ["Words."]}]));
+    let refusal = refused(
+        &root,
+        json!([{"op": "add-section", "title": "?!", "level": 2, "sentences": ["Words."]}]),
+    );
     assert_eq!(refusal["code"], "op-not-applicable");
     assert_eq!(refusal["where"], "ops[0].title");
     let pinned = drafted(
@@ -683,7 +1030,10 @@ fn anchors_follow_the_slug_rules_of_the_architecture() {
     );
     assert!(pinned.ends_with("Six.\n\n## ?! {#punctuation}\n\nWords.\n"));
     assert_eq!(texts_of(&state, "hollow"), ["Five and a half."]);
-    let renamed = drafted(&root, json!([{"op": "rename-section", "section": "section-4", "title": "Prices"}]));
+    let renamed = drafted(
+        &root,
+        json!([{"op": "rename-section", "section": "section-4", "title": "Prices"}]),
+    );
     assert!(renamed.contains("## Prices {#section-4}\n"));
 }
 
@@ -693,7 +1043,9 @@ fn a_heading_inside_a_docs_fence_belongs_to_the_enclosing_section() {
     let state = served_state(&root);
     assert_eq!(anchors_of(&state), ["doc", "tax", "returns"]);
     assert_eq!(levels_of(&state), [1, 2, 2]);
-    assert!(texts_of(&state, "tax").iter().any(|text| text.starts_with("Fenced words.")));
+    assert!(texts_of(&state, "tax")
+        .iter()
+        .any(|text| text.starts_with("Fenced words.")));
     let removed = drafted(&root, json!([{"op": "remove-section", "section": "tax"}]));
     assert_eq!(
         removed,
@@ -708,7 +1060,10 @@ fn a_heading_inside_a_docs_fence_belongs_to_the_enclosing_section() {
     );
     assert_eq!(
         added,
-        FENCED.replace(":::\n\n## Returns", ":::\n\n## Rounding\n\nAmounts round half up.\n\n## Returns")
+        FENCED.replace(
+            ":::\n\n## Returns",
+            ":::\n\n## Rounding\n\nAmounts round half up.\n\n## Returns"
+        )
     );
 }
 
@@ -718,20 +1073,33 @@ fn the_text_before_the_first_heading_is_the_preamble_section() {
     let state = served_state(&root);
     assert_eq!(anchors_of(&state), ["_preamble", "pricing"]);
     assert_eq!(levels_of(&state), [0, 1]);
-    assert_eq!(texts_of(&state, "_preamble"), ["Prices are in cents.", "Totals never go negative."]);
-    let reference = state["modules"][0]["sections"][0]["sentences"][0]["ref"].as_str().unwrap();
+    assert_eq!(
+        texts_of(&state, "_preamble"),
+        ["Prices are in cents.", "Totals never go negative."]
+    );
+    let reference = state["modules"][0]["sections"][0]["sentences"][0]["ref"]
+        .as_str()
+        .unwrap();
     assert!(reference.starts_with("pricing#_preamble/"), "{reference}");
     let first = sentence_id(&state, "_preamble", 0);
-    let added = drafted(&root, json!([{"op": "add-sentence", "section": "_preamble", "text": "Currency is the euro."}]));
+    let added = drafted(
+        &root,
+        json!([{"op": "add-sentence", "section": "_preamble", "text": "Currency is the euro."}]),
+    );
     assert_eq!(
         added,
-        PREAMBLE_FIRST.replace("never go negative.\n\n# Pricing", "never go negative.\n\nCurrency is the euro.\n\n# Pricing")
+        PREAMBLE_FIRST.replace(
+            "never go negative.\n\n# Pricing",
+            "never go negative.\n\nCurrency is the euro.\n\n# Pricing"
+        )
     );
     let after = drafted(
         &root,
         json!([{"op": "add-sentence", "section": "_preamble", "after": first, "text": "Prices carry no decimals."}]),
     );
-    assert!(after.contains("Prices are in cents. Prices carry no decimals. Totals never go negative."));
+    assert!(
+        after.contains("Prices are in cents. Prices carry no decimals. Totals never go negative.")
+    );
     let before_first = drafted(
         &root,
         json!([{"op": "add-section", "after": "_preamble", "title": "Scope", "level": 1, "sentences": ["Quotes only."]}]),
@@ -794,7 +1162,10 @@ fn a_request_with_an_id_and_no_method_is_an_invalid_request() {
     assert_eq!(replies[2]["id"], 9);
     assert_eq!(replies[2]["result"], json!({}));
     let mut session = session(&root);
-    assert_eq!(handle_line(&mut session, r#"{"jsonrpc":"2.0","id":5}"#).unwrap()["error"]["code"], -32600);
+    assert_eq!(
+        handle_line(&mut session, r#"{"jsonrpc":"2.0","id":5}"#).unwrap()["error"]["code"],
+        -32600
+    );
 }
 
 #[test]
@@ -810,14 +1181,21 @@ fn a_line_that_is_not_utf8_gets_a_parse_error_and_the_session_goes_on() {
     assert_eq!(replies[1]["id"], 2);
     assert_eq!(replies[1]["result"], json!({}));
     let mut session = session(&root);
-    assert_eq!(handle_bytes(&mut session, &[0xc3, 0x28]).unwrap()["error"]["code"], -32700);
+    assert_eq!(
+        handle_bytes(&mut session, &[0xc3, 0x28]).unwrap()["error"]["code"],
+        -32700
+    );
     assert!(handle_bytes(&mut session, b"  \n").is_none());
 }
 
 #[test]
 fn an_added_section_lands_every_sentence_it_carries() {
     let (_dir, root) = workspace_of("mcp-sentences", NESTED);
-    let sentences = ["Amounts round half up.", "Totals never go negative.", "Zero totals stay zero."];
+    let sentences = [
+        "Amounts round half up.",
+        "Totals never go negative.",
+        "Zero totals stay zero.",
+    ];
     let result = drafted(
         &root,
         json!([{"op": "add-section", "title": "Rounding", "level": 2, "sentences": sentences}]),
@@ -834,12 +1212,20 @@ fn an_added_section_lands_every_sentence_it_carries() {
         json!([{"op": "add-section", "after": "tax", "title": "Rules", "level": 2, "sentences": sentences}]),
     );
     let reread = outline_texts(&after);
-    assert!(sentences.iter().all(|sentence| reread.contains(&sentence.to_string())), "{after}");
+    assert!(
+        sentences
+            .iter()
+            .all(|sentence| reread.contains(&sentence.to_string())),
+        "{after}"
+    );
 }
 
 fn keeps_every_anchor(before: &[String], after: &[String]) {
     for anchor in before {
-        assert!(after.contains(anchor), "{anchor:?} is gone: {before:?} became {after:?}");
+        assert!(
+            after.contains(anchor),
+            "{anchor:?} is gone: {before:?} became {after:?}"
+        );
     }
 }
 
@@ -850,11 +1236,17 @@ fn an_added_section_with_a_duplicate_title_pins_the_anchor_it_would_have_moved()
     assert_eq!(before, ["pricing", "shipping", "zones", "tax"]);
     let added = json!([{"op": "add-section", "after": "tax", "title": "Zones", "anchor": "z2", "level": 3, "sentences": ["Zone B."]}]);
     let result = drafted(&root, added.clone());
-    assert!(result.contains("### Zones {#zones}\n\nZone A.\n"), "{result}");
+    assert!(
+        result.contains("### Zones {#zones}\n\nZone A.\n"),
+        "{result}"
+    );
     assert!(result.ends_with("### Zones {#z2}\n\nZone B.\n"), "{result}");
     let after = applied(&root, added);
     keeps_every_anchor(&before, &anchors_of(&after));
-    assert_eq!(anchors_of(&after), ["pricing", "shipping", "zones", "tax", "z2"]);
+    assert_eq!(
+        anchors_of(&after),
+        ["pricing", "shipping", "zones", "tax", "z2"]
+    );
     assert_eq!(texts_of(&after, "zones"), ["Zone A."]);
     assert_eq!(texts_of(&after, "z2"), ["Zone B."]);
     write(&root.join("quote/pricing.napl"), ZONES);
@@ -872,7 +1264,10 @@ fn a_section_numbered_by_position_is_pinned_when_an_add_shifts_it() {
     assert_eq!(before, ["a", "section-2"]);
     let added = json!([{"op": "add-section", "after": "a", "title": "New", "level": 1, "sentences": ["New text."]}]);
     let result = drafted(&root, added.clone());
-    assert!(result.ends_with("# New\n\nNew text.\n\n# ?! {#section-2}\n\nPunct text.\n"), "{result}");
+    assert!(
+        result.ends_with("# New\n\nNew text.\n\n# ?! {#section-2}\n\nPunct text.\n"),
+        "{result}"
+    );
     let after = applied(&root, added);
     keeps_every_anchor(&before, &anchors_of(&after));
     assert_eq!(anchors_of(&after), ["a", "new", "section-2"]);
@@ -884,7 +1279,10 @@ fn a_section_numbered_by_position_is_pinned_when_a_removal_shifts_it() {
     let (_dir, root) = workspace_of("mcp-pin-section-n-remove", PUNCTUATED);
     let removal = json!([{"op": "remove-section", "section": "a"}]);
     let result = drafted(&root, removal.clone());
-    assert!(result.ends_with("---\n# ?! {#section-2}\n\nPunct text.\n"), "{result}");
+    assert!(
+        result.ends_with("---\n# ?! {#section-2}\n\nPunct text.\n"),
+        "{result}"
+    );
     let after = applied(&root, removal);
     assert_eq!(anchors_of(&after), ["section-2"]);
     assert_eq!(texts_of(&after, "section-2"), ["Punct text."]);
@@ -895,10 +1293,17 @@ fn a_sibling_of_a_renamed_or_removed_duplicate_keeps_its_path_anchor() {
     let (_dir, root) = workspace_of("mcp-pin-sibling", NESTED);
     let before = anchors_of(&served_state(&root));
     assert!(before.contains(&"pricing.alpha.notes".to_string()));
-    let rename = json!([{"op": "rename-section", "section": "pricing.beta.notes", "title": "Remarks"}]);
+    let rename =
+        json!([{"op": "rename-section", "section": "pricing.beta.notes", "title": "Remarks"}]);
     let result = drafted(&root, rename.clone());
-    assert!(result.contains("### Notes {#pricing.alpha.notes}\n\nAlpha note.\n"), "{result}");
-    assert!(result.contains("### Remarks {#pricing.beta.notes}\n\nBeta note.\n"), "{result}");
+    assert!(
+        result.contains("### Notes {#pricing.alpha.notes}\n\nAlpha note.\n"),
+        "{result}"
+    );
+    assert!(
+        result.contains("### Remarks {#pricing.beta.notes}\n\nBeta note.\n"),
+        "{result}"
+    );
     let after = applied(&root, rename);
     assert_eq!(anchors_of(&after), before);
     assert_eq!(texts_of(&after, "pricing.alpha.notes"), ["Alpha note."]);
@@ -907,9 +1312,20 @@ fn a_sibling_of_a_renamed_or_removed_duplicate_keeps_its_path_anchor() {
     let after_removal = applied(&root, removal);
     assert_eq!(
         anchors_of(&after_removal),
-        ["pricing", "shipping", "zones", "tax", "alpha", "pricing.alpha.notes", "beta"]
+        [
+            "pricing",
+            "shipping",
+            "zones",
+            "tax",
+            "alpha",
+            "pricing.alpha.notes",
+            "beta"
+        ]
     );
-    assert_eq!(texts_of(&after_removal, "pricing.alpha.notes"), ["Alpha note."]);
+    assert_eq!(
+        texts_of(&after_removal, "pricing.alpha.notes"),
+        ["Alpha note."]
+    );
 }
 
 #[test]
@@ -928,15 +1344,31 @@ fn pinning_a_parent_pins_the_descendants_whose_paths_it_would_change() {
             "root.beta.notes.details"
         ]
     );
-    let rename = json!([{"op": "rename-section", "section": "root.beta.notes", "title": "Remarks"}]);
+    let rename =
+        json!([{"op": "rename-section", "section": "root.beta.notes", "title": "Remarks"}]);
     let result = drafted(&root, rename.clone());
-    assert!(result.contains("### Notes {#root.alpha.notes}\n"), "{result}");
-    assert!(result.contains("#### Details {#root.alpha.notes.details}\n"), "{result}");
-    assert!(result.contains("#### Details {#root.beta.notes.details}\n"), "{result}");
+    assert!(
+        result.contains("### Notes {#root.alpha.notes}\n"),
+        "{result}"
+    );
+    assert!(
+        result.contains("#### Details {#root.alpha.notes.details}\n"),
+        "{result}"
+    );
+    assert!(
+        result.contains("#### Details {#root.beta.notes.details}\n"),
+        "{result}"
+    );
     let after = applied(&root, rename);
     assert_eq!(anchors_of(&after), before);
-    assert_eq!(texts_of(&after, "root.alpha.notes.details"), ["Alpha detail."]);
-    assert_eq!(texts_of(&after, "root.beta.notes.details"), ["Beta detail."]);
+    assert_eq!(
+        texts_of(&after, "root.alpha.notes.details"),
+        ["Alpha detail."]
+    );
+    assert_eq!(
+        texts_of(&after, "root.beta.notes.details"),
+        ["Beta detail."]
+    );
 }
 
 #[test]
@@ -946,24 +1378,44 @@ fn a_heading_right_after_a_closing_docs_fence_is_a_section() {
     assert_eq!(anchors_of(&state), ["doc", "tax", "next"]);
     assert_eq!(levels_of(&state), [1, 2, 2]);
     assert_eq!(texts_of(&state, "next"), ["Next text."]);
-    assert!(!texts_of(&state, "tax").iter().any(|text| text.contains("Next text.")));
+    assert!(!texts_of(&state, "tax")
+        .iter()
+        .any(|text| text.contains("Next text.")));
     let added = drafted(
         &root,
         json!([{"op": "add-section", "after": "tax", "title": "Mid", "level": 2, "sentences": ["Mid text."]}]),
     );
-    assert_eq!(added, AFTER_FENCE.replace(":::\n## Next", ":::\n\n## Mid\n\nMid text.\n\n## Next"));
+    assert_eq!(
+        added,
+        AFTER_FENCE.replace(":::\n## Next", ":::\n\n## Mid\n\nMid text.\n\n## Next")
+    );
     let removed = drafted(&root, json!([{"op": "remove-section", "section": "tax"}]));
-    assert_eq!(removed, AFTER_FENCE.replace("## Tax\n\nVAT applies.\n\n:::docs\n## Inner\n\nFenced.\n:::\n", ""));
+    assert_eq!(
+        removed,
+        AFTER_FENCE.replace(
+            "## Tax\n\nVAT applies.\n\n:::docs\n## Inner\n\nFenced.\n:::\n",
+            ""
+        )
+    );
 }
 
 #[test]
 fn a_heading_path_runs_through_the_explicit_anchor_of_a_parent() {
     let (_dir, root) = workspace_of("mcp-explicit-parent", EXPLICIT_PARENT);
     let state = served_state(&root);
-    assert_eq!(anchors_of(&state), ["root", "a1", "root.a1.notes", "beta", "root.beta.notes"]);
+    assert_eq!(
+        anchors_of(&state),
+        ["root", "a1", "root.a1.notes", "beta", "root.beta.notes"]
+    );
     assert_eq!(texts_of(&state, "root.a1.notes"), ["Alpha note."]);
-    let renamed = applied(&root, json!([{"op": "rename-section", "section": "a1", "title": "Gamma"}]));
-    assert_eq!(anchors_of(&renamed), ["root", "a1", "root.a1.notes", "beta", "root.beta.notes"]);
+    let renamed = applied(
+        &root,
+        json!([{"op": "rename-section", "section": "a1", "title": "Gamma"}]),
+    );
+    assert_eq!(
+        anchors_of(&renamed),
+        ["root", "a1", "root.a1.notes", "beta", "root.beta.notes"]
+    );
 }
 
 #[test]
@@ -991,7 +1443,10 @@ fn an_explicit_anchor_is_never_shared_with_a_slug_at_any_level() {
 fn removing_the_last_section_after_text_that_ends_in_a_wide_character_leaves_the_prompt_whole() {
     let (_dir, root) = workspace_of("mcp-wide-tail", NON_ASCII_TAIL);
     let result = drafted(&root, json!([{"op": "remove-section", "section": "last"}]));
-    assert_eq!(result, NON_ASCII_TAIL.replace("\n\n## Last\n\nLast text.\n", "\n"));
+    assert_eq!(
+        result,
+        NON_ASCII_TAIL.replace("\n\n## Last\n\nLast text.\n", "\n")
+    );
     let after = applied(&root, json!([{"op": "remove-section", "section": "last"}]));
     assert_eq!(anchors_of(&after), ["rules"]);
 }

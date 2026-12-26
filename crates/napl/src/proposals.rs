@@ -208,17 +208,6 @@ pub fn write_local_decision(workspace: &Path, decision: &Value) -> Result<String
     Ok(name)
 }
 
-pub fn append_disposition(workspace: &Path, record: &Value) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let dir = links::data_dir(workspace)?;
-    layout::make_dirs(&dir)?;
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("dispositions.jsonl"))?
-        .write_all(&canonical_bytes(record))
-}
-
 fn hmac_hex(key: &[u8; 32], text: &str) -> String {
     let mut pads = ([0x36u8; HMAC_BLOCK], [0x5cu8; HMAC_BLOCK]);
     for (at, byte) in key.iter().enumerate() {

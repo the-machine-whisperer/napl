@@ -14,7 +14,7 @@ const SERVER_INFO_KEY: &str = "io.modelcontextprotocol/serverInfo";
 const UNSUPPORTED_VERSION: i64 = -32022;
 const CACHE_TTL_MILLIS: u64 = 300_000;
 
-const INSTRUCTIONS: &str = "napl keeps the requirements of this workspace in .napl prompts. Call napl_state to read the modules, their sections, the undispositioned prompt events and, with depth full, the sentence ids. Before ending a turn, call napl_propose once with the prompt's event ids, given in napl's note on the prompt, and a disposition. For a lasting behaviour change send disposition amended with the module and the ops that state the change; a refusal names a code, where it applies and a hint, so repair the call and send it again. Nothing you send is approved or landed by these tools.";
+const INSTRUCTIONS: &str = "napl keeps the requirements of this workspace in .napl prompts. Call napl_state to read the modules, their sections, the undispositioned prompt events and, with depth full, the sentence ids. Before ending a turn, call napl_propose once with the prompt's event ids, given in napl's note on the prompt, and a disposition. For a lasting behaviour change send disposition amended with the module and the ops that state the change; a refusal names a code, where it applies and a hint, so repair the call and send it again. No tool approves anything: a proposal waits for a person unless an auto policy a person approved covers it, and policy.needsApproval in the answer says which.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {

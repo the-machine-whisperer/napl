@@ -1,6 +1,8 @@
 use std::ops::Range;
 use std::path::Path;
 
+use serde_json::{json, Value};
+
 use crate::amend::outline;
 use crate::error::Result;
 use crate::workspace::discover_sources;
@@ -41,6 +43,12 @@ pub fn refresh(workspace: &Path) -> Result<bool> {
         return Ok(false);
     };
     replace(workspace, &text, span)
+}
+
+pub fn refresh_after_landing(workspace: &Path, payload: &mut Value) {
+    if let Err(err) = refresh(workspace) {
+        payload["agentsBlockRefused"] = json!(err.detail);
+    }
 }
 
 pub fn write(workspace: &Path) -> Result<bool> {

@@ -1,12 +1,12 @@
 mod common;
 
-use common::{head, local_area, napl, read, scratch, write, Scratch};
+use common::{capture_prompt, head, local_area, napl, read, scratch, write, Scratch};
 use napl::landing::{annotate, realize};
 use napl::mcp::{handle_line, Session};
 use napl::proposals;
 use napl::review::{conduct, decision_json, proposal_subject};
-use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
 
 const PROMPT: &str = "crates/greeting/greeting.napl";
 const CODE: &str = "crates/greeting/src/api.rs";
@@ -26,8 +26,15 @@ fn materialise(root: &Path) {
                 pending.push(path);
                 continue;
             }
-            let relative = path.strip_prefix(&base).unwrap().to_string_lossy().replace("dot-", ".");
-            let target = relative.strip_suffix(".tmpl").unwrap_or(&relative).to_string();
+            let relative = path
+                .strip_prefix(&base)
+                .unwrap()
+                .to_string_lossy()
+                .replace("dot-", ".");
+            let target = relative
+                .strip_suffix(".tmpl")
+                .unwrap_or(&relative)
+                .to_string();
             write(&root.join(target), &read(&path));
         }
     }
@@ -39,7 +46,11 @@ fn baseline(label: &str) -> (Scratch, PathBuf) {
     std::fs::create_dir_all(root.join(".napl")).unwrap();
     materialise(&root);
     for module in MODULES {
-        assert_eq!(napl(&root, &["add", "--module", module]).exit_code, 0, "add {module}");
+        assert_eq!(
+            napl(&root, &["add", "--module", module]).exit_code,
+            0,
+            "add {module}"
+        );
     }
     let landed = napl_value(&root, &["commit"]);
     assert_eq!(landed["installed"], json!(3), "{landed}");
@@ -48,11 +59,15 @@ fn baseline(label: &str) -> (Scratch, PathBuf) {
 
 fn napl_value(root: &Path, args: &[&str]) -> Value {
     let result = napl(root, args);
-    serde_json::from_slice(&result.stdout).unwrap_or_else(|err| panic!("{args:?} printed no JSON: {err}"))
+    serde_json::from_slice(&result.stdout)
+        .unwrap_or_else(|err| panic!("{args:?} printed no JSON: {err}"))
 }
 
 fn transitions(root: &Path) -> usize {
-    napl_value(root, &["log"])["entries"].as_array().unwrap().len()
+    napl_value(root, &["log"])["entries"]
+        .as_array()
+        .unwrap()
+        .len()
 }
 
 fn regenerate(root: &Path, variant: u8) {
@@ -64,7 +79,11 @@ fn regenerate(root: &Path, variant: u8) {
 
 fn store_listing(root: &Path) -> Vec<(String, usize)> {
     let mut listing = Vec::new();
-    for part in [".napl/store/objects", ".napl/store/notes", ".napl/attribution"] {
+    for part in [
+        ".napl/store/objects",
+        ".napl/store/notes",
+        ".napl/attribution",
+    ] {
         let mut pending = vec![root.join(part)];
         while let Some(dir) = pending.pop() {
             let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -76,7 +95,10 @@ fn store_listing(root: &Path) -> Vec<(String, usize)> {
                     pending.push(path);
                 } else {
                     let bytes = std::fs::read(&path).unwrap();
-                    listing.push((path.strip_prefix(root).unwrap().display().to_string(), bytes.len()));
+                    listing.push((
+                        path.strip_prefix(root).unwrap().display().to_string(),
+                        bytes.len(),
+                    ));
                 }
             }
         }
@@ -94,9 +116,13 @@ fn propose(root: &Path, rule: &str) -> String {
     let mut session = Session::new(Some(root.to_path_buf()));
     let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "sas", "version": "0"}}});
     handle_line(&mut session, &hello.to_string()).expect("initialize is answered");
-    handle_line(&mut session, &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string());
+    handle_line(
+        &mut session,
+        &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string(),
+    );
+    let event = capture_prompt(root, rule);
     let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "napl_propose", "arguments": {
-        "promptEventIds": ["e1"],
+        "promptEventIds": [event],
         "disposition": "amended",
         "module": "greeting",
         "rationale": "sas",
@@ -109,7 +135,10 @@ fn propose(root: &Path, rule: &str) -> String {
 }
 
 fn result_text(root: &Path, id: &str) -> String {
-    let draft: Value = serde_json::from_str(&read(&local_area(root).join(format!("proposals/{id}.json")))).unwrap();
+    let draft: Value = serde_json::from_str(&read(
+        &local_area(root).join(format!("proposals/{id}.json")),
+    ))
+    .unwrap();
     draft["result"]["text"].as_str().unwrap().to_string()
 }
 
@@ -120,7 +149,9 @@ fn decide(root: &Path, id: &str, outcome: &str) -> String {
         proposals::settle(root, &proposal, "rejected", None, json!({})).unwrap();
         return String::new();
     }
-    proposals::record(root, &proposal, Some(&decision)).unwrap().unwrap()
+    proposals::record(root, &proposal, Some(&decision))
+        .unwrap()
+        .unwrap()
 }
 
 fn approve(root: &Path, id: &str) -> String {
@@ -130,7 +161,10 @@ fn approve(root: &Path, id: &str) -> String {
 }
 
 fn pending(root: &Path) -> Vec<Value> {
-    napl_value(root, &["commit"])["pendingProposals"].as_array().unwrap().clone()
+    napl_value(root, &["commit"])["pendingProposals"]
+        .as_array()
+        .unwrap()
+        .clone()
 }
 
 fn state_of(entries: &[Value], id: &str) -> Option<String> {
@@ -155,15 +189,29 @@ fn approval_leaves_the_store_and_the_proposal_is_approved_unrealized() {
     assert_eq!(head(&root), before);
     assert_eq!(transitions(&root), count);
     let entries = pending(&root);
-    assert_eq!(state_of(&entries, &id).as_deref(), Some("approved-unrealized"));
-    let entry = entries.iter().find(|entry| entry["id"] == json!(id)).unwrap();
+    assert_eq!(
+        state_of(&entries, &id).as_deref(),
+        Some("approved-unrealized")
+    );
+    let entry = entries
+        .iter()
+        .find(|entry| entry["id"] == json!(id))
+        .unwrap();
     assert_eq!(entry["decisions"], json!([decision]));
-    assert_eq!(entry["files"], json!([format!(".napl/store/proposals/{id}")]));
+    assert_eq!(
+        entry["files"],
+        json!([format!(".napl/store/proposals/{id}")])
+    );
     for file in entry["files"].as_array().unwrap() {
         assert!(root.join(file.as_str().unwrap()).is_file(), "{file}");
     }
     let status = napl_value(&root, &["status"]);
-    let greeting = status["modules"].as_array().unwrap().iter().find(|m| m["module"] == json!("greeting")).unwrap();
+    let greeting = status["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["module"] == json!("greeting"))
+        .unwrap();
     assert_eq!(greeting["pendingReason"], json!("source-changed"));
 }
 
@@ -172,18 +220,37 @@ fn realizing_an_approval_writes_the_approved_prose_and_nothing_else() {
     let (_dir, root) = baseline("sas-realize");
     let (id, waiting) = (propose(&root, RULES[0]), propose(&root, RULES[1]));
     let (before, count, committed) = (head(&root), transitions(&root), read(&root.join(PROMPT)));
-    assert!(realize(&root, &id).is_err(), "a proposal nobody approved writes nothing");
+    assert!(
+        realize(&root, &id).is_err(),
+        "a proposal nobody approved writes nothing"
+    );
     assert_eq!(read(&root.join(PROMPT)), committed);
     decide(&root, &id, "approved");
-    assert_eq!(read(&root.join(PROMPT)), committed, "a decision alone moves no prose");
+    assert_eq!(
+        read(&root.join(PROMPT)),
+        committed,
+        "a decision alone moves no prose"
+    );
     assert_eq!(realize(&root, &id).unwrap(), PROMPT);
     assert_eq!(read(&root.join(PROMPT)), result_text(&root, &id));
-    assert_eq!(realize(&root, &id).unwrap(), PROMPT, "realizing twice is a no-op");
+    assert_eq!(
+        realize(&root, &id).unwrap(),
+        PROMPT,
+        "realizing twice is a no-op"
+    );
     assert_eq!((head(&root), transitions(&root)), (before, count));
     let greeting = napl_value(&root, &["status"]);
-    let module = greeting["modules"].as_array().unwrap().iter().find(|m| m["module"] == json!("greeting")).unwrap();
+    let module = greeting["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["module"] == json!("greeting"))
+        .unwrap();
     assert_eq!(module["pendingReason"], json!("source-changed"));
-    assert_eq!(state_of(&pending(&root), &id).as_deref(), Some("approved-unrealized"));
+    assert_eq!(
+        state_of(&pending(&root), &id).as_deref(),
+        Some("approved-unrealized")
+    );
     decide(&root, &waiting, "approved");
     realize(&root, &waiting).unwrap();
     let both = read(&root.join(PROMPT));
@@ -196,7 +263,13 @@ fn annotating_an_entry_says_where_the_prose_went_or_why_it_did_not() {
     let id = propose(&root, RULES[0]);
     let entry = json!({"id": "d-x", "outcome": "approved"});
     let undecided = annotate(entry.clone(), &root, &id);
-    assert!(undecided["unrealized"].as_str().unwrap().contains("is proposed"), "{undecided}");
+    assert!(
+        undecided["unrealized"]
+            .as_str()
+            .unwrap()
+            .contains("is proposed"),
+        "{undecided}"
+    );
     decide(&root, &id, "approved");
     let realized = annotate(entry, &root, &id);
     assert_eq!(realized["realized"], json!(PROMPT));
@@ -211,17 +284,42 @@ fn commit_lands_prose_and_code_as_one_transition_naming_the_proposal_and_its_dec
     let count = transitions(&root);
     stage_greeting(&root);
     let landed = napl_value(&root, &["commit"]);
-    assert_eq!(landed["outcomes"][0]["outcome"], json!("success"), "{landed}");
+    assert_eq!(
+        landed["outcomes"][0]["outcome"],
+        json!("success"),
+        "{landed}"
+    );
     let proposal = &landed["outcomes"][0]["report"]["proposals"][0];
     assert_eq!(proposal["id"], json!(id));
     assert_eq!(proposal["state"], json!("landed"));
     assert_eq!(proposal["decisions"], json!([decision]));
     assert_eq!(transitions(&root), count + 1);
-    let receipt = napl(&root, &["cat-file", landed["outcomes"][0]["report"]["receipt"].as_str().unwrap()]);
+    let receipt = napl(
+        &root,
+        &[
+            "cat-file",
+            landed["outcomes"][0]["report"]["receipt"].as_str().unwrap(),
+        ],
+    );
     let recorded: Value = serde_json::from_slice(&receipt.stdout).unwrap();
     assert_eq!(recorded["reported"]["proposals"][0]["id"], json!(id));
-    assert_eq!(recorded["reported"]["proposals"][0]["decisions"], json!([decision]));
-    assert_eq!(recorded["reported"]["proposals"][0]["promptRefs"], json!([{"id": "e1"}]));
+    assert_eq!(
+        recorded["reported"]["proposals"][0]["decisions"],
+        json!([decision])
+    );
+    let refs = recorded["reported"]["proposals"][0]["promptRefs"]
+        .as_array()
+        .unwrap();
+    assert_eq!(refs.len(), 1);
+    assert_eq!(
+        refs[0]["id"],
+        json!(proposals::find(&root, &id).unwrap().prompt_event_ids()[0])
+    );
+    assert_eq!(refs[0]["harness"], json!("claude-code"));
+    assert!(
+        !recorded.to_string().contains(RULES[0]),
+        "no prompt text reaches a receipt"
+    );
     assert_eq!(read(&root.join(PROMPT)), result_text(&root, &id));
     let idle = napl_value(&root, &["commit"]);
     assert_eq!(idle["pendingProposals"], json!([]), "{idle}");
@@ -234,22 +332,41 @@ fn extra_prose_beyond_the_approval_is_refused_with_proposal_mismatch_and_writes_
     let (_dir, root) = baseline("sas-mismatch");
     let id = propose(&root, RULES[0]);
     approve(&root, &id);
-    let extra = format!("{}\n- Every greeting is also appended to a log file.\n", result_text(&root, &id));
+    let extra = format!(
+        "{}\n- Every greeting is also appended to a log file.\n",
+        result_text(&root, &id)
+    );
     write(&root.join(PROMPT), &extra);
     stage_greeting(&root);
     let (before, listing, count) = (head(&root), store_listing(&root), transitions(&root));
     let refused = napl(&root, &["commit"]);
     let body: Value = serde_json::from_slice(&refused.stdout).unwrap();
-    assert_eq!(body["outcomes"][0]["outcome"], json!("proposal-mismatch"), "{body}");
-    assert_eq!(body["outcomes"][0]["report"]["approvedProposals"], json!([id]));
-    assert_eq!(body["outcomes"][0]["report"]["blobsPublished"], json!(false));
-    assert_eq!(body["outcomes"][0]["report"]["semanticStatePublished"], json!(false));
+    assert_eq!(
+        body["outcomes"][0]["outcome"],
+        json!("proposal-mismatch"),
+        "{body}"
+    );
+    assert_eq!(
+        body["outcomes"][0]["report"]["approvedProposals"],
+        json!([id])
+    );
+    assert_eq!(
+        body["outcomes"][0]["report"]["blobsPublished"],
+        json!(false)
+    );
+    assert_eq!(
+        body["outcomes"][0]["report"]["semanticStatePublished"],
+        json!(false)
+    );
     assert_eq!(refused.exit_code, 20);
     assert_eq!(head(&root), before);
     assert_eq!(store_listing(&root), listing);
     assert_eq!(transitions(&root), count);
     assert!(!root.join(".napl/store/provenance").exists());
-    assert_eq!(state_of(&body["pendingProposals"].as_array().unwrap().clone(), &id).as_deref(), Some("approved-unrealized"));
+    assert_eq!(
+        state_of(&body["pendingProposals"].as_array().unwrap().clone(), &id).as_deref(),
+        Some("approved-unrealized")
+    );
     assert_eq!(napl(&root, &["fsck"]).exit_code, 0);
 }
 
@@ -261,11 +378,18 @@ fn a_pending_proposal_beside_an_approved_one_stays_pending_and_never_lands() {
     assert_ne!(approved, waiting);
     approve(&root, &approved);
     let entries = pending(&root);
-    assert_eq!(state_of(&entries, &approved).as_deref(), Some("approved-unrealized"));
+    assert_eq!(
+        state_of(&entries, &approved).as_deref(),
+        Some("approved-unrealized")
+    );
     assert_eq!(state_of(&entries, &waiting).as_deref(), Some("proposed"));
     stage_greeting(&root);
     let landed = napl_value(&root, &["commit"]);
-    assert_eq!(landed["outcomes"][0]["report"]["proposals"][0]["id"], json!(approved), "{landed}");
+    assert_eq!(
+        landed["outcomes"][0]["report"]["proposals"][0]["id"],
+        json!(approved),
+        "{landed}"
+    );
     let after = pending(&root);
     assert_eq!(state_of(&after, &approved), None);
     assert_eq!(state_of(&after, &waiting).as_deref(), Some("proposed"));
@@ -280,7 +404,11 @@ fn the_text_of_an_unapproved_proposal_cannot_stand_in_for_the_approved_one() {
     write(&root.join(PROMPT), &result_text(&root, &waiting));
     stage_greeting(&root);
     let refused = napl_value(&root, &["commit"]);
-    assert_eq!(refused["outcomes"][0]["outcome"], json!("proposal-mismatch"), "{refused}");
+    assert_eq!(
+        refused["outcomes"][0]["outcome"],
+        json!("proposal-mismatch"),
+        "{refused}"
+    );
 }
 
 #[test]
@@ -292,8 +420,15 @@ fn a_rejected_proposal_is_not_pending_and_a_hand_edit_lands_without_provenance()
     write(&root.join(PROMPT), &result_text(&root, &id));
     stage_greeting(&root);
     let landed = napl_value(&root, &["commit"]);
-    assert_eq!(landed["outcomes"][0]["outcome"], json!("success"), "{landed}");
-    assert!(landed["outcomes"][0]["report"].get("proposals").is_none(), "{landed}");
+    assert_eq!(
+        landed["outcomes"][0]["outcome"],
+        json!("success"),
+        "{landed}"
+    );
+    assert!(
+        landed["outcomes"][0]["report"].get("proposals").is_none(),
+        "{landed}"
+    );
     assert!(!root.join(".napl/store/provenance").exists());
 }
 
@@ -304,21 +439,43 @@ fn a_capture_verb_commit_neither_lands_nor_refuses_a_proposal() {
     approve(&root, &id);
     let edited = napl(
         &root,
-        &["edit", CODE, "--old-string", "Hello, {name}!", "--new-string", "Hello, dear {name}!"],
+        &[
+            "edit",
+            CODE,
+            "--old-string",
+            "Hello, {name}!",
+            "--new-string",
+            "Hello, dear {name}!",
+        ],
     );
-    assert_eq!(edited.exit_code, 0, "{}", String::from_utf8_lossy(&edited.stdout));
-    assert_eq!(state_of(&pending(&root), &id).as_deref(), Some("approved-unrealized"));
+    assert_eq!(
+        edited.exit_code,
+        0,
+        "{}",
+        String::from_utf8_lossy(&edited.stdout)
+    );
+    assert_eq!(
+        state_of(&pending(&root), &id).as_deref(),
+        Some("approved-unrealized")
+    );
     assert!(!root.join(".napl/store/provenance").exists());
 }
 
 #[test]
 fn a_workspace_without_proposals_commits_exactly_as_the_default_build_does() {
     let (_dir, root) = baseline("sas-plain");
-    let edited = format!("{}\n- A hand edit with no proposal behind it.\n", read(&root.join(PROMPT)));
+    let edited = format!(
+        "{}\n- A hand edit with no proposal behind it.\n",
+        read(&root.join(PROMPT))
+    );
     write(&root.join(PROMPT), &edited);
     stage_greeting(&root);
     let landed = napl_value(&root, &["commit"]);
-    assert_eq!(landed["outcomes"][0]["outcome"], json!("success"), "{landed}");
+    assert_eq!(
+        landed["outcomes"][0]["outcome"],
+        json!("success"),
+        "{landed}"
+    );
     assert!(landed["outcomes"][0]["report"].get("proposals").is_none());
     assert_eq!(landed["pendingProposals"], json!([]));
     assert!(!root.join(".napl/store/provenance").exists());
@@ -332,7 +489,11 @@ fn an_unreadable_policy_refuses_to_judge_any_proposal() {
     write(&root.join(napl::review::POLICY_FILE), "{not json");
     stage_greeting(&root);
     let refused = napl_value(&root, &["commit"]);
-    assert_ne!(refused["outcomes"][0]["outcome"], json!("success"), "{refused}");
+    assert_ne!(
+        refused["outcomes"][0]["outcome"],
+        json!("success"),
+        "{refused}"
+    );
     assert!(refused["pendingProposalsRefused"].is_string(), "{refused}");
 }
 
@@ -341,36 +502,65 @@ fn an_invalid_policy_refuses_a_module_with_a_proposal_and_not_one_without() {
     let (_dir, root) = baseline("sas-policy-scope");
     let id = propose(&root, RULES[0]);
     approve(&root, &id);
-    write(&root.join(napl::review::POLICY_FILE), "{\"v\":1,\"bogusField\":true}");
+    write(
+        &root.join(napl::review::POLICY_FILE),
+        "{\"v\":1,\"bogusField\":true}",
+    );
     let farewell = "crates/farewell/farewell.napl";
-    write(&root.join(farewell), &format!("{}\n- A farewell also names the hour.\n", read(&root.join(farewell))));
+    write(
+        &root.join(farewell),
+        &format!(
+            "{}\n- A farewell also names the hour.\n",
+            read(&root.join(farewell))
+        ),
+    );
     assert_eq!(napl(&root, &["add", "--module", "farewell"]).exit_code, 0);
     let unrelated = napl(&root, &["commit"]);
     let body: Value = serde_json::from_slice(&unrelated.stdout).unwrap();
     assert_eq!(unrelated.exit_code, 0, "{body}");
     assert_eq!(body["outcomes"][0]["outcome"], json!("success"), "{body}");
-    assert!(body["outcomes"][0]["report"].get("proposals").is_none(), "{body}");
+    assert!(
+        body["outcomes"][0]["report"].get("proposals").is_none(),
+        "{body}"
+    );
     stage_greeting(&root);
     let refused = napl(&root, &["commit"]);
     let body: Value = serde_json::from_slice(&refused.stdout).unwrap();
     assert_eq!(refused.exit_code, 21, "{body}");
-    assert_eq!(body["outcomes"][0]["outcome"], json!("invalid-receipt"), "{body}");
+    assert_eq!(
+        body["outcomes"][0]["outcome"],
+        json!("invalid-receipt"),
+        "{body}"
+    );
     assert!(!root.join(".napl/store/provenance").exists());
 }
 
 #[test]
 fn one_approval_under_a_two_approval_policy_leaves_the_proposal_proposed_and_unlinked() {
     let (_dir, root) = baseline("sas-min-two");
-    write(&root.join(napl::review::POLICY_FILE), "{\"v\":1,\"review\":{\"minApprovals\":2}}");
+    write(
+        &root.join(napl::review::POLICY_FILE),
+        "{\"v\":1,\"review\":{\"minApprovals\":2}}",
+    );
     let id = propose(&root, RULES[0]);
     approve(&root, &id);
     assert_eq!(state_of(&pending(&root), &id).as_deref(), Some("proposed"));
-    assert!(realize(&root, &id).is_err(), "an under-approved proposal writes nothing");
+    assert!(
+        realize(&root, &id).is_err(),
+        "an under-approved proposal writes nothing"
+    );
     write(&root.join(PROMPT), &result_text(&root, &id));
     stage_greeting(&root);
     let landed = napl_value(&root, &["commit"]);
-    assert_eq!(landed["outcomes"][0]["outcome"], json!("success"), "{landed}");
-    assert!(landed["outcomes"][0]["report"].get("proposals").is_none(), "{landed}");
+    assert_eq!(
+        landed["outcomes"][0]["outcome"],
+        json!("success"),
+        "{landed}"
+    );
+    assert!(
+        landed["outcomes"][0]["report"].get("proposals").is_none(),
+        "{landed}"
+    );
     assert!(!root.join(".napl/store/provenance").exists());
     assert_eq!(state_of(&pending(&root), &id).as_deref(), Some("proposed"));
 }
@@ -388,7 +578,10 @@ fn conducting_a_review_realizes_the_approved_proposal_through_the_library_path()
     assert_eq!(decided["realized"], json!(PROMPT), "{reviewed}");
     assert_ne!(read(&root.join(PROMPT)), committed);
     assert_eq!(read(&root.join(PROMPT)), result_text(&root, &id));
-    assert_eq!(state_of(&pending(&root), &id).as_deref(), Some("approved-unrealized"));
+    assert_eq!(
+        state_of(&pending(&root), &id).as_deref(),
+        Some("approved-unrealized")
+    );
 }
 
 fn at_a_terminal(root: &Path, answers: &str) -> Value {
@@ -396,9 +589,19 @@ fn at_a_terminal(root: &Path, answers: &str) -> Value {
     {
         let home = common::data_home();
         let envs = [("XDG_DATA_HOME", home.to_str().unwrap())];
-        let finished = common::terminal::run(env!("CARGO_BIN_EXE_napl"), &["review"], root, &envs, answers);
+        let finished = common::terminal::run(
+            env!("CARGO_BIN_EXE_napl"),
+            &["review"],
+            root,
+            &envs,
+            answers,
+        );
         if finished.code == Some(0) {
-            let line = finished.output.lines().find(|line| line.starts_with('{')).unwrap();
+            let line = finished
+                .output
+                .lines()
+                .find(|line| line.starts_with('{'))
+                .unwrap();
             return serde_json::from_str(line.trim()).unwrap();
         }
         assert!(
@@ -407,17 +610,31 @@ fn at_a_terminal(root: &Path, answers: &str) -> Value {
             finished.output
         );
     }
-    conduct(root, "tester", &mut std::io::Cursor::new(answers.to_string()), &mut Vec::new()).unwrap()
+    conduct(
+        root,
+        "tester",
+        &mut std::io::Cursor::new(answers.to_string()),
+        &mut Vec::new(),
+    )
+    .unwrap()
+}
+
+fn propose_response(root: &Path, ops: Value) -> Value {
+    let mut session = Session::new(Some(root.to_path_buf()));
+    let event = capture_prompt(root, "change the rules");
+    let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "napl_propose", "arguments": {
+        "promptEventIds": [event], "disposition": "amended", "module": "greeting", "rationale": "sas", "ops": ops,
+    }}});
+    let reply = handle_line(&mut session, &call.to_string()).expect("the call is answered");
+    reply["result"]["structuredContent"].clone()
 }
 
 fn propose_ops(root: &Path, ops: Value) -> String {
-    let mut session = Session::new(Some(root.to_path_buf()));
-    let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "napl_propose", "arguments": {
-        "promptEventIds": ["e1"], "disposition": "amended", "module": "greeting", "rationale": "sas", "ops": ops,
-    }}});
-    let reply = handle_line(&mut session, &call.to_string()).expect("the call is answered");
-    let drafted = &reply["result"]["structuredContent"];
-    drafted["proposalId"].as_str().unwrap_or_else(|| panic!("{reply}")).to_string()
+    let drafted = propose_response(root, ops);
+    drafted["proposalId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{drafted}"))
+        .to_string()
 }
 
 fn first_sentence(root: &Path) -> (String, String) {
@@ -433,35 +650,71 @@ fn two_stacked_proposals_are_approved_together_and_one_commit_lands_both_with_pr
     let (first, second) = (propose(&root, RULES[0]), propose(&root, RULES[1]));
     let count = transitions(&root);
     let reviewed = at_a_terminal(&root, "y\ny\n");
-    assert_eq!(reviewed["decisions"].as_array().unwrap().len(), 2, "{reviewed}");
+    assert_eq!(
+        reviewed["decisions"].as_array().unwrap().len(),
+        2,
+        "{reviewed}"
+    );
     for decided in reviewed["decisions"].as_array().unwrap() {
         assert_eq!(decided["realized"], json!(PROMPT), "{reviewed}");
     }
     let prompt = read(&root.join(PROMPT));
-    assert!(prompt.contains(RULES[0]) && prompt.contains(RULES[1]), "{prompt}");
+    assert!(
+        prompt.contains(RULES[0]) && prompt.contains(RULES[1]),
+        "{prompt}"
+    );
     let status = napl_value(&root, &["status"]);
-    let states: Vec<&Value> = status["proposals"].as_array().unwrap().iter().map(|entry| &entry["state"]).collect();
-    assert_eq!(states, [&json!("approved-unrealized"), &json!("approved-unrealized")]);
+    let states: Vec<&Value> = status["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| &entry["state"])
+        .collect();
+    assert_eq!(
+        states,
+        [&json!("approved-unrealized"), &json!("approved-unrealized")]
+    );
     napl_value(&root, &["gc", "--apply"]);
     stage_greeting(&root);
     let landed = napl_value(&root, &["commit"]);
     let report = &landed["outcomes"][0]["report"];
-    let mut ids: Vec<&str> = report["proposals"].as_array().unwrap().iter().map(|entry| entry["id"].as_str().unwrap()).collect();
+    let mut ids: Vec<&str> = report["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap())
+        .collect();
     ids.sort_unstable();
     let mut wanted = [first.as_str(), second.as_str()];
     wanted.sort_unstable();
     assert_eq!(ids, wanted, "{landed}");
     assert_eq!(transitions(&root), count + 1);
-    assert_eq!(std::fs::read_dir(root.join(".napl/store/proposals")).unwrap().count(), 0);
+    assert_eq!(
+        std::fs::read_dir(root.join(".napl/store/proposals"))
+            .unwrap()
+            .count(),
+        0
+    );
     napl_value(&root, &["gc", "--apply"]);
     let shown = napl(&root, &["cat-file", report["provenance"].as_str().unwrap()]);
     let provenance: Value = serde_json::from_slice(&shown.stdout).unwrap();
     assert_eq!(provenance["transition"], report["transition"]);
     assert_eq!(provenance["proposals"].as_array().unwrap().len(), 2);
-    for name in provenance["proposals"].as_array().unwrap().iter().chain(provenance["decisions"].as_array().unwrap()) {
-        assert_eq!(napl(&root, &["cat-file", name.as_str().unwrap()]).exit_code, 0);
+    for name in provenance["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(provenance["decisions"].as_array().unwrap())
+    {
+        assert_eq!(
+            napl(&root, &["cat-file", name.as_str().unwrap()]).exit_code,
+            0
+        );
     }
-    assert_eq!(napl_value(&root, &["proposal", "show", &first])["state"], json!("landed"));
+    assert_eq!(
+        napl_value(&root, &["proposal", "show", &first])["state"],
+        json!("landed")
+    );
     assert_eq!(napl(&root, &["fsck"]).exit_code, 0);
 }
 
@@ -478,30 +731,83 @@ fn an_overlapping_proposal_reads_conflict_names_the_sentence_and_can_be_withdraw
     assert_eq!(shown["state"], json!("conflict"), "{shown}");
     let conflict = shown["conflicts"][0].to_string();
     assert!(conflict.contains(&text), "{conflict} names {text}");
-    assert!(conflict.contains("one thing") && conflict.contains("another thing"), "{conflict}");
-    assert_eq!(napl_value(&root, &["proposal", "withdraw", &loser])["outcome"], json!("withdrawn"));
-    assert_eq!(napl_value(&root, &["proposal", "show", &loser])["state"], json!("superseded"));
+    assert!(
+        conflict.contains("one thing") && conflict.contains("another thing"),
+        "{conflict}"
+    );
+    assert_eq!(
+        napl_value(&root, &["proposal", "withdraw", &loser])["outcome"],
+        json!("withdrawn")
+    );
+    assert_eq!(
+        napl_value(&root, &["proposal", "show", &loser])["state"],
+        json!("superseded")
+    );
 }
 
 #[test]
 fn auto_mode_lands_within_its_guards_once_a_person_approved_the_policy_and_waits_outside_them() {
     let (_dir, root) = baseline("sas-auto");
-    write(&root.join(napl::review::POLICY_FILE), r#"{"v":1,"mode":"auto"}"#);
+    write(
+        &root.join(napl::review::POLICY_FILE),
+        r#"{"v":1,"mode":"auto"}"#,
+    );
     let early = propose(&root, "A name is trimmed first.");
-    assert_eq!(state_of(&pending(&root), &early).as_deref(), Some("proposed"), "nobody approved the policy yet");
+    assert_eq!(
+        state_of(&pending(&root), &early).as_deref(),
+        Some("proposed"),
+        "nobody approved the policy yet"
+    );
     napl(&root, &["proposal", "withdraw", &early]);
     let reviewed = at_a_terminal(&root, "y\n");
-    assert_eq!(reviewed["decisions"][0]["subject"]["kind"], json!("policy"), "{reviewed}");
-    let id = propose(&root, RULES[0]);
-    assert_eq!(state_of(&pending(&root), &id).as_deref(), Some("approved-unrealized"));
+    assert_eq!(
+        reviewed["decisions"][0]["subject"]["kind"],
+        json!("policy"),
+        "{reviewed}"
+    );
+    let approved = propose_response(
+        &root,
+        json!([{"op": "add-sentence", "section": "rules", "text": RULES[0]}]),
+    );
+    assert_eq!(approved["outcome"], json!("proposed"), "{approved}");
+    assert_eq!(approved["policy"]["mode"], json!("auto"), "{approved}");
+    assert_eq!(
+        approved["policy"]["needsApproval"],
+        json!(false),
+        "the policy approved it: {approved}"
+    );
+    assert!(
+        approved["policy"]["approveHint"]
+            .as_str()
+            .unwrap()
+            .contains("napl commit"),
+        "{approved}"
+    );
+    let id = approved["proposalId"].as_str().unwrap().to_string();
+    assert_eq!(
+        state_of(&pending(&root), &id).as_deref(),
+        Some("approved-unrealized")
+    );
     assert!(read(&root.join(PROMPT)).contains(RULES[0]));
-    let removal = propose_ops(&root, json!([{"op": "remove-sentence", "sentence": first_sentence(&root).0}]));
-    assert_eq!(state_of(&pending(&root), &removal).as_deref(), Some("proposed"), "a removal waits for a person");
+    let waiting = propose_response(
+        &root,
+        json!([{"op": "remove-sentence", "sentence": first_sentence(&root).0}]),
+    );
+    assert_eq!(waiting["policy"]["needsApproval"], json!(true), "{waiting}");
+    let removal = waiting["proposalId"].as_str().unwrap().to_string();
+    assert_eq!(
+        state_of(&pending(&root), &removal).as_deref(),
+        Some("proposed"),
+        "a removal waits for a person"
+    );
     stage_greeting(&root);
     let landed = napl_value(&root, &["commit"]);
     let proposal = &landed["outcomes"][0]["report"]["proposals"][0];
     assert_eq!(proposal["id"], json!(id), "{landed}");
-    let decision = napl(&root, &["cat-file", proposal["decisions"][0].as_str().unwrap()]);
+    let decision = napl(
+        &root,
+        &["cat-file", proposal["decisions"][0].as_str().unwrap()],
+    );
     let decision: Value = serde_json::from_slice(&decision.stdout).unwrap();
     assert_eq!(decision["surface"], json!("auto-policy"));
     assert!(decision.get("durationMs").is_none());
@@ -514,10 +820,18 @@ fn a_teammate_with_only_the_committed_records_sees_and_lands_the_approval() {
     let decision = approve(&root, &id);
     std::fs::remove_dir_all(local_area(&root)).unwrap();
     let entries = pending(&root);
-    assert_eq!(state_of(&entries, &id).as_deref(), Some("approved-unrealized"), "{entries:?}");
+    assert_eq!(
+        state_of(&entries, &id).as_deref(),
+        Some("approved-unrealized"),
+        "{entries:?}"
+    );
     stage_greeting(&root);
     let landed = napl_value(&root, &["commit"]);
-    assert_eq!(landed["outcomes"][0]["report"]["proposals"][0]["decisions"], json!([decision]), "{landed}");
+    assert_eq!(
+        landed["outcomes"][0]["report"]["proposals"][0]["decisions"],
+        json!([decision]),
+        "{landed}"
+    );
 }
 
 #[test]
@@ -529,10 +843,26 @@ fn a_change_to_text_the_approver_saw_returns_the_approval_to_proposed_until_it_i
     draft["result"]["text"] = json!(base.replace("deps: []", "deps: [shout]"));
     proposals::save_draft(&root, &id, &draft, &base).unwrap();
     decide(&root, &id, "approved");
-    assert_eq!(state_of(&pending(&root), &id).as_deref(), Some("approved-unrealized"));
-    write(&root.join(PROMPT), &base.replace("deps: []", "deps: [farewell]"));
+    assert_eq!(
+        state_of(&pending(&root), &id).as_deref(),
+        Some("approved-unrealized")
+    );
+    write(
+        &root.join(PROMPT),
+        &base.replace("deps: []", "deps: [farewell]"),
+    );
     assert_eq!(state_of(&pending(&root), &id).as_deref(), Some("proposed"));
-    let reviewed = conduct(&root, "tester", &mut std::io::Cursor::new("y\n"), &mut Vec::new()).unwrap();
-    assert_eq!(reviewed["decisions"][0]["realized"], json!(PROMPT), "{reviewed}");
+    let reviewed = conduct(
+        &root,
+        "tester",
+        &mut std::io::Cursor::new("y\n"),
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        reviewed["decisions"][0]["realized"],
+        json!(PROMPT),
+        "{reviewed}"
+    );
     assert!(read(&root.join(PROMPT)).contains("deps: [farewell, shout]"));
 }

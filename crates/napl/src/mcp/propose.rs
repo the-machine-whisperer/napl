@@ -3,13 +3,15 @@ use std::path::Path;
 use napl_store::hash::content_hash;
 use serde_json::{json, Map, Value};
 
-use super::drafts::{append_disposition, proposal_exists, write_proposal};
+use super::drafts::{proposal_exists, write_proposal, Landing};
 use super::state::{discover, read_module, unknown_module};
 use super::tools::no_workspace;
 use crate::amend::{amend, AmendInput, Refusal};
 use crate::canon::canonical_bytes;
 use crate::digest::inline;
 use crate::event_store::links::{self, EventLookup};
+use crate::proposals::{self, APPROVED, CONFLICT, LANDED, REJECTED, SUPERSEDED};
+use crate::review::judge;
 
 const DISPOSITIONS: [&str; 5] = [
     "amended",
@@ -44,6 +46,10 @@ const NAMED_EVENTS: usize = 5;
 const PREVIEW_CHARS: usize = 40;
 
 const APPROVE_HINT: &str = "the proposal waits for a person to approve it in napl review; stop here and tell the user it is waiting (no tool can approve it)";
+const APPROVED_HINT: &str = "it is approved and the prose is in the module; write the code, then land both with napl add and napl commit";
+const CONFLICT_HINT: &str = "it conflicts with the module as it stands; a person rejects it in napl review, or propose again naming it in resolves";
+const CLOSED_HINT: &str =
+    "nothing waits: the committed module already says this, or the proposal is closed";
 
 struct Request<'a> {
     prompt_event_ids: Vec<String>,
@@ -64,19 +70,53 @@ pub fn napl_propose(workspace: Option<&Path>, arguments: &Value) -> (Value, bool
             json!({
                 "outcome": "invalid",
                 "refusal": refusal.to_json(),
-                "policy": policy(false),
+                "policy": policy(workspace, false, ""),
             }),
             true,
         ),
     }
 }
 
-fn policy(needs_approval: bool) -> Value {
+fn policy(workspace: Option<&Path>, needs_approval: bool, hint: &str) -> Value {
+    let auto = workspace.is_some_and(|workspace| judge(workspace).is_ok_and(|judge| judge.auto));
     json!({
-        "mode": "review",
+        "mode": if auto { "auto" } else { "review" },
         "needsApproval": needs_approval,
-        "approveHint": if needs_approval { APPROVE_HINT } else { "" },
+        "approveHint": hint,
     })
+}
+
+fn verdict(workspace: &Path, id: &str, landing: &Landing) -> Value {
+    let failure = landing.as_ref().err();
+    let state = proposals::list(workspace)
+        .ok()
+        .and_then(|views| views.into_iter().find(|view| view.id == id))
+        .map(|view| view.state);
+    let (outcome, needs_approval, hint) = match (state, failure) {
+        (Some(LANDED), _) => ("landed", false, String::new()),
+        (Some(APPROVED), Some(failure)) => (
+            "proposed",
+            false,
+            format!("it is approved and has not landed: {failure}"),
+        ),
+        (Some(APPROVED), None) => ("proposed", false, APPROVED_HINT.to_string()),
+        (Some(CONFLICT), _) => ("conflict", true, CONFLICT_HINT.to_string()),
+        (Some(SUPERSEDED | REJECTED), _) => ("proposed", false, CLOSED_HINT.to_string()),
+        _ => ("proposed", true, APPROVE_HINT.to_string()),
+    };
+    let mut response = json!({
+        "outcome": outcome,
+        "proposalId": id,
+        "policy": policy(Some(workspace), needs_approval, &hint),
+    });
+    if let Ok(Some(done)) = landing {
+        for member in ["agentsBlockRefused", "provenanceRefused"] {
+            if let Some(detail) = done.get(member) {
+                response[member] = detail.clone();
+            }
+        }
+    }
+    response
 }
 
 fn usage(at: &str, hint: impl Into<String>) -> Refusal {
@@ -245,17 +285,8 @@ fn dispose(
 }
 
 fn record(workspace: &Path, request: &Request, link: Link) -> Result<Value, Refusal> {
-    let mut entry = json!({
-        "v": 1,
-        "promptEventIds": request.prompt_event_ids,
-        "disposition": request.disposition,
-    });
-    if let Some(reason) = request.map.get("reason") {
-        entry["reason"] = reason.clone();
-    }
-    append_disposition(workspace, &entry)?;
     dispose(workspace, request, link, None)?;
-    Ok(json!({"outcome": "recorded", "policy": policy(false)}))
+    Ok(json!({"outcome": "recorded", "policy": policy(Some(workspace), false, "")}))
 }
 
 fn draft(
@@ -311,16 +342,7 @@ fn draft(
         &content_hash(&String::from_utf8_lossy(&canonical_bytes(&proposal)))[..16]
     );
     proposal["id"] = Value::String(id.clone());
-    write_proposal(workspace, &id, &proposal)?;
-    append_disposition(
-        workspace,
-        &json!({
-            "v": 1,
-            "promptEventIds": request.prompt_event_ids,
-            "disposition": "amended",
-            "proposalId": id,
-        }),
-    )?;
+    let landing = write_proposal(workspace, &id, &proposal)?;
     dispose(workspace, request, link, Some(&id))?;
-    Ok(json!({"outcome": "proposed", "proposalId": id, "policy": policy(true)}))
+    Ok(verdict(workspace, &id, &landing))
 }

@@ -111,8 +111,14 @@ drafted on top of another after it, and ties by id.
 
 Approval of an `anchored` or `spec` module lands at once through
 `kinds::land`, which receives the rebased prompt and the proposal's
-claims, each restated as the prompt lines its sentences occupy in that
-text. A claim whose sentence is gone is dropped.
+claims, each restated as one claim per sentence of that text it names,
+found by its section and its words because a sentence's hash covers the
+whitespace after it. A claim names no other sentence that shares a line.
+A claim whose sentence is gone is dropped.
+
+Every approval and every commit, of any kind, then refreshes the AGENTS.md
+state block through `interop`. A refresh that fails leaves the landing as
+it is and puts `agentsBlockRefused` with the reason in the payload.
 
 Under `mode: auto` a new draft is approved by the policy itself, with a
 decision whose surface is `auto-policy`, when it is `proposed`, was not
@@ -138,10 +144,10 @@ payload adds `state` and `transition`. After the head moves, the commit
 writes one `provenance` object `{v, transition, principal: {local},
 agent: {harness}, promptRefs, proposals, decisions}`, names it in
 `.napl/store/provenance/<transition>`, one name per line because two
-people may produce the same transition, records each proposal as `landed`,
-removes its ref file and refreshes the AGENTS.md state block. When that
-fails the transition stands, the proposals stay `approved-unrealized` and
-the payload carries `provenanceRefused` with the reason.
+people may produce the same transition, records each proposal as `landed`
+and removes its ref file. When that fails the transition stands, the
+proposals stay `approved-unrealized` and the payload carries
+`provenanceRefused` with the reason.
 
 `napl status` lists the open proposals as `proposals`, each `{id, module,
 state, shared}`, and omits the member when there is none. A bare commit

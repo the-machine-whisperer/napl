@@ -16,7 +16,9 @@ fn refusal(err: &CompilerError) -> Refusal {
     )
 }
 
-pub fn write_proposal(workspace: &Path, id: &str, proposal: &Value) -> Result<(), Refusal> {
+pub type Landing = Result<Option<Value>, String>;
+
+pub fn write_proposal(workspace: &Path, id: &str, proposal: &Value) -> Result<Landing, Refusal> {
     let path = proposal["modulePath"].as_str().unwrap_or_default();
     let base = std::fs::read_to_string(workspace.join(path))
         .ok()
@@ -29,39 +31,16 @@ pub fn write_proposal(workspace: &Path, id: &str, proposal: &Value) -> Result<()
             )
         })?;
     proposals::save_draft(workspace, id, proposal, &base).map_err(|err| refusal(&err))?;
-    if let Err(err) = landing::auto_land(workspace, id) {
+    Ok(landing::auto_land(workspace, id).map_err(|err| {
         let _ = writeln!(
             std::io::stderr(),
             "napl mcp: proposal {id} did not land by policy and waits: {}",
             err.detail
         );
-    }
-    Ok(())
-}
-
-pub fn append_disposition(workspace: &Path, record: &Value) -> Result<(), Refusal> {
-    proposals::append_disposition(workspace, record).map_err(|err| {
-        Refusal::new(
-            "io-error",
-            "drafts",
-            format!("the local draft area is not writable: {err}"),
-        )
-    })
+        err.detail
+    }))
 }
 
 pub fn proposal_exists(workspace: &Path, id: &str) -> bool {
     proposals::exists(workspace, id)
-}
-
-pub fn list_proposals(workspace: &Path) -> Vec<Value> {
-    let settled: Vec<String> = proposals::load(workspace, None)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|proposal| !proposal.is_open())
-        .map(|proposal| proposal.id)
-        .collect();
-    proposals::local_drafts(workspace)
-        .into_iter()
-        .filter(|draft| !settled.iter().any(|id| draft["id"].as_str() == Some(id)))
-        .collect()
 }
