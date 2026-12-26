@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
@@ -7,34 +7,85 @@ use serde_json::{json, Value};
 use crate::attribution::{
     code_drifted, parse as parse_attribution, reference_status, Attribution, Entry,
 };
+use crate::editor::{self, Mark, APPROVE_COMMAND, BYTE, STALE_REF};
+use crate::kinds::ModuleKind;
+use crate::lines::BodyLines;
+use crate::source::SOURCE_EXTENSION;
 
 /// The banner a hover carries when the record it resolved is marked stale, so a
 /// reader is told the mapping was never proven rather than being shown nothing.
 const STALE_MARKER: &str = "stale attribution: regenerate with a fresh commit";
 
+/// What the client is showing: the documents last published with a diagnostic,
+/// by uri, with their workspace-relative paths, so a healed one is published
+/// empty, and each workspace's drift marks as of its last reading.
+#[derive(Default)]
+struct Shown {
+    marked: BTreeMap<String, String>,
+    drift: BTreeMap<PathBuf, Vec<Mark>>,
+}
+
 pub fn serve<R: BufRead, W: Write>(reader: &mut R, writer: &mut W) {
     let mut docs: BTreeMap<String, String> = BTreeMap::new();
+    let mut shown = Shown::default();
+    let mut refresh_lenses = false;
+    let mut requests: u64 = 0;
     while let Some(message) = read_message(reader) {
-        let method = message
-            .get("method")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+        let Some(method) = message.get("method").and_then(Value::as_str) else {
+            continue;
+        };
+        let method = method.to_string();
         let id = message.get("id").cloned();
         match method.as_str() {
-            "initialize" => respond(writer, id, initialize_result()),
+            "initialize" => {
+                refresh_lenses = message["params"]["capabilities"]["workspace"]["codeLens"]
+                    ["refreshSupport"]
+                    == json!(true);
+                respond(writer, id, initialize_result());
+            }
             "initialized" => {}
             "shutdown" => respond(writer, id, Value::Null),
             "exit" => break,
             "textDocument/didOpen" => {
                 track_open(&mut docs, &message);
-                publish(writer, &docs, &message);
+                publish_uri(writer, &docs, &mut shown, message_uri(&message), true);
             }
             "textDocument/didChange" => {
                 track_change(&mut docs, &message);
-                publish(writer, &docs, &message);
+                let uri = message_uri(&message);
+                let reloaded = matches_disk(&docs, uri);
+                let prompt = uri.ends_with(&format!(".{SOURCE_EXTENSION}"));
+                if reloaded || prompt {
+                    publish_uri(writer, &docs, &mut shown, uri, reloaded);
+                }
+            }
+            "textDocument/didSave" => {
+                publish_uri(writer, &docs, &mut shown, message_uri(&message), true);
             }
             "textDocument/didClose" => track_close(&mut docs, &message),
+            "workspace/executeCommand" => {
+                let params = &message["params"];
+                let workspace = editor::approval_uri(params)
+                    .filter(|uri| uri.starts_with("file:///"))
+                    .and_then(resolve_workspace);
+                match editor::approve(workspace.as_deref(), params) {
+                    Ok(done) => {
+                        respond(writer, id, done);
+                        let open: Vec<String> = docs.keys().cloned().collect();
+                        for uri in open {
+                            publish_uri(writer, &docs, &mut shown, &uri, true);
+                        }
+                        if refresh_lenses {
+                            requests += 1;
+                            write_message(
+                                writer,
+                                &json!({"id": format!("napl-{requests}"), "jsonrpc": "2.0", "method": "workspace/codeLens/refresh"}),
+                            );
+                        }
+                    }
+                    Err((code, detail)) => refuse(writer, id, code, &detail),
+                }
+            }
             "textDocument/hover" => respond(writer, id, hover(&docs, &message)),
             "textDocument/definition" => respond(writer, id, definition(&docs, &message)),
             "textDocument/references" => respond(writer, id, references(&docs, &message)),
@@ -53,9 +104,10 @@ fn initialize_result() -> Value {
         "capabilities": {
             "codeLensProvider": { "resolveProvider": false },
             "definitionProvider": true,
+            "executeCommandProvider": { "commands": [APPROVE_COMMAND] },
             "hoverProvider": true,
             "referencesProvider": true,
-            "textDocumentSync": 1
+            "textDocumentSync": { "change": 1, "openClose": true, "save": true }
         },
         "serverInfo": { "name": "napl-lsp" }
     })
@@ -68,6 +120,16 @@ fn respond<W: Write>(writer: &mut W, id: Option<Value>, result: Value) {
     write_message(
         writer,
         &json!({ "id": id, "jsonrpc": "2.0", "result": result }),
+    );
+}
+
+fn refuse<W: Write>(writer: &mut W, id: Option<Value>, code: i64, detail: &str) {
+    let Some(id) = id else {
+        return;
+    };
+    write_message(
+        writer,
+        &json!({"error": {"code": code, "message": detail}, "id": id, "jsonrpc": "2.0"}),
     );
 }
 
@@ -354,21 +416,6 @@ fn document_text(
     std::fs::read_to_string(workspace.join(rel)).ok()
 }
 
-fn frontmatter_lines(text: &str) -> u32 {
-    let mut fences = 0;
-    let mut count = 0u32;
-    for line in text.split('\n') {
-        count += 1;
-        if line.trim_end_matches('\r') == "---" {
-            fences += 1;
-            if fences == 2 {
-                return count;
-            }
-        }
-    }
-    0
-}
-
 fn locate(
     workspace: &Path,
     docs: &BTreeMap<String, String>,
@@ -381,16 +428,12 @@ fn locate(
     let raw_line = line0 + 1;
     if let Some(module) = stem(&rel) {
         if records.iter().any(|record| record.module == module) {
-            let offset = document_text(workspace, docs, uri, &rel)
-                .map(|text| frontmatter_lines(&text))
-                .unwrap_or(0);
-            if raw_line > offset {
-                return Located::Prompt {
-                    module,
-                    line: raw_line - offset,
-                };
-            }
-            return Located::None;
+            let lines =
+                BodyLines::of(&document_text(workspace, docs, uri, &rel).unwrap_or_default());
+            return match lines.body_line(raw_line) {
+                Some(line) => Located::Prompt { module, line },
+                None => Located::None,
+            };
         }
     }
     Located::Generated {
@@ -472,8 +515,18 @@ fn hover(docs: &BTreeMap<String, String>, message: &Value) -> Value {
             markdown(lines)
         }
         Located::Generated { file, line } => {
-            let matched = generated_entries(&records, &file, line);
-            if matched.is_empty() {
+            let covered = editor::covered_claims(workspace, &file);
+            let matched: Vec<(&Attribution, &Entry)> = generated_entries(&records, &file, line)
+                .into_iter()
+                .filter(|(record, _)| {
+                    covered.is_none() || record.target != ModuleKind::Anchored.as_str()
+                })
+                .collect();
+            let claims = covered
+                .as_deref()
+                .map(|claims| editor::claims_at(claims, line))
+                .unwrap_or_default();
+            if matched.is_empty() && claims.is_empty() {
                 return Value::Null;
             }
             let stale = matched.iter().any(|(record, _)| record.stale);
@@ -481,14 +534,19 @@ fn hover(docs: &BTreeMap<String, String>, message: &Value) -> Value {
             if stale {
                 lines.push(STALE_MARKER.to_string());
             }
+            lines.extend(editor::covered_hover(workspace, &claims));
             let drift = load_drift(workspace);
             let prompt_drift = load_prompt_drift(workspace);
             for (record, entry) in matched {
                 let rel = discovered_prompt(workspace, &record.module)
                     .unwrap_or_else(|| format!("{}.napl", record.module));
+                let body = prompt_lines(workspace, docs, &rel);
                 lines.push(format!(
                     "{}:{}-{} - {}",
-                    rel, entry.prompt_start, entry.prompt_end, entry.note
+                    rel,
+                    body.file_line(entry.prompt_start),
+                    body.file_line(entry.prompt_end),
+                    entry.note
                 ));
                 let drifted_prompt = prompt_drift.get(&record.module).copied().unwrap_or(false);
                 lines.push(reference_detail(entry, record.stale, drifted_prompt, &drift));
@@ -520,11 +578,9 @@ fn discovered_prompt(workspace: &Path, module: &str) -> Option<String> {
         .map(|source| source.path)
 }
 
-fn prompt_offset(workspace: &Path, docs: &BTreeMap<String, String>, rel: &str) -> u32 {
+fn prompt_lines(workspace: &Path, docs: &BTreeMap<String, String>, rel: &str) -> BodyLines {
     let uri = format!("file://{}", workspace.join(rel).to_string_lossy());
-    document_text(workspace, docs, &uri, rel)
-        .map(|text| frontmatter_lines(&text))
-        .unwrap_or(0)
+    BodyLines::of(&document_text(workspace, docs, &uri, rel).unwrap_or_default())
 }
 
 fn definition(docs: &BTreeMap<String, String>, message: &Value) -> Value {
@@ -546,16 +602,28 @@ fn definition(docs: &BTreeMap<String, String>, message: &Value) -> Value {
             }
         }
         Located::Generated { file, line } => {
+            let covered = editor::covered_claims(workspace, &file);
+            if let Some(claims) = &covered {
+                for claim in editor::claims_at(claims, line) {
+                    let path = claim["promptPath"].as_str().unwrap_or_default();
+                    let at =
+                        |index: usize| claim["promptLines"][index].as_u64().unwrap_or(1) as u32;
+                    out.push(location(workspace, path, at(0), at(1)));
+                }
+            }
             for (record, entry) in generated_entries(&records, &file, line) {
+                if covered.is_some() && record.target == ModuleKind::Anchored.as_str() {
+                    continue;
+                }
                 let Some(rel) = discovered_prompt(workspace, &record.module) else {
                     continue;
                 };
-                let offset = prompt_offset(workspace, docs, &rel);
+                let lines = prompt_lines(workspace, docs, &rel);
                 out.push(location(
                     workspace,
                     &rel,
-                    entry.prompt_start + offset,
-                    entry.prompt_end + offset,
+                    lines.file_line(entry.prompt_start),
+                    lines.file_line(entry.prompt_end),
                 ));
             }
         }
@@ -590,12 +658,12 @@ fn references(docs: &BTreeMap<String, String>, message: &Value) -> Value {
     let mut out: Vec<Value> = Vec::new();
     for (record, entry) in matched {
         if let Some(rel) = discovered_prompt(workspace, &record.module) {
-            let offset = prompt_offset(workspace, docs, &rel);
+            let lines = prompt_lines(workspace, docs, &rel);
             out.push(location(
                 workspace,
                 &rel,
-                entry.prompt_start + offset,
-                entry.prompt_end + offset,
+                lines.file_line(entry.prompt_start),
+                lines.file_line(entry.prompt_end),
             ));
         }
         if let Some(file) = &entry.file {
@@ -611,53 +679,66 @@ fn code_lens(docs: &BTreeMap<String, String>, message: &Value) -> Value {
         return Value::Array(Vec::new());
     };
     let workspace = workspace.as_path();
-    let records = load_records(workspace);
     let path = uri_to_path(uri);
     let rel = relativize(workspace, &path);
-    let Some(module) = stem(&rel) else {
+    let module = prompt_paths(workspace)
+        .into_iter()
+        .find(|(_, prompt)| *prompt == rel)
+        .map(|(module, _)| module)
+        .or_else(|| stem(&rel));
+    let Some(module) = module else {
         return Value::Array(Vec::new());
     };
-    let Some(record) = records.iter().find(|record| record.module == module) else {
-        return Value::Array(Vec::new());
-    };
-    let Some(text) = document_text(workspace, docs, uri, &rel) else {
-        return Value::Array(Vec::new());
-    };
-    let offset = frontmatter_lines(&text);
-    let mut headings: Vec<u32> = Vec::new();
-    for (index, line) in text.split('\n').enumerate() {
-        let raw_line = index as u32 + 1;
-        if raw_line <= offset {
-            continue;
-        }
-        if line.trim_start().starts_with('#') {
-            headings.push(raw_line - offset);
-        }
-    }
-    let mut lenses: Vec<Value> = Vec::new();
-    for (position, &body_line) in headings.iter().enumerate() {
-        let next = headings.get(position + 1).copied().unwrap_or(u32::MAX);
-        let mut files: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
-        for entry in &record.entries {
-            if entry.prompt_start >= body_line && entry.prompt_start < next {
-                if let Some(file) = &entry.file {
-                    files.insert(file.as_str());
-                }
-            }
-        }
-        let raw_line = body_line + offset;
-        lenses.push(json!({
-            "command": {
-                "command": "",
-                "title": format!("{} attributed files", files.len())
-            },
-            "range": {
-                "end": { "character": 0, "line": raw_line - 1 },
-                "start": { "character": 0, "line": raw_line - 1 }
-            }
-        }));
-    }
+    let mut lenses: Vec<Value> = editor::proposal_lenses(workspace, &module, uri);
+    lenses.extend(file_lenses(workspace, docs, uri, &rel, &module));
     Value::Array(lenses)
+}
+
+fn file_lenses(
+    workspace: &Path,
+    docs: &BTreeMap<String, String>,
+    uri: &str,
+    rel: &str,
+    module: &str,
+) -> Vec<Value> {
+    let records = load_records(workspace);
+    let Some(record) = records.iter().find(|record| record.module == module) else {
+        return Vec::new();
+    };
+    let Some(text) = document_text(workspace, docs, uri, rel) else {
+        return Vec::new();
+    };
+    let lines = BodyLines::of(&text);
+    let headings: Vec<u32> = text
+        .split('\n')
+        .enumerate()
+        .filter(|(_, line)| line.trim_start().starts_with('#'))
+        .filter_map(|(index, _)| lines.body_line(index as u32 + 1))
+        .collect();
+    headings
+        .iter()
+        .enumerate()
+        .map(|(position, &body_line)| {
+            let next = headings.get(position + 1).copied().unwrap_or(u32::MAX);
+            let files: BTreeSet<&str> = record
+                .entries
+                .iter()
+                .filter(|entry| entry.prompt_start >= body_line && entry.prompt_start < next)
+                .filter_map(|entry| entry.file.as_deref())
+                .collect();
+            let raw_line = lines.file_line(body_line);
+            json!({
+                "command": {
+                    "command": "",
+                    "title": format!("{} attributed files", files.len())
+                },
+                "range": {
+                    "end": { "character": 0, "line": raw_line - 1 },
+                    "start": { "character": 0, "line": raw_line - 1 }
+                }
+            })
+        })
+        .collect()
 }
 
 /// Warning, never error: reference drift is a legal state of the workspace, so it
@@ -755,11 +836,7 @@ fn document_diagnostics(
     for record in records {
         let prompt_rel = prompts.get(&record.module);
         let is_prompt = prompt_rel.map(|path| path == rel).unwrap_or(false);
-        let offset = if is_prompt {
-            prompt_offset(workspace, docs, rel)
-        } else {
-            0
-        };
+        let lines = is_prompt.then(|| prompt_lines(workspace, docs, rel));
         let drifted_prompt = prompt_drift.get(&record.module).copied().unwrap_or(false);
         let pending = pending_body(workspace, prompt_rel.map(String::as_str));
         for entry in &record.entries {
@@ -780,10 +857,13 @@ fn document_diagnostics(
             {
                 continue;
             }
-            if is_prompt {
+            if let Some(lines) = &lines {
                 out.push(diagnostic(
                     diagnostic_message(entry, "prompt", record.stale, drifted_prompt, drifted_code),
-                    span(entry.prompt_start + offset, entry.prompt_end + offset),
+                    span(
+                        lines.file_line(entry.prompt_start),
+                        lines.file_line(entry.prompt_end),
+                    ),
                 ));
             }
             if entry
@@ -832,21 +912,112 @@ fn refresh_set(
     out.into_iter().collect()
 }
 
-/// Publish diagnostics for the document the protocol just named and for its
-/// counterparts. A pure derivation from the committed records plus the working
-/// tree at the moment of the request: no mutation, no clocks, no background
-/// scanning. Records that are missing or unparseable derive no diagnostics, and
-/// the document is still published so a client clears what it was shown before.
-fn publish<W: Write>(writer: &mut W, docs: &BTreeMap<String, String>, message: &Value) {
-    let uri = message["params"]["textDocument"]["uri"]
+fn overlaps(diagnostic: &Value, mark: &Mark) -> bool {
+    let start = diagnostic["range"]["start"]["line"].as_u64().unwrap_or(0) + 1;
+    let end = diagnostic["range"]["end"]["line"].as_u64().unwrap_or(0) + 1;
+    start <= u64::from(mark.end) && u64::from(mark.start) <= end
+}
+
+fn drift_diagnostic(mark: &Mark) -> Value {
+    json!({
+        "code": mark.code,
+        "message": mark.message,
+        "range": span(mark.start, mark.end),
+        "severity": mark.severity,
+        "source": DIAGNOSTIC_SOURCE
+    })
+}
+
+/// Add a document's drift marks to its reference diagnostics, one mark per
+/// problem: a claim a reference already marks is not marked twice, and byte
+/// drift is noted only on an open document nothing else marks.
+fn add_drift(diagnostics: &mut Vec<Value>, marks: &[Mark], rel: &str, open: bool) {
+    let referenced = diagnostics.len();
+    let mine = marks.iter().filter(|mark| mark.path == rel);
+    let (bytes, others): (Vec<&Mark>, Vec<&Mark>) = mine.partition(|mark| mark.code == BYTE);
+    for mark in others {
+        let shown = mark.code == STALE_REF
+            && diagnostics[..referenced]
+                .iter()
+                .any(|diagnostic| overlaps(diagnostic, mark));
+        if !shown {
+            diagnostics.push(drift_diagnostic(mark));
+        }
+    }
+    if open && diagnostics.is_empty() {
+        diagnostics.extend(bytes.into_iter().map(drift_diagnostic));
+    }
+}
+
+/// The paths a document's drift reaches: every file a finding names for a
+/// module the document belongs to.
+fn drift_counterparts(
+    records: &[Attribution],
+    prompts: &BTreeMap<String, String>,
+    marks: &[Mark],
+    rel: &str,
+) -> Vec<String> {
+    let mut modules: BTreeSet<&str> = prompts
+        .iter()
+        .filter(|(_, path)| *path == rel)
+        .map(|(module, _)| module.as_str())
+        .collect();
+    modules.extend(
+        records
+            .iter()
+            .filter(|record| {
+                record
+                    .entries
+                    .iter()
+                    .filter_map(|entry| entry.file.as_deref())
+                    .any(|file| generated_match(rel, file))
+            })
+            .map(|record| record.module.as_str()),
+    );
+    modules.extend(
+        marks
+            .iter()
+            .filter(|mark| mark.path == rel)
+            .map(|mark| mark.module.as_str()),
+    );
+    marks
+        .iter()
+        .filter(|mark| mark.code != BYTE && modules.contains(mark.module.as_str()))
+        .map(|mark| mark.path.clone())
+        .collect()
+}
+
+fn message_uri(message: &Value) -> &str {
+    message["params"]["textDocument"]["uri"]
         .as_str()
         .unwrap_or("")
-        .to_string();
+}
+
+/// True when the open buffer is the file on disk, as after a reload or a save,
+/// so the drift read from disk may have moved.
+fn matches_disk(docs: &BTreeMap<String, String>, uri: &str) -> bool {
+    std::fs::read_to_string(uri_to_path(uri))
+        .is_ok_and(|disk| docs.get(uri).is_some_and(|buffer| *buffer == disk))
+}
+
+/// Publish diagnostics for one document, for its counterparts, and for every
+/// document still showing one. A pure derivation from the committed records plus
+/// the working tree at the moment of the request: no mutation, no clocks, no
+/// background scanning. Records that are missing or unparseable derive no
+/// diagnostics, and the document is still published so a client clears what it
+/// was shown before.
+fn publish_uri<W: Write>(
+    writer: &mut W,
+    docs: &BTreeMap<String, String>,
+    shown: &mut Shown,
+    uri: &str,
+    fresh: bool,
+) {
     if uri.is_empty() {
         return;
     }
-    let Some(workspace) = resolve_workspace(&uri) else {
-        write_message(writer, &published(&uri, Vec::new()));
+    let Some(workspace) = resolve_workspace(uri) else {
+        write_message(writer, &published(uri, Vec::new()));
         return;
     };
     let workspace = workspace.as_path();
@@ -854,9 +1025,36 @@ fn publish<W: Write>(writer: &mut W, docs: &BTreeMap<String, String>, message: &
     let prompts = prompt_paths(workspace);
     let code_drift = load_drift(workspace);
     let prompt_drift = load_prompt_drift(workspace);
-    let rel = relativize(workspace, &uri_to_path(&uri));
-    for target in refresh_set(&records, &prompts, &rel) {
-        let diagnostics = document_diagnostics(
+    let marks = match shown.drift.get(workspace) {
+        Some(marks) if !fresh => marks.clone(),
+        _ => {
+            let marks = editor::drift_marks(workspace, &prompts);
+            shown.drift.insert(workspace.to_path_buf(), marks.clone());
+            marks
+        }
+    };
+    let rel = relativize(workspace, &uri_to_path(uri));
+    let mut targets: BTreeSet<String> = refresh_set(&records, &prompts, &rel).into_iter().collect();
+    targets.extend(drift_counterparts(&records, &prompts, &marks, &rel));
+    targets.extend(
+        shown
+            .marked
+            .iter()
+            .filter(|(uri, _)| resolve_workspace(uri).is_some_and(|other| other == workspace))
+            .map(|(_, path)| path.clone()),
+    );
+    for target in targets {
+        let opened = docs
+            .keys()
+            .find(|open| Path::new(&uri_to_path(open)) == workspace.join(&target));
+        let target_uri = if target == rel {
+            uri.to_string()
+        } else {
+            opened
+                .cloned()
+                .unwrap_or_else(|| format!("file://{}", workspace.join(&target).to_string_lossy()))
+        };
+        let mut diagnostics = document_diagnostics(
             workspace,
             docs,
             &records,
@@ -865,11 +1063,12 @@ fn publish<W: Write>(writer: &mut W, docs: &BTreeMap<String, String>, message: &
             &prompt_drift,
             &target,
         );
-        let target_uri = if target == rel {
-            uri.clone()
+        add_drift(&mut diagnostics, &marks, &target, opened.is_some());
+        if diagnostics.is_empty() {
+            shown.marked.remove(&target_uri);
         } else {
-            format!("file://{}", workspace.join(&target).to_string_lossy())
-        };
+            shown.marked.insert(target_uri.clone(), target.clone());
+        }
         write_message(writer, &published(&target_uri, diagnostics));
     }
 }

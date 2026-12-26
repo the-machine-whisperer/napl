@@ -17,6 +17,22 @@ export type DocsEnvelope = components['schemas']['DocsEnvelope']
 
 export type CanonicalError = components['schemas']['CanonicalError']
 
+export type NaplRecords = components['schemas']['NaplRecords']
+
+export type NaplProposal = components['schemas']['NaplProposal']
+
+export type NaplDecision = components['schemas']['NaplDecision']
+
+export type NaplPromptRef = components['schemas']['NaplPromptRef']
+
+export type NaplDriftFinding = components['schemas']['NaplDriftFinding']
+
+export type NaplCaptureGaps = components['schemas']['NaplCaptureGaps']
+
+export type NaplVerdict = components['schemas']['NaplVerdict']
+
+export type NaplSync = components['schemas']['NaplSync']
+
 export type NaplClient = {
   readonly baseUrl: string
   readonly q: {

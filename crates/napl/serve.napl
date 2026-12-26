@@ -57,6 +57,22 @@ napl serve --port 4700
 curl 'http://127.0.0.1:4700/q?expr=.head'
 :::
 
+Every request names this server or is refused. A page in a browser can
+reach a loopback port through a name that resolves to 127.0.0.1, so the
+binding alone guards nothing: the `Host` header must name `127.0.0.1`,
+`[::1]` or `localhost` with the bound port, any authority the request
+target carries must do the same, and an `Origin` header, when present,
+must be an `http` or `https` origin on one of those three names, on any
+port. Anything else, `null` among origins, is 403 with the canonical
+error body, on every route, the unknown ones and the event stream and
+the description included, before the route runs.
+
+What leaves over the socket holds no local-only record. `/q` reads the
+document as `napl q --shareable` does, the switch the server adds to
+every invocation: no unshared draft, no decision on one, no prompt text
+and no transcript pointer. Unshared drafts reach local tools only over
+standard input and output: the command line, `napl mcp` and `napl lsp`.
+
 The server does not invent an API: its API is the CLI's read grammar
 over HTTP, verb for verb, flag for flag. A client that knows the CLI
 knows the server, and everything the CLI refuses the server refuses
@@ -70,10 +86,13 @@ else; an unknown path is a canonical JSON 404 body:
   flags ride as parameters of the same names: `output=markdown`
   selects the docs envelope with the same module-selection law,
   `workingTree=true` is `--working-tree`, `raw=true` is
-  `--raw-output`. The handler owns none of this: it assembles the
-  argv the parameters spell, exactly the words a terminal invocation
-  would use, and invokes the CLI's own verb dispatch in process, the
-  same registry entry `main` calls. The captured output bytes are the
+  `--raw-output`. The handler assembles the argv the parameters spell,
+  the words a terminal invocation would use plus `--shareable`, and
+  invokes the CLI's own verb dispatch in process, the same registry
+  entry `main` calls. It settles two spellings the command line would
+  read as something else: a second `expr` would name an input file, so
+  it is a 400, and an expression opening with `-` would read as a flag,
+  so it is passed behind a space. The captured output bytes are the
   response body and the exit code maps to the status, so the response
   is the CLI invocation's output not by a parity promise but by
   construction: there is no second grammar, no second evaluation, no
@@ -93,7 +112,9 @@ else; an unknown path is a canonical JSON 404 body:
   generated at compile time from the same route and type definitions
   that serve the other three routes, so the spec cannot disagree
   with the server it describes. The document is byte-stable for a
-  given binary and carries the toolchain version.
+  given binary and carries the toolchain version. Its components name
+  the record members of the document's `state`, `NaplRecords` and the
+  shapes inside it, so the SDK has types for them.
 
 Errors map the CLI's canonical JSON error shape onto HTTP: the body
 is the same error object the CLI would print on stderr, the status is
@@ -173,6 +194,18 @@ expect: { bytes_equal: true, snapshot_pinned: true, spec_names_all_routes: [/q, 
 name: no route writes to the store or the working tree
 given: { workspace: fixture_two_modules, requests: all_routes }
 expect: { store_bytes_unchanged: true, working_tree_unchanged: true }
+:::
+
+::: test
+name: a request with a foreign host or origin is refused on every route
+given: { workspace: fixture_two_modules, requests: ["foreign_host", "foreign_origin", "null_origin", "loopback_origin"], routes: [/q, /events, /openapi.json, /nope] }
+expect: { foreign_statuses: 403, loopback_admitted: true }
+:::
+
+::: test
+name: "no route serves prompt text, a transcript path or an unshared draft"
+given: { workspace: fixture_anchored, records: [captured_prompt, unshared_draft, local_decision], routes: [/q, /events, /openapi.json] }
+expect: { canaries_served: 0, the_command_line_lists_the_draft: true }
 :::
 
 ::: test

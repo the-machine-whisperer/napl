@@ -202,6 +202,10 @@ pub fn local_drafts(workspace: &Path) -> Vec<Value> {
         .collect()
 }
 
+pub fn local_decisions(workspace: &Path) -> Vec<(String, Value)> {
+    read_local(workspace, LOCAL_DECISIONS).into_iter().collect()
+}
+
 pub fn write_local_decision(workspace: &Path, decision: &Value) -> Result<String> {
     let name = object_name(ObjectKind::Decision, &canonical_bytes(decision));
     write_local(workspace, LOCAL_DECISIONS, &name, decision)?;

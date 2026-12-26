@@ -29,7 +29,7 @@ pub const STORE_DIR: &str = ".napl/store";
 
 /// Where `napl-sync` records the hosted head it last saw, relative to the
 /// workspace root.
-const SYNC_STATE_FILE: &str = ".napl/sync-state.json";
+pub(crate) const SYNC_STATE_FILE: &str = ".napl/sync-state.json";
 
 /// The lock guarding the pointer swap and the install.
 ///

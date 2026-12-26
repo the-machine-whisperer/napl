@@ -5,6 +5,7 @@ mod precommit;
 mod presence;
 mod queue;
 mod spec_sync;
+pub mod surfaces;
 
 use serde_json::{json, Value};
 

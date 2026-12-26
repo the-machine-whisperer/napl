@@ -333,10 +333,14 @@ fn committing_the_drifted_code_clears_both_endpoints_diagnostics_on_refresh() {
         0,
         "prompt endpoint cleared: {after:?}"
     );
+    let left: Vec<Value> = for_path(&after, &ws, CODE_PATH)
+        .iter()
+        .map(|diagnostic| diagnostic["code"].clone())
+        .collect();
     assert_eq!(
-        for_path(&after, &ws, CODE_PATH).len(),
-        0,
-        "code endpoint cleared: {after:?}"
+        left,
+        [json!("uncovered-change")],
+        "the reference mark is cleared and only the code-only change is still noted: {after:?}"
     );
 }
 

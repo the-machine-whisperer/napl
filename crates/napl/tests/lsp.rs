@@ -313,7 +313,10 @@ fn hover_on_a_generated_line_resolves_its_owning_prompt_lines() {
     let text = hover["result"]["contents"]["value"]
         .as_str()
         .expect("hover carries markdown");
-    assert!(text.contains("sample.napl:3-3"), "prompt lines resolved: {text}");
+    assert!(
+        text.contains("sample.napl:8-8"),
+        "prompt lines resolved in file lines: {text}"
+    );
     assert!(text.contains("contract version constant"), "note: {text}");
 }
 
