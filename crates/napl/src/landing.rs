@@ -1,0 +1,496 @@
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use napl_store::hash::content_hash;
+use serde_json::{json, Value};
+
+use crate::amend::{outline, rebase, Rebase, Sentence};
+use crate::disk::{self, Store};
+use crate::error::{error, error_with, CompilerError, OutcomeCode, Result};
+use crate::kinds::{self, ModuleKind};
+use crate::objects::{read_module_state, snapshot_states};
+use crate::principal::principal;
+use crate::proposals::{self, Proposal, APPROVED, CONFLICT, LANDED, SUPERSEDED};
+use crate::receipt::Receipt;
+use crate::review::{auto_refusal, decision_json, judge, proposal_subject};
+use crate::store_view::{get_blob, ObjectSource};
+
+pub const MISMATCH: &str = "proposal-mismatch";
+
+pub fn committed_prompt(store: &Store, module: &str) -> Result<Option<String>> {
+    let Some(head) = store.head()? else {
+        return Ok(None);
+    };
+    for ((_, name), state) in snapshot_states(store, &head)? {
+        if name != module {
+            continue;
+        }
+        if let Some(prompt) = read_module_state(store, &state)?.prompt {
+            return Ok(String::from_utf8(get_blob(store, &prompt)?).ok());
+        }
+    }
+    Ok(None)
+}
+
+fn in_landing_order<'a>(set: &[&'a Proposal]) -> Vec<&'a Proposal> {
+    let mut keyed: Vec<(usize, &Proposal)> = set
+        .iter()
+        .map(|one| {
+            let below = set
+                .iter()
+                .filter(|other| other.id != one.id && other.held_by(&one.base))
+                .count();
+            (below, *one)
+        })
+        .collect();
+    keyed.sort_by(|left, right| (left.0, &left.1.id).cmp(&(right.0, &right.1.id)));
+    keyed.into_iter().map(|(_, proposal)| proposal).collect()
+}
+
+fn fold(start: &str, set: &[&Proposal]) -> Option<String> {
+    let mut text = start.to_string();
+    for proposal in in_landing_order(set) {
+        match rebase(
+            &proposal.module_path,
+            &proposal.base,
+            &text,
+            &proposal.result,
+        ) {
+            Rebase::Clean {
+                text: next,
+                altered: false,
+            } => text = next,
+            _ => return None,
+        }
+    }
+    set.iter()
+        .all(|proposal| proposal.held_by(&text))
+        .then_some(text)
+}
+
+fn origin(committed: Option<&str>, set: &[&Proposal], text: &str) -> Option<String> {
+    committed
+        .into_iter()
+        .chain(set.iter().map(|proposal| proposal.base.as_str()))
+        .find(|start| fold(start, set).as_deref() == Some(text))
+        .map(str::to_string)
+}
+
+pub fn link(
+    store: &Store,
+    workspace: &Path,
+    module: &str,
+    staged: Option<&[u8]>,
+) -> Result<Vec<Proposal>> {
+    let Some(staged) = staged else {
+        return Ok(Vec::new());
+    };
+    let approved: Vec<Proposal> = proposals::load(workspace, Some(module))?
+        .into_iter()
+        .filter(|proposal| proposal.approved)
+        .collect();
+    if approved.is_empty() {
+        return Ok(Vec::new());
+    }
+    let text = String::from_utf8_lossy(staged).into_owned();
+    let committed = committed_prompt(store, module)?;
+    let held: Vec<&Proposal> = approved
+        .iter()
+        .filter(|proposal| proposal.held_by(&text))
+        .collect();
+    if !held.is_empty() && origin(committed.as_deref(), &held, &text).is_some() {
+        return Ok(held.into_iter().cloned().collect());
+    }
+    let only_conflicts = approved.iter().all(|proposal| proposal.state == CONFLICT);
+    if held.is_empty() && only_conflicts && committed.as_deref() == Some(text.as_str()) {
+        return Ok(Vec::new());
+    }
+    Err(mismatch(module, &approved, &text))
+}
+
+fn mismatch(module: &str, approved: &[Proposal], staged: &str) -> CompilerError {
+    error_with(
+        OutcomeCode::InvalidCandidate,
+        format!(
+            "the staged prompt for module {module:?} is not the approved result of any approved-unrealized proposal on it, nor of several landed together; prose beyond the approval lands through its own proposal"
+        ),
+        json!({
+            "refusal": MISMATCH,
+            "module": module,
+            "approvedProposals": approved.iter().map(|proposal| proposal.id.clone()).collect::<Vec<String>>(),
+            "approvedResultHashes": approved.iter().map(|proposal| content_hash(&proposal.result)).collect::<Vec<String>>(),
+            "stagedPromptHash": content_hash(staged),
+        }),
+    )
+}
+
+pub fn name_refusal(mut payload: Value) -> Value {
+    if payload["refusal"].as_str() == Some(MISMATCH) {
+        payload["outcome"] = json!(MISMATCH);
+    }
+    payload
+}
+
+pub fn attach(mut receipt: Receipt, linked: &[Proposal]) -> Receipt {
+    if let (false, Some(reported)) = (linked.is_empty(), receipt.reported.as_object_mut()) {
+        reported.insert(
+            "proposals".to_string(),
+            linked.iter().map(Proposal::naming).collect(),
+        );
+    }
+    receipt
+}
+
+fn provenance_of(workspace: &Path, linked: &[Proposal], transition: &str) -> Value {
+    let mut refs: Vec<Value> = Vec::new();
+    for proposal in linked {
+        for reference in proposal.draft["promptRefs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            if !refs.contains(reference) {
+                refs.push(reference.clone());
+            }
+        }
+    }
+    let harnesses: BTreeSet<&str> = refs
+        .iter()
+        .filter_map(|one| one["harness"].as_str())
+        .collect();
+    let harness = match harnesses.iter().collect::<Vec<_>>().as_slice() {
+        [only] => json!(only),
+        _ => Value::Null,
+    };
+    let decisions: BTreeSet<String> = linked.iter().flat_map(Proposal::decision_names).collect();
+    let objects: BTreeSet<&String> = linked.iter().map(|proposal| &proposal.object).collect();
+    json!({
+        "v": 1,
+        "transition": transition,
+        "principal": {"local": principal(workspace).id},
+        "agent": {"harness": harness},
+        "promptRefs": refs,
+        "proposals": objects,
+        "decisions": decisions,
+    })
+}
+
+fn finish(
+    store: &Store,
+    workspace: &Path,
+    linked: &[Proposal],
+    transition: &str,
+) -> Result<String> {
+    let provenance = proposals::write_provenance(
+        store,
+        transition,
+        &provenance_of(workspace, linked, transition),
+    )?;
+    for proposal in linked {
+        proposals::settle(
+            workspace,
+            proposal,
+            LANDED,
+            None,
+            json!({"transition": transition, "provenance": provenance}),
+        )?;
+    }
+    crate::interop::agents_block::refresh(workspace)?;
+    Ok(provenance)
+}
+
+pub fn land(store: &Store, workspace: &Path, linked: &[Proposal], payload: &mut Value) {
+    if linked.is_empty() {
+        return;
+    }
+    let transition = payload["transition"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let finished = finish(store, workspace, linked, &transition);
+    let state = if finished.is_ok() { LANDED } else { APPROVED };
+    payload["proposals"] = linked
+        .iter()
+        .map(|proposal| {
+            let mut entry = proposal.naming();
+            entry["state"] = json!(state);
+            entry["transition"] = json!(transition);
+            entry
+        })
+        .collect();
+    match finished {
+        Ok(provenance) => payload["provenance"] = json!(provenance),
+        Err(err) => payload["provenanceRefused"] = json!(err.detail),
+    }
+}
+
+fn refuse(detail: String) -> CompilerError {
+    error(OutcomeCode::InvalidReceipt, detail)
+}
+
+fn realized_text(
+    store: &Store,
+    workspace: &Path,
+    proposal: &Proposal,
+    current: &str,
+) -> Result<String> {
+    if proposal.held_by(current) {
+        return Ok(current.to_string());
+    }
+    let siblings = proposals::load(workspace, Some(&proposal.module))?;
+    let held: Vec<&Proposal> = siblings
+        .iter()
+        .filter(|other| other.id != proposal.id && other.approved && other.held_by(current))
+        .collect();
+    let committed = committed_prompt(store, &proposal.module)?;
+    let start = if held.is_empty() {
+        committed.filter(|text| text == current)
+    } else {
+        origin(committed.as_deref(), &held, current)
+    };
+    let mut set = held;
+    set.push(proposal);
+    if let Some(text) = start.and_then(|start| fold(&start, &set)) {
+        return Ok(text);
+    }
+    match rebase(&proposal.module_path, &proposal.base, current, &proposal.result) {
+        Rebase::Clean { text, .. } => Ok(text),
+        Rebase::Conflict(_) => Err(refuse(format!(
+            "{} changed the same text after proposal {:?} was drafted; napl proposal show {} names the sentences",
+            proposal.module_path, proposal.id, proposal.id
+        ))),
+    }
+}
+
+fn required(workspace: &Path, id: &str) -> Result<(Proposal, String)> {
+    let proposal = proposals::find(workspace, id)?;
+    if proposal.state != APPROVED {
+        return Err(refuse(format!(
+            "proposal {id:?} is {}, and only an approved-unrealized proposal writes its prose",
+            proposal.state
+        )));
+    }
+    let current = proposal
+        .current
+        .clone()
+        .ok_or_else(|| refuse(format!("{} is unreadable", proposal.module_path)))?;
+    Ok((proposal, current))
+}
+
+pub fn realize(workspace: &Path, id: &str) -> Result<String> {
+    let (proposal, current) = required(workspace, id)?;
+    let text = realized_text(&disk::open(workspace), workspace, &proposal, &current)?;
+    if text != current {
+        let path = workspace.join(&proposal.module_path);
+        let staging = path.with_extension("napl.sas-tmp");
+        std::fs::write(&staging, text.as_bytes())
+            .and_then(|()| std::fs::rename(&staging, &path))
+            .map_err(|err| refuse(format!("{} is not writable: {err}", proposal.module_path)))?;
+    }
+    Ok(proposal.module_path)
+}
+
+fn moved_lines(from: &str, to: &str, first: u64, last: u64) -> Option<(u32, u32)> {
+    let covered = |sentence: &&Sentence| {
+        u64::from(sentence.line_end) >= first && u64::from(sentence.line_start) <= last
+    };
+    let (before, after) = (outline(from), outline(to));
+    let hits: Vec<&Sentence> = before
+        .sentences
+        .iter()
+        .filter(covered)
+        .filter_map(|sentence| {
+            after
+                .sentences
+                .iter()
+                .find(|other| other.text == sentence.text)
+        })
+        .collect();
+    let start = hits.iter().map(|sentence| sentence.line_start).min()?;
+    let end = hits.iter().map(|sentence| sentence.line_end).max()?;
+    Some((start, end))
+}
+
+fn named_lines(proposal: &Proposal, text: &str, id: &str) -> Option<(u32, u32)> {
+    let replaced = proposal.draft["ops"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|op| op["op"] == "modify-sentence" && op["sentence"].as_str() == Some(id))
+        .and_then(|op| op["text"].as_str())
+        .map(|text| text.split_whitespace().collect::<Vec<&str>>().join(" "));
+    let wanted = replaced.or_else(|| {
+        outline(&proposal.base)
+            .sentences
+            .into_iter()
+            .find(|sentence| sentence.id == id)
+            .map(|sentence| sentence.text)
+    })?;
+    outline(text)
+        .sentences
+        .iter()
+        .find(|sentence| sentence.text == wanted)
+        .map(|sentence| (sentence.line_start, sentence.line_end))
+}
+
+pub fn claims_on(proposal: &Proposal, text: &str) -> Vec<Value> {
+    proposal.draft["attribution"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|claim| {
+            let lines = match (
+                &claim["sentence"],
+                claim["sentence"]["promptLines"].as_array(),
+            ) {
+                (Value::String(id), _) => named_lines(proposal, text, id),
+                (_, Some(pair)) => moved_lines(
+                    &proposal.result,
+                    text,
+                    pair.first()?.as_u64()?,
+                    pair.get(1)?.as_u64()?,
+                ),
+                _ => None,
+            }?;
+            let mut moved = claim.clone();
+            moved["sentence"] = json!({"promptLines": [lines.0, lines.1]});
+            Some(moved)
+        })
+        .collect()
+}
+
+pub fn enact(workspace: &Path, id: &str) -> Result<Value> {
+    let (proposal, current) = required(workspace, id)?;
+    let store = disk::init(workspace)?;
+    let already = committed_prompt(&store, &proposal.module)?
+        .is_some_and(|committed| committed == current && proposal.held_by(&committed));
+    let done = if already {
+        proposals::settle(
+            workspace,
+            &proposal,
+            SUPERSEDED,
+            Some("already-committed"),
+            json!({}),
+        )?;
+        json!({"superseded": "already-committed"})
+    } else if kinds::kind_of(&proposal.result)? == ModuleKind::Generated {
+        json!({"realized": realize(workspace, id)?})
+    } else {
+        let text = realized_text(&store, workspace, &proposal, &current)?;
+        let landed = kinds::land(
+            workspace,
+            &proposal.module,
+            &text,
+            &claims_on(&proposal, &text),
+        )?;
+        let provenance = finish(
+            &store,
+            workspace,
+            std::slice::from_ref(&proposal),
+            &landed.transition,
+        )?;
+        crate::porcelain::repack_if_loose(&store)?;
+        json!({"landed": landed.transition, "head": landed.head, "provenance": provenance})
+    };
+    if let Some(resolved) = proposal.draft["resolves"].as_str() {
+        supersede(workspace, resolved, id)?;
+    }
+    Ok(done)
+}
+
+fn supersede(workspace: &Path, resolved: &str, by: &str) -> Result<()> {
+    let open = proposals::load(workspace, None)?
+        .into_iter()
+        .find(|proposal| proposal.id == resolved && proposal.is_open());
+    match open {
+        Some(proposal) => proposals::settle(
+            workspace,
+            &proposal,
+            SUPERSEDED,
+            Some(&format!("resolved by {by}")),
+            json!({}),
+        ),
+        None => Ok(()),
+    }
+}
+
+pub fn annotate(mut entry: Value, workspace: &Path, id: &str) -> Value {
+    match enact(workspace, id) {
+        Ok(done) => {
+            if let (Some(into), Some(from)) = (entry.as_object_mut(), done.as_object()) {
+                into.extend(from.clone());
+            }
+        }
+        Err(refusal) => entry["unrealized"] = json!(refusal.detail),
+    }
+    entry
+}
+
+pub fn auto_land(workspace: &Path, id: &str) -> Result<Option<Value>> {
+    let Ok(judge) = judge(workspace) else {
+        return Ok(None);
+    };
+    if !judge.auto {
+        return Ok(None);
+    }
+    let proposal = proposals::find(workspace, id)?;
+    let waits = proposal.state != proposals::PROPOSED
+        || proposal.is_altered()
+        || auto_refusal(&judge.effective, &proposal.draft).is_some();
+    if waits {
+        return Ok(None);
+    }
+    let decision = decision_json(
+        &proposal_subject(&proposal),
+        "approved",
+        &principal(workspace).id,
+        "auto-policy",
+        None,
+    );
+    proposals::record(workspace, &proposal, Some(&decision))?;
+    enact(workspace, id).map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claims_follow_their_sentences_into_the_rebased_prompt() {
+        let base = "---\nmodule: m\nkind: anchored\n---\n# M\n\nOne stays.\n\nTwo stays.\n";
+        let result = base.replace("Two stays.", "Two moves.");
+        let landed = result.replace("# M\n", "# M\n\nA new first line.\n");
+        let two = outline(base)
+            .sentences
+            .into_iter()
+            .find(|sentence| sentence.text == "Two stays.")
+            .unwrap()
+            .id;
+        let proposal = Proposal {
+            id: "p".to_string(),
+            module: "m".to_string(),
+            module_path: "m.napl".to_string(),
+            draft: json!({
+                "ops": [{"op": "modify-sentence", "sentence": two, "text": "Two moves."}],
+                "attribution": [
+                    {"sentence": two, "path": "a.py", "lines": "file"},
+                    {"sentence": {"promptLines": [7, 7]}, "path": "a.py", "lines": [1, 2]},
+                ],
+            }),
+            base: base.to_string(),
+            result,
+            object: String::new(),
+            shared: false,
+            approved: true,
+            decisions: Vec::new(),
+            state: APPROVED,
+            reason: None,
+            current: None,
+            rebase: Rebase::Conflict(Vec::new()),
+        };
+        let claims = claims_on(&proposal, &landed);
+        assert_eq!(claims[0]["sentence"], json!({"promptLines": [11, 11]}));
+        assert_eq!(claims[1]["sentence"], json!({"promptLines": [9, 9]}));
+        assert_eq!(claims[1]["lines"], json!([1, 2]));
+    }
+}

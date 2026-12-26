@@ -124,12 +124,14 @@ drafts the identical proposal.
 
 ## The local draft area
 
-Drafts live under `.napl/drafts/` in the workspace: one canonical
-JSON file per proposal in `proposals/<id>.json`, written to a temporary
-name and renamed into place, and an append-only `dispositions.jsonl`
-holding one canonical record per recorded or proposed call. Nothing is
-read from or written to the store. A draft area that cannot be created
-or written refuses with `io-error`.
+Drafts live in the workspace's local data directory, never in the
+repository: one canonical JSON file per proposal in `proposals/<id>.json`,
+written to a temporary name and renamed into place, and an append-only
+`dispositions.jsonl` holding one canonical record per recorded or proposed
+call. `src/mcp/drafts.rs` is the door to that area, which the proposals
+module describes. A module whose file changed while its amendment was
+drafted refuses with `op-not-applicable`, and a draft area that cannot be
+created or written refuses with `io-error`.
 
 ## The amendment engine
 

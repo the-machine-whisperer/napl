@@ -102,6 +102,8 @@ fn the_napl_crates_installed_lib_equals_its_derivation() {
             "init".to_string(),
             "mcp".to_string(),
             "merge".to_string(),
+            "principal".to_string(),
+            "proposals".to_string(),
             "query".to_string(),
             "reanchor".to_string(),
             "review".to_string(),
