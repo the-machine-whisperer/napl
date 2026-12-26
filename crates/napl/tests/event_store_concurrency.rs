@@ -101,10 +101,13 @@ fn assert_allowed(output: &Output) {
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    if output.stdout.is_empty() {
+        return;
+    }
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(
-        output.stdout.is_empty(),
-        "a hook prints no decision: {:?}",
-        output.stdout
+        reply.get("decision").is_none() && reply.get("continue").is_none(),
+        "a hook never blocks here: {reply}"
     );
 }
 

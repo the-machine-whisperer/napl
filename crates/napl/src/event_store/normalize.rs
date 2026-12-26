@@ -16,6 +16,17 @@ const PATH_LISTS: [&str; 2] = ["paths", "files"];
 const AGENT_ID: [&str; 2] = ["agent_id", "subagent_id"];
 const AGENT_TYPE: [&str; 3] = ["agent_type", "subagent_type", "agentName"];
 const PARENT: [&str; 2] = ["parent_conversation_id", "parent"];
+const PATCH_TOOL: &str = "apply_patch";
+const PATCH_TEXT: [&str; 3] = ["command", "input", "patch"];
+const PATCH_HEADERS: [&str; 4] = [
+    "*** Add File: ",
+    "*** Update File: ",
+    "*** Delete File: ",
+    "*** Move to: ",
+];
+const EDIT_TOOL: &str = "edit";
+const DELEGATION_EVENT: &str = "subagent-start";
+const DELEGATION_TEXT: &str = "task";
 
 pub const UNKNOWN_SESSION: &str = "unknown";
 
@@ -59,14 +70,42 @@ fn collect_paths(object: &Map<String, Value>, out: &mut Vec<String>) {
     }
 }
 
+fn patch_paths(input: &Map<String, Value>, out: &mut Vec<String>) {
+    for key in PATCH_TEXT {
+        let Some(text) = input.get(key).and_then(Value::as_str) else {
+            continue;
+        };
+        for line in text.lines() {
+            if let Some(path) = PATCH_HEADERS
+                .iter()
+                .find_map(|header| line.strip_prefix(header))
+            {
+                out.push(path.trim().to_string());
+            }
+        }
+    }
+}
+
+fn file_edit(object: &Map<String, Value>) -> Option<Value> {
+    object.get("edits")?.as_array()?;
+    let path = object.get("file_path").and_then(Value::as_str)?;
+    Some(json!({"name": EDIT_TOOL, "paths": [path]}))
+}
+
 fn tool(object: &Map<String, Value>) -> Option<Value> {
     let nested = object.get("tool").and_then(Value::as_object);
-    let name = first_text(object, &TOOL_NAME)
-        .or_else(|| nested.and_then(|tool| first_text(tool, &["name"])))?;
+    let Some(name) = first_text(object, &TOOL_NAME)
+        .or_else(|| nested.and_then(|tool| first_text(tool, &["name"])))
+    else {
+        return file_edit(object);
+    };
     let mut paths: Vec<String> = Vec::new();
     for key in TOOL_INPUT {
         if let Some(input) = object.get(key).and_then(Value::as_object) {
             collect_paths(input, &mut paths);
+            if name == PATCH_TOOL {
+                patch_paths(input, &mut paths);
+            }
         }
     }
     if let Some(tool) = nested {
@@ -113,7 +152,10 @@ pub fn normalize(
     if let Some(parent) = first_text(payload, &PARENT) {
         out.insert("parent".to_string(), json!(parent));
     }
-    if let Some(prompt) = payload.get("prompt").and_then(Value::as_str) {
+    let delegated = (event == DELEGATION_EVENT)
+        .then(|| payload.get(DELEGATION_TEXT))
+        .flatten();
+    if let Some(prompt) = payload.get("prompt").or(delegated).and_then(Value::as_str) {
         out.insert("prompt".to_string(), json!(prompt));
     }
     if let Some(tool) = tool(payload) {
@@ -220,6 +262,30 @@ mod tests {
             out["tool"],
             json!({"name": "command_execution", "paths": ["/a"]})
         );
+    }
+
+    #[test]
+    fn a_patch_a_cursor_file_edit_and_a_delegation_task_are_read() {
+        let patched = run(
+            "codex",
+            "post-tool",
+            json!({"tool_name": "apply_patch", "tool_input": {"command": "*** Begin Patch\n*** Update File: src/a.ts\n*** Add File: src/b.ts\n*** End Patch"}}),
+        );
+        assert_eq!(patched["tool"]["paths"], json!(["src/a.ts", "src/b.ts"]));
+        let edited = run(
+            "cursor",
+            "post-tool",
+            json!({"file_path": "/p/src/c.ts", "edits": [{}]}),
+        );
+        assert_eq!(
+            edited["tool"],
+            json!({"name": "edit", "paths": ["/p/src/c.ts"]})
+        );
+        let delegated = run("cursor", "subagent-start", json!({"task": "Find callers"}));
+        assert_eq!(delegated["prompt"], "Find callers");
+        assert!(run("cursor", "stop", json!({"task": "x"}))
+            .get("prompt")
+            .is_none());
     }
 
     #[test]

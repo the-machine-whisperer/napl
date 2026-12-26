@@ -6,9 +6,16 @@ use serde_json::{json, Map, Value};
 use super::drafts::list_proposals;
 use super::tools::no_workspace;
 use crate::amend::{outline, Outline, Refusal, Sentence};
+use crate::digest::{drift_counts, inline, open_proposals};
 use crate::error::OutcomeCode;
+use crate::event_store::links::{self, PromptEvent};
+use crate::kinds::{kind_of, ModuleKind};
+use crate::proposals::ProposalView;
 use crate::source::SourceModule;
 use crate::workspace::discover_sources;
+
+const LISTED_LIMIT: usize = 50;
+const PREVIEW_CHARS: usize = 120;
 
 struct Scope {
     modules: Option<Vec<String>>,
@@ -26,16 +33,45 @@ pub fn napl_state(workspace: Option<&Path>, arguments: &Value) -> Result<Value, 
         let text = read_module(workspace, source)?;
         modules.push(module_json(source, &text, scope.full));
     }
-    Ok(json!({
+    let events = links::undispositioned(workspace).map_err(|err| store_refusal(&err))?;
+    let gaps = links::capture_gaps(workspace).map_err(|err| store_refusal(&err))?;
+    let omitted_events = events.len().saturating_sub(LISTED_LIMIT);
+    let omitted_gaps = gaps.len().saturating_sub(LISTED_LIMIT);
+    let drift = drift_counts(workspace);
+    let mut state = json!({
         "head": read_head(workspace),
         "branch": read_branch(workspace),
         "modules": modules,
-        "openProposals": open_proposals(workspace, &sources),
-        "undispositioned": [],
-        "drift": {"d0": null, "d1": null, "d2Open": null},
-        "captureGaps": [],
-        "notComputed": ["undispositioned", "drift", "captureGaps"],
-    }))
+        "openProposals": proposals_json(workspace, &sources),
+        "undispositioned": events.iter().skip(omitted_events).map(event_json).collect::<Vec<Value>>(),
+        "drift": {
+            "d0": drift.map(|(d0, _)| d0),
+            "d1": drift.map(|(_, d1)| d1),
+            "d2Open": null,
+        },
+        "captureGaps": gaps.into_iter().skip(omitted_gaps).collect::<Vec<Value>>(),
+    });
+    if omitted_events + omitted_gaps > 0 {
+        state["omitted"] = json!({"undispositioned": omitted_events, "captureGaps": omitted_gaps});
+    }
+    Ok(state)
+}
+
+fn store_refusal(err: &std::io::Error) -> Refusal {
+    Refusal::new(
+        "io-error",
+        "workspace",
+        format!("the local event store does not read: {err}"),
+    )
+}
+
+fn event_json(event: &PromptEvent) -> Value {
+    json!({
+        "promptEventId": event.id,
+        "preview": inline(&event.prompt, PREVIEW_CHARS),
+        "at": event.at,
+        "editedPaths": event.edited_paths,
+    })
 }
 
 pub fn discover(workspace: &Path) -> Result<Vec<SourceModule>, Refusal> {
@@ -45,7 +81,11 @@ pub fn discover(workspace: &Path) -> Result<Vec<SourceModule>, Refusal> {
         } else {
             "io-error"
         };
-        Refusal::new(code, "workspace", format!("the workspace's prompts do not read: {}", err.detail))
+        Refusal::new(
+            code,
+            "workspace",
+            format!("the workspace's prompts do not read: {}", err.detail),
+        )
     })
 }
 
@@ -67,10 +107,16 @@ fn string_list(value: Option<&Value>, at: &str) -> Result<Option<Vec<String>>, R
     let Some(value) = value else {
         return Ok(None);
     };
-    let items = value.as_array().ok_or_else(|| invalid(at, "an array of strings"))?;
+    let items = value
+        .as_array()
+        .ok_or_else(|| invalid(at, "an array of strings"))?;
     items
         .iter()
-        .map(|item| item.as_str().map(str::to_string).ok_or_else(|| invalid(at, "an array of strings")))
+        .map(|item| {
+            item.as_str()
+                .map(str::to_string)
+                .ok_or_else(|| invalid(at, "an array of strings"))
+        })
         .collect::<Result<Vec<String>, Refusal>>()
         .map(Some)
 }
@@ -87,10 +133,20 @@ fn parse_scope(arguments: &Value) -> Result<Scope, Refusal> {
         Some(Value::String(depth)) if depth == "full" => true,
         Some(_) => return Err(invalid("depth", "depth is digest or full")),
     };
-    let scope = map.get("scope").map(|value| value.as_object().ok_or_else(|| invalid("scope", "scope is an object")));
+    let scope = map.get("scope").map(|value| {
+        value
+            .as_object()
+            .ok_or_else(|| invalid("scope", "scope is an object"))
+    });
     let scope = scope.transpose()?.unwrap_or(&empty);
-    if let Some(extra) = scope.keys().find(|key| *key != "modules" && *key != "paths") {
-        return Err(invalid(&format!("scope.{extra}"), "scope takes only modules and paths"));
+    if let Some(extra) = scope
+        .keys()
+        .find(|key| *key != "modules" && *key != "paths")
+    {
+        return Err(invalid(
+            &format!("scope.{extra}"),
+            "scope takes only modules and paths",
+        ));
     }
     Ok(Scope {
         modules: string_list(scope.get("modules"), "scope.modules")?,
@@ -108,15 +164,26 @@ fn covers(source: &SourceModule, path: &str) -> bool {
     cover.is_empty() || path == cover || path.starts_with(&format!("{cover}/"))
 }
 
-fn select<'a>(sources: &'a [SourceModule], scope: &Scope) -> Result<Vec<&'a SourceModule>, Refusal> {
+fn select<'a>(
+    sources: &'a [SourceModule],
+    scope: &Scope,
+) -> Result<Vec<&'a SourceModule>, Refusal> {
     if let Some(names) = &scope.modules {
-        if let Some(missing) = names.iter().find(|name| !sources.iter().any(|source| &source.module == *name)) {
+        if let Some(missing) = names
+            .iter()
+            .find(|name| !sources.iter().any(|source| &source.module == *name))
+        {
             return Err(unknown_module(sources, missing, "scope.modules"));
         }
     }
     Ok(sources
         .iter()
-        .filter(|source| scope.modules.as_ref().is_none_or(|names| names.contains(&source.module)))
+        .filter(|source| {
+            scope
+                .modules
+                .as_ref()
+                .is_none_or(|names| names.contains(&source.module))
+        })
         .filter(|source| {
             scope
                 .paths
@@ -127,11 +194,17 @@ fn select<'a>(sources: &'a [SourceModule], scope: &Scope) -> Result<Vec<&'a Sour
 }
 
 pub fn unknown_module(sources: &[SourceModule], name: &str, at: &str) -> Refusal {
-    let names: Vec<&str> = sources.iter().map(|source| source.module.as_str()).collect();
+    let names: Vec<&str> = sources
+        .iter()
+        .map(|source| source.module.as_str())
+        .collect();
     Refusal::new(
         "reference-unresolvable",
         at,
-        format!("no module is named {name:?}; the workspace's modules are {}", names.join(", ")),
+        format!(
+            "no module is named {name:?}; the workspace's modules are {}",
+            names.join(", ")
+        ),
     )
 }
 
@@ -145,7 +218,11 @@ fn sentence_json(module: &str, shape: &Outline, sentence: &Sentence) -> Value {
         .iter()
         .filter(|other| other.section == sentence.section && other.hash.starts_with(short))
         .collect();
-    let ordinal = same.iter().position(|other| other.id == sentence.id).unwrap_or(0) + 1;
+    let ordinal = same
+        .iter()
+        .position(|other| other.id == sentence.id)
+        .unwrap_or(0)
+        + 1;
     let reference = if same.len() > 1 {
         format!("{module}#{anchor}/{short}~{ordinal}")
     } else {
@@ -157,6 +234,14 @@ fn sentence_json(module: &str, shape: &Outline, sentence: &Sentence) -> Value {
         "text": sentence.text,
         "lines": [sentence.line_start, sentence.line_end],
     })
+}
+
+fn kind_name(text: &str) -> &'static str {
+    match kind_of(text) {
+        Ok(ModuleKind::Anchored) => "anchored",
+        Ok(ModuleKind::Spec) => "spec",
+        _ => "generated",
+    }
 }
 
 fn module_json(source: &SourceModule, text: &str, full: bool) -> Value {
@@ -184,7 +269,7 @@ fn module_json(source: &SourceModule, text: &str, full: bool) -> Value {
         .collect();
     json!({
         "name": source.module,
-        "kind": "generated",
+        "kind": kind_name(text),
         "path": source.path,
         "base": content_hash(text),
         "sections": sections,
@@ -202,11 +287,32 @@ fn read_head(workspace: &Path) -> Value {
 fn read_branch(workspace: &Path) -> Value {
     std::fs::read_to_string(workspace.join(".git").join("HEAD"))
         .ok()
-        .and_then(|head| head.trim().strip_prefix("ref: refs/heads/").map(str::to_string))
+        .and_then(|head| {
+            head.trim()
+                .strip_prefix("ref: refs/heads/")
+                .map(str::to_string)
+        })
         .map_or(Value::Null, Value::String)
 }
 
-fn open_proposals(workspace: &Path, sources: &[SourceModule]) -> Vec<Value> {
+fn proposal_json(view: &ProposalView) -> Value {
+    json!({
+        "id": view.id,
+        "module": view.module,
+        "summary": view.summary,
+        "status": view.state,
+        "promptEventIds": view.prompt_event_ids,
+    })
+}
+
+fn proposals_json(workspace: &Path, sources: &[SourceModule]) -> Vec<Value> {
+    open_proposals(workspace).map_or_else(
+        || drafted_proposals(workspace, sources),
+        |views| views.iter().map(proposal_json).collect(),
+    )
+}
+
+fn drafted_proposals(workspace: &Path, sources: &[SourceModule]) -> Vec<Value> {
     list_proposals(workspace)
         .into_iter()
         .map(|proposal| {

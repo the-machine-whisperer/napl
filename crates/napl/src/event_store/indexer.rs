@@ -7,7 +7,13 @@ use serde_json::{json, Value};
 use super::layout::{
     create_private_file, ensure_workspace_key, segments_dir, write_private_atomic, INDEX, LOCK,
 };
-use super::reader::{order_digest, process_alive, scan, Scan};
+use super::reader::{
+    list_segments, order_digest, process_alive, scan, scan_named, segment_writer, Scan,
+};
+use super::ulid::{millis_of, LENGTH};
+
+pub const RETENTION_MILLIS: u64 = 90 * 24 * 60 * 60 * 1000;
+const SWEEP_LIMIT: usize = 4096;
 
 #[derive(Debug)]
 pub enum IndexError {
@@ -83,6 +89,35 @@ pub fn describe(scanned: &Scan) -> Value {
     })
 }
 
+fn expired(segments_dir: &Path, name: &str, cutoff: u64) -> bool {
+    let live = segment_writer(name)
+        .and_then(|writer| writer.parse::<u64>().ok())
+        .is_some_and(process_alive);
+    !live
+        && scan_named(segments_dir, &[name.to_string()])
+            .records
+            .iter()
+            .all(|record| millis_of(&record.id).is_some_and(|made| made < cutoff))
+}
+
+pub fn sweep(segments_dir: &Path, now_millis: u64) -> usize {
+    let cutoff = now_millis.saturating_sub(RETENTION_MILLIS);
+    let Ok(names) = list_segments(segments_dir) else {
+        return 0;
+    };
+    names
+        .iter()
+        .take_while(|name| {
+            name.get(..LENGTH)
+                .and_then(millis_of)
+                .is_some_and(|made| made < cutoff)
+        })
+        .take(SWEEP_LIMIT)
+        .filter(|name| expired(segments_dir, name, cutoff))
+        .filter(|name| fs::remove_file(segments_dir.join(name)).is_ok())
+        .count()
+}
+
 pub fn rebuild(workspace: &Path) -> Result<Value, IndexError> {
     let _lock = acquire(workspace)?;
     ensure_workspace_key(workspace)?;
@@ -143,6 +178,22 @@ mod tests {
         let first = fs::read(workspace.join(INDEX)).unwrap();
         rebuild(&workspace).unwrap();
         assert_eq!(first, fs::read(workspace.join(INDEX)).unwrap());
+    }
+
+    #[test]
+    fn a_sweep_removes_only_dead_segments_past_retention() {
+        let workspace = seeded("indexer-sweep");
+        let dir = segments_dir(&workspace);
+        let now = millis_of(A).unwrap() + 2 * RETENTION_MILLIS;
+        let fresh = crate::event_store::ulid::encode(now, 1);
+        let kept = format!("{fresh}-{DEAD}.jsonl");
+        fs::write(
+            dir.join(&kept),
+            frame(&started(&fresh, "codex", "prompt", "t", DEAD)),
+        )
+        .unwrap();
+        assert_eq!(sweep(&dir, now), 1);
+        assert_eq!(list_segments(&dir).unwrap(), vec![kept]);
     }
 
     #[test]

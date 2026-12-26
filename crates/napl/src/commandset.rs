@@ -6,9 +6,9 @@ use serde_json::{json, Value};
 use crate::authoring::apply_fix;
 use crate::canon::canonical_bytes;
 use crate::cli::{
-    clap_root, emit_prerequisite, flag, has_switch, ok, positional, positionals_from, repeated_flag,
-    require_flag, resolve_workspace, switch, usage, value, CliResult, CommandSpec, FlagSpec,
-    USAGE_EXIT_CODE, WORKSPACE_FLAG,
+    clap_root, emit_prerequisite, flag, has_switch, ok, positional, positionals_from,
+    repeated_flag, require_flag, resolve_workspace, switch, usage, value, CliResult, CommandSpec,
+    FlagSpec, USAGE_EXIT_CODE, WORKSPACE_FLAG,
 };
 use crate::commit::recover;
 use crate::disk;
@@ -21,6 +21,8 @@ use crate::porcelain::{
 };
 
 /// Only `--workspace`: the command reads the workspace and nothing else.
+const STATUS_PREVIEW_CHARS: usize = 120;
+
 const WORKSPACE_ONLY: &[FlagSpec] = &[WORKSPACE_FLAG];
 
 const ADD_FLAGS: &[FlagSpec] = &[
@@ -60,19 +62,22 @@ const LOG_FLAGS: &[FlagSpec] = &[
     WORKSPACE_FLAG,
 ];
 
-const MODULE_FLAGS: &[FlagSpec] = &[
-    value("--module", "the module to read"),
-    WORKSPACE_FLAG,
-];
+const MODULE_FLAGS: &[FlagSpec] = &[value("--module", "the module to read"), WORKSPACE_FLAG];
 
 const LINT_FLAGS: &[FlagSpec] = &[
-    switch("--fix", "apply the auto-fixable findings through the guarded commit path"),
+    switch(
+        "--fix",
+        "apply the auto-fixable findings through the guarded commit path",
+    ),
     WORKSPACE_FLAG,
 ];
 
 const COST_FLAGS: &[FlagSpec] = &[
     value("--file", "an extra receipt file to price, repeatable"),
-    value("--session", "price one session's calls from the log, repeatable"),
+    value(
+        "--session",
+        "price one session's calls from the log, repeatable",
+    ),
     WORKSPACE_FLAG,
 ];
 
@@ -88,12 +93,18 @@ const NOTES_FLAGS: &[FlagSpec] = &[
 ];
 
 const MV_FLAGS: &[FlagSpec] = &[
-    value("--target", "the target the module is placed for, default rust"),
+    value(
+        "--target",
+        "the target the module is placed for, default rust",
+    ),
     WORKSPACE_FLAG,
 ];
 
 const REMOVE_FLAGS: &[FlagSpec] = &[
-    value("--target", "the target the module's tenancy is ended for, default rust"),
+    value(
+        "--target",
+        "the target the module's tenancy is ended for, default rust",
+    ),
     WORKSPACE_FLAG,
 ];
 
@@ -447,7 +458,29 @@ fn run_status(cwd: &Path, args: &[String]) -> Result<CliResult> {
     if let Some(module) = flag(args, "--module")? {
         return ok(&module_plan(&workspace, &target, &module)?);
     }
-    ok(&status(&workspace, &target)?)
+    let mut report = status(&workspace, &target)?;
+    add_capture_state(&workspace, &mut report);
+    ok(&report)
+}
+
+fn add_capture_state(workspace: &Path, report: &mut Value) {
+    let open = crate::event_store::links::undispositioned(workspace).unwrap_or_default();
+    if !open.is_empty() {
+        report["undispositioned"] = open
+            .iter()
+            .map(|event| {
+                json!({
+                    "promptEventId": event.id,
+                    "preview": crate::digest::inline(&event.prompt, STATUS_PREVIEW_CHARS),
+                    "at": event.at,
+                })
+            })
+            .collect();
+    }
+    let gaps = crate::event_store::links::capture_gaps(workspace).unwrap_or_default();
+    if !gaps.is_empty() {
+        report["captureGaps"] = Value::Array(gaps);
+    }
 }
 
 fn run_log(cwd: &Path, args: &[String]) -> Result<CliResult> {
@@ -569,7 +602,10 @@ fn run_lint(cwd: &Path, args: &[String]) -> Result<CliResult> {
         object.insert("sourceSyntax".to_string(), source_scan.clone());
         object.insert(
             "scopes".to_string(),
-            json!([crate::lint::GRAPH_SCOPE, crate::surface::SOURCE_SYNTAX_SCOPE]),
+            json!([
+                crate::lint::GRAPH_SCOPE,
+                crate::surface::SOURCE_SYNTAX_SCOPE
+            ]),
         );
     }
     if report.unreachable_analysis == Analysis::Refused {

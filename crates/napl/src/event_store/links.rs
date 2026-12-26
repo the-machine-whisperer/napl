@@ -1,0 +1,511 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+use super::layout::{
+    create_private_file, make_dirs, segments_dir, workspace_dir, workspace_id, SECRET,
+};
+use super::reader::{self, Record};
+use super::{clock, record, ulid, writer};
+
+pub const REMINDER_MARKER: &str = "napl stop reminder:";
+pub const PROMPT_EVENT: &str = "prompt";
+pub const DELEGATION_EVENT: &str = "subagent-start";
+pub const STOP_EVENT: &str = "stop";
+const TOOL_DONE_EVENT: &str = "post-tool";
+const EDITING_TOOLS: [&str; 16] = [
+    "apply_patch",
+    "create",
+    "create_file",
+    "delete",
+    "delete_file",
+    "edit",
+    "edit_file",
+    "file_change",
+    "multiedit",
+    "notebookedit",
+    "rename_file",
+    "search_replace",
+    "str_replace",
+    "str_replace_editor",
+    "write",
+    "write_file",
+];
+const RECENT_SEGMENTS: usize = 2000;
+const STOP_WINDOW: usize = 4096;
+const STOP_CHUNK: usize = 128;
+const SECRET_BYTES: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptEvent {
+    pub id: String,
+    pub harness: String,
+    pub session: String,
+    pub turn: Option<String>,
+    pub parent: Option<String>,
+    pub prompt: String,
+    pub at: String,
+    pub edited_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EventLookup {
+    Known(Vec<PromptEvent>),
+    Unknown(Vec<String>),
+    NoStore,
+}
+
+struct Indexed {
+    event: PromptEvent,
+    agent: Option<String>,
+    delegated: bool,
+}
+
+struct Journal {
+    events: Vec<Indexed>,
+    disposed: BTreeSet<String>,
+}
+
+fn canonical(workspace: &Path) -> PathBuf {
+    fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf())
+}
+
+pub fn data_dir(workspace: &Path) -> io::Result<PathBuf> {
+    let home = crate::hook::data_home().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "neither XDG_DATA_HOME nor HOME names an absolute data home",
+        )
+    })?;
+    Ok(workspace_dir(&home, &workspace_id(&canonical(workspace))))
+}
+
+fn text(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+fn relative(root: &Path, path: &str) -> String {
+    Path::new(path).strip_prefix(root).map_or_else(
+        |_| path.strip_prefix("./").unwrap_or(path).to_string(),
+        |inside| inside.to_string_lossy().into_owned(),
+    )
+}
+
+fn edited(root: &Path, event: &Value) -> Vec<String> {
+    let Some(tool) = event.get("tool") else {
+        return Vec::new();
+    };
+    let name = text(tool, "name").unwrap_or_default().to_ascii_lowercase();
+    if !EDITING_TOOLS.contains(&name.as_str()) {
+        return Vec::new();
+    }
+    tool.get("paths")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|path| relative(root, path))
+        .collect()
+}
+
+fn owner(events: &[Indexed], event: &Value) -> Option<usize> {
+    let session = text(event, "session").unwrap_or_default();
+    let turn = text(event, "turn");
+    let agent = event.get("agent").and_then(|agent| text(agent, "id"));
+    let delegated = agent.as_deref().and_then(|agent| {
+        events.iter().rposition(|candidate| {
+            candidate.delegated
+                && candidate.event.session == session
+                && candidate.agent.as_deref() == Some(agent)
+        })
+    });
+    delegated.or_else(|| {
+        events.iter().rposition(|candidate| {
+            let same_turn = match (&turn, &candidate.event.turn) {
+                (Some(left), Some(right)) => left == right,
+                _ => true,
+            };
+            !candidate.delegated && candidate.event.session == session && same_turn
+        })
+    })
+}
+
+fn prompt_event(id: &str, event: &Value) -> Option<Indexed> {
+    let name = text(event, "event")?;
+    let prompt = text(event, "prompt").unwrap_or_default();
+    let delegated = name == DELEGATION_EVENT;
+    let wanted = match name.as_str() {
+        PROMPT_EVENT => !prompt.starts_with(REMINDER_MARKER),
+        DELEGATION_EVENT => !prompt.is_empty(),
+        _ => false,
+    };
+    wanted.then(|| Indexed {
+        event: PromptEvent {
+            id: id.to_string(),
+            harness: text(event, "harness").unwrap_or_default(),
+            session: text(event, "session").unwrap_or_default(),
+            turn: text(event, "turn"),
+            parent: text(event, "parent"),
+            prompt,
+            at: text(event, "at").unwrap_or_default(),
+            edited_paths: Vec::new(),
+        },
+        agent: event.get("agent").and_then(|agent| text(agent, "id")),
+        delegated,
+    })
+}
+
+fn journal(records: &[Record], root: &Path) -> Journal {
+    let mut events: Vec<Indexed> = Vec::new();
+    let mut disposed = BTreeSet::new();
+    for found in records {
+        match record::kind_of(&found.value) {
+            Some("event") => {
+                let event = &found.value["event"];
+                if let Some(indexed) = prompt_event(&found.id, event) {
+                    events.push(indexed);
+                } else if event.get("event").and_then(Value::as_str) == Some(TOOL_DONE_EVENT) {
+                    let paths = edited(root, event);
+                    if let Some(index) = owner(&events, event) {
+                        let known = &mut events[index].event.edited_paths;
+                        for path in paths {
+                            if !known.contains(&path) {
+                                known.push(path);
+                            }
+                        }
+                    }
+                }
+            }
+            Some("disposition") => {
+                if let Some(target) = found.value.get("event").and_then(Value::as_str) {
+                    disposed.insert(target.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    Journal { events, disposed }
+}
+
+fn scanned(workspace: &Path, newest: Option<usize>) -> io::Result<reader::Scan> {
+    let dir = match data_dir(workspace) {
+        Ok(dir) => segments_dir(&dir),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(reader::Scan::default()),
+        Err(error) => return Err(error),
+    };
+    let names = reader::list_segments(&dir)?;
+    let skip = newest.map_or(0, |count| names.len().saturating_sub(count));
+    Ok(reader::scan_named(&dir, &names[skip..]))
+}
+
+pub fn lookup(workspace: &Path, ids: &[String]) -> io::Result<EventLookup> {
+    let journal = journal(&scanned(workspace, None)?.records, &canonical(workspace));
+    if journal.events.is_empty() {
+        return Ok(EventLookup::NoStore);
+    }
+    let known: BTreeMap<&str, &PromptEvent> = journal
+        .events
+        .iter()
+        .map(|indexed| (indexed.event.id.as_str(), &indexed.event))
+        .collect();
+    let missing: Vec<String> = ids
+        .iter()
+        .filter(|id| !known.contains_key(id.as_str()))
+        .cloned()
+        .collect();
+    if !missing.is_empty() {
+        return Ok(EventLookup::Unknown(missing));
+    }
+    Ok(EventLookup::Known(
+        ids.iter()
+            .filter_map(|id| known.get(id.as_str()).map(|event| (*event).clone()))
+            .collect(),
+    ))
+}
+
+fn open_events(workspace: &Path, newest: Option<usize>) -> io::Result<Vec<PromptEvent>> {
+    let journal = journal(&scanned(workspace, newest)?.records, &canonical(workspace));
+    let disposed = journal.disposed;
+    Ok(journal
+        .events
+        .into_iter()
+        .map(|indexed| indexed.event)
+        .filter(|event| !disposed.contains(&event.id))
+        .collect())
+}
+
+pub fn undispositioned(workspace: &Path) -> io::Result<Vec<PromptEvent>> {
+    open_events(workspace, None)
+}
+
+pub fn recent_undispositioned(workspace: &Path) -> io::Result<Vec<PromptEvent>> {
+    open_events(workspace, Some(RECENT_SEGMENTS))
+}
+
+fn is_earlier_stop(found: &Record, session: &str, current: &str) -> bool {
+    let event = &found.value["event"];
+    record::kind_of(&found.value) == Some("event")
+        && found.id.as_str() < current
+        && event.get("event").and_then(Value::as_str) == Some(STOP_EVENT)
+        && event.get("session").and_then(Value::as_str) == Some(session)
+}
+
+pub fn pending_at_stop(
+    workspace: &Path,
+    session: &str,
+    turn: Option<&str>,
+    current: &str,
+) -> io::Result<Vec<String>> {
+    let dir = segments_dir(&data_dir(workspace)?);
+    let names = reader::list_segments(&dir)?;
+    let floor = names.len().saturating_sub(STOP_WINDOW);
+    let mut end = names.len();
+    let mut records: Vec<Record> = Vec::new();
+    while end > floor {
+        let start = end.saturating_sub(STOP_CHUNK).max(floor);
+        records.extend(reader::scan_named(&dir, &names[start..end]).records);
+        end = start;
+        if records
+            .iter()
+            .any(|found| is_earlier_stop(found, session, current))
+        {
+            break;
+        }
+    }
+    records.sort_by(|left, right| left.id.cmp(&right.id));
+    let boundary = records
+        .iter()
+        .rev()
+        .find(|found| is_earlier_stop(found, session, current))
+        .map(|found| found.id.clone());
+    let reminders: Vec<&Value> = records
+        .iter()
+        .map(|found| &found.value)
+        .filter(|value| {
+            record::kind_of(value) == Some("reminder") && value["session"] == json!(session)
+        })
+        .collect();
+    if turn.is_some_and(|turn| reminders.iter().any(|value| value["turn"] == json!(turn))) {
+        return Ok(Vec::new());
+    }
+    let reminded: BTreeSet<&str> = reminders
+        .iter()
+        .flat_map(|value| value["events"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .collect();
+    let journal = journal(&records, &canonical(workspace));
+    Ok(journal
+        .events
+        .iter()
+        .map(|indexed| &indexed.event)
+        .filter(|event| event.session == session)
+        .filter(|event| {
+            boundary
+                .as_ref()
+                .is_none_or(|boundary| &event.id > boundary)
+        })
+        .filter(|event| !journal.disposed.contains(&event.id))
+        .filter(|event| !reminded.contains(event.id.as_str()))
+        .map(|event| event.id.clone())
+        .collect())
+}
+
+fn now() -> String {
+    clock::rfc3339(clock::now_millis())
+}
+
+fn open_segment(workspace: &Path) -> io::Result<writer::Segment> {
+    let dir = segments_dir(&data_dir(workspace)?);
+    writer::create(&dir, &std::process::id().to_string())
+}
+
+pub fn dispose(
+    workspace: &Path,
+    ids: &[String],
+    outcome: &str,
+    proposal: Option<&str>,
+    reason: Option<&str>,
+) -> io::Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut segment = open_segment(workspace)?;
+    for event in ids {
+        let id = segment.next_id();
+        let mut value = record::disposition(&id, event, outcome, proposal, &now());
+        if let Some(reason) = reason {
+            value["reason"] = json!(reason);
+        }
+        segment.append(&value)?;
+    }
+    Ok(())
+}
+
+pub fn record_gap(workspace: &Path, reason: &str, detail: &str) -> io::Result<()> {
+    let mut segment = open_segment(workspace)?;
+    let id = segment.next_id();
+    segment.append(&record::gap(&id, reason, detail, &now()))
+}
+
+pub fn capture_gaps(workspace: &Path) -> io::Result<Vec<Value>> {
+    let scanned = scanned(workspace, None)?;
+    let mut gaps: Vec<(String, Value)> = scanned
+        .gaps
+        .iter()
+        .map(|gap| {
+            (
+                gap.segment.clone(),
+                json!({"reason": gap.reason, "detail": gap.detail, "segment": gap.segment}),
+            )
+        })
+        .collect();
+    gaps.extend(
+        scanned
+            .records
+            .iter()
+            .filter(|found| record::kind_of(&found.value) == Some("gap"))
+            .map(|found| {
+                (
+                    found.id.clone(),
+                    json!({
+                        "id": found.id,
+                        "reason": found.value["reason"],
+                        "detail": found.value["detail"],
+                        "at": found.value["at"],
+                    }),
+                )
+            }),
+    );
+    gaps.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(gaps.into_iter().map(|(_, gap)| gap).collect())
+}
+
+fn publish_secret(dir: &Path, target: &Path) -> io::Result<()> {
+    let staged = dir.join(format!(
+        "{SECRET}.tmp-{}-{}",
+        std::process::id(),
+        ulid::encode(clock::now_millis(), ulid::fresh_random())
+    ));
+    let written = create_private_file(&staged)
+        .and_then(|mut file| file.write_all(&ulid::random_bytes(SECRET_BYTES)));
+    let linked = written.and_then(|()| match fs::hard_link(&staged, target) {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
+        _ => Ok(()),
+    });
+    let _ = fs::remove_file(&staged);
+    linked
+}
+
+pub fn workspace_secret(workspace: &Path) -> io::Result<[u8; 32]> {
+    let dir = data_dir(workspace)?;
+    make_dirs(&dir)?;
+    let target = dir.join(SECRET);
+    if !target.exists() {
+        publish_secret(&dir, &target)?;
+    }
+    <[u8; SECRET_BYTES]>::try_from(fs::read(&target)?).map_err(|bytes| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "the workspace secret is {} bytes, not {SECRET_BYTES}",
+                bytes.len()
+            ),
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event_store::record::{event, started};
+
+    const A: &str = "01J2KBENCH0000000000000001";
+    const B: &str = "01J2KBENCH0000000000000002";
+    const C: &str = "01J2KBENCH0000000000000003";
+    const D: &str = "01J2KBENCH0000000000000004";
+
+    fn found(id: &str, value: Value) -> Record {
+        Record {
+            id: id.to_string(),
+            segment: "s".to_string(),
+            value,
+        }
+    }
+
+    fn normalized(name: &str, turn: Option<&str>, extra: Value) -> Value {
+        let mut value =
+            json!({"v": 1, "harness": "claude-code", "event": name, "session": "s1", "at": "t"});
+        if let Some(turn) = turn {
+            value["turn"] = json!(turn);
+        }
+        for (key, entry) in extra.as_object().into_iter().flatten() {
+            value[key] = entry.clone();
+        }
+        value
+    }
+
+    #[test]
+    fn edited_paths_join_the_prompt_event_of_their_turn() {
+        let root = Path::new("/w");
+        let records = [
+            found(
+                A,
+                event(
+                    A,
+                    normalized("prompt", Some("t1"), json!({"prompt": "one"})),
+                ),
+            ),
+            found(
+                B,
+                event(
+                    B,
+                    normalized("prompt", Some("t2"), json!({"prompt": "two"})),
+                ),
+            ),
+            found(
+                C,
+                event(
+                    C,
+                    normalized(
+                        "post-tool",
+                        Some("t1"),
+                        json!({"tool": {"name": "Write", "paths": ["/w/src/a.ts", "/elsewhere/b"]}}),
+                    ),
+                ),
+            ),
+            found(
+                D,
+                event(
+                    D,
+                    normalized(
+                        "post-tool",
+                        Some("t2"),
+                        json!({"tool": {"name": "Read", "paths": ["x"]}}),
+                    ),
+                ),
+            ),
+            found(D, started(D, "claude-code", "stop", "t", "1")),
+        ];
+        let journal = journal(&records, root);
+        assert_eq!(
+            journal.events[0].event.edited_paths,
+            ["src/a.ts", "/elsewhere/b"]
+        );
+        assert!(journal.events[1].event.edited_paths.is_empty());
+    }
+
+    #[test]
+    fn a_reminder_continuation_is_not_a_prompt_event() {
+        let continuation = normalized(
+            "prompt",
+            None,
+            json!({"prompt": format!("{REMINDER_MARKER} name the events")}),
+        );
+        assert!(prompt_event(A, &continuation).is_none());
+        assert!(prompt_event(A, &normalized("subagent-start", None, json!({}))).is_none());
+        assert!(prompt_event(A, &normalized("prompt", None, json!({}))).is_some());
+    }
+}
