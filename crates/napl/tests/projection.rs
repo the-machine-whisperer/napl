@@ -100,6 +100,7 @@ fn the_napl_crates_installed_lib_equals_its_derivation() {
             "commandset".to_string(),
             "hook".to_string(),
             "init".to_string(),
+            "interop".to_string(),
             "mcp".to_string(),
             "merge".to_string(),
             "query".to_string(),

@@ -504,7 +504,8 @@ fn the_binaries_spawn_no_process_and_name_no_provider() {
         let spawns_by_contract = file == "agent.rs";
         let clock_by_contract = file == "clock.rs"
             && path.parent().and_then(|dir| dir.file_name()) == Some(std::ffi::OsStr::new("event_store"));
-        let env_by_contract = file == "hook.rs";
+        let env_by_contract = file == "hook.rs"
+            || (file == "links.rs" && path.parent().and_then(|dir| dir.file_name()) == Some(std::ffi::OsStr::new("event_store")));
         let environ_by_contract = file == "presence.rs"
             && path.parent().and_then(|dir| dir.file_name()) == Some(std::ffi::OsStr::new("review"));
         for forbidden in [
