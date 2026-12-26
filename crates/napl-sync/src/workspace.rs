@@ -1,0 +1,187 @@
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+
+use napl_store::store_hash::canonical_json;
+use serde_json::{json, Value};
+
+use crate::config::normalize_server;
+use crate::outcome::{integrity, io_error, prerequisite, Result};
+
+pub const REMOTE_FILE: &str = "remote.json";
+pub const SYNC_STATE_FILE: &str = "sync-state.json";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Workspace {
+    pub root: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub server: String,
+    pub project: String,
+}
+
+pub fn find_workspace(cwd: &Path, explicit: Option<&str>) -> Result<Workspace> {
+    let found = match explicit {
+        Some(given) => Some(cwd.join(given)).filter(|dir| dir.join(".napl").is_dir()),
+        None => cwd
+            .ancestors()
+            .find(|dir| dir.join(".napl").is_dir())
+            .map(Path::to_path_buf),
+    };
+    found.map(|root| Workspace { root }).ok_or_else(|| {
+        let at = explicit.map_or_else(|| cwd.to_path_buf(), |given| cwd.join(given));
+        prerequisite(
+            "workspace",
+            format!("no .napl directory at {}", at.display()),
+        )
+    })
+}
+
+pub fn valid_project(project: &str) -> bool {
+    !project.is_empty()
+        && project.len() <= 128
+        && project != "."
+        && project != ".."
+        && project
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+pub fn valid_branch(branch: &str) -> bool {
+    !branch.is_empty()
+        && branch.len() <= 200
+        && !branch.contains("..")
+        && !branch.ends_with('/')
+        && branch
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'))
+}
+
+fn git_dir(from: &Path) -> Result<PathBuf> {
+    for dir in from.ancestors() {
+        let dot = dir.join(".git");
+        if dot.is_dir() {
+            return Ok(dot);
+        }
+        if dot.is_file() {
+            let text = fs::read_to_string(&dot).map_err(|error| io_error(&dot, &error))?;
+            let target = text.trim().strip_prefix("gitdir:").ok_or_else(|| {
+                prerequisite("git", format!("{} is not a gitdir file", dot.display()))
+            })?;
+            return Ok(dir.join(target.trim()));
+        }
+    }
+    Err(prerequisite(
+        "git",
+        "the workspace is not inside a git checkout",
+    ))
+}
+
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("file");
+    let staging = path.with_file_name(format!("{name}.{}.tmp", std::process::id()));
+    fs::File::create(&staging)
+        .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
+        .and_then(|()| fs::rename(&staging, path))
+        .map_err(|error| io_error(path, &error))
+}
+
+impl Workspace {
+    pub fn napl(&self) -> PathBuf {
+        self.root.join(".napl")
+    }
+
+    pub fn store(&self) -> PathBuf {
+        self.napl().join("store")
+    }
+
+    pub fn branch(&self) -> Result<String> {
+        let path = git_dir(&self.root)?.join("HEAD");
+        let text = fs::read_to_string(&path).map_err(|error| io_error(&path, &error))?;
+        let branch = text
+            .trim()
+            .strip_prefix("ref: refs/heads/")
+            .ok_or_else(|| {
+                prerequisite("branch", "HEAD is detached; check out a branch to sync")
+            })?;
+        if !valid_branch(branch) {
+            return Err(prerequisite(
+                "branch-name",
+                format!("the hosted service cannot name the branch `{branch}`"),
+            ));
+        }
+        Ok(branch.to_string())
+    }
+
+    pub fn link(&self) -> Result<Link> {
+        let path = self.napl().join(REMOTE_FILE);
+        let bytes = fs::read(&path).map_err(|_| {
+            prerequisite(
+                "link",
+                "the workspace is not linked; run napl-sync link --project <id>",
+            )
+        })?;
+        let value: Value = serde_json::from_slice(&bytes)
+            .map_err(|error| integrity(format!("{} is not JSON: {error}", path.display())))?;
+        if value["v"] != 1 {
+            return Err(integrity(format!("{} is not version 1", path.display())));
+        }
+        let (Some(server), Some(project)) = (value["server"].as_str(), value["project"].as_str())
+        else {
+            return Err(integrity(format!(
+                "{} names no server and project",
+                path.display()
+            )));
+        };
+        if !valid_project(project) {
+            return Err(integrity(format!(
+                "{} names an invalid project",
+                path.display()
+            )));
+        }
+        Ok(Link {
+            server: normalize_server(server)?,
+            project: project.to_string(),
+        })
+    }
+
+    pub fn write_link(&self, link: &Link) -> Result<()> {
+        let body = json!({"v": 1, "server": link.server, "project": link.project});
+        write_atomic(&self.napl().join(REMOTE_FILE), &canonical_json(&body))?;
+        self.ignore_local_state()
+    }
+
+    fn ignore_local_state(&self) -> Result<()> {
+        let path = self.napl().join(".gitignore");
+        let current = fs::read_to_string(&path).unwrap_or_default();
+        if current.lines().any(|line| line.trim() == SYNC_STATE_FILE) {
+            return Ok(());
+        }
+        let separator = if current.is_empty() || current.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        write_atomic(
+            &path,
+            format!("{current}{separator}{SYNC_STATE_FILE}\n").as_bytes(),
+        )
+    }
+
+    pub fn write_sync_state(
+        &self,
+        branch: &str,
+        local: Option<&str>,
+        remote: Option<&str>,
+        relation: &str,
+    ) -> Result<()> {
+        self.ignore_local_state()?;
+        let body = json!({"v": 1, "branch": branch, "local": local, "remote": remote, "relation": relation});
+        write_atomic(&self.napl().join(SYNC_STATE_FILE), &canonical_json(&body))
+    }
+}

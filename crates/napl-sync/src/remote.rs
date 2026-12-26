@@ -1,0 +1,179 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use hyper::Method;
+use serde_json::{json, Value};
+
+use crate::auth::Session;
+use crate::http::{json_payload, Answer, Payload};
+use crate::objects::Object;
+use crate::outcome::{unavailable, Failure, Result, EXIT_REFUSED, EXIT_RESOURCE_LIMIT};
+
+pub const MAX_NAMES: usize = 10_000;
+
+pub struct Remote<'a> {
+    pub session: &'a Session<'a>,
+    pub project: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CasOutcome {
+    Moved,
+    Conflict { current: Option<String> },
+}
+
+pub fn missing_body(names: &[String]) -> Payload {
+    json_payload(json!({"v": 1, "names": names}).to_string().into_bytes())
+}
+
+pub fn cas_body(
+    expected: Option<&str>,
+    next: Option<&str>,
+    closure: &[String],
+    promised: &[String],
+    decisions: &[String],
+    reason: &str,
+) -> Payload {
+    let mut body = json!({
+        "v": 1,
+        "expected": expected,
+        "next": next,
+        "closure": closure,
+        "reason": reason,
+    });
+    if !promised.is_empty() {
+        body["promised"] = json!(promised);
+    }
+    if !decisions.is_empty() {
+        body["decisions"] = json!(decisions);
+    }
+    json_payload(body.to_string().into_bytes())
+}
+
+fn json_of(answer: &Answer) -> Result<Value> {
+    serde_json::from_slice(&answer.body)
+        .map_err(|_| unavailable("the server answered something that is not JSON"))
+}
+
+fn refused(answer: &Answer) -> Failure {
+    let body = json_of(answer).unwrap_or(Value::Null);
+    let server_outcome = body["outcome"].as_str().unwrap_or("unknown");
+    let detail = body["detail"]
+        .as_str()
+        .unwrap_or("the server refused the request");
+    let (outcome, exit_code) = if answer.status == 413 {
+        ("resource-limit", EXIT_RESOURCE_LIMIT)
+    } else {
+        ("refused", EXIT_REFUSED)
+    };
+    let mut failure = Failure::new(outcome, exit_code, detail)
+        .with("serverOutcome", json!(server_outcome))
+        .with("status", json!(answer.status));
+    for key in ["names", "missing", "policy"] {
+        if let Some(value) = body.get(key) {
+            failure = failure.with(key, value.clone());
+        }
+    }
+    failure
+}
+
+fn text_of(value: &Value, key: &str) -> Option<String> {
+    value[key].as_str().map(str::to_string)
+}
+
+impl Remote<'_> {
+    fn path(&self, rest: &str) -> String {
+        format!("/v1/p/{}/{rest}", self.project)
+    }
+
+    fn get(&self, rest: &str) -> Result<Value> {
+        let answer = self.session.send(Method::GET, &self.path(rest), None)?;
+        if answer.status != 200 {
+            return Err(refused(&answer));
+        }
+        json_of(&answer)
+    }
+
+    pub fn refs(&self) -> Result<BTreeMap<String, String>> {
+        let body = self.get("refs")?;
+        let entries = body["refs"]
+            .as_array()
+            .ok_or_else(|| unavailable("the ref list has no `refs`"))?;
+        Ok(entries
+            .iter()
+            .filter_map(|entry| Some((text_of(entry, "ref")?, text_of(entry, "value")?)))
+            .collect())
+    }
+
+    pub fn get_ref(&self, name: &str) -> Result<Option<String>> {
+        Ok(text_of(&self.get(&format!("refs/{name}"))?, "value"))
+    }
+
+    pub fn missing(&self, names: &[String]) -> Result<BTreeSet<String>> {
+        let mut missing = BTreeSet::new();
+        for chunk in names.chunks(MAX_NAMES) {
+            let payload = missing_body(chunk);
+            let answer =
+                self.session
+                    .send(Method::POST, &self.path("objects:missing"), Some(&payload))?;
+            if answer.status != 200 {
+                return Err(refused(&answer));
+            }
+            let body = json_of(&answer)?;
+            let listed = body["missing"]
+                .as_array()
+                .ok_or_else(|| unavailable("the answer has no `missing`"))?;
+            missing.extend(
+                listed
+                    .iter()
+                    .filter_map(|name| name.as_str().map(str::to_string)),
+            );
+        }
+        Ok(missing)
+    }
+
+    pub fn put(&self, object: &Object) -> Result<()> {
+        let payload = Payload {
+            content_type: "application/octet-stream",
+            bytes: object.envelope.clone(),
+        };
+        let path = self.path(&format!("objects/{}", object.name));
+        let answer = self.session.send(Method::PUT, &path, Some(&payload))?;
+        match answer.status {
+            200 | 201 => Ok(()),
+            _ => Err(refused(&answer)
+                .with("object", json!(object.name))
+                .with("kind", json!(object.kind))),
+        }
+    }
+
+    pub fn fetch(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        let answer =
+            self.session
+                .send(Method::GET, &self.path(&format!("objects/{name}")), None)?;
+        match answer.status {
+            200 => Ok(Some(answer.body)),
+            404 if json_of(&answer).is_ok_and(|body| body["outcome"] == "object-absent") => {
+                Ok(None)
+            }
+            _ => Err(refused(&answer)),
+        }
+    }
+
+    pub fn cas(&self, name: &str, payload: &Payload) -> Result<CasOutcome> {
+        let path = self.path(&format!("refs/{name}:cas"));
+        let answer = self.session.send(Method::POST, &path, Some(payload))?;
+        match answer.status {
+            200 => Ok(CasOutcome::Moved),
+            409 => {
+                let body = json_of(&answer)?;
+                if body["outcome"] != "cas-conflict" {
+                    return Err(refused(&answer));
+                }
+                Ok(CasOutcome::Conflict {
+                    current: text_of(&body, "current"),
+                })
+            }
+            _ => Err(refused(&answer)),
+        }
+    }
+}
