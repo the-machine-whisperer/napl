@@ -21,6 +21,8 @@ use crate::porcelain::{
 };
 
 /// Only `--workspace`: the command reads the workspace and nothing else.
+const STATUS_PREVIEW_CHARS: usize = 120;
+
 const WORKSPACE_ONLY: &[FlagSpec] = &[WORKSPACE_FLAG];
 
 const ADD_FLAGS: &[FlagSpec] = &[
@@ -456,7 +458,29 @@ fn run_status(cwd: &Path, args: &[String]) -> Result<CliResult> {
     if let Some(module) = flag(args, "--module")? {
         return ok(&module_plan(&workspace, &target, &module)?);
     }
-    ok(&status(&workspace, &target)?)
+    let mut report = status(&workspace, &target)?;
+    add_capture_state(&workspace, &mut report);
+    ok(&report)
+}
+
+fn add_capture_state(workspace: &Path, report: &mut Value) {
+    let open = crate::event_store::links::undispositioned(workspace).unwrap_or_default();
+    if !open.is_empty() {
+        report["undispositioned"] = open
+            .iter()
+            .map(|event| {
+                json!({
+                    "promptEventId": event.id,
+                    "preview": crate::digest::inline(&event.prompt, STATUS_PREVIEW_CHARS),
+                    "at": event.at,
+                })
+            })
+            .collect();
+    }
+    let gaps = crate::event_store::links::capture_gaps(workspace).unwrap_or_default();
+    if !gaps.is_empty() {
+        report["captureGaps"] = Value::Array(gaps);
+    }
 }
 
 fn run_log(cwd: &Path, args: &[String]) -> Result<CliResult> {

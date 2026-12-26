@@ -17,8 +17,9 @@ approves, lands, syncs or captures prompts.
 Use the public API of the napl module and of the napl-store crate: the
 workspace discovery, the prompt reader `parse_source`, the canonical
 JSON writer, the command table types, `store_blocks::segment`,
-`store_diff::diff_prompt` and `hash::content_hash`. Do not reimplement
-their types or logic.
+`store_diff::diff_prompt` and `hash::content_hash`, and of the modules
+that own the event store's links, the proposals, the drift report, the
+module kinds and the digest. Do not reimplement their types or logic.
 
 ## Registration
 
@@ -36,11 +37,21 @@ answers with an `io-error` refusal. It reads one JSON-RPC 2.0 message
 per line and writes each reply as one line of canonical JSON on
 standard output, flushing after each, and writes nothing else there.
 
-- `initialize` answers with the requested protocol revision when it is
-  supported and with the newest supported one otherwise. The only
-  supported revision is `2025-11-25`. The reply declares the tools
-  capability without list-change notifications, names the server and
-  carries short instructions for the agent.
+The server speaks two revisions, `2026-07-28` and `2025-11-25`, and picks
+per request. A request whose `_meta` names a protocol version other than
+`2025-11-25` under `io.modelcontextprotocol/protocolVersion` is stateless
+`2026-07-28`: any version but `2026-07-28` answers -32022 with the
+supported and requested versions, and a request without
+`io.modelcontextprotocol/clientCapabilities` answers -32602. Its methods
+are `server/discover`, `tools/list` and `tools/call`; each result carries
+`resultType` `complete` and the server identity in `_meta`, and the first
+two carry `ttlMs` and `cacheScope`. Every other request follows the
+`2025-11-25` rules below, and `server/discover` without `_meta` answers
+-32602.
+
+- `initialize` answers `2025-11-25`, the only handshake revision,
+  declaring the tools capability without list-change notifications, naming
+  the server and carrying short instructions for the agent.
 - `notifications/initialized` marks the session initialized; no
   notification is ever answered.
 - `ping` answers an empty object; `tools/list` answers the two tool
@@ -70,8 +81,8 @@ It takes `{scope?: {modules?, paths?}, depth?: 'digest' | 'full'}` and
 refuses any other key with `usage`. It lists every discovered module,
 or only the named ones (an unknown name refuses with
 `reference-unresolvable`), or only those whose cover holds one of the
-given paths. Each module carries its name, kind `generated` (the only
-kind the toolchain has today), its prompt path, `base` (the SHA-256 of
+given paths. Each module carries its name, its kind (`generated`,
+`anchored` or `spec`), its prompt path, `base` (the SHA-256 of
 the prompt file's bytes) and its sections in document order, each with
 anchor, title, heading level and sentence count. With depth `full` every
 section also lists its sentences, each with its id, its durable
@@ -80,14 +91,21 @@ the section), its whitespace-collapsed text and its first and last line.
 
 The state also carries `head` (the store's HEAD file, or null),
 `branch` (read from `.git/HEAD` as a file, or null) and
-`openProposals`, one entry per drafted proposal with its id, module,
-rationale as summary and a status: `open` while the module still hashes
-to the proposal's base, `applied` when it hashes to the proposal's
-result, `stale` otherwise. `undispositioned`, `drift` and `captureGaps`
-are not computed by this server: they are empty lists and null
-counts, and `notComputed` names them so no reader mistakes them for
-measurements. A prompt that does not parse refuses with
-`prompt-invalid`; an unreadable workspace with `io-error`.
+`openProposals`. They come from the proposals module, those `proposed`,
+`approved-unrealized` or in `conflict`, with id, module, summary, status
+and prompt event ids. When that module lists nothing, the drafted
+proposals of the draft area are listed instead, with status `open` while
+the module still hashes to the proposal's base, `applied` when it hashes to
+the proposal's result and `stale` otherwise.
+
+`undispositioned` lists the newest 50 prompt events with no disposition,
+as `{promptEventId, preview, at, editedPaths}`; `captureGaps` lists the
+newest 50 capture gaps; `omitted` counts what was left out and is present
+only then. `drift` counts the findings of the drift report at levels `d0`
+and `d1`, null when the report cannot be made, and `d2Open` is null
+because this server records no judged verdicts. A prompt that does not
+parse refuses with `prompt-invalid`; an unreadable workspace or event
+store with `io-error`.
 
 ## napl_propose
 
@@ -97,22 +115,29 @@ and answers `{outcome, proposalId?, refusal?, policy}`. Policy mode is
 always `review`; `needsApproval` is true only for a drafted proposal,
 whose hint tells the agent to stop and that a person approves it.
 
-- A key outside that list, a missing or empty `promptEventIds`, or a
-  disposition outside `amended`, `no-spec-change`, `transient`,
-  `deferred` and `abandoned` refuses with `usage`.
+- A key outside that list, a `promptEventIds` that is missing or not a
+  list of non-empty strings, or a disposition outside `amended`,
+  `no-spec-change`, `transient`, `deferred` and `abandoned` refuses with
+  `usage`.
+- Every id must be a captured prompt event of the workspace. An unknown id,
+  or an empty list while prompt events exist, refuses with
+  `reference-unresolvable` naming the newest open events so the agent can
+  retry. Where no prompt event was ever captured, because no hooks are
+  installed, an empty list is accepted and records a `no-hook-events`
+  capture gap; any id is unknown there.
 - Any disposition but `amended` must carry none of `module`, `ops`,
-  `attribution`, `resolves` and `fromWorkingTree`, else `usage`. It
-  appends one disposition record to the draft area and answers
-  `recorded`.
+  `attribution`, `resolves` and `fromWorkingTree`, else `usage`. It writes
+  one disposition per id to the event store, appends one record to the
+  draft area's log and answers `recorded`.
 - `amended` needs `module` and `ops`, else `usage`. `fromWorkingTree:
   true` refuses with `usage`: this server drafts from ops only. An
   unknown module, or a `resolves` naming no drafted proposal, refuses
   with `reference-unresolvable`.
 - Otherwise the engine amends the module's prompt file as it stands. A
   refusal answers `invalid` and writes nothing. A success writes the
-  proposal to the draft area, appends a disposition record naming it,
-  and answers `proposed` with the proposal id. The module file is
-  never edited.
+  proposal to the draft area, records a disposition naming it in the event
+  store for every id and in the draft area's log, and answers `proposed`
+  with the proposal id. The module file is never edited.
 
 The proposal object holds `v: 1`, `base`, `module`, `modulePath`, the
 ops as sent, `canonical` (the changed blocks), the validated

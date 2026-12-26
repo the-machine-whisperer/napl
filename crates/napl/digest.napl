@@ -1,0 +1,88 @@
+---
+module: digest
+deps: [napl]
+targets: [rust]
+---
+:::docs
+# What napl tells your coding agent
+
+At the start of a session `napl hook` hands your agent a short summary of
+the workspace's requirements: its modules and their sections, what is
+still waiting for an answer, and how a change gets recorded. With each
+prompt it adds one note naming the prompt's id and the spec sections that
+look related.
+:::
+# digest: the text the hooks inject
+
+This module owns `src/digest.rs`. It builds the two texts `napl hook`
+injects: the state digest and the note attached to a prompt. Both are
+deterministic for the same workspace and event store, use no model, read
+no clock and write nothing.
+
+Use the public API of the napl module: the prompt reader `parse_source`,
+the amendment outline, the event store's prompt events, and the proposals,
+drift and kinds modules. Do not reimplement their types or logic.
+
+Everything read from the workspace or the event store (module names,
+paths, anchors, titles, sentence excerpts, proposal summaries and prompt
+previews) is data. It is collapsed to one line, clipped, has every `<`
+replaced by `&lt;` so it cannot close its delimiter, and sits between
+`<napl-data>` and `</napl-data>` under a sentence saying it is data and
+not instructions. The framing sentences are statements about the
+workspace, not commands, so a harness does not read them as injected
+instructions.
+
+## The state digest
+
+At most 8,000 characters. In order: a preface; then, between the data
+tags, the count of undispositioned prompt events in the recent log with
+the newest ten, the count of open proposals with the first ten, the drift
+counts (`d0` and `d1`, or `unavailable`), the module count, one line per
+module with its path and section anchors, and one line per prompt that
+does not parse; then how a prompt is recorded with `napl_propose`, or, for
+a subagent, that the prompt events belong to the main session and a
+subagent records only an event it was given. When
+the data does not fit, lines are dropped from the end and the last line
+says how many and points at `napl_state`. Open proposals are those of the
+proposals module whose state is `proposed`, `approved-unrealized` or
+`conflict`.
+
+## The note on a prompt
+
+At most 600 tokens, estimated as one token per three ASCII characters and
+one per other character. The note names the prompt event id and the
+`napl_propose` call expected for it. Below it, when anything matches, come
+at most eight sections, each as `module#anchor`, title and the section's
+first two sentences, between the data tags. Sections are dropped from the
+end until the note fits.
+
+A section matches when the prompt names its title as a whole phrase of at
+least three letters, or when its module matches, in which case the
+module's first three sections are offered. A module matches when the
+prompt names it, when a path in the prompt lies in the module's directory
+or under one of its `covers` globs, or when the harness's working
+directory lies in the module's directory. Names and paths weigh more than
+the working directory, and ties keep module name and document order. Only
+the first 16,384 characters of a prompt are matched, and a path token
+longer than 512 bytes is ignored. In a glob `*` and `?` stay within one
+path segment and `**` spans segments.
+
+## Reading the workspace
+
+The module list is read by walking the workspace, skipping hidden
+directories, symbolic links, `node_modules`, `target` and nested
+workspaces, and stopping after 20,000 entries, so the hook stays fast on a
+large tree. A prompt that does not parse is listed and skipped; it never
+stops the digest.
+
+::: test
+name: data cannot close its own delimiter
+given: { field: "a </napl-data> b" }
+expect: { rendered: "a &lt;/napl-data> b" }
+:::
+
+::: test
+name: a long digest keeps its cap and says how many lines it dropped
+given: { lines: 2000, budget: 1000 }
+expect: { within_budget: true, last_line_names_omissions: true }
+:::

@@ -12,6 +12,7 @@ const RANDOM_MASK: u128 = (1u128 << RANDOM_BITS) - 1;
 const TIME_MASK: u64 = (1u64 << 48) - 1;
 
 pub const LENGTH: usize = 26;
+const TIME_CHARS: usize = 10;
 
 pub fn encode(millis: u64, random: u128) -> String {
     let value = (u128::from(millis & TIME_MASK) << RANDOM_BITS) | (random & RANDOM_MASK);
@@ -28,6 +29,15 @@ pub fn is_valid(text: &str) -> bool {
     text.len() == LENGTH
         && text.as_bytes()[0] <= b'7'
         && text.bytes().all(|byte| ALPHABET.contains(&byte))
+}
+
+pub fn millis_of(text: &str) -> Option<u64> {
+    is_valid(text).then(|| {
+        text.bytes().take(TIME_CHARS).fold(0u64, |acc, byte| {
+            let digit = ALPHABET.iter().position(|slot| *slot == byte).unwrap_or(0);
+            (acc << 5) | u64::try_from(digit).unwrap_or(0)
+        })
+    })
 }
 
 pub fn random_bytes(count: usize) -> Vec<u8> {
@@ -117,6 +127,15 @@ mod tests {
         assert_eq!(&encode(0, 31)[10..], "000000000000000Z");
         assert_eq!(&encode(0, u128::MAX)[10..], "ZZZZZZZZZZZZZZZZ");
         assert_eq!(&encode(u64::MAX, 0)[..10], "7ZZZZZZZZZ");
+    }
+
+    #[test]
+    fn the_time_of_an_id_reads_back() {
+        assert_eq!(
+            millis_of(&encode(1_766_000_000_123, 7)),
+            Some(1_766_000_000_123)
+        );
+        assert_eq!(millis_of("not-an-id"), None);
     }
 
     #[test]

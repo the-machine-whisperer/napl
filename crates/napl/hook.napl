@@ -10,9 +10,12 @@ targets: [rust]
 catch up with the work.
 
 A harness such as Claude Code or Codex runs `napl hook <harness> <event>`
-at each step of a session and pipes its payload in. The hook appends one
-small record to a private log on your machine and exits. It never asks
-you anything, never blocks the harness, and never reaches the network.
+at each step of a session and pipes its payload in. The hook appends a
+small record to a private log on your machine. At the start of a session
+it tells the agent what the requirements are, with each prompt it gives
+the agent the prompt's id, and before the agent stops it reminds it once
+about a prompt it never recorded. It never asks you anything and never
+reaches the network.
 :::
 # hook: the capture verb and the local prompt event store
 
@@ -47,12 +50,12 @@ second. A harness outside `claude-code`, `codex`, `cursor`, `copilot` and
 `generic` is recorded as `generic`. A missing event is recorded as
 `unknown`.
 
-The verb always allows. Its standard output is empty in every case, so
-no harness reads a decision, an injected context or a block from it, and
-its exit code is 0 in every case, including every failure below. A
-failure to capture is one line on standard error beginning `napl hook: `
-and nothing else. Panics are caught and silenced, so an internal error
-is the same single line and the same exit code 0.
+The exit code is 0 in every case, including every failure below, and
+standard output is empty unless a response below says otherwise. A failure
+to capture is one line on standard error beginning `napl hook: ` and
+nothing else. Panics are caught and silenced, so an internal error is the
+same single line and the same exit code 0. A failure while building a
+response allows, and records a `hook-response-failed` gap.
 
 The order of work is fixed. The verb resolves the store location and
 creates this invocation's segment, then appends a `started` record before
@@ -67,10 +70,53 @@ That record is the normalized event when the payload is a JSON object.
 Otherwise it is a `gap` record, never silence: `malformed-payload` when
 the bytes are not JSON, `payload-not-object` when they are JSON of
 another shape, and `payload-too-large` when the cap was exceeded. The
-hook takes no lock, reads no index and no workspace secret, and makes no
-decision from anything it finds in the store, so a held lock, a corrupt
-index, a missing secret and a torn segment of another writer cannot slow
-it or stop it.
+hook takes no lock and reads no index and no workspace secret, so a held
+lock, a corrupt index, a missing secret and a torn segment of another
+writer cannot stop it. Segments are read only to build a response.
+
+## Responses
+
+A response is made only when the working directory is inside a workspace
+that holds a `.napl` directory and the payload was recorded as an event.
+There are three outcomes: allow (no output), inject a text, and block.
+Text comes from the digest module, which keeps everything read from the
+workspace delimited as data.
+
+- `session-start` and `subagent-start` inject the state digest.
+- `prompt` injects one note naming this prompt's event id and how to
+  dispose of it, with the matching spec sections.
+- `stop` blocks when a prompt event of this turn has no disposition.
+
+Each harness renders in its own documented shape. Claude Code and Codex
+inject `hookSpecificOutput.additionalContext` with the event's name and
+block with `{"decision":"block","reason":...}`. Cursor injects
+`additional_context` at `session-start` only, and blocks with
+`followup_message`. Copilot injects `additionalContext` at `session-start`
+and `subagent-start` only, and blocks with the decision form. Neither can
+add context to a prompt. `generic` only ever allows.
+
+## The stop reminder
+
+The events of a turn are the session's prompt events recorded since the
+session's previous `stop`, so a prompt queued or interrupted before a
+stop is still named. An event is pending when it has no disposition and no
+earlier reminder named it. Stop blocks at most once per turn, names at most
+the twenty newest pending ids, and records a `reminder` record before it
+blocks; when that record cannot be written it allows. It allows whenever
+`stop_hook_active` is true, when `loop_count` is above zero, and for a
+Cursor stop whose status is not `completed`. So it never loops, whatever
+the harness sends.
+
+A block reason becomes a prompt in some harnesses. A `prompt` whose text
+starts with `napl stop reminder:` is that continuation: it gets no note and
+is not a prompt event.
+
+## Version skew
+
+Before responding, the hook asks the requires module whether the installed
+napl is inside the workspace's pin. Outside it, or with an unreadable pin,
+the hook still records the event, allows, and records a `version-skew` gap
+on `session-start` and `prompt`.
 
 The hook makes every record durable before it returns: the writer calls
 `fdatasync` on the segment file once per appended record, that is once per
@@ -93,7 +139,8 @@ hook captures nothing and reports it.
 
 The workspace directory is `napl/workspaces/<workspace-id>` under the data
 home. The workspace id is the first 16 lowercase hex digits of the SHA-256
-of the workspace root path. The root is the nearest ancestor of the working
+of the canonical workspace root path, so every reader and writer of one
+workspace finds the same store. The root is the nearest ancestor of the working
 directory that contains a `.napl` directory, or the working directory
 itself when none does. The same project always maps to the same
 directory, and two checkouts of one repository map to two.
@@ -121,8 +168,10 @@ It is table driven from a table built at compile time.
 
 Every record carries `v: 1`, a `kind` and a ULID `id`. The kinds are
 `started` (harness, event, time and writer), `event` (the normalized hook
-event), `gap` (a reason and a detail) and `disposition` (the id of the
-event it answers, an outcome and an optional proposal link).
+event), `gap` (a reason and a detail), `disposition` (the id of the event
+it answers, an outcome, an optional proposal link and an optional reason)
+and `reminder` (the session, the turn and the event ids a stop reminder
+named).
 
 ## Identifiers and time
 
@@ -185,6 +234,37 @@ order, the record count, the order digest and the gaps. The index is
 derived and rebuildable: the same segments always produce the same bytes.
 The lock is released when the rebuild ends, whatever its outcome.
 
+## Links between prompts and proposals
+
+`src/event_store/links.rs` is the one reader and writer of the link between
+a prompt and what became of it. A prompt event is a recorded `prompt`, or a
+`subagent-start` that carries delegation text, and its id is the id of its
+event record. A `post-tool` event of an editing tool adds its paths to the
+prompt event of the same session and turn, or of the matching subagent, as
+`editedPaths` relative to the workspace when they are inside it.
+
+`lookup` answers whether ids are all captured prompt events, which are
+unknown, or that nothing was ever captured here. `dispose` writes one
+disposition per id into a fresh segment, so a disposition is always newer
+than its event. `undispositioned` lists the prompt events with no
+disposition. `capture_gaps` lists the reader's gaps, among them
+`hook-incomplete` for a `started` record with no event, and the `gap`
+records. `record_gap` writes one. `workspace_secret` creates
+`workspace.key` by writing a staged file and linking it into place, so no
+reader sees a partial key. `data_dir` is the workspace directory above.
+
+## Retention
+
+Prompt events are kept for 90 days. The indexer's `sweep` removes, oldest
+first and at most 4,096 per call, segments whose name and every record are
+older than that and whose writer is gone. `session-start` runs it.
+
+## Status
+
+`napl status` adds two top-level members, each omitted when empty:
+`undispositioned`, a list of `{promptEventId, preview, at}`, and
+`captureGaps`, the list above. A plain workspace's output is unchanged.
+
 ## Normalizing a payload
 
 `src/event_store/normalize.rs` maps a harness payload onto the normalized
@@ -205,7 +285,10 @@ and `target_file` and the lists under `paths` and `files`, taken from
 `tool_input`, `toolArgs` and the `tool` object, each path once, in order.
 The agent id is `agent_id` or `subagent_id`, its type `agent_type`,
 `subagent_type` or `agentName`, and the parent `parent_conversation_id` or
-`parent`. A prompt that is not a string is dropped.
+`parent`. A `subagent-start` with no `prompt` takes its `task` as the
+prompt. An `apply_patch` call lists the files its patch headers name, and a
+payload with `edits` and `file_path` but no tool name is an `edit` of that
+file. A prompt that is not a string is dropped.
 
 ## Tests
 
@@ -215,9 +298,27 @@ time and one writer process that appends dispositions, and asserts that no
 record is lost, duplicated or torn.
 
 ::: test
-name: the hook allows and prints nothing in every case
+name: the hook allows with exit 0 in every case and prints nothing outside a napl workspace
 given: { payloads: [valid, empty, truncated_json, json_array, one_mebibyte_prompt], data_home: [writable, absent, a_file, read_only] }
-expect: { exit_code: 0, stdout_bytes: 0 }
+expect: { exit_code: 0, blocking_output: none }
+:::
+
+::: test
+name: an injected event id disposed through mcp lets the turn stop
+given: { run: [session_start, prompt, post_tool, napl_propose_with_the_injected_id, stop] }
+expect: { stop_output: none, status: { undispositioned: absent } }
+:::
+
+::: test
+name: an undisposed prompt blocks the stop once and status lists it
+given: { run: [prompt, stop, stop_with_stop_hook_active, stop] }
+expect: { blocks: [true, false, false], status_undispositioned: 1 }
+:::
+
+::: test
+name: every harness blocks in its own shape and never reminds twice
+given: { harnesses: [cursor, copilot, codex] }
+expect: { cursor: followup_message, copilot: decision_block, codex: decision_block, second_stop: none }
 :::
 
 ::: test
