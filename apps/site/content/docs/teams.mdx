@@ -1,0 +1,182 @@
+---
+title: Teams
+description: The policy file, git hooks, the CI checks, and merging two branches that both changed the requirements.
+---
+
+Start with the plain fact: **the default policy enforces nothing for a team.**
+
+- Each author may approve their own proposals.
+- A person can edit a `.napl` file and `napl add` and `napl commit` it with no proposal and
+  no approval.
+- Git hooks are optional and installed per clone.
+- Nothing runs in CI until you add it.
+- The name on a decision is whatever the machine claims.
+
+What follows is how to change that. Only a required check on your forge holds against
+someone who does not want to follow the rules.
+
+## The policy file
+
+`.napl/policy.json` is optional. These are the defaults:
+
+```json
+{
+  "v": 1,
+  "mode": "review",
+  "review": {"minApprovals": 1, "approvers": ["author"], "viaPr": false},
+  "autoGuards": {"maxChangedSentences": 10, "forbidKinds": ["spec"], "forbidRemove": true},
+  "commitGate": "undispositioned",
+  "drift": {"ci": "warn"},
+  "ci": {"pendingProposals": {"proposed": "fail", "approvedUnrealized": "warn"}},
+  "excerpts": "rationale",
+  "rawSync": false
+}
+```
+
+Write only the fields you change. To require two named people:
+
+```json title=".napl/policy.json"
+{
+  "v": 1,
+  "review": {
+    "minApprovals": 2,
+    "approvers": ["principal:alice@example.com", "principal:bob@example.com"]
+  }
+}
+```
+
+| Field                 | Values                                                                                                   |
+| --------------------- | -------------------------------------------------------------------------------------------------------- |
+| `mode`                | `review`, or `auto`: a new proposal that passes `autoGuards` is approved by the policy itself.           |
+| `review.minApprovals` | 1 to 10 distinct principals.                                                                             |
+| `review.approvers`    | `author` (any local principal), `principal:<id>`, or `role:<role>`, which matches nobody on your machine. |
+| `commitGate`          | `undispositioned` makes the git pre-commit hook refuse while a prompt is unrecorded, or `off`.           |
+| `drift.ci`            | `warn` or `block`.                                                                                       |
+| `ci.pendingProposals` | `warn` or `fail`, for proposals in the branch still `proposed` or `approvedUnrealized`.                  |
+| `excerpts`            | `none` keeps the reason for a change out of the committed proposal.                                      |
+
+`review.viaPr` and `rawSync` are accepted and change nothing on your machine. An unknown
+field is an error, exit code 36, never ignored.
+
+A change to the policy is itself decided by the policy it replaces, in `napl review`. Writing
+`mode: auto` into the file changes nothing until that decision is recorded.
+
+A second approver pulls the branch that carries the first approval and runs `napl review`.
+
+## Git hooks
+
+```bash
+napl init --git-hooks
+```
+
+`pre-commit` refuses a commit when:
+
+- the policy file changed and the decision for it is not recorded,
+- a prompt event has no disposition (with `commitGate` at `undispositioned`),
+- or the commit references store objects that are not staged.
+
+`git commit --no-verify` still works, and napl records a
+[`gate-bypassed` gap](/docs/troubleshooting#gate-bypassed) when it does.
+
+napl never overwrites a hook. With `core.hooksPath`, husky, lefthook or pre-commit in the
+repository it writes nothing and prints the snippet to add. Take the hooks out with
+`napl init --git-hooks --remove`.
+
+## CI checks
+
+The action under `action/` in the napl repository runs the checks in your own CI, with no
+hosted service:
+
+| Check               | What it does                                                                                               |
+| ------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `napl intent diff`  | One pull request comment with the requirement changes.                                                     |
+| `napl spec sync`    | Fails when a sentence was added or removed without a proposal the base branch's policy finds approved.     |
+| `napl drift`        | Warns.                                                                                                     |
+| `update-branch`     | Repairs open pull requests whose spec head conflicts after the base branch moved.                          |
+| `land`              | Verifies the merged store on the base branch.                                                              |
+
+There is no napl release to download, so build it in the job and leave the action's
+`napl-version` and `napl-sha256` inputs empty. Pin both to one commit you have read:
+
+```yaml
+steps:
+  - uses: actions/checkout@<sha>
+    with:
+      ref: ${{ github.event.pull_request.head.sha }}
+      fetch-depth: 0
+      persist-credentials: false
+  - run: cargo install --locked --git https://github.com/conciv-dev/napl --rev <sha> napl
+  - uses: conciv-dev/napl/action@<sha>
+    with:
+      mode: spec-sync
+```
+
+Start from `action/example-workflow.yml`, which has all five jobs, and then:
+
+1. Store a GitHub App installation token, or a fine-grained token with `contents: write` on
+   this repository only, as the secret `NAPL_PUSH_TOKEN`. Only `update-branch` uses it. A
+   push made with the default `GITHUB_TOKEN` starts no workflow, so required checks would
+   never run on the repair commit. Without the secret the job comments the local steps
+   instead. Rotate it as you would any write credential.
+2. Make `napl spec sync` a required check, if approvals must block merging.
+3. Protect `.github/` with a `CODEOWNERS` rule. A pull request can change the workflow it
+   runs under.
+4. Turn off rebase merging in the repository settings. Merge commits and squash merges keep
+   the repaired spec head; a rebase merge can conflict on it again.
+
+You can run a check by hand. `<base>` is the content of `.napl/store/HEAD` at the merge base:
+
+```bash
+napl ci spec-sync --base <base> --base-policy-absent
+napl ci intent-diff --base <base> --markdown
+```
+
+A hand-edited requirement shows up like this:
+
+```json
+{"findings": [{
+  "code": "transition-undecided",
+  "level": "fail",
+  "module": "checkout",
+  "reason": "no decision satisfying the base policy covers these sentences",
+  "added": ["No discount takes an order below one cent."],
+  "removed": ["No discount takes an order below zero."]
+}]}
+```
+
+Removing a whole module records no decision, so it only warns. A repository whose base
+branch has no store yet is warned, not blocked.
+
+## Merging
+
+When two branches both changed the requirements, git stops on `.napl/store/HEAD`, which is
+marked binary so it never gets conflict markers. napl joins the two:
+
+```bash
+napl merge --repair-head --theirs "$(git show MERGE_HEAD:.napl/store/HEAD)"
+git add .napl/store
+git commit
+```
+
+During a rebase or a cherry-pick, name `REBASE_HEAD` or `CHERRY_PICK_HEAD` in place of
+`MERGE_HEAD`. napl never merges inside git and never runs git.
+
+Edits to different sentences merge. When both sides changed the same sentence, napl writes
+nothing, exits 30 and shows all three texts:
+
+```json
+{"outcome": "merge-conflict", "exitCode": 30, "conflicts": [{
+  "module": "billing",
+  "detail": "the same sentence changed differently on both sides",
+  "base": "An invoice is due in 30 days.\n",
+  "ours": "An invoice is due in 60 days.\n",
+  "theirs": "An invoice is due in 14 days.\n"
+}]}
+```
+
+Agree on the wording, give your branch that sentence, land it, and merge again. To see a
+merge before doing it, `napl merge <ours> <theirs>` previews two snapshots and writes
+nothing.
+
+A merge or squash button on a forge runs no napl code. A second pull request that changed the
+spec has to be brought up to date first, by the `update-branch` job or by the steps above.

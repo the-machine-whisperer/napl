@@ -1,0 +1,150 @@
+---
+title: Troubleshooting
+description: Start with napl doctor. Then look up the capture gap or refusal by its name.
+---
+
+```bash
+napl doctor
+```
+
+It checks the install, the version pin, each harness's hooks, MCP entry and instructions, the
+git hooks, the store, the event log and who you are recorded as. Every failed check names its
+fix, and the command exits 1 when one fails.
+
+| Check id                                    | Looks at                                                              |
+| ------------------------------------------- | --------------------------------------------------------------------- |
+| `workspace`                                 | There is a `.napl` directory here.                                    |
+| `install`                                   | A `napl` on `PATH`, and whether it is the one running.                |
+| `pin`                                       | `.napl/requires.json` accepts this napl, and the store is current.    |
+| `hooks:<harness>`                           | All eight events registered and hooks not disabled.                   |
+| `mcp:<harness>`, `instructions:<harness>`   | The server entry and the instructions file.                           |
+| `trust:codex`                               | A reminder: napl cannot read Codex's trust state.                     |
+| `plugin:claude-code`                        | A warning when the plugin and the project hooks are both active.      |
+| `git-hooks`                                 | napl's two hooks, or the hook manager that owns them.                 |
+| `store`                                     | `napl fsck`.                                                          |
+| `events`                                    | The event log is writable, and capture gaps counted by reason.        |
+| `principal`                                 | Who a decision here is recorded as.                                   |
+
+To report a problem, write a bundle and attach it yourself. It holds versions, check results,
+the policy, counts and gaps, and never a prompt, session id or transcript path:
+
+```bash
+napl doctor --bundle napl-report.json
+```
+
+## Capture gaps
+
+A gap is napl saying it missed something, or that a gate was passed. `napl status` lists them
+under `captureGaps`, `napl doctor` counts them. Nothing clears one by hand; it ages out with
+the 90 day retention of the event log.
+
+### Hooks missing or untrusted
+
+No gap is recorded if no hook ever runs, so look for silence: `napl doctor` says
+`no prompt events yet` after you have sent prompts. Run `napl init --agent <name>` again. In
+Claude Code, check that hooks are not disabled. In Codex, run `/hooks` and trust them. In
+Cursor and Copilot, reload and trust the folder.
+
+### no-hook-events
+
+The MCP server answered tool calls and no hook event arrived while it ran. Same fix as above.
+
+### hook-incomplete
+
+A hook started and never finished, usually because the harness killed it at its 10 second
+timeout. That prompt may be missing. Check the load and disk of the machine.
+
+### hook-response-failed
+
+The event was recorded but napl could not build its reply, so the agent got no note. It
+never blocks the agent. Run `napl doctor`.
+
+### malformed-payload
+
+The harness sent the hook something that was not JSON. Check the harness version and that the
+hook command is the one `napl init` wrote.
+
+### payload-not-object
+
+As above: valid JSON, wrong shape.
+
+### payload-too-large
+
+A hook payload was over 8 MiB, typically a very large pasted prompt. It was not captured.
+
+### version-skew
+
+The installed `napl` is outside the range in `.napl/requires.json`, or the store needs
+[migrating](/docs/migrating). The prompt was still recorded. Writes to the store are refused
+until you fix it.
+
+### gate-bypassed
+
+A commit went past the pre-commit gate, usually with `--no-verify`. The detail names the
+gate. Run `napl review`, or record the open prompts, and commit what is missing.
+
+### unattributed-change
+
+A covered file changed during an agent session and no prompt lists it. A hand edit or a shell
+command does this too. Check that the change is described by the module.
+
+### torn-tail
+
+A record in the event log was cut off, for example by a power loss. That one record is lost.
+
+### corrupt-record
+
+A record failed its checksum and was skipped.
+
+### empty-segment
+
+A log file was created and never written to.
+
+### unreadable-segment
+
+A log file could not be read. Check the permissions of the data directory, see
+[What stays on your machine](/docs/data-flow#what-stays-on-your-machine).
+
+### A harness with less support
+
+Cursor and Copilot give the agent no note per prompt, so prompts are more often left
+unrecorded. See [what each harness cannot do](/docs/agents#how-much-each-one-can-do). A
+client with no hooks at all records nothing.
+
+## The stop reminder, and undispositioned prompts
+
+Before a turn ends with a prompt the agent has not recorded, the hook blocks once and asks it
+to. It never asks twice. A prompt still unrecorded stays listed under `undispositioned` in
+`napl status`. Ask your agent to record the open prompts, or use the MCP prompt
+`napl-reconcile`.
+
+## Refusals
+
+| Outcome                  | Exit | What to do                                                                                                           |
+| ------------------------ | ---- | -------------------------------------------------------------------------------------------------------------------- |
+| `unsupported-version`    | 24   | Run [`napl migrate`](/docs/migrating), or update napl. The message may suggest an npm command; build from source instead. |
+| `review-refused`         | 37   | The `reason` says why, see [why an agent cannot approve](/docs/approving#why-an-agent-cannot-approve). `presence-unverifiable` means no `/proc`: [approval needs Linux](/docs/approving#where-approval-works). |
+| `policy-invalid`         | 36   | The `field` in the error names the mistake.                                                                          |
+| `proposal-mismatch`      | 20   | The prompt differs from what was approved. Restore the approved sentences, and propose the rest.                     |
+| `merge-conflict`         | 30   | See [Merging](/docs/teams#merging).                                                                                  |
+
+### Approval sent the proposal back
+
+The proposal returns to `proposed` with a reason naming a claim: the lines it claimed were
+rewritten after the agent drafted it, or a shared proposal met a different version of the
+file. Reject it and ask the agent to propose the sentence again against the current lines.
+
+### A commit was refused
+
+`add` and `commit` answer with the reason and the next step in the same JSON. Nothing on disk
+changes when they refuse.
+
+### The store looks wrong
+
+```bash
+napl fsck
+napl recover
+```
+
+`fsck` checks every object against its name. `recover` finishes a write that a crash
+interrupted. Never edit `.napl/` by hand.

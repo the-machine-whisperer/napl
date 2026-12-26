@@ -3,8 +3,9 @@ title: Quickstart
 description: Install the binary, write one prompt, land verified code through the guarded door, and read the attribution back.
 ---
 
-This page takes you from nothing to committed, attributed code. It should take a few
-minutes; the only prerequisite is the one `napl` binary on your `PATH`.
+This page takes you from nothing to committed, attributed code, with a `generated` module.
+The only prerequisite is the one `napl` binary on your `PATH`. If you have code already,
+read [your first session](/docs/first-session) instead.
 
 <Callout>
   napl never writes your code for you and never calls a model behind your back. You (or
@@ -19,12 +20,17 @@ minutes; the only prerequisite is the one `napl` binary on your `PATH`.
 
 ### Install
 
+Build it from source, the only way to install it today:
+
 ```bash
-npm i -g napl-lang
+git clone https://github.com/conciv-dev/napl
+cd napl
+cargo install --locked --path crates/napl
 ```
 
 One native binary. Every answer it gives is a single JSON object with a stable exit
-code, so your shell, your editor, and your agent all read it the same way.
+code, so your shell, your editor, and your agent all read it the same way. See
+[Install from source](/docs/install) for platforms and updates.
 
 </Step>
 
@@ -36,11 +42,12 @@ code, so your shell, your editor, and your agent all read it the same way.
 napl init
 ```
 
-Creates the `.napl/` records directory with an empty store and touches nothing else you
-own. The payload teaches the first mile: a complete minimal prompt and the exact command
-sequence from writing it through `commit`. Inside a git repository it also writes the
-`.gitattributes` lines that keep store files quiet in diffs, and agent entry files
-(`napl-agents.md`, `CLAUDE.md`, `AGENTS.md`) where none exist.
+Creates the `.napl/` records directory with an empty store and the version pin
+`.napl/requires.json`. The payload teaches the first mile: a complete minimal prompt and the
+exact command sequence from writing it through `commit`. Inside a git repository it also
+writes the `.gitattributes` lines that keep store files quiet in diffs, and agent entry
+files (`napl-agents.md`, `CLAUDE.md`, `AGENTS.md`) where none exist. To have your agent
+record what you ask it, run [`napl init --agent`](/docs/agents).
 
 </Step>
 

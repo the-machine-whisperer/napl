@@ -1,0 +1,62 @@
+---
+title: Install from source
+description: Building from source is the only way to install napl today. Which platforms work, how to update, and how to take it out again.
+---
+
+This is the first step of everything else in these docs. It puts one binary, `napl`, on your
+`PATH`.
+
+Building from source is the only supported install today. Do not install napl from a package
+registry, a release download or an extension marketplace: nothing there is what these pages
+describe.
+
+## What you need
+
+- Git.
+- A stable Rust toolchain with `cargo`.
+- Linux for the whole loop. On macOS, capture, specs, drift and commits work, but
+  `napl review` and the editor approval refuse, so no proposal can be approved there. See
+  [Approving a proposal](/docs/approving#where-approval-works). Windows has not been tried
+  and these pages make no claim about it.
+
+## Build and install
+
+```bash
+git clone https://github.com/conciv-dev/napl
+cd napl
+cargo install --locked --path crates/napl
+```
+
+`cargo` puts the binary in `~/.cargo/bin`. It must be on the `PATH` your coding agent sees,
+because the hooks run `napl` by name.
+
+Without keeping a checkout, the same build in one command:
+
+```bash
+cargo install --locked --git https://github.com/conciv-dev/napl napl
+```
+
+Check it:
+
+```bash
+napl --help
+```
+
+On a terminal that prints the command list. Piped, it prints JSON, as every napl command
+does.
+
+## Update and remove
+
+Update a checkout and build over the old binary:
+
+```bash
+git pull
+cargo install --locked --force --path crates/napl
+```
+
+Remove the binary with `cargo uninstall napl`. That leaves your project files alone. To take
+a harness setup out of a project, run `napl init --agent <name> --remove` first, see
+[Setting up your agent](/docs/agents#removing-a-setup).
+
+Next: [Set up your agent](/docs/agents), or walk the [Quickstart](/docs/quickstart) with no
+agent at all.
