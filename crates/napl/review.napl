@@ -1,24 +1,26 @@
 ---
 module: review
-deps: [napl, mcp, proposals]
+deps: [napl, mcp, proposals, verdicts]
 targets: [rust]
 ---
 # review: the review surface and policy reader
 
 This module owns the directory `src/review/`, the local half of C-05:
-`napl review`, which a person uses to decide open proposals and policy
-changes, `napl spec-sync`, which checks a branch against the policy of
-its base commit, `napl precommit`, which refuses a commit that would go
-past a gate, and `napl postcommit`, which records that one did. It is not
-the frozen I-07 or I-10 interface. What an approval writes and how a
-proposal lands belong to the proposals module.
+`napl review`, which a person uses to decide open proposals, policy
+changes and the direction of drift verdicts, the two approval surfaces
+that are not a terminal, `napl spec-sync`, which checks a branch against
+the policy of its base commit, `napl precommit`, which refuses a commit
+that would go past a gate, and `napl postcommit`, which records that one
+did. It is not the frozen I-07 or I-10 interface. What an approval
+writes and how a proposal lands belong to the proposals module.
 
 Use the public API of the napl module, of the napl-store crate and of the
 proposals module: the workspace discovery and the `--workspace`
 resolution, the command table types, the canonical JSON writer, the
 contract version, `hash::content_hash`, the amendment engine of `mcp`,
-the event store's clock and links, and the proposal records, states and
-landing. Do not reimplement their types or logic.
+the event store's clock and links, the proposal records, states and
+landing, and the standing verdicts of the `verdicts` module. Do not
+reimplement their types or logic.
 
 ## Registration
 
@@ -98,7 +100,8 @@ presence checks, reads the working-tree policy (advisory, I-10 section
 2) and goes through what is open, in order: each proposal that is in
 `conflict`, or is `proposed` and lacks this principal's approval, sorted
 by id, then the policy file when its content is not the content last
-approved. Each proposal is read again when its turn comes, because the
+approved, then each drift verdict that awaits a direction, sorted by
+sentence. Each proposal is read again when its turn comes, because the
 approval before it may have moved the module.
 
 For a proposal it writes to standard error the module, the rationale, the
@@ -111,7 +114,13 @@ replaced or dropped first, so nothing an agent wrote drives the terminal.
 It then asks `approve (y), reject (n), edit (e) or skip (s)?` and reads
 one line from standard input: `y` or `yes` approves, `n` or `no` rejects,
 `e` or `edit` edits, anything else skips, and the end of input skips the
-rest. A policy item offers no edit. A proposal in conflict cannot be
+rest. A policy item offers no edit. A verdict item shows the judge's
+verdict, the judge, the sentence, the evidence and the claimed lines, and
+asks `update the spec (u), update the code (c), accept the divergence (a)
+or skip (s)?`; the person's answer is recorded as a direction decision,
+and napl says neither which side is wrong nor which answer to give. A
+verdict replaced since it was shown is reported and left for the next
+review. When the verdicts cannot be read the review says so and goes on. A proposal in conflict cannot be
 approved and is asked about again. An edit asks for a replacement for each
 sentence the ops carry, an empty line keeping it, sends the changed ops
 through the amendment engine against the same base, and shows the result
@@ -140,8 +149,10 @@ stops the review with its failure and writes nothing.
 A decision is the I-07 object `{v: 1, subject: {kind, id}, outcome,
 principal, surface, at, durationMs?}`. The subject is the name of the
 proposal object, or, for the policy, the SHA-256 of the policy file's
-text or `absent` when the file was deleted. The outcome is `approved`,
-`rejected` or `edited`, the surface `tty` or `auto-policy`. `at` is the
+text or `absent` when the file was deleted, or, for a direction, the
+name of the verdict object. The outcome is `approved`, `rejected` or
+`edited`, or `update-spec`, `update-code` or `accept-divergence` for a
+verdict, and the surface `tty`, `elicitation`, `ide` or `auto-policy`. `at` is the
 wall clock and `durationMs` runs from the moment the item was shown; both
 come from the event store's clock, are recorded and never read back to
 decide anything. An approval is a `decision` object in the store; a
@@ -158,6 +169,33 @@ line, never from the new file. When enough approvals are recorded the new
 text takes the first line. Writing the record and the objects it names holds
 the publication lock the napl module describes. `mode: auto` lands nothing until the file that
 says it is the one in force.
+
+## The surfaces without a terminal
+
+`surfaces::decide(workspace, proposal, approve, surface)` records a
+person's approval or rejection of one proposal made on a surface that is
+not a terminal, `elicitation` or `ide`, with that surface on the
+decision, and lands an approval as `napl review` does. It runs every
+presence check of `napl review` that applies: the environment must be
+readable and no harness marker or harness ancestor may be present, on
+both surfaces, and for `elicitation` the project must register no
+elicitation hook. Only the terminal check does not apply. A refusal is an
+error whose detail starts `review-refused` and names the reason. A policy
+that does not parse, a proposal that waits for no decision from this
+principal and a surface it does not know refuse the same way. A proposal
+in conflict can only be rejected.
+
+`surfaces::offer(workspace, id)` builds what a person is shown: the
+module, the rationale, the linked prompts and the sentences removed and
+added, with control and text-reordering characters replaced, and a
+fingerprint of the proposal as shown. A decision made against an offer
+whose proposal or module changed since is refused. A proposal too long
+to show whole is offered to no one on these surfaces.
+
+A harness that launches the server is a harness ancestor and sets its
+markers, so inside Claude Code, Codex or another listed harness these
+surfaces refuse, and approval is `napl review` in the person's own
+terminal. That is the intended outcome, not a gap to loosen.
 
 ## napl spec-sync
 

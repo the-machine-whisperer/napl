@@ -1,0 +1,180 @@
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use crate::event_store::clock;
+use crate::review::surfaces::{self, Offer, ELICITATION};
+use crate::review::Probe;
+
+pub const REQUEST_KEY: &str = "approval";
+const APPROVE: &str = "approve";
+const REJECT: &str = "reject";
+const LATER: &str = "later";
+
+const WAITS: &str = "no decision was made in your client; it waits for a person in napl review";
+const REJECTED_HINT: &str =
+    "the person rejected it in your client; do not send the same amendment again";
+const APPROVED_HINT: &str = "a person approved it in your client and the prose is in the module; write the code, then land both with napl add and napl commit";
+const LANDED_HINT: &str = "a person approved it in your client and it landed";
+const SUPERSEDED_HINT: &str = "nothing waits: the committed module already says this";
+const MORE_HINT: &str =
+    "one approval is recorded and the policy needs more; the proposal still waits";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    pub call: Value,
+    pub asked: String,
+    pub proposal: String,
+    pub shown: String,
+    pub since: u64,
+    pub answer: Value,
+}
+
+impl Waiting {
+    pub fn new(call: Value, asked: String, answer: Value, offer: &Offer) -> Self {
+        Waiting {
+            call,
+            asked,
+            proposal: answer["proposalId"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            shown: offer.shown.clone(),
+            since: clock::now_millis(),
+            answer,
+        }
+    }
+}
+
+pub fn elicits(capabilities: Option<&Value>) -> bool {
+    capabilities
+        .and_then(|capabilities| capabilities.get("elicitation"))
+        .and_then(Value::as_object)
+        .is_some_and(|modes| modes.is_empty() || modes.contains_key("form"))
+}
+
+fn hint(answer: &mut Value, text: &str) {
+    let before = answer["policy"]["approveHint"].as_str().unwrap_or_default();
+    let joined = if before.is_empty() {
+        text.to_string()
+    } else {
+        format!("{before}; {text}")
+    };
+    answer["policy"]["approveHint"] = json!(joined);
+}
+
+pub fn offered(workspace: &Path, probe: Probe, answer: &mut Value) -> Option<Offer> {
+    let waits = answer["outcome"] == "proposed" && answer["policy"]["needsApproval"] == true;
+    let id = answer["proposalId"].as_str().filter(|_| waits)?.to_string();
+    if let Some((reason, _)) = surfaces::bars(ELICITATION, probe) {
+        hint(
+            answer,
+            &format!("approval inside your client is refused here ({reason}): a person approves it in napl review, in their own terminal"),
+        );
+        return None;
+    }
+    match surfaces::offer(workspace, &id) {
+        Ok(offer) => offer,
+        Err(err) => {
+            hint(
+                answer,
+                &format!(
+                    "it cannot be offered in your client ({}); a person approves it in napl review",
+                    err.detail
+                ),
+            );
+            None
+        }
+    }
+}
+
+pub fn request(offer: &Offer) -> Value {
+    json!({
+        "method": "elicitation/create",
+        "params": {
+            "mode": "form",
+            "message": offer.message,
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "decision": {"type": "string", "title": "Decision", "enum": [LATER, REJECT, APPROVE]},
+                },
+                "required": ["decision"],
+            },
+        },
+    })
+}
+
+fn chosen(response: Option<&Value>) -> Option<bool> {
+    let response = response?;
+    if response["action"] != "accept" {
+        return None;
+    }
+    match response["content"]["decision"].as_str()? {
+        APPROVE => Some(true),
+        REJECT => Some(false),
+        _ => None,
+    }
+}
+
+fn approved(answer: &mut Value, entry: &Value) {
+    let (outcome, needs_approval, text) = if entry["satisfied"] != true {
+        ("proposed", true, MORE_HINT.to_string())
+    } else if entry.get("landed").is_some() {
+        ("landed", false, LANDED_HINT.to_string())
+    } else if entry.get("superseded").is_some() {
+        ("proposed", false, SUPERSEDED_HINT.to_string())
+    } else if let Some(reason) = entry["unrealized"].as_str() {
+        (
+            "proposed",
+            false,
+            format!("it is approved and nothing was written: {reason}"),
+        )
+    } else {
+        ("proposed", false, APPROVED_HINT.to_string())
+    };
+    answer["outcome"] = json!(outcome);
+    answer["policy"]["needsApproval"] = json!(needs_approval);
+    answer["policy"]["approveHint"] = json!(text);
+    for member in ["agentsBlockRefused", "provenanceRefused"] {
+        if let Some(detail) = entry.get(member) {
+            answer[member] = detail.clone();
+        }
+    }
+}
+
+pub fn settled(
+    workspace: &Path,
+    probe: Probe,
+    waiting: Waiting,
+    response: Option<&Value>,
+) -> Value {
+    let mut answer = waiting.answer;
+    let Some(approve) = chosen(response) else {
+        answer["policy"]["approveHint"] = json!(WAITS);
+        return answer;
+    };
+    let decided = surfaces::decide_shown(
+        workspace,
+        &waiting.proposal,
+        Some(&waiting.shown),
+        approve,
+        ELICITATION,
+        probe,
+        Some(clock::now_millis().saturating_sub(waiting.since)),
+    );
+    match decided {
+        Ok(entry) if approve => approved(&mut answer, &entry),
+        Ok(_) => {
+            answer["policy"]["needsApproval"] = json!(false);
+            answer["policy"]["approveHint"] = json!(REJECTED_HINT);
+        }
+        Err(err) => {
+            answer["policy"]["approveHint"] = json!(format!(
+                "the decision was not recorded: {}; it waits for a person in napl review",
+                err.detail
+            ));
+        }
+    }
+    answer
+}

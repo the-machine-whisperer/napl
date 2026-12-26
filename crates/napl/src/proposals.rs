@@ -806,6 +806,7 @@ fn open_roots(store: &Store) -> Vec<String> {
         .flat_map(|(_, names)| names)
         .collect();
     roots.extend(crate::review::policy_objects(store));
+    roots.extend(crate::verdicts::roots(store));
     roots
 }
 
@@ -839,7 +840,12 @@ pub fn loose_recorded_objects(store: &Store, loose: &BTreeSet<String>) -> BTreeS
 
 pub fn record_findings(store: &Store) -> Vec<Value> {
     let mut findings: Vec<Value> = Vec::new();
-    for dir in [REF_DIR, PROVENANCE_DIR] {
+    for dir in [
+        REF_DIR,
+        PROVENANCE_DIR,
+        crate::verdicts::VERDICT_DIR,
+        crate::verdicts::ANSWER_DIR,
+    ] {
         for (file, names) in record_files(&store.root.join(dir)) {
             let missing = closure(store, names, &|_| true)
                 .into_iter()

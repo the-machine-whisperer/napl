@@ -31,6 +31,8 @@ pub enum ObjectKind {
     Proposal,
     Decision,
     Provenance,
+    Verdict,
+    VerdictDetail,
 }
 
 impl ObjectKind {
@@ -51,6 +53,8 @@ impl ObjectKind {
             ObjectKind::Proposal => "proposal",
             ObjectKind::Decision => "decision",
             ObjectKind::Provenance => "provenance",
+            ObjectKind::Verdict => "verdict",
+            ObjectKind::VerdictDetail => "verdict-detail",
         }
     }
 
@@ -71,6 +75,8 @@ impl ObjectKind {
             "proposal" => Some(ObjectKind::Proposal),
             "decision" => Some(ObjectKind::Decision),
             "provenance" => Some(ObjectKind::Provenance),
+            "verdict" => Some(ObjectKind::Verdict),
+            "verdict-detail" => Some(ObjectKind::VerdictDetail),
             _ => None,
         }
     }

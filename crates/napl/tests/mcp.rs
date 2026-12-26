@@ -140,7 +140,7 @@ fn result_text(proposal: &Value) -> String {
 }
 
 #[test]
-fn initialize_negotiates_the_revision_and_lists_both_tools_with_schemas() {
+fn initialize_negotiates_the_revision_and_lists_the_tools_with_schemas() {
     let (_dir, root) = workspace("mcp-init");
     let mut session = session(&root);
     let reply = request(
@@ -171,12 +171,23 @@ fn initialize_negotiates_the_revision_and_lists_both_tools_with_schemas() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["napl_state", "napl_propose"]);
+    assert_eq!(
+        names,
+        [
+            "napl_state",
+            "napl_context",
+            "napl_propose",
+            "napl_check",
+            "napl_drift_bundle",
+            "napl_drift_verdict",
+            "napl_note_decision",
+        ]
+    );
     for tool in tools {
         assert_eq!(tool["inputSchema"]["type"], "object");
         assert_eq!(tool["outputSchema"]["type"], "object");
     }
-    let codes = &tools[1]["outputSchema"]["properties"]["refusal"]["properties"]["code"]["enum"];
+    let codes = &tools[2]["outputSchema"]["properties"]["refusal"]["properties"]["code"]["enum"];
     assert_eq!(codes, &json!(REFUSAL_CODES));
     assert_eq!(tool_definitions(), listed["result"]["tools"]);
 }
@@ -234,7 +245,7 @@ fn napl_state_lists_modules_sections_and_full_sentence_ids() {
         .as_str()
         .unwrap()
         .starts_with("pricing#shipping/"));
-    assert_eq!(full["drift"], json!({"d0": 0, "d1": 0, "d2Open": null}));
+    assert_eq!(full["drift"], json!({"d0": 0, "d1": 0, "d2Open": 0}));
     let open: Vec<&str> = full["undispositioned"]
         .as_array()
         .unwrap()

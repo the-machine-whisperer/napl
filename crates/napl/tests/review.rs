@@ -197,7 +197,26 @@ fn the_mcp_tools_still_offer_no_way_to_decide() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, vec!["napl_state", "napl_propose"]);
+    assert_eq!(
+        names,
+        vec![
+            "napl_state",
+            "napl_context",
+            "napl_propose",
+            "napl_check",
+            "napl_drift_bundle",
+            "napl_drift_verdict",
+            "napl_note_decision",
+        ]
+    );
+    for name in &names {
+        assert!(
+            !["approve", "reject", "direct", "resolve"]
+                .iter()
+                .any(|verb| name.contains(verb)),
+            "{name} reads as a deciding tool"
+        );
+    }
 }
 
 #[test]
