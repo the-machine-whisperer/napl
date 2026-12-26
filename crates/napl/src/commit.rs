@@ -1,10 +1,10 @@
 //! `napl commit`: the one guarded write path.
 //!
 //! The shape of this file is the contract's pipeline, in order: ingest, verify,
-//! extract, derive, stage — all outside any lock — and then one bounded critical
-//! section that rechecks the footprint and swaps the pointer and the directory.
-//! Nothing inside the lock hashes content, and the number of steps it applies is
-//! fixed before it is taken.
+//! extract, derive, all outside any lock; then publication under the lock that
+//! keeps sweeps off it, and inside that one bounded critical section that
+//! rechecks the footprint and swaps the pointer and the directory. The number of
+//! steps that section applies is fixed before it is taken.
 //!
 //! Every decision it makes is the pure compiler's. This file supplies bytes and
 //! performs writes.
@@ -211,6 +211,7 @@ fn run(
         prompt_object,
     )?;
 
+    let publication = disk::hold_publication(&store)?;
     publish_all(&store, &derived.objects, &derived.transition_id)?;
     if let Some(src) = sources.iter().find(|s| s.module == receipt.module) {
         disk::publish(
@@ -233,6 +234,7 @@ fn run(
 
     let mut payload =
         install(&store, workspace, &target, &root, &receipt, &sources, &candidate, &derived)?;
+    drop(publication);
 
     crate::porcelain::repack_if_loose(&store)?.record(&mut payload);
     landing::land(workspace, linked.as_ref(), &mut payload);
@@ -471,6 +473,7 @@ fn run_docs(workspace: &Path, record: &Path, published: &mut Published) -> Resul
             &crate::objects::transition_json(&transition),
         ),
     ];
+    let publication = disk::hold_publication(&store)?;
     publish_all(&store, &objects, &transition_id)?;
     published.blobs = true;
     published.provenance = true;
@@ -485,6 +488,7 @@ fn run_docs(workspace: &Path, record: &Path, published: &mut Published) -> Resul
         &object,
         &prompt_path,
     )?;
+    drop(publication);
     crate::porcelain::repack_if_loose(&store)?.record(&mut payload);
     Ok(payload)
 }
@@ -607,8 +611,14 @@ fn json_pending(kind: napl_store::store_hash::ObjectKind, value: &Value) -> Pend
 ///
 /// The disposition is `napl-store`'s: a marker whose snapshot is HEAD or an
 /// ancestor of HEAD rolls forward; a marker ahead of HEAD is a commit that never
-/// landed and is collected. Neither branch consults liveness or wall time.
+/// landed and is collected. Neither branch consults liveness or wall time. The
+/// markers are read under the publication lock, so a marker whose writer is
+/// still installing is never judged and nothing it names is swept meanwhile.
 pub fn recover(store: &Store) -> Result<Vec<String>> {
+    if disk::marker_snapshots(store)?.is_empty() {
+        return Ok(Vec::new());
+    }
+    let _publication = disk::hold_publication(store)?;
     let head = store.head()?;
     let mut applied: Vec<String> = Vec::new();
     for snapshot in disk::marker_snapshots(store)? {

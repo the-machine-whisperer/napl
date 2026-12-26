@@ -31,6 +31,12 @@ pub trait ObjectSource {
     fn note_indexes(&self) -> Result<Vec<NoteIndex>> {
         Ok(Vec::new())
     }
+
+    /// Every object a commit marker names. They are roots too: until recovery
+    /// has dropped the marker it may still have to install them.
+    fn marker_roots(&self) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
 }
 
 /// The notes attached to one transition.

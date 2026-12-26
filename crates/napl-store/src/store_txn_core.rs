@@ -95,6 +95,22 @@ pub struct CommitMarker {
     pub steps: Vec<InstallStep>,
 }
 
+/// Every object a commit marker names: the snapshot it commits, the transition
+/// that owns it, and the content each write step installs. Until recovery has
+/// dropped the marker, none of them is garbage.
+pub fn marker_references(marker: &CommitMarker) -> Vec<String> {
+    let installed = marker.steps.iter().filter_map(|step| match step {
+        InstallStep::WriteFile { hash, .. } | InstallStep::WriteView { hash, .. } => {
+            Some(hash.clone())
+        }
+        InstallStep::SetMode { .. } | InstallStep::DeleteFile { .. } => None,
+    });
+    [marker.snapshot.clone(), marker.owner.clone()]
+        .into_iter()
+        .chain(installed)
+        .collect()
+}
+
 /// What recovery does with a commit marker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MarkerDisposition {

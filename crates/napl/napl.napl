@@ -1212,9 +1212,9 @@ transaction over what add staged. Pipeline: verify the staged record
 (recompute sliceHash, inputKey, baseStateKey at the recorded bases,
 reject mismatches, enforce evidence bounds); extract and record the
 surface; derive the complete transition (three-part footprint, member-set
-delta, shared projections recomputed from the merged head); stage all
-materialization outside any lock; then one bounded critical section under
-the pointer lock performing only the footprint recheck and the pointer
+delta, shared projections recomputed from the merged head); publish all
+materialization under the publication lock and no other; then one bounded
+critical section under the pointer lock performing only the footprint recheck and the pointer
 and directory swaps, bounded by the transition's file count, never
 hashing content inside the lock.
 
@@ -1254,7 +1254,18 @@ and the transition it is attached to, is a root of `gc` and of every
 repack, whatever HEAD names, so no commit, removal, repack, sweep or
 HEAD move loses one. The index is replaced atomically, and its names are
 read token by token, so an index a merge left conflict markers in still
-keeps the notes of both sides.
+keeps the notes of both sides. Concurrent `notes add` calls each keep
+their note: adding one holds the publication lock, waiting its turn for
+it, from before the transition is checked until the index is replaced.
+An index can name a note the store does not hold, as a sweep once left
+it. `fsck` then lists, beside its findings and under `repairs`, each such
+index with the command that repairs it (`napl gc --apply`), the names
+that will be dropped and the names that stay. `gc` lists the same under
+`noteRepairs`, and `gc --apply` performs it: it rewrites that index
+alone without the dropped names, or removes an index left naming
+nothing. What to sweep is decided before the repair, so the repair
+sweeps nothing in the same run, and a dropped note's text is never
+invented. A healthy report carries neither key.
 
 ::: test
 name: "a note survives later commits, gc apply and a head that moves back"
@@ -1266,6 +1277,18 @@ expect: { note_counts_kept: true, note_text_readable: true, fsck_findings: 0 }
 name: fsck reports a note whose object is missing
 given: { workspace: fixture_one_module, note_index: names_an_absent_object }
 expect: { findings: [missing_object], exit_nonzero: true }
+:::
+
+::: test
+name: concurrent notes add calls drop no note
+given: { workspace: fixture_one_module, concurrent_note_adds: 16 }
+expect: { notes_listed: 16, fsck_findings: 0 }
+:::
+
+::: test
+name: notes a sweep once lost are reported with the repair gc apply performs
+given: { workspace: fixture_two_modules, note_objects: deleted, then: [fsck, gc_apply] }
+expect: { repairs_name_command: true, surviving_notes_kept: true, head_unchanged: true, fsck_findings: 0 }
 :::
 
 ::: test
@@ -1778,9 +1801,9 @@ log file or session lines are absent prices `unavailable` and says
 which; a model the pricing table does not name prices unknown; nothing
 is ever silently zero and nothing is aggregated at record time. The
 same receipt set, log bytes, and pricing table produce byte-identical
-reports. `napl gc` stages sweeps outside locks, swaps pointers
-inside the bounded section, never blocks writers, never deletes anything
-reachable from a named head. `napl gc --apply` also repacks, and packs
+reports. `napl gc` without `--apply` only reads and takes no lock.
+`napl gc` never deletes anything reachable from a named head, an attached
+note or a commit marker. `napl gc --apply` also repacks, and packs
 are incremental while `gc` is geometric. The repack folds the reachable
 loose objects that no pack holds into one new pack beside its index
 under `objects/pack/` through the store's repack operation, named by its
@@ -1793,15 +1816,42 @@ reports both steps without writing either. Every reachable read answers
 identically before and after, unreachable objects are swept with the
 sweep the repack subsumes, fsck is healthy after exactly when it was
 healthy before, and publication keeps writing loose objects, so a store
-is always the sum of its packs plus its loose files. A repack runs under
-its own objects lock, which buys exactly one thing: two repacks, or a
-repack and a sweeping gc, never rewrite the layout at once. Publication
-takes no lock by design, so a publisher racing a repack can still lose a
-just-written loose object before any snapshot names it; that window is
-open, named here, and closes only when the store learns a waiting lock.
-The objects lock holds no invariant a crashed holder could corrupt, the
-pack being staged and linked into place, so an abandoned one is stolen,
-never a wedge.
+is always the sum of its packs plus its loose files.
+
+A repack and a sweeping gc run under two locks. The objects lock keeps
+two of them from rewriting the layout at once. The publication lock
+keeps them off a writer whose objects nothing names yet: every writer
+that moves HEAD or writes a note index (commit, docs commit, remove,
+`merge --repair-head`, `notes add`) holds it from its first published
+object until that name is in place, and recovery holds it while it reads
+and installs commit markers. A writer that finds it held waits for it,
+for a bounded time, and then reports `lock-contended`. A repack that
+finds either lock held stands aside at once; a sweeping gc refuses at
+once on the objects lock and waits for the publication lock. What is
+reachable is decided only once both are held, so no commit can land
+between that decision and the last deletion. A writer never takes the
+objects lock, so one that finds a repack already holding it elsewhere
+still lands and reports the skip. Both locks hold no invariant a crashed
+holder could corrupt, everything they guard being staged and linked or
+renamed into place, so an abandoned one is stolen, never a wedge.
+
+::: test
+name: a sweep and a repack stand off while a publication is in flight
+given: { workspace: fixture_one_module, publication_lock: held, then: [repack, gc_apply, release] }
+expect: { repack: skipped_lock_contended, unnamed_object_kept_while_held: true, swept_after_release: true }
+:::
+
+::: test
+name: concurrent commits lose no published object
+given: { workspace: fixture_eight_modules, concurrent_commits: 8 }
+expect: { outcomes: all_success, fsck_findings: 0 }
+:::
+
+::: test
+name: gc apply between a crash and recover keeps what recovery installs
+given: { workspace: fixture_one_module, crash: after_head_moved, then: [gc_apply, recover] }
+expect: { recovered: true, fsck_findings: 0 }
+:::
 
 The gc payload reports the incremental pack under `repack` (the pack,
 the objects packed, the files removed and `applied`) and carries two
@@ -1819,7 +1869,8 @@ critical section and outside every lock, and reports what it packed
 under a `repack` key in the payload. On 2026-08-03 the owner ruled the
 loose-threshold out and every-commit in, so loose objects exist only
 inside the window between a publication and the commit that lands it.
-That repack never walks the reachable history. It decides which loose
+It takes the two locks above and, when either is held, reports
+`repackSkipped` instead. That repack never walks the reachable history. It decides which loose
 objects the head reaches by reading the loose objects alone, treating a
 packed or absent name as reached and stopping there, because every
 packed object was reachable when it was packed; a loose snapshot is a
@@ -1833,8 +1884,10 @@ pack a commit writes is byte-identical to the one the loose phase of gc
 would have written over the same objects. gc remains the explicit verb
 for sweeping and consolidating
 without committing. Reachable means the transitive closure:
-from every named head and from every attached note and the transition
-it is attached to, through every event in its chain, through every
+from every named head, from every attached note and the transition
+it is attached to, and from every commit marker (its snapshot, its
+transition and the content each of its writes installs, the derived
+entry file included), through every event in its chain, through every
 object any reachable object references by hash, output trees,
 surfaces, attribution records, prompt blobs, receipts, at every
 contract version history carries. `fsck`'s definition of a present
@@ -1948,7 +2001,16 @@ the committed states: a healthy workspace has an empty plan, and a
 missing or altered projection is written again, never removed and never
 the source of a move. No plan removes a file: one the committed state
 does not own is the user's, a prompt, a manifest or work not yet
-committed. Without `--apply` the payload's outcome is `plan`; with it the
+committed. Nor does one move such a file unless it is the moved copy of
+a committed output: inside the same source tree, not empty (empty
+content identifies no file), not a prompt, a manifest or a path any
+module has committed, and claimed by one missing output only, else the
+plan blocks. Symlinks and hidden entries are never read. A plan that
+would write through a symlinked directory, or onto a symlink or a
+directory, blocks and names what is in the way. A write never opens the
+file already there: a new file is staged beside it and renamed over it,
+so another hard link to it keeps its bytes, and the file's permissions
+carry over. Without `--apply` the payload's outcome is `plan`; with it the
 outcome is `applied` and `steps` lists what was performed, empty when
 nothing needed repair. `napl mv <module> <dest>` relocation
 as a semantic operation: moves a module's installed files to a new
@@ -2178,6 +2240,12 @@ expect: { unambiguous: installed, ambiguous: blocked }
 name: restore of a healthy workspace plans nothing and removes no file
 given: { workspace: fixture_one_module_with_manifest_prompt_and_uncommitted_file, runs: [restore, restore_apply] }
 expect: { plan_steps: [], outcomes: [plan, applied], user_files_kept: true }
+:::
+
+::: test
+name: restore never moves or writes through a file no module owns
+given: { workspace: fixture_one_module_with_unowned_files, damage: [outputs_deleted, output_hard_linked, output_symlinked], then: restore_apply }
+expect: { unowned_files_unchanged: true, symlinked_output: blocked }
 :::
 
 ::: test

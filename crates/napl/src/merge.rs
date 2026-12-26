@@ -729,6 +729,10 @@ fn repair_head(workspace: &Path, request: &Request) -> Step<Value> {
     let ours = store.head().map_err(from_error)?.ok_or_else(|| {
         refusal(25, "store-integrity", format!("{STORE_DIR}/HEAD names no snapshot"), json!({}))
     })?;
+    let _publication = write
+        .then(|| disk::hold_publication(&store))
+        .transpose()
+        .map_err(from_error)?;
     let ours_absent = refusal(
         25,
         "store-integrity",

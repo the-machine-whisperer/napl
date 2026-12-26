@@ -44,7 +44,14 @@ const OBJECT_STAGE: &str = "object";
 const PACK_STAGE: &str = "naplpack";
 const MARKER_STAGE: &str = "marker";
 const RECORD_STAGE: &str = "record";
-const STAGE_KINDS: [&str; 4] = [OBJECT_STAGE, PACK_STAGE, MARKER_STAGE, RECORD_STAGE];
+const LOCK_STAGE: &str = "lock";
+const STAGE_KINDS: [&str; 5] = [
+    OBJECT_STAGE,
+    PACK_STAGE,
+    MARKER_STAGE,
+    RECORD_STAGE,
+    LOCK_STAGE,
+];
 
 /// Why a store I/O operation failed.
 #[derive(Debug)]
@@ -622,15 +629,9 @@ pub fn acquire_lock(
     };
     let bytes = store_txn_core::canonical_lock(&record);
 
-    match write_new(&path, &bytes) {
-        Ok(()) => {
-            sync_dir(&dir)?;
-            return Ok(guard);
-        }
-        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
-            return Err(io(&path, error));
-        }
-        Err(_) => {}
+    if create_lock(root, &path, name, &bytes)? {
+        sync_dir(&dir)?;
+        return Ok(guard);
     }
 
     let observed = observe_lock(&path, this_host, is_alive)?;
@@ -642,7 +643,7 @@ pub fn acquire_lock(
     }
 
     let janitor_lock = acquire_lock(root, JANITOR_LOCK, this_host, is_alive)?;
-    let outcome = steal_lock(&path, &bytes, this_host, is_alive);
+    let outcome = steal_lock(root, &path, name, &bytes, this_host, is_alive);
     release_lock(janitor_lock)?;
     outcome?;
     Ok(guard)
@@ -990,24 +991,46 @@ fn observed_liveness(observed: &AcquireObservation) -> Liveness {
     }
 }
 
+fn create_lock(root: &Path, path: &Path, name: &str, bytes: &[u8]) -> Result<bool, StoreIoError> {
+    if path.exists() {
+        return Ok(false);
+    }
+    let staged = stage(root, name, LOCK_STAGE, bytes)?;
+    let linked = fs::hard_link(&staged, path);
+    remove_file(&staged)?;
+    match linked {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(io(path, error)),
+    }
+}
+
 fn steal_lock(
+    root: &Path,
     path: &Path,
+    name: &str,
     bytes: &[u8],
     this_host: &str,
     is_alive: &dyn Fn(u64) -> bool,
 ) -> Result<(), StoreIoError> {
     let observed = observe_lock(path, this_host, is_alive)?;
-    if store_txn_core::steal_decision(observed_liveness(&observed), true) != StealDecision::Steal {
+    if observed != AcquireObservation::Absent {
+        if store_txn_core::steal_decision(observed_liveness(&observed), true)
+            != StealDecision::Steal
+        {
+            return Err(lock_held(path));
+        }
+        let aside = path.with_file_name(format!(
+            "{}{STOLEN_SUFFIX}",
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("lock")
+        ));
+        fs::rename(path, &aside).map_err(|error| io(path, error))?;
+    }
+    if !create_lock(root, path, name, bytes)? {
         return Err(lock_held(path));
     }
-    let aside = path.with_file_name(format!(
-        "{}{STOLEN_SUFFIX}",
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("lock")
-    ));
-    fs::rename(path, &aside).map_err(|error| io(path, error))?;
-    write_new(path, bytes).map_err(|error| io(path, error))?;
     sync_parent(path)
 }
 

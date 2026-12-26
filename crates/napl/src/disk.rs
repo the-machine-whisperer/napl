@@ -13,13 +13,15 @@
 //! raised, before any verb has written a byte.
 
 use std::collections::BTreeSet;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::error::{error, CompilerError, OutcomeCode, Result};
 use crate::store_view::{note_names, NoteIndex, ObjectSource};
 use napl_store::store_hash::ObjectKind;
 use napl_store::store_io::{self, LockGuard, PackFinding, RepackOutcome, StoreIoError};
-use napl_store::store_txn_core::CommitMarker;
+use napl_store::store_txn_core::{marker_references, CommitMarker};
 
 /// The store directory, relative to the workspace root.
 pub const STORE_DIR: &str = ".napl/store";
@@ -37,6 +39,18 @@ pub const POINTER_LOCK: &str = "pointer";
 /// contend with the bounded critical section, so this names the one thing it
 /// does own, which files the object layout holds.
 pub const OBJECTS_LOCK: &str = "objects";
+
+/// The lock a writer holds from its first published object until a head or an
+/// index names what it published.
+///
+/// Deliberately not the objects lock: a commit that finds a repack running
+/// still lands and reports the skip, while a sweep or repack that finds a writer
+/// publishing must stand off, so the two sides need a name each.
+pub const PUBLISH_LOCK: &str = "publish";
+
+const LOCK_ATTEMPTS: u32 = 3000;
+
+const LOCK_RETRY: Duration = Duration::from_millis(10);
 
 /// A store rooted under one workspace.
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
@@ -130,6 +144,16 @@ impl ObjectSource for Store {
             })
             .collect()
     }
+
+    fn marker_roots(&self) -> Result<Vec<String>> {
+        let mut roots = Vec::new();
+        for snapshot in marker_snapshots(self)? {
+            if let Some(marker) = read_marker(self, &snapshot)? {
+                roots.extend(marker_references(&marker));
+            }
+        }
+        Ok(roots)
+    }
 }
 
 fn note_index_path(store: &Store, transition: &str) -> PathBuf {
@@ -146,10 +170,19 @@ pub fn attached_note_names(store: &Store, transition: &str) -> Result<BTreeSet<S
     }
 }
 
-/// Atomically replace one transition's note index.
-pub fn write_note_index(store: &Store, transition: &str, bytes: &[u8]) -> Result<()> {
+/// Atomically replace one transition's note index, or remove the index that no
+/// longer names a note.
+pub fn write_note_index(store: &Store, transition: &str, notes: &[String]) -> Result<()> {
     let index = note_index_path(store, transition);
-    store_io::replace_file(&store.root, &index, transition, bytes).map_err(store_error)
+    if notes.is_empty() {
+        return match std::fs::remove_file(&index) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(io(&index, &e)),
+        };
+    }
+    let bytes = crate::canon::canonical_bytes(&serde_json::json!(notes));
+    store_io::replace_file(&store.root, &index, transition, &bytes).map_err(store_error)
 }
 
 /// Unlink the staging files dead writers left under `tmp/`.
@@ -160,28 +193,27 @@ pub fn sweep_staging(store: &Store) -> Result<usize> {
 /// Fold the reachable loose objects that no pack holds into one new pack, then
 /// delete every loose file, leaving every existing pack byte-identical.
 ///
-/// It runs under the objects lock, which buys exactly one thing: two repacks, or
-/// a repack and a sweeping gc, never rewrite the layout at once. Publication
-/// takes no lock, so a publisher racing a repack can still lose a just-written
-/// loose object before any snapshot names it; that window is open by design and
-/// closes only when the store learns a waiting lock.
-///
-/// The count of what it swept is read inside the lock, so the number reported is
-/// the number of files this repack actually removed rather than one another
-/// writer could have moved under it.
+/// It takes the objects lock, so two repacks or a repack and a sweeping gc
+/// never rewrite the layout at once, and the publication lock, so no writer
+/// holds an object nothing names yet. Either being held is `lock-contended`.
+/// What is reachable is asked for only once both are held: an answer computed
+/// before could miss a commit that landed since.
 pub fn repack(
     store: &Store,
-    reachable: &BTreeSet<String>,
     owner: &str,
+    reachable: impl FnOnce(&BTreeSet<String>) -> Result<BTreeSet<String>>,
 ) -> Result<(RepackOutcome, usize)> {
-    let guard = take_stealable_lock(store, OBJECTS_LOCK)?;
-    let counted = store_io::loose_object_names(&store.root)
-        .map_err(store_error)
-        .map(|loose| loose.iter().filter(|name| !reachable.contains(*name)).count());
-    let outcome = sweep_staging(store)
-        .and_then(|_| store_io::repack(&store.root, reachable, owner).map_err(store_error));
-    release_lock(guard)?;
-    Ok((outcome?, counted?))
+    let _layout = try_hold(store, OBJECTS_LOCK)?;
+    let _publication = try_hold(store, PUBLISH_LOCK)?;
+    let loose = store_io::loose_object_names(&store.root).map_err(store_error)?;
+    let reachable = reachable(&loose)?;
+    let swept = loose
+        .iter()
+        .filter(|name| !reachable.contains(*name))
+        .count();
+    sweep_staging(store)?;
+    let outcome = store_io::repack(&store.root, &reachable, owner).map_err(store_error)?;
+    Ok((outcome, swept))
 }
 
 /// The pack a repack over `reachable` would write, without touching the store.
@@ -227,6 +259,51 @@ pub fn take_lock(store: &Store, name: &str) -> Result<LockGuard> {
 /// wedge, and it must not be one.
 pub fn take_stealable_lock(store: &Store, name: &str) -> Result<LockGuard> {
     acquire(store, name, &process_is_alive)
+}
+
+/// A stealable lock held until the value is dropped.
+pub struct Held(Option<LockGuard>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if let Some(guard) = self.0.take() {
+            let _ = store_io::release_lock(guard);
+        }
+    }
+}
+
+/// Keep every sweep and repack off the store while objects this writer
+/// published, or an index it is rewriting, are not yet named.
+///
+/// A second writer waits its turn rather than failing, so two writers never
+/// read one index and each write it without the other's entry. The wait is
+/// bounded, and a holder that never lets go is reported as `lock-contended`.
+pub fn hold_publication(store: &Store) -> Result<Held> {
+    wait_for(store, PUBLISH_LOCK)
+}
+
+/// The two locks a sweeping gc holds: the object layout, refused at once while
+/// another rewrite has it, and publication, waited for so a commit in flight
+/// finishes first.
+pub fn hold_for_sweep(store: &Store) -> Result<[Held; 2]> {
+    Ok([
+        try_hold(store, OBJECTS_LOCK)?,
+        wait_for(store, PUBLISH_LOCK)?,
+    ])
+}
+
+fn try_hold(store: &Store, name: &str) -> Result<Held> {
+    take_stealable_lock(store, name).map(|guard| Held(Some(guard)))
+}
+
+fn wait_for(store: &Store, name: &str) -> Result<Held> {
+    for _ in 1..LOCK_ATTEMPTS {
+        match try_hold(store, name) {
+            Err(err) if err.code == OutcomeCode::LockContended => std::thread::sleep(LOCK_RETRY),
+            other => return other,
+        }
+    }
+    try_hold(store, name)
 }
 
 fn acquire(store: &Store, name: &str, is_alive: &dyn Fn(u64) -> bool) -> Result<LockGuard> {
@@ -320,6 +397,44 @@ fn object_path(root: &Path, name: &str) -> PathBuf {
         return root.join("objects").join(name);
     }
     root.join("objects").join(&name[..2]).join(&name[2..])
+}
+
+/// Install bytes at a working-tree path without ever opening the file that is
+/// there: a new file is staged beside it and renamed over it, so another hard
+/// link to the old file keeps its own bytes. An existing file's permissions
+/// carry over.
+pub fn replace_output(path: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|e| io(parent, &e))?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("output");
+    let mut sequence = 0u32;
+    let (staged, mut file) = loop {
+        let staged = parent.join(format!(".{name}.{}.{sequence}.restore", std::process::id()));
+        match std::fs::File::options()
+            .write(true)
+            .create_new(true)
+            .open(&staged)
+        {
+            Ok(file) => break (staged, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => sequence += 1,
+            Err(e) => return Err(io(&staged, &e)),
+        }
+    };
+    let installed = file
+        .write_all(bytes)
+        .and_then(|()| match std::fs::symlink_metadata(path) {
+            Ok(found) if found.is_file() => file.set_permissions(found.permissions()),
+            _ => Ok(()),
+        })
+        .and_then(|()| file.sync_all())
+        .and_then(|()| std::fs::rename(&staged, path));
+    installed.map_err(|e| {
+        let _ = std::fs::remove_file(&staged);
+        io(path, &e)
+    })
 }
 
 /// Wrap a filesystem failure as an `io-error` outcome, naming the path.
