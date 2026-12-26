@@ -204,9 +204,12 @@ It is table driven from a table built at compile time.
 Every record carries `v: 1`, a `kind` and a ULID `id`. The kinds are
 `started` (harness, event, time and writer), `event` (the normalized hook
 event), `gap` (a reason and a detail), `disposition` (the id of the event
-it answers, an outcome, an optional proposal link and an optional reason)
-and `reminder` (the session, the turn and the event ids a stop reminder
-named).
+it answers, an outcome, an optional proposal link and an optional reason),
+`reminder` (the session, the turn and the event ids a stop reminder
+named), `attempt` (the event ids, module, outcome and proposal of one
+drafted amendment, invalid ones included) and `mcp-session` (the protocol
+revision one MCP server process negotiated). The last two are read only by
+`napl stats`.
 
 ## Identifiers and time
 
@@ -306,7 +309,10 @@ its `session-end` or ten minutes past its last, with every path a prompt
 event lists. `dispose` writes one
 disposition per id into a fresh segment, so a disposition is always newer
 than its event, and nothing else records one. `undispositioned` lists the prompt events with no
-disposition. `capture_gaps` lists the reader's gaps, among them
+disposition. `history` scans the whole store and `captured` lists the
+prompt events of a scan that a person wrote, leaving out the ones a harness
+generated. `record_attempt` and `record_mcp_session` write one record
+each. `capture_gaps` lists the reader's gaps, among them
 `hook-incomplete` for a `started` record with no event, and the `gap`
 records. `record_gap` writes one. `workspace_secret` creates
 `workspace.key` by writing a staged file and linking it into place, so no

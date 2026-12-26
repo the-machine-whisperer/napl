@@ -1,3 +1,4 @@
+use std::io::Write as _;
 use std::path::Path;
 
 use napl_store::hash::content_hash;
@@ -11,6 +12,7 @@ use crate::amend::{amend, AmendInput, Refusal};
 use crate::canon::canonical_bytes;
 use crate::digest::inline;
 use crate::event_store::links::{self, EventLookup, NO_HOOK_GAP};
+use crate::event_store::ulid;
 use crate::proposals::{self, APPROVED, CONFLICT, LANDED, PROPOSED, REJECTED, SUPERSEDED};
 use crate::review::judge;
 use crate::scrub::scrub;
@@ -66,9 +68,43 @@ enum Link {
 }
 
 pub fn napl_propose(workspace: Option<&Path>, arguments: &Value) -> (Value, bool) {
-    match propose(workspace, arguments) {
+    let (answer, failed) = match propose(workspace, arguments) {
         Ok(outcome) => (outcome, false),
         Err(refusal) => (refused(workspace, &refusal), true),
+    };
+    if let Some(workspace) = workspace {
+        count_attempt(workspace, arguments, &answer);
+    }
+    (answer, failed)
+}
+
+fn count_attempt(workspace: &Path, arguments: &Value, answer: &Value) {
+    let Some(outcome) = answer["outcome"].as_str() else {
+        return;
+    };
+    if arguments["disposition"].as_str() != Some("amended") {
+        return;
+    }
+    let events: Vec<String> = arguments["promptEventIds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|id| ulid::is_valid(id))
+        .map(str::to_string)
+        .collect();
+    let counted = links::record_attempt(
+        workspace,
+        &events,
+        arguments["module"].as_str(),
+        outcome,
+        answer["proposalId"].as_str(),
+    );
+    if let Err(err) = counted {
+        let _ = writeln!(
+            std::io::stderr(),
+            "napl mcp: the proposal attempt is not counted: {err}"
+        );
     }
 }
 

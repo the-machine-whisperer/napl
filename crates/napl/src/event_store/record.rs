@@ -83,6 +83,28 @@ pub fn reminder(id: &str, session: &str, turn: Option<&str>, events: &[String], 
     })
 }
 
+pub fn attempt(
+    id: &str,
+    events: &[String],
+    module: Option<&str>,
+    outcome: &str,
+    proposal: Option<&str>,
+) -> Value {
+    json!({
+        "v": 1,
+        "kind": "attempt",
+        "id": id,
+        "events": events,
+        "module": module,
+        "outcome": outcome,
+        "proposal": proposal,
+    })
+}
+
+pub fn mcp_session(id: &str, revision: &str) -> Value {
+    json!({"v": 1, "kind": "mcp-session", "id": id, "revision": revision})
+}
+
 pub fn kind_of(value: &Value) -> Option<&str> {
     value.get("kind").and_then(Value::as_str)
 }

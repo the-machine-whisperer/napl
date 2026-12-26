@@ -15,7 +15,7 @@ Operational rules for agents and contributors in this repo. The product story li
 
 ## Source of truth
 
-- The crate `.napl` prompts and the committed code are the spec of CLI behavior: `crates/napl/napl.napl`, `commands.napl`, `query.napl`, `serve.napl`, `agent.napl`, `hook.napl`, `mcp.napl`, `proposals.napl`, `interop.napl`, `review.napl`, `merge.napl`, `migrate.napl`, `kinds.napl`, `drift.napl`, `reanchor.napl`, `crates/napl-store/napl-store.napl`, `store-kinds.napl`, `store-linemap.napl`, `store-merge.napl`, `store-pack.napl`, `crates/napl-usage-proxy/usage-proxy.napl`. Green `cargo test --workspace` is the gate for toolchain changes; its byte-pinned goldens (`crates/napl/tests/snapshots/`) must be edited only when explicitly sanctioned, never incidentally.
+- The crate `.napl` prompts and the committed code are the spec of CLI behavior: `crates/napl/napl.napl`, `commands.napl`, `query.napl`, `serve.napl`, `agent.napl`, `hook.napl`, `mcp.napl`, `proposals.napl`, `interop.napl`, `review.napl`, `merge.napl`, `migrate.napl`, `kinds.napl`, `drift.napl`, `reanchor.napl`, `stats.napl`, `crates/napl-store/napl-store.napl`, `store-kinds.napl`, `store-linemap.napl`, `store-merge.napl`, `store-pack.napl`, `crates/napl-usage-proxy/usage-proxy.napl`. Green `cargo test --workspace` is the gate for toolchain changes; its byte-pinned goldens (`crates/napl/tests/snapshots/`) must be edited only when explicitly sanctioned, never incidentally.
 - Runner: `cargo test --workspace` at the repo root, the Cargo workspace of `crates/napl`, `crates/napl-store` and `crates/napl-usage-proxy`.
 - The `.napl` prompts inside each crate directory are source (the folder is the crate); the root `.napl/` (store, attribution) is toolchain-owned state, never hand-edit it.
 
@@ -28,7 +28,7 @@ The registry of the default `napl` build, as `napl --help` prints it (`scripts/c
 - Drift, merging and re-anchoring: `napl drift`, `napl merge`, `napl reanchor`.
 - Pull request checks: `napl ci`.
 - Interop: `napl export`, `napl import`.
-- Reading the store: `napl diff`, `napl blame`, `napl log`, `napl show`, `napl cat-file`, `napl notes`, `napl surface`, `napl lint`, `napl q`, `napl prompt`, `napl p`, `napl cost`.
+- Reading the store: `napl diff`, `napl blame`, `napl log`, `napl show`, `napl cat-file`, `napl notes`, `napl surface`, `napl lint`, `napl q`, `napl prompt`, `napl p`, `napl cost`, `napl stats`.
 - Serving and editors: `napl watch`, `napl serve`, `napl lsp`, `napl completions`.
 - Store maintenance: `napl fsck`, `napl gc`, `napl restore`, `napl recover`, `napl migrate`.
 

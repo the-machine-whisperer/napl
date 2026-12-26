@@ -43,6 +43,9 @@ ran, counting the ten minutes before it started so that a restarted or
 per-call server invents nothing, it records a `no-hook-events` capture
 gap before it exits: hooks that are missing or untrusted are otherwise
 silent.
+The first time a session negotiates a protocol revision, at `initialize` or
+at the first `2026-07-28` request, the server records one `mcp-session`
+record naming it, so `napl stats` can count sessions per revision.
 A missing workspace does not stop the server: every tool call then
 answers with an `io-error` refusal. It reads one JSON-RPC 2.0 message
 per line and writes each reply as one line of canonical JSON on
@@ -170,6 +173,11 @@ with the reason.
   is approved, naming every prompt event that proposal answers, drafts
   nothing: it records the disposition and answers for that proposal, so a
   retry after approval cannot add the sentences twice.
+- Every `amended` call, refused or not, records one `attempt` record with
+  the well-formed event ids it named, its module, the outcome it answered
+  and the proposal id, because an invalid draft is stored nowhere else and
+  `napl stats` counts it. A record that cannot be written is reported on
+  standard error and changes no answer.
 - Otherwise the engine amends the module's prompt file as it stands. A
   refusal answers `invalid` and writes nothing. The `rationale` passes
   through `scrub::scrub` before anything is hashed or stored, and
