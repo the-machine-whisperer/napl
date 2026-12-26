@@ -1,5 +1,3 @@
-#![cfg(feature = "proto")]
-
 use serde_json::Value;
 use std::io::Write;
 use std::process::{Command, Output, Stdio};

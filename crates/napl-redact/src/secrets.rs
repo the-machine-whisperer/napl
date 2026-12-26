@@ -1,5 +1,3 @@
-#![cfg(feature = "proto")]
-
 use crate::check::{placeholder_like, token_checksum_ok};
 use crate::engine::{spec, Edge, Spec};
 use crate::hit::Tier;

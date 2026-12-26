@@ -8,16 +8,18 @@ targets: [rust]
 
 Before anything leaves your machine, napl looks for secrets and personal data in the text.
 
-A deterministic rule set finds known token formats, private keys, database URLs with a password, password and key assignments, email addresses, phone numbers, card numbers, IBANs, home paths and usernames. A high-confidence secret blocks the push until you edit it out. The server runs the same rules again on what it receives.
+A deterministic rule set finds known token formats, private keys, database URLs with a password, password and key assignments, long high-entropy strings, email addresses, phone numbers, card numbers, IBANs, home paths and usernames. Each find is replaced by a marker such as `[redacted:email]`. A high-confidence secret blocks the push until you edit it out. The server runs the same rules again on what it receives.
 
-The rules live in a crate that is present only in a source build with the cargo feature `proto`. The released `napl` does not link it.
+A project can list its own words to remove, such as a customer or product name, in `.napl/redact.json`:
+
+```json
+{ "v": 1, "deny": ["Project Falcon"] }
+```
 :::
 
 # napl_redact: the C-11 rule set and the server rescan
 
-This module is the prototype of the redaction engine. It is a library, `napl_redact`, and one small binary, `napl-redact`, in the crate `crates/napl-redact`. The scoring rig `napl-bench redaction` runs the binary as its rules command. Nothing here reads a file, the clock or the network, starts a process, or uses randomness: the same text always gives the same hits. The binary reads standard input and writes standard output and nothing else.
-
-The whole crate compiles only under the cargo feature `proto`, which the crate manifest declares, off by default. The two dependencies, `regex` and `serde_json`, are optional and enabled only by that feature. The binary declares `required-features = ["proto"]`. The library root `src/lib.rs` is the derived sorted list of `pub mod` lines for the files below and stays ungated; each module file gates its whole body with the inner attribute `#![cfg(feature = "proto")]`, so a default build compiles an empty library and no binary. The crate has no code comments.
+This module is the redaction engine. It is a library, `napl_redact`, and one small binary, `napl-redact`, in the crate `crates/napl-redact`. The crate always builds: it has no cargo features, and it depends only on `regex` and `serde_json`. The scoring rig `napl-bench redaction` runs the binary as its rules command. Nothing here reads the clock or the environment or the network, starts a process, or uses randomness: the same text and config always give the same hits. The only file the library reads is the project config, in `load_config`. The binary reads standard input and writes standard output and nothing else. `src/lib.rs` is the sorted list of `pub mod` lines for the files below, followed by the re-export of the library API: `RedactConfig`, `load_config`, `redact`, `scan`, `Redaction` and `RuleHit`. The crate has no code comments.
 
 The rules are data plus a few checks. A hit is a half-open byte range of the scanned text, `start..end`, in UTF-8 bytes, with a tier and a rule name. A text with no hit is clean. Three tiers carry the meaning of C-11: `high` is a high-confidence secret, which blocks a push; `medium` is a key-name or entropy heuristic, which is redacted with a marker; `pii` is personal data, which is redacted.
 
@@ -79,6 +81,22 @@ The `pii` rules. `email`: a local part of letters, digits and `._%+-`, an `@`, a
 
 `RULES_VERSION` is 1; a change to any rule changes it, and the version is recorded wherever hits are used so a rule change can be audited. `scan` runs every compiled pattern of `secrets`, `heuristics` and `personal` over the text, adds `iban_hits`, and returns `settle` of all of them. The patterns are compiled once per process. `rule_names` lists every rule name, which must be unique.
 
+## config
+
+`RedactConfig` holds `deny`, a list of strings, and `home` and `user`, both optional. Its default is empty. `load_config(workspace)` reads `.napl/redact.json` under the workspace. A missing file gives the default. The file is a JSON object with exactly the fields `v`, which must be 1, and `deny`, an array of strings, each not blank and at most 1024 bytes. Anything else, an unreadable file, another field, a missing field or a wrong type, is an error that names the file and the reason. `load_config` never sets `home` or `user`: the caller sets them, and the library reads no environment.
+
+## library
+
+The API of C-11 for the rest of napl. `redact(text, config)` returns a `Redaction`: the clean text and the hits. `scan(text, config)` returns the same hits alone. A `RuleHit` is a rule name, a class and the half-open byte range `start..end` in the input. Hits are sorted and do not overlap, and each is replaced in the clean text by `[redacted:<class>]`. Neither function panics on any string.
+
+The classes are `secret` (every `high` rule except the private key rules), `private-key`, `credential` (every `medium` rule except `high-entropy-string`), `high-entropy`, `email`, `phone`, `card`, `iban`, `home-path`, `username` and `deny`. So a hit whose class is `secret` or `private-key` is a high-confidence secret.
+
+The hits are those of `scan::scan` plus three from the config. A `deny` entry matches as a whole token, ignoring case: when the entry starts or ends with a letter, digit or underscore, the character beside it must not be one. The rule is `deny-list`. `user`, when at least 2 bytes long, matches the same way, with the rule `local-user` and the class `username`. `home`, without trailing separators and at least 2 bytes long, matches exactly and only when the path does not continue into a longer name; the rule is `home-directory` and the class `home-path`.
+
+Hits that overlap merge into one range. It takes the rule and class of the strongest: `high` first, then the deny list, then `medium`, then `pii`; on a tie a labelled rule before `high-entropy-string`, then the longer range, then the rule name.
+
+Redaction is idempotent: redacting the clean text again changes nothing and reports no hit. A marker with one of the classes above is never redacted, and a find that only partly covers a marker is cut to the parts outside it that hold a letter or a digit. Replacing one secret can expose another that touched it, so `redact` scans its own output again, mapping every find back to input offsets, until no new range appears.
+
 ## wire
 
 The line protocol of the rig and of the server. A request is one JSON object per line, `{"id": <non-negative integer>, "text": <string>}`, with an optional `rules_version` integer. `client_request` writes one with the current `RULES_VERSION` and no newline. `parse_request` refuses anything else, naming the reason. `response_line` writes `{"id": <id>, "hits": [{"tier", "rule", "start", "end"}]}` with the tier label and UTF-8 byte offsets.
@@ -131,7 +149,19 @@ expect: { error_starts_with: rules-version-mismatch }
 :::
 
 ::: test
-name: a build without the proto feature compiles no redaction code
-given: { build: default, package: napl-redact }
-expect: { library_is_empty: true, binary_built: false }
+name: a rationale with a secret and personal data comes back clean and stays clean
+given: { text: "a sentence holding an API key, an email address and /home/<user>/x" }
+expect: { classes: [secret, email, home-path], second_pass_changes: nothing }
+:::
+
+::: test
+name: the deny list, home and user of the config are scrubbed as whole tokens
+given: { config: { deny: [acme], home: "/srv/people/jodoe", user: jodoe }, text: "/srv/people/jodoe/x, JoDoe, acme-corp, acmeville" }
+expect: { classes: [home-path, username, deny], untouched: [acmeville] }
+:::
+
+::: test
+name: a redaction config with an unknown field or a bad shape is refused
+given: { file: ".napl/redact.json", body: "{\"v\":1,\"deny\":[],\"allow\":[]}" }
+expect: { load: error }
 :::

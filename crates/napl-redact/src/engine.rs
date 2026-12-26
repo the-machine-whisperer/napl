@@ -1,5 +1,3 @@
-#![cfg(feature = "proto")]
-
 use crate::hit::{Hit, Tier};
 use regex::Regex;
 
