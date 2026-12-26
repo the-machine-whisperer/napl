@@ -27,7 +27,7 @@ Call `napl_state` with `depth: "full"` (narrow it with `scope.modules` or `scope
 - Present tense, plain words: "The command exits 24 when the version is outside the pin."
 - Leave out how it is built unless the user asked for that design.
 - Keep numbers, names, paths and error codes exact. Do not round or paraphrase them.
-- Change the sentence that says the old thing (`modify-sentence`) instead of adding a second one that contradicts it. Remove what is no longer true.
+- Change the sentence that says the old thing (`modify-sentence`) instead of adding a second one that contradicts it. Remove what is no longer true. The answer to an `add-sentence` lists the sentences already standing in that section under `existing`; check them before you stop, and follow `existingHint` if one says the opposite.
 
 ## Choose the ops
 
