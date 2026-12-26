@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::error::{error, CompilerError, OutcomeCode, Result};
-use crate::store_view::ObjectSource;
+use crate::store_view::{note_names, NoteIndex, ObjectSource};
 use napl_store::store_hash::ObjectKind;
 use napl_store::store_io::{self, LockGuard, PackFinding, RepackOutcome, StoreIoError};
 use napl_store::store_txn_core::CommitMarker;
@@ -104,6 +104,57 @@ impl ObjectSource for Store {
         names.extend(store_io::packed_object_names(&self.root).map_err(store_error)?);
         Ok(names.into_iter().collect())
     }
+
+    fn note_indexes(&self) -> Result<Vec<NoteIndex>> {
+        let dir = self.root.join("notes");
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(io(&dir, &e)),
+        };
+        let mut transitions: Vec<String> = Vec::new();
+        for entry in entries {
+            let name = entry.map_err(|e| io(&dir, &e))?.file_name();
+            if let Some(stem) = name.to_string_lossy().strip_suffix(".json") {
+                if crate::canon::is_object_name(stem) {
+                    transitions.push(stem.to_string());
+                }
+            }
+        }
+        transitions.sort();
+        transitions
+            .into_iter()
+            .map(|transition| {
+                let notes = attached_note_names(self, &transition)?;
+                Ok(NoteIndex { transition, notes })
+            })
+            .collect()
+    }
+}
+
+fn note_index_path(store: &Store, transition: &str) -> PathBuf {
+    store.root.join("notes").join(format!("{transition}.json"))
+}
+
+/// The note blobs attached to one transition, empty when it has none.
+pub fn attached_note_names(store: &Store, transition: &str) -> Result<BTreeSet<String>> {
+    let index = note_index_path(store, transition);
+    match std::fs::read(&index) {
+        Ok(bytes) => Ok(note_names(&bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeSet::new()),
+        Err(e) => Err(io(&index, &e)),
+    }
+}
+
+/// Atomically replace one transition's note index.
+pub fn write_note_index(store: &Store, transition: &str, bytes: &[u8]) -> Result<()> {
+    let index = note_index_path(store, transition);
+    store_io::replace_file(&store.root, &index, transition, bytes).map_err(store_error)
+}
+
+/// Unlink the staging files dead writers left under `tmp/`.
+pub fn sweep_staging(store: &Store) -> Result<usize> {
+    store_io::sweep_staging(&store.root, &process_is_alive).map_err(store_error)
 }
 
 /// How many loose object files the store holds, the count that decides whether
@@ -134,7 +185,8 @@ pub fn repack(
     let counted = store_io::loose_object_names(&store.root)
         .map_err(store_error)
         .map(|loose| loose.iter().filter(|name| !reachable.contains(*name)).count());
-    let outcome = store_io::repack(&store.root, reachable, owner).map_err(store_error);
+    let outcome = sweep_staging(store)
+        .and_then(|_| store_io::repack(&store.root, reachable, owner).map_err(store_error));
     release_lock(guard)?;
     Ok((outcome?, counted?))
 }

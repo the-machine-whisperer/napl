@@ -1252,6 +1252,24 @@ candidate tree hash, the output manifest, then optional reported fields;
 the compiler recomputes everything derivable and rejects on mismatch;
 absent telemetry is `unavailable`, never zero. `napl notes add --to
 <transition>` attaches later provenance without touching semantic state.
+A note is kept for as long as its index names it: every attached note,
+and the transition it is attached to, is a root of `gc` and of every
+repack, whatever HEAD names, so no commit, removal, repack, sweep or
+HEAD move loses one. The index is replaced atomically, and its names are
+read token by token, so an index a merge left conflict markers in still
+keeps the notes of both sides.
+
+::: test
+name: "a note survives later commits, gc apply and a head that moves back"
+given: { workspace: fixture_two_modules, runs: [note_first_transition, commit_second, gc_apply, move_head_back, gc_apply] }
+expect: { note_counts_kept: true, note_text_readable: true, fsck_findings: 0 }
+:::
+
+::: test
+name: fsck reports a note whose object is missing
+given: { workspace: fixture_one_module, note_index: names_an_absent_object }
+expect: { findings: [missing_object], exit_nonzero: true }
+:::
 
 ::: test
 name: commit installs a valid candidate against an unmoved head
@@ -1795,7 +1813,8 @@ between a publication and the commit that lands it. The pack a
 commit writes is byte-identical to the one gc would have written
 over the same closure. gc remains the explicit verb for sweeping
 without committing. Reachable means the transitive closure:
-from every named head, through every event in its chain, through every
+from every named head and from every attached note and the transition
+it is attached to, through every event in its chain, through every
 object any reachable object references by hash, output trees,
 surfaces, attribution records, prompt blobs, receipts, at every
 contract version history carries. `fsck`'s definition of a present
@@ -1931,9 +1950,20 @@ finding with `head` and `detail` and fsck exits with the store-integrity
 code, so a merge snapshot whose pack was never committed fails CI (I-12
 section 6 (c)). Under the same feature a snapshot's structural references
 also include its `event` and, for a merge snapshot, each of its `parents`.
+In every build fsck also reports a `missing-object` finding for an
+attached note whose blob the store does not hold, and for a note whose
+transition it does not hold.
 `napl restore` deterministic repair plans from
 persisted evidence; unambiguous moves install, ambiguity blocks; liveness
-and wall time never decide recovery. `napl mv <module> <dest>` relocation
+and wall time never decide recovery. The wanted files are the committed
+outputs and each committed crate's derived entry file, derived again from
+the committed states: a healthy workspace has an empty plan, and a
+missing or altered projection is written again, never removed and never
+the source of a move. No plan removes a file: one the committed state
+does not own is the user's, a prompt, a manifest or work not yet
+committed. Without `--apply` the payload's outcome is `plan`; with it the
+outcome is `applied` and `steps` lists what was performed, empty when
+nothing needed repair. `napl mv <module> <dest>` relocation
 as a semantic operation: moves a module's installed files to a new
 placement, recomputes every placement-derived fact (derived entry-file
 projections, attribution file paths) from the destination, passes
@@ -2155,6 +2185,18 @@ expect: { findings: [hash_mismatch, missing_parent], exit_nonzero: true }
 name: restore applies an unambiguous move-repair plan and blocks on ambiguity
 given: { workspace: fixture_moved_output, ambiguity: [none, two_candidates] }
 expect: { unambiguous: installed, ambiguous: blocked }
+:::
+
+::: test
+name: restore of a healthy workspace plans nothing and removes no file
+given: { workspace: fixture_one_module_with_manifest_prompt_and_uncommitted_file, runs: [restore, restore_apply] }
+expect: { plan_steps: [], outcomes: [plan, applied], user_files_kept: true }
+:::
+
+::: test
+name: restore writes a missing or altered entry projection again
+given: { workspace: fixture_one_module, projection: [deleted, altered], then: restore_apply }
+expect: { outcome: applied, steps: [write_projection], projection_matches_commit: true }
 :::
 
 ::: test

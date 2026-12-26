@@ -415,7 +415,7 @@ fn change_path(change: &TreeChange) -> &str {
 /// longer mark membership. A module provides a command table when its recorded
 /// surface exposes a nullary `commands` function; its file stem is the path the
 /// registry aggregator calls.
-fn crate_module_facts(
+pub(crate) fn crate_module_facts(
     source: &dyn ObjectSource,
     target: &TargetDef,
     states: &BTreeMap<(String, String), String>,

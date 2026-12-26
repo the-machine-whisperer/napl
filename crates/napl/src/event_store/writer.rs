@@ -23,12 +23,28 @@ pub fn create(segments_dir: &Path, writer: &str) -> io::Result<Segment> {
     for _ in 0..CREATE_ATTEMPTS {
         let name = format!("{}-{writer}.jsonl", ids.next_id());
         match create_private_file(&segments_dir.join(&name)) {
-            Ok(file) => return Ok(Segment { file, name, ids }),
+            Ok(file) => {
+                sync_directory(segments_dir)?;
+                return Ok(Segment { file, name, ids });
+            }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => refused = error,
             Err(error) => return Err(error),
         }
     }
     Err(refused)
+}
+
+#[cfg(unix)]
+fn sync_directory(dir: &Path) -> io::Result<()> {
+    match File::open(dir)?.sync_all() {
+        Err(error) if error.kind() != io::ErrorKind::InvalidInput => Err(error),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(not(unix))]
+fn sync_directory(_dir: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 impl Segment {
@@ -98,6 +114,18 @@ mod tests {
             .collect();
         assert!(ids[0] < ids[1]);
         assert!(segment.name().as_bytes()[..26] < *ids[0].as_bytes());
+    }
+
+    #[test]
+    fn creating_a_segment_syncs_the_directory_that_names_it() {
+        let root = scratch("writer-dirsync");
+        let dir = root.join("segments");
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o300)).unwrap();
+        let unsyncable = File::open(&dir).is_err();
+        let created = create(&dir, "9");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(created.is_err(), unsyncable);
     }
 
     #[test]

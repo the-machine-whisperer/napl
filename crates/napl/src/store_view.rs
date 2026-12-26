@@ -5,7 +5,7 @@
 //! implements it over a map. Neither implementation may write, so no derivation
 //! in this crate can mutate anything by accident.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use napl_store::store_hash::{verify_object, ObjectKind};
 use napl_store::store_tree::{validate_tree, EntryKind, Tree};
@@ -24,6 +24,34 @@ pub trait ObjectSource {
 
     /// Every object name the store holds, sorted; used by `gc` and `fsck`.
     fn names(&self) -> Result<Vec<String>>;
+
+    /// The notes attached to transitions. They are roots of every sweep and
+    /// repack, because a note is provenance a person wrote and no HEAD move
+    /// makes it garbage.
+    fn note_indexes(&self) -> Result<Vec<NoteIndex>> {
+        Ok(Vec::new())
+    }
+}
+
+/// The notes attached to one transition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteIndex {
+    /// The transition the index is keyed by.
+    pub transition: String,
+    /// The note blobs the index names.
+    pub notes: BTreeSet<String>,
+}
+
+/// Every object name a note index's bytes carry.
+///
+/// Read token by token rather than parsed, so an index a merge left conflict
+/// markers in still names every note on both sides instead of naming none.
+pub fn note_names(bytes: &[u8]) -> BTreeSet<String> {
+    String::from_utf8_lossy(bytes)
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|token| is_object_name(token))
+        .map(str::to_string)
+        .collect()
 }
 
 /// True when the object is present and its bytes verify.
