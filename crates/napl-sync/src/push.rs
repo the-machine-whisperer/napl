@@ -1,9 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use napl_store::store_hash::ObjectKind;
 use serde_json::{json, Map, Value};
 
 use crate::closure::{head_of, is_ancestor, local_loader, relate, walk, Closure, Gaps, Relation};
+use crate::contract::require_current;
 use crate::filter::{scan, Filter};
+use crate::landings::{landings, Landings};
 use crate::objects::{Object, MAX_OBJECT_BYTES};
 use crate::outcome::{
     object, prerequisite, Failure, Result, EXIT_MOVED, EXIT_RESOURCE_LIMIT, EXIT_SECRET,
@@ -15,6 +18,7 @@ use crate::workspace::Workspace;
 
 const REASON: &str = "napl-sync push";
 const MAX_HINTED: usize = 25_000;
+const DEFAULT_BRANCHES: [&str; 2] = ["branches/main", "branches/master"];
 
 fn moved(relation: Relation, local: &str, current: Option<&str>) -> Failure {
     let outcome = match relation {
@@ -87,15 +91,15 @@ fn module_names(closure: &Closure) -> BTreeMap<String, String> {
     let mut states = BTreeMap::new();
     for found in &closure.objects {
         let Ok(value) = found.value() else { continue };
-        match found.kind.as_str() {
-            "snapshot" => {
+        match found.kind {
+            ObjectKind::Snapshot => {
                 for (module, entry) in value["root"].as_object().into_iter().flatten() {
                     if let Some(state) = entry["moduleState"].as_str() {
                         states.insert(state.to_string(), module.clone());
                     }
                 }
             }
-            "module-state" => {
+            ObjectKind::ModuleState => {
                 if let (Some(module), Some(prompt)) =
                     (value["module"].as_str(), value["prompt"].as_str())
                 {
@@ -122,7 +126,7 @@ fn module_names(closure: &Closure) -> BTreeMap<String, String> {
 fn finding(filter: &Filter, found: &Object, modules: &BTreeMap<String, String>) -> Option<Value> {
     let rules = scan(filter, found.payload());
     (!rules.is_empty()).then(|| {
-        let mut entry = json!({"object": found.name, "kind": found.kind, "rules": rules});
+        let mut entry = json!({"object": found.name, "kind": found.kind.as_wire(), "rules": rules});
         if let Some(module) = modules.get(&found.name) {
             entry["module"] = json!(module);
         }
@@ -201,10 +205,14 @@ fn push_proposal(
     hosted: Option<String>,
     promised: &[String],
 ) -> Result<&'static str> {
-    for decision in &proposal.decisions {
-        remote.put(decision)?;
+    for object in proposal.prompts.iter().chain([&proposal.object]) {
+        match remote.put(object) {
+            Err(failure) if failure.extra.get("serverOutcome") == Some(&json!("forbidden")) => {
+                return Ok("decision-only");
+            }
+            put => put?,
+        }
     }
-    remote.put(&proposal.object)?;
     let ref_name = proposal_ref(&proposal.id);
     let next = proposal.object.name.clone();
     let decisions: Vec<String> = proposal
@@ -285,6 +293,7 @@ pub fn push(
     let store = workspace.store();
     let head = head_of(&store)?
         .ok_or_else(|| prerequisite("head", "there is no committed snapshot to push"))?;
+    require_current(&head, &mut local_loader(&store))?;
     let branch = Branch {
         ref_name: format!("branches/{name}"),
         name,
@@ -333,6 +342,41 @@ pub fn push(
         .filter(|found| !known.contains(&found.name))
         .map(|found| found.name.as_str())
         .collect();
+    let landings = if moving {
+        let held_by_ref: Vec<String> = match &hosted {
+            Some(value) => vec![value.clone()],
+            None => DEFAULT_BRANCHES
+                .iter()
+                .filter_map(|name| refs.get(*name).cloned())
+                .collect(),
+        };
+        let held_by_ref = walk(&held_by_ref, &mut local_loader(&store), Gaps::Skip)?.names;
+        landings(
+            workspace,
+            &closure,
+            &held_by_ref,
+            &known,
+            &mut local_loader(&store),
+        )?
+    } else {
+        Landings::default()
+    };
+    let remote_key = format!("{}/{}", remote.session.server, remote.project);
+    let mut attested = workspace.attested().remove(&remote_key).unwrap_or_default();
+    let own = workspace.own_decisions();
+    let mut decided: BTreeMap<&str, &Object> = BTreeMap::new();
+    for decision in plan
+        .own
+        .iter()
+        .chain(&landings.decisions)
+        .chain(pending.iter().flat_map(|proposal| &proposal.decisions))
+    {
+        let relayed_before =
+            landings.carried.contains(&decision.name) && !own.contains(&decision.name);
+        if !relayed_before && !attested.contains(&decision.name) {
+            decided.insert(&decision.name, decision);
+        }
+    }
     let modules = module_names(&closure);
     let mut findings: Vec<Value> = closure
         .objects
@@ -343,12 +387,9 @@ pub fn push(
     findings.extend(
         pending
             .iter()
-            .flat_map(|proposal| {
-                proposal
-                    .decisions
-                    .iter()
-                    .chain(std::iter::once(&proposal.object))
-            })
+            .flat_map(|proposal| proposal.prompts.iter().chain([&proposal.object]))
+            .chain(&landings.records)
+            .chain(decided.values().copied())
             .filter_map(|found| finding(filter, found, &modules)),
     );
     findings.extend(text_finding(filter, &branch.ref_name, &branch.ref_name));
@@ -378,6 +419,17 @@ pub fn push(
     let mut uploaded_bytes = 0;
     let mut declared = 0;
     let mut unheld: Vec<String> = Vec::new();
+    for (name, decision) in &decided {
+        if own.contains(*name) {
+            remote.put(decision)?;
+            attested.insert((*name).to_string());
+        } else {
+            remote.relay(decision)?;
+        }
+    }
+    if decided.keys().any(|name| own.contains(*name)) {
+        workspace.write_attested(&remote_key, attested)?;
+    }
     if !closure.objects.is_empty() {
         let candidates = promised_by(&closure, |_| true);
         let query: Vec<String> = closure
@@ -385,6 +437,7 @@ pub fn push(
             .iter()
             .map(|found| found.name.clone())
             .chain(candidates.iter().cloned())
+            .chain(landings.records.iter().map(|record| record.name.clone()))
             .collect();
         blocked(
             text_finding(
@@ -420,6 +473,12 @@ pub fn push(
             .filter(|name| missing.contains(name))
             .take(MAX_HINTED)
             .collect();
+        let approving: Vec<String> = landings
+            .decisions
+            .iter()
+            .map(|decision| decision.name.clone())
+            .take(MAX_HINTED)
+            .collect();
         let swap = moving.then(|| {
             let mut names: Vec<String> = upload.iter().map(|found| found.name.clone()).collect();
             if names.len() > MAX_HINTED {
@@ -433,7 +492,7 @@ pub fn push(
                 Some(&branch.head),
                 &names,
                 &declare,
-                &[],
+                &approving,
                 REASON,
             )
         });
@@ -452,6 +511,11 @@ pub fn push(
             remote.put(found)?;
             uploaded += 1;
             uploaded_bytes += found.envelope.len();
+        }
+        for record in landings.records.iter().filter(|record| {
+            missing.contains(&record.name) && !uploading.contains(record.name.as_str())
+        }) {
+            remote.put(record)?;
         }
         if let Some(body) = swap {
             declared = declare.len();
@@ -480,6 +544,7 @@ pub fn push(
         "uploaded": uploaded,
         "uploadedBytes": uploaded_bytes,
         "promised": declared,
+        "landings": landings.records.iter().filter(|record| record.kind == ObjectKind::Provenance).count(),
         "proposals": proposals,
         "skipped": skipped(&plan),
     }));

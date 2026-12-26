@@ -132,17 +132,25 @@ impl Remote<'_> {
     }
 
     pub fn put(&self, object: &Object) -> Result<()> {
+        self.put_as(object, "")
+    }
+
+    pub fn relay(&self, object: &Object) -> Result<()> {
+        self.put_as(object, "?relayed=true")
+    }
+
+    fn put_as(&self, object: &Object, query: &str) -> Result<()> {
         let payload = Payload {
             content_type: "application/octet-stream",
             bytes: object.envelope.clone(),
         };
-        let path = self.path(&format!("objects/{}", object.name));
+        let path = self.path(&format!("objects/{}{query}", object.name));
         let answer = self.session.send(Method::PUT, &path, Some(&payload))?;
         match answer.status {
             200 | 201 => Ok(()),
             _ => Err(refused(&answer)
                 .with("object", json!(object.name))
-                .with("kind", json!(object.kind))),
+                .with("kind", json!(object.kind.as_wire()))),
         }
     }
 

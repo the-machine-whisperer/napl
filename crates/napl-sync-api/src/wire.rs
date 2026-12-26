@@ -1,6 +1,6 @@
 use serde_json::{json, Map, Value};
 
-pub const CONTRACT_VERSION: u64 = 5;
+pub const CONTRACT_VERSION: u32 = napl::version::CONTRACT_VERSION;
 pub const MAX_OBJECT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_NAMES: usize = 10_000;
 pub const EVENT_LIMIT_MAX: i64 = 1000;
@@ -173,11 +173,20 @@ pub fn forbidden(detail: impl Into<String>) -> SyncError {
     SyncError::new(403, "forbidden", detail)
 }
 
+pub fn secret_detected(name: &str, rules: &[String]) -> SyncError {
+    SyncError::new(
+        422,
+        "secret-detected",
+        format!("the secret scan matched {name}; nothing was stored"),
+    )
+    .with("rules", json!(rules))
+}
+
 pub fn policy_unsatisfied(policy: Value) -> SyncError {
     SyncError::new(
         403,
         "policy-unsatisfied",
-        "the policy of this ref is not satisfied by decisions[]",
+        "every spec change this move adds has to be the landing of a proposal that decisions[] approves for this ref's policy",
     )
     .with("policy", policy)
 }
@@ -237,7 +246,7 @@ mod tests {
     fn an_error_body_carries_v_contract_version_status_outcome_detail_and_extras() {
         let body = cas_conflict(Some("a"), 7, "non-fast-forward").body();
         assert_eq!(body["v"], 1);
-        assert_eq!(body["contractVersion"], 5);
+        assert_eq!(body["contractVersion"], CONTRACT_VERSION);
         assert_eq!(body["status"], 409);
         assert_eq!(body["outcome"], "cas-conflict");
         assert_eq!(body["current"], "a");

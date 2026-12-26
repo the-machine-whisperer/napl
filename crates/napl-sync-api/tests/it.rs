@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Infra, PG_DB};
+use common::{plain, Infra, PG_DB};
 use napl_store::store_hash::{canonical_json, envelope_bytes, object_name, ObjectKind};
 use napl_sync_api::auth::AuthMode;
 use napl_sync_api::db::{Db, STATEMENT_TIMEOUT};
@@ -10,6 +10,7 @@ use napl_sync_api::maintenance;
 use napl_sync_api::query::QueryConfig;
 use napl_sync_api::s3::ObjectStore;
 use napl_sync_api::server::{router, App, Settings};
+use napl_sync_api::wire::CONTRACT_VERSION;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -50,12 +51,13 @@ async fn start(infra: &Infra, mode: AuthMode) -> Result<Server, String> {
 }
 
 async fn start_at(infra: &Infra, service_url: &str, mode: AuthMode) -> Result<Server, String> {
-    let db = Db::connect(service_url, Some(&infra.admin_url()))?;
+    let db = Db::connect(service_url, Some(&infra.admin_url()), &plain())?;
     db.migrate().await?;
-    let store = ObjectStore::new(&infra.s3_config())?;
+    let store = ObjectStore::new(&infra.s3_config(), &plain())?;
     let settings = Settings {
         mode,
         public_url: "http://127.0.0.1".to_string(),
+        client_address_header: None,
         query: QueryConfig::new(env!("CARGO_BIN_EXE_napl-sync-api").into()),
     };
     let app = Arc::new(App::new(db.clone(), store, settings));
@@ -267,7 +269,7 @@ fn expect_error(reply: &Reply, status: u16, outcome: &str) -> Check {
         reply.status == status
             && body["outcome"] == outcome
             && body["v"] == 1
-            && body["contractVersion"] == 5,
+            && body["contractVersion"] == CONTRACT_VERSION,
         format!(
             "expected {status} {outcome}, got {} {}",
             reply.status,

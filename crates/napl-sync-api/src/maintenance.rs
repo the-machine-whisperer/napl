@@ -147,7 +147,6 @@ async fn tombstone_rows(
     let alias = format!("principal:{alias}\"");
     for statement in [
         "update members set principal = $2 where principal = $1",
-        "update grants set created_by = $2 where created_by = $1",
         "update objects set uploaded_by = $2 where uploaded_by = $1",
         "update decision_uploads set principal = $2 where principal = $1",
         "update refs set updated_by = $2 where updated_by = $1",
@@ -182,11 +181,10 @@ async fn tombstone_rows(
     )
     .await
     .map_err(db_err)?;
+    crate::tenancy::revoke_grants(tx, principal, None).await?;
+    crate::device::end_sign_ins(tx, principal).await?;
     for statement in [
         "delete from prompt_refs where principal = $1",
-        "delete from sessions where principal = $1",
-        "delete from refresh_tokens where principal = $1",
-        "delete from device_codes where principal = $1",
         "delete from approval_failures where principal = $1",
         "delete from principals where id = $1",
     ] {
@@ -209,6 +207,12 @@ pub async fn erase(db: &Db, principal: &str) -> Result<Erased, SyncError> {
     tx.execute("select set_config('napl.erasing', 'on', true)", &[])
         .await
         .map_err(db_err)?;
+    tx.query_opt(
+        "select 1 from principals where id = $1 for update",
+        &[&principal],
+    )
+    .await
+    .map_err(db_err)?;
     let mut projects = affected(&tx, principal).await?;
     tombstone_rows(&tx, principal, &tombstone, &alias).await?;
     let count = projects.len();
@@ -233,7 +237,7 @@ pub async fn erase(db: &Db, principal: &str) -> Result<Erased, SyncError> {
 
 async fn reachable(tx: &Transaction<'_>, project: &str) -> Result<Vec<String>, SyncError> {
     let mut edges: HashMap<String, Vec<String>> = HashMap::new();
-    let mut snapshot_events: Vec<(String, String)> = Vec::new();
+    let mut kept_by_target: Vec<(String, String)> = Vec::new();
     for row in tx
         .query(
             "select src, dst, role from edges where project = $1",
@@ -243,8 +247,8 @@ async fn reachable(tx: &Transaction<'_>, project: &str) -> Result<Vec<String>, S
         .map_err(db_err)?
     {
         let (src, dst, role): (String, String, String) = (row.get(0), row.get(1), row.get(2));
-        if role == "event" {
-            snapshot_events.push((src.clone(), dst.clone()));
+        if role == "event" || role == "landing" {
+            kept_by_target.push((src.clone(), dst.clone()));
         }
         edges.entry(src).or_default().push(dst);
     }
@@ -266,10 +270,10 @@ async fn reachable(tx: &Transaction<'_>, project: &str) -> Result<Vec<String>, S
             }
         }
         queue.extend(
-            snapshot_events
+            kept_by_target
                 .iter()
-                .filter(|(snapshot, event)| reached.contains(event) && !reached.contains(snapshot))
-                .map(|(snapshot, _)| snapshot.clone()),
+                .filter(|(source, target)| reached.contains(target) && !reached.contains(source))
+                .map(|(source, _)| source.clone()),
         );
         if queue.is_empty() {
             return Ok(reached.into_iter().collect());

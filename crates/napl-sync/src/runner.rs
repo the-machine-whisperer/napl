@@ -10,7 +10,7 @@ const MAX_DOUBLINGS: u32 = 6;
 
 fn fatal(failure: &Failure) -> bool {
     match failure.outcome {
-        "unauthenticated" | "filter-absent" | "usage" => true,
+        "unauthenticated" | "filter-absent" | "unsupported-version" | "usage" => true,
         "prerequisite" => failure
             .extra
             .get("missing")

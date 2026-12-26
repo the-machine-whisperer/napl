@@ -1,10 +1,11 @@
+use crate::transport::Transport;
 use crate::wire::{unavailable, SyncError};
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio_postgres::Client;
 use tokio_postgres::Transaction;
-use tokio_postgres::{Client, NoTls};
 
 const POOL_SIZE: usize = 24;
 const POOL_WAIT: Duration = Duration::from_secs(2);
@@ -19,13 +20,15 @@ const MIGRATE_ATTEMPTS: u32 = 60;
 const MIGRATE_LOCK: i64 = 7_351_001;
 pub const FALLBACK_SERVICE_ROLE: &str = "napl_sync_service";
 const ADMIN_STATEMENT_TIMEOUT: &str = "0";
-const MIGRATIONS: [(i32, &str); 2] = [
+const MIGRATIONS: [(i32, &str); 3] = [
     (1, include_str!("../migrations/0001_schema.sql")),
     (2, include_str!("../migrations/0002_row_level_security.sql")),
+    (3, include_str!("../migrations/0003_landings.sql")),
 ];
 
 struct PoolInner {
     config: tokio_postgres::Config,
+    transport: Transport,
     idle: Mutex<Vec<Client>>,
     permits: Arc<Semaphore>,
 }
@@ -73,7 +76,11 @@ async fn answers(client: &Client) -> bool {
     )
 }
 
-fn configure(url: &str, role: Option<&str>) -> Result<tokio_postgres::Config, String> {
+fn configure(
+    url: &str,
+    role: Option<&str>,
+    transport: &Transport,
+) -> Result<tokio_postgres::Config, String> {
     let mut config: tokio_postgres::Config = url
         .parse()
         .map_err(|error| format!("database url: {error}"))?;
@@ -93,10 +100,11 @@ fn configure(url: &str, role: Option<&str>) -> Result<tokio_postgres::Config, St
         .keepalives_interval(KEEPALIVE_INTERVAL)
         .keepalives_retries(KEEPALIVE_RETRIES)
         .tcp_user_timeout(TCP_USER_TIMEOUT);
+    transport.secure_database(&mut config)?;
     Ok(config)
 }
 
-fn admin_config(url: &str) -> Result<tokio_postgres::Config, String> {
+fn admin_config(url: &str, transport: &Transport) -> Result<tokio_postgres::Config, String> {
     let mut config: tokio_postgres::Config = url
         .parse()
         .map_err(|error| format!("admin database url: {error}"))?;
@@ -104,11 +112,12 @@ fn admin_config(url: &str) -> Result<tokio_postgres::Config, String> {
     config
         .options(format!("{existing} -c statement_timeout={ADMIN_STATEMENT_TIMEOUT}").trim_start())
         .connect_timeout(CONNECT_TIMEOUT);
+    transport.secure_database(&mut config)?;
     Ok(config)
 }
 
-async fn open(config: &tokio_postgres::Config) -> Result<Client, String> {
-    let attempt = tokio::time::timeout(CONNECT_TIMEOUT, config.connect(NoTls));
+async fn open(config: &tokio_postgres::Config, transport: &Transport) -> Result<Client, String> {
+    let attempt = tokio::time::timeout(CONNECT_TIMEOUT, config.connect(transport.clone()));
     let (client, connection) = attempt
         .await
         .map_err(|_| "database connect timed out".to_string())?
@@ -125,10 +134,11 @@ struct Pool {
 }
 
 impl Pool {
-    fn new(config: tokio_postgres::Config) -> Pool {
+    fn new(config: tokio_postgres::Config, transport: Transport) -> Pool {
         Pool {
             inner: Arc::new(PoolInner {
                 config,
+                transport,
                 idle: Mutex::new(Vec::new()),
                 permits: Arc::new(Semaphore::new(POOL_SIZE)),
             }),
@@ -178,7 +188,7 @@ impl Pool {
     }
 
     async fn connect(&self) -> Result<Client, String> {
-        open(&self.inner.config).await
+        open(&self.inner.config, &self.inner.transport).await
     }
 }
 
@@ -234,7 +244,11 @@ fn role_name_ok(name: &str) -> bool {
 }
 
 impl Db {
-    pub fn connect(url: &str, admin_url: Option<&str>) -> Result<Db, String> {
+    pub fn connect(
+        url: &str,
+        admin_url: Option<&str>,
+        transport: &Transport,
+    ) -> Result<Db, String> {
         let (role, service_user, admin) = match admin_url {
             Some(admin_url) => {
                 let parsed: tokio_postgres::Config = url
@@ -253,21 +267,29 @@ impl Db {
                         "the service role name `{user}` must be letters, digits and _"
                     ));
                 }
-                (None, Some((user, password)), admin_config(admin_url)?)
+                (
+                    None,
+                    Some((user, password)),
+                    admin_config(admin_url, transport)?,
+                )
             }
-            None => (Some(FALLBACK_SERVICE_ROLE), None, admin_config(url)?),
+            None => (
+                Some(FALLBACK_SERVICE_ROLE),
+                None,
+                admin_config(url, transport)?,
+            ),
         };
         Ok(Db {
-            pool: Pool::new(configure(url, role)?),
+            pool: Pool::new(configure(url, role, transport)?, transport.clone()),
             admin,
             service_user,
         })
     }
 
-    pub fn connect_migrated(url: &str) -> Result<Db, String> {
+    pub fn connect_migrated(url: &str, transport: &Transport) -> Result<Db, String> {
         Ok(Db {
-            pool: Pool::new(configure(url, None)?),
-            admin: admin_config(url)?,
+            pool: Pool::new(configure(url, None, transport)?, transport.clone()),
+            admin: admin_config(url, transport)?,
             service_user: None,
         })
     }
@@ -298,7 +320,7 @@ impl Db {
     }
 
     pub async fn admin(&self) -> Result<Client, String> {
-        open(&self.admin).await
+        open(&self.admin, &self.pool.inner.transport).await
     }
 
     pub async fn migrate(&self) -> Result<(), String> {
@@ -429,9 +451,14 @@ impl Db {
 mod tests {
     use super::*;
 
+    fn transport() -> Transport {
+        Transport::new(false, None).expect("transport")
+    }
+
     #[test]
     fn a_pool_connection_carries_the_statement_timeout_and_the_keepalive_settings() {
-        let config = configure("postgres://u:p@127.0.0.1:5432/d", None).expect("a valid url");
+        let config =
+            configure("postgres://u:p@127.0.0.1:5432/d", None, &transport()).expect("a valid url");
         let expected = format!("-c statement_timeout={}", STATEMENT_TIMEOUT.as_millis());
         assert_eq!(config.get_options(), Some(expected.as_str()));
         assert!(config.get_keepalives());
@@ -447,6 +474,7 @@ mod tests {
         let config = configure(
             "postgres://u:p@127.0.0.1:5432/d?options=-c%20statement_timeout%3D600000",
             None,
+            &transport(),
         )
         .expect("a valid url");
         let expected = format!(

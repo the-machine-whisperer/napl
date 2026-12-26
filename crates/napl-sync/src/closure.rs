@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use napl_store::store_hash::ObjectKind;
 use napl_store::store_io::{load_pack_index, pack_names, read_object, PackIndex};
 
 use crate::objects::{self, edges, syncable, Need, Object};
@@ -163,7 +164,7 @@ pub fn walk(roots: &[String], load: &mut Load<'_>, gaps: Gaps) -> Result<Closure
             Some(bytes) => Some(objects::parse(&name, bytes)?),
             None => None,
         };
-        match object.filter(|object| syncable(&object.kind)) {
+        match object.filter(|object| syncable(object.kind)) {
             Some(object) => {
                 closure.names.insert(name);
                 leaves.push((object, Vec::new()));
@@ -197,7 +198,7 @@ fn event_of(name: &str, load: &mut Load<'_>) -> Result<Option<String>> {
         return Ok(None);
     };
     let object = objects::parse(name, bytes)?;
-    Ok(if object.kind == "snapshot" {
+    Ok(if object.kind == ObjectKind::Snapshot {
         object.value()?["event"].as_str().map(str::to_string)
     } else {
         None
@@ -222,14 +223,14 @@ pub fn is_ancestor(ancestor: &str, descendant: &str, load: &mut Load<'_>) -> Res
         }
         let Some(bytes) = load(&name)? else { continue };
         let object = objects::parse(&name, bytes)?;
-        let value = if matches!(object.kind.as_str(), "snapshot" | "event") {
+        let value = if matches!(object.kind, ObjectKind::Snapshot | ObjectKind::Event) {
             object.value()?
         } else {
             continue;
         };
         let parents = value["parents"].as_array().into_iter().flatten();
         queue.extend(parents.filter_map(|parent| parent.as_str().map(str::to_string)));
-        if object.kind == "snapshot" {
+        if object.kind == ObjectKind::Snapshot {
             queue.extend(value["event"].as_str().map(str::to_string));
         }
     }

@@ -1,5 +1,8 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use napl::event_store::layout;
 
 use crate::outcome::{prerequisite, usage, Result};
 
@@ -25,6 +28,13 @@ pub fn config_dir(vars: &BTreeMap<String, String>) -> Result<PathBuf> {
             "no config directory: set XDG_CONFIG_HOME or HOME",
         )
     })
+}
+
+pub fn data_dir(vars: &BTreeMap<String, String>, root: &Path) -> Option<PathBuf> {
+    let set = |name: &str| vars.get(name).map(OsString::from);
+    let home = layout::data_home(set("XDG_DATA_HOME"), set("HOME"))?;
+    let root = std::fs::canonicalize(root).ok()?;
+    Some(layout::workspace_dir(&home, &layout::workspace_id(&root)))
 }
 
 fn loopback(host: &str) -> bool {

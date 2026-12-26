@@ -3,20 +3,22 @@ use napl_sync_api::db::Db;
 use napl_sync_api::query::{run_evaluator, QueryConfig};
 use napl_sync_api::s3::{ObjectStore, S3Config};
 use napl_sync_api::server::{router, App, Settings};
+use napl_sync_api::transport::Transport;
 use napl_sync_api::{device, maintenance};
 use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-const USAGE: &str = "usage: napl-sync-api [serve] [--listen <addr>] [--auth open|token] [--public-url <url>] [--q-timeout <seconds>] [--no-migrate]
+const USAGE: &str = "usage: napl-sync-api [serve] [--listen <addr>] [--auth open|token] [--public-url <url>] [--client-address-header <name>] [--q-timeout <seconds>] [--no-migrate]
        napl-sync-api migrate
        napl-sync-api provision --project <id> --org <org> [--owner <principal>]
        napl-sync-api approve <userCode> --principal <id>
        napl-sync-api erase --principal <id>
        napl-sync-api gc [--older-than-days <n>]
 
-Environment: SYNC_CAS_DATABASE_URL, SYNC_CAS_ADMIN_DATABASE_URL (optional), SYNC_CAS_S3_ENDPOINT, SYNC_CAS_S3_BUCKET, SYNC_CAS_S3_ACCESS_KEY, SYNC_CAS_S3_SECRET_KEY";
+Every command takes --allow-plaintext, for development only: it lets the database and the bucket be reached without TLS off loopback.
+Environment: SYNC_CAS_DATABASE_URL, SYNC_CAS_ADMIN_DATABASE_URL (optional), SYNC_CAS_S3_ENDPOINT, SYNC_CAS_S3_BUCKET, SYNC_CAS_S3_ACCESS_KEY, SYNC_CAS_S3_SECRET_KEY, SYNC_CAS_CA_FILE (optional, PEM roots to trust)";
 const DEFAULT_LISTEN: &str = "127.0.0.1:8787";
 
 fn env(name: &str) -> Result<String, String> {
@@ -34,23 +36,38 @@ fn required(args: &[String], name: &str) -> Result<String, String> {
     flag(args, name).ok_or_else(|| format!("{name} is required"))
 }
 
-async fn database() -> Result<Db, String> {
+fn transport(args: &[String]) -> Result<Transport, String> {
+    let roots = match std::env::var("SYNC_CAS_CA_FILE") {
+        Ok(path) if !path.is_empty() => Some(
+            std::fs::read(&path).map_err(|error| format!("SYNC_CAS_CA_FILE {path}: {error}"))?,
+        ),
+        _ => None,
+    };
+    let allow = args.iter().any(|arg| arg == "--allow-plaintext");
+    if allow {
+        eprintln!("--allow-plaintext: the database and the bucket may be reached without TLS; use it for development only");
+    }
+    Transport::new(allow, roots.as_deref())
+}
+
+async fn database(transport: &Transport) -> Result<Db, String> {
     let admin = std::env::var("SYNC_CAS_ADMIN_DATABASE_URL").ok();
     if admin.is_none() {
         eprintln!("SYNC_CAS_ADMIN_DATABASE_URL is not set: the service switches to a restricted role on its connections");
     }
-    let db = Db::connect(&env("SYNC_CAS_DATABASE_URL")?, admin.as_deref())?;
+    let db = Db::connect(&env("SYNC_CAS_DATABASE_URL")?, admin.as_deref(), transport)?;
     db.migrate().await?;
     Ok(db)
 }
 
-fn object_store() -> Result<ObjectStore, String> {
-    ObjectStore::new(&S3Config {
+fn object_store(transport: &Transport) -> Result<ObjectStore, String> {
+    let config = S3Config {
         endpoint: env("SYNC_CAS_S3_ENDPOINT")?,
         bucket: env("SYNC_CAS_S3_BUCKET")?,
         access_key: env("SYNC_CAS_S3_ACCESS_KEY")?,
         secret_key: env("SYNC_CAS_S3_SECRET_KEY")?,
-    })
+    };
+    ObjectStore::new(&config, transport)
 }
 
 fn auth_mode(args: &[String]) -> Result<AuthMode, String> {
@@ -83,22 +100,25 @@ async fn serve(args: &[String]) -> Result<(), String> {
     let settings = Settings {
         mode,
         public_url: flag(args, "--public-url").unwrap_or_else(|| format!("http://{listen}")),
+        client_address_header: flag(args, "--client-address-header"),
         query: query_config(args)?,
     };
-    let store = object_store()?;
+    let transport = transport(args)?;
+    let store = object_store(&transport)?;
     let db = if args.iter().any(|arg| arg == "--no-migrate") {
-        let db = Db::connect_migrated(&env("SYNC_CAS_DATABASE_URL")?)?;
+        let db = Db::connect_migrated(&env("SYNC_CAS_DATABASE_URL")?, &transport)?;
         db.check_migrated().await?;
         db
     } else {
-        database().await?
+        database(&transport).await?
     };
     let app = Arc::new(App::new(db, store, settings));
     let listener = tokio::net::TcpListener::bind(listen)
         .await
         .map_err(|error| format!("bind {listen}: {error}"))?;
     eprintln!("napl-sync-api listening on {listen} (auth {mode:?})");
-    axum::serve(listener, router(app))
+    let service = router(app).into_make_service_with_connect_info::<SocketAddr>();
+    axum::serve(listener, service)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
@@ -110,7 +130,8 @@ async fn provision(args: &[String]) -> Result<(), String> {
     let project = required(args, "--project")?;
     let org = required(args, "--org")?;
     let owner = flag(args, "--owner");
-    let db = database().await?;
+    let transport = transport(args)?;
+    let db = database(&transport).await?;
     let token = maintenance::provision(&db, &org, &project, owner.as_deref())
         .await
         .map_err(|error| error.detail)?;
@@ -124,7 +145,8 @@ async fn approve(args: &[String]) -> Result<(), String> {
         .filter(|arg| !arg.starts_with("--"))
         .ok_or("a user code is required")?;
     let principal = required(args, "--principal")?;
-    let db = database().await?;
+    let transport = transport(args)?;
+    let db = database(&transport).await?;
     device::approve_operator(&db, code, &principal)
         .await
         .map_err(|error| error.detail)?;
@@ -134,7 +156,8 @@ async fn approve(args: &[String]) -> Result<(), String> {
 
 async fn erase(args: &[String]) -> Result<(), String> {
     let principal = required(args, "--principal")?;
-    let db = database().await?;
+    let transport = transport(args)?;
+    let db = database(&transport).await?;
     let erased = maintenance::erase(&db, &principal)
         .await
         .map_err(|error| error.detail)?;
@@ -152,8 +175,9 @@ async fn gc(args: &[String]) -> Result<(), String> {
             .map_err(|error| format!("--older-than-days: {error}"))?,
         None => maintenance::DEFAULT_GRACE_DAYS,
     };
-    let store = object_store()?;
-    let db = database().await?;
+    let transport = transport(args)?;
+    let store = object_store(&transport)?;
+    let db = database(&transport).await?;
     let done = maintenance::gc(&db, &store, grace)
         .await
         .map_err(|error| error.detail)?;
@@ -167,7 +191,11 @@ async fn gc(args: &[String]) -> Result<(), String> {
 async fn run(args: Vec<String>) -> Result<(), String> {
     let rest = args.get(1..).unwrap_or_default();
     match args.first().map(String::as_str) {
-        Some("migrate") => database().await.map(|_| println!("migrated")),
+        Some("migrate") => {
+            database(&transport(rest)?).await?;
+            println!("migrated");
+            Ok(())
+        }
         Some("provision") => provision(rest).await,
         Some("approve") => approve(rest).await,
         Some("erase") => erase(rest).await,

@@ -1,6 +1,6 @@
 ---
 module: napl_sync_api
-deps: [napl, napl_store, store_merge]
+deps: [napl, napl_redact, napl_store, store_merge]
 targets: [rust]
 ---
 :::docs
@@ -10,14 +10,14 @@ A team that wants to share a napl project keeps the spec history in a hosted cop
 
 A push moves a branch only forward. If another person pushed first, the hosted service says so and shows the head it holds, and you merge in git and push again. Nothing is ever merged on the server. Every move of a pointer is recorded in an audit log in the same step, so the log and the pointers can never disagree.
 
-You sign in with a short code from a second window. A project has owners, contributors, reviewers and CI tokens, and an owner can require that someone other than the author approve before a protected branch moves. The hosted copy answers the same questions `napl q` answers on your machine, warns when a branch or an approved proposal would conflict with the main branch, and can erase a person from its records.
+You sign in with a short code from a second window. A project has owners, contributors, reviewers and CI tokens, and an owner can require that someone other than the author approve before a protected branch moves. An approval counts for the one change it was given for, and once: it cannot be used again for a later change. The hosted copy answers the same questions `napl q` answers on your machine, warns when a branch or an approved proposal would conflict with the main branch, and can erase a person from its records.
 
 The service is separate from `napl` and no released `napl` binary contains it. The `deploy/` directory runs it with Postgres and an S3-compatible bucket.
 :::
 
 # napl_sync_api: the hosted sync service
 
-This module is the hosted service of the architecture, C-17 to C-21 and C-23. It is a library, `napl_sync_api`, and one binary, `napl-sync-api`, in the crate `crates/napl-sync-api`. It implements the wire protocol I-09, the device-flow seam C20-v1, the read query I-14 and the parts of the policy contract I-10 that hosted enforces. It uses `napl-store`'s own code to verify every object and to merge, and the `napl` library to build and query the canonical document, so a server and a client never disagree about a name, an envelope, a merge or a query; it uses those public APIs and does not reimplement their types or their logic.
+This module is the hosted service of the architecture, C-17 to C-21 and C-23. It is a library, `napl_sync_api`, and one binary, `napl-sync-api`, in the crate `crates/napl-sync-api`. It implements the wire protocol I-09 v2, the device-flow seam C20-v1, the read query I-14 and the parts of the policy contract I-10 that hosted enforces. It uses `napl-store`'s own code to verify every object and to merge, the `napl` library to rebase a proposal and to build and query the canonical document, and `napl-redact` to look for secrets, so a server and a client never disagree about a name, an envelope, a merge or a query; it uses those public APIs and does not reimplement their types or their logic.
 
 The crate is an ordinary workspace member with no `proto` feature. The one feature, `it`, switches on the integration tests that need Postgres and S3. The library root `src/lib.rs` is the derived sorted list of `pub mod` lines. The crate has no code comments. It is not linked into `napl` and is listed in `scripts/verify/p1-exempt.txt`. Its clock and randomness serve sign-in secrets, expiry, request ids, log lines and scratch names; the semantic paths (the compare-and-swap rules, the policy, the merge preview and the query document) read neither.
 
@@ -25,7 +25,7 @@ Hosted state lives in two places. Object bytes live in an S3-compatible bucket u
 
 ## wire
 
-The vocabulary shared by every route. `SyncError` is the refusal body of I-09 section 4: `v`, `contractVersion` (5), `status`, `outcome`, `detail`, and the outcome's own members at top level. One constructor per outcome pins the status and outcome pair. Besides the I-09 outcomes the service answers `policy-invalid` (422, with `field`), `last-owner` (409) and the C20 outcomes `authorization-pending`, `slow-down`, `expired-token` and `access-denied`. `is_hash` is 64 lowercase hex characters. `is_request_id` is 1 to 128 bytes of letters, digits and `. _ : -`. The limits are an object envelope of at most 16 MiB, at most 10,000 names in one presence query, at most 1,000 events per page, a feed wait of 0 to 30 seconds (default 25) and a `reason` of at most 200 characters.
+The vocabulary shared by every route. `SyncError` is the refusal body of I-09 section 4: `v`, `contractVersion` (the store contract of the linked `napl`), `status`, `outcome`, `detail`, and the outcome's own members at top level. One constructor per outcome pins the status and outcome pair. Besides the I-09 outcomes the service answers `policy-invalid` (422, with `field`), `last-owner` (409) and the C20 outcomes `authorization-pending`, `slow-down`, `expired-token` and `access-denied`. `is_hash` is 64 lowercase hex characters. `is_request_id` is 1 to 128 bytes of letters, digits and `. _ : -`. The limits are an object envelope of at most 16 MiB, at most 10,000 names in one presence query, at most 1,000 events per page, a feed wait of 0 to 30 seconds (default 25) and a `reason` of at most 200 characters.
 
 ## refname
 
@@ -33,21 +33,29 @@ The vocabulary shared by every route. `SyncError` is the refusal body of I-09 se
 
 ## envelope
 
-`inspect` is the one place an uploaded object is judged, and it returns the object's kind, its edges to other objects, for a decision its index row and for a proposal its prompt references. The checks run in this order and the first failure is the answer: more than 16 MiB is `resource-limit`; bytes whose SHA-256 is not the name are `envelope-invalid`; a header naming `line-map`, `verdict-detail` or `receipt` is `kind-not-syncable`; `napl-store`'s `verify_object` failing is `envelope-invalid`; a kind outside the allowlist is `kind-not-syncable`. The allowlist is `snapshot`, `tree`, `module-state`, `event`, `transition`, `block-index`, `target-def`, `blob`, `surface`, `proposal` and `decision`.
+`inspect` is the one place an uploaded object is judged, and it returns the object's kind, its edges to other objects, for a decision its index row and for a proposal its prompt references. The checks run in this order and the first failure is the answer: more than 16 MiB is `resource-limit`; bytes whose SHA-256 is not the name are `envelope-invalid`; a header naming `line-map`, `verdict-detail`, `surface` or `receipt` is `kind-not-syncable`, because a surface holds code signatures and constants and code stays on the machine by default; `napl-store`'s `verify_object` failing is `envelope-invalid`; a kind outside the allowlist is `kind-not-syncable`. The allowlist is `snapshot`, `tree`, `module-state`, `event`, `transition`, `block-index`, `target-def`, `blob`, `proposal`, `decision`, `provenance`, `verdict` and `migration`.
 
-The service accepts two body families. The shapes `napl` writes are a snapshot `{contractVersion, event, states}`, a module-state with an `outputTree`, an event `{content, parents}` and a transition. The strict `napl-store` shapes, a snapshot with 0 to 2 `parents` and a `root`, a module-state with `promptBlob` and an event with a `payload`, are accepted too, and the default-build `validate_snapshot` is never used because a first snapshot has no parent. A body that does not parse is `envelope-invalid`. A proposal is a JSON object that names its `base` snapshot by hash, and each entry of its `promptRefs` with an `id` is indexed with its `hmac`, `harness`, `session` and `excerpt`. A decision is exactly the I-07 shape; an unknown or missing member is `decision-invalid`, and the `principal` it declares is indexed but never trusted as an identity.
+The service accepts two body families. The shapes `napl` writes are a snapshot `{contractVersion, event, states}` with 0 to 2 `parents` and perhaps a `migration`, a module-state with an `outputTree`, an event `{content, parents}` and a transition. The strict `napl-store` shapes, a snapshot with 0 to 2 `parents` and a `root`, a module-state with `promptBlob` and an event with a `payload`, are accepted too, and the default-build `validate_snapshot` is never used because a first snapshot has no parent. A body that does not parse is `envelope-invalid`. A proposal is a JSON object that names its `base` snapshot by hash, or null when it was drafted before the first commit, and may carry any other member, `claimFiles` among them; each entry of its `promptRefs` with an `id` is indexed with its `hmac`, `harness`, `session` and `excerpt`. A decision is exactly the I-07 shape; an unknown or missing member is `decision-invalid`, and the `principal` it declares is indexed but never trusted as an identity.
 
-An edge is a hash the object names, with a role and a flag that says whether the client may leave the target out. Required in a compiled store are a snapshot's `event` and state entries, a module-state's `outputTree`, `prompt` and `attribution.record`, an event's `content` and `parents`, a transition's `newState` and `prompt`, and a tree's directories. Optional are a tree's files (code blobs, role `code`), a surface, and a module-state's `attribution.promptHash`, which real stores do not always hold. A transition's `receipt` is not an edge, because receipts never sync. The strict shapes keep their edges: a snapshot's `parents` and root entries, an event's parents and states, and a module-state's content, of which only a target's `attribution` is optional.
+An edge is a hash the object names, with a role and a flag that says whether the client may leave the target out. Required in a compiled store are a snapshot's `event`, `parents`, `migration` and state entries, a module-state's `outputTree`, `prompt` and `attribution.record`, an event's `content` and `parents`, a transition's `newState` and `prompt`, a proposal's `base`, `basePrompt` and `resultPrompt`, and a tree's directories. A provenance names the transition it landed, its proposals and its decisions, and none of them is required. Optional are a tree's files (code blobs, role `code`), a surface, and a module-state's `attribution.promptHash`, which real stores do not always hold. A transition's `receipt` is not an edge, because receipts never sync. The strict shapes keep their edges: a snapshot's `parents` and root entries, an event's parents and states, and a module-state's content, of which only a target's `attribution` is optional.
 
 ## s3
 
-`ObjectStore` is the bucket client. It signs requests with the access key and secret it is given, over plain HTTP to the endpoint it is given, with a 10 second timeout. `put_if_absent` writes with `If-None-Match: *` and treats a precondition answer (409 or 412) as `Exists`; any other failure is `unavailable`. `get` returns the bytes or nothing. `delete` removes an object and treats an absent one as removed. `object_key` is `objects/<project>/<sha256>`.
+`ObjectStore` is the bucket client. It signs requests with the access key and secret it is given, to the endpoint it is given, with a 10 second timeout, and never follows a redirect. `put_if_absent` writes with `If-None-Match: *` and treats a precondition answer (409 or 412) as `Exists`; any other failure is `unavailable`. `get` returns the bytes or nothing. `delete` removes an object and treats an absent one as removed. `object_key` is `objects/<project>/<sha256>`.
+
+## rescan
+
+Every uploaded object body, and the `reason` of a compare-and-swap, is scanned with `napl-redact` before anything is stored: as raw text and, when it is JSON, also as its decoded strings, so escaping hides nothing. A hit of the class `secret` or `private-key` is `secret-detected` with the `rules` that matched and never the text, and an upload refused so is counted as an `ingress.refused` row. At most 4 scans run at once.
+
+## transport
+
+The service reaches Postgres and the bucket over TLS (rustls), verified against the web public roots and the PEM roots of `SYNC_CAS_CA_FILE`. Plain connections are allowed to a loopback host or a Unix socket, and anywhere only with `--allow-plaintext`, which is for development. A database URL that names another host is upgraded to `sslmode=require`; one that says `sslmode=disable`, and an `http` endpoint, are refused at start.
 
 ## db
 
 `Db` owns a small pool of Postgres connections for the service role and can open an administrative connection for migrations and operator commands. The pool is at most 24 connections, with a 2 second wait for a free one and a 2 second connect timeout; every connection has a statement timeout of 2.5 seconds (`STATEMENT_TIMEOUT`), TCP keepalive (first probe after 10 seconds idle, then every 5, giving up after 3) and a TCP user timeout of 5 seconds. A connection is validated at checkout: a closed one is dropped, and one that does not answer an empty query within 250 ms is dropped with every other idle connection, so after a database restart or a silent peer the next request connects afresh.
 
-The schema is the versioned SQL files under `migrations/`, applied at start in order under a transaction advisory lock and recorded in `schema_migrations`, retrying for up to 30 seconds while the database comes up. Every table that holds tenant data (`orgs`, `projects`, `members`, `grants`, `objects`, `edges`, `closed`, `decisions`, `decision_uploads`, `prompt_refs`, `refs`, `events`, `move_decisions`, `policies`, `audit`) has row-level security enabled and forced, and its one tenant policy compares `org` with the transaction setting `app.org`. Two narrow read policies let a lookup find a grant by the hash it presents (`app.token_hash`) and a member's own memberships (`app.principal`). The administrative role has its own permissive policy. The service role is never a superuser, never has `BYPASSRLS`, owns no table, is not a member of the owner, has no update, delete or truncate right on `audit` and cannot change `schema_migrations`; the service refuses to start if its role could bypass row-level security. A trigger refuses every update, delete and truncate of `audit` for every role, with one exception: an erasure may replace `actor`, `before` and `after` and nothing else.
+The schema is the versioned SQL files under `migrations/`, applied at start in order under a transaction advisory lock and recorded in `schema_migrations`, retrying for up to 30 seconds while the database comes up. Every table that holds tenant data (`orgs`, `projects`, `members`, `grants`, `objects`, `edges`, `closed`, `decisions`, `decision_uploads`, `prompt_refs`, `refs`, `events`, `move_decisions`, `policies`, `audit`, `spent_approvals`, `verified_landings`) has row-level security enabled and forced, and its one tenant policy compares `org` with the transaction setting `app.org`. Two narrow read policies let a lookup find a grant by the hash it presents (`app.token_hash`) and a member's own memberships (`app.principal`). The administrative role has its own permissive policy. The service role is never a superuser, never has `BYPASSRLS`, owns no table, is not a member of the owner, has no update, delete or truncate right on `audit` and cannot change `schema_migrations`; the service refuses to start if its role could bypass row-level security. A trigger refuses every update, delete and truncate of `audit` for every role, with one exception: an erasure may replace `actor`, `before` and `after` and nothing else.
 
 With both URLs set the service logs in as the role named in the service URL, which migrate creates with that password. With only one URL, the one for development and the contention rig, the service switches each pooled connection to the restricted role `napl_sync_service` with `SET ROLE`. `check_migrated` only verifies that the schema is at the latest version and that the role is safe.
 
@@ -59,15 +67,27 @@ A database failure of any kind, including a statement that exceeds the timeout, 
 
 ## device
 
-The C20-v1 device flow. A device code is 32 random bytes and a user code is `XXXX-XXXX` over `BCDFGHJKLMNPQRSTVWXZ`; both live 600 seconds. A poll of `/v1/auth/token` answers `authorization-pending` until the code is approved, `slow-down` when it comes within 5 seconds of the previous one, `expired-token` for an unknown, used or expired code and `access-denied` if the approving principal no longer exists. An approved code is redeemed once for an access token (1 hour) and a refresh token (30 days) of one chain. A refresh issues a new pair and marks the old refresh token used; using it again is `unauthenticated` and revokes every token of the chain. Revoking ends the chain of the calling session, or the calling grant. A user code is approved only by a signed-in session or by the operator command. A session that fails 5 approvals within 10 minutes is refused with 429 `slow-down`. Only SHA-256 hashes of device codes, user codes, access tokens, refresh tokens and grants are stored.
+The C20-v1 device flow. A device code is 32 random bytes and a user code is `XXXX-XXXX` over `BCDFGHJKLMNPQRSTVWXZ`; both live 600 seconds. A poll of `/v1/auth/token` answers `authorization-pending` until the code is approved, `slow-down` when it comes within 5 seconds of the previous one, `expired-token` for an unknown, used or expired code and `access-denied` if the approving principal no longer exists. An approved code is redeemed once for an access token (1 hour) and a refresh token (30 days) of one chain. A refresh issues a new pair and marks the old refresh token used; using it again is `unauthenticated` and revokes every token of the chain. Revoking ends the chain of the calling session, or the calling grant. A user code is approved only by a signed-in session or by the operator command. A session that fails 5 approvals within 10 minutes is refused with 429 `slow-down`, also when it tries them at once. An address that holds 20 live device codes, or a service that holds 10,000, answers a request for another with 429 `slow-down`; the address is the peer, or the last entry of the header `--client-address-header` names when a TLS edge sets it, an IPv6 address counts by its /64, and only its SHA-256 is kept, until the code is swept. Tokens are issued only while the principal exists, checked under a lock an erasure also takes. Only SHA-256 hashes of device codes, user codes, access tokens, refresh tokens and grants are stored.
 
 ## tenancy
 
-`POST /v1/p/{project}/tokens` `{role, expiresIn?}` mints a project grant and returns it once. `GET members` lists them; `PUT members/{principal}` `{role}` adds a member or changes a role, `DELETE members/{principal}` removes one, and neither leaves a project without an owner who has not been erased (`last-owner`). `GET policy` returns `{policy, protectedRefs, retentionDays}`, the defaults when none is set. `PUT policy` replaces it (the audited `policy.set`): `policy` is the I-10 document, `protectedRefs` is a list of `branches/` patterns where a trailing `*` matches any suffix (default `branches/*`) and `retentionDays` is 1 to 3650. Every one of these changes writes an audit row in the same transaction.
+`POST /v1/p/{project}/tokens` `{role, expiresIn?}` mints a project grant and returns it once. `GET members` lists them; `PUT members/{principal}` `{role}` adds a member or changes a role, `DELETE members/{principal}` removes one, and neither leaves a project without an owner who has not been erased (`last-owner`). Removing a member deletes every grant that member minted in the project and every grant those grants minted, and, when no membership is left in any project, every session, refresh token and device code of the principal; a member who still belongs to another project keeps the sign-in, which opens nothing here. An owner who loses the role loses the minted grants too. A route that changes tenancy checks again, under the project lock, that the caller is still an owner. `GET policy` returns `{policy, protectedRefs, retentionDays}`, the defaults when none is set. `PUT policy` replaces it (the audited `policy.set`): `policy` is the I-10 document, `protectedRefs` is a list of `branches/` patterns where a trailing `*` matches any suffix (default `branches/*`) and `retentionDays` is 1 to 3650. Every one of these changes writes an audit row in the same transaction.
 
 ## policy
 
-The I-10 parser refuses an unknown field, a wrong type or an out-of-range value and names the first offender. Hosted enforces `mode` and `approvers`: when `mode` is `review` and either `minApprovals` is above 1 or an approver other than `author` is listed, a ref that matches `protectedRefs` moves only when at least `minApprovals` distinct principals hold an `approved` proposal decision, listed in `decisions[]`, and each matches an approver. The counted principal is the authenticated uploader of the decision object, never the name inside it. The authors are the caller and the first uploader of `next`; `author` matches them, and `role:<role>` and `principal:<id>` never do. Under the default `["author"]` nothing is enforced, because a presence check is no boundary. A reset of an enforced ref needs the owner role.
+The I-10 parser refuses an unknown field, a wrong type or an out-of-range value and names the first offender. Hosted enforces `mode` and `approvers`: when `mode` is `review` and either `minApprovals` is above 1 or an approver other than `author` is listed, a ref that matches `protectedRefs` moves only through landings, as the next section says. Under the default `["author"]` nothing is enforced, because a presence check is no boundary. A reset of an enforced ref needs the owner role.
+
+An approval is an `approved` decision about a proposal, listed in `decisions[]`, whose surface is not `auto-policy`. The counted principal is the authenticated uploader of the decision object, never the name inside it, and an upload marked `relayed=true` attests nothing: it only carries a decision another person made. `author` matches the authors of the landing, `role:<role>` and `principal:<id>` never do, and both of these need a current member. The authors are the caller and the first uploaders of the landing's snapshot, event and transition. An erased principal counts for nothing.
+
+## landing
+
+An approval counts only for the change it approved. When a move of an enforced ref is judged, `audit` reads the snapshots between `expected` and `next` along snapshot `parents`, or for a snapshot that names none along the events, and compares each with its parent, module by module. A module whose prompt object changed, or appeared, is a spec change, and it is allowed only when a stored provenance names that snapshot's transition and names proposals on that module whose approved change, rebased in landing order from the parent's prompt with `napl`'s own rebase and unaltered by it, is byte for byte the prompt the snapshot holds. A module new to the store starts from the prompt its first proposal was drafted on, which that proposal names. The same prose under a second target, or under another kind, is no new change. A merge snapshot is allowed when it is exactly the clean three-way merge of its parents' prompts. A snapshot whose code alone changed needs nothing. A removed module has no proposal that could name it, so removing one from an enforced ref needs an owner's reset.
+
+`admit` then runs inside the transaction of the move. Every proposal a landing uses needs `minApprovals` approvals of its own hash, and an approval that another landing spent does not count. When the move is written, every approval of the landed proposals is recorded as spent on that snapshot, and the snapshots are recorded as verified, so the same landing may reach other branches without being judged again and no other landing can use the approval. The approvals already landed in the history of a protected ref are spent, on the snapshots they landed in, when a policy that enforces is set, and those in the history of an owner's reset are spent with it. Setting a policy also forgets which snapshots were verified, so a landing that has not reached another branch yet is judged there by the policy in force, with the approvals it already spent.
+
+A snapshot already on `branches/main`, `branches/master` or a branch that `protectedRefs` names without a wildcard needs no approval to reach another branch, so a branch can be created from it or merge it. Those branches themselves take only their own history and verified landings, except when they are first created.
+
+A refusal is `policy-unsatisfied`, 403. Its `policy` lists, besides `mode`, `minApprovals`, `approvers` and `satisfiedBy`, up to 20 `unapproved` entries `{snapshot, module, reason, proposals}` with the reason `no-proposal`, `not-the-approved-change`, `approvals-missing`, `module-removed`, `merge-differs` or `history-unreadable`. More than 2,000 unverified snapshots in one move, and a `next` whose parents do not lead to `expected`, are `history-unreadable`. The reads happen before the transaction; if the ref moved or came under a policy meanwhile, the answer is `unavailable` and the client sends the move again.
 
 ## cas
 
@@ -79,15 +99,19 @@ The write takes the next project version, sets the ref, appends one event and on
 
 ## server
 
-`router` is one fallback handler. It serves `GET /healthz` (the process is up), `GET /readyz` (the database and the bucket answer), the routes under `/v1/auth` and everything under `/v1/p/{project}`. It reads or mints the request id (an `x-request-id` outside the allowed form is replaced by a minted `srv-<ulid>`), authenticates, routes and answers JSON with the request id echoed, or the object bytes for a pull. A body that is not a JSON object, has an unknown field, a bad hash or a bad query parameter is `usage`; a request `v` other than 1 is `unsupported-version`. On a compare-and-swap the role is judged first, then the body before the ref name, as I-09 section 5.2 orders it.
+`router` is one fallback handler. It serves `GET /healthz` (the process is up), `GET /readyz` (the database and the bucket answer), `GET /openapi.json` (the document of section openapi), the routes under `/v1/auth` and everything under `/v1/p/{project}`. It reads or mints the request id (an `x-request-id` outside the allowed form is replaced by a minted `srv-<ulid>`), authenticates, routes and answers JSON with the request id echoed, or the object bytes for a pull. A body that is not a JSON object, has an unknown field, a bad hash or a bad query parameter is `usage`; a request `v` other than 1 is `unsupported-version`. On a compare-and-swap the role is judged first, then the body before the ref name, as I-09 section 5.2 orders it.
 
-The wire routes are `POST objects:missing`, `PUT objects/{sha256}` (201 `created` or 200 `exists`), `GET objects/{sha256}` (404 `object-absent` for anything not indexed, which includes every promised object), `GET refs`, `GET refs/{ref}` (a never-set ref answers `value: null` at version 0), `POST refs/{ref}:cas` and `GET events`. A client move on `conflicts/*` is `ref-server-owned` and `reset` outside `branches/*` is `reset-not-allowed`. An object PUT of a proposal with no approved decision is `draft-not-syncable`, nothing is stored and the refusal is counted as an `ingress.refused` row. Every upload of a decision records its uploader and an audit `decision` row. A reviewer may upload only decisions. `GET events` answers at once when an event newer than `after` exists, otherwise it polls every 100 milliseconds until `wait` seconds have passed.
+The wire routes are `POST objects:missing`, `PUT objects/{sha256}` (201 `created` or 200 `exists`), `GET objects/{sha256}` (404 `object-absent` for anything not indexed, which includes every promised object), `GET refs`, `GET refs/{ref}` (a never-set ref answers `value: null` at version 0), `POST refs/{ref}:cas` and `GET events`. A client move on `conflicts/*` is `ref-server-owned` and `reset` outside `branches/*` is `reset-not-allowed`. An object PUT of a proposal with no approved decision is `draft-not-syncable`, nothing is stored and the refusal is counted as an `ingress.refused` row. Every upload of a decision records its uploader and an audit `decision` row, unless it is marked `relayed=true`. Any other query on a PUT is `usage`. A reviewer may upload only decisions. `GET events` answers at once when an event newer than `after` exists, otherwise it polls every 100 milliseconds until `wait` seconds have passed.
 
 Each request writes one JSON line to standard output with the time, request id, method, route template, project, status, outcome and duration. It never holds a body, a token, a principal or a ref value.
 
+## openapi
+
+`document` is the OpenAPI 3.1 description of every route: I-09, I-14, C20 and tenancy, with the request, response and error bodies. It is built in code, holds no version that a release changes by itself, is served without authentication, and is pinned by the golden `tests/snapshots/openapi.json`; a test checks that every route is described and nothing else is.
+
 ## query
 
-`GET /v1/p/{project}/q?ref=&expr=` (I-14) answers what `napl q <expr>` answers for the closure of a branch (`ref` defaults to `branches/main`; a branch never set answers as an empty store). It fetches the closure from the bucket, leaving transitions' own references behind, and writes it as a throwaway workspace: the loose store, `HEAD`, the generated files, each module's prompt at `<crate directory>/<module>.napl` (the crate directory is where the module's files were installed, and a directory whose underscored name is the module names the file) and an empty manifest per crate, so no manifest diagnostic is invented. A code blob that was promised is replaced by a placeholder, and the trees, module-states and snapshot that lead to it are rewritten; the answer is mapped back to the real hashes, each promised file in `modules[].files` reads as `{path, promised}` and each section file carries `promised`. Every path from the store, including every file an attribution record claims, is checked to stay inside the workspace, else the query is refused.
+`GET /v1/p/{project}/q?ref=&expr=` (I-14) answers what `napl q <expr>` answers for the closure of a branch (`ref` defaults to `branches/main`; a branch never set answers as an empty store). It fetches the closure from the bucket, leaving transitions' own references behind, and writes it as a throwaway workspace: the loose store, `HEAD`, the generated files, each module's prompt at the path the store records: the `promptPath` of its module-state, else the `modulePath` of the newest landed proposal on it, unless the module's files have since moved to another crate directory; a store that records neither puts it at `<crate directory>/<module>.napl` (the crate directory is where the module's files were installed, and a directory whose underscored name is the module names the file) and an empty manifest per crate, so no manifest diagnostic is invented. A surface is never hosted and no answer needs one. A code blob that was promised is replaced by a placeholder, and the trees, module-states and snapshot that lead to it are rewritten; the answer is mapped back to the real hashes, each promised file in `modules[].files` reads as `{path, promised}` and each section file carries `promised`. Every path from the store, including every file an attribution record claims, is checked to stay inside the workspace, else the query is refused.
 
 The evaluation runs in a child process of the service, `napl-sync-api evaluate`, which builds the document with `napl`'s own code and evaluates the expression with `napl q`'s own evaluator, so the clock, environment and input builtins are refused exactly as locally. The child has an empty environment, a memory limit and a processor limit, and is killed after the timeout (default 30 seconds) or past 16 MiB of output: `resource-limit`. A refused expression is `query-error` with `exitCode`. At most 4 evaluations run at once.
 
@@ -97,13 +121,13 @@ An in-process queue worker (C-21) previews after every client ref move, and neve
 
 ## maintenance
 
-The operator work (C-23). `provision` creates an org and a project, optionally makes a principal its owner, and prints an owner grant. `erase` replaces a principal in one transaction: in every member, grant, upload, decision, ref, policy and audit row by `erased:<random id>` (a policy approver becomes `principal:erased-<id>`), deletes its prompt references, sessions, refresh tokens, device codes and principal row, and writes an `erase` audit row per affected project that names only the tombstone. Objects mirrored from git are not rewritten. `gc` marks objects that no ref, decision or move reaches, along every edge and keeping past snapshots whose event is reached, clears the completeness mark of every unreachable object, deletes objects unreachable for more than 30 days (`--older-than-days`) from the bucket and the index, sweeps expired sessions, refresh tokens, device codes, grants and old approval failures, and deletes prompt references older than the project's retention (default 90 days).
+The operator work (C-23). `provision` creates an org and a project, optionally makes a principal its owner, and prints an owner grant. `erase` replaces a principal in one transaction: in every member, upload, decision, ref, policy and audit row by `erased:<random id>` (a policy approver becomes `principal:erased-<id>`), deletes the grants it minted with every grant those minted, its prompt references, sessions, refresh tokens, device codes and principal row, and writes an `erase` audit row per affected project that names only the tombstone. Objects mirrored from git are not rewritten. `gc` marks objects that no ref, decision or move reaches, along every edge and keeping past snapshots whose event is reached and provenances whose transition is reached, clears the completeness mark of every unreachable object, deletes objects unreachable for more than 30 days (`--older-than-days`) from the bucket and the index, sweeps expired sessions, refresh tokens, device codes, grants and old approval failures, and deletes prompt references older than the project's retention (default 90 days).
 
 ## main
 
-The binary `napl-sync-api`. It reads `SYNC_CAS_DATABASE_URL` (the service login), `SYNC_CAS_ADMIN_DATABASE_URL` (the database owner, optional) and `SYNC_CAS_S3_ENDPOINT`, `SYNC_CAS_S3_BUCKET`, `SYNC_CAS_S3_ACCESS_KEY` and `SYNC_CAS_S3_SECRET_KEY`. Exit code 2 is a usage or configuration error: it prints the reason, then the usage lines, to standard error.
+The binary `napl-sync-api`. It reads `SYNC_CAS_DATABASE_URL` (the service login), `SYNC_CAS_ADMIN_DATABASE_URL` (the database owner, optional) and `SYNC_CAS_S3_ENDPOINT`, `SYNC_CAS_S3_BUCKET`, `SYNC_CAS_S3_ACCESS_KEY` and `SYNC_CAS_S3_SECRET_KEY`, and `SYNC_CAS_CA_FILE` (optional). Every command takes `--allow-plaintext`. Exit code 2 is a usage or configuration error: it prints the reason, then the usage lines, to standard error.
 
-- `serve [--listen <addr>] [--auth open|token] [--public-url <url>] [--q-timeout <seconds>] [--no-migrate]` migrates the schema, unless `--no-migrate`, and serves until interrupted. The defaults are `127.0.0.1:8787` and `token`.
+- `serve [--listen <addr>] [--auth open|token] [--public-url <url>] [--client-address-header <name>] [--q-timeout <seconds>] [--no-migrate]` migrates the schema, unless `--no-migrate`, and serves until interrupted. The defaults are `127.0.0.1:8787` and `token`.
 - `migrate` applies the migrations and creates the service role.
 - `provision --project <id> --org <org> [--owner <principal>]`, `approve <userCode> --principal <id>`, `erase --principal <id>` and `gc [--older-than-days <n>]` are the operator commands.
 
@@ -113,7 +137,7 @@ The binary `napl-sync-api`. It reads `SYNC_CAS_DATABASE_URL` (the service login)
 
 ## Not built
 
-The server-side secret rescan and `secret-detected` (C-11), TLS (an edge terminates it), a golden OpenAPI document for I-14, decision index rows of withdrawn or superseded decisions, binding an approval to the snapshot it lands, a CI-recorded `pr-review` decision counting for someone other than its uploader, audit export, any HTTP read route for the audit log and the web read surface (C-22).
+TLS towards clients (an edge terminates it), decision index rows of withdrawn or superseded decisions, a CI-recorded `pr-review` decision counting for someone other than its uploader, audit export, any HTTP read route for the audit log and the web read surface (C-22).
 
 ## Tests
 
@@ -226,9 +250,57 @@ expect: { api: 404-project-absent, sql_rows: 0, set_role_and_alter_table: refuse
 :::
 
 ::: test
+name: "an approval lands only its own change, and only once"
+given: { landings: [no-provenance, provenance-naming-another-change, approved, replay-after-a-revert, replay-with-a-new-approval] }
+expect: { outcomes: [no-proposal, not-the-approved-change, moved, approvals-missing, moved] }
+:::
+
+::: test
+name: a merge of two verified branches needs no new approval and one that slips in a change is refused
+given: { sides: [verified, verified], merges: [with-an-unapproved-module-state, clean] }
+expect: { outcomes: [merge-differs, moved] }
+:::
+
+::: test
+name: grants and refresh chains end with the member who minted them
+given: { member: removed, grants: [minted, minted-by-that-grant, minted-by-another-owner] }
+expect: { grants: [refused, refused, kept], refresh_when_no_membership_is_left: refused }
+:::
+
+::: test
+name: the twenty-first live device code of one address is slowed down
+given: { live_codes: 20 }
+expect: { status: 429, outcome: slow-down }
+:::
+
+::: test
+name: an upload that holds a secret or a surface is refused and not stored
+given: { puts: [prompt-with-a-private-key, proposal-with-an-escaped-private-key, surface] }
+expect: { outcomes: [secret-detected, secret-detected, kind-not-syncable], stored: 0 }
+:::
+
+::: test
+name: Postgres and the bucket are reached over verified TLS and never in clear off loopback
+given: { authority: [trusted, unknown], endpoint: "http://bucket.example.org" }
+expect: { reached: [yes, no], plain_endpoint_exit: 2 }
+:::
+
+::: test
+name: the client signs in by device code and syncs a real store and its approved landing
+given: { approval: [relayed-by-the-reviewer, attested-by-the-reviewer] }
+expect: { pushes: [policy-unsatisfied, pushed], code_or_surface_uploaded: false }
+:::
+
+::: test
+name: the served OpenAPI document matches its golden and names every route
+given: { get: /openapi.json }
+expect: { equals: tests/snapshots/openapi.json }
+:::
+
+::: test
 name: a protected ref needs an approval by someone other than the author
-given: { approvers: ["role:reviewer"], decisions: [none, authors-own, authors-own-claiming-a-reviewer, reviewers] }
-expect: { outcomes: [policy-unsatisfied, policy-unsatisfied, policy-unsatisfied, moved] }
+given: { approvers: ["role:reviewer"], decisions: [none, reviewers-relayed-by-the-author, authors-own-claiming-a-reviewer, reviewers-on-another-proposal, reviewers] }
+expect: { outcomes: [policy-unsatisfied, policy-unsatisfied, policy-unsatisfied, policy-unsatisfied, moved] }
 :::
 
 ::: test
