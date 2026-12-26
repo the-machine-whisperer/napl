@@ -45,8 +45,29 @@ use crate::store_view::ObjectSource;
 /// them would turn reported telemetry into a silent absence. Any receipt whose
 /// semantic identity this walk reached is therefore a root too.
 pub fn reachable_from_head(source: &dyn ObjectSource, head: &str) -> Result<BTreeSet<String>> {
+    let mut roots = note_roots(source)?;
+    roots.push(head.to_string());
+    reachable_from(source, &roots)
+}
+
+/// Every object the attached notes keep, which is all a store with no head
+/// reaches.
+pub fn reachable_from_notes(source: &dyn ObjectSource) -> Result<BTreeSet<String>> {
+    reachable_from(source, &note_roots(source)?)
+}
+
+/// Each attached note and the transition it is attached to.
+fn note_roots(source: &dyn ObjectSource) -> Result<Vec<String>> {
+    Ok(source
+        .note_indexes()?
+        .into_iter()
+        .flat_map(|index| std::iter::once(index.transition).chain(index.notes))
+        .collect())
+}
+
+fn reachable_from(source: &dyn ObjectSource, roots: &[String]) -> Result<BTreeSet<String>> {
     let mut reached: BTreeSet<String> = BTreeSet::new();
-    close_over(source, &[head.to_string()], &mut reached)?;
+    close_over(source, roots, &mut reached)?;
 
     let snapshots = snapshot_events(source)?;
     let receipts = receipt_semantic_names(source)?;
@@ -217,7 +238,6 @@ pub fn repack_json(outcome: &napl_store::store_io::RepackOutcome) -> Value {
 /// already named it while nothing new names it: the name was absent before
 /// that publication and is absent again after the sweep. Anything this keeps
 /// beyond the full walk is settled by the scheduled `gc`.
-#[cfg(feature = "proto-packs")]
 pub fn loose_reachable(
     source: &dyn ObjectSource,
     head: &str,
@@ -225,7 +245,9 @@ pub fn loose_reachable(
 ) -> Result<BTreeSet<String>> {
     let candidates = loose_root_candidates(source, loose)?;
     let mut reached: BTreeSet<String> = BTreeSet::new();
-    close_over_loose(source, &[head.to_string()], loose, &mut reached)?;
+    let mut named = note_roots(source)?;
+    named.push(head.to_string());
+    close_over_loose(source, &named, loose, &mut reached)?;
     loop {
         let roots: Vec<String> = candidates
             .iter()
@@ -246,7 +268,6 @@ pub fn loose_reachable(
 
 /// Every loose snapshot paired with its event, and every loose receipt paired
 /// with nothing: the loose objects that can be reverse roots.
-#[cfg(feature = "proto-packs")]
 fn loose_root_candidates(
     source: &dyn ObjectSource,
     loose: &BTreeSet<String>,
@@ -276,7 +297,6 @@ fn loose_root_candidates(
 }
 
 /// Grow `reached` with the closure of `roots`, reading only loose objects.
-#[cfg(feature = "proto-packs")]
 fn close_over_loose(
     source: &dyn ObjectSource,
     roots: &[String],
@@ -310,7 +330,6 @@ fn close_over_loose(
 
 /// The canonical JSON body of a scheduled gc's pack work: the packs it rolled,
 /// the merged pack, and how many packs remain.
-#[cfg(feature = "proto-packs")]
 pub fn pack_gc_json(done: &napl_store::store_pack::PackGc, applied: bool) -> Value {
     json!({
         "applied": applied,
@@ -321,7 +340,6 @@ pub fn pack_gc_json(done: &napl_store::store_pack::PackGc, applied: bool) -> Val
 }
 
 /// The canonical JSON body of the shipped gc schedule and the base in force.
-#[cfg(feature = "proto-packs")]
 pub fn schedule_json(schedule: &napl_store::store_pack::Schedule) -> Value {
     json!({
         "base": schedule.base,
@@ -331,7 +349,6 @@ pub fn schedule_json(schedule: &napl_store::store_pack::Schedule) -> Value {
 }
 
 /// Translate a store failure met during a scheduled gc's pack work.
-#[cfg(feature = "proto-packs")]
 pub fn pack_store_error(err: napl_store::store_io::StoreIoError) -> crate::error::CompilerError {
     use napl_store::store_io::StoreIoError as Store;
     match err {
@@ -353,7 +370,8 @@ pub enum FsckFinding {
     PackDamaged { pack: String, detail: String },
 }
 
-/// Verify every object's envelope and every causal parent link.
+/// Verify every object's envelope and every causal parent link, and that every
+/// attached note and the transition it names are present.
 pub fn fsck(source: &dyn ObjectSource) -> Result<Vec<FsckFinding>> {
     let mut findings: Vec<FsckFinding> = Vec::new();
     let names = source.names()?;
@@ -400,6 +418,22 @@ pub fn fsck(source: &dyn ObjectSource) -> Result<Vec<FsckFinding>> {
             }
         }
     }
+    for index in source.note_indexes()? {
+        for note in &index.notes {
+            if !present.contains(note) {
+                findings.push(FsckFinding::MissingObject {
+                    from: index.transition.clone(),
+                    missing: note.clone(),
+                });
+            }
+            if !present.contains(&index.transition) {
+                findings.push(FsckFinding::MissingObject {
+                    from: note.clone(),
+                    missing: index.transition.clone(),
+                });
+            }
+        }
+    }
     findings.sort();
     findings.dedup();
     Ok(findings)
@@ -428,7 +462,6 @@ fn structural_refs(kind: ObjectKind, value: &Value) -> BTreeSet<String> {
             for entry in value["states"].as_array().cloned().unwrap_or_default() {
                 take(entry["state"].as_str());
             }
-            #[cfg(feature = "proto-merge")]
             for name in merge_snapshot_refs(value) {
                 take(Some(name.as_str()));
             }
@@ -448,9 +481,8 @@ fn structural_refs(kind: ObjectKind, value: &Value) -> BTreeSet<String> {
     out
 }
 
-/// The objects a snapshot names beyond its states under `proto-merge`: the event
-/// that produced it and, for a merge snapshot, its parent snapshots.
-#[cfg(feature = "proto-merge")]
+/// The objects a snapshot names beyond its states: the event that produced it
+/// and, for a merge snapshot, its parent snapshots.
 fn merge_snapshot_refs(value: &Value) -> Vec<String> {
     let mut out: Vec<String> = value["event"].as_str().map(str::to_string).into_iter().collect();
     for parent in value["parents"].as_array().cloned().unwrap_or_default() {
@@ -463,7 +495,6 @@ fn merge_snapshot_refs(value: &Value) -> Vec<String> {
 
 /// The `head-absent` finding (I-12 section 6 (c)): HEAD names a snapshot the
 /// store does not hold, or an object that is not a snapshot.
-#[cfg(feature = "proto-merge")]
 pub fn head_findings(source: &dyn ObjectSource) -> Result<Vec<Value>> {
     let Some(head) = source.head()? else {
         return Ok(Vec::new());
@@ -526,10 +557,8 @@ pub enum RestoreStep {
     /// The content is present at the wrong path and exactly one candidate
     /// explains it.
     Move { from: String, to: String },
-    /// The content is not in the working tree; reinstall it from the store.
+    /// The content is not at its path; reinstall it from the committed state.
     Write { path: String, hash: String },
-    /// The working tree holds a file the committed state does not own.
-    Remove { path: String },
 }
 
 /// A repair plan, or the reason there is no unambiguous one.
@@ -546,7 +575,9 @@ pub enum RestorePlan {
 ///
 /// A missing file whose exact content sits at exactly one unexpected path is an
 /// unambiguous move and installs. Two candidates is an ambiguity, and ambiguity
-/// blocks: liveness and wall time never get a vote.
+/// blocks: liveness and wall time never get a vote. A file the committed state
+/// does not own is the user's, a prompt, a manifest or work not yet committed,
+/// so no plan ever removes one.
 pub fn plan_restore(expected: &[FileFact], observed: &[FileFact]) -> RestorePlan {
     let expected_paths: BTreeSet<&String> = expected.iter().map(|f| &f.path).collect();
     let observed_by_path: BTreeMap<&String, &String> =
@@ -589,27 +620,46 @@ pub fn plan_restore(expected: &[FileFact], observed: &[FileFact]) -> RestorePlan
         }
     }
 
-    let moved: BTreeSet<String> = steps
-        .iter()
-        .filter_map(|step| match step {
-            RestoreStep::Move { from, .. } => Some(from.clone()),
-            _ => None,
-        })
-        .collect();
-    for found in observed {
-        if !expected_paths.contains(&found.path) && !moved.contains(&found.path) {
-            steps.push(RestoreStep::Remove {
-                path: found.path.clone(),
-            });
-        }
-    }
-
     steps.sort();
     RestorePlan::Apply(steps)
 }
 
-/// The canonical JSON body of a restore plan.
-pub fn restore_json(plan: &RestorePlan) -> Value {
+/// The repair plan over owned files and derived projections together.
+///
+/// A projection is a function of the committed states, so one that is missing or
+/// altered is written again, and its path never serves as the source of a move.
+pub fn plan_repair(
+    expected: &[FileFact],
+    derived: &[FileFact],
+    observed: &[FileFact],
+) -> RestorePlan {
+    let derived_paths: BTreeSet<&String> = derived.iter().map(|f| &f.path).collect();
+    let movable: Vec<FileFact> = observed
+        .iter()
+        .filter(|found| !derived_paths.contains(&found.path))
+        .cloned()
+        .collect();
+    match plan_restore(expected, &movable) {
+        RestorePlan::Apply(mut steps) => {
+            steps.extend(
+                derived
+                    .iter()
+                    .filter(|want| !observed.contains(want))
+                    .map(|want| RestoreStep::Write {
+                        path: want.path.clone(),
+                        hash: want.hash.clone(),
+                    }),
+            );
+            steps.sort();
+            RestorePlan::Apply(steps)
+        }
+        blocked => blocked,
+    }
+}
+
+/// The canonical JSON body of a restore plan, `applied` once its steps have been
+/// performed.
+pub fn restore_json(plan: &RestorePlan, applied: bool) -> Value {
     match plan {
         RestorePlan::Blocked { path, candidates } => json!({
             "candidates": candidates,
@@ -627,12 +677,11 @@ pub fn restore_json(plan: &RestorePlan) -> Value {
                     RestoreStep::Write { path, hash } => {
                         json!({ "hash": hash, "op": "write", "path": path })
                     }
-                    RestoreStep::Remove { path } => json!({ "op": "remove", "path": path }),
                 })
                 .collect();
             json!({
                 "contractVersion": crate::version::CONTRACT_VERSION,
-                "outcome": "plan",
+                "outcome": if applied { "applied" } else { "plan" },
                 "steps": entries,
             })
         }

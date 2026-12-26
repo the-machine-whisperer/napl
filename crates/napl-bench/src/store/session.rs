@@ -37,9 +37,7 @@ pub struct Check {
     pub fsck_failures: usize,
     pub packs_after_gc: Option<usize>,
     pub q_sha256: String,
-    #[cfg_attr(not(feature = "proto-linemap-bench"), allow(dead_code))]
     pub linemap_present: usize,
-    #[cfg_attr(not(feature = "proto-linemap-bench"), allow(dead_code))]
     pub linemap_on_disk: usize,
 }
 
@@ -82,7 +80,6 @@ pub struct Session {
     pub incomplete: Option<String>,
     pub wall_seconds: f64,
     pub run_dir: PathBuf,
-    #[cfg_attr(not(feature = "proto-linemap-bench"), allow(dead_code))]
     pub linemap: linemap::Totals,
 }
 
@@ -678,7 +675,7 @@ mod tests {
         assert!(on_never.checkpoint_due(250));
     }
 
-    #[cfg(all(unix, feature = "proto-linemap-bench"))]
+    #[cfg(unix)]
     const SWEEPING_SUT: &str = r#"#!/bin/sh
 objects=.napl/store/objects
 case "$1" in
@@ -691,7 +688,7 @@ case "$1" in
 esac
 "#;
 
-    #[cfg(all(unix, feature = "proto-linemap-bench"))]
+    #[cfg(unix)]
     #[test]
     fn a_checkpoint_runs_fsck_only_after_the_swept_line_maps_are_back_on_disk() {
         use std::os::unix::fs::PermissionsExt;

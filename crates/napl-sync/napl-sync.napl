@@ -1,0 +1,121 @@
+---
+module: napl_sync
+deps: []
+targets: [rust]
+---
+:::docs
+# Sharing a project's history with a team
+
+`napl-sync` is a separate program from `napl`. It is the only part that talks to a server: `napl` itself never opens a network connection.
+
+You log in once, link the project, and push. A push sends the prompts, the decisions and the attribution of the branch you have checked out. Your code is not sent: the hosted copy records its hash and nothing else. A push only ever moves a branch forward. If someone else moved it first, `napl-sync` tells you, fetches what they pushed and leaves your files and your branch alone, and you merge in git as usual.
+
+Before anything leaves your machine a secret filter reads it. If it finds a secret, the push stops and says which object and which rule, and nothing is sent. Proposals you have not approved never leave your machine.
+:::
+
+# napl_sync: the C-13 sync client
+
+This module is the binary `napl-sync` and its library `napl_sync`, in the crate `crates/napl-sync`. It is the client of the sync wire protocol I-09 and of the device-flow seam C20-v1. It is a workspace member that nothing links into `napl`, and it is the one place a napl workspace talks to a hosted service (K-02). It reads objects with `napl-store`'s public API and reads the store's own types to find what an object refers to; it uses that public API and does not reimplement its types or its hashing. The one exception is the loader of `closure`, which keeps the pack indexes and pack bytes of one command in memory, following the documented pack layout, so a walk over thousands of objects does not parse an index per object. The two kinds that only the hosted service stores, `proposal` and `decision`, are framed with the same `napl-store <kind> v1 <len>` envelope without enabling the store feature that names them, so building the workspace never changes what `napl` knows. The library root `src/lib.rs` is the derived sorted list of `pub mod` lines plus the `Filter` re-export. The crate has no code comments.
+
+## commands
+
+Every command prints one JSON object, canonical, with `v` 1 and `outcome`, on standard output; a `usage` error goes to standard error, as `napl` does. `--workspace <dir>` names the workspace directory; without it the nearest directory at or above the current one that holds `.napl` is used.
+
+- `napl-sync login --server <url>` runs the device flow of C20-v1: it prints the address and the user code to standard error, polls every `interval` seconds (adding 5 on `slow-down`) until approval, refusal or `expiresIn`, and stores the tokens. Outcome `logged-in`.
+- `napl-sync logout [--server <url>]` revokes the token and removes it locally, also when the server is unreachable, in which case the outcome is `unavailable` with `removed: true`. Outcome `logged-out`.
+- `napl-sync whoami [--server <url>]` answers the principal and project roles of `GET /v1/auth/me`.
+- `napl-sync link --project <id> [--server <url>]` writes the committed file `.napl/remote.json`, `{"v":1,"server","project"}`, which holds no secret, and adds `sync-state.json` to `.napl/.gitignore`. Outcome `linked`.
+- `napl-sync push [--dry-run]`, `napl-sync pull` and `napl-sync run [--interval <seconds>]` are described below.
+- `napl-sync service print [--interval <seconds>] [--format systemd|launchd]` answers the text of a systemd user unit or a launchd plist that runs `napl-sync run` in the workspace, and the path to install it at, in `content` and `installPath`. It installs nothing.
+
+The server is `--server`, else the server of `.napl/remote.json`, else the only logged-in one. A server URL is `https`, or plain `http` for a loopback host only, and carries no user, query or fragment. TLS is rustls with the web public roots, as `napl-usage-proxy` uses it. Redirects are never followed.
+
+## outcomes
+
+Exit codes are stable: 0 success; 2 `usage` and `prerequisite` (no workspace, link, git branch or committed snapshot); 12 `behind`, `diverged` or `conflict`; 23 `resource-limit`; 25 `store-integrity`; 26 `io-error`; 30 `unauthenticated`; 31 `filter-absent`; 32 `secret-detected`; 33 `refused`, which carries the server's own outcome as `serverOutcome`; and 34 `unavailable`, the one code for an unreachable, failing or unreadable server. A command that ends in 34 has written nothing that describes the server.
+
+## credentials
+
+Tokens live behind the `CredentialStore` trait so that a keychain backend can follow. The file backend writes `credentials.json` in `$XDG_CONFIG_HOME/napl`, else `~/.config/napl` (`~/Library/Application Support/napl` on macOS, `%APPDATA%\napl` on Windows), mode 0600 inside a 0700 directory, by rename, keyed by server URL, so a committed `remote.json` can only ever reach a server the user logged in to. A 401 refreshes once and repeats the request. A refresh holds a lock file and first rereads the store, because a refresh token works once: a second process that lost the race adopts the new token and does not replay the old one.
+
+## filter
+
+`Filter` is `dyn Fn(&str) -> Vec<String>`: it answers the names of the rules that block the text, and an empty answer passes. The shipped `main` passes `for_invocation`, which scans with `napl-redact` under the configuration in the workspace's `.napl/redact.json` and blocks on hits of the classes `secret`, `private-key` and `deny`; the other classes do not block, because request bodies are mostly hashes. A redaction configuration that does not load blocks every body with the rule `redact-config-invalid`. A caller of the library that passes no filter gets `filter-absent` from `push` and `run` before they read the workspace or reach the network. Every body is scanned as raw text, and a JSON body also as its decoded strings, so escaping hides nothing. A hit stops the push with outcome `secret-detected`, whose `findings` name each object, its kind, the rules and, for a module's prompt, the module. Every object of the push that no hosted branch is known to hold is scanned before the first request with a body; an object the server turns out to lack is scanned before anything is uploaded.
+
+## push
+
+The branch is read from `.git/HEAD` as a file (following a `gitdir:` file in a linked worktree); a detached head or a name I-09 cannot carry is refused. The local head is `.napl/store/HEAD`, and a file there that does not name one snapshot is `store-integrity`.
+
+If the hosted value of `branches/<branch>` is not the local head and not one of its ancestors, the client fetches the hosted closure into the local store and answers `behind` or `diverged` without uploading anything. Ancestry follows snapshot `parents` and, for contract 4 snapshots, which have none, the parents of their events. Otherwise the client walks the spec closure of the head, asks `objects:missing`, uploads what is missing and compare-and-swaps the branch from the hosted value to the head, fast-forward only. Code blobs, `line-map`, `verdict-detail` and receipt objects are declared in `promised[]`, never read for upload and never uploaded; only hashes the server does not already hold are declared. An attribution record is uploaded when the store holds it and it is a syncable kind, and promised otherwise. The `closure[]` hint and `promised[]` are each held to 25,000 names, which keeps the request within the service's body limit. A 409 whose current value is the local head counts as applied; any other 409 on a branch pulls the hosted objects, records the divergence and answers `behind` or `diverged`, and is never retried. An object over 16 MiB is `resource-limit` before anything is uploaded.
+
+Both store contracts are walked. A contract 4 snapshot (`states`, `event`) refers to its module states and its event; a module state to its output tree, surface, prompt and attribution record; an event to its transition and parents; a transition to its new state, surface and prompt. A contract 5 object is read with `napl-store`'s own types. Tree file entries are code, and tree directory entries are walked.
+
+Approved proposals that have not landed go to `proposals/<id>`; drafts never leave the machine. A proposal is approved when the decisions in `.napl/proto-review/decisions` satisfy the `minApprovals` and `approvers` of `.napl/policy.json` (one approval by the author by default), ignoring `auto-policy` approvals, and no landed record exists for it in `.napl/proto-sas/landed`; a policy file that does not parse approves nothing. The uploaded proposal is the draft with `base` replaced by the oldest ancestor snapshot whose module prompt the draft was written against, and the original hash kept as `promptHash`; a draft whose base was never committed is listed in `skipped`. Each approving decision is uploaded first as an I-07 object whose subject is the proposal object's hash, with `at` taken from the record or else from the decision file's modification time, then the proposal, then the ref. A lost compare-and-swap on a proposal ref is retried once and then reported `abandoned`. A landed proposal's ref is deleted.
+
+`--dry-run` sends no body and writes nothing: it reads the hosted refs, walks and scans, and answers what a push would move.
+
+## pull
+
+`pull` fetches the closure of the hosted branch into the local store, checking every object against its name and publishing children before parents, so an interrupted pull leaves no object pointing at nothing. It never moves `HEAD` and never touches the working tree. Code blobs are not fetched, because the service does not hold them; git brings them when the branch is merged.
+
+`push` and `pull` record what they saw in `.napl/sync-state.json`, `{"v":1,"branch","local","remote","relation":"same|ahead|behind|diverged"}`, which is local and git-ignored, for `napl status` to read.
+
+## run
+
+`run` pushes and pulls every `--interval` seconds (default 60), printing a line to standard error when the result changes. A moved branch is a normal result. After a failure the wait doubles up to 300 seconds, and a push stopped by the filter or refused by the server does not stop pulls. A missing filter, a missing link or a dead login end the loop with that outcome. `SIGTERM` or `SIGINT` ends it after the current cycle with outcome `stopped`, the number of cycles and the last report.
+
+## Tests
+
+::: test
+name: a push without a filter is refused before anything reaches the network
+given: { command: push, filter: none }
+expect: { exit: 31, outcome: filter-absent, requests: 0 }
+:::
+
+::: test
+name: a first push uploads the spec closure and only promises code
+given: { hosted: empty, store: one-module }
+expect: { outcome: pushed, code_uploaded: false, promised: [code-blob] }
+:::
+
+::: test
+name: a second push with nothing new sends no body
+given: { hosted: head }
+expect: { outcome: up-to-date, writes: 0 }
+:::
+
+::: test
+name: a checkout behind the hosted branch pulls without moving head or touching the working tree
+given: { hosted: ahead-of-local }
+expect: { push_exit: 12, push_outcome: behind, pull_relation: behind, head: unchanged }
+:::
+
+::: test
+name: a compare-and-swap that loses a race is reported as diverged and never retried
+given: { ref: branches/main, moved: between-read-and-swap }
+expect: { exit: 12, outcome: diverged, swaps: 1 }
+:::
+
+::: test
+name: a filter hit names the object and the rule and sends nothing
+given: { prompt: holds-a-secret }
+expect: { exit: 32, outcome: secret-detected, writes: 0 }
+:::
+
+::: test
+name: an approved proposal gets its ref and loses it once landed while a draft and a rejected one never leave
+given: { proposals: [approved, draft, rejected] }
+expect: { refs: [proposals/p-approved], draft_bytes_sent: false }
+:::
+
+::: test
+name: a dead access token is refreshed once and an unreachable server changes nothing
+given: { fault: [expired-token, server-down] }
+expect: { refreshed: true, offline_exit: 34, sync_state: unchanged }
+:::
+
+::: test
+name: the loop pushes and pulls until SIGTERM and then stops cleanly
+given: { command: run, signal: SIGTERM }
+expect: { exit: 0, outcome: stopped }
+:::

@@ -17,8 +17,8 @@ use crate::graph::{topological_levels, Graph};
 use crate::slice::receipt_requirements;
 use crate::lint::{lint, lint_json, LintInput, LintReport};
 use crate::maintenance::{
-    fsck, fsck_json, gc_json, plan_restore, plan_sweep, reachable_from_head, restore_json,
-    FileFact, RestorePlan,
+    fsck, fsck_json, gc_json, plan_repair, plan_sweep, reachable_from_head, reachable_from_notes,
+    restore_json, FileFact, RestorePlan,
 };
 use crate::objects::{
     event_transition, read_module_state, snapshot_event, snapshot_states, walk_events, ModuleState,
@@ -726,19 +726,13 @@ fn state_attribution_entries(
 
 /// The notes attached to one transition, each as its blob name and its text.
 ///
-/// The index is a plain list of blob names beside the store, so a missing or
-/// unreadable index is simply no notes: a reader degrades to empty rather than
-/// erroring, exactly as every other read here does.
+/// The index is a plain list of blob names beside the store, so a missing index
+/// is simply no notes, and a note whose blob is absent is left to fsck to
+/// report: a reader degrades rather than erroring, as every other read here
+/// does.
 fn attached_notes(store: &Store, transition: &str) -> Result<Vec<Value>> {
-    let index = store.root.join("notes").join(format!("{transition}.json"));
-    let bytes = match std::fs::read(&index) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(disk::io(&index, &e)),
-    };
-    let names: Vec<String> = serde_json::from_slice(&bytes).unwrap_or_default();
     let mut out: Vec<Value> = Vec::new();
-    for name in names {
+    for name in disk::attached_note_names(store, transition)? {
         if !has_object(store, &name) {
             continue;
         }
@@ -1088,33 +1082,26 @@ pub fn gc(workspace: &Path, apply: bool) -> Result<Value> {
     let all: BTreeSet<String> = store.names()?.into_iter().collect();
     let reachable = match store.head()? {
         Some(head) => reachable_from_head(&store, &head)?,
-        None => BTreeSet::new(),
+        None => reachable_from_notes(&store)?,
     };
     let swept = plan_sweep(&all, &reachable);
     let staged: Vec<String> = crate::staging::staged_records(workspace)?
         .into_iter()
         .map(|record| record.relative)
         .collect();
-    #[cfg(not(feature = "proto-packs"))]
-    let repacked = if apply {
-        disk::repack(&store, &reachable, "gc")?.0
-    } else {
-        disk::plan_repack(&store, &reachable)?
-    };
-    #[cfg(feature = "proto-packs")]
     let schedule = napl_store::store_pack::schedule()
         .map_err(|detail| error(OutcomeCode::Usage, detail))?;
-    #[cfg(feature = "proto-packs")]
     let packs = if apply {
         let guard = disk::take_stealable_lock(&store, disk::OBJECTS_LOCK)?;
-        let done = napl_store::store_pack::gc(&store.root, &reachable, schedule.base, "gc");
+        let done = disk::sweep_staging(&store)
+            .map(|_| napl_store::store_pack::gc(&store.root, &reachable, schedule.base, "gc"));
         disk::release_lock(guard)?;
+        let done = done?;
         done.map_err(crate::maintenance::pack_store_error)?
     } else {
         napl_store::store_pack::plan_gc(&store.root, &reachable, schedule.base)
             .map_err(crate::maintenance::pack_store_error)?
     };
-    #[cfg(feature = "proto-packs")]
     let repacked = packs.loose.clone();
     if apply {
         for name in &swept {
@@ -1134,11 +1121,8 @@ pub fn gc(workspace: &Path, apply: bool) -> Result<Value> {
     let mut repack = crate::maintenance::repack_json(&repacked);
     repack["applied"] = json!(apply);
     payload["repack"] = repack;
-    #[cfg(feature = "proto-packs")]
-    {
-        payload["packs"] = crate::maintenance::pack_gc_json(&packs, apply);
-        payload["schedule"] = crate::maintenance::schedule_json(&schedule);
-    }
+    payload["packs"] = crate::maintenance::pack_gc_json(&packs, apply);
+    payload["schedule"] = crate::maintenance::schedule_json(&schedule);
     Ok(payload)
 }
 
@@ -1150,19 +1134,14 @@ pub fn fsck_store(workspace: &Path) -> Result<(bool, Value)> {
     findings.extend(disk::verify_packs(&store)?.into_iter().map(pack_finding));
     findings.sort();
     findings.dedup();
-    #[cfg(feature = "proto-merge")]
-    {
-        let head = crate::maintenance::head_findings(&store)?;
-        let mut report = fsck_json(&findings);
-        let healthy = findings.is_empty() && head.is_empty();
-        if let Some(entries) = report["findings"].as_array_mut() {
-            entries.extend(head);
-        }
-        report["healthy"] = json!(healthy);
-        Ok((healthy, report))
+    let head = crate::maintenance::head_findings(&store)?;
+    let mut report = fsck_json(&findings);
+    let healthy = findings.is_empty() && head.is_empty();
+    if let Some(entries) = report["findings"].as_array_mut() {
+        entries.extend(head);
     }
-    #[cfg(not(feature = "proto-merge"))]
-    Ok((findings.is_empty(), fsck_json(&findings)))
+    report["healthy"] = json!(healthy);
+    Ok((healthy, report))
 }
 
 /// Translate one store-level pack finding into the compiler's fsck vocabulary.
@@ -1182,52 +1161,16 @@ fn pack_finding(finding: napl_store::store_io::PackFinding) -> crate::maintenanc
     crate::maintenance::FsckFinding::PackDamaged { pack, detail }
 }
 
-/// Repack the store whenever it holds a loose object.
-///
-/// Called after a successful commit's critical section and outside every lock:
-/// the pointer has already moved, so a repack here never lengthens the bounded
-/// section and never blocks a writer. It packs the same reachable closure `gc
-/// --apply` packs, so the pack it writes is byte-identical to gc's.
-///
-/// There is no threshold. Every successful commit and every successful removal
-/// runs it, so the store a reader sees is always one pack, its index, and HEAD,
-/// and loose objects live only inside the window between a publication and the
-/// commit that lands it.
-#[cfg(not(feature = "proto-packs"))]
-pub fn repack_if_loose(store: &Store) -> Result<RepackAttempt> {
-    if disk::loose_object_count(store)? == 0 {
-        return Ok(RepackAttempt::NotNeeded);
-    }
-    let reachable = match store.head()? {
-        Some(head) => reachable_from_head(store, &head)?,
-        None => return Ok(RepackAttempt::NotNeeded),
-    };
-    let (outcome, swept) = match disk::repack(store, &reachable, "gc") {
-        Ok(both) => both,
-        Err(err) if err.code == OutcomeCode::LockContended => {
-            return Ok(RepackAttempt::Skipped(LOCK_CONTENDED));
-        }
-        Err(err) => return Err(err),
-    };
-    if outcome.pack.is_none() {
-        return Ok(RepackAttempt::NotNeeded);
-    }
-    let mut payload = crate::maintenance::repack_json(&outcome);
-    payload["swept"] = json!(swept as u64);
-    Ok(RepackAttempt::Done(payload))
-}
-
 /// Fold the store's loose objects into one new incremental pack whenever it
 /// holds any.
 ///
-/// Called where the one-pack repack is called, after a successful commit or
-/// removal and outside every lock. It never walks the reachable history: which
-/// loose objects the head reaches is decided by reading the loose objects alone,
-/// so its cost follows what the commit published rather than how long the
-/// history is. The loose objects reached are packed, the rest are swept as the
-/// one-pack repack sweeps them, and every existing pack stays byte-identical at
-/// its path.
-#[cfg(feature = "proto-packs")]
+/// Called after a successful commit or removal and outside every lock: the
+/// pointer has already moved, so this never lengthens the bounded section and
+/// never blocks a writer. It never walks the reachable history: which loose
+/// objects the head reaches is decided by reading the loose objects alone, so
+/// its cost follows what the commit published rather than how long the history
+/// is. The loose objects reached are packed, the rest are swept, and every
+/// existing pack stays byte-identical at its path.
 pub fn repack_if_loose(store: &Store) -> Result<RepackAttempt> {
     let loose = napl_store::store_io::loose_object_names(&store.root)
         .map_err(crate::maintenance::pack_store_error)?;
@@ -1281,26 +1224,80 @@ impl RepackAttempt {
     }
 }
 
-/// Derive a repair plan for a target's committed outputs, and optionally apply
-/// it.
+/// Derive a repair plan for a target's committed outputs and derived
+/// projections, and optionally apply it.
 pub fn restore(workspace: &Path, target: &str, apply: bool) -> Result<Value> {
     let store = disk::open(workspace);
+    let projections = committed_projections(&store, target)?;
     let expected: Vec<FileFact> = committed_manifest(&store, target)?
         .into_iter()
+        .filter(|(path, _)| !projections.contains_key(path))
         .map(|(path, hash)| FileFact { path, hash })
+        .collect();
+    let derived: Vec<FileFact> = projections
+        .iter()
+        .map(|(path, bytes)| FileFact {
+            path: path.clone(),
+            hash: napl_store::store_hash::object_name(ObjectKind::Blob, bytes),
+        })
         .collect();
     let roots: BTreeSet<String> = expected
         .iter()
+        .chain(&derived)
         .filter_map(|fact| fact.path.split('/').next().map(str::to_string))
         .collect();
     let observed = observed_facts(workspace, &roots)?;
-    let plan = plan_restore(&expected, &observed);
+    let plan = plan_repair(&expected, &derived, &observed);
     if apply {
         if let RestorePlan::Apply(steps) = &plan {
-            apply_restore(&store, workspace, steps)?;
+            apply_restore(&store, workspace, steps, &projections)?;
         }
     }
-    Ok(restore_json(&plan))
+    Ok(restore_json(&plan, apply))
+}
+
+/// Each committed crate's entry file as the committed states project it, keyed
+/// by path: the bytes a commit installed, derived again rather than read back,
+/// because no state holds them.
+fn committed_projections(store: &Store, target: &str) -> Result<BTreeMap<String, Vec<u8>>> {
+    let mut out: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let (Ok(definition), Some(head)) = (builtin_target(target), store.head()?) else {
+        return Ok(out);
+    };
+    let states = snapshot_states(store, &head)?;
+    let mut roots: BTreeSet<String> = BTreeSet::new();
+    for ((state_target, _), hash) in &states {
+        if state_target != target {
+            continue;
+        }
+        let state = read_module_state(store, hash)?;
+        for path in flatten_tree(store, &state.output_tree)?.into_keys() {
+            roots.extend(crate_root_of(&path, &definition.source_dir));
+        }
+    }
+    for root in roots {
+        if projection_owned_paths(&definition, &root).is_empty() {
+            continue;
+        }
+        let (files, providers) =
+            crate::transaction::crate_module_facts(store, &definition, &states, &root)?;
+        let (path, bytes) =
+            crate::target::derive_lib_projection(&definition, &root, &files, &providers);
+        out.insert(path, bytes);
+    }
+    Ok(out)
+}
+
+/// The crate root an owned path sits under, empty for the workspace root.
+fn crate_root_of(path: &str, source_dir: &str) -> Option<String> {
+    if path
+        .strip_prefix(source_dir)
+        .is_some_and(|rest| rest.starts_with('/'))
+    {
+        return Some(String::new());
+    }
+    path.split_once(&format!("/{source_dir}/"))
+        .map(|(root, _)| root.to_string())
 }
 
 /// Attach later provenance to a recorded transition without touching semantic
@@ -1331,18 +1328,14 @@ pub fn add_note(workspace: &Path, transition: &str, note: &str) -> Result<Value>
     let payload = crate::canon::canonical_bytes(&body);
     let name = disk::publish(&store, ObjectKind::Blob, &payload, transition)?;
 
-    let index = store.root.join("notes").join(format!("{transition}.json"));
-    let mut names: BTreeSet<String> = match std::fs::read(&index) {
-        Ok(bytes) => serde_json::from_slice::<Vec<String>>(&bytes)
-            .unwrap_or_default()
-            .into_iter()
-            .collect(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
-        Err(e) => return Err(disk::io(&index, &e)),
-    };
+    let mut names = disk::attached_note_names(&store, transition)?;
     names.insert(name.clone());
     let listed: Vec<Value> = names.iter().map(|n| json!(n)).collect();
-    crate::workspace::write_file(&index, &crate::canon::canonical_bytes(&Value::Array(listed)))?;
+    disk::write_note_index(
+        &store,
+        transition,
+        &crate::canon::canonical_bytes(&Value::Array(listed)),
+    )?;
     Ok(json!({
         "note": name,
         "outcome": "success",
@@ -1531,6 +1524,7 @@ fn apply_restore(
     store: &Store,
     workspace: &Path,
     steps: &[crate::maintenance::RestoreStep],
+    projections: &BTreeMap<String, Vec<u8>>,
 ) -> Result<()> {
     use crate::maintenance::RestoreStep;
     for step in steps {
@@ -1544,16 +1538,11 @@ fn apply_restore(
                     .map_err(|e| disk::io(&target, &e))?;
             }
             RestoreStep::Write { path, hash } => {
-                let bytes = get_blob(store, hash)?;
+                let bytes = match projections.get(path) {
+                    Some(bytes) => bytes.clone(),
+                    None => get_blob(store, hash)?,
+                };
                 crate::workspace::write_file(&workspace.join(path), &bytes)?;
-            }
-            RestoreStep::Remove { path } => {
-                let target = workspace.join(path);
-                match std::fs::remove_file(&target) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(disk::io(&target, &e)),
-                }
             }
         }
     }

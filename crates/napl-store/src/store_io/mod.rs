@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::store_reduce::ObjectProvider;
 use crate::store_txn_core::{
@@ -17,12 +18,10 @@ use crate::store_txn_core::{
     PathClass, ReleaseDecision, StealDecision,
 };
 
-#[cfg(feature = "proto-packs")]
 mod packs;
 #[cfg(test)]
 mod tests;
 
-#[cfg(feature = "proto-packs")]
 pub use packs::{pack_loose, pack_object_counts, plan_pack_loose, rewrite_packs};
 
 const OBJECTS_DIR: &str = "objects";
@@ -41,6 +40,11 @@ const HEAD_LOCK: &str = "HEAD";
 const INSTALL_LOCK: &str = "install";
 const JANITOR_LOCK: &str = "janitor";
 const STOLEN_SUFFIX: &str = ".stolen";
+const OBJECT_STAGE: &str = "object";
+const PACK_STAGE: &str = "naplpack";
+const MARKER_STAGE: &str = "marker";
+const RECORD_STAGE: &str = "record";
+const STAGE_KINDS: [&str; 4] = [OBJECT_STAGE, PACK_STAGE, MARKER_STAGE, RECORD_STAGE];
 
 /// Why a store I/O operation failed.
 #[derive(Debug)]
@@ -131,31 +135,8 @@ impl ObjectProvider for DiskProvider {
 
 /// An object's envelope bytes, loose first and packed second.
 ///
-/// The loose file always wins, so a reader racing a repack sees the object in
-/// one place or the other and never in neither. Packs are consulted in
-/// lexicographic pack-name order and the first index naming the hash answers.
-/// The bytes come back exactly as they sit on disk, never re-framed and never
-/// verified here.
-#[cfg(not(feature = "proto-packs"))]
-pub fn read_object(root: &Path, hash: &str) -> Result<Option<Vec<u8>>, StoreIoError> {
-    if let Some(bytes) = read_optional(&object_path(root, hash))? {
-        return Ok(Some(bytes));
-    }
-    for pack in pack_names(root)? {
-        let index = load_pack_index(root, &pack)?;
-        let Some(slice) = index.get(hash) else {
-            continue;
-        };
-        return Ok(Some(read_slice(&pack_path(root, &pack), slice)?));
-    }
-    Ok(None)
-}
-
-/// An object's envelope bytes, loose first and packed second.
-///
 /// The loose file always wins. A packed object is found through the cached
 /// object-to-pack lookup, which a miss refreshes from the pack directory.
-#[cfg(feature = "proto-packs")]
 pub fn read_object(root: &Path, hash: &str) -> Result<Option<Vec<u8>>, StoreIoError> {
     if let Some(bytes) = read_optional(&object_path(root, hash))? {
         return Ok(Some(bytes));
@@ -319,19 +300,8 @@ pub fn load_pack_index(root: &Path, pack: &str) -> Result<PackIndex, StoreIoErro
 }
 
 /// Every object name the store's packs hold.
-#[cfg(feature = "proto-packs")]
 pub fn packed_object_names(root: &Path) -> Result<BTreeSet<String>, StoreIoError> {
     packs::packed_names(root)
-}
-
-/// Every object name the store's packs hold.
-#[cfg(not(feature = "proto-packs"))]
-pub fn packed_object_names(root: &Path) -> Result<BTreeSet<String>, StoreIoError> {
-    let mut names: BTreeSet<String> = BTreeSet::new();
-    for pack in pack_names(root)? {
-        names.extend(load_pack_index(root, &pack)?.into_keys());
-    }
-    Ok(names)
 }
 
 /// Every loose object the store holds, in ascending name order.
@@ -360,102 +330,8 @@ pub fn loose_object_names(root: &Path) -> Result<BTreeSet<String>, StoreIoError>
     Ok(names)
 }
 
-/// How many loose object files the store holds.
-pub fn loose_object_count(root: &Path) -> Result<usize, StoreIoError> {
-    Ok(loose_object_names(root)?.len())
-}
-
-/// The pack a repack over `reachable` would write, without touching the store.
-#[cfg(not(feature = "proto-packs"))]
-pub fn plan_repack(
-    root: &Path,
-    reachable: &BTreeSet<String>,
-) -> Result<RepackOutcome, StoreIoError> {
-    let loose = loose_object_names(root)?;
-    let older = pack_names(root)?;
-    let members = collect_members(root, reachable)?;
-    if members.is_empty() {
-        return Ok(RepackOutcome {
-            pack: None,
-            objects_packed: 0,
-            files_removed: 0,
-        });
-    }
-    let (bytes, _) = build_pack(&members);
-    Ok(RepackOutcome {
-        pack: Some(pack_name(&bytes)),
-        objects_packed: members.len(),
-        files_removed: loose.len() + older.len() * 2,
-    })
-}
-
-/// Pack the reachable closure into one pack.
-///
-/// The closure is the caller's: this operation holds no policy about what is
-/// reachable. It writes one new pack and its index through the same
-/// tmp-then-no-replace protocol publication uses, and only after both are
-/// durable does it delete the loose files it enumerated and every older pack.
-/// The ordering makes the race benign: an object is readable loose or packed at
-/// every instant, and a crash between the link and the cleanup leaves
-/// duplicates rather than absence.
-#[cfg(not(feature = "proto-packs"))]
-pub fn repack(
-    root: &Path,
-    reachable: &BTreeSet<String>,
-    owner_token: &str,
-) -> Result<RepackOutcome, StoreIoError> {
-    let loose = loose_object_names(root)?;
-    let older = pack_names(root)?;
-    let members = collect_members(root, reachable)?;
-    if members.is_empty() {
-        return Ok(RepackOutcome {
-            pack: None,
-            objects_packed: 0,
-            files_removed: 0,
-        });
-    }
-    let (bytes, index) = build_pack(&members);
-    let name = pack_name(&bytes);
-
-    let tmp_dir = root.join(TMP_DIR);
-    create_dir_all(&tmp_dir)?;
-    let staged = tmp_dir.join(format!("{owner_token}.naplpack"));
-    write_and_sync(&staged, &bytes)?;
-
-    let pack_dir = root.join(OBJECTS_DIR).join(PACK_DIR);
-    create_dir_all(&pack_dir)?;
-    let target = pack_path(root, &name);
-    match fs::hard_link(&staged, &target) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(io(&target, error)),
-    }
-    remove_file(&staged)?;
-    atomic_write(&pack_index_path(root, &name), &pack_index_bytes(&index))?;
-    sync_dir(&pack_dir)?;
-
-    let mut removed = 0usize;
-    for object in &loose {
-        remove_file(&object_path(root, object))?;
-        removed += 1;
-    }
-    prune_fanout(root)?;
-    for pack in older.iter().filter(|pack| *pack != &name) {
-        remove_file(&pack_path(root, pack))?;
-        remove_file(&pack_index_path(root, pack))?;
-        removed += 2;
-    }
-    sync_dir(&pack_dir)?;
-    Ok(RepackOutcome {
-        pack: Some(name),
-        objects_packed: members.len(),
-        files_removed: removed,
-    })
-}
-
 /// The incremental pack a repack over `reachable` would write, without
 /// touching the store.
-#[cfg(feature = "proto-packs")]
 pub fn plan_repack(
     root: &Path,
     reachable: &BTreeSet<String>,
@@ -465,7 +341,6 @@ pub fn plan_repack(
 
 /// Fold the reachable loose objects into one new incremental pack and delete
 /// every loose file, leaving every existing pack byte-identical at its path.
-#[cfg(feature = "proto-packs")]
 pub fn repack(
     root: &Path,
     reachable: &BTreeSet<String>,
@@ -551,20 +426,6 @@ pub fn verify_packs(root: &Path) -> Result<Vec<PackFinding>, StoreIoError> {
     Ok(findings)
 }
 
-#[cfg(not(feature = "proto-packs"))]
-fn collect_members(
-    root: &Path,
-    reachable: &BTreeSet<String>,
-) -> Result<BTreeMap<String, Vec<u8>>, StoreIoError> {
-    let mut members: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    for name in reachable {
-        if let Some(bytes) = read_object(root, name)? {
-            members.insert(name.clone(), bytes);
-        }
-    }
-    Ok(members)
-}
-
 fn prune_fanout(root: &Path) -> Result<(), StoreIoError> {
     let objects = root.join(OBJECTS_DIR);
     let shards = match fs::read_dir(&objects) {
@@ -580,17 +441,6 @@ fn prune_fanout(root: &Path) -> Result<(), StoreIoError> {
         let _ = fs::remove_dir(shard.path());
     }
     Ok(())
-}
-
-#[cfg(not(feature = "proto-packs"))]
-fn read_slice(path: &Path, slice: &PackSlice) -> Result<Vec<u8>, StoreIoError> {
-    use std::io::{Read as _, Seek as _};
-    let mut file = fs::File::open(path).map_err(|error| io(path, error))?;
-    file.seek(std::io::SeekFrom::Start(slice.offset))
-        .map_err(|error| io(path, error))?;
-    let mut bytes = vec![0u8; slice.length as usize];
-    file.read_exact(&mut bytes).map_err(|error| io(path, error))?;
-    Ok(bytes)
 }
 
 fn pack_path(root: &Path, name: &str) -> PathBuf {
@@ -623,13 +473,10 @@ pub fn publish_object(
     let bytes = store_hash::envelope_bytes(kind, payload);
     let name = store_hash::object_name(kind, payload);
 
-    let tmp_dir = root.join(TMP_DIR);
-    create_dir_all(&tmp_dir)?;
-    let staged = tmp_dir.join(format!("{owner_token}.object"));
-    write_and_sync(&staged, &bytes)?;
+    let staged = stage(root, owner_token, OBJECT_STAGE, &bytes)?;
 
     let fanout = root.join(OBJECTS_DIR).join(&name[..2]);
-    create_dir_all(&fanout)?;
+    create_dir_durable(&fanout)?;
     let target = fanout.join(&name[2..]);
 
     match fs::hard_link(&staged, &target) {
@@ -653,6 +500,62 @@ pub fn publish_object(
         }
         Err(error) => Err(io(&target, error)),
     }
+}
+
+/// Replace the store file at `path` with `bytes` through the crash-safe staging
+/// shape: an exclusively created staging file under `tmp/`, a file fsync, an
+/// atomic rename over `path`, and a directory fsync.
+pub fn replace_file(
+    root: &Path,
+    path: &Path,
+    owner_token: &str,
+    bytes: &[u8],
+) -> Result<(), StoreIoError> {
+    let parent = parent_of(path);
+    create_dir_durable(&parent)?;
+    let staged = stage(root, owner_token, RECORD_STAGE, bytes)?;
+    fs::rename(&staged, path).map_err(|error| io(path, error))?;
+    sync_dir(&parent)
+}
+
+/// Remove the staging files that no live writer can still be using and return
+/// how many went.
+///
+/// A staging file is named `<owner>.<process id>.<sequence>.<kind>`. One whose
+/// writer `is_alive` reports running is kept, and every other one, including one
+/// whose name carries no process id, is unlinked. Nothing is ever read out of a
+/// staging file, so a sweep never adopts one. Other entries under `tmp/` are
+/// left alone.
+pub fn sweep_staging(root: &Path, is_alive: &dyn Fn(u64) -> bool) -> Result<usize, StoreIoError> {
+    let dir = root.join(TMP_DIR);
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(io(&dir, error)),
+    };
+    let mut swept = 0;
+    for entry in entries {
+        let entry = entry.map_err(|error| io(&dir, error))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let mut fields = name.rsplit('.');
+        let Some(kind) = fields.next() else {
+            continue;
+        };
+        let is_file = entry
+            .file_type()
+            .map_err(|error| io(&dir, error))?
+            .is_file();
+        if !is_file || !STAGE_KINDS.contains(&kind) {
+            continue;
+        }
+        let writer = fields.nth(1).and_then(|field| field.parse::<u64>().ok());
+        if writer.is_some_and(is_alive) {
+            continue;
+        }
+        remove_file(&entry.path())?;
+        swept += 1;
+    }
+    Ok(swept)
 }
 
 /// The current snapshot hash with its trailing newline trimmed, or `None` when
@@ -771,13 +674,10 @@ pub fn write_commit_marker(
 ) -> Result<(), StoreIoError> {
     let bytes = store_txn_core::canonical_commit_marker(marker);
 
-    let tmp_dir = root.join(TMP_DIR);
-    create_dir_all(&tmp_dir)?;
-    let staged = tmp_dir.join(format!("{}.marker", marker.snapshot));
-    write_and_sync(&staged, &bytes)?;
+    let staged = stage(root, &marker.snapshot, MARKER_STAGE, &bytes)?;
 
     let dir = root.join(MARKERS_DIR);
-    create_dir_all(&dir)?;
+    create_dir_durable(&dir)?;
     let path = dir.join(format!("{}.json", marker.snapshot));
 
     match fs::hard_link(&staged, &path) {
@@ -1443,6 +1343,37 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
         .open(path)?;
     file.write_all(bytes)?;
     file.sync_all()
+}
+
+fn stage(
+    root: &Path,
+    owner_token: &str,
+    kind: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, StoreIoError> {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let dir = root.join(TMP_DIR);
+    create_dir_all(&dir)?;
+    loop {
+        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let staged = dir.join(format!(
+            "{owner_token}.{}.{sequence}.{kind}",
+            std::process::id()
+        ));
+        match write_new(&staged, bytes) {
+            Ok(()) => return Ok(staged),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(io(&staged, error)),
+        }
+    }
+}
+
+fn create_dir_durable(path: &Path) -> Result<(), StoreIoError> {
+    if path.is_dir() {
+        return Ok(());
+    }
+    create_dir_all(path)?;
+    sync_dir(&parent_of(path))
 }
 
 fn parent_of(path: &Path) -> PathBuf {

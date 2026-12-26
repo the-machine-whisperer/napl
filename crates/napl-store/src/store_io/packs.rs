@@ -7,9 +7,10 @@
 //! process and refreshed from the pack directory only when it cannot answer.
 
 use super::{
-    atomic_write, build_pack, create_dir_all, io, load_pack_index, loose_object_names, object_path,
-    pack_index_path, pack_name, pack_names, pack_path, prune_fanout, read_optional, remove_file,
-    sync_dir, write_new, PackSlice, RepackOutcome, StoreIoError, OBJECTS_DIR, PACK_DIR, TMP_DIR,
+    atomic_write, build_pack, create_dir_durable, io, load_pack_index, loose_object_names,
+    object_path, pack_index_path, pack_name, pack_names, pack_path, prune_fanout, read_optional,
+    remove_file, stage, sync_dir, PackSlice, RepackOutcome, StoreIoError, OBJECTS_DIR, PACK_DIR,
+    PACK_STAGE,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -140,11 +141,6 @@ fn loose_members(
     Ok(members)
 }
 
-fn stage_pack(staged: &Path, bytes: &[u8]) -> Result<(), StoreIoError> {
-    remove_file(staged)?;
-    write_new(staged, bytes).map_err(|error| io(staged, error))
-}
-
 fn link_pack(
     root: &Path,
     members: &BTreeMap<String, Vec<u8>>,
@@ -152,12 +148,9 @@ fn link_pack(
 ) -> Result<String, StoreIoError> {
     let (bytes, index) = build_pack(members);
     let name = pack_name(&bytes);
-    let tmp_dir = root.join(TMP_DIR);
-    create_dir_all(&tmp_dir)?;
-    let staged = tmp_dir.join(format!("{owner_token}.naplpack"));
-    stage_pack(&staged, &bytes)?;
+    let staged = stage(root, owner_token, PACK_STAGE, &bytes)?;
     let pack_dir = root.join(OBJECTS_DIR).join(PACK_DIR);
-    create_dir_all(&pack_dir)?;
+    create_dir_durable(&pack_dir)?;
     let target = pack_path(root, &name);
     match std::fs::hard_link(&staged, &target) {
         Ok(()) => {}

@@ -1,7 +1,5 @@
-#![cfg(feature = "proto")]
-
 use crate::wire::{unavailable, SyncError};
-use rusty_s3::actions::{GetObject, PutObject, S3Action};
+use rusty_s3::actions::{DeleteObject, GetObject, PutObject, S3Action};
 use rusty_s3::{Bucket, Credentials, UrlStyle};
 use std::time::Duration;
 
@@ -57,7 +55,12 @@ impl ObjectStore {
         })
     }
 
-    pub async fn put_if_absent(&self, project: &str, name: &str, bytes: Vec<u8>) -> Result<Stored, SyncError> {
+    pub async fn put_if_absent(
+        &self,
+        project: &str,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<Stored, SyncError> {
         let key = object_key(project, name);
         let mut action = PutObject::new(&self.bucket, Some(&self.credentials), &key);
         action.headers_mut().insert("if-none-match", "*");
@@ -79,12 +82,24 @@ impl ObjectStore {
 
     pub async fn get(&self, project: &str, name: &str) -> Result<Option<Vec<u8>>, SyncError> {
         let key = object_key(project, name);
-        let url = GetObject::new(&self.bucket, Some(&self.credentials), &key).sign(Duration::from_secs(SIGN_SECONDS));
+        let url = GetObject::new(&self.bucket, Some(&self.credentials), &key)
+            .sign(Duration::from_secs(SIGN_SECONDS));
         let response = self.http.get(url).send().await.map_err(outage)?;
         match response.status().as_u16() {
             200 => Ok(Some(response.bytes().await.map_err(outage)?.to_vec())),
             404 => Ok(None),
             status => Err(outage(format!("GET answered {status}"))),
+        }
+    }
+
+    pub async fn delete(&self, project: &str, name: &str) -> Result<(), SyncError> {
+        let key = object_key(project, name);
+        let url = DeleteObject::new(&self.bucket, Some(&self.credentials), &key)
+            .sign(Duration::from_secs(SIGN_SECONDS));
+        let response = self.http.delete(url).send().await.map_err(outage)?;
+        match response.status().as_u16() {
+            200 | 204 | 404 => Ok(()),
+            status => Err(outage(format!("DELETE answered {status}"))),
         }
     }
 }
@@ -95,7 +110,10 @@ mod tests {
 
     #[test]
     fn the_key_layout_is_objects_project_sha256() {
-        assert_eq!(object_key("p-a", &"a".repeat(64)), format!("objects/p-a/{}", "a".repeat(64)));
+        assert_eq!(
+            object_key("p-a", &"a".repeat(64)),
+            format!("objects/p-a/{}", "a".repeat(64))
+        );
     }
 
     #[test]

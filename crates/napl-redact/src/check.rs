@@ -1,5 +1,3 @@
-#![cfg(feature = "proto")]
-
 const BASE62: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
 pub const IBAN_LENGTHS: &[(&str, usize)] = &[

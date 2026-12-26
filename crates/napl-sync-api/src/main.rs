@@ -1,12 +1,22 @@
-use napl_sync_api::auth::{mint_token, token_hash, Auth, AuthMode};
+use napl_sync_api::auth::AuthMode;
 use napl_sync_api::db::Db;
+use napl_sync_api::query::{run_evaluator, QueryConfig};
 use napl_sync_api::s3::{ObjectStore, S3Config};
-use napl_sync_api::server::{router, App};
+use napl_sync_api::server::{router, App, Settings};
+use napl_sync_api::{device, maintenance};
 use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
-const USAGE: &str = "usage: napl-sync-api [serve] [--listen <addr>] [--auth open|token]\n       napl-sync-api provision --project <id> --org <org>\n\nEnvironment: SYNC_CAS_DATABASE_URL, SYNC_CAS_S3_ENDPOINT, SYNC_CAS_S3_BUCKET, SYNC_CAS_S3_ACCESS_KEY, SYNC_CAS_S3_SECRET_KEY";
+const USAGE: &str = "usage: napl-sync-api [serve] [--listen <addr>] [--auth open|token] [--public-url <url>] [--q-timeout <seconds>] [--no-migrate]
+       napl-sync-api migrate
+       napl-sync-api provision --project <id> --org <org> [--owner <principal>]
+       napl-sync-api approve <userCode> --principal <id>
+       napl-sync-api erase --principal <id>
+       napl-sync-api gc [--older-than-days <n>]
+
+Environment: SYNC_CAS_DATABASE_URL, SYNC_CAS_ADMIN_DATABASE_URL (optional), SYNC_CAS_S3_ENDPOINT, SYNC_CAS_S3_BUCKET, SYNC_CAS_S3_ACCESS_KEY, SYNC_CAS_S3_SECRET_KEY";
 const DEFAULT_LISTEN: &str = "127.0.0.1:8787";
 
 fn env(name: &str) -> Result<String, String> {
@@ -14,19 +24,33 @@ fn env(name: &str) -> Result<String, String> {
 }
 
 fn flag(args: &[String], name: &str) -> Option<String> {
-    args.iter().position(|arg| arg == name).and_then(|at| args.get(at + 1)).cloned()
+    args.iter()
+        .position(|arg| arg == name)
+        .and_then(|at| args.get(at + 1))
+        .cloned()
 }
 
-async fn connect() -> Result<(Db, S3Config), String> {
-    let db = Db::connect(&env("SYNC_CAS_DATABASE_URL")?)?;
+fn required(args: &[String], name: &str) -> Result<String, String> {
+    flag(args, name).ok_or_else(|| format!("{name} is required"))
+}
+
+async fn database() -> Result<Db, String> {
+    let admin = std::env::var("SYNC_CAS_ADMIN_DATABASE_URL").ok();
+    if admin.is_none() {
+        eprintln!("SYNC_CAS_ADMIN_DATABASE_URL is not set: the service switches to a restricted role on its connections");
+    }
+    let db = Db::connect(&env("SYNC_CAS_DATABASE_URL")?, admin.as_deref())?;
     db.migrate().await?;
-    let s3 = S3Config {
+    Ok(db)
+}
+
+fn object_store() -> Result<ObjectStore, String> {
+    ObjectStore::new(&S3Config {
         endpoint: env("SYNC_CAS_S3_ENDPOINT")?,
         bucket: env("SYNC_CAS_S3_BUCKET")?,
         access_key: env("SYNC_CAS_S3_ACCESS_KEY")?,
         secret_key: env("SYNC_CAS_S3_SECRET_KEY")?,
-    };
-    Ok((db, s3))
+    })
 }
 
 fn auth_mode(args: &[String]) -> Result<AuthMode, String> {
@@ -37,14 +61,39 @@ fn auth_mode(args: &[String]) -> Result<AuthMode, String> {
     }
 }
 
+fn query_config(args: &[String]) -> Result<QueryConfig, String> {
+    let evaluator =
+        std::env::current_exe().map_err(|error| format!("current executable: {error}"))?;
+    let mut config = QueryConfig::new(evaluator);
+    if let Some(seconds) = flag(args, "--q-timeout") {
+        let seconds: u64 = seconds
+            .parse()
+            .map_err(|error| format!("--q-timeout: {error}"))?;
+        config.timeout = Duration::from_secs(seconds);
+    }
+    Ok(config)
+}
+
 async fn serve(args: &[String]) -> Result<(), String> {
     let mode = auth_mode(args)?;
     let listen: SocketAddr = flag(args, "--listen")
         .unwrap_or_else(|| DEFAULT_LISTEN.to_string())
         .parse()
         .map_err(|error| format!("--listen: {error}"))?;
-    let (db, s3) = connect().await?;
-    let app = Arc::new(App::new(db, ObjectStore::new(&s3)?, Auth::new(mode)));
+    let settings = Settings {
+        mode,
+        public_url: flag(args, "--public-url").unwrap_or_else(|| format!("http://{listen}")),
+        query: query_config(args)?,
+    };
+    let store = object_store()?;
+    let db = if args.iter().any(|arg| arg == "--no-migrate") {
+        let db = Db::connect_migrated(&env("SYNC_CAS_DATABASE_URL")?)?;
+        db.check_migrated().await?;
+        db
+    } else {
+        database().await?
+    };
+    let app = Arc::new(App::new(db, store, settings));
     let listener = tokio::net::TcpListener::bind(listen)
         .await
         .map_err(|error| format!("bind {listen}: {error}"))?;
@@ -58,29 +107,90 @@ async fn serve(args: &[String]) -> Result<(), String> {
 }
 
 async fn provision(args: &[String]) -> Result<(), String> {
-    let project = flag(args, "--project").ok_or("--project is required")?;
-    let org = flag(args, "--org").ok_or("--org is required")?;
-    let (db, _) = connect().await?;
-    let token = mint_token()?;
-    db.provision(&project, &org, &token_hash(&token))
+    let project = required(args, "--project")?;
+    let org = required(args, "--org")?;
+    let owner = flag(args, "--owner");
+    let db = database().await?;
+    let token = maintenance::provision(&db, &org, &project, owner.as_deref())
         .await
         .map_err(|error| error.detail)?;
     println!("{token}");
     Ok(())
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let outcome = match args.first().map(String::as_str) {
-        Some("provision") => provision(&args[1..]).await,
+async fn approve(args: &[String]) -> Result<(), String> {
+    let code = args
+        .first()
+        .filter(|arg| !arg.starts_with("--"))
+        .ok_or("a user code is required")?;
+    let principal = required(args, "--principal")?;
+    let db = database().await?;
+    device::approve_operator(&db, code, &principal)
+        .await
+        .map_err(|error| error.detail)?;
+    println!("approved");
+    Ok(())
+}
+
+async fn erase(args: &[String]) -> Result<(), String> {
+    let principal = required(args, "--principal")?;
+    let db = database().await?;
+    let erased = maintenance::erase(&db, &principal)
+        .await
+        .map_err(|error| error.detail)?;
+    println!(
+        "erased to {} in {} projects",
+        erased.tombstone, erased.projects
+    );
+    Ok(())
+}
+
+async fn gc(args: &[String]) -> Result<(), String> {
+    let grace = match flag(args, "--older-than-days") {
+        Some(days) => days
+            .parse()
+            .map_err(|error| format!("--older-than-days: {error}"))?,
+        None => maintenance::DEFAULT_GRACE_DAYS,
+    };
+    let store = object_store()?;
+    let db = database().await?;
+    let done = maintenance::gc(&db, &store, grace)
+        .await
+        .map_err(|error| error.detail)?;
+    println!(
+        "unreachable {} deleted {} expired {}",
+        done.unreachable, done.deleted, done.expired
+    );
+    Ok(())
+}
+
+async fn run(args: Vec<String>) -> Result<(), String> {
+    let rest = args.get(1..).unwrap_or_default();
+    match args.first().map(String::as_str) {
+        Some("migrate") => database().await.map(|_| println!("migrated")),
+        Some("provision") => provision(rest).await,
+        Some("approve") => approve(rest).await,
+        Some("erase") => erase(rest).await,
+        Some("gc") => gc(rest).await,
         Some("--help") | Some("-h") => {
             println!("{USAGE}");
             Ok(())
         }
-        Some("serve") => serve(&args[1..]).await,
+        Some("serve") => serve(rest).await,
         _ => serve(&args).await,
-    };
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("evaluate") {
+        return ExitCode::from(u8::try_from(run_evaluator(&args[1..])).unwrap_or(1));
+    }
+    let outcome = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| format!("runtime: {error}"))
+        .and_then(|runtime| runtime.block_on(run(args)));
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {

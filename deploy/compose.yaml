@@ -1,0 +1,86 @@
+name: napl-sync
+
+x-service-database: &service-database
+  SYNC_CAS_DATABASE_URL: postgres://napl_sync_service:${SERVICE_DB_PASSWORD:?set SERVICE_DB_PASSWORD}@postgres:5432/napl_sync
+
+x-admin-database: &admin-database
+  SYNC_CAS_ADMIN_DATABASE_URL: postgres://napl_owner:${OWNER_DB_PASSWORD:?set OWNER_DB_PASSWORD}@postgres:5432/napl_sync
+
+x-object-store: &object-store
+  SYNC_CAS_S3_ENDPOINT: http://minio:9000
+  SYNC_CAS_S3_BUCKET: napl-objects
+  SYNC_CAS_S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY}
+  SYNC_CAS_S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY}
+
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+    environment:
+      POSTGRES_USER: napl_owner
+      POSTGRES_PASSWORD: ${OWNER_DB_PASSWORD:?set OWNER_DB_PASSWORD}
+      POSTGRES_DB: napl_sync
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U napl_owner -d napl_sync']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  minio:
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r5@sha256:6dabb4a2088c9a79908de3bc05f4586c23ad2182c8908e7e3acbf61c1467fb20
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:?set S3_SECRET_KEY}
+      MINIO_DEFAULT_BUCKETS: napl-objects
+      MINIO_DATA_DIR: /bitnami/minio/data
+    volumes:
+      - miniodata:/bitnami/minio/data
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -fsS http://localhost:9000/minio/health/ready']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  migrate:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: napl-sync-api:local
+    command: ['migrate']
+    environment:
+      <<: [*service-database, *admin-database]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  sync-api:
+    image: napl-sync-api:local
+    pull_policy: never
+    command: ['serve', '--listen', '0.0.0.0:8787', '--public-url', '${PUBLIC_URL:-http://127.0.0.1:8787}', '--no-migrate']
+    environment:
+      <<: [*service-database, *object-store]
+    ports:
+      - '127.0.0.1:${SYNC_API_PORT:-8787}:8787'
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      minio:
+        condition: service_healthy
+
+  operator:
+    image: napl-sync-api:local
+    pull_policy: never
+    profiles: ['operator']
+    environment:
+      <<: [*service-database, *admin-database, *object-store]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:
+  miniodata:

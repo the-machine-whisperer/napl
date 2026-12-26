@@ -89,6 +89,7 @@ function sectionBody(module: ReferenceModule): string {
 }
 
 function isDocumented(module: ReferenceModule): boolean {
+  if (module.description.trim().length > 0) return true
   if (modulePreamble(module).length > 0) return true
   return wrappedReferenceFences([module]).length > 0
 }

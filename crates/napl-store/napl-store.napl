@@ -71,22 +71,20 @@ exactly these names; do not implement the `Display` or `FromStr` traits for this
 purpose. A wire token never contains a space; it may contain a hyphen
 (`block-index`, `module-state`).
 
-Only `Blob` carries raw payload bytes. Every other kind carries a canonical JSON
-payload (see below); this distinction is what the read verifier enforces.
+Only `Blob` and `LineMap` carry raw payload bytes. Every other kind carries a
+canonical JSON payload (see below); this distinction is what the read verifier
+enforces.
 
-In a build with the cargo feature `proto-linemap`, `ObjectKind` also has the
-variant `LineMap`, whose wire token is `line-map`: `from_wire` yields
-`Some(ObjectKind::LineMap)` for that token only in that build, and `None` in the
-default build. A `line-map` payload is raw bytes like a `Blob` payload, so the
-read verifier does not require canonical JSON of it.
+`ObjectKind` also has the variant `LineMap`, whose wire token is
+`line-map`. A `line-map` payload is raw bytes like a `Blob` payload, so
+the read verifier does not require canonical JSON of it.
 
-In a build with the cargo feature `proto-sync-kinds`, which the hosted sync
-prototype enables, `ObjectKind` also has the variants `Proposal` and `Decision`,
-whose wire tokens are `proposal` and `decision`: `from_wire` yields them for
-those tokens only in that build, and `None` in the default build. A `proposal`
-is the payload of an amendment proposal and a `decision` the payload of a
-decision about one. Both carry a canonical JSON payload like every kind but a
-`Blob`, so the read verifier applies the same canonical JSON check to them.
+`ObjectKind` also has the variants `Proposal` and `Decision`, whose wire
+tokens are `proposal` and `decision`. A `proposal` is the payload of an
+amendment proposal and a `decision` the payload of a decision about one.
+Both carry a canonical JSON payload like every kind but a `Blob` and a
+`line-map`, so the read verifier applies the same canonical JSON check to
+them.
 
 ## The envelope
 
@@ -1452,8 +1450,8 @@ Expose a public struct `Snapshot` (deriving `Debug`, `Clone`, `PartialEq`, `Eq`,
 `#[serde(deny_unknown_fields)]`), a commit. Public fields:
 
 - `parents: Vec<String>`, serde field name `parents`. One parent, or two at a
-  merge. Always present. In a build with the cargo feature `proto-merge` a
-  root snapshot carries none, so the count is zero, one or two.
+  merge. Always present. A root snapshot carries none, so the count is zero,
+  one or two.
 - `seq: u64`, serde field name `seq`. The sequence number, equal to the committed
   ordinal. It is a `u64`.
 - `root: std::collections::BTreeMap<String, RootEntry>`, serde field name `root`.
@@ -1476,10 +1474,9 @@ StoreObjectError>`: deserialize into a `Snapshot`, returning
 `StoreObjectError::Malformed` on any deserialization failure, then apply these
 semantic checks, returning the first failure:
 
-- `parents` must have length 1 or 2, else `StoreObjectError::InvalidParentCount`.
-  Under the cargo feature `proto-merge` the lower bound is 0, held in a private
-  constant chosen by the feature, so a root snapshot with no parents validates;
-  three or more parents still fail.
+- `parents` must have length at most 2, else
+  `StoreObjectError::InvalidParentCount`: a root snapshot with no parents
+  validates, and three or more parents fail.
 - Every parent hash, and every root entry's `moduleState` and `eventHead`, must be
   a well-formed object name (sixty-four lowercase hex), else
   `StoreObjectError::MalformedHash`.
@@ -1493,14 +1490,8 @@ expect: { error: Malformed }
 :::
 
 ::: test
-name: a snapshot with zero parents is rejected
-given: { json: "the SNAP object with parents set to []", feature: "not proto-merge" }
-expect: { error: InvalidParentCount }
-:::
-
-::: test
-name: under proto-merge a snapshot with zero or two parents validates
-given: { json: "the SNAP object with parents set to [] and then to [H6, H7]", feature: proto-merge }
+name: a snapshot with zero or two parents validates
+given: { json: "the SNAP object with parents set to [] and then to [H6, H7]" }
 expect: { accepts: true }
 :::
 
@@ -1553,7 +1544,7 @@ and `Eq`) with exactly these variants, one per failure mode above:
 - `MalformedHash`, a hash-typed field that is not sixty-four lowercase hex.
 - `NonAdvancingOutcome`, a failed or interrupted step whose before and after
   states are not equal.
-- `InvalidParentCount`, a snapshot whose parent count is not 1 or 2.
+- `InvalidParentCount`, a snapshot with more than two parents.
 - `EmptyKey`, an empty key in a `targets` or `root` map.
 
 ## Naming a built object through `store_hash`
@@ -6723,7 +6714,7 @@ Depend on exactly these five, and do not bring in the `sha2` crate directly.
 :::docs
 ## Ordinary files, ordinary git
 
-The store is plain files under `.napl/store`: one pack, its index,
+The store is plain files under `.napl/store`: a few packs, their indexes,
 and a one-line HEAD pointer. It commits, clones, merges, and travels
 with your repository like any other file, and a pull request shows
 it as a few quiet collapsed lines.
@@ -6747,7 +6738,9 @@ A store root is a directory holding, exactly as the design fixes it:
 - `attempts/<owner token>.json`: per-writer attempt markers. Gitignored.
 - `locks/<name>.lock`: lock files. Gitignored.
 - `tmp/`: staging and publication scratch. Gitignored and never traversed as store
-  content.
+  content. Every staging file this module writes there is named
+  `<owner token>.<process id>.<sequence>.<kind>` and is created exclusively, so
+  no two writers, and no writer and a crashed predecessor, ever share one.
 
 Every path this module derives from a name uses the hash-encoded name only; module
 and target names never form a filesystem path, and a name is used verbatim, never
@@ -6761,9 +6754,10 @@ root and performs no I/O. Implement `store_reduce::ObjectProvider` for it:
 
 - `object_bytes(&self, hash: &str)` reads the file at `objects/<hash[..2]>/<hash[2..]>`
   under the root and returns its raw bytes as `Some(Vec<u8>)`; when that file does
-  not exist it consults each pack index under `objects/pack/` in lexicographic
-  pack-name order and returns the envelope bytes sliced from the first pack whose
-  index names the hash, or `None` when neither a loose file nor any pack holds it.
+  not exist it finds the object through the object-to-pack lookup of the packed
+  objects section and returns the envelope bytes sliced from the pack, the first
+  in lexicographic pack-name order that names the hash, or `None` when neither a
+  loose file nor any pack holds it.
   Loose always wins over packed, so a reader racing a repack sees the object in
   one place or the other, never in neither. The bytes are returned exactly as they
   sit on disk, never re-framed and never verified here; the reducer verifies them.
@@ -6815,34 +6809,57 @@ expect: { providers_agree: true }
 ## Packed objects and the repack operation
 
 A pack is many objects in one file, exactly git's answer to a store of
-thousands of loose files, kept radically simpler: one pack holds the
-world. The pack file's bytes are a header line `napl-store pack v1
-<count>\n` followed by every member object's envelope bytes
-concatenated in ascending object-name order, nothing between them, no
-compression, no timestamps. The pack's name is the hex SHA-256 of the
-pack file's own bytes, so a pack is self-addressing exactly as an
-object is, and two repacks over the same object set produce
-byte-identical packs with the same name. Beside every pack sits its
-index `pack-<name>.idx`, canonical JSON mapping each member's object
-name to `[offset, length]` of its envelope inside the pack, keys
-sorted; the index is a pure derivation of the pack and is regenerable
-from it, so a missing or corrupt index is repaired by rereading the
-pack, never a data loss.
+thousands of loose files, kept radically simpler. The pack file's bytes
+are a header line `napl-store pack v1 <count>\n` followed by every
+member object's envelope bytes concatenated in ascending object-name
+order, nothing between them, no compression, no timestamps. The pack's
+name is the hex SHA-256 of the pack file's own bytes, so a pack is
+self-addressing exactly as an object is, and two repacks over the same
+object set produce byte-identical packs with the same name. Beside every
+pack sits its index `pack-<name>.idx`, canonical JSON mapping each
+member's object name to `[offset, length]` of its envelope inside the
+pack, keys sorted; the index is a pure derivation of the pack and is
+regenerable from it, so a missing or corrupt index is repaired by
+rereading the pack, never a data loss.
 
-Repack is one operation with two callers, the toolchain's gc verb and
-the toolchain's automatic threshold below; the store exposes the
-operation and holds no policy: it enumerates the
-reachable closure (gc's own definition), writes one new pack holding
-every reachable object, links it in through the same tmp-then-no-replace
-protocol publication uses, and only after the new pack and index are
-durable deletes the loose files it packed and every older pack.
-Ordering makes the race benign: an object is always readable loose or
-packed at every instant, and a crash between link and cleanup leaves
-duplicates, never absence; the next repack or fsck reconciles.
-Publication after a repack keeps writing loose files, the only write
-path; packs are immutable and never appended to. Unreachable objects
-are never packed: repack subsumes sweeping, so gc with apply is one
-operation, pack the reachable, remove the rest.
+Packs are incremental. Repack is one operation with two callers, the
+toolchain's gc verb and the toolchain's automatic repack; the store
+exposes the operation and holds no policy: the caller names the
+reachable closure (gc's own definition). It folds only the loose objects
+that closure names and that no pack holds into one new pack, linked
+through the same tmp-then-no-replace protocol publication uses, staging
+it in an exclusively created file of its own, asking
+the object-to-pack lookup described below whether each loose object is
+already packed rather than copying out every packed name, and deletes
+every loose file once that pack and its index are durable. It neither
+reads an existing pack for rewriting nor removes one: across any number
+of repacks with no pack rewrite between them, every pre-existing pack
+keeps its path and byte-identical contents, and the only change under
+`objects/pack/` is the one new pack and its index. Ordering makes the
+race benign: an object is always readable loose or packed at every
+instant, and a crash between link and cleanup leaves duplicates, never
+absence; the next repack or fsck reconciles. Publication after a repack
+keeps writing loose files, the only write path; packs are immutable and
+never appended to. Unreachable objects are never packed: the repack
+subsumes sweeping the loose area.
+
+Expose that operation as `pack_loose(root, reachable, owner_token)` and
+its dry form as `plan_pack_loose(root, reachable)`, with `repack` and
+`plan_repack` naming the same two; they live in the private submodule
+`src/store_io/packs.rs`. Expose `rewrite_packs(root, packs, reachable,
+owner_token)`, which merges the named packs into one pack holding their
+reachable members, links it before removing anything, then removes the
+named packs and their indexes; it is the only operation that removes a
+pack, and the store_pack module decides which packs it names. Expose
+`pack_object_counts(root)`, every pack with the number of objects its
+index names. Reads find a packed object through an object-to-pack lookup
+kept per store root for the life of the process: built from the pack
+indexes, first pack in name order winning, and refreshed from the pack
+directory when it cannot answer or when a pack it names has vanished
+under a concurrent rewrite. A pack is named by its own bytes and never
+changes once linked, so an entry stays true for as long as its pack
+exists, and a read costs one lookup instead of one index parse per pack.
+Loose still wins over packed.
 
 fsck counts an object present when it is loose or when a pack's index
 names it and the sliced bytes verify against the object name; it
@@ -6851,47 +6868,15 @@ against its pack, and reports a pack and index that disagree loudly.
 An object present both loose and packed is healthy duplication, not a
 finding.
 
-In a build with the cargo feature `proto-packs`, which the crate's
-manifest declares and leaves off by default, packs are incremental. The
-gated items live in this module root and in a private submodule
-`src/store_io/packs.rs`, declared only under the feature; without it
-none of this is compiled and the paragraphs above hold unchanged. The
-repack operation then folds only the loose objects that the reachable
-closure names and that no pack holds into one new pack, linked through
-the same tmp-then-no-replace protocol, asking the object-to-pack lookup
-described below whether each loose object is already packed rather than
-copying out every packed name, and deletes every loose file
-once that pack and its index are durable. It neither reads an existing
-pack for rewriting nor removes one: across any number of repacks with
-no pack rewrite between them, every pre-existing pack keeps its path
-and byte-identical contents, and the only change under `objects/pack/`
-is the one new pack and its index. Expose that operation as
-`pack_loose(root, reachable, owner_token)` and its dry form as
-`plan_pack_loose(root, reachable)`; `repack` and `plan_repack` are
-those two in that build. Expose `rewrite_packs(root, packs, reachable,
-owner_token)`, which merges the named packs into one pack holding their
-reachable members, links it before removing anything, then removes the
-named packs and their indexes; it is the only operation that removes a
-pack, and the store_pack module decides which packs it names. Expose
-`pack_object_counts(root)`, every pack with the number of objects its
-index names. Reads in that build find a packed object through an
-object-to-pack lookup kept per store root for the life of the process:
-built from the pack indexes, first pack in name order winning, and
-refreshed from the pack directory when it cannot answer or when a pack
-it names has vanished under a concurrent rewrite. A pack is named by
-its own bytes and never changes once linked, so an entry stays true for
-as long as its pack exists, and a read costs one lookup instead of one
-index parse per pack. Loose still wins over packed.
-
 ::: test
 name: a thousand transitions without gc never rewrite or rename an existing pack
-given: { feature: proto-packs, transitions: 1000, gc: none }
+given: { transitions: 1000, gc: none }
 expect: { new_pack_paths_per_transition: 1, pre_existing_pack_sha256_unchanged: true, every_object_reads_back: true, pack_findings: 0 }
 :::
 
 ::: test
 name: a scheduled gc rewrites only the packs it rolls and loses no reachable object
-given: { feature: proto-packs, transitions: 250, gc_every: 100, base: 2 }
+given: { transitions: 250, gc_every: 100, base: 2 }
 expect: { unrolled_packs_unchanged: true, every_reachable_object_reads_back: true, pack_findings: 0 }
 :::
 
@@ -6936,15 +6921,19 @@ expect: { unreachable_in_pack: 0, unreachable_loose_remaining: 0, reachable_kept
 Expose a public function `publish_object(root: &std::path::Path, kind:
 store_hash::ObjectKind, payload: &[u8], owner_token: &str) -> Result<String,
 StoreIoError>`. It publishes an object exactly once and returns the object's name.
-The owner token names the unique temp file, so publication is deterministic under a
-caller-supplied token and never invents randomness of its own. The protocol, in
-order:
+The owner token prefixes the staging file's name, which the process id and a
+per-process sequence number make unique, so publication never invents randomness
+of its own. The protocol, in order:
 
 1. Frame the envelope with `store_hash::envelope_bytes` and compute the name with
    `store_hash::object_name`.
-2. Write the envelope bytes to a uniquely named file under `tmp/` (named by the
-   owner token), fsync the file.
-3. Ensure the fan-out directory `objects/<name[..2]>/` exists.
+2. Create a new staging file under `tmp/` with an exclusive create that fails on an
+   existing name (taking the next sequence number when it does), write the
+   envelope bytes to it and fsync the file. An existing staging file is never
+   opened, truncated or adopted: one a crash left hard-linked to a published
+   object stays untouched.
+3. Ensure the fan-out directory `objects/<name[..2]>/` exists, fsyncing `objects/`
+   when it had to be created.
 4. No-replace link the temp file into `objects/<name[..2]>/<name[2..]>` using a link
    that fails rather than replaces when the target already exists. On success, fsync
    the fan-out directory and unlink the temp file, then return the name.
@@ -6980,6 +6969,30 @@ expect: { published_name: "0965493c60ab6b118535fc59c5a793c753295acd9fd8d75e08428
 name: publishing over an existing object whose bytes mismatch the expected hash is a loud integrity error
 given: { fixture: PUBLISH_MISMATCH }
 expect: { error: Integrity }
+:::
+
+## Replacing a record and sweeping the staging area
+
+Expose `replace_file(root, path, owner_token, bytes)`, which replaces a store file
+crash-safely: an exclusively created staging file under `tmp/`, a file fsync, an
+atomic rename over `path`, and a directory fsync.
+
+Expose `sweep_staging(root, is_alive) -> usize`, which unlinks the staging files no
+live writer can still be using and returns how many went: every staging file whose
+name carries no process id or names a process `is_alive` reports gone. It reads
+nothing out of them, so a stale staging file is swept and never adopted, and it
+leaves every other entry under `tmp/` alone.
+
+::: test
+name: two publishers sharing an owner token neither lose nor cross-write an object
+given: { writers: 8, owner_token: shared, payloads: distinct }
+expect: { every_publish_succeeds: true, every_object_verifies: true, tmp_left: 0 }
+:::
+
+::: test
+name: a sweep removes a dead writer's staging files and keeps a live writer's
+given: { tmp: [dead_pack, live_object, legacy_marker, unrelated_json, directory] }
+expect: { swept: 2, kept: [live_object, unrelated_json, directory] }
 :::
 
 ## HEAD read and compare-and-set
@@ -7117,8 +7130,8 @@ paths, and read back into the core's types for recovery.
 - `write_commit_marker(root: &std::path::Path, marker: &store_txn_core::CommitMarker)
   -> Result<(), StoreIoError>` publishes the commit marker's canonical bytes at
   `markers/<marker.snapshot>.json`. A commit marker is immutable, so publication is
-  no-replace, exactly like an object: write the canonical bytes to a temp file under
-  `tmp/`, fsync it, then link or create the marker file with a primitive that fails
+  no-replace, exactly like an object: write the canonical bytes to an exclusively
+  created staging file under `tmp/`, fsync it, then link or create the marker file with a primitive that fails
   rather than replaces when the file already exists, and on success fsync the marker
   directory. On the already-exists condition, read the existing marker's bytes and
   compare them to this marker's canonical bytes: identical bytes are an idempotent

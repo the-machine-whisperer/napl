@@ -506,7 +506,7 @@ fn the_binaries_spawn_no_process_and_name_no_provider() {
             && path.parent().and_then(|dir| dir.file_name()) == Some(std::ffi::OsStr::new("event_store"));
         let env_by_contract = file == "hook.rs";
         let environ_by_contract = file == "presence.rs"
-            && path.parent().and_then(|dir| dir.file_name()) == Some(std::ffi::OsStr::new("review_proto"));
+            && path.parent().and_then(|dir| dir.file_name()) == Some(std::ffi::OsStr::new("review"));
         for forbidden in [
             "SystemTime::now",
             "Instant::now",
@@ -713,4 +713,166 @@ fn a_head_that_is_not_a_snapshot_name_is_refused_and_teaches_the_merge_that_wrot
         0,
         "and choosing a side is the whole resolution"
     );
+}
+
+#[test]
+fn restore_leaves_a_healthy_workspace_alone_and_re_derives_the_entry_projection() {
+    let (scratch, ws) = one_module("restore-projection");
+    let candidate = rust_candidate(&scratch, "base", "base", BASE_LIB);
+    commit_ok(&scratch, &ws, "base", "base", &candidate);
+    write(
+        &ws.join("crates/base/Cargo.toml"),
+        "[package]\nname = \"base\"\n",
+    );
+    write(
+        &ws.join("crates/base/src/uncommitted.rs"),
+        "pub fn wip() {}\n",
+    );
+    let entry = ws.join("crates/base/src/lib.rs");
+    let derived = read(&entry);
+    let prompt = read(&ws.join("crates/base/base.napl"));
+
+    let plan = napl_json(&ws, &["restore", "rust"]);
+    assert_eq!(plan["outcome"], json!("plan"));
+    assert_eq!(plan["steps"], json!([]));
+    let idle = napl_json(&ws, &["restore", "rust", "--apply"]);
+    assert_eq!(idle["outcome"], json!("applied"));
+    assert_eq!(idle["steps"], json!([]));
+
+    for damaged in [None, Some("pub mod nothing;\n")] {
+        match damaged {
+            None => std::fs::remove_file(&entry).unwrap(),
+            Some(text) => write(&entry, text),
+        }
+        let applied = napl_json(&ws, &["restore", "rust", "--apply"]);
+        assert_eq!(applied["outcome"], json!("applied"));
+        assert_eq!(applied["steps"].as_array().unwrap().len(), 1);
+        assert_eq!(applied["steps"][0]["op"], json!("write"));
+        assert_eq!(applied["steps"][0]["path"], json!("crates/base/src/lib.rs"));
+        assert_eq!(read(&entry), derived);
+    }
+
+    assert_eq!(read(&ws.join("crates/base/base.napl")), prompt);
+    assert!(ws.join("crates/base/Cargo.toml").exists());
+    assert!(ws.join("crates/base/src/uncommitted.rs").exists());
+}
+
+#[test]
+fn restore_keeps_the_entry_projection_of_a_crate_at_the_workspace_root() {
+    let scratch = scratch("restore-root");
+    let ws = scratch.root.join("ws");
+    write(
+        &ws.join("greeting.napl"),
+        "---\nmodule: greeting\ndeps: []\ntargets: [rust]\n---\nExpose a greeting.\n",
+    );
+    let candidate = scratch.root.join("candidate-greeting");
+    write(&candidate.join("src/greeting.rs"), BASE_LIB);
+    commit_ok(&scratch, &ws, "greeting", "greeting", &candidate);
+
+    let applied = napl_json(&ws, &["restore", "rust", "--apply"]);
+    assert_eq!(applied["steps"], json!([]));
+    assert_eq!(read(&ws.join("src/lib.rs")), "pub mod greeting;\n");
+}
+
+fn second_module(scratch: &Scratch, ws: &std::path::Path) -> serde_json::Value {
+    napl_source(ws, "other", &[], "Another module.");
+    let other = rust_candidate(scratch, "other", "other", "pub fn other() {}\n");
+    commit_ok(scratch, ws, "other", "other", &other)
+}
+
+fn notes_of(ws: &std::path::Path, transition: &str) -> Vec<String> {
+    napl_json(ws, &["show", transition])["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|note| note["note"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_note_survives_commits_gc_and_a_head_that_moves_back() {
+    let (scratch, ws, first) = committed("notes-survive");
+    let first_head = head(&ws).unwrap();
+    let first_transition = first["transition"].as_str().unwrap();
+    napl_json(
+        &ws,
+        &["notes", "add", "--to", first_transition, "--note", "early"],
+    );
+    let second = second_module(&scratch, &ws);
+    let second_transition = second["transition"].as_str().unwrap();
+    napl_json(
+        &ws,
+        &["notes", "add", "--to", second_transition, "--note", "late"],
+    );
+    assert_eq!(
+        napl_json(&ws, &["log"])["entries"][0]["noteCount"],
+        json!(1)
+    );
+    napl_json(&ws, &["gc", "--apply"]);
+    assert_eq!(notes_of(&ws, second_transition), ["late"]);
+
+    write(&ws.join(".napl/store/HEAD"), &format!("{first_head}\n"));
+    napl_json(&ws, &["gc", "--apply"]);
+    assert_eq!(notes_of(&ws, first_transition), ["early"]);
+    assert_eq!(notes_of(&ws, second_transition), ["late"]);
+    assert_eq!(napl_json(&ws, &["fsck"])["healthy"], json!(true));
+
+    let absent = "0".repeat(64);
+    write(
+        &ws.join(".napl/store/notes")
+            .join(format!("{first_transition}.json")),
+        &format!("[\"{absent}\"]"),
+    );
+    let report = napl(&ws, &["fsck"]);
+    assert_eq!(report.exit_code, 25);
+    let report: serde_json::Value = serde_json::from_slice(&report.stdout).unwrap();
+    assert_eq!(
+        report["findings"],
+        json!([{ "from": first_transition, "kind": "missing-object", "missing": absent }])
+    );
+}
+
+fn loose_path(ws: &std::path::Path, name: &str) -> PathBuf {
+    ws.join(".napl/store/objects")
+        .join(&name[..2])
+        .join(&name[2..])
+}
+
+fn only_pack(ws: &std::path::Path) -> PathBuf {
+    std::fs::read_dir(ws.join(".napl/store/objects/pack"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "naplpack"))
+        .expect("the commit packed the store")
+}
+
+#[test]
+fn a_staging_file_a_crash_left_linked_is_never_written_through_and_is_swept() {
+    let (scratch, ws, payload) = committed("stale-staging");
+    let transition = payload["transition"].as_str().unwrap();
+    let tmp = ws.join(".napl/store/tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    let note = napl_json(&ws, &["notes", "add", "--to", transition, "--note", "one"]);
+    std::fs::hard_link(
+        loose_path(&ws, note["note"].as_str().unwrap()),
+        tmp.join(format!("{transition}.object")),
+    )
+    .unwrap();
+    napl_json(&ws, &["notes", "add", "--to", transition, "--note", "two"]);
+    assert_eq!(napl_json(&ws, &["fsck"])["healthy"], json!(true));
+
+    let pack = only_pack(&ws);
+    let packed = std::fs::read(&pack).unwrap();
+    let witness = scratch.root.join("witness");
+    std::fs::hard_link(&pack, &witness).unwrap();
+    std::fs::hard_link(&pack, tmp.join("gc.naplpack")).unwrap();
+    second_module(&scratch, &ws);
+    assert_eq!(std::fs::read(&witness).unwrap(), packed);
+
+    napl_json(&ws, &["gc", "--apply"]);
+    assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0);
+    let mut notes = notes_of(&ws, transition);
+    notes.sort();
+    assert_eq!(notes, ["one", "two"]);
 }

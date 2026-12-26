@@ -13,10 +13,6 @@ A harness such as Claude Code or Codex runs `napl hook <harness> <event>`
 at each step of a session and pipes its payload in. The hook appends one
 small record to a private log on your machine and exits. It never asks
 you anything, never blocks the harness, and never reaches the network.
-
-The verb exists only in a source build with `--features proto-hook`. The
-released `napl` does not include it, and `napl --help` lists it only in
-a build made that way.
 :::
 # hook: the capture verb and the local prompt event store
 
@@ -26,16 +22,9 @@ command. It owns the file `src/hook.rs` and the directory
 `src/event_store/`, which holds the store the verb appends to. Everything
 the verb means is the combination of this module's sections below.
 
-The verb exists only in a build with the cargo feature `proto-hook`, which
-the crate's manifest declares and leaves off by default. Without it the
-command table is empty: the registry holds no `hook` command, `napl
---help` and `napl help` list none, `napl hook` is refused like any unknown
-command, and none of the capture or store code is compiled at all. The
-registry projection `src/lib.rs` is derived from the module list and
-stays ungated: it declares `hook` and `event_store` and extends the
-registry from the `hook` table in every build. The gate lives inside
-these files: on the command table and every item of `src/hook.rs`, and on
-each submodule declaration inside `src/event_store/mod.rs`.
+The registry projection `src/lib.rs` is derived from the module list:
+it declares `hook` and `event_store` and extends the registry from the
+`hook` table.
 
 This is the one corner of the binary that reads a clock and draws
 randomness, and it does so only to name its own local records. The
@@ -86,8 +75,10 @@ it or stop it.
 The hook makes every record durable before it returns: the writer calls
 `fdatasync` on the segment file once per appended record, that is once per
 line, so one invocation that appends a `started` record and one more record
-synchronizes twice. The synchronization is never batched, deferred or
-dropped to save time. A record survives the death of the hook, the death
+synchronizes twice. After creating its segment the writer also `fsync`s
+the `segments/` directory once, so the entry that names the segment is as
+durable as the records in it. The synchronization is never batched,
+deferred or dropped to save time. A record survives the death of the hook, the death
 of the harness and loss of power, and the hook's latency is the cost of
 that synchronization, reported as measured and never reduced by weakening
 it.
@@ -225,14 +216,20 @@ record is lost, duplicated or torn.
 
 ::: test
 name: the hook allows and prints nothing in every case
-given: { build: "--features proto-hook", payloads: [valid, empty, truncated_json, json_array, one_mebibyte_prompt], data_home: [writable, absent, a_file, read_only] }
+given: { payloads: [valid, empty, truncated_json, json_array, one_mebibyte_prompt], data_home: [writable, absent, a_file, read_only] }
 expect: { exit_code: 0, stdout_bytes: 0 }
 :::
 
 ::: test
 name: a malformed payload leaves a gap record and a good one leaves a normalized event
-given: { build: "--features proto-hook", payloads: [truncated_json, object_with_session_s1_and_prompt] }
+given: { payloads: [truncated_json, object_with_session_s1_and_prompt] }
 expect: { records: [[started, gap], [started, event]], gap_reason: malformed-payload, event_session: s1 }
+:::
+
+::: test
+name: a new segment's directory entry is synchronized before any record is returned
+given: { segments_dir: exists, then: create_segment }
+expect: { directory_synced: true, a_failed_directory_sync_fails_the_create: true }
 :::
 
 ::: test
@@ -249,7 +246,7 @@ expect: { records_read: 1, gaps: [torn-tail, hook-incomplete], index_records: 1 
 
 ::: test
 name: thirty-two concurrent hooks and one disposition writer lose nothing and duplicate nothing and tear nothing
-given: { hook_processes: 32, mcp_writer_processes: 1, build: "--features proto-hook" }
+given: { hook_processes: 32, mcp_writer_processes: 1 }
 expect: { lost: 0, duplicated: 0, torn: 0, dispositions_per_event: 1, index_order_equals_ulid_merge: true }
 :::
 
@@ -261,12 +258,6 @@ expect: { hook_exit_codes: all_zero, records_appended: 32, indexer_outcome: lock
 
 ::: test
 name: every directory is 0700 and every file 0600
-given: { build: "--features proto-hook", run: [hook, indexer_rebuild], umask: "022" }
+given: { run: [hook, indexer_rebuild], umask: "022" }
 expect: { dir_modes: ["700"], file_modes: ["600"] }
-:::
-
-::: test
-name: a build without the proto-hook feature registers no hook command
-given: { build: default, invocation: "hook claude-code prompt" }
-expect: { help_lists_hook: false, exit_code: 2, error_names_unknown_command: hook }
 :::

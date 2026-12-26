@@ -1,5 +1,3 @@
-#![cfg(feature = "proto-hook")]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write as _;
@@ -489,7 +487,7 @@ fn a_hook_allows_without_any_data_home_or_arguments() {
 }
 
 #[test]
-fn the_hook_verb_is_listed_in_help_when_the_feature_is_on() {
+fn the_hook_verb_is_listed_in_help() {
     let rig = Rig::new("help");
     let output = Command::new(NAPL)
         .args(["--help", "--json"])

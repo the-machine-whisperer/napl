@@ -1,4 +1,3 @@
-#![cfg(feature = "proto-merge")]
 //! V-13: the C-10 merge's properties over random atom and sentence edits applied
 //! to real prompt files (napl's own prompts) and to synthetic ones.
 

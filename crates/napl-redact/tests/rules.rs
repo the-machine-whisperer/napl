@@ -1,5 +1,3 @@
-#![cfg(feature = "proto")]
-
 use napl_redact::check::{base62_padded, crc32};
 use napl_redact::hit::{Hit, Tier};
 use napl_redact::parity::check;

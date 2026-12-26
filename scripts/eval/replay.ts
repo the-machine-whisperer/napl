@@ -1070,7 +1070,9 @@ const live = (options: Options, corpusDir: string): never => {
     errors.forEach((error) => log(`corpus: ${error}`))
     return finish('fail', 'corpus-invalid', loaded.metrics, thresholdsFor(loaded.corpus.expected))
   }
-  log('the live replay driver arrives with the S-01 prototype (C-06 MCP server and amendment engine)')
+  log(
+    'the live replay driver is not built yet: it needs a live harness around the C-06 MCP server and amendment engine',
+  )
   return finish('cannot-decide', 'not-built', metrics, {'harnesses-configured': harnesses.length})
 }
 

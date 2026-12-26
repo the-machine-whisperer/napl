@@ -1,35 +1,23 @@
 //! `napl merge`: the C-10 three-way merge over snapshots, the post-git
-//! `--repair-head` flow and the conflict predictor (I-12). A prototype behind
-//! the `proto-merge` cargo feature.
+//! `--repair-head` flow and the conflict predictor (I-12).
 
-#[cfg(feature = "proto-merge")]
 use std::collections::{BTreeMap, BTreeSet};
-#[cfg(feature = "proto-merge")]
 use std::path::Path;
 
-#[cfg(feature = "proto-merge")]
 use napl_store::store_hash::{object_name, verify_object, ObjectKind};
-#[cfg(feature = "proto-merge")]
 use napl_store::store_merge::{
     ancestors, merge_modules, predict, relate, site_of, site_token, Conflict, ModuleInput, Modules, Outcome,
     Relation,
 };
-#[cfg(feature = "proto-merge")]
 use serde_json::{json, Map, Value};
 
-#[cfg(feature = "proto-merge")]
 use crate::canon::{canonical_bytes, hash_json, is_object_name};
-#[cfg(feature = "proto-merge")]
 use crate::cli::{flag, has_switch, positionals_from, resolve_workspace, switch, usage, value, CliResult, FlagSpec, WORKSPACE_FLAG};
 use crate::cli::CommandSpec;
-#[cfg(feature = "proto-merge")]
 use crate::disk::{self, Store, POINTER_LOCK, STORE_DIR};
-#[cfg(feature = "proto-merge")]
 use crate::error::{outcome_exit_code, outcome_slug, CompilerError, OutcomeCode, Result};
-#[cfg(feature = "proto-merge")]
 use crate::store_view::{get_blob, get_json, get_object, ObjectSource};
 
-#[cfg(feature = "proto-merge")]
 const MERGE_FLAGS: &[FlagSpec] = &[
     switch(
         "--repair-head",
@@ -41,7 +29,6 @@ const MERGE_FLAGS: &[FlagSpec] = &[
     WORKSPACE_FLAG,
 ];
 
-#[cfg(feature = "proto-merge")]
 pub fn commands() -> &'static [CommandSpec] {
     &[CommandSpec {
         name: "merge",
@@ -54,21 +41,12 @@ pub fn commands() -> &'static [CommandSpec] {
     }]
 }
 
-#[cfg(not(feature = "proto-merge"))]
-pub fn commands() -> &'static [CommandSpec] {
-    &[]
-}
-
-#[cfg(feature = "proto-merge")]
 const RESULT_VERSION: u64 = 1;
 
-#[cfg(feature = "proto-merge")]
 const HEAD_PATH: &str = ".napl/store/HEAD";
 
-#[cfg(feature = "proto-merge")]
 const OBJECTS_PREFIX: &str = ".napl/store/objects/";
 
-#[cfg(feature = "proto-merge")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Repair,
@@ -76,7 +54,6 @@ enum Mode {
     Predict,
 }
 
-#[cfg(feature = "proto-merge")]
 #[derive(Debug, Clone)]
 struct Request {
     mode: Mode,
@@ -86,7 +63,6 @@ struct Request {
 }
 
 /// A refusal with its pinned exit code and the extra fields I-12 names.
-#[cfg(feature = "proto-merge")]
 #[derive(Debug, Clone)]
 struct Refusal {
     exit: i32,
@@ -95,7 +71,6 @@ struct Refusal {
     extra: Map<String, Value>,
 }
 
-#[cfg(feature = "proto-merge")]
 fn refusal(exit: i32, outcome: &'static str, detail: String, extra: Value) -> Refusal {
     Refusal {
         exit,
@@ -105,15 +80,12 @@ fn refusal(exit: i32, outcome: &'static str, detail: String, extra: Value) -> Re
     }
 }
 
-#[cfg(feature = "proto-merge")]
 fn from_error(err: CompilerError) -> Refusal {
     refusal(outcome_exit_code(err.code), outcome_slug(err.code), err.detail, json!({}))
 }
 
-#[cfg(feature = "proto-merge")]
 type Step<T> = std::result::Result<T, Refusal>;
 
-#[cfg(feature = "proto-merge")]
 fn snapshot_hash_arg(raw: &str, label: &str) -> Result<String> {
     let trimmed = raw.trim_matches(|c: char| c.is_ascii_whitespace());
     if is_object_name(trimmed) {
@@ -123,7 +95,6 @@ fn snapshot_hash_arg(raw: &str, label: &str) -> Result<String> {
     }
 }
 
-#[cfg(feature = "proto-merge")]
 fn parse_request(args: &[String]) -> Result<Request> {
     let positionals = positionals_from(args, 1);
     let repair = has_switch(args, "--repair-head");
@@ -159,7 +130,6 @@ fn parse_request(args: &[String]) -> Result<Request> {
     })
 }
 
-#[cfg(feature = "proto-merge")]
 fn run_merge(cwd: &Path, args: &[String]) -> Result<CliResult> {
     let request = parse_request(args)?;
     let workspace = resolve_workspace(cwd, args)?;
@@ -189,21 +159,18 @@ fn run_merge(cwd: &Path, args: &[String]) -> Result<CliResult> {
 }
 
 /// One snapshot as the merge reads it.
-#[cfg(feature = "proto-merge")]
 #[derive(Debug, Clone)]
 struct SnapshotView {
     event: String,
     states: BTreeMap<(String, String), String>,
 }
 
-#[cfg(feature = "proto-merge")]
 fn read_snapshot(source: &dyn ObjectSource, name: &str) -> Result<SnapshotView> {
     let event = crate::objects::snapshot_event(source, name)?;
     let states = crate::objects::snapshot_states(source, name)?;
     Ok(SnapshotView { event, states })
 }
 
-#[cfg(feature = "proto-merge")]
 fn require_snapshot(source: &dyn ObjectSource, name: &str, absent: Refusal) -> Step<SnapshotView> {
     match source.envelope(name).map_err(from_error)? {
         None => Err(absent),
@@ -211,12 +178,10 @@ fn require_snapshot(source: &dyn ObjectSource, name: &str, absent: Refusal) -> S
     }
 }
 
-#[cfg(feature = "proto-merge")]
 fn integrity_refusal(detail: String) -> Refusal {
     refusal(25, "store-integrity", detail, json!({}))
 }
 
-#[cfg(feature = "proto-merge")]
 fn event_parents(source: &dyn ObjectSource, event: &str) -> Step<Vec<String>> {
     let value = get_json(source, event, ObjectKind::Event).map_err(from_error)?;
     let listed = value["parents"]
@@ -236,14 +201,12 @@ fn event_parents(source: &dyn ObjectSource, event: &str) -> Step<Vec<String>> {
 /// The event DAG as `relate` and `ancestors` walk it. Those walks cannot fail,
 /// so the first unreadable event is kept here and `finish` turns it into the
 /// refusal; a truncated ancestry never silently becomes a root.
-#[cfg(feature = "proto-merge")]
 struct Ancestry<'a> {
     source: &'a dyn ObjectSource,
     cache: BTreeMap<String, Vec<String>>,
     failure: Option<Refusal>,
 }
 
-#[cfg(feature = "proto-merge")]
 impl<'a> Ancestry<'a> {
     fn new(source: &'a dyn ObjectSource) -> Self {
         Ancestry {
@@ -276,7 +239,6 @@ impl<'a> Ancestry<'a> {
     }
 }
 
-#[cfg(feature = "proto-merge")]
 fn relate_events(source: &dyn ObjectSource, ours: &str, theirs: &str) -> Step<Relation> {
     let mut ancestry = Ancestry::new(source);
     let relation = relate(ours, theirs, &mut |event: &str| ancestry.parents(event));
@@ -284,7 +246,6 @@ fn relate_events(source: &dyn ObjectSource, ours: &str, theirs: &str) -> Step<Re
 }
 
 /// Every snapshot the store holds, paired with the event it records.
-#[cfg(feature = "proto-merge")]
 fn snapshot_index(source: &dyn ObjectSource) -> Result<BTreeMap<String, String>> {
     let mut out: BTreeMap<String, String> = BTreeMap::new();
     for name in source.names()? {
@@ -304,7 +265,6 @@ fn snapshot_index(source: &dyn ObjectSource) -> Result<BTreeMap<String, String>>
     Ok(out)
 }
 
-#[cfg(feature = "proto-merge")]
 fn snapshot_of_event(index: &BTreeMap<String, String>, event: &str) -> Option<String> {
     index
         .iter()
@@ -314,7 +274,6 @@ fn snapshot_of_event(index: &BTreeMap<String, String>, event: &str) -> Option<St
 
 /// The one snapshot tip that is not an ancestor of ours, or `None` when every
 /// snapshot in the store is already part of ours' history.
-#[cfg(feature = "proto-merge")]
 fn infer_theirs(source: &dyn ObjectSource, ours: &SnapshotView, ours_name: &str) -> Step<Option<String>> {
     let index = snapshot_index(source).map_err(from_error)?;
     let mut ancestry = Ancestry::new(source);
@@ -350,12 +309,10 @@ fn infer_theirs(source: &dyn ObjectSource, ours: &SnapshotView, ours_name: &str)
     }
 }
 
-#[cfg(feature = "proto-merge")]
 fn module_key(target: &str, module: &str) -> String {
     format!("{target}:{module}")
 }
 
-#[cfg(feature = "proto-merge")]
 fn split_key(key: &str) -> (String, String) {
     match key.split_once(':') {
         Some((target, module)) => (target.to_string(), module.to_string()),
@@ -365,7 +322,6 @@ fn split_key(key: &str) -> (String, String) {
 
 /// A side's module states as merge inputs: the prompt blob's text is the
 /// source, and the rest of the module state is the generated part.
-#[cfg(feature = "proto-merge")]
 fn side_modules(source: &dyn ObjectSource, states: &BTreeMap<(String, String), String>) -> Result<Modules> {
     let mut out = Modules::new();
     for ((target, module), state) in states {
@@ -395,20 +351,16 @@ fn side_modules(source: &dyn ObjectSource, states: &BTreeMap<(String, String), S
 }
 
 /// The objects a merge writes, by name, with their kind and payload.
-#[cfg(feature = "proto-merge")]
 type Pending = BTreeMap<String, (ObjectKind, Vec<u8>)>;
 
-#[cfg(feature = "proto-merge")]
 fn pending_json(pending: &mut Pending, kind: ObjectKind, value: &Value) -> String {
     let (name, payload) = hash_json(kind, value);
     pending.insert(name.clone(), (kind, payload));
     name
 }
 
-#[cfg(feature = "proto-merge")]
 type StateTable = BTreeMap<(String, String), String>;
 
-#[cfg(feature = "proto-merge")]
 fn merged_state(
     module: &ModuleInput,
     sides: &[(&Modules, &StateTable)],
@@ -440,14 +392,12 @@ fn merged_state(
 
 /// What a diverged merge computed: the merged snapshot's name and the objects
 /// that make it up.
-#[cfg(feature = "proto-merge")]
 struct MergedSnapshot {
     head: String,
     parents: Vec<String>,
     pending: Pending,
 }
 
-#[cfg(feature = "proto-merge")]
 struct Sides {
     ours: String,
     theirs: String,
@@ -455,7 +405,6 @@ struct Sides {
     theirs_view: SnapshotView,
 }
 
-#[cfg(feature = "proto-merge")]
 fn base_view(source: &dyn ObjectSource, bases: &[String]) -> Step<SnapshotView> {
     let index = snapshot_index(source).map_err(from_error)?;
     let mut named: Vec<String> = bases
@@ -486,7 +435,6 @@ fn base_view(source: &dyn ObjectSource, bases: &[String]) -> Step<SnapshotView> 
     }
 }
 
-#[cfg(feature = "proto-merge")]
 fn conflict_entry(conflict: &Conflict) -> Value {
     let (target, module) = split_key(conflict.module());
     let mut entry = napl_store::store_merge::conflict_json(conflict);
@@ -511,7 +459,6 @@ fn conflict_entry(conflict: &Conflict) -> Value {
     entry
 }
 
-#[cfg(feature = "proto-merge")]
 fn merge_snapshot(source: &dyn ObjectSource, sides: &Sides, base: &SnapshotView) -> Step<MergedSnapshot> {
     let base_modules = side_modules(source, &base.states).map_err(from_error)?;
     let ours_modules = side_modules(source, &sides.ours_view.states).map_err(from_error)?;
@@ -571,14 +518,12 @@ fn merge_snapshot(source: &dyn ObjectSource, sides: &Sides, base: &SnapshotView)
 
 /// The result of merging two sides: the relation, and the merged snapshot when
 /// they diverged.
-#[cfg(feature = "proto-merge")]
 enum Merged {
     UpToDate,
     FastForward,
     Snapshot(MergedSnapshot),
 }
 
-#[cfg(feature = "proto-merge")]
 fn merge_sides(source: &dyn ObjectSource, sides: &Sides) -> Step<Merged> {
     match relate_events(source, &sides.ours_view.event, &sides.theirs_view.event)? {
         Relation::Same | Relation::UpToDate => Ok(Merged::UpToDate),
@@ -590,7 +535,6 @@ fn merge_sides(source: &dyn ObjectSource, sides: &Sides) -> Step<Merged> {
     }
 }
 
-#[cfg(feature = "proto-merge")]
 fn absent_theirs(theirs: &str) -> Refusal {
     refusal(
         33,
@@ -600,7 +544,6 @@ fn absent_theirs(theirs: &str) -> Refusal {
     )
 }
 
-#[cfg(feature = "proto-merge")]
 fn load_sides(source: &dyn ObjectSource, ours: &str, theirs: &str) -> Step<Sides> {
     let ours_absent = refusal(
         25,
@@ -618,7 +561,6 @@ fn load_sides(source: &dyn ObjectSource, ours: &str, theirs: &str) -> Step<Sides
     })
 }
 
-#[cfg(feature = "proto-merge")]
 fn compare(workspace: &Path, request: &Request) -> Step<Value> {
     let store = disk::open(workspace);
     let ours = request.ours.clone().unwrap_or_default();
@@ -644,7 +586,6 @@ fn compare(workspace: &Path, request: &Request) -> Step<Value> {
     ))
 }
 
-#[cfg(feature = "proto-merge")]
 fn predict_sides(source: &dyn ObjectSource, sides: &Sides) -> Step<Value> {
     let relation = relate_events(source, &sides.ours_view.event, &sides.theirs_view.event)?;
     let (result, sites) = match relation {
@@ -674,7 +615,6 @@ fn predict_sides(source: &dyn ObjectSource, sides: &Sides) -> Step<Value> {
     }))
 }
 
-#[cfg(feature = "proto-merge")]
 #[allow(clippy::too_many_arguments)]
 fn result_json(
     mode: &str,
@@ -702,20 +642,17 @@ fn result_json(
     })
 }
 
-#[cfg(feature = "proto-merge")]
 fn loose_path(name: &str) -> String {
     format!("{OBJECTS_PREFIX}{}/{}", &name[..2], &name[2..])
 }
 
 /// What a repair does to the store once the merge has decided.
-#[cfg(feature = "proto-merge")]
 enum Action<'a> {
     Keep,
     FastForward(&'a str),
     Merge(&'a MergedSnapshot),
 }
 
-#[cfg(feature = "proto-merge")]
 fn read_loose(store: &Store, name: &str) -> Step<Option<Vec<u8>>> {
     let path = store.root.join("objects").join(&name[..2]).join(&name[2..]);
     match std::fs::read(&path) {
@@ -725,7 +662,6 @@ fn read_loose(store: &Store, name: &str) -> Step<Option<Vec<u8>>> {
     }
 }
 
-#[cfg(feature = "proto-merge")]
 fn is_held_intact(store: &Store, source: &dyn ObjectSource, name: &str) -> Step<bool> {
     let loose = read_loose(store, name)?;
     let viewed = source.envelope(name).map_err(from_error)?;
@@ -741,7 +677,6 @@ fn is_held_intact(store: &Store, source: &dyn ObjectSource, name: &str) -> Step<
     Ok(held)
 }
 
-#[cfg(feature = "proto-merge")]
 fn new_object_paths(store: &Store, source: &dyn ObjectSource, merged: &MergedSnapshot) -> Step<Vec<String>> {
     let mut paths: Vec<String> = Vec::new();
     for name in merged.pending.keys() {
@@ -752,7 +687,6 @@ fn new_object_paths(store: &Store, source: &dyn ObjectSource, merged: &MergedSna
     Ok(paths)
 }
 
-#[cfg(feature = "proto-merge")]
 fn publish_and_move(store: &Store, ours: &str, merged: &MergedSnapshot) -> Step<()> {
     for (kind, payload) in merged.pending.values() {
         disk::publish(store, *kind, payload, "merge").map_err(from_error)?;
@@ -760,7 +694,6 @@ fn publish_and_move(store: &Store, ours: &str, merged: &MergedSnapshot) -> Step<
     disk::compare_and_set_head(store, Some(ours), &merged.head).map_err(from_error)
 }
 
-#[cfg(feature = "proto-merge")]
 fn write_repair(store: &Store, ours: &str, action: &Action) -> Step<()> {
     let found = store.head().map_err(from_error)?;
     if found.as_deref() != Some(ours) {
@@ -781,7 +714,6 @@ fn write_repair(store: &Store, ours: &str, action: &Action) -> Step<()> {
 
 /// Apply a decided repair under the pointer lock: nothing is written before
 /// the lock is held and HEAD is confirmed to still be ours.
-#[cfg(feature = "proto-merge")]
 fn apply_repair(workspace: &Path, ours: &str, action: &Action) -> Step<()> {
     let store = disk::init(workspace).map_err(from_error)?;
     let guard = disk::take_lock(&store, POINTER_LOCK).map_err(from_error)?;
@@ -790,7 +722,6 @@ fn apply_repair(workspace: &Path, ours: &str, action: &Action) -> Step<()> {
     outcome.and(released)
 }
 
-#[cfg(feature = "proto-merge")]
 fn repair_head(workspace: &Path, request: &Request) -> Step<Value> {
     let write = !request.dry_run;
     crate::git::guard_legacy_store_ref(workspace).map_err(from_error)?;

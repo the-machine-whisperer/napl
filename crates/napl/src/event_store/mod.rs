@@ -1,20 +1,11 @@
-#[cfg(feature = "proto-hook")]
 pub mod clock;
-#[cfg(feature = "proto-hook")]
 pub mod crc;
-#[cfg(feature = "proto-hook")]
 pub mod indexer;
-#[cfg(feature = "proto-hook")]
 pub mod layout;
-#[cfg(feature = "proto-hook")]
 pub mod normalize;
-#[cfg(feature = "proto-hook")]
 pub mod reader;
-#[cfg(feature = "proto-hook")]
 pub mod record;
-#[cfg(all(test, feature = "proto-hook"))]
+#[cfg(test)]
 pub mod test_support;
-#[cfg(feature = "proto-hook")]
 pub mod ulid;
-#[cfg(feature = "proto-hook")]
 pub mod writer;

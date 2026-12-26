@@ -1,8 +1,14 @@
 pub mod auth;
 pub mod cas;
 pub mod db;
+pub mod device;
 pub mod envelope;
+pub mod maintenance;
+pub mod merge;
+pub mod policy;
+pub mod query;
 pub mod refname;
 pub mod s3;
 pub mod server;
+pub mod tenancy;
 pub mod wire;

@@ -122,7 +122,6 @@ pub fn commit_with_mode(
         },
         Err(err) => {
             let payload = error_payload(&err, published.blobs, published.provenance);
-            #[cfg(feature = "proto-sas")]
             let payload = landing::name_refusal(payload);
             CommitReport {
                 outcome: err.code,
@@ -198,9 +197,7 @@ fn run(
             ));
         }
     }
-    #[cfg(feature = "proto-sas")]
     let linked = landing::link(workspace, &receipt.module, staged_prompt.and(prompt_file.as_deref()))?;
-    #[cfg(feature = "proto-sas")]
     let receipt = landing::attach(receipt, linked.as_ref());
     let prompt_object = prompt_file.as_ref().map(|bytes| {
         napl_store::store_hash::object_name(napl_store::store_hash::ObjectKind::Blob, bytes)
@@ -238,7 +235,6 @@ fn run(
         install(&store, workspace, &target, &root, &receipt, &sources, &candidate, &derived)?;
 
     crate::porcelain::repack_if_loose(&store)?.record(&mut payload);
-    #[cfg(feature = "proto-sas")]
     landing::land(workspace, linked.as_ref(), &mut payload);
     Ok(payload)
 }
@@ -751,7 +747,6 @@ fn placement_of(sources: &[SourceModule], module: &str) -> Result<String> {
         })
 }
 
-#[cfg(feature = "proto-sas")]
 pub mod landing {
     use std::collections::BTreeSet;
     use std::path::Path;
@@ -761,11 +756,11 @@ pub mod landing {
 
     use crate::canon::canonical_bytes;
     use crate::error::{error, error_with, CompilerError, OutcomeCode, Result};
-    use crate::mcp_proto::DRAFT_DIR;
+    use crate::mcp::DRAFT_DIR;
     use crate::receipt::Receipt;
-    use crate::review_proto::{load_policy_file, satisfied, DECISION_DIR};
+    use crate::review::{load_policy_file, satisfied, DECISION_DIR};
 
-    pub const LANDED_DIR: &str = ".napl/proto-sas/landed";
+    pub const LANDED_DIR: &str = ".napl/landed";
     pub const MISMATCH: &str = "proposal-mismatch";
 
     #[derive(Debug, Clone, PartialEq, Eq)]

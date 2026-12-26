@@ -10,17 +10,14 @@ A line map is the per-file memory that lets napl follow a claim through an edit 
 
 For an anchored module, napl records for each covered file one 32-bit fingerprint per line, keyed by the file's content
 hash. Later, napl compares those fingerprints with the working tree to move claims to their new lines and to find the
-changed lines no claim covers. The stored map holds no code bytes. It exists only in a source build with the cargo feature
-`proto-linemap`.
+changed lines no claim covers. The stored map holds no code bytes.
 :::
 
 # store_linemap: line fingerprints and the in-process re-anchorer
 
 This module implements ADR-07 inside the napl-store crate. It lives in the directory `src/store_linemap/`. Its root file
-`mod.rs` declares the submodules and gates every one of them with `#[cfg(feature = "proto-linemap")]` on the item, so a
-default build compiles none of it and the crate's `lib.rs` stays the plain sorted `pub mod` projection. The feature is
-declared in the crate manifest and is off by default. Everything here is pure except `object.rs`, which reads and writes
-the objects directory it is handed. Nothing here starts a process, reads the clock, or touches the network, and nothing
+`mod.rs` declares the submodules, so the crate's `lib.rs` stays the plain sorted `pub mod` projection. Everything here is
+pure except `object.rs`, which reads and writes the objects directory it is handed. Nothing here starts a process, reads the clock, or touches the network, and nothing
 here reads git: the baseline for a changed-line query is the stored fingerprint sequence of the old file and the
 fingerprints of the current file, and nothing else.
 
@@ -111,8 +108,8 @@ These are measured, stated gaps, not defects the module hides.
 
 ## tests
 
-The unit tests in `tests.rs` and the integration tests in `crates/napl-store/tests/linemap.rs` run only with the
-feature. They cover the field layout, the exact indent up to 200 columns and the deep line, the unterminated last line,
+The unit tests in `tests.rs` and the integration tests in `crates/napl-store/tests/linemap.rs` cover the field layout,
+the exact indent up to 200 columns and the deep line, the unterminated last line,
 the cost of an object being exactly 4 bytes per line plus fixed framing, the dedupe of an unchanged file, the refusal of
 a damaged object, claim movement, loss and shrinking, the rename threshold at 49 and 50 percent, the formatting reading
 and its end at 62 columns of indent, the edges of the changed lines a claim covers, hunk merging, the tail trim, and a

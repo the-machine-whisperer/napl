@@ -205,8 +205,9 @@ fn help_lists_every_command_and_per_command_help_states_exact_usage() {
         .collect();
     for expected in [
         "add", "blame", "cat-file", "check", "commit", "completions", "cost", "diff",
-        "edit", "fsck", "gc", "init", "lint", "log", "lsp", "mv", "notes", "p", "prompt", "q",
-        "recover", "restore", "show", "status", "surface", "watch", "write",
+        "edit", "fsck", "gc", "hook", "init", "lint", "log", "lsp", "mcp", "merge", "mv", "notes", "p",
+        "precommit", "prompt", "q", "reanchor", "recover", "restore", "review", "show", "spec-sync", "status",
+        "surface", "watch", "write",
     ] {
         assert!(names.contains(&expected.to_string()), "help lists {expected}");
     }

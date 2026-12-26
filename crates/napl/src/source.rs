@@ -156,7 +156,7 @@ pub fn parse_source(path: &str, text: &str) -> Result<SourceModule> {
     let front = &rest[..fence.0];
     let body = &rest[fence.1..];
 
-    let fields = parse_frontmatter(front).map_err(&reject)?;
+    let fields = parse_frontmatter(front).map_err(reject)?;
     let module = fields
         .module
         .ok_or_else(|| reject("frontmatter has no `module:` key".into()))?;

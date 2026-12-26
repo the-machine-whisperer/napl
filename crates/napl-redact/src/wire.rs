@@ -1,5 +1,3 @@
-#![cfg(feature = "proto")]
-
 use crate::hit::{blocks, Hit};
 use crate::scan::{scan, RULES_VERSION};
 use serde_json::{json, Value};
