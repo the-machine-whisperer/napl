@@ -652,23 +652,12 @@ fn i17_the_telemetry_export_holds_counts_and_no_identifiers() {
         holds(fixture.valid, telemetry(&fixture.body["body"]))
     });
     let (_dir, ws) = pricing("i17");
-    let help: Value = serde_json::from_slice(&napl(&ws, &["help", "--json"]).stdout).unwrap();
-    let built = help["commands"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|command| command["name"] == "stats");
-    if built {
-        let result = napl(&ws, &["stats", "--export", "2026-W52"]);
-        assert_eq!(
-            result.exit_code,
-            0,
-            "{}",
-            String::from_utf8_lossy(&result.stdout)
-        );
-        let body: Value = serde_json::from_slice(&result.stdout).unwrap();
-        assert_eq!(telemetry(&body), Ok(()), "{body}");
-    }
+    let result = napl(&ws, &["stats", "--export", "2026-W52"]);
+    let receipt: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(result.exit_code, 0, "{receipt}");
+    let written = std::fs::read(receipt["path"].as_str().unwrap()).unwrap();
+    let body: Value = serde_json::from_slice(&written).unwrap();
+    assert_eq!(telemetry(&body), Ok(()), "{body}");
 }
 
 #[test]
