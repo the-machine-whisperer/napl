@@ -185,9 +185,9 @@ pub fn parse_source(path: &str, text: &str) -> Result<SourceModule> {
     let kind = fields.kind.unwrap_or(ModuleKind::Generated);
     let covers = sorted_unique(fields.covers);
     let satisfies = sorted_unique(fields.satisfies);
-    check_kind(kind, &targets, &deps, &covers).map_err(&reject)?;
+    check_kind(kind, &targets, &deps, &covers).map_err(reject)?;
     for reference in &satisfies {
-        check_satisfies(reference).map_err(&reject)?;
+        check_satisfies(reference).map_err(reject)?;
     }
     for dep in &deps {
         check_module_name(dep)?;
