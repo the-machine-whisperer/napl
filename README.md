@@ -45,30 +45,38 @@ around it.
 
 ## Install
 
-The toolchain is one native binary, `napl`.
-
-**npm** (the `napl-lang` shim resolves a per-platform binary package through `optionalDependencies`):
-
-```bash
-npm i -g napl-lang
-napl --help
-```
-
-**curl** (downloads a release binary into `~/.local/bin`, or `$NAPL_INSTALL`; on Windows use npm):
+The toolchain is one native binary, `napl`. **Building from source is the only supported install today.** You need git
+and a stable Rust toolchain.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/conciv-dev/napl/main/install.sh | sh
+git clone https://github.com/conciv-dev/napl
+cd napl
+cargo install --locked --path crates/napl
 ```
 
-**cargo** (build from source; the binary's package is `napl`):
+Or, without keeping a checkout:
 
 ```bash
 cargo install --locked --git https://github.com/conciv-dev/napl napl
 ```
 
-The per-platform packages under `npm/` cover macOS (arm64, x64), Linux glibc (x64, arm64) and Windows x64.
+Linux runs the whole loop. On macOS capture, specs, drift and commits work, but approving a proposal does not yet,
+because the presence checks need `/proc`. Hosted sync is not available.
 
 ## Quickstart
+
+With a coding agent, on code you already have:
+
+```bash
+napl init --agent claude-code   # or codex, cursor, copilot
+napl doctor                     # check the hooks, the MCP server and the store
+```
+
+Describe the code in an anchored prompt, land it, and let your agent propose changes to it. Approve them yourself with
+`napl review`, in your own terminal. The walkthrough with a real session is in
+`apps/site/content/docs/first-session.mdx`.
+
+Or start from a prompt and generate the code:
 
 ```bash
 napl init                      # create the .napl/ records directory with an empty store
@@ -110,6 +118,7 @@ build registers exactly these:
 | `napl check`       | report what would stop a prompt file from being added                                              |
 | `napl status`      | classify what needs doing, observationally and with zero mutation                                  |
 | `napl doctor`      | check the install, pin, harness hooks, store and event log, naming each fix                        |
+| `napl stats`       | count one week's napl activity for the project; nothing is sent anywhere                           |
 | `napl add`         | stage working-tree files, a module's whole owned tree, or an explicit candidate directory          |
 | `napl commit`      | install every staged record in wave order, or one named record, through the one guarded transaction |
 | `napl precommit`   | refuse a commit with an undecided policy change, an unanswered prompt or unstaged store objects    |
@@ -156,6 +165,10 @@ Usage capture is a separate build: compiled with the cargo feature `agent`, the 
 any agent session in front of `napl-usage-proxy`, a local proxy that records each call's token usage in
 `.napl/usage-proxy.jsonl` for `napl cost` to price. The default build spawns no process.
 
+`napl stats --export <YYYY-Www>` writes one JSON file of project-wide counts, with no prompt text, code, names or
+per-person figures. Nothing is sent anywhere. The consent text for sharing these files with the napl beta is not
+written yet, and a person must approve it before any partner is asked to export.
+
 ## The workspace on disk
 
 `.napl/` at the workspace root holds the records, and it is committed with your code:
@@ -179,7 +192,8 @@ the command registry) are derived projections that `commit` recomputes; no modul
 
 ## Editors and tools
 
-- **VS Code** (`apps/vscode`): syntax highlighting plus the language server, run as `napl lsp`.
+- **VS Code** (`apps/vscode`): syntax highlighting plus the language server, run as `napl lsp`. Loaded from a checkout;
+  it is not in any marketplace.
 - **TextMate grammars** (`@napl-lang/grammar`): highlighting for `.napl` prompts and `.mapl` margin notes. The grammar
   and the VS Code extension also accept the single-code-point emoji aliases of the extension (`.🧑` for a prompt,
   `.🤖` for margin notes); `examples/greeting.🧑` is spelled that way. CLI discovery reads `.napl` files only.

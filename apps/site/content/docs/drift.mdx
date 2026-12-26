@@ -1,0 +1,91 @@
+---
+title: Reading drift
+description: What each finding means, how to make it go away, and why it is a warning and never a verdict.
+---
+
+Drift is the distance between what was last landed and what is on disk now. It is a legal
+state. napl reports it, never says which side is wrong, and nothing breaks because of it.
+
+```bash
+napl drift
+```
+
+```json
+{"findings": [
+  {"id": "226d3cf813b5b42d", "level": "d0", "module": "pricing",
+   "path": "pricing/cart.py", "type": "byte"},
+  {"id": "ffc911f4cd6a00fe", "level": "d1", "lines": [6, 6],
+   "module": "pricing", "path": "pricing/cart.py", "type": "uncovered-change"}
+],
+ "head": "5ba8b7c396072a803eba08c2bc110dedc2f15bc6a3d2d9656523562eaefc42d2"}
+```
+
+The same findings appear in `napl status` as `driftFindings`, and an `id` stays the same
+from run to run while the finding does.
+
+## The findings
+
+| `type`             | Level | It means                                                                    | Usual answer                                        |
+| ------------------ | ----- | --------------------------------------------------------------------------- | --------------------------------------------------- |
+| `byte`             | `d0`  | A covered or generated file differs from what was landed, or is gone.       | Expected after any edit. It goes when you land.     |
+| `stale-ref`        | `d1`  | The sentence stands, but none of the lines it claimed can be found.         | Claim the new lines, or remove the sentence.        |
+| `orphan-sentence`  | `d1`  | A sentence of an anchored module has no claimed code.                       | Claim it, write the code, or remove the sentence.   |
+| `uncovered-change` | `d1`  | Changed lines that no sentence claims, or in a generated module a changed file no changed prompt block owns. | Say what the change requires, or leave it as detail. |
+| `satisfies-stale`  | `d1`  | A spec section this module satisfies has changed since the module landed.   | Check the code against the new text, then land.     |
+
+A claim follows its lines when they move. A renamed file is followed too.
+
+## Healing it
+
+Land the module again with claims for the lines as they are now:
+
+```bash
+napl add --module pricing --attribution claims.json
+napl commit
+napl drift
+```
+
+After that the findings are gone. A claim that lost its sentence or its lines is listed under
+`lostClaims` in the report, so nothing disappears silently. Undoing your edit also clears the
+findings, with nothing to land, because findings are computed when you ask.
+
+Two commands help you write the claims:
+
+```bash
+napl status --module pricing
+napl blame pricing/cart.py
+```
+
+The first lists every sentence with its id and the lines that answer to it now.
+
+For a generated module, `napl diff rust` renders the difference itself.
+
+## Only what a branch touched
+
+```bash
+git diff --unified=0 main...HEAD | napl drift --hunks -
+```
+
+This trims `uncovered-change` findings to the lines the diff added or changed. Other findings
+are left as they are. The exit code is 0 whatever is found.
+
+## Behavioural drift
+
+The findings above are about lines. They cannot tell you that the code under a claim no
+longer does what the sentence says. napl does not judge that and calls no model. Your agent
+can: it fetches sentences and their code with `napl_drift_bundle`, decides, and records each
+answer with `napl_drift_verdict` as `consistent`, `code-deviates`, `spec-outdated` or
+`unclear`.
+
+A verdict that is not `consistent` waits for you. `napl review` shows it and asks
+`update the spec (u), update the code (c), accept the divergence (a) or skip (s)?`. Your
+answer is recorded; the change itself is still yours or the agent's to make. A verdict
+expires by itself when the sentence or the claimed code changes.
+
+A verdict is a model's opinion, and nobody has measured how good these are.
+
+## In a pull request
+
+`napl ci drift` reports the same findings. It warns. It fails the check only when the base
+branch's policy sets `drift.ci` to `block`, and a `byte` finding never blocks. See
+[Teams](/docs/teams#ci-checks).

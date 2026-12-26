@@ -215,6 +215,31 @@ fn journal(records: &[Record], root: &Path) -> Journal {
     Journal { events, disposed }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Captured {
+    pub id: String,
+    pub harness: String,
+    pub session: String,
+}
+
+pub fn captured(records: &[Record]) -> Vec<Captured> {
+    records
+        .iter()
+        .filter(|found| record::kind_of(&found.value) == Some("event"))
+        .filter_map(|found| prompt_event(&found.id, &found.value["event"]))
+        .filter(|indexed| !indexed.generated)
+        .map(|indexed| Captured {
+            id: indexed.event.id,
+            harness: indexed.event.harness,
+            session: indexed.event.session,
+        })
+        .collect()
+}
+
+pub fn history(workspace: &Path) -> io::Result<reader::Scan> {
+    scanned(workspace, None)
+}
+
 fn scanned(workspace: &Path, newest: Option<usize>) -> io::Result<reader::Scan> {
     let dir = match data_dir(workspace) {
         Ok(dir) => segments_dir(&dir),
@@ -413,6 +438,24 @@ pub fn harness_activity(workspace: &Path) -> io::Result<Activity> {
             .flat_map(|indexed| indexed.event.edited_paths)
             .collect(),
     })
+}
+
+pub fn record_attempt(
+    workspace: &Path,
+    events: &[String],
+    module: Option<&str>,
+    outcome: &str,
+    proposal: Option<&str>,
+) -> io::Result<()> {
+    let mut segment = open_segment(workspace)?;
+    let id = segment.next_id();
+    segment.append(&record::attempt(&id, events, module, outcome, proposal))
+}
+
+pub fn record_mcp_session(workspace: &Path, revision: &str) -> io::Result<()> {
+    let mut segment = open_segment(workspace)?;
+    let id = segment.next_id();
+    segment.append(&record::mcp_session(&id, revision))
 }
 
 pub fn record_gap(workspace: &Path, reason: &str, detail: &str) -> io::Result<()> {

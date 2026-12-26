@@ -1,0 +1,16 @@
+{
+  "harness": "generic",
+  "event": "stop",
+  "payload": {
+    "model": "gpt",
+    "unknown": true
+  },
+  "expect": {
+    "v": 1,
+    "harness": "generic",
+    "event": "stop",
+    "session": "unknown",
+    "cwd": "/fallback",
+    "at": "2026-12-13T00:00:00.000Z"
+  }
+}

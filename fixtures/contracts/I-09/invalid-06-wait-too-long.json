@@ -1,0 +1,5 @@
+{
+  "route": "events",
+  "query": "wait=31",
+  "outcome": "usage"
+}

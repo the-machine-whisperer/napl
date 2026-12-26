@@ -1,0 +1,6 @@
+{
+  "harness": "cursor",
+  "event": "stop",
+  "raw": "\"stop\"",
+  "reason": "payload-not-object"
+}

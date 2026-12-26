@@ -10,6 +10,8 @@ targets: [rust]
 
 You log in once, link the project, and push. A push sends the prompts, the decisions, the attribution and the records of the branch you have checked out: what landed each change, the drift verdicts that still stand and the questions you answered. A pull brings those records back. Your code is not sent, and neither are the signatures and constants napl reads from it: the hosted copy records their hashes and nothing else. A push only ever moves a branch forward. If someone else moved it first, `napl-sync` tells you, fetches what they pushed and leaves your files and your branch alone, and you merge in git as usual.
 
+`napl-sync web` prints a link that opens the hosted copy in your browser, signed in as you. The link works once and for five minutes, and the pages only read.
+
 Before anything leaves your machine a secret filter reads it. If it finds a secret, the push stops and says which object and which rule, and nothing is sent. Proposals you have not approved never leave your machine.
 :::
 
@@ -26,6 +28,7 @@ Every command prints one JSON object, canonical, with `v` 1 and `outcome`, on st
 - `napl-sync whoami [--server <url>]` answers the principal and project roles of `GET /v1/auth/me`.
 - `napl-sync link --project <id> [--server <url>]` writes the committed file `.napl/remote.json`, `{"v":1,"server","project"}`, which holds no secret, and adds `sync-state.json` to `.napl/.gitignore`. Outcome `linked`.
 - `napl-sync push [--dry-run]`, `napl-sync pull` and `napl-sync run [--interval <seconds>]` are described below.
+- `napl-sync web [--server <url>] [--project <id>]` asks `POST /v1/auth/web-links` for a single-use sign-in link to the web read surface, naming the project given, else the project this workspace is linked to on that server, else none. It prints the address to standard error and answers `url`, `expiresIn`, `server` and `project` when one was named, with the outcome `web-link`. It opens nothing.
 - `napl-sync service print [--interval <seconds>] [--format systemd|launchd]` answers the text of a systemd user unit or a launchd plist that runs `napl-sync run` in the workspace, and the path to install it at, in `content` and `installPath`. It installs nothing.
 
 The server is `--server`, else the server of `.napl/remote.json`, else the only logged-in one. A server URL is `https`, or plain `http` for a loopback host only, and carries no user, query or fragment. TLS is rustls with the web public roots, as `napl-usage-proxy` uses it. Redirects are never followed.
@@ -79,6 +82,12 @@ Approved proposals that have not landed go to `proposals/<id>`; drafts never lea
 `run` pushes and pulls every `--interval` seconds (default 60), printing a line to standard error when the result changes. A moved branch is a normal result. After a failure the wait doubles up to 300 seconds, and a push stopped by the filter or refused by the server does not stop pulls. A missing filter, a missing link, an older store contract or a dead login end the loop with that outcome. `SIGTERM` or `SIGINT` ends it after the current cycle with outcome `stopped`, the number of cycles and the last report.
 
 ## Tests
+
+::: test
+name: web mints a sign-in link for the linked project and opens nothing
+given: { command: web, workspace: linked }
+expect: { outcome: web-link, project: linked }
+:::
 
 ::: test
 name: a push without a filter is refused before anything reaches the network

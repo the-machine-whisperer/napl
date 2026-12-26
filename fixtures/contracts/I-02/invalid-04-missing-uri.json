@@ -1,0 +1,5 @@
+{
+  "method": "resources/read",
+  "params": {},
+  "rpcError": -32602
+}

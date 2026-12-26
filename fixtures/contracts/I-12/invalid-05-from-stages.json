@@ -1,0 +1,9 @@
+{
+  "kind": "merge",
+  "args": [
+    "merge",
+    "--repair-head",
+    "--from-stages"
+  ],
+  "exit": 2
+}

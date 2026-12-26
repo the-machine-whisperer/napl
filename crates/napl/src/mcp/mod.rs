@@ -4,6 +4,7 @@ mod check;
 mod common;
 mod context;
 mod drafts;
+mod existing;
 mod note;
 mod prompts;
 mod propose;
@@ -21,7 +22,7 @@ use crate::canon::canonical_bytes;
 use crate::cli::CommandSpec;
 use crate::cli::{flag, CliResult, FlagSpec, WORKSPACE_FLAG};
 use crate::error::{error, OutcomeCode, Result};
-use crate::event_store::clock;
+use crate::event_store::{clock, links};
 use crate::workspace::find_workspace_root;
 
 pub use protocol::{handle_bytes, handle_line, Session, PROTOCOL_VERSIONS};
@@ -51,6 +52,7 @@ fn run_mcp(cwd: &Path, args: &[String]) -> Result<CliResult> {
     let mut input = std::io::stdin().lock();
     let mut stdout = std::io::stdout();
     let mut line: Vec<u8> = Vec::new();
+    let mut counted = false;
     loop {
         line.clear();
         let read = input
@@ -59,7 +61,17 @@ fn run_mcp(cwd: &Path, args: &[String]) -> Result<CliResult> {
         if read == 0 {
             break;
         }
-        if let Some(reply) = handle_bytes(&mut session, &line) {
+        let reply = handle_bytes(&mut session, &line);
+        if let (false, Some(workspace), Some(revision)) = (counted, &workspace, &session.protocol) {
+            counted = true;
+            if let Err(err) = links::record_mcp_session(workspace, revision) {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "napl mcp: the session is not counted: {err}"
+                );
+            }
+        }
+        if let Some(reply) = reply {
             stdout
                 .write_all(&canonical_bytes(&reply))
                 .and_then(|()| stdout.flush())

@@ -1,0 +1,10 @@
+{
+  "harness": "copilot",
+  "event": "prompt",
+  "reply": {
+    "inject": "c"
+  },
+  "output": {
+    "additionalContext": "c"
+  }
+}

@@ -39,6 +39,9 @@ SESSION_EXPIRED, never silently renewed.
 | Field     | Type       | Required | Description                                                                     |
 | --------- | ---------- | -------- | ------------------------------------------------------------------------------- |
 | `module`  | `string`   | yes      | The module's identity: a name, not a file path. The prompt's location declares placement. |
+| `kind`    | `string`   | no       | `generated` (default), `anchored` or `spec`. See [Spec-only modules](/docs/specs).       |
+| `covers`  | `string[]` | anchored | Globs naming the code an `anchored` module describes.                           |
+| `satisfies` | `string[]` | no     | Spec sections this module answers to, as `module#section`.                      |
 | `deps`    | `string[]` | no       | Dependency module names. The build graph and the commit wave order come from these. |
 | `roots`   | `string[]` | no       | The public names the module's surface exports.                                  |
 | `targets` | `string[]` | no       | Target languages, e.g. `rust`.                                                  |
@@ -84,10 +87,16 @@ and `napl fsck` verify the prompt/code connection in CI from an ordinary checkou
 | Path                        | Contents                                                                  |
 | --------------------------- | -------------------------------------------------------------------------- |
 | `store/HEAD`                | The current head pointer. Marked `binary` in git so merges never write conflict markers into it. |
-| `store/objects/pack/`       | One content-addressed pack and its index. Every successful commit repacks, so the store a reader sees is always these two files plus `HEAD`. |
+| `store/objects/`            | Content-addressed objects, mostly in packs with their indexes. `napl gc` merges packs. |
 | `store/notes/`              | Notes attached to recorded transitions.                                    |
 | `attribution/<module>.yaml` | Prompt-line to code-line claims. A record the toolchain writes; never hand-edit it. |
 | `staging/`                  | Records staged by `napl add`, consumed by `napl commit`. Transient.        |
+| `store/proposals/<id>`      | An approved or shared [proposal](/docs/approving) and its decisions.       |
+| `store/provenance/`         | Who asked for each landed proposal, and who decided.                       |
+| `requires.json`             | The napl versions and store contract this project accepts.                 |
+| `install.json`              | What `napl init --agent` added, so `--remove` can take it back.            |
+| `policy.json`               | Optional [review policy](/docs/teams#the-policy-file). Yours to write.     |
+| `redact.json`               | Optional words to [remove from stored free text](/docs/data-flow).         |
 
 `napl init` writes the `.gitattributes` lines that keep the store quiet in diffs. Store
 objects are never text: they carry `-text -diff`, because a text-normalizing clone on

@@ -1,0 +1,7 @@
+{
+  "method": "prompts/get",
+  "params": {
+    "name": "napl-approve"
+  },
+  "rpcError": -32602
+}

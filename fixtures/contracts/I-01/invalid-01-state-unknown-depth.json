@@ -1,0 +1,7 @@
+{
+  "tool": "napl_state",
+  "arguments": {
+    "depth": "deep"
+  },
+  "code": "usage"
+}

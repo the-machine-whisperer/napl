@@ -1,0 +1,10 @@
+{
+  "kind": "merge",
+  "args": [
+    "merge",
+    "--predict",
+    "$OURS",
+    "$THEIRS"
+  ],
+  "exit": 0
+}

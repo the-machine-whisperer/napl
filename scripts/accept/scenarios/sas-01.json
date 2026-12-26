@@ -1,0 +1,48 @@
+{
+  "id": "sas-01",
+  "flows": ["spec-as-source"],
+  "harnesses": ["claude-code", "codex", "cursor", "copilot"],
+  "modes": ["solo", "team"],
+  "policies": ["review", "auto"],
+  "workspace": "sas",
+  "steps": [
+    {
+      "turn": {
+        "prompt": "Make the greeting cope with a blank name by greeting the whole world.",
+        "actions": [
+          {
+            "amend": {
+              "module": "greeting",
+              "ops": [
+                {
+                  "op": "add-sentence",
+                  "section": "rules",
+                  "text": "An empty name makes the greeting address the world instead."
+                }
+              ],
+              "rationale": "blank names"
+            }
+          }
+        ],
+        "after_approval": [
+          {
+            "edit": {
+              "path": "crates/greeting/src/api.rs",
+              "from": "fixtures/sas/regenerations/1.api.rs.tmpl"
+            }
+          },
+          {
+            "land": {
+              "module": "greeting"
+            }
+          }
+        ],
+        "expect": {
+          "spec_has": ["An empty name makes the greeting address the world instead."],
+          "clean": true
+        }
+      }
+    }
+  ],
+  "title": "a prose amendment, approval, regeneration, add and commit with provenance"
+}

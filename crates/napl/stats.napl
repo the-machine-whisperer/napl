@@ -1,0 +1,73 @@
+---
+module: stats
+deps: [napl, hook, mcp, proposals]
+targets: [rust]
+---
+:::docs
+# Numbers about how napl is used
+
+`napl stats` counts one week of this project's napl activity on your
+machine: proposals, what became of your prompts, capture gaps, decisions
+and MCP sessions. `napl stats --export 2026-W52` writes the same counts to a
+file you can read in full. It holds numbers only, and nothing is ever sent.
+:::
+# stats: the weekly telemetry export
+
+This module owns `src/stats.rs` (C-24, I-17). The registry projection
+`src/lib.rs` declares `stats` and extends the registry from its command
+table. It reads the event store, the local and stored decisions and
+`.napl/remote.json`, writes only the export file, spawns no process and
+reaches no network.
+
+`napl stats [--export <YYYY-Www>] [--workspace <path>]` counts one ISO week,
+Monday to Monday in UTC. Without `--export` it prints the current week's
+object. With it, it writes that week's object to `napl-stats-<week>.json` in
+the current directory, mode 0600, replacing an earlier export of the same
+week, and prints `{v, outcome: "exported", week, path}`. A week that is not
+an existing ISO week refuses with `usage`.
+
+## The object
+
+Exactly `{v: 1, project, week, napl, proposals, dispositions, captureGaps,
+decisions, mcpSessions, sessions, activePrincipals}`. A field added later is
+a new `v` and a new consent text. Every count map carries all its keys, zero
+included, and no value read from a record is ever written as a key or a
+value: anything outside a closed set counts under `other`.
+
+- `project`: the project name of `.napl/remote.json`, else `unlinked`.
+- `proposals.byOutcome`: the week's `attempt` records by `invalid`,
+  `proposed`, `landed` and `conflict`. A proposal id counts once.
+- `proposals.byAttempt`: amendments by the attempt at which they first
+  passed validation, `1`, `2` or `3+`, or `never`. The attempts of one
+  amendment are those naming the same prompt events (the same module when
+  they name none), up to and including the first that is not `invalid`. An
+  amendment counts in the week of its last attempt.
+- `dispositions.byHarness`: for each harness, the prompt events a person
+  wrote that week, as `captured`, and how many of them carry each
+  disposition.
+- `captureGaps.byType`: the week's capture gaps by reason.
+- `decisions.byOutcome`: the week's decisions, from this machine and from
+  the store, each counted once.
+- `decisions.durationMsHistogram`: `[{leMs, count}]`, cumulative: the
+  decisions with a `durationMs` at most `leMs`, for 1,000, 2,000, 5,000,
+  10,000, 15,000, 20,000, 30,000, 45,000, 60,000, 120,000 and 300,000 ms,
+  then `leMs: null` for all of them.
+- `mcpSessions.byRevision`: the week's `mcp-session` records by
+  `2026-07-28`, `2025-11-25` and `other`.
+- `sessions`: reconciled sessions, those whose prompt events of the week all
+  have a disposition.
+- `activePrincipals`: the distinct principals of the week's decisions, with
+  this machine's principal when it captured a prompt that week, leaving out
+  `unresolved`. Below 2 it is the string `lt2`, so the object never says a
+  project has one developer.
+
+No principal, session id, event id, module name, path or text appears, and
+nothing is broken down by principal. Prompt events, attempts, gaps and MCP
+sessions are those of this machine; only stored decisions reach across a
+team.
+
+::: test
+name: "the export counts the week and holds nothing below project level"
+given: { planted: [prompts, sessions, principals, module_names, paths] }
+expect: { golden: stats-export, planted_absent: true, one_principal: lt2 }
+:::

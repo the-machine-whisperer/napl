@@ -246,6 +246,7 @@ fn help_lists_every_command_and_per_command_help_states_exact_usage() {
         "review",
         "show",
         "spec-sync",
+        "stats",
         "status",
         "surface",
         "watch",
@@ -371,12 +372,12 @@ fn init_refuses_a_flag_it_does_not_declare() {
 #[test]
 fn an_unknown_command_exits_two_on_stderr_and_suggests_the_nearest() {
     let (_scratch, dir) = empty_dir("strict-command");
-    let (code, out, err) = run(&dir, &["statis"]);
+    let (code, out, err) = run(&dir, &["statuz"]);
     assert_eq!(code, 2);
     assert!(out.is_empty());
     let payload = json(&err);
     assert_eq!(payload["outcome"], "usage");
-    assert_eq!(payload["unknown"], "statis");
+    assert_eq!(payload["unknown"], "statuz");
     assert_eq!(payload["suggestion"], "status");
     assert!(payload["validCommands"]
         .as_array()

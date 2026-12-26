@@ -1,0 +1,7 @@
+{
+  "method": "resources/write",
+  "params": {
+    "uri": "napl://state/digest"
+  },
+  "rpcError": -32601
+}

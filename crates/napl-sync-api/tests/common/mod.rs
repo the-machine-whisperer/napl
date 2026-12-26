@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod machine;
 pub mod service;
 
 use napl_sync_api::s3::S3Config;

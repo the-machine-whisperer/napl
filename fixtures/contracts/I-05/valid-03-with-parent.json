@@ -1,0 +1,19 @@
+{
+  "event": {
+    "id": "01J2K000000000000000000003",
+    "harness": "cursor",
+    "session": "session-two",
+    "turn": "t3",
+    "parent": "session-one",
+    "prompt": "find callers",
+    "at": "2026-12-13T00:00:00.000Z"
+  },
+  "ref": {
+    "id": "01J2K000000000000000000003",
+    "hmac": "78410640aad2753470314a48fbf5520c4644aca5069f0c6554eadc12250929e3",
+    "harness": "cursor",
+    "session": "f80fedb087f00c30fdbbd1759d9bd99c48552a139e3902965ce419b4dc7450cc",
+    "turn": "t3",
+    "parent": "session-one"
+  }
+}

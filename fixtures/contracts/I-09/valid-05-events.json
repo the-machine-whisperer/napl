@@ -1,0 +1,4 @@
+{
+  "route": "events",
+  "query": "after=7&wait=0&limit=10"
+}

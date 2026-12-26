@@ -1,0 +1,7 @@
+{
+  "files": {
+    "src/shipping.ts": "export const FLAT_CENTS = 490\n\nexport function shipping(totalCents: number): number {\n  return FLAT_CENTS\n}\n",
+    "src/tax.ts": "export function vat(netCents: number): number {\n  return 0\n}\n"
+  },
+  "seed": "src"
+}

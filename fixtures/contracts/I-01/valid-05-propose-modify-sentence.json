@@ -1,0 +1,15 @@
+{
+  "tool": "napl_propose",
+  "arguments": {
+    "promptEventIds": [],
+    "disposition": "amended",
+    "module": "pricing",
+    "ops": [
+      {
+        "op": "modify-sentence",
+        "sentence": "8.0:3386dfe5ab6432ac",
+        "text": "Shipping is free from 7500 cents."
+      }
+    ]
+  }
+}

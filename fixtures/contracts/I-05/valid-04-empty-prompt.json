@@ -1,0 +1,17 @@
+{
+  "event": {
+    "id": "01J2K000000000000000000004",
+    "harness": "copilot",
+    "session": "session-three",
+    "turn": null,
+    "parent": null,
+    "prompt": "",
+    "at": "2026-12-13T00:00:00.000Z"
+  },
+  "ref": {
+    "id": "01J2K000000000000000000004",
+    "hmac": "9dac6a74401b46ed9b489d0e19d68d1b13cc6b5090352fdcfa5bd74df4e69d87",
+    "harness": "copilot",
+    "session": "221a929583e5fa244383e30ae98c5cc4e078e187937782aa16c456d1ae49debc"
+  }
+}

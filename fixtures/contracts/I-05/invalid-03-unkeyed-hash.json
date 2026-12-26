@@ -1,0 +1,17 @@
+{
+  "event": {
+    "id": "01J2K000000000000000000001",
+    "harness": "claude-code",
+    "session": "session-one",
+    "turn": null,
+    "parent": null,
+    "prompt": "make shipping free",
+    "at": "2026-12-13T00:00:00.000Z"
+  },
+  "ref": {
+    "id": "01J2K000000000000000000001",
+    "hmac": "6e143f5244113c7018cfc330cde679b6a50beac6e92ab8ac7cfe2de22eba94ab",
+    "harness": "claude-code",
+    "session": "1f09e52a486b773f6a03479ddab6f0ff7402b85cad3e3278f59439b96232dce0"
+  }
+}

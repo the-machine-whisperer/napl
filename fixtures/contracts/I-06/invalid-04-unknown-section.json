@@ -1,0 +1,10 @@
+{
+  "ops": [
+    {
+      "op": "add-sentence",
+      "section": "nowhere",
+      "text": "X."
+    }
+  ],
+  "code": "reference-unresolvable"
+}

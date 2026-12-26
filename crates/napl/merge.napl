@@ -1,6 +1,6 @@
 ---
 module: merge
-deps: [napl, store_merge, migrate]
+deps: [napl, store_merge, migrate, kinds]
 targets: [rust]
 ---
 :::docs
@@ -77,6 +77,16 @@ hashes in ascending order (I-12 ruling M-1), so the merge hash does not
 depend on which side is ours. When both sides hold the same input under two
 states, the state whose name sorts first is kept, for the same reason.
 
+An anchored or spec module holds no generated code, so a `generated` conflict
+on one is joined by the kinds module once the prose of the two sides merged: a
+claim or a covered file one side changed is taken from that side, a claim a
+side removed stays removed, and a claim whose sentence did not survive the
+prose merge is dropped. The conflict stands, with the reason in `detail`, when
+both sides changed one covered file differently, when a surviving claim was
+made against another version of its file, or when both sides landed against a
+different version of one satisfied section. A `generated` module's conflict
+always stands.
+
 A diverged side still at contract 4 is converted first, by the migrate
 module's `convert`: the merge joins that side's migration snapshot, publishes
 its objects with its own and never moves HEAD to it alone. The base stays the
@@ -132,7 +142,8 @@ an existing AGENTS.md state block; a refresh that fails leaves the repair
 standing and adds `agentsBlockRefused` to the result. The preview writes nothing and
 reports the merge snapshot's hash as `head`; `--predict` reports the
 predictor's sites as `conflicts` with `result` `merged` or `conflict`, and
-exits 0.
+exits 0. A `generated` site on an anchored or spec module that the merge would
+join is left out, so the predictor and the merge agree.
 
 ## Tests
 
@@ -153,4 +164,6 @@ decision or the pointer lock is held (exit 13); that the flag for repair
 from git's stages is refused as unknown (exit 2) in every form and changes
 nothing under `.napl/`; the fsck HEAD rule; and the predictor against the
 merge preview on 100 divergent pairs cut from napl's own prompts, printing
-the agreement table.
+the agreement table. `tests/merge_join.rs` lands an anchored module on both
+sides and checks the join, its refusal for a file both changed, and that the
+preview is the same in either order and agrees with `--predict`.

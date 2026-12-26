@@ -1,0 +1,6 @@
+{
+  "harness": "copilot",
+  "event": "stop",
+  "raw": "7",
+  "reason": "payload-not-object"
+}

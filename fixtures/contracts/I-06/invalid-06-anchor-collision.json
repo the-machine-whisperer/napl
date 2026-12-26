@@ -1,0 +1,11 @@
+{
+  "ops": [
+    {
+      "op": "add-section",
+      "title": "Tax",
+      "level": 2,
+      "sentences": []
+    }
+  ],
+  "code": "anchor-collision"
+}

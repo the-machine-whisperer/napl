@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "subject": {
+    "kind": "verdict",
+    "id": "pricing#tax/6b3d0c472ff650cd"
+  },
+  "outcome": "update-code",
+  "principal": "dev@example.org",
+  "surface": "elicitation",
+  "at": "2026-12-26T00:00:00Z",
+  "durationMs": 4200
+}

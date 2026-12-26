@@ -1,0 +1,10 @@
+{
+  "kind": "merge",
+  "args": [
+    "merge",
+    "--repair-head",
+    "--theirs",
+    "deadbeef"
+  ],
+  "exit": 2
+}

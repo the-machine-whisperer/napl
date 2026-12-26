@@ -1,0 +1,11 @@
+{
+  "kind": "merge",
+  "args": [
+    "merge",
+    "$OURS",
+    "$THEIRS"
+  ],
+  "exit": 0,
+  "result": "merged",
+  "written": false
+}

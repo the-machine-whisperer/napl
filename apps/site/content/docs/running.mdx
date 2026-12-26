@@ -5,8 +5,7 @@ description: The edit loop with watch, usage capture in a source build, the loca
 
 Once you have written a prompt or two, the questions become operational: how tight is
 the edit loop, how do you know what an agent session cost, and what does CI need? This
-page covers all four surfaces, and none of them requires configuration: there is no
-config file anywhere in napl.
+page covers all four surfaces. None of them needs configuration.
 
 ## The edit loop
 
@@ -53,7 +52,8 @@ reader by construction: no route writes anything.
 ## CI
 
 The store is ordinary tracked files, so CI is an ordinary checkout: no extra fetches,
-no credentials, no hooks. A workspace gate needs three commands:
+no credentials, no hooks. For checks on pull requests, use the
+[CI action](/docs/teams#ci-checks). The smallest workspace gate is three commands:
 
 ```bash
 napl status

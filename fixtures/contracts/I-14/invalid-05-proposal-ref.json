@@ -1,0 +1,13 @@
+{
+  "params": [
+    [
+      "expr",
+      "."
+    ],
+    [
+      "ref",
+      "proposals/p-1"
+    ]
+  ],
+  "outcome": "ref-name-invalid"
+}

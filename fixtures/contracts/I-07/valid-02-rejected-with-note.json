@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "subject": {
+    "kind": "proposal",
+    "id": "p-1"
+  },
+  "outcome": "rejected",
+  "principal": "dev@example.org",
+  "surface": "ide",
+  "at": "2026-12-26T00:00:00Z",
+  "note": "not yet"
+}

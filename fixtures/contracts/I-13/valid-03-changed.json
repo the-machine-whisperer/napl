@@ -1,0 +1,23 @@
+{
+  "body": {
+    "sentencesAdded": [],
+    "sentencesChanged": [
+      {
+        "module": "m",
+        "before": "Old.",
+        "after": "New."
+      }
+    ],
+    "sentencesRemoved": [
+      {
+        "module": "m",
+        "sentence": "Gone."
+      }
+    ],
+    "uncoveredHunks": [],
+    "promptRefs": [],
+    "undispositioned": null,
+    "pendingProposals": [],
+    "policyChanged": false
+  }
+}

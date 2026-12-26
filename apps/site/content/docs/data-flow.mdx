@@ -1,0 +1,88 @@
+---
+title: Data flow
+description: What stays on your machine, what goes into git, what a sync would send, and what your agent sends on its own.
+---
+
+The `napl` binary you build by default calls no model, starts no other program, makes no
+network request and sends no telemetry. `napl serve` listens on `127.0.0.1` only.
+
+**Hosted sync is not available.** There is no napl service to sign up for. The repository
+contains a sync client and a server you could run yourself; `napl` includes neither.
+
+## What stays on your machine
+
+Kept outside your repository, under `$XDG_DATA_HOME/napl/workspaces/<id>/`, by default
+`~/.local/share/napl/workspaces/<id>/` on Linux and
+`~/Library/Application Support/napl/workspaces/<id>/` on macOS. The id is derived from the
+project's path:
+
+```bash
+printf %s "$PWD" | sha256sum | cut -c1-16
+```
+
+| Data            | Contents                                                                                                          |
+| --------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Prompt events   | **The full text of your prompts**, harness, session and turn ids, working directory, tool names, edited file paths, the path of the transcript. |
+| Dispositions    | What became of each prompt.                                                                                       |
+| Drafts          | Proposals nobody has approved, including a copy of the module text, and rejected ones.                            |
+| Workspace key   | A random secret used to hash prompt references. It never leaves.                                                  |
+| Imports         | What `napl import` read from git-ai or Agent Trace.                                                               |
+
+Files are readable by your user only (mode 0600). They are not encrypted. Prompt events and
+untouched drafts older than 90 days are removed at the start or end of a later session. To
+remove them now, delete that directory.
+
+## What goes into git
+
+`.napl/` in your repository is committed with your code, so it goes wherever your repository
+goes, and git history keeps it.
+
+| Data                                | Contents                                                                                        |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Prompts and their history           | Every landed version of every `.napl` file.                                                     |
+| Attribution                         | Which sentences claim which lines of which files.                                               |
+| Code, `generated` modules           | The generated files themselves.                                                                 |
+| Code, `anchored` modules            | No code. A file hash and a short fingerprint of each line.                                      |
+| Approved and shared proposals       | The sentences, and the agent's one line reason, which may repeat your wording.                  |
+| Decisions                           | **Your principal** (your git email by default), the outcome, where, when, and how long you took. |
+| Provenance                          | The harness, prompt ids, and keyed hashes of the prompt and session. Not the prompt text.       |
+| Drift verdicts                      | The verdict, the judge, and its written evidence.                                               |
+| Notes and answered questions        | What you or your agent wrote, after the filter below.                                           |
+| Policy                              | `.napl/policy.json` as you wrote it.                                                            |
+| Setup files                         | `requires.json`, `install.json`, `policy.json` and the harness files.                           |
+
+`napl proposal share` puts an unapproved draft into git too. Nothing else does.
+
+Before napl stores free text an agent or you write (a reason, a note, a verdict's evidence)
+it replaces what looks like a secret or personal data with a marker. Add your own words in
+`.napl/redact.json`:
+
+```json
+{"v": 1, "deny": ["project-nightjar"]}
+```
+
+This does not rewrite the requirement sentences themselves. Do not put a secret in one.
+
+## What your agent sends
+
+napl hands your agent the state digest, spec text, and, for a drift check, the code behind
+each sentence. The agent sends what it reads to its model provider, under your agreement with
+that provider. napl has no part in that connection.
+
+The one exception to "no other program" is a separate source build with the `agent` feature,
+which runs your agent behind a local proxy to record token usage. See
+[Usage capture](/docs/running#usage-capture).
+
+## What a sync would send
+
+This describes the client in the repository, for anyone running their own server. A push
+sends the branch you have checked out:
+
+- **Sent:** prompt files and their history, module states, attribution, approved proposals,
+  provenance, decisions (with the principal), standing verdicts, answered questions and the
+  policy.
+- **Recorded as a hash only, not sent:** code, the signatures and constants napl reads from
+  it, line fingerprints, drift evidence and receipts.
+- **Never sent:** prompt events, unapproved drafts, rejected proposals, the workspace key.
+
+A secret filter reads everything before it leaves. A hit stops the push and nothing is sent.

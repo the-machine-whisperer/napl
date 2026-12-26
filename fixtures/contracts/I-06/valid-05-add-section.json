@@ -1,0 +1,12 @@
+{
+  "ops": [
+    {
+      "op": "add-section",
+      "title": "Returns",
+      "level": 2,
+      "sentences": [
+        "A return refunds the order."
+      ]
+    }
+  ]
+}

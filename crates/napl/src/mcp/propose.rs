@@ -1,9 +1,11 @@
+use std::io::Write as _;
 use std::path::Path;
 
 use napl_store::hash::content_hash;
 use serde_json::{json, Map, Value};
 
 use super::drafts::{proposal_exists, write_proposal, Landing};
+use super::existing::{self, existing, Beside};
 use super::state::{discover, read_module, unknown_module};
 use super::tools::no_workspace;
 use super::unclaimed::{unclaimed, Drafted};
@@ -11,6 +13,7 @@ use crate::amend::{amend, AmendInput, Refusal};
 use crate::canon::canonical_bytes;
 use crate::digest::inline;
 use crate::event_store::links::{self, EventLookup, NO_HOOK_GAP};
+use crate::event_store::ulid;
 use crate::proposals::{self, APPROVED, CONFLICT, LANDED, PROPOSED, REJECTED, SUPERSEDED};
 use crate::review::judge;
 use crate::scrub::scrub;
@@ -52,6 +55,8 @@ const APPROVED_HINT: &str = "it is approved and the prose is in the module; writ
 const CONFLICT_HINT: &str = "it conflicts with the module as it stands; a person rejects it in napl review, or propose again naming it in resolves";
 const CLOSED_HINT: &str =
     "nothing waits: the committed module already says this, or the proposal is closed";
+const CHECK_FIRST: &str =
+    "first check existing against your new sentence and follow existingHint if one contradicts or repeats it; then ";
 
 struct Request<'a> {
     prompt_event_ids: Vec<String>,
@@ -66,9 +71,43 @@ enum Link {
 }
 
 pub fn napl_propose(workspace: Option<&Path>, arguments: &Value) -> (Value, bool) {
-    match propose(workspace, arguments) {
+    let (answer, failed) = match propose(workspace, arguments) {
         Ok(outcome) => (outcome, false),
         Err(refusal) => (refused(workspace, &refusal), true),
+    };
+    if let Some(workspace) = workspace {
+        count_attempt(workspace, arguments, &answer);
+    }
+    (answer, failed)
+}
+
+fn count_attempt(workspace: &Path, arguments: &Value, answer: &Value) {
+    let Some(outcome) = answer["outcome"].as_str() else {
+        return;
+    };
+    if arguments["disposition"].as_str() != Some("amended") {
+        return;
+    }
+    let events: Vec<String> = arguments["promptEventIds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|id| ulid::is_valid(id))
+        .map(str::to_string)
+        .collect();
+    let counted = links::record_attempt(
+        workspace,
+        &events,
+        arguments["module"].as_str(),
+        outcome,
+        answer["proposalId"].as_str(),
+    );
+    if let Err(err) = counted {
+        let _ = writeln!(
+            std::io::stderr(),
+            "napl mcp: the proposal attempt is not counted: {err}"
+        );
     }
 }
 
@@ -368,6 +407,22 @@ fn draft(
     if !rules.is_empty() {
         response["redacted"] = json!(rules);
     }
+    let current = read_module(workspace, source).unwrap_or_else(|_| base.clone());
+    let beside = if response["outcome"] == "conflict" {
+        Vec::new()
+    } else {
+        existing(&Beside {
+            module,
+            path: &source.path,
+            base: &base,
+            current: &current,
+            ops,
+        })
+    };
+    if !beside.is_empty() {
+        response["existing"] = json!(beside);
+        response["existingHint"] = json!(existing::HINT);
+    }
     if response["outcome"] == "proposed" && response["policy"]["needsApproval"] == true {
         let drafted = Drafted {
             workspace,
@@ -387,6 +442,12 @@ fn draft(
                 response["policy"]["approveHint"] = json!(CLAIM_FIRST_HINT);
             }
         }
+    }
+    if response["policy"]["needsApproval"] == true && response.get("existing").is_some() {
+        let hint = response["policy"]["approveHint"]
+            .as_str()
+            .unwrap_or_default();
+        response["policy"]["approveHint"] = json!(format!("{CHECK_FIRST}{hint}"));
     }
     Ok(response)
 }

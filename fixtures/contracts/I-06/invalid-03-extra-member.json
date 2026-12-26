@@ -1,0 +1,10 @@
+{
+  "ops": [
+    {
+      "op": "remove-section",
+      "section": "tax",
+      "force": true
+    }
+  ],
+  "code": "usage"
+}

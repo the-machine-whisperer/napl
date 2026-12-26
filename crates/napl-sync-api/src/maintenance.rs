@@ -347,6 +347,8 @@ async fn sweep(db: &Db) -> Result<u64, SyncError> {
         "delete from refresh_tokens where expires_at <= now()",
         "delete from device_codes where expires_at <= now()",
         "delete from grants where expires_at <= now()",
+        "delete from web_links where expires_at <= now()",
+        "delete from web_sessions where expires_at <= now()",
         "delete from approval_failures where at <= now() - interval '1 day'",
     ] {
         expired += client.execute(statement, &[]).await.map_err(db_err)?;

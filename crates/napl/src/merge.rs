@@ -6,8 +6,8 @@ use std::path::Path;
 
 use napl_store::store_hash::{object_name, verify_object, ObjectKind};
 use napl_store::store_merge::{
-    ancestors, merge_modules, predict, relate, site_of, site_token, Conflict, ModuleInput, Modules,
-    Outcome, Relation,
+    ancestors, merge_modules, predict, relate, site_of, site_token, Conflict, ConflictSite,
+    ModuleInput, Modules, Outcome, Relation,
 };
 use serde_json::{json, Map, Value};
 
@@ -19,6 +19,7 @@ use crate::cli::{
 };
 use crate::disk::{self, Store, POINTER_LOCK, STORE_DIR};
 use crate::error::{outcome_exit_code, outcome_slug, CompilerError, OutcomeCode, Result};
+use crate::kinds::{rejoin, ModuleKind};
 use crate::objects::Lineage;
 use crate::source::SourceModule;
 use crate::store_view::{get_blob, get_json, get_object, ObjectSource};
@@ -591,6 +592,74 @@ fn base_view(source: &dyn ObjectSource, bases: &[String]) -> Step<SnapshotView> 
     }
 }
 
+/// What became of a module both sides changed: one joined state, or the reason
+/// its conflict stands.
+enum Join {
+    State(String, String),
+    Refused(Option<String>),
+}
+
+/// An anchored or spec module holds no generated code, so two sides that each
+/// landed it are joined claim by claim once their prose merged, and only a
+/// generated module stays a conflict.
+fn join_states(
+    source: &dyn ObjectSource,
+    key: &str,
+    merged: Option<&ModuleInput>,
+    views: [&StateTable; 3],
+    pending: &mut Pending,
+) -> Result<Join> {
+    let (target, module) = split_key(key);
+    let kind = [ModuleKind::Anchored, ModuleKind::Spec]
+        .into_iter()
+        .find(|kind| kind.as_str() == target);
+    let (Some(kind), Some(prose)) = (kind, merged) else {
+        return Ok(Join::Refused(None));
+    };
+    let mut bodies = Vec::with_capacity(views.len());
+    for view in views {
+        let Some(state) = view.get(&split_key(key)) else {
+            return Ok(Join::Refused(None));
+        };
+        bodies.push(get_json(source, state, ObjectKind::ModuleState)?);
+    }
+    let Some(path) = bodies.iter().find_map(|body| body["promptPath"].as_str()) else {
+        return Ok(Join::Refused(Some(
+            "no side records the prompt's path".to_string(),
+        )));
+    };
+    let path = path.to_string();
+    let [was, mine, yours] = [&bodies[0], &bodies[1], &bodies[2]];
+    match rejoin(&module, kind, &path, &prose.source, [was, mine, yours]) {
+        Ok(joined) => {
+            for object in joined.objects {
+                pending.insert(object.name, (object.kind, object.payload));
+            }
+            let state = pending_json(pending, ObjectKind::ModuleState, &joined.body);
+            Ok(Join::State(key.to_string(), state))
+        }
+        Err(why) => Ok(Join::Refused(Some(why))),
+    }
+}
+
+fn joins(
+    source: &dyn ObjectSource,
+    key: &str,
+    sides: [&Modules; 3],
+    views: [&StateTable; 3],
+) -> bool {
+    let [base, ours, theirs] = sides;
+    let merged = match merge_modules(base, ours, theirs) {
+        Outcome::Merged(modules) => modules,
+        Outcome::Conflicted { merged, .. } => merged,
+    };
+    let mut unused = BTreeMap::new();
+    matches!(
+        join_states(source, key, merged.get(key), views, &mut unused),
+        Ok(Join::State(..))
+    )
+}
+
 fn conflict_entry(conflict: &Conflict) -> Value {
     let (target, module) = split_key(conflict.module());
     let mut entry = napl_store::store_merge::conflict_json(conflict);
@@ -654,19 +723,52 @@ fn merge_snapshot(
         side_modules(source, &sides.ours_view.states, sources).map_err(from_error)?;
     let theirs_modules =
         side_modules(source, &sides.theirs_view.states, sources).map_err(from_error)?;
-    let merged = match merge_modules(&base_modules, &ours_modules, &theirs_modules) {
-        Outcome::Merged(modules) => modules,
-        Outcome::Conflicted { conflicts, .. } => {
-            let entries: Vec<Value> = conflicts.iter().map(conflict_entry).collect();
-            return Err(refusal(
-                30,
-                "merge-conflict",
-                format!("{} conflict(s) between the two sides", conflicts.len()),
-                json!({ "conflicts": entries }),
-            ));
-        }
-    };
     let mut pending: Pending = BTreeMap::new();
+    let (mut merged, conflicts) = match merge_modules(&base_modules, &ours_modules, &theirs_modules)
+    {
+        Outcome::Merged(modules) => (modules, Vec::new()),
+        Outcome::Conflicted { conflicts, merged } => (merged, conflicts),
+    };
+    let mut rejoined: BTreeMap<String, String> = BTreeMap::new();
+    let mut entries: Vec<Value> = Vec::new();
+    for conflict in &conflicts {
+        let joined = match conflict {
+            Conflict::Generated { module: key, .. } => {
+                let views = [
+                    &base.states,
+                    &sides.ours_view.states,
+                    &sides.theirs_view.states,
+                ];
+                join_states(source, key, merged.get(key), views, &mut pending)
+                    .map_err(from_error)?
+            }
+            _ => Join::Refused(None),
+        };
+        match joined {
+            Join::State(key, state) => {
+                merged.remove(&key);
+                rejoined.insert(key, state);
+            }
+            Join::Refused(why) => {
+                let mut entry = conflict_entry(conflict);
+                if let Some(why) = why {
+                    entry["detail"] = json!(format!(
+                        "{}: {why}",
+                        entry["detail"].as_str().unwrap_or_default()
+                    ));
+                }
+                entries.push(entry);
+            }
+        }
+    }
+    if !entries.is_empty() {
+        return Err(refusal(
+            30,
+            "merge-conflict",
+            format!("{} conflict(s) between the two sides", entries.len()),
+            json!({ "conflicts": entries }),
+        ));
+    }
     let mut join = |name: &str, view: &SnapshotView| {
         converted(source, sources, name, view, &mut pending).map_err(from_error)
     };
@@ -687,7 +789,10 @@ fn merge_snapshot(
         (&theirs_modules, &theirs_view.states),
         (&base_modules, &base_states),
     ];
-    let mut states: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut states: BTreeMap<(String, String), String> = rejoined
+        .iter()
+        .map(|(key, state)| (split_key(key), state.clone()))
+        .collect();
     for (key, module) in &merged {
         let state = merged_state(module, &side_list, key, &mut pending).map_err(from_error)?;
         states.insert(split_key(key), state);
@@ -819,11 +924,21 @@ fn predict_sides(
         Relation::Diverged { bases } => {
             let base = base_view(source, &bases)?;
             let modules = |states| side_modules(source, states, sources).map_err(from_error);
-            let found = predict(
-                &modules(&base.states)?,
-                &modules(&sides.ours_view.states)?,
-                &modules(&sides.theirs_view.states)?,
+            let (was, mine, yours) = (
+                modules(&base.states)?,
+                modules(&sides.ours_view.states)?,
+                modules(&sides.theirs_view.states)?,
             );
+            let mut found = predict(&was, &mine, &yours);
+            let views = [
+                &base.states,
+                &sides.ours_view.states,
+                &sides.theirs_view.states,
+            ];
+            found.retain(|site| match site {
+                ConflictSite::Generated(key) => !joins(source, key, [&was, &mine, &yours], views),
+                _ => true,
+            });
             let tokens: Vec<String> = found.iter().map(site_token).collect();
             (
                 if tokens.is_empty() {

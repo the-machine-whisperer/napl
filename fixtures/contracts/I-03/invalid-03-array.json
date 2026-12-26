@@ -1,0 +1,6 @@
+{
+  "harness": "claude-code",
+  "event": "prompt",
+  "raw": "[1, 2]",
+  "reason": "payload-not-object"
+}

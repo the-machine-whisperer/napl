@@ -86,6 +86,27 @@ jobs:
       - name: V-06 serve test
         run: cargo test -p napl --test serve --locked
 
+  accept:
+    name: accept
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - name: V-20 acceptance matrix, tier pr, scripted agent and no model
+        run: scripts/accept/matrix.sh --tier pr
+
   windows-check:
     name: windows-check
     runs-on: windows-latest

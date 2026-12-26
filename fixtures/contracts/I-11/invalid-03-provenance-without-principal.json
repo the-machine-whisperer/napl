@@ -1,0 +1,12 @@
+{
+  "kind": "provenance",
+  "value": {
+    "v": 1,
+    "transition": "1111111111111111111111111111111111111111111111111111111111111111",
+    "principal": {},
+    "agent": {
+      "harness": "codex"
+    },
+    "promptRefs": []
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "policy": {
+    "v": 1,
+    "review": {
+      "minApprovals": 2,
+      "approvers": [
+        "author",
+        "role:reviewer",
+        "principal:a@b.org"
+      ],
+      "viaPr": true
+    }
+  }
+}

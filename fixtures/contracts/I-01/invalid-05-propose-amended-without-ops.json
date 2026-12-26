@@ -1,0 +1,9 @@
+{
+  "tool": "napl_propose",
+  "arguments": {
+    "promptEventIds": [],
+    "disposition": "amended",
+    "module": "pricing"
+  },
+  "code": "usage"
+}

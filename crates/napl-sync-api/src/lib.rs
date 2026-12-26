@@ -16,4 +16,5 @@ pub mod s3;
 pub mod server;
 pub mod tenancy;
 pub mod transport;
+pub mod web;
 pub mod wire;

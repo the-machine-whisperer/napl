@@ -1,0 +1,9 @@
+{
+  "ops": [
+    {
+      "op": "rename-section",
+      "section": "tax",
+      "title": "Sales tax"
+    }
+  ]
+}

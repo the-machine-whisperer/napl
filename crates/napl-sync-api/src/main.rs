@@ -1,6 +1,6 @@
 use napl_sync_api::auth::AuthMode;
 use napl_sync_api::db::Db;
-use napl_sync_api::query::{run_evaluator, QueryConfig};
+use napl_sync_api::query::{run_evaluator, run_viewer, QueryConfig};
 use napl_sync_api::s3::{ObjectStore, S3Config};
 use napl_sync_api::server::{router, App, Settings};
 use napl_sync_api::transport::Transport;
@@ -211,8 +211,13 @@ async fn run(args: Vec<String>) -> Result<(), String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("evaluate") {
-        return ExitCode::from(u8::try_from(run_evaluator(&args[1..])).unwrap_or(1));
+    let child = match args.first().map(String::as_str) {
+        Some("evaluate") => Some(run_evaluator(&args[1..])),
+        Some("view") => Some(run_viewer(&args[1..])),
+        _ => None,
+    };
+    if let Some(code) = child {
+        return ExitCode::from(u8::try_from(code).unwrap_or(1));
     }
     let outcome = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

@@ -1,0 +1,75 @@
+{
+  "id": "cf-04",
+  "flows": ["code-first"],
+  "harnesses": ["claude-code", "codex", "cursor", "copilot"],
+  "modes": ["solo", "team"],
+  "policies": ["review", "auto"],
+  "workspace": "shop",
+  "steps": [
+    {
+      "turn": {
+        "prompt": "Charge 490 cents for delivery, but let big orders, 10000 cents and up, ship free.",
+        "actions": [
+          {
+            "edit": {
+              "path": "src/shipping.ts",
+              "content": "export const FREE_FROM_CENTS = 10000\nexport const FLAT_CENTS = 490\n\nexport function shipping(totalCents: number): number {\n  return totalCents >= FREE_FROM_CENTS ? 0 : FLAT_CENTS\n}\n"
+            }
+          },
+          {
+            "amend": {
+              "module": "src",
+              "ops": [
+                {
+                  "op": "add-section",
+                  "title": "Shipping",
+                  "level": 2,
+                  "sentences": [
+                    "Shipping is free from 10000 cents or more.",
+                    "Smaller orders pay 490 cents for shipping."
+                  ]
+                }
+              ],
+              "claims": [
+                {
+                  "sentence": "@new:Shipping is free from 10000 cents or more.",
+                  "path": "src/shipping.ts",
+                  "lines": [4, 6]
+                }
+              ],
+              "rationale": "shipping charges"
+            }
+          }
+        ],
+        "expect": {
+          "spec_has": ["Shipping is free from 10000 cents or more.", "Smaller orders pay 490 cents for shipping."],
+          "claimed": [
+            {
+              "path": "src/shipping.ts",
+              "text": "Shipping is free from 10000 cents or more."
+            }
+          ],
+          "clean": true
+        }
+      }
+    },
+    {
+      "turn": {
+        "prompt": "Why is the flat delivery fee what it is?",
+        "actions": [
+          {
+            "dispose": {
+              "disposition": "no-spec-change",
+              "reason": "a question about behaviour the spec states"
+            }
+          }
+        ],
+        "expect": {
+          "spec_unchanged": true,
+          "clean": true
+        }
+      }
+    }
+  ],
+  "title": "no-spec-change with a reason"
+}
