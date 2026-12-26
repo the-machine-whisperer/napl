@@ -1,0 +1,162 @@
+---
+module: installers
+deps: [napl, hook, mcp]
+targets: [rust]
+---
+:::docs
+# Setting up your agent
+
+`napl init --agent claude-code` writes the hooks, the MCP server entry and
+the instructions your agent needs, into files you commit. Run it once per
+harness. `--remove` takes back exactly what it added.
+:::
+# installers: harness setup, git hooks and the version pin
+
+This module owns the directory `src/installers/` (the harness setup of
+C-07) and the file `src/requires.rs` (the version pin of C-25, I-18).
+The `init` command of the commands module drives the setup; the dispatch
+loop asks the pin guard before it runs a command.
+
+Use the public API of the napl module and of the napl-store crate: the
+workspace discovery, the canonical JSON writer, the error outcomes, the
+git directory reader, `hash::content_hash` and the event store of the
+hook module. Do not reimplement their types or logic. Nothing here spawns
+a process or reaches the network.
+
+`src/installers/env.rs` is the one place these modules read the
+environment, and it reads exactly `HOME`, `XDG_CONFIG_HOME`,
+`XDG_DATA_HOME` and `PATH`. Setup and diagnostics are host work, not
+semantic paths.
+
+## The harnesses
+
+`--agent` takes `claude-code`, `codex`, `cursor` or `copilot` and may
+repeat. Each gets three things, plus the two shared files below.
+
+| harness | hooks | MCP server | instructions |
+|---|---|---|---|
+| claude-code | `.claude/settings.json` | `.mcp.json` | `.claude/rules/napl.md` |
+| codex | `.codex/hooks.json` | `.codex/config.toml` | a marked block in `AGENTS.md` |
+| cursor | `.cursor/hooks.json` | `.cursor/mcp.json` | `.cursor/rules/napl.mdc` |
+| copilot | `.github/hooks/napl.json` | `.github/mcp.json` | `.github/instructions/napl.instructions.md` |
+
+Every harness registers the eight events `session-start`, `prompt`,
+`pre-tool`, `post-tool`, `subagent-start`, `subagent-stop`, `stop` and
+`session-end` under the name the harness gives each, running
+`napl hook <harness> <event>` with a timeout of 10 seconds, or 3 for the
+Codex `session-end`. The tool events match only the tools that matter:
+shell commands before a tool and file edits after one. Copilot denies a
+tool call when its `preToolUse` hook fails, so that one hook first checks
+that napl is on `PATH` and otherwise exits 0.
+
+The MCP entry runs `napl mcp`. The instructions tell the agent to read
+with `napl_state`, to call `napl_propose` once before it ends a turn with
+the prompt event ids it was given and one disposition, to repair a refused
+call, and to leave approval to a person. They never ask it to approve.
+
+The shared files are written whichever harness is set up: inside a git
+repository, the `.gitattributes` lines init writes, adding only those that
+are missing and among them `.napl/store/proposals/** -text`; and
+`.napl/requires.json`, written only when there is none, holding
+`{v: 1, napl: "^<this version>", contract: <CONTRACT_VERSION>}`.
+
+## Merging into a file the user owns
+
+A file is merged by splicing text, never by rewriting it, so existing
+keys keep their order and their bytes. A JSON file gains a member or an
+array element after its last one, in the file's own indentation and line
+ending, or on the same line when the container was written on one. A TOML
+file and `AGENTS.md` gain a block at their end. Missing containers are
+created. A hook whose event already runs the same command is not added
+again, a setting that already holds another value is left and reported,
+and an owned file that already exists with other bytes is left and
+reported, unless it still holds exactly what an earlier napl wrote there,
+in which case the new text replaces it.
+
+A file napl cannot read is left alone and named under `skipped`: invalid
+UTF-8, JSON that is not strict, a value of the wrong shape where napl
+needs an object or an array, a TOML file that does not parse or cannot
+take `[mcp_servers.napl]`, and a file the system refuses to write. The
+other files are still set up, the outcome is `incomplete` and the exit
+code is 1. A second run that finds everything present changes no byte and
+reports `unchanged`.
+
+## The install record and removal
+
+`.napl/install.json` is the committed record of what napl added: for each
+harness and the shared files, which files it created, which JSON
+containers, members and hooks it added, which empty containers it filled
+and with what inner text, which text blocks it appended, the hash of each
+file it wrote whole, and the directories it made. A record is kept only
+for a write that happened.
+
+`napl init --agent <harness> --remove` undoes exactly that. Removing an
+element takes its preceding separator, the inverse of appending it, so an
+untouched file returns to its original bytes and a file napl created is
+deleted with the directories it created. What someone added later stays.
+A hook napl added to a group that now holds others is removed alone. A
+member or a whole file that changed since napl wrote it is left and
+reported. The shared files go when the last harness does. When the run
+that set up the harness also created the workspace and nothing but empty
+directories is left in `.napl/`, the directory is removed too.
+
+## Git hooks
+
+`napl init --git-hooks` is opt-in (ADR-22). It writes `pre-commit` and
+`post-commit` into the hooks directory of the repository, shared by its
+linked worktrees, and never overwrites a file that is there: it reports
+the line to add instead. `pre-commit` pipes the staged paths and the
+tracked store paths into `napl precommit`; `post-commit` pipes the
+committed paths into `napl postcommit`. When the workspace is below the
+repository root both name it with `--workspace` and pass paths relative to
+it. With napl missing from `PATH` a hook says so and lets git go on.
+
+A hook manager means napl writes no hook and prints the snippet for it:
+`core.hooksPath` in any git config file, its includes followed, then
+`.husky/`, then a lefthook file, then `.pre-commit-config.yaml` or
+`prek.toml`. `--remove` deletes only hooks that are byte for byte what
+napl writes. Without a git repository the command refuses before it writes
+anything.
+
+## The version pin
+
+`requires::check(workspace)` answers `Absent`, `Ok`, `Mismatch` or
+`Invalid`. The pin is I-18: `{v: 1, napl: <range>, contract: 4 | 5}`. The
+range reads `^`, `~`, `>=`, `>`, `<=`, `<`, `=`, `x` wildcards, spaces or
+commas for "and" and `||` for "or", comparing the three version numbers. A
+store contract above this binary's is a mismatch too.
+
+Outside the pin, a command that writes the store is refused with
+`unsupported-version`, exit 24, naming the range, the installed version and
+`npm install -g "napl-lang@<range>"`: `add` without `--check`, `commit`,
+`gc --apply`, `lint --fix`, `merge --repair-head` without `--dry-run`,
+`mv`, `notes`, `precommit`, `proposal share` and `withdraw`, `recover`,
+`remove`, `review`, and `edit` or `write` with `--ref`. Reading stays open.
+`napl status` adds `pin` with its state, and omits it otherwise. `napl
+mcp` still speaks the protocol, answers every tool call with the refusal
+and exits 24. `napl hook` never refuses: it captures as usual and records
+a `version-skew` gap.
+
+::: test
+name: "init merges into existing files, is a no-op the second time and removes to the original bytes"
+given: { project: with_settings_mcp_and_gitattributes, then: [init_agent, init_agent, init_agent_remove] }
+expect: { second_run: unchanged, after_remove: original_bytes }
+:::
+
+::: test
+name: a file that cannot be parsed is left alone and named
+given: { mcp_json: with_comment, settings_hooks: an_array }
+expect: { exit_code: 1, outcome: incomplete, both_files_unchanged: true }
+:::
+
+::: test
+name: a hook manager gets a snippet and no hook file is written
+given: { repository: [husky, lefthook, pre_commit, core_hooks_path] }
+expect: { hooks_written: none, snippet_runs: napl precommit }
+:::
+
+::: test
+name: "outside the pin store writes are refused, hooks record a gap and status says so"
+given: { pin: ">=9.0.0" }
+expect: { commit_exit: 24, mcp_tool_call: refused, hook_exit: 0, gap: version-skew, status_pin: mismatch }
+:::

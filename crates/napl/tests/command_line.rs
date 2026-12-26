@@ -127,13 +127,18 @@ fn init_help_prints_usage_and_creates_nothing() {
     assert_eq!(code, 0, "{err}");
     let payload = json(&out);
     assert_eq!(payload["command"], "init");
-    assert_eq!(payload["usage"], "napl init");
-    assert!(payload["summary"].as_str().unwrap().len() > 10);
     assert_eq!(
-        payload["flags"].as_array().unwrap().len(),
-        0,
-        "init accepts no flags beyond the shared help flag"
+        payload["usage"],
+        "napl init [--agent <harness>]... [--git-hooks] [--remove]"
     );
+    assert!(payload["summary"].as_str().unwrap().len() > 10);
+    let flags: Vec<&str> = payload["flags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|flag| flag["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(flags, vec!["--agent", "--git-hooks", "--remove"]);
     assert_eq!(footprint(&dir), before, "init --help created nothing");
     assert!(!dir.join(".napl").exists(), "no records directory appeared");
 }
@@ -205,7 +210,7 @@ fn help_lists_every_command_and_per_command_help_states_exact_usage() {
         .collect();
     for expected in [
         "add", "blame", "cat-file", "check", "commit", "completions", "cost", "diff",
-        "edit", "fsck", "gc", "hook", "init", "lint", "log", "lsp", "mcp", "merge", "mv", "notes", "p",
+        "doctor", "edit", "fsck", "gc", "hook", "init", "lint", "log", "lsp", "mcp", "merge", "mv", "notes", "p",
         "precommit", "prompt", "q", "reanchor", "recover", "restore", "review", "show", "spec-sync", "status",
         "surface", "watch", "write",
     ] {
@@ -304,8 +309,8 @@ fn an_unknown_flag_with_no_near_neighbour_suggests_nothing() {
     assert_eq!(payload["suggestion"], Value::Null);
 }
 
-/// `init` declares no flags, so even the flag every other command takes is a
-/// usage error for it. Like `git init`, the directory is the whole story.
+/// `init` declares no `--workspace`, so even the flag every other command takes
+/// is a usage error for it. Like `git init`, the directory is the whole story.
 #[test]
 fn init_refuses_a_flag_it_does_not_declare() {
     let (_scratch, dir) = empty_dir("strict-init");

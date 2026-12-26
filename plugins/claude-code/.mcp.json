@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "napl": {
+      "type": "stdio",
+      "command": "napl",
+      "args": ["mcp"]
+    }
+  }
+}

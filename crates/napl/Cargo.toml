@@ -48,6 +48,9 @@ tree-sitter-typescript = "0.23"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 # The channel-to-stream adapter the server-sent-events response is built from.
 tokio-stream = { version = "0.1", features = ["sync"] }
+# The TOML reader `napl init --agent codex` and `napl doctor` use on a user's
+# .codex/config.toml. Parsing only: napl appends text and never re-serializes.
+toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
 unicode-normalization = "0.1.25"
 # The OpenAPI generator. Its attributes sit on the route handlers themselves, so
 # the description is derived at compile time from the definitions that serve the
@@ -60,6 +63,10 @@ utoipa = "5"
 # says plainly that this is an out-of-tree crate, not a sibling module.
 [dependencies.napl-store]
 path = "../napl-store"
+
+# The redaction rules `napl doctor --bundle` runs over its report.
+[dependencies.napl-redact]
+path = "../napl-redact"
 
 [dev-dependencies]
 # The client the serve battery drives the running server with. No TLS: the

@@ -60,6 +60,14 @@ objects and packs as generated, so pull requests stay readable while
 the store rides along. Outside git, none of this appears.
 :::
 
+:::docs
+### Setting up an agent
+
+`napl init --agent claude-code` adds the hooks, the MCP server and the
+agent instructions to this repository, and `--git-hooks` adds the opt-in
+git checks. `--remove` takes back exactly what was added.
+:::
+
 `napl init` bootstraps a workspace: it creates the records directory
 `.napl/` with an empty store (`store/` skeleton, no HEAD, no objects) in
 the current directory when no ancestor workspace exists. Running it inside
@@ -70,8 +78,12 @@ state a fresh `napl compile` expects: head absent, no modules recorded.
 Like `git init`, the directory it runs in is the whole story: the
 success payload names that directory as the workspace root, there is
 nothing to configure, and a prompt written beside `.napl` is already
-inside placement. Init accepts no flags beyond the shared help flag;
-anything else is a usage error under the command line contract. The
+inside placement. Its flags are `--agent <harness>`, `--git-hooks` and
+`--remove`; anything else is a usage error under the command line
+contract. With `--agent` or `--git-hooks` it sets up or takes down what
+the installers module describes, creating the empty records directory
+first when there is no workspace, and writes none of the scaffold below.
+The
 payload also teaches the first mile: a `nextSteps` field carries one
 complete minimal prompt, frontmatter fences with `module`, `deps`, and
 `targets` plus one body line, the fact that discovery finds prompts by
@@ -107,9 +119,10 @@ When init runs inside a git repository it also scaffolds the store's
 git manners under the same never-clobber law: a `.gitattributes` at
 the workspace root carrying `.napl/store/objects/** -text -diff
 linguist-generated` covering objects and packs alike,
-`.napl/store/HEAD binary`, and `-text` on the store's notes and the
-attribution records, which keep their readable diffs because reading
-them is those files' purpose; written only when no `.gitattributes`
+`.napl/store/HEAD binary`, and `-text` on the store's notes, the
+attribution records and the approved proposal refs under
+`.napl/store/proposals/`, which keep their readable diffs because
+reading them is those files' purpose; written only when no `.gitattributes`
 exists, and when one exists, init leaves it alone and the payload
 prints the exact lines to add by hand. `-text` is the load-bearing word: an
 envelope's name is the hash of its exact bytes, so an eol-converting
@@ -120,6 +133,12 @@ markers into the pointer. Nothing else about travel needs teaching,
 because the store is ordinary tracked files and git already carries
 them. Outside a git repository none of this appears, in the payload
 or on disk.
+
+::: test
+name: init with an unknown harness is a usage error that names the four
+given: { invocation: "init --agent vim" }
+expect: { exit_code: 2, names: [claude-code, codex, cursor, copilot], nothing_written: true }
+:::
 
 ::: test
 name: init in an empty directory creates the records skeleton with no head

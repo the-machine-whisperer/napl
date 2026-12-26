@@ -199,7 +199,7 @@ fn init_inside_a_git_repository_writes_the_gitattributes_store_lines_where_none_
 
     let body = std::fs::read_to_string(&attributes).unwrap();
     let lines: Vec<&str> = body.lines().filter(|line| !line.is_empty()).collect();
-    assert_eq!(lines.len(), 4, "four lines, no more: {body}");
+    assert_eq!(lines.len(), 5, "five lines, no more: {body}");
     assert!(
         lines[0].starts_with(".napl/store/objects/**"),
         "one glob covers the objects and the packs beneath them: {body}"
@@ -216,6 +216,10 @@ fn init_inside_a_git_repository_writes_the_gitattributes_store_lines_where_none_
         lines[3], ".napl/attribution/*.yaml -text",
         "and so do the attribution records: {body}"
     );
+    assert_eq!(
+        lines[4], ".napl/store/proposals/** -text",
+        "and the approved proposal refs: {body}"
+    );
 }
 
 #[test]
@@ -231,6 +235,7 @@ fn the_written_attributes_make_every_store_path_resolve_as_never_text() {
         ".napl/store/HEAD",
         ".napl/store/notes/abcdef.json",
         ".napl/attribution/leaf.yaml",
+        ".napl/store/proposals/p-0123",
     ] {
         assert_eq!(
             check_attr(&dir, "text", path),
@@ -284,7 +289,7 @@ fn init_leaves_an_existing_gitattributes_alone_and_prints_the_lines_to_add() {
     let lines = payload["gitattributes"]["lines"]
         .as_array()
         .expect("the payload prints the lines to add");
-    assert_eq!(lines.len(), 4, "every line is printed: {lines:?}");
+    assert_eq!(lines.len(), 5, "every line is printed: {lines:?}");
     let printed: Vec<&str> = lines.iter().map(|line| line.as_str().unwrap()).collect();
     assert!(
         printed[0].contains("-text") && printed[0].contains("linguist-generated"),

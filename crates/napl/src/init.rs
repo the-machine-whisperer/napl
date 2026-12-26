@@ -3,30 +3,53 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::canon::canonical_bytes;
-use crate::cli::{CliResult, CommandSpec, FlagSpec, WORKSPACE_FLAG};
+use crate::cli::{
+    has_switch, positionals_from, repeated_flag, switch, usage, value, CliResult, CommandSpec,
+    FlagSpec, WORKSPACE_FLAG,
+};
 use crate::disk;
-use crate::error::Result;
+use crate::error::{error, OutcomeCode, Result};
+use crate::installers::apply::{self, Outcome};
+use crate::installers::harness::{Harness, HARNESSES};
+use crate::installers::{env, git_hooks};
 use crate::source::{MINIMAL_PROMPT, SOURCE_EXTENSION};
 use crate::workspace::find_workspace_root;
 
 const WATCH_FLAGS: &[FlagSpec] = &[WORKSPACE_FLAG];
 
+const INIT_FLAGS: &[FlagSpec] = &[
+    value(
+        "--agent",
+        "set up one harness here: claude-code, codex, cursor or copilot; repeatable",
+    ),
+    switch(
+        "--git-hooks",
+        "install the opt-in git pre-commit and post-commit hooks",
+    ),
+    switch(
+        "--remove",
+        "take back exactly what --agent or --git-hooks added",
+    ),
+];
+
+/// The exit code of a run that had to leave a file it could not read.
+const INCOMPLETE_EXIT: i32 = 1;
+
 /// The command table the `commands` module contributes to the derived registry:
 /// `init` and `watch`. The query surface that used to live here belongs to the
 /// `query` module now.
 ///
-/// `init` declares an empty flag table. Like `git init`, the directory it runs
-/// in is the whole story: there is nothing to configure, so anything beyond the
-/// shared help flag is a usage error the dispatch loop refuses before `init`
-/// runs.
+/// Without flags, `init` is like `git init`: the directory it runs in is the
+/// whole story. The flags set up a harness or the git hooks in it, or take that
+/// setup back out.
 pub fn commands() -> &'static [CommandSpec] {
     &[
         CommandSpec {
             name: "init",
             example: "napl init",
-            summary: "bootstrap a workspace in this directory, creating the records skeleton",
-            usage: "napl init",
-            flags: &[],
+            summary: "bootstrap a workspace here, or set up an agent harness and git hooks in it",
+            usage: "napl init [--agent <harness>]... [--git-hooks] [--remove]",
+            flags: INIT_FLAGS,
             passthrough: false,
             run: run_init,
         },
@@ -56,7 +79,120 @@ pub fn commands() -> &'static [CommandSpec] {
 /// payload also teaches the first mile through its `nextSteps` field, so the
 /// grammar arrives with the workspace instead of being discovered one validation
 /// error at a time.
-pub(crate) fn run_init(cwd: &Path, _args: &[String]) -> Result<CliResult> {
+pub(crate) fn run_init(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let request = request_of(args)?;
+    if !request.harnesses.is_empty() || request.git_hooks {
+        return run_setup(cwd, &request);
+    }
+    if request.remove {
+        return Err(usage("--remove needs --agent <harness> or --git-hooks"));
+    }
+    bootstrap(cwd)
+}
+
+struct Setup {
+    harnesses: Vec<Harness>,
+    git_hooks: bool,
+    remove: bool,
+}
+
+fn request_of(args: &[String]) -> Result<Setup> {
+    let mut harnesses = Vec::new();
+    for name in repeated_flag(args, "--agent") {
+        let harness = Harness::parse(&name).ok_or_else(|| {
+            let known: Vec<&str> = HARNESSES.iter().map(|harness| harness.name()).collect();
+            usage(&format!(
+                "{name:?} is not a harness napl sets up; use one of {}",
+                known.join(", ")
+            ))
+        })?;
+        if !harnesses.contains(&harness) {
+            harnesses.push(harness);
+        }
+    }
+    let git_hooks = has_switch(args, "--git-hooks");
+    if (!harnesses.is_empty() || git_hooks) && !positionals_from(args, 1).is_empty() {
+        return Err(usage(
+            "napl init takes no operands here; repeat --agent for each harness",
+        ));
+    }
+    Ok(Setup {
+        harnesses,
+        git_hooks,
+        remove: has_switch(args, "--remove"),
+    })
+}
+
+fn names(harnesses: &[Harness]) -> Vec<&'static str> {
+    harnesses.iter().map(|harness| harness.name()).collect()
+}
+
+fn run_setup(cwd: &Path, request: &Setup) -> Result<CliResult> {
+    let found = find_workspace_root(cwd);
+    let created = found.is_none() && !request.remove;
+    let root = found.unwrap_or_else(|| cwd.to_path_buf());
+    if request.git_hooks && crate::git::enclosing_repository(&root).is_none() {
+        return Err(error(
+            OutcomeCode::IoError,
+            "napl init --git-hooks needs a git repository: no ancestor holds a .git entry, so nothing was written",
+        ));
+    }
+    if created {
+        disk::init(&root)?;
+    }
+    let mut outcome = Outcome::default();
+    if !request.harnesses.is_empty() {
+        outcome = if request.remove {
+            apply::remove(&root, &request.harnesses)?
+        } else {
+            let lines = crate::git::enclosing_repository(&root).map(|_| GITATTRIBUTES_STORE_LINES);
+            apply::install(&root, &request.harnesses, lines, created)?
+        };
+    }
+    let mut hooks_changed = false;
+    let mut payload = json!({
+        "contractVersion": crate::version::CONTRACT_VERSION,
+        "harnesses": names(&request.harnesses),
+        "workspaceRoot": display_path(&root),
+    });
+    if request.git_hooks {
+        let report = if request.remove {
+            git_hooks::remove(&root)?
+        } else {
+            git_hooks::install(&root, &env::read())?
+        };
+        hooks_changed = ["written", "removed"]
+            .iter()
+            .any(|key| report[key].as_array().is_some_and(|list| !list.is_empty()));
+        payload["gitHooks"] = report;
+    }
+    let unchanged = outcome.changed.is_empty() && !hooks_changed && !created;
+    let (word, exit_code) = match (outcome.skipped.is_empty(), unchanged, request.remove) {
+        (false, _, _) => ("incomplete", INCOMPLETE_EXIT),
+        (true, true, _) => ("unchanged", 0),
+        (true, false, true) => ("removed", 0),
+        (true, false, false) => ("installed", 0),
+    };
+    payload["outcome"] = json!(word);
+    payload["changed"] = json!(outcome.changed);
+    payload["kept"] = json!(outcome.kept);
+    payload["skipped"] = json!(outcome.skipped);
+    if !request.remove {
+        payload["nextSteps"] = json!(request
+            .harnesses
+            .iter()
+            .map(|harness| format!("{}: {}", harness.name(), harness.next_step()))
+            .collect::<Vec<String>>());
+    }
+    Ok(CliResult {
+        stdout: canonical_bytes(&payload),
+        exit_code,
+    })
+}
+
+/// Create the records skeleton and the first-run scaffold, or report the
+/// workspace that is already there.
+fn bootstrap(cwd: &Path) -> Result<CliResult> {
     let dir = cwd.to_path_buf();
     if let Some(existing) = find_workspace_root(&dir) {
         return Ok(CliResult {
@@ -105,10 +241,10 @@ pub(crate) fn run_init(cwd: &Path, _args: &[String]) -> Result<CliResult> {
 /// beneath them alike. `binary` on HEAD keeps a merge from ever writing conflict
 /// markers into the one pointer that can conflict.
 ///
-/// The notes and the attribution records take `-text` and nothing else. They are
-/// records like the rest, so a checkout must not rewrite their bytes either, but
-/// their diffs stay exactly as git renders any other file's, because reading
-/// them is what those files are for.
+/// The notes, the attribution records and the approved proposal refs take
+/// `-text` and nothing else. They are records like the rest, so a checkout must
+/// not rewrite their bytes either, but their diffs stay exactly as git renders
+/// any other file's, because reading them is what those files are for.
 fn scaffold_store_quiet(dir: &Path) -> Result<Option<Value>> {
     if crate::git::enclosing_repository(dir).is_none() {
         return Ok(None);
@@ -127,20 +263,21 @@ fn scaffold_store_quiet(dir: &Path) -> Result<Option<Value>> {
         "lines": GITATTRIBUTES_STORE_LINES,
         "path": GITATTRIBUTES_PATH,
         "userOwned": true,
-        "why": "an object's name is the hash of its exact bytes, so an eol-converting checkout would corrupt every one of them against its own name; marking the store never-text makes a clone safe on every platform, generated and undiffed keeps a pull request readable, binary on HEAD keeps a merge from writing conflict markers into the pointer, and the notes and attribution records take never-text alone because reading their diffs is what they are for",
+        "why": "an object's name is the hash of its exact bytes, so an eol-converting checkout would corrupt every one of them against its own name; marking the store never-text makes a clone safe on every platform, generated and undiffed keeps a pull request readable, binary on HEAD keeps a merge from writing conflict markers into the pointer, and the notes, attribution records and proposal refs take never-text alone because reading their diffs is what they are for",
         "written": !exists,
     })))
 }
 
 /// The file the store lines live in, and the lines themselves: one glob over the
-/// objects and the packs beneath them, the pointer beside them, and the two
-/// record sets a reader is meant to read.
+/// objects and the packs beneath them, the pointer beside them, and the record
+/// sets a reader is meant to read.
 const GITATTRIBUTES_PATH: &str = ".gitattributes";
 const GITATTRIBUTES_STORE_LINES: &[&str] = &[
     ".napl/store/objects/** -text -diff linguist-generated",
     ".napl/store/HEAD binary",
     ".napl/store/notes/** -text",
     ".napl/attribution/*.yaml -text",
+    ".napl/store/proposals/** -text",
 ];
 
 /// The file init writes when the workspace has none.
@@ -149,6 +286,7 @@ const GITATTRIBUTES_STORE_BODY: &str = "\
 .napl/store/HEAD binary
 .napl/store/notes/** -text
 .napl/attribution/*.yaml -text
+.napl/store/proposals/** -text
 ";
 
 /// The agent-teaching glue, written wrangler-style: only what is absent, never
@@ -202,8 +340,7 @@ const AGENTS_ENTRY_REFERENCE: &str = "Read napl-agents.md before working in this
 
 const CLAUDE_ENTRY: &str = "@napl-agents.md\n";
 
-const AGENTS_ENTRY: &str =
-    "Read napl-agents.md before working in this repository.\n";
+const AGENTS_ENTRY: &str = "Read napl-agents.md before working in this repository.\n";
 
 /// The working doctrine for an LLM session in a napl workspace.
 ///

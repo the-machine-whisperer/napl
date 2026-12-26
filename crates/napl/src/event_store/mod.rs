@@ -2,6 +2,7 @@ pub mod clock;
 pub mod crc;
 pub mod indexer;
 pub mod layout;
+pub mod links;
 pub mod normalize;
 pub mod reader;
 pub mod record;

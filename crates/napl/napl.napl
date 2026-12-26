@@ -180,6 +180,12 @@ flag, missing required flag or positional, malformed flag value. A
 usage error always restates the command's exact usage line, so the
 error itself teaches the grammar.
 
+After the arguments parse and before a command body runs, the dispatch
+loop asks the version pin of the installers module (`requires::guard`)
+about the command, which may refuse it outside `.napl/requires.json`.
+`napl status` adds its `pin` member only when the pin is not satisfied,
+so a workspace inside its pin prints the same bytes as one with none.
+
 The parser behind this contract is clap's builder API, constructed at
 dispatch from the CommandSpec registry, never derive macros and never
 per-command clap declarations: the registry stays the single source of

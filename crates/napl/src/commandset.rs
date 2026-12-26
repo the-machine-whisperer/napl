@@ -444,10 +444,17 @@ fn run_commit(cwd: &Path, args: &[String]) -> Result<CliResult> {
 fn run_status(cwd: &Path, args: &[String]) -> Result<CliResult> {
     let workspace = resolve_workspace(cwd, args)?;
     let target = positional(args, 1).unwrap_or_else(|_| "rust".to_string());
-    if let Some(module) = flag(args, "--module")? {
-        return ok(&module_plan(&workspace, &target, &module)?);
+    let mut report = match flag(args, "--module")? {
+        Some(module) => module_plan(&workspace, &target, &module)?,
+        None => status(&workspace, &target)?,
+    };
+    if let (Some(pin), Some(members)) = (
+        crate::requires::status_member(&workspace),
+        report.as_object_mut(),
+    ) {
+        members.insert("pin".to_string(), pin);
     }
-    ok(&status(&workspace, &target)?)
+    ok(&report)
 }
 
 fn run_log(cwd: &Path, args: &[String]) -> Result<CliResult> {

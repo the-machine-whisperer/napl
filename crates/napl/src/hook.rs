@@ -63,7 +63,7 @@ fn workspace_root(cwd: &Path) -> PathBuf {
     crate::workspace::find_workspace_root(cwd).unwrap_or_else(|| cwd.to_path_buf())
 }
 
-fn segments_for(cwd: &Path) -> std::result::Result<PathBuf, String> {
+pub(crate) fn segments_for(cwd: &Path) -> std::result::Result<PathBuf, String> {
     let home = layout::data_home(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"))
         .ok_or("neither XDG_DATA_HOME nor HOME names an absolute data home")?;
     let id = layout::workspace_id(&workspace_root(cwd));

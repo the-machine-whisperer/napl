@@ -116,7 +116,7 @@ pub const JSON_FLAG: &str = "--json";
 /// text; a pipe reads the canonical JSON registry byte for byte as it always
 /// has, so nothing that parses napl output ever sees prose. Both renderings are
 /// built from the one registry, so they can never disagree about a flag.
-fn wants_human(args: &[String]) -> bool {
+pub(crate) fn wants_human(args: &[String]) -> bool {
     if args.iter().any(|arg| arg == JSON_FLAG) {
         return false;
     }
@@ -297,6 +297,9 @@ fn dispatch(cwd: &Path, args: &[String]) -> Result<CliResult> {
             Err(problem) => return Ok(emit_usage(&problem)),
         }
     };
+    if let Some(answered) = crate::requires::guard(spec.name, cwd, &arguments) {
+        return Ok(answered);
+    }
     match (spec.run)(cwd, &arguments) {
         Err(err) if err.code == OutcomeCode::Usage => {
             Ok(emit_usage(&usage_json(Some(&spec), &err.detail, None, None)))
