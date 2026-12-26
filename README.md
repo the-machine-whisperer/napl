@@ -113,6 +113,7 @@ build registers exactly these:
 | `napl commit`      | install every staged record in wave order, or one named record, through the one guarded transaction |
 | `napl precommit`   | refuse a commit that changes the policy file without an approving decision                         |
 | `napl merge`       | three-way merge two snapshots, or repair `.napl/store/HEAD` after git stops on it                  |
+| `napl drift`       | report where the committed claims and the working tree came apart, as warnings                     |
 | `napl reanchor`    | move claims to their new lines by line fingerprint, with no git process                            |
 | `napl edit`        | replace exact text in a file and capture the change as a record                                    |
 | `napl write`       | write a file's full content from stdin and capture it as a record                                  |

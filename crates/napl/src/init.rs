@@ -3,7 +3,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::canon::canonical_bytes;
-use crate::cli::{CliResult, CommandSpec, FlagSpec, WORKSPACE_FLAG};
+use crate::cli::{flag, value, CliResult, CommandSpec, FlagSpec, WORKSPACE_FLAG};
 use crate::disk;
 use crate::error::Result;
 use crate::source::{MINIMAL_PROMPT, SOURCE_EXTENSION};
@@ -11,22 +11,26 @@ use crate::workspace::find_workspace_root;
 
 const WATCH_FLAGS: &[FlagSpec] = &[WORKSPACE_FLAG];
 
+const INIT_FLAGS: &[FlagSpec] = &[value(
+    "--seed",
+    "also write a starter anchored prompt covering this directory's existing code, claiming nothing yet",
+)];
+
 /// The command table the `commands` module contributes to the derived registry:
 /// `init` and `watch`. The query surface that used to live here belongs to the
 /// `query` module now.
 ///
-/// `init` declares an empty flag table. Like `git init`, the directory it runs
-/// in is the whole story: there is nothing to configure, so anything beyond the
-/// shared help flag is a usage error the dispatch loop refuses before `init`
-/// runs.
+/// `init` declares one flag, `--seed`. Like `git init`, the directory it runs
+/// in is the whole story: there is nothing to configure, so any other flag is a
+/// usage error the dispatch loop refuses before `init` runs.
 pub fn commands() -> &'static [CommandSpec] {
     &[
         CommandSpec {
             name: "init",
             example: "napl init",
             summary: "bootstrap a workspace in this directory, creating the records skeleton",
-            usage: "napl init",
-            flags: &[],
+            usage: "napl init [--seed <dir>]",
+            flags: INIT_FLAGS,
             passthrough: false,
             run: run_init,
         },
@@ -56,7 +60,10 @@ pub fn commands() -> &'static [CommandSpec] {
 /// payload also teaches the first mile through its `nextSteps` field, so the
 /// grammar arrives with the workspace instead of being discovered one validation
 /// error at a time.
-pub(crate) fn run_init(cwd: &Path, _args: &[String]) -> Result<CliResult> {
+pub(crate) fn run_init(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    if let Some(seed) = flag(args, "--seed")? {
+        return crate::kinds::run_seed(cwd, &seed, args);
+    }
     let dir = cwd.to_path_buf();
     if let Some(existing) = find_workspace_root(&dir) {
         return Ok(CliResult {
@@ -202,8 +209,7 @@ const AGENTS_ENTRY_REFERENCE: &str = "Read napl-agents.md before working in this
 
 const CLAUDE_ENTRY: &str = "@napl-agents.md\n";
 
-const AGENTS_ENTRY: &str =
-    "Read napl-agents.md before working in this repository.\n";
+const AGENTS_ENTRY: &str = "Read napl-agents.md before working in this repository.\n";
 
 /// The working doctrine for an LLM session in a napl workspace.
 ///

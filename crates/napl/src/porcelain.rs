@@ -14,8 +14,8 @@ use crate::compile::{
 use crate::cost::{cost_report, line_from_reported, CostLine};
 use crate::error::{error, OutcomeCode, Result};
 use crate::graph::{topological_levels, Graph};
-use crate::slice::receipt_requirements;
-use crate::lint::{lint, lint_json, LintInput, LintReport};
+use crate::kinds::ModuleKind;
+use crate::lint::{lint, lint_json, with_covers, Analysis, LintInput, LintReport};
 use crate::maintenance::{
     fsck, fsck_json, gc_json, plan_repair, plan_sweep, reachable_from_head, reachable_from_notes,
     restore_json, FileFact, RestorePlan,
@@ -24,12 +24,12 @@ use crate::objects::{
     event_transition, read_module_state, snapshot_event, snapshot_states, walk_events, ModuleState,
 };
 use crate::receipt::normalize_reported;
-use crate::store_view::{
-    flatten_tree, get_blob, get_json, get_object, has_object, ObjectSource,
-};
+use crate::slice::receipt_requirements;
+use crate::store_view::{flatten_tree, get_blob, get_json, get_object, has_object, ObjectSource};
 use crate::surface::surface_json;
 use crate::target::{
-    builtin_target, is_manifest_path, owned_globs, placement_root, projection_owned_paths, TargetDef,
+    builtin_target, is_manifest_path, owned_globs, placement_root, projection_owned_paths,
+    TargetDef,
 };
 use crate::textdiff::render_drift;
 use napl_store::store_hash::ObjectKind;
@@ -103,14 +103,26 @@ pub fn status(workspace: &Path, target: &str) -> Result<Value> {
             "surfaceHash": state.surface_hash,
         }));
     }
-    Ok(json!({
+    let (rows, waiting) = crate::kinds::status_rows(workspace, &store, &sources, &states)?;
+    modules.extend(rows);
+    let mut pending = pending;
+    pending.extend(waiting);
+    let mut report = json!({
         "contractVersion": crate::version::CONTRACT_VERSION,
         "head": head,
         "manifestDiagnostics": manifest_diagnostics(workspace, target, &sources),
         "modules": modules,
         "pending": pending,
         "target": target,
-    }))
+    });
+    let drift = crate::drift::report(workspace)?;
+    if drift["findings"]
+        .as_array()
+        .is_some_and(|findings| !findings.is_empty())
+    {
+        report["driftFindings"] = drift["findings"].clone();
+    }
+    Ok(report)
 }
 
 /// What status observes about a module's code side, so status judges both ends.
@@ -214,6 +226,9 @@ pub fn module_plan(workspace: &Path, target_name: &str, module: &str) -> Result<
             format!("module {module:?} has no prompt file in the workspace"),
         )
     })?;
+    if source.kind != ModuleKind::Generated {
+        return crate::kinds::plan(workspace, source);
+    }
     let graph = graph_for(&sources, target_name)?;
     let levels = topological_levels(&graph)?;
     let wave = *levels.get(module).ok_or_else(|| {
@@ -404,7 +419,9 @@ fn working_tree_projection(
         if !has_object(store, &state.output_tree) {
             continue;
         }
-        let owned: Vec<String> = flatten_tree(store, &state.output_tree)?.into_keys().collect();
+        let owned: Vec<String> = flatten_tree(store, &state.output_tree)?
+            .into_keys()
+            .collect();
         if !owned
             .iter()
             .any(|path| crate::paths::is_under(path, &src_root))
@@ -460,7 +477,8 @@ fn working_owned_files(
             }
         }
     }
-    for path in crate::staging::unclaimed_working_paths(workspace, store, target, module, sources)? {
+    for path in crate::staging::unclaimed_working_paths(workspace, store, target, module, sources)?
+    {
         if let Ok(bytes) = std::fs::read(workspace.join(&path)) {
             out.insert(path, bytes);
         }
@@ -481,7 +499,11 @@ fn manifest_diagnostics(
         return Vec::new();
     };
     let members = workspace_members(workspace, &target);
-    let mut roots: Vec<String> = sources.iter().map(placement_root).collect();
+    let mut roots: Vec<String> = sources
+        .iter()
+        .filter(|source| source.kind == ModuleKind::Generated)
+        .map(placement_root)
+        .collect();
     roots.sort();
     roots.dedup();
     let mut out: Vec<Value> = Vec::new();
@@ -505,7 +527,9 @@ fn manifest_diagnostics(
                 &root,
                 &crate::paths::join_root(&root, &target.manifest_file),
                 "crate-directory-missing-manifest",
-                &format!("the crate directory {root:?} receives placed modules but has no manifest"),
+                &format!(
+                    "the crate directory {root:?} receives placed modules but has no manifest"
+                ),
             ));
         }
     }
@@ -518,12 +542,7 @@ fn manifest_diagnostics(
 /// diagnostic that only alluded to "the manifest" would leave the reader hunting
 /// for the file they are the only one allowed to edit. Every diagnostic therefore
 /// carries the exact workspace-relative path and says plainly whose file it is.
-fn manifest_diagnostic(
-    crate_root: &str,
-    manifest: &str,
-    observation: &str,
-    detail: &str,
-) -> Value {
+fn manifest_diagnostic(crate_root: &str, manifest: &str, observation: &str, detail: &str) -> Value {
     json!({
         "crate": crate_root,
         "detail": detail,
@@ -834,6 +853,9 @@ pub fn blame_path(workspace: &Path, path: &str) -> Result<Value> {
         ));
     };
     if !committed_manifest_all_targets(&store)?.contains(path) {
+        if let Some(covered) = crate::kinds::blame(workspace, &store, path)? {
+            return Ok(covered);
+        }
         return Ok(untracked_json(
             path,
             "no committed module owns this path, so there is no committed baseline to trace it through",
@@ -850,7 +872,9 @@ pub fn blame_path(workspace: &Path, path: &str) -> Result<Value> {
         if !touched {
             continue;
         }
-        let Some(state_hash) = transition["newState"].as_str().filter(|hash| !hash.is_empty())
+        let Some(state_hash) = transition["newState"]
+            .as_str()
+            .filter(|hash| !hash.is_empty())
         else {
             continue;
         };
@@ -884,7 +908,10 @@ pub fn blame_path(workspace: &Path, path: &str) -> Result<Value> {
                     "the working tree of {path:?} differs from the committed output; this ancestry is over the committed bytes only, and the uncommitted change lives in `napl diff`"
                 )),
             );
-            object.insert("driftInspect".to_string(), Value::String("napl diff".to_string()));
+            object.insert(
+                "driftInspect".to_string(),
+                Value::String("napl diff".to_string()),
+            );
         }
     }
     Ok(value)
@@ -990,6 +1017,14 @@ pub fn lint_workspace(workspace: &Path, target: &str) -> Result<(Graph, LintRepo
             surface_names,
         },
     );
+    let mut report = with_covers(report, crate::kinds::covers_findings(workspace, &sources)?);
+    let describes_only = graph.is_empty()
+        && sources
+            .iter()
+            .any(|source| source.kind != ModuleKind::Generated);
+    if describes_only {
+        report.unreachable_analysis = Analysis::Performed;
+    }
     let value = lint_json(&report);
     Ok((graph, report, value))
 }
@@ -1089,8 +1124,8 @@ pub fn gc(workspace: &Path, apply: bool) -> Result<Value> {
         .into_iter()
         .map(|record| record.relative)
         .collect();
-    let schedule = napl_store::store_pack::schedule()
-        .map_err(|detail| error(OutcomeCode::Usage, detail))?;
+    let schedule =
+        napl_store::store_pack::schedule().map_err(|detail| error(OutcomeCode::Usage, detail))?;
     let packs = if apply {
         let guard = disk::take_stealable_lock(&store, disk::OBJECTS_LOCK)?;
         let done = disk::sweep_staging(&store)
@@ -1438,7 +1473,10 @@ pub fn committed_manifest(store: &Store, target: &str) -> Result<BTreeMap<String
 /// Whether a token is shaped like a store object name at all: the lowercase hex
 /// of a SHA-256, and nothing else. A workspace path fails on the first separator.
 fn is_object_name(given: &str) -> bool {
-    given.len() == 64 && given.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    given.len() == 64
+        && given
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Every path any committed module owns, across every target: the set that

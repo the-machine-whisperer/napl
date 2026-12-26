@@ -3,6 +3,7 @@ use std::fs;
 use std::io::Read as _;
 use std::path::{Component, Path};
 
+use napl_store::store_linemap::align::Alignment;
 use napl_store::store_linemap::anchor::{reanchor, Answer, Claim, Spot};
 use napl_store::store_linemap::fingerprint::{LineMap, Syntax};
 use napl_store::store_linemap::object;
@@ -202,6 +203,177 @@ fn answer_linemap(request: &Value) -> std::result::Result<Value, String> {
         }));
     }
     Ok(json!({"maps": maps}))
+}
+
+/// One claim to follow. No lines means the claim takes the whole file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tracked {
+    pub path: String,
+    pub lines: Option<(u32, u32)>,
+}
+
+/// What changed in one file since its baseline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Moved {
+    /// The baseline holds no such file, so the whole of it is new.
+    New,
+    /// Runs of changed lines, 1-based and inclusive, that no live claim covers.
+    /// Empty when claims cover every changed line.
+    Lines(Vec<(u32, u32)>),
+    /// The baseline holds the file and the working tree does not.
+    Gone,
+}
+
+/// Where every claim stands now and what changed around them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Followed {
+    /// One entry per tracked claim, in order; `None` is a claim no fingerprint
+    /// carried.
+    pub placed: Vec<Option<Tracked>>,
+    /// Every file whose bytes differ from the baseline, by path.
+    pub moved: BTreeMap<String, Moved>,
+}
+
+/// Follow claims from a recorded baseline to the working bytes, in process.
+///
+/// `recorded` names each baseline file's content hash and `load` reads the line
+/// map kept for it, which is asked for only when the file changed. A file whose
+/// hash still matches keeps its claims where they are.
+pub fn follow(
+    recorded: &BTreeMap<String, String>,
+    load: &dyn Fn(&str) -> Result<LineMap>,
+    current: &BTreeMap<String, Vec<u8>>,
+    claims: &[Tracked],
+) -> Result<Followed> {
+    let mut same: BTreeSet<&String> = BTreeSet::new();
+    let mut before: BTreeMap<String, LineMap> = BTreeMap::new();
+    let mut after: BTreeMap<String, LineMap> = BTreeMap::new();
+    let mut moved: BTreeMap<String, Moved> = BTreeMap::new();
+    let map_now = |path: &str, bytes: &[u8]| LineMap::from_bytes(bytes, Syntax::of_path(path));
+    for (path, hash) in recorded {
+        match current.get(path) {
+            Some(bytes) if &file_hash_hex(bytes) == hash => {
+                same.insert(path);
+            }
+            Some(bytes) => {
+                before.insert(path.clone(), load(path)?);
+                after.insert(path.clone(), map_now(path, bytes));
+            }
+            None => {
+                moved.insert(path.clone(), Moved::Gone);
+                if claims.iter().any(|claim| &claim.path == path) {
+                    before.insert(path.clone(), load(path)?);
+                }
+            }
+        }
+    }
+    let follows_a_rename = moved.keys().any(|path| before.contains_key(path));
+    for (path, bytes) in current {
+        if !recorded.contains_key(path) {
+            moved.insert(path.clone(), Moved::New);
+            if follows_a_rename {
+                after.insert(path.clone(), map_now(path, bytes));
+            }
+        }
+    }
+
+    let asked: Vec<Claim> = claims
+        .iter()
+        .enumerate()
+        .filter_map(|(index, claim)| {
+            let length = before.get(&claim.path)?.len();
+            let (start, end) = claim
+                .lines
+                .map_or((1, length), |(start, end)| (start as usize, end as usize));
+            Some(Claim {
+                id: index.to_string(),
+                file: claim.path.clone(),
+                start,
+                end,
+            })
+        })
+        .collect();
+    let names: BTreeSet<String> = recorded.keys().cloned().collect();
+    let answer = reanchor(&before, &after, &names, &asked, false);
+    let spots: BTreeMap<String, Option<Spot>> = answer
+        .placements
+        .into_iter()
+        .map(|placement| (placement.id, placement.spot))
+        .collect();
+
+    let mut renamed: BTreeMap<String, String> = BTreeMap::new();
+    let placed: Vec<Option<Tracked>> = claims
+        .iter()
+        .enumerate()
+        .map(|(index, claim)| {
+            if same.contains(&claim.path) {
+                return Some(claim.clone());
+            }
+            let spot = spots.get(&index.to_string()).cloned().flatten();
+            if claim.lines.is_none() && after.contains_key(&claim.path) {
+                return Some(claim.clone());
+            }
+            let spot = spot?;
+            if spot.file != claim.path {
+                renamed.insert(spot.file.clone(), claim.path.clone());
+            }
+            Some(Tracked {
+                path: spot.file,
+                lines: claim.lines.map(|_| (spot.start as u32, spot.end as u32)),
+            })
+        })
+        .collect();
+
+    for (path, now) in &after {
+        let source = if recorded.contains_key(path) {
+            path
+        } else if let Some(source) = renamed.get(path) {
+            source
+        } else {
+            continue;
+        };
+        let runs = uncovered_runs(&Alignment::between(&before[source], now), path, &placed);
+        moved.insert(path.clone(), Moved::Lines(runs));
+    }
+    Ok(Followed { placed, moved })
+}
+
+/// The runs of changed new lines no placed claim on this path covers.
+fn uncovered_runs(
+    alignment: &Alignment,
+    path: &str,
+    placed: &[Option<Tracked>],
+) -> Vec<(u32, u32)> {
+    let covering: Vec<&Tracked> = placed
+        .iter()
+        .flatten()
+        .filter(|claim| claim.path == path)
+        .collect();
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    for (index, changed) in alignment.new_changed.iter().enumerate() {
+        let line = index as u32 + 1;
+        let covered = covering.iter().any(|claim| {
+            claim
+                .lines
+                .is_none_or(|(start, end)| start <= line && line <= end)
+        });
+        if !*changed || covered {
+            continue;
+        }
+        match runs.last_mut() {
+            Some(run) if run.1 + 1 == line => run.1 = line,
+            _ => runs.push((line, line)),
+        }
+    }
+    runs
+}
+
+/// The content hash a line map is keyed by, in lowercase hex.
+pub fn file_hash_hex(bytes: &[u8]) -> String {
+    object::file_hash(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 #[cfg(test)]

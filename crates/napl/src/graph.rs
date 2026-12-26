@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::{error, OutcomeCode, Result};
+use crate::kinds::ModuleKind;
 use crate::source::SourceModule;
 use crate::target::TargetDef;
 
@@ -31,14 +32,32 @@ pub fn index_sources(sources: &[SourceModule]) -> Result<BTreeMap<String, Source
 }
 
 /// Build the target-restricted dependency graph.
+///
+/// An anchored or a spec module declares no target, so it is in no graph, and a
+/// generated module that depends on one is told why.
 pub fn build_graph(sources: &[SourceModule], target: &TargetDef) -> Result<Graph> {
     let indexed = index_sources(sources)?;
+    let described: BTreeMap<String, ModuleKind> = indexed
+        .iter()
+        .filter(|(_, source)| source.kind != ModuleKind::Generated)
+        .map(|(module, source)| (module.clone(), source.kind))
+        .collect();
     let graph: Graph = indexed
         .into_iter()
         .filter(|(_, source)| source.targets.iter().any(|t| t == &target.name))
         .collect();
     for source in graph.values() {
         for dep in &source.deps {
+            if let Some(kind) = described.get(dep) {
+                return Err(error(
+                    OutcomeCode::MappingIntegrity,
+                    format!(
+                        "module {:?} depends on {dep:?}, which is a module of `kind: {}` and has no generated surface to depend on",
+                        source.module,
+                        kind.as_str()
+                    ),
+                ));
+            }
             if !graph.contains_key(dep) {
                 return Err(error(
                     OutcomeCode::MappingIntegrity,
@@ -60,7 +79,12 @@ pub fn topological_levels(graph: &Graph) -> Result<BTreeMap<String, usize>> {
     while !remaining.is_empty() {
         let ready: Vec<String> = remaining
             .iter()
-            .filter(|module| graph[*module].deps.iter().all(|dep| levels.contains_key(dep)))
+            .filter(|module| {
+                graph[*module]
+                    .deps
+                    .iter()
+                    .all(|dep| levels.contains_key(dep))
+            })
             .cloned()
             .collect();
         if ready.is_empty() {
@@ -138,9 +162,7 @@ pub fn changed_frontier(
     let mut frontier: BTreeSet<String> = graph
         .keys()
         .filter(|module| {
-            committed_input_keys
-                .get(*module)
-                .and_then(Option::as_deref)
+            committed_input_keys.get(*module).and_then(Option::as_deref)
                 != Some(input_keys[*module].as_str())
         })
         .cloned()

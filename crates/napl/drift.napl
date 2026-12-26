@@ -1,0 +1,87 @@
+---
+module: drift
+deps: [napl, kinds, reanchor, store_diff]
+targets: [rust]
+---
+:::docs
+# Seeing what moved
+
+`napl drift` reports where the committed claims and the working tree have come
+apart: a claimed line that is gone, a sentence no code answers to, changed code no
+sentence mentions, a requirement that changed under you.
+
+In a pull request, keep only what the branch touched:
+
+```sh
+git diff --unified=0 main...HEAD | napl drift --hunks -
+```
+
+A finding is a warning. It never says which side is wrong, because only you know.
+:::
+
+# drift: the deterministic drift levels
+
+This module owns `src/drift.rs`. It implements levels D0 and D1 of C-09. Nothing
+here is stored: every finding is derived from the committed state and the working
+tree when it is asked for, so it appears and heals without a transition. It calls
+no model, spawns no process and runs no git.
+
+## The report
+
+`report(workspace)` returns `{head, findings}` (I-08), and `napl drift` prints it.
+A finding is `{id, level, type, module}` with `sentence`, `path` and `lines` where
+they apply. The `id` is 16 hex digits of the finding's own content, so the same
+finding keeps its id across runs. Findings are ordered by module, then type, path
+and lines. A workspace with no head has no findings. `napl status` carries the
+same findings as `driftFindings`, omitted when there are none.
+
+| level | type | an anchored module | a generated module |
+|---|---|---|---|
+| d0 | `byte` | a covered file is not the one the last landing saw, or is gone | an owned file differs from its committed bytes |
+| d1 | `stale-ref` | a claim's sentence stands and no fingerprint carried its lines | a recorded range no fingerprint carried from the committed bytes |
+| d1 | `orphan-sentence` | a sentence with no live claim | never |
+| d1 | `uncovered-change` | changed lines no live claim covers, one finding per run | a file the last transition changed that no changed prompt block owns, from `store_diff`'s unowned list |
+| d1 | `satisfies-stale` | a satisfied section is not the one this module landed against | the same |
+
+The baseline is the module's last landing, never a branch point. A covered file
+the landing did not record is one `uncovered-change` with no lines, unless a claim
+followed a rename into it. The line comparison is the line-map alignment of the
+`reanchor` module.
+
+`satisfies-stale` compares the hash of the spec section on disk, its heading and
+everything under it, with the hash the module last landed against. An anchored or
+spec state records that hash. A generated state records none, so its baseline is
+the spec prompt history had committed when the module last landed, and a generated
+module landed before its spec reads stale until it lands again. A section that no
+longer resolves is stale. The finding's `sentence` is the `module#anchor`
+reference.
+
+A generated reference a capture verb recorded with content hashes is judged by
+`napl status` as a stale reference and is not repeated here.
+
+## Narrowing
+
+`--module <m>` keeps one module's findings. `--hunks -` reads `git diff
+--unified=0` on standard input and cuts each `uncovered-change` to the lines its
+hunks added or changed, dropping it when they touched none. A finding with no lines
+stays when the diff names its file. Every other finding is untouched. Paths in the
+diff are read from the repository root, so a workspace below it matches. The exit
+code is 0 whatever was found.
+
+::: test
+name: an edited claim is stale and the changed lines no claim covers are reported
+given: { claim_lines: [9, 9], edits: [9, 14], file_added: "app/new.py" }
+expect: { stale_ref_lines: [9, 9], uncovered: ["app/new.py", "9-9", "14-14"] }
+:::
+
+::: test
+name: hunks on stdin keep only the uncovered changes inside them
+given: { uncovered_lines: [9, 14], hunk: "@@ -14 +14 @@" }
+expect: { uncovered_lines: [14], stale_refs_kept: true }
+:::
+
+::: test
+name: a spec section edit makes its satisfiers stale until they land again
+given: { satisfiers: [anchored, generated], edits: [another_section, satisfied_section], then: [land_spec, land_satisfiers] }
+expect: { after_other_section: 0, after_satisfied_section: 2, after_landing: 0 }
+:::

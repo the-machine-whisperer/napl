@@ -51,11 +51,13 @@ inside receipts, recorded surfaces, and the committed prompt bytes. Top
 level: `docVersion`, `head` (the snapshot hash), `modules`, `history`,
 `state`.
 
-Each module carries `name`, `promptPath`, `deps`, `targets`,
+Each module carries `name`, `kind`, `promptPath`, `deps`, `targets`,
 `surfaceHash`, `pending`, `attribution` (an object whose `status` is
 `fresh`, `stale`, or `absent`), `sections`, `frontmatterCases` (cases
-declared in frontmatter `tests:`, which have no body position), and
-`files` (owned output paths), and `outline` — the prompt body's
+declared in frontmatter `tests:`, which have no body position),
+`covers` on an anchored module, `satisfies` where declared, and
+`files` (owned output paths, or the covered paths of an anchored
+module's last landing), and `outline`: the prompt body's
 headings in order, each `{text, level, line}` with the line
 body-normalized and 1-based, so "which body line is this heading on"
 is a query, never a raw file read. Sections are the module's attribution

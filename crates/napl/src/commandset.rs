@@ -6,9 +6,9 @@ use serde_json::{json, Value};
 use crate::authoring::apply_fix;
 use crate::canon::canonical_bytes;
 use crate::cli::{
-    clap_root, emit_prerequisite, flag, has_switch, ok, positional, positionals_from, repeated_flag,
-    require_flag, resolve_workspace, switch, usage, value, CliResult, CommandSpec, FlagSpec,
-    USAGE_EXIT_CODE, WORKSPACE_FLAG,
+    clap_root, emit_prerequisite, flag, has_switch, ok, positional, positionals_from,
+    repeated_flag, require_flag, resolve_workspace, switch, usage, value, CliResult, CommandSpec,
+    FlagSpec, USAGE_EXIT_CODE, WORKSPACE_FLAG,
 };
 use crate::commit::recover;
 use crate::disk;
@@ -26,7 +26,7 @@ const WORKSPACE_ONLY: &[FlagSpec] = &[WORKSPACE_FLAG];
 const ADD_FLAGS: &[FlagSpec] = &[
     value(
         "--attribution",
-        "path to a map affirming the claims the transport listed; entries may spell an endpoint `whole`",
+        "path to a map affirming the claims the transport listed; entries may spell an endpoint `whole`. An anchored module takes a JSON array of claims {sentence, path, lines} instead",
     ),
     switch(
         "--check",
@@ -60,19 +60,22 @@ const LOG_FLAGS: &[FlagSpec] = &[
     WORKSPACE_FLAG,
 ];
 
-const MODULE_FLAGS: &[FlagSpec] = &[
-    value("--module", "the module to read"),
-    WORKSPACE_FLAG,
-];
+const MODULE_FLAGS: &[FlagSpec] = &[value("--module", "the module to read"), WORKSPACE_FLAG];
 
 const LINT_FLAGS: &[FlagSpec] = &[
-    switch("--fix", "apply the auto-fixable findings through the guarded commit path"),
+    switch(
+        "--fix",
+        "apply the auto-fixable findings through the guarded commit path",
+    ),
     WORKSPACE_FLAG,
 ];
 
 const COST_FLAGS: &[FlagSpec] = &[
     value("--file", "an extra receipt file to price, repeatable"),
-    value("--session", "price one session's calls from the log, repeatable"),
+    value(
+        "--session",
+        "price one session's calls from the log, repeatable",
+    ),
     WORKSPACE_FLAG,
 ];
 
@@ -88,12 +91,18 @@ const NOTES_FLAGS: &[FlagSpec] = &[
 ];
 
 const MV_FLAGS: &[FlagSpec] = &[
-    value("--target", "the target the module is placed for, default rust"),
+    value(
+        "--target",
+        "the target the module is placed for, default rust",
+    ),
     WORKSPACE_FLAG,
 ];
 
 const REMOVE_FLAGS: &[FlagSpec] = &[
-    value("--target", "the target the module's tenancy is ended for, default rust"),
+    value(
+        "--target",
+        "the target the module's tenancy is ended for, default rust",
+    ),
     WORKSPACE_FLAG,
 ];
 
@@ -142,7 +151,7 @@ pub fn commands() -> &'static [CommandSpec] {
         CommandSpec {
             name: "blame",
             example: "napl blame crates/leaf/src/greet.rs",
-            summary: "trace a generated file's lines back through the transitions that wrote them",
+            summary: "trace a generated file's lines back through the transitions that wrote them, or a covered file's lines back to the sentences that claim them",
             usage: "napl blame <path>",
             flags: WORKSPACE_ONLY,
             passthrough: false,
@@ -569,11 +578,24 @@ fn run_lint(cwd: &Path, args: &[String]) -> Result<CliResult> {
         object.insert("sourceSyntax".to_string(), source_scan.clone());
         object.insert(
             "scopes".to_string(),
-            json!([crate::lint::GRAPH_SCOPE, crate::surface::SOURCE_SYNTAX_SCOPE]),
+            json!([
+                crate::lint::GRAPH_SCOPE,
+                crate::surface::SOURCE_SYNTAX_SCOPE
+            ]),
         );
     }
     if report.unreachable_analysis == Analysis::Refused {
-        let bytes = canonical_bytes(&refusal_json(source_scan));
+        let mut refusal = refusal_json(source_scan);
+        let covers: Vec<Value> = report
+            .findings
+            .iter()
+            .filter(|finding| crate::lint::is_covers_warning(finding))
+            .map(crate::lint::finding_json)
+            .collect();
+        if !covers.is_empty() {
+            refusal["coversWarnings"] = Value::Array(covers);
+        }
+        let bytes = canonical_bytes(&refusal);
         let stderr = std::io::stderr();
         let mut lock = stderr.lock();
         let _ = lock.write_all(&bytes);

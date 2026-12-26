@@ -37,7 +37,8 @@ fn run(cwd: &Path, args: &[&str]) -> (i32, String, String) {
 }
 
 fn json(text: &str) -> Value {
-    serde_json::from_str(text).unwrap_or_else(|e| panic!("expected canonical JSON, got {text:?}: {e}"))
+    serde_json::from_str(text)
+        .unwrap_or_else(|e| panic!("expected canonical JSON, got {text:?}: {e}"))
 }
 
 /// Every entry the directory holds, recursively, as sorted relative paths, so a
@@ -55,7 +56,11 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<String>) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        let rel = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+        let rel = path
+            .strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
         out.push(rel);
         if path.is_dir() {
             collect(root, &path, out);
@@ -127,13 +132,15 @@ fn init_help_prints_usage_and_creates_nothing() {
     assert_eq!(code, 0, "{err}");
     let payload = json(&out);
     assert_eq!(payload["command"], "init");
-    assert_eq!(payload["usage"], "napl init");
+    assert_eq!(payload["usage"], "napl init [--seed <dir>]");
     assert!(payload["summary"].as_str().unwrap().len() > 10);
+    let flags = payload["flags"].as_array().unwrap();
     assert_eq!(
-        payload["flags"].as_array().unwrap().len(),
-        0,
-        "init accepts no flags beyond the shared help flag"
+        flags.len(),
+        1,
+        "init accepts one flag beyond the shared help flag"
     );
+    assert_eq!(flags[0]["name"], "--seed");
     assert_eq!(footprint(&dir), before, "init --help created nothing");
     assert!(!dir.join(".napl").exists(), "no records directory appeared");
 }
@@ -204,12 +211,46 @@ fn help_lists_every_command_and_per_command_help_states_exact_usage() {
         .map(|entry| entry["name"].as_str().unwrap().to_string())
         .collect();
     for expected in [
-        "add", "blame", "cat-file", "check", "commit", "completions", "cost", "diff",
-        "edit", "fsck", "gc", "hook", "init", "lint", "log", "lsp", "mcp", "merge", "mv", "notes", "p",
-        "precommit", "prompt", "q", "reanchor", "recover", "restore", "review", "show", "spec-sync", "status",
-        "surface", "watch", "write",
+        "add",
+        "blame",
+        "cat-file",
+        "check",
+        "commit",
+        "completions",
+        "cost",
+        "diff",
+        "drift",
+        "edit",
+        "fsck",
+        "gc",
+        "hook",
+        "init",
+        "lint",
+        "log",
+        "lsp",
+        "mcp",
+        "merge",
+        "mv",
+        "notes",
+        "p",
+        "precommit",
+        "prompt",
+        "q",
+        "reanchor",
+        "recover",
+        "restore",
+        "review",
+        "show",
+        "spec-sync",
+        "status",
+        "surface",
+        "watch",
+        "write",
     ] {
-        assert!(names.contains(&expected.to_string()), "help lists {expected}");
+        assert!(
+            names.contains(&expected.to_string()),
+            "help lists {expected}"
+        );
     }
     assert!(
         !default_features_include(include_str!("../Cargo.toml"), "agent"),
@@ -233,7 +274,10 @@ fn help_lists_every_command_and_per_command_help_states_exact_usage() {
     assert_eq!(code, 0, "{err}");
     let add = json(&out);
     assert_eq!(add["command"], "add");
-    assert!(add["usage"].as_str().unwrap().contains("napl add <candidate-dir>"));
+    assert!(add["usage"]
+        .as_str()
+        .unwrap()
+        .contains("napl add <candidate-dir>"));
     let flags: Vec<&str> = add["flags"]
         .as_array()
         .unwrap()
@@ -304,7 +348,7 @@ fn an_unknown_flag_with_no_near_neighbour_suggests_nothing() {
     assert_eq!(payload["suggestion"], Value::Null);
 }
 
-/// `init` declares no flags, so even the flag every other command takes is a
+/// `init` declares only `--seed`, so even the flag every other command takes is a
 /// usage error for it. Like `git init`, the directory is the whole story.
 #[test]
 fn init_refuses_a_flag_it_does_not_declare() {
@@ -313,7 +357,10 @@ fn init_refuses_a_flag_it_does_not_declare() {
     assert_eq!(code, 2);
     assert!(out.is_empty());
     assert_eq!(json(&err)["unknown"], "--workspace");
-    assert!(!dir.join(".napl").exists(), "the refusal initialized nothing");
+    assert!(
+        !dir.join(".napl").exists(),
+        "the refusal initialized nothing"
+    );
 }
 
 /// An unknown command is the same class of failure and the same exit code.
@@ -364,7 +411,10 @@ fn a_build_with_the_agent_feature_answers_agent_help_before_forwarding() {
     assert_eq!(code, 0, "{err}");
     let payload = json(&out);
     assert_eq!(payload["command"], "agent");
-    assert!(payload["usage"].as_str().unwrap().contains("forwarded verbatim"));
+    assert!(payload["usage"]
+        .as_str()
+        .unwrap()
+        .contains("forwarded verbatim"));
     assert_eq!(footprint(&dir), before, "agent --help changed nothing");
 }
 
@@ -554,7 +604,11 @@ fn the_equals_spelling_holds_for_every_declared_value_flag() {
     let (a_code, a, _) = run(&ws, &["q", ".head", "--workspace", ws.to_str().unwrap()]);
     let (b_code, b, _) = run(
         &ws,
-        &["q", ".head", &format!("--workspace={}", ws.to_str().unwrap())],
+        &[
+            "q",
+            ".head",
+            &format!("--workspace={}", ws.to_str().unwrap()),
+        ],
     );
     assert_eq!((a_code, b_code), (0, 0));
     assert_eq!(a, b);
@@ -599,9 +653,15 @@ fn completions_refuses_an_unknown_shell_as_a_usage_error() {
     assert_eq!(payload["command"], "completions");
     assert_eq!(payload["usage"], "napl completions <shell>");
     let detail = payload["detail"].as_str().unwrap();
-    assert!(detail.contains("tcsh"), "the refusal names what was given: {detail}");
+    assert!(
+        detail.contains("tcsh"),
+        "the refusal names what was given: {detail}"
+    );
     for shell in ["bash", "zsh", "fish"] {
-        assert!(detail.contains(shell), "the refusal names {shell}: {detail}");
+        assert!(
+            detail.contains(shell),
+            "the refusal names {shell}: {detail}"
+        );
     }
     assert_eq!(footprint(&ws), before, "the refusal wrote nothing");
 }
@@ -624,8 +684,14 @@ fn write_with_empty_stdin_refuses_naming_the_empty_flag_and_changes_no_bytes() {
     assert_eq!(payload["outcome"], "usage");
     assert_eq!(payload["command"], "write");
     let detail = payload["detail"].as_str().unwrap();
-    assert!(detail.contains("--empty"), "the refusal names the flag: {detail}");
-    assert!(detail.contains("stdin"), "the refusal names stdin: {detail}");
+    assert!(
+        detail.contains("--empty"),
+        "the refusal names the flag: {detail}"
+    );
+    assert!(
+        detail.contains("stdin"),
+        "the refusal names stdin: {detail}"
+    );
     assert!(
         payload["usage"].as_str().unwrap().contains("stdin"),
         "the usage line says the content comes from stdin: {payload}"
@@ -667,9 +733,15 @@ fn the_init_payload_carries_a_minimal_prompt_that_round_trips_through_check() {
     let steps = &payload["nextSteps"];
 
     let prompt = steps["minimalPrompt"].as_str().expect("a minimal prompt");
-    assert!(prompt.starts_with("---\n"), "it opens with a fence: {prompt:?}");
+    assert!(
+        prompt.starts_with("---\n"),
+        "it opens with a fence: {prompt:?}"
+    );
     for key in ["module:", "deps:", "targets:"] {
-        assert!(prompt.contains(key), "the prompt declares {key}: {prompt:?}");
+        assert!(
+            prompt.contains(key),
+            "the prompt declares {key}: {prompt:?}"
+        );
     }
     assert_eq!(steps["promptExtension"], ".napl");
     assert!(
@@ -718,7 +790,12 @@ fn the_missing_fence_finding_embeds_a_prompt_that_itself_passes_check() {
     let findings = json(&out)["findings"].as_array().unwrap().clone();
     let fence = findings
         .iter()
-        .find(|finding| finding["detail"].as_str().unwrap().contains("opening frontmatter fence"))
+        .find(|finding| {
+            finding["detail"]
+                .as_str()
+                .unwrap()
+                .contains("opening frontmatter fence")
+        })
         .expect("the missing-fence finding");
     let example = fence["example"].as_str().expect("an inline example prompt");
 
@@ -994,7 +1071,10 @@ fn the_first_bad_ref_payload_answers_with_the_whole_contract() {
     assert_ne!(code, 0, "a bare string is not a reference: {out}");
     let payload = json(&out);
     let contract = &payload["refContract"];
-    assert!(contract.is_object(), "the refusal carries the contract: {payload}");
+    assert!(
+        contract.is_object(),
+        "the refusal carries the contract: {payload}"
+    );
 
     let fields: Vec<String> = contract["fields"]
         .as_array()
@@ -1002,8 +1082,18 @@ fn the_first_bad_ref_payload_answers_with_the_whole_contract() {
         .iter()
         .map(|field| field["name"].as_str().unwrap().to_string())
         .collect();
-    for expected in ["direction", "file", "lines", "module", "note", "promptLines"] {
-        assert!(fields.contains(&expected.to_string()), "{expected} missing: {fields:?}");
+    for expected in [
+        "direction",
+        "file",
+        "lines",
+        "module",
+        "note",
+        "promptLines",
+    ] {
+        assert!(
+            fields.contains(&expected.to_string()),
+            "{expected} missing: {fields:?}"
+        );
     }
     let directions: Vec<String> = contract["directions"]
         .as_array()
@@ -1015,7 +1105,10 @@ fn the_first_bad_ref_payload_answers_with_the_whole_contract() {
 
     let example = &contract["example"];
     for expected in ["direction", "file", "lines", "module", "promptLines"] {
-        assert!(!example[expected].is_null(), "the example is complete: {example}");
+        assert!(
+            !example[expected].is_null(),
+            "the example is complete: {example}"
+        );
     }
 
     assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
@@ -1052,7 +1145,10 @@ fn status_module_answers_live_state_and_the_derived_projection() {
     assert_eq!(projection["path"], "crates/base/src/lib.rs");
     let content = projection["content"].as_str().expect("exact content");
     assert!(content.contains("pub mod api;"), "{content}");
-    assert_eq!(content, std::fs::read_to_string(ws.join("crates/base/src/lib.rs")).unwrap());
+    assert_eq!(
+        content,
+        std::fs::read_to_string(ws.join("crates/base/src/lib.rs")).unwrap()
+    );
 
     write(
         &ws.join("crates/base/src/api.rs"),
@@ -1091,17 +1187,31 @@ fn log_counts_attached_notes_and_show_lists_them_inline() {
 
     let (code, out, err) = run(
         &ws,
-        &["notes", "add", "--to", &transition, "--note", "reviewed by hand"],
+        &[
+            "notes",
+            "add",
+            "--to",
+            &transition,
+            "--note",
+            "reviewed by hand",
+        ],
     );
     assert_eq!(code, 0, "{err}{out}");
 
     let (code, out, err) = run(&ws, &["log"]);
     assert_eq!(code, 0, "{err}");
-    assert_eq!(json(&out)["entries"][0]["noteCount"], Value::from(1), "{out}");
+    assert_eq!(
+        json(&out)["entries"][0]["noteCount"],
+        Value::from(1),
+        "{out}"
+    );
 
     let (code, out, err) = run(&ws, &["show", &transition]);
     assert_eq!(code, 0, "{err}");
-    let notes = json(&out)["notes"].as_array().cloned().expect("show lists notes");
+    let notes = json(&out)["notes"]
+        .as_array()
+        .cloned()
+        .expect("show lists notes");
     assert_eq!(notes.len(), 1, "{out}");
     assert_eq!(notes[0]["note"], "reviewed by hand");
     assert!(
@@ -1117,7 +1227,10 @@ fn log_counts_attached_notes_and_show_lists_them_inline() {
 fn check_reports_a_module_name_the_grammar_forbids() {
     let (_scratch, dir) = empty_dir("check-grammar");
     let prompt = dir.join("broken.napl");
-    write(&prompt, "---\nmodule: [\ndeps: []\ntargets: [rust]\n---\n# broken\n\nProse.\n");
+    write(
+        &prompt,
+        "---\nmodule: [\ndeps: []\ntargets: [rust]\n---\n# broken\n\nProse.\n",
+    );
 
     let (code, out, err) = run(&dir, &["check", "broken.napl"]);
     assert_eq!(code, 1, "findings exist: {err}{out}");
@@ -1129,7 +1242,10 @@ fn check_reports_a_module_name_the_grammar_forbids() {
     assert_eq!(grammar.len(), 1, "one grammar finding: {findings:?}");
     assert_eq!(grammar[0]["line"], Value::from(2), "{}", grammar[0]);
 
-    write(&prompt, "---\nmodule: a/b\ndeps: []\ntargets: [rust]\n---\n# broken\n\nProse.\n");
+    write(
+        &prompt,
+        "---\nmodule: a/b\ndeps: []\ntargets: [rust]\n---\n# broken\n\nProse.\n",
+    );
     let (code, out, _) = run(&dir, &["check", "broken.napl"]);
     assert_eq!(code, 1, "{out}");
     assert!(
@@ -1148,7 +1264,10 @@ fn check_reports_a_module_name_the_grammar_forbids() {
 fn check_findings_report_physical_file_lines() {
     let (_scratch, dir) = empty_dir("check-lines");
     let prompt = dir.join("empty-name.napl");
-    write(&prompt, "---\nmodule:\ndeps: []\ntargets: [rust]\n---\n# x\n\nProse.\n");
+    write(
+        &prompt,
+        "---\nmodule:\ndeps: []\ntargets: [rust]\n---\n# x\n\nProse.\n",
+    );
 
     let (code, out, err) = run(&dir, &["check", "empty-name.napl"]);
     assert_eq!(code, 1, "{err}{out}");
@@ -1170,7 +1289,10 @@ fn check_findings_report_physical_file_lines() {
     let (code, out, _) = run(&dir, &["check", "directive.napl"]);
     assert_eq!(code, 1, "{out}");
     let line = json(&out)["findings"][0]["line"].as_u64().unwrap();
-    assert!(line >= 6, "a body diagnostic is placed past the frontmatter: {out}");
+    assert!(
+        line >= 6,
+        "a body diagnostic is placed past the frontmatter: {out}"
+    );
 }
 
 /// `napl --version` is the dispatch loop's, answered ahead of every command: the

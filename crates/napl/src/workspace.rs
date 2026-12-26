@@ -4,7 +4,7 @@
 //! source, and refuses to follow a link. Nothing here decides anything: the
 //! entries a scan produces are handed to the pure compiler, which judges them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::candidate::{EntryKind, ScannedEntry};
@@ -93,6 +93,120 @@ pub fn read_working_text(root: &Path, paths: &[String]) -> BTreeMap<String, Stri
         }
     }
     out
+}
+
+/// The text files a covers declaration matches, sorted, with their bytes.
+///
+/// The walk starts at each glob's literal directory, so a narrow glob never
+/// reads the whole tree. A hidden entry, a link, `node_modules`, a nested
+/// workspace, build-local ephemera, a prompt and a file holding a NUL byte are
+/// never covered: a line range means nothing in the last, and the rest are not
+/// code an author describes.
+pub fn covered_files(root: &Path, covers: &[String]) -> Result<BTreeMap<String, Vec<u8>>> {
+    let mut paths: BTreeSet<String> = BTreeSet::new();
+    for glob in covers {
+        let base = literal_base(glob);
+        if base.split('/').any(|segment| segment.starts_with('.')) {
+            continue;
+        }
+        walk_covered(root, &base, glob, &mut paths)?;
+    }
+    let mut out: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for path in paths {
+        let full = root.join(&path);
+        let bytes = match std::fs::read(&full) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(io(&full, &e)),
+        };
+        if !bytes.contains(&0) {
+            out.insert(path, bytes);
+        }
+    }
+    Ok(out)
+}
+
+/// The leading directory of a glob that holds no wildcard.
+fn literal_base(glob: &str) -> String {
+    let segments: Vec<&str> = glob.split('/').collect();
+    let literal: Vec<&str> = segments[..segments.len() - 1]
+        .iter()
+        .take_while(|segment| !segment.contains(['*', '?']))
+        .copied()
+        .collect();
+    literal.join("/")
+}
+
+fn walk_covered(root: &Path, dir: &str, glob: &str, out: &mut BTreeSet<String>) -> Result<()> {
+    let full = root.join(dir);
+    let entries = match std::fs::read_dir(&full) {
+        Ok(entries) => entries,
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(())
+        }
+        Err(e) => return Err(io(&full, &e)),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|e| io(&full, &e))?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let path = crate::paths::join_root(dir, &name);
+        if name.starts_with('.')
+            || name == "node_modules"
+            || classify_path(&path) == PathClass::BuildLocalEphemera
+        {
+            continue;
+        }
+        let kind = entry.file_type().map_err(|e| io(&entry.path(), &e))?;
+        if kind.is_dir() {
+            if !entry.path().join(".napl").is_dir() {
+                walk_covered(root, &path, glob, out)?;
+            }
+        } else if kind.is_file()
+            && Path::new(&name).extension().and_then(|e| e.to_str()) != Some(SOURCE_EXTENSION)
+            && glob_matches(glob, &path)
+        {
+            out.insert(path);
+        }
+    }
+    Ok(())
+}
+
+/// Whether a covers glob matches a workspace-relative path: `**` spans any
+/// number of whole segments, `*` any run inside one segment, `?` one character.
+pub fn glob_matches(glob: &str, path: &str) -> bool {
+    let pattern: Vec<&str> = glob.split('/').collect();
+    let segments: Vec<&str> = path.split('/').collect();
+    segments_match(&pattern, &segments)
+}
+
+fn segments_match(pattern: &[&str], segments: &[&str]) -> bool {
+    match pattern.split_first() {
+        None => segments.is_empty(),
+        Some((&"**", rest)) => {
+            (0..=segments.len()).any(|skipped| segments_match(rest, &segments[skipped..]))
+        }
+        Some((first, rest)) => segments.split_first().is_some_and(|(segment, others)| {
+            let wanted: Vec<char> = first.chars().collect();
+            let given: Vec<char> = segment.chars().collect();
+            segment_matches(&wanted, &given) && segments_match(rest, others)
+        }),
+    }
+}
+
+fn segment_matches(pattern: &[char], text: &[char]) -> bool {
+    match pattern.split_first() {
+        None => text.is_empty(),
+        Some(('*', rest)) => (0..=text.len()).any(|taken| segment_matches(rest, &text[taken..])),
+        Some(('?', rest)) => !text.is_empty() && segment_matches(rest, &text[1..]),
+        Some((want, rest)) => text.first() == Some(want) && segment_matches(rest, &text[1..]),
+    }
 }
 
 /// Apply one install step to the live tree.
@@ -240,9 +354,9 @@ fn relative(root: &Path, path: &Path, code: OutcomeCode) -> Result<String> {
     for component in rest.components() {
         match component {
             std::path::Component::Normal(os) => {
-                let text = os.to_str().ok_or_else(|| {
-                    error(code, format!("{} is not valid UTF-8", path.display()))
-                })?;
+                let text = os
+                    .to_str()
+                    .ok_or_else(|| error(code, format!("{} is not valid UTF-8", path.display())))?;
                 parts.push(text.to_string());
             }
             _ => {

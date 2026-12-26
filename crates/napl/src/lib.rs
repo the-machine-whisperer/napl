@@ -26,6 +26,7 @@ pub mod graph;
 pub mod hook;
 pub mod init;
 pub mod interop;
+pub mod kinds;
 pub mod lint;
 pub mod lsp;
 pub mod maintenance;
@@ -61,6 +62,7 @@ pub fn registry() -> Vec<crate::cli::CommandSpec> {
     let mut specs: Vec<crate::cli::CommandSpec> = Vec::new();
     specs.extend_from_slice(crate::agent::commands());
     specs.extend_from_slice(crate::commandset::commands());
+    specs.extend_from_slice(crate::drift::commands());
     specs.extend_from_slice(crate::hook::commands());
     specs.extend_from_slice(crate::init::commands());
     specs.extend_from_slice(crate::interop::commands());
