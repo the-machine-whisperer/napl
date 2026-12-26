@@ -123,6 +123,7 @@ fn run(workspace: &Path, target_name: &str, module: &str) -> Result<Value> {
         prompt: None,
     };
     let transition_id = transition_hash(&transition);
+    let publication = disk::hold_publication(&store)?;
     publish_all(
         &store,
         &[json_pending(
@@ -142,6 +143,7 @@ fn run(workspace: &Path, target_name: &str, module: &str) -> Result<Value> {
         &leaving,
         &plan,
     )?;
+    drop(publication);
     crate::porcelain::repack_if_loose(&store)?.record(&mut payload);
     Ok(payload)
 }

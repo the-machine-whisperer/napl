@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use napl_store::store_hash::{verify_object, ObjectKind};
 use serde_json::{json, Value};
 
+use crate::disk::STORE_DIR;
 use crate::error::Result;
 use crate::store_view::ObjectSource;
 
@@ -45,24 +46,24 @@ use crate::store_view::ObjectSource;
 /// them would turn reported telemetry into a silent absence. Any receipt whose
 /// semantic identity this walk reached is therefore a root too.
 pub fn reachable_from_head(source: &dyn ObjectSource, head: &str) -> Result<BTreeSet<String>> {
-    let mut roots = note_roots(source)?;
+    let mut roots = kept_roots(source)?;
     roots.push(head.to_string());
     reachable_from(source, &roots)
 }
 
-/// Every object the attached notes keep, which is all a store with no head
-/// reaches.
-pub fn reachable_from_notes(source: &dyn ObjectSource) -> Result<BTreeSet<String>> {
-    reachable_from(source, &note_roots(source)?)
+/// Every object a store with no head still keeps.
+pub fn reachable_without_head(source: &dyn ObjectSource) -> Result<BTreeSet<String>> {
+    reachable_from(source, &kept_roots(source)?)
 }
 
-/// Each attached note and the transition it is attached to.
-fn note_roots(source: &dyn ObjectSource) -> Result<Vec<String>> {
-    Ok(source
-        .note_indexes()?
-        .into_iter()
-        .flat_map(|index| std::iter::once(index.transition).chain(index.notes))
-        .collect())
+/// The roots that do not come from HEAD: each attached note, the transition it
+/// is attached to, and everything a commit marker still has to install.
+fn kept_roots(source: &dyn ObjectSource) -> Result<Vec<String>> {
+    let mut roots = source.marker_roots()?;
+    for index in source.note_indexes()? {
+        roots.extend(std::iter::once(index.transition).chain(index.notes));
+    }
+    Ok(roots)
 }
 
 fn reachable_from(source: &dyn ObjectSource, roots: &[String]) -> Result<BTreeSet<String>> {
@@ -243,7 +244,7 @@ pub fn loose_reachable(
 ) -> Result<BTreeSet<String>> {
     let candidates = loose_root_candidates(source, loose)?;
     let mut reached: BTreeSet<String> = BTreeSet::new();
-    let mut named = note_roots(source)?;
+    let mut named = kept_roots(source)?;
     named.push(head.to_string());
     close_over_loose(source, &named, loose, &mut reached)?;
     loop {
@@ -437,6 +438,54 @@ pub fn fsck(source: &dyn ObjectSource) -> Result<Vec<FsckFinding>> {
     Ok(findings)
 }
 
+/// A note index naming notes the store no longer holds, and what stays in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteRepair {
+    pub transition: String,
+    pub dropped: Vec<String>,
+    pub kept: Vec<String>,
+}
+
+/// The repair for every note a sweep once lost: drop its name from the one
+/// index that still carries it. The text went with the object, so nothing here
+/// can write it again.
+pub fn note_repairs(source: &dyn ObjectSource) -> Result<Vec<NoteRepair>> {
+    let present: BTreeSet<String> = source.names()?.into_iter().collect();
+    Ok(source
+        .note_indexes()?
+        .into_iter()
+        .filter_map(|index| {
+            let (kept, dropped): (Vec<String>, Vec<String>) = index
+                .notes
+                .into_iter()
+                .partition(|note| present.contains(note));
+            (!dropped.is_empty()).then_some(NoteRepair {
+                transition: index.transition,
+                dropped,
+                kept,
+            })
+        })
+        .collect())
+}
+
+/// The canonical JSON entries of the note repairs, each naming the command that
+/// performs it.
+pub fn note_repairs_json(repairs: &[NoteRepair]) -> Value {
+    repairs
+        .iter()
+        .map(|repair| {
+            json!({
+                "command": "napl gc --apply",
+                "detail": "the dropped notes are not in the store, so their text is lost unless git history still holds it; the repair rewrites this one index without them, and `napl notes add` attaches a replacement",
+                "dropped": repair.dropped,
+                "index": format!("{STORE_DIR}/notes/{}.json", repair.transition),
+                "kept": repair.kept,
+                "transition": repair.transition,
+            })
+        })
+        .collect()
+}
+
 /// The objects a record structurally points at.
 ///
 /// Only structural links count. A record also carries *keys* — a `baseStateKey`,
@@ -584,16 +633,20 @@ pub enum RestorePlan {
 
 /// Derive a repair plan from persisted evidence alone.
 ///
-/// A missing file whose exact content sits at exactly one unexpected path is an
-/// unambiguous move and installs. Two candidates is an ambiguity, and ambiguity
-/// blocks: liveness and wall time never get a vote. A file the committed state
-/// does not own is the user's, a prompt, a manifest or work not yet committed,
-/// so no plan ever removes one.
+/// A missing file whose exact content sits at exactly one unexpected path of
+/// the same source tree is an unambiguous move and installs. Two candidates, or
+/// one candidate that two missing files claim, is an ambiguity, and ambiguity
+/// blocks: liveness and wall time never get a vote. Empty content identifies no
+/// file and a path outside the source tree is no module's to take from, so
+/// neither is ever moved. A file the committed state does not own is the user's,
+/// a prompt, a manifest or work not yet committed, so no plan ever removes one.
 pub fn plan_restore(expected: &[FileFact], observed: &[FileFact]) -> RestorePlan {
     let expected_paths: BTreeSet<&String> = expected.iter().map(|f| &f.path).collect();
     let observed_by_path: BTreeMap<&String, &String> =
         observed.iter().map(|f| (&f.path, &f.hash)).collect();
 
+    let empty = napl_store::store_hash::object_name(ObjectKind::Blob, b"");
+    let mut claimed: BTreeSet<String> = BTreeSet::new();
     let mut steps: Vec<RestoreStep> = Vec::new();
     for want in expected {
         if observed_by_path.get(&want.path) == Some(&&want.hash) {
@@ -608,11 +661,22 @@ pub fn plan_restore(expected: &[FileFact], observed: &[FileFact]) -> RestorePlan
         }
         let mut candidates: Vec<String> = observed
             .iter()
-            .filter(|found| found.hash == want.hash && !expected_paths.contains(&found.path))
+            .filter(|found| {
+                found.hash == want.hash
+                    && found.hash != empty
+                    && !expected_paths.contains(&found.path)
+                    && source_tree(&found.path) == source_tree(&want.path)
+            })
             .map(|found| found.path.clone())
             .collect();
         candidates.sort();
         candidates.dedup();
+        if candidates.iter().any(|path| !claimed.insert(path.clone())) {
+            return RestorePlan::Blocked {
+                path: want.path.clone(),
+                candidates,
+            };
+        }
         match candidates.len() {
             0 => steps.push(RestoreStep::Write {
                 path: want.path.clone(),
@@ -633,6 +697,18 @@ pub fn plan_restore(expected: &[FileFact], observed: &[FileFact]) -> RestorePlan
 
     steps.sort();
     RestorePlan::Apply(steps)
+}
+
+/// The source directory a path sits under, the only place its moved copy is
+/// looked for, or its parent directory when it sits under none.
+fn source_tree(path: &str) -> &str {
+    if path.starts_with("src/") {
+        return "src/";
+    }
+    match path.find("/src/") {
+        Some(at) => &path[..at + "/src/".len()],
+        None => path.rsplit_once('/').map_or("", |(dir, _)| dir),
+    }
 }
 
 /// The repair plan over owned files and derived projections together.

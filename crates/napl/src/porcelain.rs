@@ -17,8 +17,8 @@ use crate::graph::{topological_levels, Graph};
 use crate::kinds::ModuleKind;
 use crate::lint::{lint, lint_json, with_covers, Analysis, LintInput, LintReport};
 use crate::maintenance::{
-    fsck, fsck_json, gc_json, plan_repair, plan_sweep, reachable_from_head, reachable_from_notes,
-    restore_json, FileFact, RestorePlan,
+    fsck, fsck_json, gc_json, note_repairs, note_repairs_json, plan_repair, plan_sweep,
+    reachable_from_head, reachable_without_head, restore_json, FileFact, RestorePlan, RestoreStep,
 };
 use crate::objects::{
     event_transition, read_module_state, snapshot_event, snapshot_states, walk_events, ModuleState,
@@ -1107,9 +1107,10 @@ fn window_log(workspace: &Path, log_path: &str) -> Option<String> {
 
 /// Sweep every object no named head reaches, and the staged records beside them.
 ///
-/// The sweep set is computed outside the lock; only the deletions run under it,
-/// and a writer publishing concurrently is never blocked because publication
-/// takes no lock at all.
+/// Applying it holds the objects and publication locks from before the store is
+/// read until the last deletion, so what is swept is what nothing names then:
+/// a commit in flight is waited for, and one that arrives meanwhile waits.
+/// A note index naming a note the store no longer holds is rewritten without it.
 ///
 /// Staged records belong in this report because they are exactly what the
 /// git-state law calls disposable litter: never promoted to history, re-creatable
@@ -1117,13 +1118,15 @@ fn window_log(workspace: &Path, log_path: &str) -> Option<String> {
 /// nobody ever hand-edits `.napl` to be rid of one.
 pub fn gc(workspace: &Path, apply: bool) -> Result<Value> {
     let store = disk::init(workspace)?;
+    let _held = apply.then(|| disk::hold_for_sweep(&store)).transpose()?;
     let all: BTreeSet<String> = store.names()?.into_iter().collect();
     let mut reachable = match store.head()? {
         Some(head) => reachable_from_head(&store, &head)?,
-        None => reachable_from_notes(&store)?,
+        None => reachable_without_head(&store)?,
     };
     reachable.extend(crate::proposals::recorded_objects(&store));
     let swept = plan_sweep(&all, &reachable);
+    let repairs = note_repairs(&store)?;
     let staged: Vec<String> = crate::staging::staged_records(workspace)?
         .into_iter()
         .map(|record| record.relative)
@@ -1131,12 +1134,9 @@ pub fn gc(workspace: &Path, apply: bool) -> Result<Value> {
     let schedule =
         napl_store::store_pack::schedule().map_err(|detail| error(OutcomeCode::Usage, detail))?;
     let packs = if apply {
-        let guard = disk::take_stealable_lock(&store, disk::OBJECTS_LOCK)?;
-        let done = disk::sweep_staging(&store)
-            .map(|_| napl_store::store_pack::gc(&store.root, &reachable, schedule.base, "gc"));
-        disk::release_lock(guard)?;
-        let done = done?;
-        done.map_err(crate::maintenance::pack_store_error)?
+        disk::sweep_staging(&store)?;
+        napl_store::store_pack::gc(&store.root, &reachable, schedule.base, "gc")
+            .map_err(crate::maintenance::pack_store_error)?
     } else {
         napl_store::store_pack::plan_gc(&store.root, &reachable, schedule.base)
             .map_err(crate::maintenance::pack_store_error)?
@@ -1145,6 +1145,9 @@ pub fn gc(workspace: &Path, apply: bool) -> Result<Value> {
     if apply {
         for name in &swept {
             disk::remove_object(&store, name)?;
+        }
+        for repair in &repairs {
+            disk::write_note_index(&store, &repair.transition, &repair.kept)?;
         }
         for record in &staged {
             let dir = workspace.join(record);
@@ -1162,6 +1165,9 @@ pub fn gc(workspace: &Path, apply: bool) -> Result<Value> {
     payload["repack"] = repack;
     payload["packs"] = crate::maintenance::pack_gc_json(&packs, apply);
     payload["schedule"] = crate::maintenance::schedule_json(&schedule);
+    if !repairs.is_empty() {
+        payload["noteRepairs"] = note_repairs_json(&repairs);
+    }
     Ok(payload)
 }
 
@@ -1181,6 +1187,10 @@ pub fn fsck_store(workspace: &Path) -> Result<(bool, Value)> {
         entries.extend(head);
     }
     report["healthy"] = json!(healthy);
+    let repairs = note_repairs(&store)?;
+    if !repairs.is_empty() {
+        report["repairs"] = note_repairs_json(&repairs);
+    }
     Ok((healthy, report))
 }
 
@@ -1204,25 +1214,29 @@ fn pack_finding(finding: napl_store::store_io::PackFinding) -> crate::maintenanc
 /// Fold the store's loose objects into one new incremental pack whenever it
 /// holds any.
 ///
-/// Called after a successful commit or removal and outside every lock: the
-/// pointer has already moved, so this never lengthens the bounded section and
-/// never blocks a writer. It never walks the reachable history: which loose
-/// objects the head reaches is decided by reading the loose objects alone, so
-/// its cost follows what the commit published rather than how long the history
-/// is. The loose objects reached are packed, the rest are swept, and every
-/// existing pack stays byte-identical at its path.
+/// Called after a successful commit or removal and outside every lock of its
+/// own: the pointer has already moved, so this never lengthens the bounded
+/// section. It stands aside while another writer is publishing. It never walks
+/// the reachable history: which loose objects the head reaches is decided by
+/// reading the loose objects alone, so its cost follows what the commit
+/// published rather than how long the history is. The loose objects reached are
+/// packed, the rest are swept, and every existing pack stays byte-identical at
+/// its path.
 pub fn repack_if_loose(store: &Store) -> Result<RepackAttempt> {
     let loose = napl_store::store_io::loose_object_names(&store.root)
         .map_err(crate::maintenance::pack_store_error)?;
-    if loose.is_empty() {
+    if loose.is_empty() || store.head()?.is_none() {
         return Ok(RepackAttempt::NotNeeded);
     }
-    let mut reachable = match store.head()? {
-        Some(head) => crate::maintenance::loose_reachable(store, &head, &loose)?,
-        None => return Ok(RepackAttempt::NotNeeded),
+    let reachable = |loose: &BTreeSet<String>| match store.head()? {
+        Some(head) => {
+            let mut named = crate::maintenance::loose_reachable(store, &head, loose)?;
+            named.extend(crate::proposals::loose_recorded_objects(store, loose));
+            Ok(named)
+        }
+        None => Ok(loose.clone()),
     };
-    reachable.extend(crate::proposals::loose_recorded_objects(store, &loose));
-    let (outcome, swept) = match disk::repack(store, &reachable, "gc") {
+    let (outcome, swept) = match disk::repack(store, "gc", reachable) {
         Ok(both) => both,
         Err(err) if err.code == OutcomeCode::LockContended => {
             return Ok(RepackAttempt::Skipped(LOCK_CONTENDED));
@@ -1287,8 +1301,28 @@ pub fn restore(workspace: &Path, target: &str, apply: bool) -> Result<Value> {
         .chain(&derived)
         .filter_map(|fact| fact.path.split('/').next().map(str::to_string))
         .collect();
-    let observed = observed_facts(workspace, &roots)?;
-    let plan = plan_repair(&expected, &derived, &observed);
+    let wanted: BTreeSet<&str> = expected
+        .iter()
+        .chain(&derived)
+        .map(|fact| fact.path.as_str())
+        .collect();
+    let committed = committed_manifest_all_targets(&store)?;
+    let definition = builtin_target(target).ok();
+    let observed: Vec<FileFact> = observed_facts(workspace, &roots)?
+        .into_iter()
+        .filter(|found| {
+            wanted.contains(found.path.as_str())
+                || !(committed.contains(&found.path)
+                    || found.path.ends_with(".napl")
+                    || definition
+                        .as_ref()
+                        .is_some_and(|definition| is_manifest_path(definition, &found.path)))
+        })
+        .collect();
+    let plan = match plan_repair(&expected, &derived, &observed) {
+        RestorePlan::Apply(steps) => unobstructed(workspace, steps)?,
+        blocked => blocked,
+    };
     if apply {
         if let RestorePlan::Apply(steps) = &plan {
             apply_restore(&store, workspace, steps, &projections)?;
@@ -1361,6 +1395,7 @@ fn not_an_object_name(given: &str) -> crate::error::CompilerError {
 
 pub fn add_note(workspace: &Path, transition: &str, note: &str) -> Result<Value> {
     let store = disk::init(workspace)?;
+    let _publication = disk::hold_publication(&store)?;
     if !is_object_name(transition) || !has_object(&store, transition) {
         return Err(not_an_object_name(transition));
     }
@@ -1371,12 +1406,8 @@ pub fn add_note(workspace: &Path, transition: &str, note: &str) -> Result<Value>
 
     let mut names = disk::attached_note_names(&store, transition)?;
     names.insert(name.clone());
-    let listed: Vec<Value> = names.iter().map(|n| json!(n)).collect();
-    disk::write_note_index(
-        &store,
-        transition,
-        &crate::canon::canonical_bytes(&Value::Array(listed)),
-    )?;
+    let listed: Vec<String> = names.into_iter().collect();
+    disk::write_note_index(&store, transition, &listed)?;
     Ok(json!({
         "note": name,
         "outcome": "success",
@@ -1543,34 +1574,93 @@ fn declared_roots(sources: &[crate::source::SourceModule]) -> Option<Vec<String>
     declared.map(|set| set.into_iter().collect())
 }
 
+/// Every regular file under the given top-level directories, by content.
+///
+/// A symlink, a hidden entry and a name that is not UTF-8 are left out: none of
+/// them can be a module output, so none is a source of a move.
 fn observed_facts(workspace: &Path, roots: &BTreeSet<String>) -> Result<Vec<FileFact>> {
     let mut out: Vec<FileFact> = Vec::new();
     for root in roots {
-        let dir = workspace.join(root);
-        if !dir.is_dir() {
-            continue;
-        }
-        for entry in crate::workspace::scan_candidate(&dir)? {
-            if entry.kind != crate::candidate::EntryKind::File {
-                continue;
-            }
-            out.push(FileFact {
-                path: crate::paths::join_root(root, &entry.path),
-                hash: napl_store::store_hash::object_name(ObjectKind::Blob, &entry.bytes),
-            });
+        if workspace.join(root).is_dir() {
+            observe(workspace, root, &mut out)?;
         }
     }
     out.sort();
     Ok(out)
 }
 
+fn observe(workspace: &Path, dir: &str, out: &mut Vec<FileFact>) -> Result<()> {
+    let full = workspace.join(dir);
+    for entry in std::fs::read_dir(&full).map_err(|e| disk::io(&full, &e))? {
+        let entry = entry.map_err(|e| disk::io(&full, &e))?;
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = crate::paths::join_root(dir, &name);
+        let kind = entry.file_type().map_err(|e| disk::io(&entry.path(), &e))?;
+        if kind.is_dir() {
+            observe(workspace, &path, out)?;
+        } else if kind.is_file() {
+            let bytes = std::fs::read(entry.path()).map_err(|e| disk::io(&entry.path(), &e))?;
+            out.push(FileFact {
+                path,
+                hash: napl_store::store_hash::object_name(ObjectKind::Blob, &bytes),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The plan, unless a path it writes is reached through a symlink or holds
+/// something other than a regular file: writing there would change what no
+/// module owns, so the plan blocks and names what is in the way.
+fn unobstructed(workspace: &Path, steps: Vec<RestoreStep>) -> Result<RestorePlan> {
+    for step in &steps {
+        let path = match step {
+            RestoreStep::Move { to, .. } => to,
+            RestoreStep::Write { path, .. } => path,
+        };
+        if let Some(obstacle) = obstacle_to(workspace, path)? {
+            return Ok(RestorePlan::Blocked {
+                path: path.clone(),
+                candidates: vec![obstacle],
+            });
+        }
+    }
+    Ok(RestorePlan::Apply(steps))
+}
+
+fn obstacle_to(workspace: &Path, path: &str) -> Result<Option<String>> {
+    let mut walked = String::new();
+    let mut parts = path.split('/').peekable();
+    while let Some(part) = parts.next() {
+        walked = crate::paths::join_root(&walked, part);
+        let full = workspace.join(&walked);
+        let found = match std::fs::symlink_metadata(&full) {
+            Ok(found) => found,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(disk::io(&full, &e)),
+        };
+        let fits = match parts.peek() {
+            Some(_) => found.is_dir(),
+            None => found.is_file(),
+        };
+        if !fits {
+            return Ok(Some(walked));
+        }
+    }
+    Ok(None)
+}
+
 fn apply_restore(
     store: &Store,
     workspace: &Path,
-    steps: &[crate::maintenance::RestoreStep],
+    steps: &[RestoreStep],
     projections: &BTreeMap<String, Vec<u8>>,
 ) -> Result<()> {
-    use crate::maintenance::RestoreStep;
     for step in steps {
         match step {
             RestoreStep::Move { from, to } => {
@@ -1586,7 +1676,7 @@ fn apply_restore(
                     Some(bytes) => bytes.clone(),
                     None => get_blob(store, hash)?,
                 };
-                crate::workspace::write_file(&workspace.join(path), &bytes)?;
+                disk::replace_output(&workspace.join(path), &bytes)?;
             }
         }
     }
