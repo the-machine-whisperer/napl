@@ -597,12 +597,13 @@ fn at_a_terminal(root: &Path, answers: &str) -> Value {
             answers,
         );
         if finished.code == Some(0) {
-            let line = finished
+            let answer = finished
                 .output
                 .lines()
-                .find(|line| line.starts_with('{'))
-                .unwrap();
-            return serde_json::from_str(line.trim()).unwrap();
+                .find(|line| line.contains(r#""outcome":"reviewed""#))
+                .and_then(|line| line.find("{\"").map(|at| line[at..].trim()))
+                .unwrap_or_else(|| panic!("no review answer in {:?}", finished.output));
+            return serde_json::from_str(answer).unwrap();
         }
         assert!(
             finished.output.contains(r#""reason":"harness-ancestor""#),

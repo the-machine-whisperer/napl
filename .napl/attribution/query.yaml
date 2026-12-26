@@ -10,171 +10,171 @@ entries:
     note: "the query module owns napl q and napl prompt and the canonical document they share"
   - promptLines:
       - 16
-      - 200
+      - 202
     file: "crates/napl/src/document.rs"
     lines:
       - 1
-      - 816
+      - 888
     note: "the canonical document docVersion 1 built purely from committed records and the working tree, totally ordered, no absolute paths"
   - promptLines:
       - 16
-      - 200
+      - 202
     file: "crates/napl/src/document.rs"
     lines:
-      - 209
-      - 233
+      - 264
+      - 288
     note: "the prompt body heading outline served with body-normalized one-based lines so a heading position is a query"
   - promptLines:
-      - 52
       - 54
+      - 56
     file: "crates/napl/src/document.rs"
     lines:
-      - 448
-      - 467
+      - 515
+      - 534
     note: "every file ref carries the claim discriminator so a consumer never guesses whether lines bounds the claim or samples it"
   - promptLines:
-      - 56
-      - 66
+      - 58
+      - 68
     file: "crates/napl/src/document.rs"
     lines:
-      - 426
-      - 446
+      - 493
+      - 513
     note: "docs payloads are served per section in physical prompt coordinates, the one place the document speaks them, because docs fences are excluded from the semantic body every other coordinate speaks in"
   - promptLines:
-      - 68
-      - 86
+      - 70
+      - 88
     file: "crates/napl/src/document.rs"
     lines:
-      - 275
-      - 325
+      - 337
+      - 392
     note: "the committed document reads its docs from the module state's prompt object by splitting fences alone, never re-running the example validation the commit door applies, so a grammar that has moved since those bytes were recorded can never erase served prose; a state with no readable prompt baseline serves empty lists rather than guessing from the working tree"
   - promptLines:
-      - 88
-      - 91
+      - 90
+      - 93
     file: "crates/napl/src/document.rs"
     lines:
-      - 358
-      - 424
+      - 425
+      - 491
     note: "the document's freshness verdicts and the language server's are one analysis, never a hardcoded fresh"
   - promptLines:
-      - 201
-      - 298
+      - 203
+      - 300
     file: "crates/napl/src/query.rs"
     lines: whole
     note: "napl q shaped exactly like jq via the embedded jaq engine, impure builtins refused, 64 MiB output ceiling, and the expression always required so a bare invocation is a usage error teaching the explicit dot rather than a document dump"
   - promptLines:
-      - 201
-      - 298
+      - 203
+      - 300
     file: "crates/napl/src/query.rs"
     lines:
       - 321
       - 348
     note: "raw output emits string results as their contents exactly as jq does, one newline between results and one at the end, never doubled when the string itself ends in one, so a raw result diffs clean against the file it came from"
   - promptLines:
-      - 299
-      - 447
+      - 301
+      - 449
     file: "crates/napl/src/docs.rs"
     lines: whole
     note: "the docs envelope section governs the envelope module as a whole, its pinned cases included"
   - promptLines:
-      - 299
-      - 310
+      - 301
+      - 312
     file: "crates/napl/src/docs.rs"
     lines:
       - 1
       - 30
     note: "the docs envelope exists because every docs consumer wants prose, stable section identities, and the attributed code at once, and because an emitter that walks recorded structure cannot produce the escaping defects regexing prose outside the toolchain produced"
   - promptLines:
-      - 312
-      - 319
+      - 314
+      - 321
     file: "crates/napl/src/query.rs"
     lines:
       - 71
       - 89
     note: "the rendering is declared as one flag value on napl q, so the closed flag table names it and an unknown rendering is refused before anything is read"
   - promptLines:
-      - 312
-      - 319
+      - 314
+      - 321
     file: "crates/napl/src/query.rs"
     lines:
       - 156
       - 245
     note: "the flag composes with the document form alone, so an input operand is a usage refusal teaching that markdown rendering is a reading of the store rather than a jq transformation, and the required expression is evaluated against the document before anything is rendered"
   - promptLines:
-      - 312
-      - 319
+      - 314
+      - 321
     file: "crates/napl/src/docs.rs"
     lines:
       - 27
       - 55
     note: "the three shapes an expression result may take, the document itself, one module value, or an array of module values, with every other result refused by a message that names all three"
   - promptLines:
-      - 321
-      - 328
+      - 323
+      - 330
     file: "crates/napl/src/docs.rs"
     lines:
       - 57
-      - 223
+      - 225
     note: "the envelope under the document's own canonical serialization law, each module carrying its prompt path, the title and description read out of its preamble docs fence, and that preamble rendered"
   - promptLines:
-      - 330
-      - 362
+      - 332
+      - 364
     file: "crates/napl/src/docs.rs"
     lines:
-      - 225
-      - 490
+      - 227
+      - 501
     note: "the regroup from one section per file ref into prose shape: identical ranges merge with files deduplicated by path and lines and every constituent provenance record kept, a file-less group strictly inside exactly one surviving section joins it carrying its cases, files, and staleness, each served file ref gains the committed span it claims, and the section is served fence by fence with every fence resolving its own semantic position against every attribution entry of the module that contains it, narrowest span first then path then start, each source carrying that entry's files with their excerpts"
   - promptLines:
-      - 364
-      - 374
+      - 366
+      - 376
     file: "crates/napl/src/docs.rs"
     lines:
-      - 492
-      - 581
+      - 503
+      - 592
     note: "rendering walks the recorded fence split into CommonMark plus GFM and nothing else: a docs body passes through, a note or warning becomes an alert blockquote, and an example becomes a fenced block whose run outgrows the longest run inside its body"
   - promptLines:
-      - 448
-      - 529
+      - 450
+      - 531
     file: "crates/napl/src/promptbuild.rs"
     lines:
       - 1
-      - 556
+      - 569
     note: "napl prompt reads typed refs and materializes prose and code from committed blobs at the refs snapshot, with law closure"
   - promptLines:
-      - 530
-      - 681
+      - 532
+      - 683
     file: "crates/napl/src/check.rs"
     lines:
       - 1
-      - 310
+      - 319
     note: "napl check dry validation of an on-disk prompt through the same reader add uses, teaching while it refuses: the missing-fence finding embeds a complete minimal valid prompt that itself passes check, and a file whose name lacks the .napl extension is told discovery will never find it whatever else is valid about its content"
   - promptLines:
-      - 530
-      - 681
+      - 532
+      - 683
     file: "crates/napl/src/document.rs"
     lines:
-      - 583
-      - 696
+      - 652
+      - 765
     note: "the working-tree document enumerates sections from the on-disk prompt body so a heading and its cases are served the moment they are typed, marked workingTree and carrying no invented head"
   - promptLines:
-      - 530
-      - 681
+      - 532
+      - 683
     file: "crates/napl/src/promptbuild.rs"
     lines:
       - 247
       - 257
     note: "a working-tree ref resolves against the on-disk prompt body rather than a committed blob"
   - promptLines:
-      - 530
-      - 681
+      - 532
+      - 683
     file: "crates/napl/src/promptbuild.rs"
     lines:
-      - 426
-      - 492
+      - 431
+      - 503
     note: "ref parsing separates a committed head from a working-tree ref and refuses a ref carrying both, naming the input line"
   - promptLines:
-      - 530
-      - 681
+      - 532
+      - 683
     file: "crates/napl/src/query.rs"
     lines:
       - 30
