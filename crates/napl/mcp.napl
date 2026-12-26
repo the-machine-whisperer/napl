@@ -19,7 +19,8 @@ workspace discovery, the prompt reader `parse_source`, the canonical
 JSON writer, the command table types, `store_blocks::segment`,
 `store_diff::diff_prompt` and `hash::content_hash`, and of the modules
 that own the event store's links, the proposals, the drift report, the
-module kinds and the digest. Do not reimplement their types or logic.
+module kinds, the digest and `scrub`. Do not reimplement their types or
+logic.
 
 ## Registration
 
@@ -33,7 +34,12 @@ extends the registry from `mcp`'s command table, which holds the one
 or else from the nearest ancestor of the current directory holding a
 `.napl` directory, and serves until standard input ends, then exits 0.
 A missing workspace does not stop the server: every tool call then
-answers with an `io-error` refusal. It reads one JSON-RPC 2.0 message
+answers with an `io-error` refusal. When input ends after the server
+answered at least one tool call for a workspace, and no hook event arrived
+from 60 seconds before it started until then, it records a
+`no-hook-events` capture gap, once: hooks that are missing or untrusted
+are otherwise silent. The margin covers a harness whose hooks run before
+it starts its servers. It reads one JSON-RPC 2.0 message
 per line and writes each reply as one line of canonical JSON on
 standard output, flushing after each, and writes nothing else there.
 
@@ -110,7 +116,8 @@ store with `io-error`.
 
 It takes the I-01 draft input `{promptEventIds, disposition, reason?,
 module?, ops?, fromWorkingTree?, attribution?, rationale?, resolves?}`
-and answers `{outcome, proposalId?, refusal?, policy}`. `policy.mode` is
+and answers `{outcome, proposalId?, refusal?, policy, redacted?,
+unclaimed?, hint?, attribution?}`. `policy.mode` is
 `auto` only under an approved auto policy, else `review`. The outcome and
 `needsApproval` of a drafted proposal are read from the state the
 proposals module computes after drafting: a `proposed` one answers
@@ -140,11 +147,40 @@ with the reason.
   true` refuses with `usage`: this server drafts from ops only. An
   unknown module, or a `resolves` naming no drafted proposal, refuses
   with `reference-unresolvable`.
+- A call whose `module` and `ops` match a proposal that already landed or
+  is approved, naming every prompt event that proposal answers, drafts
+  nothing: it records the disposition and answers for that proposal, so a
+  retry after approval cannot add the sentences twice.
 - Otherwise the engine amends the module's prompt file as it stands. A
-  refusal answers `invalid` and writes nothing. A success writes the
+  refusal answers `invalid` and writes nothing. The `rationale` passes
+  through `scrub::scrub` before anything is hashed or stored, and
+  `redacted` names the rules that hit, never the text they removed; a
+  redaction config that does not read refuses with `io-error` and stores
+  nothing. A success writes the
   proposal to the draft area, lets an approved auto policy land it, records
   a disposition naming it in the event store for every id, and answers with
   the proposal id. The server itself edits no module file.
+
+## Claims the call left out
+
+When a proposal on an anchored module waits for a person and it adds or
+changes a sentence, `unclaimed` lists the changed line ranges that no claim
+names, as `{path, lines}`, at most 20. Only files a covered glob matches
+and that a `post-tool` event lists on one of the named prompt events are
+looked at. A changed line is one the module's last landing does not explain,
+as the drift report measures it (every line of a module that never landed),
+and that no claim of this proposal, of the landing or of another open
+proposal on the module names. `hint` says to send the same call again with
+claims, `attribution` is a skeleton ready to send, naming the first added or
+changed sentence for every range, by id for a sentence a `modify-sentence`
+changes and by `promptLines` of the amended prompt otherwise, and `hint`
+lists the others when there are several. The `approveHint` asks the agent to
+read the hint before it stops. It stays a hint: the proposal is drafted
+either way.
+
+A repeat of the call with the same module, ops and prompt events, and now
+with claims, drafts a different proposal, and the proposals module removes
+the one it restates, so one draft remains.
 
 The proposal object holds `v: 1`, `base`, `module`, `modulePath`, the
 ops as sent, `canonical` (the changed blocks), the validated

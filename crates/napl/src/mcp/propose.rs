@@ -6,12 +6,14 @@ use serde_json::{json, Map, Value};
 use super::drafts::{proposal_exists, write_proposal, Landing};
 use super::state::{discover, read_module, unknown_module};
 use super::tools::no_workspace;
+use super::unclaimed::{unclaimed, Drafted};
 use crate::amend::{amend, AmendInput, Refusal};
 use crate::canon::canonical_bytes;
 use crate::digest::inline;
-use crate::event_store::links::{self, EventLookup};
+use crate::event_store::links::{self, EventLookup, NO_HOOK_GAP};
 use crate::proposals::{self, APPROVED, CONFLICT, LANDED, PROPOSED, REJECTED, SUPERSEDED};
 use crate::review::judge;
+use crate::scrub::scrub;
 
 const DISPOSITIONS: [&str; 5] = [
     "amended",
@@ -41,11 +43,11 @@ const AMENDMENT_ONLY: [&str; 5] = [
     "fromWorkingTree",
 ];
 
-const NO_HOOK_GAP: &str = "no-hook-events";
 const NAMED_EVENTS: usize = 5;
 const PREVIEW_CHARS: usize = 40;
 
 const APPROVE_HINT: &str = "the proposal waits for a person to approve it in napl review; stop here and tell the user it is waiting (no tool can approve it)";
+const CLAIM_FIRST_HINT: &str = "the proposal waits for a person to approve it in napl review; first read hint about the changed lines it claims nothing for, then stop and tell the user it is waiting (no tool can approve it)";
 const APPROVED_HINT: &str = "it is approved and the prose is in the module; write the code, then land both with napl add and napl commit";
 const CONFLICT_HINT: &str = "it conflicts with the module as it stands; a person rejects it in napl review, or propose again naming it in resolves";
 const CLOSED_HINT: &str =
@@ -315,6 +317,12 @@ fn draft(
             ));
         }
     }
+    if let Some(settled) =
+        proposals::restated_settled(workspace, module, ops, &request.prompt_event_ids)
+    {
+        dispose(workspace, request, link, Some(&settled))?;
+        return Ok(verdict(workspace, &settled, &Ok(None)));
+    }
     let base = read_module(workspace, source)?;
     let amendment = amend(&AmendInput {
         workspace,
@@ -328,6 +336,12 @@ fn draft(
         .iter()
         .map(|id| json!({"id": id}))
         .collect();
+    let (rationale, rules) = match request.map.get("rationale").and_then(Value::as_str) {
+        Some(text) => scrub(workspace, text)
+            .map(|(clean, rules)| (Value::String(clean), rules))
+            .map_err(|err| Refusal::new("io-error", "rationale", err.detail))?,
+        None => (Value::Null, Vec::new()),
+    };
     let mut proposal = json!({
         "v": 1,
         "base": amendment.base_hash,
@@ -338,7 +352,7 @@ fn draft(
         "attribution": amendment.attribution,
         "disposition": "amended",
         "promptRefs": refs,
-        "rationale": request.map.get("rationale").cloned().unwrap_or(Value::Null),
+        "rationale": rationale,
         "resolves": request.map.get("resolves").cloned().unwrap_or(Value::Null),
         "result": {"hash": amendment.result_hash, "text": amendment.result},
     });
@@ -349,5 +363,29 @@ fn draft(
     proposal["id"] = Value::String(id.clone());
     let landing = write_proposal(workspace, &id, &proposal)?;
     dispose(workspace, request, link, Some(&id))?;
-    Ok(verdict(workspace, &id, &landing))
+    let mut response = verdict(workspace, &id, &landing);
+    if !rules.is_empty() {
+        response["redacted"] = json!(rules);
+    }
+    if response["outcome"] == "proposed" && response["policy"]["needsApproval"] == true {
+        let drafted = Drafted {
+            workspace,
+            source,
+            base: &base,
+            result: &amendment.result,
+            ops,
+            attribution: &amendment.attribution,
+            prompt_ids: &request.prompt_event_ids,
+            proposal: &id,
+        };
+        if let Some(Value::Object(members)) = unclaimed(&drafted) {
+            for (name, value) in members {
+                response[name] = value;
+            }
+            if response["policy"]["approveHint"] == APPROVE_HINT {
+                response["policy"]["approveHint"] = json!(CLAIM_FIRST_HINT);
+            }
+        }
+    }
+    Ok(response)
 }

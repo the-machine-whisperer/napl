@@ -39,6 +39,12 @@ the same name under `proposal-status/`, and it counts only for the exact
 content it was written about. A rejection and an edit leave their
 decision under `decisions/` in the same directory.
 
+Storing a draft removes every other local draft it restates: the same
+module, the same base and ops, and prompt events that are all among the new
+one's. An agent that sends a call again to add claims therefore leaves one
+draft. A draft that is shared, settled (landed, rejected or superseded) or
+named by the new one's `resolves` is left alone.
+
 Two acts move a proposal into the store: a person or the policy approves
 it, or `napl proposal share` publishes it. Both write the base and result
 prompts as blobs and one `proposal` object `{v, id, base, basePrompt,
@@ -230,7 +236,10 @@ unverified: it says who the machine claims to be.
 
 ## Limits
 
-Drafts are kept until their workspace's data directory is removed; this
-module reads no clock to age them. The rationale is written to the store
-as drafted, without the redaction engine. An approval on a module whose
-prompt file is gone reads `conflict`.
+Drafts follow the retention of prompt events: `session-start` and
+`session-end` remove the draft and status of a proposal, and each local
+decision, that nothing has written for 90 days by the file's modification
+time, unless a ref file publishes the proposal. The hook passes the time
+in; this module reads no clock of its own. The rationale in a draft is the
+text the amendment server scrubbed before drafting it. An approval on a
+module whose prompt file is gone reads `conflict`.

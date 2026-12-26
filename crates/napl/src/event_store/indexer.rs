@@ -10,10 +10,19 @@ use super::layout::{
 use super::reader::{
     list_segments, order_digest, process_alive, scan, scan_named, segment_writer, Scan,
 };
-use super::ulid::{millis_of, LENGTH};
+use super::record::{kind_of, parse_line};
+use super::ulid::{encode, fresh_random, millis_of, LENGTH};
+use super::writer::sync_directory;
 
 pub const RETENTION_MILLIS: u64 = 90 * 24 * 60 * 60 * 1000;
 const SWEEP_LIMIT: usize = 4096;
+pub const COMPACT_THRESHOLD: usize = 128;
+pub const QUIET_MILLIS: u64 = 10 * 60 * 1000;
+const COMPACT_LIMIT: usize = 2048;
+const COMPACT_SPAN_MILLIS: u64 = 24 * 60 * 60 * 1000;
+const COMPACT_BYTES: usize = 4 << 20;
+const COMPACT_FILES: usize = 8;
+const COMPACT_WRITER: &str = "compact";
 
 #[derive(Debug)]
 pub enum IndexError {
@@ -116,6 +125,104 @@ pub fn sweep(segments_dir: &Path, now_millis: u64) -> usize {
         .filter(|name| expired(segments_dir, name, cutoff))
         .filter(|name| fs::remove_file(segments_dir.join(name)).is_ok())
         .count()
+}
+
+fn made_of(name: &str) -> Option<u64> {
+    name.get(..LENGTH).and_then(millis_of)
+}
+
+fn carried_lines(segments_dir: &Path, name: &str) -> Option<Vec<u8>> {
+    let scanned = scan_named(segments_dir, &[name.to_string()]);
+    let has = |kind: &str| {
+        scanned
+            .records
+            .iter()
+            .any(|record| kind_of(&record.value) == Some(kind))
+    };
+    if !scanned.gaps.is_empty()
+        || scanned.vanished
+        || (has("started") && !has("event") && !has("gap"))
+    {
+        return None;
+    }
+    let bytes = fs::read(segments_dir.join(name)).ok()?;
+    let mut carried = Vec::new();
+    for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+        let body = line.strip_suffix(b"\n")?;
+        if kind_of(&parse_line(body).ok()?) != Some("started") {
+            carried.extend_from_slice(line);
+        }
+    }
+    (!carried.is_empty()).then_some(carried)
+}
+
+struct Chunk {
+    oldest: u64,
+    bytes: Vec<u8>,
+    sources: Vec<String>,
+}
+
+fn gather(segments_dir: &Path, loose: Vec<(u64, String)>) -> Vec<Chunk> {
+    let mut chunks: Vec<Chunk> = Vec::new();
+    for (made, name) in loose.into_iter().take(COMPACT_LIMIT) {
+        let Some(lines) = carried_lines(segments_dir, &name) else {
+            continue;
+        };
+        let fits = chunks.last().is_some_and(|chunk| {
+            made.saturating_sub(chunk.oldest) <= COMPACT_SPAN_MILLIS
+                && chunk.bytes.len() + lines.len() <= COMPACT_BYTES
+        });
+        if !fits {
+            if chunks.len() == COMPACT_FILES {
+                break;
+            }
+            chunks.push(Chunk {
+                oldest: made,
+                bytes: Vec::new(),
+                sources: Vec::new(),
+            });
+        }
+        if let Some(chunk) = chunks.last_mut() {
+            chunk.bytes.extend(lines);
+            chunk.sources.push(name);
+        }
+    }
+    chunks
+}
+
+fn merge_segments(segments_dir: &Path, now_millis: u64) -> io::Result<usize> {
+    let quiet = now_millis.saturating_sub(QUIET_MILLIS);
+    let loose: Vec<(u64, String)> = list_segments(segments_dir)?
+        .into_iter()
+        .filter(|name| segment_writer(name) != Some(COMPACT_WRITER))
+        .filter_map(|name| made_of(&name).map(|made| (made, name)))
+        .filter(|(made, _)| *made < quiet)
+        .collect();
+    if loose.len() < COMPACT_THRESHOLD {
+        return Ok(0);
+    }
+    let chunks = gather(segments_dir, loose);
+    for chunk in &chunks {
+        let name = format!(
+            "{}-{COMPACT_WRITER}.jsonl",
+            encode(chunk.oldest, fresh_random())
+        );
+        write_private_atomic(&segments_dir.join(name), &chunk.bytes)?;
+    }
+    sync_directory(segments_dir)?;
+    let merged = chunks
+        .iter()
+        .flat_map(|chunk| &chunk.sources)
+        .filter(|source| fs::remove_file(segments_dir.join(source)).is_ok())
+        .count();
+    Ok(merged)
+}
+
+pub fn compact(workspace: &Path, now_millis: u64) -> usize {
+    let Ok(_lock) = acquire(workspace) else {
+        return 0;
+    };
+    merge_segments(&segments_dir(workspace), now_millis).unwrap_or(0)
 }
 
 pub fn rebuild(workspace: &Path) -> Result<Value, IndexError> {

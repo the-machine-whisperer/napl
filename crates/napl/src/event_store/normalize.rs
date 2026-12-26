@@ -1,5 +1,7 @@
 use serde_json::{json, Map, Value};
 
+use super::origin;
+
 const SESSION: [&str; 4] = ["session_id", "sessionId", "conversation_id", "session"];
 const TURN: [&str; 4] = ["turn_id", "prompt_id", "generation_id", "turn"];
 const TRANSCRIPT: [&str; 2] = ["transcript_path", "transcriptPath"];
@@ -26,6 +28,7 @@ const PATCH_HEADERS: [&str; 4] = [
 ];
 const EDIT_TOOL: &str = "edit";
 const DELEGATION_EVENT: &str = "subagent-start";
+const PROMPT_EVENT: &str = "prompt";
 const DELEGATION_TEXT: &str = "task";
 
 pub const UNKNOWN_SESSION: &str = "unknown";
@@ -157,6 +160,9 @@ pub fn normalize(
         .flatten();
     if let Some(prompt) = payload.get("prompt").or(delegated).and_then(Value::as_str) {
         out.insert("prompt".to_string(), json!(prompt));
+        if event == PROMPT_EVENT && origin::harness_generated(payload, prompt) {
+            out.insert("origin".to_string(), json!(origin::HARNESS_ORIGIN));
+        }
     }
     if let Some(tool) = tool(payload) {
         out.insert("tool".to_string(), tool);

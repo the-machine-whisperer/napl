@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use super::layout::{
     create_private_file, make_dirs, segments_dir, workspace_dir, workspace_id, SECRET,
 };
+use super::origin::HARNESS_ORIGIN;
 use super::reader::{self, Record};
 use super::{clock, record, ulid, writer};
 use crate::workspace::find_workspace_root;
@@ -16,6 +17,10 @@ pub const REMINDER_MARKER: &str = "napl stop reminder:";
 pub const PROMPT_EVENT: &str = "prompt";
 pub const DELEGATION_EVENT: &str = "subagent-start";
 pub const STOP_EVENT: &str = "stop";
+pub const SESSION_END_EVENT: &str = "session-end";
+pub const NO_HOOK_GAP: &str = "no-hook-events";
+pub const HOOK_GRACE_MILLIS: u64 = 60_000;
+const ACTIVE_SLACK_MILLIS: u64 = 10 * 60 * 1000;
 const TOOL_DONE_EVENT: &str = "post-tool";
 const EDITING_TOOLS: [&str; 16] = [
     "apply_patch",
@@ -63,6 +68,13 @@ struct Indexed {
     event: PromptEvent,
     agent: Option<String>,
     delegated: bool,
+    generated: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Activity {
+    pub spans: Vec<(u64, u64)>,
+    pub edited_paths: BTreeSet<String>,
 }
 
 struct Journal {
@@ -124,7 +136,7 @@ fn owner(events: &[Indexed], event: &Value) -> Option<usize> {
                 && candidate.agent.as_deref() == Some(agent)
         })
     });
-    delegated.or_else(|| {
+    let found = delegated.or_else(|| {
         events.iter().rposition(|candidate| {
             let same_turn = match (&turn, &candidate.event.turn) {
                 (Some(left), Some(right)) => left == right,
@@ -132,6 +144,17 @@ fn owner(events: &[Indexed], event: &Value) -> Option<usize> {
             };
             !candidate.delegated && candidate.event.session == session && same_turn
         })
+    });
+    found.map(|index| {
+        if !events[index].generated {
+            return index;
+        }
+        events[..index]
+            .iter()
+            .rposition(|candidate| {
+                !candidate.delegated && !candidate.generated && candidate.event.session == session
+            })
+            .unwrap_or(index)
     })
 }
 
@@ -157,6 +180,7 @@ fn prompt_event(id: &str, event: &Value) -> Option<Indexed> {
         },
         agent: event.get("agent").and_then(|agent| text(agent, "id")),
         delegated,
+        generated: text(event, "origin").as_deref() == Some(HARNESS_ORIGIN),
     })
 }
 
@@ -198,9 +222,7 @@ fn scanned(workspace: &Path, newest: Option<usize>) -> io::Result<reader::Scan> 
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(reader::Scan::default()),
         Err(error) => return Err(error),
     };
-    let names = reader::list_segments(&dir)?;
-    let skip = newest.map_or(0, |count| names.len().saturating_sub(count));
-    Ok(reader::scan_named(&dir, &names[skip..]))
+    reader::scan_newest(&dir, newest)
 }
 
 pub fn lookup(workspace: &Path, ids: &[String]) -> io::Result<EventLookup> {
@@ -255,6 +277,28 @@ fn is_earlier_stop(found: &Record, session: &str, current: &str) -> bool {
         && event.get("session").and_then(Value::as_str) == Some(session)
 }
 
+fn since_last_stop(dir: &Path, session: &str, current: &str) -> io::Result<reader::Scan> {
+    let names = reader::list_segments(dir)?;
+    let floor = names.len().saturating_sub(STOP_WINDOW);
+    let mut end = names.len();
+    let mut read = reader::Scan::default();
+    while end > floor {
+        let start = end.saturating_sub(STOP_CHUNK).max(floor);
+        let chunk = reader::scan_named(dir, &names[start..end]);
+        read.vanished |= chunk.vanished;
+        read.records.extend(chunk.records);
+        end = start;
+        if read
+            .records
+            .iter()
+            .any(|found| is_earlier_stop(found, session, current))
+        {
+            break;
+        }
+    }
+    Ok(read)
+}
+
 pub fn pending_at_stop(
     workspace: &Path,
     session: &str,
@@ -262,22 +306,13 @@ pub fn pending_at_stop(
     current: &str,
 ) -> io::Result<Vec<String>> {
     let dir = segments_dir(&data_dir(workspace)?);
-    let names = reader::list_segments(&dir)?;
-    let floor = names.len().saturating_sub(STOP_WINDOW);
-    let mut end = names.len();
-    let mut records: Vec<Record> = Vec::new();
-    while end > floor {
-        let start = end.saturating_sub(STOP_CHUNK).max(floor);
-        records.extend(reader::scan_named(&dir, &names[start..end]).records);
-        end = start;
-        if records
-            .iter()
-            .any(|found| is_earlier_stop(found, session, current))
-        {
-            break;
-        }
+    let mut read = since_last_stop(&dir, session, current)?;
+    if read.vanished {
+        read = since_last_stop(&dir, session, current)?;
     }
+    let mut records = read.records;
     records.sort_by(|left, right| left.id.cmp(&right.id));
+    records.dedup_by(|later, first| later.id == first.id && later.value == first.value);
     let boundary = records
         .iter()
         .rev()
@@ -344,6 +379,70 @@ pub fn dispose(
         segment.append(&value)?;
     }
     Ok(())
+}
+
+fn made_of(name: &str) -> Option<u64> {
+    name.get(..ulid::LENGTH).and_then(ulid::millis_of)
+}
+
+pub fn record_uncaptured_server(workspace: &Path, started_millis: u64) -> io::Result<bool> {
+    let dir = segments_dir(&data_dir(workspace)?);
+    let floor = started_millis.saturating_sub(HOOK_GRACE_MILLIS);
+    let recent: Vec<String> = reader::list_segments(&dir)?
+        .into_iter()
+        .filter(|name| made_of(name).is_some_and(|made| made >= floor))
+        .collect();
+    let accounted = reader::scan_named(&dir, &recent)
+        .records
+        .iter()
+        .any(|found| {
+            record::kind_of(&found.value) == Some("started")
+                || found.value["reason"] == json!(NO_HOOK_GAP)
+        });
+    if accounted {
+        return Ok(false);
+    }
+    record_gap(
+        workspace,
+        NO_HOOK_GAP,
+        "napl mcp served tool calls and no hook event arrived while it ran: check that the napl hooks are installed and trusted",
+    )?;
+    Ok(true)
+}
+
+pub fn harness_activity(workspace: &Path) -> io::Result<Activity> {
+    let records = scanned(workspace, None)?.records;
+    let journal = journal(&records, &canonical(workspace));
+    let mut sessions: BTreeMap<String, (u64, u64, bool)> = BTreeMap::new();
+    for found in &records {
+        let event = &found.value["event"];
+        let (Some("event"), Some(session), Some(made)) = (
+            record::kind_of(&found.value),
+            text(event, "session"),
+            ulid::millis_of(&found.id),
+        ) else {
+            continue;
+        };
+        let ended = text(event, "event").as_deref() == Some(SESSION_END_EVENT);
+        let span = sessions.entry(session).or_insert((made, made, false));
+        span.0 = span.0.min(made);
+        span.1 = span.1.max(made);
+        span.2 |= ended;
+    }
+    Ok(Activity {
+        spans: sessions
+            .into_values()
+            .map(|(first, last, ended)| {
+                let slack = if ended { 0 } else { ACTIVE_SLACK_MILLIS };
+                (first, last.saturating_add(slack))
+            })
+            .collect(),
+        edited_paths: journal
+            .events
+            .into_iter()
+            .flat_map(|indexed| indexed.event.edited_paths)
+            .collect(),
+    })
 }
 
 pub fn record_gap(workspace: &Path, reason: &str, detail: &str) -> io::Result<()> {

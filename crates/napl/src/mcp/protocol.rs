@@ -21,6 +21,7 @@ pub struct Session {
     pub workspace: Option<PathBuf>,
     pub protocol: Option<String>,
     pub initialized: bool,
+    pub served_tool_call: bool,
 }
 
 impl Session {
@@ -29,6 +30,7 @@ impl Session {
             workspace,
             protocol: None,
             initialized: false,
+            served_tool_call: false,
         }
     }
 }
@@ -106,7 +108,10 @@ pub fn handle_line(session: &mut Session, line: &str) -> Option<Value> {
     let empty = Value::Object(Map::new());
     let params = object.get("params").unwrap_or(&empty);
     Some(match request(session, method, params) {
-        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+        Ok(result) => {
+            session.served_tool_call |= method == "tools/call";
+            json!({"jsonrpc": "2.0", "id": id, "result": result})
+        }
         Err(failed) => rpc_error(id, failed),
     })
 }
