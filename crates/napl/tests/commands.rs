@@ -21,7 +21,11 @@ fn two_modules(label: &str) -> (common::Scratch, PathBuf) {
 /// A byte snapshot of every file under the store.
 fn store_snapshot(ws: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut out = BTreeMap::new();
-    collect(&ws.join(".napl").join("store"), &ws.join(".napl").join("store"), &mut out);
+    collect(
+        &ws.join(".napl").join("store"),
+        &ws.join(".napl").join("store"),
+        &mut out,
+    );
     out
 }
 
@@ -34,7 +38,11 @@ fn collect(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
         if path.is_dir() {
             collect(root, &path, out);
         } else if let Ok(bytes) = std::fs::read(&path) {
-            let key = path.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+            let key = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
             out.insert(key, bytes);
         }
     }
@@ -51,7 +59,10 @@ fn init_in_an_empty_directory_creates_the_store_skeleton_with_no_head() {
     let payload: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(payload["outcome"], json!("initialized"));
     assert_eq!(payload["created"], json!([".napl/store"]));
-    assert!(dir.join(".napl/store/objects").is_dir(), "store skeleton exists");
+    assert!(
+        dir.join(".napl/store/objects").is_dir(),
+        "store skeleton exists"
+    );
     assert!(!dir.join(".napl/store/HEAD").exists(), "no head is written");
 }
 
@@ -82,7 +93,11 @@ fn init_never_overwrites_an_existing_store_with_commits() {
     assert_eq!(again.exit_code, 0);
     let payload: serde_json::Value = serde_json::from_slice(&again.stdout).unwrap();
     assert_eq!(payload["outcome"], json!("already_initialized"));
-    assert_eq!(store_snapshot(&ws), before, "committed store bytes are unchanged");
+    assert_eq!(
+        store_snapshot(&ws),
+        before,
+        "committed store bytes are unchanged"
+    );
 }
 
 /// A bare `napl q`: the verb with nothing where its expression belongs, either
@@ -199,7 +214,7 @@ fn init_inside_a_git_repository_writes_the_gitattributes_store_lines_where_none_
 
     let body = std::fs::read_to_string(&attributes).unwrap();
     let lines: Vec<&str> = body.lines().filter(|line| !line.is_empty()).collect();
-    assert_eq!(lines.len(), 4, "four lines, no more: {body}");
+    assert_eq!(lines.len(), 5, "five lines, no more: {body}");
     assert!(
         lines[0].starts_with(".napl/store/objects/**"),
         "one glob covers the objects and the packs beneath them: {body}"
@@ -216,6 +231,10 @@ fn init_inside_a_git_repository_writes_the_gitattributes_store_lines_where_none_
         lines[3], ".napl/attribution/*.yaml -text",
         "and so do the attribution records: {body}"
     );
+    assert_eq!(
+        lines[4], ".napl/store/proposals/** -text",
+        "and the approved proposal refs: {body}"
+    );
 }
 
 #[test]
@@ -231,6 +250,7 @@ fn the_written_attributes_make_every_store_path_resolve_as_never_text() {
         ".napl/store/HEAD",
         ".napl/store/notes/abcdef.json",
         ".napl/attribution/leaf.yaml",
+        ".napl/store/proposals/p-0123",
     ] {
         assert_eq!(
             check_attr(&dir, "text", path),
@@ -249,7 +269,10 @@ fn the_written_attributes_make_every_store_path_resolve_as_never_text() {
             "and {path} stays out of the diff"
         );
     }
-    for path in [".napl/store/notes/abcdef.json", ".napl/attribution/leaf.yaml"] {
+    for path in [
+        ".napl/store/notes/abcdef.json",
+        ".napl/attribution/leaf.yaml",
+    ] {
         assert_ne!(
             check_attr(&dir, "diff", path),
             "unset",
@@ -257,7 +280,11 @@ fn the_written_attributes_make_every_store_path_resolve_as_never_text() {
         );
     }
     assert_eq!(
-        check_attr(&dir, "linguist-generated", ".napl/store/objects/aa/bbccddeeff"),
+        check_attr(
+            &dir,
+            "linguist-generated",
+            ".napl/store/objects/aa/bbccddeeff"
+        ),
         "set",
         "the objects are marked generated"
     );
@@ -284,7 +311,7 @@ fn init_leaves_an_existing_gitattributes_alone_and_prints_the_lines_to_add() {
     let lines = payload["gitattributes"]["lines"]
         .as_array()
         .expect("the payload prints the lines to add");
-    assert_eq!(lines.len(), 4, "every line is printed: {lines:?}");
+    assert_eq!(lines.len(), 5, "every line is printed: {lines:?}");
     let printed: Vec<&str> = lines.iter().map(|line| line.as_str().unwrap()).collect();
     assert!(
         printed[0].contains("-text") && printed[0].contains("linguist-generated"),
@@ -339,7 +366,10 @@ fn watch_recompiles_when_a_prompt_changes_and_publishes_nothing_semantic() {
     let (digest, output) = napl::watch::poll(&ws, "");
     assert!(output.is_some(), "the first observation recompiles");
     let value = output.unwrap();
-    assert!(value.get("waves").is_some(), "the emitted value is a compile artifact");
+    assert!(
+        value.get("waves").is_some(),
+        "the emitted value is a compile artifact"
+    );
     assert!(value.get("diagnostic").is_none());
 
     let (same_digest, again) = napl::watch::poll(&ws, &digest);
@@ -351,7 +381,11 @@ fn watch_recompiles_when_a_prompt_changes_and_publishes_nothing_semantic() {
     assert_ne!(moved, digest, "the content digest moved");
     assert!(changed.is_some(), "the change recompiles");
 
-    assert_eq!(store_snapshot(&ws), before, "watch publishes no semantic state");
+    assert_eq!(
+        store_snapshot(&ws),
+        before,
+        "watch publishes no semantic state"
+    );
 }
 
 #[test]
@@ -364,6 +398,13 @@ fn watch_survives_a_malformed_prompt_and_reports_it_instead_of_dying() {
 
     let (_digest, output) = napl::watch::poll(&ws, "");
     let value = output.expect("a malformed workspace still produces output");
-    assert_eq!(value["watch"], json!("diagnostic"), "the failure is a diagnostic");
-    assert!(value["diagnostic"].is_string(), "the diagnostic carries detail");
+    assert_eq!(
+        value["watch"],
+        json!("diagnostic"),
+        "the failure is a diagnostic"
+    );
+    assert!(
+        value["diagnostic"].is_string(),
+        "the diagnostic carries detail"
+    );
 }

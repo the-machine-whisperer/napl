@@ -37,6 +37,12 @@ pub trait ObjectSource {
     fn marker_roots(&self) -> Result<Vec<String>> {
         Ok(Vec::new())
     }
+
+    /// The hosted head the last `napl-sync` run saw. Its closure was fetched
+    /// ahead of the branch being merged, so it is a root until it is.
+    fn remote_roots(&self) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
 }
 
 /// The notes attached to one transition.
@@ -179,7 +185,10 @@ pub fn get_blob(source: &dyn ObjectSource, name: &str) -> Result<Vec<u8>> {
     if kind != ObjectKind::Blob {
         return Err(error(
             OutcomeCode::StoreIntegrity,
-            format!("object {name} is a {} but a blob was expected", kind.as_wire()),
+            format!(
+                "object {name} is a {} but a blob was expected",
+                kind.as_wire()
+            ),
         ));
     }
     Ok(payload)

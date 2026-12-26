@@ -24,10 +24,10 @@ use crate::amend::{outline, Outline};
 use crate::attribution::{self, Attribution, Direction, Entry};
 use crate::canon::{canonical_bytes, hash_json};
 use crate::cli::CliResult;
-use crate::commit::{lock_key, recover, CommitReport};
+use crate::commit::{recover, under_locks, CommitReport};
 use crate::compile::{head_states, NEVER_COMMITTED, SOURCE_CHANGED};
 use crate::directive::{extract_cases, split_docs};
-use crate::disk::{self, Store, POINTER_LOCK};
+use crate::disk::{self, Store};
 use crate::error::{error, error_payload, error_with, CompilerError, OutcomeCode, Result};
 use crate::objects::{
     event_hash, event_json, module_state_json, snapshot_event, snapshot_hash, snapshot_json,
@@ -41,7 +41,7 @@ use crate::source::{
 use crate::staging::{
     display_path, record_dir, record_directory, record_meta, staged_records, sweep_record,
 };
-use crate::store_view::{get_blob, get_json, has_object, ObjectSource};
+use crate::store_view::{get_blob, get_json, ObjectSource};
 use crate::surface::{empty_surface_hash, surface_json};
 use crate::transaction::PendingObject;
 use crate::trees::tree_of;
@@ -863,9 +863,7 @@ fn prepare(
             path.clone(),
             json!({"fileHash": file_hash_hex(bytes), "lineMap": line_map.name}),
         );
-        if !has_object(store, &line_map.name) {
-            objects.push(line_map);
-        }
+        objects.push(line_map);
     }
 
     let record = attribution_record(module, kind, &landed, &claims);
@@ -1058,7 +1056,7 @@ fn install(
     } else {
         Vec::new()
     };
-    let head = under_locks(store, landing.kind, &landing.module, || {
+    let head = under_locks(store, landing.kind.as_str(), &landing.module, || {
         swap(
             workspace,
             store,
@@ -1074,26 +1072,6 @@ fn install(
         transition: landing.transition.clone(),
         head,
     })
-}
-
-fn under_locks<T>(
-    store: &Store,
-    kind: ModuleKind,
-    module: &str,
-    run: impl FnOnce() -> Result<T>,
-) -> Result<T> {
-    let module_lock = disk::take_lock(store, &lock_key(kind.as_str(), module))?;
-    let pointer_lock = match disk::take_lock(store, POINTER_LOCK) {
-        Ok(guard) => guard,
-        Err(err) => {
-            disk::release_lock(module_lock)?;
-            return Err(err);
-        }
-    };
-    let outcome = run();
-    disk::release_lock(pointer_lock)?;
-    disk::release_lock(module_lock)?;
-    outcome
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1190,8 +1168,10 @@ pub fn land(
     }
     let store = disk::init(workspace)?;
     recover(&store)?;
+    let publication = disk::hold_publication(&store)?;
     let landing = prepare(workspace, &store, &sources, &parsed, prompt_text, claims)?;
     let landed = install(workspace, &store, &landing, true)?;
+    drop(publication);
     crate::porcelain::repack_if_loose(&store)?;
     Ok(landed)
 }
@@ -1312,7 +1292,9 @@ fn run_commit_record(workspace: &Path, record: &Path) -> Result<Value> {
     let store = disk::init(workspace)?;
     recover(&store)?;
     let landing = read_record(&record_directory(record)?)?;
+    let publication = disk::hold_publication(&store)?;
     let landed = install(workspace, &store, &landing, false)?;
+    drop(publication);
     let mut payload = json!({
         "attribution": "fresh",
         "blobsPublished": true,
@@ -1426,8 +1408,9 @@ pub fn end_tenancy(workspace: &Path, store: &Store, module: &str) -> Result<Opti
         prompt: None,
     };
     let object = pending(ObjectKind::Transition, &transition_json(&transition));
+    let publication = disk::hold_publication(store)?;
     disk::publish(store, object.kind, &object.payload, &object.name)?;
-    let head = under_locks(store, kind, module, || {
+    let head = under_locks(store, kind.as_str(), module, || {
         swap(
             workspace,
             store,
@@ -1439,6 +1422,7 @@ pub fn end_tenancy(workspace: &Path, store: &Store, module: &str) -> Result<Opti
             Vec::new(),
         )
     })?;
+    drop(publication);
     let mut payload = json!({
         "blobsPublished": true,
         "contractVersion": crate::version::CONTRACT_VERSION,

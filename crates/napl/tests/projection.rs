@@ -108,6 +108,7 @@ fn the_napl_crates_installed_lib_equals_its_derivation() {
         &[
             "agent".to_string(),
             "commandset".to_string(),
+            "doctor".to_string(),
             "drift".to_string(),
             "hook".to_string(),
             "init".to_string(),

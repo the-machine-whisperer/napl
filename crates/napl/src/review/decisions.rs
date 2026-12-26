@@ -223,10 +223,12 @@ pub fn record_policy_decision(
     decision: &Value,
 ) -> Result<(String, bool)> {
     let store = disk::init(workspace)?;
-    let guard = disk::take_stealable_lock(&store, POLICY_RECORD)?;
+    let publication = disk::hold_publication(&store)?;
+    let guard = disk::take_lock(&store, POLICY_RECORD)?;
     let recorded = locked_policy_decision(&store, workspace, subject, decision);
     disk::release_lock(guard)?;
     let recorded = recorded?;
+    drop(publication);
     crate::porcelain::repack_if_loose(&store)?;
     Ok(recorded)
 }

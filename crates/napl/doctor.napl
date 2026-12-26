@@ -1,0 +1,76 @@
+---
+module: doctor
+deps: [napl, hook, installers]
+targets: [rust]
+---
+:::docs
+# When something does not work
+
+`napl doctor` says what is set up in this workspace and what is broken,
+with the fix for each problem. `napl doctor --bundle report.json` writes a
+bug report you can attach to an issue. It holds no prompt text.
+:::
+# doctor: diagnostics and the bug report
+
+This module owns the file `src/doctor.rs` (C-26). The registry projection
+`src/lib.rs` declares `doctor` and extends the registry from its command
+table. It reads files and the environment the installers module reads; it
+writes nothing but the bundle a caller asks for, spawns no process and
+reaches no network.
+
+`napl doctor [--json] [--bundle <path>] [--workspace <path>]` prints a
+text report on a terminal and canonical JSON with `--json` or into a pipe:
+`{v, contractVersion, outcome, workspaceRoot, checks: [{id, status,
+detail, fix?}]}`, where the status is `pass`, `note`, `warn` or `fail`. It
+exits 1 when a check fails and 0 otherwise. Every failed check names its
+fix.
+
+## The checks
+
+- `workspace`: a `.napl` directory is here.
+- `install`: a `napl` on `PATH`, since the hooks run it by name, and
+  whether it is the one running; a wrapper script such as the npm shim
+  counts.
+- `pin`: the version pin; a missing pin is a warning.
+- `hooks:<harness>`, `mcp:<harness>`, `instructions:<harness>` for each
+  harness napl set up or that runs a napl hook: all eight events
+  registered, no `disableAllHooks`, the server registered and the
+  instructions present. A Codex harness adds a note that Codex skips a
+  changed hook until it is trusted again, which napl cannot read. With no
+  harness at all, `harness` warns.
+- `plugin:claude-code`: the settings enable a `napl` plugin. It warns when
+  the repository also registers the hooks, since both would record every
+  prompt, and is a note otherwise.
+- `git-hooks`: napl's two hooks, executable, or the hook manager that owns
+  them and whether it runs napl.
+- `store`: `fsck`.
+- `events`: the event store has a data directory, can be read and written,
+  and its capture gaps are counted by reason.
+- `principal`: the id a decision here is recorded as, which the principal
+  module of the proposals prompt answers: the configured id, else git's
+  `user.email` or `user.name` from the system, global, repository and
+  included config files. It warns when there is none, since an approval then
+  cannot say who decided.
+
+## The bundle
+
+`--bundle <path>` writes one JSON file, mode 0600, and refuses a path that
+exists. It holds the versions, the platform, the check results, the pin,
+the policy, which harnesses are registered, the event and segment counts
+and the capture gaps. It never reads a prompt, a session id, a transcript
+path or a tool input into the report, and a gap's detail is kept only for
+reasons napl writes from no captured content. Every string goes through
+the redaction rules of napl-redact with the home directory, the user name
+and the project deny list.
+
+::: test
+name: doctor passes after init and names the fix when a hook line is deleted
+given: { then: [init_agent_claude_code, doctor, delete_prompt_hook_command, doctor] }
+expect: { first_exit: 0, second_exit: 1, detail: "hooks missing for: prompt", fix_names: "napl init --agent claude-code" }
+:::
+
+::: test
+name: "the bug report holds no prompt text, session id, transcript path, home path or email"
+given: { events: [prompt_with_marker, malformed_payload_with_marker] }
+expect: { marker_absent: true, home_absent: true, gap_reason: malformed-payload }
+:::

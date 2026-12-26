@@ -45,7 +45,12 @@ prompts as blobs and one `proposal` object `{v, id, base, basePrompt,
 resultPrompt, module, modulePath, ops, attribution, disposition,
 promptRefs, rationale, resolves}`, where `base` is the store head the
 draft was written on or null. The rationale is null when the policy's
-`excerpts` was `none` at drafting. The ref file
+`excerpts` was `none` at drafting. A draft of an `anchored` module also
+records, for every claimed file, its content hash and the fingerprint of
+every line, which stay in the local draft, and the object carries a
+`claimFiles` member, the content hash of each file a claim names lines of,
+and no fingerprint. Every writer of the objects and ref files above holds
+the publication lock the napl module describes. The ref file
 `.napl/store/proposals/<id>` holds the proposal object's name on its first
 line and one approving `decision` object's name on each further line.
 Where a ref file exists it outranks the local draft, so a teammate or a
@@ -116,6 +121,17 @@ found by its section and its words because a sentence's hash covers the
 whitespace after it. A claim names no other sentence that shares a line.
 A claim whose sentence is gone is dropped.
 
+Claims are written against the files as they stood at drafting, so a
+landing first moves each to the file as it stands: a file whose hash is
+unchanged keeps its lines, and a changed or renamed one is followed through
+the line fingerprints by the transport rule `reanchor` implements. A
+proposal with no local fingerprints, shared from another machine, lands only
+where every file it names lines of still hashes as `claimFiles` says. A
+claim that cannot be moved, or that the landing refuses, returns the
+proposal to `proposed` with a refusal that names it: the approval's ref is
+removed, the reason is the proposal's `reason`, and nothing lands on other
+lines. It is never left `approved-unrealized`.
+
 Every approval and every commit, of any kind, then refreshes the AGENTS.md
 state block through `interop`. A refresh that fails leaves the landing as
 it is and puts `agentsBlockRefused` with the reason in the payload.
@@ -124,6 +140,30 @@ Under `mode: auto` a new draft is approved by the policy itself, with a
 decision whose surface is `auto-policy`, when it is `proposed`, was not
 altered by a rebase and passes every `autoGuards` check. Otherwise it
 waits for a person. A failure to land by policy never loses the draft.
+
+::: test
+name: claims follow their lines through edits made between propose and approval
+given: { module: anchored, claimed_file: lines_inserted_above, then: [approve] }
+expect: { landed: true, claims_on_moved_lines: true }
+:::
+
+::: test
+name: a claim that no longer anchors returns the proposal to proposed and names it
+given: { module: anchored, claimed_file: rewritten, then: [approve] }
+expect: { state: proposed, reason_names: claim, prompt_unchanged: true, ref_removed: true }
+:::
+
+::: test
+name: a shared claim lands elsewhere only on the bytes it was read from
+given: { shared: anchored_proposal, teammate_file: [unchanged, edited] }
+expect: { unchanged: landed, edited: refused }
+:::
+
+::: test
+name: every wave 2 writer waits for a publication in flight
+given: { publication_lock: held, writers: [proposal_share, approval, anchored_commit, policy_decision, remove] }
+expect: { each_waits: true, fsck_findings: 0 }
+:::
 
 ## What a commit lands
 

@@ -21,9 +21,9 @@ use napl_store::store_tree::{TreeChange, FILE_MODE};
 use napl_store::store_txn_core::{plan_install_steps, CommitMarker};
 use serde_json::{json, Value};
 
-use crate::commit::{lock_key, recover, CommitReport};
+use crate::commit::{recover, under_locks, CommitReport};
 use crate::compile::{base_output_files, head_states};
-use crate::disk::{self, Store, POINTER_LOCK};
+use crate::disk::{self, Store};
 use crate::error::{error, error_payload, OutcomeCode, Result};
 use crate::objects::{
     event_hash, event_json, ownership_write_key, read_module_state, snapshot_hash, snapshot_json,
@@ -311,27 +311,18 @@ fn install(
     leaving: &str,
     plan: &RemovalPlan,
 ) -> Result<Value> {
-    let module_lock = disk::take_lock(store, &lock_key(&target.name, module))?;
-    let pointer_lock = match disk::take_lock(store, POINTER_LOCK) {
-        Ok(guard) => guard,
-        Err(err) => {
-            disk::release_lock(module_lock)?;
-            return Err(err);
-        }
-    };
-    let outcome = locked_remove(
-        store,
-        workspace,
-        target,
-        module,
-        state_key,
-        transition_id,
-        leaving,
-        plan,
-    );
-    disk::release_lock(pointer_lock)?;
-    disk::release_lock(module_lock)?;
-    outcome
+    under_locks(store, &target.name, module, || {
+        locked_remove(
+            store,
+            workspace,
+            target,
+            module,
+            state_key,
+            transition_id,
+            leaving,
+            plan,
+        )
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

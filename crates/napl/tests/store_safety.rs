@@ -309,3 +309,149 @@ fn notes_lost_by_the_old_defect_are_reported_with_the_repair_gc_apply_performs()
         .get("noteRepairs")
         .is_none());
 }
+
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(files_under(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
+}
+
+fn bring_objects(from: &Path, to: &Path) {
+    let source = from.join(".napl/store/objects");
+    for path in files_under(&source) {
+        let target = to
+            .join(".napl/store/objects")
+            .join(path.strip_prefix(&source).unwrap());
+        if !target.exists() {
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            std::fs::copy(&path, &target).unwrap();
+        }
+    }
+}
+
+fn copy_of(from: &Path, to: &Path) {
+    for path in files_under(from) {
+        let target = to.join(path.strip_prefix(from).unwrap());
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::copy(&path, &target).unwrap();
+    }
+}
+
+fn commit_named(scratch: &Scratch, ws: &Path, module: &str) -> serde_json::Value {
+    napl_source(ws, module, &[], "Another module.");
+    let lib = format!("pub fn {module}() {{}}\n");
+    let candidate = rust_candidate(scratch, module, module, &lib);
+    commit_ok(scratch, ws, module, module, &candidate)
+}
+
+fn brought(label: &str, packed: bool) -> (Scratch, PathBuf, String) {
+    let (scratch, ws, _) = committed(label);
+    let theirs = scratch.root.join("theirs");
+    copy_of(&ws, &theirs);
+    let store = napl::disk::open(&theirs);
+    let held = (!packed).then(|| napl::disk::take_lock(&store, napl::disk::OBJECTS_LOCK).unwrap());
+    commit_named(&scratch, &theirs, "gamma");
+    if let Some(held) = held {
+        napl::disk::release_lock(held).unwrap();
+    }
+    let tip = head(&theirs).unwrap();
+    bring_objects(&theirs, &ws);
+    (scratch, ws, tip)
+}
+
+fn holds(ws: &Path, name: &str) -> bool {
+    napl(ws, &["show", name]).exit_code == 0
+}
+
+#[test]
+fn a_branch_git_brought_in_survives_the_repack_and_the_sweep_until_dropped() {
+    for packed in [false, true] {
+        let (scratch, ws, tip) = brought(&format!("brought-{packed}"), packed);
+
+        commit_named(&scratch, &ws, "beta");
+        assert!(holds(&ws, &tip), "packed={packed}: the repack kept it");
+
+        let swept = napl_json(&ws, &["gc", "--apply"]);
+        assert_eq!(swept["unmergedTips"], json!([tip]), "{swept}");
+        assert_eq!(swept["unmergedTipsKept"], json!(true));
+        assert!(holds(&ws, &tip), "packed={packed}: the sweep kept it");
+        assert_eq!(napl_json(&ws, &["fsck"])["healthy"], json!(true));
+
+        let dropping = napl_json(&ws, &["gc", "--drop-tips"]);
+        assert!(dropping["swept"].as_array().unwrap().contains(&json!(tip)));
+
+        let merged = napl_json(&ws, &["merge", "--repair-head", "--theirs", &tip]);
+        assert_eq!(merged["result"], json!("merged"), "{merged}");
+        assert!(napl_json(&ws, &["gc"]).get("unmergedTips").is_none());
+    }
+}
+
+#[test]
+fn the_hosted_head_a_sync_recorded_is_a_root_even_when_tips_are_dropped() {
+    let (scratch, ws, tip) = brought("tracked", false);
+    write(
+        &ws.join(".napl/sync-state.json"),
+        &json!({"v": 1, "branch": "main", "local": head(&ws), "remote": tip, "relation": "behind"})
+            .to_string(),
+    );
+    commit_named(&scratch, &ws, "beta");
+    napl_json(&ws, &["gc", "--apply", "--drop-tips"]);
+    assert!(holds(&ws, &tip));
+    assert_eq!(napl_json(&ws, &["fsck"])["healthy"], json!(true));
+
+    let tracked = napl_json(&ws, &["gc", "--drop-tips"]);
+    assert!(!tracked["swept"].as_array().unwrap().contains(&json!(tip)));
+
+    std::fs::remove_file(ws.join(".napl/sync-state.json")).unwrap();
+    let untracked = napl_json(&ws, &["gc", "--drop-tips"]);
+    assert!(
+        untracked["swept"].as_array().unwrap().contains(&json!(tip)),
+        "nothing tracks it any more: {untracked}"
+    );
+}
+
+#[test]
+fn the_locks_a_dead_writer_left_are_stolen_and_its_marker_is_rolled_forward() {
+    let (scratch, ws) = one_module("dead-locks");
+    let entry = ws.join("crates/base/src/lib.rs");
+    std::fs::create_dir_all(&entry).unwrap();
+    let candidate = rust_candidate(&scratch, "base", "base", BASE_LIB);
+    assert_ne!(
+        common::commit(&scratch, &ws, "base", "base", &candidate).exit_code,
+        0
+    );
+    let crashed = head(&ws).expect("the pointer had already moved");
+    std::fs::remove_dir(&entry).unwrap();
+
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    gone.wait().unwrap();
+    for name in [
+        "pointer".to_string(),
+        "HEAD".to_string(),
+        "publish".to_string(),
+        napl::commit::lock_key("rust", "gamma"),
+    ] {
+        write(
+            &ws.join(format!(".napl/store/locks/{name}.lock")),
+            &format!(
+                "{{\"host\":\"\",\"pid\":{},\"purpose\":\"{name}\",\"startTime\":0,\"token\":\"dead\"}}\n",
+                gone.id()
+            ),
+        );
+    }
+    commit_named(&scratch, &ws, "gamma");
+    assert_ne!(head(&ws), Some(crashed));
+    assert_eq!(
+        read(&entry),
+        "pub mod api;\n",
+        "the marker was rolled forward"
+    );
+    assert_eq!(napl_json(&ws, &["fsck"])["healthy"], json!(true));
+}

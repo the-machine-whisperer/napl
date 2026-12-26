@@ -56,7 +56,7 @@ Approved proposals that have not landed go to `proposals/<id>`; drafts never lea
 
 ## pull
 
-`pull` fetches the closure of the hosted branch into the local store, checking every object against its name and publishing children before parents, so an interrupted pull leaves no object pointing at nothing. It never moves `HEAD` and never touches the working tree. Code blobs are not fetched, because the service does not hold them; git brings them when the branch is merged.
+`pull` fetches the closure of the hosted branch into the local store, checking every object against its name and publishing children before parents, so an interrupted pull leaves no object pointing at nothing. It takes the store's publication lock (`napl_store::store_io::PUBLISH_LOCK`, stolen from a dead holder by pid) after the download and holds it while it writes the objects the store lacks, the ones it already held during the walk included, and records the hosted head, so no `napl` sweep or repack falls between; `napl` keeps the recorded head as a root until it is merged. A push that fetches, because the hosted branch moved, does the same. It never moves `HEAD` and never touches the working tree. Code blobs are not fetched, because the service does not hold them; git brings them when the branch is merged.
 
 `push` and `pull` record what they saw in `.napl/sync-state.json`, `{"v":1,"branch","local","remote","relation":"same|ahead|behind|diverged"}`, which is local and git-ignored, for `napl status` to read.
 

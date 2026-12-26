@@ -12,6 +12,7 @@
 //! legacy clone, and the skeleton this file creates is where that refusal is
 //! raised, before any verb has written a byte.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,10 @@ use napl_store::store_txn_core::{marker_references, CommitMarker};
 
 /// The store directory, relative to the workspace root.
 pub const STORE_DIR: &str = ".napl/store";
+
+/// Where `napl-sync` records the hosted head it last saw, relative to the
+/// workspace root.
+const SYNC_STATE_FILE: &str = ".napl/sync-state.json";
 
 /// The lock guarding the pointer swap and the install.
 ///
@@ -40,13 +45,13 @@ pub const POINTER_LOCK: &str = "pointer";
 /// does own, which files the object layout holds.
 pub const OBJECTS_LOCK: &str = "objects";
 
-/// The lock a writer holds from its first published object until a head or an
-/// index names what it published.
+/// The lock a writer holds from its first published object until a head or a
+/// record names what it published.
 ///
 /// Deliberately not the objects lock: a commit that finds a repack running
 /// still lands and reports the skip, while a sweep or repack that finds a writer
 /// publishing must stand off, so the two sides need a name each.
-pub const PUBLISH_LOCK: &str = "publish";
+pub use napl_store::store_io::PUBLISH_LOCK;
 
 const LOCK_ATTEMPTS: u32 = 3000;
 
@@ -154,6 +159,22 @@ impl ObjectSource for Store {
         }
         Ok(roots)
     }
+
+    fn remote_roots(&self) -> Result<Vec<String>> {
+        let path = self.workspace.join(SYNC_STATE_FILE);
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(io(&path, &e)),
+        };
+        let remote = serde_json::from_slice::<serde_json::Value>(&bytes)
+            .ok()
+            .and_then(|state| state["remote"].as_str().map(str::to_string));
+        Ok(remote
+            .into_iter()
+            .filter(|name| crate::canon::is_object_name(name))
+            .collect())
+    }
 }
 
 fn note_index_path(store: &Store, transition: &str) -> PathBuf {
@@ -237,36 +258,40 @@ pub fn publish(store: &Store, kind: ObjectKind, payload: &[u8], owner: &str) -> 
 /// The compare-and-swap is the tracked file's, with the decision table behind
 /// it, and it is the whole of the pointer move.
 pub fn compare_and_set_head(store: &Store, expected: Option<&str>, next: &str) -> Result<()> {
-    store_io::compare_and_set_head(&store.root, expected, next).map_err(store_error)
+    store_io::compare_and_set_head_probed(&store.root, expected, next, &process_is_alive)
+        .map_err(store_error)
 }
 
-/// Take a lock, mapping a live holder to `lock-contended`.
+/// Take a lock, mapping a live holder to `lock-contended` and stealing the lock
+/// of a holder whose process is gone.
 ///
-/// The liveness probe always answers "alive" and the host is the empty string:
-/// neither a pid table nor a hostname may decide a semantic outcome, so a held
-/// lock is simply contended and the caller retries.
+/// No lock here holds an invariant a dead holder could corrupt: what each guards
+/// is staged and linked or renamed into place, and a commit that died between its
+/// pointer move and its installs left a marker the next writer rolls forward. So
+/// asking whether the writer is still running decides no semantic outcome, only
+/// whether a dead lock is a wedge, and it must not be one. The probe is the pid
+/// alone, so two containers sharing one workspace in separate pid namespaces
+/// cannot see each other's writers.
 pub fn take_lock(store: &Store, name: &str) -> Result<LockGuard> {
-    acquire(store, name, &|_| true)
-}
-
-/// Take a lock whose abandoned copy is stolen rather than waited on.
-///
-/// Reserved for the objects lock, and lawful only there: it holds no invariant a
-/// crashed holder could corrupt, because the pack it guards is staged under a
-/// temporary name and linked into place, so a holder that died mid-repack left
-/// nothing but a file nobody references. Asking whether the writer is still
-/// running therefore decides no semantic outcome, only whether a dead lock is a
-/// wedge, and it must not be one.
-pub fn take_stealable_lock(store: &Store, name: &str) -> Result<LockGuard> {
     acquire(store, name, &process_is_alive)
 }
 
-/// A stealable lock held until the value is dropped.
-pub struct Held(Option<LockGuard>);
+thread_local! {
+    static PUBLISHING: RefCell<BTreeSet<PathBuf>> = const { RefCell::new(BTreeSet::new()) };
+}
+
+/// A lock held until the value is dropped.
+pub struct Held {
+    guard: Option<LockGuard>,
+    publishing: Option<PathBuf>,
+}
 
 impl Drop for Held {
     fn drop(&mut self) {
-        if let Some(guard) = self.0.take() {
+        if let Some(root) = self.publishing.take() {
+            PUBLISHING.with(|held| held.borrow_mut().remove(&root));
+        }
+        if let Some(guard) = self.guard.take() {
             let _ = store_io::release_lock(guard);
         }
     }
@@ -278,8 +303,19 @@ impl Drop for Held {
 /// A second writer waits its turn rather than failing, so two writers never
 /// read one index and each write it without the other's entry. The wait is
 /// bounded, and a holder that never lets go is reported as `lock-contended`.
+/// A thread that already holds it gets a second hold that releases nothing, so a
+/// writer may call another without waiting on itself.
 pub fn hold_publication(store: &Store) -> Result<Held> {
-    wait_for(store, PUBLISH_LOCK)
+    if PUBLISHING.with(|held| held.borrow().contains(&store.root)) {
+        return Ok(Held {
+            guard: None,
+            publishing: None,
+        });
+    }
+    let mut held = wait_for(store, PUBLISH_LOCK)?;
+    PUBLISHING.with(|set| set.borrow_mut().insert(store.root.clone()));
+    held.publishing = Some(store.root.clone());
+    Ok(held)
 }
 
 /// The two locks a sweeping gc holds: the object layout, refused at once while
@@ -293,7 +329,10 @@ pub fn hold_for_sweep(store: &Store) -> Result<[Held; 2]> {
 }
 
 fn try_hold(store: &Store, name: &str) -> Result<Held> {
-    take_stealable_lock(store, name).map(|guard| Held(Some(guard)))
+    take_lock(store, name).map(|guard| Held {
+        guard: Some(guard),
+        publishing: None,
+    })
 }
 
 fn wait_for(store: &Store, name: &str) -> Result<Held> {
@@ -439,10 +478,7 @@ pub fn replace_output(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// Wrap a filesystem failure as an `io-error` outcome, naming the path.
 pub fn io(path: &Path, err: &std::io::Error) -> CompilerError {
-    error(
-        OutcomeCode::IoError,
-        format!("{}: {err}", path.display()),
-    )
+    error(OutcomeCode::IoError, format!("{}: {err}", path.display()))
 }
 
 fn store_error(err: StoreIoError) -> CompilerError {

@@ -188,6 +188,12 @@ flag, missing required flag or positional, malformed flag value. A
 usage error always restates the command's exact usage line, so the
 error itself teaches the grammar.
 
+After the arguments parse and before a command body runs, the dispatch
+loop asks the version pin of the installers module (`requires::guard`)
+about the command, which may refuse it outside `.napl/requires.json`.
+`napl status` adds its `pin` member only when the pin is not satisfied,
+so a workspace inside its pin prints the same bytes as one with none.
+
 The parser behind this contract is clap's builder API, constructed at
 dispatch from the CommandSpec registry, never derive macros and never
 per-command clap declarations: the registry stays the single source of
@@ -1815,7 +1821,15 @@ same receipt set, log bytes, and pricing table produce byte-identical
 reports. `napl gc` without `--apply` only reads and takes no lock.
 `napl gc` never deletes anything reachable from a named head, an attached
 note or a commit marker, the line maps an anchored state names
-included. `napl gc --apply` also repacks, and packs
+included, from the hosted head `napl-sync` recorded in
+`.napl/sync-state.json`, or from a proposal ref, a provenance file or the
+policy record. A snapshot the head's history does not hold is a tip: a
+branch git brought in, one `napl-sync` pulled ahead of its merge, or a
+commit that never finished. gc keeps every tip with all it reaches, lists
+the newest of them under `unmergedTips` with `unmergedTipsKept`, and
+`gc --drop-tips` sweeps them, the hosted head excepted, so a brought-in
+branch leaves only when a person asks. A packed object goes when the pack
+that holds it is rewritten. `napl gc --apply` also repacks, and packs
 are incremental while `gc` is geometric. The repack folds the reachable
 loose objects that no pack holds into one new pack beside its index
 under `objects/pack/` through the store's repack operation, named by its
@@ -1833,19 +1847,28 @@ is always the sum of its packs plus its loose files.
 A repack and a sweeping gc run under two locks. The objects lock keeps
 two of them from rewriting the layout at once. The publication lock
 keeps them off a writer whose objects nothing names yet: every writer
-that moves HEAD or writes a note index (commit, docs commit, remove,
-`merge --repair-head`, `notes add`) holds it from its first published
-object until that name is in place, and recovery holds it while it reads
-and installs commit markers. A writer that finds it held waits for it,
+that moves HEAD or writes a note index (commit, docs commit, remove, an
+anchored or spec landing, `merge --repair-head`, `notes add`), and every
+writer of a proposal ref, a provenance file or the policy record, holds it
+from its first published object until that name is in place, and recovery
+holds it while it reads and installs commit markers. A thread that holds it
+may take it again without waiting on itself. A writer that finds it held waits for it,
 for a bounded time, and then reports `lock-contended`. A repack that
 finds either lock held stands aside at once; a sweeping gc refuses at
 once on the objects lock and waits for the publication lock. What is
 reachable is decided only once both are held, so no commit can land
 between that decision and the last deletion. A writer never takes the
 objects lock, so one that finds a repack already holding it elsewhere
-still lands and reports the skip. Both locks hold no invariant a crashed
-holder could corrupt, everything they guard being staged and linked or
-renamed into place, so an abandoned one is stolen, never a wedge.
+still lands and reports the skip. No lock holds an invariant a crashed
+holder could corrupt, everything guarded being staged and linked or renamed
+into place, and a commit that died between its pointer move and its
+installs leaves a marker, so every lock of a dead process, the module,
+pointer and `HEAD` locks included, is stolen, never a wedge. The critical
+section of a commit, removal, landing or repair rolls such a marker forward
+before it moves HEAD past it. Whether a process is dead is judged by its pid
+alone, so two containers that share one workspace in separate pid
+namespaces cannot see each other's writers, and one may steal a live
+writer's lock: run one writing namespace per workspace.
 
 ::: test
 name: a sweep and a repack stand off while a publication is in flight
@@ -1857,6 +1880,24 @@ expect: { repack: skipped_lock_contended, unnamed_object_kept_while_held: true, 
 name: concurrent commits lose no published object
 given: { workspace: fixture_eight_modules, concurrent_commits: 8 }
 expect: { outcomes: all_success, fsck_findings: 0 }
+:::
+
+::: test
+name: a branch git brought in survives the repack and the sweep until it is dropped
+given: { workspace: fixture_one_module, brought: another_branch, objects: [loose, packed], then: [commit, gc_apply, merge_repair] }
+expect: { tip_readable: true, unmerged_tips_reported: true, merged: true }
+:::
+
+::: test
+name: the hosted head a sync recorded survives gc with tips dropped
+given: { sync_state: hosted_tip, then: [commit, gc_apply_drop_tips] }
+expect: { tip_readable: true }
+:::
+
+::: test
+name: the locks a dead writer left are stolen and its marker is rolled forward
+given: { crash: after_head_moved, locks: [pointer, HEAD, publish, module], holder: dead, then: [commit] }
+expect: { commit: success, marker_applied: true, fsck_findings: 0 }
 :::
 
 ::: test
@@ -1885,9 +1926,9 @@ It takes the two locks above and, when either is held, reports
 `repackSkipped` instead. That repack never walks the reachable history. It decides which loose
 objects the head reaches by reading the loose objects alone, treating a
 packed or absent name as reached and stopping there, because every
-packed object was reachable when it was packed; a loose snapshot is a
-root unless its event is itself loose and unreached, and every loose
-receipt is a root. The loose objects it reaches are packed and the rest
+packed object was reachable when it was packed; every loose snapshot is a
+root, so a branch git or a pull brought in is packed rather than swept, and
+every loose receipt is a root. It never rewrites or removes a pack. The loose objects it reaches are packed and the rest
 are swept, so a commit's cost follows what the commit published rather
 than how long the history is, and anything kept beyond the full walk is
 settled by the scheduled `gc`. Two branches that commit independently

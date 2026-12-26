@@ -106,9 +106,10 @@ build registers exactly these:
 
 | Command            | What it does                                                                                       |
 | ------------------ | -------------------------------------------------------------------------------------------------- |
-| `napl init`        | bootstrap a workspace in this directory, creating the records skeleton                             |
+| `napl init`        | bootstrap a workspace here, or set up an agent harness and git hooks in it                         |
 | `napl check`       | report what would stop a prompt file from being added                                              |
 | `napl status`      | classify what needs doing, observationally and with zero mutation                                  |
+| `napl doctor`      | check the install, pin, harness hooks, store and event log, naming each fix                        |
 | `napl add`         | stage working-tree files, a module's whole owned tree, or an explicit candidate directory          |
 | `napl commit`      | install every staged record in wave order, or one named record, through the one guarded transaction |
 | `napl precommit`   | refuse a commit with an undecided policy change, an unanswered prompt or unstaged store objects    |
@@ -145,7 +146,7 @@ build registers exactly these:
 | `napl lsp`         | serve the language server over stdio for editor extensions                                         |
 | `napl completions` | emit a shell completion script for bash, zsh or fish, generated from the command registry          |
 | `napl fsck`        | verify envelope hashes, kind validity, and causal parent links                                     |
-| `napl gc`          | report, or with `--apply` sweep, objects no named head reaches                                     |
+| `napl gc`          | report, or with `--apply` sweep, what no head reaches; `--drop-tips` sweeps unmerged branches too  |
 | `napl restore`     | derive, or with `--apply` install, a repair plan from persisted evidence                           |
 | `napl recover`     | replay the persisted markers a crash left, deterministically                                       |
 

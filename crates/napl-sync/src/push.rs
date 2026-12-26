@@ -9,7 +9,7 @@ use crate::outcome::{
     object, prerequisite, Failure, Result, EXIT_MOVED, EXIT_RESOURCE_LIMIT, EXIT_SECRET,
 };
 use crate::proposals::{plan, Plan, Proposal};
-use crate::pull::{fetch, publish};
+use crate::pull::{fetch, hold_publication, publish};
 use crate::remote::{cas_body, missing_body, CasOutcome, Remote};
 use crate::workspace::Workspace;
 
@@ -50,6 +50,7 @@ fn settle(
         Some(value) => Some(fetch(remote, &store, value)?),
         None => None,
     };
+    let _publication = (!dry_run).then(|| hold_publication(&store)).transpose()?;
     let relation = match &fetched {
         Some(fetched) if dry_run => {
             let extra: BTreeMap<&str, &Object> = fetched

@@ -23,7 +23,7 @@ Operational rules for agents and contributors in this repo. The product story li
 
 The registry of the default `napl` build, as `napl --help` prints it (`scripts/check-content.ts` fails `pnpm lint` when this list and the registry differ):
 
-- Landing code: `napl init`, `napl check`, `napl status`, `napl add`, `napl commit`, `napl edit`, `napl write`, `napl mv`, `napl remove`.
+- Landing code: `napl init`, `napl check`, `napl status`, `napl doctor`, `napl add`, `napl commit`, `napl edit`, `napl write`, `napl mv`, `napl remove`.
 - Capture and review: `napl hook`, `napl mcp`, `napl proposal`, `napl review`, `napl config`, `napl spec-sync`, `napl precommit`, `napl postcommit`.
 - Drift, merging and re-anchoring: `napl drift`, `napl merge`, `napl reanchor`.
 - Interop: `napl export`, `napl import`.

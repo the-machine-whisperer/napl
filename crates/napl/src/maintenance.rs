@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use crate::disk::STORE_DIR;
 use crate::error::Result;
-use crate::store_view::ObjectSource;
+use crate::store_view::{get_json, ObjectSource};
 
 /// Every object reachable from a named head.
 ///
@@ -56,10 +56,78 @@ pub fn reachable_without_head(source: &dyn ObjectSource) -> Result<BTreeSet<Stri
     reachable_from(source, &kept_roots(source)?)
 }
 
+/// Every object reachable from the head, when there is one, and from `extra`.
+pub fn reachable_with(
+    source: &dyn ObjectSource,
+    head: Option<&str>,
+    extra: &[String],
+) -> Result<BTreeSet<String>> {
+    let mut roots = kept_roots(source)?;
+    roots.extend(head.map(str::to_string));
+    roots.extend_from_slice(extra);
+    reachable_from(source, &roots)
+}
+
+/// Each snapshot the head's history does not hold, with its event: a branch git
+/// brought in, one a pull fetched ahead of its merge, or a commit that never
+/// finished.
+pub fn unmerged_snapshots(
+    source: &dyn ObjectSource,
+    head: Option<&str>,
+) -> Result<BTreeMap<String, String>> {
+    let history = match head.map(|head| get_json(source, head, ObjectKind::Snapshot)) {
+        Some(Ok(snapshot)) => snapshot["event"]
+            .as_str()
+            .map(|event| event_history(source, event))
+            .unwrap_or_default(),
+        _ => BTreeSet::new(),
+    };
+    Ok(snapshot_events(source)?
+        .into_iter()
+        .filter(|(snapshot, event)| Some(snapshot.as_str()) != head && !history.contains(event))
+        .collect())
+}
+
+/// The unmerged snapshots no other unmerged snapshot descends from.
+pub fn unmerged_tips(
+    source: &dyn ObjectSource,
+    unmerged: &BTreeMap<String, String>,
+) -> Vec<String> {
+    let mut below: BTreeSet<String> = BTreeSet::new();
+    for event in unmerged.values() {
+        let mut history = event_history(source, event);
+        history.remove(event);
+        below.extend(history);
+    }
+    unmerged
+        .iter()
+        .filter(|(_, event)| !below.contains(*event))
+        .map(|(snapshot, _)| snapshot.clone())
+        .collect()
+}
+
+fn event_history(source: &dyn ObjectSource, event: &str) -> BTreeSet<String> {
+    let mut history: BTreeSet<String> = BTreeSet::new();
+    let mut queue: Vec<String> = vec![event.to_string()];
+    while let Some(current) = queue.pop() {
+        if !history.insert(current.clone()) {
+            continue;
+        }
+        let Ok(value) = get_json(source, &current, ObjectKind::Event) else {
+            continue;
+        };
+        let parents = value["parents"].as_array().into_iter().flatten();
+        queue.extend(parents.filter_map(|parent| parent.as_str().map(str::to_string)));
+    }
+    history
+}
+
 /// The roots that do not come from HEAD: each attached note, the transition it
-/// is attached to, and everything a commit marker still has to install.
+/// is attached to, everything a commit marker still has to install, and the
+/// hosted head `napl-sync` last saw.
 fn kept_roots(source: &dyn ObjectSource) -> Result<Vec<String>> {
     let mut roots = source.marker_roots()?;
+    roots.extend(source.remote_roots()?);
     for index in source.note_indexes()? {
         roots.extend(std::iter::once(index.transition).chain(index.notes));
     }
@@ -228,9 +296,10 @@ pub fn repack_json(outcome: &napl_store::store_io::RepackOutcome) -> Value {
 /// from the head only grows, so the walk treats a packed or absent name as
 /// reached and stops there: it reads only the loose objects it reaches, and its
 /// cost follows the loose area rather than the length of the history. The
-/// reverse roots of the full walk are kept conservatively: a loose snapshot is
-/// a root unless its event is itself loose and unreached, and every loose
-/// receipt is a root, because the transition naming it may already be packed.
+/// reverse roots of the full walk are kept conservatively: every loose snapshot
+/// is a root, so a branch git or a pull brought in is packed rather than swept,
+/// and every loose receipt is a root, because the transition naming it may
+/// already be packed.
 /// An object a packed object names was present when that object was packed and
 /// was packed with it or before it, so the only loose object the full walk
 /// reaches and this walk does not is one published after a packed object had
@@ -242,36 +311,19 @@ pub fn loose_reachable(
     head: &str,
     loose: &BTreeSet<String>,
 ) -> Result<BTreeSet<String>> {
-    let candidates = loose_root_candidates(source, loose)?;
     let mut reached: BTreeSet<String> = BTreeSet::new();
     let mut named = kept_roots(source)?;
     named.push(head.to_string());
+    named.extend(loose_roots(source, loose)?);
     close_over_loose(source, &named, loose, &mut reached)?;
-    loop {
-        let roots: Vec<String> = candidates
-            .iter()
-            .filter(|(name, event)| {
-                !reached.contains(name)
-                    && event
-                        .as_ref()
-                        .is_none_or(|event| reached.contains(event) || !loose.contains(event))
-            })
-            .map(|(name, _)| name.clone())
-            .collect();
-        if roots.is_empty() {
-            return Ok(reached.intersection(loose).cloned().collect());
-        }
-        close_over_loose(source, &roots, loose, &mut reached)?;
-    }
+    Ok(reached.intersection(loose).cloned().collect())
 }
 
-/// Every loose snapshot paired with its event, and every loose receipt paired
-/// with nothing: the loose objects that can be reverse roots.
-fn loose_root_candidates(
-    source: &dyn ObjectSource,
-    loose: &BTreeSet<String>,
-) -> Result<Vec<(String, Option<String>)>> {
-    let mut out: Vec<(String, Option<String>)> = Vec::new();
+/// The loose objects nothing names that are roots all the same: every snapshot,
+/// because one may be a branch git or a pull brought in ahead of its merge, and
+/// every receipt, which a transition names only by its semantic identity.
+fn loose_roots(source: &dyn ObjectSource, loose: &BTreeSet<String>) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
     for name in loose {
         let Some(bytes) = source.envelope(name)? else {
             continue;
@@ -279,17 +331,8 @@ fn loose_root_candidates(
         let Ok(verified) = verify_object(name, &bytes) else {
             continue;
         };
-        match verified.kind {
-            ObjectKind::Receipt => out.push((name.clone(), None)),
-            ObjectKind::Snapshot => {
-                let Ok(value) = serde_json::from_slice::<Value>(&verified.payload) else {
-                    continue;
-                };
-                if let Some(event) = value["event"].as_str() {
-                    out.push((name.clone(), Some(event.to_string())));
-                }
-            }
-            _ => {}
+        if matches!(verified.kind, ObjectKind::Receipt | ObjectKind::Snapshot) {
+            out.push(name.clone());
         }
     }
     Ok(out)

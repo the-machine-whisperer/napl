@@ -6,14 +6,17 @@ use std::path::Path;
 
 use napl_store::store_hash::{object_name, verify_object, ObjectKind};
 use napl_store::store_merge::{
-    ancestors, merge_modules, predict, relate, site_of, site_token, Conflict, ModuleInput, Modules, Outcome,
-    Relation,
+    ancestors, merge_modules, predict, relate, site_of, site_token, Conflict, ModuleInput, Modules,
+    Outcome, Relation,
 };
 use serde_json::{json, Map, Value};
 
 use crate::canon::{canonical_bytes, hash_json, is_object_name};
-use crate::cli::{flag, has_switch, positionals_from, resolve_workspace, switch, usage, value, CliResult, FlagSpec, WORKSPACE_FLAG};
 use crate::cli::CommandSpec;
+use crate::cli::{
+    flag, has_switch, positionals_from, resolve_workspace, switch, usage, value, CliResult,
+    FlagSpec, WORKSPACE_FLAG,
+};
 use crate::disk::{self, Store, POINTER_LOCK, STORE_DIR};
 use crate::error::{outcome_exit_code, outcome_slug, CompilerError, OutcomeCode, Result};
 use crate::store_view::{get_blob, get_json, get_object, ObjectSource};
@@ -81,7 +84,12 @@ fn refusal(exit: i32, outcome: &'static str, detail: String, extra: Value) -> Re
 }
 
 fn from_error(err: CompilerError) -> Refusal {
-    refusal(outcome_exit_code(err.code), outcome_slug(err.code), err.detail, json!({}))
+    refusal(
+        outcome_exit_code(err.code),
+        outcome_slug(err.code),
+        err.detail,
+        json!({}),
+    )
 }
 
 type Step<T> = std::result::Result<T, Refusal>;
@@ -91,7 +99,9 @@ fn snapshot_hash_arg(raw: &str, label: &str) -> Result<String> {
     if is_object_name(trimmed) {
         Ok(trimmed.to_string())
     } else {
-        Err(usage(&format!("{label} must be a snapshot hash of 64 lowercase hex characters")))
+        Err(usage(&format!(
+            "{label} must be a snapshot hash of 64 lowercase hex characters"
+        )))
     }
 }
 
@@ -108,7 +118,9 @@ fn parse_request(args: &[String]) -> Result<Request> {
         if predict {
             return Err(usage("--predict cannot be combined with --repair-head"));
         }
-        let theirs = theirs.map(|raw| snapshot_hash_arg(&raw, "--theirs")).transpose()?;
+        let theirs = theirs
+            .map(|raw| snapshot_hash_arg(&raw, "--theirs"))
+            .transpose()?;
         return Ok(Request {
             mode: Mode::Repair,
             ours: None,
@@ -120,10 +132,16 @@ fn parse_request(args: &[String]) -> Result<Request> {
         return Err(usage("--theirs and --dry-run need --repair-head"));
     }
     let [ours, theirs] = positionals.as_slice() else {
-        return Err(usage("napl merge needs --repair-head or exactly two snapshot hashes"));
+        return Err(usage(
+            "napl merge needs --repair-head or exactly two snapshot hashes",
+        ));
     };
     Ok(Request {
-        mode: if predict { Mode::Predict } else { Mode::Preview },
+        mode: if predict {
+            Mode::Predict
+        } else {
+            Mode::Preview
+        },
         ours: Some(snapshot_hash_arg(ours, "<ours>")?),
         theirs: Some(snapshot_hash_arg(theirs, "<theirs>")?),
         dry_run: false,
@@ -145,7 +163,10 @@ fn run_merge(cwd: &Path, args: &[String]) -> Result<CliResult> {
         Err(refused) => {
             let mut body = refused.extra;
             body.insert("v".into(), json!(RESULT_VERSION));
-            body.insert("contractVersion".into(), json!(crate::version::CONTRACT_VERSION));
+            body.insert(
+                "contractVersion".into(),
+                json!(crate::version::CONTRACT_VERSION),
+            );
             body.insert("outcome".into(), json!(refused.outcome));
             body.insert("detail".into(), json!(refused.detail));
             body.insert("exitCode".into(), json!(refused.exit));
@@ -190,10 +211,9 @@ fn event_parents(source: &dyn ObjectSource, event: &str) -> Step<Vec<String>> {
     listed
         .iter()
         .map(|parent| {
-            parent
-                .as_str()
-                .map(str::to_string)
-                .ok_or_else(|| integrity_refusal(format!("event {event} names a parent that is not a hash")))
+            parent.as_str().map(str::to_string).ok_or_else(|| {
+                integrity_refusal(format!("event {event} names a parent that is not a hash"))
+            })
         })
         .collect()
 }
@@ -274,7 +294,11 @@ fn snapshot_of_event(index: &BTreeMap<String, String>, event: &str) -> Option<St
 
 /// The one snapshot tip that is not an ancestor of ours, or `None` when every
 /// snapshot in the store is already part of ours' history.
-fn infer_theirs(source: &dyn ObjectSource, ours: &SnapshotView, ours_name: &str) -> Step<Option<String>> {
+fn infer_theirs(
+    source: &dyn ObjectSource,
+    ours: &SnapshotView,
+    ours_name: &str,
+) -> Step<Option<String>> {
     let index = snapshot_index(source).map_err(from_error)?;
     let mut ancestry = Ancestry::new(source);
     let ours_anc = ancestors(&ours.event, &mut |event: &str| ancestry.parents(event));
@@ -322,7 +346,10 @@ fn split_key(key: &str) -> (String, String) {
 
 /// A side's module states as merge inputs: the prompt blob's text is the
 /// source, and the rest of the module state is the generated part.
-fn side_modules(source: &dyn ObjectSource, states: &BTreeMap<(String, String), String>) -> Result<Modules> {
+fn side_modules(
+    source: &dyn ObjectSource,
+    states: &BTreeMap<(String, String), String>,
+) -> Result<Modules> {
     let mut out = Modules::new();
     for ((target, module), state) in states {
         let mut value = get_json(source, state, ObjectKind::ModuleState)?;
@@ -380,10 +407,18 @@ fn merged_state(
         .as_ref()
         .and_then(|files| files.get("state"))
         .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .ok_or_else(|| crate::error::error(OutcomeCode::StoreIntegrity, format!("module {key} has no state to merge into")))?;
+        .ok_or_else(|| {
+            crate::error::error(
+                OutcomeCode::StoreIntegrity,
+                format!("module {key} has no state to merge into"),
+            )
+        })?;
     let mut body = body;
     let blob = object_name(ObjectKind::Blob, module.source.as_bytes());
-    pending.insert(blob.clone(), (ObjectKind::Blob, module.source.as_bytes().to_vec()));
+    pending.insert(
+        blob.clone(),
+        (ObjectKind::Blob, module.source.as_bytes().to_vec()),
+    );
     if let Some(map) = body.as_object_mut() {
         map.insert("prompt".into(), json!(blob));
     }
@@ -429,7 +464,10 @@ fn base_view(source: &dyn ObjectSource, bases: &[String]) -> Step<SnapshotView> 
         _ => Err(refusal(
             32,
             "criss-cross",
-            format!("{} merge bases; a criss-cross history is refused in beta", bases.len()),
+            format!(
+                "{} merge bases; a criss-cross history is refused in beta",
+                bases.len()
+            ),
             json!({ "bases": named }),
         )),
     }
@@ -449,7 +487,10 @@ fn conflict_entry(conflict: &Conflict) -> Value {
         Conflict::Module { .. } => "the module was added differently on both sides, or deleted on one and changed on the other",
     };
     if let Some(map) = entry.as_object_mut() {
-        if matches!(conflict, Conflict::Generated { .. } | Conflict::Module { .. }) {
+        if matches!(
+            conflict,
+            Conflict::Generated { .. } | Conflict::Module { .. }
+        ) {
             map.remove("base");
             map.remove("ours");
             map.remove("theirs");
@@ -459,7 +500,11 @@ fn conflict_entry(conflict: &Conflict) -> Value {
     entry
 }
 
-fn merge_snapshot(source: &dyn ObjectSource, sides: &Sides, base: &SnapshotView) -> Step<MergedSnapshot> {
+fn merge_snapshot(
+    source: &dyn ObjectSource,
+    sides: &Sides,
+    base: &SnapshotView,
+) -> Step<MergedSnapshot> {
     let base_modules = side_modules(source, &base.states).map_err(from_error)?;
     let ours_modules = side_modules(source, &sides.ours_view.states).map_err(from_error)?;
     let theirs_modules = side_modules(source, &sides.theirs_view.states).map_err(from_error)?;
@@ -491,7 +536,8 @@ fn merge_snapshot(source: &dyn ObjectSource, sides: &Sides, base: &SnapshotView)
     let write_set: BTreeSet<String> = states
         .iter()
         .filter(|(key, state)| {
-            sides.ours_view.states.get(*key) != Some(*state) || sides.theirs_view.states.get(*key) != Some(*state)
+            sides.ours_view.states.get(*key) != Some(*state)
+                || sides.theirs_view.states.get(*key) != Some(*state)
         })
         .map(|((target, module), _)| crate::objects::state_write_key(target, module))
         .collect();
@@ -504,7 +550,10 @@ fn merge_snapshot(source: &dyn ObjectSource, sides: &Sides, base: &SnapshotView)
         "writeSet": write_set,
     });
     let transition_id = pending_json(&mut pending, ObjectKind::Transition, &transition);
-    let event_parents = vec![sides.ours_view.event.clone(), sides.theirs_view.event.clone()];
+    let event_parents = vec![
+        sides.ours_view.event.clone(),
+        sides.theirs_view.event.clone(),
+    ];
     let event = pending_json(
         &mut pending,
         ObjectKind::Event,
@@ -513,7 +562,11 @@ fn merge_snapshot(source: &dyn ObjectSource, sides: &Sides, base: &SnapshotView)
     let mut snapshot = crate::objects::snapshot_json(&event, &states);
     snapshot["parents"] = json!(parents);
     let head = pending_json(&mut pending, ObjectKind::Snapshot, &snapshot);
-    Ok(MergedSnapshot { head, parents, pending })
+    Ok(MergedSnapshot {
+        head,
+        parents,
+        pending,
+    })
 }
 
 /// The result of merging two sides: the relation, and the merged snapshot when
@@ -600,7 +653,14 @@ fn predict_sides(source: &dyn ObjectSource, sides: &Sides) -> Step<Value> {
                 &modules(&sides.theirs_view.states)?,
             );
             let tokens: Vec<String> = found.iter().map(site_token).collect();
-            (if tokens.is_empty() { "merged" } else { "conflict" }, tokens)
+            (
+                if tokens.is_empty() {
+                    "merged"
+                } else {
+                    "conflict"
+                },
+                tokens,
+            )
         }
     };
     Ok(json!({
@@ -677,7 +737,11 @@ fn is_held_intact(store: &Store, source: &dyn ObjectSource, name: &str) -> Step<
     Ok(held)
 }
 
-fn new_object_paths(store: &Store, source: &dyn ObjectSource, merged: &MergedSnapshot) -> Step<Vec<String>> {
+fn new_object_paths(
+    store: &Store,
+    source: &dyn ObjectSource,
+    merged: &MergedSnapshot,
+) -> Step<Vec<String>> {
     let mut paths: Vec<String> = Vec::new();
     for name in merged.pending.keys() {
         if !is_held_intact(store, source, name)? {
@@ -707,7 +771,9 @@ fn write_repair(store: &Store, ours: &str, action: &Action) -> Step<()> {
     }
     match action {
         Action::Keep => Ok(()),
-        Action::FastForward(theirs) => disk::compare_and_set_head(store, Some(ours), theirs).map_err(from_error),
+        Action::FastForward(theirs) => {
+            disk::compare_and_set_head(store, Some(ours), theirs).map_err(from_error)
+        }
         Action::Merge(merged) => publish_and_move(store, ours, merged),
     }
 }
@@ -717,7 +783,9 @@ fn write_repair(store: &Store, ours: &str, action: &Action) -> Step<()> {
 fn apply_repair(workspace: &Path, ours: &str, action: &Action) -> Step<()> {
     let store = disk::init(workspace).map_err(from_error)?;
     let guard = disk::take_lock(&store, POINTER_LOCK).map_err(from_error)?;
-    let outcome = write_repair(&store, ours, action);
+    let outcome = crate::commit::recover(&store)
+        .map_err(from_error)
+        .and_then(|_| write_repair(&store, ours, action));
     let released = disk::release_lock(guard).map_err(from_error);
     outcome.and(released)
 }
@@ -726,8 +794,16 @@ fn repair_head(workspace: &Path, request: &Request) -> Step<Value> {
     let write = !request.dry_run;
     crate::git::guard_legacy_store_ref(workspace).map_err(from_error)?;
     let store = disk::open(workspace);
+    if write {
+        crate::commit::recover(&store).map_err(from_error)?;
+    }
     let ours = store.head().map_err(from_error)?.ok_or_else(|| {
-        refusal(25, "store-integrity", format!("{STORE_DIR}/HEAD names no snapshot"), json!({}))
+        refusal(
+            25,
+            "store-integrity",
+            format!("{STORE_DIR}/HEAD names no snapshot"),
+            json!({}),
+        )
     })?;
     let _publication = write
         .then(|| disk::hold_publication(&store))
@@ -742,17 +818,30 @@ fn repair_head(workspace: &Path, request: &Request) -> Step<Value> {
     let ours_view = require_snapshot(&store, &ours, ours_absent)?;
     let (theirs, theirs_source) = match &request.theirs {
         Some(theirs) => (theirs.clone(), "flag"),
-        None => (infer_theirs(&store, &ours_view, &ours)?.unwrap_or_else(|| ours.clone()), "inferred"),
+        None => (
+            infer_theirs(&store, &ours_view, &ours)?.unwrap_or_else(|| ours.clone()),
+            "inferred",
+        ),
     };
     let sides = load_sides(&store, &ours, &theirs)?;
     let merged = merge_sides(&store, &sides)?;
     let mut stage: Vec<String> = Vec::new();
     let (result, head, parents, action) = match &merged {
         Merged::UpToDate => ("up-to-date", ours.clone(), Vec::new(), Action::Keep),
-        Merged::FastForward => ("fast-forward", theirs.clone(), Vec::new(), Action::FastForward(&theirs)),
+        Merged::FastForward => (
+            "fast-forward",
+            theirs.clone(),
+            Vec::new(),
+            Action::FastForward(&theirs),
+        ),
         Merged::Snapshot(snapshot) => {
             stage.extend(new_object_paths(&store, &store, snapshot)?);
-            ("merged", snapshot.head.clone(), snapshot.parents.clone(), Action::Merge(snapshot))
+            (
+                "merged",
+                snapshot.head.clone(),
+                snapshot.parents.clone(),
+                Action::Merge(snapshot),
+            )
         }
     };
     stage.push(HEAD_PATH.to_string());
@@ -763,7 +852,10 @@ fn repair_head(workspace: &Path, request: &Request) -> Step<Value> {
         apply_repair(workspace, &ours, &action)?;
     }
     if write {
-        eprintln!("napl merge: {result}; stage with git add -- {}", stage.join(" "));
+        eprintln!(
+            "napl merge: {result}; stage with git add -- {}",
+            stage.join(" ")
+        );
     }
     Ok(result_json(
         "repair-head",

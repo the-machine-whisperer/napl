@@ -93,7 +93,8 @@ and `written: false` plus its extra fields; a failure the compiler raises
 ## Writing and the result
 
 `--repair-head` reads ours from the working tree's `.napl/store/HEAD` and
-creates no store directory of its own. Unless `--dry-run`, once the merge
+creates no store directory of its own. Unless `--dry-run`, it first rolls
+forward any commit marker a dead writer left. Unless `--dry-run`, once the merge
 has decided, it takes the pointer lock, checks that HEAD is still ours,
 publishes the merge snapshot's new objects loose, and moves HEAD from ours
 to the merge snapshot with the store's compare-and-set. No file under

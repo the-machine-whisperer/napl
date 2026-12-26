@@ -12,10 +12,13 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use crate::attribution;
 use crate::candidate::{default_limits, ingest, Candidate};
 use crate::compile::{head_states, slice_at, state_of};
 use crate::decision::{decide, rejection, Arriving, Head};
 use crate::error::{error, error_payload, OutcomeCode, Result};
+use crate::landing;
+use crate::objects::AttributionState;
 use crate::receipt::{parse_receipt, Receipt};
 use crate::source::SourceModule;
 use crate::store_view::{get_blob, ObjectSource};
@@ -24,9 +27,6 @@ use crate::transaction::{
     accept, check_candidate_shape, derive_commit, intervening_write_set, success_payload,
     BuiltAttribution, DerivedCommit, PendingObject,
 };
-use crate::attribution;
-use crate::landing;
-use crate::objects::AttributionState;
 use napl_store::store_txn_core::CommitMarker;
 use serde_json::Value;
 
@@ -145,8 +145,7 @@ fn run(
     let store = disk::init(workspace)?;
     recover(&store)?;
 
-    let receipt_bytes =
-        std::fs::read(receipt_path).map_err(|e| disk::io(receipt_path, &e))?;
+    let receipt_bytes = std::fs::read(receipt_path).map_err(|e| disk::io(receipt_path, &e))?;
     let receipt = parse_receipt(&receipt_bytes)?;
     let target = builtin_target(&receipt.target)?;
     let sources = discover_sources(workspace)?;
@@ -198,7 +197,12 @@ fn run(
             ));
         }
     }
-    let linked = landing::link(&store, workspace, &receipt.module, staged_prompt.and(prompt_file.as_deref()))?;
+    let linked = landing::link(
+        &store,
+        workspace,
+        &receipt.module,
+        staged_prompt.and(prompt_file.as_deref()),
+    )?;
     let receipt = landing::attach(receipt, &linked);
     let prompt_object = prompt_file.as_ref().map(|bytes| {
         napl_store::store_hash::object_name(napl_store::store_hash::ObjectKind::Blob, bytes)
@@ -233,8 +237,9 @@ fn run(
     published.blobs = true;
     published.provenance = true;
 
-    let mut payload =
-        install(&store, workspace, &target, &root, &receipt, &sources, &candidate, &derived)?;
+    let mut payload = install(
+        &store, workspace, &target, &root, &receipt, &sources, &candidate, &derived,
+    )?;
     drop(publication);
 
     landing::land(&store, workspace, &linked, &mut payload);
@@ -253,19 +258,11 @@ fn install(
     candidate: &Candidate,
     derived: &DerivedCommit,
 ) -> Result<Value> {
-    let module_lock = disk::take_lock(store, &lock_key(&target.name, &receipt.module))?;
-    let pointer_lock = match disk::take_lock(store, POINTER_LOCK) {
-        Ok(guard) => guard,
-        Err(err) => {
-            disk::release_lock(module_lock)?;
-            return Err(err);
-        }
-    };
-    let outcome =
-        locked_install(store, workspace, target, root, receipt, sources, candidate, derived);
-    disk::release_lock(pointer_lock)?;
-    disk::release_lock(module_lock)?;
-    outcome
+    under_locks(store, &target.name, &receipt.module, || {
+        locked_install(
+            store, workspace, target, root, receipt, sources, candidate, derived,
+        )
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -294,7 +291,13 @@ fn locked_install(
         input_key: receipt.input_key.clone(),
         base_state_key: receipt.base_state_key.clone(),
         base_snapshot: receipt.base_store_snapshot.clone(),
-        write_set: derived.transition.footprint.write_set.iter().cloned().collect(),
+        write_set: derived
+            .transition
+            .footprint
+            .write_set
+            .iter()
+            .cloned()
+            .collect(),
     };
     let head_facts = Head {
         snapshot: head.clone(),
@@ -351,7 +354,11 @@ pub fn commit_docs(workspace: &Path, record: &Path) -> CommitReport {
         },
         Err(err) => CommitReport {
             outcome: err.code,
-            payload: landing::name_refusal(error_payload(&err, published.blobs, published.provenance)),
+            payload: landing::name_refusal(error_payload(
+                &err,
+                published.blobs,
+                published.provenance,
+            )),
         },
     }
 }
@@ -366,7 +373,10 @@ fn run_docs(workspace: &Path, record: &Path, published: &mut Published) -> Resul
     let target_name = meta["target"].as_str().unwrap_or("rust").to_string();
     builtin_target(&target_name)?;
     let prompt_path = meta["promptPath"].as_str().unwrap_or_default().to_string();
-    let base_state_key = meta["baseStateKey"].as_str().unwrap_or_default().to_string();
+    let base_state_key = meta["baseStateKey"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
     if base_state_key.is_empty() {
         return Err(error(
             OutcomeCode::InvalidReceipt,
@@ -393,8 +403,10 @@ fn run_docs(workspace: &Path, record: &Path, published: &mut Published) -> Resul
         ));
     }
 
-    let object =
-        napl_store::store_hash::object_name(napl_store::store_hash::ObjectKind::Blob, text.as_bytes());
+    let object = napl_store::store_hash::object_name(
+        napl_store::store_hash::ObjectKind::Blob,
+        text.as_bytes(),
+    );
 
     let head = store.head()?;
     let committed_now = crate::porcelain::committed_state(&store, &target_name, &module)?;
@@ -507,27 +519,18 @@ fn install_docs(
     prompt_object: &str,
     prompt_path: &str,
 ) -> Result<Value> {
-    let module_lock = disk::take_lock(store, &lock_key(target_name, module))?;
-    let pointer_lock = match disk::take_lock(store, POINTER_LOCK) {
-        Ok(guard) => guard,
-        Err(err) => {
-            disk::release_lock(module_lock)?;
-            return Err(err);
-        }
-    };
-    let outcome = locked_docs_install(
-        store,
-        target_name,
-        module,
-        base_state_key,
-        new_state_key,
-        transition_id,
-        prompt_object,
-        prompt_path,
-    );
-    disk::release_lock(pointer_lock)?;
-    disk::release_lock(module_lock)?;
-    outcome
+    under_locks(store, target_name, module, || {
+        locked_docs_install(
+            store,
+            target_name,
+            module,
+            base_state_key,
+            new_state_key,
+            transition_id,
+            prompt_object,
+            prompt_path,
+        )
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -547,7 +550,9 @@ fn locked_docs_install(
     if states.get(&key).map(String::as_str) != Some(base_state_key) {
         return Err(error(
             OutcomeCode::WriteConflict,
-            format!("module {module:?} moved under this docs record; re-run `napl add {prompt_path}`"),
+            format!(
+                "module {module:?} moved under this docs record; re-run `napl add {prompt_path}`"
+            ),
         ));
     }
     states.insert(key, new_state_key.to_string());
@@ -711,7 +716,10 @@ fn build_attribution(
         .ok_or_else(|| {
             error(
                 OutcomeCode::MappingIntegrity,
-                format!("module {:?} has no prompt file in the workspace", receipt.module),
+                format!(
+                    "module {:?} has no prompt file in the workspace",
+                    receipt.module
+                ),
             )
         })?;
     if mode == AttributionMode::Prove {
@@ -743,6 +751,29 @@ fn build_attribution(
 /// two modules commit concurrently without ever contending.
 pub fn lock_key(target: &str, module: &str) -> String {
     format!("module-{target}-{}", crate::paths::encode_name(module))
+}
+
+/// The bounded critical section of one module: its lock, then the pointer lock,
+/// then any commit marker a dead writer left, rolled forward before HEAD moves
+/// past it.
+pub fn under_locks<T>(
+    store: &Store,
+    target: &str,
+    module: &str,
+    run: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let module_lock = disk::take_lock(store, &lock_key(target, module))?;
+    let pointer_lock = match disk::take_lock(store, POINTER_LOCK) {
+        Ok(guard) => guard,
+        Err(err) => {
+            disk::release_lock(module_lock)?;
+            return Err(err);
+        }
+    };
+    let outcome = recover(store).and_then(|_| run());
+    disk::release_lock(pointer_lock)?;
+    disk::release_lock(module_lock)?;
+    outcome
 }
 
 /// The crate directory a module's prompt sits in, read off the discovered

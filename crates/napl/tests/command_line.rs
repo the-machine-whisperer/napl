@@ -132,15 +132,18 @@ fn init_help_prints_usage_and_creates_nothing() {
     assert_eq!(code, 0, "{err}");
     let payload = json(&out);
     assert_eq!(payload["command"], "init");
-    assert_eq!(payload["usage"], "napl init [--seed <dir>]");
-    assert!(payload["summary"].as_str().unwrap().len() > 10);
-    let flags = payload["flags"].as_array().unwrap();
     assert_eq!(
-        flags.len(),
-        1,
-        "init accepts one flag beyond the shared help flag"
+        payload["usage"],
+        "napl init [--seed <dir>] [--agent <harness>]... [--git-hooks] [--remove]"
     );
-    assert_eq!(flags[0]["name"], "--seed");
+    assert!(payload["summary"].as_str().unwrap().len() > 10);
+    let flags: Vec<&str> = payload["flags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|flag| flag["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(flags, vec!["--agent", "--git-hooks", "--remove", "--seed"]);
     assert_eq!(footprint(&dir), before, "init --help created nothing");
     assert!(!dir.join(".napl").exists(), "no records directory appeared");
 }
@@ -219,6 +222,7 @@ fn help_lists_every_command_and_per_command_help_states_exact_usage() {
         "completions",
         "cost",
         "diff",
+        "doctor",
         "drift",
         "edit",
         "fsck",
@@ -348,8 +352,8 @@ fn an_unknown_flag_with_no_near_neighbour_suggests_nothing() {
     assert_eq!(payload["suggestion"], Value::Null);
 }
 
-/// `init` declares only `--seed`, so even the flag every other command takes is a
-/// usage error for it. Like `git init`, the directory is the whole story.
+/// `init` declares no `--workspace`, so even the flag every other command takes
+/// is a usage error for it. Like `git init`, the directory is the whole story.
 #[test]
 fn init_refuses_a_flag_it_does_not_declare() {
     let (_scratch, dir) = empty_dir("strict-init");

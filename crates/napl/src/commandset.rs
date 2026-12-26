@@ -86,6 +86,15 @@ const APPLY_FLAGS: &[FlagSpec] = &[
     WORKSPACE_FLAG,
 ];
 
+const GC_FLAGS: &[FlagSpec] = &[
+    switch("--apply", "apply the plan instead of only reporting it"),
+    switch(
+        "--drop-tips",
+        "also sweep the snapshots HEAD's history does not hold, which are kept otherwise",
+    ),
+    WORKSPACE_FLAG,
+];
+
 const NOTES_FLAGS: &[FlagSpec] = &[
     value("--note", "the note text to attach"),
     value("--to", "the transition the note attaches to"),
@@ -226,8 +235,8 @@ pub fn commands() -> &'static [CommandSpec] {
             name: "gc",
             example: "napl gc --apply",
             summary: "report, or with --apply sweep, objects no named head reaches and the staged records beside them",
-            usage: "napl gc [--apply]",
-            flags: APPLY_FLAGS,
+            usage: "napl gc [--apply] [--drop-tips]",
+            flags: GC_FLAGS,
             passthrough: false,
             run: run_gc,
         },
@@ -455,11 +464,20 @@ fn run_commit(cwd: &Path, args: &[String]) -> Result<CliResult> {
 fn run_status(cwd: &Path, args: &[String]) -> Result<CliResult> {
     let workspace = resolve_workspace(cwd, args)?;
     let target = positional(args, 1).unwrap_or_else(|_| "rust".to_string());
-    if let Some(module) = flag(args, "--module")? {
-        return ok(&module_plan(&workspace, &target, &module)?);
+    let mut report = match flag(args, "--module")? {
+        Some(module) => module_plan(&workspace, &target, &module)?,
+        None => {
+            let mut report = status(&workspace, &target)?;
+            add_capture_state(&workspace, &mut report);
+            report
+        }
+    };
+    if let (Some(pin), Some(members)) = (
+        crate::requires::status_member(&workspace),
+        report.as_object_mut(),
+    ) {
+        members.insert("pin".to_string(), pin);
     }
-    let mut report = status(&workspace, &target)?;
-    add_capture_state(&workspace, &mut report);
     ok(&report)
 }
 
@@ -664,7 +682,11 @@ fn run_cost(cwd: &Path, args: &[String]) -> Result<CliResult> {
 
 fn run_gc(cwd: &Path, args: &[String]) -> Result<CliResult> {
     let workspace = resolve_workspace(cwd, args)?;
-    ok(&gc(&workspace, has_switch(args, "--apply"))?)
+    ok(&gc(
+        &workspace,
+        has_switch(args, "--apply"),
+        has_switch(args, "--drop-tips"),
+    )?)
 }
 
 /// `napl remove <module>`: end one module's tenancy through the guarded door.

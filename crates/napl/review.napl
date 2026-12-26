@@ -155,7 +155,8 @@ then the names of the decisions on it and on a change still waiting. A
 change, the deletion of the file included, is judged by the policy it
 replaces: `minApprovals` and `approvers` come from the text on the first
 line, never from the new file. When enough approvals are recorded the new
-text takes the first line. `mode: auto` lands nothing until the file that
+text takes the first line. Writing the record and the objects it names holds
+the publication lock the napl module describes. `mode: auto` lands nothing until the file that
 says it is the one in force.
 
 ## napl spec-sync

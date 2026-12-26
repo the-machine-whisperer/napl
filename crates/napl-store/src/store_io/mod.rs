@@ -36,6 +36,10 @@ const LOCKS_DIR: &str = "locks";
 const TMP_DIR: &str = "tmp";
 const HEAD_FILE: &str = "HEAD";
 const INSTALLED_FILE: &str = "INSTALLED";
+/// The lock a writer holds from its first published object until a head or a
+/// record names what it published, and a sweep or repack holds while it decides
+/// what is reachable.
+pub const PUBLISH_LOCK: &str = "publish";
 const HEAD_LOCK: &str = "HEAD";
 const INSTALL_LOCK: &str = "install";
 const JANITOR_LOCK: &str = "janitor";
@@ -243,7 +247,10 @@ pub fn parse_pack_index(bytes: &[u8]) -> Option<PackIndex> {
 /// repaired by rereading the pack and is never a data loss.
 pub fn pack_index_of(pack: &[u8]) -> Result<PackIndex, StoreIoError> {
     let malformed = || StoreIoError::Integrity("pack".to_string());
-    let newline = pack.iter().position(|byte| *byte == b'\n').ok_or_else(malformed)?;
+    let newline = pack
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .ok_or_else(malformed)?;
     let header = std::str::from_utf8(&pack[..newline]).map_err(|_| malformed())?;
     let count = header
         .strip_prefix(PACK_MAGIC)
@@ -256,7 +263,10 @@ pub fn pack_index_of(pack: &[u8]) -> Result<PackIndex, StoreIoError> {
     while cursor < pack.len() {
         let start = cursor;
         let rest = &pack[cursor..];
-        let break_at = rest.iter().position(|byte| *byte == b'\n').ok_or_else(malformed)?;
+        let break_at = rest
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .ok_or_else(malformed)?;
         let line = std::str::from_utf8(&rest[..break_at]).map_err(|_| malformed())?;
         let fields: Vec<&str> = line.split(' ').collect();
         if fields.len() != 4 || fields[0] != OBJECT_MAGIC {
@@ -316,9 +326,7 @@ pub fn loose_object_names(root: &Path) -> Result<BTreeSet<String>, StoreIoError>
     let objects = root.join(OBJECTS_DIR);
     let shards = match fs::read_dir(&objects) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(BTreeSet::new())
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
         Err(error) => return Err(io(&objects, error)),
     };
     let mut names: BTreeSet<String> = BTreeSet::new();
@@ -418,9 +426,7 @@ pub fn verify_packs(root: &Path) -> Result<Vec<PackFinding>, StoreIoError> {
         for (object, slice) in &derived {
             let start = slice.offset as usize;
             let end = start + slice.length as usize;
-            if end > bytes.len()
-                || store_hash::verify_object(object, &bytes[start..end]).is_err()
-            {
+            if end > bytes.len() || store_hash::verify_object(object, &bytes[start..end]).is_err() {
                 findings.push(PackFinding::MemberCorrupt {
                     pack: pack.clone(),
                     object: object.clone(),
@@ -586,6 +592,20 @@ pub fn compare_and_set_head(
     next: &str,
 ) -> Result<(), StoreIoError> {
     compare_and_set_head_observed(root, expected, next, &mut |_| {})
+}
+
+/// `compare_and_set_head` whose `HEAD` lock is stolen from a holder `is_alive`
+/// reports gone, so a writer killed while moving the pointer wedges nothing.
+pub fn compare_and_set_head_probed(
+    root: &Path,
+    expected: Option<&str>,
+    next: &str,
+    is_alive: &dyn Fn(u64) -> bool,
+) -> Result<(), StoreIoError> {
+    let lock = acquire_lock(root, HEAD_LOCK, "", is_alive)?;
+    let outcome = compare_and_set_locked(root, expected, next, &mut |_| {});
+    release_lock(lock)?;
+    outcome
 }
 
 /// `compare_and_set_head` with one added seam: `on_locked` is called exactly

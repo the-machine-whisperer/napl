@@ -4,6 +4,7 @@ use std::io::{BufRead as _, BufReader, Read as _};
 use std::process::{Command, Stdio};
 
 use napl_store::store_hash::ObjectKind;
+use napl_store::store_io::{acquire_lock, release_lock, PUBLISH_LOCK};
 use serde_json::{json, Value};
 use support::{writes, Fake, Repo, MARKER};
 
@@ -499,4 +500,36 @@ fn a_contract_4_store_walks_its_whole_history_and_keeps_code_and_receipts_local(
     let ahead = repo.run(&["push", "--dry-run"]);
     assert_eq!(ahead.body["outcome"], "dry-run", "{}", ahead.body);
     assert_eq!(ahead.body["from"], first.as_str());
+}
+
+#[test]
+fn a_pull_waits_for_the_publication_lock_before_it_writes_what_it_fetched() {
+    let fake = Fake::start();
+    let first = Repo::logged_in(&fake);
+    first.commit("# Greet\n", "fn a() {}\n");
+    assert_eq!(first.run(&["push"]).exit_code, 0);
+    let second = Repo::clone_of(&first);
+    let ahead = first.commit("# Greet\nMore.\n", "fn b() {}\n");
+    assert_eq!(first.run(&["push"]).exit_code, 0);
+
+    let held = acquire_lock(&second.store(), PUBLISH_LOCK, "", &|_| true).unwrap();
+    let mut pull = Command::new(env!("CARGO_BIN_EXE_napl-sync"))
+        .arg("pull")
+        .current_dir(second.path())
+        .env("XDG_CONFIG_HOME", &second.config)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(pull.try_wait().expect("poll").is_none(), "the pull waits");
+    let early = napl_store::store_io::read_object(&second.store(), &ahead.prompt).unwrap();
+    assert!(early.is_none(), "nothing is written while it waits");
+
+    release_lock(held).unwrap();
+    assert!(pull.wait().expect("wait").success());
+    let stored = napl_store::store_io::read_object(&second.store(), &ahead.prompt).unwrap();
+    assert!(stored.is_some());
+    assert_eq!(second.sync_state()["remote"], ahead.snapshot.as_str());
 }

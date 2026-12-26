@@ -22,7 +22,6 @@ const SUBAGENT_START: &str = links::DELEGATION_EVENT;
 const PROMPT: &str = links::PROMPT_EVENT;
 const STOP: &str = links::STOP_EVENT;
 const RESPONSE_GAP: &str = "hook-response-failed";
-const VERSION_GAP: &str = "version-skew";
 const REMINDED_IDS: usize = 20;
 
 struct Captured {
@@ -235,7 +234,7 @@ fn skewed(root: &Path, event: &str) -> std::result::Result<bool, String> {
         Pin::Invalid(problem) => format!("the version pin does not read: {problem}"),
     };
     if matches!(event, SESSION_START | PROMPT) {
-        links::record_gap(root, VERSION_GAP, &detail)
+        links::record_gap(root, requires::SKEW_REASON, &detail)
             .map_err(|error| format!("cannot record the version gap: {error}"))?;
     }
     Ok(true)
@@ -260,7 +259,7 @@ fn reply_to(
 ) -> std::result::Result<Reply, String> {
     let injects = can_inject(harness, event);
     let stops = event == STOP && can_block(harness);
-    if !(injects || stops) || skewed(root, event)? {
+    if skewed(root, event)? || !(injects || stops) {
         return Ok(Reply::Allow);
     }
     match event {

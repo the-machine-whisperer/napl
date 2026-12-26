@@ -10,7 +10,7 @@ use crate::amend::{amend, AmendInput, Refusal};
 use crate::canon::canonical_bytes;
 use crate::digest::inline;
 use crate::event_store::links::{self, EventLookup};
-use crate::proposals::{self, APPROVED, CONFLICT, LANDED, REJECTED, SUPERSEDED};
+use crate::proposals::{self, APPROVED, CONFLICT, LANDED, PROPOSED, REJECTED, SUPERSEDED};
 use crate::review::judge;
 
 const DISPOSITIONS: [&str; 5] = [
@@ -100,6 +100,11 @@ fn verdict(workspace: &Path, id: &str, landing: &Landing) -> Value {
             format!("it is approved and has not landed: {failure}"),
         ),
         (Some(APPROVED), None) => ("proposed", false, APPROVED_HINT.to_string()),
+        (Some(PROPOSED), Some(failure)) => (
+            "proposed",
+            true,
+            format!("it could not land and waits: {failure}"),
+        ),
         (Some(CONFLICT), _) => ("conflict", true, CONFLICT_HINT.to_string()),
         (Some(SUPERSEDED | REJECTED), _) => ("proposed", false, CLOSED_HINT.to_string()),
         _ => ("proposed", true, APPROVE_HINT.to_string()),

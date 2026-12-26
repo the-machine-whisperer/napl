@@ -109,6 +109,11 @@ refreshes the AGENTS.md state block; a refresh that fails is reported as
 `agentsBlockRefused` and the landing stands. A covered code path given to
 `napl add` is refused naming the module that covers it.
 
+A landing publishes a line map for every covered file, one the store already
+holds included, because nothing may reach it at the moment a sweep looks. It,
+its commit and a removal hold the publication lock the napl module describes
+while they publish.
+
 `land(workspace, module, prompt_text, claims)` is the same landing for a caller
 that holds the text, such as an approved proposal: it writes the prompt file and
 moves the store in one guarded transaction, the file write being the marker's one

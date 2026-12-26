@@ -1,22 +1,26 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use napl_store::hash::content_hash;
-use serde_json::{json, Value};
+use napl_store::store_linemap::fingerprint::{LineMap, Syntax};
+use serde_json::{json, Map, Value};
 
 use crate::amend::{outline, rebase, Rebase, Sentence};
 use crate::disk::{self, Store};
 use crate::error::{error, error_with, CompilerError, OutcomeCode, Result};
 use crate::interop::agents_block;
-use crate::kinds::{self, ModuleKind, Statement};
+use crate::kinds::{self, lines_json, ModuleKind, Statement};
 use crate::objects::{read_module_state, snapshot_states};
 use crate::principal::principal;
-use crate::proposals::{self, Proposal, APPROVED, CONFLICT, LANDED, SUPERSEDED};
+use crate::proposals::{self, Proposal, APPROVED, CONFLICT, LANDED, PROPOSED, SUPERSEDED};
+use crate::reanchor::{file_hash_hex, follow, Tracked};
 use crate::receipt::Receipt;
 use crate::review::{auto_refusal, decision_json, judge, proposal_subject};
 use crate::store_view::{get_blob, ObjectSource};
+use crate::workspace::covered_files;
 
 pub const MISMATCH: &str = "proposal-mismatch";
+const CLAIM_REFUSAL: &str = "claim-unanchored";
 
 pub fn committed_prompt(store: &Store, module: &str) -> Result<Option<String>> {
     let Some(head) = store.head()? else {
@@ -429,6 +433,141 @@ fn landed_claims(proposal: &Proposal, text: &str) -> Result<Vec<Value>> {
     Ok(claims)
 }
 
+pub fn anchor_claims(workspace: &Path, draft: &mut Value) {
+    let anchored = draft["result"]["text"]
+        .as_str()
+        .is_some_and(|text| matches!(kinds::kind_of(text), Ok(ModuleKind::Anchored)));
+    if !anchored {
+        return;
+    }
+    let mut anchors = Map::new();
+    let mut files = Map::new();
+    for claim in draft["attribution"].as_array().into_iter().flatten() {
+        let Some(path) = claim["path"].as_str() else {
+            continue;
+        };
+        let Ok(bytes) = std::fs::read(workspace.join(path)) else {
+            continue;
+        };
+        let hash = file_hash_hex(&bytes);
+        let prints = LineMap::from_bytes(&bytes, Syntax::of_path(path)).prints;
+        anchors.insert(
+            path.to_string(),
+            json!({"fileHash": hash, "prints": prints}),
+        );
+        if claim["lines"].is_array() {
+            files.insert(path.to_string(), json!(hash));
+        }
+    }
+    if !anchors.is_empty() {
+        draft["anchors"] = Value::Object(anchors);
+    }
+    if !files.is_empty() {
+        draft["claimFiles"] = Value::Object(files);
+    }
+}
+
+fn claimed_lines(claim: &Value) -> Option<(u32, u32)> {
+    let pair = claim["lines"].as_array()?;
+    let line = |at: usize| {
+        pair.get(at)?
+            .as_u64()
+            .and_then(|line| u32::try_from(line).ok())
+    };
+    Some((line(0)?, line(1)?))
+}
+
+fn unanchored(claim: &Value, why: &str) -> CompilerError {
+    let lines = claimed_lines(claim).map_or_else(
+        || "the whole file".to_string(),
+        |(first, last)| format!("lines {first}-{last}"),
+    );
+    let path = claim["path"].as_str().unwrap_or_default();
+    error_with(
+        OutcomeCode::ReferenceUnresolvable,
+        format!(
+            "the claim of {lines} of {path} on sentence {} cannot be anchored: {why}; read napl_state and propose the change again",
+            claim["sentence"]
+        ),
+        json!({"refusal": CLAIM_REFUSAL, "claim": claim}),
+    )
+}
+
+fn reanchored(
+    workspace: &Path,
+    proposal: &Proposal,
+    text: &str,
+    claims: Vec<Value>,
+) -> Result<Vec<Value>> {
+    if claims.is_empty() {
+        return Ok(claims);
+    }
+    let current = covered_files(workspace, &kinds::covers_of(text)?)?;
+    let anchors = proposal.draft["anchors"].as_object();
+    let hashes: BTreeMap<String, String> = anchors
+        .into_iter()
+        .flatten()
+        .filter_map(|(path, anchor)| Some((path.clone(), anchor["fileHash"].as_str()?.to_string())))
+        .collect();
+    let load = |path: &str| {
+        let prints = anchors
+            .and_then(|anchors| anchors.get(path))
+            .and_then(|anchor| serde_json::from_value(anchor["prints"].clone()).ok())
+            .ok_or_else(|| {
+                error(
+                    OutcomeCode::StoreIntegrity,
+                    format!("the draft holds no line fingerprints for {path}"),
+                )
+            })?;
+        Ok(LineMap::from_prints(Syntax::of_path(path), prints))
+    };
+    let tracked: Vec<Tracked> = claims
+        .iter()
+        .map(|claim| Tracked {
+            path: claim["path"].as_str().unwrap_or_default().to_string(),
+            lines: claimed_lines(claim),
+        })
+        .collect();
+    let placed = follow(&hashes, &load, &current, &tracked)?.placed;
+    claims
+        .into_iter()
+        .zip(tracked)
+        .zip(placed)
+        .map(|((mut claim, was), place)| {
+            if !hashes.contains_key(&was.path) {
+                let unchanged = current.get(&was.path).is_some_and(|bytes| {
+                    proposal.draft["claimFiles"][&was.path].as_str() == Some(&file_hash_hex(bytes))
+                });
+                return if was.lines.is_none() || unchanged {
+                    Ok(claim)
+                } else {
+                    Err(unanchored(
+                        &claim,
+                        "the file is not the one the claim was read from, and this machine holds no fingerprints of it",
+                    ))
+                };
+            }
+            let place = place.ok_or_else(|| {
+                unanchored(&claim, "the file changed and the claimed lines are not in it")
+            })?;
+            claim["path"] = json!(place.path);
+            claim["lines"] = lines_json(place.lines);
+            Ok(claim)
+        })
+        .collect()
+}
+
+fn is_claim_refusal(err: &CompilerError) -> bool {
+    err.data.as_ref().is_some_and(|data| {
+        data.get("claimContract").is_some() || data["refusal"].as_str() == Some(CLAIM_REFUSAL)
+    })
+}
+
+fn land_claimed(workspace: &Path, proposal: &Proposal, text: &str) -> Result<kinds::Landing> {
+    let claims = reanchored(workspace, proposal, text, landed_claims(proposal, text)?)?;
+    kinds::land(workspace, &proposal.module, text, &claims)
+}
+
 fn land_without_code(
     workspace: &Path,
     store: &Store,
@@ -436,12 +575,15 @@ fn land_without_code(
     current: &str,
 ) -> Result<Value> {
     let text = realized_text(store, workspace, proposal, current)?;
-    let landed = kinds::land(
-        workspace,
-        &proposal.module,
-        &text,
-        &landed_claims(proposal, &text)?,
-    )?;
+    let landed = land_claimed(workspace, proposal, &text).map_err(|err| {
+        if !is_claim_refusal(&err) {
+            return err;
+        }
+        match proposals::settle(workspace, proposal, PROPOSED, Some(&err.detail), json!({})) {
+            Ok(()) => err,
+            Err(settling) => settling,
+        }
+    })?;
     let mut done = json!({"landed": landed.transition, "head": landed.head});
     match finish(
         store,

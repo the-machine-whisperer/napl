@@ -18,7 +18,8 @@ use crate::kinds::ModuleKind;
 use crate::lint::{lint, lint_json, with_covers, Analysis, LintInput, LintReport};
 use crate::maintenance::{
     fsck, fsck_json, gc_json, note_repairs, note_repairs_json, plan_repair, plan_sweep,
-    reachable_from_head, reachable_without_head, restore_json, FileFact, RestorePlan, RestoreStep,
+    reachable_with, restore_json, unmerged_snapshots, unmerged_tips, FileFact, RestorePlan,
+    RestoreStep,
 };
 use crate::objects::{
     event_transition, read_module_state, snapshot_event, snapshot_states, walk_events, ModuleState,
@@ -1107,6 +1108,10 @@ fn window_log(workspace: &Path, log_path: &str) -> Option<String> {
 
 /// Sweep every object no named head reaches, and the staged records beside them.
 ///
+/// A snapshot the head's history does not hold is kept and reported under
+/// `unmergedTips` with all it reaches, since git or a pull may have brought it in
+/// ahead of its merge; `drop_tips` sweeps those too.
+///
 /// Applying it holds the objects and publication locks from before the store is
 /// read until the last deletion, so what is swept is what nothing names then:
 /// a commit in flight is waited for, and one that arrives meanwhile waits.
@@ -1116,14 +1121,18 @@ fn window_log(workspace: &Path, log_path: &str) -> Option<String> {
 /// git-state law calls disposable litter: never promoted to history, re-creatable
 /// by re-running `add`, and reachable from no head. `--apply` sweeps them, so
 /// nobody ever hand-edits `.napl` to be rid of one.
-pub fn gc(workspace: &Path, apply: bool) -> Result<Value> {
+pub fn gc(workspace: &Path, apply: bool, drop_tips: bool) -> Result<Value> {
     let store = disk::init(workspace)?;
     let _held = apply.then(|| disk::hold_for_sweep(&store)).transpose()?;
     let all: BTreeSet<String> = store.names()?.into_iter().collect();
-    let mut reachable = match store.head()? {
-        Some(head) => reachable_from_head(&store, &head)?,
-        None => reachable_without_head(&store)?,
+    let head = store.head()?;
+    let unmerged = unmerged_snapshots(&store, head.as_deref())?;
+    let kept: Vec<String> = if drop_tips {
+        Vec::new()
+    } else {
+        unmerged.keys().cloned().collect()
     };
+    let mut reachable = reachable_with(&store, head.as_deref(), &kept)?;
     reachable.extend(crate::proposals::recorded_objects(&store));
     let swept = plan_sweep(&all, &reachable);
     let repairs = note_repairs(&store)?;
@@ -1167,6 +1176,10 @@ pub fn gc(workspace: &Path, apply: bool) -> Result<Value> {
     payload["schedule"] = crate::maintenance::schedule_json(&schedule);
     if !repairs.is_empty() {
         payload["noteRepairs"] = note_repairs_json(&repairs);
+    }
+    if !unmerged.is_empty() {
+        payload["unmergedTips"] = json!(unmerged_tips(&store, &unmerged));
+        payload["unmergedTipsKept"] = json!(!drop_tips);
     }
     Ok(payload)
 }

@@ -314,3 +314,178 @@ fn claims_follow_the_kind_and_a_block_that_cannot_refresh_never_fails_a_landing(
         "<!-- napl:state:begin v1 -->\n"
     );
 }
+
+const RECEIPTS: &str = "A receipt names the order.";
+const SHIFT: &str = "# one\n# two\n# three\n";
+const REWRITTEN: &str = "def unrelated():\n    pass\n";
+
+fn proposed_claims(ws: &Path) -> String {
+    land_baseline(ws);
+    let event = prompted(ws, "say what a receipt holds");
+    let state = tool(ws, ws, "napl_state", json!({"depth": "full"}));
+    let lowers = sentence_id(&state, "A refund lowers the balance.");
+    let proposed = tool(
+        ws,
+        ws,
+        "napl_propose",
+        json!({
+            "promptEventIds": [event],
+            "disposition": "amended",
+            "module": "refunds",
+            "ops": [{"op": "add-section", "title": "Receipts", "level": 2, "sentences": [RECEIPTS]}],
+            "attribution": [
+                {"sentence": {"promptLines": [12, 12]}, "path": "app/refunds.py", "lines": [13, 14]},
+                {"sentence": lowers, "path": "app/refunds.py", "lines": [9, 9]},
+            ],
+        }),
+    );
+    proposed["proposalId"].as_str().unwrap().to_string()
+}
+
+fn approve(ws: &Path) -> Value {
+    conduct(
+        ws,
+        "tester",
+        &mut std::io::Cursor::new("y\n"),
+        &mut Vec::new(),
+    )
+    .unwrap()["decisions"][0]
+        .clone()
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn shifted_claims() -> [(Value, String); 2] {
+    [
+        (json!([16, 17]), RECEIPTS.to_string()),
+        (json!([12, 12]), "A refund lowers the balance.".to_string()),
+    ]
+}
+
+#[test]
+fn claims_follow_their_lines_through_edits_made_between_propose_and_approval() {
+    let (_scratch, ws) = anchored("claims-shift");
+    let id = proposed_claims(&ws);
+    write(&ws.join("app/refunds.py"), &format!("{SHIFT}{REFUNDS_PY}"));
+
+    let decided = approve(&ws);
+    assert!(decided["landed"].is_string(), "{decided}");
+    assert_eq!(napl(&ws, &["proposal", "show", &id])["state"], "landed");
+    let claims = blamed(&ws);
+    for claim in shifted_claims() {
+        assert!(claims.contains(&claim), "{claim:?} in {claims:?}");
+    }
+}
+
+#[test]
+fn a_claim_that_no_longer_anchors_returns_the_proposal_to_proposed_and_names_it() {
+    let (_scratch, ws) = anchored("claims-lost");
+    let id = proposed_claims(&ws);
+    write(&ws.join("app/refunds.py"), REWRITTEN);
+
+    let decided = approve(&ws);
+    let refusal = decided["unrealized"].as_str().unwrap();
+    assert!(refusal.contains("app/refunds.py"), "{refusal}");
+    assert!(refusal.contains("lines 13-14"), "{refusal}");
+    let shown = napl(&ws, &["proposal", "show", &id]);
+    assert_eq!(shown["state"], "proposed", "{shown}");
+    assert_eq!(shown["reason"], json!(refusal), "{shown}");
+    assert_eq!(read(&ws.join(PROMPT_PATH)), PROMPT, "nothing landed");
+    assert!(!ws.join(".napl/store/proposals").join(&id).exists());
+
+    write(&ws.join("app/refunds.py"), REFUNDS_PY);
+    let again = approve(&ws);
+    assert!(again["landed"].is_string(), "{again}");
+    assert_eq!(napl(&ws, &["proposal", "show", &id])["state"], "landed");
+}
+
+#[test]
+fn a_shared_claim_approved_elsewhere_lands_only_on_the_bytes_it_was_read_from() {
+    let (scratch, ws) = anchored("claims-shared");
+    let id = proposed_claims(&ws);
+    napl(&ws, &["proposal", "share", &id]);
+    let same = scratch.root.join("same");
+    let moved = scratch.root.join("moved");
+    copy_tree(&ws, &same);
+    copy_tree(&ws, &moved);
+    write(
+        &moved.join("app/refunds.py"),
+        &format!("{SHIFT}{REFUNDS_PY}"),
+    );
+
+    let refused = approve(&moved);
+    assert!(
+        refused["unrealized"]
+            .as_str()
+            .unwrap()
+            .contains("app/refunds.py"),
+        "{refused}"
+    );
+    assert_eq!(read(&moved.join(PROMPT_PATH)), PROMPT);
+    let landed = approve(&same);
+    assert!(landed["landed"].is_string(), "{landed}");
+}
+
+fn waits_for_publication<T: Send + 'static>(
+    ws: &Path,
+    writer: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    let store = napl::disk::open(ws);
+    let held = napl::disk::take_lock(&store, napl::disk::PUBLISH_LOCK).unwrap();
+    let running = std::thread::spawn(writer);
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    assert!(
+        !running.is_finished(),
+        "the writer did not wait for the publication"
+    );
+    napl::disk::release_lock(held).unwrap();
+    running.join().unwrap()
+}
+
+fn cli(ws: &Path, args: &[&str]) -> impl FnOnce() + Send + 'static {
+    let ws = ws.to_path_buf();
+    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+    move || {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        pipe(&ws, &args, "");
+    }
+}
+
+#[test]
+fn every_wave_2_writer_waits_for_a_publication_in_flight() {
+    let (_scratch, ws) = anchored("writers-wait");
+    let id = proposed_claims(&ws);
+    waits_for_publication(&ws, cli(&ws, &["proposal", "share", &id]));
+
+    let approving = ws.clone();
+    let decided = waits_for_publication(&ws, move || approve(&approving));
+    assert!(decided["landed"].is_string(), "{decided}");
+
+    write(
+        &ws.join("app/refunds.py"),
+        &format!("{REFUNDS_PY}{PARTIAL}"),
+    );
+    pipe(&ws, &["add", "--module", "refunds"], "");
+    waits_for_publication(&ws, cli(&ws, &["commit"]));
+
+    write(
+        &ws.join(napl::review::POLICY_FILE),
+        r#"{"v":1,"mode":"auto"}"#,
+    );
+    let deciding = ws.clone();
+    let policy = waits_for_publication(&ws, move || approve(&deciding));
+    assert_eq!(policy["subject"]["kind"], "policy", "{policy}");
+
+    waits_for_publication(&ws, cli(&ws, &["remove", "refunds"]));
+    assert_eq!(napl(&ws, &["fsck"])["healthy"], json!(true));
+}

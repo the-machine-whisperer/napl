@@ -286,6 +286,7 @@ pub fn save_draft(workspace: &Path, id: &str, proposal: &Value, base_text: &str)
     draft["excerpts"] = judge(workspace)
         .map(|judge| judge.effective["excerpts"].clone())
         .unwrap_or_else(|_| json!("none"));
+    crate::landing::anchor_claims(workspace, &mut draft);
     let reopened = read_local(workspace, STATUSES)
         .get(id)
         .is_some_and(|status| status["state"].as_str() != Some(REJECTED));
@@ -309,7 +310,7 @@ fn payload_of(draft: &Value, base: &str, result: &str) -> Value {
     } else {
         draft["rationale"].clone()
     };
-    json!({
+    let mut payload = json!({
         "v": 1,
         "id": draft["id"],
         "base": draft["snapshot"],
@@ -323,7 +324,11 @@ fn payload_of(draft: &Value, base: &str, result: &str) -> Value {
         "promptRefs": draft["promptRefs"],
         "rationale": rationale,
         "resolves": draft["resolves"],
-    })
+    });
+    if draft["claimFiles"].is_object() {
+        payload["claimFiles"] = draft["claimFiles"].clone();
+    }
+    payload
 }
 
 struct StoredRef {
@@ -531,6 +536,13 @@ fn assemble(
             proposed: None,
         }]),
     };
+    let refused = status
+        .filter(|status| {
+            !known.shared
+                && status["object"].as_str() == Some(known.object.as_str())
+                && status["state"].as_str() == Some(PROPOSED)
+        })
+        .and_then(|status| status["reason"].as_str().map(str::to_string));
     let altered = matches!(rebased, Rebase::Clean { altered: true, .. });
     let approved =
         !altered && judged_approved(judge, &known.decisions, &known.object, &known.draft);
@@ -542,7 +554,7 @@ fn assemble(
             PROPOSED,
             Some("the module changed text the approver saw".to_string()),
         ),
-        (None, _) => (PROPOSED, None),
+        (None, _) => (PROPOSED, refused),
     };
     Some(Proposal {
         approved: approved && !matches!(state, LANDED | REJECTED | SUPERSEDED),
@@ -621,7 +633,7 @@ pub fn list(workspace: &Path) -> Result<Vec<ProposalView>> {
 }
 
 fn under_lock<T>(store: &Store, act: impl FnOnce() -> Result<T>) -> Result<T> {
-    let guard = disk::take_stealable_lock(store, LOCK)?;
+    let guard = disk::take_lock(store, LOCK)?;
     let done = act();
     disk::release_lock(guard)?;
     done
@@ -635,6 +647,7 @@ pub fn record(
     let store = disk::init(workspace)?;
     let payload = payload_of(&proposal.draft, &proposal.base, &proposal.result);
     let (object, bytes) = hash_json(ObjectKind::Proposal, &payload);
+    let publication = disk::hold_publication(&store)?;
     let name = under_lock(&store, || {
         for text in [&proposal.base, &proposal.result] {
             disk::publish(&store, ObjectKind::Blob, text.as_bytes(), &object)?;
@@ -668,6 +681,7 @@ pub fn record(
         write_record(&store, &ref_path(&store, &proposal.id), &names)?;
         Ok(name)
     })?;
+    drop(publication);
     crate::porcelain::repack_if_loose(&store)?;
     Ok(name)
 }
@@ -702,6 +716,7 @@ fn drop_ref(workspace: &Path, id: &str) -> Result<()> {
     if !path.exists() {
         return Ok(());
     }
+    let _publication = disk::hold_publication(&store)?;
     under_lock(&store, || match std::fs::remove_file(&path) {
         Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(unwritable(&path, &err)),
         _ => Ok(()),
@@ -729,6 +744,7 @@ pub fn revise(
 }
 
 pub fn write_provenance(store: &Store, transition: &str, provenance: &Value) -> Result<String> {
+    let _publication = disk::hold_publication(store)?;
     let name = disk::publish(
         store,
         ObjectKind::Provenance,

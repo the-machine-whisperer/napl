@@ -538,6 +538,9 @@ fn the_binaries_spawn_no_process_and_name_no_provider() {
             && path.parent().and_then(|dir| dir.file_name())
                 == Some(std::ffi::OsStr::new("event_store"));
         let env_by_contract = file == "hook.rs";
+        let installer_env_by_contract = file == "env.rs"
+            && path.parent().and_then(|dir| dir.file_name())
+                == Some(std::ffi::OsStr::new("installers"));
         let environ_by_contract = file == "presence.rs"
             && path.parent().and_then(|dir| dir.file_name())
                 == Some(std::ffi::OsStr::new("review"));
@@ -632,11 +635,29 @@ fn the_binaries_spawn_no_process_and_name_no_provider() {
                 "{} reads an environment variable other than the config home",
                 path.display()
             );
+        } else if installer_env_by_contract {
+            assert_eq!(
+                reads,
+                INSTALLER_VARIABLES.len(),
+                "{} reads the environment more than the lookups the installers and doctor allow",
+                path.display()
+            );
+            for variable in INSTALLER_VARIABLES {
+                assert!(
+                    text.contains(&format!("std::env::var_os(\"{variable}\")")),
+                    "{} no longer reads exactly {INSTALLER_VARIABLES:?}",
+                    path.display()
+                );
+            }
         } else {
             assert_eq!(reads, 0, "{} reads the environment", path.display());
         }
     }
 }
+
+/// `napl init` and `napl doctor` are host setup, not semantic paths: they find
+/// the git config, the event store and the napl the harness hooks will run.
+const INSTALLER_VARIABLES: [&str; 4] = ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "PATH"];
 
 const HARNESS_MARKER_COUNT: usize = 11;
 
