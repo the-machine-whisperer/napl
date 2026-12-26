@@ -70,7 +70,8 @@ state a fresh `napl compile` expects: head absent, no modules recorded.
 Like `git init`, the directory it runs in is the whole story: the
 success payload names that directory as the workspace root, there is
 nothing to configure, and a prompt written beside `.napl` is already
-inside placement. Init accepts no flags beyond the shared help flag;
+inside placement. Init accepts one flag, `--seed <dir>`, which also writes
+a starter anchored prompt covering that directory (the `kinds` module);
 anything else is a usage error under the command line contract. The
 payload also teaches the first mile: a `nextSteps` field carries one
 complete minimal prompt, frontmatter fences with `module`, `deps`, and

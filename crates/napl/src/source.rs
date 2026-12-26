@@ -6,12 +6,18 @@
 //! string sequences, in flow or block form, plus a block sequence of mappings
 //! for `tests`. Anything else is an error rather than a guess, because a guess
 //! would make the dependency graph depend on parser mood.
+//!
+//! A module declares its kind with `kind:`, and an absent key means `generated`.
+//! An `anchored` module names the code it describes with `covers:` globs and a
+//! `spec` module describes no code, so neither declares a target, a dependency
+//! or a placement. Any module may name the spec sections it satisfies.
 
 use std::collections::BTreeSet;
 
 use napl_store::store_hash::{object_name, ObjectKind};
 
 use crate::error::{error, OutcomeCode, Result};
+use crate::kinds::ModuleKind;
 
 /// The file extension discovery looks for.
 pub const SOURCE_EXTENSION: &str = "napl";
@@ -44,6 +50,13 @@ pub struct SourceModule {
     pub module: String,
     /// Workspace-relative canonical path of the source file.
     pub path: String,
+    /// The declared kind, `generated` when the frontmatter names none.
+    pub kind: ModuleKind,
+    /// The code globs an anchored module covers, sorted and deduplicated.
+    pub covers: Vec<String>,
+    /// The spec sections the module satisfies, each `module#anchor`, sorted and
+    /// deduplicated.
+    pub satisfies: Vec<String>,
     /// Declared direct dependencies, sorted and deduplicated.
     pub deps: Vec<String>,
     /// Declared targets, sorted and deduplicated.
@@ -110,10 +123,7 @@ pub fn normalize_body(raw: &str) -> String {
 /// explicitly so the rule holds for every caller.
 pub fn check_module_name(name: &str) -> Result<()> {
     if name.is_empty() {
-        return Err(error(
-            OutcomeCode::MappingIntegrity,
-            "module name is empty",
-        ));
+        return Err(error(OutcomeCode::MappingIntegrity, "module name is empty"));
     }
     if name.contains('\n') || name.contains('\r') {
         return Err(error(
@@ -138,10 +148,15 @@ pub fn semantic_body(path: &str, text: &str) -> Result<String> {
     let rest = unified
         .strip_prefix("---\n")
         .ok_or_else(|| reject("missing opening frontmatter fence".into()))?;
-    let fence = find_fence(rest).ok_or_else(|| reject("missing closing frontmatter fence".into()))?;
+    let fence =
+        find_fence(rest).ok_or_else(|| reject("missing closing frontmatter fence".into()))?;
     let physical = normalize_body(&rest[fence.1..]);
-    let split = crate::directive::split_docs(&physical)
-        .map_err(|err| error(OutcomeCode::MappingIntegrity, format!("{path}: {}", err.detail)))?;
+    let split = crate::directive::split_docs(&physical).map_err(|err| {
+        error(
+            OutcomeCode::MappingIntegrity,
+            format!("{path}: {}", err.detail),
+        )
+    })?;
     Ok(split.semantic)
 }
 
@@ -152,7 +167,8 @@ pub fn parse_source(path: &str, text: &str) -> Result<SourceModule> {
     let rest = unified
         .strip_prefix("---\n")
         .ok_or_else(|| reject("missing opening frontmatter fence".into()))?;
-    let fence = find_fence(rest).ok_or_else(|| reject("missing closing frontmatter fence".into()))?;
+    let fence =
+        find_fence(rest).ok_or_else(|| reject("missing closing frontmatter fence".into()))?;
     let front = &rest[..fence.0];
     let body = &rest[fence.1..];
 
@@ -166,8 +182,12 @@ pub fn parse_source(path: &str, text: &str) -> Result<SourceModule> {
     let targets = sorted_unique(fields.targets);
     let tests = sorted_unique(fields.tests);
     let roots = fields.roots.map(sorted_unique);
-    if targets.is_empty() {
-        return Err(reject("frontmatter declares no targets".into()));
+    let kind = fields.kind.unwrap_or(ModuleKind::Generated);
+    let covers = sorted_unique(fields.covers);
+    let satisfies = sorted_unique(fields.satisfies);
+    check_kind(kind, &targets, &deps, &covers).map_err(&reject)?;
+    for reference in &satisfies {
+        check_satisfies(reference).map_err(&reject)?;
     }
     for dep in &deps {
         check_module_name(dep)?;
@@ -182,8 +202,12 @@ pub fn parse_source(path: &str, text: &str) -> Result<SourceModule> {
     }
 
     let physical_body = normalize_body(body);
-    let split = crate::directive::split_docs(&physical_body)
-        .map_err(|err| error(OutcomeCode::MappingIntegrity, format!("{path}: {}", err.detail)))?;
+    let split = crate::directive::split_docs(&physical_body).map_err(|err| {
+        error(
+            OutcomeCode::MappingIntegrity,
+            format!("{path}: {}", err.detail),
+        )
+    })?;
     for fence in &split.docs {
         if fence.directive == "example" {
             validate_example(path, fence)?;
@@ -199,8 +223,13 @@ pub fn parse_source(path: &str, text: &str) -> Result<SourceModule> {
         .cloned();
     let normalized_body = split.semantic;
     let normalized_source_hash = object_name(ObjectKind::Blob, normalized_body.as_bytes());
-    let directive_cases = crate::directive::extract_validated(&normalized_body, &tests)
-        .map_err(|err| error(OutcomeCode::MappingIntegrity, format!("{path}: {}", err.detail)))?;
+    let directive_cases =
+        crate::directive::extract_validated(&normalized_body, &tests).map_err(|err| {
+            error(
+                OutcomeCode::MappingIntegrity,
+                format!("{path}: {}", err.detail),
+            )
+        })?;
     let frontmatter_cases: Vec<serde_json::Value> = fields
         .front_cases
         .iter()
@@ -215,6 +244,9 @@ pub fn parse_source(path: &str, text: &str) -> Result<SourceModule> {
     Ok(SourceModule {
         module,
         path: path.to_string(),
+        kind,
+        covers,
+        satisfies,
         deps,
         targets,
         tests,
@@ -227,6 +259,89 @@ pub fn parse_source(path: &str, text: &str) -> Result<SourceModule> {
         preamble,
         directive_cases,
     })
+}
+
+/// The kind and the covers globs a prompt's frontmatter declares, read without
+/// judging the body, so a caller can route a prompt by kind before the door
+/// judges it.
+pub fn declared_kind(text: &str) -> Result<(ModuleKind, Vec<String>)> {
+    let front = frontmatter_text("the prompt", text)?;
+    let fields = parse_frontmatter(&front)
+        .map_err(|why| error(OutcomeCode::MappingIntegrity, format!("the prompt: {why}")))?;
+    Ok((
+        fields.kind.unwrap_or(ModuleKind::Generated),
+        sorted_unique(fields.covers),
+    ))
+}
+
+/// Hold a module's frontmatter to its kind.
+///
+/// A key that would do nothing is refused rather than ignored: a target on an
+/// anchored module or a glob on a generated one is a misunderstanding the author
+/// can only repair by being told.
+fn check_kind(
+    kind: ModuleKind,
+    targets: &[String],
+    deps: &[String],
+    covers: &[String],
+) -> std::result::Result<(), String> {
+    if kind == ModuleKind::Generated {
+        if targets.is_empty() {
+            return Err("frontmatter declares no targets".into());
+        }
+        if !covers.is_empty() {
+            return Err("`covers:` belongs to an anchored module, and this module is generated; add `kind: anchored` or drop the key".into());
+        }
+        return Ok(());
+    }
+    let name = kind.as_str();
+    if !targets.is_empty() {
+        return Err(format!(
+            "`targets:` belongs to a generated module, and napl generates nothing for a module of `kind: {name}`; drop the key"
+        ));
+    }
+    if !deps.is_empty() {
+        return Err(format!(
+            "`deps:` names generated surfaces, and a module of `kind: {name}` reads none; drop the key, or name spec sections with `satisfies:`"
+        ));
+    }
+    match kind {
+        ModuleKind::Anchored if covers.is_empty() => Err(
+            "an anchored module declares no `covers:` globs, so it describes no code; name them, as in covers: [\"app/**\"]"
+                .into(),
+        ),
+        ModuleKind::Spec if !covers.is_empty() => Err(
+            "`covers:` belongs to an anchored module, and a spec module describes no code; drop the key".into(),
+        ),
+        _ => covers.iter().try_for_each(|glob| check_glob(glob)),
+    }
+}
+
+/// Validate one covers glob: workspace-relative, `/`-separated, no relative
+/// segment, and `**` only as a whole segment.
+fn check_glob(glob: &str) -> std::result::Result<(), String> {
+    let refuse = |why: &str| Err(format!("the `covers:` glob {glob:?} {why}"));
+    if glob.starts_with('/') || glob.contains('\\') {
+        return refuse("is not a workspace-relative path separated by `/`");
+    }
+    for segment in glob.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return refuse("has an empty or relative segment");
+        }
+        if segment.contains("**") && segment != "**" {
+            return refuse("spells `**` inside a segment; `**` stands alone between slashes");
+        }
+    }
+    Ok(())
+}
+
+fn check_satisfies(reference: &str) -> std::result::Result<(), String> {
+    match reference.split_once('#') {
+        Some((module, anchor)) if !module.is_empty() && !anchor.is_empty() => Ok(()),
+        _ => Err(format!(
+            "the `satisfies:` entry {reference:?} is not `module#anchor`, a spec module and one of its section anchors"
+        )),
+    }
 }
 
 /// The frontmatter region of a prompt file, line endings unified, fences
@@ -268,7 +383,11 @@ fn first_heading(body: &str) -> u32 {
 /// all. This is a door judgment, not a splitting fact: bytes recorded when the
 /// attributes were legal still split into the prose they always carried.
 fn validate_no_attributes(path: &str, fence: &crate::directive::DocsFence) -> Result<()> {
-    let Some(named) = fence.attrs.as_object().and_then(|attrs| attrs.keys().next()) else {
+    let Some(named) = fence
+        .attrs
+        .as_object()
+        .and_then(|attrs| attrs.keys().next())
+    else {
         return Ok(());
     };
     Err(error(
@@ -407,10 +526,7 @@ fn block_validator(declared: Option<ExampleLang>, info: &str) -> Option<ExampleL
 /// Judge one block of an example fence. A napl block is a prompt and must parse;
 /// a CLI block's `napl` lines must parse under the command grammar; a block in
 /// any other language is carried without judgment.
-fn validate_block(
-    lang: Option<ExampleLang>,
-    block: &[String],
-) -> std::result::Result<(), String> {
+fn validate_block(lang: Option<ExampleLang>, block: &[String]) -> std::result::Result<(), String> {
     match lang {
         Some(ExampleLang::Napl) => {
             let mut text = block.join("\n");
@@ -474,6 +590,9 @@ pub fn rewrite_deps(text: &str, deps: &[String]) -> Result<String> {
 
 struct Frontmatter {
     module: Option<String>,
+    kind: Option<ModuleKind>,
+    covers: Vec<String>,
+    satisfies: Vec<String>,
     deps: Vec<String>,
     targets: Vec<String>,
     tests: Vec<String>,
@@ -496,6 +615,9 @@ fn find_fence(rest: &str) -> Option<(usize, usize)> {
 fn parse_frontmatter(front: &str) -> std::result::Result<Frontmatter, String> {
     let mut out = Frontmatter {
         module: None,
+        kind: None,
+        covers: Vec::new(),
+        satisfies: Vec::new(),
         deps: Vec::new(),
         targets: Vec::new(),
         tests: Vec::new(),
@@ -550,11 +672,24 @@ fn parse_frontmatter(front: &str) -> std::result::Result<Frontmatter, String> {
                 );
                 current = None;
             }
-            "deps" | "targets" | "tests" | "roots" => {
+            "kind" => {
+                if out.kind.is_some() {
+                    return Err("duplicate `kind:` key".into());
+                }
+                let named = parse_item(value)
+                    .map_err(|why| format!("the `kind:` value is not a kind: {why}"))?;
+                out.kind = Some(ModuleKind::from_name(&named).ok_or_else(|| {
+                    format!("the `kind:` value {named:?} is not a kind; the kinds are generated, anchored and spec")
+                })?);
+                current = None;
+            }
+            "deps" | "targets" | "tests" | "roots" | "covers" | "satisfies" => {
                 let field: &'static str = match key {
                     "deps" => "deps",
                     "targets" => "targets",
                     "roots" => "roots",
+                    "covers" => "covers",
+                    "satisfies" => "satisfies",
                     _ => "tests",
                 };
                 if field == "roots" && out.roots.is_none() {
@@ -579,6 +714,8 @@ fn push_field(out: &mut Frontmatter, key: &str, value: String) {
     match key {
         "deps" => out.deps.push(value),
         "targets" => out.targets.push(value),
+        "covers" => out.covers.push(value),
+        "satisfies" => out.satisfies.push(value),
         "roots" => out.roots.get_or_insert_with(Vec::new).push(value),
         _ => out.tests.push(value),
     }
@@ -592,7 +729,10 @@ fn parse_flow_sequence(value: &str) -> std::result::Result<Vec<String>, String> 
     if inner.trim().is_empty() {
         return Ok(Vec::new());
     }
-    inner.split(',').map(|item| parse_item(item.trim())).collect()
+    inner
+        .split(',')
+        .map(|item| parse_item(item.trim()))
+        .collect()
 }
 
 fn parse_item(item: &str) -> std::result::Result<String, String> {
@@ -602,7 +742,11 @@ fn parse_item(item: &str) -> std::result::Result<String, String> {
     let quoted = item.len() >= 2
         && ((item.starts_with('"') && item.ends_with('"'))
             || (item.starts_with('\'') && item.ends_with('\'')));
-    let unquoted = if quoted { &item[1..item.len() - 1] } else { item };
+    let unquoted = if quoted {
+        &item[1..item.len() - 1]
+    } else {
+        item
+    };
     if unquoted.is_empty() {
         return Err("empty scalar".into());
     }

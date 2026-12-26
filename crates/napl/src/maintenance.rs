@@ -74,9 +74,7 @@ fn reachable_from(source: &dyn ObjectSource, roots: &[String]) -> Result<BTreeSe
     loop {
         let mut roots: Vec<String> = snapshots
             .iter()
-            .filter(|(snapshot, event)| {
-                !reached.contains(*snapshot) && reached.contains(*event)
-            })
+            .filter(|(snapshot, event)| !reached.contains(*snapshot) && reached.contains(*event))
             .map(|(snapshot, _)| snapshot.clone())
             .collect();
         roots.extend(
@@ -469,6 +467,13 @@ fn structural_refs(kind: ObjectKind, value: &Value) -> BTreeSet<String> {
         ObjectKind::ModuleState => {
             take(value["outputTree"].as_str());
             take(value["surfaceHash"].as_str());
+            for entry in value["coverage"]
+                .as_object()
+                .into_iter()
+                .flat_map(|covered| covered.values())
+            {
+                take(entry["lineMap"].as_str());
+            }
         }
         ObjectKind::Transition => {
             for key in ["newState", "receipt", "surface"] {
@@ -484,7 +489,11 @@ fn structural_refs(kind: ObjectKind, value: &Value) -> BTreeSet<String> {
 /// The objects a snapshot names beyond its states: the event that produced it
 /// and, for a merge snapshot, its parent snapshots.
 fn merge_snapshot_refs(value: &Value) -> Vec<String> {
-    let mut out: Vec<String> = value["event"].as_str().map(str::to_string).into_iter().collect();
+    let mut out: Vec<String> = value["event"]
+        .as_str()
+        .map(str::to_string)
+        .into_iter()
+        .collect();
     for parent in value["parents"].as_array().cloned().unwrap_or_default() {
         if let Some(parent) = parent.as_str() {
             out.push(parent.to_string());
@@ -507,7 +516,9 @@ pub fn head_findings(source: &dyn ObjectSource) -> Result<Vec<Value>> {
             Err(_) => "HEAD names an object whose bytes do not verify",
         },
     };
-    Ok(vec![json!({ "detail": detail, "head": head, "kind": "head-absent" })])
+    Ok(vec![
+        json!({ "detail": detail, "head": head, "kind": "head-absent" }),
+    ])
 }
 
 /// The canonical JSON body of an fsck report.

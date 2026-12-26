@@ -30,8 +30,10 @@ use crate::compile::compile;
 use crate::directive::{extract_cases, DirectiveCase, DocsFence};
 use crate::disk::{self, Store};
 use crate::error::Result;
+use crate::kinds::{ModuleKind, Recorded};
 use crate::objects::{event_transition, read_module_state, snapshot_states, ModuleState};
 use crate::porcelain::{causal_order, status};
+use crate::reanchor::file_hash_hex;
 use crate::receipt::{parse_receipt, receipt_semantic_hash};
 use crate::source::SourceModule;
 use crate::store_view::{get_blob, get_json, get_object, has_object, ObjectSource};
@@ -59,11 +61,12 @@ pub fn build_document_view(workspace: &Path, working_tree: bool) -> Result<Value
         None => BTreeMap::new(),
     };
     let artifact = compile(&store, &sources, target, None)?;
-    let pending: BTreeSet<String> = artifact.slices.iter().map(|s| s.module.clone()).collect();
+    let mut pending: BTreeSet<String> = artifact.slices.iter().map(|s| s.module.clone()).collect();
+    pending.extend(crate::kinds::status_rows(workspace, &store, &sources, &states)?.1);
 
     let mut names: BTreeSet<String> = sources.iter().map(|s| s.module.clone()).collect();
     for (t, m) in states.keys() {
-        if t == target {
+        if t == target || ModuleKind::from_name(t).is_some() {
             names.insert(m.clone());
         }
     }
@@ -73,7 +76,14 @@ pub fn build_document_view(workspace: &Path, working_tree: bool) -> Result<Value
     let mut modules: Vec<Value> = Vec::new();
     for name in &names {
         let source = sources.iter().find(|s| &s.module == name);
-        let state = match states.get(&(target.to_string(), name.clone())) {
+        let described = source
+            .map(|s| s.kind)
+            .filter(|kind| *kind != ModuleKind::Generated);
+        let recorded = match described {
+            Some(kind) => crate::kinds::recorded(&store, &states, kind, name)?,
+            None => None,
+        };
+        let state = match crate::kinds::state_of_any_kind(&states, target, name) {
             Some(h) => Some(read_module_state(&store, h)?),
             None => None,
         };
@@ -84,6 +94,7 @@ pub fn build_document_view(workspace: &Path, working_tree: bool) -> Result<Value
             name,
             source,
             state.as_ref(),
+            recorded.as_ref(),
             pending.contains(name),
             working_tree,
         )?);
@@ -115,6 +126,7 @@ fn build_module(
     name: &str,
     source: Option<&SourceModule>,
     state: Option<&ModuleState>,
+    recorded: Option<&Recorded>,
     pending: bool,
     working_tree: bool,
 ) -> Result<Value> {
@@ -122,16 +134,23 @@ fn build_module(
     let deps = source.map(|s| s.deps.clone()).unwrap_or_default();
     let targets = source.map(|s| s.targets.clone()).unwrap_or_default();
     let surface_hash = state.map(|s| s.surface_hash.clone());
-    let mut frontmatter_cases = source.map(|s| s.frontmatter_cases.clone()).unwrap_or_default();
+    let mut frontmatter_cases = source
+        .map(|s| s.frontmatter_cases.clone())
+        .unwrap_or_default();
     frontmatter_cases.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
 
     let status = attribution_status(name, source, state);
     let mut record = committed_attribution(store, state)?;
-    let drift = working_drift(workspace, store, state)?;
+    let drift = match recorded {
+        Some(recorded) => covered_drift(workspace, recorded),
+        None => working_drift(workspace, store, state)?,
+    };
     let committed_body = committed_body(store, state)?;
     if let Some(record) = record.as_mut() {
         let body = if working_tree {
-            source.map(|s| s.normalized_body.clone()).unwrap_or_default()
+            source
+                .map(|s| s.normalized_body.clone())
+                .unwrap_or_default()
         } else {
             committed_body.clone().unwrap_or_default()
         };
@@ -149,7 +168,9 @@ fn build_module(
     } else {
         committed_docs(store, state)?
     };
-    let pending_body = source.map(|s| s.normalized_body.clone()).unwrap_or_default();
+    let pending_body = source
+        .map(|s| s.normalized_body.clone())
+        .unwrap_or_default();
     let verdicts = Verdicts {
         record_stale: record.as_ref().map(|r| r.stale).unwrap_or(false),
         prompt_drifted: prompt_drifted(source, state),
@@ -158,7 +179,9 @@ fn build_module(
         drift: &drift,
     };
     let (sections, outline_body) = if working_tree {
-        let cases = source.map(|s| s.directive_cases.clone()).unwrap_or_default();
+        let cases = source
+            .map(|s| s.directive_cases.clone())
+            .unwrap_or_default();
         let body = pending_body.clone();
         let sections = build_working_tree_sections(
             name,
@@ -189,9 +212,12 @@ fn build_module(
         );
         (sections, committed_body.clone().unwrap_or_default())
     };
-    let files = owned_files(store, state)?;
+    let files = match recorded {
+        Some(recorded) => recorded.coverage.keys().cloned().collect(),
+        None => owned_files(store, state)?,
+    };
 
-    Ok(json!({
+    let mut module = json!({
         "attribution": { "status": status },
         "deps": deps,
         "docs": preamble.iter().map(docs_json).collect::<Vec<Value>>(),
@@ -204,7 +230,36 @@ fn build_module(
         "sections": sections,
         "surfaceHash": surface_hash,
         "targets": targets,
-    }))
+    });
+    let kind = source
+        .map(|source| source.kind)
+        .or_else(|| ModuleKind::from_name(&state?.target))
+        .unwrap_or(ModuleKind::Generated);
+    module["kind"] = json!(kind.as_str());
+    if let Some(source) = source {
+        if source.kind == ModuleKind::Anchored {
+            module["covers"] = json!(source.covers);
+        }
+        if !source.satisfies.is_empty() {
+            module["satisfies"] = json!(source.satisfies);
+        }
+    }
+    Ok(module)
+}
+
+/// Working-tree drift per covered file: true when its bytes are not the ones the
+/// module's last landing saw. The store holds no covered bytes, so the recorded
+/// content hash answers.
+fn covered_drift(workspace: &Path, recorded: &Recorded) -> BTreeMap<String, bool> {
+    recorded
+        .coverage
+        .iter()
+        .map(|(path, (hash, _))| {
+            let moved = std::fs::read(workspace.join(path))
+                .map_or(true, |bytes| &file_hash_hex(&bytes) != hash);
+            (path.clone(), moved)
+        })
+        .collect()
 }
 
 /// The prompt body's headings in body order, each with its level and its
@@ -235,7 +290,11 @@ fn outline(body: &str) -> Vec<Value> {
 
 /// A module's attribution freshness, a pure observation over committed content
 /// and the current prompt body.
-fn attribution_status(_name: &str, source: Option<&SourceModule>, state: Option<&ModuleState>) -> String {
+fn attribution_status(
+    _name: &str,
+    source: Option<&SourceModule>,
+    state: Option<&ModuleState>,
+) -> String {
     let Some(attribution) = state.and_then(|s| s.attribution.as_ref()) else {
         return "absent".to_string();
     };
@@ -248,7 +307,10 @@ fn attribution_status(_name: &str, source: Option<&SourceModule>, state: Option<
 }
 
 /// The committed attribution record of a module, parsed from its record blob.
-fn committed_attribution(store: &Store, state: Option<&ModuleState>) -> Result<Option<Attribution>> {
+fn committed_attribution(
+    store: &Store,
+    state: Option<&ModuleState>,
+) -> Result<Option<Attribution>> {
     let Some(attribution) = state.and_then(|s| s.attribution.as_ref()) else {
         return Ok(None);
     };
@@ -302,12 +364,17 @@ pub(crate) fn committed_docs(
         return Ok((Vec::new(), None));
     }
     let bytes = get_blob(store, prompt)?;
-    let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n").replace('\r', "\n");
+    let text = String::from_utf8_lossy(&bytes)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
     let Ok(front) = crate::source::frontmatter_text("<committed prompt>", &text) else {
         return Ok((Vec::new(), None));
     };
     let after = &text["---\n".len() + front.len()..];
-    let body = after.strip_prefix("---\n").or_else(|| after.strip_prefix("---")).unwrap_or("");
+    let body = after
+        .strip_prefix("---\n")
+        .or_else(|| after.strip_prefix("---"))
+        .unwrap_or("");
     let physical = crate::source::normalize_body(body);
     let Ok(split) = crate::directive::split_docs(&physical) else {
         return Ok((Vec::new(), None));
@@ -478,7 +545,9 @@ fn build_sections(
     docs: &[DocsFence],
     verdicts: &Verdicts,
 ) -> Vec<Value> {
-    let head_v = head.map(|h| Value::String(h.to_string())).unwrap_or(Value::Null);
+    let head_v = head
+        .map(|h| Value::String(h.to_string()))
+        .unwrap_or(Value::Null);
     let entries: &[Entry] = record.map(|r| r.entries.as_slice()).unwrap_or(&[]);
     let mut covered: Vec<bool> = vec![false; cases.len()];
     let mut sections: Vec<(u32, u32, Value)> = Vec::new();
@@ -641,9 +710,9 @@ fn build_working_tree_sections(
             .map(|(entry, _)| *entry)
             .collect();
         let unproven = carried.iter().any(|(_, outcome)| match outcome {
-            Transported::Unproven { anchor, .. } => {
-                anchor.map(|line| line >= start && line <= end).unwrap_or(false)
-            }
+            Transported::Unproven { anchor, .. } => anchor
+                .map(|line| line >= start && line <= end)
+                .unwrap_or(false),
             Transported::Proven(_) => false,
         });
 
@@ -770,7 +839,10 @@ fn build_history(
         let transition_id = event_transition(store, &event)?;
         let transition = get_json(store, &transition_id, ObjectKind::Transition)?;
         let receipt = transition["receipt"].as_str().unwrap_or_default();
-        let usage = usage_by_receipt.get(receipt).cloned().unwrap_or(Value::Null);
+        let usage = usage_by_receipt
+            .get(receipt)
+            .cloned()
+            .unwrap_or(Value::Null);
         let kind = transition["kind"].as_str();
         entries.push(json!({
             "kind": kind,

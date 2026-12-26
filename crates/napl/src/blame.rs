@@ -5,9 +5,14 @@
 //! already had, and a line the transition wrote is attributed to that
 //! transition. A whole-file rewrite therefore blames the rewriting transition
 //! for every line, which is honestly coarse rather than falsely precise.
+//!
+//! A covered file has no accepted patches, because its code is the user's. Its
+//! blame is the sentences that claim its lines now.
 
 use serde_json::{json, Value};
 
+use crate::kinds::ModuleKind;
+use crate::reanchor::Tracked;
 use crate::textdiff::{diff_lines, lines, Edit};
 
 /// One revision of a file, as one accepted transition left it.
@@ -72,6 +77,46 @@ pub fn blame_json(path: &str, lines: &[BlameLine]) -> Value {
     json!({
         "contractVersion": crate::version::CONTRACT_VERSION,
         "lines": entries,
+        "path": path,
+        "tracked": true,
+    })
+}
+
+/// The canonical JSON body of a blame report over a covered file.
+///
+/// The code is the user's and no transition wrote it, so a line answers with the
+/// sentences that claim it rather than with a transition. The lines are the
+/// working tree's, because the store holds no bytes to blame. `claims` pairs each
+/// placed claim with its row, already in line order.
+pub fn covered_json(
+    path: &str,
+    modules: &[String],
+    text: &str,
+    claims: &[(Tracked, Value)],
+) -> Value {
+    let entries: Vec<Value> = text
+        .lines()
+        .enumerate()
+        .map(|(index, text)| {
+            let line = index as u32 + 1;
+            let sentences: Vec<&Value> = claims
+                .iter()
+                .filter(|(place, _)| {
+                    place
+                        .lines
+                        .is_none_or(|(first, last)| first <= line && line <= last)
+                })
+                .map(|(_, row)| &row["sentence"])
+                .collect();
+            json!({"line": line, "sentences": sentences, "text": text})
+        })
+        .collect();
+    json!({
+        "claims": claims.iter().map(|(_, row)| row).collect::<Vec<&Value>>(),
+        "contractVersion": crate::version::CONTRACT_VERSION,
+        "kind": ModuleKind::Anchored.as_str(),
+        "lines": entries,
+        "modules": modules,
         "path": path,
         "tracked": true,
     })

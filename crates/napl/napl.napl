@@ -75,7 +75,8 @@ workspace (this replaces a 76-crate explosion; do not recreate one), with
 may adjust if the design genuinely wants another boundary:
 
 1. **`napl-core/`** (lib): the pure compiler. Parsing `.napl` files (YAML
-   frontmatter: module, deps, targets, tests; markdown body), discovery and
+   frontmatter: module, kind, covers, satisfies, deps, targets, roots,
+   tests; markdown body), discovery and
    dependency graph, canonical path grammar, the identity vocabulary,
    per-module artifact slices, wave planning, tree-sitter surface extraction
    for Rust and TypeScript targets, the surface grammar, placement rules
@@ -123,6 +124,13 @@ produces clean relative paths, never a fabricated leading separator. A
 cold workspace whose first prompt sits beside `.napl` therefore commits
 its first module with no configuration; placement never needs declaring
 because the prompt's location is the declaration.
+
+Placement is a generated module's concern. A prompt declares its kind with
+`kind: generated|anchored|spec`, `generated` when the key is absent. An
+anchored module describes user-owned code its `covers` globs name, a spec
+module describes no code, and neither declares a target, is placed, joins a
+target's graph or owns a file; the `kinds` module holds their law. A
+generated module that lists one in `deps` is refused naming its kind.
 
 ::: test
 name: a root-level prompt places at the workspace root and its module commits
@@ -927,6 +935,10 @@ working tree is the default one, exactly as in git:
   bytes, for the rare case where the bytes to stage are not the
   working tree.
 
+For an anchored or spec module, `napl add --module <name>` and `napl add
+<prompt-path>` stage a landing record instead: the prompt, its claims and
+its line maps, never a candidate.
+
 A module's own prompt path is the one path add accepts that no owned
 glob names, and it is accepted for exactly one purpose: recording a
 docs edit. The committed prompt is the whole prompt file, frontmatter
@@ -1695,7 +1707,10 @@ Every projection path the plan mentions is labeled what it is,
 tool-derived and never user-supplied, and the plan names one concrete
 legal first output path (the module name under the target's source
 dir), so the obvious wrong first move, hand-writing the entry file,
-is warned against before it is made. The add refusal for a module
+is warned against before it is made. Status lists anchored and spec
+modules beside the target's own, each naming its `kind`, and carries
+`driftFindings`, the `drift` module's findings, only when there are any,
+so a workspace with nothing drifted keeps its bytes. The add refusal for a module
 whose owned tree holds nothing stageable says the same thing: which
 paths present are projections, and what the first legal file would
 be.
@@ -1721,7 +1736,9 @@ the rewriting transition, honestly coarse. Blame reads committed
 bytes only, and says so when it matters: a blamed path whose working
 tree drifts from the committed output carries a drift notice naming
 `napl diff` as where the uncommitted change lives, so ancestry over
-the committed bytes is never mistaken for the present file.
+the committed bytes is never mistaken for the present file. A path no
+module owns that an anchored module covers answers with the sentences
+that claim its lines now, because no transition wrote them.
 
 ::: test
 name: blame over a drifted path names the drift and points at diff
@@ -1742,7 +1759,10 @@ every committed module's owned working-tree file under that target
 with the pinned grammar and reports one finding per file that fails,
 naming the file and the first error's line. Every lint payload names
 the scope it judged, graph or source syntax, so an empty findings
-list is never read wider than the scan that produced it. Source
+list is never read wider than the scan that produced it. The covers of
+anchored modules earn warnings: a glob that matches no file, and two
+modules covering the same files. They ride a roots refusal as
+`coversWarnings`, because they need no roots to answer. Source
 syntax findings are facts, not proposals: a target scan carrying any
 finding exits 1, so automation can never read broken source as
 success, and a clean scan exits 0; the graph scope keeps its
@@ -1780,7 +1800,8 @@ is ever silently zero and nothing is aggregated at record time. The
 same receipt set, log bytes, and pricing table produce byte-identical
 reports. `napl gc` stages sweeps outside locks, swaps pointers
 inside the bounded section, never blocks writers, never deletes anything
-reachable from a named head. `napl gc --apply` also repacks, and packs
+reachable from a named head, the line maps an anchored state names
+included. `napl gc --apply` also repacks, and packs
 are incremental while `gc` is geometric. The repack folds the reachable
 loose objects that no pack holds into one new pack beside its index
 under `objects/pack/` through the store's repack operation, named by its

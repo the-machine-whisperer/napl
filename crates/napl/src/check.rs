@@ -26,6 +26,7 @@ use serde_json::{json, Value};
 use crate::canon::canonical_bytes;
 use crate::cli::{positional, resolve_workspace, CliResult};
 use crate::error::Result;
+use crate::kinds::ModuleKind;
 use crate::source::{parse_source, MINIMAL_PROMPT, SOURCE_EXTENSION};
 
 /// The findings schema version. Bumped only when the shape changes.
@@ -48,7 +49,9 @@ pub(crate) fn run_check(cwd: &Path, args: &[String]) -> Result<CliResult> {
     };
 
     let file = displayed_path(cwd, args, &absolute, &given);
-    let mut findings: Vec<Value> = match parse_source(&file, &text) {
+    let parsed = parse_source(&file, &text);
+    let kind = parsed.as_ref().map(|source| source.kind);
+    let mut findings: Vec<Value> = match &parsed {
         Ok(_) => Vec::new(),
         Err(err) => vec![finding(&file, &text, &err.detail)],
     };
@@ -57,13 +60,16 @@ pub(crate) fn run_check(cwd: &Path, args: &[String]) -> Result<CliResult> {
         findings.push(naming);
     }
     let exit_code = if findings.is_empty() { 0 } else { 1 };
-    let payload = json!({
+    let mut payload = json!({
         "checkVersion": CHECK_VERSION,
         "contractVersion": crate::version::CONTRACT_VERSION,
         "file": file,
         "findings": findings,
         "valid": findings.is_empty(),
     });
+    if let Ok(kind @ (ModuleKind::Anchored | ModuleKind::Spec)) = kind {
+        payload["kind"] = json!(kind.as_str());
+    }
     Ok(CliResult {
         stdout: canonical_bytes(&payload),
         exit_code,
@@ -139,7 +145,10 @@ fn extension_finding(file: &str, absolute: &Path) -> Option<Value> {
 /// diagnostic uses when it means that key. A diagnostic naming one of them is
 /// located at the key's own physical line, which is where an editor's cursor has
 /// to go.
-const FRONTMATTER_KEYS: [(&str, [&str; 2]); 3] = [
+const FRONTMATTER_KEYS: [(&str, [&str; 2]); 6] = [
+    ("kind", ["`kind:` value", "duplicate `kind:`"]),
+    ("covers", ["`covers:` belongs", "`covers:` glob"]),
+    ("satisfies", ["`satisfies:` entry", "satisfies entry"]),
     ("module", ["module name", "`module:`"]),
     ("deps", ["dependency name", "`deps:`"]),
     ("targets", ["targets", "`targets:`"]),

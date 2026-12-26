@@ -63,6 +63,9 @@ fn run(workspace: &Path, target_name: &str, module: &str) -> Result<Value> {
     let states = head_states(&store, head.as_deref())?;
     let key = (target.name.clone(), module.to_string());
     let Some(state_key) = states.get(&key).cloned() else {
+        if let Some(payload) = crate::kinds::end_tenancy(workspace, &store, module)? {
+            return Ok(payload);
+        }
         return Err(error(
             OutcomeCode::MappingIntegrity,
             format!(
@@ -184,11 +187,7 @@ fn dependents_of(
 
 /// The dependencies a committed state's own prompt declares, or `None` when the
 /// state names no prompt object and the store therefore holds no answer.
-fn committed_deps(
-    store: &Store,
-    state: &ModuleState,
-    module: &str,
-) -> Result<Option<Vec<String>>> {
+fn committed_deps(store: &Store, state: &ModuleState, module: &str) -> Result<Option<Vec<String>>> {
     let Some(object) = &state.prompt else {
         return Ok(None);
     };
@@ -198,9 +197,11 @@ fn committed_deps(
     let Ok(text) = crate::staging::committed_prompt(store, object, module) else {
         return Ok(None);
     };
-    Ok(crate::source::parse_source(&format!("{module}.napl"), &text)
-        .ok()
-        .map(|parsed| parsed.deps))
+    Ok(
+        crate::source::parse_source(&format!("{module}.napl"), &text)
+            .ok()
+            .map(|parsed| parsed.deps),
+    )
 }
 
 /// The owned paths whose working-tree bytes no longer match what was committed.

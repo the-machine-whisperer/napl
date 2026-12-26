@@ -31,6 +31,7 @@ use crate::candidate::{default_limits, ingest, Candidate, EntryKind, ScannedEntr
 use crate::commit::{commit_with_mode, AttributionMode, CommitReport};
 use crate::disk::{self, Store};
 use crate::error::{error, error_payload, OutcomeCode, Result};
+use crate::kinds::ModuleKind;
 use crate::objects::{read_module_state, snapshot_states};
 use crate::source::SourceModule;
 use crate::store_view::{flatten_tree, get_blob, ObjectSource};
@@ -84,6 +85,17 @@ pub fn add(
             format!("module {module:?} has no prompt file in the workspace"),
         )
     })?;
+    if prompt.kind != ModuleKind::Generated {
+        return add_landing(
+            workspace,
+            prompt,
+            source,
+            attribution_path,
+            usage_path,
+            no_verify,
+            check,
+        );
+    }
     let root = placement_root(prompt);
     let store = disk::open(workspace);
 
@@ -181,6 +193,34 @@ pub fn add(
         "record": display_path(workspace, &record_dir),
         "target": target_name,
     }))
+}
+
+/// `napl add` for a module that owns no output. There is no candidate, no usage
+/// to meter and nothing to leave unproven, so a flag that means one is refused
+/// rather than ignored, and the module lands whole against the working tree.
+fn add_landing(
+    workspace: &Path,
+    prompt: &SourceModule,
+    source: &AddSource,
+    claims: Option<&Path>,
+    usage_path: Option<&Path>,
+    no_verify: bool,
+    check: bool,
+) -> Result<Value> {
+    let whole = match source {
+        AddSource::WorkingTree => true,
+        AddSource::Overlay(paths) => paths.iter().all(|path| path == &prompt.path),
+        AddSource::CandidateDir(_) => false,
+    };
+    if !whole || usage_path.is_some() || no_verify {
+        return Err(crate::cli::usage(&format!(
+            "module {:?} is a module of `kind: {}`, so napl records its prompt and its claims and never its code: `napl add --module {} [--attribution <claims.json>] [--check]` takes no path, no --usage and no --no-verify",
+            prompt.module,
+            prompt.kind.as_str(),
+            prompt.module
+        )));
+    }
+    crate::kinds::stage(workspace, prompt, claims, check)
 }
 
 /// The validations `--check` actually ran, in the order the pipeline runs them.
@@ -288,7 +328,8 @@ pub fn add_working_tree_paths(
                 .or_else(|| sole_glob_owner(&target, &sources, &path, &ownership)),
         };
         let Some(owner) = owner else {
-            return Err(unowned_path(&target, &sources, &path));
+            return Err(covered_path(workspace, &sources, &path)?
+                .unwrap_or_else(|| unowned_path(&target, &sources, &path)));
         };
         grouped.entry(owner).or_default().push(path);
     }
@@ -297,6 +338,18 @@ pub fn add_working_tree_paths(
 
     let mut records: Vec<Value> = Vec::new();
     for prompt in &prompts {
+        if prompt.kind != ModuleKind::Generated {
+            records.push(add_landing(
+                workspace,
+                prompt,
+                &AddSource::WorkingTree,
+                attribution_path,
+                usage_path,
+                no_verify,
+                check,
+            )?);
+            continue;
+        }
         if attribution_path.is_some() || usage_path.is_some() {
             return Err(crate::cli::usage(&format!(
                 "{:?} is module {:?}'s prompt, and a prompt path records a docs edit: the new prompt bytes and nothing else, no attribution work and no usage. Drop --attribution and --usage, or stage code with `napl add --module {}`",
@@ -454,7 +507,11 @@ fn first_difference(committed: &str, working: &str) -> (u32, String, String) {
             return (index as u32 + 1, a.to_string(), b.to_string());
         }
     }
-    (left.len().max(right.len()) as u32, String::new(), String::new())
+    (
+        left.len().max(right.len()) as u32,
+        String::new(),
+        String::new(),
+    )
 }
 
 /// `napl add <prompt-path>`: stage a docs record.
@@ -606,11 +663,7 @@ fn add_docs(
 ///
 /// A module record is any staged record that is not a docs record: it carries a
 /// candidate tree and, with it, the prompt file the commit will install.
-fn module_record_for(
-    workspace: &Path,
-    module: &str,
-    target_name: &str,
-) -> Result<Option<String>> {
+fn module_record_for(workspace: &Path, module: &str, target_name: &str) -> Result<Option<String>> {
     for record in staged_records(workspace)? {
         if record.module != module || record.target != target_name {
             continue;
@@ -684,6 +737,7 @@ pub fn staged_payload(target_name: &str, records: Vec<Value>) -> Value {
     payload.insert("staged".into(), json!(!checked || records.is_empty()));
     payload.insert("target".into(), json!(target_name));
     if records.len() == 1 {
+        payload.insert("target".into(), records[0]["target"].clone());
         payload.insert("module".into(), records[0]["module"].clone());
         if let Some(record) = records[0].get("record") {
             payload.insert("record".into(), record.clone());
@@ -767,6 +821,26 @@ fn sole_glob_owner(
         [only] => Some(only.module.clone()),
         _ => None,
     }
+}
+
+/// The refusal a covered path earns, naming the anchored module that describes it,
+/// or `None` when no anchored module covers it.
+fn covered_path(
+    workspace: &Path,
+    sources: &[SourceModule],
+    path: &str,
+) -> Result<Option<crate::error::CompilerError>> {
+    for source in sources {
+        if source.kind == ModuleKind::Anchored
+            && crate::workspace::covered_files(workspace, &source.covers)?.contains_key(path)
+        {
+            return Ok(Some(crate::cli::usage(&format!(
+                "{path:?} is code the anchored module {:?} covers, and napl never stages covered code; `napl add --module {}` records the module's claims against it",
+                source.module, source.module
+            ))));
+        }
+    }
+    Ok(None)
 }
 
 /// The refusal a path no module owns earns: a usage error that lists the owned
@@ -1112,13 +1186,12 @@ fn transport_for(
     let Some(record) = attribution::parse(&String::from_utf8_lossy(&record_bytes)) else {
         return Ok(None);
     };
-    let committed_body = String::from_utf8_lossy(&get_blob(store, &recorded.prompt_hash)?)
-        .into_owned();
-    let committed_files: BTreeMap<String, String> =
-        committed_output(store, &target.name, module)?
-            .into_iter()
-            .map(|(path, bytes)| (path, String::from_utf8_lossy(&bytes).into_owned()))
-            .collect();
+    let committed_body =
+        String::from_utf8_lossy(&get_blob(store, &recorded.prompt_hash)?).into_owned();
+    let committed_files: BTreeMap<String, String> = committed_output(store, &target.name, module)?
+        .into_iter()
+        .map(|(path, bytes)| (path, String::from_utf8_lossy(&bytes).into_owned()))
+        .collect();
     let staged_files: BTreeMap<String, String> = candidate
         .files
         .iter()
@@ -1186,14 +1259,14 @@ fn self_affirm(
                     .get(&file)
                     .map(|bytes| String::from_utf8_lossy(bytes).lines().count() as u32)
                     .unwrap_or(0);
-                let in_bounds = entry.whole_file
-                    || (entry.line_start >= 1 && entry.line_end <= lines);
-                let prompt_in_bounds =
-                    entry.whole_prompt || (entry.prompt_start >= 1 && entry.prompt_end <= body_lines);
+                let in_bounds =
+                    entry.whole_file || (entry.line_start >= 1 && entry.line_end <= lines);
+                let prompt_in_bounds = entry.whole_prompt
+                    || (entry.prompt_start >= 1 && entry.prompt_end <= body_lines);
                 let overlaps = entry.whole_file
-                    || spans.iter().any(|(start, end)| {
-                        entry.line_start <= *end && *start <= entry.line_end
-                    });
+                    || spans
+                        .iter()
+                        .any(|(start, end)| entry.line_start <= *end && *start <= entry.line_end);
                 in_bounds && prompt_in_bounds && overlaps
             })
             .unwrap_or(false);
@@ -1273,8 +1346,12 @@ fn parse_map(bytes: &[u8]) -> Result<Attribution> {
             }),
         )
     };
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| bad("the --attribution file is not valid UTF-8".to_string(), None))?;
+    let text = std::str::from_utf8(bytes).map_err(|_| {
+        bad(
+            "the --attribution file is not valid UTF-8".to_string(),
+            None,
+        )
+    })?;
     let parsed = attribution::parse_detailed(text).map_err(|err| {
         bad(
             format!(
@@ -1410,20 +1487,17 @@ pub fn commit_all(workspace: &Path) -> Result<(Value, i32)> {
                     ),
                 }),
             );
-            object.insert(
-                "docsDriftedPrompts".to_string(),
-                Value::Array(docs_drifted),
-            );
-            object.insert(
-                "driftedModules".to_string(),
-                Value::Array(drifted),
-            );
+            object.insert("docsDriftedPrompts".to_string(), Value::Array(docs_drifted));
+            object.insert("driftedModules".to_string(), Value::Array(drifted));
         }
     }
     if let Some(object) = payload.as_object_mut() {
         match crate::commit::landing::pending_view(workspace) {
             Ok(pending) => object.insert("pendingProposals".to_string(), pending),
-            Err(err) => object.insert("pendingProposalsRefused".to_string(), Value::String(err.detail)),
+            Err(err) => object.insert(
+                "pendingProposalsRefused".to_string(),
+                Value::String(err.detail),
+            ),
         };
     }
     Ok((payload, exit_code))
@@ -1463,6 +1537,11 @@ fn drifted_modules(workspace: &Path) -> Result<Vec<Value>> {
             "target": target,
         }));
     }
+    listed.extend(crate::kinds::awaiting_landing(
+        workspace,
+        &store,
+        &snapshot_states(&store, &head)?,
+    )?);
     Ok(listed)
 }
 
@@ -1555,7 +1634,10 @@ fn docs_drifted_prompts(workspace: &Path) -> Result<Vec<Value>> {
 /// committed output moved, which no other module's commit can do, so it is a
 /// genuine report to the caller rather than self-inflicted sequencing.
 fn retryable_against_a_moved_head(outcome: OutcomeCode) -> bool {
-    matches!(outcome, OutcomeCode::WriteConflict | OutcomeCode::StaleInput)
+    matches!(
+        outcome,
+        OutcomeCode::WriteConflict | OutcomeCode::StaleInput
+    )
 }
 
 /// Re-derive a staged record against the current head, in place.
@@ -1583,7 +1665,7 @@ fn rederive_against_head(workspace: &Path, record: &StagedRecord) -> Result<()> 
 }
 
 /// Remove one staged record directory.
-fn sweep_record(workspace: &Path, record: &Path) -> Result<()> {
+pub(crate) fn sweep_record(workspace: &Path, record: &Path) -> Result<()> {
     let dir = if record.join("record.json").is_file() {
         record.to_path_buf()
     } else if record.file_name().and_then(|n| n.to_str()) == Some("record.json") {
@@ -1608,16 +1690,22 @@ fn sweep_record(workspace: &Path, record: &Path) -> Result<()> {
 ///
 /// A module the graph does not place sorts after every placed one rather than
 /// blocking the whole batch: its own commit will say what is wrong with it, and
-/// refusing to sequence is not the same as refusing to install.
+/// refusing to sequence is not the same as refusing to install. A spec module
+/// installs before everything else, so a module that satisfies one of its sections
+/// lands against the text committed with it.
 fn in_wave_order(workspace: &Path, records: Vec<StagedRecord>) -> Result<Vec<StagedRecord>> {
     let sources = discover_sources(workspace)?;
     let mut keyed: Vec<(usize, String, StagedRecord)> = Vec::new();
     for record in records {
-        let wave = crate::compile::graph_for(&sources, &record.target)
-            .ok()
-            .and_then(|graph| crate::graph::topological_levels(&graph).ok())
-            .and_then(|levels| levels.get(&record.module).copied())
-            .unwrap_or(usize::MAX);
+        let wave = if record.target == ModuleKind::Spec.as_str() {
+            0
+        } else {
+            crate::compile::graph_for(&sources, &record.target)
+                .ok()
+                .and_then(|graph| crate::graph::topological_levels(&graph).ok())
+                .and_then(|levels| levels.get(&record.module).copied())
+                .map_or(usize::MAX, |level| level + 1)
+        };
         keyed.push((wave, record.relative.clone(), record));
     }
     keyed.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
@@ -1634,6 +1722,9 @@ fn in_wave_order(workspace: &Path, records: Vec<StagedRecord>) -> Result<Vec<Sta
 pub fn commit_staged(workspace: &Path, record: &Path) -> CommitReport {
     let report = match record_kind(record) {
         Ok(Some(kind)) if kind == DOCS_RECORD => crate::commit::commit_docs(workspace, record),
+        Ok(Some(kind)) if kind == crate::kinds::LANDING_RECORD => {
+            crate::kinds::commit_record(workspace, record)
+        }
         Ok(_) => match resolve(record) {
             Ok((receipt_path, candidate_dir, attribution_path, mode)) => {
                 let staged_prompt = candidate_dir
@@ -1731,7 +1822,7 @@ fn resolve(record: &Path) -> Result<(PathBuf, PathBuf, Option<PathBuf>, Attribut
     ))
 }
 
-fn display_path(workspace: &Path, path: &Path) -> String {
+pub(crate) fn display_path(workspace: &Path, path: &Path) -> String {
     path.strip_prefix(workspace)
         .map(|rest| rest.to_string_lossy().replace('\\', "/"))
         .unwrap_or_else(|_| path.to_string_lossy().into_owned())

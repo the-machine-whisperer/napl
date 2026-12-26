@@ -5,9 +5,7 @@
 mod common;
 
 use common::{commit_receipt, draft, head, napl, read, scratch, write, Scratch};
-use napl::target::{
-    builtin_target, derive_lib_projection, is_owned_path, projection_owned_paths,
-};
+use napl::target::{builtin_target, derive_lib_projection, is_owned_path, projection_owned_paths};
 use serde_json::json;
 use std::path::Path;
 
@@ -18,9 +16,21 @@ fn the_crate_root_lib_is_a_projection_and_never_owned() {
         projection_owned_paths(&target, "crates/base"),
         vec!["crates/base/src/lib.rs".to_string()]
     );
-    assert!(!is_owned_path(&target, "crates/base", "crates/base/src/lib.rs"));
-    assert!(is_owned_path(&target, "crates/base", "crates/base/src/api.rs"));
-    assert!(!is_owned_path(&target, "crates/base", "crates/base/Cargo.toml"));
+    assert!(!is_owned_path(
+        &target,
+        "crates/base",
+        "crates/base/src/lib.rs"
+    ));
+    assert!(is_owned_path(
+        &target,
+        "crates/base",
+        "crates/base/src/api.rs"
+    ));
+    assert!(!is_owned_path(
+        &target,
+        "crates/base",
+        "crates/base/Cargo.toml"
+    ));
     assert!(is_owned_path(
         &target,
         "crates/base",
@@ -98,6 +108,7 @@ fn the_napl_crates_installed_lib_equals_its_derivation() {
         &[
             "agent".to_string(),
             "commandset".to_string(),
+            "drift".to_string(),
             "hook".to_string(),
             "init".to_string(),
             "mcp".to_string(),
@@ -123,7 +134,11 @@ fn collect_rs(root: &Path, dir: &Path, out: &mut Vec<String>) {
         if path.is_dir() {
             collect_rs(root, &path, out);
         } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-            let rel = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+            let rel = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
             out.push(format!("crates/napl/src/{rel}"));
         }
     }
@@ -206,12 +221,25 @@ fn co_located_modules_share_a_crate_without_manifest_agreement() {
     napl_prompt(&ws, "crates/shared", "right");
 
     let left = commit_shared(&scratch, &ws, "left", "pub fn left() {}\n");
-    assert_eq!(left.exit_code, 0, "{}", String::from_utf8_lossy(&left.stdout));
+    assert_eq!(
+        left.exit_code,
+        0,
+        "{}",
+        String::from_utf8_lossy(&left.stdout)
+    );
     let right = commit_shared(&scratch, &ws, "right", "pub fn right() {}\n");
-    assert_eq!(right.exit_code, 0, "{}", String::from_utf8_lossy(&right.stdout));
+    assert_eq!(
+        right.exit_code,
+        0,
+        "{}",
+        String::from_utf8_lossy(&right.stdout)
+    );
 
     let lib = read(&ws.join("crates/shared/src/lib.rs"));
-    assert!(lib.contains("pub mod left;") && lib.contains("pub mod right;"), "{lib}");
+    assert!(
+        lib.contains("pub mod left;") && lib.contains("pub mod right;"),
+        "{lib}"
+    );
     assert!(!ws.join("crates/shared/Cargo.toml").exists());
 }
 
@@ -225,7 +253,10 @@ fn napl_prompt(ws: &Path, root: &str, module: &str) {
 fn commit_shared(scratch: &Scratch, ws: &Path, module: &str, body: &str) -> napl::cli::CliResult {
     let dir = scratch.root.join(format!("cand-{module}"));
     let _ = std::fs::remove_dir_all(&dir);
-    write(&dir.join("crates/shared/src").join(format!("{module}.rs")), body);
+    write(
+        &dir.join("crates/shared/src").join(format!("{module}.rs")),
+        body,
+    );
     let receipt = draft(scratch, ws, module, module, &dir, None);
     commit_receipt(ws, &receipt, &dir)
 }
