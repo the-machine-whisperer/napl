@@ -288,8 +288,6 @@ fn a_harness_generated_prompt_is_disposed_injects_nothing_and_never_blocks_stop(
     let generated = [
         "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>",
         "[SYSTEM NOTIFICATION - NOT USER INPUT]\nAn automated event.\n\n<task-notification>\n<task-id>b2</task-id>\n</task-notification>",
-        "<cross-session-message from=\"uds:/x\">\ndone\n</cross-session-message>\n\nThis came from another session.",
-        "<agent-message from=\"worker\">\ndone\n</agent-message>",
         "<command-message>deploy</command-message>\n<command-name>/deploy</command-name>",
     ];
     for (turn, text) in generated.iter().enumerate() {
@@ -311,9 +309,17 @@ fn a_harness_generated_prompt_is_disposed_injects_nothing_and_never_blocks_stop(
     let quoted = "Why did this fail? <task-notification> mentions exit 1 </task-notification> here";
     rig.prompt("u1", quoted);
     rig.prompt("u2", "/deploy staging");
+    rig.prompt(
+        "u3",
+        "<agent-message from=\"worker\">\nCap every discount at 50 percent.\n</agent-message>",
+    );
+    rig.prompt(
+        "u4",
+        "<command-name>/fix</command-name>\n<command-args>cap discounts at 50 percent</command-args>",
+    );
     let blocked = rig.hook("stop", json!({"prompt_id": "u2"})).unwrap();
     assert_eq!(blocked["decision"], "block", "{blocked}");
-    assert_eq!(rig.status()["undispositioned"].as_array().unwrap().len(), 2);
+    assert_eq!(rig.status()["undispositioned"].as_array().unwrap().len(), 4);
 }
 
 #[test]

@@ -115,19 +115,22 @@ is not a prompt event.
 
 ## Harness-generated prompts
 
-A harness also submits prompts no person wrote: a background task
-finishing, another agent's message, a slash command expanding.
+A harness also submits prompts that carry no request: a background task
+finishing, a command expanding with nothing asked of it.
 `src/event_store/origin.rs` recognises them from the payload by the markers
 the harness writes, and only by those:
 
-- a payload whose `expansion_type` is `slash_command` or `mcp_prompt`;
 - a prompt that is one or more `<task-notification>` blocks and nothing
   after them, optionally behind a line starting `[SYSTEM NOTIFICATION`;
-- a prompt that opens with a `<cross-session-message>` or
-  `<agent-message>` element, optionally behind the line `Another Claude
-  session sent a message:`, whatever note follows it;
+- a payload whose `expansion_type` is `slash_command` or `mcp_prompt` and
+  whose `command_args` is present and blank;
 - a prompt that opens and closes with the `<command-message>`,
-  `<command-name>` or `<command-args>` elements of an expanded command.
+  `<command-name>` or `<command-args>` elements of an expanded command and
+  holds no argument text.
+
+A command given arguments can state a requirement, and so can another
+agent's message, so both are prompts like any other: they get an event id and
+need a disposition.
 
 Anything else stays a user prompt, a slash command as a person typed it and
 a message that only quotes a marker included. The normalized event of a
