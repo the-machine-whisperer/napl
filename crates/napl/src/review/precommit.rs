@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use super::decisions::undecided_policy;
 use super::index::tracked_paths;
 use super::policy::{failure_json, load_policy_file, POLICY_FILE};
+use super::unattributed;
 use super::{emit, refusal_body, FINDINGS_EXIT};
 use crate::cli::{resolve_workspace, CliResult};
 use crate::disk::{self, Store, STORE_DIR};
@@ -179,6 +180,9 @@ fn first_refusal(workspace: &Path, paths: &BTreeSet<String>) -> Result<Option<(V
 pub fn run_precommit(cwd: &Path, args: &[String]) -> Result<CliResult> {
     let workspace = resolve_workspace(cwd, args)?;
     let paths = piped_paths(&workspace)?;
+    if let Err(err) = unattributed::signal(&workspace, &paths) {
+        eprintln!("napl precommit: cannot record the unattributed-change gap: {err}");
+    }
     Ok(match first_refusal(&workspace, &paths)? {
         Some((body, exit_code)) => emit(&body, exit_code),
         None => emit(

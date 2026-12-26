@@ -10,7 +10,9 @@ use crate::cli::CommandSpec;
 use crate::digest;
 use crate::error::Result;
 use crate::event_store::links::{self, REMINDER_MARKER};
+use crate::event_store::origin::HARNESS_ORIGIN;
 use crate::event_store::{clock, indexer, layout, normalize, record, writer};
+use crate::proposals;
 use crate::requires::{self, Pin};
 
 pub const HARNESSES: [&str; 5] = ["claude-code", "codex", "cursor", "copilot", "generic"];
@@ -21,6 +23,9 @@ const SESSION_START: &str = "session-start";
 const SUBAGENT_START: &str = links::DELEGATION_EVENT;
 const PROMPT: &str = links::PROMPT_EVENT;
 const STOP: &str = links::STOP_EVENT;
+const SESSION_END: &str = "session-end";
+const HARNESS_PROMPT_REASON: &str = "harness-generated prompt";
+const TRANSIENT: &str = "transient";
 const RESPONSE_GAP: &str = "hook-response-failed";
 const REMINDED_IDS: usize = 20;
 
@@ -107,15 +112,25 @@ fn capture(cwd: &Path, args: &[String]) -> std::result::Result<Vec<u8>, String> 
     let (payload, overflowed) = read_payload();
     let mut segment = opened?;
     let captured = record_payload(&mut segment, harness, &event, cwd, &payload, overflowed)?;
-    if event == SESSION_START {
-        if let Ok(dir) = segments_for(store_root) {
-            indexer::sweep(&dir, clock::now_millis());
-        }
+    if matches!(event.as_str(), SESSION_START | SESSION_END) {
+        maintain(store_root, workspace.as_deref());
     }
     Ok(match (captured, workspace) {
         (Some(captured), Some(root)) => answer(&mut segment, &root, harness, &event, &captured),
         _ => Vec::new(),
     })
+}
+
+fn maintain(store_root: &Path, workspace: Option<&Path>) {
+    let Ok(data) = links::data_dir(store_root) else {
+        return;
+    };
+    let now = clock::now_millis();
+    indexer::sweep(&layout::segments_dir(&data), now);
+    indexer::compact(&data, now);
+    if let Some(root) = workspace {
+        proposals::expire_drafts(root, now);
+    }
 }
 
 fn open_segment(
@@ -166,7 +181,9 @@ fn record_payload(
             Ok(Value::Object(fields)) => {
                 let normalized =
                     normalize::normalize(harness, event, &fields, &cwd.to_string_lossy(), &at);
-                let appended = segment.append(&record::event(&id, normalized.clone()));
+                let appended = segment
+                    .append(&record::event(&id, normalized.clone()))
+                    .and_then(|()| dispose_harness_prompt(segment, &id, &normalized, &at));
                 captured = Some(Captured {
                     id: id.clone(),
                     event: normalized,
@@ -188,6 +205,25 @@ fn record_payload(
     };
     appended.map_err(|error| format!("cannot append the event record: {error}"))?;
     Ok(captured)
+}
+
+fn harness_generated(event: &Value) -> bool {
+    text(event, "origin") == HARNESS_ORIGIN
+}
+
+fn dispose_harness_prompt(
+    segment: &mut writer::Segment,
+    event_id: &str,
+    event: &Value,
+    at: &str,
+) -> std::io::Result<()> {
+    if !harness_generated(event) {
+        return Ok(());
+    }
+    let id = segment.next_id();
+    let mut disposition = record::disposition(&id, event_id, TRANSIENT, None, at);
+    disposition["reason"] = json!(HARNESS_PROMPT_REASON);
+    segment.append(&disposition)
 }
 
 fn answer(
@@ -267,7 +303,7 @@ fn reply_to(
         SUBAGENT_START => digest_of(root, true),
         PROMPT => {
             let prompt = text(&captured.event, "prompt");
-            if prompt.starts_with(REMINDER_MARKER) {
+            if prompt.starts_with(REMINDER_MARKER) || harness_generated(&captured.event) {
                 return Ok(Reply::Allow);
             }
             let cwd = PathBuf::from(text(&captured.event, "cwd"));

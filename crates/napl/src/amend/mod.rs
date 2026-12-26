@@ -6,6 +6,7 @@ mod pins;
 mod rebase;
 mod refusal;
 
+pub use claims::line_count;
 pub use engine::{amend, AmendInput, Amendment};
 pub use outline::{outline, Outline, Section, Sentence};
 pub use rebase::{holds, rebase, sentence_diff, Overlap, Rebase, SentenceDiff};

@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use napl_store::hash::content_hash;
 use napl_store::store_hash::{object_name, ObjectKind};
@@ -13,6 +14,7 @@ use crate::cli::{
 };
 use crate::disk::{self, Store};
 use crate::error::{error, error_with, OutcomeCode, Result};
+use crate::event_store::indexer::RETENTION_MILLIS;
 use crate::event_store::layout;
 use crate::event_store::links::{self, EventLookup, PromptEvent};
 use crate::review::{judge, judged_approved, Judge};
@@ -293,15 +295,131 @@ pub fn save_draft(workspace: &Path, id: &str, proposal: &Value, base_text: &str)
     if reopened {
         remove_status(workspace, id)?;
     }
-    write_local(workspace, DRAFTS, id, &draft)
+    write_local(workspace, DRAFTS, id, &draft)?;
+    discard_restated(workspace, &store, &draft)
 }
 
-fn remove_status(workspace: &Path, id: &str) -> Result<()> {
-    let path = local_dir(workspace, STATUSES)?.join(format!("{id}.json"));
+fn prompt_ids_of(draft: &Value) -> BTreeSet<&str> {
+    draft["promptRefs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|one| one["id"].as_str())
+        .collect()
+}
+
+fn same_request(old: &Value, module: &Value, ops: &Value, prompt_ids: &BTreeSet<&str>) -> bool {
+    &old["module"] == module && &old["ops"] == ops && prompt_ids_of(old).is_subset(prompt_ids)
+}
+
+fn discard_restated(workspace: &Path, store: &Store, draft: &Value) -> Result<()> {
+    let shared: BTreeSet<String> = record_files(&store.root.join(REF_DIR))
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    let statuses = read_local(workspace, STATUSES);
+    let ids = prompt_ids_of(draft);
+    for old in local_drafts(workspace) {
+        let Some(name) = old["id"].as_str() else {
+            continue;
+        };
+        let kept = Some(name) == draft["id"].as_str()
+            || Some(name) == draft["resolves"].as_str()
+            || shared.contains(name)
+            || statuses.get(name).and_then(settled_state).is_some()
+            || old["base"] != draft["base"]
+            || !same_request(&old, &draft["module"], &draft["ops"], &ids);
+        if !kept {
+            remove_local(workspace, DRAFTS, name)?;
+            remove_status(workspace, name)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn restated_settled(
+    workspace: &Path,
+    module: &str,
+    ops: &Value,
+    prompt_ids: &[String],
+) -> Option<String> {
+    let ids: BTreeSet<&str> = prompt_ids.iter().map(String::as_str).collect();
+    if ids.is_empty() {
+        return None;
+    }
+    let module = json!(module);
+    local_drafts(workspace)
+        .iter()
+        .filter(|old| same_request(old, &module, ops, &ids))
+        .filter_map(|old| old["id"].as_str())
+        .find(|id| find(workspace, id).is_ok_and(|found| matches!(found.state, APPROVED | LANDED)))
+        .map(str::to_string)
+}
+
+fn modified_millis(path: &Path) -> Option<u64> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let since = modified.duration_since(UNIX_EPOCH).ok()?;
+    u64::try_from(since.as_millis()).ok()
+}
+
+pub fn expire_drafts(workspace: &Path, now_millis: u64) -> usize {
+    let cutoff = now_millis.saturating_sub(RETENTION_MILLIS);
+    let shared: BTreeSet<String> = record_files(&disk::open(workspace).root.join(REF_DIR))
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    let mut touched: BTreeMap<(&str, String), u64> = BTreeMap::new();
+    for area in [DRAFTS, STATUSES, LOCAL_DECISIONS] {
+        let Ok(entries) = local_dir(workspace, area)
+            .and_then(|dir| std::fs::read_dir(&dir).map_err(|err| unwritable(&dir, &err)))
+        else {
+            continue;
+        };
+        let group = if area == LOCAL_DECISIONS {
+            area
+        } else {
+            DRAFTS
+        };
+        for path in entries.filter_map(|entry| entry.ok().map(|entry| entry.path())) {
+            let Some(name) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            let Some(modified) = modified_millis(&path) else {
+                continue;
+            };
+            let latest = touched.entry((group, name.to_string())).or_default();
+            *latest = (*latest).max(modified);
+        }
+    }
+    let mut removed = 0;
+    for ((group, name), modified) in touched {
+        if modified >= cutoff || (group == DRAFTS && shared.contains(&name)) {
+            continue;
+        }
+        let areas: &[&str] = if group == DRAFTS {
+            &[DRAFTS, STATUSES]
+        } else {
+            &[LOCAL_DECISIONS]
+        };
+        let gone = areas
+            .iter()
+            .filter(|area| remove_local(workspace, area, &name).is_ok())
+            .count();
+        removed += usize::from(gone == areas.len());
+    }
+    removed
+}
+
+fn remove_local(workspace: &Path, area: &str, name: &str) -> Result<()> {
+    let path = local_dir(workspace, area)?.join(format!("{name}.json"));
     match std::fs::remove_file(&path) {
         Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(unwritable(&path, &err)),
         _ => Ok(()),
     }
+}
+
+fn remove_status(workspace: &Path, id: &str) -> Result<()> {
+    remove_local(workspace, STATUSES, id)
 }
 
 fn payload_of(draft: &Value, base: &str, result: &str) -> Value {

@@ -21,9 +21,11 @@ The requirements of this workspace live in `.napl` prompt files. Two tools of th
 
 - Before you change behaviour, call `napl_state` (depth `full` when you will amend) and read the sentences of the modules you touch.
 - Before you end a turn, call `napl_propose` once, with the prompt event ids napl gave you for that turn and one disposition:
-  - `amended` when the request sets lasting behaviour. Send the `module`, the `ops` that state the change and a one line `rationale`.
+  - `amended` when the request sets lasting behaviour. Send the `module`, the `ops` that state the change, a one line `rationale` and, for code you changed, `attribution` claims.
   - `no-spec-change` for a question, a fix that restores stated behaviour, or a refactor.
   - `transient`, `deferred` or `abandoned`, with a `reason`, for anything else.
+- A claim says which lines implement which sentence. Say you add the sentence \"A discount never takes the amount below zero.\" to `pricing.napl`, where it becomes line 15, and you change line 6 of `pricing/cart.py`. Send `\"attribution\": [{\"sentence\": {\"promptLines\": [15, 15]}, \"path\": \"pricing/cart.py\", \"lines\": [6, 6]}]`. `promptLines` are the lines of the sentence in the amended module file and `lines` are code lines; name a sentence that already exists by its id.
+- If the answer lists `unclaimed` lines, send the same call again with claims for the lines your sentences implement. It replaces the draft. Claims are optional: leave out a line that implements no sentence.
 - A refused call names a code, a place and a hint. Repair the call and send it again.
 - Never approve a proposal and never edit `.napl/` by hand. A person approves with `napl review`; say that the proposal is waiting.
 ";

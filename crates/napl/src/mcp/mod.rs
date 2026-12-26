@@ -3,6 +3,7 @@ mod propose;
 mod protocol;
 mod state;
 mod tools;
+mod unclaimed;
 
 use std::io::{BufRead as _, Write as _};
 use std::path::Path;
@@ -11,6 +12,7 @@ use crate::canon::canonical_bytes;
 use crate::cli::CommandSpec;
 use crate::cli::{flag, CliResult, FlagSpec, WORKSPACE_FLAG};
 use crate::error::{error, OutcomeCode, Result};
+use crate::event_store::{clock, links};
 use crate::workspace::find_workspace_root;
 
 pub use protocol::{handle_bytes, handle_line, Session, PROTOCOL_VERSIONS};
@@ -36,6 +38,7 @@ fn run_mcp(cwd: &Path, args: &[String]) -> Result<CliResult> {
         None => find_workspace_root(cwd),
     };
     let mut session = Session::new(workspace);
+    let started = clock::now_millis();
     let mut input = std::io::stdin().lock();
     let mut stdout = std::io::stdout();
     let mut line: Vec<u8> = Vec::new();
@@ -56,8 +59,26 @@ fn run_mcp(cwd: &Path, args: &[String]) -> Result<CliResult> {
                 })?;
         }
     }
+    note_uncaptured_session(&session, started);
     Ok(CliResult {
         stdout: Vec::new(),
         exit_code: 0,
     })
+}
+
+fn note_uncaptured_session(session: &Session, started: u64) {
+    let Some(workspace) = session
+        .workspace
+        .as_deref()
+        .filter(|_| session.served_tool_call)
+        .filter(|workspace| find_workspace_root(workspace).is_some())
+    else {
+        return;
+    };
+    if let Err(err) = links::record_uncaptured_server(workspace, started) {
+        let _ = writeln!(
+            std::io::stderr(),
+            "napl mcp: cannot record the capture gap: {err}"
+        );
+    }
 }

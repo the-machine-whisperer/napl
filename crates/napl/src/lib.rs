@@ -51,6 +51,7 @@ pub mod receipt;
 pub mod remove;
 pub mod requires;
 pub mod review;
+pub mod scrub;
 pub mod serve;
 pub mod slice;
 pub mod source;

@@ -493,7 +493,7 @@ fn unanchored(claim: &Value, why: &str) -> CompilerError {
     )
 }
 
-fn reanchored(
+pub(crate) fn reanchored(
     workspace: &Path,
     proposal: &Proposal,
     text: &str,

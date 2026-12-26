@@ -218,6 +218,16 @@ fn propose_output_schema() -> Value {
             "refusal": refusal_schema(),
             "agentsBlockRefused": {"type": "string"},
             "provenanceRefused": {"type": "string"},
+            "redacted": string_list(),
+            "unclaimed": {
+                "type": "array",
+                "items": {"type": "object", "required": ["path", "lines"]},
+            },
+            "hint": {"type": "string"},
+            "attribution": {
+                "type": "array",
+                "items": {"type": "object", "required": ["sentence", "path", "lines"]},
+            },
             "policy": {
                 "type": "object",
                 "required": ["mode", "needsApproval", "approveHint"],

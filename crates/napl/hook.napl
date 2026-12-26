@@ -63,16 +63,17 @@ it reads anything, so a harness that kills the hook leaves a segment with
 a `started` record and no event after it. Then it reads standard input
 whole, up to 8 MiB. Input past that cap is drained and discarded without
 being held. A terminal on standard input reads as an empty payload, so a
-hand-run `napl hook` never waits. Then it appends exactly one more record
-and returns.
+hand-run `napl hook` never waits. Then it appends one more record, or two for a
+harness-generated prompt, and returns.
 
 That record is the normalized event when the payload is a JSON object.
 Otherwise it is a `gap` record, never silence: `malformed-payload` when
 the bytes are not JSON, `payload-not-object` when they are JSON of
 another shape, and `payload-too-large` when the cap was exceeded. The
-hook takes no lock and reads no index and no workspace secret, so a held
-lock, a corrupt index, a missing secret and a torn segment of another
-writer cannot stop it. Segments are read only to build a response.
+hook takes no lock and reads no index and no workspace secret to capture,
+so a held lock, a corrupt index, a missing secret and a torn segment of
+another writer cannot stop it. Segments are read to build a response, and
+to keep the store small at the start and end of a session.
 
 ## Responses
 
@@ -84,7 +85,8 @@ workspace delimited as data.
 
 - `session-start` and `subagent-start` inject the state digest.
 - `prompt` injects one note naming this prompt's event id and how to
-  dispose of it, with the matching spec sections.
+  dispose of it, with the matching spec sections. A harness-generated
+  prompt gets nothing.
 - `stop` blocks when a prompt event of this turn has no disposition.
 
 Each harness renders in its own documented shape. Claude Code and Codex
@@ -110,6 +112,30 @@ the harness sends.
 A block reason becomes a prompt in some harnesses. A `prompt` whose text
 starts with `napl stop reminder:` is that continuation: it gets no note and
 is not a prompt event.
+
+## Harness-generated prompts
+
+A harness also submits prompts no person wrote: a background task
+finishing, another agent's message, a slash command expanding.
+`src/event_store/origin.rs` recognises them from the payload by the markers
+the harness writes, and only by those:
+
+- a payload whose `expansion_type` is `slash_command` or `mcp_prompt`;
+- a prompt that is one or more `<task-notification>` blocks and nothing
+  after them, optionally behind a line starting `[SYSTEM NOTIFICATION`;
+- a prompt that opens with a `<cross-session-message>` or
+  `<agent-message>` element, optionally behind the line `Another Claude
+  session sent a message:`, whatever note follows it;
+- a prompt that opens and closes with the `<command-message>`,
+  `<command-name>` or `<command-args>` elements of an expanded command.
+
+Anything else stays a user prompt, a slash command as a person typed it and
+a message that only quotes a marker included. The normalized event of a
+recognised prompt carries `origin: harness`. The same hook appends a
+`disposition` record of `transient` for it, with the reason
+`harness-generated prompt`, so no stop, gate or digest ever waits for it,
+and the hook answers nothing. Edits made in its turn are listed on the
+latest user prompt of the session.
 
 ## Version skew
 
@@ -215,12 +241,33 @@ each case as a gap: `torn-tail` for bytes after the last newline,
 `corrupt-record` for a line with a bad checksum or no valid id,
 `empty-segment` for an empty file whose writer is gone, `hook-incomplete`
 for a segment of a writer that is gone with a `started` record and no
-`event` or `gap` record after it, and `unreadable-segment`. A writer is
+`event` or `gap` record after it, and `unreadable-segment`. A segment that
+disappears between the listing and the read is not a gap: it was compacted
+or swept, so the listing is taken again. Records identical in id and
+content are one record, which is what a compaction interrupted before it
+removed its sources leaves. A writer is
 alive when its process id answers the null signal. A live writer is never
 reported empty or incomplete, because its record may still be coming.
 
 The order digest is the SHA-256 of the merged record ids, each followed by
 a newline.
+
+## Compaction
+
+Every hook call writes its own segment, so `indexer::compact` merges old
+ones to keep the cost of reading the store from growing with each call. It
+takes `index.lock` without waiting and does nothing when the lock is held.
+It runs only when at least 128 segments that are not themselves merged are
+older than ten minutes, takes at most 2,048 of them, oldest first, writes
+at most eight merged files in one run and leaves the rest for the next, and
+leaves every segment with a gap, or with a `started` record and no event,
+as it is, so no gap is ever hidden. The lines of the others are copied
+byte for byte, without their `started` records, which only say that a hook
+began, into files named `<ulid>-compact.jsonl`, whose id carries the time
+of the oldest source. One merged file spans at most a day and about 4 MiB,
+so retention still removes it on time. Each is written to a temporary name
+and renamed into place, and the directory is synchronized before any source
+is removed.
 
 ## The indexer and its lock
 
@@ -248,7 +295,11 @@ prompt event of the same session and turn, or of the matching subagent, as
 `editedPaths` relative to the workspace when they are inside it.
 
 `lookup` answers whether ids are all captured prompt events, which are
-unknown, or that nothing was ever captured here. `dispose` writes one
+unknown, or that nothing was ever captured here. `record_uncaptured_server`
+records a `no-hook-events` gap for a server whose lifetime saw no hook, and
+`harness_activity` gives the span of each session, from its first event to
+its `session-end` or ten minutes past its last, with every path a prompt
+event lists. `dispose` writes one
 disposition per id into a fresh segment, so a disposition is always newer
 than its event, and nothing else records one. `undispositioned` lists the prompt events with no
 disposition. `capture_gaps` lists the reader's gaps, among them
@@ -261,7 +312,12 @@ reader sees a partial key. `data_dir` is the workspace directory above.
 
 Prompt events are kept for 90 days. The indexer's `sweep` removes, oldest
 first and at most 4,096 per call, segments whose name and every record are
-older than that and whose writer is gone. `session-start` runs it.
+older than that and whose writer is gone. A merged file goes when its
+newest record is that old, so no record outlives 91 days.
+
+`session-start` and `session-end` run the sweep, then the compaction, then,
+inside a workspace, the proposals module's sweep of drafts untouched for 90
+days.
 
 ## Status
 
@@ -273,8 +329,8 @@ older than that and whose writer is gone. `session-start` runs it.
 
 `src/event_store/normalize.rs` maps a harness payload onto the normalized
 hook event. The event carries `v`, `harness`, `event` (both as the
-invocation named them), `session`, `cwd` and `at`, and, only when the
-payload has them, `turn`, `agent` with its id and type, `parent`, `prompt`,
+invocation named them), `session`, `cwd` and `at`, `origin` for a
+harness-generated prompt, and, only when the payload has them, `turn`, `agent` with its id and type, `parent`, `prompt`,
 `tool` with its name and the file paths it names, and `transcriptPath`.
 Every other field is dropped.
 
@@ -323,6 +379,18 @@ expect: { blocks: [true, false, false], status_undispositioned: 1 }
 name: every harness blocks in its own shape and never reminds twice
 given: { harnesses: [cursor, copilot, codex] }
 expect: { cursor: followup_message, copilot: decision_block, codex: decision_block, second_stop: none }
+:::
+
+::: test
+name: "a harness-generated prompt is disposed, injects nothing and never blocks a stop"
+given: { prompts: [task_notification, cross_session_message, agent_message, expanded_command, a_user_prompt_quoting_a_marker] }
+expect: { injected: only_the_user_prompt, stop_blocks: only_the_user_prompt }
+:::
+
+::: test
+name: old segments are merged and status reads the same before and after
+given: { segments: 201, one_of_them: torn, then: [session_start] }
+expect: { files: at_most_4, undispositioned: unchanged, gaps: unchanged }
 :::
 
 ::: test

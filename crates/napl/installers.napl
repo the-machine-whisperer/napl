@@ -51,8 +51,10 @@ that napl is on `PATH` and otherwise exits 0.
 
 The MCP entry runs `napl mcp`. The instructions tell the agent to read
 with `napl_state`, to call `napl_propose` once before it ends a turn with
-the prompt event ids it was given and one disposition, to repair a refused
-call, and to leave approval to a person. They never ask it to approve.
+the prompt event ids it was given and one disposition, to claim the lines
+it changed with one worked example of a claim, to send a call again when
+the answer lists `unclaimed` lines, to repair a refused call, and to leave
+approval to a person. They never ask it to approve.
 
 The shared files are written whichever harness is set up: inside a git
 repository, the `.gitattributes` lines init writes, adding only those that
