@@ -337,6 +337,7 @@ impl Worker<'_> {
             decisions: Vec::new(),
             reason: None,
             reset: false,
+            records: None,
         };
         write_move(&tx, &ctx, name, &request, None).await?;
         tx.commit().await.map_err(db_err)

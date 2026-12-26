@@ -900,6 +900,7 @@ fn prepare(
         output_tree: tree.root,
         attribution,
         prompt: Some(prompt.clone()),
+        prompt_path: Some(parsed.path.clone()),
     });
     if kind == ModuleKind::Anchored {
         let rows: Vec<Value> = claims
@@ -1193,10 +1194,14 @@ pub fn land(
 }
 
 /// The name a committed state has when only the contract it was written under is
-/// brought up to this one, so a landing that changes nothing else reads as none.
-fn restamped(store: &Store, state: &str) -> Result<String> {
+/// brought up to this one, and the prompt path it lacks is filled in, so a
+/// landing that changes nothing else reads as none.
+fn restamped(store: &Store, state: &str, prompt_path: &str) -> Result<String> {
     let mut body = get_json(store, state, ObjectKind::ModuleState)?;
     body["contractVersion"] = json!(crate::version::CONTRACT_VERSION);
+    if body.get("promptPath").is_none() {
+        body["promptPath"] = json!(prompt_path);
+    }
     Ok(pending(ObjectKind::ModuleState, &body).name)
 }
 
@@ -1221,7 +1226,7 @@ pub fn stage(
     };
     let landing = prepare(workspace, &store, &sources, prompt, &text, &claims)?;
     let unchanged = match &landing.base {
-        Some(base) => restamped(&store, base)? == landing.state,
+        Some(base) => restamped(&store, base, &landing.prompt_path)? == landing.state,
         None => false,
     };
     if unchanged {

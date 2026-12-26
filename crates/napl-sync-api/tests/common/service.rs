@@ -383,10 +383,34 @@ pub fn write(path: &Path, contents: &str) {
     std::fs::write(path, contents).expect("write");
 }
 
+pub fn private_data() {
+    PRIVATE_DATA.get_or_init(|| {
+        let data = Scratch::new("data");
+        std::env::set_var("XDG_DATA_HOME", &data.0);
+        data
+    });
+}
+
+pub fn napl_binary() -> &'static Path {
+    static BINARY: OnceLock<PathBuf> = OnceLock::new();
+    BINARY.get_or_init(|| {
+        let built = Command::new(env!("CARGO"))
+            .args(["build", "--locked", "-p", "napl", "--bin", "napl"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .status()
+            .expect("cargo runs");
+        assert!(built.success(), "the napl binary does not build");
+        Path::new(env!("CARGO_BIN_EXE_napl-sync-api")).with_file_name("napl")
+    })
+}
+
 pub fn cli(workspace: &Path, args: &[&str]) -> (i32, Vec<u8>) {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let result = napl::cli::run_cli(workspace, &args);
-    (result.exit_code, result.stdout)
+    let output = Command::new(napl_binary())
+        .args(args)
+        .current_dir(workspace)
+        .output()
+        .expect("napl runs");
+    (output.status.code().expect("an exit code"), output.stdout)
 }
 
 pub fn write_prompt(workspace: &Path, module: &str, deps: &[&str], body: &str) {
@@ -492,11 +516,7 @@ pub fn closure_of(workspace: &Path) -> Closure {
 }
 
 pub fn greeting_workspace(scratch: &Scratch) -> PathBuf {
-    PRIVATE_DATA.get_or_init(|| {
-        let data = Scratch::new("data");
-        std::env::set_var("XDG_DATA_HOME", &data.0);
-        data
-    });
+    private_data();
     let workspace = scratch.0.join("ws");
     std::fs::create_dir_all(workspace.join(".napl")).expect("ws");
     write_prompt(

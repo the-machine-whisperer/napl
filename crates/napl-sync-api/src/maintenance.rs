@@ -262,6 +262,7 @@ async fn reachable(tx: &Transaction<'_>, project: &str) -> Result<Vec<String>, S
         .await
         .map_err(db_err)?;
     let mut queue: Vec<String> = rows.iter().map(|row| row.get(0)).collect();
+    queue.extend(crate::records::listed_by_any_ref(tx, project).await?);
     let mut reached = BTreeSet::new();
     loop {
         while let Some(name) = queue.pop() {

@@ -12,6 +12,7 @@ pub mod outcome;
 pub mod proposals;
 pub mod pull;
 pub mod push;
+pub mod records;
 pub mod remote;
 pub mod runner;
 pub mod service;

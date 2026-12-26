@@ -1,9 +1,10 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use napl_store::store_hash::{envelope_bytes, ObjectKind};
 use serde_json::{json, Value};
 
-use crate::canon::{canonical_bytes, hash_json};
+use crate::canon::{canonical_bytes, hash_json, json_hash};
 use crate::cli::{
     has_switch, resolve_workspace, switch, CliResult, CommandSpec, FlagSpec, WORKSPACE_FLAG,
 };
@@ -19,13 +20,15 @@ use crate::objects::{
 use crate::requires::{self, Pin, PIN_FILE};
 use crate::slice::closure_manifest;
 use crate::source::SourceModule;
-use crate::store_view::ObjectSource;
+use crate::store_view::{get_json, ObjectSource};
 use crate::target::builtin_target;
 use crate::transaction::PendingObject;
 use crate::version::CONTRACT_VERSION;
 use crate::workspace::discover_sources;
 
 const OWNER: &str = "migrate";
+
+type States = BTreeMap<(String, String), String>;
 
 const MIGRATE_FLAGS: &[FlagSpec] = &[
     switch(
@@ -52,6 +55,7 @@ pub struct Conversion {
     pub migration: String,
     pub event: String,
     pub snapshot: String,
+    pub states: States,
     pub lineage: Lineage,
     pub equivalences: Vec<Value>,
     pub objects: Vec<PendingObject>,
@@ -64,6 +68,47 @@ fn pending(kind: ObjectKind, value: &Value) -> PendingObject {
         kind,
         payload,
     }
+}
+
+/// Every state with the path of its prompt filled in where it lacks one, beside
+/// the module-states that filling it writes. A state of a module the workspace no
+/// longer has a prompt for stays as it is.
+pub(crate) fn placed_states(
+    source: &dyn ObjectSource,
+    states: &States,
+    sources: &[SourceModule],
+) -> Result<(States, Vec<PendingObject>)> {
+    let mut placed = states.clone();
+    let mut objects = Vec::new();
+    for (key, name) in states {
+        let mut body = get_json(source, name, ObjectKind::ModuleState)?;
+        let Some(declared) = sources
+            .iter()
+            .find(|one| one.module == key.1 && body.get("promptPath").is_none())
+        else {
+            continue;
+        };
+        body["contractVersion"] = json!(CONTRACT_VERSION);
+        body["promptPath"] = json!(declared.path);
+        let state = pending(ObjectKind::ModuleState, &body);
+        placed.insert(key.clone(), state.name.clone());
+        objects.push(state);
+    }
+    Ok((placed, objects))
+}
+
+/// The name a state had before the migration filled its prompt path, which is
+/// the one the transitions that landed it name.
+pub(crate) fn unplaced_name(source: &dyn ObjectSource, state: &str) -> Result<Option<String>> {
+    let mut body = get_json(source, state, ObjectKind::ModuleState)?;
+    let Some(fields) = body.as_object_mut() else {
+        return Ok(None);
+    };
+    if fields.remove("promptPath").is_none() {
+        return Ok(None);
+    }
+    fields.insert("contractVersion".to_string(), json!(MIGRATED_FROM));
+    Ok(Some(json_hash(ObjectKind::ModuleState, &body)))
 }
 
 fn equivalences(
@@ -120,20 +165,23 @@ pub fn convert(
     );
     let mut lineage = lineage_over(source, &[head])?;
     lineage.migrations.push(migration.name.clone());
-    let states = head_states(source, Some(head))?;
+    let (states, mut objects) = placed_states(source, &head_states(source, Some(head))?, sources)?;
     let snapshot = pending(
         ObjectKind::Snapshot,
         &snapshot_json(&event.name, &states, &lineage),
     );
-    Ok(Conversion {
+    let done = Conversion {
         base: head.to_string(),
         migration: migration.name.clone(),
         event: event.name.clone(),
         snapshot: snapshot.name.clone(),
+        states,
         lineage,
         equivalences,
-        objects: vec![migration, event, snapshot],
-    })
+        objects: Vec::new(),
+    };
+    objects.extend([migration, event, snapshot]);
+    Ok(Conversion { objects, ..done })
 }
 
 fn refuse_damage(store: &Store) -> Result<()> {

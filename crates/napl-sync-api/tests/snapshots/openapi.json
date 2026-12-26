@@ -59,6 +59,17 @@
             "maxLength": 200,
             "type": "string"
           },
+          "records": {
+            "additionalProperties": {
+              "items": {
+                "pattern": "^([0-9a-f]{64}|absent)$",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "the record files of the branch's store, by path under .napl/store: provenance/<transition>, proposals/<id>, verdicts/<key>, questions/<id> and policy, each listing object names (absent only in policy)",
+            "type": "object"
+          },
           "reset": {
             "type": "boolean"
           },
@@ -412,6 +423,17 @@
       "RefEntry": {
         "additionalProperties": false,
         "properties": {
+          "records": {
+            "additionalProperties": {
+              "items": {
+                "pattern": "^([0-9a-f]{64}|absent)$",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "the record files of the branch's store, by path under .napl/store: provenance/<transition>, proposals/<id>, verdicts/<key>, questions/<id> and policy, each listing object names (absent only in policy)",
+            "type": "object"
+          },
           "ref": {
             "type": "string"
           },

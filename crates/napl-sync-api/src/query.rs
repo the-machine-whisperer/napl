@@ -1,5 +1,6 @@
 use crate::auth::{random_bytes, Caller};
 use crate::db::{db_err, scoped};
+use crate::records::{self, Records};
 use crate::refname::{parse_ref, RefKind};
 use crate::server::App;
 use crate::wire::{ref_name_invalid, unavailable, usage, SyncError};
@@ -38,6 +39,15 @@ select w.hash, o.kind,
     exists (select 1 from edges c where c.project = $1 and c.dst = w.hash and not c.promisable)
 from walk w left join objects o on o.project = $1 and o.hash = w.hash";
 
+const RECORDS_SQL: &str = "
+with recursive walk (hash) as (
+    select unnest($2::text[])
+    union
+    select e.dst from walk w
+    join edges e on e.project = $1 and e.src = w.hash and e.role in ('proposal', 'decision', 'prompt')
+)
+select w.hash from walk w join objects o on o.project = $1 and o.hash = w.hash";
+
 const MAX_PLACED_PROPOSALS: i64 = 500;
 const PLACED_SQL: &str = "
 select l.dst, p.dst from edges l
@@ -69,6 +79,7 @@ pub struct Closure {
     pub objects: BTreeMap<String, (ObjectKind, Vec<u8>)>,
     pub promised: BTreeSet<String>,
     pub placed: BTreeMap<String, String>,
+    pub records: Records,
 }
 
 fn too_large() -> SyncError {
@@ -139,12 +150,21 @@ async fn closure(
         .iter()
         .map(|row| (row.get(0), row.get(1)))
         .collect();
+    let listed = records::stored(&tx, project, reference).await?;
+    let recorded: Vec<String> = tx
+        .query(RECORDS_SQL, &[&project, &records::object_names(&listed)])
+        .await
+        .map_err(db_err)?
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
     tx.commit().await.map_err(db_err)?;
-    if rows.len() > MAX_CLOSURE_OBJECTS {
+    if rows.len() + recorded.len() > MAX_CLOSURE_OBJECTS {
         return Err(too_large());
     }
     let mut found = Closure {
         head: Some(head),
+        records: listed,
         ..Closure::default()
     };
     let mut wanted = Vec::new();
@@ -161,6 +181,12 @@ async fn closure(
             None => {}
         }
     }
+    let walked: BTreeSet<&String> = wanted.iter().collect();
+    let more: Vec<String> = recorded
+        .into_iter()
+        .filter(|name| !walked.contains(name))
+        .collect();
+    wanted.extend(more);
     let mut total = 0usize;
     for (name, bytes) in fetch(app, project, wanted).await? {
         total += bytes.len();
@@ -240,6 +266,81 @@ struct Workspace {
 }
 
 impl Workspace {
+    fn rename(&mut self, new: String, old: String) {
+        let original = self.renamed.get(&old).cloned().unwrap_or(old);
+        self.renamed.insert(new, original);
+    }
+
+    /// Stand a placeholder in for every covered file of an anchored module, which
+    /// the hosted copy never holds, and name the placeholder in the state, so
+    /// what did not move reads as unmoved.
+    fn cover(
+        &mut self,
+        dir: &Path,
+        head: &str,
+        promised: &mut BTreeMap<String, String>,
+    ) -> Result<String, SyncError> {
+        let mut snapshot = self.json(head)?;
+        let states = snapshot
+            .get("states")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut changed = false;
+        let mut rewritten = Vec::with_capacity(states.len());
+        for mut entry in states {
+            let hash = entry
+                .get("state")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let mut state = self.json(&hash)?;
+            let covered: Vec<(String, String)> = state
+                .get("coverage")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(path, held)| {
+                    Some((path.clone(), held.get("fileHash")?.as_str()?.to_string()))
+                })
+                .collect();
+            if covered.is_empty() {
+                rewritten.push(entry);
+                continue;
+            }
+            for (path, original) in covered {
+                if !safe_relative(&path) {
+                    return Err(incomplete(format!(
+                        "`{path}` is not a path the store may name"
+                    )));
+                }
+                let bytes = match std::fs::read(dir.join(&path)) {
+                    Ok(bytes) => bytes,
+                    Err(_) => {
+                        let bytes = canonical_json(&json!({ "promised": original }));
+                        write_file(dir, &path, &bytes)?;
+                        promised.insert(path.clone(), original);
+                        bytes
+                    }
+                };
+                state["coverage"][&path]["fileHash"] =
+                    Value::String(napl::reanchor::file_hash_hex(&bytes));
+            }
+            let new = self.add(ObjectKind::ModuleState, canonical_json(&state));
+            self.rename(new.clone(), hash);
+            entry["state"] = Value::String(new);
+            changed = true;
+            rewritten.push(entry);
+        }
+        if !changed {
+            return Ok(head.to_string());
+        }
+        snapshot["states"] = Value::Array(rewritten);
+        let new = self.add(ObjectKind::Snapshot, canonical_json(&snapshot));
+        self.rename(new.clone(), head.to_string());
+        Ok(new)
+    }
+
     fn json(&self, name: &str) -> Result<Value, SyncError> {
         let (_, payload) = self
             .objects
@@ -479,6 +580,32 @@ fn publish(dir: &Path, workspace: &Workspace, head: Option<&str>) -> Result<(), 
     Ok(())
 }
 
+/// Lay down the record files the branch's last push mirrored, and the policy
+/// its record says governs.
+fn write_records(dir: &Path, workspace: &Workspace, listed: &Records) -> Result<(), SyncError> {
+    let store = dir.join(napl::disk::STORE_DIR);
+    for (path, names) in listed {
+        if !records::safe_path(path) {
+            return Err(incomplete("a record names a file the store does not keep"));
+        }
+        let file = store.join(path);
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| incomplete(error.to_string()))?;
+        }
+        let lines: String = names.iter().map(|name| format!("{name}\n")).collect();
+        std::fs::write(file, lines).map_err(|error| incomplete(error.to_string()))?;
+    }
+    let governing = listed
+        .get(records::POLICY)
+        .and_then(|names| names.first())
+        .and_then(|name| workspace.objects.get(name));
+    if let Some((ObjectKind::Blob, bytes)) = governing {
+        std::fs::write(dir.join(napl::review::POLICY_FILE), bytes)
+            .map_err(|error| incomplete(error.to_string()))?;
+    }
+    Ok(())
+}
+
 fn materialize(dir: &Path, closure: Closure) -> Result<(), SyncError> {
     let mut workspace = Workspace {
         objects: closure.objects,
@@ -581,7 +708,12 @@ fn materialize(dir: &Path, closure: Closure) -> Result<(), SyncError> {
             }
         }
     }
+    let head = match head {
+        Some(head) => Some(workspace.cover(dir, &head, &mut mapping.promised)?),
+        None => None,
+    };
     publish(dir, &workspace, head.as_deref())?;
+    write_records(dir, &workspace, &closure.records)?;
     mapping.renamed = workspace.renamed;
     let map = json!({"renamed": mapping.renamed, "promised": mapping.promised}).to_string();
     std::fs::write(dir.join(MAP_FILE), map).map_err(|error| incomplete(error.to_string()))
@@ -802,7 +934,11 @@ fn document_of(dir: &Path) -> Result<Vec<u8>, (i32, String)> {
     let failed = |error: napl::error::CompilerError| {
         (napl::error::outcome_exit_code(error.code), error.detail)
     };
-    let mut document = napl::document::build_document(dir).map_err(failed)?;
+    let mut document =
+        napl::document::build_document_for(dir, false, napl::records::Audience::Shared)
+            .map_err(failed)?;
+    document["state"]["awaitingDirection"] =
+        Value::Array(napl::verdicts::awaiting_on_spec(dir).map_err(failed)?);
     let map: Value = std::fs::read(dir.join(MAP_FILE))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())

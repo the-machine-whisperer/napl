@@ -428,7 +428,11 @@ pub fn verdict(
     let deps = dep_surfaces(source, declared, target, states)?;
     let current = closure_manifest(declared, target, &deps);
     let contract = &installs.contract;
-    let transition = installs.transitions.get(state_key);
+    let transition = match installs.transitions.get(state_key) {
+        Some(found) => Some(found),
+        None => crate::migrate::unplaced_name(source, state_key)?
+            .and_then(|before| installs.transitions.get(&before)),
+    };
 
     let recorded_source = state.attribution.as_ref().map(|record| record.prompt_hash.clone());
     let recorded_root = transition.and_then(|body| installed_root(body, target));

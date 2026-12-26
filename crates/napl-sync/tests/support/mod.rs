@@ -54,6 +54,7 @@ pub struct Request {
 pub struct State {
     pub objects: BTreeMap<String, Vec<u8>>,
     pub refs: BTreeMap<String, String>,
+    pub records: BTreeMap<String, Value>,
     pub version: u64,
     pub log: Vec<Request>,
     pub approved: BTreeSet<String>,
@@ -333,6 +334,19 @@ fn cas(state: &mut State, reference: &str, body: &[u8]) -> (u16, Vec<u8>) {
     if current != expected {
         return conflict(state, reference, "stale-expected");
     }
+    if let Some(listed) = request.get("records") {
+        for names in listed.as_object().expect("records").values() {
+            for name in hashes(names) {
+                if !state.objects.contains_key(&name) {
+                    return error(422, "closure-missing");
+                }
+            }
+        }
+        state.records.insert(reference.to_string(), listed.clone());
+        if current == next {
+            return ok(json!({"v": 1, "ref": reference, "value": next, "version": state.version}));
+        }
+    }
     if reference.starts_with("branches/") {
         if let (Some(old), Some(new)) = (&current, &next) {
             if !descends(state, new, old) {
@@ -430,9 +444,13 @@ fn route(
     };
     match reference.strip_suffix(":cas") {
         Some(name) => cas(state, name, body),
-        None => ok(
-            json!({"v": 1, "ref": reference, "value": state.refs.get(reference), "version": state.version}),
-        ),
+        None => {
+            let mut entry = json!({"v": 1, "ref": reference, "value": state.refs.get(reference), "version": state.version});
+            if let Some(listed) = state.records.get(reference) {
+                entry["records"] = listed.clone();
+            }
+            ok(entry)
+        }
     }
 }
 

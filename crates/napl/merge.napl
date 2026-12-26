@@ -47,7 +47,9 @@ is the text of the state's `prompt` blob (empty when it has none), and its
 generated part is one entry `state` holding the canonical JSON of the
 module state with `prompt` and `contractVersion` removed, so any change
 other than the prompt counts as regenerated code and the contract a side
-wrote under counts as none.
+wrote under counts as none. A state from before `promptPath` was recorded
+reads with the workspace's path for its module, so filling it in is no
+change either, and a base older than contract 5 is filled the same way.
 
 ## The merge
 

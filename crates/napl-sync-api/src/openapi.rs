@@ -70,6 +70,14 @@ fn nullable_hash() -> Value {
     json!({"type": ["string", "null"], "pattern": HASH})
 }
 
+fn records() -> Value {
+    json!({
+        "type": "object",
+        "description": "the record files of the branch's store, by path under .napl/store: provenance/<transition>, proposals/<id>, verdicts/<key>, questions/<id> and policy, each listing object names (absent only in policy)",
+        "additionalProperties": {"type": "array", "items": {"type": "string", "pattern": "^([0-9a-f]{64}|absent)$"}},
+    })
+}
+
 fn hashes() -> Value {
     json!({"type": "array", "items": schema("Hash")})
 }
@@ -208,7 +216,7 @@ fn wire_schemas() -> Value {
         "ObjectsMissingRequest": exact(json!({"v": {"const": 1}, "names": {"type": "array", "minItems": 1, "maxItems": 10000, "items": schema("Hash")}}), &["names"]),
         "ObjectsMissingResponse": exact(json!({"v": {"const": 1}, "missing": hashes()}), &["v", "missing"]),
         "ObjectPutResponse": exact(json!({"v": {"const": 1}, "name": schema("Hash"), "kind": {"type": "string"}, "stored": {"enum": ["created", "exists"]}}), &["v", "name", "kind", "stored"]),
-        "RefEntry": exact(json!({"v": {"const": 1}, "ref": {"type": "string"}, "value": nullable_hash(), "version": {"type": "integer", "minimum": 0}}), &["ref", "value", "version"]),
+        "RefEntry": exact(json!({"v": {"const": 1}, "ref": {"type": "string"}, "value": nullable_hash(), "version": {"type": "integer", "minimum": 0}, "records": records()}), &["ref", "value", "version"]),
         "RefList": exact(json!({"v": {"const": 1}, "refs": {"type": "array", "items": schema("RefEntry")}, "version": {"type": "integer", "minimum": 0}}), &["v", "refs", "version"]),
         "CasRequest": exact(json!({
             "v": {"const": 1},
@@ -219,6 +227,7 @@ fn wire_schemas() -> Value {
             "decisions": hashes(),
             "reason": {"type": "string", "maxLength": 200},
             "reset": {"type": "boolean"},
+            "records": records(),
         }), &["expected", "next", "closure"]),
         "CasResponse": exact(json!({"v": {"const": 1}, "ref": {"type": "string"}, "value": nullable_hash(), "version": {"type": "integer", "minimum": 1}}), &["v", "ref", "value", "version"]),
         "Event": exact(json!({

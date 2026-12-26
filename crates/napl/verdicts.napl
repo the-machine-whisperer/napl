@@ -68,7 +68,11 @@ expired too.
 
 `awaiting_direction(workspace)` lists the standing verdicts that are not
 `consistent` and have no direction, each `{sentence, verdict, module,
-judge}`. A verdict that repeats a directed one, the same sentence,
+judge}`. `awaiting_on_spec(workspace)` answers the same for a reader that
+cannot see the code, the hosted copy: the latest verdict per sentence whose
+spec hash still holds, not `consistent` and with no direction, each with the
+name of its detail as `promised`, since the code fingerprint it holds is
+never hosted. A verdict that repeats a directed one, the same sentence,
 verdict, spec hash and code fingerprint, records nothing, so a direction
 is not reopened by asking the judge again; a different verdict replaces
 it and waits.

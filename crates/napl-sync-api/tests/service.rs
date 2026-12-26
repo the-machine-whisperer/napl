@@ -538,7 +538,8 @@ fn an_approval_lands_only_its_own_change_and_only_once() {
     let mut table = states(&store, &merged);
     table.extend(slipped);
     let event = napl::objects::snapshot_event(&store, &merged).expect("event");
-    let mut body = napl::objects::snapshot_json(&event, &table);
+    let lineage = napl::objects::lineage_over(&store, &[&head, &theirs]).expect("lineage");
+    let mut body = napl::objects::snapshot_json(&event, &table, &lineage);
     body["parents"] = json!([head, theirs]);
     let slipped = frame(ObjectKind::Snapshot, &body);
     service.upload("p-a", &bob, &closure_of(&workspace).objects);
@@ -552,7 +553,7 @@ fn an_approval_lands_only_its_own_change_and_only_once() {
 }
 
 fn local_q(workspace: &Path, expr: &str) -> Vec<u8> {
-    let (code, out) = cli(workspace, &["q", expr]);
+    let (code, out) = cli(workspace, &["q", "--shareable", expr]);
     assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));
     out
 }

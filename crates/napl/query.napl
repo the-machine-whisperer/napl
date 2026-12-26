@@ -143,14 +143,17 @@ prompt, never its text. `driftFindings` is the drift report's findings,
 `awaitingDirection` the verdicts waiting for a person to choose a side,
 and `captureGaps` `{total, byReason}`, counts and nothing else. `sync`
 is `.napl/sync-state.json` as `{branch, local, remote, relation}`, present
-when that file is. Proposals come from the local drafts, the shared and
+when that file is. Both are this machine's, so the shareable reading has no
+`sync` and counts no capture gap. Proposals come from the local drafts, the shared and
 approved records of the store and the provenance of what has landed;
 prompt references and decisions come from the same places.
 
 `--shareable` reads the document for the network, which is what `napl
 serve` does: only published proposals, those a ref names or a provenance
 record lists, with the summary and references of the stored object, and
-no decision on a local draft. Without it, on a standard input and output
+no decision on a local draft. A landed proposal no ref names reads from its
+provenance record, as any clone reads it, not from the draft of the machine
+that wrote it. Without it, on a standard input and output
 surface, drafts are served too. Every member copied into these records is
 named by the builder, so a field a record gains later stays off the wire
 until it is listed.
@@ -954,5 +957,5 @@ expect: { finding_line: broken_case_file_line, body_line: physical }
 ::: test
 name: the document serves proposals and counts capture gaps and serves the sync state
 given: { workspace: fixture_anchored, records: [shared_and_unshared_proposals, capture_gap, sync_state] }
-expect: { local_proposals: 2, shareable_proposals: 1, capture_gap_total: 1, sync_relation: behind }
+expect: { local_proposals: 2, shareable_proposals: 1, capture_gap_total: 1, sync_relation: behind, shareable_capture_gap_total: 0 }
 :::

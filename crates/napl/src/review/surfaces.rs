@@ -34,17 +34,21 @@ pub fn bars(surface: &str, probe: Probe) -> Option<(&'static str, String)> {
     refusal(&probe)
 }
 
-fn waits(proposal: &Proposal, who: &str) -> bool {
-    if proposal.state != PROPOSED {
-        return false;
-    }
+/// Whether `who` is asked about a proposal. One already approved and not yet
+/// landed is offered to a person who has not approved it only where the
+/// workspace has a hosted copy, whose policy may want another approver.
+pub(super) fn waits(workspace: &Path, proposal: &Proposal, who: &str) -> bool {
     let decisions: Vec<Value> = proposal
         .decisions
         .iter()
         .map(|(_, decision)| decision.clone())
         .collect();
-    proposal.is_altered()
-        || !approved_principals(&decisions, "proposal", &proposal.object).contains(who)
+    let approved = approved_principals(&decisions, "proposal", &proposal.object).contains(who);
+    match proposal.state {
+        PROPOSED => proposal.is_altered() || !approved,
+        APPROVED => !approved && workspace.join(crate::disk::REMOTE_FILE).is_file(),
+        _ => false,
+    }
 }
 
 fn fingerprint(proposal: &Proposal) -> String {
@@ -81,15 +85,19 @@ fn described(workspace: &Path, proposal: &Proposal) -> String {
             .map(|sentence| format!("+ {}", plain(sentence))),
     );
     lines.push(
-        "Choose approve to write it, reject to close the proposal, or later to leave it waiting."
-            .to_string(),
+        if proposal.state == APPROVED {
+            "It is approved already. Choose approve to add your approval for the hosted copy, or later to leave it."
+        } else {
+            "Choose approve to write it, reject to close the proposal, or later to leave it waiting."
+        }
+        .to_string(),
     );
     lines.join("\n")
 }
 
 pub fn offer(workspace: &Path, id: &str) -> Result<Option<Offer>> {
     let proposal = proposals::find(workspace, id)?;
-    if !waits(&proposal, &principal(workspace).id) {
+    if !waits(workspace, &proposal, &principal(workspace).id) {
         return Ok(None);
     }
     let message = described(workspace, &proposal);
@@ -135,7 +143,8 @@ pub fn decide_shown(
     let who = principal(workspace).id;
     let proposal = proposals::find(workspace, id)?;
     let rejectable = !approve && proposal.state == CONFLICT;
-    if !waits(&proposal, &who) && !rejectable {
+    let asked = waits(workspace, &proposal, &who) && (approve || proposal.state != APPROVED);
+    if !asked && !rejectable {
         return Err(refused(
             "nothing-to-decide",
             &format!(
@@ -192,6 +201,9 @@ fn entry_for(proposal: &Proposal, name: Option<String>, decision: &Value, approv
     })
 }
 
+/// Record a person's approval: in the store, and as a decision made on this
+/// machine, which is what lets `napl-sync` attest it. Only a first approval
+/// writes anything further.
 pub(super) fn approve_proposal(
     workspace: &Path,
     who: &str,
@@ -199,6 +211,7 @@ pub(super) fn approve_proposal(
     surface: &str,
     duration_ms: Option<u64>,
 ) -> Result<Value> {
+    let approved_before = proposal.state == APPROVED;
     if proposal.is_altered() {
         proposal = adopted(workspace, &proposal)?;
     }
@@ -210,9 +223,10 @@ pub(super) fn approve_proposal(
         duration_ms,
     );
     let name = proposals::record(workspace, &proposal, Some(&decision))?;
+    proposals::write_local_decision(workspace, &decision)?;
     let approved = proposals::find(workspace, &proposal.id)?.state == APPROVED;
     let entry = entry_for(&proposal, name, &decision, approved);
-    Ok(if approved {
+    Ok(if approved && !approved_before {
         annotate(entry, workspace, &proposal.id)
     } else {
         entry

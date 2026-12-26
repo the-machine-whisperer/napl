@@ -2,6 +2,7 @@ use crate::auth::Role;
 use crate::db::{db_err, scoped, Db, RefState};
 use crate::landing::{self, Audited};
 use crate::policy::{self, Policy};
+use crate::records::{self, Records};
 use crate::refname::RefKind;
 use crate::s3::ObjectStore;
 use crate::wire::{
@@ -44,6 +45,7 @@ pub struct CasRequest {
     pub decisions: Vec<String>,
     pub reason: Option<String>,
     pub reset: bool,
+    pub records: Option<Records>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -360,7 +362,7 @@ async fn check_policy(
     if request.next.is_none() {
         return Ok(());
     }
-    landing::admit(tx, ctx, request, &rules.0, version, audited).await
+    landing::admit(tx, ctx, &rules.0, version, audited).await
 }
 
 pub async fn write_move(
@@ -388,6 +390,16 @@ pub async fn write_move(
     )
     .await
     .map_err(db_err)?;
+    if request.next.is_none() {
+        tx.execute(
+            "update refs set records = null where project = $1 and name = $2",
+            &[project, &ref_name],
+        )
+        .await
+        .map_err(db_err)?;
+    } else if let Some(listed) = &request.records {
+        write_records(tx, project, ref_name, listed).await?;
+    }
     tx.execute(
         "insert into events (org, project, version, ref, before, after, reset, request_id) \
          values ($1, $2, $3, $4, $5, $6, $7, $8)",
@@ -449,6 +461,86 @@ pub async fn write_move(
     })
 }
 
+async fn write_records(
+    tx: &Transaction<'_>,
+    project: &str,
+    ref_name: &str,
+    listed: &Records,
+) -> Result<(), SyncError> {
+    let text = records::stored_text(listed)?;
+    tx.execute(
+        "update refs set records = $3 where project = $1 and name = $2",
+        &[&project, &ref_name, &text],
+    )
+    .await
+    .map_err(db_err)?;
+    Ok(())
+}
+
+async fn check_records(
+    tx: &Transaction<'_>,
+    ctx: &CasContext,
+    kind: RefKind,
+    request: &CasRequest,
+) -> Result<(), SyncError> {
+    let Some(listed) = &request.records else {
+        return Ok(());
+    };
+    if kind != RefKind::Branch {
+        return Err(usage("`records` goes with a branch"));
+    }
+    records::check(tx, &ctx.project, listed).await
+}
+
+fn carries_records_only(kind: RefKind, request: &CasRequest) -> bool {
+    kind == RefKind::Branch
+        && !request.reset
+        && request.records.is_some()
+        && request.next.is_some()
+        && request.next == request.expected
+}
+
+async fn set_records(
+    db: &Db,
+    ctx: &CasContext,
+    ref_name: &str,
+    request: &CasRequest,
+) -> Result<CasOk, SyncError> {
+    let mut conn = db.conn().await?;
+    let tx = scoped(&mut conn, &ctx.org).await?;
+    lock_project(&tx, &ctx.project).await?;
+    let current = current_ref(&tx, &ctx.project, ref_name).await?;
+    if current.value != request.expected {
+        return Err(cas_conflict(
+            current.value.as_deref(),
+            current.version,
+            "stale-expected",
+        ));
+    }
+    check_records(&tx, ctx, RefKind::Branch, request).await?;
+    let listed = request.records.clone().unwrap_or_default();
+    write_records(&tx, &ctx.project, ref_name, &listed).await?;
+    tx.execute(
+        "insert into audit (org, project, actor, action, target, after, request_id) \
+         values ($1, $2, $3, 'records.set', $4, $5, $6)",
+        &[
+            &ctx.org,
+            &ctx.project,
+            &ctx.actor,
+            &ref_name,
+            &current.value,
+            &ctx.request_id,
+        ],
+    )
+    .await
+    .map_err(db_err)?;
+    tx.commit().await.map_err(db_err)?;
+    Ok(CasOk {
+        value: current.value,
+        version: current.version,
+    })
+}
+
 pub async fn current_ref(
     tx: &Transaction<'_>,
     project: &str,
@@ -496,6 +588,9 @@ pub async fn cas(
             "a CAS that moves nothing: expected and next are both null",
         ));
     }
+    if carries_records_only(kind, request) {
+        return set_records(db, ctx, ref_name, request).await;
+    }
     let audited = landing::audit(db, store, ctx, ref_name, kind, request).await?;
     let mut conn = db.conn().await?;
     let tx = scoped(&mut conn, &ctx.org).await?;
@@ -518,6 +613,7 @@ pub async fn cas(
     if kind == RefKind::Branch && !request.reset {
         check_fast_forward(&tx, ctx, request, &current).await?;
     }
+    check_records(&tx, ctx, kind, request).await?;
     check_policy(
         &tx,
         ctx,

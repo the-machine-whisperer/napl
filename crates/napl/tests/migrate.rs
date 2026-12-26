@@ -110,11 +110,15 @@ fn head(ws: &Path) -> String {
     disk::open(ws).head().unwrap().unwrap()
 }
 
-/// What `napl status` says about each module, with the head and the pin apart.
+/// What `napl status` says about each module, with the head, the pin and the
+/// state names apart: migration writes the prompt path into each state.
 fn standing(ws: &Path) -> Value {
     let mut status = ok(ws, &["status"]);
     for member in ["head", "pin", "contractVersion"] {
         status.as_object_mut().unwrap().remove(member);
+    }
+    for module in status["modules"].as_array_mut().into_iter().flatten() {
+        module.as_object_mut().unwrap().remove("baseStateKey");
     }
     status
 }
@@ -323,6 +327,44 @@ fn migrated_branches_merge_and_an_open_contract_4_branch_joins_a_migrated_one_fr
     }
     land(&main, "middle", "pub fn middle() -> u32 { 9 }\n");
     healthy(&main);
+}
+
+/// The prompt path each committed state records, by module.
+fn placed(ws: &Path) -> BTreeMap<String, Value> {
+    let store = disk::open(ws);
+    let states = napl::objects::snapshot_states(&store, &head(ws)).unwrap();
+    states
+        .into_iter()
+        .map(|((_, module), state)| {
+            let body = ok(ws, &["show", &state])["body"].clone();
+            (module, body["promptPath"].clone())
+        })
+        .collect()
+}
+
+#[test]
+fn every_state_records_its_prompt_path_after_migration_and_after_a_landing() {
+    let (_scratch, ws) = workspace("placed");
+    ok(&ws, &["migrate"]);
+    let expected = json!({
+        "app": "app.napl",
+        "leaf": "crates/leaf/leaf.napl",
+        "middle": "crates/middle/middle.napl",
+        "rules": "rules.napl",
+        "top": "crates/top/top.napl",
+    });
+    assert_eq!(json!(placed(&ws)), expected);
+    land(&ws, "leaf", "pub fn leaf() -> u32 { 7 }\n");
+    write(
+        &ws.join("glossary.napl"),
+        "---\nmodule: glossary\nkind: spec\n---\n# Words\n\nA greeting is one sentence.\n",
+    );
+    land_module(&ws, "glossary");
+    let landed = placed(&ws);
+    assert_eq!(landed["leaf"], "crates/leaf/leaf.napl");
+    assert_eq!(landed["glossary"], "glossary.napl");
+    assert_eq!(standing(&ws)["pending"], json!([]));
+    healthy(&ws);
 }
 
 #[cfg(unix)]

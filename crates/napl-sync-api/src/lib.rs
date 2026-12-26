@@ -9,6 +9,7 @@ pub mod merge;
 pub mod openapi;
 pub mod policy;
 pub mod query;
+pub mod records;
 pub mod refname;
 pub mod rescan;
 pub mod s3;

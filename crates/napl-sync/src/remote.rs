@@ -7,6 +7,7 @@ use crate::auth::Session;
 use crate::http::{json_payload, Answer, Payload};
 use crate::objects::Object;
 use crate::outcome::{unavailable, Failure, Result, EXIT_REFUSED, EXIT_RESOURCE_LIMIT};
+use crate::records::Records;
 
 pub const MAX_NAMES: usize = 10_000;
 
@@ -32,6 +33,7 @@ pub fn cas_body(
     promised: &[String],
     decisions: &[String],
     reason: &str,
+    records: Option<&Records>,
 ) -> Payload {
     let mut body = json!({
         "v": 1,
@@ -45,6 +47,9 @@ pub fn cas_body(
     }
     if !decisions.is_empty() {
         body["decisions"] = json!(decisions);
+    }
+    if let Some(records) = records {
+        body["records"] = json!(records);
     }
     json_payload(body.to_string().into_bytes())
 }
@@ -104,8 +109,14 @@ impl Remote<'_> {
             .collect())
     }
 
-    pub fn get_ref(&self, name: &str) -> Result<Option<String>> {
-        Ok(text_of(&self.get(&format!("refs/{name}"))?, "value"))
+    pub fn ref_state(&self, name: &str) -> Result<(Option<String>, Records)> {
+        let body = self.get(&format!("refs/{name}"))?;
+        let records = match body.get("records") {
+            None | Some(Value::Null) => Records::new(),
+            Some(records) => serde_json::from_value(records.clone())
+                .map_err(|_| unavailable("the ref's records are not readable"))?,
+        };
+        Ok((text_of(&body, "value"), records))
     }
 
     pub fn missing(&self, names: &[String]) -> Result<BTreeSet<String>> {

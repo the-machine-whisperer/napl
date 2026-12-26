@@ -799,7 +799,6 @@ struct Approval {
 async fn approvals(
     tx: &Transaction<'_>,
     ctx: &CasContext,
-    decisions: &[String],
     proposals: &[String],
 ) -> Result<HashMap<String, Vec<Approval>>, SyncError> {
     let rows = tx
@@ -808,9 +807,9 @@ async fn approvals(
              join decision_uploads u on u.project = d.project and u.hash = d.hash \
              left join members m on m.project = d.project and m.principal = u.principal \
              left join spent_approvals s on s.project = d.project and s.decision = d.hash \
-             where d.project = $1 and d.hash = any($2) and d.subject_kind = 'proposal' and d.subject_id = any($3) \
+             where d.project = $1 and d.subject_kind = 'proposal' and d.subject_id = any($2) \
              and d.outcome = 'approved' and d.surface <> 'auto-policy'",
-            &[&ctx.project, &decisions, &proposals],
+            &[&ctx.project, &proposals],
         )
         .await
         .map_err(db_err)?;
@@ -874,7 +873,6 @@ fn refused(rules: &Policy, satisfied: &BTreeSet<String>, unmet: &[Unmet]) -> Syn
 pub async fn admit(
     tx: &Transaction<'_>,
     ctx: &CasContext,
-    request: &CasRequest,
     rules: &Policy,
     version: i64,
     audited: Option<&Audited>,
@@ -891,7 +889,7 @@ pub async fn admit(
         .flat_map(|change| change.options.iter().flatten().cloned())
         .collect();
     let proposals: Vec<String> = proposals.into_iter().collect();
-    let approvals = approvals(tx, ctx, &request.decisions, &proposals).await?;
+    let approvals = approvals(tx, ctx, &proposals).await?;
     let sources: Vec<String> = audited
         .landings
         .iter()

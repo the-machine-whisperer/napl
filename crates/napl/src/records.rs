@@ -4,9 +4,11 @@
 //!
 //! A document is read either locally, on a stdio surface, or for the network.
 //! The network reading is built from published records alone: it serves no
-//! unshared draft, no local decision, no prompt text and no transcript pointer,
-//! and every member it copies is named here, so a field added to a record stays
-//! off the wire until it is listed.
+//! unshared draft, no local decision, no prompt text, no transcript pointer, no
+//! capture gap count and nothing of what `napl-sync` last saw, and every member
+//! it copies is named here, so a field added to a record stays off the wire
+//! until it is listed. A landed proposal reads from its provenance record there,
+//! which every clone holds, never from the draft of the machine that wrote it.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -354,8 +356,11 @@ fn stored_decision(store: &Store, name: &str) -> Option<Value> {
     (kind == ObjectKind::Decision).then(|| serde_json::from_slice(&payload).ok())?
 }
 
-fn capture_gap_counts(workspace: &Path) -> Value {
-    let gaps = links::capture_gaps(workspace).unwrap_or_default();
+fn capture_gap_counts(workspace: &Path, audience: Audience) -> Value {
+    let gaps = match audience {
+        Audience::Local => links::capture_gaps(workspace).unwrap_or_default(),
+        Audience::Shared => Vec::new(),
+    };
     let mut by_reason: BTreeMap<String, u64> = BTreeMap::new();
     for gap in &gaps {
         let reason = gap["reason"].as_str().unwrap_or("unknown").to_string();
@@ -400,6 +405,12 @@ pub fn attach(state: &mut Value, workspace: &Path, audience: Audience) {
     match proposals::load(workspace, None) {
         Ok(loaded) => {
             for proposal in &loaded {
+                if audience == Audience::Shared
+                    && !proposal.shared
+                    && landed.contains(&proposal.object)
+                {
+                    continue;
+                }
                 if proposal.shared {
                     for (name, decision) in &proposal.decisions {
                         decisions.insert(name.clone(), served_decision(name, decision));
@@ -462,7 +473,13 @@ pub fn attach(state: &mut Value, workspace: &Path, audience: Audience) {
         "promptRefs".to_string(),
         Value::Array(references.into_json()),
     );
-    members.insert("captureGaps".to_string(), capture_gap_counts(workspace));
+    if audience == Audience::Shared {
+        members.remove("sync");
+    }
+    members.insert(
+        "captureGaps".to_string(),
+        capture_gap_counts(workspace, audience),
+    );
     members.insert(
         "awaitingDirection".to_string(),
         Value::Array(awaiting(workspace)),

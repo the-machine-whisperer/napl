@@ -13,6 +13,7 @@ use crate::outcome::{
 };
 use crate::proposals::{plan, Plan, Proposal};
 use crate::pull::{fetch, hold_publication, publish};
+use crate::records::{self, Records};
 use crate::remote::{cas_body, missing_body, CasOutcome, Remote};
 use crate::workspace::Workspace;
 
@@ -188,6 +189,23 @@ fn promised_by(closure: &Closure, holds: impl Fn(&str) -> bool) -> BTreeSet<Stri
         .collect()
 }
 
+fn forbidden(failure: &Failure) -> bool {
+    failure.extra.get("serverOutcome") == Some(&json!("forbidden"))
+}
+
+fn send_record(remote: &Remote<'_>, object: &Object, own: &BTreeSet<String>) -> Result<bool> {
+    let relayed = object.kind == ObjectKind::Decision && !own.contains(&object.name);
+    let put = if relayed {
+        remote.relay(object)
+    } else {
+        remote.put(object)
+    };
+    match put {
+        Err(failure) if forbidden(&failure) => Ok(false),
+        put => put.map(|()| true),
+    }
+}
+
 fn proposal_ref(id: &str) -> String {
     format!("proposals/{id}")
 }
@@ -207,7 +225,7 @@ fn push_proposal(
 ) -> Result<&'static str> {
     for object in proposal.prompts.iter().chain([&proposal.object]) {
         match remote.put(object) {
-            Err(failure) if failure.extra.get("serverOutcome") == Some(&json!("forbidden")) => {
+            Err(failure) if forbidden(&failure) => {
                 return Ok("decision-only");
             }
             put => put?,
@@ -232,6 +250,7 @@ fn push_proposal(
             promised,
             &decisions,
             REASON,
+            None,
         );
         match remote.cas(&ref_name, &body)? {
             CasOutcome::Moved => return Ok("pushed"),
@@ -266,7 +285,7 @@ fn sync_proposals(
         let Some(value) = refs.get(&ref_name) else {
             continue;
         };
-        let body = cas_body(Some(value), None, &[], &[], &[], REASON);
+        let body = cas_body(Some(value), None, &[], &[], &[], REASON, None);
         let result = match remote.cas(&ref_name, &body)? {
             CasOutcome::Moved => "removed",
             CasOutcome::Conflict { .. } => "abandoned",
@@ -315,6 +334,13 @@ pub fn push(
     }
     let moving = hosted.as_deref() != Some(branch.head.as_str());
     let plan = plan(workspace, &mut local_loader(&store))?;
+    let listed = match &hosted {
+        Some(_) => remote.ref_state(&branch.ref_name)?.1,
+        None => Records::new(),
+    };
+    let held = records::local(workspace, &plan, &mut local_loader(&store))?;
+    let mirrored = records::merged(&held, &listed);
+    let changed_records = mirrored != listed && records::mirrorable(&mirrored);
     let pending = pending_uploads(&plan, &refs);
     let roots: Vec<String> = moving
         .then(|| branch.head.clone())
@@ -377,6 +403,18 @@ pub fn push(
             decided.insert(&decision.name, decision);
         }
     }
+    let recorded: Vec<&Object> = if changed_records {
+        held.objects.iter().collect()
+    } else {
+        Vec::new()
+    };
+    for decision in recorded.iter().filter(|object| {
+        object.kind == ObjectKind::Decision
+            && own.contains(&object.name)
+            && !attested.contains(&object.name)
+    }) {
+        decided.insert(&decision.name, decision);
+    }
     let modules = module_names(&closure);
     let mut findings: Vec<Value> = closure
         .objects
@@ -390,6 +428,10 @@ pub fn push(
             .flat_map(|proposal| proposal.prompts.iter().chain([&proposal.object]))
             .chain(&landings.records)
             .chain(decided.values().copied())
+            .chain(recorded.iter().copied().filter(|found| {
+                !known.contains(&found.name)
+                    && !listed.values().any(|names| names.contains(&found.name))
+            }))
             .filter_map(|found| finding(filter, found, &modules)),
     );
     findings.extend(text_finding(filter, &branch.ref_name, &branch.ref_name));
@@ -412,6 +454,7 @@ pub fn push(
             "promised": promised_by(&closure, |name| fresh.contains(name)).len(),
             "proposals": pending.iter().map(|proposal| json!({"id": proposal.id, "value": proposal.object.name})).collect::<Vec<Value>>(),
             "skipped": skipped(&plan),
+            "records": changed_records,
         }));
         return Ok(("dry-run", body));
     }
@@ -430,7 +473,8 @@ pub fn push(
     if decided.keys().any(|name| own.contains(*name)) {
         workspace.write_attested(&remote_key, attested)?;
     }
-    if !closure.objects.is_empty() {
+    let mut mirroring = changed_records;
+    if !closure.objects.is_empty() || changed_records {
         let candidates = promised_by(&closure, |_| true);
         let query: Vec<String> = closure
             .objects
@@ -438,6 +482,7 @@ pub fn push(
             .map(|found| found.name.clone())
             .chain(candidates.iter().cloned())
             .chain(landings.records.iter().map(|record| record.name.clone()))
+            .chain(recorded.iter().map(|object| object.name.clone()))
             .collect();
         blocked(
             text_finding(
@@ -459,14 +504,25 @@ pub fn push(
             .iter()
             .filter(|found| missing.contains(&found.name))
             .collect();
+        let mirrored_uploads: Vec<&Object> = recorded
+            .iter()
+            .copied()
+            .filter(|object| {
+                missing.contains(&object.name) && !decided.contains_key(object.name.as_str())
+            })
+            .collect();
         blocked(
             upload
                 .iter()
+                .chain(&mirrored_uploads)
                 .filter(|found| !fresh.contains(found.name.as_str()))
                 .filter_map(|found| finding(filter, found, &modules))
                 .collect(),
         )?;
-        upload.iter().try_for_each(|found| within_limit(found))?;
+        upload
+            .iter()
+            .chain(&mirrored_uploads)
+            .try_for_each(|found| within_limit(found))?;
         let uploading: BTreeSet<&str> = upload.iter().map(|found| found.name.as_str()).collect();
         let declare: Vec<String> = promised_by(&closure, |name| uploading.contains(name))
             .into_iter()
@@ -479,6 +535,14 @@ pub fn push(
             .map(|decision| decision.name.clone())
             .take(MAX_HINTED)
             .collect();
+        let mut sent: BTreeSet<&str> = BTreeSet::new();
+        for object in &mirrored_uploads {
+            if !send_record(remote, object, &own)? {
+                mirroring = false;
+                break;
+            }
+            sent.insert(object.name.as_str());
+        }
         let swap = moving.then(|| {
             let mut names: Vec<String> = upload.iter().map(|found| found.name.clone()).collect();
             if names.len() > MAX_HINTED {
@@ -494,6 +558,7 @@ pub fn push(
                 &declare,
                 &approving,
                 REASON,
+                mirroring.then_some(&mirrored),
             )
         });
         if let Some(body) = &swap {
@@ -513,7 +578,9 @@ pub fn push(
             uploaded_bytes += found.envelope.len();
         }
         for record in landings.records.iter().filter(|record| {
-            missing.contains(&record.name) && !uploading.contains(record.name.as_str())
+            missing.contains(&record.name)
+                && !uploading.contains(record.name.as_str())
+                && !sent.contains(record.name.as_str())
         }) {
             remote.put(record)?;
         }
@@ -521,11 +588,38 @@ pub fn push(
             declared = declare.len();
             match remote.cas(&branch.ref_name, &body)? {
                 CasOutcome::Moved => {}
-                CasOutcome::Conflict { current } if current.as_ref() == Some(&branch.head) => {}
+                CasOutcome::Conflict { current } if current.as_ref() == Some(&branch.head) => {
+                    mirroring = false;
+                }
                 CasOutcome::Conflict { current } => {
                     let relation = settle(workspace, remote, &branch, current.as_deref(), false)?;
                     return Err(moved(relation, &branch.head, current.as_deref()));
                 }
+            }
+        } else if mirroring {
+            let body = cas_body(
+                Some(&branch.head),
+                Some(&branch.head),
+                &[],
+                &[],
+                &[],
+                REASON,
+                Some(&mirrored),
+            );
+            blocked(
+                text_finding(
+                    filter,
+                    "compare-and-swap",
+                    &String::from_utf8_lossy(&body.bytes),
+                )
+                .into_iter()
+                .collect(),
+            )?;
+            match remote.cas(&branch.ref_name, &body) {
+                Ok(CasOutcome::Moved) => {}
+                Ok(CasOutcome::Conflict { .. }) => mirroring = false,
+                Err(failure) if forbidden(&failure) => mirroring = false,
+                Err(failure) => return Err(failure),
             }
         }
     }
@@ -533,6 +627,7 @@ pub fn push(
     let proposals = sync_proposals(remote, &plan, &refs, &unheld)
         .map_err(|failure| failure.with("branchMoved", json!(moving)))?;
     let changed = moving
+        || mirroring
         || proposals
             .iter()
             .any(|entry| entry["result"] == "pushed" || entry["result"] == "removed");
@@ -547,6 +642,7 @@ pub fn push(
         "landings": landings.records.iter().filter(|record| record.kind == ObjectKind::Provenance).count(),
         "proposals": proposals,
         "skipped": skipped(&plan),
+        "records": mirroring,
     }));
     Ok((if changed { "pushed" } else { "up-to-date" }, body))
 }

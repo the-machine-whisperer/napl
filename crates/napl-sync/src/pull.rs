@@ -11,6 +11,7 @@ use serde_json::{json, Map, Value};
 use crate::closure::{head_of, local_loader, relate, walk, Closure, Gaps};
 use crate::contract::require_current;
 use crate::outcome::{integrity, io_error, object, Result};
+use crate::records;
 use crate::remote::Remote;
 use crate::workspace::Workspace;
 
@@ -114,16 +115,17 @@ pub fn pull(
     if let Some(head) = &local {
         require_current(head, &mut local_loader(&store))?;
     }
-    let hosted = remote.get_ref(&format!("branches/{branch}"))?;
+    let (hosted, listed) = remote.ref_state(&format!("branches/{branch}"))?;
     let downloaded = match &hosted {
         Some(value) if local.as_ref() != Some(value) => Some(fetch(remote, &store, value)?),
         _ => None,
     };
+    let arrived = records::download(remote, &store, &listed)?;
     let _publication = hold_publication(&store)?;
     let fetched = match &downloaded {
         Some(downloaded) => publish(&store, downloaded)?,
         None => 0,
-    };
+    } + records::receive(&store, &listed, &arrived)?;
     let relation = relate(
         local.as_deref(),
         hosted.as_deref(),

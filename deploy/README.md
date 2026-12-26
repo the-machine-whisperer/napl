@@ -48,4 +48,4 @@ Probes are `GET /healthz` and `GET /readyz`. `GET /openapi.json` describes every
 
 ## Protected branches
 
-When the policy asks for an approver other than the author, a branch in `protectedRefs` takes a spec change only as the landing of a proposal that enough of those approvers approved, each approval once. History that was never proposed, such as the first push of an existing project, needs an owner: push it before the policy is set, or move the ref with `"reset": true`.
+When the policy asks for an approver other than the author, a branch in `protectedRefs` takes a spec change only as the landing of a proposal that enough of those approvers approved, each approval once. A second approver adds theirs with `napl review` in their own linked checkout, which offers a proposal approved but not yet landed, and then runs `napl-sync push`. History that was never proposed, such as the first push of an existing project, needs an owner: push it before the policy is set, or move the ref with `"reset": true`.

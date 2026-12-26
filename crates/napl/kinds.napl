@@ -104,10 +104,12 @@ now holds the same text, and failing that to the sentence rewritten in its place
 
 A landing records the prompt, the claims and one `line-map` object per covered
 file, never the code's bytes. The state sits in the snapshot under the kind's name
-in the target position, so a reader asking about a target never sees it. The state
-body carries `claims`, `coverage` (path to `fileHash` and `lineMap`) and, when the
-module declares any, `satisfies` with each section's hash at this landing. A spec
-state records its prompt alone. The claims are also recorded as an attribution
+in the target position, so a reader asking about a target never sees it. Every state
+body, of every kind, names its prompt object and, as `promptPath`, where that file
+stood when it landed, which is how a reader without the working tree places it. The
+state body carries `claims`, `coverage` (path to `fileHash` and `lineMap`) and, when
+the module declares any, `satisfies` with each section's hash at this landing. A spec
+state records no claims. The claims are also recorded as an attribution
 record, so `napl log`, `napl show` and `napl q` read them like any reference.
 
 Claims carry over. Each recorded claim follows its lines through the line maps

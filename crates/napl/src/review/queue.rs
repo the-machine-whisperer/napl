@@ -9,14 +9,14 @@ use super::decisions::{
 };
 use super::policy::{failure_json, load_policy_file, policy_read, POLICY_FILE};
 use super::presence::{probe, refusal};
-use super::surfaces::{approve_proposal, reject_proposal};
+use super::surfaces::{approve_proposal, reject_proposal, waits};
 use super::{emit, refusal_body, REFUSED_EXIT};
 use crate::amend::{amend, AmendInput};
 use crate::cli::{resolve_workspace, CliResult};
 use crate::error::{OutcomeCode, Result};
 use crate::event_store::clock;
 use crate::principal::principal;
-use crate::proposals::{self, Proposal, CONFLICT, PROPOSED};
+use crate::proposals::{self, Proposal, APPROVED, CONFLICT};
 use crate::verdicts::{self, Standing};
 
 const SHOWN_CODE_LINES: usize = 40;
@@ -50,7 +50,7 @@ pub fn pending_items(workspace: &Path, principal: &str) -> Result<Vec<Item>> {
 fn listed(workspace: &Path, principal: &str) -> Result<(Vec<Item>, Option<String>)> {
     let mut items: Vec<Item> = proposals::load(workspace, None)?
         .iter()
-        .filter(|proposal| waits_for(proposal, principal))
+        .filter(|proposal| waits_for(workspace, proposal, principal))
         .map(|proposal| Item::Proposal(proposal.id.clone()))
         .collect();
     let policy = undecided_policy(workspace).filter(|subject| {
@@ -73,21 +73,8 @@ fn listed(workspace: &Path, principal: &str) -> Result<(Vec<Item>, Option<String
     Ok((items, unread))
 }
 
-fn waits_for(proposal: &Proposal, principal: &str) -> bool {
-    match proposal.state {
-        CONFLICT => true,
-        PROPOSED => {
-            let decisions: Vec<Value> = proposal
-                .decisions
-                .iter()
-                .map(|(_, decision)| decision.clone())
-                .collect();
-            proposal.is_altered()
-                || !approved_principals(&decisions, "proposal", &proposal.object)
-                    .contains(principal)
-        }
-        _ => false,
-    }
+fn waits_for(workspace: &Path, proposal: &Proposal, principal: &str) -> bool {
+    proposal.state == CONFLICT || waits(workspace, proposal, principal)
 }
 
 fn counts_for(approver: &str, principal: &str) -> bool {
@@ -146,6 +133,15 @@ impl Desk<'_> {
             "n" | "no" => Answer::Reject,
             "e" | "edit" if editable => Answer::Edit,
             _ => Answer::Skip,
+        }
+    }
+
+    fn choose_to_add(&mut self) -> Answer {
+        self.say("  it is approved already; the hosted copy may want another approver");
+        match self.ask("add your approval (y) or skip (s)?") {
+            Some(answer) if matches!(answer.trim(), "y" | "Y" | "yes") => Answer::Approve,
+            Some(_) => Answer::Skip,
+            None => Answer::Ended,
         }
     }
 
@@ -246,14 +242,18 @@ impl Desk<'_> {
 
     fn proposal(&mut self, heading: &str, id: &str) -> Result<Option<Value>> {
         let mut proposal = proposals::find(self.workspace, id)?;
-        if !waits_for(&proposal, self.principal) {
+        if !waits_for(self.workspace, &proposal, self.principal) {
             return Ok(None);
         }
         let shown_at = clock::now_millis();
         let duration = || Some(clock::now_millis().saturating_sub(shown_at));
         loop {
             self.show(heading, &proposal);
-            let answer = self.choose(true);
+            let answer = if proposal.state == APPROVED {
+                self.choose_to_add()
+            } else {
+                self.choose(true)
+            };
             match answer {
                 Answer::Approve if proposal.state == CONFLICT => {
                     self.say("  a proposal in conflict cannot be approved; reject it, or have the agent propose again with resolves");
@@ -354,7 +354,10 @@ impl Desk<'_> {
         let duration = Some(clock::now_millis().saturating_sub(shown_at));
         let decision = decision_json(&subject, outcome, self.principal, "tty", duration);
         let name = match verdicts::direct(self.workspace, sentence, &one.object, &decision) {
-            Ok(name) => name,
+            Ok(name) => {
+                proposals::write_local_decision(self.workspace, &decision)?;
+                name
+            }
             Err(err) if err.code == OutcomeCode::WriteConflict => {
                 self.say(&format!("  {}; review it again", plain(&err.detail)));
                 return Ok(None);
@@ -395,7 +398,9 @@ impl Desk<'_> {
         let duration = Some(clock::now_millis().saturating_sub(shown_at));
         let decision = decision_json(subject, outcome, self.principal, "tty", duration);
         let (name, satisfied) = if outcome == "approved" {
-            record_policy_decision(self.workspace, subject, &decision)?
+            let recorded = record_policy_decision(self.workspace, subject, &decision)?;
+            proposals::write_local_decision(self.workspace, &decision)?;
+            recorded
         } else {
             (
                 proposals::write_local_decision(self.workspace, &decision)?,

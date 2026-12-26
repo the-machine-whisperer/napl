@@ -208,6 +208,7 @@ pub fn derive_commit(
     candidate: &Candidate,
     built: Option<&BuiltAttribution>,
     prompt: Option<String>,
+    prompt_path: Option<String>,
 ) -> Result<DerivedCommit> {
     crate::surface::parse_gate(target, root, &candidate.files)?;
     let items = extract_surface(target, root, &candidate.files)?;
@@ -229,6 +230,7 @@ pub fn derive_commit(
         output_tree: candidate.tree_hash.clone(),
         attribution: built.map(|b| b.state.clone()),
         prompt,
+        prompt_path,
     };
     let new_state_key = module_state_hash(&new_state);
 

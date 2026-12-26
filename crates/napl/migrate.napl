@@ -43,16 +43,22 @@ there would leave every dependent pending after its dependency's next landing.
 
 ## The conversion
 
-`convert(source, head, sources)` is pure. It answers three new objects and changes no other:
+`convert(source, head, sources)` is pure. It answers these new objects and changes no other:
 
 - a `migration`, `{from: 4, to: 5, base, equivalences}`, where `base` is the old head and `equivalences` holds
   `{module, target, oldInputKey, newInputKey}` for each committed generated module whose current components, at
   contract 4, give its committed inputKey. A module pending for its own sake has no entry;
 - an event whose content is that migration and whose one parent is the old head's event. It carries no transition, so
   history, blame and every other reader of transitions leaves it out;
-- a contract 5 snapshot with the module states unchanged, the old head as its one parent, and the migration listed in
+- for every state whose module the workspace holds a prompt for, and which names no `promptPath`, a copy that adds
+  it and names contract 5; a state of a module with no prompt left stays as it is;
+- a contract 5 snapshot over those states, the old head as its one parent, and the migration listed in
   `migrations`. Every later snapshot carries that list on, and a merge joins the lists of its two sides, so a reader
   finds the record without walking the history.
+
+A transition names the state it installed as it stood when it landed. The reasons a module is pending are read from the
+transition of its state, so a state with no transition of its own is looked up under the name it had before its
+`promptPath`: without the member, at contract 4.
 
 The older objects stay where they are, byte for byte. The conversion runs under the publication and pointer locks. It
 first rolls forward a dead writer's marker, and refuses a store whose `fsck` finds a damaged object or a missing parent
@@ -86,6 +92,12 @@ expect: { reads: answered, contract_version_changed: 0, writes_exit: 24, hint: n
 name: migrate converts a store without moving a module and the next commit lands on it
 given: { store: contract_4, pending: [top], then: [migrate, migrate, commit] }
 expect: { status_unchanged: true, history_unchanged: true, second_run: unchanged, fsck_findings: 0 }
+:::
+
+::: test
+name: every state records its prompt path after migration and after a landing
+given: { store: contract_4, then: [migrate, land_generated, land_spec] }
+expect: { prompt_paths: each_module_prompt, pending: [] }
 :::
 
 ::: test

@@ -132,8 +132,9 @@ fn snapshot_edges(object: &Object, value: Value) -> Result<Vec<Edge>> {
         return Ok(states
             .iter()
             .flat_map(|state| hashes(state, &["state"]))
-            .chain(hashes(&value, &["event", "migration"]))
+            .chain(hashes(&value, &["event"]))
             .chain(listed(&value, "parents").map(required))
+            .chain(listed(&value, "migrations").map(required))
             .collect());
     }
     let snapshot: Snapshot =
@@ -160,8 +161,9 @@ fn module_state_edges(object: &Object, value: Value) -> Result<Vec<Edge>> {
         return Ok(hashes(&value, &["outputTree", "prompt"])
             .chain(promised(&value, &["surfaceHash"]))
             .chain(
-                value["attribution"]["record"]
-                    .as_str()
+                ["record", "promptHash"]
+                    .iter()
+                    .filter_map(|key| value["attribution"][*key].as_str())
                     .filter(|name| is_hash(name))
                     .map(attributed),
             )

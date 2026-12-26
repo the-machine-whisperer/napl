@@ -56,6 +56,11 @@ pub struct ModuleState {
     /// serialize without the key, so a state recorded before the prompt object
     /// existed keeps its identity byte for byte.
     pub prompt: Option<String>,
+    /// Where that prompt file stood when the state landed, workspace-relative,
+    /// for every kind of module. A reader without the working tree places the
+    /// prompt by it. Absent states serialize without the key, so a state recorded
+    /// before the path was keeps its identity byte for byte.
+    pub prompt_path: Option<String>,
 }
 
 /// The canonical JSON body of a module-state object.
@@ -77,6 +82,9 @@ pub fn module_state_json(state: &ModuleState) -> Value {
     body.insert("target".into(), json!(state.target));
     if let Some(prompt) = &state.prompt {
         body.insert("prompt".into(), json!(prompt));
+    }
+    if let Some(path) = &state.prompt_path {
+        body.insert("promptPath".into(), json!(path));
     }
     if let Some(attribution) = &state.attribution {
         body.insert(
@@ -107,6 +115,7 @@ pub fn empty_module_state(module: &str, target: &str, empty_tree: &str) -> Modul
         output_tree: empty_tree.to_string(),
         attribution: None,
         prompt: None,
+        prompt_path: None,
     }
 }
 
@@ -137,6 +146,7 @@ pub fn read_module_state(source: &dyn ObjectSource, hash: &str) -> Result<Module
         output_tree: field("outputTree")?,
         attribution,
         prompt: value["prompt"].as_str().map(str::to_string),
+        prompt_path: value["promptPath"].as_str().map(str::to_string),
     })
 }
 

@@ -98,8 +98,9 @@ they cannot close.
 `napl review [--workspace <path>]` resolves the workspace, runs the
 presence checks, reads the working-tree policy (advisory, I-10 section
 2) and goes through what is open, in order: each proposal that is in
-`conflict`, or is `proposed` and lacks this principal's approval, sorted
-by id, then the policy file when its content is not the content last
+`conflict`, or is `proposed` and lacks this principal's approval, or,
+where `.napl/remote.json` names a hosted copy, is approved, not landed and
+lacks this principal's approval, sorted by id, then the policy file when its content is not the content last
 approved, then each drift verdict that awaits a direction, sorted by
 sentence. Each proposal is read again when its turn comes, because the
 approval before it may have moved the module.
@@ -111,7 +112,9 @@ module as it stands. For the policy it writes the new text, or that the
 file was deleted. Control characters and characters that reorder text are
 replaced or dropped first, so nothing an agent wrote drives the terminal.
 
-It then asks `approve (y), reject (n), edit (e) or skip (s)?` and reads
+For a proposal that is approved already it asks only `add your approval
+(y) or skip (s)?`, and adding one writes nothing but the decision. For any
+other it asks `approve (y), reject (n), edit (e) or skip (s)?` and reads
 one line from standard input: `y` or `yes` approves, `n` or `no` rejects,
 `e` or `edit` edits, anything else skips, and the end of input skips the
 rest. A policy item offers no edit. A verdict item shows the judge's
@@ -158,6 +161,13 @@ come from the event store's clock, are recorded and never read back to
 decide anything. An approval is a `decision` object in the store; a
 rejection or an edit stays on this machine.
 
+Every decision a person makes here, through `napl review`, the editor or an
+elicitation, is also written to the private decisions directory of this
+workspace, under the name of its object: an approval, a rejection, an edit,
+a direction and a policy decision. `napl-sync` attests only those. An
+auto-policy approval, an answered question noted by an agent, and a decision
+that arrived by git, `pull` or CI are never written there.
+
 ## The policy in force
 
 The record `.napl/store/policy` holds, on its first line, the blob of the
@@ -183,7 +193,8 @@ elicitation hook. Only the terminal check does not apply. A refusal is an
 error whose detail starts `review-refused` and names the reason. A policy
 that does not parse, a proposal that waits for no decision from this
 principal and a surface it does not know refuse the same way. A proposal
-in conflict can only be rejected.
+in conflict can only be rejected, and one already approved can only take
+another approval.
 
 `surfaces::offer(workspace, id)` builds what a person is shown: the
 module, the rationale, the linked prompts and the sentences removed and

@@ -332,6 +332,32 @@ fn latest(store: &Store, names: &[String]) -> Option<Latest> {
 }
 
 pub fn standing(workspace: &Path) -> Result<Vec<Standing>> {
+    Ok(current(workspace)?
+        .into_iter()
+        .filter_map(|(judged, one)| {
+            let fingerprint = judged.fingerprint();
+            let holds = one.detail["codeFingerprint"].as_str() == Some(&fingerprint);
+            holds.then(|| Standing {
+                judged,
+                verdict: one.verdict["verdict"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                judge: one.verdict["judge"].clone(),
+                evidence: one.detail["evidence"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                object: one.object,
+                direction: one.direction,
+            })
+        })
+        .collect())
+}
+
+/// The latest verdict on each sentence whose spec hash is still the sentence's,
+/// whatever its code side says, sorted by sentence.
+fn current(workspace: &Path) -> Result<Vec<(Judged, Latest)>> {
     let store = disk::open(workspace);
     let recorded: Vec<Latest> = files(&store.root.join(VERDICT_DIR))
         .iter()
@@ -349,30 +375,37 @@ pub fn standing(workspace: &Path) -> Result<Vec<Standing>> {
         .into_iter()
         .map(|judged| (judged.sentence.clone(), judged))
         .collect();
-    let mut out: Vec<Standing> = recorded
+    let mut out: Vec<(Judged, Latest)> = recorded
         .into_iter()
         .filter_map(|one| {
             let judged = now.get(one.verdict["sentence"].as_str()?)?;
-            let holds = one.verdict["specHash"].as_str() == Some(&judged.spec_hash)
-                && one.detail["codeFingerprint"].as_str() == Some(&judged.fingerprint());
-            holds.then(|| Standing {
-                judged: judged.clone(),
-                verdict: one.verdict["verdict"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string(),
-                judge: one.verdict["judge"].clone(),
-                evidence: one.detail["evidence"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string(),
-                object: one.object,
-                direction: one.direction,
-            })
+            (one.verdict["specHash"].as_str() == Some(&judged.spec_hash))
+                .then(|| (judged.clone(), one))
         })
         .collect();
-    out.sort_by(|left, right| left.judged.sentence.cmp(&right.judged.sentence));
+    out.sort_by(|left, right| left.0.sentence.cmp(&right.0.sentence));
     Ok(out)
+}
+
+/// What [`awaiting_direction`] lists where the code side cannot be read, as on a
+/// hosted copy: every undirected, disagreeing verdict whose sentence has not
+/// moved, each naming under `promised` the detail that would have to judge it.
+pub fn awaiting_on_spec(workspace: &Path) -> Result<Vec<Value>> {
+    Ok(current(workspace)?
+        .into_iter()
+        .filter(|(_, one)| {
+            one.direction.is_none() && one.verdict["verdict"].as_str() != Some(CONSISTENT)
+        })
+        .map(|(judged, one)| {
+            json!({
+                "sentence": judged.sentence,
+                "verdict": one.verdict["verdict"],
+                "module": judged.module,
+                "judge": one.verdict["judge"],
+                "promised": one.verdict["detail"],
+            })
+        })
+        .collect())
 }
 
 pub fn awaiting_direction(workspace: &Path) -> Result<Vec<Value>> {

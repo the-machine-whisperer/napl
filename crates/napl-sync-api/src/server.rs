@@ -13,7 +13,7 @@ use crate::wire::{
     unauthenticated, unsupported_version, usage, SyncError, EVENT_LIMIT_MAX, MAX_NAMES,
     MAX_OBJECT_BYTES, REASON_MAX, WAIT_DEFAULT_SECONDS, WAIT_MAX_SECONDS,
 };
-use crate::{device, query, tenancy};
+use crate::{device, query, records, tenancy};
 use axum::body::{to_bytes, Body};
 use axum::extract::{ConnectInfo, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, Response, StatusCode, Uri};
@@ -29,7 +29,7 @@ use tokio::sync::Semaphore;
 const JSON_BODY_LIMIT: usize = 4 * 1024 * 1024;
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const CAS_MEMBERS: [&str; 8] = [
+const CAS_MEMBERS: [&str; 9] = [
     "v",
     "expected",
     "next",
@@ -38,6 +38,7 @@ const CAS_MEMBERS: [&str; 8] = [
     "decisions",
     "reason",
     "reset",
+    "records",
 ];
 const QUERY_SLOTS: usize = 4;
 const HEALTH_PROJECT: &str = "_health";
@@ -340,6 +341,7 @@ fn parse_cas(bytes: &[u8]) -> Result<CasRequest, SyncError> {
         decisions: hash_list(&object, "decisions", false)?,
         reason,
         reset,
+        records: object.get("records").map(records::parse).transpose()?,
     })
 }
 
@@ -734,11 +736,13 @@ async fn ref_get(
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
     let state = crate::cas::current_ref(&tx, project, name).await?;
+    let listed = records::stored(&tx, project, name).await?;
     tx.commit().await.map_err(db_err)?;
-    Ok((
-        200,
-        json!({"v": 1, "ref": name, "value": state.value, "version": state.version}),
-    ))
+    let mut entry = json!({"v": 1, "ref": name, "value": state.value, "version": state.version});
+    if !listed.is_empty() {
+        entry["records"] = json!(listed);
+    }
+    Ok((200, entry))
 }
 
 async fn ref_cas(

@@ -214,6 +214,10 @@ fn run(
         &candidate,
         built.as_ref(),
         prompt_object,
+        sources
+            .iter()
+            .find(|source| source.module == receipt.module)
+            .map(|source| source.path.clone()),
     )?;
 
     let publication = disk::hold_publication(&store)?;
@@ -451,6 +455,7 @@ fn run_docs(workspace: &Path, record: &Path, published: &mut Published) -> Resul
     let linked = landing::link(&store, workspace, &module, Some(text.as_bytes()))?;
     let new_state = crate::objects::ModuleState {
         prompt: Some(object.clone()),
+        prompt_path: Some(prompt_path.clone()),
         ..state
     };
     let new_state_key = crate::objects::module_state_hash(&new_state);

@@ -207,8 +207,12 @@ fn compiled_snapshot_edges(value: &Value) -> Result<Vec<Edge>, SyncError> {
                 .map(|parent| edge(parent, ROLE_PARENT, false)),
         );
     }
-    if let Some(migration) = optional_hash(value, "migration") {
-        edges.push(edge(migration, ROLE_CONTENT, false));
+    if let Some(migrations) = value.get("migrations") {
+        edges.extend(
+            hash_list(migrations, "a snapshot migration")?
+                .into_iter()
+                .map(|migration| edge(migration, ROLE_CONTENT, false)),
+        );
     }
     Ok(edges)
 }

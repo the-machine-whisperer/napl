@@ -446,14 +446,22 @@ fn split_key(key: &str) -> (String, String) {
 
 /// A side's module states as merge inputs: the prompt blob's text is the
 /// source, and the rest of the module state is the generated part, without the
-/// contract it was written under, which is no change a side made.
+/// contract it was written under, which is no change a side made. A state from
+/// before the prompt path was recorded reads with the path the workspace holds,
+/// which the migration would fill in, so that is no change a side made either.
 fn side_modules(
     source: &dyn ObjectSource,
     states: &BTreeMap<(String, String), String>,
+    sources: &[SourceModule],
 ) -> Result<Modules> {
     let mut out = Modules::new();
     for ((target, module), state) in states {
         let mut value = get_json(source, state, ObjectKind::ModuleState)?;
+        if value.get("promptPath").is_none() {
+            if let Some(declared) = sources.iter().find(|one| one.module == *module) {
+                value["promptPath"] = json!(declared.path);
+            }
+        }
         let prompt = value
             .as_object_mut()
             .and_then(|body| {
@@ -628,7 +636,7 @@ fn converted(
     }
     let view = SnapshotView {
         event: done.event,
-        states: view.states.clone(),
+        states: done.states,
         contract: crate::version::CONTRACT_VERSION,
         migrations: done.lineage.migrations,
     };
@@ -641,9 +649,11 @@ fn merge_snapshot(
     sides: &Sides,
     base: &SnapshotView,
 ) -> Step<MergedSnapshot> {
-    let base_modules = side_modules(source, &base.states).map_err(from_error)?;
-    let ours_modules = side_modules(source, &sides.ours_view.states).map_err(from_error)?;
-    let theirs_modules = side_modules(source, &sides.theirs_view.states).map_err(from_error)?;
+    let base_modules = side_modules(source, &base.states, sources).map_err(from_error)?;
+    let ours_modules =
+        side_modules(source, &sides.ours_view.states, sources).map_err(from_error)?;
+    let theirs_modules =
+        side_modules(source, &sides.theirs_view.states, sources).map_err(from_error)?;
     let merged = match merge_modules(&base_modules, &ours_modules, &theirs_modules) {
         Outcome::Merged(modules) => modules,
         Outcome::Conflicted { conflicts, .. } => {
@@ -662,10 +672,20 @@ fn merge_snapshot(
     };
     let (ours, ours_view) = join(&sides.ours, &sides.ours_view)?;
     let (theirs, theirs_view) = join(&sides.theirs, &sides.theirs_view)?;
+    let base_states = if base.contract == crate::version::CONTRACT_VERSION {
+        base.states.clone()
+    } else {
+        let (placed, objects) =
+            crate::migrate::placed_states(source, &base.states, sources).map_err(from_error)?;
+        for object in objects {
+            pending.insert(object.name, (object.kind, object.payload));
+        }
+        placed
+    };
     let side_list = [
-        (&ours_modules, &sides.ours_view.states),
-        (&theirs_modules, &sides.theirs_view.states),
-        (&base_modules, &base.states),
+        (&ours_modules, &ours_view.states),
+        (&theirs_modules, &theirs_view.states),
+        (&base_modules, &base_states),
     ];
     let mut states: BTreeMap<(String, String), String> = BTreeMap::new();
     for (key, module) in &merged {
@@ -767,7 +787,8 @@ fn compare(workspace: &Path, request: &Request) -> Step<Value> {
     let theirs = request.theirs.clone().unwrap_or_default();
     let sides = load_sides(&store, &ours, &theirs)?;
     if request.mode == Mode::Predict {
-        return predict_sides(&store, &sides);
+        let sources = discover_sources(workspace).unwrap_or_default();
+        return predict_sides(&store, &sources, &sides);
     }
     let (result, head, parents) = match merge_sides(workspace, &store, &sides)? {
         Merged::UpToDate => ("up-to-date", ours.clone(), Vec::new()),
@@ -786,14 +807,18 @@ fn compare(workspace: &Path, request: &Request) -> Step<Value> {
     ))
 }
 
-fn predict_sides(source: &dyn ObjectSource, sides: &Sides) -> Step<Value> {
+fn predict_sides(
+    source: &dyn ObjectSource,
+    sources: &[SourceModule],
+    sides: &Sides,
+) -> Step<Value> {
     let relation = relate_events(source, &sides.ours_view.event, &sides.theirs_view.event)?;
     let (result, sites) = match relation {
         Relation::Same | Relation::UpToDate => ("up-to-date", Vec::new()),
         Relation::FastForward => ("fast-forward", Vec::new()),
         Relation::Diverged { bases } => {
             let base = base_view(source, &bases)?;
-            let modules = |states| side_modules(source, states).map_err(from_error);
+            let modules = |states| side_modules(source, states, sources).map_err(from_error);
             let found = predict(
                 &modules(&base.states)?,
                 &modules(&sides.ours_view.states)?,
