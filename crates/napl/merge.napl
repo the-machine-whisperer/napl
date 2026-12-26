@@ -9,8 +9,8 @@ targets: [rust]
 `.napl/store/HEAD` is marked binary, so when two branches both changed the
 spec, `git merge`, `git rebase` and `git cherry-pick` stop on it. Run
 `napl merge --repair-head --theirs "$(git show MERGE_HEAD:.napl/store/HEAD)"`,
-stage what it prints with `git add .napl/store`, and continue. `napl merge
-<ours> <theirs>` previews a merge without writing anything.
+stage what it prints with `git add .napl/store`, and continue.
+`napl merge <ours> <theirs>` previews a merge without writing anything.
 :::
 # merge: the `napl merge` command (I-12)
 
