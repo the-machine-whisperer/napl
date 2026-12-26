@@ -116,6 +116,12 @@ therefore never includes the shared entry files, two modules can never
 claim the same path, and a commit that would write a projection-owned
 path is rejected as invalid-candidate.
 
+The store cannot name a module it has not recorded yet. So while a prompt of
+the crate has no committed module, commit, remove, restore and the status plan
+keep a `pub mod` line already in the entry file, with its command table line,
+when its source file is on disk and the change does not retire that file. Every
+other line the committed module file sets do not derive is dropped.
+
 A prompt at the workspace root is legal and means the workspace root is
 the crate directory, exactly as git treats the directory it was
 initialized in: the placement root is the empty workspace-relative path,

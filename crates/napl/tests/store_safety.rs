@@ -455,3 +455,29 @@ fn the_locks_a_dead_writer_left_are_stolen_and_its_marker_is_rolled_forward() {
     );
     assert_eq!(napl_json(&ws, &["fsck"])["healthy"], json!(true));
 }
+
+#[test]
+fn a_dead_janitor_lock_does_not_wedge_the_next_commit() {
+    let (scratch, ws) = one_module("dead-janitor");
+    let mut gone = std::process::Command::new(env!("CARGO_BIN_EXE_napl"))
+        .arg("--help")
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = u64::from(gone.id());
+    gone.wait().unwrap();
+    for name in ["publish", "janitor"] {
+        let record = napl_store::store_txn_core::LockFile {
+            host: String::new(),
+            pid,
+            purpose: name.to_string(),
+            start_time: 0,
+            token: format!("{name}-{pid}"),
+        };
+        let path = ws.join(format!(".napl/store/locks/{name}.lock"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, napl_store::store_txn_core::canonical_lock(&record)).unwrap();
+    }
+    commit_named(&scratch, &ws, "other");
+    assert!(!ws.join(".napl/store/locks/janitor.lock").exists());
+}

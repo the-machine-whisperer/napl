@@ -264,3 +264,61 @@ fn commit_shared(scratch: &Scratch, ws: &Path, module: &str, body: &str) -> napl
     let receipt = draft(scratch, ws, module, module, &dir, None);
     commit_receipt(ws, &receipt, &dir)
 }
+
+#[test]
+fn a_commit_keeps_the_declarations_of_modules_whose_prompt_is_not_recorded_yet() {
+    let scratch = scratch("projection-unrecorded");
+    let ws = scratch.root.join("ws");
+    let prompt = |module: &str, prose: &str| {
+        format!("---\nmodule: {module}\ndeps: []\ntargets: [rust]\n---\n# {module}\n\n{prose}\n")
+    };
+    let land = |ws: &Path| {
+        let staged = napl(ws, &["add", "--module", "alpha"]);
+        let staged: serde_json::Value = serde_json::from_slice(&staged.stdout).unwrap();
+        let record = staged["record"]
+            .as_str()
+            .expect("add stages a record")
+            .to_string();
+        let done = napl(ws, &["commit", "--staged", &record]);
+        assert_eq!(
+            done.exit_code,
+            0,
+            "{}",
+            String::from_utf8_lossy(&done.stdout)
+        );
+    };
+    write(
+        &ws.join("crates/base/alpha.napl"),
+        &prompt("alpha", "The first."),
+    );
+    write(&ws.join("crates/base/src/alpha.rs"), "pub fn one() {}\n");
+    std::fs::create_dir_all(ws.join(".napl")).unwrap();
+    land(&ws);
+
+    write(
+        &ws.join("crates/base/beta.napl"),
+        &prompt("beta", "The second."),
+    );
+    write(
+        &ws.join("crates/base/src/beta.rs"),
+        "pub fn commands() {}\n",
+    );
+    let entry = ws.join("crates/base/src/lib.rs");
+    write(
+        &entry,
+        "pub mod alpha;\npub mod beta;\npub mod ghost;\n\npub fn registry() {\n    specs.extend_from_slice(crate::beta::commands());\n}\n",
+    );
+    write(
+        &ws.join("crates/base/alpha.napl"),
+        &prompt("alpha", "The first, again."),
+    );
+    land(&ws);
+
+    let text = read(&entry);
+    assert!(
+        text.starts_with("pub mod alpha;\npub mod beta;\n"),
+        "{text}"
+    );
+    assert!(text.contains("crate::beta::commands()"), "{text}");
+    assert!(!text.contains("ghost"), "{text}");
+}

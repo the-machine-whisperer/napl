@@ -314,6 +314,7 @@ fn locked_install(
     }
 
     let accepted = accept(
+        &store.workspace,
         store,
         target,
         root,

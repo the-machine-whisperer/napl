@@ -12,6 +12,7 @@
 //! pointers, bounded by the transition's file count and hashing nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use napl_store::store_hash::ObjectKind;
 use napl_store::store_tree::{diff_trees, Tree, TreeChange, FILE_MODE};
@@ -32,10 +33,10 @@ use crate::paths::is_under;
 use crate::receipt::{receipt_json, receipt_semantic_hash, Receipt, RECEIPT_VERSION};
 use crate::slice::CompileSlice;
 use crate::source::SourceModule;
-use crate::store_view::{load_tree_objects, ObjectSource};
+use crate::store_view::{flatten_tree, load_tree_objects, ObjectSource};
 use crate::surface::{extract_surface, surface_hash, surface_json, SurfaceItem};
 use crate::target::{
-    derive_lib_projection, is_manifest_path, is_owned_path, projection_owned_paths,
+    derive_lib_projection, is_manifest_path, is_owned_path, placement_root, projection_owned_paths,
     target_def_hash, TargetDef,
 };
 
@@ -318,6 +319,7 @@ pub fn derive_commit(
 /// projection can never be carried across.
 #[allow(clippy::too_many_arguments)]
 pub fn accept(
+    workspace: &Path,
     source: &dyn ObjectSource,
     target: &TargetDef,
     root: &str,
@@ -343,7 +345,28 @@ pub fn accept(
         json_object(ObjectKind::Snapshot, &snapshot_json(&event, &states)),
     ];
 
-    let (crate_files, providers) = crate_module_facts(source, target, &states, root)?;
+    let (mut crate_files, mut providers) = crate_module_facts(source, target, &states, root)?;
+    let mut trees: BTreeMap<String, Tree> = BTreeMap::new();
+    let previous_root = load_tree_objects(source, &previous.output_tree, &mut trees)
+        .ok()
+        .map(|()| previous.output_tree.clone());
+    let retired: Vec<String> = match &previous_root {
+        Some(tree) => flatten_tree(source, tree)?.into_keys().collect(),
+        None => Vec::new(),
+    };
+    let leaver = Leaver {
+        module: "",
+        files: &retired,
+    };
+    keep_unrecorded(
+        workspace,
+        target,
+        root,
+        &states,
+        &leaver,
+        &mut crate_files,
+        &mut providers,
+    )?;
     let (projection_path, projection_bytes) =
         derive_lib_projection(target, root, &crate_files, &providers);
     objects.push(blob_object(&projection_bytes));
@@ -351,10 +374,6 @@ pub fn accept(
     let lib_bytes = projection_bytes.clone();
     let crate_projections = projection_owned_paths(target, root);
 
-    let mut trees: BTreeMap<String, Tree> = BTreeMap::new();
-    let previous_root = load_tree_objects(source, &previous.output_tree, &mut trees)
-        .ok()
-        .map(|()| previous.output_tree.clone());
     for (name, tree) in &candidate.tree_objects {
         trees.insert(name.clone(), tree.clone());
     }
@@ -449,6 +468,83 @@ pub(crate) fn crate_module_facts(
         }
     }
     Ok((files, providers))
+}
+
+/// What a change takes out of a crate: the module leaving the store, if one is,
+/// and the files the change retires.
+pub(crate) struct Leaver<'a> {
+    pub(crate) module: &'a str,
+    pub(crate) files: &'a [String],
+}
+
+/// Add to a crate's facts the entry-file declarations the store cannot know yet.
+///
+/// While a prompt of the crate has no committed module, a `pub mod` line already
+/// in the entry file is kept, with its command table line, when its source file
+/// is on disk and the change being derived does not retire it. A line no such
+/// prompt could own, or whose file is gone, is dropped as before.
+pub(crate) fn keep_unrecorded(
+    workspace: &Path,
+    target: &TargetDef,
+    root: &str,
+    states: &BTreeMap<(String, String), String>,
+    leaver: &Leaver,
+    files: &mut Vec<String>,
+    providers: &mut Vec<String>,
+) -> Result<()> {
+    let Some(entry) = projection_owned_paths(target, root).into_iter().next() else {
+        return Ok(());
+    };
+    let Ok(current) = std::fs::read_to_string(workspace.join(entry)) else {
+        return Ok(());
+    };
+    let src_root = crate::paths::join_root(root, &target.source_dir);
+    let extension = &target.source_extension;
+    let spellings = |stem: &str| {
+        [
+            format!("{src_root}/{stem}.{extension}"),
+            format!("{src_root}/{stem}/mod.{extension}"),
+        ]
+    };
+    let undeclared: Vec<(String, String)> = current
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("pub mod ")?.strip_suffix(';'))
+        .filter(|stem| {
+            let file = format!("{src_root}/{stem}.{extension}");
+            let below = format!("{src_root}/{stem}/");
+            !files
+                .iter()
+                .chain(leaver.files)
+                .any(|path| *path == file || path.starts_with(&below))
+        })
+        .filter_map(|stem| {
+            spellings(stem)
+                .into_iter()
+                .find(|path| workspace.join(path).is_file())
+                .map(|path| (stem.to_string(), path))
+        })
+        .collect();
+    if undeclared.is_empty() {
+        return Ok(());
+    }
+    let unrecorded = crate::workspace::discover_sources(workspace)?
+        .iter()
+        .any(|source| {
+            source.module != leaver.module
+                && placement_root(source) == root
+                && source.targets.contains(&target.name)
+                && !states.contains_key(&(target.name.clone(), source.module.clone()))
+        });
+    if !unrecorded {
+        return Ok(());
+    }
+    for (stem, path) in undeclared {
+        if current.contains(&format!("crate::{stem}::commands()")) {
+            providers.push(stem);
+        }
+        files.push(path);
+    }
+    Ok(())
 }
 
 /// The canonical success payload of a commit.

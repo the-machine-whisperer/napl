@@ -78,7 +78,10 @@ depend on which side is ours.
 `--theirs` names theirs. Without it, theirs is inferred: the snapshots
 whose event is not an ancestor of ours' event, other than ours, are the
 candidates, and the candidates no other candidate descends from are the
-tips. Exactly one tip is theirs. No tip means every snapshot the store
+tips. When a git repository encloses the workspace and its index, read as a
+file, tracks store objects, a snapshot held loose that the index does not track
+is named by no ref and by no merged head: a commit that died left it, and it is
+no candidate (a split index is not read). Exactly one tip is theirs. No tip means every snapshot the store
 holds is already part of ours' history, so theirs is ours: the result is
 `up-to-date` with `theirsSource` `inferred`, and nothing is written. Two or
 more tips are exit 31 `theirs-ambiguous` with `candidates` (never empty)
@@ -113,7 +116,9 @@ with the code the real run exits with and prints the same body but for
 hold, sorted), `remove` (always empty, since repair from git's stages is not
 offered) and `written`, which is false for
 `--dry-run` and for an up-to-date result. A writing repair also prints one
-line on stderr naming what to `git add`. The preview writes nothing and
+line on stderr naming what to `git add`, and one that moved HEAD then refreshes
+an existing AGENTS.md state block; a refresh that fails leaves the repair
+standing and adds `agentsBlockRefused` to the result. The preview writes nothing and
 reports the merge snapshot's hash as `head`; `--predict` reports the
 predictor's sites as `conflicts` with `result` `merged` or `conflict`, and
 exits 0.

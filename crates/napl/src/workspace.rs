@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::candidate::{EntryKind, ScannedEntry};
 use crate::error::{error, OutcomeCode, Result};
+use crate::ignore_rules::Ignores;
 use crate::paths::check_canonical_path;
 use crate::source::{parse_source, SourceModule, MAX_SOURCE_BYTES, SOURCE_EXTENSION};
 use napl_store::store_txn_core::{classify_path, InstallStep, PathClass};
@@ -99,9 +100,9 @@ pub fn read_working_text(root: &Path, paths: &[String]) -> BTreeMap<String, Stri
 ///
 /// The walk starts at each glob's literal directory, so a narrow glob never
 /// reads the whole tree. A hidden entry, a link, `node_modules`, a nested
-/// workspace, build-local ephemera, a prompt and a file holding a NUL byte are
-/// never covered: a line range means nothing in the last, and the rest are not
-/// code an author describes.
+/// workspace, build-local ephemera, a path a `.gitignore` file ignores, a prompt
+/// and a file holding a NUL byte are never covered: a line range means nothing in
+/// the last, and the rest are not code an author describes.
 pub fn covered_files(root: &Path, covers: &[String]) -> Result<BTreeMap<String, Vec<u8>>> {
     let mut paths: BTreeSet<String> = BTreeSet::new();
     for glob in covers {
@@ -109,7 +110,10 @@ pub fn covered_files(root: &Path, covers: &[String]) -> Result<BTreeMap<String, 
         if base.split('/').any(|segment| segment.starts_with('.')) {
             continue;
         }
-        walk_covered(root, &base, glob, &mut paths)?;
+        let Some(ignores) = enter_base(root, &base)? else {
+            continue;
+        };
+        walk_covered(root, &base, glob, &ignores, &mut paths)?;
     }
     let mut out: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for path in paths {
@@ -137,7 +141,29 @@ fn literal_base(glob: &str) -> String {
     literal.join("/")
 }
 
-fn walk_covered(root: &Path, dir: &str, glob: &str, out: &mut BTreeSet<String>) -> Result<()> {
+fn enter_base(root: &Path, base: &str) -> Result<Option<Ignores>> {
+    let mut ignores = Ignores::at_root(root)?;
+    let mut dir = String::new();
+    for name in base.split('/').filter(|name| !name.is_empty()) {
+        dir = crate::paths::join_root(&dir, name);
+        if name == "node_modules"
+            || root.join(&dir).join(".napl").is_dir()
+            || ignores.ignored(&dir, true)
+        {
+            return Ok(None);
+        }
+        ignores.enter(root, &dir)?;
+    }
+    Ok(Some(ignores))
+}
+
+fn walk_covered(
+    root: &Path,
+    dir: &str,
+    glob: &str,
+    ignores: &Ignores,
+    out: &mut BTreeSet<String>,
+) -> Result<()> {
     let full = root.join(dir);
     let entries = match std::fs::read_dir(&full) {
         Ok(entries) => entries,
@@ -164,9 +190,14 @@ fn walk_covered(root: &Path, dir: &str, glob: &str, out: &mut BTreeSet<String>) 
             continue;
         }
         let kind = entry.file_type().map_err(|e| io(&entry.path(), &e))?;
+        if ignores.ignored(&path, kind.is_dir()) {
+            continue;
+        }
         if kind.is_dir() {
             if !entry.path().join(".napl").is_dir() {
-                walk_covered(root, &path, glob, out)?;
+                let mut inner = ignores.clone();
+                inner.enter(root, &path)?;
+                walk_covered(root, &path, glob, &inner, out)?;
             }
         } else if kind.is_file()
             && Path::new(&name).extension().and_then(|e| e.to_str()) != Some(SOURCE_EXTENSION)

@@ -682,6 +682,20 @@ fn a_stale_lock_is_stolen_aside_under_the_janitor_lock() {
 }
 
 #[test]
+fn a_dead_janitor_lock_is_reaped_and_no_longer_blocks_stealing_a_stale_lock() {
+    let store = temp_store();
+    put_lock(store.path(), "greeting", THIS_HOST);
+    put_lock(store.path(), JANITOR_LOCK, THIS_HOST);
+
+    let guard =
+        acquire_lock(store.path(), "greeting", THIS_HOST, &dead).expect("the stale lock is stolen");
+
+    assert!(store.path().join("locks/greeting.lock.stolen").exists());
+    assert!(!store.path().join("locks/janitor.lock").exists());
+    release_lock(guard).expect("the release succeeds");
+}
+
+#[test]
 fn a_steal_is_refused_when_the_janitor_lock_cannot_be_taken() {
     let store = temp_store();
     put_lock(store.path(), "greeting", THIS_HOST);

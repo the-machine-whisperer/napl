@@ -26,6 +26,7 @@ pub mod evidence;
 pub mod git;
 pub mod graph;
 pub mod hook;
+pub mod ignore_rules;
 pub mod init;
 pub mod installers;
 pub mod interop;

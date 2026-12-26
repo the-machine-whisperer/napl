@@ -901,3 +901,44 @@ fn a_head_that_moves_after_the_decision_refuses_before_any_file_changes() {
     assert_eq!(out["written"], false);
     assert_eq!(store_state(&ws), before, "no file under .napl/ changes before the HEAD re-check passes");
 }
+
+fn git(ws: &Path, args: &[&str]) {
+    let done = std::process::Command::new("git")
+        .args(args)
+        .current_dir(ws)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .expect("git runs");
+    assert!(
+        done.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&done.stderr)
+    );
+}
+
+#[test]
+fn a_crashed_commits_orphan_snapshot_is_not_a_candidate_for_theirs() {
+    let (_scratch, ws, ours, theirs) = diverged("orphan");
+    git(&ws, &["init", "--quiet"]);
+    git(&ws, &["add", "--force", ".napl/store/objects"]);
+    let event = napl::objects::snapshot_event(&napl::disk::open(&ws), &ours).unwrap();
+    snapshot_for(&ws, "crashed", &[event], &BTreeMap::new());
+    let (code, out) = run(&ws, &["merge", "--repair-head"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["theirs"], theirs.as_str());
+    assert_eq!(out["theirsSource"], "inferred");
+}
+
+#[test]
+fn a_repair_that_moves_head_refreshes_the_agents_block() {
+    let (_scratch, ws, _ours, theirs) = diverged("block");
+    let (code, out) = run(&ws, &["export", "agents-block", "--write"]);
+    assert_eq!(code, 0, "{out}");
+    write(
+        &ws.join("crates/gamma/gamma.napl"),
+        "---\nmodule: gamma\ndeps: []\ntargets: [rust]\n---\n# gamma\n\nCount to three.\n",
+    );
+    let (code, out) = run(&ws, &["merge", "--repair-head", "--theirs", &theirs]);
+    assert_eq!(code, 0, "{out}");
+    assert!(common::read(&ws.join("AGENTS.md")).contains("- gamma"));
+}

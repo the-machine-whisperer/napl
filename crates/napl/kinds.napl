@@ -61,9 +61,18 @@ anchored module declares at least one covers glob. Any module may declare
 A glob is a workspace-relative path separated by `/`, where `**` alone between
 slashes spans any number of directories, `*` any run inside one segment and `?`
 one character. A covered file is a text file a glob matches. A hidden file or
-directory, a link, `node_modules`, a nested workspace, a build-local path, a
-`.napl` prompt and a file holding a NUL byte are never covered. An ignore file is
-not read, so a generated directory inside a cover is covered; narrow the glob.
+directory (so `.git` and `.napl` always), a link, `node_modules`, a nested
+workspace, a build-local path, a `.napl` prompt, a file holding a NUL byte and a
+path a `.gitignore` file ignores are never covered, also when a glob names the
+skipped directory itself.
+
+`src/ignore_rules.rs` reads the `.gitignore` files as files and runs no git
+process: the ones from the enclosing repository down to the workspace root and
+the ones inside it, with git's pattern syntax, the last matching pattern winning,
+a deeper file over a shallower one, and nothing re-included inside an ignored
+directory. When the outer files ignore the workspace itself they are not applied.
+Git's index is not consulted, so a tracked file that a pattern ignores is not
+covered; `.git/info/exclude` and the user's global excludes are not read.
 
 ## Sentences and claims
 

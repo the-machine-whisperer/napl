@@ -447,6 +447,20 @@ fn working_tree_projection(
         }
     }
     files.extend(working.into_keys());
+    let mut planned = states.clone();
+    planned.insert((target.name.clone(), module.to_string()), String::new());
+    crate::transaction::keep_unrecorded(
+        workspace,
+        target,
+        root,
+        &planned,
+        &crate::transaction::Leaver {
+            module: "",
+            files: &[],
+        },
+        &mut files,
+        &mut providers,
+    )?;
     Ok(crate::target::derive_lib_projection(
         target, root, &files, &providers,
     ))
@@ -1367,8 +1381,20 @@ fn committed_projections(store: &Store, target: &str) -> Result<BTreeMap<String,
         if projection_owned_paths(&definition, &root).is_empty() {
             continue;
         }
-        let (files, providers) =
+        let (mut files, mut providers) =
             crate::transaction::crate_module_facts(store, &definition, &states, &root)?;
+        crate::transaction::keep_unrecorded(
+            &store.workspace,
+            &definition,
+            &root,
+            &states,
+            &crate::transaction::Leaver {
+                module: "",
+                files: &[],
+            },
+            &mut files,
+            &mut providers,
+        )?;
         let (path, bytes) =
             crate::target::derive_lib_projection(&definition, &root, &files, &providers);
         out.insert(path, bytes);

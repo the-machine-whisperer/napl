@@ -292,9 +292,86 @@ fn snapshot_of_event(index: &BTreeMap<String, String>, event: &str) -> Option<St
         .map(|(snapshot, _)| snapshot.clone())
 }
 
+/// The loose object names under this workspace's store that git's index holds,
+/// read from the index file. `None` when there is no repository, the index is
+/// split or unreadable, or it tracks no store object, so nothing can be said.
+fn git_indexed_objects(workspace: &Path) -> Option<BTreeSet<String>> {
+    let full = std::fs::canonicalize(workspace).ok()?;
+    let within = full
+        .strip_prefix(crate::git::enclosing_repository(&full)?)
+        .ok()?
+        .to_str()?
+        .to_string();
+    let prefix = crate::paths::join_root(&within, OBJECTS_PREFIX.trim_end_matches('/')) + "/";
+    let index = std::fs::read(crate::git::git_dir(&full)?.join("index")).ok()?;
+    let config = crate::git::common_git_dir(&full)?.join("config");
+    let sha256 = std::fs::read_to_string(config)
+        .is_ok_and(|text| text.to_ascii_lowercase().contains("objectformat = sha256"));
+    let tracked: BTreeSet<String> = index_paths(&index, if sha256 { 32 } else { 20 })?
+        .iter()
+        .filter_map(|path| std::str::from_utf8(path).ok()?.strip_prefix(&prefix))
+        .map(|rest| rest.replace('/', ""))
+        .collect();
+    (!tracked.is_empty()).then_some(tracked)
+}
+
+/// The entry paths of a git index, versions 2 to 4.
+fn index_paths(bytes: &[u8], hash_len: usize) -> Option<Vec<Vec<u8>>> {
+    let word = |at: usize| {
+        let four: [u8; 4] = bytes.get(at..at + 4)?.try_into().ok()?;
+        usize::try_from(u32::from_be_bytes(four)).ok()
+    };
+    let version = word(4)?;
+    if bytes.get(..4)? != b"DIRC" || !(2..=4).contains(&version) {
+        return None;
+    }
+    let mut at = 12;
+    let mut path: Vec<u8> = Vec::new();
+    let mut paths = Vec::new();
+    for _ in 0..word(8)? {
+        let start = at;
+        at += 40 + hash_len;
+        let extended = version >= 3 && bytes.get(at)? & 0x40 != 0;
+        at += if extended { 4 } else { 2 };
+        if version == 4 {
+            let mut byte = *bytes.get(at)?;
+            let mut strip = usize::from(byte & 0x7f);
+            at += 1;
+            while byte & 0x80 != 0 {
+                byte = *bytes.get(at)?;
+                strip = ((strip + 1) << 7) | usize::from(byte & 0x7f);
+                at += 1;
+            }
+            path.truncate(path.len().checked_sub(strip)?);
+        } else {
+            path.clear();
+        }
+        let end = at + bytes.get(at..)?.iter().position(|byte| *byte == 0)?;
+        path.extend_from_slice(&bytes[at..end]);
+        at = if version == 4 {
+            end + 1
+        } else {
+            start + ((end - start) / 8 + 1) * 8
+        };
+        paths.push(path.clone());
+    }
+    while at + 8 + hash_len <= bytes.len() {
+        if &bytes[at..at + 4] == b"link" {
+            return None;
+        }
+        at += 8 + word(at + 4)?;
+    }
+    Some(paths)
+}
+
 /// The one snapshot tip that is not an ancestor of ours, or `None` when every
 /// snapshot in the store is already part of ours' history.
+///
+/// In a repository that tracks the store, a loose snapshot git's index does not
+/// hold came from neither the checked-out ref nor the merged head: a commit that
+/// died left it, and it is no candidate.
 fn infer_theirs(
+    workspace: &Path,
     source: &dyn ObjectSource,
     ours: &SnapshotView,
     ours_name: &str,
@@ -302,9 +379,24 @@ fn infer_theirs(
     let index = snapshot_index(source).map_err(from_error)?;
     let mut ancestry = Ancestry::new(source);
     let ours_anc = ancestors(&ours.event, &mut |event: &str| ancestry.parents(event));
+    let tracked = git_indexed_objects(workspace);
+    let orphaned = |snapshot: &str| {
+        tracked.as_ref().is_some_and(|tracked| {
+            !tracked.contains(snapshot)
+                && snapshot.split_at_checked(2).is_some_and(|(head, tail)| {
+                    workspace
+                        .join(OBJECTS_PREFIX)
+                        .join(head)
+                        .join(tail)
+                        .is_file()
+                })
+        })
+    };
     let candidates: BTreeMap<String, String> = index
         .into_iter()
-        .filter(|(snapshot, event)| snapshot != ours_name && !ours_anc.contains(event))
+        .filter(|(snapshot, event)| {
+            snapshot != ours_name && !ours_anc.contains(event) && !orphaned(snapshot)
+        })
         .collect();
     let mut covered: BTreeSet<String> = BTreeSet::new();
     for event in candidates.values() {
@@ -819,7 +911,7 @@ fn repair_head(workspace: &Path, request: &Request) -> Step<Value> {
     let (theirs, theirs_source) = match &request.theirs {
         Some(theirs) => (theirs.clone(), "flag"),
         None => (
-            infer_theirs(&store, &ours_view, &ours)?.unwrap_or_else(|| ours.clone()),
+            infer_theirs(workspace, &store, &ours_view, &ours)?.unwrap_or_else(|| ours.clone()),
             "inferred",
         ),
     };
@@ -857,7 +949,7 @@ fn repair_head(workspace: &Path, request: &Request) -> Step<Value> {
             stage.join(" ")
         );
     }
-    Ok(result_json(
+    let mut body = result_json(
         "repair-head",
         &sides,
         theirs_source,
@@ -866,5 +958,9 @@ fn repair_head(workspace: &Path, request: &Request) -> Step<Value> {
         &parents,
         &stage,
         write && moves_store,
-    ))
+    );
+    if write && moves_store {
+        crate::interop::agents_block::refresh_after_landing(workspace, &mut body);
+    }
+    Ok(body)
 }
