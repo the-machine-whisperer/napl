@@ -82,6 +82,8 @@ The hook rig runs `<command> <harness> <event>` once per replayed event, with th
 
 `--reference-stub` swaps the command for the in-rig stub, `napl-bench hook stub <harness> <event>`. The stub reads standard input to its end, appends `{"harness","event","bytes"}` to the file named by `NAPL_BENCH_HOOK_LOG` (or to `stub.log` under `NAPL_BENCH_DATA_DIR`), and exits 0. A run against the stub measures the rig and a trivial fail-open hook, not napl's hook, so a `pass` carries `metrics.sut_kind` equal to `reference-stub` and a `reason` that begins `reference-stub:`. Only a run with `--hook-cmd` decides a hook budget.
 
+The rig's scratch is `napl-bench-hook` under the system temporary directory unless `--scratch` names another one. A scratch inside a napl workspace is `cannot-decide` with an `infra` reason, because the hook under test would read that workspace.
+
 ## The validator
 
 ```sh

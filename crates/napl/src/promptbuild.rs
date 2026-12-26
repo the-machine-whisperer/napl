@@ -228,11 +228,11 @@ fn materialize(
             )
         })?
     } else if r.is_prompt {
-        prompt_bytes(store, head, module).ok_or_else(|| {
-            format!("cannot resolve prompt ref {:?} at its snapshot", r.path)
-        })?
+        prompt_bytes(store, head, module)
+            .ok_or_else(|| format!("cannot resolve prompt ref {:?} at its snapshot", r.path))?
     } else {
         file_bytes(store, head, &r.path)
+            .or_else(|| crate::kinds::covered_bytes(workspace, store, head, &r.path))
             .ok_or_else(|| format!("cannot resolve file ref {:?} at its snapshot", r.path))?
     };
     let text = String::from_utf8_lossy(&bytes);
@@ -261,7 +261,7 @@ fn working_tree_bytes(r: &Ref, sources: &[SourceModule], workspace: &Path) -> Op
 fn prompt_bytes(store: &Store, head: &str, module: Option<&str>) -> Option<Vec<u8>> {
     let module = module?;
     let states = snapshot_states(store, head).ok()?;
-    let state_hash = states.get(&("rust".to_string(), module.to_string()))?;
+    let state_hash = crate::kinds::state_of_any_kind(&states, "rust", module)?;
     let state = read_module_state(store, state_hash).ok()?;
     let attribution = state.attribution.as_ref()?;
     if !has_object(store, &attribution.prompt_hash) {
@@ -320,7 +320,9 @@ fn header(r: &Ref, module: Option<&str>, stale: bool) -> String {
 /// Render a value as a canonical JSON code block inside a fence sized one longer
 /// than the longest backtick run in the content, immune to backticks in values.
 fn fenced_json(value: &Value) -> String {
-    let body = String::from_utf8_lossy(&canonical_bytes(value)).trim_end().to_string();
+    let body = String::from_utf8_lossy(&canonical_bytes(value))
+        .trim_end()
+        .to_string();
     let mut longest = 0usize;
     let mut run = 0usize;
     for ch in body.chars() {
@@ -365,7 +367,10 @@ fn law_closure(store: &Store, head: &str, touched: &[String]) -> Result<String> 
             record.entries.iter().filter(|e| e.is_law()).collect();
         laws.sort_by_key(|e| (e.prompt_start, e.prompt_end));
         for law in laws {
-            out.push_str(&format!("### law {module}:{}-{}\n", law.prompt_start, law.prompt_end));
+            out.push_str(&format!(
+                "### law {module}:{}-{}\n",
+                law.prompt_start, law.prompt_end
+            ));
             if !law.note.is_empty() {
                 out.push_str(&law.note);
                 out.push('\n');
@@ -383,7 +388,7 @@ fn law_closure(store: &Store, head: &str, touched: &[String]) -> Result<String> 
 
 fn committed_attribution(store: &Store, head: &str, module: &str) -> Result<Option<Attribution>> {
     let states = snapshot_states(store, head)?;
-    let Some(state_hash) = states.get(&("rust".to_string(), module.to_string())) else {
+    let Some(state_hash) = crate::kinds::state_of_any_kind(&states, "rust", module) else {
         return Ok(None);
     };
     let state = read_module_state(store, state_hash)?;
@@ -406,7 +411,7 @@ fn module_stale(
     sources: &[crate::source::SourceModule],
 ) -> Result<bool> {
     let states = snapshot_states(store, head)?;
-    let Some(state_hash) = states.get(&("rust".to_string(), module.to_string())) else {
+    let Some(state_hash) = crate::kinds::state_of_any_kind(&states, "rust", module) else {
         return Ok(false);
     };
     let state = read_module_state(store, state_hash)?;
@@ -430,8 +435,8 @@ fn parse_refs(stdin: &str, working_tree_flag: bool) -> std::result::Result<Vec<R
         if line.trim().is_empty() {
             continue;
         }
-        let value: Value = serde_json::from_str(line)
-            .map_err(|_| format!("stdin line {number} is not JSON"))?;
+        let value: Value =
+            serde_json::from_str(line).map_err(|_| format!("stdin line {number} is not JSON"))?;
         let object = value
             .as_object()
             .ok_or_else(|| format!("stdin line {number} is not an object"))?;
@@ -468,8 +473,14 @@ fn parse_refs(stdin: &str, working_tree_flag: bool) -> std::result::Result<Vec<R
             }
         };
         let (start, end) = parse_lines(object.get("lines"), number)?;
-        let module = object.get("module").and_then(Value::as_str).map(str::to_string);
-        let note = object.get("note").and_then(Value::as_str).map(str::to_string);
+        let module = object
+            .get("module")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let note = object
+            .get("note")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         let cases = object
             .get("cases")
             .and_then(Value::as_array)
@@ -505,12 +516,14 @@ fn parse_lines(lines: Option<&Value>, number: usize) -> std::result::Result<(u32
         .as_u64()
         .ok_or_else(|| format!("stdin line {number} lines end is not an integer"))?;
     if start == 0 || start > end {
-        return Err(format!("stdin line {number} lines range is zero or reversed"));
+        return Err(format!(
+            "stdin line {number} lines range is zero or reversed"
+        ));
     }
     let start = u32::try_from(start)
         .map_err(|_| format!("stdin line {number} lines start is out of range"))?;
-    let end = u32::try_from(end)
-        .map_err(|_| format!("stdin line {number} lines end is out of range"))?;
+    let end =
+        u32::try_from(end).map_err(|_| format!("stdin line {number} lines end is out of range"))?;
     Ok((start, end))
 }
 

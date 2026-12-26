@@ -1,0 +1,236 @@
+---
+module: proposals
+deps: [napl, mcp]
+targets: [rust]
+---
+# proposals: the life of an amendment from draft to landed
+
+This module owns four files of the napl crate: `src/proposals.rs`, the
+draft area, the committed records and the `napl proposal` verbs;
+`src/landing.rs`, what approval writes and what a commit lands;
+`src/principal.rs`, who a decision is recorded as; and
+`src/amend/rebase.rs`, the rebase of an amendment onto a module that
+moved. It decides nothing about who may approve: the policy judgement is
+the one `src/review/` exposes.
+
+Use the public API of the napl module, of `mcp`'s amendment engine and of
+the napl-store crate: `store_merge::merge_modules` for the three-way
+merge, the object envelope, the store's locks and its crash-safe file
+replacement, `event_store::links` for prompt events and the local data
+directory, and `kinds` for module kinds. Do not reimplement their types
+or logic.
+
+## Registration
+
+The registry projection `src/lib.rs` declares `landing`, `principal` and
+`proposals` and extends the registry from the command tables of
+`principal`, which holds `config`, and `proposals`, which holds
+`proposal`.
+
+## Where a proposal lives
+
+A draft is private to one machine. It is one canonical JSON file,
+`proposals/<id>.json`, under the workspace's local data directory, mode
+0600, holding the fields the amendment engine produced plus `baseText`,
+the module text the ops were written against, and `snapshot`, the store
+head at that moment. Nothing drafts into the repository. How a draft
+ended (`landed`, `rejected` or `superseded`, with a reason) is a file of
+the same name under `proposal-status/`, and it counts only for the exact
+content it was written about. A rejection and an edit leave their
+decision under `decisions/` in the same directory.
+
+Two acts move a proposal into the store: a person or the policy approves
+it, or `napl proposal share` publishes it. Both write the base and result
+prompts as blobs and one `proposal` object `{v, id, base, basePrompt,
+resultPrompt, module, modulePath, ops, attribution, disposition,
+promptRefs, rationale, resolves}`, where `base` is the store head the
+draft was written on or null. The rationale is null when the policy's
+`excerpts` was `none` at drafting. A draft of an `anchored` module also
+records, for every claimed file, its content hash and the fingerprint of
+every line, which stay in the local draft, and the object carries a
+`claimFiles` member, the content hash of each file a claim names lines of,
+and no fingerprint. Every writer of the objects and ref files above holds
+the publication lock the napl module describes. The ref file
+`.napl/store/proposals/<id>` holds the proposal object's name on its first
+line and one approving `decision` object's name on each further line.
+Where a ref file exists it outranks the local draft, so a teammate or a
+CI run that has only the committed files reads the same state.
+
+A prompt reference is `{id, hmac, harness, session, turn?, parent?}`.
+Both `hmac` and `session` are HMAC-SHA256 under the workspace secret,
+which never leaves the local data directory, so nobody can confirm a
+guessed prompt from a commit. The text of a prompt is never written to a
+draft, an object or a ref. A prompt event this machine cannot look up is
+referenced by its id alone.
+
+`napl gc`, and the repack that follows every commit, keep every object a
+ref file, a provenance file or the policy record names, and `napl fsck`
+reports one that is missing as `missing-object` from that file.
+
+## States
+
+A proposal is in one of six states, derived on every read.
+
+- `proposed`: it waits for approvals.
+- `approved-unrealized`: the policy is satisfied and the prose waits for
+  its code.
+- `landed`: a transition carries it.
+- `rejected`: a person said no.
+- `superseded`: it was withdrawn, resolved by a later approved proposal
+  that names it in `resolves`, or approved when the committed module
+  already said the same.
+- `conflict`: the module and the proposal changed the same text.
+
+An approval binds to the name of the proposal object, that is to its
+content and not to the base it was written on.
+
+## Rebase
+
+When the module text is no longer the text a proposal was drafted
+against, the two are merged by the store's three-way merge at atom and
+sentence level, with the draft's base as the base, the working-tree
+prompt as one side and the draft's result as the other. Paragraphs both
+sides add at one place stay separate paragraphs, ordered by content.
+
+- When the module already holds every sentence the proposal adds and none
+  it removes, the rebase is the module as it stands.
+- When the merge is clean and still adds and removes exactly the
+  sentences the approver saw, the approval stands.
+- When the merge is clean but alters such a sentence, the proposal is
+  `proposed` again. Approving it then adopts the merged text as its new
+  content, and the earlier approvals do not carry over.
+- When both sides changed one sentence, one atom or one frontmatter
+  scalar, when a section's anchor would move, or when the merged prompt
+  would not parse, the proposal is `conflict`. Each overlap is reported as
+  `{level, base, current, proposed}` with the texts themselves.
+
+## What approval does
+
+Approval of a `generated` module writes the rebased prose to the module's
+prompt file through a temporary file and a rename, and leaves the store's
+head where it was, so the module reads `source-changed`. Several approved
+proposals on one module compose into one text that does not depend on the
+order they were approved in: starting from the committed prompt, or from
+the base one of them was drafted on, each is rebased in turn, a proposal
+drafted on top of another after it, and ties by id.
+
+Approval of an `anchored` or `spec` module lands at once through
+`kinds::land`, which receives the rebased prompt and the proposal's
+claims, each restated as one claim per sentence of that text it names,
+found by its section and its words because a sentence's hash covers the
+whitespace after it. A claim names no other sentence that shares a line.
+A claim whose sentence is gone is dropped.
+
+Claims are written against the files as they stood at drafting, so a
+landing first moves each to the file as it stands: a file whose hash is
+unchanged keeps its lines, and a changed or renamed one is followed through
+the line fingerprints by the transport rule `reanchor` implements. A
+proposal with no local fingerprints, shared from another machine, lands only
+where every file it names lines of still hashes as `claimFiles` says. A
+claim that cannot be moved, or that the landing refuses, returns the
+proposal to `proposed` with a refusal that names it: the approval's ref is
+removed, the reason is the proposal's `reason`, and nothing lands on other
+lines. It is never left `approved-unrealized`.
+
+Every approval and every commit, of any kind, then refreshes the AGENTS.md
+state block through `interop`. A refresh that fails leaves the landing as
+it is and puts `agentsBlockRefused` with the reason in the payload.
+
+Under `mode: auto` a new draft is approved by the policy itself, with a
+decision whose surface is `auto-policy`, when it is `proposed`, was not
+altered by a rebase and passes every `autoGuards` check. Otherwise it
+waits for a person. A failure to land by policy never loses the draft.
+
+::: test
+name: claims follow their lines through edits made between propose and approval
+given: { module: anchored, claimed_file: lines_inserted_above, then: [approve] }
+expect: { landed: true, claims_on_moved_lines: true }
+:::
+
+::: test
+name: a claim that no longer anchors returns the proposal to proposed and names it
+given: { module: anchored, claimed_file: rewritten, then: [approve] }
+expect: { state: proposed, reason_names: claim, prompt_unchanged: true, ref_removed: true }
+:::
+
+::: test
+name: a shared claim lands elsewhere only on the bytes it was read from
+given: { shared: anchored_proposal, teammate_file: [unchanged, edited] }
+expect: { unchanged: landed, edited: refused }
+:::
+
+::: test
+name: every wave 2 writer waits for a publication in flight
+given: { publication_lock: held, writers: [proposal_share, approval, anchored_commit, policy_decision, remove] }
+expect: { each_waits: true, fsck_findings: 0 }
+:::
+
+## What a commit lands
+
+Before a commit writes anything it reads the approved proposals on the
+module. The staged prompt must be exactly the composition of the approved
+proposals it holds. All of those land together as the one transition. A
+staged prompt that is anything else is refused as `proposal-mismatch`
+with exit 20, a payload that names the approved proposals, and no blob,
+no provenance and no head movement. A commit that leaves the prompt as
+committed passes when every approved proposal on the module is in
+conflict. The same check guards the docs-only record. A module with no
+approved proposal commits as the napl module describes, and a capture
+verb neither lands nor refuses one.
+
+The receipt's reported block and the commit's payload list `proposals`,
+each `{id, object, module, decisions, promptRefs, resultHash}`; the
+payload adds `state` and `transition`. After the head moves, the commit
+writes one `provenance` object `{v, transition, principal: {local},
+agent: {harness}, promptRefs, proposals, decisions}`, names it in
+`.napl/store/provenance/<transition>`, one name per line because two
+people may produce the same transition, records each proposal as `landed`
+and removes its ref file. When that fails the transition stands, the
+proposals stay `approved-unrealized` and the payload carries
+`provenanceRefused` with the reason.
+
+`napl status` lists the open proposals as `proposals`, each `{id, module,
+state, shared}`, and omits the member when there is none. A bare commit
+lists them as `pendingProposals`, with their ref files. When the policy
+file cannot be read the two carry `proposalsRefused` and
+`pendingProposalsRefused` instead.
+
+## napl proposal
+
+- `napl proposal list` prints `{v, outcome, proposals}`, each entry `{id,
+  module, state, summary, promptEventIds, shared, reason}`.
+- `napl proposal show <id>` adds the ops, the attribution, the prompt
+  references, the decisions, the sentences removed and added against the
+  module as it stands, and the conflicts.
+- `napl proposal share <id>` publishes an open proposal without deciding
+  it and names the ref file to commit.
+- `napl proposal withdraw <id>` supersedes an open proposal and removes
+  its ref file. It leaves the module's prompt file alone and says in
+  `proseInWorkingTree` whether approved prose is still there.
+
+An unknown id is `reference-unresolvable`, exit 28. Sharing or
+withdrawing a proposal that is not open is `invalid-candidate`, exit 20.
+
+## napl config principal
+
+`napl config principal <id>` records who this machine's decisions are
+made as, in `config.json` under the workspace's local data directory. The
+id is 1 to 128 letters, digits, dots, underscores, at signs and hyphens,
+the characters a policy's `principal:` entry takes. `napl config
+principal` prints `{v, outcome, principal, source}`.
+
+Without a configured id the principal is git's `user.email`, or
+`user.name` when there is no email, read from the system file, the global
+files and the repository's file in git's order, the last one winning. No
+git process runs. `include.path` and `includeIf` with `gitdir:` or
+`gitdir/i:` are followed ten levels deep. Any other condition, and a
+`gitdir` pattern with brackets or backslashes, makes the principal
+`unresolved`, as does having no identity at all. The identity is
+unverified: it says who the machine claims to be.
+
+## Limits
+
+Drafts are kept until their workspace's data directory is removed; this
+module reads no clock to age them. The rationale is written to the store
+as drafted, without the redaction engine. An approval on a module whose
+prompt file is gone reads `conflict`.

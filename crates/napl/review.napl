@@ -1,6 +1,6 @@
 ---
 module: review
-deps: [napl, mcp]
+deps: [napl, mcp, proposals]
 targets: [rust]
 ---
 # review: the review surface and policy reader
@@ -8,25 +8,23 @@ targets: [rust]
 This module owns the directory `src/review/`, the local half of C-05:
 `napl review`, which a person uses to decide open proposals and policy
 changes, `napl spec-sync`, which checks a branch against the policy of
-its base commit, and `napl precommit`, which refuses a commit that
-changes the policy file without a decision. The approval forgery suite
-V-34 runs twelve channels against it and reports which of them the
-raised bars close. It is not the frozen I-07 or I-10 interface. It moves
-nothing in the store: an approval that satisfies the policy writes the
-proposal's approved prose into its module's prompt, and `napl commit`
-lands it (ADR-19, the landing described in the napl module).
+its base commit, `napl precommit`, which refuses a commit that would go
+past a gate, and `napl postcommit`, which records that one did. It is not
+the frozen I-07 or I-10 interface. What an approval writes and how a
+proposal lands belong to the proposals module.
 
-Use the public API of the napl module and of the napl-store crate: the
-workspace discovery and the `--workspace` resolution, the command table
-types, the canonical JSON writer, the contract version, `hash::content_hash`
-and the draft area of `mcp`. Do not reimplement their types or
-logic.
+Use the public API of the napl module, of the napl-store crate and of the
+proposals module: the workspace discovery and the `--workspace`
+resolution, the command table types, the canonical JSON writer, the
+contract version, `hash::content_hash`, the amendment engine of `mcp`,
+the event store's clock and links, and the proposal records, states and
+landing. Do not reimplement their types or logic.
 
 ## Registration
 
 The registry projection `src/lib.rs` declares `review` and extends the
-registry from its command table, which holds `precommit`, `review` and
-`spec-sync`.
+registry from its command table, which holds `postcommit`, `precommit`,
+`review` and `spec-sync`.
 
 ## The policy file
 
@@ -97,44 +95,69 @@ they cannot close.
 
 `napl review [--workspace <path>]` resolves the workspace, runs the
 presence checks, reads the working-tree policy (advisory, I-10 section
-2) and lists what is open, in order: each drafted proposal under
-`.napl/drafts/proposals` that has no decision, sorted by file name,
-then the policy file when its hash has no decision. It prompts on
-standard error for each, `approve (y), reject (n) or skip (s)?`, and
-reads one line from standard input: `y` or `yes` approves, `n` or `no`
-rejects, anything else skips, and the end of input skips the rest. It
-prints one canonical JSON object on standard output and exits 0: the
-outcome `reviewed` or `nothing-to-review`, the count of open items,
-the decisions written (each with its id, subject, outcome and whether
-the policy is now satisfied) and the skipped subjects, plus the policy
-read.
+2) and goes through what is open, in order: each proposal that is in
+`conflict`, or is `proposed` and lacks this principal's approval, sorted
+by id, then the policy file when its content is not the content last
+approved. Each proposal is read again when its turn comes, because the
+approval before it may have moved the module.
 
-A decision entry for a
-proposal whose approval now satisfies the policy also carries either
-`realized`, the prompt path the approved prose was written to (the
-file is replaced only when it still has the bytes the proposal was
-drafted against, or already holds the prose), or `unrealized`, the
-reason the prose was not written.
+For a proposal it writes to standard error the module, the rationale, the
+text of each linked prompt this machine still holds, the overlaps of a
+conflict and the sentences the proposal removes and adds against the
+module as it stands. For the policy it writes the new text, or that the
+file was deleted. Control characters and characters that reorder text are
+replaced or dropped first, so nothing an agent wrote drives the terminal.
+
+It then asks `approve (y), reject (n), edit (e) or skip (s)?` and reads
+one line from standard input: `y` or `yes` approves, `n` or `no` rejects,
+`e` or `edit` edits, anything else skips, and the end of input skips the
+rest. A policy item offers no edit. A proposal in conflict cannot be
+approved and is asked about again. An edit asks for a replacement for each
+sentence the ops carry, an empty line keeping it, sends the changed ops
+through the amendment engine against the same base, and shows the result
+for a decision. A refused edit says why and changes nothing.
+
+It prints one canonical JSON object on standard output and exits 0: the
+outcome `reviewed` or `nothing-to-review`, the count of open items, the
+decisions written (each with the decision's name, the proposal id, its
+subject, outcome and whether the policy is now satisfied), the skipped
+subjects and the policy read. An entry whose approval satisfied the policy
+also carries `realized`, the prompt path that now holds the prose,
+`landed`, the transition of an anchored or spec module, `superseded`, or
+`unrealized` with the reason nothing was written.
 
 An item is satisfied when at least `review.minApprovals` distinct
 principals hold an `approved` decision on it with a surface other than
 `auto-policy`, each matching an `approvers` entry: `author` matches any
 local principal, `principal:<id>` matches that principal, and a `role:`
-entry matches none because roles resolve only in hosted mode. The local
-principal is `local-uid-<real user id>`. A policy that does not parse
+entry matches none because roles resolve only in hosted mode. A proposal
+is also satisfied by an `auto-policy` decision while the policy in force
+says `mode: auto` and its guards still pass. A policy that does not parse
 stops the review with its failure and writes nothing.
 
 ## Decisions
 
-A decision is the I-07 object without its time fields: `{v: 1, subject:
-{kind, id}, outcome, principal, surface}`, with subject kind `proposal`
-or `policy`, the proposal id or the policy file's SHA-256 as the
-subject id, outcome `approved` or `rejected` and surface `tty`. It is
-written as canonical JSON to `.napl/decisions/<id>.json`
-through a temporary file and a rename, where the id is `d-` and the
-first 16 hex digits of the SHA-256 of the canonical text, so writing the
-same decision twice is one file. The object omits `at` and
-`durationMs`: the crate reads no clock.
+A decision is the I-07 object `{v: 1, subject: {kind, id}, outcome,
+principal, surface, at, durationMs?}`. The subject is the name of the
+proposal object, or, for the policy, the SHA-256 of the policy file's
+text or `absent` when the file was deleted. The outcome is `approved`,
+`rejected` or `edited`, the surface `tty` or `auto-policy`. `at` is the
+wall clock and `durationMs` runs from the moment the item was shown; both
+come from the event store's clock, are recorded and never read back to
+decide anything. An approval is a `decision` object in the store; a
+rejection or an edit stays on this machine.
+
+## The policy in force
+
+The record `.napl/store/policy` holds, on its first line, the blob of the
+policy text last approved, or `absent` when the defaults are in force, and
+then the names of the decisions on it and on a change still waiting. A
+change, the deletion of the file included, is judged by the policy it
+replaces: `minApprovals` and `approvers` come from the text on the first
+line, never from the new file. When enough approvals are recorded the new
+text takes the first line. Writing the record and the objects it names holds
+the publication lock the napl module describes. `mode: auto` lands nothing until the file that
+says it is the one in force.
 
 ## napl spec-sync
 
@@ -149,12 +172,14 @@ A relative file is resolved from the current directory.
 
 The head policy, the working tree's `.napl/policy.json`, is never
 evaluated. It is compared byte for byte with the base input to set
-`headPolicyChanged`. When it changed and no approved decision with a
-surface other than `auto-policy` exists for the head file's hash, the
-finding `policy-changed-undecided` fails the check. Each drafted
-proposal without a decision is `proposed` and each with an approved
-decision is `approvedUnrealized`; a state with proposals gives the
-finding `pending-proposals` at the level the base policy sets in
+`headPolicyChanged`; a file the base has and the head lacks is a change.
+When it changed and the decisions recorded for the head's content do not
+satisfy the base policy's `minApprovals` and `approvers`, the finding
+`policy-changed-undecided` fails the check. Of the proposals only those
+with a ref file count, since a private draft never reaches CI: one the
+base policy finds approved is `approvedUnrealized`, any other is
+`proposed`, and a state with proposals gives the finding
+`pending-proposals` at the level the base policy sets in
 `ci.pendingProposals`. The output is `{v, outcome, policy, findings,
 notEvaluated}`, with outcome `success` or `findings`. A failing level
 exits 1, and a warning keeps the outcome `success` and exit 0.
@@ -164,20 +189,39 @@ this command does not compute.
 ## napl precommit
 
 `napl precommit [--workspace <path>]` reads the staged path list on
-standard input, one path per line, and passes unless the list names
-`.napl/policy.json`. For that path it reads the working-tree policy,
-stops with its failure when it does not parse, and otherwise refuses
-with outcome `policy-changed-undecided` and exit 1 unless an approved
-decision exists for the file's hash. It prints `{v, outcome: success,
-checked}` when it passes.
+standard input, one repository-relative path per line, deletions
+included, and runs three gates in order. The first that refuses prints its
+body and exits 1. A policy that does not parse stops it with that failure.
+
+- `policy-changed-undecided`: the list names `.napl/policy.json` and the
+  file as it stands, or its absence, is not the policy in force.
+- `prompts-undispositioned`: `commitGate` is `undispositioned` and a
+  prompt event of this workspace has no disposition. The body names the
+  event ids and never their text.
+- `store-objects-unstaged`: the list names a napl record outside
+  `.napl/store/objects/`, and an object reachable from the store's head or
+  from a proposal, provenance or policy record is held only by files that
+  are neither in the list nor tracked by git, or a provenance file is
+  itself neither. The body names up to twenty of those files under
+  `missing`. What git tracks is read from its index file, versions 2 to 4;
+  an index that cannot be read passes this gate.
+
+It prints `{v, outcome: success, checked}` when all three pass.
+
+## napl postcommit
+
+`napl postcommit [--workspace <path>]` reads the committed path list on
+standard input and runs the same gates. When one refuses, the commit went
+past it, so it records a `gate-bypassed` capture gap naming the gate and
+prints `{v, outcome: gate-bypassed, gate, detail, checked}`. It always
+exits 0 once the list is read, because the commit exists.
 
 ## Limits
 
-There is no `napl postcommit`, so a commit made with `--no-verify` is not
-recorded afterwards. `napl review` does not commit an approved proposal,
-does not read the hosted copy of the policy and does not resolve roles. It
-reads the process environment and the parent chain
-from `/proc`, so on a platform without it every review refuses with
-`presence-unverifiable`. Its decisions live in the working tree, so a
-process that can write files can write one, which is the documented
+`napl review` does not commit an approved proposal, does not read the
+hosted copy of the policy and does not resolve roles. It reads the process
+environment and the parent chain from `/proc`, so on a platform without it
+every review refuses with `presence-unverifiable`. The gates judge the
+working tree, not the staged bytes. The records live in the working tree,
+so a process that can write files can write one, which is the documented
 residual of K-09 under `approvers: ["author"]`.

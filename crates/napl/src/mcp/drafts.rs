@@ -1,65 +1,46 @@
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::Value;
 
-use super::tools::DRAFT_DIR;
 use crate::amend::Refusal;
-use crate::canon::canonical_bytes;
+use crate::error::CompilerError;
+use crate::{landing, proposals};
+use napl_store::hash::content_hash;
 
-fn draft_root(workspace: &Path) -> PathBuf {
-    workspace.join(DRAFT_DIR)
-}
-
-fn proposals_dir(workspace: &Path) -> PathBuf {
-    draft_root(workspace).join("proposals")
-}
-
-fn io_refusal(path: &Path, err: &std::io::Error) -> Refusal {
+fn refusal(err: &CompilerError) -> Refusal {
     Refusal::new(
         "io-error",
         "drafts",
-        format!("the local draft area at {} is not writable: {err}", path.display()),
+        format!("the local draft area is not writable: {}", err.detail),
     )
 }
 
-pub fn write_proposal(workspace: &Path, id: &str, proposal: &Value) -> Result<(), Refusal> {
-    let dir = proposals_dir(workspace);
-    std::fs::create_dir_all(&dir).map_err(|err| io_refusal(&dir, &err))?;
-    let target = dir.join(format!("{id}.json"));
-    let staging = dir.join(format!("{id}.json.tmp"));
-    std::fs::write(&staging, canonical_bytes(proposal)).map_err(|err| io_refusal(&staging, &err))?;
-    std::fs::rename(&staging, &target).map_err(|err| io_refusal(&target, &err))
-}
+pub type Landing = Result<Option<Value>, String>;
 
-pub fn append_disposition(workspace: &Path, record: &Value) -> Result<(), Refusal> {
-    let dir = draft_root(workspace);
-    std::fs::create_dir_all(&dir).map_err(|err| io_refusal(&dir, &err))?;
-    let log = dir.join("dispositions.jsonl");
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log)
-        .and_then(|mut file| file.write_all(&canonical_bytes(record)))
-        .map_err(|err| io_refusal(&log, &err))
+pub fn write_proposal(workspace: &Path, id: &str, proposal: &Value) -> Result<Landing, Refusal> {
+    let path = proposal["modulePath"].as_str().unwrap_or_default();
+    let base = std::fs::read_to_string(workspace.join(path))
+        .ok()
+        .filter(|text| proposal["base"].as_str() == Some(content_hash(text).as_str()))
+        .ok_or_else(|| {
+            Refusal::new(
+                "op-not-applicable",
+                "module",
+                format!("{path} changed while the amendment was drafted; read napl_state again and resend it"),
+            )
+        })?;
+    proposals::save_draft(workspace, id, proposal, &base).map_err(|err| refusal(&err))?;
+    Ok(landing::auto_land(workspace, id).map_err(|err| {
+        let _ = writeln!(
+            std::io::stderr(),
+            "napl mcp: proposal {id} did not land by policy and waits: {}",
+            err.detail
+        );
+        err.detail
+    }))
 }
 
 pub fn proposal_exists(workspace: &Path, id: &str) -> bool {
-    proposals_dir(workspace).join(format!("{id}.json")).is_file()
-}
-
-pub fn list_proposals(workspace: &Path) -> Vec<Value> {
-    let Ok(entries) = std::fs::read_dir(proposals_dir(workspace)) else {
-        return Vec::new();
-    };
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
-        .collect();
-    paths.sort();
-    paths
-        .iter()
-        .filter_map(|path| std::fs::read(path).ok())
-        .filter_map(|bytes| serde_json::from_slice(&bytes).ok())
-        .collect()
+    proposals::exists(workspace, id)
 }

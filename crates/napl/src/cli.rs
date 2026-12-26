@@ -116,7 +116,7 @@ pub const JSON_FLAG: &str = "--json";
 /// text; a pipe reads the canonical JSON registry byte for byte as it always
 /// has, so nothing that parses napl output ever sees prose. Both renderings are
 /// built from the one registry, so they can never disagree about a flag.
-fn wants_human(args: &[String]) -> bool {
+pub(crate) fn wants_human(args: &[String]) -> bool {
     if args.iter().any(|arg| arg == JSON_FLAG) {
         return false;
     }
@@ -156,7 +156,9 @@ pub fn render_help_all(registry: &[CommandSpec]) -> String {
             width = width
         ));
     }
-    out.push_str("\nrun `napl help <command>` for one command's usage, flags, and a worked example.\n");
+    out.push_str(
+        "\nrun `napl help <command>` for one command's usage, flags, and a worked example.\n",
+    );
     out
 }
 
@@ -184,7 +186,10 @@ pub fn render_help_command(spec: &CommandSpec) -> String {
         .max()
         .unwrap_or(0);
 
-    let mut out = format!("{}  {}\n\nusage:\n  {}\n", spec.name, spec.summary, spec.usage);
+    let mut out = format!(
+        "{}  {}\n\nusage:\n  {}\n",
+        spec.name, spec.summary, spec.usage
+    );
     if !flags.is_empty() {
         out.push_str("\nflags:\n");
         for (flag, spelling) in flags.iter().zip(spellings.iter()) {
@@ -265,7 +270,12 @@ fn dispatch(cwd: &Path, args: &[String]) -> Result<CliResult> {
                 render_help_all(&registry),
             ));
         }
-        return Ok(emit_usage(&usage_json(None, "no command given", None, None)));
+        return Ok(emit_usage(&usage_json(
+            None,
+            "no command given",
+            None,
+            None,
+        )));
     };
     if command == "help" {
         return Ok(help_command_or_all(&registry, args));
@@ -297,10 +307,16 @@ fn dispatch(cwd: &Path, args: &[String]) -> Result<CliResult> {
             Err(problem) => return Ok(emit_usage(&problem)),
         }
     };
+    if let Some(answered) = crate::requires::guard(spec.name, cwd, &arguments) {
+        return Ok(answered);
+    }
     match (spec.run)(cwd, &arguments) {
-        Err(err) if err.code == OutcomeCode::Usage => {
-            Ok(emit_usage(&usage_json(Some(&spec), &err.detail, None, None)))
-        }
+        Err(err) if err.code == OutcomeCode::Usage => Ok(emit_usage(&usage_json(
+            Some(&spec),
+            &err.detail,
+            None,
+            None,
+        ))),
         other => other,
     }
 }
@@ -466,14 +482,14 @@ fn strict_parse(spec: &CommandSpec, args: &[String]) -> Option<Value> {
             }
             None => {
                 let unknown = arg.split('=').next().unwrap_or(arg).to_string();
-                let names: Vec<String> =
-                    spec.flags.iter().map(|flag| flag.name.to_string()).collect();
+                let names: Vec<String> = spec
+                    .flags
+                    .iter()
+                    .map(|flag| flag.name.to_string())
+                    .collect();
                 return Some(usage_json(
                     Some(spec),
-                    &format!(
-                        "unknown flag {unknown:?} for command {:?}",
-                        spec.name
-                    ),
+                    &format!("unknown flag {unknown:?} for command {:?}", spec.name),
                     Some(&unknown),
                     nearest(&unknown, &names).as_deref(),
                 ));
@@ -522,11 +538,7 @@ pub fn clap_command_for(spec: &CommandSpec) -> clap::Command {
                 .value_name("value"),
         });
     }
-    command.arg(
-        Arg::new(OPERANDS)
-            .num_args(0..)
-            .value_name("arguments"),
-    )
+    command.arg(Arg::new(OPERANDS).num_args(0..).value_name("arguments"))
 }
 
 /// The whole registry as one clap command tree: the binary with one subcommand
@@ -563,7 +575,10 @@ fn flag_id(name: &'static str) -> &'static str {
 /// same two, so a command body reads one shape and byte-identical output for the
 /// two spellings is a property of the parser rather than a promise each command
 /// keeps. Failure is the canonical JSON usage error, never clap's rendering.
-fn normalize_arguments(spec: &CommandSpec, args: &[String]) -> std::result::Result<Vec<String>, Value> {
+fn normalize_arguments(
+    spec: &CommandSpec,
+    args: &[String],
+) -> std::result::Result<Vec<String>, Value> {
     let (word, rest) = split_command_word(args);
     let matches = clap_command_for(spec)
         .try_get_matches_from(rest)
@@ -628,7 +643,11 @@ fn clap_usage(spec: &CommandSpec, args: &[String], err: &clap::Error) -> Value {
         ErrorKind::UnknownArgument | ErrorKind::InvalidSubcommand | ErrorKind::NoEquals
     ) {
         let unknown = undeclared_token(spec, args);
-        let names: Vec<String> = spec.flags.iter().map(|flag| flag.name.to_string()).collect();
+        let names: Vec<String> = spec
+            .flags
+            .iter()
+            .map(|flag| flag.name.to_string())
+            .collect();
         return usage_json(
             Some(spec),
             &format!("unknown flag {unknown:?} for command {:?}", spec.name),
@@ -853,7 +872,10 @@ pub fn usage_json(
     suggestion: Option<&str>,
 ) -> Value {
     let mut payload = serde_json::Map::new();
-    payload.insert("contractVersion".into(), json!(crate::version::CONTRACT_VERSION));
+    payload.insert(
+        "contractVersion".into(),
+        json!(crate::version::CONTRACT_VERSION),
+    );
     payload.insert("detail".into(), json!(detail));
     payload.insert("exitCode".into(), json!(USAGE_EXIT_CODE));
     payload.insert("outcome".into(), json!("usage"));
@@ -866,7 +888,10 @@ pub fn usage_json(
         None => {
             payload.insert("command".into(), Value::Null);
             payload.insert("usage".into(), json!(BINARY_USAGE));
-            payload.insert("validCommands".into(), json!(command_names(&crate::registry())));
+            payload.insert(
+                "validCommands".into(),
+                json!(command_names(&crate::registry())),
+            );
         }
     }
     payload.insert(

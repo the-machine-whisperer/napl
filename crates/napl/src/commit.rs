@@ -1,10 +1,10 @@
 //! `napl commit`: the one guarded write path.
 //!
 //! The shape of this file is the contract's pipeline, in order: ingest, verify,
-//! extract, derive, stage — all outside any lock — and then one bounded critical
-//! section that rechecks the footprint and swaps the pointer and the directory.
-//! Nothing inside the lock hashes content, and the number of steps it applies is
-//! fixed before it is taken.
+//! extract, derive, all outside any lock; then publication under the lock that
+//! keeps sweeps off it, and inside that one bounded critical section that
+//! rechecks the footprint and swaps the pointer and the directory. The number of
+//! steps that section applies is fixed before it is taken.
 //!
 //! Every decision it makes is the pure compiler's. This file supplies bytes and
 //! performs writes.
@@ -12,10 +12,13 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use crate::attribution;
 use crate::candidate::{default_limits, ingest, Candidate};
 use crate::compile::{head_states, slice_at, state_of};
 use crate::decision::{decide, rejection, Arriving, Head};
 use crate::error::{error, error_payload, OutcomeCode, Result};
+use crate::landing;
+use crate::objects::AttributionState;
 use crate::receipt::{parse_receipt, Receipt};
 use crate::source::SourceModule;
 use crate::store_view::{get_blob, ObjectSource};
@@ -24,8 +27,6 @@ use crate::transaction::{
     accept, check_candidate_shape, derive_commit, intervening_write_set, success_payload,
     BuiltAttribution, DerivedCommit, PendingObject,
 };
-use crate::attribution;
-use crate::objects::AttributionState;
 use napl_store::store_txn_core::CommitMarker;
 use serde_json::Value;
 
@@ -144,8 +145,7 @@ fn run(
     let store = disk::init(workspace)?;
     recover(&store)?;
 
-    let receipt_bytes =
-        std::fs::read(receipt_path).map_err(|e| disk::io(receipt_path, &e))?;
+    let receipt_bytes = std::fs::read(receipt_path).map_err(|e| disk::io(receipt_path, &e))?;
     let receipt = parse_receipt(&receipt_bytes)?;
     let target = builtin_target(&receipt.target)?;
     let sources = discover_sources(workspace)?;
@@ -197,8 +197,13 @@ fn run(
             ));
         }
     }
-    let linked = landing::link(workspace, &receipt.module, staged_prompt.and(prompt_file.as_deref()))?;
-    let receipt = landing::attach(receipt, linked.as_ref());
+    let linked = landing::link(
+        &store,
+        workspace,
+        &receipt.module,
+        staged_prompt.and(prompt_file.as_deref()),
+    )?;
+    let receipt = landing::attach(receipt, &linked);
     let prompt_object = prompt_file.as_ref().map(|bytes| {
         napl_store::store_hash::object_name(napl_store::store_hash::ObjectKind::Blob, bytes)
     });
@@ -211,6 +216,7 @@ fn run(
         prompt_object,
     )?;
 
+    let publication = disk::hold_publication(&store)?;
     publish_all(&store, &derived.objects, &derived.transition_id)?;
     if let Some(src) = sources.iter().find(|s| s.module == receipt.module) {
         disk::publish(
@@ -231,11 +237,13 @@ fn run(
     published.blobs = true;
     published.provenance = true;
 
-    let mut payload =
-        install(&store, workspace, &target, &root, &receipt, &sources, &candidate, &derived)?;
+    let mut payload = install(
+        &store, workspace, &target, &root, &receipt, &sources, &candidate, &derived,
+    )?;
+    drop(publication);
 
+    landing::land(&store, workspace, &linked, &mut payload);
     crate::porcelain::repack_if_loose(&store)?.record(&mut payload);
-    landing::land(workspace, linked.as_ref(), &mut payload);
     Ok(payload)
 }
 
@@ -250,19 +258,11 @@ fn install(
     candidate: &Candidate,
     derived: &DerivedCommit,
 ) -> Result<Value> {
-    let module_lock = disk::take_lock(store, &lock_key(&target.name, &receipt.module))?;
-    let pointer_lock = match disk::take_lock(store, POINTER_LOCK) {
-        Ok(guard) => guard,
-        Err(err) => {
-            disk::release_lock(module_lock)?;
-            return Err(err);
-        }
-    };
-    let outcome =
-        locked_install(store, workspace, target, root, receipt, sources, candidate, derived);
-    disk::release_lock(pointer_lock)?;
-    disk::release_lock(module_lock)?;
-    outcome
+    under_locks(store, &target.name, &receipt.module, || {
+        locked_install(
+            store, workspace, target, root, receipt, sources, candidate, derived,
+        )
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -291,7 +291,13 @@ fn locked_install(
         input_key: receipt.input_key.clone(),
         base_state_key: receipt.base_state_key.clone(),
         base_snapshot: receipt.base_store_snapshot.clone(),
-        write_set: derived.transition.footprint.write_set.iter().cloned().collect(),
+        write_set: derived
+            .transition
+            .footprint
+            .write_set
+            .iter()
+            .cloned()
+            .collect(),
     };
     let head_facts = Head {
         snapshot: head.clone(),
@@ -348,7 +354,11 @@ pub fn commit_docs(workspace: &Path, record: &Path) -> CommitReport {
         },
         Err(err) => CommitReport {
             outcome: err.code,
-            payload: error_payload(&err, published.blobs, published.provenance),
+            payload: landing::name_refusal(error_payload(
+                &err,
+                published.blobs,
+                published.provenance,
+            )),
         },
     }
 }
@@ -363,7 +373,10 @@ fn run_docs(workspace: &Path, record: &Path, published: &mut Published) -> Resul
     let target_name = meta["target"].as_str().unwrap_or("rust").to_string();
     builtin_target(&target_name)?;
     let prompt_path = meta["promptPath"].as_str().unwrap_or_default().to_string();
-    let base_state_key = meta["baseStateKey"].as_str().unwrap_or_default().to_string();
+    let base_state_key = meta["baseStateKey"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
     if base_state_key.is_empty() {
         return Err(error(
             OutcomeCode::InvalidReceipt,
@@ -390,8 +403,10 @@ fn run_docs(workspace: &Path, record: &Path, published: &mut Published) -> Resul
         ));
     }
 
-    let object =
-        napl_store::store_hash::object_name(napl_store::store_hash::ObjectKind::Blob, text.as_bytes());
+    let object = napl_store::store_hash::object_name(
+        napl_store::store_hash::ObjectKind::Blob,
+        text.as_bytes(),
+    );
 
     let head = store.head()?;
     let committed_now = crate::porcelain::committed_state(&store, &target_name, &module)?;
@@ -432,6 +447,7 @@ fn run_docs(workspace: &Path, record: &Path, published: &mut Published) -> Resul
         }
     }
 
+    let linked = landing::link(&store, workspace, &module, Some(text.as_bytes()))?;
     let new_state = crate::objects::ModuleState {
         prompt: Some(object.clone()),
         ..state
@@ -471,6 +487,7 @@ fn run_docs(workspace: &Path, record: &Path, published: &mut Published) -> Resul
             &crate::objects::transition_json(&transition),
         ),
     ];
+    let publication = disk::hold_publication(&store)?;
     publish_all(&store, &objects, &transition_id)?;
     published.blobs = true;
     published.provenance = true;
@@ -485,6 +502,8 @@ fn run_docs(workspace: &Path, record: &Path, published: &mut Published) -> Resul
         &object,
         &prompt_path,
     )?;
+    landing::land(&store, workspace, &linked, &mut payload);
+    drop(publication);
     crate::porcelain::repack_if_loose(&store)?.record(&mut payload);
     Ok(payload)
 }
@@ -500,27 +519,18 @@ fn install_docs(
     prompt_object: &str,
     prompt_path: &str,
 ) -> Result<Value> {
-    let module_lock = disk::take_lock(store, &lock_key(target_name, module))?;
-    let pointer_lock = match disk::take_lock(store, POINTER_LOCK) {
-        Ok(guard) => guard,
-        Err(err) => {
-            disk::release_lock(module_lock)?;
-            return Err(err);
-        }
-    };
-    let outcome = locked_docs_install(
-        store,
-        target_name,
-        module,
-        base_state_key,
-        new_state_key,
-        transition_id,
-        prompt_object,
-        prompt_path,
-    );
-    disk::release_lock(pointer_lock)?;
-    disk::release_lock(module_lock)?;
-    outcome
+    under_locks(store, target_name, module, || {
+        locked_docs_install(
+            store,
+            target_name,
+            module,
+            base_state_key,
+            new_state_key,
+            transition_id,
+            prompt_object,
+            prompt_path,
+        )
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -540,7 +550,9 @@ fn locked_docs_install(
     if states.get(&key).map(String::as_str) != Some(base_state_key) {
         return Err(error(
             OutcomeCode::WriteConflict,
-            format!("module {module:?} moved under this docs record; re-run `napl add {prompt_path}`"),
+            format!(
+                "module {module:?} moved under this docs record; re-run `napl add {prompt_path}`"
+            ),
         ));
     }
     states.insert(key, new_state_key.to_string());
@@ -607,8 +619,14 @@ fn json_pending(kind: napl_store::store_hash::ObjectKind, value: &Value) -> Pend
 ///
 /// The disposition is `napl-store`'s: a marker whose snapshot is HEAD or an
 /// ancestor of HEAD rolls forward; a marker ahead of HEAD is a commit that never
-/// landed and is collected. Neither branch consults liveness or wall time.
+/// landed and is collected. Neither branch consults liveness or wall time. The
+/// markers are read under the publication lock, so a marker whose writer is
+/// still installing is never judged and nothing it names is swept meanwhile.
 pub fn recover(store: &Store) -> Result<Vec<String>> {
+    if disk::marker_snapshots(store)?.is_empty() {
+        return Ok(Vec::new());
+    }
+    let _publication = disk::hold_publication(store)?;
     let head = store.head()?;
     let mut applied: Vec<String> = Vec::new();
     for snapshot in disk::marker_snapshots(store)? {
@@ -698,7 +716,10 @@ fn build_attribution(
         .ok_or_else(|| {
             error(
                 OutcomeCode::MappingIntegrity,
-                format!("module {:?} has no prompt file in the workspace", receipt.module),
+                format!(
+                    "module {:?} has no prompt file in the workspace",
+                    receipt.module
+                ),
             )
         })?;
     if mode == AttributionMode::Prove {
@@ -732,6 +753,29 @@ pub fn lock_key(target: &str, module: &str) -> String {
     format!("module-{target}-{}", crate::paths::encode_name(module))
 }
 
+/// The bounded critical section of one module: its lock, then the pointer lock,
+/// then any commit marker a dead writer left, rolled forward before HEAD moves
+/// past it.
+pub fn under_locks<T>(
+    store: &Store,
+    target: &str,
+    module: &str,
+    run: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let module_lock = disk::take_lock(store, &lock_key(target, module))?;
+    let pointer_lock = match disk::take_lock(store, POINTER_LOCK) {
+        Ok(guard) => guard,
+        Err(err) => {
+            disk::release_lock(module_lock)?;
+            return Err(err);
+        }
+    };
+    let outcome = recover(store).and_then(|_| run());
+    disk::release_lock(pointer_lock)?;
+    disk::release_lock(module_lock)?;
+    outcome
+}
+
 /// The crate directory a module's prompt sits in, read off the discovered
 /// sources so the placement follows the prompt's location and nothing else.
 fn placement_of(sources: &[SourceModule], module: &str) -> Result<String> {
@@ -745,269 +789,4 @@ fn placement_of(sources: &[SourceModule], module: &str) -> Result<String> {
                 format!("module {module:?} has no prompt file in the workspace"),
             )
         })
-}
-
-pub mod landing {
-    use std::collections::BTreeSet;
-    use std::path::Path;
-
-    use napl_store::hash::content_hash;
-    use serde_json::{json, Value};
-
-    use crate::canon::canonical_bytes;
-    use crate::error::{error, error_with, CompilerError, OutcomeCode, Result};
-    use crate::mcp::DRAFT_DIR;
-    use crate::receipt::Receipt;
-    use crate::review::{load_policy_file, satisfied, DECISION_DIR};
-
-    pub const LANDED_DIR: &str = ".napl/landed";
-    pub const MISMATCH: &str = "proposal-mismatch";
-
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct Proposal {
-        pub id: String,
-        pub module: String,
-        pub module_path: String,
-        pub state: &'static str,
-        pub base_hash: String,
-        pub result_text: String,
-        pub result_hash: String,
-        pub prompt_refs: Value,
-        pub decisions: Vec<String>,
-        pub files: Vec<String>,
-    }
-
-    fn read_json_dir(dir: &Path) -> Vec<(String, Value)> {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return Vec::new();
-        };
-        let mut found: Vec<(String, Value)> = entries
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
-            .filter_map(|path| {
-                let stem = path.file_stem()?.to_str()?.to_string();
-                let value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
-                Some((stem, value))
-            })
-            .collect();
-        found.sort_by(|left, right| left.0.cmp(&right.0));
-        found
-    }
-
-    fn effective_policy(workspace: &Path) -> Result<Value> {
-        load_policy_file(workspace)
-            .map(|(effective, _)| effective)
-            .map_err(|failure| {
-                error(
-                    OutcomeCode::InvalidReceipt,
-                    format!(
-                        "the policy file is invalid, so no proposal can be judged approved: {}",
-                        failure.detail
-                    ),
-                )
-            })
-    }
-
-    fn subject_is(decision: &Value, id: &str) -> bool {
-        decision["subject"]["kind"].as_str() == Some("proposal") && decision["subject"]["id"].as_str() == Some(id)
-    }
-
-    fn judge(
-        stem: &str,
-        draft: &Value,
-        decisions: &[(String, Value)],
-        effective: &Value,
-        landed: &BTreeSet<String>,
-    ) -> Option<Proposal> {
-        let id = draft["id"].as_str()?.to_string();
-        let values: Vec<Value> = decisions.iter().map(|(_, decision)| decision.clone()).collect();
-        let approving: Vec<&String> = decisions
-            .iter()
-            .filter(|(_, decision)| subject_is(decision, &id) && decision["outcome"].as_str() == Some("approved"))
-            .map(|(name, _)| name)
-            .collect();
-        let rejected = decisions
-            .iter()
-            .any(|(_, decision)| subject_is(decision, &id) && decision["outcome"].as_str() == Some("rejected"));
-        let state = if landed.contains(&id) {
-            "landed"
-        } else if satisfied(effective, &values, "proposal", &id) {
-            "approved-unrealized"
-        } else if rejected {
-            "rejected"
-        } else {
-            "proposed"
-        };
-        let mut files = vec![format!("{DRAFT_DIR}/proposals/{stem}.json")];
-        files.extend(approving.iter().map(|name| format!("{DECISION_DIR}/{name}.json")));
-        Some(Proposal {
-            module: draft["module"].as_str()?.to_string(),
-            module_path: draft["modulePath"].as_str()?.to_string(),
-            state,
-            base_hash: draft["base"].as_str().unwrap_or_default().to_string(),
-            result_text: draft["result"]["text"].as_str()?.to_string(),
-            result_hash: draft["result"]["hash"].as_str().unwrap_or_default().to_string(),
-            prompt_refs: draft["promptRefs"].clone(),
-            decisions: approving.into_iter().cloned().collect(),
-            files,
-            id,
-        })
-    }
-
-    pub fn proposals(workspace: &Path, module: Option<&str>) -> Result<Vec<Proposal>> {
-        let drafts: Vec<(String, Value)> = read_json_dir(&workspace.join(DRAFT_DIR).join("proposals"))
-            .into_iter()
-            .filter(|(_, draft)| module.is_none_or(|name| draft["module"].as_str() == Some(name)))
-            .collect();
-        if drafts.is_empty() {
-            return Ok(Vec::new());
-        }
-        let effective = effective_policy(workspace)?;
-        let decisions = read_json_dir(&workspace.join(DECISION_DIR));
-        let landed: BTreeSet<String> = read_json_dir(&workspace.join(LANDED_DIR))
-            .into_iter()
-            .map(|(stem, _)| stem)
-            .collect();
-        Ok(drafts
-            .iter()
-            .filter_map(|(stem, draft)| judge(stem, draft, &decisions, &effective, &landed))
-            .collect())
-    }
-
-    pub fn link(workspace: &Path, module: &str, prompt: Option<&[u8]>) -> Result<Option<Proposal>> {
-        let approved: Vec<Proposal> = proposals(workspace, Some(module))?
-            .into_iter()
-            .filter(|proposal| proposal.state == "approved-unrealized")
-            .collect();
-        let Some(staged) = prompt.filter(|_| !approved.is_empty()) else {
-            return Ok(None);
-        };
-        match approved.iter().find(|proposal| proposal.result_text.as_bytes() == staged) {
-            Some(hit) => Ok(Some(hit.clone())),
-            None => Err(mismatch(module, &approved, staged)),
-        }
-    }
-
-    fn mismatch(module: &str, approved: &[Proposal], staged: &[u8]) -> CompilerError {
-        error_with(
-            OutcomeCode::InvalidCandidate,
-            format!(
-                "the staged prompt for module {module:?} is not the approved result of any approved-unrealized proposal on it; prose beyond the approval lands through its own proposal"
-            ),
-            json!({
-                "refusal": MISMATCH,
-                "module": module,
-                "approvedProposals": approved.iter().map(|proposal| proposal.id.clone()).collect::<Vec<String>>(),
-                "approvedResultHashes": approved.iter().map(|proposal| proposal.result_hash.clone()).collect::<Vec<String>>(),
-                "stagedPromptHash": content_hash(&String::from_utf8_lossy(staged)),
-            }),
-        )
-    }
-
-    pub fn name_refusal(mut payload: Value) -> Value {
-        if payload["refusal"].as_str() == Some(MISMATCH) {
-            payload["outcome"] = json!(MISMATCH);
-        }
-        payload
-    }
-
-    fn refuse(detail: String) -> CompilerError {
-        error(OutcomeCode::InvalidReceipt, detail)
-    }
-
-    pub fn realize(workspace: &Path, id: &str) -> Result<String> {
-        let proposal = proposals(workspace, None)?
-            .into_iter()
-            .find(|proposal| proposal.id == id)
-            .ok_or_else(|| refuse(format!("no drafted proposal has the id {id:?}")))?;
-        if proposal.state != "approved-unrealized" {
-            return Err(refuse(format!(
-                "proposal {id:?} is {}, and only an approved-unrealized proposal writes its prose",
-                proposal.state
-            )));
-        }
-        let path = workspace.join(&proposal.module_path);
-        let current = std::fs::read_to_string(&path)
-            .map_err(|err| refuse(format!("{} is unreadable: {err}", proposal.module_path)))?;
-        if current == proposal.result_text {
-            return Ok(proposal.module_path);
-        }
-        if content_hash(&current) != proposal.base_hash {
-            return Err(refuse(format!(
-                "{} changed after proposal {id:?} was drafted against it; draft the amendment again",
-                proposal.module_path
-            )));
-        }
-        let staging = path.with_extension("napl.sas-tmp");
-        std::fs::write(&staging, proposal.result_text.as_bytes())
-            .and_then(|()| std::fs::rename(&staging, &path))
-            .map_err(|err| refuse(format!("{} is not writable: {err}", proposal.module_path)))?;
-        Ok(proposal.module_path)
-    }
-
-    pub fn annotate(mut entry: Value, workspace: &Path, kind: &str, id: &str, approved: bool) -> Value {
-        if approved && kind == "proposal" {
-            match realize(workspace, id) {
-                Ok(path) => entry["realized"] = json!(path),
-                Err(refusal) => entry["unrealized"] = json!(refusal.detail),
-            }
-        }
-        entry
-    }
-
-    fn naming(proposal: &Proposal) -> Value {
-        json!({
-            "id": proposal.id,
-            "decisions": proposal.decisions,
-            "promptRefs": proposal.prompt_refs,
-            "resultHash": proposal.result_hash,
-        })
-    }
-
-    pub fn attach(mut receipt: Receipt, linked: Option<&Proposal>) -> Receipt {
-        if let (Some(proposal), Some(reported)) = (linked, receipt.reported.as_object_mut()) {
-            reported.insert("proposal".to_string(), naming(proposal));
-        }
-        receipt
-    }
-
-    fn write_landed(workspace: &Path, id: &str, record: &Value) -> std::io::Result<()> {
-        let dir = workspace.join(LANDED_DIR);
-        std::fs::create_dir_all(&dir)?;
-        let staging = dir.join(format!("{id}.json.tmp"));
-        std::fs::write(&staging, canonical_bytes(record))?;
-        std::fs::rename(&staging, dir.join(format!("{id}.json")))
-    }
-
-    pub fn land(workspace: &Path, linked: Option<&Proposal>, payload: &mut Value) {
-        let Some(proposal) = linked else {
-            return;
-        };
-        let mut landed = naming(proposal);
-        landed["module"] = json!(proposal.module);
-        landed["transition"] = payload["transition"].clone();
-        landed["receipt"] = payload["receipt"].clone();
-        let written = write_landed(workspace, &proposal.id, &landed).is_ok();
-        landed["state"] = json!(if written { "landed" } else { "approved-unrealized" });
-        landed["landedRecordWritten"] = json!(written);
-        payload["proposal"] = landed;
-    }
-
-    pub fn pending_view(workspace: &Path) -> Result<Value> {
-        let pending: Vec<Value> = proposals(workspace, None)?
-            .into_iter()
-            .filter(|proposal| matches!(proposal.state, "proposed" | "approved-unrealized"))
-            .map(|proposal| {
-                json!({
-                    "id": proposal.id,
-                    "module": proposal.module,
-                    "state": proposal.state,
-                    "decisions": proposal.decisions,
-                    "resultHash": proposal.result_hash,
-                    "files": proposal.files,
-                })
-            })
-            .collect();
-        Ok(json!(pending))
-    }
 }

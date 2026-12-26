@@ -79,10 +79,12 @@ enforces.
 `line-map`. A `line-map` payload is raw bytes like a `Blob` payload, so
 the read verifier does not require canonical JSON of it.
 
-`ObjectKind` also has the variants `Proposal` and `Decision`, whose wire
-tokens are `proposal` and `decision`. A `proposal` is the payload of an
-amendment proposal and a `decision` the payload of a decision about one.
-Both carry a canonical JSON payload like every kind but a `Blob` and a
+`ObjectKind` also has the variants `Proposal`, `Decision` and
+`Provenance`, whose wire tokens are `proposal`, `decision` and
+`provenance`. A `proposal` is the payload of an amendment proposal, a
+`decision` the payload of a decision about one, and a `provenance` the
+payload that says who and which proposals produced one transition. All
+three carry a canonical JSON payload like every kind but a `Blob` and a
 `line-map`, so the read verifier applies the same canonical JSON check to
 them.
 
@@ -5825,6 +5827,14 @@ variant as a single JSON object carrying its `op` token and exactly its own fiel
 its canonical bytes sort the keys, so a `writeFile` serializes its keys in the order
 `hash`, `mode`, `op`, `path`.
 
+### What a commit marker names
+
+Expose `marker_references(marker: &CommitMarker) -> Vec<String>`: the marker's
+`snapshot`, its `owner`, and the `hash` of every `writeFile` and `writeView` step, in
+that order, one entry per step. A `setMode` or `deleteFile` step names no content.
+These are the names a sweep or repack must keep while the marker exists, because
+recovery may still have to install them.
+
 ## The recovery decision table
 
 ### Classifying a commit marker
@@ -7032,6 +7042,13 @@ the critical section is genuinely held across the read-compare-write. Both funct
 share one implementation and one lock discipline, and `compare_and_set_head` is
 `compare_and_set_head_observed` with a callback that does nothing.
 
+Expose also `compare_and_set_head_probed(root: &std::path::Path, expected:
+Option<&str>, next: &str, is_alive: &dyn Fn(u64) -> bool) -> Result<(),
+StoreIoError>`, which is `compare_and_set_head` judging the `HEAD` lock's holder
+with the injected probe, so the lock of a writer that died while moving the
+pointer is stolen rather than waited on. The other two hold it as if its holder
+were alive.
+
 ::: test
 name: writing HEAD stores the snapshot hash as one newline-terminated line
 given: { fixture: SET_HEAD }
@@ -7070,6 +7087,12 @@ expect: { error: HeadConflict }
 
 ## Locks and stealing
 
+Expose the public constant `pub const PUBLISH_LOCK: &str = "publish"`, the name
+of the lock every writer of store objects holds from its first published object
+until a head, an index or a record names what it published, and every sweep and
+repack takes before it decides what is reachable. Every program that writes the
+store, `napl` and `napl-sync`, takes it by this name.
+
 All locks share one primitive: a lock named `<name>` is the file `locks/<name>.lock`,
 taken by exclusive atomic creation that fails rather than replaces when the file
 already exists, its bytes the core's canonical lock serialization of a
@@ -7085,7 +7108,11 @@ Expose `acquire_lock(root: &std::path::Path, name: &str, this_host: &str, is_ali
 LockGuard) -> Result<(), StoreIoError>`, where a `LockGuard` is a held-lock handle
 carrying the lock name and owner token; releasing it checks ownership through
 `store_txn_core::release_decision` and removes `locks/<name>.lock`. Acquisition tries
-the exclusive create; on success the lock is held. When the file already exists, the
+the exclusive create; on success the lock is held. The create is a no-replace link: the
+record is written and fsynced to a staging file under `tmp/`, linked into
+`locks/<name>.lock` with a link that fails when the name exists, and the staging name
+unlinked, so no contender ever reads a lock file half written and takes it from a
+live holder. When the file already exists, the
 holder's liveness is judged, never assumed: read the existing bytes, parse them with
 `store_txn_core::parse_lock`, and, for a parsed lock, apply
 `store_txn_core::liveness_decision` with the lock's host, `this_host`, and the result
@@ -7103,6 +7130,8 @@ acquire the `janitor` lock first; under it, re-read, re-parse, and re-judge the 
 lock so a holder that revived is not stolen; then atomically rename `locks/<name>.lock`
 aside to `locks/<name>.lock.stolen`, a rename and never an unlink of the live path,
 and exclusively create the fresh `locks/<name>.lock`; then release the janitor lock.
+A lock already gone when it is re-read is simply created, and a create another
+writer wins is reported as held.
 The module never tells `steal_decision` the janitor lock is held unless it holds it.
 When the janitor lock itself cannot be taken, the module does not steal: it leaves the
 stale lock in place and fails with `StoreIoError::Io`, so two recoverers can never race

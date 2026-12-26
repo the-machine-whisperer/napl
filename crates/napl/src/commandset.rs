@@ -6,9 +6,9 @@ use serde_json::{json, Value};
 use crate::authoring::apply_fix;
 use crate::canon::canonical_bytes;
 use crate::cli::{
-    clap_root, emit_prerequisite, flag, has_switch, ok, positional, positionals_from, repeated_flag,
-    require_flag, resolve_workspace, switch, usage, value, CliResult, CommandSpec, FlagSpec,
-    USAGE_EXIT_CODE, WORKSPACE_FLAG,
+    clap_root, emit_prerequisite, flag, has_switch, ok, positional, positionals_from,
+    repeated_flag, require_flag, resolve_workspace, switch, usage, value, CliResult, CommandSpec,
+    FlagSpec, USAGE_EXIT_CODE, WORKSPACE_FLAG,
 };
 use crate::commit::recover;
 use crate::disk;
@@ -21,12 +21,14 @@ use crate::porcelain::{
 };
 
 /// Only `--workspace`: the command reads the workspace and nothing else.
+const STATUS_PREVIEW_CHARS: usize = 120;
+
 const WORKSPACE_ONLY: &[FlagSpec] = &[WORKSPACE_FLAG];
 
 const ADD_FLAGS: &[FlagSpec] = &[
     value(
         "--attribution",
-        "path to a map affirming the claims the transport listed; entries may spell an endpoint `whole`",
+        "path to a map affirming the claims the transport listed; entries may spell an endpoint `whole`. An anchored module takes a JSON array of claims {sentence, path, lines} instead",
     ),
     switch(
         "--check",
@@ -60,24 +62,36 @@ const LOG_FLAGS: &[FlagSpec] = &[
     WORKSPACE_FLAG,
 ];
 
-const MODULE_FLAGS: &[FlagSpec] = &[
-    value("--module", "the module to read"),
-    WORKSPACE_FLAG,
-];
+const MODULE_FLAGS: &[FlagSpec] = &[value("--module", "the module to read"), WORKSPACE_FLAG];
 
 const LINT_FLAGS: &[FlagSpec] = &[
-    switch("--fix", "apply the auto-fixable findings through the guarded commit path"),
+    switch(
+        "--fix",
+        "apply the auto-fixable findings through the guarded commit path",
+    ),
     WORKSPACE_FLAG,
 ];
 
 const COST_FLAGS: &[FlagSpec] = &[
     value("--file", "an extra receipt file to price, repeatable"),
-    value("--session", "price one session's calls from the log, repeatable"),
+    value(
+        "--session",
+        "price one session's calls from the log, repeatable",
+    ),
     WORKSPACE_FLAG,
 ];
 
 const APPLY_FLAGS: &[FlagSpec] = &[
     switch("--apply", "apply the plan instead of only reporting it"),
+    WORKSPACE_FLAG,
+];
+
+const GC_FLAGS: &[FlagSpec] = &[
+    switch("--apply", "apply the plan instead of only reporting it"),
+    switch(
+        "--drop-tips",
+        "also sweep the snapshots HEAD's history does not hold, which are kept otherwise",
+    ),
     WORKSPACE_FLAG,
 ];
 
@@ -88,12 +102,18 @@ const NOTES_FLAGS: &[FlagSpec] = &[
 ];
 
 const MV_FLAGS: &[FlagSpec] = &[
-    value("--target", "the target the module is placed for, default rust"),
+    value(
+        "--target",
+        "the target the module is placed for, default rust",
+    ),
     WORKSPACE_FLAG,
 ];
 
 const REMOVE_FLAGS: &[FlagSpec] = &[
-    value("--target", "the target the module's tenancy is ended for, default rust"),
+    value(
+        "--target",
+        "the target the module's tenancy is ended for, default rust",
+    ),
     WORKSPACE_FLAG,
 ];
 
@@ -142,7 +162,7 @@ pub fn commands() -> &'static [CommandSpec] {
         CommandSpec {
             name: "blame",
             example: "napl blame crates/leaf/src/greet.rs",
-            summary: "trace a generated file's lines back through the transitions that wrote them",
+            summary: "trace a generated file's lines back through the transitions that wrote them, or a covered file's lines back to the sentences that claim them",
             usage: "napl blame <path>",
             flags: WORKSPACE_ONLY,
             passthrough: false,
@@ -215,8 +235,8 @@ pub fn commands() -> &'static [CommandSpec] {
             name: "gc",
             example: "napl gc --apply",
             summary: "report, or with --apply sweep, objects no named head reaches and the staged records beside them",
-            usage: "napl gc [--apply]",
-            flags: APPLY_FLAGS,
+            usage: "napl gc [--apply] [--drop-tips]",
+            flags: GC_FLAGS,
             passthrough: false,
             run: run_gc,
         },
@@ -444,10 +464,41 @@ fn run_commit(cwd: &Path, args: &[String]) -> Result<CliResult> {
 fn run_status(cwd: &Path, args: &[String]) -> Result<CliResult> {
     let workspace = resolve_workspace(cwd, args)?;
     let target = positional(args, 1).unwrap_or_else(|_| "rust".to_string());
-    if let Some(module) = flag(args, "--module")? {
-        return ok(&module_plan(&workspace, &target, &module)?);
+    let mut report = match flag(args, "--module")? {
+        Some(module) => module_plan(&workspace, &target, &module)?,
+        None => {
+            let mut report = status(&workspace, &target)?;
+            add_capture_state(&workspace, &mut report);
+            report
+        }
+    };
+    if let (Some(pin), Some(members)) = (
+        crate::requires::status_member(&workspace),
+        report.as_object_mut(),
+    ) {
+        members.insert("pin".to_string(), pin);
     }
-    ok(&status(&workspace, &target)?)
+    ok(&report)
+}
+
+fn add_capture_state(workspace: &Path, report: &mut Value) {
+    let open = crate::event_store::links::undispositioned(workspace).unwrap_or_default();
+    if !open.is_empty() {
+        report["undispositioned"] = open
+            .iter()
+            .map(|event| {
+                json!({
+                    "promptEventId": event.id,
+                    "preview": crate::digest::inline(&event.prompt, STATUS_PREVIEW_CHARS),
+                    "at": event.at,
+                })
+            })
+            .collect();
+    }
+    let gaps = crate::event_store::links::capture_gaps(workspace).unwrap_or_default();
+    if !gaps.is_empty() {
+        report["captureGaps"] = Value::Array(gaps);
+    }
 }
 
 fn run_log(cwd: &Path, args: &[String]) -> Result<CliResult> {
@@ -569,11 +620,24 @@ fn run_lint(cwd: &Path, args: &[String]) -> Result<CliResult> {
         object.insert("sourceSyntax".to_string(), source_scan.clone());
         object.insert(
             "scopes".to_string(),
-            json!([crate::lint::GRAPH_SCOPE, crate::surface::SOURCE_SYNTAX_SCOPE]),
+            json!([
+                crate::lint::GRAPH_SCOPE,
+                crate::surface::SOURCE_SYNTAX_SCOPE
+            ]),
         );
     }
     if report.unreachable_analysis == Analysis::Refused {
-        let bytes = canonical_bytes(&refusal_json(source_scan));
+        let mut refusal = refusal_json(source_scan);
+        let covers: Vec<Value> = report
+            .findings
+            .iter()
+            .filter(|finding| crate::lint::is_covers_warning(finding))
+            .map(crate::lint::finding_json)
+            .collect();
+        if !covers.is_empty() {
+            refusal["coversWarnings"] = Value::Array(covers);
+        }
+        let bytes = canonical_bytes(&refusal);
         let stderr = std::io::stderr();
         let mut lock = stderr.lock();
         let _ = lock.write_all(&bytes);
@@ -618,7 +682,11 @@ fn run_cost(cwd: &Path, args: &[String]) -> Result<CliResult> {
 
 fn run_gc(cwd: &Path, args: &[String]) -> Result<CliResult> {
     let workspace = resolve_workspace(cwd, args)?;
-    ok(&gc(&workspace, has_switch(args, "--apply"))?)
+    ok(&gc(
+        &workspace,
+        has_switch(args, "--apply"),
+        has_switch(args, "--drop-tips"),
+    )?)
 }
 
 /// `napl remove <module>`: end one module's tenancy through the guarded door.

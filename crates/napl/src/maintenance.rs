@@ -10,8 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use napl_store::store_hash::{verify_object, ObjectKind};
 use serde_json::{json, Value};
 
+use crate::disk::STORE_DIR;
 use crate::error::Result;
-use crate::store_view::ObjectSource;
+use crate::store_view::{get_json, ObjectSource};
 
 /// Every object reachable from a named head.
 ///
@@ -45,24 +46,92 @@ use crate::store_view::ObjectSource;
 /// them would turn reported telemetry into a silent absence. Any receipt whose
 /// semantic identity this walk reached is therefore a root too.
 pub fn reachable_from_head(source: &dyn ObjectSource, head: &str) -> Result<BTreeSet<String>> {
-    let mut roots = note_roots(source)?;
+    let mut roots = kept_roots(source)?;
     roots.push(head.to_string());
     reachable_from(source, &roots)
 }
 
-/// Every object the attached notes keep, which is all a store with no head
-/// reaches.
-pub fn reachable_from_notes(source: &dyn ObjectSource) -> Result<BTreeSet<String>> {
-    reachable_from(source, &note_roots(source)?)
+/// Every object a store with no head still keeps.
+pub fn reachable_without_head(source: &dyn ObjectSource) -> Result<BTreeSet<String>> {
+    reachable_from(source, &kept_roots(source)?)
 }
 
-/// Each attached note and the transition it is attached to.
-fn note_roots(source: &dyn ObjectSource) -> Result<Vec<String>> {
-    Ok(source
-        .note_indexes()?
+/// Every object reachable from the head, when there is one, and from `extra`.
+pub fn reachable_with(
+    source: &dyn ObjectSource,
+    head: Option<&str>,
+    extra: &[String],
+) -> Result<BTreeSet<String>> {
+    let mut roots = kept_roots(source)?;
+    roots.extend(head.map(str::to_string));
+    roots.extend_from_slice(extra);
+    reachable_from(source, &roots)
+}
+
+/// Each snapshot the head's history does not hold, with its event: a branch git
+/// brought in, one a pull fetched ahead of its merge, or a commit that never
+/// finished.
+pub fn unmerged_snapshots(
+    source: &dyn ObjectSource,
+    head: Option<&str>,
+) -> Result<BTreeMap<String, String>> {
+    let history = match head.map(|head| get_json(source, head, ObjectKind::Snapshot)) {
+        Some(Ok(snapshot)) => snapshot["event"]
+            .as_str()
+            .map(|event| event_history(source, event))
+            .unwrap_or_default(),
+        _ => BTreeSet::new(),
+    };
+    Ok(snapshot_events(source)?
         .into_iter()
-        .flat_map(|index| std::iter::once(index.transition).chain(index.notes))
+        .filter(|(snapshot, event)| Some(snapshot.as_str()) != head && !history.contains(event))
         .collect())
+}
+
+/// The unmerged snapshots no other unmerged snapshot descends from.
+pub fn unmerged_tips(
+    source: &dyn ObjectSource,
+    unmerged: &BTreeMap<String, String>,
+) -> Vec<String> {
+    let mut below: BTreeSet<String> = BTreeSet::new();
+    for event in unmerged.values() {
+        let mut history = event_history(source, event);
+        history.remove(event);
+        below.extend(history);
+    }
+    unmerged
+        .iter()
+        .filter(|(_, event)| !below.contains(*event))
+        .map(|(snapshot, _)| snapshot.clone())
+        .collect()
+}
+
+fn event_history(source: &dyn ObjectSource, event: &str) -> BTreeSet<String> {
+    let mut history: BTreeSet<String> = BTreeSet::new();
+    let mut queue: Vec<String> = vec![event.to_string()];
+    while let Some(current) = queue.pop() {
+        if !history.insert(current.clone()) {
+            continue;
+        }
+        let Ok(value) = get_json(source, &current, ObjectKind::Event) else {
+            continue;
+        };
+        let parents = value["parents"].as_array().into_iter().flatten();
+        queue.extend(parents.filter_map(|parent| parent.as_str().map(str::to_string)));
+    }
+    history
+}
+
+/// The roots that do not come from HEAD: each attached note, the transition it
+/// is attached to, everything a commit marker still has to install, and the
+/// hosted head `napl-sync` last saw.
+fn kept_roots(source: &dyn ObjectSource) -> Result<Vec<String>> {
+    let mut roots = source.marker_roots()?;
+    roots.extend(source.remote_roots()?);
+    for index in source.note_indexes()? {
+        roots.extend(std::iter::once(index.transition).chain(index.notes));
+    }
+    Ok(roots)
 }
 
 fn reachable_from(source: &dyn ObjectSource, roots: &[String]) -> Result<BTreeSet<String>> {
@@ -74,9 +143,7 @@ fn reachable_from(source: &dyn ObjectSource, roots: &[String]) -> Result<BTreeSe
     loop {
         let mut roots: Vec<String> = snapshots
             .iter()
-            .filter(|(snapshot, event)| {
-                !reached.contains(*snapshot) && reached.contains(*event)
-            })
+            .filter(|(snapshot, event)| !reached.contains(*snapshot) && reached.contains(*event))
             .map(|(snapshot, _)| snapshot.clone())
             .collect();
         roots.extend(
@@ -229,9 +296,10 @@ pub fn repack_json(outcome: &napl_store::store_io::RepackOutcome) -> Value {
 /// from the head only grows, so the walk treats a packed or absent name as
 /// reached and stops there: it reads only the loose objects it reaches, and its
 /// cost follows the loose area rather than the length of the history. The
-/// reverse roots of the full walk are kept conservatively: a loose snapshot is
-/// a root unless its event is itself loose and unreached, and every loose
-/// receipt is a root, because the transition naming it may already be packed.
+/// reverse roots of the full walk are kept conservatively: every loose snapshot
+/// is a root, so a branch git or a pull brought in is packed rather than swept,
+/// and every loose receipt is a root, because the transition naming it may
+/// already be packed.
 /// An object a packed object names was present when that object was packed and
 /// was packed with it or before it, so the only loose object the full walk
 /// reaches and this walk does not is one published after a packed object had
@@ -243,36 +311,19 @@ pub fn loose_reachable(
     head: &str,
     loose: &BTreeSet<String>,
 ) -> Result<BTreeSet<String>> {
-    let candidates = loose_root_candidates(source, loose)?;
     let mut reached: BTreeSet<String> = BTreeSet::new();
-    let mut named = note_roots(source)?;
+    let mut named = kept_roots(source)?;
     named.push(head.to_string());
+    named.extend(loose_roots(source, loose)?);
     close_over_loose(source, &named, loose, &mut reached)?;
-    loop {
-        let roots: Vec<String> = candidates
-            .iter()
-            .filter(|(name, event)| {
-                !reached.contains(name)
-                    && event
-                        .as_ref()
-                        .is_none_or(|event| reached.contains(event) || !loose.contains(event))
-            })
-            .map(|(name, _)| name.clone())
-            .collect();
-        if roots.is_empty() {
-            return Ok(reached.intersection(loose).cloned().collect());
-        }
-        close_over_loose(source, &roots, loose, &mut reached)?;
-    }
+    Ok(reached.intersection(loose).cloned().collect())
 }
 
-/// Every loose snapshot paired with its event, and every loose receipt paired
-/// with nothing: the loose objects that can be reverse roots.
-fn loose_root_candidates(
-    source: &dyn ObjectSource,
-    loose: &BTreeSet<String>,
-) -> Result<Vec<(String, Option<String>)>> {
-    let mut out: Vec<(String, Option<String>)> = Vec::new();
+/// The loose objects nothing names that are roots all the same: every snapshot,
+/// because one may be a branch git or a pull brought in ahead of its merge, and
+/// every receipt, which a transition names only by its semantic identity.
+fn loose_roots(source: &dyn ObjectSource, loose: &BTreeSet<String>) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
     for name in loose {
         let Some(bytes) = source.envelope(name)? else {
             continue;
@@ -280,17 +331,8 @@ fn loose_root_candidates(
         let Ok(verified) = verify_object(name, &bytes) else {
             continue;
         };
-        match verified.kind {
-            ObjectKind::Receipt => out.push((name.clone(), None)),
-            ObjectKind::Snapshot => {
-                let Ok(value) = serde_json::from_slice::<Value>(&verified.payload) else {
-                    continue;
-                };
-                if let Some(event) = value["event"].as_str() {
-                    out.push((name.clone(), Some(event.to_string())));
-                }
-            }
-            _ => {}
+        if matches!(verified.kind, ObjectKind::Receipt | ObjectKind::Snapshot) {
+            out.push(name.clone());
         }
     }
     Ok(out)
@@ -439,6 +481,54 @@ pub fn fsck(source: &dyn ObjectSource) -> Result<Vec<FsckFinding>> {
     Ok(findings)
 }
 
+/// A note index naming notes the store no longer holds, and what stays in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteRepair {
+    pub transition: String,
+    pub dropped: Vec<String>,
+    pub kept: Vec<String>,
+}
+
+/// The repair for every note a sweep once lost: drop its name from the one
+/// index that still carries it. The text went with the object, so nothing here
+/// can write it again.
+pub fn note_repairs(source: &dyn ObjectSource) -> Result<Vec<NoteRepair>> {
+    let present: BTreeSet<String> = source.names()?.into_iter().collect();
+    Ok(source
+        .note_indexes()?
+        .into_iter()
+        .filter_map(|index| {
+            let (kept, dropped): (Vec<String>, Vec<String>) = index
+                .notes
+                .into_iter()
+                .partition(|note| present.contains(note));
+            (!dropped.is_empty()).then_some(NoteRepair {
+                transition: index.transition,
+                dropped,
+                kept,
+            })
+        })
+        .collect())
+}
+
+/// The canonical JSON entries of the note repairs, each naming the command that
+/// performs it.
+pub fn note_repairs_json(repairs: &[NoteRepair]) -> Value {
+    repairs
+        .iter()
+        .map(|repair| {
+            json!({
+                "command": "napl gc --apply",
+                "detail": "the dropped notes are not in the store, so their text is lost unless git history still holds it; the repair rewrites this one index without them, and `napl notes add` attaches a replacement",
+                "dropped": repair.dropped,
+                "index": format!("{STORE_DIR}/notes/{}.json", repair.transition),
+                "kept": repair.kept,
+                "transition": repair.transition,
+            })
+        })
+        .collect()
+}
+
 /// The objects a record structurally points at.
 ///
 /// Only structural links count. A record also carries *keys* — a `baseStateKey`,
@@ -469,6 +559,13 @@ fn structural_refs(kind: ObjectKind, value: &Value) -> BTreeSet<String> {
         ObjectKind::ModuleState => {
             take(value["outputTree"].as_str());
             take(value["surfaceHash"].as_str());
+            for entry in value["coverage"]
+                .as_object()
+                .into_iter()
+                .flat_map(|covered| covered.values())
+            {
+                take(entry["lineMap"].as_str());
+            }
         }
         ObjectKind::Transition => {
             for key in ["newState", "receipt", "surface"] {
@@ -484,7 +581,11 @@ fn structural_refs(kind: ObjectKind, value: &Value) -> BTreeSet<String> {
 /// The objects a snapshot names beyond its states: the event that produced it
 /// and, for a merge snapshot, its parent snapshots.
 fn merge_snapshot_refs(value: &Value) -> Vec<String> {
-    let mut out: Vec<String> = value["event"].as_str().map(str::to_string).into_iter().collect();
+    let mut out: Vec<String> = value["event"]
+        .as_str()
+        .map(str::to_string)
+        .into_iter()
+        .collect();
     for parent in value["parents"].as_array().cloned().unwrap_or_default() {
         if let Some(parent) = parent.as_str() {
             out.push(parent.to_string());
@@ -507,7 +608,9 @@ pub fn head_findings(source: &dyn ObjectSource) -> Result<Vec<Value>> {
             Err(_) => "HEAD names an object whose bytes do not verify",
         },
     };
-    Ok(vec![json!({ "detail": detail, "head": head, "kind": "head-absent" })])
+    Ok(vec![
+        json!({ "detail": detail, "head": head, "kind": "head-absent" }),
+    ])
 }
 
 /// The canonical JSON body of an fsck report.
@@ -573,16 +676,20 @@ pub enum RestorePlan {
 
 /// Derive a repair plan from persisted evidence alone.
 ///
-/// A missing file whose exact content sits at exactly one unexpected path is an
-/// unambiguous move and installs. Two candidates is an ambiguity, and ambiguity
-/// blocks: liveness and wall time never get a vote. A file the committed state
-/// does not own is the user's, a prompt, a manifest or work not yet committed,
-/// so no plan ever removes one.
+/// A missing file whose exact content sits at exactly one unexpected path of
+/// the same source tree is an unambiguous move and installs. Two candidates, or
+/// one candidate that two missing files claim, is an ambiguity, and ambiguity
+/// blocks: liveness and wall time never get a vote. Empty content identifies no
+/// file and a path outside the source tree is no module's to take from, so
+/// neither is ever moved. A file the committed state does not own is the user's,
+/// a prompt, a manifest or work not yet committed, so no plan ever removes one.
 pub fn plan_restore(expected: &[FileFact], observed: &[FileFact]) -> RestorePlan {
     let expected_paths: BTreeSet<&String> = expected.iter().map(|f| &f.path).collect();
     let observed_by_path: BTreeMap<&String, &String> =
         observed.iter().map(|f| (&f.path, &f.hash)).collect();
 
+    let empty = napl_store::store_hash::object_name(ObjectKind::Blob, b"");
+    let mut claimed: BTreeSet<String> = BTreeSet::new();
     let mut steps: Vec<RestoreStep> = Vec::new();
     for want in expected {
         if observed_by_path.get(&want.path) == Some(&&want.hash) {
@@ -597,11 +704,22 @@ pub fn plan_restore(expected: &[FileFact], observed: &[FileFact]) -> RestorePlan
         }
         let mut candidates: Vec<String> = observed
             .iter()
-            .filter(|found| found.hash == want.hash && !expected_paths.contains(&found.path))
+            .filter(|found| {
+                found.hash == want.hash
+                    && found.hash != empty
+                    && !expected_paths.contains(&found.path)
+                    && source_tree(&found.path) == source_tree(&want.path)
+            })
             .map(|found| found.path.clone())
             .collect();
         candidates.sort();
         candidates.dedup();
+        if candidates.iter().any(|path| !claimed.insert(path.clone())) {
+            return RestorePlan::Blocked {
+                path: want.path.clone(),
+                candidates,
+            };
+        }
         match candidates.len() {
             0 => steps.push(RestoreStep::Write {
                 path: want.path.clone(),
@@ -622,6 +740,18 @@ pub fn plan_restore(expected: &[FileFact], observed: &[FileFact]) -> RestorePlan
 
     steps.sort();
     RestorePlan::Apply(steps)
+}
+
+/// The source directory a path sits under, the only place its moved copy is
+/// looked for, or its parent directory when it sits under none.
+fn source_tree(path: &str) -> &str {
+    if path.starts_with("src/") {
+        return "src/";
+    }
+    match path.find("/src/") {
+        Some(at) => &path[..at + "/src/".len()],
+        None => path.rsplit_once('/').map_or("", |(dir, _)| dir),
+    }
 }
 
 /// The repair plan over owned files and derived projections together.

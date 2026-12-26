@@ -1,0 +1,13 @@
+{
+  "name": "napl",
+  "displayName": "NAPL",
+  "version": "0.1.0",
+  "description": "Capture every prompt, keep the .napl requirements current, and let a person approve each change.",
+  "author": {
+    "name": "conciv-dev"
+  },
+  "homepage": "https://github.com/conciv-dev/napl",
+  "repository": "https://github.com/conciv-dev/napl",
+  "license": "MIT",
+  "keywords": ["requirements", "spec", "hooks", "mcp"]
+}

@@ -1,0 +1,189 @@
+---
+module: kinds
+deps: [napl, reanchor, store_linemap]
+targets: [rust]
+---
+:::docs
+# Describing code you already have
+
+A `.napl` prompt does not have to generate code. Give it `kind: anchored` and a
+`covers:` list, and it describes code that already exists, in any language:
+
+```yaml
+---
+module: refunds
+kind: anchored
+covers: ["app/refunds/**"]
+---
+```
+
+`napl init --seed app/refunds` writes that file for you. Write one sentence per
+behaviour, claim the lines that implement each one, then `napl add --module
+refunds --attribution claims.json` and `napl commit`. Your code never enters the
+store: napl keeps a fingerprint per line, which is enough to follow a claim when
+the lines move.
+
+A prompt with `kind: spec` describes no code at all. Other modules name the
+sections of it they satisfy, and hear about it when one of those sections moves.
+:::
+
+# kinds: generated, anchored and spec modules
+
+This module owns `src/kinds.rs`. It implements C-03 and ADR-06: what a module's
+kind is, how an anchored or spec module lands, and how its committed state reads
+against the working tree. The frontmatter reader, the covers walk, the claim
+follower and the sentence outline belong to the `source`, `workspace`, `reanchor`
+and `amend` files of this crate; use them and do not reimplement them. It spawns
+no process and reads no clock.
+
+## The three kinds
+
+The frontmatter key `kind` is `generated`, `anchored` or `spec`, and an absent key
+means `generated`.
+
+- `generated`: the prompt owns the code its target places. Nothing about such a
+  module changes: its states, transitions, input keys and payloads keep their
+  bytes.
+- `anchored`: the prompt describes user-owned code that its `covers` globs name,
+  in any language.
+- `spec`: the prompt describes no code.
+
+An anchored or spec module declares no `targets` and no `deps`, has no placement
+constraint, so its prompt may sit in any directory, and has no generated tree. A
+key its kind gives no meaning to is refused naming the kind, never ignored. An
+anchored module declares at least one covers glob. Any module may declare
+`satisfies: [module#anchor]`, naming sections of spec modules.
+
+`kind_of` and `covers_of` read a prompt's frontmatter without judging its body.
+
+## What a covers glob matches
+
+A glob is a workspace-relative path separated by `/`, where `**` alone between
+slashes spans any number of directories, `*` any run inside one segment and `?`
+one character. A covered file is a text file a glob matches. A hidden file or
+directory, a link, `node_modules`, a nested workspace, a build-local path, a
+`.napl` prompt and a file holding a NUL byte are never covered. An ignore file is
+not read, so a generated directory inside a cover is covered; narrow the glob.
+
+## Sentences and claims
+
+A sentence of a prompt is one the block index segments, outside headings, code
+fences, docs fences and `::: test` blocks. Its durable reference is
+`module#anchor/hash`, the section anchor and the first 16 hex digits of the
+sentence's hash, with `~n` only where the section repeats it.
+
+A claim is an I-06 claim: `{sentence, path, lines, direction?}`. `sentence` is a
+sentence id, a durable reference, or `{promptLines: [first, last]}` in lines of
+the prompt file, which names every sentence the range touches. `path` is a covered
+file, and any other path is refused as `attribution-out-of-cover`. `lines` is
+`"file"` or a pair of 1-based inclusive lines of the file as it stands. A refusal
+names the claim's index and member and carries the claim contract.
+
+A sentence id is positional against the prompt it was read from. When the landing
+changes the prompt, an id read from the earlier text resolves to the sentence that
+now holds the same text, and failing that to the sentence rewritten in its place.
+
+## Landing
+
+A landing records the prompt, the claims and one `line-map` object per covered
+file, never the code's bytes. The state sits in the snapshot under the kind's name
+in the target position, so a reader asking about a target never sees it. The state
+body carries `claims`, `coverage` (path to `fileHash` and `lineMap`) and, when the
+module declares any, `satisfies` with each section's hash at this landing. A spec
+state records its prompt alone. The claims are also recorded as an attribution
+record, so `napl log`, `napl show` and `napl q` read them like any reference.
+
+Claims carry over. Each recorded claim follows its lines through the line maps
+and its sentence through the prompt edit. A sentence the landing supplies claims
+for takes exactly those. A claim that lost its sentence or its lines is dropped
+and listed under `lostClaims` with `sentence-changed` or `code-changed`, and its
+sentence then reads as an orphan, so nothing is lost in silence. A landing with no
+claims is legal, and `orphanSentences` lists the sentences no code answers to.
+
+`napl add --module <m> [--attribution <claims.json>]`, or `napl add <prompt>`,
+works the landing out and stages it whole, line maps included, so an edit made
+between add and commit changes nothing commit installs. `--check` works it out
+and writes nothing. A landing that would change nothing is refused. `napl commit`
+installs it beside every other staged record, spec modules first, and then
+refreshes the AGENTS.md state block; a refresh that fails is reported as
+`agentsBlockRefused` and the landing stands. A covered code path given to
+`napl add` is refused naming the module that covers it.
+
+A landing publishes a line map for every covered file, one the store already
+holds included, because nothing may reach it at the moment a sweep looks. It,
+its commit and a removal hold the publication lock the napl module describes
+while they publish.
+
+`land(workspace, module, prompt_text, claims)` is the same landing for a caller
+that holds the text, such as an approved proposal: it writes the prompt file and
+moves the store in one guarded transaction, the file write being the marker's one
+install step, so a crash between the two rolls forward.
+
+A module that holds generated output cannot become anchored or spec until
+`napl remove` ends that tenancy. An anchored module becoming a spec, or the
+reverse, replaces its state in the same transaction. `napl remove` of an anchored
+or spec module ends its tenancy and touches no file.
+
+## Reading
+
+- `napl status` lists each committed anchored or spec module with its `kind`,
+  claim count and covered file count, and adds every one waiting for a landing to
+  `pending`, for `never-committed` or `source-changed`.
+- `napl status --module <m>` answers with the module's sentences, each with its id
+  and the lines that answer to it now, the covered files and the claim contract.
+- `napl blame <path>` on a covered file answers with the sentences that claim its
+  lines as they stand now: `claims`, and `lines` with the sentences of each.
+- `napl prompt` materializes a committed ref to covered lines from the working
+  tree while the file is still the one the landing saw, and refuses it once the
+  file has changed, because the store holds no older bytes to serve.
+- `napl lint` warns `covers-match-nothing` for a glob that matches no file and
+  `overlapping-covers` for two modules covering the same files. A workspace of
+  only anchored and spec modules needs no `roots`, because nothing is generated
+  for a root to reach.
+
+## Seeding
+
+`napl init --seed <dir>` initializes the workspace when there is none, then writes
+`<dir>/<name>.napl`, an anchored prompt named after the directory and covering
+everything under it, with a docs fence that says what to write and no sentence, so
+it claims nothing and leaves no orphan. It refuses a path that is not a directory
+inside the workspace, and never writes over a prompt.
+
+## known limits
+
+- A claim follows its lines, not their meaning. An edit inside a claimed range
+  keeps the claim and reads as `byte` drift only.
+- `napl merge` treats an anchored state as it treats generated output, so two
+  branches that both landed one module conflict at module level.
+- `napl q --output=markdown` leaves the excerpt of a covered file empty.
+- The language server serves generated modules' references only.
+
+::: test
+name: a first landing with no claims is legal and its sentences read as orphans
+given: { seed: app, sentences: 1, claims: 0, then: [add, commit, status] }
+expect: { outcome: success, drift_types: [orphan-sentence], line_map_bytes_per_line: 4 }
+:::
+
+::: test
+name: claims follow moved lines and blame answers with the sentence
+given: { languages: [python, go], claims_landed: true, edit: lines_inserted_above }
+expect: { stale_refs: 0, blame_lines_shifted: true, blame_names_sentence: true }
+:::
+
+::: test
+name: a claim outside the module's covers is refused
+given: { claim_path: "svc/ledger.go", covers: ["app/**"] }
+expect: { exit_code: 20, refusal: attribution-out-of-cover }
+:::
+
+::: test
+name: land carries the claims that still hold and resolves an id from the earlier prompt
+given: { landing: { sentence_rewritten_and_claimed: 1, sentence_added: 1, sentences_kept: 2 } }
+expect: { claims_after: 3, orphans_after: 1, prompt_file_written: true }
+:::
+
+::: test
+name: a key the kind gives no meaning to is refused
+given: { frontmatters: [{ kind: spec, targets: [rust] }, { kind: generated, covers: ["a/**"] }, { kind: anchored }] }
+expect: { refused: 3 }
+:::

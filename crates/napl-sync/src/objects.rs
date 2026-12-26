@@ -59,16 +59,6 @@ pub fn syncable(kind: &str) -> bool {
     )
 }
 
-pub fn frame(kind: &str, payload: &[u8]) -> Object {
-    let mut envelope = format!("napl-store {kind} v1 {}\n", payload.len()).into_bytes();
-    envelope.extend_from_slice(payload);
-    Object {
-        name: sha256_hex(&envelope),
-        kind: kind.to_string(),
-        envelope,
-    }
-}
-
 fn header_kind(envelope: &[u8]) -> Option<&str> {
     let newline = envelope.iter().position(|byte| *byte == b'\n')?;
     let fields: Vec<&str> = std::str::from_utf8(&envelope[..newline])

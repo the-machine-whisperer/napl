@@ -15,7 +15,7 @@ Operational rules for agents and contributors in this repo. The product story li
 
 ## Source of truth
 
-- The crate `.napl` prompts and the committed code are the spec of CLI behavior: `crates/napl/napl.napl`, `commands.napl`, `query.napl`, `serve.napl`, `agent.napl`, `hook.napl`, `mcp.napl`, `review.napl`, `merge.napl`, `reanchor.napl`, `crates/napl-store/napl-store.napl`, `store-linemap.napl`, `store-merge.napl`, `store-pack.napl`, `crates/napl-usage-proxy/usage-proxy.napl`. Green `cargo test --workspace` is the gate for toolchain changes; its byte-pinned goldens (`crates/napl/tests/snapshots/`) must be edited only when explicitly sanctioned, never incidentally.
+- The crate `.napl` prompts and the committed code are the spec of CLI behavior: `crates/napl/napl.napl`, `commands.napl`, `query.napl`, `serve.napl`, `agent.napl`, `hook.napl`, `mcp.napl`, `proposals.napl`, `interop.napl`, `review.napl`, `merge.napl`, `kinds.napl`, `drift.napl`, `reanchor.napl`, `crates/napl-store/napl-store.napl`, `store-linemap.napl`, `store-merge.napl`, `store-pack.napl`, `crates/napl-usage-proxy/usage-proxy.napl`. Green `cargo test --workspace` is the gate for toolchain changes; its byte-pinned goldens (`crates/napl/tests/snapshots/`) must be edited only when explicitly sanctioned, never incidentally.
 - Runner: `cargo test --workspace` at the repo root, the Cargo workspace of `crates/napl`, `crates/napl-store` and `crates/napl-usage-proxy`.
 - The `.napl` prompts inside each crate directory are source (the folder is the crate); the root `.napl/` (store, attribution) is toolchain-owned state, never hand-edit it.
 
@@ -23,9 +23,10 @@ Operational rules for agents and contributors in this repo. The product story li
 
 The registry of the default `napl` build, as `napl --help` prints it (`scripts/check-content.ts` fails `pnpm lint` when this list and the registry differ):
 
-- Landing code: `napl init`, `napl check`, `napl status`, `napl add`, `napl commit`, `napl edit`, `napl write`, `napl mv`, `napl remove`.
-- Capture and review: `napl hook`, `napl mcp`, `napl review`, `napl spec-sync`, `napl precommit`.
-- Merging and re-anchoring: `napl merge`, `napl reanchor`.
+- Landing code: `napl init`, `napl check`, `napl status`, `napl doctor`, `napl add`, `napl commit`, `napl edit`, `napl write`, `napl mv`, `napl remove`.
+- Capture and review: `napl hook`, `napl mcp`, `napl proposal`, `napl review`, `napl config`, `napl spec-sync`, `napl precommit`, `napl postcommit`.
+- Drift, merging and re-anchoring: `napl drift`, `napl merge`, `napl reanchor`.
+- Interop: `napl export`, `napl import`.
 - Reading the store: `napl diff`, `napl blame`, `napl log`, `napl show`, `napl cat-file`, `napl notes`, `napl surface`, `napl lint`, `napl q`, `napl prompt`, `napl p`, `napl cost`.
 - Serving and editors: `napl watch`, `napl serve`, `napl lsp`, `napl completions`.
 - Store maintenance: `napl fsck`, `napl gc`, `napl restore`, `napl recover`.

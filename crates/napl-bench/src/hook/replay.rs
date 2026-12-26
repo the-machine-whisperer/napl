@@ -41,13 +41,21 @@ pub fn sut_absent(rig: &str, detail: &str) -> Summary {
     summary
 }
 
-pub fn scratch_root(options: &Options, label: &str) -> PathBuf {
+pub fn scratch_root(options: &Options, label: &str) -> Result<PathBuf, String> {
     let base = options
         .scratch
         .clone()
-        .unwrap_or_else(|| PathBuf::from("target/rigs/hook"));
+        .unwrap_or_else(|| std::env::temp_dir().join("napl-bench-hook"));
     let root = base.join(format!("{label}-{}", std::process::id()));
-    std::path::absolute(&root).unwrap_or(root)
+    let root = std::path::absolute(&root).unwrap_or(root);
+    match root.ancestors().find(|dir| dir.join(".napl").is_dir()) {
+        Some(workspace) => Err(format!(
+            "infra: scratch {} is inside the napl workspace {}, where the hook under test would read that workspace; pass --scratch outside one",
+            root.display(),
+            workspace.display()
+        )),
+        None => Ok(root),
+    }
 }
 
 fn timeout(options: &Options) -> Duration {
@@ -235,7 +243,10 @@ pub fn replay(options: &Options) -> Summary {
             return summary;
         }
     };
-    let root = scratch_root(options, "replay");
+    let root = match scratch_root(options, "replay") {
+        Ok(root) => root,
+        Err(reason) => return Summary::cannot_decide(RIG, &reason),
+    };
     let dirs = Dirs::new(&root);
     if let Err(error) = write_baseline(&dirs) {
         return Summary::cannot_decide(RIG, &format!("infra: scratch {}: {error}", root.display()));

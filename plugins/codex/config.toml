@@ -1,0 +1,3 @@
+[mcp_servers.napl]
+command = "napl"
+args = ["mcp"]

@@ -106,13 +106,20 @@ build registers exactly these:
 
 | Command            | What it does                                                                                       |
 | ------------------ | -------------------------------------------------------------------------------------------------- |
-| `napl init`        | bootstrap a workspace in this directory, creating the records skeleton                             |
+| `napl init`        | bootstrap a workspace here, or set up an agent harness and git hooks in it                         |
 | `napl check`       | report what would stop a prompt file from being added                                              |
 | `napl status`      | classify what needs doing, observationally and with zero mutation                                  |
+| `napl doctor`      | check the install, pin, harness hooks, store and event log, naming each fix                        |
 | `napl add`         | stage working-tree files, a module's whole owned tree, or an explicit candidate directory          |
 | `napl commit`      | install every staged record in wave order, or one named record, through the one guarded transaction |
-| `napl precommit`   | refuse a commit that changes the policy file without an approving decision                         |
+| `napl precommit`   | refuse a commit with an undecided policy change, an unanswered prompt or unstaged store objects    |
+| `napl postcommit`  | record a capture gap when a commit went past a gate napl precommit holds                           |
+| `napl proposal`    | list, show, share or withdraw the amendments drafted for this workspace                            |
+| `napl config`      | read or set who this machine's decisions are recorded as                                           |
 | `napl merge`       | three-way merge two snapshots, or repair `.napl/store/HEAD` after git stops on it                  |
+| `napl drift`       | report where the committed claims and the working tree came apart, as warnings                     |
+| `napl export`      | write the project state block for AGENTS.md or Agent Trace records of landed transitions           |
+| `napl import`      | read git-ai notes, Agent Trace records or an AGENTS.md as sources                                  |
 | `napl reanchor`    | move claims to their new lines by line fingerprint, with no git process                            |
 | `napl edit`        | replace exact text in a file and capture the change as a record                                    |
 | `napl write`       | write a file's full content from stdin and capture it as a record                                  |
@@ -139,7 +146,7 @@ build registers exactly these:
 | `napl lsp`         | serve the language server over stdio for editor extensions                                         |
 | `napl completions` | emit a shell completion script for bash, zsh or fish, generated from the command registry          |
 | `napl fsck`        | verify envelope hashes, kind validity, and causal parent links                                     |
-| `napl gc`          | report, or with `--apply` sweep, objects no named head reaches                                     |
+| `napl gc`          | report, or with `--apply` sweep, what no head reaches; `--drop-tips` sweeps unmerged branches too  |
 | `napl restore`     | derive, or with `--apply` install, a repair plan from persisted evidence                           |
 | `napl recover`     | replay the persisted markers a crash left, deterministically                                       |
 
@@ -155,10 +162,13 @@ any agent session in front of `napl-usage-proxy`, a local proxy that records eac
   append-only, and `HEAD` moves by compare-and-swap.
 - `.napl/attribution/<module>.yaml`: the attribution view of each committed module, the prompt-line to code-line
   mapping the language server reads.
-- `.napl/drafts/`: the proposals `napl mcp` drafts and the log of how each prompt event was disposed of.
-- `.napl/decisions/`: the approvals and rejections `napl review` records.
-- `.napl/landed/`: one record per approved proposal that `napl commit` has landed.
+- `.napl/store/proposals/<id>`: the object names of a proposal a person approved or `napl proposal share` published,
+  with its approving decisions.
+- `.napl/store/provenance/<transition>`: who asked for each landed proposal, and who decided.
 - `.napl/policy.json`: the optional review policy.
+
+A draft, a rejection, the captured prompts and how each was disposed of stay on your machine, in the workspace's data
+directory under `$XDG_DATA_HOME/napl/workspaces/`.
 
 Manifests (`Cargo.toml`, `package.json`) are yours: the toolchain never owns, installs or rewrites one, and `napl status`
 only diagnoses a crate directory missing its manifest or a module placed in a crate the workspace manifest does not

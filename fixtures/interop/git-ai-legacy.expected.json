@@ -1,0 +1,75 @@
+{
+  "baseCommit": "7734793b756b3921c88db5375a8c156e9532447b",
+  "commit": "8845804c",
+  "hints": [
+    {
+      "key": "abcd1234abcd1234",
+      "kind": "ai",
+      "lines": [
+        [
+          1,
+          10
+        ],
+        [
+          15,
+          20
+        ]
+      ],
+      "model": "claude-4.5-opus",
+      "path": "src/main.rs",
+      "sessionId": "6ef2299e-a67f-432b-aa80-3d2fb4d28999",
+      "tool": "cursor"
+    },
+    {
+      "key": "ef0b5678ef0b5678",
+      "kind": "ai",
+      "lines": [
+        [
+          25,
+          25
+        ],
+        [
+          30,
+          35
+        ]
+      ],
+      "model": "claude-3-sonnet",
+      "path": "src/main.rs",
+      "sessionId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+      "tool": "cursor"
+    },
+    {
+      "key": "abcd1234abcd1234",
+      "kind": "ai",
+      "lines": [
+        [
+          1,
+          50
+        ]
+      ],
+      "model": "claude-4.5-opus",
+      "path": "src/lib.rs",
+      "sessionId": "6ef2299e-a67f-432b-aa80-3d2fb4d28999",
+      "tool": "cursor"
+    }
+  ],
+  "refs": [
+    {
+      "key": "abcd1234abcd1234",
+      "messagesUrl": null,
+      "model": "claude-4.5-opus",
+      "sessionId": "6ef2299e-a67f-432b-aa80-3d2fb4d28999",
+      "tool": "cursor"
+    },
+    {
+      "key": "ef0b5678ef0b5678",
+      "messagesUrl": null,
+      "model": "claude-3-sonnet",
+      "sessionId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+      "tool": "cursor"
+    }
+  ],
+  "schemaVersion": "authorship/3.0.0",
+  "source": "git-ai",
+  "v": 1
+}

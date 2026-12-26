@@ -71,6 +71,18 @@ pub fn disposition(
     })
 }
 
+pub fn reminder(id: &str, session: &str, turn: Option<&str>, events: &[String], at: &str) -> Value {
+    json!({
+        "v": 1,
+        "kind": "reminder",
+        "id": id,
+        "session": session,
+        "turn": turn,
+        "events": events,
+        "at": at,
+    })
+}
+
 pub fn kind_of(value: &Value) -> Option<&str> {
     value.get("kind").and_then(Value::as_str)
 }

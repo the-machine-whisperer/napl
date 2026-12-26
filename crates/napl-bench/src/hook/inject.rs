@@ -80,7 +80,10 @@ fn control_clean(fault: Fault, root: &Path) -> Result<(), String> {
 }
 
 pub fn self_test(options: &Options) -> Summary {
-    let base = scratch_root(options, "faults-self-test");
+    let base = match scratch_root(options, "faults-self-test") {
+        Ok(base) => base,
+        Err(reason) => return Summary::cannot_decide(RIG, &reason),
+    };
     let mut entries: Vec<(&str, Status, String)> = Vec::new();
     let mut per_fault = Map::new();
     for fault in ALL {
@@ -153,7 +156,10 @@ pub fn inject(options: &Options) -> Summary {
             return missing;
         }
     };
-    let base = scratch_root(options, "faults");
+    let base = match scratch_root(options, "faults") {
+        Ok(base) => base,
+        Err(reason) => return Summary::cannot_decide(RIG, &reason),
+    };
     let mut entries: Vec<(&str, Status, String)> = Vec::new();
     let mut per_fault = Map::new();
     let mut worst_ms: f64 = 0.0;

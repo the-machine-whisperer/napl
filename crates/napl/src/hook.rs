@@ -1,23 +1,47 @@
 use std::io::{Read as _, Write as _};
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{json, Map, Value};
 
+use crate::canon::canonical_bytes;
 use crate::cli::CliResult;
 use crate::cli::CommandSpec;
+use crate::digest;
 use crate::error::Result;
-use crate::event_store::{clock, layout, normalize, record, writer};
+use crate::event_store::links::{self, REMINDER_MARKER};
+use crate::event_store::{clock, indexer, layout, normalize, record, writer};
+use crate::requires::{self, Pin};
 
 pub const HARNESSES: [&str; 5] = ["claude-code", "codex", "cursor", "copilot", "generic"];
 pub const MAX_PAYLOAD_BYTES: usize = 8 << 20;
 const UNKNOWN_EVENT: &str = "unknown";
 const FALLBACK_HARNESS: &str = "generic";
+const SESSION_START: &str = "session-start";
+const SUBAGENT_START: &str = links::DELEGATION_EVENT;
+const PROMPT: &str = links::PROMPT_EVENT;
+const STOP: &str = links::STOP_EVENT;
+const RESPONSE_GAP: &str = "hook-response-failed";
+const REMINDED_IDS: usize = 20;
+
+struct Captured {
+    id: String,
+    event: Value,
+    payload: Map<String, Value>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Reply {
+    Allow,
+    Inject(String),
+    Block(String),
+}
 
 pub fn commands() -> &'static [CommandSpec] {
     &[CommandSpec {
         name: "hook",
         example: "napl hook claude-code prompt < payload.json",
-        summary: "append one harness event to the local prompt event store and always allow",
+        summary: "record one harness event locally and answer the harness with napl's context or reminder",
         usage: "napl hook <harness> <event>",
         flags: &[],
         passthrough: true,
@@ -28,13 +52,19 @@ pub fn commands() -> &'static [CommandSpec] {
 pub(crate) fn run_hook(cwd: &Path, args: &[String]) -> Result<CliResult> {
     std::panic::set_hook(Box::new(|_| {}));
     let outcome = std::panic::catch_unwind(|| capture(cwd, args));
-    match outcome {
-        Ok(Ok(())) => {}
-        Ok(Err(message)) => note(&message),
-        Err(_) => note("capture aborted by an internal error"),
-    }
+    let stdout = match outcome {
+        Ok(Ok(stdout)) => stdout,
+        Ok(Err(message)) => {
+            note(&message);
+            Vec::new()
+        }
+        Err(_) => {
+            note("capture aborted by an internal error");
+            Vec::new()
+        }
+    };
     Ok(CliResult {
-        stdout: Vec::new(),
+        stdout,
         exit_code: 0,
     })
 }
@@ -59,23 +89,33 @@ pub fn invocation(args: &[String]) -> (&'static str, String) {
     (harness, event)
 }
 
-fn workspace_root(cwd: &Path) -> PathBuf {
-    crate::workspace::find_workspace_root(cwd).unwrap_or_else(|| cwd.to_path_buf())
+pub(crate) fn data_home() -> Option<PathBuf> {
+    layout::data_home(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"))
 }
 
-fn segments_for(cwd: &Path) -> std::result::Result<PathBuf, String> {
-    let home = layout::data_home(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"))
-        .ok_or("neither XDG_DATA_HOME nor HOME names an absolute data home")?;
-    let id = layout::workspace_id(&workspace_root(cwd));
-    Ok(layout::segments_dir(&layout::workspace_dir(&home, &id)))
+fn segments_for(root: &Path) -> std::result::Result<PathBuf, String> {
+    links::data_dir(root)
+        .map(|dir| layout::segments_dir(&dir))
+        .map_err(|error| error.to_string())
 }
 
-fn capture(cwd: &Path, args: &[String]) -> std::result::Result<(), String> {
+fn capture(cwd: &Path, args: &[String]) -> std::result::Result<Vec<u8>, String> {
     let (harness, event) = invocation(args);
-    let opened = segments_for(cwd).and_then(|dir| open_segment(&dir, harness, &event));
+    let workspace = crate::workspace::find_workspace_root(cwd);
+    let store_root = workspace.as_deref().unwrap_or(cwd);
+    let opened = segments_for(store_root).and_then(|dir| open_segment(&dir, harness, &event));
     let (payload, overflowed) = read_payload();
     let mut segment = opened?;
-    record_payload(&mut segment, harness, &event, cwd, &payload, overflowed)
+    let captured = record_payload(&mut segment, harness, &event, cwd, &payload, overflowed)?;
+    if event == SESSION_START {
+        if let Ok(dir) = segments_for(store_root) {
+            indexer::sweep(&dir, clock::now_millis());
+        }
+    }
+    Ok(match (captured, workspace) {
+        (Some(captured), Some(root)) => answer(&mut segment, &root, harness, &event, &captured),
+        _ => Vec::new(),
+    })
 }
 
 fn open_segment(
@@ -114,9 +154,10 @@ fn record_payload(
     cwd: &Path,
     payload: &[u8],
     overflowed: bool,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<Option<Captured>, String> {
     let id = segment.next_id();
     let at = clock::rfc3339(clock::now_millis());
+    let mut captured = None;
     let appended = if overflowed {
         let detail = format!("the payload exceeds {MAX_PAYLOAD_BYTES} bytes");
         segment.append(&record::gap(&id, "payload-too-large", &detail, &at))
@@ -125,7 +166,13 @@ fn record_payload(
             Ok(Value::Object(fields)) => {
                 let normalized =
                     normalize::normalize(harness, event, &fields, &cwd.to_string_lossy(), &at);
-                segment.append(&record::event(&id, normalized))
+                let appended = segment.append(&record::event(&id, normalized.clone()));
+                captured = Some(Captured {
+                    id: id.clone(),
+                    event: normalized,
+                    payload: fields,
+                });
+                appended
             }
             Ok(_) => segment.append(&record::gap(
                 &id,
@@ -139,7 +186,174 @@ fn record_payload(
             }
         }
     };
-    appended.map_err(|error| format!("cannot append the event record: {error}"))
+    appended.map_err(|error| format!("cannot append the event record: {error}"))?;
+    Ok(captured)
+}
+
+fn answer(
+    segment: &mut writer::Segment,
+    root: &Path,
+    harness: &str,
+    event: &str,
+    captured: &Captured,
+) -> Vec<u8> {
+    let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        reply_to(segment, root, harness, event, captured)
+    }));
+    let failure = match outcome {
+        Ok(Ok(reply)) => return render(harness, event, &reply),
+        Ok(Err(message)) => message,
+        Err(_) => "the response aborted on an internal error".to_string(),
+    };
+    note(&failure);
+    if let Err(error) = links::record_gap(root, RESPONSE_GAP, &failure) {
+        note(&format!("cannot record the capture gap: {error}"));
+    }
+    Vec::new()
+}
+
+fn can_inject(harness: &str, event: &str) -> bool {
+    match harness {
+        "claude-code" | "codex" => matches!(event, SESSION_START | SUBAGENT_START | PROMPT),
+        "copilot" => matches!(event, SESSION_START | SUBAGENT_START),
+        "cursor" => event == SESSION_START,
+        _ => false,
+    }
+}
+
+fn can_block(harness: &str) -> bool {
+    harness != FALLBACK_HARNESS
+}
+
+fn skewed(root: &Path, event: &str) -> std::result::Result<bool, String> {
+    let detail = match requires::check(root) {
+        Pin::Absent | Pin::Ok => return Ok(false),
+        Pin::Mismatch { range, installed } => {
+            format!("the workspace requires napl {range}, {installed} is installed")
+        }
+        Pin::Invalid(problem) => format!("the version pin does not read: {problem}"),
+    };
+    if matches!(event, SESSION_START | PROMPT) {
+        links::record_gap(root, requires::SKEW_REASON, &detail)
+            .map_err(|error| format!("cannot record the version gap: {error}"))?;
+    }
+    Ok(true)
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn digest_of(root: &Path, delegated: bool) -> std::result::Result<Reply, String> {
+    let open = links::recent_undispositioned(root)
+        .map_err(|error| format!("cannot read the event store: {error}"))?;
+    Ok(Reply::Inject(digest::state_digest(root, &open, delegated)))
+}
+
+fn reply_to(
+    segment: &mut writer::Segment,
+    root: &Path,
+    harness: &str,
+    event: &str,
+    captured: &Captured,
+) -> std::result::Result<Reply, String> {
+    let injects = can_inject(harness, event);
+    let stops = event == STOP && can_block(harness);
+    if skewed(root, event)? || !(injects || stops) {
+        return Ok(Reply::Allow);
+    }
+    match event {
+        SESSION_START => digest_of(root, false),
+        SUBAGENT_START => digest_of(root, true),
+        PROMPT => {
+            let prompt = text(&captured.event, "prompt");
+            if prompt.starts_with(REMINDER_MARKER) {
+                return Ok(Reply::Allow);
+            }
+            let cwd = PathBuf::from(text(&captured.event, "cwd"));
+            Ok(Reply::Inject(digest::prompt_context(
+                root,
+                &cwd,
+                &captured.id,
+                prompt,
+            )))
+        }
+        STOP => stop_reply(segment, root, harness, captured),
+        _ => Ok(Reply::Allow),
+    }
+}
+
+fn already_continued(harness: &str, payload: &Map<String, Value>) -> bool {
+    let flagged = payload.get("stop_hook_active") == Some(&json!(true));
+    let looped = payload
+        .get("loop_count")
+        .and_then(Value::as_u64)
+        .is_some_and(|count| count > 0);
+    let interrupted = harness == "cursor"
+        && payload
+            .get("status")
+            .and_then(Value::as_str)
+            .is_some_and(|status| status != "completed");
+    flagged || looped || interrupted
+}
+
+fn reminder_text(events: &[String]) -> String {
+    let newest = &events[events.len().saturating_sub(REMINDED_IDS)..];
+    let quoted: Vec<String> = newest.iter().map(|id| format!("\"{id}\"")).collect();
+    format!(
+        "{REMINDER_MARKER} {} prompt event(s) of this turn have no disposition. Call napl_propose once with promptEventIds [{}] and a disposition (amended with module and ops, or no-spec-change, transient, deferred, abandoned), then finish. This reminder is sent once.",
+        events.len(),
+        quoted.join(", ")
+    )
+}
+
+fn stop_reply(
+    segment: &mut writer::Segment,
+    root: &Path,
+    harness: &str,
+    captured: &Captured,
+) -> std::result::Result<Reply, String> {
+    if already_continued(harness, &captured.payload) {
+        return Ok(Reply::Allow);
+    }
+    let session = text(&captured.event, "session");
+    let turn = captured.event.get("turn").and_then(Value::as_str);
+    let pending = links::pending_at_stop(root, session, turn, &captured.id)
+        .map_err(|error| format!("cannot read the event store: {error}"))?;
+    if pending.is_empty() {
+        return Ok(Reply::Allow);
+    }
+    let id = segment.next_id();
+    let at = clock::rfc3339(clock::now_millis());
+    segment
+        .append(&record::reminder(&id, session, turn, &pending, &at))
+        .map_err(|error| format!("cannot record the reminder, so it is not sent: {error}"))?;
+    Ok(Reply::Block(reminder_text(&pending)))
+}
+
+fn event_name(event: &str) -> &'static str {
+    match event {
+        SESSION_START => "SessionStart",
+        SUBAGENT_START => "SubagentStart",
+        _ => "UserPromptSubmit",
+    }
+}
+
+fn render(harness: &str, event: &str, reply: &Reply) -> Vec<u8> {
+    let body = match (reply, harness) {
+        (Reply::Allow, _) => return Vec::new(),
+        (Reply::Inject(context), "claude-code" | "codex") => json!({
+            "hookSpecificOutput": {
+                "hookEventName": event_name(event),
+                "additionalContext": context,
+            }
+        }),
+        (Reply::Inject(context), "cursor") => json!({"additional_context": context}),
+        (Reply::Inject(context), _) => json!({"additionalContext": context}),
+        (Reply::Block(reason), "cursor") => json!({"followup_message": reason}),
+        (Reply::Block(reason), _) => json!({"decision": "block", "reason": reason}),
+    };
+    canonical_bytes(&body)
 }
 
 #[cfg(test)]
@@ -262,6 +476,65 @@ mod tests {
         let blocked = root.join("file");
         fs::write(&blocked, b"x").unwrap();
         assert!(open_segment(&blocked.join("segments"), "codex", "prompt").is_err());
+    }
+
+    fn rendered(harness: &str, event: &str, reply: Reply) -> Value {
+        serde_json::from_slice(&render(harness, event, &reply)).unwrap()
+    }
+
+    #[test]
+    fn each_harness_renders_in_its_own_shape_and_the_generic_one_only_allows() {
+        let inject = || Reply::Inject("c".to_string());
+        for harness in ["claude-code", "codex"] {
+            assert_eq!(
+                rendered(harness, "prompt", inject()),
+                json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "c"}})
+            );
+            assert_eq!(
+                rendered(harness, "stop", Reply::Block("r".to_string())),
+                json!({"decision": "block", "reason": "r"})
+            );
+        }
+        assert_eq!(
+            rendered("cursor", "session-start", inject()),
+            json!({"additional_context": "c"})
+        );
+        assert_eq!(
+            rendered("cursor", "stop", Reply::Block("r".to_string())),
+            json!({"followup_message": "r"})
+        );
+        assert_eq!(
+            rendered("copilot", "subagent-start", inject()),
+            json!({"additionalContext": "c"})
+        );
+        assert!(!can_inject("cursor", "prompt") && !can_inject("copilot", "prompt"));
+        assert!(!can_inject("generic", "session-start") && !can_block("generic"));
+        assert!(render("codex", "stop", &Reply::Allow).is_empty());
+    }
+
+    #[test]
+    fn a_continued_looping_or_interrupted_stop_is_never_blocked() {
+        let payload = |value: Value| value.as_object().unwrap().clone();
+        assert!(already_continued(
+            "codex",
+            &payload(json!({"stop_hook_active": true}))
+        ));
+        assert!(already_continued(
+            "cursor",
+            &payload(json!({"loop_count": 1}))
+        ));
+        assert!(already_continued(
+            "cursor",
+            &payload(json!({"status": "aborted"}))
+        ));
+        assert!(!already_continued(
+            "cursor",
+            &payload(json!({"status": "completed", "loop_count": 0}))
+        ));
+        assert!(!already_continued(
+            "copilot",
+            &payload(json!({"stop_hook_active": false}))
+        ));
     }
 
     #[test]

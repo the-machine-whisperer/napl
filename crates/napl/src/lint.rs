@@ -38,6 +38,14 @@ pub enum Finding {
     StaleModule { module: String },
     /// A declared dependency whose surface the module never names.
     UnusedDependency { module: String, dep: String },
+    /// A covers glob of an anchored module that matches no file.
+    CoversNothing { module: String, glob: String },
+    /// Two anchored modules whose covers match the same files.
+    OverlappingCovers {
+        module: String,
+        with: String,
+        paths: Vec<String>,
+    },
 }
 
 /// The result of a lint pass.
@@ -95,7 +103,11 @@ pub fn lint(graph: &Graph, input: &LintInput) -> LintReport {
     }
 
     for (module, declared) in graph {
-        let names = input.referenced_names.get(module).cloned().unwrap_or_default();
+        let names = input
+            .referenced_names
+            .get(module)
+            .cloned()
+            .unwrap_or_default();
         for dep in &declared.deps {
             let exposed = input.surface_names.get(dep).cloned().unwrap_or_default();
             if !exposed.is_empty() && exposed.is_disjoint(&names) {
@@ -132,6 +144,16 @@ pub fn lint(graph: &Graph, input: &LintInput) -> LintReport {
     }
 }
 
+/// Add the covers warnings to a report, keeping its one order.
+///
+/// They come from the working tree rather than the graph, because an anchored
+/// module is in no graph.
+pub fn with_covers(mut report: LintReport, findings: Vec<Finding>) -> LintReport {
+    report.findings.extend(findings);
+    report.findings.sort_by_key(finding_sort_key);
+    report
+}
+
 /// The modules that would also leave the graph if `module` were removed.
 fn cascade_preview(graph: &Graph, module: &str, live: &BTreeSet<String>) -> Vec<String> {
     let mut out: Vec<String> = dependents_of(graph, module)
@@ -148,6 +170,8 @@ fn finding_sort_key(finding: &Finding) -> (u8, String, String) {
         Finding::StaleModule { module } => (1, module.clone(), String::new()),
         Finding::UnusedDependency { module, dep } => (2, module.clone(), dep.clone()),
         Finding::UnconsumedSurfaceEntry { module, path } => (3, module.clone(), path.clone()),
+        Finding::CoversNothing { module, glob } => (4, module.clone(), glob.clone()),
+        Finding::OverlappingCovers { module, with, .. } => (5, module.clone(), with.clone()),
     }
 }
 
@@ -157,6 +181,14 @@ fn finding_sort_key(finding: &Finding) -> (u8, String, String) {
 /// place: it edits one line and removes none.
 pub fn is_auto_fixable(finding: &Finding) -> bool {
     matches!(finding, Finding::UnusedDependency { .. })
+}
+
+/// True for the warnings an anchored module's covers earn.
+pub fn is_covers_warning(finding: &Finding) -> bool {
+    matches!(
+        finding,
+        Finding::CoversNothing { .. } | Finding::OverlappingCovers { .. }
+    )
 }
 
 /// The scope word the graph analyses answer under.
@@ -241,6 +273,29 @@ pub fn finding_json(finding: &Finding) -> Value {
             "kind": "unused-dependency",
             "module": module,
             "proposal": format!("drop the unreferenced dependency {dep:?} from {module:?}"),
+        }),
+        Finding::CoversNothing { module, glob } => json!({
+            "autoFixable": false,
+            "cascade": Vec::<String>::new(),
+            "glob": glob,
+            "kind": "covers-match-nothing",
+            "module": module,
+            "proposal": format!("fix or drop the covers glob {glob:?} of {module:?}: it matches no file"),
+            "severity": "warning",
+        }),
+        Finding::OverlappingCovers {
+            module,
+            with,
+            paths,
+        } => json!({
+            "autoFixable": false,
+            "cascade": Vec::<String>::new(),
+            "kind": "overlapping-covers",
+            "module": module,
+            "paths": paths,
+            "proposal": format!("{module:?} and {with:?} cover the same files; narrow one so each file has one describing module"),
+            "severity": "warning",
+            "with": with,
         }),
     }
 }

@@ -8,7 +8,8 @@ targets: [rust]
 
 `napl reanchor` moves anchored claims to their new lines by line fingerprint, with no git process.
 
-It reads one JSON request on standard input and prints one JSON line.
+It reads one JSON request on standard input and prints one JSON line. `napl status`, `napl drift`, `napl blame` and the
+next `napl commit` follow an anchored module's claims the same way, from the line maps the last landing kept.
 :::
 
 # reanchor: the re-anchoring verb
@@ -16,6 +17,14 @@ It reads one JSON request on standard input and prints one JSON line.
 `napl reanchor` is a thin command joining the napl crate's derived registry like every other command. It owns one file,
 `src/reanchor.rs`. Use the `store_linemap` module's public API for fingerprints, alignment, claim placement and
 line-map objects; do not reimplement its types or logic here.
+
+It also exposes `follow`, the in-process form the `kinds` and `drift` modules read an anchored module with. It takes the
+content hash the baseline recorded for each file, a loader for a file's kept line map, the current bytes of the covered
+files, and the claims, where a claim with no lines takes the whole file. It answers with one place per claim, in order,
+or none where no fingerprint carried it, and with every file that moved: new, gone, or the runs of changed lines no
+placed claim covers. A file whose hash still matches keeps its claims where they are and its line map is not read. A
+claim follows its file into the most similar added file when its own is gone, and that file's changed lines are then
+measured against the one it came from. A whole-file claim stands as long as its file does.
 
 The registry projection `src/lib.rs` extends the registry from this module's command table.
 

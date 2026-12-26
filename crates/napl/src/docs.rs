@@ -84,7 +84,7 @@ pub fn build_envelope(
         let name = module["name"].as_str().unwrap_or_default();
         let mut blobs: BTreeMap<String, String> = BTreeMap::new();
         let mut anchors: BTreeMap<(u64, u64), u64> = BTreeMap::new();
-        if let Some(state) = states.get(&("rust".to_string(), name.to_string())) {
+        if let Some(state) = crate::kinds::state_of_any_kind(&states, "rust", name) {
             let state = read_module_state(&store, state)?;
             if has_object(&store, &state.output_tree) {
                 for (path, (blob, _mode)) in
@@ -153,7 +153,9 @@ fn title_and_description(body: &str) -> (String, String) {
     let Some((index, title)) = first_heading(&lines) else {
         return (String::new(), String::new());
     };
-    let mut rest = lines[index + 1..].iter().skip_while(|line| line.trim().is_empty());
+    let mut rest = lines[index + 1..]
+        .iter()
+        .skip_while(|line| line.trim().is_empty());
     let mut paragraph: Vec<&str> = Vec::new();
     for line in rest.by_ref() {
         if line.trim().is_empty() {
@@ -294,7 +296,10 @@ fn build_sections(
             provenance: vec![section["provenance"].clone()],
             stale: section["referenceStatus"] == json!("stale"),
         };
-        match groups.iter_mut().find(|held| held.start == start && held.end == end) {
+        match groups
+            .iter_mut()
+            .find(|held| held.start == start && held.end == end)
+        {
             Some(held) => held.absorb(&incoming),
             None => groups.push(incoming),
         }
@@ -472,11 +477,17 @@ fn fence_sources(
 fn entry_order(entry: &Value) -> (u64, String, u64, String, u64, String, String) {
     let start = entry["lines"][0].as_u64().unwrap_or(0);
     let end = entry["lines"][1].as_u64().unwrap_or(0);
-    let path = entry["files"][0]["path"].as_str().unwrap_or_default().to_string();
+    let path = entry["files"][0]["path"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
     let note = entry["note"].as_str().unwrap_or_default().to_string();
     let file_start = entry["files"][0]["lines"][0].as_u64().unwrap_or(0);
     let file_end = entry["files"][0]["lines"][1].as_u64().unwrap_or(0);
-    let status = entry["referenceStatus"].as_str().unwrap_or_default().to_string();
+    let status = entry["referenceStatus"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
     let canonical = String::from_utf8_lossy(&crate::canon::canonical_bytes(entry)).into_owned();
     (
         end.saturating_sub(start),

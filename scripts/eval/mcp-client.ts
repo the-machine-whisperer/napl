@@ -129,6 +129,28 @@ const readJson = (path: string): Json => parseJson(readFileSync(path, 'utf8'))
 
 const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex')
 
+const eventIds = new Map<string, string>()
+
+const eventOf = (prompt: Prompt): string => eventIds.get(prompt.id) ?? ''
+
+const localArea = (workspace: string): string =>
+  join(process.env.XDG_DATA_HOME ?? '', 'napl', 'workspaces', sha256(realpathSync(workspace)).slice(0, 16))
+
+const capture = (napl: string, workspace: string, session: string, prompt: Prompt): void => {
+  const run = spawnSync(napl, ['hook', 'claude-code', 'prompt'], {
+    cwd: workspace,
+    encoding: 'utf8',
+    input: JSON.stringify({session_id: session, prompt_id: prompt.id, prompt: prompt.text, cwd: workspace}),
+  })
+  const reply = parseJson(typeof run.stdout === 'string' ? run.stdout : '')
+  const note = text(field(field(reply, 'hookSpecificOutput'), 'additionalContext'))
+  const id = /this prompt is event (\w{26})/.exec(note)?.[1]
+  if (id === undefined) {
+    throw new Error(`the prompt hook named no event for ${prompt.id}: ${text(run.stderr)}`)
+  }
+  eventIds.set(prompt.id, id)
+}
+
 const summaryLine = (
   status: keyof typeof EXIT,
   reason: string | null,
@@ -389,7 +411,7 @@ const claim = (context: Context, module: ModuleView, sentence: Json): JsonObject
 }
 
 const amendedArgs = (prompt: Prompt, module: string, ops: JsonObject[], attribution: JsonObject[]): JsonObject => ({
-  promptEventIds: [`ev-${prompt.id}`],
+  promptEventIds: [eventOf(prompt)],
   disposition: 'amended',
   module,
   ops,
@@ -558,7 +580,7 @@ const planContradiction = async (context: Context, prompt: Prompt): Promise<Plan
 const DURABLE_PLANS = [planSection, planParagraph, planAfter, planModify, planRename]
 
 const recordedArgs = (prompt: Prompt): JsonObject => ({
-  promptEventIds: [`ev-${prompt.id}`],
+  promptEventIds: [eventOf(prompt)],
   disposition: orElse(DISPOSITIONS[prompt.label], 'deferred'),
   reason: prompt.detail,
 })
@@ -603,7 +625,7 @@ const modulePaths = new Map<string, string>()
 const modulePath = (context: Context, name: string): string => modulePaths.get(`${context.workspace}:${name}`) ?? ''
 
 const approve = (context: Context, prompt: Prompt, args: JsonObject, base: Base, id: string): void => {
-  const proposal = readJson(join(context.workspace, '.napl/drafts/proposals', `${id}.json`))
+  const proposal = readJson(join(localArea(context.workspace), 'proposals', `${id}.json`))
   if (!isObject(proposal)) {
     throw new Error(`proposal ${id} is not in the draft area`)
   }
@@ -717,6 +739,7 @@ const runSequence = async (options: Options, sequence: Sequence, totals: Totals)
   }
   await prepareModules(context, sequence.fixture.language)
   for (const prompt of sequence.prompts) {
+    capture(options.napl, dir, sequence.id, prompt)
     await runPrompt(context, prompt)
   }
   totals.exits.push(await session.server.close())
@@ -917,6 +940,8 @@ const main = async (): Promise<void> => {
   if (!executable(options.napl)) {
     finish('cannot-decide', 'sut-absent', {}, null)
   }
+  process.env.XDG_DATA_HOME = join(options.scratch, 'data-home')
+  rmSync(process.env.XDG_DATA_HOME, {recursive: true, force: true})
   const sequences = loadSequences(options.corpus)
   const expected = sequences.reduce((sum, sequence) => sum + sequence.prompts.length, 0)
   const totals: Totals = {outcomes: [], proposals: [], codes: new Set<string>(), exits: []}

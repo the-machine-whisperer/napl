@@ -3,13 +3,23 @@ use std::path::Path;
 use napl_store::hash::content_hash;
 use serde_json::{json, Map, Value};
 
-use super::drafts::{append_disposition, proposal_exists, write_proposal};
+use super::drafts::{proposal_exists, write_proposal, Landing};
 use super::state::{discover, read_module, unknown_module};
 use super::tools::no_workspace;
 use crate::amend::{amend, AmendInput, Refusal};
 use crate::canon::canonical_bytes;
+use crate::digest::inline;
+use crate::event_store::links::{self, EventLookup};
+use crate::proposals::{self, APPROVED, CONFLICT, LANDED, PROPOSED, REJECTED, SUPERSEDED};
+use crate::review::judge;
 
-const DISPOSITIONS: [&str; 5] = ["amended", "no-spec-change", "transient", "deferred", "abandoned"];
+const DISPOSITIONS: [&str; 5] = [
+    "amended",
+    "no-spec-change",
+    "transient",
+    "deferred",
+    "abandoned",
+];
 
 const PROPOSE_KEYS: [&str; 9] = [
     "promptEventIds",
@@ -23,14 +33,34 @@ const PROPOSE_KEYS: [&str; 9] = [
     "resolves",
 ];
 
-const AMENDMENT_ONLY: [&str; 5] = ["module", "ops", "attribution", "resolves", "fromWorkingTree"];
+const AMENDMENT_ONLY: [&str; 5] = [
+    "module",
+    "ops",
+    "attribution",
+    "resolves",
+    "fromWorkingTree",
+];
+
+const NO_HOOK_GAP: &str = "no-hook-events";
+const NAMED_EVENTS: usize = 5;
+const PREVIEW_CHARS: usize = 40;
 
 const APPROVE_HINT: &str = "the proposal waits for a person to approve it in napl review; stop here and tell the user it is waiting (no tool can approve it)";
+const APPROVED_HINT: &str = "it is approved and the prose is in the module; write the code, then land both with napl add and napl commit";
+const CONFLICT_HINT: &str = "it conflicts with the module as it stands; a person rejects it in napl review, or propose again naming it in resolves";
+const CLOSED_HINT: &str =
+    "nothing waits: the committed module already says this, or the proposal is closed";
 
 struct Request<'a> {
     prompt_event_ids: Vec<String>,
     disposition: String,
     map: &'a Map<String, Value>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Link {
+    Captured,
+    Hookless,
 }
 
 pub fn napl_propose(workspace: Option<&Path>, arguments: &Value) -> (Value, bool) {
@@ -40,19 +70,58 @@ pub fn napl_propose(workspace: Option<&Path>, arguments: &Value) -> (Value, bool
             json!({
                 "outcome": "invalid",
                 "refusal": refusal.to_json(),
-                "policy": policy(false),
+                "policy": policy(workspace, false, ""),
             }),
             true,
         ),
     }
 }
 
-fn policy(needs_approval: bool) -> Value {
+fn policy(workspace: Option<&Path>, needs_approval: bool, hint: &str) -> Value {
+    let auto = workspace.is_some_and(|workspace| judge(workspace).is_ok_and(|judge| judge.auto));
     json!({
-        "mode": "review",
+        "mode": if auto { "auto" } else { "review" },
         "needsApproval": needs_approval,
-        "approveHint": if needs_approval { APPROVE_HINT } else { "" },
+        "approveHint": hint,
     })
+}
+
+fn verdict(workspace: &Path, id: &str, landing: &Landing) -> Value {
+    let failure = landing.as_ref().err();
+    let state = proposals::list(workspace)
+        .ok()
+        .and_then(|views| views.into_iter().find(|view| view.id == id))
+        .map(|view| view.state);
+    let (outcome, needs_approval, hint) = match (state, failure) {
+        (Some(LANDED), _) => ("landed", false, String::new()),
+        (Some(APPROVED), Some(failure)) => (
+            "proposed",
+            false,
+            format!("it is approved and has not landed: {failure}"),
+        ),
+        (Some(APPROVED), None) => ("proposed", false, APPROVED_HINT.to_string()),
+        (Some(PROPOSED), Some(failure)) => (
+            "proposed",
+            true,
+            format!("it could not land and waits: {failure}"),
+        ),
+        (Some(CONFLICT), _) => ("conflict", true, CONFLICT_HINT.to_string()),
+        (Some(SUPERSEDED | REJECTED), _) => ("proposed", false, CLOSED_HINT.to_string()),
+        _ => ("proposed", true, APPROVE_HINT.to_string()),
+    };
+    let mut response = json!({
+        "outcome": outcome,
+        "proposalId": id,
+        "policy": policy(Some(workspace), needs_approval, &hint),
+    });
+    if let Ok(Some(done)) = landing {
+        for member in ["agentsBlockRefused", "provenanceRefused"] {
+            if let Some(detail) = done.get(member) {
+                response[member] = detail.clone();
+            }
+        }
+    }
+    response
 }
 
 fn usage(at: &str, hint: impl Into<String>) -> Refusal {
@@ -72,18 +141,38 @@ fn parse_request(arguments: &Value) -> Result<Request<'_>, Refusal> {
         .as_object()
         .ok_or_else(|| usage("arguments", "napl_propose takes an object"))?;
     if let Some(extra) = map.keys().find(|key| !PROPOSE_KEYS.contains(&key.as_str())) {
-        return Err(usage(extra, format!("napl_propose takes only {}", PROPOSE_KEYS.join(", "))));
+        return Err(usage(
+            extra,
+            format!("napl_propose takes only {}", PROPOSE_KEYS.join(", ")),
+        ));
     }
     let ids = map
         .get("promptEventIds")
         .and_then(Value::as_array)
-        .map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<String>>())
-        .filter(|ids| !ids.is_empty() && ids.iter().all(|id| !id.is_empty()))
-        .filter(|ids| map["promptEventIds"].as_array().is_some_and(|items| items.len() == ids.len()))
-        .ok_or_else(|| usage("promptEventIds", "promptEventIds is a non-empty array of the prompt event ids this call answers"))?;
+        .and_then(|items| {
+            items
+                .iter()
+                .map(|item| {
+                    item.as_str()
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_string)
+                })
+                .collect::<Option<Vec<String>>>()
+        })
+        .ok_or_else(|| {
+            usage(
+                "promptEventIds",
+                "promptEventIds is an array of the prompt event ids this call answers",
+            )
+        })?;
     let disposition = optional_string(map, "disposition")?
         .filter(|value| DISPOSITIONS.contains(value))
-        .ok_or_else(|| usage("disposition", format!("disposition is one of {}", DISPOSITIONS.join(", "))))?;
+        .ok_or_else(|| {
+            usage(
+                "disposition",
+                format!("disposition is one of {}", DISPOSITIONS.join(", ")),
+            )
+        })?;
     for key in ["reason", "module", "rationale", "resolves"] {
         optional_string(map, key)?;
     }
@@ -97,14 +186,20 @@ fn parse_request(arguments: &Value) -> Result<Request<'_>, Refusal> {
 fn propose(workspace: Option<&Path>, arguments: &Value) -> Result<Value, Refusal> {
     let request = parse_request(arguments)?;
     if request.disposition != "amended" {
-        if let Some(extra) = AMENDMENT_ONLY.iter().find(|key| request.map.contains_key(**key)) {
+        if let Some(extra) = AMENDMENT_ONLY
+            .iter()
+            .find(|key| request.map.contains_key(**key))
+        {
             return Err(usage(
                 extra,
-                format!("{extra} belongs to disposition amended; drop it or send disposition amended"),
+                format!(
+                    "{extra} belongs to disposition amended; drop it or send disposition amended"
+                ),
             ));
         }
         let workspace = workspace.ok_or_else(no_workspace)?;
-        return record(workspace, &request);
+        let link = link(workspace, &request.prompt_event_ids)?;
+        return record(workspace, &request, link);
     }
     if request.map.get("fromWorkingTree").and_then(Value::as_bool) == Some(true) {
         return Err(usage(
@@ -114,28 +209,98 @@ fn propose(workspace: Option<&Path>, arguments: &Value) -> Result<Value, Refusal
     }
     let module = optional_string(request.map, "module")?
         .ok_or_else(|| usage("module", "disposition amended names the module it amends"))?;
-    let ops = request
-        .map
-        .get("ops")
-        .ok_or_else(|| usage("ops", "disposition amended carries the ops that state the change"))?;
+    let ops = request.map.get("ops").ok_or_else(|| {
+        usage(
+            "ops",
+            "disposition amended carries the ops that state the change",
+        )
+    })?;
     let workspace = workspace.ok_or_else(no_workspace)?;
-    draft(workspace, &request, module, ops)
+    let link = link(workspace, &request.prompt_event_ids)?;
+    draft(workspace, &request, module, ops, link)
 }
 
-fn record(workspace: &Path, request: &Request) -> Result<Value, Refusal> {
-    let mut entry = json!({
-        "v": 1,
-        "promptEventIds": request.prompt_event_ids,
-        "disposition": request.disposition,
-    });
-    if let Some(reason) = request.map.get("reason") {
-        entry["reason"] = reason.clone();
+fn unresolvable(hint: impl Into<String>) -> Refusal {
+    Refusal::new("reference-unresolvable", "promptEventIds", hint)
+}
+
+fn store_refusal(err: &std::io::Error) -> Refusal {
+    Refusal::new(
+        "io-error",
+        "promptEventIds",
+        format!("the local event store is not usable: {err}"),
+    )
+}
+
+fn open_events(workspace: &Path) -> String {
+    let named: Vec<String> = links::undispositioned(workspace)
+        .unwrap_or_default()
+        .iter()
+        .rev()
+        .take(NAMED_EVENTS)
+        .map(|event| format!("{} \"{}\"", event.id, inline(&event.prompt, PREVIEW_CHARS)))
+        .collect();
+    if named.is_empty() {
+        return String::from(
+            "No prompt event of this workspace is open; send the id in napl's note on your prompt.",
+        );
     }
-    append_disposition(workspace, &entry)?;
-    Ok(json!({"outcome": "recorded", "policy": policy(false)}))
+    format!(
+        "Open prompt events of this workspace, newest first: {}. Retry with those ids.",
+        named.join("; ")
+    )
 }
 
-fn draft(workspace: &Path, request: &Request, module: &str, ops: &Value) -> Result<Value, Refusal> {
+fn link(workspace: &Path, ids: &[String]) -> Result<Link, Refusal> {
+    match links::lookup(workspace, ids).map_err(|err| store_refusal(&err))? {
+        EventLookup::NoStore if ids.is_empty() => Ok(Link::Hookless),
+        EventLookup::NoStore => Err(unresolvable(
+            "no prompt event has been captured for this workspace, so no id resolves; hooks are not installed (napl init --agent <harness>). Send an empty promptEventIds.",
+        )),
+        EventLookup::Known(_) if !ids.is_empty() => Ok(Link::Captured),
+        EventLookup::Known(_) => Err(unresolvable(format!("name the prompt events this call answers. {}", open_events(workspace)))),
+        EventLookup::Unknown(missing) => {
+            let quoted: Vec<String> = missing.iter().map(|id| format!("{:?}", inline(id, PREVIEW_CHARS))).collect();
+            Err(unresolvable(format!("no captured prompt event has the id {}. {}", quoted.join(", "), open_events(workspace))))
+        }
+    }
+}
+
+fn dispose(
+    workspace: &Path,
+    request: &Request,
+    link: Link,
+    proposal: Option<&str>,
+) -> Result<(), Refusal> {
+    let reason = request.map.get("reason").and_then(Value::as_str);
+    links::dispose(
+        workspace,
+        &request.prompt_event_ids,
+        &request.disposition,
+        proposal,
+        reason,
+    )
+    .map_err(|err| store_refusal(&err))?;
+    if link == Link::Hookless {
+        let named = proposal.map_or(String::new(), |id| format!(" for proposal {id}"));
+        let detail = format!("napl_propose recorded {}{named} with no prompt event: none has been captured for this workspace", request.disposition);
+        links::record_gap(workspace, NO_HOOK_GAP, &detail).map_err(|err| store_refusal(&err))?;
+    }
+    Ok(())
+}
+
+fn record(workspace: &Path, request: &Request, link: Link) -> Result<Value, Refusal> {
+    dispose(workspace, request, link, None)?;
+    Ok(json!({"outcome": "recorded", "policy": policy(Some(workspace), false, "")}))
+}
+
+fn draft(
+    workspace: &Path,
+    request: &Request,
+    module: &str,
+    ops: &Value,
+    link: Link,
+) -> Result<Value, Refusal> {
     let sources = discover(workspace)?;
     let source = sources
         .iter()
@@ -158,7 +323,11 @@ fn draft(workspace: &Path, request: &Request, module: &str, ops: &Value) -> Resu
         ops,
         attribution: request.map.get("attribution"),
     })?;
-    let refs: Vec<Value> = request.prompt_event_ids.iter().map(|id| json!({"id": id})).collect();
+    let refs: Vec<Value> = request
+        .prompt_event_ids
+        .iter()
+        .map(|id| json!({"id": id}))
+        .collect();
     let mut proposal = json!({
         "v": 1,
         "base": amendment.base_hash,
@@ -173,17 +342,12 @@ fn draft(workspace: &Path, request: &Request, module: &str, ops: &Value) -> Resu
         "resolves": request.map.get("resolves").cloned().unwrap_or(Value::Null),
         "result": {"hash": amendment.result_hash, "text": amendment.result},
     });
-    let id = format!("p-{}", &content_hash(&String::from_utf8_lossy(&canonical_bytes(&proposal)))[..16]);
+    let id = format!(
+        "p-{}",
+        &content_hash(&String::from_utf8_lossy(&canonical_bytes(&proposal)))[..16]
+    );
     proposal["id"] = Value::String(id.clone());
-    write_proposal(workspace, &id, &proposal)?;
-    append_disposition(
-        workspace,
-        &json!({
-            "v": 1,
-            "promptEventIds": request.prompt_event_ids,
-            "disposition": "amended",
-            "proposalId": id,
-        }),
-    )?;
-    Ok(json!({"outcome": "proposed", "proposalId": id, "policy": policy(true)}))
+    let landing = write_proposal(workspace, &id, &proposal)?;
+    dispose(workspace, request, link, Some(&id))?;
+    Ok(verdict(workspace, &id, &landing))
 }

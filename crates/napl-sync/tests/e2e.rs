@@ -4,8 +4,9 @@ use std::io::{BufRead as _, BufReader, Read as _};
 use std::process::{Command, Stdio};
 
 use napl_store::store_hash::ObjectKind;
+use napl_store::store_io::{acquire_lock, release_lock, PUBLISH_LOCK};
 use serde_json::{json, Value};
-use support::{hex, writes, Fake, Repo, MARKER};
+use support::{writes, Fake, Repo, MARKER};
 
 fn binary(repo: &Repo, args: &[&str]) -> (i32, Value, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_napl-sync"))
@@ -326,71 +327,83 @@ fn a_filter_hit_names_the_object_and_rule_and_sends_nothing() {
     assert!(!fake.sent_bytes(MARKER));
 }
 
-fn draft(repo: &Repo, id: &str, base: &str, note: &str, approval: Option<&str>) {
-    let drafts = repo.path().join(".napl/proto-mcp/proposals");
-    std::fs::create_dir_all(&drafts).unwrap();
-    let body =
-        json!({"v": 1, "id": id, "module": "greet", "base": base, "ops": [], "rationale": note});
-    std::fs::write(drafts.join(format!("{id}.json")), body.to_string()).unwrap();
+fn proposal(repo: &Repo, id: &str, base: &str, note: &str, approval: Option<&str>) -> String {
+    let prompt = repo.object(ObjectKind::Blob, b"# Greet\n");
+    let object = repo.json(
+        ObjectKind::Proposal,
+        &json!({"v": 1, "id": id, "base": base, "basePrompt": prompt, "resultPrompt": prompt,
+                "module": "greet", "ops": [], "rationale": note, "promptRefs": []}),
+    );
+    let mut names = vec![object.clone()];
     if let Some(outcome) = approval {
-        let decisions = repo.path().join(".napl/proto-review/decisions");
-        std::fs::create_dir_all(&decisions).unwrap();
-        let decision = json!({
-            "v": 1, "subject": {"kind": "proposal", "id": id}, "outcome": outcome,
-            "principal": "local-uid-1", "surface": "tty",
-        });
-        std::fs::write(decisions.join(format!("d-{id}.json")), decision.to_string()).unwrap();
+        names.push(repo.json(
+            ObjectKind::Decision,
+            &json!({"v": 1, "subject": {"kind": "proposal", "id": object}, "outcome": outcome,
+                    "principal": "local-uid-1", "surface": "tty", "at": "2026-01-01T00:00:00Z"}),
+        ));
     }
+    let refs = repo.store().join("proposals");
+    std::fs::create_dir_all(&refs).unwrap();
+    let lines: String = names.iter().map(|name| format!("{name}\n")).collect();
+    std::fs::write(refs.join(id), lines).unwrap();
+    object
+}
+
+fn land(repo: &Repo, id: &str, proposal: &str, transition: &str) {
+    let provenance = repo.json(
+        ObjectKind::Provenance,
+        &json!({"v": 1, "transition": transition, "proposals": [proposal], "decisions": []}),
+    );
+    let records = repo.store().join("provenance");
+    std::fs::create_dir_all(&records).unwrap();
+    std::fs::write(records.join(transition), format!("{provenance}\n")).unwrap();
+    std::fs::remove_file(repo.store().join("proposals").join(id)).unwrap();
 }
 
 #[test]
-fn an_approved_proposal_gets_its_ref_and_a_draft_never_leaves() {
+fn an_approved_proposal_gets_its_ref_and_loses_it_once_landed() {
     let fake = Fake::start();
     let repo = Repo::logged_in(&fake);
-    let prompt = "# Greet\n";
-    let commit = repo.commit(prompt, "fn a() {}\n");
-    draft(
+    let first = repo.commit("# Greet\n", "fn a() {}\n");
+    let approved = proposal(
         &repo,
         "p-approved",
-        &hex(prompt.as_bytes()),
+        &first.snapshot,
         "approved note",
         Some("approved"),
     );
-    draft(
+    repo.commit("# Greet\nMore.\n", "fn b() {}\n");
+    proposal(
         &repo,
-        "p-draft",
-        &hex(prompt.as_bytes()),
-        "unapproved draft note",
+        "p-shared",
+        &first.snapshot,
+        "unapproved shared note",
         None,
     );
-    draft(
+    proposal(
         &repo,
         "p-rejected",
-        &hex(prompt.as_bytes()),
-        "rejected draft note",
+        &first.snapshot,
+        "rejected shared note",
         Some("rejected"),
     );
 
     let pushed = repo.run(&["push"]);
     assert_eq!(pushed.exit_code, 0, "{}", pushed.body);
-    let value = fake.state().refs["proposals/p-approved"].clone();
-    let proposal = fake.state().objects[&value].clone();
-    let text = String::from_utf8_lossy(&proposal).to_string();
+    assert_eq!(fake.state().refs["proposals/p-approved"], approved);
     assert!(
-        text.contains(&format!("\"base\":\"{}\"", commit.snapshot)),
-        "{text}"
+        fake.state().objects.contains_key(&first.snapshot),
+        "the base snapshot goes with the proposal even when the branch moved past it"
     );
-    assert!(!fake.state().refs.contains_key("proposals/p-draft"));
-    assert!(!fake.sent_bytes("unapproved draft note"));
-    assert!(!fake.sent_bytes("rejected draft note"));
+    assert!(!fake.state().refs.contains_key("proposals/p-shared"));
+    assert!(!fake.sent_bytes("unapproved shared note"));
+    assert!(!fake.sent_bytes("rejected shared note"));
 
     let mark = fake.mark();
     assert_eq!(repo.run(&["push"]).body["outcome"], "up-to-date");
     assert!(writes(&fake.since(mark)).is_empty());
 
-    let landed = repo.path().join(".napl/proto-sas/landed");
-    std::fs::create_dir_all(&landed).unwrap();
-    std::fs::write(landed.join("p-approved.json"), "{}").unwrap();
+    land(&repo, "p-approved", &approved, &"a".repeat(64));
     let done = repo.run(&["push"]);
     assert_eq!(
         done.body["proposals"][0]["result"], "removed",
@@ -487,4 +500,36 @@ fn a_contract_4_store_walks_its_whole_history_and_keeps_code_and_receipts_local(
     let ahead = repo.run(&["push", "--dry-run"]);
     assert_eq!(ahead.body["outcome"], "dry-run", "{}", ahead.body);
     assert_eq!(ahead.body["from"], first.as_str());
+}
+
+#[test]
+fn a_pull_waits_for_the_publication_lock_before_it_writes_what_it_fetched() {
+    let fake = Fake::start();
+    let first = Repo::logged_in(&fake);
+    first.commit("# Greet\n", "fn a() {}\n");
+    assert_eq!(first.run(&["push"]).exit_code, 0);
+    let second = Repo::clone_of(&first);
+    let ahead = first.commit("# Greet\nMore.\n", "fn b() {}\n");
+    assert_eq!(first.run(&["push"]).exit_code, 0);
+
+    let held = acquire_lock(&second.store(), PUBLISH_LOCK, "", &|_| true).unwrap();
+    let mut pull = Command::new(env!("CARGO_BIN_EXE_napl-sync"))
+        .arg("pull")
+        .current_dir(second.path())
+        .env("XDG_CONFIG_HOME", &second.config)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(pull.try_wait().expect("poll").is_none(), "the pull waits");
+    let early = napl_store::store_io::read_object(&second.store(), &ahead.prompt).unwrap();
+    assert!(early.is_none(), "nothing is written while it waits");
+
+    release_lock(held).unwrap();
+    assert!(pull.wait().expect("wait").success());
+    let stored = napl_store::store_io::read_object(&second.store(), &ahead.prompt).unwrap();
+    assert!(stored.is_some());
+    assert_eq!(second.sync_state()["remote"], ahead.snapshot.as_str());
 }

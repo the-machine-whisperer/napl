@@ -197,7 +197,10 @@ fn lint_with_declared_roots_proposes_removal_and_never_auto_applies() {
         .expect("the orphan is reported");
     assert_eq!(finding["module"], json!("orphan"));
     assert_eq!(finding["autoFixable"], json!(false));
-    assert!(finding["cascade"].is_array(), "a cascade preview is present");
+    assert!(
+        finding["cascade"].is_array(),
+        "a cascade preview is present"
+    );
     assert!(ws.join("crates/orphan/orphan.napl").exists());
 }
 
@@ -238,7 +241,10 @@ fn lint_fix_drops_an_unreferenced_dependency_through_the_guarded_commit_path() {
     let applied = payload["applied"].as_array().unwrap();
     assert_eq!(applied.len(), 1);
     assert_eq!(applied[0]["outcome"], json!("success"));
-    assert!(applied[0]["transition"].is_string(), "a transition was recorded");
+    assert!(
+        applied[0]["transition"].is_string(),
+        "a transition was recorded"
+    );
 
     let source = read(&ws.join("crates/holder/holder.napl"));
     assert!(source.contains("deps: []"), "{source}");
@@ -309,8 +315,15 @@ fn gc_never_deletes_anything_reachable_from_the_head() {
 
     napl_json(&ws, &["gc", "--apply"]);
     assert_eq!(napl(&ws, &["show", &unreachable]).exit_code, 25);
-    assert_eq!(napl(&ws, &["show", payload["transition"].as_str().unwrap()]).exit_code, 0);
-    assert_eq!(napl(&ws, &["fsck"]).exit_code, 0, "the store is still healthy");
+    assert_eq!(
+        napl(&ws, &["show", payload["transition"].as_str().unwrap()]).exit_code,
+        0
+    );
+    assert_eq!(
+        napl(&ws, &["fsck"]).exit_code,
+        0,
+        "the store is still healthy"
+    );
     let _ = scratch;
 }
 
@@ -357,7 +370,11 @@ fn restore_installs_an_unambiguous_move_and_blocks_on_ambiguity() {
     let candidate = rust_candidate(&scratch, "base", "base", BASE_LIB);
     commit_ok(&scratch, &ws, "base", "base", &candidate);
 
-    std::fs::rename(ws.join("crates/base/src/api.rs"), ws.join("crates/base/src/moved.rs")).unwrap();
+    std::fs::rename(
+        ws.join("crates/base/src/api.rs"),
+        ws.join("crates/base/src/moved.rs"),
+    )
+    .unwrap();
     let plan = napl_json(&ws, &["restore", "rust"]);
     assert_eq!(plan["outcome"], json!("plan"));
     let step = &plan["steps"][0];
@@ -369,7 +386,11 @@ fn restore_installs_an_unambiguous_move_and_blocks_on_ambiguity() {
     assert_eq!(read(&ws.join("crates/base/src/api.rs")), BASE_LIB);
     assert!(!ws.join("crates/base/src/moved.rs").exists());
 
-    std::fs::rename(ws.join("crates/base/src/api.rs"), ws.join("crates/base/src/one.rs")).unwrap();
+    std::fs::rename(
+        ws.join("crates/base/src/api.rs"),
+        ws.join("crates/base/src/one.rs"),
+    )
+    .unwrap();
     write(&ws.join("crates/base/src/two.rs"), BASE_LIB);
     let blocked = napl_json(&ws, &["restore", "rust"]);
     assert_eq!(blocked["outcome"], json!("blocked"));
@@ -411,7 +432,11 @@ fn a_crash_between_the_pointer_swap_and_the_install_leaves_a_deterministic_plan(
 
     let second = napl_json(&ws, &["recover"]);
     assert_eq!(second["applied"], json!([]));
-    assert_eq!(napl(&ws, &["fsck"]).exit_code, 0, "the store stayed readable");
+    assert_eq!(
+        napl(&ws, &["fsck"]).exit_code,
+        0,
+        "the store stayed readable"
+    );
     let _ = scratch;
 }
 
@@ -419,7 +444,10 @@ fn a_crash_between_the_pointer_swap_and_the_install_leaves_a_deterministic_plan(
 fn a_successful_commit_leaves_no_marker_behind() {
     let (_scratch, ws, _) = committed("no-marker");
     let store = napl::disk::open(&ws);
-    assert_eq!(napl::disk::marker_snapshots(&store).unwrap(), Vec::<String>::new());
+    assert_eq!(
+        napl::disk::marker_snapshots(&store).unwrap(),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -429,7 +457,10 @@ fn gc_takes_no_lock_and_never_blocks_a_writer() {
 
     let held = napl::disk::take_lock(&store, napl::disk::POINTER_LOCK).unwrap();
     let planned = napl(&ws, &["gc"]);
-    assert_eq!(planned.exit_code, 0, "gc runs while a writer holds the lock");
+    assert_eq!(
+        planned.exit_code, 0,
+        "gc runs while a writer holds the lock"
+    );
     let applied = napl(&ws, &["gc", "--apply"]);
     assert_eq!(applied.exit_code, 0, "the sweep runs too");
     napl::disk::release_lock(held).unwrap();
@@ -444,8 +475,7 @@ fn gc_takes_no_lock_and_never_blocks_a_writer() {
 fn a_contended_module_lock_is_reported_as_lock_contended() {
     let (scratch, ws) = one_module("contended");
     let store = napl::disk::init(&ws).unwrap();
-    let held =
-        napl::disk::take_lock(&store, &napl::commit::lock_key("rust", "base")).unwrap();
+    let held = napl::disk::take_lock(&store, &napl::commit::lock_key("rust", "base")).unwrap();
 
     let candidate = rust_candidate(&scratch, "base", "base", BASE_LIB);
     let receipt = draft(&scratch, &ws, "base", "base", &candidate, None);
@@ -476,8 +506,7 @@ fn evidence_verdicts_are_reported_without_changing_what_installs() {
     let receipt = draft(&scratch, &ws, "base", "base", &candidate, Some(reported));
     let result = commit_receipt(&ws, &receipt, &candidate);
     assert_eq!(
-        result.exit_code,
-        0,
+        result.exit_code, 0,
         "invalid evidence stays visible rather than blocking the commit"
     );
     let payload: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
@@ -500,13 +529,21 @@ fn the_binaries_spawn_no_process_and_name_no_provider() {
 
     for path in sources {
         let text = std::fs::read_to_string(&path).unwrap();
-        let file = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let file = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
         let spawns_by_contract = file == "agent.rs";
         let clock_by_contract = file == "clock.rs"
-            && path.parent().and_then(|dir| dir.file_name()) == Some(std::ffi::OsStr::new("event_store"));
+            && path.parent().and_then(|dir| dir.file_name())
+                == Some(std::ffi::OsStr::new("event_store"));
         let env_by_contract = file == "hook.rs";
+        let installer_env_by_contract = file == "env.rs"
+            && path.parent().and_then(|dir| dir.file_name())
+                == Some(std::ffi::OsStr::new("installers"));
         let environ_by_contract = file == "presence.rs"
-            && path.parent().and_then(|dir| dir.file_name()) == Some(std::ffi::OsStr::new("review"));
+            && path.parent().and_then(|dir| dir.file_name())
+                == Some(std::ffi::OsStr::new("review"));
         for forbidden in [
             "SystemTime::now",
             "Instant::now",
@@ -546,7 +583,10 @@ fn the_binaries_spawn_no_process_and_name_no_provider() {
             );
             assert_eq!(
                 declared_harness_markers(&text),
-                Some((HARNESS_MARKER_COUNT, HARNESS_MARKERS.map(str::to_string).to_vec())),
+                Some((
+                    HARNESS_MARKER_COUNT,
+                    HARNESS_MARKERS.map(str::to_string).to_vec()
+                )),
                 "{} changed the closed harness marker list the probe pins",
                 path.display()
             );
@@ -561,7 +601,8 @@ fn the_binaries_spawn_no_process_and_name_no_provider() {
         let reads = text.matches("std::env::var").count();
         if file == "capture.rs" {
             assert_eq!(
-                reads, 1,
+                reads,
+                1,
                 "{} reads the environment more than the one session lookup the contract allows",
                 path.display()
             );
@@ -582,11 +623,41 @@ fn the_binaries_spawn_no_process_and_name_no_provider() {
                 "{} reads an environment variable other than the data home",
                 path.display()
             );
+        } else if file == "principal.rs" {
+            assert_eq!(
+                reads, 2,
+                "{} reads the environment more than the two lookups that place git's own config files",
+                path.display()
+            );
+            assert!(
+                text.contains("std::env::var_os(\"XDG_CONFIG_HOME\")")
+                    && text.contains("std::env::var_os(\"HOME\")"),
+                "{} reads an environment variable other than the config home",
+                path.display()
+            );
+        } else if installer_env_by_contract {
+            assert_eq!(
+                reads,
+                INSTALLER_VARIABLES.len(),
+                "{} reads the environment more than the lookups the installers and doctor allow",
+                path.display()
+            );
+            for variable in INSTALLER_VARIABLES {
+                assert!(
+                    text.contains(&format!("std::env::var_os(\"{variable}\")")),
+                    "{} no longer reads exactly {INSTALLER_VARIABLES:?}",
+                    path.display()
+                );
+            }
         } else {
             assert_eq!(reads, 0, "{} reads the environment", path.display());
         }
     }
 }
+
+/// `napl init` and `napl doctor` are host setup, not semantic paths: they find
+/// the git config, the event store and the napl the harness hooks will run.
+const INSTALLER_VARIABLES: [&str; 4] = ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "PATH"];
 
 const HARNESS_MARKER_COUNT: usize = 11;
 
@@ -694,7 +765,10 @@ fn a_head_that_is_not_a_snapshot_name_is_refused_and_teaches_the_merge_that_wrot
     );
 
     let status = napl(&ws, &["status"]);
-    assert_ne!(status.exit_code, 0, "a pointer full of markers is not a head");
+    assert_ne!(
+        status.exit_code, 0,
+        "a pointer full of markers is not a head"
+    );
     let payload: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
     assert_eq!(payload["outcome"], json!("store-integrity"));
     let detail = payload["detail"].as_str().expect("the refusal explains");
