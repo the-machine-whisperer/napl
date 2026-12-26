@@ -6738,7 +6738,9 @@ A store root is a directory holding, exactly as the design fixes it:
 - `attempts/<owner token>.json`: per-writer attempt markers. Gitignored.
 - `locks/<name>.lock`: lock files. Gitignored.
 - `tmp/`: staging and publication scratch. Gitignored and never traversed as store
-  content.
+  content. Every staging file this module writes there is named
+  `<owner token>.<process id>.<sequence>.<kind>` and is created exclusively, so
+  no two writers, and no writer and a crashed predecessor, ever share one.
 
 Every path this module derives from a name uses the hash-encoded name only; module
 and target names never form a filesystem path, and a name is used verbatim, never
@@ -6825,7 +6827,8 @@ toolchain's gc verb and the toolchain's automatic repack; the store
 exposes the operation and holds no policy: the caller names the
 reachable closure (gc's own definition). It folds only the loose objects
 that closure names and that no pack holds into one new pack, linked
-through the same tmp-then-no-replace protocol publication uses, asking
+through the same tmp-then-no-replace protocol publication uses, staging
+it in an exclusively created file of its own, asking
 the object-to-pack lookup described below whether each loose object is
 already packed rather than copying out every packed name, and deletes
 every loose file once that pack and its index are durable. It neither
@@ -6918,15 +6921,19 @@ expect: { unreachable_in_pack: 0, unreachable_loose_remaining: 0, reachable_kept
 Expose a public function `publish_object(root: &std::path::Path, kind:
 store_hash::ObjectKind, payload: &[u8], owner_token: &str) -> Result<String,
 StoreIoError>`. It publishes an object exactly once and returns the object's name.
-The owner token names the unique temp file, so publication is deterministic under a
-caller-supplied token and never invents randomness of its own. The protocol, in
-order:
+The owner token prefixes the staging file's name, which the process id and a
+per-process sequence number make unique, so publication never invents randomness
+of its own. The protocol, in order:
 
 1. Frame the envelope with `store_hash::envelope_bytes` and compute the name with
    `store_hash::object_name`.
-2. Write the envelope bytes to a uniquely named file under `tmp/` (named by the
-   owner token), fsync the file.
-3. Ensure the fan-out directory `objects/<name[..2]>/` exists.
+2. Create a new staging file under `tmp/` with an exclusive create that fails on an
+   existing name (taking the next sequence number when it does), write the
+   envelope bytes to it and fsync the file. An existing staging file is never
+   opened, truncated or adopted: one a crash left hard-linked to a published
+   object stays untouched.
+3. Ensure the fan-out directory `objects/<name[..2]>/` exists, fsyncing `objects/`
+   when it had to be created.
 4. No-replace link the temp file into `objects/<name[..2]>/<name[2..]>` using a link
    that fails rather than replaces when the target already exists. On success, fsync
    the fan-out directory and unlink the temp file, then return the name.
@@ -6962,6 +6969,30 @@ expect: { published_name: "0965493c60ab6b118535fc59c5a793c753295acd9fd8d75e08428
 name: publishing over an existing object whose bytes mismatch the expected hash is a loud integrity error
 given: { fixture: PUBLISH_MISMATCH }
 expect: { error: Integrity }
+:::
+
+## Replacing a record and sweeping the staging area
+
+Expose `replace_file(root, path, owner_token, bytes)`, which replaces a store file
+crash-safely: an exclusively created staging file under `tmp/`, a file fsync, an
+atomic rename over `path`, and a directory fsync.
+
+Expose `sweep_staging(root, is_alive) -> usize`, which unlinks the staging files no
+live writer can still be using and returns how many went: every staging file whose
+name carries no process id or names a process `is_alive` reports gone. It reads
+nothing out of them, so a stale staging file is swept and never adopted, and it
+leaves every other entry under `tmp/` alone.
+
+::: test
+name: two publishers sharing an owner token neither lose nor cross-write an object
+given: { writers: 8, owner_token: shared, payloads: distinct }
+expect: { every_publish_succeeds: true, every_object_verifies: true, tmp_left: 0 }
+:::
+
+::: test
+name: a sweep removes a dead writer's staging files and keeps a live writer's
+given: { tmp: [dead_pack, live_object, legacy_marker, unrelated_json, directory] }
+expect: { swept: 2, kept: [live_object, unrelated_json, directory] }
 :::
 
 ## HEAD read and compare-and-set
@@ -7099,8 +7130,8 @@ paths, and read back into the core's types for recovery.
 - `write_commit_marker(root: &std::path::Path, marker: &store_txn_core::CommitMarker)
   -> Result<(), StoreIoError>` publishes the commit marker's canonical bytes at
   `markers/<marker.snapshot>.json`. A commit marker is immutable, so publication is
-  no-replace, exactly like an object: write the canonical bytes to a temp file under
-  `tmp/`, fsync it, then link or create the marker file with a primitive that fails
+  no-replace, exactly like an object: write the canonical bytes to an exclusively
+  created staging file under `tmp/`, fsync it, then link or create the marker file with a primitive that fails
   rather than replaces when the file already exists, and on success fsync the marker
   directory. On the already-exists condition, read the existing marker's bytes and
   compare them to this marker's canonical bytes: identical bytes are an idempotent

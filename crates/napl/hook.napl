@@ -75,8 +75,10 @@ it or stop it.
 The hook makes every record durable before it returns: the writer calls
 `fdatasync` on the segment file once per appended record, that is once per
 line, so one invocation that appends a `started` record and one more record
-synchronizes twice. The synchronization is never batched, deferred or
-dropped to save time. A record survives the death of the hook, the death
+synchronizes twice. After creating its segment the writer also `fsync`s
+the `segments/` directory once, so the entry that names the segment is as
+durable as the records in it. The synchronization is never batched,
+deferred or dropped to save time. A record survives the death of the hook, the death
 of the harness and loss of power, and the hook's latency is the cost of
 that synchronization, reported as measured and never reduced by weakening
 it.
@@ -222,6 +224,12 @@ expect: { exit_code: 0, stdout_bytes: 0 }
 name: a malformed payload leaves a gap record and a good one leaves a normalized event
 given: { payloads: [truncated_json, object_with_session_s1_and_prompt] }
 expect: { records: [[started, gap], [started, event]], gap_reason: malformed-payload, event_session: s1 }
+:::
+
+::: test
+name: a new segment's directory entry is synchronized before any record is returned
+given: { segments_dir: exists, then: create_segment }
+expect: { directory_synced: true, a_failed_directory_sync_fails_the_create: true }
 :::
 
 ::: test

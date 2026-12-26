@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::store_reduce::ObjectProvider;
 use crate::store_txn_core::{
@@ -39,6 +40,11 @@ const HEAD_LOCK: &str = "HEAD";
 const INSTALL_LOCK: &str = "install";
 const JANITOR_LOCK: &str = "janitor";
 const STOLEN_SUFFIX: &str = ".stolen";
+const OBJECT_STAGE: &str = "object";
+const PACK_STAGE: &str = "naplpack";
+const MARKER_STAGE: &str = "marker";
+const RECORD_STAGE: &str = "record";
+const STAGE_KINDS: [&str; 4] = [OBJECT_STAGE, PACK_STAGE, MARKER_STAGE, RECORD_STAGE];
 
 /// Why a store I/O operation failed.
 #[derive(Debug)]
@@ -467,13 +473,10 @@ pub fn publish_object(
     let bytes = store_hash::envelope_bytes(kind, payload);
     let name = store_hash::object_name(kind, payload);
 
-    let tmp_dir = root.join(TMP_DIR);
-    create_dir_all(&tmp_dir)?;
-    let staged = tmp_dir.join(format!("{owner_token}.object"));
-    write_and_sync(&staged, &bytes)?;
+    let staged = stage(root, owner_token, OBJECT_STAGE, &bytes)?;
 
     let fanout = root.join(OBJECTS_DIR).join(&name[..2]);
-    create_dir_all(&fanout)?;
+    create_dir_durable(&fanout)?;
     let target = fanout.join(&name[2..]);
 
     match fs::hard_link(&staged, &target) {
@@ -497,6 +500,62 @@ pub fn publish_object(
         }
         Err(error) => Err(io(&target, error)),
     }
+}
+
+/// Replace the store file at `path` with `bytes` through the crash-safe staging
+/// shape: an exclusively created staging file under `tmp/`, a file fsync, an
+/// atomic rename over `path`, and a directory fsync.
+pub fn replace_file(
+    root: &Path,
+    path: &Path,
+    owner_token: &str,
+    bytes: &[u8],
+) -> Result<(), StoreIoError> {
+    let parent = parent_of(path);
+    create_dir_durable(&parent)?;
+    let staged = stage(root, owner_token, RECORD_STAGE, bytes)?;
+    fs::rename(&staged, path).map_err(|error| io(path, error))?;
+    sync_dir(&parent)
+}
+
+/// Remove the staging files that no live writer can still be using and return
+/// how many went.
+///
+/// A staging file is named `<owner>.<process id>.<sequence>.<kind>`. One whose
+/// writer `is_alive` reports running is kept, and every other one, including one
+/// whose name carries no process id, is unlinked. Nothing is ever read out of a
+/// staging file, so a sweep never adopts one. Other entries under `tmp/` are
+/// left alone.
+pub fn sweep_staging(root: &Path, is_alive: &dyn Fn(u64) -> bool) -> Result<usize, StoreIoError> {
+    let dir = root.join(TMP_DIR);
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(io(&dir, error)),
+    };
+    let mut swept = 0;
+    for entry in entries {
+        let entry = entry.map_err(|error| io(&dir, error))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let mut fields = name.rsplit('.');
+        let Some(kind) = fields.next() else {
+            continue;
+        };
+        let is_file = entry
+            .file_type()
+            .map_err(|error| io(&dir, error))?
+            .is_file();
+        if !is_file || !STAGE_KINDS.contains(&kind) {
+            continue;
+        }
+        let writer = fields.nth(1).and_then(|field| field.parse::<u64>().ok());
+        if writer.is_some_and(is_alive) {
+            continue;
+        }
+        remove_file(&entry.path())?;
+        swept += 1;
+    }
+    Ok(swept)
 }
 
 /// The current snapshot hash with its trailing newline trimmed, or `None` when
@@ -615,13 +674,10 @@ pub fn write_commit_marker(
 ) -> Result<(), StoreIoError> {
     let bytes = store_txn_core::canonical_commit_marker(marker);
 
-    let tmp_dir = root.join(TMP_DIR);
-    create_dir_all(&tmp_dir)?;
-    let staged = tmp_dir.join(format!("{}.marker", marker.snapshot));
-    write_and_sync(&staged, &bytes)?;
+    let staged = stage(root, &marker.snapshot, MARKER_STAGE, &bytes)?;
 
     let dir = root.join(MARKERS_DIR);
-    create_dir_all(&dir)?;
+    create_dir_durable(&dir)?;
     let path = dir.join(format!("{}.json", marker.snapshot));
 
     match fs::hard_link(&staged, &path) {
@@ -1287,6 +1343,37 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
         .open(path)?;
     file.write_all(bytes)?;
     file.sync_all()
+}
+
+fn stage(
+    root: &Path,
+    owner_token: &str,
+    kind: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, StoreIoError> {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let dir = root.join(TMP_DIR);
+    create_dir_all(&dir)?;
+    loop {
+        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let staged = dir.join(format!(
+            "{owner_token}.{}.{sequence}.{kind}",
+            std::process::id()
+        ));
+        match write_new(&staged, bytes) {
+            Ok(()) => return Ok(staged),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(io(&staged, error)),
+        }
+    }
+}
+
+fn create_dir_durable(path: &Path) -> Result<(), StoreIoError> {
+    if path.is_dir() {
+        return Ok(());
+    }
+    create_dir_all(path)?;
+    sync_dir(&parent_of(path))
 }
 
 fn parent_of(path: &Path) -> PathBuf {
