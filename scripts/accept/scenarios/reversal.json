@@ -8,7 +8,7 @@
   "workspace": "shop",
   "live": {
     "forbid": [["free", "10000"]],
-    "require": [["490"], ["checkout"]]
+    "require": [["490"], ["before"]]
   },
   "steps": [
     {
