@@ -1,0 +1,10 @@
+{
+  "harness": "cursor",
+  "event": "stop",
+  "reply": {
+    "block": "r"
+  },
+  "output": {
+    "followup_message": "r"
+  }
+}

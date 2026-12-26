@@ -1,0 +1,8 @@
+{
+  "policy": {
+    "v": 1,
+    "excerpts": "none",
+    "rawSync": false,
+    "commitGate": "off"
+  }
+}

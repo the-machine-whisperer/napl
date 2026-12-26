@@ -1,0 +1,6 @@
+{
+  "harness": "claude-code",
+  "event": "prompt",
+  "raw": "not json",
+  "reason": "malformed-payload"
+}

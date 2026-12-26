@@ -1,0 +1,14 @@
+{
+  "record": {
+    "v": 1,
+    "at": "2026-12-26T00:00:00Z",
+    "org": "o",
+    "project": "p",
+    "actor": "dev@example.org",
+    "action": "ref.merge",
+    "target": "branches/main",
+    "before": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "after": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "requestId": "r-1"
+  }
+}

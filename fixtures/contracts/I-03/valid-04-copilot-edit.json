@@ -1,0 +1,28 @@
+{
+  "harness": "copilot",
+  "event": "post-tool",
+  "payload": {
+    "sessionId": "s3",
+    "cwd": "/p",
+    "toolName": "edit",
+    "toolArgs": {
+      "path": "/x.rs"
+    },
+    "transcriptPath": "/e.jsonl"
+  },
+  "expect": {
+    "v": 1,
+    "harness": "copilot",
+    "event": "post-tool",
+    "session": "s3",
+    "cwd": "/p",
+    "at": "2026-12-13T00:00:00.000Z",
+    "tool": {
+      "name": "edit",
+      "paths": [
+        "/x.rs"
+      ]
+    },
+    "transcriptPath": "/e.jsonl"
+  }
+}

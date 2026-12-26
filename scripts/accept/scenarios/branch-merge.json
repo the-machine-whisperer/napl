@@ -1,0 +1,154 @@
+{
+  "id": "branch-merge",
+  "title": "two branches that amended different sections are merged",
+  "flows": ["code-first"],
+  "harnesses": ["claude-code", "codex"],
+  "modes": ["solo", "team"],
+  "policies": ["review"],
+  "workspace": "shop",
+  "steps": [
+    {
+      "turn": {
+        "prompt": "Set up delivery at 490 cents, free from 10000, and sales tax at twenty percent.",
+        "actions": [
+          {
+            "edit": {
+              "path": "src/shipping.ts",
+              "content": "export const FREE_FROM_CENTS = 10000\nexport const FLAT_CENTS = 490\n\nexport function shipping(totalCents: number): number {\n  return totalCents >= FREE_FROM_CENTS ? 0 : FLAT_CENTS\n}\n"
+            }
+          },
+          {
+            "edit": {
+              "path": "src/tax.ts",
+              "content": "export const VAT_BASIS_POINTS = 2000\n\nexport function vat(netCents: number): number {\n  return Math.round((netCents * VAT_BASIS_POINTS) / 10000)\n}\n"
+            }
+          },
+          {
+            "amend": {
+              "module": "src",
+              "ops": [
+                {
+                  "op": "add-section",
+                  "title": "Shipping",
+                  "level": 2,
+                  "sentences": ["Shipping is free from 10000 cents or more."]
+                },
+                {
+                  "op": "add-section",
+                  "title": "Tax",
+                  "level": 2,
+                  "sentences": ["VAT is 2000 basis points of the net amount."]
+                }
+              ],
+              "claims": [
+                {
+                  "sentence": "@new:Shipping is free from 10000 cents or more.",
+                  "path": "src/shipping.ts",
+                  "lines": [4, 6]
+                },
+                {
+                  "sentence": "@new:VAT is 2000 basis points of the net amount.",
+                  "path": "src/tax.ts",
+                  "lines": [3, 5]
+                }
+              ]
+            }
+          }
+        ],
+        "expect": {
+          "spec_has": ["Shipping is free from 10000 cents or more.", "VAT is 2000 basis points of the net amount."],
+          "clean": true
+        }
+      }
+    },
+    {
+      "git": "commit",
+      "name": "base"
+    },
+    {
+      "git": "branch",
+      "name": "side"
+    },
+    {
+      "turn": {
+        "prompt": "Heavy boxes, above 20 kilograms, cost 300 cents extra.",
+        "actions": [
+          {
+            "amend": {
+              "module": "src",
+              "ops": [
+                {
+                  "op": "add-sentence",
+                  "section": "shipping",
+                  "text": "A parcel over 20 kilograms pays 300 cents more."
+                }
+              ]
+            }
+          }
+        ],
+        "expect": {
+          "spec_has": ["A parcel over 20 kilograms pays 300 cents more."],
+          "clean": true
+        }
+      }
+    },
+    {
+      "git": "commit",
+      "name": "parcels"
+    },
+    {
+      "git": "checkout",
+      "name": "side"
+    },
+    {
+      "session": "resume"
+    },
+    {
+      "turn": {
+        "prompt": "Round the tax to the nearest cent, halves going up.",
+        "actions": [
+          {
+            "amend": {
+              "module": "src",
+              "ops": [
+                {
+                  "op": "add-sentence",
+                  "section": "tax",
+                  "text": "VAT is rounded half up to the nearest cent."
+                }
+              ]
+            }
+          }
+        ],
+        "expect": {
+          "spec_has": ["VAT is rounded half up to the nearest cent."],
+          "spec_lacks": ["A parcel over 20 kilograms pays 300 cents more."],
+          "clean": true
+        }
+      }
+    },
+    {
+      "git": "commit",
+      "name": "rounding"
+    },
+    {
+      "git": "checkout",
+      "name": "main"
+    },
+    {
+      "git": "merge",
+      "name": "side"
+    },
+    {
+      "expect": {
+        "sentences_exactly": [
+          "Shipping is free from 10000 cents or more.",
+          "A parcel over 20 kilograms pays 300 cents more.",
+          "VAT is 2000 basis points of the net amount.",
+          "VAT is rounded half up to the nearest cent."
+        ],
+        "clean": true
+      }
+    }
+  ]
+}

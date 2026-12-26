@@ -1,0 +1,9 @@
+{
+  "kind": "merge",
+  "args": [
+    "merge",
+    "--repair-head",
+    "$THEIRS"
+  ],
+  "exit": 2
+}

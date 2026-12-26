@@ -1,0 +1,12 @@
+{
+  "body": {
+    "sentencesAdded": 2,
+    "sentencesChanged": [],
+    "sentencesRemoved": [],
+    "uncoveredHunks": [],
+    "promptRefs": [],
+    "undispositioned": null,
+    "pendingProposals": [],
+    "policyChanged": false
+  }
+}

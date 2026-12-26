@@ -263,6 +263,20 @@ fn propose_output_schema() -> Value {
             "agentsBlockRefused": {"type": "string"},
             "provenanceRefused": {"type": "string"},
             "redacted": string_list(),
+            "existing": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": ["section", "sentences"],
+                    "additionalProperties": false,
+                    "properties": {
+                        "section": {"type": "string"},
+                        "sentences": {"type": "array", "items": sentence_schema()},
+                        "omitted": {"type": "integer"},
+                    },
+                },
+            },
+            "existingHint": {"type": "string"},
             "unclaimed": {
                 "type": "array",
                 "items": {"type": "object", "required": ["path", "lines"]},
@@ -299,7 +313,7 @@ pub fn tool_definitions() -> Value {
         {
             "name": "napl_propose",
             "title": "Propose a requirements amendment or record a disposition",
-            "description": "Record what a prompt meant for the requirements. promptEventIds are the captured prompt event ids, given in napl's note on each prompt and listed by napl_state; send an empty list only when no hooks are installed. disposition amended needs module and ops (add-sentence, modify-sentence, remove-sentence, add-section, rename-section, remove-section) and may carry attribution claims; napl validates them against the module as it stands and either stores a proposal, saying whether it waits for a person, or returns a refusal {code, where, hint} to repair. Other dispositions record the prompt and need no ops.",
+            "description": "Record what a prompt meant for the requirements. promptEventIds are the captured prompt event ids, given in napl's note on each prompt and listed by napl_state; send an empty list only when no hooks are installed. disposition amended needs module and ops (add-sentence, modify-sentence, remove-sentence, add-section, rename-section, remove-section) and may carry attribution claims; napl validates them against the module as it stands and either stores a proposal, saying whether it waits for a person, or returns a refusal {code, where, hint} to repair. An add-sentence is answered with existing, the sentences already standing in that section: read them and never leave a contradiction. Other dispositions record the prompt and need no ops.",
             "inputSchema": propose_input_schema(),
             "outputSchema": propose_output_schema(),
         },

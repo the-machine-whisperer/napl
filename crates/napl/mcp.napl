@@ -139,7 +139,7 @@ lost its sentences and `napl://state/digest` otherwise, and adds a
 It takes the I-01 draft input `{promptEventIds, disposition, reason?,
 module?, ops?, fromWorkingTree?, attribution?, rationale?, resolves?}`
 and answers `{outcome, proposalId?, refusal?, policy, redacted?,
-unclaimed?, hint?, attribution?}`. `policy.mode` is
+existing?, existingHint?, unclaimed?, hint?, attribution?}`. `policy.mode` is
 `auto` only under an approved auto policy, else `review`. The outcome and
 `needsApproval` of a drafted proposal are read from the state the
 proposals module computes after drafting: a `proposed` one answers
@@ -187,6 +187,26 @@ with the reason.
   proposal to the draft area, lets an approved auto policy land it, records
   a disposition naming it in the event store for every id, and answers with
   the proposal id. The server itself edits no module file.
+
+## What already stands beside an added sentence
+
+A request that reverses an earlier requirement must not leave both
+sentences standing, and only the agent can tell that two sentences
+disagree. So a drafted proposal that is not in conflict and carries an
+`add-sentence` answers `existing`, one `{section, sentences, omitted?}`
+per section named, in the order the ops name them: the sentences the
+section held before the call that a claim could hold (so no docs fence,
+code fence or test block), less those the call itself modifies or removes,
+each `{id, ref, text, lines}` as `napl_state` gives them, naming
+the module file as it stands after the call, so a sentence that landed by
+policy moves still has the id a follow-up op needs. At most 60 sentences
+are listed per section and `omitted` counts the rest. `existingHint` says
+what to do when one contradicts or repeats an added sentence: withdraw a
+waiting proposal with `napl proposal withdraw` and send one call that
+modifies or removes the old sentence, or send one more call once it is
+approved or has landed. While the proposal waits, the `approveHint` asks
+the agent to check before it stops. napl judges no meaning: the list is
+the fact the agent needs, and an empty one is left out.
 
 ## Claims the call left out
 

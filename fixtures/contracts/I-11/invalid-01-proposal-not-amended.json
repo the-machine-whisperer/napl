@@ -1,0 +1,22 @@
+{
+  "kind": "proposal",
+  "value": {
+    "v": 1,
+    "id": "p-1",
+    "base": null,
+    "basePrompt": "1111111111111111111111111111111111111111111111111111111111111111",
+    "resultPrompt": "2222222222222222222222222222222222222222222222222222222222222222",
+    "module": "m",
+    "modulePath": "m.napl",
+    "ops": [
+      {
+        "op": "add-sentence"
+      }
+    ],
+    "attribution": [],
+    "disposition": "transient",
+    "promptRefs": [],
+    "rationale": null,
+    "resolves": null
+  }
+}

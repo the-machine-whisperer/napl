@@ -1,0 +1,20 @@
+{
+  "body": {
+    "sentencesAdded": [],
+    "sentencesChanged": [],
+    "sentencesRemoved": [],
+    "uncoveredHunks": [],
+    "promptRefs": [
+      {
+        "id": "01J2K000000000000000000001",
+        "hmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "harness": "claude-code",
+        "session": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "prompt": "make shipping free"
+      }
+    ],
+    "undispositioned": null,
+    "pendingProposals": [],
+    "policyChanged": false
+  }
+}

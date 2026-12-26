@@ -219,7 +219,7 @@ pub fn unknown_module(sources: &[SourceModule], name: &str, at: &str) -> Refusal
     )
 }
 
-fn sentence_json(module: &str, shape: &Outline, sentence: &Sentence) -> Value {
+pub(super) fn sentence_json(module: &str, shape: &Outline, sentence: &Sentence) -> Value {
     let anchor = sentence
         .section
         .map_or(String::new(), |index| shape.sections[index].anchor.clone());

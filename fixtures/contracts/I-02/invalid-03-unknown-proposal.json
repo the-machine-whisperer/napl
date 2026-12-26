@@ -1,0 +1,7 @@
+{
+  "method": "resources/read",
+  "params": {
+    "uri": "napl://proposal/p-0000000000000000"
+  },
+  "rpcError": -32002
+}

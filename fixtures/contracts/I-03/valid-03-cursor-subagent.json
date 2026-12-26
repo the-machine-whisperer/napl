@@ -1,0 +1,30 @@
+{
+  "harness": "cursor",
+  "event": "subagent-start",
+  "payload": {
+    "conversation_id": "c1",
+    "generation_id": "g1",
+    "workspace_roots": [
+      "/r"
+    ],
+    "subagent_id": "a1",
+    "subagent_type": "explore",
+    "parent_conversation_id": "c0",
+    "task": "find callers"
+  },
+  "expect": {
+    "v": 1,
+    "harness": "cursor",
+    "event": "subagent-start",
+    "session": "c1",
+    "cwd": "/r",
+    "at": "2026-12-13T00:00:00.000Z",
+    "turn": "g1",
+    "agent": {
+      "id": "a1",
+      "type": "explore"
+    },
+    "parent": "c0",
+    "prompt": "find callers"
+  }
+}

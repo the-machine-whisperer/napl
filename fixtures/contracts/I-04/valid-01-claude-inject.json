@@ -1,0 +1,13 @@
+{
+  "harness": "claude-code",
+  "event": "prompt",
+  "reply": {
+    "inject": "c"
+  },
+  "output": {
+    "hookSpecificOutput": {
+      "hookEventName": "UserPromptSubmit",
+      "additionalContext": "c"
+    }
+  }
+}

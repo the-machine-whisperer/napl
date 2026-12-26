@@ -1,0 +1,17 @@
+{
+  "route": "cas",
+  "body": {
+    "v": 2,
+    "expected": null,
+    "next": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "closure": [
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ],
+    "promised": [
+      "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    ],
+    "decisions": [],
+    "reason": "push"
+  },
+  "outcome": "unsupported-version"
+}

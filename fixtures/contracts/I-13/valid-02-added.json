@@ -1,0 +1,24 @@
+{
+  "body": {
+    "sentencesAdded": [
+      {
+        "module": "m",
+        "sentence": "A new rule."
+      }
+    ],
+    "sentencesChanged": [],
+    "sentencesRemoved": [],
+    "uncoveredHunks": [],
+    "promptRefs": [
+      {
+        "id": "01J2K000000000000000000001",
+        "hmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "harness": "claude-code",
+        "session": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ],
+    "undispositioned": null,
+    "pendingProposals": [],
+    "policyChanged": false
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "harness": "claude-code",
+  "event": "prompt",
+  "payload": {
+    "session_id": "s1",
+    "prompt_id": "t1",
+    "cwd": "/w",
+    "prompt": "add a retry",
+    "permission_mode": "default"
+  },
+  "expect": {
+    "v": 1,
+    "harness": "claude-code",
+    "event": "prompt",
+    "session": "s1",
+    "cwd": "/w",
+    "at": "2026-12-13T00:00:00.000Z",
+    "turn": "t1",
+    "prompt": "add a retry"
+  }
+}

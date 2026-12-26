@@ -1,0 +1,9 @@
+{
+  "ops": [
+    {
+      "op": "add-sentence",
+      "section": "tax",
+      "text": "The quote reports the VAT rate."
+    }
+  ]
+}

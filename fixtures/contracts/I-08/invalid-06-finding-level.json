@@ -1,0 +1,17 @@
+{
+  "kind": "report",
+  "value": {
+    "head": "9999999999999999999999999999999999999999999999999999999999999999",
+    "findings": [
+      {
+        "id": "0123456789abcdef",
+        "level": "d2",
+        "type": "orphan-sentence",
+        "module": "pricing",
+        "sentence": "pricing#tax/6b3d0c472ff650cd",
+        "path": "quote/pricing.napl"
+      }
+    ],
+    "verdicts": []
+  }
+}

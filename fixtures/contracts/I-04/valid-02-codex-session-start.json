@@ -1,0 +1,13 @@
+{
+  "harness": "codex",
+  "event": "session-start",
+  "reply": {
+    "inject": "c"
+  },
+  "output": {
+    "hookSpecificOutput": {
+      "hookEventName": "SessionStart",
+      "additionalContext": "c"
+    }
+  }
+}

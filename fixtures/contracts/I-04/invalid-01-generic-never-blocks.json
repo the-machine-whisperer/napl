@@ -1,0 +1,11 @@
+{
+  "harness": "generic",
+  "event": "stop",
+  "reply": {
+    "block": "r"
+  },
+  "output": {
+    "decision": "block",
+    "reason": "r"
+  }
+}

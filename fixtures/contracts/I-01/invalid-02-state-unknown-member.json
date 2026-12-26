@@ -1,0 +1,7 @@
+{
+  "tool": "napl_state",
+  "arguments": {
+    "verbose": true
+  },
+  "code": "usage"
+}

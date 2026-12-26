@@ -1391,6 +1391,63 @@ mod tests {
         assert!(parse_route(&Method::GET, "q").is_some());
     }
 
+    fn contract_fixtures(interface: &str) -> Vec<(String, bool, Value)> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/contracts")
+            .join(interface);
+        let found: Vec<(String, bool, Value)> = std::fs::read_dir(dir)
+            .expect("the fixtures are readable")
+            .map(|entry| {
+                let path = entry.expect("an entry").path();
+                let name = path
+                    .file_name()
+                    .expect("a name")
+                    .to_string_lossy()
+                    .into_owned();
+                let valid = name.starts_with("valid-");
+                assert!(valid || name.starts_with("invalid-"), "{name}");
+                let text = std::fs::read_to_string(path).expect("readable");
+                (name, valid, serde_json::from_str(&text).expect("JSON"))
+            })
+            .collect();
+        for wanted in [true, false] {
+            assert!(
+                found
+                    .iter()
+                    .filter(|(_, valid, _)| *valid == wanted)
+                    .count()
+                    >= 5
+            );
+        }
+        found
+    }
+
+    #[test]
+    fn i09_request_fixtures_parse_or_are_refused_with_their_outcome() {
+        for (name, valid, fixture) in contract_fixtures("I-09") {
+            let body = fixture["body"].to_string();
+            let parsed = match fixture["route"].as_str() {
+                Some("cas") => parse_cas(body.as_bytes()).map(|_| ()),
+                Some("missing") => parse_missing(body.as_bytes()).map(|_| ()),
+                Some("events") => parse_events_query(fixture["query"].as_str()).map(|_| ()),
+                Some("ref") => {
+                    let asked = fixture["name"].as_str().expect("a ref name");
+                    crate::refname::parse_ref(asked)
+                        .map(|_| ())
+                        .ok_or_else(|| crate::wire::ref_name_invalid(asked))
+                }
+                other => panic!("{name}: no route {other:?}"),
+            };
+            match parsed {
+                Ok(()) => assert!(valid, "{name} was accepted"),
+                Err(error) => {
+                    assert!(!valid, "{name} was refused: {}", error.detail);
+                    assert_eq!(Some(error.outcome), fixture["outcome"].as_str(), "{name}");
+                }
+            }
+        }
+    }
+
     #[tokio::test]
     async fn offline_app_starts_its_merge_worker() {
         offline_app().merges.enqueue("open", "p");

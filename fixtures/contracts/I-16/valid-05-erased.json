@@ -1,0 +1,14 @@
+{
+  "record": {
+    "v": 1,
+    "at": "2026-12-26T00:00:00Z",
+    "org": "o",
+    "project": "p",
+    "actor": "operator",
+    "action": "erase",
+    "target": "principal",
+    "before": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "after": "erased:0123",
+    "requestId": "r-1"
+  }
+}
