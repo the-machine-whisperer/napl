@@ -26,6 +26,7 @@ The registry of the default `napl` build, as `napl --help` prints it (`scripts/c
 - Landing code: `napl init`, `napl check`, `napl status`, `napl doctor`, `napl add`, `napl commit`, `napl edit`, `napl write`, `napl mv`, `napl remove`.
 - Capture and review: `napl hook`, `napl mcp`, `napl proposal`, `napl review`, `napl config`, `napl spec-sync`, `napl precommit`, `napl postcommit`.
 - Drift, merging and re-anchoring: `napl drift`, `napl merge`, `napl reanchor`.
+- Pull request checks: `napl ci`.
 - Interop: `napl export`, `napl import`.
 - Reading the store: `napl diff`, `napl blame`, `napl log`, `napl show`, `napl cat-file`, `napl notes`, `napl surface`, `napl lint`, `napl q`, `napl prompt`, `napl p`, `napl cost`.
 - Serving and editors: `napl watch`, `napl serve`, `napl lsp`, `napl completions`.

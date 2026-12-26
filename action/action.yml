@@ -1,0 +1,102 @@
+name: napl
+description: Spec intent diff, spec sync, drift, update branch and landing checks for a napl workspace
+
+inputs:
+  mode:
+    description: intent-diff, spec-sync, drift, update-branch or land
+    required: true
+  workspace:
+    description: directory of the napl workspace, relative to the repository root
+    default: .
+  napl-version:
+    description: release tag of napl to download; empty uses the napl already on PATH
+    default: ''
+  napl-sha256:
+    description: sha256 of that release's Linux binary; required with napl-version
+    default: ''
+  github-token:
+    description: token used to list pull requests and write the napl comments
+    default: ${{ github.token }}
+  push-token:
+    description: >-
+      GitHub App installation token or fine-grained token with contents: write, used only by update-branch to push.
+      Without it the job pushes nothing and comments the local steps.
+    default: ''
+  base-branch:
+    description: branch whose spec head update-branch merges into open pull requests
+    default: ${{ github.event.repository.default_branch }}
+  sync:
+    description: true runs napl-sync push after the landing check passes
+    default: 'false'
+
+outputs:
+  report:
+    description: path of the intent diff JSON
+    value: ${{ steps.intent.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the mode
+      shell: bash
+      env:
+        NAPL_MODE: ${{ inputs.mode }}
+      run: |
+        case "$NAPL_MODE" in
+        intent-diff | spec-sync | drift | update-branch | land) ;;
+        *)
+          printf '::error::mode must be intent-diff, spec-sync, drift, update-branch or land\n'
+          exit 1
+          ;;
+        esac
+    - name: Install napl
+      if: inputs.napl-version != ''
+      shell: bash
+      env:
+        NAPL_VERSION: ${{ inputs.napl-version }}
+        NAPL_SHA256: ${{ inputs.napl-sha256 }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/install-napl.sh"
+    - name: Intent diff
+      id: intent
+      if: inputs.mode == 'intent-diff'
+      shell: bash
+      env:
+        NAPL_WORKSPACE: ${{ inputs.workspace }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/intent-diff.sh"
+    - name: Spec sync
+      if: inputs.mode == 'spec-sync'
+      shell: bash
+      env:
+        NAPL_WORKSPACE: ${{ inputs.workspace }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/spec-sync.sh"
+    - name: Drift
+      if: inputs.mode == 'drift'
+      shell: bash
+      env:
+        NAPL_WORKSPACE: ${{ inputs.workspace }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/drift.sh"
+    - name: Update pull request branches
+      if: inputs.mode == 'update-branch'
+      shell: bash
+      env:
+        NAPL_WORKSPACE: ${{ inputs.workspace }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        PUSH_TOKEN: ${{ inputs.push-token }}
+        BASE_BRANCH: ${{ inputs.base-branch }}
+        PUSH_BEFORE: ${{ github.event.before }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/update-branch.sh"
+    - name: Verify the landed spec head
+      if: inputs.mode == 'land'
+      shell: bash
+      env:
+        NAPL_WORKSPACE: ${{ inputs.workspace }}
+        NAPL_SYNC: ${{ inputs.sync }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/land.sh"
