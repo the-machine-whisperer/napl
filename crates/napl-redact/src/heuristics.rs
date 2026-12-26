@@ -1,5 +1,3 @@
-#![cfg(feature = "proto")]
-
 use crate::check::{ascending_run, placeholder_like, shannon_entropy};
 use crate::engine::{spec, Edge, Spec};
 use crate::hit::Tier;

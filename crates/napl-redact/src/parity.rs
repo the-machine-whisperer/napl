@@ -1,5 +1,3 @@
-#![cfg(feature = "proto")]
-
 use crate::hit::Hit;
 use crate::scan::{scan, RULES_VERSION};
 

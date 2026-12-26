@@ -1,5 +1,3 @@
-#![cfg(feature = "proto")]
-
 use crate::check::{iban_valid, luhn_valid, IBAN_LENGTHS};
 use crate::engine::{spec, Edge, Spec};
 use crate::hit::{Hit, Tier};

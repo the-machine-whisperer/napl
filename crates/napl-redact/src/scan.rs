@@ -1,5 +1,3 @@
-#![cfg(feature = "proto")]
-
 use crate::engine::{compile, find, Pattern};
 use crate::heuristics;
 use crate::hit::{settle, Hit};
