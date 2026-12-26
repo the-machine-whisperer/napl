@@ -144,7 +144,7 @@ fn decode(bytes: &[u8]) -> Vec<Value> {
 fn session(messages: Vec<Value>) -> Vec<u8> {
     let mut input = Vec::new();
     input.extend(frame(
-        &json!({"id": 1, "jsonrpc": "2.0", "method": "initialize", "params": {}}),
+        &json!({"id": 1, "jsonrpc": "2.0", "method": "initialize", "params": {"capabilities": {"workspace": {"codeLens": {"refreshSupport": true}}}}}),
     ));
     for message in messages {
         input.extend(frame(&message));
@@ -207,6 +207,23 @@ fn waiting(label: &str) -> (Scratch, PathBuf, String) {
     );
     let id = propose(&ws, &event, "partial refunds", ADDED, [13, 14]);
     (scratch, ws, id)
+}
+
+fn refused(execute: Value, reason: &str) {
+    let messages = drive_present(person(), vec![execute]);
+    let refused = answer(&messages, 3);
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.starts_with(&format!("review-refused ({reason})"))),
+        "{refused}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message["method"] == json!("workspace/codeLens/refresh")),
+        "the lens is refreshed: {messages:?}"
+    );
 }
 
 fn untouched(ws: &Path, id: &str) {
@@ -346,6 +363,82 @@ fn a_person_approves_from_the_approve_lens_and_the_amendment_lands() {
 }
 
 #[test]
+fn the_approve_lens_carries_the_module_the_rationale_and_the_sentence_diff() {
+    let (_scratch, ws) = anchored("editor-lens-diff", PROMPT);
+    let event = prompted(&ws, "refunds are stricter");
+    let plan = napl(&ws, &["status", "--module", "refunds"]);
+    let lowers = plan["plan"]["sentences"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|one| one["text"] == json!("A refund lowers the balance."))
+        .unwrap_or_else(|| panic!("the sentence: {plan}"))["id"]
+        .clone();
+    let proposed = tool(
+        &ws,
+        "napl_propose",
+        json!({
+            "promptEventIds": [event], "disposition": "amended", "module": "refunds", "rationale": "stricter refunds",
+            "ops": [
+                {"op": "modify-sentence", "sentence": lowers, "text": "A refund lowers the balance at once."},
+                {"op": "add-section", "title": "Partial", "level": 2, "sentences": [ADDED]},
+            ],
+        }),
+    );
+    let id = proposed["proposalId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no proposal: {proposed}"));
+
+    let shown = approve_command(&ws, id)["params"]["arguments"][0].clone();
+
+    assert_eq!(shown["module"], "refunds", "{shown}");
+    assert_eq!(shown["rationale"], "stricter refunds", "{shown}");
+    assert_eq!(
+        shown["changed"],
+        json!([{"from": "A refund lowers the balance.", "to": "A refund lowers the balance at once."}]),
+        "{shown}"
+    );
+    assert_eq!(shown["added"], json!(["## Partial", ADDED]), "{shown}");
+    assert_eq!(shown["removed"], json!([]), "{shown}");
+    assert!(shown["shown"].as_str().is_some_and(|one| !one.is_empty()));
+}
+
+#[test]
+fn a_proposal_revised_after_the_lens_rendered_is_not_approved() {
+    let (_scratch, ws, id) = waiting("editor-revised");
+    let execute = approve_command(&ws, &id);
+    conduct(
+        &ws,
+        "tester",
+        &mut Cursor::new("e\nA partial refund closes the order.\ns\n"),
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert_ne!(
+        approve_command(&ws, &id)["params"]["arguments"][0]["shown"],
+        execute["params"]["arguments"][0]["shown"]
+    );
+
+    refused(execute, "proposal-changed");
+
+    untouched(&ws, &id);
+}
+
+#[test]
+fn an_approval_that_does_not_say_what_was_shown_is_refused() {
+    let (_scratch, ws, id) = waiting("editor-unshown");
+    let mut execute = approve_command(&ws, &id);
+    execute["params"]["arguments"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("shown");
+
+    refused(execute, "not-shown");
+
+    untouched(&ws, &id);
+}
+
+#[test]
 fn an_approval_under_a_harness_ancestor_is_refused_and_nothing_lands() {
     let (scratch, ws, id) = waiting("editor-refused");
     let execute = approve_command(&ws, &id);
@@ -439,6 +532,12 @@ fn a_verdict_awaiting_a_direction_reaches_status_the_digest_the_state_tool_the_e
     assert!(
         digest.contains(&format!("- {sentence}: code-deviates")),
         "{digest}"
+    );
+
+    let module = napl(&ws, &["status", "--module", "refunds"]);
+    assert_eq!(
+        module["awaitingDirection"], status["awaitingDirection"],
+        "{module}"
     );
 
     let state = tool(&ws, "napl_state", json!({}));

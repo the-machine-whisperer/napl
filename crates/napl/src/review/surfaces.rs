@@ -52,7 +52,23 @@ pub(super) fn waits(workspace: &Path, proposal: &Proposal, who: &str) -> bool {
 }
 
 fn fingerprint(proposal: &Proposal) -> String {
-    content_hash(&json!([proposal.object, proposal.current, proposal.state]).to_string())
+    content_hash(
+        &json!([
+            proposal.object,
+            proposal.current,
+            proposal.state,
+            proposal.summary()
+        ])
+        .to_string(),
+    )
+}
+
+pub fn shown_as(workspace: &Path, proposal: &Proposal) -> Option<String> {
+    waits(proposal, &principal(workspace).id).then(|| fingerprint(proposal))
+}
+
+pub fn legible(text: &str) -> String {
+    plain(text)
 }
 
 fn described(workspace: &Path, proposal: &Proposal) -> String {
