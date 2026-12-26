@@ -1,5 +1,3 @@
-#![cfg(feature = "proto")]
-
 use serde_json::{json, Map, Value};
 
 pub const CONTRACT_VERSION: u64 = 5;
@@ -56,7 +54,11 @@ pub fn unsupported_version() -> SyncError {
 }
 
 pub fn ref_name_invalid(name: &str) -> SyncError {
-    SyncError::new(400, "ref-name-invalid", format!("`{name}` is not a valid ref name"))
+    SyncError::new(
+        400,
+        "ref-name-invalid",
+        format!("`{name}` is not a valid ref name"),
+    )
 }
 
 pub fn unauthenticated() -> SyncError {
@@ -64,7 +66,11 @@ pub fn unauthenticated() -> SyncError {
 }
 
 pub fn ref_server_owned(name: &str) -> SyncError {
-    SyncError::new(403, "ref-server-owned", format!("{name} is written only by the server"))
+    SyncError::new(
+        403,
+        "ref-server-owned",
+        format!("{name} is written only by the server"),
+    )
 }
 
 pub fn object_absent(name: &str) -> SyncError {
@@ -99,12 +105,21 @@ pub fn envelope_invalid(detail: impl Into<String>) -> SyncError {
 }
 
 pub fn kind_not_syncable(kind: &str) -> SyncError {
-    SyncError::new(422, "kind-not-syncable", format!("kind {kind} is not synced for this project"))
-        .with("kind", json!(kind))
+    SyncError::new(
+        422,
+        "kind-not-syncable",
+        format!("kind {kind} is not synced for this project"),
+    )
+    .with("kind", json!(kind))
 }
 
 pub fn draft_not_syncable(names: &[String]) -> SyncError {
-    SyncError::new(422, "draft-not-syncable", "no approved decision names this proposal").with("names", json!(names))
+    SyncError::new(
+        422,
+        "draft-not-syncable",
+        "no approved decision names this proposal",
+    )
+    .with("names", json!(names))
 }
 
 pub fn closure_missing(missing: &[String]) -> SyncError {
@@ -117,7 +132,12 @@ pub fn closure_missing(missing: &[String]) -> SyncError {
 }
 
 pub fn promised_uploaded(names: &[String]) -> SyncError {
-    SyncError::new(422, "promised-uploaded", "a promised object is stored for this project").with("names", json!(names))
+    SyncError::new(
+        422,
+        "promised-uploaded",
+        "a promised object is stored for this project",
+    )
+    .with("names", json!(names))
 }
 
 pub fn promised_invalid(names: &[String]) -> SyncError {
@@ -138,15 +158,67 @@ pub fn decision_invalid(detail: impl Into<String>) -> SyncError {
 }
 
 pub fn reset_not_allowed() -> SyncError {
-    SyncError::new(422, "reset-not-allowed", "reset applies to branches/* refs only")
+    SyncError::new(
+        422,
+        "reset-not-allowed",
+        "reset applies to branches/* refs only",
+    )
 }
 
 pub fn unavailable(detail: impl Into<String>) -> SyncError {
     SyncError::new(503, "unavailable", detail).with("retryAfterSeconds", json!(1))
 }
 
+pub fn forbidden(detail: impl Into<String>) -> SyncError {
+    SyncError::new(403, "forbidden", detail)
+}
+
+pub fn policy_unsatisfied(policy: Value) -> SyncError {
+    SyncError::new(
+        403,
+        "policy-unsatisfied",
+        "the policy of this ref is not satisfied by decisions[]",
+    )
+    .with("policy", policy)
+}
+
+pub fn policy_invalid(field: &str, detail: impl Into<String>) -> SyncError {
+    SyncError::new(422, "policy-invalid", detail).with("field", json!(field))
+}
+
+pub fn last_owner() -> SyncError {
+    SyncError::new(409, "last-owner", "a project keeps at least one owner")
+}
+
+pub fn authorization_pending() -> SyncError {
+    SyncError::new(
+        400,
+        "authorization-pending",
+        "the user code is not approved yet",
+    )
+}
+
+pub fn slow_down(status: u16) -> SyncError {
+    SyncError::new(
+        status,
+        "slow-down",
+        "too many requests, wait before the next one",
+    )
+}
+
+pub fn expired_token() -> SyncError {
+    SyncError::new(400, "expired-token", "the code is unknown, used or expired")
+}
+
+pub fn access_denied() -> SyncError {
+    SyncError::new(400, "access-denied", "the sign-in was refused")
+}
+
 pub fn is_hash(candidate: &str) -> bool {
-    candidate.len() == 64 && candidate.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    candidate.len() == 64
+        && candidate
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 pub fn is_request_id(candidate: &str) -> bool {

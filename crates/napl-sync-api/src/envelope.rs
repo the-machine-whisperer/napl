@@ -1,7 +1,6 @@
-#![cfg(feature = "proto")]
-
 use crate::wire::{
-    decision_invalid, envelope_invalid, is_hash, kind_not_syncable, resource_limit, SyncError, MAX_OBJECT_BYTES,
+    decision_invalid, envelope_invalid, is_hash, kind_not_syncable, resource_limit, SyncError,
+    MAX_OBJECT_BYTES,
 };
 use napl_store::store_hash::{verify_object, ObjectKind};
 use napl_store::store_objects::{
@@ -17,6 +16,8 @@ pub const ROLE_BASE: &str = "base";
 pub const ROLE_EVENT_PARENT: &str = "event-parent";
 pub const ROLE_STATE: &str = "state";
 pub const ROLE_CONTENT: &str = "content";
+pub const ROLE_EVENT: &str = "event";
+pub const ROLE_CODE: &str = "code";
 
 const REFUSED_TOKENS: [&str; 3] = ["line-map", "verdict-detail", "receipt"];
 const DECISION_SUBJECTS: [&str; 5] = ["proposal", "verdict", "conflict", "question", "policy"];
@@ -30,7 +31,14 @@ const DECISION_OUTCOMES: [&str; 8] = [
     "resolved",
     "answered",
 ];
-const DECISION_SURFACES: [&str; 6] = ["tty", "elicitation", "ide", "pr-review", "auto-policy", "web"];
+const DECISION_SURFACES: [&str; 6] = [
+    "tty",
+    "elicitation",
+    "ide",
+    "pr-review",
+    "auto-policy",
+    "web",
+];
 const DECISION_MEMBERS: [&str; 8] = [
     "v",
     "subject",
@@ -55,6 +63,16 @@ pub struct DecisionRow {
     pub subject_kind: String,
     pub subject_id: String,
     pub outcome: String,
+    pub declared_principal: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptRef {
+    pub id: String,
+    pub hmac: Option<String>,
+    pub harness: Option<String>,
+    pub session: Option<String>,
+    pub excerpt: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,10 +80,14 @@ pub struct Inspected {
     pub kind: ObjectKind,
     pub edges: Vec<Edge>,
     pub decision: Option<DecisionRow>,
+    pub prompt_refs: Vec<PromptRef>,
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 pub fn kind_token(bytes: &[u8]) -> Option<&str> {
@@ -91,9 +113,143 @@ fn require_hash(candidate: &str, what: &str) -> Result<(), SyncError> {
     }
 }
 
+fn hash_field(value: &Value, key: &str, what: &str) -> Result<String, SyncError> {
+    let hash = value
+        .get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| envelope_invalid(format!("{what} names no {key}")))?;
+    require_hash(hash, what)?;
+    Ok(hash.to_string())
+}
+
+fn optional_hash<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|hash| is_hash(hash))
+}
+
+fn compiled_snapshot_edges(value: &Value) -> Result<Vec<Edge>, SyncError> {
+    let mut edges = vec![edge(
+        &hash_field(value, "event", "a snapshot")?,
+        ROLE_EVENT,
+        false,
+    )];
+    let states = value
+        .get("states")
+        .and_then(Value::as_array)
+        .ok_or_else(|| envelope_invalid("a snapshot holds a states list"))?;
+    for entry in states {
+        if ["module", "target"]
+            .iter()
+            .any(|key| text_of(entry, key).is_none_or(str::is_empty))
+        {
+            return Err(envelope_invalid(
+                "a snapshot state names its module and target",
+            ));
+        }
+        edges.push(edge(
+            &hash_field(entry, "state", "a snapshot state")?,
+            ROLE_ROOT,
+            false,
+        ));
+    }
+    Ok(edges)
+}
+
+fn compiled_state_edges(value: &Value) -> Result<Vec<Edge>, SyncError> {
+    if text_of(value, "module").is_none_or(str::is_empty)
+        || text_of(value, "target").is_none_or(str::is_empty)
+    {
+        return Err(envelope_invalid(
+            "a module-state names its module and target",
+        ));
+    }
+    let mut edges = vec![edge(
+        &hash_field(value, "outputTree", "a module-state")?,
+        ROLE_CONTENT,
+        false,
+    )];
+    if let Some(prompt) = optional_hash(value, "prompt") {
+        edges.push(edge(prompt, ROLE_CONTENT, false));
+    }
+    if let Some(record) = value.get("attribution").filter(|record| record.is_object()) {
+        edges.push(edge(
+            &hash_field(record, "record", "an attribution")?,
+            ROLE_CONTENT,
+            false,
+        ));
+        edges.push(edge(
+            &hash_field(record, "promptHash", "an attribution")?,
+            ROLE_CONTENT,
+            true,
+        ));
+    }
+    if let Some(surface) = optional_hash(value, "surfaceHash") {
+        edges.push(edge(surface, ROLE_CONTENT, true));
+    }
+    Ok(edges)
+}
+
+fn compiled_event_edges(value: &Value) -> Result<Vec<Edge>, SyncError> {
+    let mut edges = vec![edge(
+        &hash_field(value, "content", "an event")?,
+        ROLE_CONTENT,
+        false,
+    )];
+    let parents = value
+        .get("parents")
+        .and_then(Value::as_array)
+        .ok_or_else(|| envelope_invalid("an event holds a parents list"))?;
+    for parent in parents {
+        let parent = parent
+            .as_str()
+            .ok_or_else(|| envelope_invalid("an event parent is a hash"))?;
+        require_hash(parent, "an event parent")?;
+        edges.push(edge(parent, ROLE_EVENT_PARENT, false));
+    }
+    Ok(edges)
+}
+
+fn transition_edges(value: &Value) -> Vec<Edge> {
+    let mut edges = Vec::new();
+    if let Some(state) = optional_hash(value, "newState") {
+        edges.push(edge(state, ROLE_STATE, false));
+    }
+    if let Some(prompt) = optional_hash(value, "prompt") {
+        edges.push(edge(prompt, ROLE_CONTENT, false));
+    }
+    if let Some(surface) = optional_hash(value, "surface") {
+        edges.push(edge(surface, ROLE_CONTENT, true));
+    }
+    edges
+}
+
+fn prompt_refs(value: &Value) -> Vec<PromptRef> {
+    let field = |entry: &Value, key: &str| text_of(entry, key).map(str::to_string);
+    value
+        .get("promptRefs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            Some(PromptRef {
+                id: field(entry, "id")?,
+                hmac: field(entry, "hmac"),
+                harness: field(entry, "harness"),
+                session: field(entry, "session"),
+                excerpt: field(entry, "excerpt"),
+            })
+        })
+        .collect()
+}
+
 fn snapshot_edges(value: Value) -> Result<Vec<Edge>, SyncError> {
-    let snapshot: Snapshot =
-        serde_json::from_value(value).map_err(|error| envelope_invalid(format!("not a snapshot body: {error}")))?;
+    if value.get("states").is_some() {
+        return compiled_snapshot_edges(&value);
+    }
+    let snapshot: Snapshot = serde_json::from_value(value)
+        .map_err(|error| envelope_invalid(format!("not a snapshot body: {error}")))?;
     if snapshot.parents.len() > MAX_SNAPSHOT_PARENTS {
         return Err(envelope_invalid("a snapshot has 0 to 2 parents"));
     }
@@ -143,9 +299,20 @@ fn payload_hashes(payload: &EventPayload) -> Vec<&String> {
 }
 
 fn event_edges(value: Value) -> Result<Vec<Edge>, SyncError> {
-    let event = validate_event(value).map_err(|error| envelope_invalid(format!("not an event body: {error:?}")))?;
-    let mut edges: Vec<Edge> = event.parents.iter().map(|parent| edge(parent, ROLE_EVENT_PARENT, false)).collect();
-    for state in [&event.state_before, &event.state_after].into_iter().flatten() {
+    if value.get("content").is_some() {
+        return compiled_event_edges(&value);
+    }
+    let event = validate_event(value)
+        .map_err(|error| envelope_invalid(format!("not an event body: {error:?}")))?;
+    let mut edges: Vec<Edge> = event
+        .parents
+        .iter()
+        .map(|parent| edge(parent, ROLE_EVENT_PARENT, false))
+        .collect();
+    for state in [&event.state_before, &event.state_after]
+        .into_iter()
+        .flatten()
+    {
         if let StateRef::State(name) = state {
             edges.push(edge(name, ROLE_STATE, false));
         }
@@ -157,11 +324,19 @@ fn event_edges(value: Value) -> Result<Vec<Edge>, SyncError> {
 }
 
 fn tree_edges(value: Value) -> Result<Vec<Edge>, SyncError> {
-    let tree = validate_tree(value).map_err(|error| envelope_invalid(format!("not a tree body: {error:?}")))?;
+    let tree = validate_tree(value)
+        .map_err(|error| envelope_invalid(format!("not a tree body: {error:?}")))?;
     Ok(tree
         .entries
         .iter()
-        .map(|entry| edge(&entry.hash, ROLE_CONTENT, entry.kind == EntryKind::File))
+        .map(|entry| {
+            let file = entry.kind == EntryKind::File;
+            edge(
+                &entry.hash,
+                if file { ROLE_CODE } else { ROLE_CONTENT },
+                file,
+            )
+        })
         .collect())
 }
 
@@ -182,8 +357,13 @@ fn decision_row(value: &Value) -> Result<DecisionRow, SyncError> {
     let object = value
         .as_object()
         .ok_or_else(|| decision_invalid("a decision body is an object"))?;
-    if let Some(unknown) = object.keys().find(|key| !DECISION_MEMBERS.contains(&key.as_str())) {
-        return Err(decision_invalid(format!("unknown decision member `{unknown}`")));
+    if let Some(unknown) = object
+        .keys()
+        .find(|key| !DECISION_MEMBERS.contains(&key.as_str()))
+    {
+        return Err(decision_invalid(format!(
+            "unknown decision member `{unknown}`"
+        )));
     }
     if value.get("v") != Some(&Value::from(1)) {
         return Err(decision_invalid("a decision carries v: 1"));
@@ -193,15 +373,24 @@ fn decision_row(value: &Value) -> Result<DecisionRow, SyncError> {
     let subject_id = text_of(subject, "id").filter(|id| !id.is_empty());
     let outcome = text_of(value, "outcome").filter(|outcome| DECISION_OUTCOMES.contains(outcome));
     let surface = text_of(value, "surface").filter(|surface| DECISION_SURFACES.contains(surface));
-    let principal = value.get("principal").filter(|principal| !principal.is_null());
+    let principal = value
+        .get("principal")
+        .filter(|principal| !principal.is_null());
     let at = text_of(value, "at");
     match (subject_kind, subject_id, outcome, surface, principal, at) {
-        (Some(kind), Some(id), Some(outcome), Some(_), Some(_), Some(_)) => Ok(DecisionRow {
-            subject_kind: kind.to_string(),
-            subject_id: id.to_string(),
-            outcome: outcome.to_string(),
-        }),
-        _ => Err(decision_invalid("the body does not parse as an I-07 decision")),
+        (Some(kind), Some(id), Some(outcome), Some(_), Some(principal), Some(_)) => {
+            Ok(DecisionRow {
+                subject_kind: kind.to_string(),
+                subject_id: id.to_string(),
+                outcome: outcome.to_string(),
+                declared_principal: principal
+                    .as_str()
+                    .map_or_else(|| principal.to_string(), str::to_string),
+            })
+        }
+        _ => Err(decision_invalid(
+            "the body does not parse as an I-07 decision",
+        )),
     }
 }
 
@@ -232,18 +421,24 @@ pub fn inspect(name: &str, bytes: &[u8]) -> Result<Inspected, SyncError> {
     if let Some(token) = kind_token(bytes).filter(|token| REFUSED_TOKENS.contains(token)) {
         return Err(kind_not_syncable(token));
     }
-    let verified = verify_object(name, bytes).map_err(|error| envelope_invalid(error.to_string()))?;
+    let verified =
+        verify_object(name, bytes).map_err(|error| envelope_invalid(error.to_string()))?;
     if !syncable(verified.kind) {
         return Err(kind_not_syncable(verified.kind.as_wire()));
     }
     let value: Value = if verified.kind == ObjectKind::Blob {
         Value::Null
     } else {
-        serde_json::from_slice(&verified.payload).map_err(|error| envelope_invalid(error.to_string()))?
+        serde_json::from_slice(&verified.payload)
+            .map_err(|error| envelope_invalid(error.to_string()))?
     };
     let mut decision = None;
+    let mut refs = Vec::new();
     let edges = match verified.kind {
         ObjectKind::Snapshot => snapshot_edges(value)?,
+        ObjectKind::ModuleState if value.get("outputTree").is_some() => {
+            compiled_state_edges(&value)?
+        }
         ObjectKind::ModuleState => {
             let state = validate_module_state(value)
                 .map_err(|error| envelope_invalid(format!("not a module-state body: {error:?}")))?;
@@ -251,7 +446,11 @@ pub fn inspect(name: &str, bytes: &[u8]) -> Result<Inspected, SyncError> {
         }
         ObjectKind::Event => event_edges(value)?,
         ObjectKind::Tree => tree_edges(value)?,
-        ObjectKind::Proposal => proposal_edges(&value)?,
+        ObjectKind::Proposal => {
+            refs = prompt_refs(&value);
+            proposal_edges(&value)?
+        }
+        ObjectKind::Transition => transition_edges(&value),
         ObjectKind::Decision => {
             decision = Some(decision_row(&value)?);
             Vec::new()
@@ -262,6 +461,7 @@ pub fn inspect(name: &str, bytes: &[u8]) -> Result<Inspected, SyncError> {
         kind: verified.kind,
         edges,
         decision,
+        prompt_refs: refs,
     })
 }
 
@@ -282,7 +482,10 @@ mod tests {
 
     fn snapshot(parents: Vec<String>) -> (String, Vec<u8>) {
         let root = json!({"m": {"moduleState": h('1'), "eventHead": h('2')}});
-        frame(ObjectKind::Snapshot, &json!({"parents": parents, "seq": 1, "root": root}))
+        frame(
+            ObjectKind::Snapshot,
+            &json!({"parents": parents, "seq": 1, "root": root}),
+        )
     }
 
     fn decision(extra: Value) -> (String, Vec<u8>) {
@@ -328,7 +531,10 @@ mod tests {
         for token in REFUSED_TOKENS {
             let bytes = format!("napl-store {token} v1 3\nabc").into_bytes();
             let refused = inspect(&sha256_hex(&bytes), &bytes).expect_err(token);
-            assert_eq!((refused.status, refused.outcome), (422, "kind-not-syncable"));
+            assert_eq!(
+                (refused.status, refused.outcome),
+                (422, "kind-not-syncable")
+            );
             assert_eq!(refused.extra["kind"], token);
         }
     }
@@ -340,18 +546,34 @@ mod tests {
         let inspected = inspect(&name, &bytes).expect("unknown members are accepted");
         assert_eq!(inspected.edges, vec![edge(&h('4'), ROLE_BASE, false)]);
         let (name, bytes) = frame(ObjectKind::Proposal, &json!({"v": 1}));
-        assert_eq!(inspect(&name, &bytes).expect_err("no base").outcome, "envelope-invalid");
+        assert_eq!(
+            inspect(&name, &bytes).expect_err("no base").outcome,
+            "envelope-invalid"
+        );
     }
 
     #[test]
     fn a_decision_is_parsed_as_i07_and_indexed_by_subject_and_outcome() {
         let (name, bytes) = decision(json!({"note": "n", "durationMs": 5}));
-        let row = inspect(&name, &bytes).expect("valid decision").decision.expect("a row");
-        assert_eq!((row.subject_kind.as_str(), row.subject_id.as_str()), ("proposal", h('3').as_str()));
+        let row = inspect(&name, &bytes)
+            .expect("valid decision")
+            .decision
+            .expect("a row");
+        assert_eq!(
+            (row.subject_kind.as_str(), row.subject_id.as_str()),
+            ("proposal", h('3').as_str())
+        );
         assert_eq!(row.outcome, "approved");
-        for bad in [json!({"outcome": "maybe"}), json!({"surface": "fax"}), json!({"unknown": 1})] {
+        for bad in [
+            json!({"outcome": "maybe"}),
+            json!({"surface": "fax"}),
+            json!({"unknown": 1}),
+        ] {
             let (name, bytes) = decision(bad);
-            assert_eq!(inspect(&name, &bytes).expect_err("invalid").outcome, "decision-invalid");
+            assert_eq!(
+                inspect(&name, &bytes).expect_err("invalid").outcome,
+                "decision-invalid"
+            );
         }
     }
 
@@ -365,7 +587,52 @@ mod tests {
         let inspected = inspect(&name, &bytes).expect("a tree");
         assert_eq!(
             inspected.edges,
-            vec![edge(&h('6'), ROLE_CONTENT, true), edge(&h('7'), ROLE_CONTENT, false)]
+            vec![
+                edge(&h('6'), ROLE_CODE, true),
+                edge(&h('7'), ROLE_CONTENT, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn the_compiled_store_shapes_yield_their_edges() {
+        let snapshot = json!({"contractVersion": 4, "event": h('1'), "states": [{"module": "m", "state": h('2'), "target": "rust"}]});
+        let (name, bytes) = frame(ObjectKind::Snapshot, &snapshot);
+        let edges = inspect(&name, &bytes).expect("a compiled snapshot").edges;
+        assert_eq!(
+            edges,
+            vec![
+                edge(&h('1'), ROLE_EVENT, false),
+                edge(&h('2'), ROLE_ROOT, false)
+            ]
+        );
+        let state = json!({"module": "m", "target": "rust", "outputTree": h('3'), "prompt": h('4'), "surfaceHash": h('5'), "attribution": {"record": h('6'), "promptHash": h('7'), "stale": false}});
+        let (name, bytes) = frame(ObjectKind::ModuleState, &state);
+        assert_eq!(
+            inspect(&name, &bytes)
+                .expect("a compiled state")
+                .edges
+                .len(),
+            5
+        );
+        let (name, bytes) = frame(
+            ObjectKind::Event,
+            &json!({"content": h('8'), "parents": [h('9')]}),
+        );
+        assert_eq!(
+            inspect(&name, &bytes).expect("a compiled event").edges,
+            vec![
+                edge(&h('8'), ROLE_CONTENT, false),
+                edge(&h('9'), ROLE_EVENT_PARENT, false)
+            ]
+        );
+        let (name, bytes) = frame(
+            ObjectKind::Transition,
+            &json!({"newState": "", "surface": h('a'), "receipt": h('b')}),
+        );
+        assert_eq!(
+            inspect(&name, &bytes).expect("a transition").edges,
+            vec![edge(&h('a'), ROLE_CONTENT, true)]
         );
     }
 

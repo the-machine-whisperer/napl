@@ -1,11 +1,9 @@
-#![cfg(feature = "proto")]
-
-use crate::envelope::Inspected;
 use crate::wire::{unavailable, SyncError};
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio_postgres::Transaction;
 use tokio_postgres::{Client, NoTls};
 
 const POOL_SIZE: usize = 24;
@@ -19,100 +17,12 @@ const KEEPALIVE_RETRIES: u32 = 3;
 const TCP_USER_TIMEOUT: Duration = Duration::from_secs(5);
 const MIGRATE_ATTEMPTS: u32 = 60;
 const MIGRATE_LOCK: i64 = 7_351_001;
-const TIMESTAMP_FORMAT: &str = r#"YYYY-MM-DD"T"HH24:MI:SS.MS"Z""#;
-
-const SCHEMA: &str = r#"
-create table if not exists projects (
-    id text primary key,
-    org text not null,
-    version bigint not null default 0
-);
-create table if not exists tokens (
-    hash text primary key,
-    project text not null references projects (id)
-);
-create table if not exists objects (
-    project text not null,
-    hash text not null,
-    kind text not null,
-    size integer not null,
-    primary key (project, hash)
-);
-create table if not exists edges (
-    project text not null,
-    src text not null,
-    dst text not null,
-    role text not null,
-    promisable boolean not null,
-    primary key (project, src, dst, role)
-);
-create index if not exists edges_by_src on edges (project, src);
-create table if not exists closed (
-    project text not null,
-    hash text not null,
-    primary key (project, hash)
-);
-create table if not exists decisions (
-    project text not null,
-    hash text not null,
-    subject_kind text not null,
-    subject_id text not null,
-    outcome text not null,
-    primary key (project, hash)
-);
-create index if not exists decisions_by_subject on decisions (project, subject_id);
-create table if not exists refs (
-    project text not null,
-    name text not null,
-    value text null,
-    version bigint not null default 0,
-    updated_by text not null,
-    updated_at timestamptz not null default now(),
-    primary key (project, name)
-);
-create table if not exists events (
-    project text not null,
-    version bigint not null,
-    ref text not null,
-    before text null,
-    after text null,
-    reset boolean not null default false,
-    at timestamptz not null default now(),
-    request_id text null,
-    primary key (project, version)
-);
-create table if not exists move_decisions (
-    project text not null,
-    version bigint not null,
-    decision text not null,
-    primary key (project, version, decision)
-);
-create table if not exists audit (
-    seq bigserial primary key,
-    v smallint not null default 1,
-    at timestamptz not null default now(),
-    org text not null,
-    project text not null,
-    actor text not null,
-    action text not null,
-    target text not null,
-    before text null,
-    after text null,
-    request_id text not null
-);
-create index if not exists audit_by_project on audit (project, action);
-create or replace function audit_is_insert_only() returns trigger as $$
-begin
-    raise exception 'the audit log is insert-only';
-end;
-$$ language plpgsql;
-drop trigger if exists audit_no_change on audit;
-create trigger audit_no_change before update or delete on audit
-    for each row execute function audit_is_insert_only();
-drop trigger if exists audit_no_truncate on audit;
-create trigger audit_no_truncate before truncate on audit
-    for each statement execute function audit_is_insert_only();
-"#;
+pub const FALLBACK_SERVICE_ROLE: &str = "napl_sync_service";
+const ADMIN_STATEMENT_TIMEOUT: &str = "0";
+const MIGRATIONS: [(i32, &str); 2] = [
+    (1, include_str!("../migrations/0001_schema.sql")),
+    (2, include_str!("../migrations/0002_row_level_security.sql")),
+];
 
 struct PoolInner {
     config: tokio_postgres::Config,
@@ -130,13 +40,17 @@ impl Deref for Conn {
     type Target = Client;
 
     fn deref(&self) -> &Client {
-        self.client.as_ref().expect("a checked-out connection holds its client")
+        self.client
+            .as_ref()
+            .expect("a checked-out connection holds its client")
     }
 }
 
 impl DerefMut for Conn {
     fn deref_mut(&mut self) -> &mut Client {
-        self.client.as_mut().expect("a checked-out connection holds its client")
+        self.client
+            .as_mut()
+            .expect("a checked-out connection holds its client")
     }
 }
 
@@ -159,9 +73,14 @@ async fn answers(client: &Client) -> bool {
     )
 }
 
-fn configure(url: &str) -> Result<tokio_postgres::Config, String> {
-    let mut config: tokio_postgres::Config = url.parse().map_err(|error| format!("database url: {error}"))?;
-    let timeout = format!("-c statement_timeout={}", STATEMENT_TIMEOUT.as_millis());
+fn configure(url: &str, role: Option<&str>) -> Result<tokio_postgres::Config, String> {
+    let mut config: tokio_postgres::Config = url
+        .parse()
+        .map_err(|error| format!("database url: {error}"))?;
+    let mut timeout = format!("-c statement_timeout={}", STATEMENT_TIMEOUT.as_millis());
+    if let Some(role) = role {
+        timeout = format!("{timeout} -c role={role}");
+    }
     let options = match config.get_options() {
         Some(existing) => format!("{existing} {timeout}"),
         None => timeout,
@@ -175,6 +94,29 @@ fn configure(url: &str) -> Result<tokio_postgres::Config, String> {
         .keepalives_retries(KEEPALIVE_RETRIES)
         .tcp_user_timeout(TCP_USER_TIMEOUT);
     Ok(config)
+}
+
+fn admin_config(url: &str) -> Result<tokio_postgres::Config, String> {
+    let mut config: tokio_postgres::Config = url
+        .parse()
+        .map_err(|error| format!("admin database url: {error}"))?;
+    let existing = config.get_options().unwrap_or("").to_string();
+    config
+        .options(format!("{existing} -c statement_timeout={ADMIN_STATEMENT_TIMEOUT}").trim_start())
+        .connect_timeout(CONNECT_TIMEOUT);
+    Ok(config)
+}
+
+async fn open(config: &tokio_postgres::Config) -> Result<Client, String> {
+    let attempt = tokio::time::timeout(CONNECT_TIMEOUT, config.connect(NoTls));
+    let (client, connection) = attempt
+        .await
+        .map_err(|_| "database connect timed out".to_string())?
+        .map_err(|error| error.to_string())?;
+    tokio::spawn(async move {
+        let _ = connection.await;
+    });
+    Ok(client)
 }
 
 #[derive(Clone)]
@@ -236,21 +178,15 @@ impl Pool {
     }
 
     async fn connect(&self) -> Result<Client, String> {
-        let attempt = tokio::time::timeout(CONNECT_TIMEOUT, self.inner.config.connect(NoTls));
-        let (client, connection) = attempt
-            .await
-            .map_err(|_| "database connect timed out".to_string())?
-            .map_err(|error| error.to_string())?;
-        tokio::spawn(async move {
-            let _ = connection.await;
-        });
-        Ok(client)
+        open(&self.inner.config).await
     }
 }
 
 #[derive(Clone)]
 pub struct Db {
     pool: Pool,
+    admin: tokio_postgres::Config,
+    service_user: Option<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -275,22 +211,101 @@ pub fn db_err(error: impl std::fmt::Display) -> SyncError {
     unavailable("the database is unavailable")
 }
 
+pub async fn set(tx: &Transaction<'_>, setting: &str, value: &str) -> Result<(), SyncError> {
+    tx.execute("select set_config($1, $2, true)", &[&setting, &value])
+        .await
+        .map_err(db_err)?;
+    Ok(())
+}
+
+pub async fn scoped<'a>(conn: &'a mut Conn, org: &str) -> Result<Transaction<'a>, SyncError> {
+    let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
+    set(&tx, "app.org", org).await?;
+    Ok(tx)
+}
+
+fn role_name_ok(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 63
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        && !name.starts_with(|first: char| first.is_ascii_digit())
+}
+
 impl Db {
-    pub fn connect(url: &str) -> Result<Db, String> {
+    pub fn connect(url: &str, admin_url: Option<&str>) -> Result<Db, String> {
+        let (role, service_user, admin) = match admin_url {
+            Some(admin_url) => {
+                let parsed: tokio_postgres::Config = url
+                    .parse()
+                    .map_err(|error| format!("database url: {error}"))?;
+                let user = parsed
+                    .get_user()
+                    .ok_or("the database url names no user")?
+                    .to_string();
+                let password = parsed
+                    .get_password()
+                    .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+                    .unwrap_or_default();
+                if !role_name_ok(&user) {
+                    return Err(format!(
+                        "the service role name `{user}` must be letters, digits and _"
+                    ));
+                }
+                (None, Some((user, password)), admin_config(admin_url)?)
+            }
+            None => (Some(FALLBACK_SERVICE_ROLE), None, admin_config(url)?),
+        };
         Ok(Db {
-            pool: Pool::new(configure(url)?),
+            pool: Pool::new(configure(url, role)?),
+            admin,
+            service_user,
         })
+    }
+
+    pub fn connect_migrated(url: &str) -> Result<Db, String> {
+        Ok(Db {
+            pool: Pool::new(configure(url, None)?),
+            admin: admin_config(url)?,
+            service_user: None,
+        })
+    }
+
+    pub async fn check_migrated(&self) -> Result<(), String> {
+        let latest = MIGRATIONS
+            .iter()
+            .map(|(version, _)| *version)
+            .max()
+            .unwrap_or(0);
+        let conn = self.pool.get().await?;
+        let applied: Option<i32> = conn
+            .query_one("select max(version) from schema_migrations", &[])
+            .await
+            .map_err(|error| format!("schema: {error}"))?
+            .get(0);
+        drop(conn);
+        if applied != Some(latest) {
+            return Err(format!(
+                "the schema is at {applied:?}, run napl-sync-api migrate to reach {latest}"
+            ));
+        }
+        self.verify_service_role().await
     }
 
     pub async fn conn(&self) -> Result<Conn, SyncError> {
         self.pool.get().await.map_err(db_err)
     }
 
+    pub async fn admin(&self) -> Result<Client, String> {
+        open(&self.admin).await
+    }
+
     pub async fn migrate(&self) -> Result<(), String> {
         let mut last = String::new();
         for _ in 0..MIGRATE_ATTEMPTS {
             match self.try_migrate().await {
-                Ok(()) => return Ok(()),
+                Ok(()) => return self.verify_service_role().await,
                 Err(error) => last = error,
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -299,229 +314,114 @@ impl Db {
     }
 
     async fn try_migrate(&self) -> Result<(), String> {
-        let mut conn = self.pool.get().await?;
-        let tx = conn.transaction().await.map_err(|error| error.to_string())?;
+        let mut client = self.admin().await?;
+        let tx = client
+            .transaction()
+            .await
+            .map_err(|error| error.to_string())?;
         tx.execute("select pg_advisory_xact_lock($1)", &[&MIGRATE_LOCK])
             .await
             .map_err(|error| error.to_string())?;
-        tx.batch_execute(SCHEMA).await.map_err(|error| error.to_string())?;
+        tx.batch_execute(
+            "create table if not exists schema_migrations (version integer primary key, applied_at timestamptz not null default now())",
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+        for (version, sql) in MIGRATIONS {
+            let applied = tx
+                .query_opt(
+                    "select 1 from schema_migrations where version = $1",
+                    &[&version],
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+            if applied.is_none() {
+                tx.batch_execute(sql)
+                    .await
+                    .map_err(|error| format!("migration {version}: {error}"))?;
+                tx.execute(
+                    "insert into schema_migrations (version) values ($1)",
+                    &[&version],
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+            }
+        }
+        self.grant_service_role(&tx).await?;
         tx.commit().await.map_err(|error| error.to_string())
     }
 
-    pub async fn ensure_project(&self, project: &str, org: &str) -> Result<String, SyncError> {
-        let conn = self.conn().await?;
-        conn.execute(
-            "insert into projects (id, org) values ($1, $2) on conflict (id) do nothing",
-            &[&project, &org],
-        )
-        .await
-        .map_err(db_err)?;
-        let row = conn
-            .query_one("select org from projects where id = $1", &[&project])
+    async fn grant_service_role(&self, tx: &Transaction<'_>) -> Result<(), String> {
+        let (role, password) = match &self.service_user {
+            Some((user, password)) => (user.clone(), Some(password.clone())),
+            None => (FALLBACK_SERVICE_ROLE.to_string(), None),
+        };
+        let exists = tx
+            .query_opt("select 1 from pg_roles where rolname = $1", &[&role])
             .await
-            .map_err(db_err)?;
-        Ok(row.get(0))
+            .map_err(|error| error.to_string())?;
+        if exists.is_none() {
+            let attributes = "nosuperuser nocreatedb nocreaterole nobypassrls noreplication";
+            let statement: String = match &password {
+                Some(password) => tx
+                    .query_one(
+                        "select format('create role %I login password %L ' || $3, $1::text, $2::text)",
+                        &[&role, password, &attributes],
+                    )
+                    .await
+                    .map_err(|error| error.to_string())?
+                    .get(0),
+                None => format!("create role {role} nologin {attributes}"),
+            };
+            tx.batch_execute(&statement)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        if self.service_user.is_none() {
+            tx.batch_execute(&format!("grant {role} to current_user"))
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        tx.batch_execute(&format!(
+            "grant usage on schema public to {role};
+             grant select, insert, update, delete on all tables in schema public to {role};
+             revoke update, delete, truncate on audit from {role};
+             revoke insert, update, delete, truncate on schema_migrations from {role};
+             grant usage, select on all sequences in schema public to {role};"
+        ))
+        .await
+        .map_err(|error| error.to_string())
     }
 
-    pub async fn project_of_token(&self, token_hash: &str) -> Result<Option<(String, String)>, SyncError> {
-        let conn = self.conn().await?;
+    pub async fn verify_service_role(&self) -> Result<(), String> {
+        let conn = self.pool.get().await?;
         let row = conn
-            .query_opt(
-                "select t.project, p.org from tokens t join projects p on p.id = t.project where t.hash = $1",
-                &[&token_hash],
+            .query_one(
+                "select current_user::text, r.rolsuper, r.rolbypassrls, \
+                 (select count(*) from pg_tables t where t.schemaname = 'public' and t.tableowner = current_user), \
+                 pg_has_role(current_user, (select tableowner from pg_tables where schemaname = 'public' and tablename = 'audit'), 'member') \
+                 from pg_roles r where r.rolname = current_user",
+                &[],
             )
             .await
-            .map_err(db_err)?;
-        Ok(row.map(|row| (row.get(0), row.get(1))))
-    }
-
-    pub async fn provision(&self, project: &str, org: &str, token_hash: &str) -> Result<(), SyncError> {
-        self.ensure_project(project, org).await?;
-        let conn = self.conn().await?;
-        conn.execute(
-            "insert into tokens (hash, project) values ($1, $2) on conflict (hash) do nothing",
-            &[&token_hash, &project],
-        )
-        .await
-        .map_err(db_err)?;
+            .map_err(|error| error.to_string())?;
+        let user: String = row.get(0);
+        let superuser: bool = row.get(1);
+        let bypass: bool = row.get(2);
+        let owned: i64 = row.get(3);
+        let owner_member: bool = row.get(4);
+        if superuser || bypass || owned > 0 || owner_member {
+            return Err(format!(
+                "the service role `{user}` could bypass row level security"
+            ));
+        }
         Ok(())
     }
 
-    pub async fn missing(&self, project: &str, names: &[String]) -> Result<Vec<String>, SyncError> {
+    pub async fn ping(&self) -> Result<(), SyncError> {
         let conn = self.conn().await?;
-        let rows = conn
-            .query(
-                "select hash from objects where project = $1 and hash = any($2)",
-                &[&project, &names],
-            )
-            .await
-            .map_err(db_err)?;
-        let stored: std::collections::HashSet<String> = rows.iter().map(|row| row.get(0)).collect();
-        Ok(names.iter().filter(|name| !stored.contains(*name)).cloned().collect())
-    }
-
-    pub async fn has_object(&self, project: &str, name: &str) -> Result<bool, SyncError> {
-        let conn = self.conn().await?;
-        let row = conn
-            .query_opt(
-                "select 1 from objects where project = $1 and hash = $2",
-                &[&project, &name],
-            )
-            .await
-            .map_err(db_err)?;
-        Ok(row.is_some())
-    }
-
-    pub async fn is_approved_proposal(&self, project: &str, hash: &str) -> Result<bool, SyncError> {
-        let conn = self.conn().await?;
-        let row = conn
-            .query_opt(
-                "select 1 from decisions where project = $1 and subject_kind = 'proposal' \
-                 and outcome = 'approved' and subject_id = $2 limit 1",
-                &[&project, &hash],
-            )
-            .await
-            .map_err(db_err)?;
-        Ok(row.is_some())
-    }
-
-    pub async fn index_object(
-        &self,
-        project: &str,
-        name: &str,
-        inspected: &Inspected,
-        size: usize,
-    ) -> Result<bool, SyncError> {
-        let mut conn = self.conn().await?;
-        let tx = conn.transaction().await.map_err(db_err)?;
-        let size = i32::try_from(size).unwrap_or(i32::MAX);
-        let created = tx
-            .execute(
-                "insert into objects (project, hash, kind, size) values ($1, $2, $3, $4) on conflict do nothing",
-                &[&project, &name, &inspected.kind.as_wire(), &size],
-            )
-            .await
-            .map_err(db_err)?
-            == 1;
-        for edge in &inspected.edges {
-            tx.execute(
-                "insert into edges (project, src, dst, role, promisable) values ($1, $2, $3, $4, $5) \
-                 on conflict do nothing",
-                &[&project, &name, &edge.dst, &edge.role, &edge.promisable],
-            )
-            .await
-            .map_err(db_err)?;
-        }
-        if let Some(decision) = &inspected.decision {
-            tx.execute(
-                "insert into decisions (project, hash, subject_kind, subject_id, outcome) \
-                 values ($1, $2, $3, $4, $5) on conflict do nothing",
-                &[
-                    &project,
-                    &name,
-                    &decision.subject_kind,
-                    &decision.subject_id,
-                    &decision.outcome,
-                ],
-            )
-            .await
-            .map_err(db_err)?;
-        }
-        tx.commit().await.map_err(db_err)?;
-        Ok(created)
-    }
-
-    pub async fn record_ingress(
-        &self,
-        project: &str,
-        org: &str,
-        reason: &str,
-        names: &[String],
-        request_id: &str,
-    ) -> Result<(), SyncError> {
-        let conn = self.conn().await?;
-        let target = format!("{reason}:{}", names.first().map(String::as_str).unwrap_or(""));
-        conn.execute(
-            "insert into audit (org, project, actor, action, target, request_id) \
-             values ($1, $2, 'server', 'ingress.refused', $3, $4)",
-            &[&org, &project, &target, &request_id],
-        )
-        .await
-        .map_err(db_err)?;
+        conn.simple_query("select 1").await.map_err(db_err)?;
         Ok(())
-    }
-
-    pub async fn get_ref(&self, project: &str, name: &str) -> Result<RefState, SyncError> {
-        let conn = self.conn().await?;
-        let row = conn
-            .query_opt(
-                "select value, version from refs where project = $1 and name = $2",
-                &[&project, &name],
-            )
-            .await
-            .map_err(db_err)?;
-        Ok(match row {
-            Some(row) => RefState {
-                value: row.get(0),
-                version: row.get(1),
-            },
-            None => RefState {
-                value: None,
-                version: 0,
-            },
-        })
-    }
-
-    pub async fn list_refs(&self, project: &str) -> Result<(Vec<(String, String, i64)>, i64), SyncError> {
-        let mut conn = self.conn().await?;
-        let tx = conn
-            .build_transaction()
-            .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
-            .read_only(true)
-            .start()
-            .await
-            .map_err(db_err)?;
-        let rows = tx
-            .query(
-                "select name, value, version from refs where project = $1 and value is not null order by name",
-                &[&project],
-            )
-            .await
-            .map_err(db_err)?;
-        let counter = tx
-            .query_opt("select version from projects where id = $1", &[&project])
-            .await
-            .map_err(db_err)?;
-        tx.commit().await.map_err(db_err)?;
-        let refs = rows
-            .iter()
-            .map(|row| (row.get(0), row.get(1), row.get(2)))
-            .collect();
-        Ok((refs, counter.map(|row| row.get(0)).unwrap_or(0)))
-    }
-
-    pub async fn events(&self, project: &str, after: i64, limit: i64) -> Result<(Vec<EventRow>, bool), SyncError> {
-        let conn = self.conn().await?;
-        let sql = format!(
-            "select version, ref, before, after, reset, to_char(at at time zone 'utc', '{TIMESTAMP_FORMAT}'), request_id \
-             from events where project = $1 and version > $2 order by version limit $3"
-        );
-        let rows = conn.query(&sql, &[&project, &after, &(limit + 1)]).await.map_err(db_err)?;
-        let more = rows.len() as i64 > limit;
-        let events = rows
-            .iter()
-            .take(limit as usize)
-            .map(|row| EventRow {
-                version: row.get(0),
-                ref_name: row.get(1),
-                before: row.get(2),
-                after: row.get(3),
-                reset: row.get(4),
-                at: row.get(5),
-                request_id: row.get(6),
-            })
-            .collect();
-        Ok((events, more))
     }
 }
 
@@ -531,7 +431,7 @@ mod tests {
 
     #[test]
     fn a_pool_connection_carries_the_statement_timeout_and_the_keepalive_settings() {
-        let config = configure("postgres://u:p@127.0.0.1:5432/d").expect("a valid url");
+        let config = configure("postgres://u:p@127.0.0.1:5432/d", None).expect("a valid url");
         let expected = format!("-c statement_timeout={}", STATEMENT_TIMEOUT.as_millis());
         assert_eq!(config.get_options(), Some(expected.as_str()));
         assert!(config.get_keepalives());
@@ -544,9 +444,15 @@ mod tests {
 
     #[test]
     fn an_options_parameter_in_the_url_is_kept_and_cannot_loosen_the_statement_timeout() {
-        let config =
-            configure("postgres://u:p@127.0.0.1:5432/d?options=-c%20statement_timeout%3D600000").expect("a valid url");
-        let expected = format!("-c statement_timeout=600000 -c statement_timeout={}", STATEMENT_TIMEOUT.as_millis());
+        let config = configure(
+            "postgres://u:p@127.0.0.1:5432/d?options=-c%20statement_timeout%3D600000",
+            None,
+        )
+        .expect("a valid url");
+        let expected = format!(
+            "-c statement_timeout=600000 -c statement_timeout={}",
+            STATEMENT_TIMEOUT.as_millis()
+        );
         assert_eq!(config.get_options(), Some(expected.as_str()));
     }
 }

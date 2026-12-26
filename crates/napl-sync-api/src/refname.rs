@@ -1,5 +1,3 @@
-#![cfg(feature = "proto")]
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefKind {
     Branch,
@@ -72,6 +70,9 @@ mod tests {
         }
         assert_eq!(parse_ref(&format!("branches/{}", "a".repeat(201))), None);
         assert_eq!(parse_ref(&format!("proposals/{}", "a".repeat(129))), None);
-        assert_eq!(parse_ref(&format!("branches/{}", "a".repeat(200))), Some(RefKind::Branch));
+        assert_eq!(
+            parse_ref(&format!("branches/{}", "a".repeat(200))),
+            Some(RefKind::Branch)
+        );
     }
 }

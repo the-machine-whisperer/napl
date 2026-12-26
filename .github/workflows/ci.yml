@@ -83,10 +83,6 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: V-03 clippy agent feature
         run: cargo clippy -p napl --all-targets --features agent --locked -- -D warnings
-      - name: V-02 test redact and sync-api proto features
-        run: cargo test -p napl-redact -p napl-sync-api --features napl-sync-api/proto --locked
-      - name: V-03 clippy redact and sync-api proto features
-        run: cargo clippy -p napl-redact -p napl-sync-api --all-targets --features napl-sync-api/proto --locked -- -D warnings
       - name: V-06 serve test
         run: cargo test -p napl --test serve --locked
 
