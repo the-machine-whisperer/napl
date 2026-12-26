@@ -106,7 +106,7 @@ fn initialize(session: &mut Session, params: &Value) -> Value {
     json!({
         "protocolVersion": chosen,
         "capabilities": {"tools": {"listChanged": false}},
-        "serverInfo": {"name": "napl", "title": "napl prototype MCP server", "version": env!("CARGO_PKG_VERSION")},
+        "serverInfo": {"name": "napl", "title": "napl MCP server", "version": env!("CARGO_PKG_VERSION")},
         "instructions": INSTRUCTIONS,
     })
 }

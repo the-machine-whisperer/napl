@@ -6,12 +6,10 @@
 //! one, by merging the smallest packs, so the pack count stays logarithmic in
 //! the number of objects while the largest packs are rewritten least often.
 
-#[cfg(feature = "proto-packs")]
 mod geometric;
-#[cfg(all(test, feature = "proto-packs"))]
+#[cfg(test)]
 mod tests;
 
-#[cfg(feature = "proto-packs")]
 pub use geometric::{
     gc, plan_gc, plan_geometric, schedule, schedule_from, BaseSource, PackGc, PackWeight, Schedule,
     BASE_ENV, SHIPPED_BASE, SHIPPED_GC_EVERY,

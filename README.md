@@ -111,6 +111,9 @@ build registers exactly these:
 | `napl status`      | classify what needs doing, observationally and with zero mutation                                  |
 | `napl add`         | stage working-tree files, a module's whole owned tree, or an explicit candidate directory          |
 | `napl commit`      | install every staged record in wave order, or one named record, through the one guarded transaction |
+| `napl precommit`   | refuse a commit that changes the policy file without an approving decision                         |
+| `napl merge`       | three-way merge two snapshots, or repair `.napl/store/HEAD` after git stops on it                  |
+| `napl reanchor`    | move claims to their new lines by line fingerprint, with no git process                            |
 | `napl edit`        | replace exact text in a file and capture the change as a record                                    |
 | `napl write`       | write a file's full content from stdin and capture it as a record                                  |
 | `napl mv`          | relocate a module's installed files through the guarded commit path                                |
@@ -127,6 +130,10 @@ build registers exactly these:
 | `napl prompt`      | materialize the specification prose and pinned cases a selection names                             |
 | `napl p`           | the short spelling of `prompt`                                                                     |
 | `napl cost`        | price an explicit receipt set under a pinned pricing table                                         |
+| `napl hook`        | append one harness event to the local prompt event store and always allow                          |
+| `napl mcp`         | serve the `napl_state` and `napl_propose` tools over MCP on stdio                                  |
+| `napl review`      | decide open proposals and policy changes at a terminal a person is using                           |
+| `napl spec-sync`   | check a branch against the policy of its base commit, never its own                                |
 | `napl watch`       | re-derive the compile output whenever a prompt's content changes                                   |
 | `napl serve`       | serve the workspace over local HTTP, with a spec generated from the server                         |
 | `napl lsp`         | serve the language server over stdio for editor extensions                                         |
@@ -148,6 +155,10 @@ any agent session in front of `napl-usage-proxy`, a local proxy that records eac
   append-only, and `HEAD` moves by compare-and-swap.
 - `.napl/attribution/<module>.yaml`: the attribution view of each committed module, the prompt-line to code-line
   mapping the language server reads.
+- `.napl/drafts/`: the proposals `napl mcp` drafts and the log of how each prompt event was disposed of.
+- `.napl/decisions/`: the approvals and rejections `napl review` records.
+- `.napl/landed/`: one record per approved proposal that `napl commit` has landed.
+- `.napl/policy.json`: the optional review policy.
 
 Manifests (`Cargo.toml`, `package.json`) are yours: the toolchain never owns, installs or rewrites one, and `napl status`
 only diagnoses a crate directory missing its manifest or a module placed in a crate the workspace manifest does not

@@ -1,5 +1,3 @@
-#![cfg(feature = "proto-packs")]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 

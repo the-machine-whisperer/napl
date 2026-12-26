@@ -21,8 +21,8 @@ readonly STEP_NAMES=(
   two-proposals-one-approved
 )
 readonly WRONG_KINDS=(syntax stray-path manifest-path)
-readonly DRAFT_DIR=".napl/proto-mcp"
-readonly DECISION_DIR=".napl/proto-review/decisions"
+readonly DRAFT_DIR=".napl/drafts"
+readonly DECISION_DIR=".napl/decisions"
 readonly EVENT_ID="sas-rig-event"
 readonly THRESHOLDS='{"cycles":20,"stepTypesCovered":7,"sourceChangedReads":20,"wrongRegenerationRefusals":3,"mismatchRefusals":3,"proposalsLanded":8,"failedChecks":0,"fsckNonZero":0,"cannotDecide":0}'
 

@@ -9,7 +9,7 @@ use super::presence::{principal, probe, refusal};
 use super::{emit, refusal_body, REFUSED_EXIT};
 use crate::cli::{resolve_workspace, CliResult};
 use crate::error::Result;
-use crate::mcp_proto::DRAFT_DIR;
+use crate::mcp::DRAFT_DIR;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
@@ -139,7 +139,6 @@ pub fn conduct(
             "outcome": outcome,
             "satisfied": approved,
         });
-        #[cfg(feature = "proto-sas")]
         let entry = crate::commit::landing::annotate(entry, workspace, item.subject.kind, &item.subject.id, approved);
         decided.push(entry);
     }

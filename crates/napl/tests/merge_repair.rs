@@ -1,5 +1,4 @@
-#![cfg(feature = "proto-merge")]
-//! `napl merge` under `proto-merge`: the 40 golden cases of `fixtures/merge`,
+//! `napl merge`: the 40 golden cases of `fixtures/merge`,
 //! the `--repair-head` flow on real stores, the I-12 refusals, the fsck HEAD
 //! rule, and the predictor's agreement with the merge on 100 divergent pairs.
 

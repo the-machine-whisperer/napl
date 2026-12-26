@@ -887,32 +887,29 @@ they are disposable litter by the git-state law, re-creatable by
 re-running add, and no one should ever hand-edit `.napl` to be rid of
 them.
 
-In a build with the cargo feature `proto-sas`, which this crate's
-manifest declares, makes depend on `proto-review`, and leaves off by
-default, a prose amendment that a person approved lands with its
-regenerated code as one transition. Approval is a decision file naming
-a drafted proposal; it moves nothing in the store, and until the code is
+A prose amendment that a person approved lands with its regenerated
+code as one transition. Approval is a decision file naming a drafted
+proposal; it moves nothing in the store, and until the code is
 regenerated the proposal reads `approved-unrealized` while the module
 reads `source-changed` from the derivation it already has. The guarded
-commit then compares the staged prompt, byte for byte, with the result
-text of every approved-unrealized proposal on the module, before it
-writes anything. A match installs the one transition and records, in the
+commit compares the staged prompt, byte for byte, with the result text
+of every approved-unrealized proposal on the module, before it writes
+anything. A match installs the one transition and records, in the
 receipt's reported block, the proposal's id, the ids of its approving
 decisions, its prompt references and its result hash, then writes a
-landed record so the proposal stops being pending. A prompt that equals
-none of them, extra prose included, is refused as `proposal-mismatch`
-with exit 20, a payload that names the approved proposals, and no blob,
-no provenance and no head movement, and the extra prose has to go
-through its own proposal. A module with no approved-unrealized proposal
-commits exactly as it does without the feature. The payload of a bare
-commit also carries `pendingProposals`, the proposals still `proposed`
-or `approved-unrealized` with the files that make up their closure, or
-`pendingProposalsRefused` with the reason when the policy file cannot be
-read, so an empty bare commit also says what is waiting. The gate sits
-on statements inside `commit_with_mode` and `run` in `src/commit.rs`, on
-the `landing` module in the same file and on `commit_all` in
-`src/staging.rs`; without the feature none of it is compiled and the
-paragraphs above hold unchanged.
+landed record to `.napl/landed/<id>.json` so the proposal stops being
+pending. A prompt that equals none of them, extra prose included, is
+refused as `proposal-mismatch` with exit 20, a payload that names the
+approved proposals, and no blob, no provenance and no head movement, and
+the extra prose has to go through its own proposal. A module with no
+approved-unrealized proposal commits as the paragraphs above describe.
+The payload of a bare commit also carries `pendingProposals`, the
+proposals still `proposed` or `approved-unrealized` with the files that
+make up their closure, or `pendingProposalsRefused` with the reason when
+the policy file cannot be read, so an empty bare commit also says what
+is waiting. The check is the `landing` module of `src/commit.rs`, called
+by `commit_with_mode` and `run` in that file and by `commit_all` in
+`src/staging.rs`.
 
 `napl add` stages a module state from any of three sources, and the
 working tree is the default one, exactly as in git:
@@ -1765,35 +1762,58 @@ is ever silently zero and nothing is aggregated at record time. The
 same receipt set, log bytes, and pricing table produce byte-identical
 reports. `napl gc` stages sweeps outside locks, swaps pointers
 inside the bounded section, never blocks writers, never deletes anything
-reachable from a named head. `napl gc --apply` also repacks: the
-reachable closure lands in one pack beside its index under
-`objects/pack/` through the store's repack operation, loose files and
-older packs are removed after the pack is durable, and the payload
-names the pack written, the objects packed, and the files removed.
-The dry `napl gc` reports what a repack would write. Every reachable
-read answers identically before and after a repack, unreachable
-objects are swept with the sweep it subsumes, fsck is healthy after
-exactly when it was healthy before, and publication keeps writing
-loose objects, so a store is always the sum of its packs plus its
-loose files. A repack runs under its own objects lock, which buys
-exactly one thing: two repacks, or a repack and a sweeping gc, never
-rewrite the layout at once. Publication takes no lock by design, so
-a publisher racing a repack can still lose a just-written loose
-object before any snapshot names it; that window is open, named
-here, and closes only when the store learns a waiting lock. The
-objects lock holds no invariant a crashed holder could corrupt, the
-pack being staged and linked into place, so an abandoned one is
-stolen, never a wedge. Nobody is
-required to know any of this: every successful commit runs the same
-repack automatically, after the critical section, and reports what
-it packed under a `repack` key in the commit payload. On 2026-08-03
-the owner ruled the loose-threshold out and every-commit in, because
-the store a reader sees is then always three paths, one pack, its
-index, and HEAD, and a pull request's store footprint is always the
-same three quiet lines; loose objects exist only inside the window
-between a publication and the commit that lands it. The pack a
-commit writes is byte-identical to the one gc would have written
-over the same closure. gc remains the explicit verb for sweeping
+reachable from a named head. `napl gc --apply` also repacks, and packs
+are incremental while `gc` is geometric. The repack folds the reachable
+loose objects that no pack holds into one new pack beside its index
+under `objects/pack/` through the store's repack operation, named by its
+own bytes, removes every loose file once that pack is durable, and
+leaves every existing pack byte-identical at its path. `gc --apply`
+then, under the same objects lock, merges the packs the store_pack
+module's geometric plan rolls up for the base in force, so the pack
+count stays logarithmic in the number of objects. The dry `napl gc`
+reports both steps without writing either. Every reachable read answers
+identically before and after, unreachable objects are swept with the
+sweep the repack subsumes, fsck is healthy after exactly when it was
+healthy before, and publication keeps writing loose objects, so a store
+is always the sum of its packs plus its loose files. A repack runs under
+its own objects lock, which buys exactly one thing: two repacks, or a
+repack and a sweeping gc, never rewrite the layout at once. Publication
+takes no lock by design, so a publisher racing a repack can still lose a
+just-written loose object before any snapshot names it; that window is
+open, named here, and closes only when the store learns a waiting lock.
+The objects lock holds no invariant a crashed holder could corrupt, the
+pack being staged and linked into place, so an abandoned one is stolen,
+never a wedge.
+
+The gc payload reports the incremental pack under `repack` (the pack,
+the objects packed, the files removed and `applied`) and carries two
+more keys: `packs`, with `applied`, the `rolled` pack names, the
+`merged` pack in the repack report's shape, and `packsAfter`; and
+`schedule`, with `gcEvery` (the commits the shipped schedule lets pass
+between two `gc` runs), `base` (the geometric base in force) and
+`baseSource` (`shipped`, or `env` when `NAPL_PROTO_PACK_BASE` overrides
+it). An override that is not a whole number of at least 2 is a usage
+error.
+
+Nobody is required to know any of this: every successful commit and
+every removal runs the same incremental repack automatically, after the
+critical section and outside every lock, and reports what it packed
+under a `repack` key in the payload. On 2026-08-03 the owner ruled the
+loose-threshold out and every-commit in, so loose objects exist only
+inside the window between a publication and the commit that lands it.
+That repack never walks the reachable history. It decides which loose
+objects the head reaches by reading the loose objects alone, treating a
+packed or absent name as reached and stopping there, because every
+packed object was reachable when it was packed; a loose snapshot is a
+root unless its event is itself loose and unreached, and every loose
+receipt is a root. The loose objects it reaches are packed and the rest
+are swept, so a commit's cost follows what the commit published rather
+than how long the history is, and anything kept beyond the full walk is
+settled by the scheduled `gc`. Two branches that commit independently
+therefore add disjoint pack paths rather than each rewriting one. The
+pack a commit writes is byte-identical to the one the loose phase of gc
+would have written over the same objects. gc remains the explicit verb
+for sweeping and consolidating
 without committing. Reachable means the transitive closure:
 from every named head, through every event in its chain, through every
 object any reachable object references by hash, output trees,
@@ -1804,38 +1824,6 @@ before a sweep is healthy after it, and blame replays the same
 ancestry after a sweep as before. An edge gc does not understand is a
 reason to keep, never to sweep.
 
-In a build with the cargo feature `proto-packs`, which this crate's
-manifest declares, forwards to the store under the same name, and
-leaves off by default, packs are incremental and `gc` is geometric.
-The repack every commit and every removal runs then folds only the
-loose objects into one new pack named by its own bytes and leaves every
-existing pack byte-identical at its path, so between two scheduled `gc`
-runs no pack path is rewritten or removed, and two branches that commit
-independently add disjoint pack paths rather than each rewriting one.
-That repack never walks the reachable history. It decides which loose
-objects the head reaches by reading the loose objects alone, treating a
-packed or absent name as reached and stopping there, because every
-packed object was reachable when it was packed; a loose snapshot is a
-root unless its event is itself loose and unreached, and every loose
-receipt is a root. The loose objects it reaches are packed and the rest
-are swept as the one-pack repack sweeps them, so a commit's cost follows
-what the commit published rather than how long the history is, and
-anything kept beyond the full walk is settled by the scheduled `gc`.
-`napl gc --apply` does the same first and then, under the same objects
-lock, merges the packs the store_pack module's geometric plan rolls up
-for the base in force; the dry `napl gc` reports that plan. In that
-build the gc payload carries two more keys: `packs`, with `applied`,
-the `rolled` pack names, the `merged` pack in the repack report's
-shape, and `packsAfter`; and `schedule`, with `gcEvery` (the commits the
-shipped schedule lets pass between two `gc` runs), `base` (the
-geometric base in force) and `baseSource` (`shipped`, or `env` when
-`NAPL_PROTO_PACK_BASE` overrides it). An override that is not a whole
-number of at least 2 is a usage error. The gate sits on statements
-inside `gc`, on the two variants of the automatic repack, one per side
-of the feature, and on the payload helpers in `src/maintenance.rs`;
-without the feature none of it is compiled and the paragraph above
-holds unchanged.
-
 ::: test
 name: gc apply on a workspace with history leaves fsck healthy and blame replaying
 given: { workspace: fixture_with_multi_commit_history, gc: apply }
@@ -1843,31 +1831,31 @@ expect: { fsck_findings: 0, blame_replays_history: true, head_intact: true }
 :::
 
 ::: test
-name: gc apply repacks the reachable closure into one pack and the store still answers
+name: "gc apply packs the reachable loose objects, merges the packs geometrically and the store still answers"
 given: { workspace: fixture_with_multi_commit_history, gc: apply }
-expect: { packs: 1, loose_reachable_remaining: 0, all_commands_answer_identically: true, fsck_findings: 0 }
+expect: { geometric_progression: true, loose_reachable_remaining: 0, all_commands_answer_identically: true, fsck_findings: 0 }
 :::
 
 ::: test
-name: "every successful commit repacks and leaves exactly one pack, its index, and no reachable loose"
+name: "every successful commit adds one pack and leaves every existing pack byte-identical and no reachable loose"
 given: { workspace: fixture_with_multi_commit_history, then: valid_commit }
-expect: { commit_outcome: installed, repack_reported: true, packs: 1, loose_reachable_remaining: 0 }
+expect: { commit_outcome: installed, repack_reported: true, new_packs: 1, existing_packs_unchanged: true, loose_reachable_remaining: 0 }
 :::
 
 ::: test
-name: "a docs-only commit repacks through the same seam and leaves one pack, its index, and HEAD"
+name: "a docs-only commit adds one pack through the same seam and leaves every existing pack byte-identical"
 given: { workspace: fixture_with_multi_commit_history, then: docs_only_commit }
-expect: { commit_kind: docs-only, repack_reported: true, packs: 1, loose_reachable_remaining: 0, store_paths: [pack, idx, HEAD] }
+expect: { commit_kind: docs-only, repack_reported: true, new_packs: 1, existing_packs_unchanged: true, loose_reachable_remaining: 0 }
 :::
 
 ::: test
-name: two commits in a row each land the whole closure in one pack and the store answers identically
+name: two commits in a row each add one pack and a scheduled gc keeps every answer
 given: { workspace: fixture_with_multi_commit_history, then: [valid_commit, valid_commit] }
-expect: { packs: 1, all_commands_answer_identically: true, fsck_findings: 0 }
+expect: { new_packs_per_commit: 1, all_commands_answer_identically: true, fsck_findings: 0 }
 :::
 
 ::: test
-name: the automatic repack writes the byte-identical pack gc would have written
+name: the automatic pack is byte-identical to the one the loose phase of gc would have written
 given: { workspace: fixture_with_multi_commit_history, compare: [auto_repack_at_commit, explicit_gc_apply] }
 expect: { pack_bytes_equal: true, pack_names_equal: true }
 :::
@@ -1923,14 +1911,13 @@ given: { workspace: fixture_two_modules, history: [legacy_ref_materialized_in_tr
 expect: { status_answers: true, fsck_findings: 0, objects_readable: true }
 :::
 
-`napl fsck` envelope hashes, kind validity,
-causal parent links. In a build with the cargo feature `proto-merge`, fsck
-also checks HEAD itself: when HEAD names a snapshot the store does not hold,
-or an object that is not a snapshot, the report carries a `head-absent`
-finding with `head` and `detail` and fsck exits with the store-integrity
-code, so a merge snapshot whose pack was never committed fails CI (I-12
-section 6 (c)). Under the same feature a snapshot's structural references
-also include its `event` and, for a merge snapshot, each of its `parents`.
+`napl fsck` envelope hashes, kind validity, causal parent links. fsck
+also checks HEAD itself: when HEAD names a snapshot the store does not
+hold, or an object that is not a snapshot, the report carries a
+`head-absent` finding with `head` and `detail` and fsck exits with the
+store-integrity code, so a merge snapshot whose pack was never committed
+fails CI (I-12 section 6 (c)). A snapshot's structural references also
+include its `event` and, for a merge snapshot, each of its `parents`.
 `napl restore` deterministic repair plans from
 persisted evidence; unambiguous moves install, ambiguity blocks; liveness
 and wall time never decide recovery. `napl mv <module> <dest>` relocation
@@ -2140,8 +2127,8 @@ expect: { reachable_deleted: false, commit_blocked: false, unreachable_swept: tr
 :::
 
 ::: test
-name: under proto-merge fsck fails when HEAD names an absent snapshot
-given: { workspace: fixture_two_modules, head: "a snapshot hash the store does not hold", feature: proto-merge }
+name: fsck fails when HEAD names an absent snapshot
+given: { workspace: fixture_two_modules, head: "a snapshot hash the store does not hold" }
 expect: { findings: [head_absent], exit_nonzero: true }
 :::
 

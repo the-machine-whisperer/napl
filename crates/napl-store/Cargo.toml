@@ -12,11 +12,5 @@ sha2 = "0.10"
 proptest = "1"
 tempfile = "3"
 
-[features]
-proto-linemap = []
-proto-merge = []
-proto-packs = []
-proto-sync-kinds = []
-
 [lints]
 workspace = true

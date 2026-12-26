@@ -1,31 +1,20 @@
-#[cfg(feature = "proto-anchor")]
 use std::collections::{BTreeMap, BTreeSet};
-#[cfg(feature = "proto-anchor")]
 use std::fs;
-#[cfg(feature = "proto-anchor")]
 use std::io::Read as _;
-#[cfg(feature = "proto-anchor")]
 use std::path::{Component, Path};
 
-#[cfg(feature = "proto-anchor")]
 use napl_store::store_linemap::anchor::{reanchor, Answer, Claim, Spot};
-#[cfg(feature = "proto-anchor")]
 use napl_store::store_linemap::fingerprint::{LineMap, Syntax};
-#[cfg(feature = "proto-anchor")]
 use napl_store::store_linemap::object;
-#[cfg(feature = "proto-anchor")]
 use serde_json::{json, Value};
 
-#[cfg(feature = "proto-anchor")]
 use crate::cli::CliResult;
 use crate::cli::CommandSpec;
-#[cfg(feature = "proto-anchor")]
 use crate::error::Result;
 
 /// `napl reanchor` reads one JSON request on stdin and answers with one JSON
 /// line: the claims placed at their new lines, and the changed lines no claim
-/// covers. It only exists in a build with the cargo feature `proto-anchor`.
-#[cfg(feature = "proto-anchor")]
+/// covers.
 pub fn commands() -> &'static [CommandSpec] {
     &[CommandSpec {
         name: "reanchor",
@@ -38,15 +27,8 @@ pub fn commands() -> &'static [CommandSpec] {
     }]
 }
 
-#[cfg(not(feature = "proto-anchor"))]
-pub fn commands() -> &'static [CommandSpec] {
-    &[]
-}
-
-#[cfg(feature = "proto-anchor")]
 const EXIT_REFUSED: i32 = 2;
 
-#[cfg(feature = "proto-anchor")]
 fn refuse(message: &str) -> CliResult {
     let mut stdout = serde_json::to_vec(&json!({"error": message})).unwrap_or_default();
     stdout.push(b'\n');
@@ -56,7 +38,6 @@ fn refuse(message: &str) -> CliResult {
     }
 }
 
-#[cfg(feature = "proto-anchor")]
 fn reply(value: &Value) -> CliResult {
     let mut stdout = serde_json::to_vec(value).unwrap_or_default();
     stdout.push(b'\n');
@@ -66,7 +47,6 @@ fn reply(value: &Value) -> CliResult {
     }
 }
 
-#[cfg(feature = "proto-anchor")]
 pub(crate) fn run_reanchor(_cwd: &Path, _args: &[String]) -> Result<CliResult> {
     let mut input = Vec::new();
     if std::io::stdin().read_to_end(&mut input).is_err() {
@@ -78,7 +58,6 @@ pub(crate) fn run_reanchor(_cwd: &Path, _args: &[String]) -> Result<CliResult> {
     })
 }
 
-#[cfg(feature = "proto-anchor")]
 fn serve(input: &[u8]) -> std::result::Result<Value, String> {
     let request: Value = serde_json::from_slice(input)
         .map_err(|error| format!("the request is not JSON: {error}"))?;
@@ -89,14 +68,12 @@ fn serve(input: &[u8]) -> std::result::Result<Value, String> {
     }
 }
 
-#[cfg(feature = "proto-anchor")]
 fn text<'a>(row: &'a Value, key: &str) -> std::result::Result<&'a str, String> {
     row.get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| format!("missing string field `{key}`"))
 }
 
-#[cfg(feature = "proto-anchor")]
 fn number(row: &Value, key: &str) -> std::result::Result<usize, String> {
     row.get(key)
         .and_then(Value::as_u64)
@@ -104,14 +81,12 @@ fn number(row: &Value, key: &str) -> std::result::Result<usize, String> {
         .ok_or_else(|| format!("missing number field `{key}`"))
 }
 
-#[cfg(feature = "proto-anchor")]
 fn plain_relative(path: &str) -> bool {
     Path::new(path)
         .components()
         .all(|component| matches!(component, Component::Normal(_)))
 }
 
-#[cfg(feature = "proto-anchor")]
 fn list_files(root: &Path) -> std::result::Result<BTreeSet<String>, String> {
     let mut files = BTreeSet::new();
     let mut pending = vec![root.to_path_buf()];
@@ -135,7 +110,6 @@ fn list_files(root: &Path) -> std::result::Result<BTreeSet<String>, String> {
     Ok(files)
 }
 
-#[cfg(feature = "proto-anchor")]
 fn map_of(root: &Path, relative: &str) -> std::result::Result<LineMap, String> {
     let path = root.join(relative);
     let bytes =
@@ -143,7 +117,6 @@ fn map_of(root: &Path, relative: &str) -> std::result::Result<LineMap, String> {
     Ok(LineMap::from_bytes(&bytes, Syntax::of_path(relative)))
 }
 
-#[cfg(feature = "proto-anchor")]
 fn claims_of(request: &Value) -> std::result::Result<Vec<Claim>, String> {
     let rows = request
         .get("claims")
@@ -161,7 +134,6 @@ fn claims_of(request: &Value) -> std::result::Result<Vec<Claim>, String> {
         .collect()
 }
 
-#[cfg(feature = "proto-anchor")]
 fn answer_reanchor(request: &Value) -> std::result::Result<Value, String> {
     let before_root = Path::new(text(request, "before")?);
     let after_root = Path::new(text(request, "after")?);
@@ -190,12 +162,10 @@ fn answer_reanchor(request: &Value) -> std::result::Result<Value, String> {
     Ok(render(&answer))
 }
 
-#[cfg(feature = "proto-anchor")]
 fn spot_json(spot: &Spot) -> Value {
     json!({"file": spot.file, "start": spot.start, "end": spot.end})
 }
 
-#[cfg(feature = "proto-anchor")]
 fn render(answer: &Answer) -> Value {
     let claims: Vec<Value> = answer
         .placements
@@ -211,7 +181,6 @@ fn render(answer: &Answer) -> Value {
     json!({"claims": claims, "uncovered": uncovered})
 }
 
-#[cfg(feature = "proto-anchor")]
 fn answer_linemap(request: &Value) -> std::result::Result<Value, String> {
     let store = Path::new(text(request, "store")?);
     let files = request
@@ -235,7 +204,7 @@ fn answer_linemap(request: &Value) -> std::result::Result<Value, String> {
     Ok(json!({"maps": maps}))
 }
 
-#[cfg(all(test, feature = "proto-anchor"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

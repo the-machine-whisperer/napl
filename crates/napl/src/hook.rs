@@ -1,29 +1,18 @@
-#[cfg(feature = "proto-hook")]
 use std::io::{Read as _, Write as _};
-#[cfg(feature = "proto-hook")]
 use std::path::{Path, PathBuf};
 
-#[cfg(feature = "proto-hook")]
 use serde_json::Value;
 
-#[cfg(feature = "proto-hook")]
 use crate::cli::CliResult;
 use crate::cli::CommandSpec;
-#[cfg(feature = "proto-hook")]
 use crate::error::Result;
-#[cfg(feature = "proto-hook")]
 use crate::event_store::{clock, layout, normalize, record, writer};
 
-#[cfg(feature = "proto-hook")]
 pub const HARNESSES: [&str; 5] = ["claude-code", "codex", "cursor", "copilot", "generic"];
-#[cfg(feature = "proto-hook")]
 pub const MAX_PAYLOAD_BYTES: usize = 8 << 20;
-#[cfg(feature = "proto-hook")]
 const UNKNOWN_EVENT: &str = "unknown";
-#[cfg(feature = "proto-hook")]
 const FALLBACK_HARNESS: &str = "generic";
 
-#[cfg(feature = "proto-hook")]
 pub fn commands() -> &'static [CommandSpec] {
     &[CommandSpec {
         name: "hook",
@@ -36,12 +25,6 @@ pub fn commands() -> &'static [CommandSpec] {
     }]
 }
 
-#[cfg(not(feature = "proto-hook"))]
-pub fn commands() -> &'static [CommandSpec] {
-    &[]
-}
-
-#[cfg(feature = "proto-hook")]
 pub(crate) fn run_hook(cwd: &Path, args: &[String]) -> Result<CliResult> {
     std::panic::set_hook(Box::new(|_| {}));
     let outcome = std::panic::catch_unwind(|| capture(cwd, args));
@@ -56,12 +39,10 @@ pub(crate) fn run_hook(cwd: &Path, args: &[String]) -> Result<CliResult> {
     })
 }
 
-#[cfg(feature = "proto-hook")]
 fn note(message: &str) {
     let _ = writeln!(std::io::stderr(), "napl hook: {message}");
 }
 
-#[cfg(feature = "proto-hook")]
 pub fn invocation(args: &[String]) -> (&'static str, String) {
     let mut words = args
         .iter()
@@ -78,12 +59,10 @@ pub fn invocation(args: &[String]) -> (&'static str, String) {
     (harness, event)
 }
 
-#[cfg(feature = "proto-hook")]
 fn workspace_root(cwd: &Path) -> PathBuf {
     crate::workspace::find_workspace_root(cwd).unwrap_or_else(|| cwd.to_path_buf())
 }
 
-#[cfg(feature = "proto-hook")]
 fn segments_for(cwd: &Path) -> std::result::Result<PathBuf, String> {
     let home = layout::data_home(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"))
         .ok_or("neither XDG_DATA_HOME nor HOME names an absolute data home")?;
@@ -91,7 +70,6 @@ fn segments_for(cwd: &Path) -> std::result::Result<PathBuf, String> {
     Ok(layout::segments_dir(&layout::workspace_dir(&home, &id)))
 }
 
-#[cfg(feature = "proto-hook")]
 fn capture(cwd: &Path, args: &[String]) -> std::result::Result<(), String> {
     let (harness, event) = invocation(args);
     let opened = segments_for(cwd).and_then(|dir| open_segment(&dir, harness, &event));
@@ -100,7 +78,6 @@ fn capture(cwd: &Path, args: &[String]) -> std::result::Result<(), String> {
     record_payload(&mut segment, harness, &event, cwd, &payload, overflowed)
 }
 
-#[cfg(feature = "proto-hook")]
 fn open_segment(
     dir: &Path,
     harness: &str,
@@ -117,7 +94,6 @@ fn open_segment(
     Ok(segment)
 }
 
-#[cfg(feature = "proto-hook")]
 fn read_payload() -> (Vec<u8>, bool) {
     let mut stdin = std::io::stdin().lock();
     if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
@@ -131,7 +107,6 @@ fn read_payload() -> (Vec<u8>, bool) {
     (buffer, surplus > 0)
 }
 
-#[cfg(feature = "proto-hook")]
 fn record_payload(
     segment: &mut writer::Segment,
     harness: &str,
@@ -167,7 +142,7 @@ fn record_payload(
     appended.map_err(|error| format!("cannot append the event record: {error}"))
 }
 
-#[cfg(all(test, feature = "proto-hook"))]
+#[cfg(test)]
 mod tests {
     use std::fs;
 

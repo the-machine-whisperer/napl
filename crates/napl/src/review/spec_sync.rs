@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use super::decisions::{approved_principals, is_decided, list_decisions};
 use super::policy::{failure_json, parse_policy, policy_read, POLICY_FILE};
-use super::review::drafted_proposals;
+use super::queue::drafted_proposals;
 use super::{emit, refusal_body, FINDINGS_EXIT};
 use crate::cli::{flag, has_switch, resolve_workspace, CliResult};
 use crate::error::{error, OutcomeCode, Result};

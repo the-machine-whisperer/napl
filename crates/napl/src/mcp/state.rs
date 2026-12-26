@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value};
 
 use super::drafts::list_proposals;
 use super::tools::no_workspace;
-use crate::amend_proto::{outline, Outline, Refusal, Sentence};
+use crate::amend::{outline, Outline, Refusal, Sentence};
 use crate::error::OutcomeCode;
 use crate::source::SourceModule;
 use crate::workspace::discover_sources;

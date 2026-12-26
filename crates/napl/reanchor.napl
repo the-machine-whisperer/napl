@@ -6,10 +6,9 @@ targets: [rust]
 :::docs
 # Moving claims after an edit
 
-`napl reanchor` is the prototype that moves anchored claims to their new lines by line fingerprint, with no git process.
+`napl reanchor` moves anchored claims to their new lines by line fingerprint, with no git process.
 
-It reads one JSON request on standard input and prints one JSON line. It is present only in a source build with the
-cargo feature `proto-anchor`; the released `napl` does not list it.
+It reads one JSON request on standard input and prints one JSON line.
 :::
 
 # reanchor: the re-anchoring verb
@@ -18,10 +17,7 @@ cargo feature `proto-anchor`; the released `napl` does not list it.
 `src/reanchor.rs`. Use the `store_linemap` module's public API for fingerprints, alignment, claim placement and
 line-map objects; do not reimplement its types or logic here.
 
-The verb exists only in a build with the cargo feature `proto-anchor`, which the crate's manifest declares, off by
-default, and which enables the napl-store feature `proto-linemap`. Without it the command table is empty, `napl --help`
-lists no `reanchor`, and none of the code below is compiled. The registry projection `src/lib.rs` stays ungated and
-extends the registry from this module's table in every build. The gate sits inside this one file, on every item.
+The registry projection `src/lib.rs` extends the registry from this module's command table.
 
 Behavior: read all of standard input, parse it as one JSON object and dispatch on its `op`. This module spawns no
 process and opens no network connection; it reads files with the standard library only.
@@ -68,10 +64,4 @@ expect: { exit_code: 2, error_present: true }
 name: a linemap request stores 4 bytes per line and reports a repeat as not created
 given: { op: linemap, file_lines: 4, repeat: 2 }
 expect: { lines: 4, first_created: true, second_created: false, same_object: true }
-:::
-
-::: test
-name: a build without the proto-anchor feature registers no reanchor command
-given: { build: default, invocation: "reanchor" }
-expect: { help_lists_reanchor: false, exit_code: 2, error_names_unknown_command: reanchor }
 :::

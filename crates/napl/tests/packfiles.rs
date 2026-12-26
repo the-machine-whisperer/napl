@@ -179,228 +179,6 @@ fn answers(ws: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
-#[cfg(not(feature = "proto-packs"))]
-#[test]
-fn gc_apply_repacks_the_reachable_closure_into_one_pack_and_the_store_still_answers() {
-    let (_scratch, ws) = with_history("gc-repack");
-    seed_loose(&ws, 4);
-    let before = answers(&ws);
-    assert!(!loose(&ws).is_empty(), "the store starts out loose");
-
-    let (code, out, err) = run(&ws, &["gc", "--apply"]);
-    assert_eq!(code, 0, "{err}{out}");
-    let report = json(&out);
-    assert!(report["repack"]["pack"].is_string(), "the payload names the pack: {out}");
-    assert!(
-        report["repack"]["objectsPacked"].as_u64().unwrap() > 0,
-        "and the objects it packed"
-    );
-    assert!(
-        report["repack"]["filesRemoved"].as_u64().unwrap() > 0,
-        "and the files it removed"
-    );
-    assert_eq!(report["repack"]["applied"], Value::Bool(true));
-
-    assert_eq!(packs(&ws).len(), 1, "one pack holds the world");
-    assert_eq!(loose(&ws).len(), 0, "no reachable object is left loose");
-    assert_eq!(answers(&ws), before, "every command answers identically");
-
-    let (code, report, err) = run(&ws, &["fsck"]);
-    assert_eq!(code, 0, "the store is healthy after the repack: {err}{report}");
-    assert_eq!(json(&report)["findings"].as_array().unwrap().len(), 0);
-}
-
-#[cfg(not(feature = "proto-packs"))]
-#[test]
-fn the_dry_gc_reports_what_a_repack_would_write_without_writing_it() {
-    let (_scratch, ws) = with_history("gc-dry");
-    seed_loose(&ws, 4);
-    let loose_before = loose(&ws);
-    let packs_before = packs(&ws);
-    let (code, out, err) = run(&ws, &["gc"]);
-    assert_eq!(code, 0, "{err}{out}");
-    let planned = json(&out)["repack"].clone();
-    assert!(planned["pack"].is_string(), "the dry run names the pack it would write");
-    assert_eq!(planned["applied"], Value::Bool(false));
-    assert_eq!(loose(&ws), loose_before, "and writes nothing");
-    assert_eq!(packs(&ws), packs_before, "and packs nothing");
-
-    let (code, out, err) = run(&ws, &["gc", "--apply"]);
-    assert_eq!(code, 0, "{err}{out}");
-    assert_eq!(
-        json(&out)["repack"]["pack"], planned["pack"],
-        "the applied repack writes exactly the pack the dry run named"
-    );
-}
-
-#[cfg(not(feature = "proto-packs"))]
-#[test]
-fn every_successful_commit_repacks_and_leaves_one_pack_its_index_and_no_reachable_loose() {
-    let (_scratch, ws) = with_history("commit-repacks");
-    write(
-        &ws.join("crates/base/src/api.rs"),
-        "pub fn one() -> u32 { 1 }\npub fn six() -> u32 { 6 }\n",
-    );
-    let payload = add_and_commit(&ws, "base");
-    assert_eq!(payload["outcome"], Value::String("success".to_string()));
-    let repack = payload["repack"].clone();
-    assert!(repack["pack"].is_string(), "the commit says what it packed: {payload}");
-    assert!(repack["objectsPacked"].as_u64().unwrap() > 0);
-    assert!(
-        repack["swept"].is_u64(),
-        "and says what it swept beside it, because the repack subsumes the sweep: {payload}"
-    );
-
-    let pack = repack["pack"].as_str().unwrap().to_string();
-    assert_eq!(packs(&ws), vec![pack.clone()], "one pack holds the world");
-    assert_eq!(loose(&ws).len(), 0, "and nothing reachable is left loose");
-    assert_eq!(
-        store_object_files(&ws),
-        vec![
-            format!("objects/pack/pack-{pack}.idx"),
-            format!("objects/pack/pack-{pack}.naplpack"),
-        ],
-        "the store a reader sees is the pack and its index"
-    );
-    assert!(ws.join(".napl/store/HEAD").is_file(), "beside HEAD");
-
-    let (code, report, err) = run(&ws, &["fsck"]);
-    assert_eq!(code, 0, "{err}{report}");
-    assert_eq!(json(&report)["findings"].as_array().unwrap().len(), 0);
-}
-
-#[cfg(not(feature = "proto-packs"))]
-#[test]
-fn a_docs_only_commit_repacks_and_leaves_one_pack_its_index_and_head() {
-    let (_scratch, ws) = with_history("docs-commit-repacks");
-    write(
-        &ws.join("crates/base/base.napl"),
-        "---\nmodule: base\ndeps: []\nroots: [base]\ntargets: [rust]\n---\n# base\n\nExpose a greeting.\n\n::: docs\nDisplay prose nobody hashes.\n:::\n",
-    );
-
-    let (code, out, err) = run(&ws, &["add", "crates/base/base.napl"]);
-    assert_eq!(code, 0, "staging the docs edit failed: {err}{out}");
-    let staged = json(&out);
-    assert_eq!(staged["records"][0]["kind"], Value::String("docs".to_string()), "{staged}");
-    let record = staged["record"].as_str().expect("a single record is named").to_string();
-
-    let (code, out, err) = run(&ws, &["commit", "--staged", &record]);
-    assert_eq!(code, 0, "the docs commit failed: {err}{out}");
-    let payload = json(&out);
-    assert_eq!(payload["outcome"], Value::String("success".to_string()), "{payload}");
-    assert_eq!(payload["kind"], Value::String("docs-only".to_string()), "{payload}");
-
-    let repack = payload["repack"].clone();
-    assert!(
-        repack["pack"].is_string(),
-        "the docs door packs through the same seam a code commit does: {payload}"
-    );
-    let pack = repack["pack"].as_str().unwrap().to_string();
-    assert_eq!(packs(&ws), vec![pack.clone()], "one pack holds the world");
-    assert_eq!(loose(&ws).len(), 0, "and nothing is left loose");
-    assert_eq!(
-        store_object_files(&ws),
-        vec![
-            format!("objects/pack/pack-{pack}.idx"),
-            format!("objects/pack/pack-{pack}.naplpack"),
-        ],
-        "the store a reader sees is the pack and its index"
-    );
-    assert!(ws.join(".napl/store/HEAD").is_file(), "beside HEAD");
-
-    let (code, report, err) = run(&ws, &["fsck"]);
-    assert_eq!(code, 0, "{err}{report}");
-    assert_eq!(json(&report)["findings"].as_array().unwrap().len(), 0);
-}
-
-#[cfg(not(feature = "proto-packs"))]
-#[test]
-fn two_commits_in_a_row_each_land_the_whole_closure_in_one_pack_and_the_store_answers_identically()
-{
-    let (_scratch, ws) = with_history("two-commits");
-    let bodies = [
-        "pub fn one() -> u32 { 1 }\npub fn nine() -> u32 { 9 }\n",
-        "pub fn one() -> u32 { 1 }\npub fn ten() -> u32 { 10 }\n",
-    ];
-    for body in bodies {
-        write(&ws.join("crates/base/src/api.rs"), body);
-        let payload = add_and_commit(&ws, "base");
-        assert_eq!(payload["outcome"], Value::String("success".to_string()));
-        let pack = payload["repack"]["pack"]
-            .as_str()
-            .unwrap_or_else(|| panic!("this commit repacked: {payload}"))
-            .to_string();
-        assert_eq!(packs(&ws), vec![pack.clone()], "one pack after every commit");
-        assert_eq!(loose(&ws).len(), 0, "and no reachable object left loose");
-
-        let before = answers(&ws);
-        let (code, out, err) = run(&ws, &["gc", "--apply"]);
-        assert_eq!(code, 0, "{err}{out}");
-        assert_eq!(
-            json(&out)["repack"]["pack"].as_str().unwrap(),
-            pack,
-            "the commit already wrote the pack gc would write"
-        );
-        assert_eq!(answers(&ws), before, "every command answers identically");
-
-        let (code, report, err) = run(&ws, &["fsck"]);
-        assert_eq!(code, 0, "{err}{report}");
-        assert_eq!(json(&report)["findings"].as_array().unwrap().len(), 0);
-    }
-}
-
-#[cfg(not(feature = "proto-packs"))]
-#[test]
-fn the_automatic_repack_writes_the_byte_identical_pack_gc_would_have_written() {
-    let (_auto_scratch, auto) = with_history("auto-pack");
-    let (_gc_scratch, explicit) = with_history("gc-pack");
-    let last = "pub fn one() -> u32 { 1 }\npub fn seven() -> u32 { 7 }\n";
-
-    write(&auto.join("crates/base/src/api.rs"), last);
-    let payload = add_and_commit(&auto, "base");
-    let auto_pack = payload["repack"]["pack"].as_str().expect("the commit repacked").to_string();
-
-    write(&explicit.join("crates/base/src/api.rs"), last);
-    add_and_commit(&explicit, "base");
-    let (code, out, err) = run(&explicit, &["gc", "--apply"]);
-    assert_eq!(code, 0, "{err}{out}");
-    let gc_pack = json(&out)["repack"]["pack"].as_str().unwrap().to_string();
-
-    assert_eq!(auto_pack, gc_pack, "the two packs carry the same self-address");
-    assert_eq!(
-        pack_bytes(&auto, &auto_pack),
-        pack_bytes(&explicit, &gc_pack),
-        "and the same bytes"
-    );
-}
-
-#[cfg(not(feature = "proto-packs"))]
-#[test]
-fn a_removal_repacks_through_the_same_seam() {
-    let (_scratch, ws) = with_history("removal-repacks");
-    write(
-        &ws.join("crates/spare/spare.napl"),
-        "---\nmodule: spare\ndeps: []\ntargets: [rust]\n---\n# spare\n\nA module with nothing depending on it.\n",
-    );
-    write(&ws.join("crates/spare/src/api.rs"), "pub fn spare() -> u32 { 0 }\n");
-    add_and_commit(&ws, "spare");
-
-    let (code, out, err) = run(&ws, &["remove", "spare"]);
-    assert_eq!(code, 0, "{err}{out}");
-    let payload = json(&out);
-    let repack = payload["repack"].clone();
-    assert!(
-        repack["pack"].is_string(),
-        "a removal packs through the same seam a commit does: {payload}"
-    );
-    assert_eq!(packs(&ws).len(), 1, "and leaves one pack");
-    assert_eq!(loose(&ws).len(), 0, "and nothing is left loose");
-
-    let (code, report, err) = run(&ws, &["fsck"]);
-    assert_eq!(code, 0, "{err}{report}");
-    assert_eq!(json(&report)["findings"].as_array().unwrap().len(), 0);
-}
-
 /// A pid that certainly names no live process: a child run to completion.
 fn a_dead_pid() -> u64 {
     let mut child = Command::new("/bin/sh")
@@ -439,24 +217,6 @@ fn the_objects_lock_excludes_a_second_repack() {
     assert_eq!(json(&out)["outcome"], Value::String("lock-contended".to_string()));
 }
 
-#[cfg(not(feature = "proto-packs"))]
-#[test]
-fn an_abandoned_objects_lock_is_stolen_rather_than_wedging() {
-    let (_scratch, ws) = with_history("objects-lock-stolen");
-    plant_objects_lock(&ws, a_dead_pid());
-
-    let (code, out, err) = run(&ws, &["gc", "--apply"]);
-    assert_eq!(
-        code, 0,
-        "the lock holds no invariant a crashed holder could corrupt: {err}{out}"
-    );
-    assert!(json(&out)["repack"]["pack"].is_string(), "and the repack ran: {out}");
-
-    let (code, report, err) = run(&ws, &["fsck"]);
-    assert_eq!(code, 0, "{err}{report}");
-    assert_eq!(json(&report)["findings"].as_array().unwrap().len(), 0);
-}
-
 #[test]
 fn a_commit_that_cannot_repack_says_so_rather_than_going_quiet() {
     let (_scratch, ws) = with_history("repack-skipped");
@@ -480,7 +240,6 @@ fn a_commit_that_cannot_repack_says_so_rather_than_going_quiet() {
     assert!(!loose(&ws).is_empty(), "the store really is still loose");
 }
 
-#[cfg(feature = "proto-packs")]
 fn pack_snapshot(ws: &Path) -> Vec<(String, Vec<u8>)> {
     packs(ws)
         .into_iter()
@@ -491,7 +250,6 @@ fn pack_snapshot(ws: &Path) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-#[cfg(feature = "proto-packs")]
 fn assert_packs_untouched(ws: &Path, before: &[(String, Vec<u8>)]) {
     for (name, bytes) in before {
         assert_eq!(
@@ -502,7 +260,6 @@ fn assert_packs_untouched(ws: &Path, before: &[(String, Vec<u8>)]) {
     }
 }
 
-#[cfg(feature = "proto-packs")]
 fn with_packs_plus(before: &[(String, Vec<u8>)], added: &str) -> Vec<String> {
     let mut names: Vec<String> = before.iter().map(|(name, _)| name.clone()).collect();
     names.push(added.to_string());
@@ -511,7 +268,6 @@ fn with_packs_plus(before: &[(String, Vec<u8>)], added: &str) -> Vec<String> {
     names
 }
 
-#[cfg(feature = "proto-packs")]
 fn commit_leaving_loose(ws: &Path, body: &str) {
     plant_objects_lock(ws, u64::from(std::process::id()));
     write(&ws.join("crates/base/src/api.rs"), body);
@@ -525,14 +281,12 @@ fn commit_leaving_loose(ws: &Path, body: &str) {
     assert!(!loose(ws).is_empty(), "the store really is loose");
 }
 
-#[cfg(feature = "proto-packs")]
 fn assert_fsck_clean(ws: &Path) {
     let (code, report, err) = run(ws, &["fsck"]);
     assert_eq!(code, 0, "{err}{report}");
     assert_eq!(json(&report)["findings"].as_array().unwrap().len(), 0);
 }
 
-#[cfg(feature = "proto-packs")]
 fn pack_object_counts(ws: &Path) -> Vec<u64> {
     let mut counts: Vec<u64> = napl_store::store_io::pack_object_counts(&ws.join(".napl/store"))
         .expect("the pack indexes are readable")
@@ -543,7 +297,6 @@ fn pack_object_counts(ws: &Path) -> Vec<u64> {
     counts
 }
 
-#[cfg(feature = "proto-packs")]
 fn assert_geometric(ws: &Path, base: u64) {
     let counts = pack_object_counts(ws);
     for pair in counts.windows(2) {
@@ -554,7 +307,6 @@ fn assert_geometric(ws: &Path, base: u64) {
     }
 }
 
-#[cfg(feature = "proto-packs")]
 fn names_of(value: &Value) -> Vec<String> {
     value
         .as_array()
@@ -564,7 +316,6 @@ fn names_of(value: &Value) -> Vec<String> {
         .collect()
 }
 
-#[cfg(feature = "proto-packs")]
 #[test]
 fn gc_apply_packs_the_reachable_loose_objects_merges_the_packs_geometrically_and_the_store_still_answers(
 ) {
@@ -665,7 +416,6 @@ fn gc_apply_packs_the_reachable_loose_objects_merges_the_packs_geometrically_and
     assert_fsck_clean(&ws);
 }
 
-#[cfg(feature = "proto-packs")]
 #[test]
 fn the_dry_gc_reports_the_incremental_pack_and_the_merge_it_would_make_without_writing_either() {
     let (_scratch, ws) = with_history("gc-dry-geometric");
@@ -700,7 +450,6 @@ fn the_dry_gc_reports_the_incremental_pack_and_the_merge_it_would_make_without_w
     assert_eq!(applied["packs"]["packsAfter"], planned["packs"]["packsAfter"]);
 }
 
-#[cfg(feature = "proto-packs")]
 #[test]
 fn every_successful_commit_adds_one_pack_and_leaves_every_existing_pack_byte_identical_and_no_loose()
 {
@@ -737,7 +486,6 @@ fn every_successful_commit_adds_one_pack_and_leaves_every_existing_pack_byte_ide
     assert_fsck_clean(&ws);
 }
 
-#[cfg(feature = "proto-packs")]
 #[test]
 fn a_docs_only_commit_adds_one_pack_through_the_same_seam_and_leaves_every_existing_pack_byte_identical()
 {
@@ -771,7 +519,6 @@ fn a_docs_only_commit_adds_one_pack_through_the_same_seam_and_leaves_every_exist
     assert_fsck_clean(&ws);
 }
 
-#[cfg(feature = "proto-packs")]
 #[test]
 fn two_commits_in_a_row_each_add_one_pack_and_a_scheduled_gc_keeps_every_answer() {
     let (_scratch, ws) = with_history("two-commits-geometric");
@@ -806,7 +553,6 @@ fn two_commits_in_a_row_each_add_one_pack_and_a_scheduled_gc_keeps_every_answer(
     }
 }
 
-#[cfg(feature = "proto-packs")]
 #[test]
 fn the_automatic_pack_is_the_byte_identical_pack_the_gc_loose_phase_would_have_written() {
     let (_auto_scratch, auto) = with_history("auto-pack-geometric");
@@ -839,7 +585,6 @@ fn the_automatic_pack_is_the_byte_identical_pack_the_gc_loose_phase_would_have_w
     );
 }
 
-#[cfg(feature = "proto-packs")]
 #[test]
 fn a_removal_adds_one_pack_through_the_same_seam_and_leaves_every_existing_pack_byte_identical() {
     let (_scratch, ws) = with_history("removal-adds-pack");
@@ -864,7 +609,6 @@ fn a_removal_adds_one_pack_through_the_same_seam_and_leaves_every_existing_pack_
     assert_fsck_clean(&ws);
 }
 
-#[cfg(feature = "proto-packs")]
 #[test]
 fn an_abandoned_objects_lock_is_stolen_and_the_scheduled_gc_runs_rather_than_wedging() {
     let (_scratch, ws) = with_history("objects-lock-stolen-geometric");
@@ -883,7 +627,6 @@ fn an_abandoned_objects_lock_is_stolen_and_the_scheduled_gc_runs_rather_than_wed
     assert_fsck_clean(&ws);
 }
 
-#[cfg(feature = "proto-packs")]
 fn plant_stale_staged_pack(ws: &Path, pack: &str) {
     let tmp = ws.join(".napl/store/tmp");
     std::fs::create_dir_all(&tmp).unwrap();
@@ -893,7 +636,6 @@ fn plant_stale_staged_pack(ws: &Path, pack: &str) {
         .expect("the staged path can be linked to a live pack");
 }
 
-#[cfg(feature = "proto-packs")]
 #[test]
 fn a_commit_after_a_crash_left_the_staged_path_linked_to_a_live_pack_never_rewrites_that_pack() {
     let (_scratch, ws) = with_history("stale-staged-link");
@@ -932,7 +674,6 @@ fn a_commit_after_a_crash_left_the_staged_path_linked_to_a_live_pack_never_rewri
     }
 }
 
-#[cfg(feature = "proto-packs")]
 fn docs_only_commit(ws: &Path, prose: &str) -> Value {
     write(
         &ws.join("crates/base/base.napl"),
@@ -951,7 +692,6 @@ fn docs_only_commit(ws: &Path, prose: &str) -> Value {
     json(&out)
 }
 
-#[cfg(feature = "proto-packs")]
 fn reached_among_loose(store: &napl::disk::Store) -> BTreeSet<String> {
     use napl::store_view::ObjectSource;
     let head = store.head().unwrap().expect("the store has a head");
@@ -963,7 +703,6 @@ fn reached_among_loose(store: &napl::disk::Store) -> BTreeSet<String> {
         .collect()
 }
 
-#[cfg(feature = "proto-packs")]
 fn loose_walk(store: &napl::disk::Store) -> BTreeSet<String> {
     use napl::store_view::ObjectSource;
     let head = store.head().unwrap().expect("the store has a head");
@@ -971,7 +710,6 @@ fn loose_walk(store: &napl::disk::Store) -> BTreeSet<String> {
     napl::maintenance::loose_reachable(store, &head, &loose_names).unwrap()
 }
 
-#[cfg(feature = "proto-packs")]
 fn stored_reachable(store: &napl::disk::Store) -> BTreeSet<String> {
     use napl::store_view::ObjectSource;
     let head = store.head().unwrap().expect("the store has a head");
@@ -982,7 +720,6 @@ fn stored_reachable(store: &napl::disk::Store) -> BTreeSet<String> {
         .collect()
 }
 
-#[cfg(feature = "proto-packs")]
 #[test]
 fn the_loose_walk_equals_the_full_walk_with_two_commits_loose_at_once_and_a_scheduled_gc_keeps_every_answer(
 ) {

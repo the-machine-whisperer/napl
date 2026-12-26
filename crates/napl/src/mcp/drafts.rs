@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::tools::DRAFT_DIR;
-use crate::amend_proto::Refusal;
+use crate::amend::Refusal;
 use crate::canon::canonical_bytes;
 
 fn draft_root(workspace: &Path) -> PathBuf {

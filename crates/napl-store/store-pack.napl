@@ -11,9 +11,6 @@ rewrites an old one. A scheduled `napl gc` keeps the number of packs
 small by merging the smallest ones, so each pack is at least a fixed
 multiple of the next smaller one and the count grows only with the
 logarithm of the store's size.
-
-This is a prototype available only in a source build with
-`--features proto-packs`. The released `napl` does not include it.
 :::
 # store_pack: which packs a scheduled gc merges
 
@@ -25,17 +22,6 @@ and `src/store_pack/tests.rs`. The mechanism, writing a pack of the
 loose objects and rewriting a named set of packs into one, belongs to
 the store_io section of the napl_store module; use its public API, do
 not reimplement its types or logic.
-
-## The feature gate
-
-Everything here exists only in a build with the cargo feature
-`proto-packs`, which the napl-store manifest declares and leaves off by
-default, and which the napl crate forwards under the same name. The
-module root `src/store_pack/mod.rs` stays declared in the crate's
-`lib.rs` in every build, because that file is the sorted list of every
-top-level stem; the gate sits inside the module root, on the private
-`geometric` submodule, on the test submodule, and on the re-export of
-the public items. Without the feature the module is empty.
 
 ## The schedule and the base
 

@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 use super::drafts::{append_disposition, proposal_exists, write_proposal};
 use super::state::{discover, read_module, unknown_module};
 use super::tools::no_workspace;
-use crate::amend_proto::{amend, AmendInput, Refusal};
+use crate::amend::{amend, AmendInput, Refusal};
 use crate::canon::canonical_bytes;
 
 const DISPOSITIONS: [&str; 5] = ["amended", "no-spec-change", "transient", "deferred", "abandoned"];
@@ -25,7 +25,7 @@ const PROPOSE_KEYS: [&str; 9] = [
 
 const AMENDMENT_ONLY: [&str; 5] = ["module", "ops", "attribution", "resolves", "fromWorkingTree"];
 
-const APPROVE_HINT: &str = "the proposal waits for a person to approve it in napl review; stop here and tell the user it is waiting (approval is not part of this prototype)";
+const APPROVE_HINT: &str = "the proposal waits for a person to approve it in napl review; stop here and tell the user it is waiting (no tool can approve it)";
 
 struct Request<'a> {
     prompt_event_ids: Vec<String>,
@@ -109,7 +109,7 @@ fn propose(workspace: Option<&Path>, arguments: &Value) -> Result<Value, Refusal
     if request.map.get("fromWorkingTree").and_then(Value::as_bool) == Some(true) {
         return Err(usage(
             "fromWorkingTree",
-            "this prototype drafts amendments from ops only; send module and ops",
+            "napl drafts amendments from ops only; send module and ops",
         ));
     }
     let module = optional_string(request.map, "module")?

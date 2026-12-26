@@ -1,20 +1,18 @@
 ---
-module: mcp_proto
+module: mcp
 deps: [napl]
 targets: [rust]
 ---
-# mcp_proto: the prototype MCP server and amendment engine
+# mcp: the MCP server and amendment engine
 
-This module is a throwaway prototype for spike S-01. It owns two
-directories of the napl crate: `src/mcp_proto/`, a first draft of the
+This module owns two directories of the napl crate: `src/mcp/`, the
 `napl mcp` server (C-06) exposing exactly two tools, `napl_state` and
-`napl_propose`, and `src/amend_proto/`, a first draft of the amendment
-engine (C-04) that turns amendment ops into canonical atom and sentence
-ops with the store's `store_blocks` and `store_diff` and validates them
-against the module as it stands. It exists so a scripted client, and
-later a live harness, can measure whether agents draft valid
-amendments. It is not the frozen I-01 or I-06 interface, and nothing
-here approves, lands, syncs or captures prompts.
+`napl_propose`, and `src/amend/`, the amendment engine (C-04) that
+turns amendment ops into canonical atom and sentence ops with the
+store's `store_blocks` and `store_diff` and validates them against the
+module as it stands. A scripted client or a live harness drives it over
+stdio. It is not the frozen I-01 or I-06 interface, and nothing here
+approves, lands, syncs or captures prompts.
 
 Use the public API of the napl module and of the napl-store crate: the
 workspace discovery, the prompt reader `parse_source`, the canonical
@@ -22,19 +20,11 @@ JSON writer, the command table types, `store_blocks::segment`,
 `store_diff::diff_prompt` and `hash::content_hash`. Do not reimplement
 their types or logic.
 
-## The feature gate
+## Registration
 
-Everything in both directories compiles only under the cargo feature
-`proto-mcp`, which the crate manifest declares with no dependency and
-leaves off by default. The registry projection `src/lib.rs` stays
-ungated: it declares `amend_proto` and `mcp_proto` and extends the
-registry from `mcp_proto`'s command table in every build. The gate
-lives inside the two directories: each `mod.rs` gates every submodule
-and re-export on the feature, and `mcp_proto` exposes `commands()` in
-two variants, the feature one returning the `mcp` command and the
-default one returning an empty table. So the default and release
-builds list no `mcp` command, refuse `napl mcp` as an unknown command,
-and contain none of this code.
+The registry projection `src/lib.rs` declares `amend` and `mcp` and
+extends the registry from `mcp`'s command table, which holds the one
+`mcp` command.
 
 ## The stdio protocol
 
@@ -94,7 +84,7 @@ The state also carries `head` (the store's HEAD file, or null),
 rationale as summary and a status: `open` while the module still hashes
 to the proposal's base, `applied` when it hashes to the proposal's
 result, `stale` otherwise. `undispositioned`, `drift` and `captureGaps`
-are not computed by this prototype: they are empty lists and null
+are not computed by this server: they are empty lists and null
 counts, and `notComputed` names them so no reader mistakes them for
 measurements. A prompt that does not parse refuses with
 `prompt-invalid`; an unreadable workspace with `io-error`.
@@ -115,7 +105,7 @@ whose hint tells the agent to stop and that a person approves it.
   appends one disposition record to the draft area and answers
   `recorded`.
 - `amended` needs `module` and `ops`, else `usage`. `fromWorkingTree:
-  true` refuses with `usage`: this prototype drafts from ops only. An
+  true` refuses with `usage`: this server drafts from ops only. An
   unknown module, or a `resolves` naming no drafted proposal, refuses
   with `reference-unresolvable`.
 - Otherwise the engine amends the module's prompt file as it stands. A
@@ -134,7 +124,7 @@ drafts the identical proposal.
 
 ## The local draft area
 
-Drafts live under `.napl/proto-mcp/` in the workspace: one canonical
+Drafts live under `.napl/drafts/` in the workspace: one canonical
 JSON file per proposal in `proposals/<id>.json`, written to a temporary
 name and renamed into place, and an append-only `dispositions.jsonl`
 holding one canonical record per recorded or proposed call. Nothing is
@@ -270,8 +260,8 @@ A claim is `{sentence, path, lines, direction?}` and nothing else, else
 either a base sentence id, which must resolve and must not be one the
 proposal removes (`reference-unresolvable`), or `{promptLines: [first,
 last]}` naming lines of the amended prompt, which must lie inside it
-(`reference-unresolvable`). The prototype's cover is every file under
-the directory holding the module's prompt: the path must be canonical
+(`reference-unresolvable`). The cover is every file under the
+directory holding the module's prompt: the path must be canonical
 and relative, inside that directory, free of hidden segments, not a
 `.napl` file, and an existing regular file, else
 `attribution-out-of-cover`. Lines are `file` or a 1-based inclusive
@@ -288,5 +278,5 @@ from napl's outcome vocabulary (`usage`, `reference-unresolvable`,
 `prompt-invalid`, `io-error`) and four are new codes of the amendment
 protocol (`sentence-not-found`, `op-not-applicable`, `anchor-collision`,
 `attribution-out-of-cover`). The fifth new code, `proposal-mismatch`,
-belongs to landing, which this prototype does not do, so it is never
-produced.
+belongs to landing, which is `napl commit`'s job and not this server's,
+so this server never produces it.

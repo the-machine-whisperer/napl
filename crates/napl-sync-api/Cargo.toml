@@ -25,7 +25,6 @@ proto = [
     "dep:sha2",
     "dep:tokio",
     "dep:tokio-postgres",
-    "napl-store/proto-sync-kinds",
 ]
 it = ["proto"]
 

@@ -1095,16 +1095,8 @@ pub fn gc(workspace: &Path, apply: bool) -> Result<Value> {
         .into_iter()
         .map(|record| record.relative)
         .collect();
-    #[cfg(not(feature = "proto-packs"))]
-    let repacked = if apply {
-        disk::repack(&store, &reachable, "gc")?.0
-    } else {
-        disk::plan_repack(&store, &reachable)?
-    };
-    #[cfg(feature = "proto-packs")]
     let schedule = napl_store::store_pack::schedule()
         .map_err(|detail| error(OutcomeCode::Usage, detail))?;
-    #[cfg(feature = "proto-packs")]
     let packs = if apply {
         let guard = disk::take_stealable_lock(&store, disk::OBJECTS_LOCK)?;
         let done = napl_store::store_pack::gc(&store.root, &reachable, schedule.base, "gc");
@@ -1114,7 +1106,6 @@ pub fn gc(workspace: &Path, apply: bool) -> Result<Value> {
         napl_store::store_pack::plan_gc(&store.root, &reachable, schedule.base)
             .map_err(crate::maintenance::pack_store_error)?
     };
-    #[cfg(feature = "proto-packs")]
     let repacked = packs.loose.clone();
     if apply {
         for name in &swept {
@@ -1134,11 +1125,8 @@ pub fn gc(workspace: &Path, apply: bool) -> Result<Value> {
     let mut repack = crate::maintenance::repack_json(&repacked);
     repack["applied"] = json!(apply);
     payload["repack"] = repack;
-    #[cfg(feature = "proto-packs")]
-    {
-        payload["packs"] = crate::maintenance::pack_gc_json(&packs, apply);
-        payload["schedule"] = crate::maintenance::schedule_json(&schedule);
-    }
+    payload["packs"] = crate::maintenance::pack_gc_json(&packs, apply);
+    payload["schedule"] = crate::maintenance::schedule_json(&schedule);
     Ok(payload)
 }
 
@@ -1150,19 +1138,14 @@ pub fn fsck_store(workspace: &Path) -> Result<(bool, Value)> {
     findings.extend(disk::verify_packs(&store)?.into_iter().map(pack_finding));
     findings.sort();
     findings.dedup();
-    #[cfg(feature = "proto-merge")]
-    {
-        let head = crate::maintenance::head_findings(&store)?;
-        let mut report = fsck_json(&findings);
-        let healthy = findings.is_empty() && head.is_empty();
-        if let Some(entries) = report["findings"].as_array_mut() {
-            entries.extend(head);
-        }
-        report["healthy"] = json!(healthy);
-        Ok((healthy, report))
+    let head = crate::maintenance::head_findings(&store)?;
+    let mut report = fsck_json(&findings);
+    let healthy = findings.is_empty() && head.is_empty();
+    if let Some(entries) = report["findings"].as_array_mut() {
+        entries.extend(head);
     }
-    #[cfg(not(feature = "proto-merge"))]
-    Ok((findings.is_empty(), fsck_json(&findings)))
+    report["healthy"] = json!(healthy);
+    Ok((healthy, report))
 }
 
 /// Translate one store-level pack finding into the compiler's fsck vocabulary.
@@ -1182,52 +1165,16 @@ fn pack_finding(finding: napl_store::store_io::PackFinding) -> crate::maintenanc
     crate::maintenance::FsckFinding::PackDamaged { pack, detail }
 }
 
-/// Repack the store whenever it holds a loose object.
-///
-/// Called after a successful commit's critical section and outside every lock:
-/// the pointer has already moved, so a repack here never lengthens the bounded
-/// section and never blocks a writer. It packs the same reachable closure `gc
-/// --apply` packs, so the pack it writes is byte-identical to gc's.
-///
-/// There is no threshold. Every successful commit and every successful removal
-/// runs it, so the store a reader sees is always one pack, its index, and HEAD,
-/// and loose objects live only inside the window between a publication and the
-/// commit that lands it.
-#[cfg(not(feature = "proto-packs"))]
-pub fn repack_if_loose(store: &Store) -> Result<RepackAttempt> {
-    if disk::loose_object_count(store)? == 0 {
-        return Ok(RepackAttempt::NotNeeded);
-    }
-    let reachable = match store.head()? {
-        Some(head) => reachable_from_head(store, &head)?,
-        None => return Ok(RepackAttempt::NotNeeded),
-    };
-    let (outcome, swept) = match disk::repack(store, &reachable, "gc") {
-        Ok(both) => both,
-        Err(err) if err.code == OutcomeCode::LockContended => {
-            return Ok(RepackAttempt::Skipped(LOCK_CONTENDED));
-        }
-        Err(err) => return Err(err),
-    };
-    if outcome.pack.is_none() {
-        return Ok(RepackAttempt::NotNeeded);
-    }
-    let mut payload = crate::maintenance::repack_json(&outcome);
-    payload["swept"] = json!(swept as u64);
-    Ok(RepackAttempt::Done(payload))
-}
-
 /// Fold the store's loose objects into one new incremental pack whenever it
 /// holds any.
 ///
-/// Called where the one-pack repack is called, after a successful commit or
-/// removal and outside every lock. It never walks the reachable history: which
-/// loose objects the head reaches is decided by reading the loose objects alone,
-/// so its cost follows what the commit published rather than how long the
-/// history is. The loose objects reached are packed, the rest are swept as the
-/// one-pack repack sweeps them, and every existing pack stays byte-identical at
-/// its path.
-#[cfg(feature = "proto-packs")]
+/// Called after a successful commit or removal and outside every lock: the
+/// pointer has already moved, so this never lengthens the bounded section and
+/// never blocks a writer. It never walks the reachable history: which loose
+/// objects the head reaches is decided by reading the loose objects alone, so
+/// its cost follows what the commit published rather than how long the history
+/// is. The loose objects reached are packed, the rest are swept, and every
+/// existing pack stays byte-identical at its path.
 pub fn repack_if_loose(store: &Store) -> Result<RepackAttempt> {
     let loose = napl_store::store_io::loose_object_names(&store.root)
         .map_err(crate::maintenance::pack_store_error)?;

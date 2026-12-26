@@ -12,9 +12,6 @@ paragraph both sides touched. Two edits to different sentences both land.
 Two different rewrites of one sentence are a conflict for a person to
 resolve. Generated code is never merged as text: if both sides changed a
 module and its code moved, that module is a conflict.
-
-This is a prototype available only in a source build with
-`--features proto-merge`. The released `napl` does not include it.
 :::
 # store_merge: the C-10 three-way merge engine
 
@@ -26,16 +23,6 @@ This module is the pure merge engine of the napl-store crate (01 section
 file, takes no lock and writes nothing: the CLI, the CI update-branch job
 and the hosted preview worker run the same functions, so a retry anywhere
 gives the same result.
-
-## The feature gate
-
-Everything here exists only in a build with the cargo feature
-`proto-merge`, which the napl-store manifest declares and leaves off by
-default, and which the napl crate forwards under the same name. The module
-root stays declared in the crate's `lib.rs` in every build, because that
-file is the sorted list of every top-level stem; the gate sits inside the
-module root, on each private submodule and on each re-export. Without the
-feature the module is empty.
 
 ## Segmentation
 

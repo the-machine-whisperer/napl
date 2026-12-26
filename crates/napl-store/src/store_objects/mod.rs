@@ -23,12 +23,6 @@ const KIND_KEY: &str = "kind";
 
 const FIELDS_KEY: &str = "fields";
 
-#[cfg(not(feature = "proto-merge"))]
-const MIN_SNAPSHOT_PARENTS: usize = 1;
-
-#[cfg(feature = "proto-merge")]
-const MIN_SNAPSHOT_PARENTS: usize = 0;
-
 /// Why a store object failed validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreObjectError {
@@ -42,7 +36,7 @@ pub enum StoreObjectError {
     MalformedHash,
     /// A failed or interrupted step whose before and after states differ.
     NonAdvancingOutcome,
-    /// A snapshot whose parent count is not 1 or 2.
+    /// A snapshot with more than two parents.
     InvalidParentCount,
     /// An empty key in a `targets` or `root` map.
     EmptyKey,
@@ -663,7 +657,7 @@ pub fn validate_event(value: Value) -> Result<Event, StoreObjectError> {
 pub fn validate_snapshot(value: Value) -> Result<Snapshot, StoreObjectError> {
     let snapshot: Snapshot = serde_json::from_value(value).map_err(malformed)?;
 
-    if !(MIN_SNAPSHOT_PARENTS..=2).contains(&snapshot.parents.len()) {
+    if snapshot.parents.len() > 2 {
         return Err(StoreObjectError::InvalidParentCount);
     }
     for parent in &snapshot.parents {

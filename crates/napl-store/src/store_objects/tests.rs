@@ -1250,28 +1250,15 @@ fn zero_ordinal_is_rejected() {
     );
 }
 
-#[cfg(not(feature = "proto-merge"))]
 #[test]
-fn zero_parents_is_an_invalid_snapshot_parent_count() {
-    let mut value = json_of(&snap());
-    value["parents"] = json!([]);
-    assert_eq!(
-        validate_snapshot(value).unwrap_err(),
-        StoreObjectError::InvalidParentCount
-    );
-}
-
-#[cfg(feature = "proto-merge")]
-#[test]
-fn zero_parents_is_a_root_snapshot_under_proto_merge() {
+fn zero_parents_is_a_root_snapshot() {
     let mut value = json_of(&snap());
     value["parents"] = json!([]);
     assert_eq!(validate_snapshot(value).unwrap().parents.len(), 0);
 }
 
-#[cfg(feature = "proto-merge")]
 #[test]
-fn two_parents_is_a_merge_snapshot_under_proto_merge() {
+fn two_parents_is_a_merge_snapshot() {
     let mut value = json_of(&snap());
     value["parents"] = json!([H6, H7]);
     assert_eq!(validate_snapshot(value).unwrap().parents.len(), 2);

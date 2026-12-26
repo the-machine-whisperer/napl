@@ -217,7 +217,6 @@ pub fn repack_json(outcome: &napl_store::store_io::RepackOutcome) -> Value {
 /// already named it while nothing new names it: the name was absent before
 /// that publication and is absent again after the sweep. Anything this keeps
 /// beyond the full walk is settled by the scheduled `gc`.
-#[cfg(feature = "proto-packs")]
 pub fn loose_reachable(
     source: &dyn ObjectSource,
     head: &str,
@@ -246,7 +245,6 @@ pub fn loose_reachable(
 
 /// Every loose snapshot paired with its event, and every loose receipt paired
 /// with nothing: the loose objects that can be reverse roots.
-#[cfg(feature = "proto-packs")]
 fn loose_root_candidates(
     source: &dyn ObjectSource,
     loose: &BTreeSet<String>,
@@ -276,7 +274,6 @@ fn loose_root_candidates(
 }
 
 /// Grow `reached` with the closure of `roots`, reading only loose objects.
-#[cfg(feature = "proto-packs")]
 fn close_over_loose(
     source: &dyn ObjectSource,
     roots: &[String],
@@ -310,7 +307,6 @@ fn close_over_loose(
 
 /// The canonical JSON body of a scheduled gc's pack work: the packs it rolled,
 /// the merged pack, and how many packs remain.
-#[cfg(feature = "proto-packs")]
 pub fn pack_gc_json(done: &napl_store::store_pack::PackGc, applied: bool) -> Value {
     json!({
         "applied": applied,
@@ -321,7 +317,6 @@ pub fn pack_gc_json(done: &napl_store::store_pack::PackGc, applied: bool) -> Val
 }
 
 /// The canonical JSON body of the shipped gc schedule and the base in force.
-#[cfg(feature = "proto-packs")]
 pub fn schedule_json(schedule: &napl_store::store_pack::Schedule) -> Value {
     json!({
         "base": schedule.base,
@@ -331,7 +326,6 @@ pub fn schedule_json(schedule: &napl_store::store_pack::Schedule) -> Value {
 }
 
 /// Translate a store failure met during a scheduled gc's pack work.
-#[cfg(feature = "proto-packs")]
 pub fn pack_store_error(err: napl_store::store_io::StoreIoError) -> crate::error::CompilerError {
     use napl_store::store_io::StoreIoError as Store;
     match err {
@@ -428,7 +422,6 @@ fn structural_refs(kind: ObjectKind, value: &Value) -> BTreeSet<String> {
             for entry in value["states"].as_array().cloned().unwrap_or_default() {
                 take(entry["state"].as_str());
             }
-            #[cfg(feature = "proto-merge")]
             for name in merge_snapshot_refs(value) {
                 take(Some(name.as_str()));
             }
@@ -448,9 +441,8 @@ fn structural_refs(kind: ObjectKind, value: &Value) -> BTreeSet<String> {
     out
 }
 
-/// The objects a snapshot names beyond its states under `proto-merge`: the event
-/// that produced it and, for a merge snapshot, its parent snapshots.
-#[cfg(feature = "proto-merge")]
+/// The objects a snapshot names beyond its states: the event that produced it
+/// and, for a merge snapshot, its parent snapshots.
 fn merge_snapshot_refs(value: &Value) -> Vec<String> {
     let mut out: Vec<String> = value["event"].as_str().map(str::to_string).into_iter().collect();
     for parent in value["parents"].as_array().cloned().unwrap_or_default() {
@@ -463,7 +455,6 @@ fn merge_snapshot_refs(value: &Value) -> Vec<String> {
 
 /// The `head-absent` finding (I-12 section 6 (c)): HEAD names a snapshot the
 /// store does not hold, or an object that is not a snapshot.
-#[cfg(feature = "proto-merge")]
 pub fn head_findings(source: &dyn ObjectSource) -> Result<Vec<Value>> {
     let Some(head) = source.head()? else {
         return Ok(Vec::new());

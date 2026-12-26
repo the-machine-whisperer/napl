@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use crate::canon::canonical_bytes;
 use crate::error::{error, OutcomeCode, Result};
 
-pub const DECISION_DIR: &str = ".napl/proto-review/decisions";
+pub const DECISION_DIR: &str = ".napl/decisions";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Subject {

@@ -506,7 +506,7 @@ fn the_binaries_spawn_no_process_and_name_no_provider() {
             && path.parent().and_then(|dir| dir.file_name()) == Some(std::ffi::OsStr::new("event_store"));
         let env_by_contract = file == "hook.rs";
         let environ_by_contract = file == "presence.rs"
-            && path.parent().and_then(|dir| dir.file_name()) == Some(std::ffi::OsStr::new("review_proto"));
+            && path.parent().and_then(|dir| dir.file_name()) == Some(std::ffi::OsStr::new("review"));
         for forbidden in [
             "SystemTime::now",
             "Instant::now",

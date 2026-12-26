@@ -27,11 +27,8 @@ pub enum ObjectKind {
     Receipt,
     Surface,
     TargetDef,
-    #[cfg(feature = "proto-linemap")]
     LineMap,
-    #[cfg(feature = "proto-sync-kinds")]
     Proposal,
-    #[cfg(feature = "proto-sync-kinds")]
     Decision,
 }
 
@@ -49,11 +46,8 @@ impl ObjectKind {
             ObjectKind::Receipt => "receipt",
             ObjectKind::Surface => "surface",
             ObjectKind::TargetDef => "target-def",
-            #[cfg(feature = "proto-linemap")]
             ObjectKind::LineMap => "line-map",
-            #[cfg(feature = "proto-sync-kinds")]
             ObjectKind::Proposal => "proposal",
-            #[cfg(feature = "proto-sync-kinds")]
             ObjectKind::Decision => "decision",
         }
     }
@@ -71,11 +65,8 @@ impl ObjectKind {
             "receipt" => Some(ObjectKind::Receipt),
             "surface" => Some(ObjectKind::Surface),
             "target-def" => Some(ObjectKind::TargetDef),
-            #[cfg(feature = "proto-linemap")]
             "line-map" => Some(ObjectKind::LineMap),
-            #[cfg(feature = "proto-sync-kinds")]
             "proposal" => Some(ObjectKind::Proposal),
-            #[cfg(feature = "proto-sync-kinds")]
             "decision" => Some(ObjectKind::Decision),
             _ => None,
         }
@@ -203,14 +194,8 @@ pub fn verify_object(name: &str, bytes: &[u8]) -> Result<VerifiedObject, VerifyE
     })
 }
 
-#[cfg(feature = "proto-linemap")]
 fn carries_json(kind: ObjectKind) -> bool {
     !matches!(kind, ObjectKind::Blob | ObjectKind::LineMap)
-}
-
-#[cfg(not(feature = "proto-linemap"))]
-fn carries_json(kind: ObjectKind) -> bool {
-    kind != ObjectKind::Blob
 }
 
 fn hex_digest(bytes: &[u8]) -> String {
@@ -285,7 +270,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "proto-linemap")]
     #[test]
     fn the_line_map_kind_round_trips_and_its_binary_payload_verifies() {
         assert_eq!(ObjectKind::LineMap.as_wire(), "line-map");
@@ -307,13 +291,6 @@ mod tests {
         );
     }
 
-    #[cfg(not(feature = "proto-linemap"))]
-    #[test]
-    fn the_line_map_token_is_unknown_on_the_default_build() {
-        assert_eq!(ObjectKind::from_wire("line-map"), None);
-    }
-
-    #[cfg(feature = "proto-sync-kinds")]
     #[test]
     fn the_proposal_and_decision_kinds_round_trip_and_verify_as_canonical_json() {
         for (kind, token) in [
@@ -334,13 +311,6 @@ mod tests {
                 Err(VerifyError::NonCanonicalJson)
             );
         }
-    }
-
-    #[cfg(not(feature = "proto-sync-kinds"))]
-    #[test]
-    fn the_proposal_and_decision_tokens_are_unknown_on_the_default_build() {
-        assert_eq!(ObjectKind::from_wire("proposal"), None);
-        assert_eq!(ObjectKind::from_wire("decision"), None);
     }
 
     #[test]

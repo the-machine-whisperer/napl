@@ -1,54 +1,35 @@
-#[cfg(feature = "proto-review")]
 mod decisions;
-#[cfg(feature = "proto-review")]
 mod policy;
-#[cfg(feature = "proto-review")]
 mod precommit;
-#[cfg(feature = "proto-review")]
 mod presence;
-#[cfg(feature = "proto-review")]
-mod review;
-#[cfg(feature = "proto-review")]
+mod queue;
 mod spec_sync;
 
-#[cfg(feature = "proto-review")]
 use serde_json::{json, Value};
 
-#[cfg(feature = "proto-review")]
 use crate::canon::canonical_bytes;
-#[cfg(feature = "proto-review")]
 use crate::cli::{switch, value, CliResult, FlagSpec, WORKSPACE_FLAG};
 use crate::cli::CommandSpec;
-#[cfg(feature = "proto-review")]
 use crate::version::CONTRACT_VERSION;
 
-#[cfg(feature = "proto-review")]
 pub use decisions::{
     approved_principals, decision_json, list_decisions, write_decision, Subject, DECISION_DIR,
 };
-#[cfg(feature = "proto-review")]
 pub use policy::{
     failure_json, load_policy_file, parse_policy, policy_read, PolicyFailure, POLICY_FILE,
     POLICY_INVALID_EXIT,
 };
-#[cfg(feature = "proto-review")]
 pub use presence::{
     ancestry, elicitation_hooks, environment_pairs, marker_names, probe, refusal, Probe,
     HARNESS_MARKERS, HARNESS_PROCESSES,
 };
-#[cfg(feature = "proto-review")]
-pub use review::{conduct, drafted_proposals, pending_items, satisfied, Item};
+pub use queue::{conduct, drafted_proposals, pending_items, satisfied, Item};
 
-#[cfg(feature = "proto-review")]
 pub const REFUSED_EXIT: i32 = 37;
-#[cfg(feature = "proto-review")]
 pub const FINDINGS_EXIT: i32 = 1;
 
-#[cfg(feature = "proto-review")]
 const REVIEW_FLAGS: &[FlagSpec] = &[WORKSPACE_FLAG];
-#[cfg(feature = "proto-review")]
 const PRECOMMIT_FLAGS: &[FlagSpec] = &[WORKSPACE_FLAG];
-#[cfg(feature = "proto-review")]
 const SPEC_SYNC_FLAGS: &[FlagSpec] = &[
     value(
         "--base-policy",
@@ -61,7 +42,6 @@ const SPEC_SYNC_FLAGS: &[FlagSpec] = &[
     WORKSPACE_FLAG,
 ];
 
-#[cfg(feature = "proto-review")]
 pub fn commands() -> &'static [CommandSpec] {
     &[
         CommandSpec {
@@ -80,7 +60,7 @@ pub fn commands() -> &'static [CommandSpec] {
             usage: "napl review [--workspace <path>]",
             flags: REVIEW_FLAGS,
             passthrough: false,
-            run: review::run_review,
+            run: queue::run_review,
         },
         CommandSpec {
             name: "spec-sync",
@@ -94,12 +74,6 @@ pub fn commands() -> &'static [CommandSpec] {
     ]
 }
 
-#[cfg(not(feature = "proto-review"))]
-pub fn commands() -> &'static [CommandSpec] {
-    &[]
-}
-
-#[cfg(feature = "proto-review")]
 pub(crate) fn emit(body: &Value, exit_code: i32) -> CliResult {
     CliResult {
         stdout: canonical_bytes(body),
@@ -107,7 +81,6 @@ pub(crate) fn emit(body: &Value, exit_code: i32) -> CliResult {
     }
 }
 
-#[cfg(feature = "proto-review")]
 pub(crate) fn refusal_body(outcome: &str, reason: &str, detail: &str, exit_code: i32) -> Value {
     json!({
         "v": 1,

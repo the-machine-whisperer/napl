@@ -1420,7 +1420,6 @@ pub fn commit_all(workspace: &Path) -> Result<(Value, i32)> {
             );
         }
     }
-    #[cfg(feature = "proto-sas")]
     if let Some(object) = payload.as_object_mut() {
         match crate::commit::landing::pending_view(workspace) {
             Ok(pending) => object.insert("pendingProposals".to_string(), pending),

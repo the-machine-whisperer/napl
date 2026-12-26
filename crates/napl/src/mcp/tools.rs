@@ -4,9 +4,9 @@ use serde_json::{json, Value};
 
 use super::propose::napl_propose;
 use super::state::napl_state;
-use crate::amend_proto::{Refusal, REFUSAL_CODES};
+use crate::amend::{Refusal, REFUSAL_CODES};
 
-pub const DRAFT_DIR: &str = ".napl/proto-mcp";
+pub const DRAFT_DIR: &str = ".napl/drafts";
 
 pub fn call_tool(workspace: Option<&Path>, name: &str, arguments: &Value) -> Option<Value> {
     match name {

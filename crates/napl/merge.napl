@@ -11,9 +11,6 @@ spec, `git merge`, `git rebase` and `git cherry-pick` stop on it. Run
 `napl merge --repair-head --theirs "$(git show MERGE_HEAD:.napl/store/HEAD)"`,
 stage what it prints with `git add .napl/store`, and continue. `napl merge
 <ours> <theirs>` previews a merge without writing anything.
-
-This is a prototype available only in a source build with
-`--features proto-merge`. The released `napl` does not include it.
 :::
 # merge: the `napl merge` command (I-12)
 
@@ -22,13 +19,11 @@ crate. It drives the store_merge engine over real snapshots and writes the
 merge snapshot after git stopped on `.napl/store/HEAD`. It runs no git
 process: theirs arrives as a flag, or is inferred from the store.
 
-## Registration and the feature gate
+## Registration
 
-The module exposes `pub fn commands()` in both cfg variants: with the cargo
-feature `proto-merge` it returns the one `merge` command spec, and without
-it an empty slice, so the default binary lists no `merge`. Every other item
-is gated per item on `proto-merge`. `lib.rs` calls `commands()` from
-`registry()` like every provider.
+The module exposes `pub fn commands()`, which returns the one `merge`
+command spec. `lib.rs` calls `commands()` from `registry()` like every
+provider.
 
 ## Grammar
 

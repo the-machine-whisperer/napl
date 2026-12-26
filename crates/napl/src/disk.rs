@@ -106,15 +106,8 @@ impl ObjectSource for Store {
     }
 }
 
-/// How many loose object files the store holds, the count that decides whether
-/// the automatic repack has anything to do.
-pub fn loose_object_count(store: &Store) -> Result<usize> {
-    store_io::loose_object_count(&store.root).map_err(store_error)
-}
-
-/// Pack the reachable closure into one pack, deleting the loose files it packed,
-/// the loose files no head reaches, and every older pack once the new one is
-/// durable.
+/// Fold the reachable loose objects that no pack holds into one new pack, then
+/// delete every loose file, leaving every existing pack byte-identical.
 ///
 /// It runs under the objects lock, which buys exactly one thing: two repacks, or
 /// a repack and a sweeping gc, never rewrite the layout at once. Publication

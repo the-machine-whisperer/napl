@@ -101,7 +101,7 @@ type Vocabulary = {codes: string[]; tools: string[]}
 
 type Totals = {outcomes: Outcome[]; proposals: ProposalCheck[]; codes: Set<string>; exits: (number | null)[]}
 
-const RIG = 'mcp-proto-client'
+const RIG = 'mcp-client'
 const EXIT = {pass: 0, fail: 1, 'cannot-decide': 3}
 const CODE_EXTENSIONS: Record<string, string> = {typescript: '.ts', python: '.py', go: '.go', rust: '.rs'}
 const DISPOSITIONS: Record<string, string> = {amend: 'amended', transient: 'transient', deferred: 'deferred'}
@@ -171,7 +171,7 @@ const parseOptions = (): Options => {
     corpus: resolve(orElse(values.corpus, 'corpora/amend-60')),
     napl,
     checkNapl: resolve(orElse(values['check-napl'], napl)),
-    scratch: resolve(orElse(values.scratch, 'target/rigs/mcp-proto')),
+    scratch: resolve(orElse(values.scratch, 'target/rigs/mcp')),
     report: optionalPath(values.report),
     omitMarker: values['omit-marker'] === true,
   }
@@ -603,7 +603,7 @@ const modulePaths = new Map<string, string>()
 const modulePath = (context: Context, name: string): string => modulePaths.get(`${context.workspace}:${name}`) ?? ''
 
 const approve = (context: Context, prompt: Prompt, args: JsonObject, base: Base, id: string): void => {
-  const proposal = readJson(join(context.workspace, '.napl/proto-mcp/proposals', `${id}.json`))
+  const proposal = readJson(join(context.workspace, '.napl/drafts/proposals', `${id}.json`))
   if (!isObject(proposal)) {
     throw new Error(`proposal ${id} is not in the draft area`)
   }
