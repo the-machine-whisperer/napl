@@ -1092,6 +1092,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "napl-sync"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "libc",
+ "napl-store",
+ "rustls",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "napl-sync-api"
 version = "0.1.0"
 dependencies = [

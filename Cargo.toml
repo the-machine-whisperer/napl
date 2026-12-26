@@ -5,6 +5,7 @@ members = [
     "crates/napl-bench",
     "crates/napl-redact",
     "crates/napl-store",
+    "crates/napl-sync",
     "crates/napl-sync-api",
     "crates/napl-usage-proxy",
 ]

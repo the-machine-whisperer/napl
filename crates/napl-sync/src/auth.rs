@@ -1,0 +1,193 @@
+use std::cell::RefCell;
+use std::time::Duration;
+
+use hyper::Method;
+use serde_json::{json, Value};
+
+use crate::credentials::{Credential, CredentialStore};
+use crate::http::{json_payload, Answer, Http, Payload};
+use crate::outcome::{
+    unauthenticated, unavailable, Failure, Result, EXIT_REFUSED, EXIT_UNAUTHENTICATED,
+};
+
+const DEFAULT_INTERVAL: u64 = 5;
+const DEFAULT_EXPIRES: u64 = 600;
+const SLOW_DOWN_STEP: u64 = 5;
+
+pub struct Session<'a> {
+    pub http: &'a Http,
+    pub store: &'a dyn CredentialStore,
+    pub server: String,
+    credential: RefCell<Credential>,
+}
+
+pub fn open_session<'a>(
+    http: &'a Http,
+    store: &'a dyn CredentialStore,
+    server: &str,
+) -> Result<Session<'a>> {
+    let credential = store.load(server)?.ok_or_else(|| {
+        unauthenticated(format!(
+            "not logged in to {server}; run napl-sync login --server {server}"
+        ))
+    })?;
+    Ok(Session {
+        http,
+        store,
+        server: server.to_string(),
+        credential: RefCell::new(credential),
+    })
+}
+
+fn parsed(answer: &Answer) -> Result<Value> {
+    serde_json::from_slice(&answer.body)
+        .map_err(|_| unavailable("the server answered something that is not JSON"))
+}
+
+fn outcome_of(answer: &Answer) -> String {
+    parsed(answer)
+        .ok()
+        .and_then(|body| body["outcome"].as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+fn text(body: &Value, key: &str) -> Result<String> {
+    body[key]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| unavailable(format!("the answer has no `{key}`")))
+}
+
+fn credential_from(body: &Value) -> Result<Credential> {
+    Ok(Credential {
+        access: text(body, "accessToken")?,
+        refresh: text(body, "refreshToken")?,
+        principal: body["principal"].clone(),
+    })
+}
+
+fn post(http: &Http, server: &str, path: &str, body: &Value) -> Result<Answer> {
+    let payload = json_payload(body.to_string().into_bytes());
+    http.send(
+        Method::POST,
+        &format!("{server}{path}"),
+        None,
+        Some(&payload),
+    )
+}
+
+fn denied(outcome: &str) -> Failure {
+    Failure::new(
+        "unauthenticated",
+        EXIT_UNAUTHENTICATED,
+        format!("login failed: {outcome}"),
+    )
+    .with("reason", json!(outcome))
+}
+
+pub fn login(
+    http: &Http,
+    store: &dyn CredentialStore,
+    server: &str,
+    announce: &mut dyn FnMut(&str),
+) -> Result<Credential> {
+    let answer = post(
+        http,
+        server,
+        "/v1/auth/device",
+        &json!({"client": "napl-sync"}),
+    )?;
+    if answer.status != 200 {
+        return Err(Failure::new(
+            "refused",
+            EXIT_REFUSED,
+            format!(
+                "{server} does not offer device login (status {})",
+                answer.status
+            ),
+        ));
+    }
+    let device = parsed(&answer)?;
+    let code = text(&device, "deviceCode")?;
+    announce(&format!(
+        "Open {} and enter the code {}",
+        text(&device, "verificationUri")?,
+        text(&device, "userCode")?
+    ));
+    let mut interval = device["interval"]
+        .as_u64()
+        .unwrap_or(DEFAULT_INTERVAL)
+        .max(1);
+    let expires = device["expiresIn"].as_u64().unwrap_or(DEFAULT_EXPIRES);
+    let mut waited = 0;
+    while waited < expires {
+        std::thread::sleep(Duration::from_secs(interval));
+        waited += interval;
+        let answer = post(http, server, "/v1/auth/token", &json!({"deviceCode": code}))?;
+        if answer.status == 200 {
+            let credential = credential_from(&parsed(&answer)?)?;
+            let _guard = store.lock()?;
+            store.save(server, &credential)?;
+            return Ok(credential);
+        }
+        match outcome_of(&answer).as_str() {
+            "authorization-pending" => {}
+            "slow-down" => interval += SLOW_DOWN_STEP,
+            other => return Err(denied(other)),
+        }
+    }
+    Err(denied("expired-token"))
+}
+
+impl Session<'_> {
+    pub fn principal(&self) -> Value {
+        self.credential.borrow().principal.clone()
+    }
+
+    fn refresh(&self, stale: &str) -> Result<()> {
+        let _guard = self.store.lock()?;
+        let current = self
+            .store
+            .load(&self.server)?
+            .ok_or_else(|| unauthenticated("logged out while syncing"))?;
+        if current.access != stale {
+            *self.credential.borrow_mut() = current;
+            return Ok(());
+        }
+        let answer = post(
+            self.http,
+            &self.server,
+            "/v1/auth/refresh",
+            &json!({"refreshToken": current.refresh}),
+        )?;
+        if answer.status != 200 {
+            return Err(unauthenticated(
+                "the login has expired; run napl-sync login again",
+            ));
+        }
+        let fresh = credential_from(&parsed(&answer)?)?;
+        self.store.save(&self.server, &fresh)?;
+        *self.credential.borrow_mut() = fresh;
+        Ok(())
+    }
+
+    pub fn send(&self, method: Method, path: &str, payload: Option<&Payload>) -> Result<Answer> {
+        let url = format!("{}{path}", self.server);
+        let token = self.credential.borrow().access.clone();
+        let answer = self
+            .http
+            .send(method.clone(), &url, Some(&token), payload)?;
+        if answer.status != 401 {
+            return Ok(answer);
+        }
+        self.refresh(&token)?;
+        let token = self.credential.borrow().access.clone();
+        let answer = self.http.send(method, &url, Some(&token), payload)?;
+        if answer.status == 401 {
+            return Err(unauthenticated(
+                "the server refused a freshly refreshed token",
+            ));
+        }
+        Ok(answer)
+    }
+}
