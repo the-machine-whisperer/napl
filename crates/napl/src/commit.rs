@@ -25,6 +25,7 @@ use crate::transaction::{
     BuiltAttribution, DerivedCommit, PendingObject,
 };
 use crate::attribution;
+use crate::landing;
 use crate::objects::AttributionState;
 use napl_store::store_txn_core::CommitMarker;
 use serde_json::Value;
@@ -197,8 +198,8 @@ fn run(
             ));
         }
     }
-    let linked = landing::link(workspace, &receipt.module, staged_prompt.and(prompt_file.as_deref()))?;
-    let receipt = landing::attach(receipt, linked.as_ref());
+    let linked = landing::link(&store, workspace, &receipt.module, staged_prompt.and(prompt_file.as_deref()))?;
+    let receipt = landing::attach(receipt, &linked);
     let prompt_object = prompt_file.as_ref().map(|bytes| {
         napl_store::store_hash::object_name(napl_store::store_hash::ObjectKind::Blob, bytes)
     });
@@ -234,8 +235,8 @@ fn run(
     let mut payload =
         install(&store, workspace, &target, &root, &receipt, &sources, &candidate, &derived)?;
 
+    landing::land(&store, workspace, &linked, &mut payload);
     crate::porcelain::repack_if_loose(&store)?.record(&mut payload);
-    landing::land(workspace, linked.as_ref(), &mut payload);
     Ok(payload)
 }
 
@@ -348,7 +349,7 @@ pub fn commit_docs(workspace: &Path, record: &Path) -> CommitReport {
         },
         Err(err) => CommitReport {
             outcome: err.code,
-            payload: error_payload(&err, published.blobs, published.provenance),
+            payload: landing::name_refusal(error_payload(&err, published.blobs, published.provenance)),
         },
     }
 }
@@ -432,6 +433,7 @@ fn run_docs(workspace: &Path, record: &Path, published: &mut Published) -> Resul
         }
     }
 
+    let linked = landing::link(&store, workspace, &module, Some(text.as_bytes()))?;
     let new_state = crate::objects::ModuleState {
         prompt: Some(object.clone()),
         ..state
@@ -485,6 +487,7 @@ fn run_docs(workspace: &Path, record: &Path, published: &mut Published) -> Resul
         &object,
         &prompt_path,
     )?;
+    landing::land(&store, workspace, &linked, &mut payload);
     crate::porcelain::repack_if_loose(&store)?.record(&mut payload);
     Ok(payload)
 }
@@ -745,269 +748,4 @@ fn placement_of(sources: &[SourceModule], module: &str) -> Result<String> {
                 format!("module {module:?} has no prompt file in the workspace"),
             )
         })
-}
-
-pub mod landing {
-    use std::collections::BTreeSet;
-    use std::path::Path;
-
-    use napl_store::hash::content_hash;
-    use serde_json::{json, Value};
-
-    use crate::canon::canonical_bytes;
-    use crate::error::{error, error_with, CompilerError, OutcomeCode, Result};
-    use crate::mcp::DRAFT_DIR;
-    use crate::receipt::Receipt;
-    use crate::review::{load_policy_file, satisfied, DECISION_DIR};
-
-    pub const LANDED_DIR: &str = ".napl/landed";
-    pub const MISMATCH: &str = "proposal-mismatch";
-
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct Proposal {
-        pub id: String,
-        pub module: String,
-        pub module_path: String,
-        pub state: &'static str,
-        pub base_hash: String,
-        pub result_text: String,
-        pub result_hash: String,
-        pub prompt_refs: Value,
-        pub decisions: Vec<String>,
-        pub files: Vec<String>,
-    }
-
-    fn read_json_dir(dir: &Path) -> Vec<(String, Value)> {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return Vec::new();
-        };
-        let mut found: Vec<(String, Value)> = entries
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
-            .filter_map(|path| {
-                let stem = path.file_stem()?.to_str()?.to_string();
-                let value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
-                Some((stem, value))
-            })
-            .collect();
-        found.sort_by(|left, right| left.0.cmp(&right.0));
-        found
-    }
-
-    fn effective_policy(workspace: &Path) -> Result<Value> {
-        load_policy_file(workspace)
-            .map(|(effective, _)| effective)
-            .map_err(|failure| {
-                error(
-                    OutcomeCode::InvalidReceipt,
-                    format!(
-                        "the policy file is invalid, so no proposal can be judged approved: {}",
-                        failure.detail
-                    ),
-                )
-            })
-    }
-
-    fn subject_is(decision: &Value, id: &str) -> bool {
-        decision["subject"]["kind"].as_str() == Some("proposal") && decision["subject"]["id"].as_str() == Some(id)
-    }
-
-    fn judge(
-        stem: &str,
-        draft: &Value,
-        decisions: &[(String, Value)],
-        effective: &Value,
-        landed: &BTreeSet<String>,
-    ) -> Option<Proposal> {
-        let id = draft["id"].as_str()?.to_string();
-        let values: Vec<Value> = decisions.iter().map(|(_, decision)| decision.clone()).collect();
-        let approving: Vec<&String> = decisions
-            .iter()
-            .filter(|(_, decision)| subject_is(decision, &id) && decision["outcome"].as_str() == Some("approved"))
-            .map(|(name, _)| name)
-            .collect();
-        let rejected = decisions
-            .iter()
-            .any(|(_, decision)| subject_is(decision, &id) && decision["outcome"].as_str() == Some("rejected"));
-        let state = if landed.contains(&id) {
-            "landed"
-        } else if satisfied(effective, &values, "proposal", &id) {
-            "approved-unrealized"
-        } else if rejected {
-            "rejected"
-        } else {
-            "proposed"
-        };
-        let mut files = vec![format!("{DRAFT_DIR}/proposals/{stem}.json")];
-        files.extend(approving.iter().map(|name| format!("{DECISION_DIR}/{name}.json")));
-        Some(Proposal {
-            module: draft["module"].as_str()?.to_string(),
-            module_path: draft["modulePath"].as_str()?.to_string(),
-            state,
-            base_hash: draft["base"].as_str().unwrap_or_default().to_string(),
-            result_text: draft["result"]["text"].as_str()?.to_string(),
-            result_hash: draft["result"]["hash"].as_str().unwrap_or_default().to_string(),
-            prompt_refs: draft["promptRefs"].clone(),
-            decisions: approving.into_iter().cloned().collect(),
-            files,
-            id,
-        })
-    }
-
-    pub fn proposals(workspace: &Path, module: Option<&str>) -> Result<Vec<Proposal>> {
-        let drafts: Vec<(String, Value)> = read_json_dir(&workspace.join(DRAFT_DIR).join("proposals"))
-            .into_iter()
-            .filter(|(_, draft)| module.is_none_or(|name| draft["module"].as_str() == Some(name)))
-            .collect();
-        if drafts.is_empty() {
-            return Ok(Vec::new());
-        }
-        let effective = effective_policy(workspace)?;
-        let decisions = read_json_dir(&workspace.join(DECISION_DIR));
-        let landed: BTreeSet<String> = read_json_dir(&workspace.join(LANDED_DIR))
-            .into_iter()
-            .map(|(stem, _)| stem)
-            .collect();
-        Ok(drafts
-            .iter()
-            .filter_map(|(stem, draft)| judge(stem, draft, &decisions, &effective, &landed))
-            .collect())
-    }
-
-    pub fn link(workspace: &Path, module: &str, prompt: Option<&[u8]>) -> Result<Option<Proposal>> {
-        let approved: Vec<Proposal> = proposals(workspace, Some(module))?
-            .into_iter()
-            .filter(|proposal| proposal.state == "approved-unrealized")
-            .collect();
-        let Some(staged) = prompt.filter(|_| !approved.is_empty()) else {
-            return Ok(None);
-        };
-        match approved.iter().find(|proposal| proposal.result_text.as_bytes() == staged) {
-            Some(hit) => Ok(Some(hit.clone())),
-            None => Err(mismatch(module, &approved, staged)),
-        }
-    }
-
-    fn mismatch(module: &str, approved: &[Proposal], staged: &[u8]) -> CompilerError {
-        error_with(
-            OutcomeCode::InvalidCandidate,
-            format!(
-                "the staged prompt for module {module:?} is not the approved result of any approved-unrealized proposal on it; prose beyond the approval lands through its own proposal"
-            ),
-            json!({
-                "refusal": MISMATCH,
-                "module": module,
-                "approvedProposals": approved.iter().map(|proposal| proposal.id.clone()).collect::<Vec<String>>(),
-                "approvedResultHashes": approved.iter().map(|proposal| proposal.result_hash.clone()).collect::<Vec<String>>(),
-                "stagedPromptHash": content_hash(&String::from_utf8_lossy(staged)),
-            }),
-        )
-    }
-
-    pub fn name_refusal(mut payload: Value) -> Value {
-        if payload["refusal"].as_str() == Some(MISMATCH) {
-            payload["outcome"] = json!(MISMATCH);
-        }
-        payload
-    }
-
-    fn refuse(detail: String) -> CompilerError {
-        error(OutcomeCode::InvalidReceipt, detail)
-    }
-
-    pub fn realize(workspace: &Path, id: &str) -> Result<String> {
-        let proposal = proposals(workspace, None)?
-            .into_iter()
-            .find(|proposal| proposal.id == id)
-            .ok_or_else(|| refuse(format!("no drafted proposal has the id {id:?}")))?;
-        if proposal.state != "approved-unrealized" {
-            return Err(refuse(format!(
-                "proposal {id:?} is {}, and only an approved-unrealized proposal writes its prose",
-                proposal.state
-            )));
-        }
-        let path = workspace.join(&proposal.module_path);
-        let current = std::fs::read_to_string(&path)
-            .map_err(|err| refuse(format!("{} is unreadable: {err}", proposal.module_path)))?;
-        if current == proposal.result_text {
-            return Ok(proposal.module_path);
-        }
-        if content_hash(&current) != proposal.base_hash {
-            return Err(refuse(format!(
-                "{} changed after proposal {id:?} was drafted against it; draft the amendment again",
-                proposal.module_path
-            )));
-        }
-        let staging = path.with_extension("napl.sas-tmp");
-        std::fs::write(&staging, proposal.result_text.as_bytes())
-            .and_then(|()| std::fs::rename(&staging, &path))
-            .map_err(|err| refuse(format!("{} is not writable: {err}", proposal.module_path)))?;
-        Ok(proposal.module_path)
-    }
-
-    pub fn annotate(mut entry: Value, workspace: &Path, kind: &str, id: &str, approved: bool) -> Value {
-        if approved && kind == "proposal" {
-            match realize(workspace, id) {
-                Ok(path) => entry["realized"] = json!(path),
-                Err(refusal) => entry["unrealized"] = json!(refusal.detail),
-            }
-        }
-        entry
-    }
-
-    fn naming(proposal: &Proposal) -> Value {
-        json!({
-            "id": proposal.id,
-            "decisions": proposal.decisions,
-            "promptRefs": proposal.prompt_refs,
-            "resultHash": proposal.result_hash,
-        })
-    }
-
-    pub fn attach(mut receipt: Receipt, linked: Option<&Proposal>) -> Receipt {
-        if let (Some(proposal), Some(reported)) = (linked, receipt.reported.as_object_mut()) {
-            reported.insert("proposal".to_string(), naming(proposal));
-        }
-        receipt
-    }
-
-    fn write_landed(workspace: &Path, id: &str, record: &Value) -> std::io::Result<()> {
-        let dir = workspace.join(LANDED_DIR);
-        std::fs::create_dir_all(&dir)?;
-        let staging = dir.join(format!("{id}.json.tmp"));
-        std::fs::write(&staging, canonical_bytes(record))?;
-        std::fs::rename(&staging, dir.join(format!("{id}.json")))
-    }
-
-    pub fn land(workspace: &Path, linked: Option<&Proposal>, payload: &mut Value) {
-        let Some(proposal) = linked else {
-            return;
-        };
-        let mut landed = naming(proposal);
-        landed["module"] = json!(proposal.module);
-        landed["transition"] = payload["transition"].clone();
-        landed["receipt"] = payload["receipt"].clone();
-        let written = write_landed(workspace, &proposal.id, &landed).is_ok();
-        landed["state"] = json!(if written { "landed" } else { "approved-unrealized" });
-        landed["landedRecordWritten"] = json!(written);
-        payload["proposal"] = landed;
-    }
-
-    pub fn pending_view(workspace: &Path) -> Result<Value> {
-        let pending: Vec<Value> = proposals(workspace, None)?
-            .into_iter()
-            .filter(|proposal| matches!(proposal.state, "proposed" | "approved-unrealized"))
-            .map(|proposal| {
-                json!({
-                    "id": proposal.id,
-                    "module": proposal.module,
-                    "state": proposal.state,
-                    "decisions": proposal.decisions,
-                    "resultHash": proposal.result_hash,
-                    "files": proposal.files,
-                })
-            })
-            .collect();
-        Ok(json!(pending))
-    }
 }

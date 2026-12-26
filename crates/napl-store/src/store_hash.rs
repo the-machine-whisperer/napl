@@ -30,6 +30,7 @@ pub enum ObjectKind {
     LineMap,
     Proposal,
     Decision,
+    Provenance,
 }
 
 impl ObjectKind {
@@ -49,6 +50,7 @@ impl ObjectKind {
             ObjectKind::LineMap => "line-map",
             ObjectKind::Proposal => "proposal",
             ObjectKind::Decision => "decision",
+            ObjectKind::Provenance => "provenance",
         }
     }
 
@@ -68,6 +70,7 @@ impl ObjectKind {
             "line-map" => Some(ObjectKind::LineMap),
             "proposal" => Some(ObjectKind::Proposal),
             "decision" => Some(ObjectKind::Decision),
+            "provenance" => Some(ObjectKind::Provenance),
             _ => None,
         }
     }
@@ -292,10 +295,11 @@ mod tests {
     }
 
     #[test]
-    fn the_proposal_and_decision_kinds_round_trip_and_verify_as_canonical_json() {
+    fn the_proposal_decision_and_provenance_kinds_round_trip_and_verify_as_canonical_json() {
         for (kind, token) in [
             (ObjectKind::Proposal, "proposal"),
             (ObjectKind::Decision, "decision"),
+            (ObjectKind::Provenance, "provenance"),
         ] {
             assert_eq!(kind.as_wire(), token);
             assert_eq!(ObjectKind::from_wire(token), Some(kind));

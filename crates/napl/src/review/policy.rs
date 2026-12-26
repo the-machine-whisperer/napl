@@ -77,7 +77,7 @@ fn problem(path: &str, detail: impl Into<String>) -> Problem {
     }
 }
 
-fn default_policy() -> Value {
+pub fn default_policy() -> Value {
     json!({
         "v": 1,
         "mode": "review",

@@ -583,6 +583,17 @@ fn the_binaries_spawn_no_process_and_name_no_provider() {
                 "{} reads an environment variable other than the data home",
                 path.display()
             );
+        } else if file == "principal.rs" {
+            assert_eq!(
+                reads, 2,
+                "{} reads the environment more than the two lookups that place git's own config files",
+                path.display()
+            );
+            assert!(
+                text.contains("std::env::var_os(\"XDG_CONFIG_HOME\")") && text.contains("std::env::var_os(\"HOME\")"),
+                "{} reads an environment variable other than the config home",
+                path.display()
+            );
         } else {
             assert_eq!(reads, 0, "{} reads the environment", path.display());
         }

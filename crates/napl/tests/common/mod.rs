@@ -2,13 +2,30 @@
 
 #![allow(dead_code)]
 
+#[cfg(target_os = "linux")]
+pub mod terminal;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Once;
 
 use napl::cli::{run_cli, CliResult};
 use serde_json::Value;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+static DATA_HOME: Once = Once::new();
+
+/// The data home every test workspace keeps its local records under, so no test
+/// reads or writes the developer's own.
+pub fn data_home() -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join("data-home")
+}
+
+/// Where one workspace's drafts and local records live.
+pub fn local_area(workspace: &Path) -> PathBuf {
+    napl::event_store::links::data_dir(workspace).expect("the test data home is set")
+}
 
 /// A temporary directory that removes itself.
 #[derive(Debug)]
@@ -18,6 +35,12 @@ pub struct Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
+        for workspace in [self.root.clone(), self.root.join("ws")] {
+            if let Ok(area) = napl::event_store::links::data_dir(&workspace) {
+                let _ = std::fs::remove_file(&area);
+                let _ = std::fs::remove_dir_all(area);
+            }
+        }
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }
@@ -25,6 +48,7 @@ impl Drop for Scratch {
 /// Create a fresh scratch directory named after this process and a counter, so
 /// two tests in the same binary never collide.
 pub fn scratch(label: &str) -> Scratch {
+    DATA_HOME.call_once(|| std::env::set_var("XDG_DATA_HOME", data_home()));
     let unique = NEXT.fetch_add(1, Ordering::SeqCst);
     let root = std::env::temp_dir().join(format!(
         "napl-test-{}-{label}-{unique}",

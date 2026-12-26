@@ -122,6 +122,9 @@ pub fn status(workspace: &Path, target: &str) -> Result<Value> {
     {
         report["driftFindings"] = drift["findings"].clone();
     }
+    if let Some((member, open)) = crate::proposals::status_view(workspace) {
+        report[member] = open;
+    }
     Ok(report)
 }
 
@@ -1115,10 +1118,11 @@ fn window_log(workspace: &Path, log_path: &str) -> Option<String> {
 pub fn gc(workspace: &Path, apply: bool) -> Result<Value> {
     let store = disk::init(workspace)?;
     let all: BTreeSet<String> = store.names()?.into_iter().collect();
-    let reachable = match store.head()? {
+    let mut reachable = match store.head()? {
         Some(head) => reachable_from_head(&store, &head)?,
         None => reachable_from_notes(&store)?,
     };
+    reachable.extend(crate::proposals::recorded_objects(&store));
     let swept = plan_sweep(&all, &reachable);
     let staged: Vec<String> = crate::staging::staged_records(workspace)?
         .into_iter()
@@ -1169,7 +1173,8 @@ pub fn fsck_store(workspace: &Path) -> Result<(bool, Value)> {
     findings.extend(disk::verify_packs(&store)?.into_iter().map(pack_finding));
     findings.sort();
     findings.dedup();
-    let head = crate::maintenance::head_findings(&store)?;
+    let mut head = crate::maintenance::head_findings(&store)?;
+    head.extend(crate::proposals::record_findings(&store));
     let mut report = fsck_json(&findings);
     let healthy = findings.is_empty() && head.is_empty();
     if let Some(entries) = report["findings"].as_array_mut() {
@@ -1212,10 +1217,11 @@ pub fn repack_if_loose(store: &Store) -> Result<RepackAttempt> {
     if loose.is_empty() {
         return Ok(RepackAttempt::NotNeeded);
     }
-    let reachable = match store.head()? {
+    let mut reachable = match store.head()? {
         Some(head) => crate::maintenance::loose_reachable(store, &head, &loose)?,
         None => return Ok(RepackAttempt::NotNeeded),
     };
+    reachable.extend(crate::proposals::loose_recorded_objects(store, &loose));
     let (outcome, swept) = match disk::repack(store, &reachable, "gc") {
         Ok(both) => both,
         Err(err) if err.code == OutcomeCode::LockContended => {

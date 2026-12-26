@@ -170,15 +170,3 @@ pub fn refusal(probe: &Probe) -> Option<(&'static str, String)> {
     }
     None
 }
-
-pub fn principal() -> String {
-    std::fs::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|status| {
-            status
-                .lines()
-                .find_map(|line| line.strip_prefix("Uid:"))
-                .and_then(|ids| ids.split_whitespace().next().map(str::to_string))
-        })
-        .map_or_else(|| "local".to_string(), |uid| format!("local-uid-{uid}"))
-}

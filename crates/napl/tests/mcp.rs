@@ -1,8 +1,8 @@
 mod common;
 
-use common::{napl, read, scratch, write, Scratch};
+use common::{local_area, napl, read, scratch, write, Scratch};
 use napl::amend::REFUSAL_CODES;
-use napl::mcp::{handle_bytes, handle_line, tool_definitions, Session, DRAFT_DIR, PROTOCOL_VERSIONS};
+use napl::mcp::{handle_bytes, handle_line, tool_definitions, Session, PROTOCOL_VERSIONS};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::io::Write as _;
@@ -70,7 +70,7 @@ fn amended(ops: Value) -> Value {
 }
 
 fn proposal(root: &Path, id: &str) -> Value {
-    serde_json::from_str(&read(&root.join(DRAFT_DIR).join("proposals").join(format!("{id}.json")))).unwrap()
+    serde_json::from_str(&read(&local_area(root).join("proposals").join(format!("{id}.json")))).unwrap()
 }
 
 fn propose_ok(session: &mut Session, root: &Path, arguments: Value) -> Value {
@@ -176,7 +176,7 @@ fn napl_propose_records_a_disposition_that_needs_no_ops() {
         assert_eq!(outcome["outcome"], "recorded");
         assert_eq!(outcome["policy"]["needsApproval"], false);
     }
-    let log = read(&root.join(DRAFT_DIR).join("dispositions.jsonl"));
+    let log = read(&local_area(&root).join("dispositions.jsonl"));
     assert_eq!(log.lines().count(), 4);
     assert_eq!(read(&root.join("quote/pricing.napl")), PRICING);
 }
@@ -357,7 +357,7 @@ fn each_refusal_code_is_produced_with_a_location_and_a_hint() {
     let (bad_depth, _) = call(&mut session, "napl_state", json!({"depth": "deep"}));
     assert_eq!(bad_depth["refusal"]["code"], "usage");
     assert_eq!(seen, REFUSAL_CODES.into_iter().collect::<BTreeSet<&str>>());
-    assert!(!root.join(DRAFT_DIR).join("proposals").exists(), "no refusal drafts a proposal");
+    assert!(!local_area(&root).join("proposals").exists(), "no refusal drafts a proposal");
 }
 
 #[test]
@@ -382,7 +382,7 @@ fn a_moved_sentence_refusal_names_the_id_to_retry_with() {
 #[test]
 fn an_unwritable_draft_area_and_an_unreadable_workspace_refuse_with_io_or_prompt_codes() {
     let (_dir, root) = workspace("mcp-io");
-    write(&root.join(DRAFT_DIR), "a file where the draft directory belongs");
+    write(&local_area(&root), "a file where the draft directory belongs");
     let mut session = session(&root);
     let refused = refusal(
         &mut session,
@@ -776,7 +776,7 @@ fn a_title_that_carries_an_anchor_is_refused_by_add_and_rename() {
         assert_eq!(refusal["where"], "ops[0].title");
         assert!(refusal["hint"].as_str().unwrap().contains("{#"));
     }
-    assert!(!root.join(DRAFT_DIR).join("proposals").exists());
+    assert!(!local_area(&root).join("proposals").exists());
 }
 
 #[test]
@@ -1010,7 +1010,7 @@ fn ops_that_fence_in_the_heading_of_a_section_they_do_not_name_are_refused() {
     assert_eq!(refusal["where"], "ops");
     let hint = refusal["hint"].as_str().unwrap();
     assert!(hint.contains("heading of section \"b\""), "{hint}");
-    assert!(!root.join(DRAFT_DIR).join("proposals").exists());
+    assert!(!local_area(&root).join("proposals").exists());
 }
 
 fn outline_texts(text: &str) -> Vec<String> {

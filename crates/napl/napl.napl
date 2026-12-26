@@ -895,29 +895,20 @@ they are disposable litter by the git-state law, re-creatable by
 re-running add, and no one should ever hand-edit `.napl` to be rid of
 them.
 
-A prose amendment that a person approved lands with its regenerated
-code as one transition. Approval is a decision file naming a drafted
-proposal; it moves nothing in the store, and until the code is
+A prose amendment that was approved lands with its regenerated code as
+one transition. Approval moves nothing in the store: until the code is
 regenerated the proposal reads `approved-unrealized` while the module
-reads `source-changed` from the derivation it already has. The guarded
-commit compares the staged prompt, byte for byte, with the result text
-of every approved-unrealized proposal on the module, before it writes
-anything. A match installs the one transition and records, in the
-receipt's reported block, the proposal's id, the ids of its approving
-decisions, its prompt references and its result hash, then writes a
-landed record to `.napl/landed/<id>.json` so the proposal stops being
-pending. A prompt that equals none of them, extra prose included, is
-refused as `proposal-mismatch` with exit 20, a payload that names the
-approved proposals, and no blob, no provenance and no head movement, and
-the extra prose has to go through its own proposal. A module with no
-approved-unrealized proposal commits as the paragraphs above describe.
-The payload of a bare commit also carries `pendingProposals`, the
-proposals still `proposed` or `approved-unrealized` with the files that
-make up their closure, or `pendingProposalsRefused` with the reason when
-the policy file cannot be read, so an empty bare commit also says what
-is waiting. The check is the `landing` module of `src/commit.rs`, called
-by `commit_with_mode` and `run` in that file and by `commit_all` in
-`src/staging.rs`.
+reads `source-changed` from the derivation it already has. Before it
+writes anything, the guarded commit asks the proposals module whether the
+staged prompt is exactly what the approved proposals on the module
+compose to. If it is, the one transition carries all of them; if it is
+not, the commit is refused as `proposal-mismatch` with exit 20. A module
+with no approved proposal commits as the paragraphs above describe. The
+payload of a bare commit also carries `pendingProposals`, or
+`pendingProposalsRefused` with the reason when the policy file cannot be
+read, so an empty bare commit also says what is waiting. The rules are the
+proposals module's; `src/commit.rs` calls its `src/landing.rs`, and
+`commit_all` in `src/staging.rs` calls its view of what is open.
 
 `napl add` stages a module state from any of three sources, and the
 working tree is the default one, exactly as in git:

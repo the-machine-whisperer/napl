@@ -111,9 +111,14 @@ build registers exactly these:
 | `napl status`      | classify what needs doing, observationally and with zero mutation                                  |
 | `napl add`         | stage working-tree files, a module's whole owned tree, or an explicit candidate directory          |
 | `napl commit`      | install every staged record in wave order, or one named record, through the one guarded transaction |
-| `napl precommit`   | refuse a commit that changes the policy file without an approving decision                         |
+| `napl precommit`   | refuse a commit with an undecided policy change, an unanswered prompt or unstaged store objects    |
+| `napl postcommit`  | record a capture gap when a commit went past a gate napl precommit holds                           |
+| `napl proposal`    | list, show, share or withdraw the amendments drafted for this workspace                            |
+| `napl config`      | read or set who this machine's decisions are recorded as                                           |
 | `napl merge`       | three-way merge two snapshots, or repair `.napl/store/HEAD` after git stops on it                  |
 | `napl drift`       | report where the committed claims and the working tree came apart, as warnings                     |
+| `napl export`      | write the project state block for AGENTS.md or Agent Trace records of landed transitions           |
+| `napl import`      | read git-ai notes, Agent Trace records or an AGENTS.md as sources                                  |
 | `napl reanchor`    | move claims to their new lines by line fingerprint, with no git process                            |
 | `napl edit`        | replace exact text in a file and capture the change as a record                                    |
 | `napl write`       | write a file's full content from stdin and capture it as a record                                  |

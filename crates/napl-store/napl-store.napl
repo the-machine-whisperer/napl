@@ -79,10 +79,12 @@ enforces.
 `line-map`. A `line-map` payload is raw bytes like a `Blob` payload, so
 the read verifier does not require canonical JSON of it.
 
-`ObjectKind` also has the variants `Proposal` and `Decision`, whose wire
-tokens are `proposal` and `decision`. A `proposal` is the payload of an
-amendment proposal and a `decision` the payload of a decision about one.
-Both carry a canonical JSON payload like every kind but a `Blob` and a
+`ObjectKind` also has the variants `Proposal`, `Decision` and
+`Provenance`, whose wire tokens are `proposal`, `decision` and
+`provenance`. A `proposal` is the payload of an amendment proposal, a
+`decision` the payload of a decision about one, and a `provenance` the
+payload that says who and which proposals produced one transition. All
+three carry a canonical JSON payload like every kind but a `Blob` and a
 `line-map`, so the read verifier applies the same canonical JSON check to
 them.
 

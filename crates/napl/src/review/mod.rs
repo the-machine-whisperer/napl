@@ -1,4 +1,5 @@
 mod decisions;
+mod index;
 mod policy;
 mod precommit;
 mod presence;
@@ -13,8 +14,10 @@ use crate::cli::CommandSpec;
 use crate::version::CONTRACT_VERSION;
 
 pub use decisions::{
-    approved_principals, decision_json, list_decisions, write_decision, Subject, DECISION_DIR,
+    approved_principals, auto_refusal, decision_json, judge, judged_approved, policy_objects, policy_subject,
+    proposal_subject, record_policy_decision, undecided_policy, Judge, Subject,
 };
+pub use index::parse_index;
 pub use policy::{
     failure_json, load_policy_file, parse_policy, policy_read, PolicyFailure, POLICY_FILE,
     POLICY_INVALID_EXIT,
@@ -23,7 +26,8 @@ pub use presence::{
     ancestry, elicitation_hooks, environment_pairs, marker_names, probe, refusal, Probe,
     HARNESS_MARKERS, HARNESS_PROCESSES,
 };
-pub use queue::{conduct, drafted_proposals, pending_items, satisfied, Item};
+pub use precommit::undispositioned_refusal;
+pub use queue::{conduct, pending_items, satisfied, Item};
 
 pub const REFUSED_EXIT: i32 = 37;
 pub const FINDINGS_EXIT: i32 = 1;
@@ -45,9 +49,18 @@ const SPEC_SYNC_FLAGS: &[FlagSpec] = &[
 pub fn commands() -> &'static [CommandSpec] {
     &[
         CommandSpec {
+            name: "postcommit",
+            example: "git diff-tree --no-commit-id --name-only -r HEAD | napl postcommit",
+            summary: "record a capture gap when a commit went past a gate napl precommit holds",
+            usage: "napl postcommit [--workspace <path>]",
+            flags: PRECOMMIT_FLAGS,
+            passthrough: false,
+            run: precommit::run_postcommit,
+        },
+        CommandSpec {
             name: "precommit",
             example: "git diff --cached --name-only | napl precommit",
-            summary: "refuse a commit that changes the policy file without an approving decision",
+            summary: "refuse a commit with an undecided policy change, an unanswered prompt or unstaged store objects",
             usage: "napl precommit [--workspace <path>]",
             flags: PRECOMMIT_FLAGS,
             passthrough: false,

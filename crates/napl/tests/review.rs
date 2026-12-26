@@ -1,11 +1,14 @@
 mod common;
 
-use common::{napl, read, scratch, write, Scratch};
+use common::{display, napl, read, scratch, write, Scratch};
+#[cfg(target_os = "linux")]
+use common::terminal;
 use napl::cli::run_cli;
+use napl::proposals;
 use napl::review::{
-    ancestry, approved_principals, conduct, decision_json, drafted_proposals, elicitation_hooks, environment_pairs,
-    failure_json, list_decisions, load_policy_file, marker_names, parse_policy, pending_items, policy_read, refusal,
-    satisfied, write_decision, Item, Probe, Subject, DECISION_DIR, HARNESS_MARKERS, POLICY_INVALID_EXIT,
+    ancestry, approved_principals, conduct, decision_json, elicitation_hooks, environment_pairs, failure_json,
+    load_policy_file, marker_names, parse_index, parse_policy, pending_items, policy_read, refusal,
+    satisfied, undispositioned_refusal, Item, Probe, Subject, HARNESS_MARKERS, POLICY_INVALID_EXIT,
 };
 use serde_json::{json, Value};
 use std::io::{Cursor, Write as _};
@@ -97,11 +100,36 @@ fn proposal_subject(id: &str) -> Subject {
     }
 }
 
-fn draft_proposal(root: &Path, id: &str) {
-    write(
-        &root.join(".napl/drafts/proposals").join(format!("{id}.json")),
-        &json!({"id": id, "module": "pricing", "rationale": "state the shipping threshold"}).to_string(),
-    );
+const GREETING: &str =
+    "---\nmodule: greeting\ndeps: []\ntargets: [rust]\n---\n# Greeting\n\nIt greets by name. It ends with a full stop.\n\n## Limits\n\nA name has at most forty characters.\n";
+
+const PROMPT: &str = "crates/greeting/greeting.napl";
+
+fn draft_proposal(root: &Path, text: &str) -> String {
+    draft_ops(root, json!([{"op": "add-sentence", "section": "limits", "text": text}]), text)
+}
+
+fn draft_ops(root: &Path, ops: Value, rationale: &str) -> String {
+    if !root.join(PROMPT).exists() {
+        write(&root.join(PROMPT), GREETING);
+    }
+    let mut session = napl::mcp::Session::new(Some(root.to_path_buf()));
+    let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "napl_propose", "arguments": {
+        "promptEventIds": ["e1"], "disposition": "amended", "module": "greeting", "rationale": rationale, "ops": ops,
+    }}});
+    let reply = napl::mcp::handle_line(&mut session, &call.to_string()).unwrap();
+    reply["result"]["structuredContent"]["proposalId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{reply}"))
+        .to_string()
+}
+
+fn decide_policy(root: &Path, principal: &str) -> Value {
+    conduct(root, principal, &mut Cursor::new("y\n"), &mut Vec::new()).unwrap()
+}
+
+fn store_is_untouched(root: &Path) -> bool {
+    !root.join(".napl/store").exists()
 }
 
 #[test]
@@ -331,62 +359,75 @@ fn every_presence_fact_refuses_on_its_own_and_a_clear_probe_does_not() {
 }
 
 #[test]
-fn a_review_writes_one_decision_per_answer_and_stops_when_input_ends() {
+fn a_review_shows_the_sentences_and_records_one_timed_decision_per_answer() {
     let (_dir, root) = workspace("review-conduct");
-    draft_proposal(&root, "p-one");
-    draft_proposal(&root, "p-two");
-    draft_proposal(&root, "p-three");
+    let mut ids: Vec<String> = ["Names keep their case.", "Digits are refused.", "Spaces\u{1b}[2J collapse."]
+        .iter()
+        .map(|text| draft_proposal(&root, text))
+        .collect();
+    ids.sort();
     write(&root.join(".napl/policy.json"), BASE_POLICY);
-    let (effective, hash) = load_policy_file(&root).unwrap();
-    let items = pending_items(&root, hash.as_deref(), &list_decisions(&root));
+    let items = pending_items(&root, "me").unwrap();
     assert_eq!(items.len(), 4);
-    assert_eq!(items[3].subject.kind, "policy");
-    let mut prompts: Vec<u8> = Vec::new();
-    let body = conduct(&root, &effective, &items, "local-uid-1", &mut Cursor::new("y\nn\nmaybe\n"), &mut prompts).unwrap();
+    assert!(matches!(&items[3], Item::Policy(_)));
+    let mut screen: Vec<u8> = Vec::new();
+    let body = conduct(&root, "me", &mut Cursor::new("y\nn\nmaybe\n"), &mut screen).unwrap();
     assert_eq!(body["outcome"], "reviewed");
-    assert_eq!(body["decisions"].as_array().unwrap().len(), 2);
-    assert_eq!(body["decisions"][0]["outcome"], "approved");
-    assert_eq!(body["decisions"][0]["satisfied"], true);
-    assert_eq!(body["decisions"][1]["outcome"], "rejected");
-    assert_eq!(body["decisions"][1]["satisfied"], false);
+    let decided = body["decisions"].as_array().unwrap();
+    assert_eq!(decided.len(), 2, "{body}");
+    assert_eq!((&decided[0]["outcome"], &decided[0]["satisfied"]), (&json!("approved"), &json!(true)));
+    assert_eq!((&decided[1]["outcome"], &decided[1]["satisfied"]), (&json!("rejected"), &json!(false)));
     assert_eq!(body["skipped"].as_array().unwrap().len(), 2);
-    assert!(String::from_utf8(prompts).unwrap().contains("approve (y), reject (n) or skip (s)?"));
-    let decisions = list_decisions(&root);
-    assert_eq!(decisions.len(), 2);
-    let approved = decisions.iter().find(|decision| decision["outcome"] == "approved").unwrap();
-    assert_eq!(approved["subject"], json!({"kind": "proposal", "id": "p-one"}));
-    assert_eq!(approved["surface"], "tty");
-    assert_eq!(approved["principal"], "local-uid-1");
-    assert_eq!(approved["v"], 1);
-    let again = pending_items(&root, hash.as_deref(), &decisions);
-    assert_eq!(again.len(), 2);
-    let empty = conduct(&root, &effective, &again, "local-uid-1", &mut Cursor::new(""), &mut Vec::new()).unwrap();
-    assert_eq!(empty["decisions"], json!([]));
-    assert_eq!(empty["skipped"].as_array().unwrap().len(), 2);
-    assert_eq!(list_decisions(&root).len(), 2);
+    let screen = String::from_utf8(screen).unwrap();
+    assert!(screen.contains("  + Digits are refused."), "{screen}");
+    assert!(!screen.contains('\u{1b}'), "agent text never drives the terminal");
+    let approved = proposals::find(&root, &ids[0]).unwrap();
+    assert_eq!(approved.state, "approved-unrealized");
+    let decision = &approved.decisions[0].1;
+    assert_eq!(decision["subject"], json!({"kind": "proposal", "id": approved.object}));
+    assert_eq!(decision["surface"], "tty");
+    assert_eq!(decision["principal"], "me");
+    assert!(decision["at"].is_string() && decision["durationMs"].is_u64(), "{decision}");
+    assert_eq!(proposals::find(&root, &ids[1]).unwrap().state, "rejected");
+    assert!(!root.join(".napl/store/proposals").join(&ids[1]).exists(), "a rejection stays local");
+    assert_eq!(pending_items(&root, "me").unwrap().len(), 2);
+}
+
+#[test]
+fn an_edit_at_the_terminal_replaces_the_text_and_the_approval_binds_to_it() {
+    let (_dir, root) = workspace("review-edit");
+    let id = draft_proposal(&root, "Names keep there case.");
+    let drafted = proposals::find(&root, &id).unwrap().object;
+    let body = conduct(
+        &root,
+        "me",
+        &mut Cursor::new("e\nNames keep their case.\ny\n"),
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(body["decisions"][0]["realized"], json!(PROMPT), "{body}");
+    assert_ne!(body["decisions"][0]["subject"]["id"], json!(drafted));
+    assert!(read(&root.join(PROMPT)).contains("Names keep their case."));
 }
 
 #[test]
 fn a_review_with_nothing_pending_writes_nothing() {
     let (_dir, root) = workspace("review-nothing");
-    let (effective, hash) = load_policy_file(&root).unwrap();
-    let items = pending_items(&root, hash.as_deref(), &[]);
-    assert!(items.is_empty());
-    let body = conduct(&root, &effective, &items, "p", &mut Cursor::new("y\ny\n"), &mut Vec::new()).unwrap();
+    assert!(pending_items(&root, "p").unwrap().is_empty());
+    let body = conduct(&root, "p", &mut Cursor::new("y\ny\n"), &mut Vec::new()).unwrap();
     assert_eq!(body["outcome"], "nothing-to-review");
-    assert!(!root.join(DECISION_DIR).exists());
-    assert_eq!(drafted_proposals(&root).len(), 0);
+    assert!(store_is_untouched(&root));
 }
 
 #[test]
 fn approval_counts_distinct_matching_principals_against_the_policy() {
     let subject = proposal_subject("p-x");
-    let approve = |principal: &str, surface: &str| decision_json(&subject, "approved", principal, surface);
+    let approve = |principal: &str, surface: &str| decision_json(&subject, "approved", principal, surface, None);
     let solo = parse_policy(br#"{"v":1}"#).unwrap();
     assert!(!satisfied(&solo, &[], "proposal", "p-x"));
     assert!(satisfied(&solo, &[approve("anyone", "tty")], "proposal", "p-x"));
     assert!(!satisfied(&solo, &[approve("anyone", "auto-policy")], "proposal", "p-x"));
-    let reject = decision_json(&subject, "rejected", "anyone", "tty");
+    let reject = decision_json(&subject, "rejected", "anyone", "tty", None);
     assert!(!satisfied(&solo, &[reject], "proposal", "p-x"));
     let pair = parse_policy(br#"{"v":1,"review":{"minApprovals":2,"approvers":["principal:ann","principal:bo"]}}"#).unwrap();
     let ann = approve("ann", "tty");
@@ -397,20 +438,6 @@ fn approval_counts_distinct_matching_principals_against_the_policy() {
     assert!(!satisfied(&roles, &[approve("owner", "tty")], "proposal", "p-x"));
     assert_eq!(approved_principals(&[approve("ann", "tty")], "proposal", "p-x").len(), 1);
     assert_eq!(approved_principals(&[approve("ann", "tty")], "policy", "p-x").len(), 0);
-}
-
-#[test]
-fn a_decision_file_is_canonical_and_rewriting_the_same_decision_is_idempotent() {
-    let (_dir, root) = workspace("review-decision-file");
-    let decision = decision_json(&proposal_subject("p-a"), "approved", "me", "tty");
-    let first = write_decision(&root, &decision).unwrap();
-    let second = write_decision(&root, &decision).unwrap();
-    assert_eq!(first, second);
-    let text = read(&root.join(DECISION_DIR).join(format!("{first}.json")));
-    assert!(text.contains(r#""outcome":"approved""#), "{text}");
-    assert_eq!(list_decisions(&root).len(), 1);
-    let items: Vec<Item> = pending_items(&root, None, &list_decisions(&root));
-    assert!(items.is_empty());
 }
 
 #[test]
@@ -449,14 +476,8 @@ fn spec_sync_passes_an_unchanged_head_and_a_changed_head_a_person_approved() {
     write(&root.join(".napl/policy.json"), &relaxed);
     let (code, _) = run(&root, &["spec-sync", "--base-policy", "base-policy.json"]);
     assert_eq!(code, 1);
-    let (_, hash) = load_policy_file(&root).unwrap();
-    let subject = Subject {
-        kind: "policy",
-        id: hash.unwrap(),
-    };
-    write_decision(&root, &decision_json(&subject, "approved", "me", "auto-policy")).unwrap();
-    assert_eq!(run(&root, &["spec-sync", "--base-policy", "base-policy.json"]).0, 1);
-    write_decision(&root, &decision_json(&subject, "approved", "me", "tty")).unwrap();
+    let decided = decide_policy(&root, "me");
+    assert_eq!(decided["decisions"][0]["satisfied"], json!(true), "{decided}");
     let (code, body) = run(&root, &["spec-sync", "--base-policy", "base-policy.json"]);
     assert_eq!((code, body["outcome"].as_str()), (0, Some("success")));
     assert_eq!(body["policy"]["headPolicyChanged"], true);
@@ -507,18 +528,23 @@ fn spec_sync_refuses_a_base_policy_in_the_scalar_pending_shape() {
 #[test]
 fn spec_sync_reads_the_base_policy_from_standard_input_and_pending_proposals_follow_its_levels() {
     let (_dir, root) = workspace("review-spec-sync-pending");
-    draft_proposal(&root, "p-open");
+    write(&root.join(".napl/policy.json"), BASE_POLICY);
+    let id = draft_proposal(&root, "Names keep their case.");
+    let (code, _) = piped(&root, &["spec-sync", "--base-policy", "-"], BASE_POLICY);
+    assert_eq!(code, 0, "an unshared draft never reaches CI");
+    assert_eq!(run(&root, &["proposal", "share", &id]).0, 0);
     let (code, body) = piped(&root, &["spec-sync", "--base-policy", "-"], BASE_POLICY);
     assert_eq!(code, 1, "{body}");
     assert_eq!(body["findings"][0]["code"], "pending-proposals");
     assert_eq!(body["findings"][0]["state"], "proposed");
     assert_eq!(body["findings"][0]["level"], "fail");
     let lenient = BASE_POLICY.replace(r#""proposed":"fail""#, r#""proposed":"warn""#);
+    write(&root.join(".napl/policy.json"), &lenient);
     let (code, body) = piped(&root, &["spec-sync", "--base-policy", "-"], &lenient);
+    write(&root.join(".napl/policy.json"), BASE_POLICY);
     assert_eq!((code, body["outcome"].as_str()), (0, Some("success")));
     assert_eq!(body["findings"][0]["level"], "warn");
-    let subject = proposal_subject("p-open");
-    write_decision(&root, &decision_json(&subject, "approved", "me", "tty")).unwrap();
+    conduct(&root, "me", &mut Cursor::new("y\n"), &mut Vec::new()).unwrap();
     let (code, body) = piped(&root, &["spec-sync", "--base-policy", "-"], BASE_POLICY);
     assert_eq!(code, 0);
     assert_eq!(body["findings"][0]["state"], "approvedUnrealized");
@@ -526,33 +552,93 @@ fn spec_sync_reads_the_base_policy_from_standard_input_and_pending_proposals_fol
 }
 
 #[test]
-fn precommit_gates_only_the_policy_file_and_only_without_a_decision() {
+fn precommit_gates_a_policy_change_and_a_policy_deletion_by_the_policy_they_replace() {
     let (_dir, root) = workspace("review-precommit");
-    write(&root.join(".napl/policy.json"), BASE_POLICY);
+    let pair = r#"{"v":1,"review":{"minApprovals":2,"approvers":["principal:ann","principal:bo"]}}"#;
+    write(&root.join(".napl/policy.json"), pair);
     let (code, body) = piped(&root, &["precommit"], "src/a.rs\nREADME.md\n");
     assert_eq!((code, body["outcome"].as_str(), body["checked"].as_u64()), (0, Some("success"), Some(2)));
-    let (code, body) = piped(&root, &["precommit"], "src/a.rs\n.napl/policy.json\n");
-    assert_eq!(code, 1);
-    assert_eq!(body["outcome"], "policy-changed-undecided");
-    assert!(body["detail"].as_str().unwrap().contains("policy"));
-    let (_, hash) = load_policy_file(&root).unwrap();
-    let subject = Subject {
-        kind: "policy",
-        id: hash.unwrap(),
+    let staged = "src/a.rs\n./.napl/policy.json\n";
+    let refused = || {
+        let (code, body) = piped(&root, &["precommit"], staged);
+        assert_eq!((code, body["outcome"].as_str()), (1, Some("policy-changed-undecided")), "{body}");
     };
-    write_decision(&root, &decision_json(&subject, "rejected", "me", "tty")).unwrap();
-    assert_eq!(piped(&root, &["precommit"], ".napl/policy.json\n").0, 1);
-    write_decision(&root, &decision_json(&subject, "approved", "me", "tty")).unwrap();
-    assert_eq!(piped(&root, &["precommit"], "./.napl/policy.json\n").0, 0);
+    refused();
+    decide_policy(&root, "ann");
+    assert_eq!(piped(&root, &["precommit"], staged).0, 0, "the defaults ask for one approval");
+
+    write(&root.join(".napl/policy.json"), r#"{"v":1,"mode":"auto"}"#);
+    assert_eq!(decide_policy(&root, "ann")["decisions"][0]["satisfied"], json!(false));
+    refused();
+    assert_eq!(decide_policy(&root, "cy")["decisions"][0]["satisfied"], json!(false), "cy is no approver");
+    refused();
+    assert_eq!(decide_policy(&root, "bo")["decisions"][0]["satisfied"], json!(true));
+    assert_eq!(piped(&root, &["precommit"], staged).0, 0);
+
+    std::fs::remove_file(root.join(".napl/policy.json")).unwrap();
+    refused();
+    write(&root.join("base-policy.json"), pair);
+    let (code, body) = run(&root, &["spec-sync", "--base-policy", "base-policy.json"]);
+    assert_eq!((code, body["findings"][0]["code"].as_str()), (1, Some("policy-changed-undecided")));
+    decide_policy(&root, "ann");
+    assert_eq!(piped(&root, &["precommit"], staged).0, 0);
+    assert_eq!(run(&root, &["spec-sync", "--base-policy", "base-policy.json"]).0, 1, "the base asks for two");
+
     write(&root.join(".napl/policy.json"), r#"{"v":1,"ci":{"pendingProposals":"fail"}}"#);
-    let (code, body) = piped(&root, &["precommit"], ".napl/policy.json\n");
+    let (code, body) = piped(&root, &["precommit"], staged);
     assert_eq!((code, body["outcome"].as_str()), (36, Some("policy-invalid")));
+}
+
+#[test]
+fn the_commit_gate_names_undispositioned_prompts_unless_the_policy_turns_it_off() {
+    let event = napl::event_store::links::PromptEvent {
+        id: "01J0".to_string(),
+        harness: "claude-code".to_string(),
+        session: "s".to_string(),
+        turn: None,
+        parent: None,
+        prompt: "text that stays local".to_string(),
+        at: "2026-01-01T00:00:00Z".to_string(),
+        edited_paths: Vec::new(),
+    };
+    let gated = parse_policy(br#"{"v":1}"#).unwrap();
+    let body = undispositioned_refusal(&gated, std::slice::from_ref(&event)).unwrap();
+    assert_eq!(body["outcome"], "prompts-undispositioned");
+    assert_eq!(body["promptEventIds"], json!(["01J0"]));
+    assert!(!body.to_string().contains("stays local"));
+    assert!(undispositioned_refusal(&gated, &[]).is_none());
+    let off = parse_policy(br#"{"v":1,"commitGate":"off"}"#).unwrap();
+    assert!(undispositioned_refusal(&off, &[event]).is_none());
+}
+
+#[test]
+fn the_git_index_is_read_in_the_prefix_compressed_and_the_padded_layout() {
+    let entry = |bytes: &mut Vec<u8>, length: usize| {
+        bytes.extend([0u8; 60]);
+        bytes.extend(u16::try_from(length).unwrap().to_be_bytes());
+    };
+    let mut padded = b"DIRC\0\0\0\x02\0\0\0\x02".to_vec();
+    for path in ["a/one", "a/other"] {
+        let start = padded.len();
+        entry(&mut padded, path.len());
+        padded.extend(path.as_bytes());
+        padded.resize(start + ((62 + path.len()) / 8 + 1) * 8, 0);
+    }
+    let mut packed = b"DIRC\0\0\0\x04\0\0\0\x02".to_vec();
+    entry(&mut packed, 5);
+    packed.extend(b"\0a/one\0");
+    entry(&mut packed, 7);
+    packed.extend(b"\x02ther\0");
+    let wanted = ["a/one", "a/other"].map(str::to_string).into();
+    assert_eq!(parse_index(&padded), Some(wanted));
+    assert_eq!(parse_index(&packed), parse_index(&padded));
+    assert_eq!(parse_index(b"DIRC\0\0\0\x09\0\0\0\0"), None);
 }
 
 #[test]
 fn review_refuses_without_a_terminal_and_writes_nothing() {
     let (_dir, root) = workspace("review-no-terminal");
-    draft_proposal(&root, "p-open");
+    draft_proposal(&root, "Names keep their case.");
     write(&root.join(".napl/policy.json"), BASE_POLICY);
     for input in ["", "y\n", "y\ny\ny\ny\n", "yes\napprove\n"] {
         let (code, body) = piped(&root, &["review"], input);
@@ -569,96 +655,14 @@ fn review_refuses_without_a_terminal_and_writes_nothing() {
         .status()
         .unwrap();
     assert_eq!(status.code(), Some(37));
-    assert!(!root.join(DECISION_DIR).exists());
-}
-
-#[cfg(target_os = "linux")]
-mod terminal {
-    use std::io::{Read, Write as _};
-    use std::os::fd::{FromRawFd, OwnedFd};
-    use std::os::unix::process::CommandExt;
-    use std::path::Path;
-    use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
-
-    pub struct Finished {
-        pub code: Option<i32>,
-        pub output: String,
-    }
-
-    fn open_pair() -> (OwnedFd, OwnedFd) {
-        unsafe {
-            let master = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY);
-            assert!(master >= 0);
-            assert_eq!(libc::grantpt(master), 0);
-            assert_eq!(libc::unlockpt(master), 0);
-            let mut name = [0; 128];
-            assert_eq!(libc::ptsname_r(master, name.as_mut_ptr(), name.len()), 0);
-            let slave = libc::open(name.as_ptr(), libc::O_RDWR | libc::O_NOCTTY);
-            assert!(slave >= 0);
-            assert_eq!(libc::fcntl(master, libc::F_SETFL, libc::O_NONBLOCK), 0);
-            (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave))
-        }
-    }
-
-    pub fn run(binary: &str, args: &[&str], cwd: &Path, envs: &[(&str, &str)], input: &str) -> Finished {
-        let (master, slave) = open_pair();
-        let slave = std::fs::File::from(slave);
-        let mut command = Command::new(binary);
-        command
-            .args(args)
-            .current_dir(cwd)
-            .env_clear()
-            .envs(envs.iter().copied())
-            .stdin(Stdio::from(slave.try_clone().unwrap()))
-            .stdout(Stdio::from(slave.try_clone().unwrap()))
-            .stderr(Stdio::from(slave));
-        unsafe {
-            command.pre_exec(|| {
-                if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        let mut child = command.spawn().unwrap();
-        drop(command);
-        let mut master = std::fs::File::from(master);
-        master.write_all(input.as_bytes()).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let mut collected: Vec<u8> = Vec::new();
-        let mut chunk = [0u8; 4096];
-        let status = loop {
-            while let Ok(read) = master.read(&mut chunk) {
-                if read == 0 {
-                    break;
-                }
-                collected.extend_from_slice(&chunk[..read]);
-            }
-            if let Some(status) = child.try_wait().unwrap() {
-                break status;
-            }
-            assert!(Instant::now() < deadline, "the child did not exit");
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        while let Ok(read) = master.read(&mut chunk) {
-            if read == 0 {
-                break;
-            }
-            collected.extend_from_slice(&chunk[..read]);
-        }
-        Finished {
-            code: status.code(),
-            output: String::from_utf8_lossy(&collected).into_owned(),
-        }
-    }
+    assert!(store_is_untouched(&root));
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn review_refuses_at_a_pseudo_terminal_for_every_harness_marker_set() {
     let (_dir, root) = workspace("review-markers");
-    draft_proposal(&root, "p-open");
+    draft_proposal(&root, "Names keep their case.");
     write(&root.join(".napl/policy.json"), BASE_POLICY);
     let harnesses: [(&str, &[(&str, &str)]); 5] = [
         ("claude-code", &[("CLAUDECODE", "1"), ("CLAUDE_CODE_ENTRYPOINT", "cli")]),
@@ -672,7 +676,7 @@ fn review_refuses_at_a_pseudo_terminal_for_every_harness_marker_set() {
         assert_eq!(finished.code, Some(37), "{name}: {}", finished.output);
         assert!(finished.output.contains(r#""reason":"harness-markers""#), "{name}: {}", finished.output);
     }
-    assert!(!root.join(DECISION_DIR).exists());
+    assert!(store_is_untouched(&root));
 }
 
 #[cfg(target_os = "linux")]
@@ -682,4 +686,64 @@ fn review_sees_a_terminal_where_a_pseudo_terminal_is_the_controlling_one() {
     let finished = terminal::run(&sut(), &["review"], &root, &[("CLAUDECODE", "1")], "");
     assert_eq!(finished.code, Some(37), "{}", finished.output);
     assert!(!finished.output.contains("no-controlling-terminal"), "{}", finished.output);
+}
+
+fn git(root: &Path, args: &[&str]) -> String {
+    let output = Command::new("git").args(args).current_dir(root).output().unwrap();
+    assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn precommit_refuses_a_commit_whose_store_objects_are_not_staged_and_postcommit_reports_the_bypass() {
+    let (_dir, root) = workspace("review-closure");
+    git(&root, &["init", "-q"]);
+    let id = draft_proposal(&root, "Names keep their case.");
+    assert_eq!(run(&root, &["proposal", "share", &id]).0, 0);
+    git(&root, &["add", ".napl/store/proposals"]);
+    let staged = git(&root, &["diff", "--cached", "--name-only"]);
+    let (code, body) = piped(&root, &["precommit"], &staged);
+    assert_eq!((code, body["outcome"].as_str()), (1, Some("store-objects-unstaged")), "{body}");
+    assert!(body["missing"][0].as_str().unwrap().starts_with(".napl/store/objects/"), "{body}");
+    let (code, body) = piped(&root, &["postcommit"], &staged);
+    assert_eq!((code, body["outcome"].as_str()), (0, Some("gate-bypassed")), "{body}");
+    assert_eq!(body["gate"], "store-objects-unstaged");
+    git(&root, &["add", ".napl/store"]);
+    let staged = git(&root, &["diff", "--cached", "--name-only"]);
+    let (code, body) = piped(&root, &["precommit"], &staged);
+    assert_eq!((code, body["outcome"].as_str()), (0, Some("success")), "{body}");
+    assert_eq!(piped(&root, &["postcommit"], &staged).1["outcome"], "success");
+}
+
+#[test]
+fn the_principal_is_the_configured_id_then_the_git_identity_then_unresolved() {
+    let (dir, root) = workspace("review-principal");
+    let home = dir.root.join("home");
+    write(&root.join(".git/HEAD"), "ref: refs/heads/main\n");
+    let spelled = |args: &[&str]| {
+        let output = Command::new(sut())
+            .args(args)
+            .current_dir(&root)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join("xdg"))
+            .output()
+            .unwrap();
+        let body: Value = serde_json::from_slice(&output.stdout).unwrap();
+        (
+            body["principal"].as_str().unwrap_or_default().to_string(),
+            body["source"].as_str().unwrap_or_default().to_string(),
+        )
+    };
+    let owned = |id: &str, source: &str| (id.to_string(), source.to_string());
+    let shown = || spelled(&["config", "principal"]);
+    write(&home.join(".gitconfig"), "[user]\n\tname = Ann ; the author\n\temail = \"ann@example.org\"\n");
+    assert_eq!(shown(), owned("ann@example.org", "git-config"));
+    let conditional = format!("[includeIf \"gitdir:{}/\"]\n\tpath = work.inc\n", display(&dir.root));
+    write(&home.join(".gitconfig"), &format!("[user]\n\temail = ann@example.org\n{conditional}"));
+    write(&home.join("work.inc"), "[user] email = ann@work.example\n");
+    assert_eq!(shown(), owned("ann@work.example", "git-config"));
+    write(&root.join(".git/config"), "[includeIf \"onbranch:main\"]\n\tpath = x\n");
+    assert_eq!(shown(), owned("unresolved", "unresolved"));
+    assert_eq!(spelled(&["config", "principal", "ann"]), owned("ann", "config"));
+    assert_eq!(shown(), owned("ann", "config"));
 }

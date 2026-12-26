@@ -37,19 +37,24 @@ pub fn enclosing_repository(start: &Path) -> Option<PathBuf> {
 /// checkout answer the legacy question identically, which is the only reason
 /// this walks the indirections at all.
 pub fn common_git_dir(start: &Path) -> Option<PathBuf> {
-    let repository = enclosing_repository(start)?;
-    let entry = repository.join(".git");
-    let git_dir = if entry.is_dir() {
-        entry
-    } else {
-        let text = std::fs::read_to_string(&entry).ok()?;
-        let target = text.strip_prefix("gitdir:")?.trim();
-        resolve(&repository, Path::new(target))
-    };
+    let git_dir = git_dir(start)?;
     match std::fs::read_to_string(git_dir.join("commondir")) {
         Ok(text) => Some(resolve(&git_dir, Path::new(text.trim()))),
         Err(_) => Some(git_dir),
     }
+}
+
+/// The directory git keeps this checkout's own state in, its index included:
+/// `.git` itself, or the directory a linked worktree's `.git` file names.
+pub fn git_dir(start: &Path) -> Option<PathBuf> {
+    let repository = enclosing_repository(start)?;
+    let entry = repository.join(".git");
+    if entry.is_dir() {
+        return Some(entry);
+    }
+    let text = std::fs::read_to_string(&entry).ok()?;
+    let target = text.strip_prefix("gitdir:")?.trim();
+    Some(resolve(&repository, Path::new(target)))
 }
 
 /// A path git wrote, made absolute against the directory it was written in.
