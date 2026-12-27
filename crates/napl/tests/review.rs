@@ -109,12 +109,12 @@ fn piped(root: &Path, args: &[&str], input: &str) -> (i32, Value) {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    let written = child.stdin.take().unwrap().write_all(input.as_bytes());
+    let refused_unread = |err: &std::io::Error| err.kind() == std::io::ErrorKind::BrokenPipe;
+    assert!(
+        written.as_ref().err().is_none_or(refused_unread),
+        "{written:?}"
+    );
     let output = child.wait_with_output().unwrap();
     (
         output.status.code().unwrap(),
