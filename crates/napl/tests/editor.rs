@@ -457,7 +457,7 @@ fn an_approval_under_a_harness_ancestor_is_refused_and_nothing_lands() {
     );
     untouched(&ws, &id);
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         let harness = scratch.root.join("claude");
         std::os::unix::fs::symlink("/bin/sh", &harness).unwrap();

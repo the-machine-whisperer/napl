@@ -598,6 +598,15 @@ fn the_binaries_spawn_no_process_and_name_no_provider() {
                 path.display()
             );
         }
+        let procargs_by_contract = file == "darwin_sys.rs"
+            && path.parent().and_then(|dir| dir.file_name())
+                == Some(std::ffi::OsStr::new("review"));
+        assert_eq!(
+            text.contains("KERN_PROCARGS2"),
+            procargs_by_contract,
+            "{}: only the macOS presence probe reads process arguments and environments through sysctl",
+            path.display()
+        );
         let reads = text.matches("std::env::var").count();
         if file == "capture.rs" {
             assert_eq!(
