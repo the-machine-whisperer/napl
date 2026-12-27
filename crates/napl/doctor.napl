@@ -54,6 +54,15 @@ fix.
   not name napl is a note, since the hooks are optional. With a manager or
   `core.hooksPath`, the check passes exactly when `napl init --git-hooks`
   would not report `incomplete`.
+- `ci`: a note when the repository has a forge remote and no workflow runs
+  spec sync, since nothing then checks the spec of a pull request. A remote
+  is a forge when its URL has a scheme other than `file` or is of the
+  `host:path` form, and a path is not one. The workflows are the files under
+  `.github/workflows`, `.gitea/workflows` and `.forgejo/workflows`, and
+  `.gitlab-ci.yml`, `.circleci/config.yml`, `azure-pipelines.yml` and
+  `bitbucket-pipelines.yml`, of the repository root. One runs spec sync when
+  a line that is not a comment names `spec-sync` beside `napl`, or as the
+  action's `mode`. It never fails, and it names no remote URL.
 - `store`: `fsck`.
 - `events`: the event store has a data directory that exists or can be
   made, can be read and written, and its capture gaps are counted by

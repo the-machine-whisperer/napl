@@ -7,13 +7,15 @@ mod common;
 #[path = "common/repo.rs"]
 mod repo;
 
-use common::{read, scratch, write, Scratch};
+use common::{capture_prompt, napl_json, read, scratch, write, Scratch};
+use napl::review::conduct;
 use repo::{
     approve, ci, commit_all, git, land, pr_diff, propose, run, spec_head, workspace, NAPL, PRICING,
     PROMPT,
 };
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
 
 fn repository(label: &str) -> (Scratch, PathBuf, String) {
     let dir = scratch(label);
@@ -66,6 +68,7 @@ fn an_approved_branch_has_its_intent_reported_and_passes_spec_sync() {
     assert_eq!(
         keys,
         [
+            "outsideCovers",
             "pendingProposals",
             "policyChanged",
             "promptRefs",
@@ -369,4 +372,224 @@ fn a_head_conflict_resolved_by_keeping_ours_fails_and_the_repair_passes() {
     assert_eq!(git(&root, &["merge-base", "main", "HEAD"]), main_tip);
     let (code, body) = ci(&root, &args, "");
     assert_eq!(code, 0, "{body}");
+}
+
+const REFUNDS: &str = "app/refunds.py";
+
+const REFUNDS_SPEC: &str = "---\nmodule: refunds\nkind: anchored\ncovers: [\"app/**\"]\n---\n# Refunds\n\n## Rules {#rules}\n\nA refund above the order total is refused.\n\nA refund lowers the balance.\n\nA receipt names the order.\n";
+
+const REFUNDS_CODE: &str = "\"\"\"Refund rules.\"\"\"\n\nLIMIT = 50\n\n\ndef refund(order, amount):\n    if amount > order.total:\n        raise ValueError(\"too much\")\n    order.balance -= amount\n    return order\n\n\ndef receipt(order):\n    return f\"refunded {order.id}\"\n";
+
+fn proposed(ws: &Path, arguments: Value) -> String {
+    let mut call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "napl_propose"}});
+    let mut given = arguments;
+    given["promptEventIds"] = json!([capture_prompt(ws, "change the refunds")]);
+    call["params"]["arguments"] = given;
+    let mut session = napl::mcp::Session::new(Some(ws.to_path_buf()));
+    let reply = napl::mcp::handle_line(&mut session, &call.to_string()).unwrap();
+    reply["result"]["structuredContent"]["proposalId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{reply}"))
+        .to_string()
+}
+
+fn refunds_repository(label: &str) -> (Scratch, PathBuf, String, String) {
+    let (dir, root, _) = repository(label);
+    write(&root.join(REFUNDS), REFUNDS_CODE);
+    write(&root.join("requirements/refunds.napl"), REFUNDS_SPEC);
+    let claims = dir.root.join("claims.json");
+    write(
+        &claims,
+        &json!([
+            {"sentence": {"promptLines": [10, 10]}, "path": REFUNDS, "lines": [7, 8]},
+            {"sentence": {"promptLines": [12, 12]}, "path": REFUNDS, "lines": [9, 9]},
+            {"sentence": {"promptLines": [14, 14]}, "path": REFUNDS, "lines": [13, 14]},
+        ])
+        .to_string(),
+    );
+    let claims = claims.to_str().unwrap();
+    napl_json(
+        &root,
+        &["add", "--module", "refunds", "--attribution", claims],
+    );
+    napl_json(&root, &["commit"]);
+    let base = spec_head(&root);
+    let base_commit = commit_all(&root, "refunds");
+    (dir, root, base, base_commit)
+}
+
+fn pending_states(body: &Value) -> Vec<(&str, &str)> {
+    body["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["code"] == "pending-proposals")
+        .map(|finding| {
+            (
+                finding["state"].as_str().unwrap(),
+                finding["level"].as_str().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_pull_request_names_the_proposals_behind_its_hunks_and_keeps_unexplained_code_apart() {
+    let (_dir, root, base, base_commit) = refunds_repository("ci-claims");
+    let refused =
+        napl_json(&root, &["status", "--module", "refunds"])["plan"]["sentences"][0]["id"].clone();
+    let code = REFUNDS_CODE
+        .replace("LIMIT = 50", "LIMIT = 80")
+        .replace("order.balance -= amount", "order.balance -= amount + 0")
+        .replace("refunded {order.id}", "paid back {order.id}");
+    write(&root.join(REFUNDS), &code);
+    write(&root.join("scripts/deploy.sh"), "true\n");
+    let unchanged = proposed(
+        &root,
+        json!({"disposition": "no-spec-change", "reason": "a new bound", "module": "refunds",
+            "attribution": [{"sentence": refused, "path": REFUNDS, "lines": [3, 3]}]}),
+    );
+    napl_json(&root, &["proposal", "share", &unchanged]);
+    commit_all(&root, "claims");
+    let spec_sync = ["spec-sync", "--base", &base, "--base-policy-absent"];
+    let (status, body) = ci(&root, &spec_sync, "");
+    assert_eq!(status, 0, "a claims-only proposal only warns: {body}");
+    assert_eq!(pending_states(&body), [("claims-only", "warn")], "{body}");
+
+    let amended = proposed(
+        &root,
+        json!({"disposition": "amended", "module": "refunds", "rationale": "keep a ledger",
+            "ops": [{"op": "add-sentence", "section": "rules", "text": "A refund is written to the ledger."}],
+            "attribution": [{"sentence": {"promptLines": [16, 16]}, "path": REFUNDS, "lines": [9, 9]}]}),
+    );
+    napl_json(&root, &["proposal", "share", &amended]);
+    commit_all(&root, "amendment");
+    let (status, body) = ci(&root, &spec_sync, "");
+    assert_eq!(status, 1, "{body}");
+    assert_eq!(
+        pending_states(&body),
+        [("proposed", "fail"), ("claims-only", "warn")],
+        "{body}"
+    );
+
+    let diff = pr_diff(&root, &base_commit);
+    let args = ["intent-diff", "--base", &base, "--hunks", "-"];
+    let (status, body) = ci(&root, &args, &diff);
+    assert_eq!(status, 0, "{body}");
+    assert_eq!(
+        body["uncoveredHunks"],
+        json!([
+            {"module": "refunds", "path": REFUNDS, "lines": [3, 3], "proposal": unchanged},
+            {"module": "refunds", "path": REFUNDS, "lines": [9, 9], "proposal": amended},
+            {"module": "refunds", "path": REFUNDS, "lines": [14, 14]},
+        ]),
+        "{body}"
+    );
+    assert_eq!(
+        body["outsideCovers"],
+        json!(["scripts/deploy.sh"]),
+        "{body}"
+    );
+
+    let mut markdown = vec!["ci"];
+    markdown.extend_from_slice(&args);
+    markdown.push("--markdown");
+    let comment = String::from_utf8(run(&root, NAPL, &markdown, &[], &diff).stdout).unwrap();
+    for section in [
+        "### Unexplained code\n- `app/refunds.py` line 14 (module `refunds`)\n".to_string(),
+        format!("### Code said to change no requirement\n- `app/refunds.py` line 3 (module `refunds`, proposal `{unchanged}`): `A refund above the order total is refused.`\n"),
+        format!("### Code a waiting proposal claims\n- `app/refunds.py` line 9 (module `refunds`, proposal `{amended}`)\n"),
+        "### Code outside every `covers`\n- `scripts/deploy.sh`\n".to_string(),
+    ] {
+        assert!(comment.contains(&section), "{section}{comment}");
+    }
+}
+
+#[test]
+fn a_new_module_blocks_a_pull_request_unless_the_base_has_no_store() {
+    let (_dir, root, base) = repository("ci-new-module");
+    write(
+        &root.join("crates/gifts/gifts.napl"),
+        "---\nmodule: gifts\nkind: spec\n---\n# Gifts\n\nGifts are wrapped.\n",
+    );
+    commit_all(&root, "gifts");
+    let new = |body: &Value| -> Vec<String> {
+        codes(body)
+            .into_iter()
+            .filter(|(code, _)| *code == "spec-new")
+            .map(|(_, level)| level.to_string())
+            .collect()
+    };
+    let adopting = ["spec-sync", "--base-absent", "--base-policy-absent"];
+    let (status, body) = ci(&root, &adopting, "");
+    assert_eq!(
+        (status, new(&body)),
+        (0, vec!["warn".to_string()]),
+        "{body}"
+    );
+    let adopted = ["spec-sync", "--base", &base, "--base-policy-absent"];
+    let (status, body) = ci(&root, &adopted, "");
+    assert_eq!(
+        (status, new(&body)),
+        (1, vec!["fail".to_string()]),
+        "{body}"
+    );
+
+    let id = proposed(
+        &root,
+        json!({"disposition": "amended", "module": "gifts", "rationale": "wrap gifts", "fromWorkingTree": true}),
+    );
+    napl_json(&root, &["proposal", "share", &id]);
+    commit_all(&root, "shared");
+    let (status, body) = ci(&root, &adopted, "");
+    assert_eq!(new(&body), ["warn"], "{body}");
+    assert_eq!(status, 1, "the waiting proposal still blocks: {body}");
+
+    let reviewed = conduct(&root, "me", &mut Cursor::new("y\n"), &mut Vec::new()).unwrap();
+    assert!(reviewed["decisions"][0]["landed"].is_string(), "{reviewed}");
+    commit_all(&root, "approved");
+    let (status, body) = ci(&root, &adopted, "");
+    assert_eq!((status, new(&body)), (0, Vec::new()), "{body}");
+}
+
+#[test]
+fn doctor_notes_a_forge_remote_whose_workflows_never_run_spec_sync() {
+    let (_dir, root, _) = repository("ci-doctor");
+    let checked = || -> (String, String) {
+        let output = run(&root, NAPL, &["doctor", "--json"], &[], "");
+        let body: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let check = body["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["id"] == "ci")
+            .unwrap()
+            .clone();
+        (
+            check["status"].as_str().unwrap().to_string(),
+            check["detail"].as_str().unwrap().to_string(),
+        )
+    };
+    git(&root, &["remote", "add", "origin", "/srv/git/pricing.git"]);
+    assert_eq!(checked().0, "pass", "a path is not a forge");
+    git(
+        &root,
+        &["remote", "set-url", "origin", "git@github.com:o/r.git"],
+    );
+    assert_eq!(checked().0, "note");
+    let workflow = root.join(".github/workflows/napl.yml");
+    write(
+        &workflow,
+        "jobs:\n  spec-sync:\n    name: napl spec sync\n    # run: napl ci spec-sync\n",
+    );
+    assert_eq!(checked().0, "note", "a job name runs nothing");
+    for step in [
+        "          mode: spec-sync\n",
+        "      - run: napl ci spec-sync --base-absent\n",
+    ] {
+        write(&workflow, &format!("jobs:\n  check:\n    steps:\n{step}"));
+        let (status, detail) = checked();
+        assert_eq!(status, "pass", "{detail}");
+        assert!(detail.contains(".github/workflows/napl.yml"), "{detail}");
+    }
 }

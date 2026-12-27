@@ -72,7 +72,7 @@ pub fn module_of(path: &str, text: &str) -> Option<String> {
     parse_source(path, text).ok().map(|parsed| parsed.module)
 }
 
-fn settled(text: &str) -> String {
+pub fn settled(text: &str) -> String {
     let mut out = String::new();
     let mut gap = false;
     for line in normalize_body(text).lines() {

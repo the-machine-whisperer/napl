@@ -4,6 +4,7 @@
     "sentencesChanged": [],
     "sentencesRemoved": [],
     "uncoveredHunks": [],
+    "outsideCovers": [],
     "promptRefs": [],
     "undispositioned": null,
     "pendingProposals": [],

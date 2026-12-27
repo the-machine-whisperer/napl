@@ -165,7 +165,7 @@ fn a_new_module_is_reported_and_a_proposal_or_landing_explains_an_edit() {
     assert!(ok, "a module never recorded does not block: {log}");
     assert!(log.contains(r#""code":"spec-new""#), "{log}");
     let (code, findings) = spec_sync(&ws, &base);
-    assert_eq!(code, 0, "{findings:?}");
+    assert_eq!(code, 1, "a new spec blocks the pull request: {findings:?}");
     assert_eq!(flagged(&findings, "spec-new"), ["gifts"]);
 
     let id = propose(&ws, "shipping", "Gift wrap is free.");
