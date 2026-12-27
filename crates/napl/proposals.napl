@@ -132,12 +132,28 @@ Claims are written against the files as they stood at drafting, so a
 landing first moves each to the file as it stands: a file whose hash is
 unchanged keeps its lines, and a changed or renamed one is followed through
 the line fingerprints by the transport rule `reanchor` implements. A
-proposal with no local fingerprints, shared from another machine, lands only
-where every file it names lines of still hashes as `claimFiles` says. A
-claim that cannot be moved, or that the landing refuses, returns the
-proposal to `proposed` with a refusal that names it: the approval's ref is
-removed, the reason is the proposal's `reason`, and nothing lands on other
-lines. It is never left `approved-unrealized`.
+proposal with no local fingerprints, shared from another machine, keeps a
+claim on a whole file that is still there, and a claim on lines only where
+the file still hashes as `claimFiles` says.
+
+An approved sentence lands even when the code it claimed was rewritten. A
+claim whose lines were rewritten follows the newer proposals of its module,
+those open or landed whose latest prompt event is later than its own. The
+rewritten lines are the run of changed lines that replaced the claimed ones,
+and a newer claim counts when, moved to the file as it stands, it reaches
+the place in that run where the claimed lines stood. The claim takes the
+part of a counting claim that lies inside the run, when every counting claim
+gives the same part. Otherwise, and always for a file that is gone, for
+lines removed with nothing in their place and for a proposal with no local
+fingerprints, the claim is dropped and the landing's payload lists it under
+`unclaimed`, each `{sentence, path, lines}` with the lines as drafted. The
+member is absent when no claim was dropped.
+
+A malformed claim, one on a path the covers do not reach or on lines that are
+no range of the file it was read from, and a claim the landing refuses,
+return the proposal to `proposed` with a refusal that names it: the
+approval's ref is removed, the reason is the proposal's `reason`, and
+nothing lands. It is never left `approved-unrealized`.
 
 Every approval and every commit, of any kind, then refreshes the AGENTS.md
 state block through `interop`. A refresh that fails leaves the landing as
@@ -155,15 +171,33 @@ expect: { landed: true, claims_on_moved_lines: true }
 :::
 
 ::: test
-name: a claim that no longer anchors returns the proposal to proposed and names it
+name: a claim whose lines were rewritten is dropped and listed while its sentence lands
 given: { module: anchored, claimed_file: rewritten, then: [approve] }
+expect: { state: landed, unclaimed_names: claim }
+:::
+
+::: test
+name: a rewritten claim follows the lines a newer proposal claims for the change
+given: { stacked: three_proposals, third: rewrites_and_claims_the_first_line, then: [approve] }
+expect: { landed: 3, first_claim_on: third_claim_lines, unclaimed: absent }
+:::
+
+::: test
+name: a rewritten claim no newer proposal claims is listed and every sentence lands
+given: { stacked: three_proposals, third: rewrites_the_first_line_and_claims_elsewhere, then: [approve] }
+expect: { landed: 3, unclaimed: [first_claim] }
+:::
+
+::: test
+name: a malformed claim returns the proposal to proposed and names it
+given: { module: anchored, claim_lines: past_the_end_of_the_file, then: [approve] }
 expect: { state: proposed, reason_names: claim, prompt_unchanged: true, ref_removed: true }
 :::
 
 ::: test
-name: a shared claim lands elsewhere only on the bytes it was read from
+name: a shared claim is kept elsewhere only on the bytes it was read from
 given: { shared: anchored_proposal, teammate_file: [unchanged, edited] }
-expect: { unchanged: landed, edited: refused }
+expect: { unchanged: claimed, edited: unclaimed }
 :::
 
 ::: test

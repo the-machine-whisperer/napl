@@ -136,7 +136,8 @@ subject, outcome and whether the policy is now satisfied), the skipped
 subjects and the policy read. An entry whose approval satisfied the policy
 also carries `realized`, the prompt path that now holds the prose,
 `landed`, the transition of an anchored or spec module, `superseded`, or
-`unrealized` with the reason nothing was written.
+`unrealized` with the reason nothing was written. A landed entry that could
+not make every claim lists them as `unclaimed`.
 
 An item is satisfied when at least `review.minApprovals` distinct
 principals hold an `approved` decision on it with a surface other than
