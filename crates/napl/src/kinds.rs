@@ -51,6 +51,9 @@ use crate::workspace::{
 
 mod unexplained;
 
+use unexplained::Marks;
+pub use unexplained::{reaches, Gap};
+
 /// What a module's prompt is to its code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ModuleKind {
@@ -370,6 +373,9 @@ pub struct Recorded {
     pub coverage: BTreeMap<String, (String, String)>,
     /// The lines of each covered file the landing left unexplained, by path.
     pub unexplained: BTreeMap<String, Vec<(u32, u32)>>,
+    /// The lines the landing left removed and unexplained, by path: the
+    /// surviving line before each gap, or 1, and how many are gone.
+    pub deleted: BTreeMap<String, Vec<Gap>>,
     /// Each satisfied section and the hash it had at the landing, null when it
     /// did not resolve then.
     pub satisfies: BTreeMap<String, Option<String>>,
@@ -411,10 +417,14 @@ pub fn recorded(
     }
     let mut coverage: BTreeMap<String, (String, String)> = BTreeMap::new();
     let mut marked: BTreeMap<String, Vec<(u32, u32)>> = BTreeMap::new();
+    let mut deleted: BTreeMap<String, Vec<Gap>> = BTreeMap::new();
     for (path, entry) in body["coverage"].as_object().cloned().unwrap_or_default() {
         let marks = unexplained::read(&entry).ok_or_else(|| damaged("coverage"))?;
-        if !marks.is_empty() {
-            marked.insert(path.clone(), marks);
+        if !marks.lines.is_empty() {
+            marked.insert(path.clone(), marks.lines);
+        }
+        if !marks.gone.is_empty() {
+            deleted.insert(path.clone(), marks.gone);
         }
         coverage.insert(
             path,
@@ -430,6 +440,7 @@ pub fn recorded(
         claims,
         coverage,
         unexplained: marked,
+        deleted,
         satisfies: body["satisfies"]
             .as_object()
             .cloned()
@@ -473,6 +484,9 @@ pub struct Observed {
     /// landings recorded where they stand now, and every change since. `None`
     /// stands for a whole file no landing recorded.
     pub unexplained: BTreeMap<String, Vec<Option<(u32, u32)>>>,
+    /// The covered lines removed since a claim last explained them, by path: the
+    /// surviving line before each gap, or 1, and how many are gone.
+    pub deleted: BTreeMap<String, Vec<Gap>>,
 }
 
 impl Observed {
@@ -486,6 +500,7 @@ impl Observed {
 
 /// Follow a module's claims from its last landing to a prompt text and the files
 /// on disk. Nothing is written, so a reader and a landing see the same answer.
+/// The answer follows from the arguments: the store's own head is never asked.
 pub fn observe(
     store: &Store,
     path: &str,
@@ -535,12 +550,13 @@ pub fn observe(
     for (at, place) in standing.into_iter().zip(followed.placed) {
         claims[at].place = place;
     }
-    let unexplained = unexplained::observed(store, recorded, current, &claims, &followed.moved)?;
+    let found = unexplained::observed(store, recorded, current, &claims, &followed.moved)?;
     Ok(Observed {
         statements: working,
         claims,
         moved: followed.moved,
-        unexplained,
+        unexplained: found.unexplained,
+        deleted: found.deleted,
     })
 }
 
@@ -793,6 +809,14 @@ fn pending_bytes(kind: ObjectKind, payload: Vec<u8>) -> PendingObject {
     }
 }
 
+/// Which recorded claims a landing carries over: those of the sentences the
+/// supplied claims do not name, or every one that still stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Carry {
+    Unnamed,
+    Every,
+}
+
 /// Derive everything a landing publishes: the claims that carry over, the claims
 /// supplied, one line map per covered file whose content is new, and the state
 /// and transition naming them.
@@ -803,6 +827,7 @@ fn prepare(
     parsed: &SourceModule,
     text: &str,
     supplied: &[Value],
+    carry: Carry,
 ) -> Result<Prepared> {
     let module = parsed.module.as_str();
     let kind = parsed.kind;
@@ -854,7 +879,10 @@ fn prepare(
         Some(base) => adopted_files(workspace, store, base, module, &current)?,
         None => BTreeSet::new(),
     };
-    let restated: BTreeSet<usize> = claims.iter().map(|(statement, _, _)| *statement).collect();
+    let restated: BTreeSet<usize> = match carry {
+        Carry::Unnamed => claims.iter().map(|(statement, _, _)| *statement).collect(),
+        Carry::Every => BTreeSet::new(),
+    };
     let mut lost: Vec<Value> = Vec::new();
     for claim in observed.iter().flat_map(|observed| &observed.claims) {
         match (claim.statement, &claim.place) {
@@ -896,23 +924,32 @@ fn prepare(
             object::payload(&map, &object::file_hash(bytes)),
         );
         let whole = (1, map.len() as u32);
-        let marks: Vec<(u32, u32)> = observed
-            .iter()
-            .filter(|observed| {
-                let arrived = observed.moved.get(path) == Some(&Moved::New);
-                !map.is_empty() && !(arrived && adopted.contains(path))
-            })
-            .filter_map(|observed| observed.unexplained.get(path))
+        let changed = observed.as_ref().filter(|observed| {
+            let arrived = observed.moved.get(path) == Some(&Moved::New);
+            !(arrived && adopted.contains(path))
+        });
+        let lines: Vec<(u32, u32)> = changed
+            .and_then(|observed| observed.unexplained.get(path))
+            .into_iter()
             .flatten()
             .map(|lines| lines.unwrap_or(whole))
+            .filter(|(first, last)| first <= last)
             .collect();
+        let gone = changed
+            .and_then(|observed| observed.deleted.get(path))
+            .map(Vec::as_slice)
+            .unwrap_or_default();
         let claimed: Vec<Option<(u32, u32)>> = supplied
             .iter()
             .filter(|(claimed, _)| claimed == path)
             .map(|(_, lines)| *lines)
             .collect();
         let mut entry = json!({"fileHash": file_hash_hex(bytes), "lineMap": line_map.name});
-        unexplained::write(&mut entry, &unexplained::without(&marks, &claimed));
+        let marks = Marks {
+            lines: unexplained::without(&lines, &claimed),
+            gone: unexplained::still_gone(gone, &claimed),
+        };
+        unexplained::write(&mut entry, &marks);
         coverage.insert(path.clone(), entry);
         objects.push(line_map);
     }
@@ -1398,6 +1435,30 @@ pub fn land(
     prompt_text: &str,
     claims: &[Value],
 ) -> Result<Landing> {
+    land_carrying(workspace, module, prompt_text, claims, Carry::Unnamed)
+}
+
+/// Land as `land` does and keep every claim that still stands, those of the
+/// sentences `claims` name included.
+///
+/// Only `claims` explain a changed line: one that an older claim holds stays
+/// unexplained while that claim stays whole.
+pub fn land_adding(
+    workspace: &Path,
+    module: &str,
+    prompt_text: &str,
+    claims: &[Value],
+) -> Result<Landing> {
+    land_carrying(workspace, module, prompt_text, claims, Carry::Every)
+}
+
+fn land_carrying(
+    workspace: &Path,
+    module: &str,
+    prompt_text: &str,
+    claims: &[Value],
+    carry: Carry,
+) -> Result<Landing> {
     let sources = discover_sources(workspace)?;
     let known = sources
         .iter()
@@ -1427,7 +1488,15 @@ pub fn land(
     let store = disk::init(workspace)?;
     recover(&store)?;
     let publication = disk::hold_publication(&store)?;
-    let landing = prepare(workspace, &store, &sources, &parsed, prompt_text, claims)?;
+    let landing = prepare(
+        workspace,
+        &store,
+        &sources,
+        &parsed,
+        prompt_text,
+        claims,
+        carry,
+    )?;
     let landed = install(workspace, &store, &landing, true)?;
     drop(publication);
     crate::porcelain::repack_if_loose(&store)?;
@@ -1465,7 +1534,15 @@ pub fn stage(
         Some(path) => read_claims(path)?,
         None => Vec::new(),
     };
-    let landing = prepare(workspace, &store, &sources, prompt, &text, &claims)?;
+    let landing = prepare(
+        workspace,
+        &store,
+        &sources,
+        prompt,
+        &text,
+        &claims,
+        Carry::Unnamed,
+    )?;
     let unchanged = match &landing.base {
         Some(base) => restamped(&store, base, &landing.prompt_path)? == landing.state,
         None => false,
@@ -1901,6 +1978,7 @@ pub fn blame(workspace: &Path, store: &Store, path: &str) -> Result<Option<Value
     let mut modules: Vec<String> = Vec::new();
     let mut bytes: Vec<u8> = Vec::new();
     let mut unexplained: BTreeSet<Option<(u32, u32)>> = BTreeSet::new();
+    let mut deleted: BTreeSet<Gap> = BTreeSet::new();
     for source in discover_sources(workspace)? {
         if source.kind != ModuleKind::Anchored {
             continue;
@@ -1918,6 +1996,7 @@ pub fn blame(workspace: &Path, store: &Store, path: &str) -> Result<Option<Value
         let text = std::fs::read_to_string(&full).map_err(|e| disk::io(&full, &e))?;
         let observed = observe(store, &source.path, &text, &current, &recorded)?;
         unexplained.extend(observed.unexplained.get(path).into_iter().flatten());
+        deleted.extend(observed.deleted.get(path).into_iter().flatten());
         for (statement, place) in observed.live().filter(|(_, place)| place.path == path) {
             claims.push((
                 place.clone(),
@@ -1938,12 +2017,9 @@ pub fn blame(workspace: &Path, store: &Store, path: &str) -> Result<Option<Value
     claims.sort_by_key(|(place, _)| place.lines);
     let mut blamed =
         crate::blame::covered_json(path, &modules, &String::from_utf8_lossy(&bytes), &claims);
-    if !unexplained.is_empty() {
-        blamed["unexplained"] = unexplained
-            .into_iter()
-            .map(|lines| json!({"lines": lines_json(lines)}))
-            .collect::<Vec<Value>>()
-            .into();
+    if !unexplained.is_empty() || !deleted.is_empty() {
+        blamed["unexplained"] =
+            unexplained::rows(&Vec::from_iter(unexplained), &Vec::from_iter(deleted)).into();
     }
     Ok(Some(blamed))
 }

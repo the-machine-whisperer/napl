@@ -71,6 +71,20 @@ impl<'a> Basis<'a> {
     }
 }
 
+fn reached(lines: Lines, deleted: u32, claimed: Option<Lines>) -> bool {
+    if deleted > 0 {
+        kinds::reaches(claimed, lines.0)
+    } else {
+        claimed.is_none_or(|claimed| meet(claimed, lines))
+    }
+}
+
+impl Change {
+    pub fn is_reached(&self, claimed: Option<Lines>) -> bool {
+        reached(self.lines, self.deleted, claimed)
+    }
+}
+
 pub fn claims_only(proposal: &Proposal) -> bool {
     let list = |member: &str| proposal.draft[member].as_array().map(Vec::len);
     list("ops") == Some(0)
@@ -136,6 +150,7 @@ fn beside(one: Lines, other: Lines) -> bool {
 struct Replaced {
     was: Lines,
     now: Lines,
+    deleted: bool,
 }
 
 fn replaced(store: &Store, recorded: &Recorded, path: &str, bytes: &[u8]) -> Result<Vec<Replaced>> {
@@ -160,10 +175,19 @@ fn replaced(store: &Store, recorded: &Recorded, path: &str, bytes: &[u8]) -> Res
     Ok(Alignment::between(&landed.map, &now)
         .changes
         .iter()
-        .filter(|change| change.old_len > 0 && change.new_len > 0)
-        .map(|change| Replaced {
-            was: span(change.old, change.old_len),
-            now: span(change.new, change.new_len),
+        .filter(|change| change.old_len > 0)
+        .map(|change| {
+            let deleted = change.new_len == 0;
+            let line = (change.new as u32).max(1);
+            Replaced {
+                was: span(change.old, change.old_len),
+                now: if deleted {
+                    (line, line)
+                } else {
+                    span(change.new, change.new_len)
+                },
+                deleted,
+            }
         })
         .collect())
 }
@@ -172,6 +196,7 @@ fn sentences(
     observed: &Observed,
     path: &str,
     lines: Lines,
+    deleted: u32,
     replaced: &[Replaced],
 ) -> Vec<Statement> {
     let claiming = |reaches: &dyn Fn(&LiveClaim) -> bool| -> BTreeSet<usize> {
@@ -194,11 +219,12 @@ fn sentences(
             && claim.recorded.lines.is_some_and(|claimed| {
                 replaced
                     .iter()
+                    .filter(|run| run.deleted == (deleted > 0))
                     .any(|run| meet(run.was, claimed) && meet(run.now, lines))
             });
-        rewritten || stands(claim, &|held| meet(held, lines), true)
+        rewritten || stands(claim, &|held| reached(lines, deleted, Some(held)), true)
     });
-    if found.is_empty() {
+    if found.is_empty() && deleted == 0 {
         found = claiming(&|claim| stands(claim, &|held| beside(held, lines), false));
     }
     found
@@ -280,15 +306,37 @@ pub fn module_changes(basis: &Basis, module: &Module) -> Result<Option<Vec<Chang
     )?;
     let claims = open_claims(basis, module)?;
     let mut found = Vec::new();
-    for path in observed.unexplained.keys() {
+    let paths: BTreeSet<&String> = observed
+        .unexplained
+        .keys()
+        .chain(observed.deleted.keys())
+        .collect();
+    for path in paths {
         let Some(bytes) = module.files.get(path) else {
             continue;
         };
+        let before = found.len();
         let replaced = replaced(basis.store, &recorded, path, bytes)?;
         let runs = unexplained_runs(&observed, path, bytes);
         found.extend(changed(module, &claims, path, runs, |lines| {
-            sentences(&observed, path, lines, &replaced)
+            sentences(&observed, path, lines, 0, &replaced)
         }));
+        for (line, count) in observed.deleted.get(path).into_iter().flatten() {
+            let lines = (*line, *line);
+            let proposal = claims
+                .iter()
+                .find(|(_, claimed, held)| claimed == path && reached(lines, *count, *held))
+                .map(|(proposal, _, _)| proposal.clone());
+            found.push(Change {
+                module: module.source.module.clone(),
+                path: path.clone(),
+                lines,
+                deleted: *count,
+                sentences: sentences(&observed, path, lines, *count, &replaced),
+                proposal,
+            });
+        }
+        found[before..].sort_by_key(|change| (change.lines, change.deleted));
     }
     Ok(Some(found))
 }

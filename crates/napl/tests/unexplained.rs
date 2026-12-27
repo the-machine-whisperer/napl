@@ -1,10 +1,11 @@
 mod common;
 
-use std::io::Write as _;
+use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use common::{scratch, write, Scratch};
+use common::{capture_prompt, scratch, write, Scratch};
+use napl::review::conduct;
 use serde_json::{json, Value};
 
 const CODE: &str = "\"\"\"Refund rules.\"\"\"\n\nLIMIT = 50\n\n\ndef refund(order, amount):\n    if amount > order.total:\n        raise ValueError(\"too much\")\n    order.balance -= amount\n    return order\n\n\ndef receipt(order):\n    return f\"refunded {order.id}\"\n";
@@ -345,4 +346,232 @@ fn a_store_merge_joins_the_marks_of_both_branches() {
         json!([["app/mail.py", [2, 2]], ["app/refunds.py", [15, 16]]])
     );
     healthy(&third);
+}
+
+const CHECKED: &str = "    if amount > order.total:\n        raise ValueError(\"too much\")\n";
+const CLAIMED_BODY: [u32; 2] = [6, 10];
+
+fn claims(prompt_line: u32, lines: Value) -> Value {
+    json!([{"sentence": {"promptLines": [prompt_line, prompt_line]}, "path": "app/refunds.py", "lines": lines}])
+}
+
+fn removed(ws: &Path) -> Value {
+    changes(ws)
+        .iter()
+        .map(|finding| json!([finding["lines"], finding["deleted"]]))
+        .collect()
+}
+
+#[test]
+fn lines_removed_inside_a_claimed_range_are_a_change_in_drift_and_ci() {
+    let (_scratch, ws) = repository("deleted-ci");
+    land(&ws, &claims(8, json!(CLAIMED_BODY)));
+    code(&ws, &CODE.replace(CHECKED, ""));
+
+    let found = changes(&ws);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["lines"], json!([6, 6]));
+    assert_eq!(found[0]["deleted"], 2);
+    assert_eq!(
+        ok(&ws, &["blame", "app/refunds.py"])["unexplained"],
+        json!([{"lines": [6, 6], "deleted": 2}])
+    );
+
+    let diff = |hunk: &str| {
+        format!("diff --git a/app/refunds.py b/app/refunds.py\n--- a/app/refunds.py\n+++ b/app/refunds.py\n{hunk}")
+    };
+    let here = diff(
+        "@@ -7,2 +6,0 @@\n-    if amount > order.total:\n-        raise ValueError(\"too much\")\n",
+    );
+    let elsewhere = diff("@@ -11,1 +8,0 @@\n-\n");
+    let args = ["ci", "drift", "--base-policy-absent", "--hunks", "-"];
+    let uncovered = |diff: &str| -> Vec<Value> {
+        run(&ws, &args, diff).1["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["type"] == "uncovered-change")
+            .cloned()
+            .collect()
+    };
+    assert_eq!(uncovered(&here), found);
+    assert_eq!(uncovered(&elsewhere), Vec::<Value>::new());
+
+    ok(&ws, &["add", "--module", "refunds"]);
+    ok(&ws, &["commit"]);
+    assert_eq!(uncovered(&here), found);
+    assert_eq!(changes(&ws), found);
+    healthy(&ws);
+}
+
+#[test]
+fn a_removal_stays_through_landings_until_the_text_is_back_or_a_claim_reaches_it() {
+    let (_scratch, ws) = repository("deleted-marks");
+    land(&ws, &claims(8, json!(CLAIMED_BODY)));
+    let cut = CODE.replace(CHECKED, "");
+    code(&ws, &cut);
+    let before = changes(&ws);
+    say(&ws, "A refund is written down.");
+    land(&ws, &claims(14, json!([3, 3])));
+    assert_eq!(changes(&ws), before);
+    assert_eq!(
+        state(&ws)["coverage"]["app/refunds.py"]["unexplained"],
+        json!([{"lines": [6, 6], "deleted": 2}])
+    );
+
+    code(&ws, &format!("import os\n{cut}{EXTRA}"));
+    say(&ws, "A refund is audited.");
+    land(&ws, &claims(16, json!([1, 1])));
+    assert_eq!(removed(&ws), json!([[[7, 7], 2], [[14, 17], null]]));
+
+    code(&ws, &format!("import os\n{CODE}{EXTRA}"));
+    assert_eq!(removed(&ws), json!([[[16, 19], null]]));
+    code(&ws, &format!("import os\n{cut}"));
+    assert_eq!(removed(&ws), json!([[[7, 7], 2]]));
+
+    land(&ws, &claims(16, json!([10, 12])));
+    assert_eq!(removed(&ws), json!([[[7, 7], 2]]));
+    land(&ws, &claims(8, json!([8, 9])));
+    assert_eq!(removed(&ws), json!([]));
+    assert!(state(&ws)["coverage"]["app/refunds.py"]
+        .get("unexplained")
+        .is_none());
+    code(&ws, &format!("import os\n{CODE}"));
+    assert_eq!(removed(&ws), json!([[[8, 9], null]]));
+    healthy(&ws);
+}
+
+#[test]
+fn removed_blank_comment_first_and_last_lines_are_changes() {
+    let (_scratch, ws) = repository("deleted-edges");
+    code(&ws, &CODE.replace("\"\"\"Refund rules.\"\"\"\n", ""));
+    assert_eq!(removed(&ws), json!([[[1, 1], 1]]));
+    code(&ws, &CODE.replace("LIMIT = 50\n\n\n", "LIMIT = 50\n\n"));
+    assert_eq!(removed(&ws).as_array().unwrap().len(), 1);
+    code(&ws, "");
+    assert_eq!(removed(&ws), json!([[[1, 1], 14]]));
+    land(&ws, &json!([]));
+    assert_eq!(removed(&ws), json!([[[1, 1], 14]]));
+    land(&ws, &claims(8, json!("file")));
+    assert_eq!(removed(&ws), json!([]));
+}
+
+#[test]
+fn a_removal_stays_with_a_file_renamed_in_the_same_landing() {
+    let (_scratch, ws) = repository("deleted-rename");
+    let cut = CODE.replace(CHECKED, "");
+    let moved = ws.join("app/rules.py");
+    std::fs::remove_file(ws.join("app/refunds.py")).unwrap();
+    write(&moved, &cut);
+    let found = json!([[[6, 6], 2]]);
+    assert_eq!(removed(&ws), found);
+    land(&ws, &json!([]));
+    assert_eq!(removed(&ws), found);
+    write(&moved, &format!("{cut}{EXTRA}"));
+    assert_eq!(removed(&ws), json!([[[6, 6], 2], [[13, 16], null]]));
+}
+
+fn seen_from(ws: &Path, head: &str) -> napl::kinds::Observed {
+    let store = napl::disk::open(ws);
+    let states = napl::compile::head_states(&store, Some(head)).unwrap();
+    let recorded = napl::kinds::recorded(
+        &store,
+        &states,
+        napl::kinds::ModuleKind::Anchored,
+        "refunds",
+    )
+    .unwrap()
+    .unwrap();
+    let path = "requirements/refunds.napl";
+    let text = std::fs::read_to_string(ws.join(path)).unwrap();
+    let files = napl::workspace::covered_files(ws, &["app/**".to_string()]).unwrap();
+    napl::kinds::observe(&store, path, &text, &files, &recorded).unwrap()
+}
+
+#[test]
+fn a_state_is_judged_the_same_whatever_head_the_disk_names() {
+    let (_scratch, ws) = repository("given-state");
+    let first = common::head(&ws).unwrap();
+    let raised = CODE.replace("LIMIT = 50", "LIMIT = 90");
+    code(&ws, &raised.replace(CHECKED, ""));
+    land(&ws, &json!([]));
+    let given = common::head(&ws).unwrap();
+    code(&ws, &format!("import os\n{CODE}"));
+    let seen = seen_from(&ws, &given);
+    assert_eq!(seen.unexplained["app/refunds.py"], [Some((1, 1))]);
+    assert!(seen.deleted.is_empty());
+
+    write(&ws.join(".napl/store/HEAD"), &format!("{first}\n"));
+    assert_eq!(seen_from(&ws, &given), seen);
+}
+
+fn proposed(ws: &Path, event: &str, attribution: Option<Value>) -> Value {
+    let mut call =
+        json!({"promptEventIds": [event], "disposition": "no-spec-change", "reason": "a refactor"});
+    if let Some(attribution) = attribution {
+        call["module"] = json!("refunds");
+        call["attribution"] = attribution;
+    }
+    let line = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "napl_propose", "arguments": call}});
+    run(ws, &["mcp"], &format!("{line}\n")).1["result"]["structuredContent"].clone()
+}
+
+fn approve(ws: &Path) {
+    let decided = conduct(ws, "me", &mut Cursor::new("y\n"), &mut Vec::new()).unwrap();
+    assert!(decided["decisions"][0]["landed"].is_string(), "{decided}");
+}
+
+#[test]
+fn a_claims_only_landing_keeps_an_older_claim_whole_and_its_changes_reported() {
+    let (_scratch, ws) = repository("deleted-adding");
+    land(&ws, &claims(8, json!([3, 14])));
+    let event = capture_prompt(&ws, "tidy the refunds");
+    let edited = CODE
+        .replace("LIMIT = 50", "LIMIT = 90")
+        .replace("refunded {order.id}", "refund {order.id}");
+    code(&ws, &edited.replace(CHECKED, ""));
+    let live = || -> Vec<Value> {
+        let blamed = ok(&ws, &["blame", "app/refunds.py"]);
+        let listed = blamed["claims"].as_array().unwrap().iter();
+        listed.map(|claim| claim["lines"].clone()).collect()
+    };
+    let (limit, gap, receipt) = (
+        json!([[3, 3], null]),
+        json!([[6, 6], 2]),
+        json!([[12, 12], null]),
+    );
+    assert_eq!(removed(&ws), json!([limit, gap, receipt]));
+    let mut held = live();
+
+    proposed(&ws, &event, Some(claims(8, json!([12, 12]))));
+    approve(&ws);
+
+    held.push(json!([12, 12]));
+    held.sort_by_key(|lines| lines[0].as_u64());
+    assert_eq!(live(), held);
+    assert_eq!(removed(&ws), json!([limit, gap]));
+
+    let event = capture_prompt(&ws, "drop the check");
+    code(
+        &ws,
+        &edited
+            .replace(CHECKED, "")
+            .replace("\n\n\ndef receipt", "\n\ndef receipt"),
+    );
+    let asked = proposed(&ws, &event, None);
+    let answered: Vec<Value> = asked["unexplained"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|change| {
+            assert_ne!(change["sentences"], json!([]), "{change}");
+            json!([change["lines"], change["deleted"]])
+        })
+        .collect();
+    assert_eq!(json!(answered), removed(&ws));
+    assert_eq!(answered[..2], [limit, gap]);
+    proposed(&ws, &event, Some(asked["attribution"].clone()));
+    approve(&ws);
+    assert_eq!(removed(&ws), json!([]));
+    healthy(&ws);
 }

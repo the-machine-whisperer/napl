@@ -50,7 +50,10 @@ which that is, and can ask for every line of its files instead.
   how a claim on a line that was rewritten is still found. When no claim
   reaches them, the sentences are those whose claims end or begin on the line
   next to the run. A sentence the prompt no longer says is never listed.
-- `deleted` counts removed lines and is absent when there are none.
+- `deleted` counts removed lines and is absent when there are none. `lines` is
+  then the line before the gap twice, or line 1. A claim reaches such a change,
+  and an open proposal holds it, when its lines hold that line or the next one;
+  a claim that held one of the removed lines where they landed reaches it too.
 
 A store object, a policy or a prompt that cannot be read is an error with its
 reason. The caller reports it and never reads it as nothing to explain.
