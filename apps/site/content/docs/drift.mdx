@@ -39,6 +39,11 @@ A deletion is a change like any other. Its finding carries `deleted`, the number
 removed, and its `lines` name the line that remains before the gap, or line 1. A claim that
 reaches that place explains it.
 
+A covered file that you delete or empty is one `uncovered-change` too: `lines` is `[1, 1]` and
+`deleted` is the number of lines the file had explained. A claim with `"lines": "file"` on its
+path explains it, and so does putting the text back. A line claim is refused, because there is no
+line left to name. A file renamed with no claim to follow it reads as one file gone and one new.
+
 ## Healing it
 
 Land the module again with claims for the lines as they are now:
@@ -76,8 +81,9 @@ For a generated module, `napl diff rust` renders the difference itself.
 git diff --unified=0 main...HEAD | napl drift --hunks -
 ```
 
-This trims `uncovered-change` findings to the lines the diff added, changed or deleted at. Other findings
-are left as they are. The exit code is 0 whatever is found.
+This trims `uncovered-change` findings to the lines the diff added, changed or deleted at. A file the
+diff deletes or renames away is kept. Other findings are left as they are. The exit code is 0
+whatever is found.
 
 ## Behavioural drift
 

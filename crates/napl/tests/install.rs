@@ -71,12 +71,12 @@ impl Rig {
             .stderr(Stdio::piped())
             .spawn()
             .expect("the napl binary runs");
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(stdin.as_bytes())
-            .unwrap();
+        let written = child.stdin.take().unwrap().write_all(stdin.as_bytes());
+        let refused_unread = |err: &std::io::Error| err.kind() == std::io::ErrorKind::BrokenPipe;
+        assert!(
+            written.as_ref().err().is_none_or(refused_unread),
+            "{written:?}"
+        );
         let out = child.wait_with_output().unwrap();
         (
             out.status.code().unwrap_or(-1),
@@ -970,4 +970,65 @@ fn every_harness_is_told_each_tool_argument_and_disposition_as_the_server_spells
             .collect();
         assert!(missing.is_empty(), "{path} leaves out {missing:?}");
     }
+}
+
+#[test]
+fn init_replaces_an_earlier_napl_block_and_keeps_one_edited_by_hand() {
+    let rig = Rig::new("install-codex-block");
+    rig.put("AGENTS.md", "# House rules\n");
+    let install = ["init", "--agent", "codex"];
+    let (code, out) = rig.run(&install);
+    assert_eq!(code, 0, "{out}");
+    let current = rig.file("AGENTS.md");
+    let heading = "## napl keeps this project's requirements";
+    let earlier = |text: &str| text.replacen(heading, "## napl, as an earlier build said it", 1);
+    let mut record: Value = serde_json::from_str(&rig.file(".napl/install.json")).unwrap();
+    let segment = record["harnesses"]["codex"]["AGENTS.md"]["text"][0]
+        .as_str()
+        .map(earlier)
+        .unwrap();
+    record["harnesses"]["codex"]["AGENTS.md"]["text"][0] = json!(segment);
+    rig.put(".napl/install.json", &record.to_string());
+    let around = |block: &str| {
+        format!(
+            "{}\nMine, after the block.\r\n",
+            block.replace("# House", "# Our")
+        )
+    };
+    rig.put("AGENTS.md", &around(&earlier(&current)));
+
+    let (code, out) = rig.run(&install);
+    assert_eq!(
+        (code, out["outcome"].as_str()),
+        (0, Some("installed")),
+        "{out}"
+    );
+    assert_eq!(rig.file("AGENTS.md"), around(&current));
+    let (_, again) = rig.run(&install);
+    assert_eq!(again["outcome"], "unchanged", "{again}");
+    assert_eq!(again["kept"], json!([]));
+
+    let edited = around(&current).replacen(heading, "## our own heading", 1);
+    rig.put("AGENTS.md", &edited);
+    let (code, out) = rig.run(&install);
+    assert_eq!(
+        (code, out["outcome"].as_str()),
+        (0, Some("unchanged")),
+        "{out}"
+    );
+    assert_eq!(out["kept"][0]["path"], "AGENTS.md");
+    let reason = out["kept"][0]["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("run napl init --agent codex again"),
+        "{reason}"
+    );
+    assert_eq!(rig.file("AGENTS.md"), edited);
+
+    rig.put("AGENTS.md", &around(&current));
+    let (code, out) = rig.run(&["init", "--agent", "codex", "--remove"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        rig.file("AGENTS.md"),
+        "# Our rules\n\nMine, after the block.\r\n"
+    );
 }

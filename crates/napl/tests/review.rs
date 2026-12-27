@@ -1134,6 +1134,87 @@ fn the_principal_is_the_configured_id_then_the_git_identity_then_unresolved() {
     assert_eq!(shown(), owned("ann", "config"));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_gitdir_condition_matches_what_git_matches_however_pwd_is_spelled() {
+    let dir = scratch("review-principal-pwd");
+    let base = dir.root.canonicalize().unwrap();
+    let real = base.join("real");
+    let link = base.join("link");
+    let home = base.join("home");
+    let top = real.join("repo");
+    write(&top.join(".napl/.keep"), "");
+    write(&top.join("sub/.napl/.keep"), "");
+    write(
+        &home.join("work.inc"),
+        "[user]\n\temail = ann@work.example\n",
+    );
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let run = |program: &str, args: &[&str], cwd: &Path, pwd: Option<&Path>| {
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            .current_dir(cwd)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join("xdg"))
+            .env("XDG_DATA_HOME", base.join("data"));
+        if let Some(pwd) = pwd {
+            command.env("PWD", pwd);
+        }
+        let output = command.output().expect("the program runs");
+        assert!(output.status.success(), "{program} {args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    run("git", &["init", "-q"], &top, None);
+    let mut answers = std::collections::BTreeSet::new();
+    for spelled in [&link, &real] {
+        write(
+            &home.join(".gitconfig"),
+            &format!(
+                "[user]\n\temail = ann@example.org\n[includeIf \"gitdir:{}/\"]\n\tpath = work.inc\n",
+                display(spelled)
+            ),
+        );
+        for below in ["repo", "repo/sub"] {
+            let cwd = real.join(below);
+            let linked = link.join(below);
+            let linked_top = link.join("repo");
+            let pwds = [
+                Some(linked.as_path()),
+                Some(cwd.as_path()),
+                Some(home.as_path()),
+                Some(linked_top.as_path()),
+                None,
+            ];
+            for pwd in pwds {
+                let git = run("git", &["config", "user.email"], &cwd, pwd);
+                let shown = run(&sut(), &["config", "principal"], &cwd, pwd);
+                let shown: Value = serde_json::from_str(&shown).unwrap();
+                assert_eq!(
+                    shown["principal"],
+                    git.trim(),
+                    "condition {spelled:?}, cwd {below}, PWD {pwd:?}"
+                );
+                answers.insert((spelled == &link, git.trim().to_string()));
+            }
+        }
+    }
+    assert_eq!(answers.len(), 3, "{answers:?}");
+    write(
+        &real.join("gitconfig"),
+        "[user]\n\temail = ann@example.org\n[includeIf \"gitdir:./repo/\"]\n\tpath = work.inc\n",
+    );
+    std::fs::remove_file(home.join(".gitconfig")).unwrap();
+    std::os::unix::fs::symlink(real.join("gitconfig"), home.join(".gitconfig")).unwrap();
+    let git = run("git", &["config", "user.email"], &top, None);
+    let shown = run(&sut(), &["config", "principal"], &top, None);
+    let shown: Value = serde_json::from_str(&shown).unwrap();
+    assert_eq!(git.trim(), "ann@work.example");
+    assert_eq!(shown["principal"], git.trim(), "a linked global config");
+}
+
 const CODE_PATH: &str = "app/pricing.py";
 const CODE: &str = "def total(items):\n    return sum(price for _, price in items)\n\n\ndef discount(amount, percent):\n    return amount - amount * percent / 100\n\n\ndef shown(amount):\n    return round(amount, 2)\n";
 const PRICING_PATH: &str = "requirements/pricing.napl";
@@ -1526,4 +1607,24 @@ fn the_review_names_another_checkout_whose_drafts_wait() {
         "{screen}"
     );
     assert_eq!(body["pending"], 1, "{body}");
+}
+
+#[test]
+fn a_page_says_that_a_claimed_file_is_deleted() {
+    let (_dir, root) = anchored("page-deleted");
+    let event = capture_prompt(&root, "drop the module");
+    std::fs::remove_file(root.join(CODE_PATH)).unwrap();
+    let drafted = answer(
+        &root,
+        &json!({"promptEventIds": [event], "disposition": "no-spec-change", "reason": "it moves elsewhere", "module": "pricing",
+            "attribution": [{"sentence": sentence(&root, DISCOUNT), "path": CODE_PATH, "lines": "file"}]}),
+    );
+    assert!(drafted["proposalId"].is_string(), "{drafted}");
+
+    let (_, screen) = reviewed(&root, "");
+
+    assert!(
+        screen.contains(&format!("\"{DISCOUNT}\"\n    {CODE_PATH}: deleted or empty\n")),
+        "{screen}"
+    );
 }

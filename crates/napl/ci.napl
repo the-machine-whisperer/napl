@@ -66,7 +66,9 @@ words overlap by half or more are reported as one change. `uncoveredHunks`
 are the changes the reconcile module finds in the checked-out files, cut to
 the diff, with the drift report's `uncovered-change` findings of generated
 modules, the lines a landing left marked included, and are null without a
-diff. `deleted` counts the lines a hunk removed, where the change says so, and
+diff. A file that is gone or empty is a change that counts every line explained
+for it, and it stays when the diff deletes the file or renames it away.
+`deleted` counts the lines a hunk removed, where the change says so, and
 is absent otherwise; a claim that holds the line before the gap or the one
 after it reaches such a hunk. A shared proposal that is still open and claims a
 hunk is named as its `proposal`, and a hunk it claims only in part is split.

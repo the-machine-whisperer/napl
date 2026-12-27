@@ -140,8 +140,8 @@ prompt this machine still holds, the overlaps of a conflict and the
 sentences the proposal removes and adds against the module as it stands. A
 proposal that holds claims alone changes no sentence, so in place of them
 it shows each claimed sentence, the claimed paths and line ranges as they
-stand now and the text of those lines. A claimed sentence the module no
-longer says is marked as claiming nothing, and claimed ranges that were
+stand now and the text of those lines, or that a claimed file is deleted
+or empty. A claimed sentence the module no longer says is marked as claiming nothing, and claimed ranges that were
 rewritten since the draft are counted and said not to be claimed. Control
 characters and characters that reorder text are replaced or dropped first,
 so nothing an agent wrote drives the terminal.

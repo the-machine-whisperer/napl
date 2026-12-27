@@ -45,7 +45,7 @@ struct Identity {
 
 struct Reader<'a> {
     home: Option<&'a Path>,
-    git_dir: Option<&'a Path>,
+    git_dirs: &'a [PathBuf],
 }
 
 fn id_is_valid(id: &str) -> bool {
@@ -106,11 +106,48 @@ pub fn principal(workspace: &Path) -> Principal {
     }
 }
 
+#[cfg(unix)]
+fn same_directory(one: &Path, other: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let identity = |path: &Path| {
+        std::fs::metadata(path)
+            .ok()
+            .map(|found| (found.dev(), found.ino()))
+    };
+    identity(one).is_some_and(|found| identity(other) == Some(found))
+}
+
+#[cfg(not(unix))]
+fn same_directory(one: &Path, other: &Path) -> bool {
+    std::fs::canonicalize(one)
+        .is_ok_and(|found| std::fs::canonicalize(other).is_ok_and(|also| also == found))
+}
+
+fn git_dir_spellings(workspace: &Path) -> Vec<PathBuf> {
+    let Some(git_dir) = git::git_dir(workspace) else {
+        return Vec::new();
+    };
+    let spelled = git::enclosing_repository(workspace)
+        .filter(|top| top.join(".git").is_dir())
+        .and_then(|top| std::fs::canonicalize(top).ok())
+        .map(|top| {
+            std::env::var_os("PWD")
+                .map(PathBuf::from)
+                .filter(|pwd| pwd.is_absolute() && same_directory(pwd, &top))
+                .unwrap_or(top)
+                .join(".git")
+        });
+    std::fs::canonicalize(git_dir)
+        .into_iter()
+        .chain(spelled)
+        .collect()
+}
+
 fn git_identity(workspace: &Path, home: Option<&Path>, xdg: Option<&Path>) -> Option<String> {
-    let git_dir = git::git_dir(workspace);
+    let git_dirs = git_dir_spellings(workspace);
     let reader = Reader {
         home,
-        git_dir: git_dir.as_deref(),
+        git_dirs: &git_dirs,
     };
     let files = [
         Some(PathBuf::from(SYSTEM_CONFIG)),
@@ -274,18 +311,18 @@ fn condition_holds(reader: &Reader, file: &Path, condition: &str) -> Option<bool
     if pattern.contains(['[', '\\']) {
         return None;
     }
-    let Some(git_dir) = reader.git_dir else {
-        return Some(false);
-    };
     let mut full = match (pattern.strip_prefix("~/"), pattern.strip_prefix("./")) {
         (Some(rest), _) => match reader.home {
             Some(home) => format!("{}/{rest}", home.display()),
             None => return Some(false),
         },
-        (_, Some(rest)) => format!(
-            "{}/{rest}",
-            file.parent().unwrap_or(Path::new("")).display()
-        ),
+        (_, Some(rest)) => {
+            let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+            format!(
+                "{}/{rest}",
+                file.parent().unwrap_or(Path::new("")).display()
+            )
+        }
         _ if pattern.starts_with('/') => pattern.to_string(),
         _ => format!("**/{pattern}"),
     };
@@ -294,9 +331,7 @@ fn condition_holds(reader: &Reader, file: &Path, condition: &str) -> Option<bool
     }
     let spelled = |text: String| if fold { text.to_lowercase() } else { text };
     let pattern = spelled(full);
-    let mut candidates = vec![git_dir.to_path_buf()];
-    candidates.extend(std::fs::canonicalize(git_dir));
-    Some(candidates.iter().any(|dir| {
+    Some(reader.git_dirs.iter().any(|dir| {
         path_matches(
             pattern.as_bytes(),
             spelled(dir.to_string_lossy().into_owned()).as_bytes(),

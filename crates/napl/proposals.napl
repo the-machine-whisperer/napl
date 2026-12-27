@@ -108,11 +108,18 @@ teammate, follows it from its `claim-lines` record:
   a claim of its own on the same sentence, and is lost when nothing is placed.
   Lines not placed are not claimed, and a landing lists them. There is no
   rename search and no formatting reading: a file that is gone loses its
-  claims.
+  claims, those drafted on its absence aside.
 - A record that is missing, damaged, of another file hash than `claimFiles`
   names or without a claimed line leaves that claim standing only while the
   file hashes as `claimFiles` says. A claim on a whole file stands while the
   file is there.
+- A `file` claim drafted on a path that held no covered file says that its
+  sentence accounts for the removal. The draft names for that path, in
+  `claimFiles`, a hash no covered file can have, and a record with no runs. The
+  claim stands while nothing, or an empty file, is at the path and is lost once
+  something else is, and it settles the mark the kinds module keeps when it
+  lands, claims alone or with an amendment. A claim drafted on a file that is
+  gone only later is lost, as any claim on a gone file is.
 
 This is stricter than the drafted fingerprints on purpose: a rewritten line
 inside a claim, a rewrite of the same length and a claimed line whose text
@@ -411,7 +418,12 @@ Without a configured id the principal is git's `user.email`, or
 `user.name` when there is no email, read from the system file, the global
 files and the repository's file in git's order, the last one winning. No
 git process runs. `include.path` and `includeIf` with `gitdir:` or
-`gitdir/i:` are followed ten levels deep. Any other condition, and a
+`gitdir/i:` are followed ten levels deep, and such a condition matches what
+git matches: the git directory with every link resolved, and, where `.git`
+is a directory, also `.git` under the repository top spelled as `PWD`
+spells it, when `PWD` is absolute and names that same directory. A linked
+worktree's git directory is only ever matched resolved. A `./` pattern
+starts at the resolved directory of the file that states it. Any other condition, and a
 `gitdir` pattern with brackets or backslashes, makes the principal
 `unresolved`, as does having no identity at all. The identity is
 unverified: it says who the machine claims to be.

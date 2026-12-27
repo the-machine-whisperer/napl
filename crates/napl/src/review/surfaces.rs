@@ -105,6 +105,10 @@ fn claimed(workspace: &Path, proposal: &Proposal) -> Result<Vec<String>> {
             .get(path)
             .map(|bytes| String::from_utf8_lossy(bytes))
             .unwrap_or_default();
+        if code.is_empty() {
+            lines.push(format!("  {}: deleted or empty", plain(path)));
+            continue;
+        }
         let end = |at: usize| claim["lines"][at].as_u64().map(|line| line as usize);
         let first = end(0).unwrap_or(1);
         let last = end(1).unwrap_or_else(|| code.lines().count());

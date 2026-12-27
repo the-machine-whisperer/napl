@@ -333,7 +333,7 @@ fn proposal(repo: &Repo, id: &str, base: &str, note: &str, approval: Option<&str
     let object = repo.json(
         ObjectKind::Proposal,
         &json!({"v": 1, "id": id, "base": base, "basePrompt": prompt, "resultPrompt": prompt,
-                "module": "greet", "ops": [], "rationale": note, "promptRefs": []}),
+                "module": "greet", "modulePath": "greet.napl", "ops": [], "rationale": note, "promptRefs": []}),
     );
     let mut names = vec![object.clone()];
     if let Some(outcome) = approval {

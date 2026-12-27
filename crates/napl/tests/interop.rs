@@ -32,11 +32,16 @@ fn run(scratch: &Scratch, root: &Path, args: &[&str], input: Option<&str>) -> Ou
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    stdin
-        .write_all(input.unwrap_or_default().as_bytes())
-        .unwrap();
-    drop(stdin);
+    let written = child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.unwrap_or_default().as_bytes());
+    let refused_unread = |err: &std::io::Error| err.kind() == std::io::ErrorKind::BrokenPipe;
+    assert!(
+        written.as_ref().err().is_none_or(refused_unread),
+        "{written:?}"
+    );
     child.wait_with_output().unwrap()
 }
 

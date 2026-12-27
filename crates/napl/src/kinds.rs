@@ -46,7 +46,7 @@ use crate::surface::{empty_surface_hash, surface_json};
 use crate::transaction::PendingObject;
 use crate::trees::tree_of;
 use crate::workspace::{
-    apply_step, covered_files, discover_sources, find_workspace_root, write_file,
+    apply_step, covered_files, discover_sources, find_workspace_root, read_listed, write_file,
 };
 
 mod unexplained;
@@ -550,7 +550,8 @@ pub fn observe(
     for (at, place) in standing.into_iter().zip(followed.placed) {
         claims[at].place = place;
     }
-    let found = unexplained::observed(store, recorded, current, &claims, &followed.moved)?;
+    let covers = covers_of(text)?;
+    let found = unexplained::observed(store, recorded, current, &covers, &claims, &followed.moved)?;
     Ok(Observed {
         statements: working,
         claims,
@@ -558,6 +559,32 @@ pub fn observe(
         unexplained: found.unexplained,
         deleted: found.deleted,
     })
+}
+
+/// The covered files of a module that a landing saw and that are gone since,
+/// with text no claim has explained the removal of.
+pub(crate) fn gone_files(
+    workspace: &Path,
+    source: &SourceModule,
+    text: &str,
+) -> Result<BTreeSet<String>> {
+    let store = disk::open(workspace);
+    let states = head_states(&store, store.head()?.as_deref())?;
+    let Some(recorded) = recorded(&store, &states, source.kind, &source.module)? else {
+        return Ok(BTreeSet::new());
+    };
+    let current = covered_files(workspace, &source.covers)?;
+    let observed = observe(&store, &source.path, text, &current, &recorded)?;
+    Ok(gone_of(&observed, &current))
+}
+
+fn gone_of(observed: &Observed, current: &BTreeMap<String, Vec<u8>>) -> BTreeSet<String> {
+    observed
+        .deleted
+        .keys()
+        .filter(|path| !current.contains_key(*path))
+        .cloned()
+        .collect()
 }
 
 fn line_map_of(store: &Store, recorded: &Recorded, path: &str) -> Result<LineMap> {
@@ -597,6 +624,7 @@ fn lost_json(claim: &LiveClaim) -> Value {
 /// What a supplied claim may name: the prompt it lands with, and the versions of
 /// it a sentence id may have been read from.
 struct ClaimBasis<'a> {
+    gone: &'a BTreeSet<String>,
     module: &'a str,
     covers: &'a [String],
     current: &'a BTreeMap<String, Vec<u8>>,
@@ -719,7 +747,7 @@ impl ClaimBasis<'_> {
         let Some(path) = map.get("path").and_then(Value::as_str) else {
             return Err(self.refuse("usage", at, "path is a workspace-relative code file".into()));
         };
-        if self.current.contains_key(path) {
+        if self.current.contains_key(path) || self.gone.contains(path) {
             return Ok(path.to_string());
         }
         Err(self.refuse(
@@ -741,7 +769,15 @@ impl ClaimBasis<'_> {
         match map.get("lines") {
             Some(Value::String(whole)) if whole == "file" => Ok(None),
             Some(pair @ Value::Array(_)) => {
-                let count = LineMap::from_bytes(&self.current[path], Syntax::Text).len();
+                let bytes = self.current.get(path).map_or(&[][..], Vec::as_slice);
+                if bytes.is_empty() {
+                    return Err(self.refuse(
+                        "reference-unresolvable",
+                        at,
+                        format!("{path} is deleted or empty, so {pair} is not a line range of it; claim it with \"lines\": \"file\""),
+                    ));
+                }
+                let count = LineMap::from_bytes(bytes, Syntax::Text).len();
                 match line_pair(pair).filter(|(_, last)| *last as usize <= count) {
                     Some(range) => Ok(Some(range)),
                     None => Err(self.refuse(
@@ -770,7 +806,7 @@ fn claim_contract() -> Value {
         "fields": {
             "direction": "optional, always prompt_to_code",
             "lines": "\"file\" or a pair [first, last] of 1-based inclusive lines of the file as it stands",
-            "path": "a workspace-relative text file the module's covers globs match",
+            "path": "a workspace-relative text file the module's covers globs match; one the last landing saw and that is deleted takes \"file\" lines only",
             "sentence": "a sentence id, a durable reference anchor/hash, or {promptLines: [first, last]} in lines of the prompt file",
         },
         "flag": "--attribution",
@@ -858,7 +894,12 @@ fn prepare(
         let committed = crate::staging::committed_prompt(store, &base.prompt, module)?;
         earlier.push(statements(&parsed.path, &committed)?);
     }
+    let removed = observed
+        .as_ref()
+        .map(|observed| gone_of(observed, &current))
+        .unwrap_or_default();
     let basis = ClaimBasis {
+        gone: &removed,
         module,
         covers: &parsed.covers,
         current: &current,
@@ -875,6 +916,7 @@ fn prepare(
         .iter()
         .map(|(_, path, lines)| (path.clone(), *lines))
         .collect();
+    claims.retain(|(_, path, _)| current.contains_key(path));
     let adopted = match &base {
         Some(base) => adopted_files(workspace, store, base, module, &current)?,
         None => BTreeSet::new(),
@@ -917,7 +959,9 @@ fn prepare(
     }
 
     let mut coverage = Map::new();
-    for (path, bytes) in &current {
+    let nothing = Vec::new();
+    let absent = removed.iter().map(|path| (path, &nothing));
+    for (path, bytes) in current.iter().chain(absent) {
         let map = LineMap::from_bytes(bytes, Syntax::of_path(path));
         let line_map = pending_bytes(
             ObjectKind::LineMap,
@@ -949,6 +993,9 @@ fn prepare(
             lines: unexplained::without(&lines, &claimed),
             gone: unexplained::still_gone(gone, &claimed),
         };
+        if marks.is_empty() && removed.contains(path) {
+            continue;
+        }
         unexplained::write(&mut entry, &marks);
         coverage.insert(path.clone(), entry);
         objects.push(line_map);
@@ -1160,7 +1207,7 @@ fn joined_entries<'a>(
     sides: [&'a Value; 3],
     member: &str,
     keys: impl IntoIterator<Item = &'a String>,
-    settle: impl Fn(&str) -> Option<Value>,
+    settle: impl Fn(&str) -> Option<Option<Value>>,
 ) -> std::result::Result<Map<String, Value>, String> {
     let [base, ours, theirs] = sides;
     let mut out = Map::new();
@@ -1171,7 +1218,7 @@ fn joined_entries<'a>(
             theirs[member].get(key),
         )
         .map(Option::<&Value>::cloned)
-        .or_else(|| settle(key).map(Some))
+        .or_else(|| settle(key))
         .ok_or_else(|| key.clone())?;
         if let Some(entry) = entry {
             out.insert(key.clone(), entry);
@@ -1218,15 +1265,17 @@ pub(crate) fn rejoin(
         .filter(|(sentence, _, _)| landed.iter().any(|one| one.reference == *sentence))
         .cloned()
         .collect();
-    let coverage = joined_entries(sides, "coverage", members_of(sides, "coverage"), |path| {
-        unexplained::joined(
-            path,
-            [ours["coverage"].get(path)?, theirs["coverage"].get(path)?],
-            [&mine, &yours],
-            &surviving,
-        )
-    })
-    .map_err(|path| format!("both sides changed the covered file {path}"))?;
+    let settled = |path: &str| match (ours["coverage"].get(path), theirs["coverage"].get(path)) {
+        (Some(left), Some(right)) => {
+            unexplained::joined(path, [left, right], [&mine, &yours], &surviving).map(Some)
+        }
+        (Some(only), None) | (None, Some(only)) => {
+            (only["fileHash"] == file_hash_hex(b"").as_str()).then_some(None)
+        }
+        (None, None) => None,
+    };
+    let coverage = joined_entries(sides, "coverage", members_of(sides, "coverage"), settled)
+        .map_err(|path| format!("both sides changed the covered file {path}"))?;
     let mut claims: BTreeSet<ClaimRow> = BTreeSet::new();
     for claim in &kept {
         let (sentence, path, lines) = claim;
@@ -1824,6 +1873,9 @@ pub fn status_rows(
         .iter()
         .filter(|source| source.kind != ModuleKind::Generated)
     {
+        if !workspace.join(&source.path).is_file() {
+            continue;
+        }
         let recorded = recorded(store, states, source.kind, &source.module)?;
         let reason = pending_reason(workspace, source, recorded.as_ref());
         if reason.is_some() {
@@ -1990,10 +2042,11 @@ pub fn blame(workspace: &Path, store: &Store, path: &str) -> Result<Option<Value
         let Some(covered) = current.get(path) else {
             continue;
         };
+        let Some(text) = read_listed(&workspace.join(&source.path))? else {
+            continue;
+        };
         bytes.clone_from(covered);
         modules.push(source.module.clone());
-        let full = workspace.join(&source.path);
-        let text = std::fs::read_to_string(&full).map_err(|e| disk::io(&full, &e))?;
         let observed = observe(store, &source.path, &text, &current, &recorded)?;
         unexplained.extend(observed.unexplained.get(path).into_iter().flatten());
         deleted.extend(observed.deleted.get(path).into_iter().flatten());

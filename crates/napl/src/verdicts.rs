@@ -17,7 +17,7 @@ use crate::objects::{read_module_state, ModuleState};
 use crate::reanchor::{file_hash_hex, follow, Tracked};
 use crate::source::SourceModule;
 use crate::store_view::{flatten_tree, get_blob, get_json, get_object, has_object, ObjectSource};
-use crate::workspace::{covered_files, discover_sources};
+use crate::workspace::{covered_files, discover_sources, read_listed};
 
 pub const CONSISTENT: &str = "consistent";
 pub const VERDICTS: [&str; 4] = [CONSISTENT, "code-deviates", "spec-outdated", "unclear"];
@@ -98,8 +98,9 @@ pub fn sentences(workspace: &Path, only: Option<&BTreeSet<String>>) -> Result<Ve
         if only.is_some_and(|only| !only.contains(&source.module)) {
             continue;
         }
-        let full = workspace.join(&source.path);
-        let text = std::fs::read_to_string(&full).map_err(|err| disk::io(&full, &err))?;
+        let Some(text) = read_listed(&workspace.join(&source.path))? else {
+            continue;
+        };
         let statements = kinds::statements(&source.path, &text)?;
         let mut places = match source.kind {
             ModuleKind::Anchored => anchored_places(workspace, &store, &states, &source, &text)?,

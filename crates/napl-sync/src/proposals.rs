@@ -2,8 +2,10 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
+use napl::proposals as local;
+use napl::review;
 use napl_store::store_hash::ObjectKind;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::closure::{walk, Gaps, Load};
 use crate::objects::{self, Object};
@@ -12,7 +14,6 @@ use crate::workspace::Workspace;
 
 pub const REF_DIR: &str = "proposals";
 pub const PROVENANCE_DIR: &str = "provenance";
-pub const POLICY_FILE: &str = "policy.json";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Proposal {
@@ -28,12 +29,8 @@ pub struct Plan {
     pub pending: Vec<Proposal>,
     pub own: Vec<Object>,
     pub landed: Vec<String>,
+    pub rejected: Vec<String>,
     pub skipped: Vec<(String, &'static str)>,
-}
-
-struct Rule {
-    needed: u64,
-    approvers: Vec<String>,
 }
 
 pub fn record_files(dir: &Path) -> Vec<(String, Vec<String>)> {
@@ -99,52 +96,18 @@ fn landed_ids(store: &Path, load: &mut Load<'_>) -> Result<BTreeSet<String>> {
     Ok(ids)
 }
 
-fn rule(napl: &Path) -> Option<Rule> {
-    let value: Value = match fs::read(napl.join(POLICY_FILE)) {
-        Ok(bytes) => serde_json::from_slice(&bytes).ok()?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => json!({}),
-        Err(_) => return None,
-    };
-    if !value.is_object() || value.get("v").is_some_and(|v| *v != 1) {
-        return None;
-    }
-    let review = &value["review"];
-    let needed = match review.get("minApprovals") {
-        None => 1,
-        Some(count) => count.as_u64().filter(|count| (1..=10).contains(count))?,
-    };
-    let approvers = match review.get("approvers") {
-        None => vec!["author".to_string()],
-        Some(list) => list
-            .as_array()?
-            .iter()
-            .map(|entry| entry.as_str().map(str::to_string))
-            .collect::<Option<Vec<String>>>()?,
-    };
-    Some(Rule { needed, approvers })
+fn reading(root: &Path) -> std::result::Result<Vec<local::Proposal>, &'static str> {
+    let mut judge = review::judge(root).map_err(|_| "policy-invalid")?;
+    judge.auto = false;
+    local::load_judged(root, &judge, None).map_err(|_| "proposals-unreadable")
 }
 
-fn approving(rule: &Rule, proposal: &str, decisions: &[Object]) -> Result<Option<Vec<Object>>> {
-    let mut approved = Vec::new();
-    let mut principals = BTreeSet::new();
-    for object in decisions {
-        let decision = object.value()?;
-        let counted = decision["subject"]["kind"] == "proposal"
-            && decision["subject"]["id"] == proposal
-            && decision["outcome"] == "approved"
-            && decision["surface"].as_str() != Some("auto-policy");
-        let Some(principal) = decision["principal"].as_str().filter(|_| counted) else {
-            continue;
-        };
-        if rule.approvers.iter().any(|approver| {
-            approver == "author" || approver.strip_prefix("principal:") == Some(principal)
-        }) {
-            principals.insert(principal.to_string());
-            approved.push(object.clone());
-        }
-    }
-    let enough = u64::try_from(principals.len()).is_ok_and(|have| have >= rule.needed);
-    Ok(enough.then_some(approved))
+fn approves(decision: &Object, proposal: &str) -> Result<bool> {
+    let value = decision.value()?;
+    Ok(value["subject"]["kind"] == "proposal"
+        && value["subject"]["id"] == proposal
+        && value["outcome"] == "approved"
+        && value["surface"] != "auto-policy")
 }
 
 fn valid_id(id: &str) -> bool {
@@ -164,7 +127,14 @@ pub fn plan(workspace: &Workspace, load: &mut Load<'_>) -> Result<Plan> {
         ..Plan::default()
     };
     let own = workspace.own_decisions();
-    let rule = rule(&workspace.napl());
+    let known = reading(&workspace.root);
+    plan.rejected = known
+        .iter()
+        .flatten()
+        .filter(|proposal| proposal.state == local::REJECTED)
+        .filter(|proposal| valid_id(&proposal.id) && !landed.contains(&proposal.id))
+        .map(|proposal| proposal.id.clone())
+        .collect();
     for (id, names) in record_files(&store.join(REF_DIR)) {
         if !valid_id(&id) || landed.contains(&id) {
             continue;
@@ -190,13 +160,25 @@ pub fn plan(workspace: &Workspace, load: &mut Load<'_>) -> Result<Plan> {
             plan.skipped.push((id, "proposal-missing"));
             continue;
         };
-        let Some(rule) = &rule else {
-            plan.skipped.push((id, "policy-invalid"));
-            continue;
+        let known = match &known {
+            Ok(known) => known,
+            Err(reason) => {
+                plan.skipped.push((id, reason));
+                continue;
+            }
         };
-        let Some(decisions) = approving(rule, &object.name, &decisions)? else {
+        let approved = known
+            .iter()
+            .any(|found| found.id == id && found.object == object.name && found.approved);
+        if !approved {
             continue;
-        };
+        }
+        let mut approvals = Vec::new();
+        for decision in decisions {
+            if approves(&decision, &object.name)? {
+                approvals.push(decision);
+            }
+        }
         let value = object.value()?;
         let Some(base) = value["base"]
             .as_str()
@@ -212,7 +194,7 @@ pub fn plan(workspace: &Workspace, load: &mut Load<'_>) -> Result<Plan> {
         plan.pending.push(Proposal {
             id,
             object,
-            decisions,
+            decisions: approvals,
             prompts,
             base: base.to_string(),
         });
