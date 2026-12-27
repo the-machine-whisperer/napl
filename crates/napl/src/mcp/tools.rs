@@ -339,7 +339,16 @@ fn propose_output_schema() -> Value {
             "existingHint": {"type": "string"},
             "unclaimed": {
                 "type": "array",
-                "items": {"type": "object", "required": ["path", "lines"]},
+                "description": "with outcome proposed, the changed lines no claim names; with outcome landed, the claimed lines the landing could not claim, each with the sentence its claim gave, numbered as in the claim",
+                "items": {
+                    "type": "object",
+                    "required": ["path", "lines"],
+                    "properties": {
+                        "sentence": {"description": "a sentence id or {promptLines: [first, last]}"},
+                        "path": {"type": "string"},
+                        "lines": {"description": "[first, last], or \"file\""},
+                    },
+                },
             },
             "superseded": string_list(),
             "overlapping": string_list(),
@@ -375,7 +384,7 @@ pub fn tool_definitions() -> Value {
         {
             "name": "napl_propose",
             "title": "Propose a requirements amendment or record a disposition",
-            "description": "Record what a prompt meant for the requirements. promptEventIds are the captured prompt event ids, given in napl's note on each prompt and listed by napl_state; send an empty list only when no hooks are installed. disposition amended needs module and ops (add-sentence, modify-sentence, remove-sentence, add-section, rename-section, remove-section), or fromWorkingTree: true and no ops when the module file was already edited by hand, and may carry attribution claims; napl validates them against the module as it stands and either stores a proposal, saying whether it waits for a person, or returns a refusal {code, where, hint} to repair. An add-sentence is answered with existing, the sentences already standing in that section: read them and never leave a contradiction. superseded lists the waiting proposals this one replaced; overlapping names older ones that still stand and change some of the same sentences. Other dispositions record the prompt and need no ops.",
+            "description": "Record what a prompt meant for the requirements. promptEventIds are the captured prompt event ids, given in napl's note on each prompt and listed by napl_state; send an empty list only when no hooks are installed. disposition amended needs module and ops (add-sentence, modify-sentence, remove-sentence, add-section, rename-section, remove-section), or fromWorkingTree: true and no ops when the module file was already edited by hand, and may carry attribution claims; napl validates them against the module as it stands and either stores a proposal, saying whether it waits for a person, or returns a refusal {code, where, hint} to repair. An add-sentence is answered with existing, the sentences already standing in that section: read them and never leave a contradiction. A landed answer lists as unclaimed the claims it could not make, whole or in part, because their lines were rewritten or their sentence is gone. superseded lists the waiting proposals this one replaced; overlapping names older ones that still stand and change some of the same sentences. Other dispositions record the prompt and need no ops.",
             "inputSchema": propose_input_schema(),
             "outputSchema": propose_output_schema(),
         },

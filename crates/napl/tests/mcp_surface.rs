@@ -644,6 +644,54 @@ fn a_person_approves_through_the_client_and_the_answer_lands() {
 }
 
 #[test]
+fn a_client_approval_and_a_retry_of_its_call_list_what_the_landing_could_not_claim() {
+    let (_scratch, ws) = refunds("surface-unclaimed");
+    let event = capture_prompt(&ws, "allow partial refunds");
+    let code = ws.join("app/refunds.py");
+    write(&code, &CODE.replace("return order", "return order  # kept"));
+    let lowers = status_sentence(&ws, "lowers");
+    let claim = |sentence: &Value, lines: [u32; 2]| json!({"sentence": sentence, "path": "app/refunds.py", "lines": lines});
+    let added = json!({"promptLines": [12, 12]});
+    let mut call = proposing(&event);
+    call["arguments"]["attribution"] =
+        json!([claim(&added, [2, 4]), claim(&json!(lowers), [4, 4])]);
+    let mut session = eliciting(&ws, clear_probe());
+    let asked = line(
+        &mut session,
+        json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": call}),
+    );
+    assert_eq!(asked["method"], "elicitation/create", "{asked}");
+    write(
+        &code,
+        &read(&code).replace(
+            "order.balance -= amount",
+            "order.balance = order.balance - amount",
+        ),
+    );
+
+    let answered = line(
+        &mut session,
+        json!({"jsonrpc": "2.0", "id": asked["id"], "result": {"action": "accept", "content": {"decision": "approve"}}}),
+    );
+
+    let outcome = &answered["result"]["structuredContent"];
+    conforms("napl_propose", outcome);
+    assert_eq!(outcome["outcome"], "landed", "{outcome}");
+    let listed = json!([claim(&added, [4, 4]), claim(&json!(lowers), [4, 4])]);
+    assert_eq!(outcome["unclaimed"], listed, "{outcome}");
+    assert!(outcome.get("hint").is_none(), "{outcome}");
+    assert!(outcome.get("attribution").is_none(), "{outcome}");
+    let retried = line(
+        &mut session,
+        json!({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": call}),
+    );
+    let outcome = &retried["result"]["structuredContent"];
+    conforms("napl_propose", outcome);
+    assert_eq!(outcome["outcome"], "landed", "{outcome}");
+    assert_eq!(outcome["unclaimed"], listed, "{outcome}");
+}
+
+#[test]
 fn a_dismissed_prompt_leaves_it_waiting_and_a_modern_client_can_reject() {
     let (_scratch, ws) = refunds("surface-reject");
     let event = capture_prompt(&ws, "allow partial refunds");

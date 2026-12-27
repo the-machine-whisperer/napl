@@ -113,7 +113,9 @@ sides add at one place stay separate paragraphs, ordered by content.
   sentences the approver saw, the approval stands.
 - When the merge is clean but alters such a sentence, the proposal is
   `proposed` again. Approving it then adopts the merged text as its new
-  content, and the earlier approvals do not carry over.
+  content, and the earlier approvals do not carry over. Its claims are
+  restated on that text, and one whose sentence is gone stays in the local
+  draft as `droppedClaims` for the landing to list.
 - When both sides changed one sentence, one atom or one frontmatter
   scalar, when a section's anchor would move, or when the merged prompt
   would not parse, the proposal is `conflict`. Each overlap is reported as
@@ -134,7 +136,7 @@ Approval of an `anchored` or `spec` module lands at once through
 claims, each restated as one claim per sentence of that text it names,
 found by its section and its words because a sentence's hash covers the
 whitespace after it. A claim names no other sentence that shares a line.
-A claim whose sentence is gone is dropped.
+A claim whose sentence is no longer in that text claims nothing.
 
 Claims are written against the files as they stood at drafting, so a
 landing first moves each to the file as it stands: a file whose hash is
@@ -153,9 +155,18 @@ the place in that run where the claimed lines stood. The claim takes the
 part of a counting claim that lies inside the run, when every counting claim
 gives the same part. Otherwise, and always for a file that is gone, for
 lines removed with nothing in their place and for a proposal with no local
-fingerprints, the claim is dropped and the landing's payload lists it under
-`unclaimed`, each `{sentence, path, lines}` with the lines as drafted. The
-member is absent when no claim was dropped.
+fingerprints, the claim is dropped. A claim rewritten only in part keeps the
+rest: it takes the lines from the first that survives to the last, so what
+was rewritten between them stays inside it, and the drafted lines before and
+after them are not claimed.
+
+The landing's payload lists all it could not claim under `unclaimed`, each
+`{sentence, path, lines}`: `sentence` is the value the claim gave, `path` its
+file and `lines` the part not claimed, numbered as in the claim. It holds a
+claim whose sentence is gone, a claim dropped whole and each cut end of a
+claim that survives in part, so the lines claimed and the lines listed are
+together the lines the draft claimed. The member is absent when nothing is
+listed, and the status of the landed proposal keeps it.
 
 A malformed claim, one on a path the covers do not reach or on lines that are
 no range of the file it was read from, and a claim the landing refuses,
@@ -182,6 +193,18 @@ expect: { landed: true, claims_on_moved_lines: true }
 name: a claim whose lines were rewritten is dropped and listed while its sentence lands
 given: { module: anchored, claimed_file: rewritten, then: [approve] }
 expect: { state: landed, unclaimed_names: claim }
+:::
+
+::: test
+name: a claim rewritten in part keeps what survived and lists the rest
+given: { module: anchored, claimed_file: last_claimed_line_rewritten, then: [approve] }
+expect: { landed: true, claim_on: surviving_lines, unclaimed_lines: rewritten_line }
+:::
+
+::: test
+name: a claim whose sentence is no longer in the landed prompt is listed
+given: { module: anchored, claimed_sentence: rewritten_by_another_landing, then: [approve] }
+expect: { landed: true, unclaimed_names: claim }
 :::
 
 ::: test

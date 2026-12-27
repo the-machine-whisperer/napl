@@ -1009,7 +1009,12 @@ fn a_rewritten_claim_no_newer_proposal_claims_is_reported_and_all_three_sentence
     assert_eq!(entries.len(), 1, "{}", stacked.reviewed);
     assert_eq!(entries[0]["path"], json!(CART), "{}", stacked.reviewed);
     assert_eq!(entries[0]["lines"], json!([6, 6]), "{}", stacked.reviewed);
-    assert!(entries[0]["sentence"].is_string(), "{}", stacked.reviewed);
+    assert_eq!(
+        entries[0]["sentence"],
+        json!({"promptLines": [15, 15]}),
+        "{}",
+        stacked.reviewed
+    );
     assert_eq!(
         blamed_cart(&stacked.root),
         [

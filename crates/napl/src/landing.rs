@@ -22,6 +22,7 @@ use crate::workspace::{covered_files, covers_path};
 
 pub const MISMATCH: &str = "proposal-mismatch";
 const CLAIM_REFUSAL: &str = "claim-unanchored";
+pub const DROPPED_CLAIMS: &str = "droppedClaims";
 
 pub fn committed_prompt(store: &Store, module: &str) -> Result<Option<String>> {
     let Some(head) = store.head()? else {
@@ -186,20 +187,19 @@ fn finish(
     workspace: &Path,
     linked: &[Proposal],
     transition: &str,
+    unclaimed: Option<&Value>,
 ) -> Result<String> {
     let provenance = proposals::write_provenance(
         store,
         transition,
         &provenance_of(workspace, linked, transition),
     )?;
+    let mut ending = json!({"transition": transition, "provenance": provenance});
+    if let Some(listed) = unclaimed {
+        ending["unclaimed"] = listed.clone();
+    }
     for proposal in linked {
-        proposals::settle(
-            workspace,
-            proposal,
-            LANDED,
-            None,
-            json!({"transition": transition, "provenance": provenance}),
-        )?;
+        proposals::settle(workspace, proposal, LANDED, None, ending.clone())?;
     }
     Ok(provenance)
 }
@@ -217,7 +217,7 @@ fn record_linked(store: &Store, workspace: &Path, linked: &[Proposal], payload: 
         .as_str()
         .unwrap_or_default()
         .to_string();
-    let finished = finish(store, workspace, linked, &transition);
+    let finished = finish(store, workspace, linked, &transition, None);
     let state = if finished.is_ok() { LANDED } else { APPROVED };
     payload["proposals"] = linked
         .iter()
@@ -343,30 +343,53 @@ fn named_lines(proposal: &Proposal, text: &str, id: &str) -> Option<(u32, u32)> 
         .map(|sentence| (sentence.line_start, sentence.line_end))
 }
 
-pub fn claims_on(proposal: &Proposal, text: &str) -> Vec<Value> {
+fn drafted_claims(proposal: &Proposal) -> impl Iterator<Item = &Value> {
     proposal.draft["attribution"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|claim| {
-            let lines = match (
-                &claim["sentence"],
-                claim["sentence"]["promptLines"].as_array(),
-            ) {
-                (Value::String(id), _) => named_lines(proposal, text, id),
-                (_, Some(pair)) => moved_lines(
-                    &proposal.result,
-                    text,
-                    pair.first()?.as_u64()?,
-                    pair.get(1)?.as_u64()?,
-                ),
-                _ => None,
-            }?;
-            let mut moved = claim.clone();
-            moved["sentence"] = json!({"promptLines": [lines.0, lines.1]});
-            Some(moved)
-        })
-        .collect()
+}
+
+fn dropped_claims(proposal: &Proposal) -> Vec<Value> {
+    proposal.draft[DROPPED_CLAIMS]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn not_claimed(claim: &Value, lines: Value) -> Value {
+    json!({"sentence": claim["sentence"], "path": claim["path"], "lines": lines})
+}
+
+fn claim_on(proposal: &Proposal, text: &str, claim: &Value) -> Option<Value> {
+    let lines = match (
+        &claim["sentence"],
+        claim["sentence"]["promptLines"].as_array(),
+    ) {
+        (Value::String(id), _) => named_lines(proposal, text, id),
+        (_, Some(pair)) => moved_lines(
+            &proposal.result,
+            text,
+            pair.first()?.as_u64()?,
+            pair.get(1)?.as_u64()?,
+        ),
+        _ => None,
+    }?;
+    let mut moved = claim.clone();
+    moved["sentence"] = json!({"promptLines": [lines.0, lines.1]});
+    Some(moved)
+}
+
+pub fn claims_on(proposal: &Proposal, text: &str) -> (Vec<Value>, Vec<Value>) {
+    let mut carried = Vec::new();
+    let mut gone = dropped_claims(proposal);
+    for claim in drafted_claims(proposal) {
+        match claim_on(proposal, text, claim) {
+            Some(moved) => carried.push(moved),
+            None => gone.push(not_claimed(claim, claim["lines"].clone())),
+        }
+    }
+    (carried, gone)
 }
 
 fn covering(statements: &[Statement], first: u32, last: u32) -> impl Iterator<Item = &Statement> {
@@ -409,29 +432,29 @@ fn named_sentences<'a>(
     )]
 }
 
-fn landed_claims(proposal: &Proposal, text: &str) -> Result<Vec<Value>> {
+type Named = (Value, Vec<Value>);
+
+fn landed_claims(proposal: &Proposal, text: &str) -> Result<Vec<Named>> {
     let base = kinds::statements(&proposal.module_path, &proposal.base)?;
     let result = kinds::statements(&proposal.module_path, &proposal.result)?;
     let landed = kinds::statements(&proposal.module_path, text)?;
-    let mut claims = Vec::new();
-    for claim in proposal.draft["attribution"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        for (anchor, words) in named_sentences(proposal, &base, &result, &claim["sentence"]) {
-            let found = landed
-                .iter()
-                .find(|one| one.text == words && anchor_of(one) == anchor)
-                .or_else(|| landed.iter().find(|one| one.text == words));
-            if let Some(statement) = found {
+    let restated = |claim: &Value| -> Vec<Value> {
+        named_sentences(proposal, &base, &result, &claim["sentence"])
+            .into_iter()
+            .filter_map(|(anchor, words)| {
+                let statement = landed
+                    .iter()
+                    .find(|one| one.text == words && anchor_of(one) == anchor)
+                    .or_else(|| landed.iter().find(|one| one.text == words))?;
                 let mut one = claim.clone();
                 one["sentence"] = json!(statement.id);
-                claims.push(one);
-            }
-        }
-    }
-    Ok(claims)
+                Some(one)
+            })
+            .collect()
+    };
+    Ok(drafted_claims(proposal)
+        .map(|claim| (claim.clone(), restated(claim)))
+        .collect())
 }
 
 pub fn anchor_claims(workspace: &Path, draft: &mut Value) {
@@ -592,6 +615,74 @@ fn ranged(proposal: &Proposal, claim: &Value) -> bool {
     }
 }
 
+struct Placed {
+    moved: Option<Value>,
+    cut: Vec<Span>,
+}
+
+fn single_lines(proposal: &Proposal, claim: &Value) -> Vec<Value> {
+    let fingerprinted = claim["path"]
+        .as_str()
+        .is_some_and(|path| drafted_map(proposal, path).is_some());
+    match claimed_lines(claim) {
+        Some((first, last)) if fingerprinted && ranged(proposal, claim) => (first..=last)
+            .map(|line| {
+                let mut one = claim.clone();
+                one["lines"] = lines_json(Some((line, line)));
+                one
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn cut_off((first, last): Span, stands: &[bool]) -> Vec<Span> {
+    let below = stands.iter().take_while(|held| !**held).count() as u32;
+    let above = stands.iter().rev().take_while(|held| !**held).count() as u32;
+    [
+        (below > 0).then(|| (first, first + below - 1)),
+        (above > 0).then(|| (last + 1 - above, last)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn placed_in_part(
+    proposal: &Proposal,
+    current: &BTreeMap<String, Vec<u8>>,
+    claims: &[Value],
+) -> Result<Vec<Placed>> {
+    let lines: Vec<Vec<Value>> = claims
+        .iter()
+        .map(|claim| single_lines(proposal, claim))
+        .collect();
+    let asked: Vec<Value> = claims
+        .iter()
+        .chain(lines.iter().flatten())
+        .cloned()
+        .collect();
+    let mut answers = placed_claims(proposal, current, &asked)?.into_iter();
+    let whole: Vec<Option<Value>> = answers.by_ref().take(claims.len()).collect();
+    Ok(claims
+        .iter()
+        .zip(lines)
+        .zip(whole)
+        .map(|((claim, lines), moved)| {
+            let stands: Vec<bool> = answers
+                .by_ref()
+                .take(lines.len())
+                .map(|one| one.is_some())
+                .collect();
+            let cut = match (&moved, claimed_lines(claim)) {
+                (Some(_), Some(span)) => cut_off(span, &stands),
+                _ => Vec::new(),
+            };
+            Placed { moved, cut }
+        })
+        .collect())
+}
+
 fn replacing_run(
     proposal: &Proposal,
     current: &BTreeMap<String, Vec<u8>>,
@@ -664,45 +755,59 @@ fn surviving_claims(
     workspace: &Path,
     proposal: &Proposal,
     text: &str,
-    claims: Vec<Value>,
 ) -> Result<(Vec<Value>, Vec<Value>)> {
-    if claims.is_empty() {
-        return Ok((claims, Vec::new()));
+    let (spoken, silent): (Vec<Named>, Vec<Named>) = landed_claims(proposal, text)?
+        .into_iter()
+        .partition(|(_, restated)| !restated.is_empty());
+    let mut unclaimed = dropped_claims(proposal);
+    unclaimed.extend(
+        silent
+            .iter()
+            .map(|(claim, _)| not_claimed(claim, claim["lines"].clone())),
+    );
+    let mut kept = Vec::new();
+    if spoken.is_empty() {
+        return Ok((kept, unclaimed));
     }
     let covers = kinds::covers_of(text)?;
     let current = covered_files(workspace, &covers)?;
-    let placed = placed_claims(proposal, &current, &claims)?;
-    let newer = if placed.iter().all(Option::is_some) {
+    let claims: Vec<Value> = spoken.iter().map(|(claim, _)| claim.clone()).collect();
+    let placed = placed_in_part(proposal, &current, &claims)?;
+    let newer = if placed.iter().all(|one| one.moved.is_some()) {
         Vec::new()
     } else {
         newer_claims(workspace, proposal, &current)?
     };
-    let (mut kept, mut unclaimed) = (Vec::new(), Vec::new());
-    for (claim, place) in claims.into_iter().zip(placed) {
-        let covered = place.is_some()
+    for ((claim, restated), place) in spoken.into_iter().zip(placed) {
+        let covered = place.moved.is_some()
             || claim["path"]
                 .as_str()
                 .is_some_and(|path| covers_path(workspace, &covers, path));
         if !covered || !ranged(proposal, &claim) {
             return Err(unanchored(
-                &claim,
+                &restated[0],
                 "it is not a line range of a file the module covers",
             ));
         }
-        if let Some(moved) = place {
-            kept.push(moved);
+        let moved = place.moved.or_else(|| {
+            replacing_run(proposal, &current, &claim)
+                .and_then(|(run, stood)| followed(&claim, run, stood, &newer))
+        });
+        let Some(moved) = moved else {
+            unclaimed.push(not_claimed(&claim, claim["lines"].clone()));
             continue;
-        }
-        match replacing_run(proposal, &current, &claim)
-            .and_then(|(run, stood)| followed(&claim, run, stood, &newer))
-        {
-            Some(moved) => kept.push(moved),
-            None => unclaimed.push(json!({
-                "sentence": claim["sentence"],
-                "path": claim["path"],
-                "lines": claim["lines"],
-            })),
-        }
+        };
+        unclaimed.extend(
+            place
+                .cut
+                .iter()
+                .map(|span| not_claimed(&claim, lines_json(Some(*span)))),
+        );
+        kept.extend(restated.into_iter().map(|mut one| {
+            one["path"] = moved["path"].clone();
+            one["lines"] = moved["lines"].clone();
+            one
+        }));
     }
     Ok((kept, unclaimed))
 }
@@ -718,8 +823,7 @@ fn land_claimed(
     proposal: &Proposal,
     text: &str,
 ) -> Result<(kinds::Landing, Vec<Value>)> {
-    let (claims, unclaimed) =
-        surviving_claims(workspace, proposal, text, landed_claims(proposal, text)?)?;
+    let (claims, unclaimed) = surviving_claims(workspace, proposal, text)?;
     let landed = kinds::land(workspace, &proposal.module, text, &claims)?;
     Ok((landed, unclaimed))
 }
@@ -741,14 +845,16 @@ fn land_without_code(
         }
     })?;
     let mut done = json!({"landed": landed.transition, "head": landed.head});
-    if !unclaimed.is_empty() {
-        done["unclaimed"] = Value::Array(unclaimed);
+    let unclaimed = (!unclaimed.is_empty()).then_some(Value::Array(unclaimed));
+    if let Some(listed) = &unclaimed {
+        done["unclaimed"] = listed.clone();
     }
     match finish(
         store,
         workspace,
         std::slice::from_ref(proposal),
         &landed.transition,
+        unclaimed.as_ref(),
     ) {
         Ok(provenance) => done["provenance"] = json!(provenance),
         Err(err) => done["provenanceRefused"] = json!(err.detail),
@@ -876,11 +982,16 @@ mod tests {
         let statements = kinds::statements(&proposal.module_path, &landed).unwrap();
         let id_of =
             |words: &str| json!(statements.iter().find(|one| one.text == words).unwrap().id);
-        let restated = landed_claims(&proposal, &landed).unwrap();
+        let restated: Vec<Value> = landed_claims(&proposal, &landed)
+            .unwrap()
+            .into_iter()
+            .flat_map(|(_, claims)| claims)
+            .collect();
         assert_eq!(restated[0]["sentence"], id_of("Two moves."));
         assert_eq!(restated[1]["sentence"], id_of("One stays."));
         assert_eq!(restated.len(), 2);
-        let claims = claims_on(&proposal, &landed);
+        let (claims, gone) = claims_on(&proposal, &landed);
+        assert!(gone.is_empty(), "{gone:?}");
         assert_eq!(claims[0]["sentence"], json!({"promptLines": [11, 11]}));
         assert_eq!(claims[1]["sentence"], json!({"promptLines": [9, 9]}));
         assert_eq!(claims[1]["lines"], json!([1, 2]));

@@ -136,7 +136,14 @@ fn approved(answer: &mut Value, entry: &Value) {
     answer["outcome"] = json!(outcome);
     answer["policy"]["needsApproval"] = json!(needs_approval);
     answer["policy"]["approveHint"] = json!(text);
-    for member in ["agentsBlockRefused", "provenanceRefused"] {
+    if outcome == "landed" {
+        if let Some(members) = answer.as_object_mut() {
+            for waiting in ["unclaimed", "hint", "attribution"] {
+                members.remove(waiting);
+            }
+        }
+    }
+    for member in ["agentsBlockRefused", "provenanceRefused", "unclaimed"] {
         if let Some(detail) = entry.get(member) {
             answer[member] = detail.clone();
         }

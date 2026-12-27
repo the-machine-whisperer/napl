@@ -11,14 +11,14 @@ use crate::event_store::links::{self, EventLookup};
 use crate::kinds::{self, ModuleKind};
 use crate::landing::reanchored;
 use crate::proposals;
-use crate::reanchor::Moved;
 use crate::source::SourceModule;
 use crate::store_view::ObjectSource as _;
 use crate::workspace::covered_files;
 
 const RANGE_LIMIT: usize = 20;
 const SENTENCE_CHARS: usize = 80;
-const HINT: &str = "these changed lines have no claim: send this call again with the same module, ops and promptEventIds plus the attribution below, which replaces this draft instead of adding one; keep only the lines a sentence really implements, and send nothing more when none does";
+const SENT_OPS: &str = "module, ops and promptEventIds";
+const SENT_FROM_TREE: &str = "module, fromWorkingTree: true and promptEventIds";
 
 type Lines = Vec<(u32, u32)>;
 
@@ -31,6 +31,7 @@ pub struct Drafted<'a> {
     pub attribution: &'a [Value],
     pub prompt_ids: &'a [String],
     pub proposal: &'a str,
+    pub from_tree: bool,
 }
 
 fn collapsed(text: &str) -> String {
@@ -97,7 +98,7 @@ fn whole(bytes: &[u8]) -> Lines {
     }
 }
 
-fn changed_since_landing(
+fn unexplained_since_landing(
     drafted: &Drafted,
     files: &BTreeMap<String, Vec<u8>>,
 ) -> Option<BTreeMap<String, Lines>> {
@@ -122,12 +123,17 @@ fn changed_since_landing(
         kinds::observe(&store, &drafted.source.path, drafted.base, files, &recorded).ok()?;
     Some(
         observed
-            .moved
+            .unexplained
             .into_iter()
-            .filter_map(|(path, moved)| match moved {
-                Moved::Lines(runs) => Some((path, runs)),
-                Moved::New => files.get(&path).map(|bytes| (path.clone(), whole(bytes))),
-                Moved::Gone => None,
+            .map(|(path, marks)| {
+                let runs = marks
+                    .into_iter()
+                    .flat_map(|mark| match mark {
+                        Some(run) => vec![run],
+                        None => files.get(&path).map_or_else(Vec::new, |bytes| whole(bytes)),
+                    })
+                    .collect();
+                (path, runs)
             })
             .collect(),
     )
@@ -211,7 +217,7 @@ fn uncovered(drafted: &Drafted) -> Option<Vec<(String, (u32, u32))>> {
     }
     let mut claims = drafted.attribution.to_vec();
     claims.extend(pending_claims(drafted, &edited));
-    let ranges: Vec<(String, (u32, u32))> = changed_since_landing(drafted, &files)?
+    let ranges: Vec<(String, (u32, u32))> = unexplained_since_landing(drafted, &files)?
         .into_iter()
         .filter(|(path, _)| edited.contains(path))
         .flat_map(|(path, runs)| {
@@ -224,16 +230,18 @@ fn uncovered(drafted: &Drafted) -> Option<Vec<(String, (u32, u32))>> {
     (!ranges.is_empty()).then_some(ranges)
 }
 
-fn hint(sentences: &[(Value, String)]) -> String {
+fn hint(sentences: &[(Value, String)], from_tree: bool) -> String {
+    let resent = if from_tree { SENT_FROM_TREE } else { SENT_OPS };
+    let hint = format!("these changed lines have no claim: send this call again with the same {resent} plus the attribution below, which replaces this draft instead of adding one; keep only the lines a sentence really implements, and send nothing more when none does");
     if sentences.len() < 2 {
-        return HINT.to_string();
+        return hint;
     }
     let listed: Vec<String> = sentences
         .iter()
         .map(|(sentence, text)| format!("{sentence} is \"{}\"", inline(text, SENTENCE_CHARS)))
         .collect();
     format!(
-        "{HINT}. Give each range the sentence it implements: {}",
+        "{hint}. Give each range the sentence it implements: {}",
         listed.join("; ")
     )
 }
@@ -254,5 +262,7 @@ pub fn unclaimed(drafted: &Drafted) -> Option<Value> {
         .iter()
         .map(|(path, (first, last))| json!({"path": path, "lines": [first, last]}))
         .collect();
-    Some(json!({"unclaimed": listed, "hint": hint(&sentences), "attribution": skeleton}))
+    Some(
+        json!({"unclaimed": listed, "hint": hint(&sentences, drafted.from_tree), "attribution": skeleton}),
+    )
 }
