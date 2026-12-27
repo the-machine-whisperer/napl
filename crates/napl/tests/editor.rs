@@ -307,10 +307,9 @@ fn the_server_publishes_the_drift_findings_of_an_anchored_module() {
 #[test]
 fn byte_drift_alone_informs_an_open_covered_file_and_clears_when_healed() {
     let (_scratch, ws) = anchored("editor-byte", PROMPT);
-    land_partial(&ws, "partial refunds");
     let landed = std::fs::read_to_string(ws.join("app/refunds.py")).unwrap();
-    let reformatted = landed.replace("refund(order, amount)\n", "refund(order,  amount)\n");
-    write(&ws.join("app/refunds.py"), &reformatted);
+    let shortened = landed.replace("LIMIT = 50\n", "");
+    write(&ws.join("app/refunds.py"), &shortened);
 
     let change = |text: &str| json!({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {"textDocument": {"uri": uri(&ws, "app/refunds.py")}, "contentChanges": [{"text": text}]}});
     let healed = drive(vec![open(&ws, "app/refunds.py")]);
@@ -458,7 +457,7 @@ fn an_approval_under_a_harness_ancestor_is_refused_and_nothing_lands() {
     );
     untouched(&ws, &id);
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         let harness = scratch.root.join("claude");
         std::os::unix::fs::symlink("/bin/sh", &harness).unwrap();

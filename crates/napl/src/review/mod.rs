@@ -1,34 +1,41 @@
+mod darwin;
+#[cfg(target_os = "macos")]
+mod darwin_sys;
 mod decisions;
 mod index;
+mod inflate;
 mod policy;
 mod precommit;
 mod presence;
 mod queue;
+mod spec_gate;
 mod spec_sync;
-mod unattributed;
+mod staged;
 pub mod surfaces;
+mod unattributed;
 
 use serde_json::{json, Value};
 
 use crate::canon::canonical_bytes;
-use crate::cli::{switch, value, CliResult, FlagSpec, WORKSPACE_FLAG};
 use crate::cli::CommandSpec;
+use crate::cli::{switch, value, CliResult, FlagSpec, WORKSPACE_FLAG};
 use crate::version::CONTRACT_VERSION;
 
+pub use darwin::{darwin_facts, parse_arguments, walk_ancestors, Ancestor, Arguments, Chain};
 pub use decisions::{
-    approved_principals, auto_refusal, decision_json, judge, judged_approved, policy_objects, policy_subject,
-    proposal_subject, record_policy_decision, undecided_policy, Judge, Subject,
+    approved_principals, auto_refusal, decision_json, judge, judged_approved, policy_objects,
+    policy_subject, proposal_subject, record_policy_decision, undecided_policy, Judge, Subject,
 };
 pub use index::parse_index;
 pub use policy::{
     failure_json, load_policy_file, parse_policy, policy_read, PolicyFailure, POLICY_FILE,
     POLICY_INVALID_EXIT,
 };
-pub use presence::{
-    ancestry, elicitation_hooks, environment_pairs, marker_names, probe, refusal, Probe,
-    HARNESS_MARKERS, HARNESS_PROCESSES,
-};
 pub use precommit::undispositioned_refusal;
+pub use presence::{
+    ancestry, elicitation_hooks, environment_pairs, marker_names, probe, refusal,
+    unsupported_system, Facts, Probe, HARNESS_MARKERS, HARNESS_PROCESSES,
+};
 pub use queue::{conduct, pending_items, satisfied, Item};
 pub use spec_sync::{
     base_policy_input, govern, module_changes, new_transitions, policy_input_refusal,

@@ -123,3 +123,37 @@ jobs:
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
       - name: Windows compile check
         run: cargo check --locked -p napl --target x86_64-pc-windows-msvc
+
+  macos-presence:
+    name: macos-presence
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: stable
+          components: clippy
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - name: Parent processes of this step, to explain a presence refusal
+        run: |
+          pid=$$
+          while [ "$pid" -gt 1 ]; do
+            ps -o pid=,ppid=,uid=,comm= -p "$pid"
+            pid=$(ps -o ppid= -p "$pid" | tr -d ' ')
+          done
+      - name: Presence tests on macOS
+        run: cargo test -p napl --locked --test presence --test editor --test review
+      - name: Clippy on macOS
+        run: cargo clippy -p napl --all-targets --locked -- -D warnings
+      - name: Check for Apple silicon
+        run: cargo check -p napl --locked --target aarch64-apple-darwin

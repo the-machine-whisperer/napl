@@ -22,6 +22,12 @@ the event store's clock and links, the proposal records, states and
 landing, and the standing verdicts of the `verdicts` module. Do not
 reimplement their types or logic.
 
+## Files
+
+`staged.rs` reads the git index and object database, `inflate.rs` the
+zlib streams in them, and `spec_gate.rs` holds the spec comparison that
+`precommit` and `spec-sync` share.
+
 ## Registration
 
 The registry projection `src/lib.rs` declares `review` and extends the
@@ -69,18 +75,34 @@ lists a proposal or writes anything, and the first that fails refuses.
 - A terminal: standard input must be a terminal and `/dev/tty` must
   open, so a process with no controlling terminal, a pipe, a file or
   `yes` on standard input refuses with `no-controlling-terminal`.
-- A readable environment: the process environment, read from
-  `/proc/self/environ` where the platform has it, must be readable,
-  else `presence-unverifiable`. The check fails closed.
+- A readable environment: the process environment must be readable,
+  else `presence-unverifiable`. The check fails closed. Linux reads
+  `/proc/self/environ`. macOS asks `sysctl` for `KERN_PROCARGS2` and
+  looks for markers in every string after the executable path, argument
+  words included, so no reading of the buffer layout can hide one; a
+  buffer that does not parse, or that the kernel filled to its end, is
+  unreadable. On any other system the refusal says that napl checks
+  presence only on Linux and macOS, and it comes before the terminal
+  check.
 - Harness markers: any of `AI_AGENT`, `CLAUDECODE`,
   `CLAUDE_CODE_ENTRYPOINT`, `CODEX_MANAGED_BY_NPM`, `CODEX_SANDBOX`,
   `COPILOT_AGENT`, `CURSOR_AGENT`, `CURSOR_TRACE_ID`,
   `GITHUB_COPILOT_CLI`, `NAPL_HARNESS` or `OPENCODE` set to a non-empty
   value refuses with `harness-markers`.
-- A harness ancestor: walking the parent chain through `/proc`, a
-  process named `claude`, `codex`, `copilot`, `cursor-agent` or
-  `gemini`, by its command name or by the base name of either of the
-  first two words of its command line, refuses with `harness-ancestor`.
+- A harness ancestor: walking the parent chain, a process named
+  `claude`, `codex`, `copilot`, `cursor-agent` or `gemini`, by its
+  command name or by the base name of either of the first two words of
+  its command line, refuses with `harness-ancestor`. Linux walks
+  `/proc`. macOS walks up to `launchd` with the short process record of
+  `proc_pidinfo`, which every user may read, and `KERN_PROCARGS2` for the
+  command line, and a walk that cannot read every ancestor refuses with
+  `presence-unverifiable` unless it found a harness or a marker. The
+  kernel withholds the command line of another user's process, so one
+  such ancestor passes only when it runs as the superuser and
+  `proc_pidpath` names a program that sits between a terminal and a
+  shell: `/usr/bin/login`, `/usr/bin/su`, `/usr/bin/sudo`,
+  `/usr/sbin/sshd`, and under `/usr/libexec` the programs `sshd-auth`,
+  `sshd-keygen-wrapper` and `sshd-session`.
 - An elicitation hook: the project's `.claude/settings.json` or
   `.claude/settings.local.json` registering a non-empty `Elicitation` or
   `ElicitationResult` hook under `hooks` refuses with `elicitation-hook`.
@@ -136,7 +158,9 @@ subject, outcome and whether the policy is now satisfied), the skipped
 subjects and the policy read. An entry whose approval satisfied the policy
 also carries `realized`, the prompt path that now holds the prose,
 `landed`, the transition of an anchored or spec module, `superseded`, or
-`unrealized` with the reason nothing was written.
+`unrealized` with the reason nothing was written. A landed entry that could
+not make every claim lists them as `unclaimed`, as the proposals module
+describes, those an adopted merge dropped included.
 
 An item is satisfied when at least `review.minApprovals` distinct
 principals hold an `approved` decision on it with a surface other than
@@ -237,6 +261,20 @@ exits 1, and a warning keeps the outcome `success` and exit 0.
 `notEvaluated` lists `transition-undecided` and `fsck-failed`, which
 this command does not compute.
 
+It also checks the spec files against the store at the same state, the
+working tree's files against its store head, which in CI is the head
+commit. A `.napl` file whose text differs from every prompt the store
+records for its module, line endings, trailing blanks and runs of blank
+lines set aside, and that no shared proposal explains, is the failing
+finding `spec-unexplained`, and so is a recorded module whose file is
+gone. It holds for every module kind. A module the store has no record
+of is the warning `spec-new`, which no policy field turns into a
+failure. An open proposal explains a file when composing the open
+proposals the file holds onto a recorded prompt, in the order a commit
+lands them, gives that file. A state recorded before the store kept
+prompt text is compared by its prompt body hash, and there a proposal
+explains the file when its result is the file.
+
 The ci module runs the same check with a base snapshot, the spec head at
 the merge base, or with none when the base has no store, and then nothing
 is left unevaluated. The store is checked as `napl fsck` checks it, and a
@@ -263,14 +301,43 @@ transition, the sentence changes between two snapshots and the check itself.
 
 `napl precommit [--workspace <path>]` reads the staged path list on
 standard input, one repository-relative path per line, deletions
-included, and runs three gates in order. The first that refuses prints its
-body and exits 1. A policy that does not parse stops it with that failure.
+included, and judges what the commit would hold, which is the git index,
+the one `GIT_INDEX_FILE` names while git commits, and never an unstaged
+edit. It reads that index and the loose and packed objects it names
+itself, spawning nothing. Outside a git repository the working files
+stand for the index. It runs five gates in order. The first that refuses
+prints its body and exits 1. A policy that does not parse stops it with
+that failure.
+
+The policy of the commit gate is the staged `.napl/policy.json`, which
+for a file nobody staged is the committed one, and the defaults when the
+index holds none or cannot be read. A file on disk that differs from the
+staged one only in its line endings is read in its place.
 
 - `policy-changed-undecided`: the list names `.napl/policy.json` and the
-  file as it stands, or its absence, is not the policy in force.
+  staged file, or its absence, is not the policy in force.
+- `store-unusable`: `commitGate` is `undispositioned` and
+  `event_store::usable::check` fails, so a prompt could be lost unseen.
 - `prompts-undispositioned`: `commitGate` is `undispositioned` and a
   prompt event of this workspace has no disposition. The body names the
-  event ids and never their text.
+  event ids and never their text. The turn that is committing does not
+  count against itself: in a session `CLAUDE_CODE_SESSION_ID` or
+  `CODEX_THREAD_ID` names, the latest prompt a person typed and every
+  event of that session after it, or under its turn id, are set aside
+  while no stop or session end has followed it, a stop answered with a
+  reminder not counting as one. They stay open for Stop, and every
+  earlier prompt counts.
+- `spec-unexplained`: a listed `.napl` file whose staged text differs
+  from every prompt the staged store records for its module and that no
+  open proposal of this machine, private or shared, explains, or a listed
+  file that is gone while the staged store records its module and no
+  staged file declares it. The body names up to twenty under `modules`,
+  each with its fix: `napl_propose` with `fromWorkingTree`, `git add
+  .napl` when the store on disk already records the text, or `napl
+  remove` for a removed file. It compares as `napl spec-sync` does, holds
+  for every module kind, and `commitGate: off` does not switch it off. A
+  module the staged store does not record is never refused; the success
+  body lists it under `findings` as `spec-new`.
 - `store-objects-unstaged`: the list names a napl record outside
   `.napl/store/objects/`, and an object reachable from the store's head or
   from a proposal, provenance or policy record is held only by files that
@@ -279,14 +346,15 @@ body and exits 1. A policy that does not parse stops it with that failure.
   `missing`. What git tracks is read from its index file, versions 2 to 4;
   an index that cannot be read passes this gate.
 
-It prints `{v, outcome: success, checked}` when all three pass.
+It prints `{v, outcome: success, checked}` when all five pass.
 
 Before the gates it records a signal that never refuses anything. A staged
 file under an anchored module's `covers` whose modification time falls
-inside a harness session of this workspace, and that no prompt event lists,
-is a change the capture missed, so `precommit` records an
+inside a harness session of this workspace, and that no prompt event lists
+among its `editedPaths` (named by an editing tool or seen changed during a
+turn), is a change the capture missed, so `precommit` records an
 `unattributed-change` capture gap naming the files, once per set of files.
-A hand edit during a session causes it too, so `napl status` shows it and
+A hand edit between turns of a session causes it too, so `napl status` shows it and
 nothing counts it against capture. A session lasts from its first event to
 its `session-end`, or ten minutes past its last event.
 
@@ -296,14 +364,19 @@ its `session-end`, or ten minutes past its last event.
 standard input and runs the same gates. When one refuses, the commit went
 past it, so it records a `gate-bypassed` capture gap naming the gate and
 prints `{v, outcome: gate-bypassed, gate, detail, checked}`. It always
-exits 0 once the list is read, because the commit exists.
+exits 0 once the list is read, because the commit exists, also when the
+refusal is `store-unusable` and the gap cannot be written.
 
 ## Limits
 
 `napl review` does not commit an approved proposal, does not read the
-hosted copy of the policy and does not resolve roles. It reads the process
-environment and the parent chain from `/proc`, so on a platform without it
-every review refuses with `presence-unverifiable`. The gates judge the
-working tree, not the staged bytes. The records live in the working tree,
+hosted copy of the policy and does not resolve roles. It can read the
+process environment and the parent chain only on Linux and macOS, so on any
+other system every review refuses with `presence-unverifiable`. No check
+spawns a process. The running turn is
+known only under a harness whose shell names its session, Claude Code and
+Codex; elsewhere a turn's own prompt counts. A split index, or a staged
+object this repository does not hold, refuses the commit where the spec
+or the policy must be read. The records live in the working tree,
 so a process that can write files can write one, which is the documented
 residual of K-09 under `approvers: ["author"]`.

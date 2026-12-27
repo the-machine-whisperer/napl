@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "napl hook claude-code session-start",
+            "command": "napl hook claude-code session-start; exit 0",
             "timeout": 10
           }
         ]
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "napl hook claude-code prompt",
+            "command": "napl hook claude-code prompt; exit 0",
             "timeout": 10
           }
         ]
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "napl hook claude-code pre-tool",
+            "command": "napl hook claude-code pre-tool; exit 0",
             "timeout": 10
           }
         ]
@@ -40,7 +40,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "napl hook claude-code post-tool",
+            "command": "napl hook claude-code post-tool; exit 0",
             "timeout": 10
           }
         ]
@@ -51,7 +51,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "napl hook claude-code subagent-start",
+            "command": "napl hook claude-code subagent-start; exit 0",
             "timeout": 10
           }
         ]
@@ -62,7 +62,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "napl hook claude-code subagent-stop",
+            "command": "napl hook claude-code subagent-stop; exit 0",
             "timeout": 10
           }
         ]
@@ -73,7 +73,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "napl hook claude-code stop",
+            "command": "napl hook claude-code stop; exit 0",
             "timeout": 10
           }
         ]
@@ -84,7 +84,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "napl hook claude-code session-end",
+            "command": "napl hook claude-code session-end; exit 0",
             "timeout": 10
           }
         ]

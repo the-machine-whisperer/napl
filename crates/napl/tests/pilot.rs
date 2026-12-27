@@ -384,9 +384,12 @@ fn precommit_signals_a_covered_change_that_no_prompt_event_lists() {
     let id = rig.prompt("t1", "Change the cart");
     std::thread::sleep(Duration::from_millis(20));
     rig.edit("t1", "app/cart.py", "percent / 100", "percent / 100.0");
-    std::fs::write(rig.project.join("app/extra.py"), "x = 2\n").unwrap();
+    std::fs::write(rig.project.join("app/shell.py"), "z = 1\n").unwrap();
     rig.propose(json!({"promptEventIds": [id], "disposition": "no-spec-change"}));
-    let staged = "app/cart.py\napp/extra.py\napp/untouched.py\n";
+    assert_eq!(rig.hook("stop", json!({"prompt_id": "t1"})), None);
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::write(rig.project.join("app/extra.py"), "x = 2\n").unwrap();
+    let staged = "app/cart.py\napp/extra.py\napp/shell.py\napp/untouched.py\n";
 
     rig.run(&["precommit"], staged);
     rig.run(&["precommit"], staged);

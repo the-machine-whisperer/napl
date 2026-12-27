@@ -174,7 +174,14 @@ fn path_matches(pattern: &[Vec<char>], segments: &[Vec<char>]) -> bool {
     match pattern.split_first() {
         None => segments.is_empty(),
         Some((first, rest)) if first == &['*', '*'] => {
-            (0..=segments.len()).any(|skipped| path_matches(rest, &segments[skipped..]))
+            if rest.iter().any(|part| part == &['*', '*']) {
+                (0..=segments.len()).any(|skipped| path_matches(rest, &segments[skipped..]))
+            } else {
+                segments
+                    .len()
+                    .checked_sub(rest.len())
+                    .is_some_and(|skipped| path_matches(rest, &segments[skipped..]))
+            }
         }
         Some((first, rest)) => segments.split_first().is_some_and(|(segment, others)| {
             name_matches(first, segment) && path_matches(rest, others)
@@ -185,6 +192,13 @@ fn path_matches(pattern: &[Vec<char>], segments: &[Vec<char>]) -> bool {
 fn name_matches(pattern: &[char], text: &[char]) -> bool {
     match pattern.split_first() {
         None => text.is_empty(),
+        Some(('*', rest))
+            if !rest
+                .iter()
+                .any(|found| matches!(found, '*' | '?' | '[' | '\\')) =>
+        {
+            text.ends_with(rest)
+        }
         Some(('*', rest)) => (0..=text.len()).any(|taken| name_matches(rest, &text[taken..])),
         Some(('?', rest)) => !text.is_empty() && name_matches(rest, &text[1..]),
         Some(('\\', rest)) => rest.split_first().is_some_and(|(want, rest)| {

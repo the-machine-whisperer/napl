@@ -85,8 +85,28 @@ gate. Run `napl review`, or record the open prompts, and commit what is missing.
 
 ### unattributed-change
 
-A covered file changed during an agent session and no prompt lists it. A hand edit or a shell
-command does this too. Check that the change is described by the module.
+A committed file that a module covers changed during an agent session, and no prompt lists it.
+napl sees changed files whichever tool wrote them, an edit tool, a shell command or a program:
+it compares the working tree with how it was when the prompt arrived. So this change happened
+where no prompt was watching, for example a hand edit between two turns, or in a turn that also
+left one of the two gaps below. Check that the module describes the change, and ask your agent
+to propose what is missing.
+
+### snapshot-too-large
+
+The workspace holds more files than napl compares, so it did not compare them. The prompt is
+recorded, but only files named by edit tools are listed for it: changes made by a shell command
+are missed. napl already leaves out what `.gitignore` ignores, along with directories such as
+`node_modules` and `target`. Add build output and generated trees to `.gitignore`, or keep the
+napl workspace in a smaller directory.
+
+### snapshot-failed
+
+napl could not save or read what it compares the working tree against, so files changed in that
+turn by anything but an edit tool may not be listed. The prompt is recorded. Make sure the
+workspace and napl's data directory are readable and writable and the disk is not full, see
+[What stays on your machine](/docs/data-flow#what-stays-on-your-machine). The next prompt
+compares again.
 
 ### torn-tail
 
@@ -127,6 +147,9 @@ to. It never asks twice. A prompt still unrecorded stays listed under `undisposi
 | `policy-invalid`         | 36   | The `field` in the error names the mistake.                                                                          |
 | `proposal-mismatch`      | 20   | The prompt differs from what was approved. Restore the approved sentences, and propose the rest.                     |
 | `merge-conflict`         | 30   | See [Merging](/docs/teams#merging).                                                                                  |
+
+A commit or a check that reports `spec-unexplained` is covered under
+[spec-unexplained](/docs/teams#spec-unexplained).
 
 ### Approval sent the proposal back
 

@@ -229,6 +229,58 @@ fn state_output_schema() -> Value {
     answered_or_refused(state)
 }
 
+fn field(description: &str) -> Value {
+    json!({"type": "string", "description": description})
+}
+
+fn op_schema(op: &str, required: &[&str], fields: Value) -> Value {
+    let mut properties = fields;
+    properties["op"] = json!({"enum": [op]});
+    let mut needed = vec!["op"];
+    needed.extend(required);
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": needed,
+        "properties": properties,
+    })
+}
+
+fn ops_schema() -> Value {
+    let section = field("the anchor of a section, as napl_state lists it");
+    let sentence = field(
+        "the id of a sentence as napl_state depth full lists it, <atom>.<sub>:<hex>; the key is sentence, not id",
+    );
+    let text = field("the sentence, on one line");
+    let title = field("the heading text");
+    json!({
+        "type": "array",
+        "minItems": 1,
+        "items": {
+            "type": "object",
+            "required": ["op"],
+            "anyOf": [
+                op_schema("add-sentence", &["section", "text"], json!({
+                    "section": section,
+                    "text": text,
+                    "after": field("a sentence id of that section to follow; leave it out to start a new paragraph"),
+                })),
+                op_schema("modify-sentence", &["sentence", "text"], json!({"sentence": sentence, "text": text})),
+                op_schema("remove-sentence", &["sentence"], json!({"sentence": sentence})),
+                op_schema("add-section", &["title", "level", "sentences"], json!({
+                    "title": title,
+                    "level": {"type": "integer", "minimum": 1, "maximum": 6},
+                    "sentences": string_list(),
+                    "after": field("the anchor of the section to follow; leave it out to add at the end"),
+                    "anchor": field("an explicit anchor, when the title does not make a good one"),
+                })),
+                op_schema("rename-section", &["section", "title"], json!({"section": section, "title": title})),
+                op_schema("remove-section", &["section"], json!({"section": section})),
+            ],
+        },
+    })
+}
+
 fn propose_input_schema() -> Value {
     json!({
         "type": "object",
@@ -239,14 +291,22 @@ fn propose_input_schema() -> Value {
             "disposition": {"enum": ["amended", "no-spec-change", "transient", "deferred", "abandoned"]},
             "reason": {"type": "string"},
             "module": {"type": "string"},
-            "ops": {"type": "array", "items": {"type": "object", "required": ["op"]}, "minItems": 1},
-            "fromWorkingTree": {"type": "boolean"},
+            "ops": ops_schema(),
+            "fromWorkingTree": {
+                "type": "boolean",
+                "description": "draft what the module file already changes against its recorded prompt, for a file edited by hand; send module and no ops",
+            },
             "attribution": {
                 "type": "array",
                 "items": {"type": "object", "required": ["sentence", "path", "lines"]},
             },
             "rationale": {"type": "string"},
             "resolves": {"type": "string"},
+            "supersedes": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "ids of waiting proposals this one replaces; needed when what they added changes, since napl supersedes by itself only a draft whose every changed sentence this one changes",
+            },
         },
     })
 }
@@ -279,8 +339,19 @@ fn propose_output_schema() -> Value {
             "existingHint": {"type": "string"},
             "unclaimed": {
                 "type": "array",
-                "items": {"type": "object", "required": ["path", "lines"]},
+                "description": "with outcome proposed, the changed lines no claim names; with outcome landed, the claimed lines the landing could not claim, each with the sentence its claim gave, numbered as in the claim",
+                "items": {
+                    "type": "object",
+                    "required": ["path", "lines"],
+                    "properties": {
+                        "sentence": {"description": "a sentence id or {promptLines: [first, last]}"},
+                        "path": {"type": "string"},
+                        "lines": {"description": "[first, last], or \"file\""},
+                    },
+                },
             },
+            "superseded": string_list(),
+            "overlapping": string_list(),
             "hint": {"type": "string"},
             "attribution": {
                 "type": "array",
@@ -313,7 +384,7 @@ pub fn tool_definitions() -> Value {
         {
             "name": "napl_propose",
             "title": "Propose a requirements amendment or record a disposition",
-            "description": "Record what a prompt meant for the requirements. promptEventIds are the captured prompt event ids, given in napl's note on each prompt and listed by napl_state; send an empty list only when no hooks are installed. disposition amended needs module and ops (add-sentence, modify-sentence, remove-sentence, add-section, rename-section, remove-section) and may carry attribution claims; napl validates them against the module as it stands and either stores a proposal, saying whether it waits for a person, or returns a refusal {code, where, hint} to repair. An add-sentence is answered with existing, the sentences already standing in that section: read them and never leave a contradiction. Other dispositions record the prompt and need no ops.",
+            "description": "Record what a prompt meant for the requirements. promptEventIds are the captured prompt event ids, given in napl's note on each prompt and listed by napl_state; send an empty list only when no hooks are installed. disposition amended needs module and ops (add-sentence, modify-sentence, remove-sentence, add-section, rename-section, remove-section), or fromWorkingTree: true and no ops when the module file was already edited by hand, and may carry attribution claims; napl validates them against the module as it stands and either stores a proposal, saying whether it waits for a person, or returns a refusal {code, where, hint} to repair. An add-sentence is answered with existing, the sentences already standing in that section: read them and never leave a contradiction. A landed answer lists as unclaimed the claims it could not make, whole or in part, because their lines were rewritten or their sentence is gone. superseded lists the waiting proposals this one replaced; overlapping names older ones that still stand and change some of the same sentences. Other dispositions record the prompt and need no ops.",
             "inputSchema": propose_input_schema(),
             "outputSchema": propose_output_schema(),
         },

@@ -50,7 +50,7 @@ Write only the fields you change. To require two named people:
 | `mode`                | `review`, or `auto`: a new proposal that passes `autoGuards` is approved by the policy itself.           |
 | `review.minApprovals` | 1 to 10 distinct principals.                                                                             |
 | `review.approvers`    | `author` (any local principal), `principal:<id>`, or `role:<role>`, which matches nobody on your machine. |
-| `commitGate`          | `undispositioned` makes the git pre-commit hook refuse while a prompt is unrecorded, or `off`.           |
+| `commitGate`          | `undispositioned` makes the git pre-commit hook refuse while a prompt is unrecorded, or `off`. `off` does not switch off [`spec-unexplained`](#spec-unexplained). |
 | `drift.ci`            | `warn` or `block`.                                                                                       |
 | `ci.pendingProposals` | `warn` or `fail`, for proposals in the branch still `proposed` or `approvedUnrealized`.                  |
 | `excerpts`            | `none` keeps the reason for a change out of the committed proposal.                                      |
@@ -73,14 +73,35 @@ napl init --git-hooks
 
 - the policy file changed and the decision for it is not recorded,
 - a prompt event has no disposition (with `commitGate` at `undispositioned`),
+- a staged `.napl` file holds text napl never recorded
+  ([`spec-unexplained`](#spec-unexplained), whatever `commitGate` says),
 - or the commit references store objects that are not staged.
 
 `git commit --no-verify` still works, and napl records a
 [`gate-bypassed` gap](/docs/troubleshooting#gate-bypassed) when it does.
 
-napl never overwrites a hook. With `core.hooksPath`, husky, lefthook or pre-commit in the
-repository it writes nothing and prints the snippet to add. Take the hooks out with
-`napl init --git-hooks --remove`.
+napl never overwrites a hook. With `core.hooksPath` set to a directory inside the repository,
+the hooks go there. With husky, lefthook or pre-commit in the repository it writes nothing and
+prints the snippet to add, and so it does for a `core.hooksPath` outside the repository. While
+git would not run napl through that manager or directory, the command reports `incomplete` and
+exits 1. Add the lines, install the manager's hooks (husky's install sets `core.hooksPath`;
+`lefthook install`; `pre-commit install --hook-type pre-commit --hook-type post-commit`), and run
+the command again: it reports `unchanged` and exits 0.
+Take the hooks out with `napl init --git-hooks --remove`.
+
+### spec-unexplained
+
+The text of a module's `.napl` file differs from the prompt napl records for that module, and no
+proposal holds that text: the requirements changed and nothing says who asked for it or why.
+`napl precommit` refuses such a commit and `napl ci spec-sync` fails it. `commitGate: off` does
+not switch this off.
+
+To clear it, ask your agent to call `napl_propose` with the `module` and `fromWorkingTree: true`
+and no ops. That drafts a proposal from the recorded prompt to the file on disk. A waiting
+proposal never blocks a commit. CI sees only shared proposals, so run
+`napl proposal share <id>` and commit `.napl` as well. If you did not mean to change the file,
+restore it instead. When the finding says the store already records the text, run `git add .napl`.
+When a recorded module's file is gone, run `napl remove <module>` or restore the file.
 
 ## CI checks
 
@@ -90,7 +111,7 @@ hosted service:
 | Check               | What it does                                                                                               |
 | ------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `napl intent diff`  | One pull request comment with the requirement changes.                                                     |
-| `napl spec sync`    | Fails when a sentence was added or removed without a proposal the base branch's policy finds approved.     |
+| `napl spec sync`    | Fails when a sentence was added or removed without a proposal the base branch's policy finds approved, or on [`spec-unexplained`](#spec-unexplained). |
 | `napl drift`        | Warns.                                                                                                     |
 | `update-branch`     | Repairs open pull requests whose spec head conflicts after the base branch moved.                          |
 | `land`              | Verifies the merged store on the base branch.                                                              |

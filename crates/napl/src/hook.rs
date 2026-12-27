@@ -11,7 +11,7 @@ use crate::digest;
 use crate::error::Result;
 use crate::event_store::links::{self, REMINDER_MARKER};
 use crate::event_store::origin::HARNESS_ORIGIN;
-use crate::event_store::{clock, indexer, layout, normalize, record, writer};
+use crate::event_store::{clock, indexer, layout, normalize, record, snapshot, usable, writer};
 use crate::proposals;
 use crate::requires::{self, Pin};
 
@@ -28,6 +28,8 @@ const HARNESS_PROMPT_REASON: &str = "harness-generated prompt";
 const TRANSIENT: &str = "transient";
 const RESPONSE_GAP: &str = "hook-response-failed";
 const REMINDED_IDS: usize = 20;
+const UNKNOWN_SESSION: &str = "unknown";
+const WARNING_DETAIL_CHARS: usize = 240;
 
 struct Captured {
     id: String,
@@ -40,6 +42,7 @@ enum Reply {
     Allow,
     Inject(String),
     Block(String),
+    Warn(String),
 }
 
 pub fn commands() -> &'static [CommandSpec] {
@@ -108,17 +111,96 @@ fn capture(cwd: &Path, args: &[String]) -> std::result::Result<Vec<u8>, String> 
     let (harness, event) = invocation(args);
     let workspace = crate::workspace::find_workspace_root(cwd);
     let store_root = workspace.as_deref().unwrap_or(cwd);
-    let opened = segments_for(store_root).and_then(|dir| open_segment(&dir, harness, &event));
+    let opened = usable::check(store_root)
+        .map_err(|error| error.to_string())
+        .and_then(|()| segments_for(store_root))
+        .and_then(|dir| open_segment(&dir, harness, &event));
     let (payload, overflowed) = read_payload();
-    let mut segment = opened?;
-    let captured = record_payload(&mut segment, harness, &event, cwd, &payload, overflowed)?;
+    let recorded = opened.and_then(|mut segment| {
+        record_payload(&mut segment, harness, &event, cwd, &payload, overflowed)
+            .map(|captured| (segment, captured))
+    });
+    let (mut segment, captured) = match recorded {
+        Ok(recorded) => recorded,
+        Err(message) => {
+            note(&message);
+            return Ok(workspace.map_or_else(Vec::new, |_| unrecorded(harness, &event, &message)));
+        }
+    };
+    let followed = match (&captured, &workspace) {
+        (Some(captured), Some(root)) => follow_files(&mut segment, root, &event, captured),
+        _ => Vec::new(),
+    };
     if matches!(event.as_str(), SESSION_START | SESSION_END) {
         maintain(store_root, workspace.as_deref());
     }
-    Ok(match (captured, workspace) {
-        (Some(captured), Some(root)) => answer(&mut segment, &root, harness, &event, &captured),
-        _ => Vec::new(),
-    })
+    let (Some(captured), Some(root)) = (captured, workspace) else {
+        return Ok(Vec::new());
+    };
+    let reply = answer(&mut segment, &root, harness, &event, &captured);
+    finish_files(&event, &captured, &reply, &followed);
+    Ok(render(harness, &event, &reply))
+}
+
+fn unrecorded(harness: &str, event: &str, detail: &str) -> Vec<u8> {
+    let subject = match event {
+        SESSION_START | SUBAGENT_START => "napl is not recording prompts here",
+        PROMPT => "napl did not record this prompt",
+        STOP => "napl did not record this turn",
+        _ => return Vec::new(),
+    };
+    let detail = digest::inline(detail, WARNING_DETAIL_CHARS);
+    let message = format!("{subject}: its local event store cannot be written ({detail}). Tell the person. Until the data directory is writable napl records nothing, so what is asked and changed now is in no list; `napl doctor` reports the store.");
+    render(harness, event, &Reply::Warn(message))
+}
+
+fn follow_files(
+    segment: &mut writer::Segment,
+    root: &Path,
+    event: &str,
+    captured: &Captured,
+) -> Vec<snapshot::Held> {
+    let prompted = event == PROMPT;
+    let reminder = prompted && text(&captured.event, "prompt").starts_with(REMINDER_MARKER);
+    if reminder || !(prompted || matches!(event, STOP | SESSION_END)) {
+        return Vec::new();
+    }
+    let session = text(&captured.event, "session");
+    let followed = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let data = links::data_dir(root)?;
+        let root = links::canonical(root);
+        if prompted {
+            snapshot::begin(segment, &data, &root, session, &captured.id).map(|()| Vec::new())
+        } else {
+            snapshot::settle(segment, &data, &root, session)
+        }
+    }));
+    let failure = match followed {
+        Ok(Ok(held)) => return held,
+        Ok(Err(error)) => error.to_string(),
+        Err(_) => "comparing the files aborted on an internal error".to_string(),
+    };
+    note(&failure);
+    if let Err(error) = links::record_gap(root, snapshot::FAILED_GAP, &failure) {
+        note(&format!("cannot record the capture gap: {error}"));
+    }
+    Vec::new()
+}
+
+fn finish_files(event: &str, captured: &Captured, reply: &Reply, held: &[snapshot::Held]) {
+    if text(&captured.event, "session") == UNKNOWN_SESSION {
+        return;
+    }
+    let working = captured
+        .payload
+        .get("background_tasks")
+        .and_then(Value::as_array)
+        .is_some_and(|tasks| !tasks.is_empty());
+    if event == STOP && (working || matches!(reply, Reply::Block(_))) {
+        snapshot::keep(held);
+    } else {
+        snapshot::close(held);
+    }
 }
 
 fn maintain(store_root: &Path, workspace: Option<&Path>) {
@@ -127,6 +209,7 @@ fn maintain(store_root: &Path, workspace: Option<&Path>) {
     };
     let now = clock::now_millis();
     indexer::sweep(&layout::segments_dir(&data), now);
+    snapshot::sweep(&data, now, indexer::RETENTION_MILLIS);
     indexer::compact(&data, now);
     if let Some(root) = workspace {
         proposals::expire_drafts(root, now);
@@ -232,12 +315,12 @@ fn answer(
     harness: &str,
     event: &str,
     captured: &Captured,
-) -> Vec<u8> {
+) -> Reply {
     let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
         reply_to(segment, root, harness, event, captured)
     }));
     let failure = match outcome {
-        Ok(Ok(reply)) => return render(harness, event, &reply),
+        Ok(Ok(reply)) => return reply,
         Ok(Err(message)) => message,
         Err(_) => "the response aborted on an internal error".to_string(),
     };
@@ -245,7 +328,7 @@ fn answer(
     if let Err(error) = links::record_gap(root, RESPONSE_GAP, &failure) {
         note(&format!("cannot record the capture gap: {error}"));
     }
-    Vec::new()
+    Reply::Allow
 }
 
 fn can_inject(harness: &str, event: &str) -> bool {
@@ -390,6 +473,23 @@ fn render(harness: &str, event: &str, reply: &Reply) -> Vec<u8> {
         (Reply::Inject(context), _) => json!({"additionalContext": context}),
         (Reply::Block(reason), "cursor") => json!({"followup_message": reason}),
         (Reply::Block(reason), _) => json!({"decision": "block", "reason": reason}),
+        (Reply::Warn(message), "claude-code" | "codex") if event == STOP => {
+            json!({"systemMessage": message})
+        }
+        (Reply::Warn(message), "claude-code" | "codex") => json!({
+            "hookSpecificOutput": {
+                "hookEventName": event_name(event),
+                "additionalContext": message,
+            },
+            "systemMessage": message,
+        }),
+        (Reply::Warn(message), "cursor") if event == SESSION_START => {
+            json!({"additional_context": message})
+        }
+        (Reply::Warn(message), "copilot") if can_inject(harness, event) => {
+            json!({"additionalContext": message})
+        }
+        (Reply::Warn(_), _) => return Vec::new(),
     };
     canonical_bytes(&body)
 }
@@ -445,6 +545,7 @@ mod tests {
                 Reply::Allow => true,
                 Reply::Inject(_) => can_inject(harness, event),
                 Reply::Block(_) => event == STOP && can_block(harness),
+                Reply::Warn(_) => false,
             };
             let expected = match &fixture["output"] {
                 Value::Null => Vec::new(),

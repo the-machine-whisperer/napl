@@ -97,6 +97,9 @@ when the tool refused. The refusal object is `{code, where, hint}` and
 its code schema enumerates the closed refusal vocabulary below. Every
 output schema but `napl_propose`'s admits either the answer or
 `{refusal}`, and every tool refuses a key it does not take with `usage`.
+The `ops` of `napl_propose`'s input schema are one alternative per op
+kind, each naming that op's own fields and which are required, so an
+agent is told that a sentence is named by `sentence` and not by `id`.
 
 ## napl_state
 
@@ -121,7 +124,9 @@ and prompt event ids. When the policy file cannot be judged, the list is
 empty and `proposalsRefused` says why.
 
 `undispositioned` lists the newest 50 prompt events with no disposition,
-as `{promptEventId, preview, at, editedPaths}`; `captureGaps` lists the
+as `{promptEventId, preview, at, editedPaths}`, where `editedPaths` holds
+the paths editing tools named and those seen changed in the working tree
+since the prompt arrived, as the hook module records; `captureGaps` lists the
 newest 50 capture gaps; `omitted` counts what was left out and is present
 only then. `drift` counts the findings of the drift report at levels `d0`
 and `d1`, null when the report cannot be made, and `d2Open`, the number
@@ -137,9 +142,10 @@ lost its sentences and `napl://state/digest` otherwise, and adds a
 ## napl_propose
 
 It takes the I-01 draft input `{promptEventIds, disposition, reason?,
-module?, ops?, fromWorkingTree?, attribution?, rationale?, resolves?}`
-and answers `{outcome, proposalId?, refusal?, policy, redacted?,
-existing?, existingHint?, unclaimed?, hint?, attribution?}`. `policy.mode` is
+module?, ops?, fromWorkingTree?, attribution?, rationale?, resolves?,
+supersedes?}` and answers `{outcome, proposalId?, refusal?, policy,
+redacted?, existing?, existingHint?, unclaimed?, hint?, attribution?,
+superseded?, overlapping?}`. `policy.mode` is
 `auto` only under an approved auto policy, else `review`. The outcome and
 `needsApproval` of a drafted proposal are read from the state the
 proposals module computes after drafting: a `proposed` one answers
@@ -149,7 +155,10 @@ write the code and land it; one the policy landed, as it does an anchored
 or spec module, answers `landed`; one in conflict answers `conflict`. When
 a policy landing could not refresh the AGENTS.md block or record its
 provenance, the answer carries `agentsBlockRefused` or `provenanceRefused`
-with the reason.
+with the reason. Every answer that reports a landing, by policy, by a
+person in the client or for a proposal that had landed already, carries the
+`unclaimed` list of that landing as the proposals module describes it, each
+`{sentence, path, lines}`, absent when it is empty.
 
 - A key outside that list, a `promptEventIds` that is missing or not a
   list of non-empty strings, or a disposition outside `amended`,
@@ -162,23 +171,31 @@ with the reason.
   installed, an empty list is accepted and records a `no-hook-events`
   capture gap; any id is unknown there.
 - Any disposition but `amended` must carry none of `module`, `ops`,
-  `attribution`, `resolves` and `fromWorkingTree`, else `usage`. It writes
+  `attribution`, `resolves`, `fromWorkingTree` and `supersedes`, else
+  `usage`. It writes
   one disposition per id to the event store, the only record of it, and
   answers `recorded`.
-- `amended` needs `module` and `ops`, else `usage`. `fromWorkingTree:
-  true` refuses with `usage`: this server drafts from ops only. An
+- `amended` needs `module` and either `ops` or `fromWorkingTree: true`,
+  and never both, else `usage`. `fromWorkingTree` is a boolean. An
   unknown module, or a `resolves` naming no drafted proposal, refuses
   with `reference-unresolvable`.
+- When the module's file differs from its recorded prompt, and the
+  difference is not the prose of approved proposals, an
+  `op-not-applicable` or `sentence-not-found` refusal of the ops also
+  names `fromWorkingTree: true` in its hint: ops written against a file
+  that already holds the edit cannot state it.
 - A call whose `module` and `ops` match a proposal that already landed or
   is approved, naming every prompt event that proposal answers, drafts
-  nothing: it records the disposition and answers for that proposal, so a
-  retry after approval cannot add the sentences twice.
+  nothing: it records the disposition and answers for that proposal, with
+  the `unclaimed` list its landing left when it landed, so a retry after
+  approval cannot add the sentences twice.
 - Every `amended` call, refused or not, records one `attempt` record with
   the well-formed event ids it named, its module, the outcome it answered
   and the proposal id, because an invalid draft is stored nowhere else and
   `napl stats` counts it. A record that cannot be written is reported on
   standard error and changes no answer.
-- Otherwise the engine amends the module's prompt file as it stands. A
+- Otherwise the engine amends the module's prompt file as it stands, or
+  derives the amendment from the file as the next section says. A
   refusal answers `invalid` and writes nothing. The `rationale` passes
   through `scrub::scrub` before anything is hashed or stored, and
   `redacted` names the rules that hit, never the text they removed; a
@@ -187,6 +204,60 @@ with the reason.
   proposal to the draft area, lets an approved auto policy land it, records
   a disposition naming it in the event store for every id, and answers with
   the proposal id. The server itself edits no module file.
+
+## Drafting from the working tree
+
+With `fromWorkingTree: true` the amendment runs from the prompt the store
+head records for the module to the file on disk. The base of the draft is
+the recorded prompt and its result is the file, byte for byte. A module
+with no recorded prompt has its frontmatter alone as its base, so the
+whole body is new. The server still edits no module file.
+
+The ops are derived sentence by sentence, over the sentences a claim can
+hold. Sections are matched by anchor, and a section whose anchor changed
+with its sentences untouched is a `rename-section`. Within a section,
+equal sentences are kept; a sentence replaced by one sharing enough words
+is a `modify-sentence` of the recorded id; the others are
+`remove-sentence` and `add-sentence`, with `after` naming the recorded
+sentence of the same paragraph it follows. A new section is an
+`add-section` and a section gone with all it holds a `remove-section`.
+
+Claims work as for ops: a recorded sentence id or `{promptLines}` of the
+file. An id of a sentence as the file now has it, which is what
+`napl_state` lists, is accepted too and restated as the recorded id, or as
+its lines when the sentence is new. `rationale` and `resolves` work as for
+ops, and so do `existing` and `unclaimed`.
+
+Ops cannot say every edit: frontmatter, a code fence, a docs fence, a test
+block or a heading level. Such a draft still carries the whole file, its
+removed and added sentences show the difference, and no auto policy lands
+it, so a person reads it. The same holds when replaying the ops does not
+give the same sentences in the same sections, or, where a claim names
+lines, on the same lines.
+
+The call refuses with `op-not-applicable`, saying why, when the file is the
+recorded prompt byte for byte, and when its whole difference is the prose
+of approved proposals that wait for their code.
+
+## Drafts a newer one replaces
+
+After a draft that is not in conflict is stored, every older open proposal
+on the same module whose changes the new one all changes too is settled
+`superseded`, with the new proposal's id as the reason, and `superseded`
+lists it. The changes of a draft are the recorded sentences and headings it
+rewrites or removes and the sentences it adds, word for word, so a newer
+draft on the same sentence replaces the older one, and one that rewrites an
+added sentence differently does not. `supersedes` names proposals the new
+draft replaces whatever they change.
+
+An approved proposal, one a person has decided on (approved, rejected or
+edited, even where the policy still wants more), and, unless `supersedes`
+names it, a shared one, is never settled this way. A proposal on the module
+that changes some of the same sentences and is not settled is named in
+`overlapping`. An id in `supersedes` that no proposal has refuses with
+`reference-unresolvable`, one that is approved or decided with
+`op-not-applicable`, and one already closed is passed over, so a repeated
+call still works.
 
 ## What already stands beside an added sentence
 
@@ -212,22 +283,26 @@ the fact the agent needs, and an empty one is left out.
 
 When a proposal on an anchored module waits for a person and it adds or
 changes a sentence, `unclaimed` lists the changed line ranges that no claim
-names, as `{path, lines}`, at most 20. Only files a covered glob matches
-and that a `post-tool` event lists on one of the named prompt events are
-looked at. A changed line is one the module's last landing does not explain,
-as the drift report measures it (every line of a module that never landed),
-and that no claim of this proposal, of the landing or of another open
-proposal on the module names. `hint` says to send the same call again with
-claims, `attribution` is a skeleton ready to send, naming the first added or
-changed sentence for every range, by id for a sentence a `modify-sentence`
-changes and by `promptLines` of the amended prompt otherwise, and `hint`
-lists the others when there are several. The `approveHint` asks the agent to
-read the hint before it stops. It stays a hint: the proposal is drafted
-either way.
+names, as `{path, lines}`, at most 20. Only files a covered glob matches and
+that are among the `editedPaths` of a named prompt event, so a file a shell
+command changed counts as one an editing tool named, are looked at. A line
+is changed when the drift report would call it unexplained: a mark an
+earlier landing recorded, where it stands now, and every change since the
+last landing, an edit under a claim that landing carried over included
+(every line of a module that never landed). It is unclaimed when no claim of
+this proposal or of another open proposal on the module names it. `hint`
+says to send the same call again with claims, naming `fromWorkingTree: true`
+instead of `ops` for a draft made that way, `attribution` is a skeleton
+ready to send, naming the first added or changed sentence for every range,
+by id for a sentence a `modify-sentence` changes and by `promptLines` of the
+amended prompt otherwise, and `hint` lists the others when there are
+several. The `approveHint` asks the agent to read the hint before it stops.
+It stays a hint: the proposal is drafted either way.
 
-A repeat of the call with the same module, ops and prompt events, and now
-with claims, drafts a different proposal, and the proposals module removes
-the one it restates, so one draft remains.
+A repeat of the call with the same module, ops (or, from the working tree,
+the same file) and prompt events, and now with claims, drafts a different
+proposal, and the proposals module removes the one it restates, so one draft
+remains.
 
 The proposal object holds `v: 1`, `base`, `module`, `modulePath`, the
 ops as sent, `canonical` (the changed blocks), the validated
@@ -321,13 +396,15 @@ automatic first choice approves nothing. On `2025-11-25` it sends
 retried call, with the same name and arguments, carries the answer. A
 state that is unknown, used or for other arguments answers -32602.
 
-Only an accepted `approve` approves and only an accepted `reject`
-rejects, both through `review::surfaces`, which checks the presence bars
-again and refuses a proposal changed since it was shown; anything else
-leaves it waiting. When a check refuses, the hint says which and that a
-person approves in `napl review`. A harness that runs the server marks
-its environment and is its ancestor, so inside Claude Code or Codex
-elicitation is never offered; that is the specified outcome.
+Only an accepted `approve` approves and only an accepted `reject` rejects,
+both through `review::surfaces`, which checks the presence bars again and
+refuses a proposal changed since it was shown; anything else leaves it
+waiting. An answer whose approval landed the proposal drops the `unclaimed`,
+`hint` and `attribution` it carried while waiting and lists what the landing
+could not claim. When a check refuses, the hint says which and that a person
+approves in `napl review`. A harness that runs the server marks its
+environment and is its ancestor, so inside Claude Code or Codex elicitation
+is never offered; that is the specified outcome.
 
 ## The local draft area
 
@@ -337,7 +414,8 @@ written to a temporary name and renamed into place.
 `src/mcp/drafts.rs` is the door to that area, which the proposals
 module describes. A module whose file changed while its amendment was
 drafted refuses with `op-not-applicable`, and a draft area that cannot be
-created or written refuses with `io-error`.
+created or written refuses with `io-error`. A draft whose ops cannot say
+the whole amendment is stored without being offered to the policy.
 
 ## The amendment engine
 

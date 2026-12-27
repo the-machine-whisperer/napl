@@ -84,12 +84,20 @@ A proposal is in one of six states, derived on every read.
 - `landed`: a transition carries it.
 - `rejected`: a person said no.
 - `superseded`: it was withdrawn, resolved by a later approved proposal
-  that names it in `resolves`, or approved when the committed module
-  already said the same.
+  that names it in `resolves`, replaced by a newer draft as the mcp module
+  describes, or approved when the committed module already said the same.
 - `conflict`: the module and the proposal changed the same text.
 
 An approval binds to the name of the proposal object, that is to its
 content and not to the base it was written on.
+
+## A person's edit
+
+`napl review` can rewrite the sentences of a proposal before it decides.
+The edited draft counts as decided on, so no newer draft supersedes it.
+When the draft was derived from the module file, the file still holds what
+it proposed and the ops can say all of it, the edit is written to the file
+too, so that the two stay one text.
 
 ## Rebase
 
@@ -105,7 +113,9 @@ sides add at one place stay separate paragraphs, ordered by content.
   sentences the approver saw, the approval stands.
 - When the merge is clean but alters such a sentence, the proposal is
   `proposed` again. Approving it then adopts the merged text as its new
-  content, and the earlier approvals do not carry over.
+  content, and the earlier approvals do not carry over. Its claims are
+  restated on that text, and one whose sentence is gone stays in the local
+  draft as `droppedClaims` for the landing to list.
 - When both sides changed one sentence, one atom or one frontmatter
   scalar, when a section's anchor would move, or when the merged prompt
   would not parse, the proposal is `conflict`. Each overlap is reported as
@@ -126,18 +136,43 @@ Approval of an `anchored` or `spec` module lands at once through
 claims, each restated as one claim per sentence of that text it names,
 found by its section and its words because a sentence's hash covers the
 whitespace after it. A claim names no other sentence that shares a line.
-A claim whose sentence is gone is dropped.
+A claim whose sentence is no longer in that text claims nothing.
 
 Claims are written against the files as they stood at drafting, so a
 landing first moves each to the file as it stands: a file whose hash is
 unchanged keeps its lines, and a changed or renamed one is followed through
 the line fingerprints by the transport rule `reanchor` implements. A
-proposal with no local fingerprints, shared from another machine, lands only
-where every file it names lines of still hashes as `claimFiles` says. A
-claim that cannot be moved, or that the landing refuses, returns the
-proposal to `proposed` with a refusal that names it: the approval's ref is
-removed, the reason is the proposal's `reason`, and nothing lands on other
-lines. It is never left `approved-unrealized`.
+proposal with no local fingerprints, shared from another machine, keeps a
+claim on a whole file that is still there, and a claim on lines only where
+the file still hashes as `claimFiles` says.
+
+An approved sentence lands even when the code it claimed was rewritten. A
+claim whose lines were rewritten follows the newer proposals of its module,
+those open or landed whose latest prompt event is later than its own. The
+rewritten lines are the run of changed lines that replaced the claimed ones,
+and a newer claim counts when, moved to the file as it stands, it reaches
+the place in that run where the claimed lines stood. The claim takes the
+part of a counting claim that lies inside the run, when every counting claim
+gives the same part. Otherwise, and always for a file that is gone, for
+lines removed with nothing in their place and for a proposal with no local
+fingerprints, the claim is dropped. A claim rewritten only in part keeps the
+rest: it takes the lines from the first that survives to the last, so what
+was rewritten between them stays inside it, and the drafted lines before and
+after them are not claimed.
+
+The landing's payload lists all it could not claim under `unclaimed`, each
+`{sentence, path, lines}`: `sentence` is the value the claim gave, `path` its
+file and `lines` the part not claimed, numbered as in the claim. It holds a
+claim whose sentence is gone, a claim dropped whole and each cut end of a
+claim that survives in part, so the lines claimed and the lines listed are
+together the lines the draft claimed. The member is absent when nothing is
+listed, and the status of the landed proposal keeps it.
+
+A malformed claim, one on a path the covers do not reach or on lines that are
+no range of the file it was read from, and a claim the landing refuses,
+return the proposal to `proposed` with a refusal that names it: the
+approval's ref is removed, the reason is the proposal's `reason`, and
+nothing lands. It is never left `approved-unrealized`.
 
 Every approval and every commit, of any kind, then refreshes the AGENTS.md
 state block through `interop`. A refresh that fails leaves the landing as
@@ -155,15 +190,45 @@ expect: { landed: true, claims_on_moved_lines: true }
 :::
 
 ::: test
-name: a claim that no longer anchors returns the proposal to proposed and names it
+name: a claim whose lines were rewritten is dropped and listed while its sentence lands
 given: { module: anchored, claimed_file: rewritten, then: [approve] }
+expect: { state: landed, unclaimed_names: claim }
+:::
+
+::: test
+name: a claim rewritten in part keeps what survived and lists the rest
+given: { module: anchored, claimed_file: last_claimed_line_rewritten, then: [approve] }
+expect: { landed: true, claim_on: surviving_lines, unclaimed_lines: rewritten_line }
+:::
+
+::: test
+name: a claim whose sentence is no longer in the landed prompt is listed
+given: { module: anchored, claimed_sentence: rewritten_by_another_landing, then: [approve] }
+expect: { landed: true, unclaimed_names: claim }
+:::
+
+::: test
+name: a rewritten claim follows the lines a newer proposal claims for the change
+given: { stacked: three_proposals, third: rewrites_and_claims_the_first_line, then: [approve] }
+expect: { landed: 3, first_claim_on: third_claim_lines, unclaimed: absent }
+:::
+
+::: test
+name: a rewritten claim no newer proposal claims is listed and every sentence lands
+given: { stacked: three_proposals, third: rewrites_the_first_line_and_claims_elsewhere, then: [approve] }
+expect: { landed: 3, unclaimed: [first_claim] }
+:::
+
+::: test
+name: a malformed claim returns the proposal to proposed and names it
+given: { module: anchored, claim_lines: past_the_end_of_the_file, then: [approve] }
 expect: { state: proposed, reason_names: claim, prompt_unchanged: true, ref_removed: true }
 :::
 
 ::: test
-name: a shared claim lands elsewhere only on the bytes it was read from
+name: a shared claim is kept elsewhere only on the bytes it was read from
 given: { shared: anchored_proposal, teammate_file: [unchanged, edited] }
-expect: { unchanged: landed, edited: refused }
+expect: { unchanged: claimed, edited: unclaimed }
 :::
 
 ::: test

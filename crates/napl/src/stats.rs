@@ -10,7 +10,7 @@ use crate::cli::{
 use crate::disk;
 use crate::error::{error, OutcomeCode, Result};
 use crate::event_store::reader::{self, Record, Scan};
-use crate::event_store::{clock, layout, links, record, ulid};
+use crate::event_store::{clock, layout, links, record, snapshot, ulid};
 use crate::hook::HARNESSES;
 use crate::mcp::PROTOCOL_VERSIONS;
 use crate::principal::{principal, UNRESOLVED};
@@ -34,7 +34,7 @@ const DISPOSITION_COUNTS: [&str; 7] = [
     "abandoned",
     OTHER,
 ];
-const GAP_TYPES: [&str; 13] = [
+const GAP_TYPES: [&str; 15] = [
     reader::TORN_TAIL,
     reader::CORRUPT_RECORD,
     reader::EMPTY_SEGMENT,
@@ -46,6 +46,8 @@ const GAP_TYPES: [&str; 13] = [
     "malformed-payload",
     "hook-response-failed",
     "unattributed-change",
+    snapshot::TOO_LARGE_GAP,
+    snapshot::FAILED_GAP,
     "gate-bypassed",
     OTHER,
 ];

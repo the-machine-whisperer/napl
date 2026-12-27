@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use napl::event_store::indexer::{self, IndexError};
 use napl::event_store::reader::{self, Record, CORRUPT_RECORD, HOOK_INCOMPLETE, TORN_TAIL};
-use napl::event_store::{clock, layout, record, writer};
+use napl::event_store::{clock, layout, record, usable, writer};
 use serde_json::{json, Value};
 
 const NAPL: &str = env!("CARGO_BIN_EXE_napl");
@@ -505,4 +505,27 @@ fn the_hook_verb_is_listed_in_help() {
         .filter_map(|command| command["name"].as_str())
         .collect();
     assert!(names.contains(&"hook"), "{names:?}");
+}
+
+#[test]
+fn a_store_another_hook_is_creating_is_usable() {
+    let rig = Rig::new("appearing");
+    for round in 0..2000 {
+        let target = rig
+            .root
+            .join(format!("fresh-{round}/napl/workspaces/id/segments"));
+        let gate = std::sync::Barrier::new(2);
+        let answer = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                gate.wait();
+                layout::make_dirs(&target).unwrap();
+            });
+            gate.wait();
+            usable::writable(&target)
+        });
+        assert!(answer.is_ok(), "round {round}: {answer:?}");
+    }
+    let dangling = rig.root.join("dangling");
+    std::os::unix::fs::symlink(rig.root.join("nowhere"), &dangling).unwrap();
+    assert!(usable::writable(&dangling.join("segments")).is_err());
 }

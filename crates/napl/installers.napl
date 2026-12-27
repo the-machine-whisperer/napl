@@ -49,6 +49,14 @@ shell commands before a tool and file edits after one. Copilot denies a
 tool call when its `preToolUse` hook fails, so that one hook first checks
 that napl is on `PATH` and otherwise exits 0.
 
+Every installed command exits 0 whatever `napl` exits with, so an older or
+missing napl never blocks a prompt, a tool call or a stop; a block travels
+in the JSON napl prints when it exits 0. The command ends with `; exit 0`,
+which both `sh` and PowerShell read, except for Codex, which runs hooks
+through `cmd.exe` on Windows and gets `|| exit 0`. Setting a harness up
+again rewrites an entry that still holds exactly the bare command an
+earlier napl wrote, in place, and leaves every other command alone.
+
 The MCP entry runs `napl mcp`. The instructions tell the agent to read
 with `napl_state`, to call `napl_propose` once before it ends a turn with
 the prompt event ids it was given and one disposition, to claim the lines
@@ -107,8 +115,11 @@ directories is left in `.napl/`, the directory is removed too.
 ## Git hooks
 
 `napl init --git-hooks` is opt-in (ADR-22). It writes `pre-commit` and
-`post-commit` into the hooks directory of the repository, shared by its
-linked worktrees, and never overwrites a file that is there: it reports
+`post-commit` into the directory git runs hooks from: `core.hooksPath`
+when any git config file sets it (includes followed, `~/` and a path
+relative to the repository root resolved) and it lies inside the
+repository, else the hooks directory of the repository, shared by its
+linked worktrees. It never overwrites a file that is there: it reports
 the line to add instead. `pre-commit` pipes the staged paths and the
 tracked store paths into `napl precommit`; `post-commit` pipes the
 committed paths into `napl postcommit`. When the workspace is below the
@@ -116,10 +127,20 @@ repository root both name it with `--workspace` and pass paths relative to
 it. With napl missing from `PATH` a hook says so and lets git go on.
 
 A hook manager means napl writes no hook and prints the snippet for it:
-`core.hooksPath` in any git config file, its includes followed, then
 `.husky/`, then a lefthook file, then `.pre-commit-config.yaml` or
-`prek.toml`. `--remove` deletes only hooks that are byte for byte what
-napl writes. Without a git repository the command refuses before it writes
+`prek.toml`. A `core.hooksPath` outside the repository also writes nothing
+and prints the lines for that directory. When a hook manager owns the hooks
+or `core.hooksPath` is set, and git does not reach napl from both hooks
+after the run, the outcome is `incomplete` and the exit code is 1; once git
+reaches it the run reports `unchanged` and exits 0.
+
+A hook git would run reaches napl when the file in that directory calls
+`napl precommit` or `napl postcommit` on a line that is not a comment, or
+when it is the launcher of the detected manager (husky's `.husky/_`, a
+lefthook or pre-commit script) and the manager's file names that call.
+`--remove` deletes only hooks that are byte for byte what napl writes,
+from the repository hooks directory and from a `core.hooksPath` inside the
+repository. Without a git repository the command refuses before it writes
 anything.
 
 ## The version pin
@@ -133,7 +154,8 @@ store with no pin.
 
 Outside the pin, a command that writes the store is refused with
 `unsupported-version`, exit 24, naming the range, the installed version and
-`npm install -g "napl-lang@<range>"`: `add` without `--check`, `commit`,
+the build from source, `cargo install --locked --force --git
+https://github.com/conciv-dev/napl napl`: `add` without `--check`, `commit`,
 `gc --apply`, `lint --fix`, `merge --repair-head` without `--dry-run`,
 `migrate` without `--plan`, `mv`, `notes`, `precommit`, `proposal share` and `withdraw`, `recover`,
 `remove`, `review`, and `edit` or `write` with `--ref`. Reading stays open.
@@ -162,9 +184,21 @@ expect: { exit_code: 1, outcome: incomplete, both_files_unchanged: true }
 :::
 
 ::: test
-name: a hook manager gets a snippet and no hook file is written
-given: { repository: [husky, lefthook, pre_commit, core_hooks_path] }
-expect: { hooks_written: none, snippet_runs: napl precommit }
+name: a hook manager gets a snippet and is incomplete until its hooks reach napl
+given: { repository: [husky, lefthook, pre_commit], then: [init, add_snippet, install_manager_hooks, init] }
+expect: { hooks_written: none, snippet_runs: napl precommit, first: incomplete, exit_code: 1, last: unchanged }
+:::
+
+::: test
+name: a core.hooksPath inside the repository gets the hooks and any other says they are not installed
+given: { hooks_path: [inside, outside, inside_with_own_hook] }
+expect: { inside: installed, otherwise: incomplete, exit_code: 1, snippet_runs: napl precommit }
+:::
+
+::: test
+name: "an installed hook exits 0 when napl exits 2 and a second init upgrades old entries"
+given: { napl_on_path: exits_2, then: [init_all_harnesses, write_bare_commands, doctor, init_all_harnesses] }
+expect: { hook_exit: 0, doctor_hooks: warn, after_upgrade: current_bytes }
 :::
 
 ::: test

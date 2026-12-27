@@ -867,3 +867,159 @@ fn a_change_to_text_the_approver_saw_returns_the_approval_to_proposed_until_it_i
     );
     assert!(read(&root.join(PROMPT)).contains("deps: [farewell, shout]"));
 }
+
+const PRICING: &str = "---\nmodule: pricing\nkind: anchored\ncovers: [\"pricing/**/*.py\"]\n---\n\n# Totals\n\nThe total of a cart is the sum of its item prices.\n\n# Discounts\n\nA discount takes a percentage off an amount.\n";
+const CART: &str = "pricing/cart.py";
+const FLOOR: &str = "A discount never takes the amount below zero.";
+const ROUNDED: &str = "Totals are rounded to two decimals.";
+const CAPPED: &str = "A discount is capped at 50 percent, whatever percent is passed in.";
+
+fn cart(total: &str, discount: &str) -> String {
+    format!("def total(items):\n    return {total}\n\n\ndef discount(amount, percent):\n    return {discount}\n")
+}
+
+fn propose_claiming(
+    root: &Path,
+    section: &str,
+    text: &str,
+    prompt_line: u32,
+    lines: [u32; 2],
+) -> String {
+    let mut session = Session::new(Some(root.to_path_buf()));
+    let event = capture_prompt(root, text);
+    let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "napl_propose", "arguments": {
+        "promptEventIds": [event], "disposition": "amended", "module": "pricing", "rationale": "sas",
+        "ops": [{"op": "add-sentence", "section": section, "text": text}],
+        "attribution": [{"sentence": {"promptLines": [prompt_line, prompt_line]}, "path": CART, "lines": lines}],
+    }}});
+    let reply = handle_line(&mut session, &call.to_string()).expect("the call is answered");
+    reply["result"]["structuredContent"]["proposalId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{reply}"))
+        .to_string()
+}
+
+struct Stacked {
+    _dir: Scratch,
+    root: PathBuf,
+    first: String,
+    reviewed: Value,
+}
+
+fn three_stacked_the_third_rewriting_the_first_line(label: &str, third: [u32; 2]) -> Stacked {
+    let dir = scratch(label);
+    let root = dir.root.join("ws");
+    std::fs::create_dir_all(root.join(".napl")).unwrap();
+    write(&root.join("pricing.napl"), PRICING);
+    let sum = "sum(price for _, price in items)";
+    let rounded = "round(sum(price for _, price in items), 2)";
+    let floored = "max(0, amount - amount * percent / 100)";
+    let capped = "max(0, amount - amount * min(percent, 50) / 100)";
+    write(
+        &root.join(CART),
+        &cart(sum, "amount - amount * percent / 100"),
+    );
+    assert_eq!(napl(&root, &["add", "--module", "pricing"]).exit_code, 0);
+    assert_eq!(napl_value(&root, &["commit"])["installed"], json!(1));
+
+    write(&root.join(CART), &cart(sum, floored));
+    let first = propose_claiming(&root, "discounts", FLOOR, 15, [6, 6]);
+    write(&root.join(CART), &cart(rounded, floored));
+    propose_claiming(&root, "totals", ROUNDED, 11, [2, 2]);
+    write(&root.join(CART), &cart(rounded, capped));
+    propose_claiming(&root, "discounts", CAPPED, 15, third);
+
+    let reviewed = at_a_terminal(&root, "y\ny\ny\n");
+    let decisions = reviewed["decisions"].as_array().unwrap();
+    assert_eq!(decisions.len(), 3, "{reviewed}");
+    for decided in decisions {
+        assert!(decided["landed"].is_string(), "{reviewed}");
+    }
+    let stored = napl::landing::committed_prompt(&napl::disk::open(&root), "pricing")
+        .unwrap()
+        .unwrap();
+    for sentence in [FLOOR, ROUNDED, CAPPED] {
+        assert!(stored.contains(sentence), "{sentence} in {stored}");
+    }
+    Stacked {
+        _dir: dir,
+        root,
+        first,
+        reviewed,
+    }
+}
+
+fn blamed_cart(root: &Path) -> Vec<(Value, String)> {
+    let mut claims: Vec<(Value, String)> = napl_value(root, &["blame", CART])["claims"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|claim| {
+            (
+                claim["lines"].clone(),
+                claim["text"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    claims.sort_by_key(|(lines, text)| (lines.to_string(), text.clone()));
+    claims
+}
+
+fn unclaimed_by_proposal(reviewed: &Value) -> Vec<(String, Value)> {
+    reviewed["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|decided| {
+            let listed = decided.get("unclaimed")?;
+            Some((
+                decided["proposal"].as_str().unwrap().to_string(),
+                listed.clone(),
+            ))
+        })
+        .collect()
+}
+
+#[test]
+fn a_rewritten_claim_follows_the_lines_the_newer_proposal_claims_for_the_change() {
+    let stacked = three_stacked_the_third_rewriting_the_first_line("sas-followed", [6, 6]);
+    assert_eq!(
+        unclaimed_by_proposal(&stacked.reviewed),
+        [],
+        "{}",
+        stacked.reviewed
+    );
+    assert_eq!(
+        blamed_cart(&stacked.root),
+        [
+            (json!([2, 2]), ROUNDED.to_string()),
+            (json!([6, 6]), CAPPED.to_string()),
+            (json!([6, 6]), FLOOR.to_string()),
+        ]
+    );
+}
+
+#[test]
+fn a_rewritten_claim_no_newer_proposal_claims_is_reported_and_all_three_sentences_land() {
+    let stacked = three_stacked_the_third_rewriting_the_first_line("sas-dropped", [5, 5]);
+    let listed = unclaimed_by_proposal(&stacked.reviewed);
+    assert_eq!(listed.len(), 1, "{}", stacked.reviewed);
+    assert_eq!(listed[0].0, stacked.first, "{}", stacked.reviewed);
+    let entries = listed[0].1.as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{}", stacked.reviewed);
+    assert_eq!(entries[0]["path"], json!(CART), "{}", stacked.reviewed);
+    assert_eq!(entries[0]["lines"], json!([6, 6]), "{}", stacked.reviewed);
+    assert_eq!(
+        entries[0]["sentence"],
+        json!({"promptLines": [15, 15]}),
+        "{}",
+        stacked.reviewed
+    );
+    assert_eq!(
+        blamed_cart(&stacked.root),
+        [
+            (json!([2, 2]), ROUNDED.to_string()),
+            (json!([5, 5]), CAPPED.to_string()),
+        ]
+    );
+}

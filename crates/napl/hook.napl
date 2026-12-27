@@ -14,8 +14,9 @@ at each step of a session and pipes its payload in. The hook appends a
 small record to a private log on your machine. At the start of a session
 it tells the agent what the requirements are, with each prompt it gives
 the agent the prompt's id, and before the agent stops it reminds it once
-about a prompt it never recorded. It never asks you anything and never
-reaches the network.
+about a prompt it never recorded. It also notes which files changed while
+a prompt was being worked on, by their names, sizes and times and never
+their content. It never asks you anything and never reaches the network.
 :::
 # hook: the capture verb and the local prompt event store
 
@@ -52,10 +53,11 @@ second. A harness outside `claude-code`, `codex`, `cursor`, `copilot` and
 
 The exit code is 0 in every case, including every failure below, and
 standard output is empty unless a response below says otherwise. A failure
-to capture is one line on standard error beginning `napl hook: ` and
-nothing else. Panics are caught and silenced, so an internal error is the
-same single line and the same exit code 0. A failure while building a
-response allows, and records a `hook-response-failed` gap.
+to capture is one line on standard error beginning `napl hook: `, and
+inside a workspace also the warning response below. Panics are caught and
+silenced, so an internal error is the same single line and the same exit
+code 0. A failure while building a response allows, and records a
+`hook-response-failed` gap.
 
 The order of work is fixed. The verb resolves the store location and
 creates this invocation's segment, then appends a `started` record before
@@ -64,7 +66,9 @@ a `started` record and no event after it. Then it reads standard input
 whole, up to 8 MiB. Input past that cap is drained and discarded without
 being held. A terminal on standard input reads as an empty payload, so a
 hand-run `napl hook` never waits. Then it appends one more record, or two for a
-harness-generated prompt, and returns.
+harness-generated prompt. Inside a workspace a `prompt`, a `stop` and a
+`session-end` then compare the files, described under changed files, which
+may append `changes` and `gap` records before the hook responds.
 
 That record is the normalized event when the payload is a JSON object.
 Otherwise it is a `gap` record, never silence: `malformed-payload` when
@@ -78,10 +82,26 @@ to keep the store small at the start and end of a session.
 ## Responses
 
 A response is made only when the working directory is inside a workspace
-that holds a `.napl` directory and the payload was recorded as an event.
-There are three outcomes: allow (no output), inject a text, and block.
-Text comes from the digest module, which keeps everything read from the
-workspace delimited as data.
+that holds a `.napl` directory and the payload was recorded as an event, or
+could not be recorded at all. For a recorded event there are three
+outcomes: allow (no output), inject a text, and block. Text comes from the
+digest module, which keeps everything read from the workspace delimited as
+data.
+
+When the event store cannot be written, because the data directory is not
+writable, is not a directory or has no location, the hook still exits 0 and
+says so to the agent and to the person: nothing was recorded. A data
+directory that does not exist yet and can be created is not this case.
+The hook asks `usable::check` before it writes anything and treats a write
+that fails later the same way, so a store the commit gate would refuse
+gets no record from it.
+`session-start`, `subagent-start` and `prompt` in Claude Code and Codex
+answer with the warning as `hookSpecificOutput.additionalContext` and as
+`systemMessage`, and `stop` with `systemMessage` alone, so it never blocks.
+Cursor gets it as `additional_context` at `session-start`, Copilot as
+`additionalContext` at `session-start` and `subagent-start`, and every
+other event and `generic` say nothing on standard output. A record that was
+written needs no warning.
 
 - `session-start` and `subagent-start` inject the state digest.
 - `prompt` injects one note naming this prompt's event id and how to
@@ -112,6 +132,55 @@ the harness sends.
 A block reason becomes a prompt in some harnesses. A `prompt` whose text
 starts with `napl stop reminder:` is that continuation: it gets no note and
 is not a prompt event.
+
+## Changed files
+
+A tool name does not show every edit: a shell command changes files too.
+`src/event_store/snapshot.rs` therefore compares the working tree with what
+it held when the prompt arrived, whatever wrote to it.
+
+A `prompt`, a harness-generated one included and a stop reminder
+continuation excluded, takes a snapshot of the workspace: the path, size,
+modification time and, on unix, change time of every regular file that is
+not ignored. It skips links, `.git`, `.napl`, `node_modules`, `target`,
+`tmp`, `__pycache__`, what a `.gitignore` file ignores, a nested workspace
+and napl's own data directory. Hidden files and prompts are included.
+Directories are read on up to eight threads, and the snapshot is sorted by
+path, so it does not depend on their order. A snapshot holds no file
+content. It is written to `snapshots/` in the
+workspace's data directory under a name made of the prompt event's id and a
+hash of the session, mode 0600, by a temporary name and a rename, and it is
+not synchronized: it is not a record. `latest` is a second link to the newest.
+
+Two files are compared by size and times first. Only when these differ are
+digests compared, so a file rewritten with the same content is unchanged. A
+snapshot records a digest only for a file whose size or times differ from
+`latest`, at most 1 MiB a file and 8 MiB a snapshot; a file with no
+recorded digest counts as changed when its size or times differ. The first
+snapshot of a workspace records none. A path that left the walk is changed
+only when the file is gone or its size or times differ.
+
+`stop` compares every snapshot of its session with the files and appends a
+`changes` record for each: the prompt event id and the paths that were
+added, changed or removed. It then removes the snapshots, unless the stop
+blocked or its `background_tasks` list is not empty, when it keeps them
+for the changes still to come. `session-end` does the same and removes
+them. A `prompt` first records and removes the kept ones of its session. A
+snapshot of a turn that has not stopped stays, so a prompt queued in the
+turn does not end the one before it, and a session holds at most 8, the
+oldest recorded and removed first. A session called `unknown` may be
+several sessions, so its snapshots are never removed by a stop.
+
+Every session snapshots for itself, so a change made while two sessions are
+working is listed for both and is never listed for neither. A file a person
+edits while a turn runs, or while its snapshot is still held, is listed for
+that turn.
+
+A workspace with more than 20,000 files that are not ignored is past the
+cap: the walk ends there, no snapshot is taken and a `snapshot-too-large`
+gap names the prompt event. A snapshot that cannot be written or read
+leaves a `snapshot-failed` gap. Either way the prompt is recorded and the
+hook responds as usual.
 
 ## Harness-generated prompts
 
@@ -180,13 +249,24 @@ directory that contains a `.napl` directory, or the working directory
 itself when none does. The same project always maps to the same
 directory, and two checkouts of one repository map to two.
 
-The workspace directory holds `segments/`, the derived `index.json`, the
-indexer's `index.lock` and the workspace secret `workspace.key`. Every
+The workspace directory holds `segments/`, `snapshots/`, the derived
+`index.json`, the indexer's `index.lock` and the workspace secret
+`workspace.key`. Every
 directory the module creates, each missing parent included, has mode 0700,
 and every file has mode 0600, on unix. Files are created by exclusive
 create, so no writer ever opens another writer's file. The index is
 written to a temporary name and renamed into place. The workspace secret
 is 32 random bytes created once by the indexer and never by the hook.
+
+`src/event_store/usable.rs` answers whether the store can take a record.
+`usable::check(workspace)` succeeds when the segments directory, or the
+nearest ancestor of it that exists, is a directory the user can write,
+and can list when it is the segments directory itself. A directory that
+does not exist yet but can be made is usable, and asking creates
+nothing. A directory another process makes while the question is asked
+is looked at again and is no failure; only a symbolic link whose target
+is missing is a link to nothing. The hook, the commit gate of the review module and `napl doctor`
+ask it.
 
 ## Records and the checksum
 
@@ -206,10 +286,11 @@ Every record carries `v: 1`, a `kind` and a ULID `id`. The kinds are
 event), `gap` (a reason and a detail), `disposition` (the id of the event
 it answers, an outcome, an optional proposal link and an optional reason),
 `reminder` (the session, the turn and the event ids a stop reminder
-named), `attempt` (the event ids, module, outcome and proposal of one
-drafted amendment, invalid ones included) and `mcp-session` (the protocol
-revision one MCP server process negotiated). The last two are read only by
-`napl stats`.
+named), `changes` (a prompt event id, the paths seen changed since it
+arrived and the time), `attempt` (the event ids, module, outcome and
+proposal of one drafted amendment, invalid ones included) and
+`mcp-session` (the protocol revision one MCP server process negotiated).
+The last two are read only by `napl stats`.
 
 ## Identifiers and time
 
@@ -302,6 +383,15 @@ event record. A `post-tool` event of an editing tool adds its paths to the
 prompt event of the same session and turn, or of the matching subagent, as
 `editedPaths` relative to the workspace when they are inside it.
 
+`editedPaths` is the union of the paths editing tools named and the paths
+seen changed in the working tree since the prompt arrived. The second set
+comes from the `changes` records and, for a snapshot still held and taken
+in the last 24 hours, from comparing it with the files as they are read.
+`lookup`, `undispositioned` and `harness_activity` compare, so every view
+lists the same paths; `recent_undispositioned`, which shows none, does not.
+The paths of a harness-generated prompt's snapshot go to the latest user
+prompt of the session.
+
 `lookup` answers whether ids are all captured prompt events, which are
 unknown, or that nothing was ever captured here. `harness_activity` gives
 the span of each session, from its first event to
@@ -323,7 +413,8 @@ reader sees a partial key. `data_dir` is the workspace directory above.
 Prompt events are kept for 90 days. The indexer's `sweep` removes, oldest
 first and at most 4,096 per call, segments whose name and every record are
 older than that and whose writer is gone. A merged file goes when its
-newest record is that old, so no record outlives 91 days.
+newest record is that old, so no record outlives 91 days. Snapshots not
+written for 90 days are removed with them.
 
 `session-start` and `session-end` run the sweep, then the compaction, then,
 inside a workspace, the proposals module's sweep of drafts untouched for 90
@@ -401,6 +492,30 @@ expect: { injected: only_the_user_prompt, stop_blocks: only_the_user_prompt }
 name: old segments are merged and status reads the same before and after
 given: { segments: 201, one_of_them: torn, then: [session_start] }
 expect: { files: at_most_4, undispositioned: unchanged, gaps: unchanged }
+:::
+
+::: test
+name: "a file changed by a shell command is in editedPaths and in the unclaimed lines of the proposal"
+given: { run: [prompt, shell_edit_of_a_covered_file, shell_writes_of_ignored_and_nested_workspace_files, napl_state, napl_propose] }
+expect: { editedPaths: [the_covered_file], unclaimed: the_changed_line, snapshot_holds_content: false }
+:::
+
+::: test
+name: "a change is listed for every session and every turn that could have made it"
+given: { run: [prompt_of_s1, prompt_of_s2, shell_write, stop_with_background_tasks, background_write, task_notification, shell_delete, stop] }
+expect: { listed_for_s1: all_three, listed_for_s2: the_first, snapshots_after_ninety_days: removed }
+:::
+
+::: test
+name: "a hook whose store cannot be written exits 0 and says the prompt was not recorded"
+given: { data_home: holds_a_file_named_napl, run: [session_start, prompt, stop, post_tool] }
+expect: { exit_code: 0, prompt: "context and systemMessage", stop: systemMessage_without_a_block, post_tool: nothing }
+:::
+
+::: test
+name: "a workspace past the file cap records a gap and takes no snapshot"
+given: { files: 20001, run: [prompt] }
+expect: { gap: snapshot-too-large, snapshots: none, prompt_recorded: true }
 :::
 
 ::: test

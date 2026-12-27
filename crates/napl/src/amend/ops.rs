@@ -1,6 +1,9 @@
+use std::collections::BTreeSet;
+
 use serde_json::{Map, Value};
 
-use super::outline::{slug, Outline, Section, Sentence, PREAMBLE};
+use super::outline::{outline, slug, Outline, Section, Sentence, PREAMBLE};
+use super::rebase::sentence_diff;
 use super::refusal::{usage, Refusal};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -367,4 +370,65 @@ pub fn apply_edits(base: &str, edits: &[Edit]) -> Result<String, Refusal> {
     }
     out.push_str(&base[cursor..]);
     Ok(out)
+}
+
+fn collapsed(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<&str>>().join(" ")
+}
+
+fn added(anchor: &str, text: &Value) -> Option<(String, String)> {
+    text.as_str()
+        .map(|text| (anchor.to_string(), format!("+ {}", collapsed(text))))
+}
+
+pub fn targets(base: &str, result: &str, ops: &Value) -> BTreeSet<(String, String)> {
+    let shape = outline(base);
+    let held = |sentence: &Sentence| {
+        let anchor = sentence
+            .section
+            .map_or(String::new(), |at| shape.sections[at].anchor.clone());
+        (anchor, sentence.text.clone())
+    };
+    let mut found: BTreeSet<(String, String)> = sentence_diff(base, result)
+        .removed
+        .into_iter()
+        .map(|text| (String::new(), text))
+        .collect();
+    for op in ops.as_array().into_iter().flatten() {
+        let section = op["section"].as_str().unwrap_or_default();
+        let heading = (section.to_string(), "#".to_string());
+        match op["op"].as_str().unwrap_or_default() {
+            "modify-sentence" | "remove-sentence" => found.extend(
+                op["sentence"]
+                    .as_str()
+                    .and_then(|id| resolve_sentence(&shape, id, "sentence").ok())
+                    .map(held),
+            ),
+            "add-sentence" => found.extend(added(section, &op["text"])),
+            "add-section" => {
+                let anchor = op["anchor"].as_str().map_or_else(
+                    || slug(op["title"].as_str().unwrap_or_default()),
+                    str::to_string,
+                );
+                found.extend(
+                    op["sentences"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|text| added(&anchor, text)),
+                );
+            }
+            "rename-section" => {
+                found.insert(heading);
+            }
+            "remove-section" => {
+                found.insert(heading);
+                for at in shape.sections_named(section) {
+                    found.extend(shape.sentences_within(at).into_iter().map(held));
+                }
+            }
+            _ => {}
+        }
+    }
+    found
 }

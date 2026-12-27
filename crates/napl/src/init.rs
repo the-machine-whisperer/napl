@@ -162,6 +162,7 @@ fn run_setup(cwd: &Path, request: &Setup) -> Result<CliResult> {
         };
     }
     let mut hooks_changed = false;
+    let mut hooks_manual = false;
     let mut payload = json!({
         "contractVersion": crate::version::CONTRACT_VERSION,
         "harnesses": names(&request.harnesses),
@@ -169,17 +170,19 @@ fn run_setup(cwd: &Path, request: &Setup) -> Result<CliResult> {
     });
     if request.git_hooks {
         let report = if request.remove {
-            git_hooks::remove(&root)?
+            git_hooks::remove(&root, &env::read())?
         } else {
             git_hooks::install(&root, &env::read())?
         };
         hooks_changed = ["written", "removed"]
             .iter()
             .any(|key| report[key].as_array().is_some_and(|list| !list.is_empty()));
+        hooks_manual = report["manual"] == true;
         payload["gitHooks"] = report;
     }
     let unchanged = outcome.changed.is_empty() && !hooks_changed && !created;
-    let (word, exit_code) = match (outcome.skipped.is_empty(), unchanged, request.remove) {
+    let complete = outcome.skipped.is_empty() && !hooks_manual;
+    let (word, exit_code) = match (complete, unchanged, request.remove) {
         (false, _, _) => ("incomplete", INCOMPLETE_EXIT),
         (true, true, _) => ("unchanged", 0),
         (true, false, true) => ("removed", 0),

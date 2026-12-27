@@ -69,6 +69,8 @@
       "malformed-payload": 1,
       "hook-response-failed": 0,
       "unattributed-change": 0,
+      "snapshot-too-large": 0,
+      "snapshot-failed": 0,
       "gate-bypassed": 0,
       "other": 0
     }

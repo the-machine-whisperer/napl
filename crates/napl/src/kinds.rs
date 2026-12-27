@@ -49,6 +49,8 @@ use crate::workspace::{
     apply_step, covered_files, discover_sources, find_workspace_root, write_file,
 };
 
+mod unexplained;
+
 /// What a module's prompt is to its code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ModuleKind {
@@ -366,6 +368,8 @@ pub struct Recorded {
     pub claims: Vec<RecordedClaim>,
     /// Each covered file's content hash and the line map kept for it.
     pub coverage: BTreeMap<String, (String, String)>,
+    /// The lines of each covered file the landing left unexplained, by path.
+    pub unexplained: BTreeMap<String, Vec<(u32, u32)>>,
     /// Each satisfied section and the hash it had at the landing, null when it
     /// did not resolve then.
     pub satisfies: BTreeMap<String, Option<String>>,
@@ -406,7 +410,12 @@ pub fn recorded(
         });
     }
     let mut coverage: BTreeMap<String, (String, String)> = BTreeMap::new();
+    let mut marked: BTreeMap<String, Vec<(u32, u32)>> = BTreeMap::new();
     for (path, entry) in body["coverage"].as_object().cloned().unwrap_or_default() {
+        let marks = unexplained::read(&entry).ok_or_else(|| damaged("coverage"))?;
+        if !marks.is_empty() {
+            marked.insert(path.clone(), marks);
+        }
         coverage.insert(
             path,
             (
@@ -420,6 +429,7 @@ pub fn recorded(
         prompt: text(&body["prompt"], "prompt")?,
         claims,
         coverage,
+        unexplained: marked,
         satisfies: body["satisfies"]
             .as_object()
             .cloned()
@@ -459,6 +469,10 @@ pub struct Observed {
     pub statements: Vec<Statement>,
     pub claims: Vec<LiveClaim>,
     pub moved: BTreeMap<String, Moved>,
+    /// The changed lines no claim was landed for, by path: the marks earlier
+    /// landings recorded where they stand now, and every change since. `None`
+    /// stands for a whole file no landing recorded.
+    pub unexplained: BTreeMap<String, Vec<Option<(u32, u32)>>>,
 }
 
 impl Observed {
@@ -521,10 +535,12 @@ pub fn observe(
     for (at, place) in standing.into_iter().zip(followed.placed) {
         claims[at].place = place;
     }
+    let unexplained = unexplained::observed(store, recorded, current, &claims, &followed.moved)?;
     Ok(Observed {
         statements: working,
         claims,
         moved: followed.moved,
+        unexplained,
     })
 }
 
@@ -830,6 +846,14 @@ fn prepare(
             claims.insert((statement, place.path, place.lines));
         }
     }
+    let supplied: Vec<(String, Option<(u32, u32)>)> = claims
+        .iter()
+        .map(|(_, path, lines)| (path.clone(), *lines))
+        .collect();
+    let adopted = match &base {
+        Some(base) => adopted_files(workspace, store, base, module, &current)?,
+        None => BTreeSet::new(),
+    };
     let restated: BTreeSet<usize> = claims.iter().map(|(statement, _, _)| *statement).collect();
     let mut lost: Vec<Value> = Vec::new();
     for claim in observed.iter().flat_map(|observed| &observed.claims) {
@@ -871,10 +895,25 @@ fn prepare(
             ObjectKind::LineMap,
             object::payload(&map, &object::file_hash(bytes)),
         );
-        coverage.insert(
-            path.clone(),
-            json!({"fileHash": file_hash_hex(bytes), "lineMap": line_map.name}),
-        );
+        let whole = (1, map.len() as u32);
+        let marks: Vec<(u32, u32)> = observed
+            .iter()
+            .filter(|observed| {
+                let arrived = observed.moved.get(path) == Some(&Moved::New);
+                !map.is_empty() && !(arrived && adopted.contains(path))
+            })
+            .filter_map(|observed| observed.unexplained.get(path))
+            .flatten()
+            .map(|lines| lines.unwrap_or(whole))
+            .collect();
+        let claimed: Vec<Option<(u32, u32)>> = supplied
+            .iter()
+            .filter(|(claimed, _)| claimed == path)
+            .map(|(_, lines)| *lines)
+            .collect();
+        let mut entry = json!({"fileHash": file_hash_hex(bytes), "lineMap": line_map.name});
+        unexplained::write(&mut entry, &unexplained::without(&marks, &claimed));
+        coverage.insert(path.clone(), entry);
         objects.push(line_map);
     }
 
@@ -978,6 +1017,31 @@ fn prepare(
     })
 }
 
+/// The files a landing takes in only because it widened `covers`: the globs the
+/// module last landed with do not match them, so their code is not a change.
+fn adopted_files(
+    workspace: &Path,
+    store: &Store,
+    base: &Recorded,
+    module: &str,
+    current: &BTreeMap<String, Vec<u8>>,
+) -> Result<BTreeSet<String>> {
+    let arrived: Vec<&String> = current
+        .keys()
+        .filter(|path| !base.coverage.contains_key(*path))
+        .collect();
+    if arrived.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let committed = crate::staging::committed_prompt(store, &base.prompt, module)?;
+    let before = covered_files(workspace, &covers_of(&committed)?)?;
+    Ok(arrived
+        .into_iter()
+        .filter(|path| !before.contains_key(*path))
+        .cloned()
+        .collect())
+}
+
 /// The claims as an attribution record, the shape every reader of references
 /// already reads, or `None` when there are none.
 fn attribution_record(
@@ -1059,6 +1123,7 @@ fn joined_entries<'a>(
     sides: [&'a Value; 3],
     member: &str,
     keys: impl IntoIterator<Item = &'a String>,
+    settle: impl Fn(&str) -> Option<Value>,
 ) -> std::result::Result<Map<String, Value>, String> {
     let [base, ours, theirs] = sides;
     let mut out = Map::new();
@@ -1068,9 +1133,11 @@ fn joined_entries<'a>(
             ours[member].get(key),
             theirs[member].get(key),
         )
+        .map(Option::<&Value>::cloned)
+        .or_else(|| settle(key).map(Some))
         .ok_or_else(|| key.clone())?;
         if let Some(entry) = entry {
-            out.insert(key.clone(), entry.clone());
+            out.insert(key.clone(), entry);
         }
     }
     Ok(out)
@@ -1098,9 +1165,7 @@ pub(crate) fn rejoin(
 ) -> std::result::Result<Rejoined, String> {
     let [base, ours, theirs] = sides;
     let parsed = parse_source(prompt_path, text).map_err(|err| err.detail)?;
-    let coverage = joined_entries(sides, "coverage", members_of(sides, "coverage"))
-        .map_err(|path| format!("both sides changed the covered file {path}"))?;
-    let satisfies = joined_entries(sides, "satisfies", members_of(sides, "satisfies"))
+    let satisfies = joined_entries(sides, "satisfies", members_of(sides, "satisfies"), |_| None)
         .map_err(|reference| format!("both sides landed against a different {reference}"))?;
     let landed = statements(prompt_path, text).map_err(|err| err.detail)?;
     let [was, mine, yours] = [
@@ -1111,12 +1176,27 @@ pub(crate) fn rejoin(
     let mut kept: BTreeSet<JoinedClaim> = mine.intersection(&yours).cloned().collect();
     kept.extend(mine.difference(&was).cloned());
     kept.extend(yours.difference(&was).cloned());
+    let surviving: BTreeSet<JoinedClaim> = kept
+        .iter()
+        .filter(|(sentence, _, _)| landed.iter().any(|one| one.reference == *sentence))
+        .cloned()
+        .collect();
+    let coverage = joined_entries(sides, "coverage", members_of(sides, "coverage"), |path| {
+        unexplained::joined(
+            path,
+            [ours["coverage"].get(path)?, theirs["coverage"].get(path)?],
+            [&mine, &yours],
+            &surviving,
+        )
+    })
+    .map_err(|path| format!("both sides changed the covered file {path}"))?;
     let mut claims: BTreeSet<ClaimRow> = BTreeSet::new();
     for claim in &kept {
         let (sentence, path, lines) = claim;
-        let joined = coverage.get(path);
+        let joined = coverage.get(path).map(|entry| &entry["fileHash"]);
         let seen = |side: &Value, held: &BTreeSet<JoinedClaim>| {
-            held.contains(claim) && side["coverage"].get(path) == joined
+            let file = side["coverage"].get(path).map(|entry| &entry["fileHash"]);
+            held.contains(claim) && file == joined
         };
         if !seen(ours, &mine) && !seen(theirs, &yours) {
             return Err(format!(
@@ -1820,6 +1900,7 @@ pub fn blame(workspace: &Path, store: &Store, path: &str) -> Result<Option<Value
     let mut claims: Vec<(Tracked, Value)> = Vec::new();
     let mut modules: Vec<String> = Vec::new();
     let mut bytes: Vec<u8> = Vec::new();
+    let mut unexplained: BTreeSet<Option<(u32, u32)>> = BTreeSet::new();
     for source in discover_sources(workspace)? {
         if source.kind != ModuleKind::Anchored {
             continue;
@@ -1836,6 +1917,7 @@ pub fn blame(workspace: &Path, store: &Store, path: &str) -> Result<Option<Value
         let full = workspace.join(&source.path);
         let text = std::fs::read_to_string(&full).map_err(|e| disk::io(&full, &e))?;
         let observed = observe(store, &source.path, &text, &current, &recorded)?;
+        unexplained.extend(observed.unexplained.get(path).into_iter().flatten());
         for (statement, place) in observed.live().filter(|(_, place)| place.path == path) {
             claims.push((
                 place.clone(),
@@ -1854,12 +1936,16 @@ pub fn blame(workspace: &Path, store: &Store, path: &str) -> Result<Option<Value
         return Ok(None);
     }
     claims.sort_by_key(|(place, _)| place.lines);
-    Ok(Some(crate::blame::covered_json(
-        path,
-        &modules,
-        &String::from_utf8_lossy(&bytes),
-        &claims,
-    )))
+    let mut blamed =
+        crate::blame::covered_json(path, &modules, &String::from_utf8_lossy(&bytes), &claims);
+    if !unexplained.is_empty() {
+        blamed["unexplained"] = unexplained
+            .into_iter()
+            .map(|lines| json!({"lines": lines_json(lines)}))
+            .collect::<Vec<Value>>()
+            .into();
+    }
+    Ok(Some(blamed))
 }
 
 /// The covers warnings `napl lint` reports: a glob that matches nothing, and two

@@ -7,7 +7,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use common::{data_home, injected_event_id, read, scratch, write, Scratch};
+use common::{data_home, injected_event_id, local_area, read, scratch, write, Scratch};
 use napl::event_store::links;
 use napl::review::conduct;
 use serde_json::{json, Value};
@@ -388,29 +388,43 @@ fn claims_follow_their_lines_through_edits_made_between_propose_and_approval() {
 }
 
 #[test]
-fn a_claim_that_no_longer_anchors_returns_the_proposal_to_proposed_and_names_it() {
+fn a_claim_whose_lines_were_rewritten_is_dropped_and_listed_while_the_sentence_lands() {
     let (_scratch, ws) = anchored("claims-lost");
     let id = proposed_claims(&ws);
     write(&ws.join("app/refunds.py"), REWRITTEN);
 
     let decided = approve(&ws);
+    assert!(decided["landed"].is_string(), "{decided}");
+    assert!(decided.get("unrealized").is_none(), "{decided}");
+    assert_eq!(dropped_lines(&decided), [json!([13, 14]), json!([9, 9])]);
+    assert_eq!(napl(&ws, &["proposal", "show", &id])["state"], "landed");
+    assert!(read(&ws.join(PROMPT_PATH)).contains(RECEIPTS));
+    assert_eq!(blamed(&ws), []);
+}
+
+#[test]
+fn a_malformed_claim_still_returns_the_proposal_to_proposed_and_names_it() {
+    let (_scratch, ws) = anchored("claims-malformed");
+    let id = proposed_claims(&ws);
+    let draft = local_area(&ws).join(format!("proposals/{id}.json"));
+    let mut proposal: Value = serde_json::from_str(&read(&draft)).unwrap();
+    proposal["attribution"][0]["lines"] = json!([13, 400]);
+    write(&draft, &proposal.to_string());
+    write(&ws.join("app/refunds.py"), REWRITTEN);
+
+    let decided = approve(&ws);
     let refusal = decided["unrealized"].as_str().unwrap();
     assert!(refusal.contains("app/refunds.py"), "{refusal}");
-    assert!(refusal.contains("lines 13-14"), "{refusal}");
+    assert!(refusal.contains("lines 13-400"), "{refusal}");
     let shown = napl(&ws, &["proposal", "show", &id]);
     assert_eq!(shown["state"], "proposed", "{shown}");
     assert_eq!(shown["reason"], json!(refusal), "{shown}");
     assert_eq!(read(&ws.join(PROMPT_PATH)), PROMPT, "nothing landed");
     assert!(!ws.join(".napl/store/proposals").join(&id).exists());
-
-    write(&ws.join("app/refunds.py"), REFUNDS_PY);
-    let again = approve(&ws);
-    assert!(again["landed"].is_string(), "{again}");
-    assert_eq!(napl(&ws, &["proposal", "show", &id])["state"], "landed");
 }
 
 #[test]
-fn a_shared_claim_approved_elsewhere_lands_only_on_the_bytes_it_was_read_from() {
+fn a_shared_claim_approved_elsewhere_is_kept_only_on_the_bytes_it_was_read_from() {
     let (scratch, ws) = anchored("claims-shared");
     let id = proposed_claims(&ws);
     napl(&ws, &["proposal", "share", &id]);
@@ -423,17 +437,34 @@ fn a_shared_claim_approved_elsewhere_lands_only_on_the_bytes_it_was_read_from() 
         &format!("{SHIFT}{REFUNDS_PY}"),
     );
 
-    let refused = approve(&moved);
-    assert!(
-        refused["unrealized"]
-            .as_str()
-            .unwrap()
-            .contains("app/refunds.py"),
-        "{refused}"
+    let unfingerprinted = approve(&moved);
+    assert!(unfingerprinted["landed"].is_string(), "{unfingerprinted}");
+    assert_eq!(
+        dropped_lines(&unfingerprinted),
+        [json!([13, 14]), json!([9, 9])]
     );
-    assert_eq!(read(&moved.join(PROMPT_PATH)), PROMPT);
+    assert_eq!(blamed(&moved), []);
     let landed = approve(&same);
     assert!(landed["landed"].is_string(), "{landed}");
+    assert!(landed.get("unclaimed").is_none(), "{landed}");
+    assert_eq!(blamed(&same).len(), 2);
+}
+
+fn dropped_lines(decided: &Value) -> Vec<Value> {
+    decided["unclaimed"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{decided}"))
+        .iter()
+        .map(|entry| {
+            assert_eq!(entry["path"], "app/refunds.py", "{decided}");
+            assert!(
+                entry["sentence"].is_string()
+                    || entry["sentence"] == json!({"promptLines": [12, 12]}),
+                "{decided}"
+            );
+            entry["lines"].clone()
+        })
+        .collect()
 }
 
 fn waits_for_publication<T: Send + 'static>(

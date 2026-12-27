@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use super::layout::{
 };
 use super::origin::HARNESS_ORIGIN;
 use super::reader::{self, Record};
-use super::{clock, record, ulid, writer};
+use super::{clock, record, snapshot, ulid, writer};
 use crate::workspace::find_workspace_root;
 
 pub const REMINDER_MARKER: &str = "napl stop reminder:";
@@ -21,6 +21,7 @@ pub const SESSION_END_EVENT: &str = "session-end";
 pub const NO_HOOK_GAP: &str = "no-hook-events";
 const ACTIVE_SLACK_MILLIS: u64 = 10 * 60 * 1000;
 const TOOL_DONE_EVENT: &str = "post-tool";
+const CHANGES_RECORD: &str = "changes";
 const EDITING_TOOLS: [&str; 16] = [
     "apply_patch",
     "create",
@@ -81,7 +82,7 @@ struct Journal {
     disposed: BTreeSet<String>,
 }
 
-fn canonical(workspace: &Path) -> PathBuf {
+pub(crate) fn canonical(workspace: &Path) -> PathBuf {
     let resolved = fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
     find_workspace_root(&resolved).unwrap_or(resolved)
 }
@@ -144,17 +145,32 @@ fn owner(events: &[Indexed], event: &Value) -> Option<usize> {
             !candidate.delegated && candidate.event.session == session && same_turn
         })
     });
-    found.map(|index| {
-        if !events[index].generated {
-            return index;
-        }
-        events[..index]
-            .iter()
-            .rposition(|candidate| {
-                !candidate.delegated && !candidate.generated && candidate.event.session == session
-            })
-            .unwrap_or(index)
-    })
+    found.map(|index| attributed(events, index))
+}
+
+fn attributed(events: &[Indexed], index: usize) -> usize {
+    if !events[index].generated {
+        return index;
+    }
+    let session = &events[index].event.session;
+    events[..index]
+        .iter()
+        .rposition(|candidate| {
+            !candidate.delegated && !candidate.generated && &candidate.event.session == session
+        })
+        .unwrap_or(index)
+}
+
+fn list(known: &mut Vec<String>, paths: impl IntoIterator<Item = String>) {
+    let mut held: HashSet<String> = known.iter().cloned().collect();
+    known.extend(paths.into_iter().filter(|path| held.insert(path.clone())));
+}
+
+fn position(events: &[Indexed], id: &str) -> Option<usize> {
+    events
+        .iter()
+        .rposition(|candidate| candidate.event.id == id)
+        .map(|index| attributed(events, index))
 }
 
 fn prompt_event(id: &str, event: &Value) -> Option<Indexed> {
@@ -195,13 +211,18 @@ fn journal(records: &[Record], root: &Path) -> Journal {
                 } else if event.get("event").and_then(Value::as_str) == Some(TOOL_DONE_EVENT) {
                     let paths = edited(root, event);
                     if let Some(index) = owner(&events, event) {
-                        let known = &mut events[index].event.edited_paths;
-                        for path in paths {
-                            if !known.contains(&path) {
-                                known.push(path);
-                            }
-                        }
+                        list(&mut events[index].event.edited_paths, paths);
                     }
+                }
+            }
+            Some(CHANGES_RECORD) => {
+                let target = found.value.get("event").and_then(Value::as_str);
+                if let Some(index) = target.and_then(|id| position(&events, id)) {
+                    let paths = found.value["paths"].as_array().into_iter().flatten();
+                    list(
+                        &mut events[index].event.edited_paths,
+                        paths.filter_map(Value::as_str).map(str::to_string),
+                    );
                 }
             }
             Some("disposition") => {
@@ -213,6 +234,30 @@ fn journal(records: &[Record], root: &Path) -> Journal {
         }
     }
     Journal { events, disposed }
+}
+
+fn observe(events: &mut [Indexed], workspace: &Path, wanted: impl Fn(&str) -> bool) {
+    let Ok(data) = data_dir(workspace) else {
+        return;
+    };
+    let since = clock::now_millis().saturating_sub(snapshot::LIVE_WINDOW_MILLIS);
+    let live: Vec<(usize, snapshot::Held)> = snapshot::held(&data)
+        .into_iter()
+        .filter(|held| ulid::millis_of(&held.event).is_some_and(|made| made >= since))
+        .filter_map(|held| position(events, &held.event).map(|index| (index, held)))
+        .filter(|(index, _)| wanted(&events[*index].event.id))
+        .collect();
+    if live.is_empty() {
+        return;
+    }
+    let root = canonical(workspace);
+    let Ok(Some(now)) = snapshot::walk(&root, &data) else {
+        return;
+    };
+    for (index, held) in live {
+        let paths = snapshot::differences(&root, &held, &now);
+        list(&mut events[index].event.edited_paths, paths);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -250,10 +295,13 @@ fn scanned(workspace: &Path, newest: Option<usize>) -> io::Result<reader::Scan> 
 }
 
 pub fn lookup(workspace: &Path, ids: &[String]) -> io::Result<EventLookup> {
-    let journal = journal(&scanned(workspace, None)?.records, &canonical(workspace));
+    let mut journal = journal(&scanned(workspace, None)?.records, &canonical(workspace));
     if journal.events.is_empty() {
         return Ok(EventLookup::NoStore);
     }
+    observe(&mut journal.events, workspace, |id| {
+        ids.iter().any(|wanted| wanted == id)
+    });
     let known: BTreeMap<&str, &PromptEvent> = journal
         .events
         .iter()
@@ -275,8 +323,11 @@ pub fn lookup(workspace: &Path, ids: &[String]) -> io::Result<EventLookup> {
 }
 
 fn open_events(workspace: &Path, newest: Option<usize>) -> io::Result<Vec<PromptEvent>> {
-    let journal = journal(&scanned(workspace, newest)?.records, &canonical(workspace));
+    let mut journal = journal(&scanned(workspace, newest)?.records, &canonical(workspace));
     let disposed = journal.disposed;
+    if newest.is_none() {
+        observe(&mut journal.events, workspace, |id| !disposed.contains(id));
+    }
     Ok(journal
         .events
         .into_iter()
@@ -407,7 +458,8 @@ pub fn dispose(
 
 pub fn harness_activity(workspace: &Path) -> io::Result<Activity> {
     let records = scanned(workspace, None)?.records;
-    let journal = journal(&records, &canonical(workspace));
+    let mut journal = journal(&records, &canonical(workspace));
+    observe(&mut journal.events, workspace, |_| true);
     let mut sessions: BTreeMap<String, (u64, u64, bool)> = BTreeMap::new();
     for found in &records {
         let event = &found.value["event"];

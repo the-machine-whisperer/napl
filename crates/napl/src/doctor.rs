@@ -10,11 +10,11 @@ use crate::cli::{
     flag, switch, value, wants_human, CliResult, CommandSpec, FlagSpec, WORKSPACE_FLAG,
 };
 use crate::error::{error, OutcomeCode, Result};
-use crate::event_store::{layout, reader, record};
+use crate::event_store::{layout, reader, record, snapshot, usable};
 use crate::installers::env::{self, Environment};
-use crate::installers::git_hooks;
-use crate::installers::harness::{command_line, hooks, Harness, BLOCK_BEGIN, HARNESSES};
-use crate::installers::merge_json::mentions;
+use crate::installers::git_hooks::{self, State};
+use crate::installers::harness::{command_line, hooks, upgrades, Harness, BLOCK_BEGIN, HARNESSES};
+use crate::installers::merge_json::{carries, mentions};
 use crate::installers::record::{load, Manifest};
 use crate::principal::{principal, UNRESOLVED};
 use crate::requires::{self, Pin, INSTALLED, PIN_FILE};
@@ -33,6 +33,17 @@ const DESCRIBABLE_GAPS: [&str; 9] = [
     reader::HOOK_INCOMPLETE,
     reader::EMPTY_SEGMENT,
     reader::UNREADABLE_SEGMENT,
+];
+
+const SNAPSHOT_FIXES: [(&str, &str); 2] = [
+    (
+        snapshot::TOO_LARGE_GAP,
+        "snapshot-too-large: the workspace has too many files to compare, so only files named by edit tools are listed; add build output and generated trees to .gitignore, or keep the napl workspace in a smaller directory",
+    ),
+    (
+        snapshot::FAILED_GAP,
+        "snapshot-failed: the files of a turn could not be compared; make the workspace and the data directory readable and writable and free disk space, then the next prompt compares again",
+    ),
 ];
 
 const DOCTOR_FLAGS: &[FlagSpec] = &[
@@ -222,7 +233,8 @@ fn install_check(environment: &Environment) -> Check {
             "the harness hooks run `napl` by name and no napl is on PATH",
         )
         .fix(format!(
-            "add the directory that holds napl{here} to PATH, or run npm install -g napl-lang"
+            "add the directory that holds napl{here} to PATH, or build it from source with `{}` and put ~/.cargo/bin on the PATH your coding agent sees",
+            requires::BUILD_COMMAND
         ));
     };
     let same = std::fs::canonicalize(&found).ok() == running;
@@ -320,18 +332,47 @@ struct Registered {
     missing: Vec<&'static str>,
     any: bool,
     broken: Vec<(String, String)>,
-    disabled: Vec<String>,
+    disabled: Option<String>,
+    blocking: Vec<&'static str>,
 }
 
-fn registered(root: &Path, harness: Harness) -> Registered {
+fn switch_of(document: &Value) -> Option<bool> {
+    document.get("disableAllHooks").and_then(Value::as_bool)
+}
+
+fn claude_disabled(root: &Path, environment: &Environment) -> Option<String> {
+    let mut files = vec![
+        (
+            ".claude/settings.local.json".to_string(),
+            root.join(".claude/settings.local.json"),
+        ),
+        (
+            ".claude/settings.json".to_string(),
+            root.join(".claude/settings.json"),
+        ),
+    ];
+    if let Some(home) = environment.home_dir() {
+        let path = home.join(".claude/settings.json");
+        files.push((path.display().to_string(), path));
+    }
+    files
+        .into_iter()
+        .find_map(|(name, path)| {
+            let on = switch_of(&json_file(&path)?.ok()?)?;
+            Some((name, on))
+        })
+        .and_then(|(name, on)| on.then_some(name))
+}
+
+fn registered(root: &Path, environment: &Environment, harness: Harness) -> Registered {
     let mut documents = Vec::new();
     let mut broken = Vec::new();
-    let mut disabled = Vec::new();
+    let mut disabled = None;
     for file in hook_files(root, harness) {
         match json_file(&root.join(&file)) {
             Some(Ok(document)) => {
-                if document.get("disableAllHooks").and_then(Value::as_bool) == Some(true) {
-                    disabled.push(file);
+                if switch_of(&document) == Some(true) {
+                    disabled.get_or_insert(file);
                 }
                 documents.push(document);
             }
@@ -349,7 +390,25 @@ fn registered(root: &Path, harness: Harness) -> Registered {
                 .any(|entry| mentions(entry, &command))
         })
         .collect();
+    if harness == Harness::ClaudeCode {
+        disabled = claude_disabled(root, environment);
+    }
+    let blocking = hooks(harness)
+        .iter()
+        .filter(|hook| {
+            documents
+                .iter()
+                .filter_map(|document| document.get("hooks")?.get(hook.native))
+                .any(|entry| {
+                    upgrades(harness, hook)
+                        .iter()
+                        .any(|(old, _)| carries(entry, old))
+                })
+        })
+        .map(|hook| hook.event)
+        .collect();
     Registered {
+        blocking,
         any: present.iter().any(|held| *held),
         missing: hooks(harness)
             .iter()
@@ -442,9 +501,14 @@ fn plugin_check(registered_here: bool) -> Check {
     }
 }
 
-fn one_harness(root: &Path, harness: Harness, manifest: &Manifest) -> Vec<Check> {
+fn one_harness(
+    root: &Path,
+    environment: &Environment,
+    harness: Harness,
+    manifest: &Manifest,
+) -> Vec<Check> {
     let name = harness.name();
-    let found = registered(root, harness);
+    let found = registered(root, environment, harness);
     let server = server_registered(root, harness);
     let installed = manifest.harnesses.contains_key(name);
     if !installed && !found.any {
@@ -459,13 +523,23 @@ fn one_harness(root: &Path, harness: Harness, manifest: &Manifest) -> Vec<Check>
             format!("{file} cannot be read: {reason}"),
         )
         .fix(format!("repair the JSON in {file}, then {reinstall}"))
-    } else if let Some(file) = found.disabled.first() {
+    } else if let Some(file) = &found.disabled {
         Check::new(
             &hooks_id,
             Status::Fail,
             format!("{file} sets disableAllHooks"),
         )
         .fix(format!("remove disableAllHooks from {file}"))
+    } else if found.missing.is_empty() && !found.blocking.is_empty() {
+        Check::new(
+            &hooks_id,
+            Status::Warn,
+            format!(
+                "hooks that can block when the napl on PATH is older: {}",
+                found.blocking.join(", ")
+            ),
+        )
+        .fix(reinstall.clone())
     } else if found.missing.is_empty() {
         Check::new(
             &hooks_id,
@@ -532,7 +606,7 @@ fn harness_checks(root: &Path, environment: &Environment) -> Vec<Check> {
     };
     let mut out: Vec<Check> = HARNESSES
         .iter()
-        .flat_map(|harness| one_harness(root, *harness, &manifest))
+        .flat_map(|harness| one_harness(root, environment, *harness, &manifest))
         .collect();
     if plugin_enabled(root, environment) {
         let registered_here = out.iter().any(|check| check.id == "hooks:claude-code");
@@ -554,9 +628,14 @@ fn git_hooks_check(root: &Path, environment: &Environment) -> Check {
     let Some(repository) = git_hooks::repository_of(root) else {
         return Check::new(id, Status::Note, "not a git repository");
     };
-    let installed = git_hooks::installed(&repository);
-    if let Some((name, _)) = installed.iter().find(|(_, executable)| !executable) {
-        let path = repository.common.join("hooks").join(name);
+    let hooks = git_hooks::hooks_of(&repository, environment);
+    let states =
+        git_hooks::HOOK_NAMES.map(|name| (name, git_hooks::state(&repository, root, &hooks, name)));
+    if let Some((name, _)) = states
+        .iter()
+        .find(|(_, state)| *state == State::NotExecutable)
+    {
+        let path = hooks.dir.join(name);
         return Check::new(
             id,
             Status::Fail,
@@ -564,34 +643,69 @@ fn git_hooks_check(root: &Path, environment: &Environment) -> Check {
         )
         .fix(format!("chmod +x {}", path.display()));
     }
-    if installed.len() == 2 {
-        return Check::new(id, Status::Pass, "pre-commit and post-commit run napl");
+    let running = states
+        .iter()
+        .filter(|(_, state)| *state == State::Runs)
+        .count();
+    let manager = git_hooks::manager(&repository, root);
+    let place = hooks.configured.as_ref().map_or_else(
+        || "the repository hooks directory".to_string(),
+        |value| format!("core.hooksPath = {value}"),
+    );
+    if running == states.len() {
+        let detail = manager
+            .filter(|found| found.names_napl(&[repository.root.as_path(), root]))
+            .map_or_else(
+                || "pre-commit and post-commit run napl".to_string(),
+                |found| format!("{} runs napl", found.name()),
+            );
+        return Check::new(id, Status::Pass, detail);
     }
-    if let Some(manager) = git_hooks::manager(&repository, root, environment) {
-        return if manager.calls_napl(&repository.root) || manager.calls_napl(root) {
-            Check::new(id, Status::Pass, format!("{} runs napl", manager.name()))
-        } else {
-            Check::new(
-                id,
-                Status::Note,
-                format!(
-                    "{} owns the git hooks and does not run napl (optional)",
-                    manager.name()
-                ),
-            )
-            .fix("napl init --git-hooks prints the lines to add")
-        };
-    }
-    if installed.is_empty() {
-        Check::new(id, Status::Note, "no napl git hooks (they are optional)")
-            .fix("napl init --git-hooks")
-    } else {
-        Check::new(
+    if running > 0 {
+        return Check::new(
             id,
             Status::Warn,
-            "only one of the two napl git hooks is installed",
+            format!("only one of the two napl git hooks runs from {place}"),
         )
-        .fix("napl init --git-hooks")
+        .fix("napl init --git-hooks");
+    }
+    let default = repository.common.join("hooks");
+    if hooks.configured.is_some() && git_hooks::holds_own(&repository, &default) {
+        return Check::new(
+            id,
+            Status::Warn,
+            format!(
+                "napl's hooks are in {}, but git runs the hooks of {place}",
+                default.display()
+            ),
+        )
+        .fix("napl init --git-hooks");
+    }
+    match manager {
+        Some(found) if found.names_napl(&[repository.root.as_path(), root]) => Check::new(
+            id,
+            Status::Warn,
+            format!(
+                "{} names napl, but no hook git runs from {place} reaches it",
+                found.name()
+            ),
+        )
+        .fix(format!("install the hooks of {}", found.name())),
+        Some(found) => Check::new(
+            id,
+            Status::Note,
+            format!(
+                "{} owns the git hooks and does not run napl (optional)",
+                found.name()
+            ),
+        )
+        .fix("napl init --git-hooks prints the lines to add"),
+        None => Check::new(
+            id,
+            Status::Note,
+            format!("no napl git hooks in {place} (they are optional)"),
+        )
+        .fix("napl init --git-hooks"),
     }
 }
 
@@ -664,6 +778,26 @@ fn events_of(segments: &Path) -> std::io::Result<Events> {
     })
 }
 
+fn gap_fix(counted: &BTreeMap<String, usize>, segments: &Path) -> String {
+    let mut fixes: Vec<String> = SNAPSHOT_FIXES
+        .iter()
+        .filter(|(reason, _)| counted.contains_key(*reason))
+        .map(|(_, fix)| (*fix).to_string())
+        .collect();
+    if counted.len() > fixes.len() {
+        let which = if fixes.is_empty() {
+            "those"
+        } else {
+            "the other"
+        };
+        fixes.push(format!(
+            "prompts in {which} gaps were not captured; see the records under {}",
+            segments.display()
+        ));
+    }
+    fixes.join("; ")
+}
+
 fn events_check(root: &Path, environment: &Environment) -> Check {
     let id = "events";
     let Some(dir) = data_dir(root, environment) else {
@@ -675,6 +809,14 @@ fn events_check(root: &Path, environment: &Environment) -> Check {
         .fix("set HOME or XDG_DATA_HOME to an absolute path");
     };
     let segments = layout::segments_dir(&dir);
+    if let Err(cause) = usable::writable(&segments) {
+        return Check::new(
+            id,
+            Status::Fail,
+            format!("prompt events cannot be recorded: {cause}"),
+        )
+        .fix("make the data directory writable, or set XDG_DATA_HOME to one that is");
+    }
     if !segments.exists() {
         return Check::new(
             id,
@@ -719,10 +861,7 @@ fn events_check(root: &Path, environment: &Environment) -> Check {
                     listed.join(", ")
                 ),
             )
-            .fix(format!(
-                "prompts in those gaps were not captured; see the records under {}",
-                segments.display()
-            ))
+            .fix(gap_fix(&counted, &segments))
         }
     }
 }
@@ -782,7 +921,7 @@ fn bundle(root: &Path, environment: &Environment, checks: &[Check]) -> Value {
     let registration: Vec<Value> = HARNESSES
         .iter()
         .map(|harness| {
-            let found = registered(root, *harness);
+            let found = registered(root, environment, *harness);
             json!({
                 "harness": harness.name(),
                 "hooksMissing": found.missing,
