@@ -191,7 +191,7 @@ working is listed for both and is never listed for neither. A file a person
 edits while a turn runs, or while its snapshot is still held, is listed for
 that turn.
 
-A workspace with more than 20,000 files that are not ignored is past the
+A workspace with more than 10,000 files that are not ignored is past the
 cap: the walk ends there, no snapshot is taken and a `snapshot-too-large`
 gap names the prompt event. A snapshot that cannot be written or read
 leaves a `snapshot-failed` gap. Either way the prompt is recorded and the

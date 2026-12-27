@@ -680,6 +680,28 @@ struct Known {
     decisions: Vec<(String, Value)>,
 }
 
+fn object_of(draft: &Value) -> Option<String> {
+    let (base, result) = (
+        draft["baseText"].as_str()?,
+        draft["result"]["text"].as_str()?,
+    );
+    Some(crate::canon::json_hash(
+        ObjectKind::Proposal,
+        &payload_of(draft, base, result),
+    ))
+}
+
+fn decisions_on(store: &Store, names: Vec<String>, object: &str) -> Result<Vec<(String, Value)>> {
+    let mut decisions = Vec::with_capacity(names.len());
+    for name in names {
+        let decision = get_json(store, &name, ObjectKind::Decision)?;
+        if decision["subject"]["id"].as_str() == Some(object) {
+            decisions.push((name, decision));
+        }
+    }
+    Ok(decisions)
+}
+
 fn known(workspace: &Path, store: &Store, module: Option<&str>) -> Result<BTreeMap<String, Known>> {
     let of_module =
         |draft: &Value| module.is_none_or(|name| draft["module"].as_str() == Some(name));
@@ -688,15 +710,11 @@ fn known(workspace: &Path, store: &Store, module: Option<&str>) -> Result<BTreeM
         .into_iter()
         .filter(|draft| of_module(draft))
     {
-        let (Some(id), Some(base), Some(result)) = (
-            draft["id"].as_str().map(str::to_string),
-            draft["baseText"].as_str(),
-            draft["result"]["text"].as_str(),
-        ) else {
+        let (Some(id), Some(object)) =
+            (draft["id"].as_str().map(str::to_string), object_of(&draft))
+        else {
             continue;
         };
-        let object =
-            crate::canon::json_hash(ObjectKind::Proposal, &payload_of(&draft, base, result));
         found.insert(
             id,
             Known {
@@ -722,13 +740,7 @@ fn known(workspace: &Path, store: &Store, module: Option<&str>) -> Result<BTreeM
         if !of_module(&draft) {
             continue;
         }
-        let mut decisions = Vec::with_capacity(entry.decisions.len());
-        for name in entry.decisions {
-            let decision = get_json(store, &name, ObjectKind::Decision)?;
-            if decision["subject"]["id"].as_str() == Some(object.as_str()) {
-                decisions.push((name, decision));
-            }
-        }
+        let decisions = decisions_on(store, entry.decisions, &object)?;
         found.insert(
             id,
             Known {
@@ -846,6 +858,87 @@ pub fn load(workspace: &Path, module: Option<&str>) -> Result<Vec<Proposal>> {
         )
     })?;
     Ok(judged(workspace, &judge, found))
+}
+
+pub struct Pending {
+    pub id: String,
+    pub module: String,
+    pub base: String,
+    pub result: String,
+    pub elsewhere: bool,
+}
+
+fn pending_of(id: &str, draft: &Value, elsewhere: bool) -> Option<Pending> {
+    Some(Pending {
+        id: id.to_string(),
+        module: draft["module"].as_str()?.to_string(),
+        base: draft["baseText"].as_str()?.to_string(),
+        result: draft["result"]["text"].as_str()?.to_string(),
+        elsewhere,
+    })
+}
+
+pub fn pending_in(workspace: &Path, modules: &BTreeSet<&str>) -> Result<Vec<Pending>> {
+    let Ok(judge) = judge(workspace) else {
+        return load(workspace, None).map(|_| Vec::new());
+    };
+    let store = disk::open(workspace);
+    let mut refs = stored_refs(&store);
+    refs.retain(|_, entry| entry.proposal.is_some());
+    let mut drafts = read_local(workspace, DRAFTS);
+    drafts.retain(|id, draft| draft["id"].as_str() == Some(id));
+    let statuses = read_local(workspace, STATUSES);
+    let ids: BTreeSet<String> = drafts.keys().chain(refs.keys()).cloned().collect();
+    let wanted = |draft: &Value| {
+        draft["module"]
+            .as_str()
+            .is_some_and(|module| modules.contains(module))
+    };
+    let mut pending = Vec::new();
+    for id in ids {
+        let local = drafts.remove(&id);
+        let Some((object, names)) = refs
+            .remove(&id)
+            .and_then(|entry| Some((entry.proposal?, entry.decisions)))
+        else {
+            let Some(draft) = local.filter(|draft| wanted(draft)) else {
+                continue;
+            };
+            let settled = statuses.get(&id).is_some_and(|status| {
+                settled_state(status).is_some()
+                    && status["object"].as_str() == object_of(&draft).as_deref()
+            });
+            if !settled {
+                pending.extend(pending_of(&id, &draft, false));
+            }
+            continue;
+        };
+        let here = local
+            .as_ref()
+            .and_then(|draft| draft["result"]["text"].as_str().map(str::to_string));
+        let draft = match local {
+            Some(draft) if object_of(&draft).as_ref() == Some(&object) => draft,
+            _ => draft_from_store(&store, &id, &object)?,
+        };
+        if !wanted(&draft) {
+            continue;
+        }
+        let elsewhere = here.as_deref() != draft["result"]["text"].as_str();
+        let decisions = decisions_on(&store, names, &object)?;
+        let one = pending_of(&id, &draft, elsewhere);
+        let waits = decisions.is_empty() || {
+            let known = Known {
+                draft,
+                object,
+                shared: true,
+                decisions,
+            };
+            assemble(workspace, &judge, id, known, None)
+                .is_some_and(|proposal| [PROPOSED, CONFLICT].contains(&proposal.state))
+        };
+        pending.extend(one.filter(|_| waits));
+    }
+    Ok(pending)
 }
 
 pub fn find(workspace: &Path, id: &str) -> Result<Proposal> {

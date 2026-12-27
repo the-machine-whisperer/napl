@@ -95,11 +95,12 @@ to propose what is missing.
 
 ### snapshot-too-large
 
-The workspace holds more files than napl compares, so it did not compare them. The prompt is
-recorded, but only files named by edit tools are listed for it: changes made by a shell command
-are missed. napl already leaves out what `.gitignore` ignores, along with directories such as
-`node_modules` and `target`. Add build output and generated trees to `.gitignore`, or keep the
-napl workspace in a smaller directory.
+The workspace holds more than 10,000 files that git does not ignore, more than napl compares
+without slowing your prompts, so it did not compare them. The prompt is recorded, but only files
+named by edit tools are listed for it: changes made by a shell command are missed. napl already
+leaves out what `.gitignore` ignores, along with directories such as `node_modules` and `target`.
+Add build output and generated trees to `.gitignore`, or keep the napl workspace in a smaller
+directory.
 
 ### snapshot-failed
 

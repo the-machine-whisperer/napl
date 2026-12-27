@@ -16,7 +16,7 @@ use crate::paths::join_root;
 use crate::source::SOURCE_EXTENSION;
 
 pub const SNAPSHOTS: &str = "snapshots";
-pub const FILE_CAP: usize = 20_000;
+pub const FILE_CAP: usize = 10_000;
 pub const OPEN_PER_SESSION: usize = 8;
 const WALK_THREADS: usize = 8;
 pub const LIVE_WINDOW_MILLIS: u64 = 24 * 60 * 60 * 1000;
