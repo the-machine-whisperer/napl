@@ -540,6 +540,7 @@ fn intent_schema() -> Value {
             .collect();
         json!({"type": "array", "items": {"type": "object", "required": members, "additionalProperties": false, "properties": properties}})
     };
+    let files = json!({"type": "array", "items": {"type": "object", "required": ["module", "path"], "additionalProperties": false, "properties": {"module": text, "path": {"type": ["string", "null"]}}}});
     json!({
         "type": "object",
         "required": ["sentencesAdded", "sentencesChanged", "sentencesRemoved", "uncoveredHunks", "outsideCovers", "promptRefs", "undispositioned", "pendingProposals", "policyChanged"],
@@ -554,6 +555,8 @@ fn intent_schema() -> Value {
             "undispositioned": {"type": "null"},
             "pendingProposals": row(&["id", "module", "state"]),
             "policyChanged": {"type": ["boolean", "null"]},
+            "unexplainedSpecs": files,
+            "newSpecs": files,
         },
     })
 }

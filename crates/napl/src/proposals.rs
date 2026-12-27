@@ -815,21 +815,25 @@ fn assemble(
     })
 }
 
-pub fn load_judged(workspace: &Path, judge: &Judge, module: Option<&str>) -> Result<Vec<Proposal>> {
-    let store = disk::open(workspace);
+fn judged(workspace: &Path, judge: &Judge, found: BTreeMap<String, Known>) -> Vec<Proposal> {
     let statuses = read_local(workspace, STATUSES);
-    Ok(known(workspace, &store, module)?
+    found
         .into_iter()
         .filter_map(|(id, known)| {
             let status = statuses.get(&id);
             assemble(workspace, judge, id, known, status)
         })
-        .collect())
+        .collect()
+}
+
+pub fn load_judged(workspace: &Path, judge: &Judge, module: Option<&str>) -> Result<Vec<Proposal>> {
+    let found = known(workspace, &disk::open(workspace), module)?;
+    Ok(judged(workspace, judge, found))
 }
 
 pub fn load(workspace: &Path, module: Option<&str>) -> Result<Vec<Proposal>> {
-    let store = disk::open(workspace);
-    if known(workspace, &store, module)?.is_empty() {
+    let found = known(workspace, &disk::open(workspace), module)?;
+    if found.is_empty() {
         return Ok(Vec::new());
     }
     let judge = judge(workspace).map_err(|failure| {
@@ -841,7 +845,7 @@ pub fn load(workspace: &Path, module: Option<&str>) -> Result<Vec<Proposal>> {
             ),
         )
     })?;
-    load_judged(workspace, &judge, module)
+    Ok(judged(workspace, &judge, found))
 }
 
 pub fn find(workspace: &Path, id: &str) -> Result<Proposal> {

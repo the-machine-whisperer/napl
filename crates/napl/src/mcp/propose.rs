@@ -22,7 +22,7 @@ use crate::landing::committed_prompt;
 use crate::proposals::{
     self, Standing, APPROVED, CONFLICT, LANDED, PROPOSED, REJECTED, SUPERSEDED,
 };
-use crate::review::judge;
+use crate::review::{hand_edits, judge};
 use crate::scrub::scrub;
 use crate::source::SourceModule;
 
@@ -61,6 +61,7 @@ const APPROVED_HINT: &str = "it is approved and the prose is in the module; writ
 const CONFLICT_HINT: &str = "it conflicts with the module as it stands; a person rejects it in napl review, or propose again naming it in resolves";
 const CLOSED_HINT: &str = "nothing waits: this proposal is closed, because the committed module already says this, a person rejected it, or none of its claims still holds (napl proposal list gives the reason)";
 const WAY_OUT: &str = "The module file already differs from its recorded prompt: to draft that edit as it stands, send this module with fromWorkingTree: true and no ops";
+const HAND_EDITED: &str = "unexplainedSpecs names prompt files that differ from every text a proposal or a landing explains, and napl precommit refuses a commit of them until then: send napl_propose for that module with disposition amended and fromWorkingTree: true, or restore the file";
 const CHECK_FIRST: &str =
     "first check existing against your new sentence and follow existingHint if one contradicts or repeats it; then ";
 
@@ -249,6 +250,7 @@ fn propose(workspace: Option<&Path>, arguments: &Value) -> Result<Value, Refusal
             None => record(workspace, &request, link)?,
         };
         ask_about_the_rest(workspace, &request, &mut answer);
+        name_hand_edits(workspace, &mut answer);
         return Ok(answer);
     }
     let from_tree = match request.map.get("fromWorkingTree") {
@@ -401,6 +403,21 @@ fn ask_about_the_rest(workspace: &Path, request: &Request, answer: &mut Value) {
     for (name, value) in rest {
         answer[name] = value;
     }
+}
+
+fn name_hand_edits(workspace: &Path, answer: &mut Value) {
+    let Some(found) = hand_edits(workspace, || proposals::load(workspace, None))
+        .map(|found| found.unexplained)
+        .filter(|found| !found.is_empty())
+    else {
+        return;
+    };
+    let hint = match answer["hint"].as_str() {
+        Some(asked) => format!("{asked}. {HAND_EDITED}"),
+        None => HAND_EDITED.to_string(),
+    };
+    answer["hint"] = json!(hint);
+    answer["unexplainedSpecs"] = Value::Array(found);
 }
 
 fn recorded_prompt(workspace: &Path, module: &str) -> Result<Option<String>, Refusal> {

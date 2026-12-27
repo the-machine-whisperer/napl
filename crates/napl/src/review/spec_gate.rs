@@ -1,14 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use serde_json::{json, Value};
 
-use crate::disk::Store;
-use crate::error::Result;
+use crate::disk::{self, Store};
+use crate::error::{error, OutcomeCode, Result};
 use crate::landing::fold;
 use crate::objects::{read_module_state, snapshot_states};
 use crate::proposals::Proposal;
 use crate::source::{normalize_body, parse_source};
-use crate::store_view::get_blob;
+use crate::store_view::{get_blob, ObjectSource as _};
+use crate::workspace::source_paths;
 
 pub const UNEXPLAINED: &str = "spec-unexplained";
 pub const NEW: &str = "spec-new";
@@ -220,6 +222,57 @@ pub fn judge(
         }
     }
     Ok(judged)
+}
+
+pub fn judge_workspace(
+    workspace: &Path,
+    proposals: impl FnOnce() -> Result<Vec<Proposal>>,
+) -> Result<Judged> {
+    let store = disk::open(workspace);
+    let recorded = recorded_in(&store, store.head()?.as_deref())?;
+    let mut specs = Vec::new();
+    let mut declared = BTreeSet::new();
+    for path in source_paths(workspace)? {
+        let text = std::fs::read(workspace.join(&path))
+            .map_err(|err| error(OutcomeCode::IoError, format!("{path} is unreadable: {err}")))?;
+        let text = String::from_utf8_lossy(&text).into_owned();
+        declared.extend(module_of(&path, &text));
+        specs.push(Spec {
+            path,
+            text: Some(text),
+        });
+    }
+    judge(&recorded, &specs, &declared, Scope::Workspace, proposals)
+}
+
+pub struct HandEdits {
+    pub unexplained: Vec<Value>,
+    pub new: Vec<Value>,
+}
+
+pub fn hand_edits(
+    workspace: &Path,
+    proposals: impl FnOnce() -> Result<Vec<Proposal>>,
+) -> Option<HandEdits> {
+    disk::open(workspace).head().ok()??;
+    let parses = source_paths(workspace).ok()?.iter().all(|path| {
+        std::fs::read(workspace.join(path))
+            .is_ok_and(|bytes| module_of(path, &String::from_utf8_lossy(&bytes)).is_some())
+    });
+    if !parses {
+        return None;
+    }
+    let judged = judge_workspace(workspace, proposals).ok()?;
+    let named = |findings: &[Finding]| {
+        findings
+            .iter()
+            .map(|finding| json!({"module": finding.module, "path": finding.path}))
+            .collect()
+    };
+    Some(HandEdits {
+        unexplained: named(&judged.unexplained),
+        new: named(&judged.new),
+    })
 }
 
 pub fn finding_json(finding: &Finding, code: &str, level: &str, detail: Option<&str>) -> Value {

@@ -1,0 +1,29 @@
+{
+  "body": {
+    "sentencesAdded": [],
+    "sentencesChanged": [],
+    "sentencesRemoved": [],
+    "uncoveredHunks": [],
+    "outsideCovers": [],
+    "promptRefs": [],
+    "undispositioned": null,
+    "pendingProposals": [],
+    "policyChanged": false,
+    "unexplainedSpecs": [
+      {
+        "module": "shipping",
+        "path": "shop/shipping.napl"
+      },
+      {
+        "module": "returns",
+        "path": null
+      }
+    ],
+    "newSpecs": [
+      {
+        "module": "notes",
+        "path": "notes.napl"
+      }
+    ]
+  }
+}

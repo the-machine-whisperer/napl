@@ -58,7 +58,8 @@ diff, and prints I-13's object and nothing else: `sentencesAdded` and
 `{module, before, after}`, `uncoveredHunks` as
 `{module, path, lines, deleted?, proposal?}`, `outsideCovers` as a list of paths,
 `promptRefs`, `undispositioned`, `pendingProposals` as
-`{id, module, state}` and `policyChanged`.
+`{id, module, state}` and `policyChanged`, and, only when it is not empty,
+`unexplainedSpecs` and `newSpecs` as `{module, path}`.
 
 The sentence changes are those between the base snapshot and HEAD, read by
 the review module. A removed and an added sentence of one module whose
@@ -91,11 +92,30 @@ whether the diff touches the policy file; without a diff it is whether the
 head's file differs from the base policy, and null without either. A base
 snapshot the store does not hold is `reference-unresolvable`.
 
+`unexplainedSpecs` names the modules whose prompt file in the checked-out
+head differs from every text that a landing or a shared open proposal
+explains, a recorded module whose file is gone included. It is the
+comparison of the review module's `spec-unexplained`, not a second one. It
+changes no exit code: `spec-sync` is the check that fails. Where the files
+cannot be compared, because there is no store, the store or a proposal does
+not read or a prompt does not parse, the member is absent. `newSpecs` names,
+under the same rules, the modules that comparison calls `spec-new`: a prompt
+file whose module no landing and no shared open proposal knows. With `--hunks` a
+prompt that does not parse still ends the command with its error.
+
 With `--markdown` it prints a pull request comment instead. It starts with
 `<!-- napl:intent-diff -->`, holds no timestamp, so the same inputs give the
 same bytes, and is cut at 60000 characters. Every string that came from the
 pull request sits in one inline code span, with control and direction
 characters removed, so nothing in it mentions, links or renders.
+
+Below its heading the comment counts the spec sentences added, changed and
+removed. It says that no sentence of the spec changed only when the prompt
+files were compared and none is in `unexplainedSpecs` or `newSpecs`. For each
+module in `unexplainedSpecs` it says that the module's prompt file was
+changed or deleted without a proposal or a landing, and for each in `newSpecs` that it
+is new and was added without one, naming the module and the file, and where
+the files could not be compared it says so.
 
 The comment lists the uncovered code apart, each in its own section:
 unexplained code, which no proposal claims; code said to change no

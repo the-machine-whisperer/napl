@@ -58,6 +58,11 @@ questions and commits included:
   `napl proposal share <id>` and `git add .napl/store`.
 - Never to approve, and never to edit `.napl/` by hand.
 
+With Claude Code and Codex, napl also adds a note to each prompt that quotes the sections that
+look related. When a proposal waiting on this machine would add, change or remove sentences in
+one of them, the note says which proposal and what it would do, or less than that where the
+note has no room left. A proposal made on another machine is named by its id only.
+
 Sharing puts the proposed sentences, the redacted reason, the claims and a short fingerprint
 of each claimed line into git history, for good: never the code and never other lines. It
 never puts your prompt there, and sharing sends nothing to a server. The pull request check
