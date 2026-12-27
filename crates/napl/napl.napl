@@ -1086,7 +1086,9 @@ and the prompt's committed body and its pending body, and transports
 every committed attribution claim through those diffs
 deterministically: a range the diff proves untouched survives
 verbatim, a range below an insertion or deletion shifts by its size,
-and a claim landing in a rewritten or ambiguous region does not
+a range whose only added or removed lines are blank is carried, running
+from its first to its last surviving line, while a removed attribute,
+comment or line of code still asks, and a claim landing in a rewritten or ambiguous region does not
 transport, because the transport never guesses; a range it cannot
 prove through the diff is asked for, never invented. When every claim
 transports, add stages with the transported map and no `--attribution`
@@ -1102,6 +1104,56 @@ rejected claim, so a wrong range never costs a manual count. Each
 listed claim also carries its index in the recorded map and its note
 verbatim, so an affirmation is written against named prose, never
 positional trust or a separate query join.
+
+One map can say everything about the recorded claims. In a file given to
+`--attribution`, an entry may carry `claim: <index>`, the index
+`listedClaims` gives. As soon as one entry has `claim`, every entry is an
+edit of the record: an entry with `claim` replaces that claim, `claim`
+with `drop: true` and no other member removes it, and an entry without
+`claim` is added. Every listed claim is named exactly once, and a
+recorded claim that is not listed may be named too. Claims nobody names
+are carried, replaced claims keep their place and added ones follow. A
+name used twice or out of range, or a listed claim left out, is refused
+as `invalid-candidate` with the indexes, as `claimsNamedTwice`,
+`claimsOutOfRange` and `claimsLeftOut`. The answer of `add`, with
+`--check` or without, lists each removed claim in `droppedClaims` with
+its index, note, prompt range, file and lines as they were recorded, and
+carries no such member when nothing was dropped. A file in which no entry
+has `claim` holds one entry per listed claim, in the order listed, or the
+complete map. `claim` and `drop` are never recorded. Under
+`--no-verify` a claim map still edits the record, and nothing is
+validated. When a commit is
+retried against a moved head, a staged record's own map is taken as the
+whole map it already is.
+
+`napl check <prompt-path> --lines` prints the lines claims count by, as
+`lines: [{line, fileLine, text}]`: `line` is the number `promptLines`
+uses, counted in the semantic body without frontmatter or docs fences,
+and `fileLine` is the line in the file.
+
+::: test
+name: "one map keeps, replaces, drops and adds claims in one add"
+given: { workspace: fixture_two_modules, working_tree_edit: rewrite_attributed_region, add: module_form_with_claim_map }
+expect: { add_outcome: staged, dropped_claims_listed: true, unnamed_claims_carried: true, claim_member_recorded: false }
+:::
+
+::: test
+name: a claim map that names claims wrongly is refused with the indexes
+given: { workspace: fixture_two_modules, attribution_file: claim_named_twice_or_left_out }
+expect: { outcome: invalid_candidate, indexes_named: true, staged_records: 0 }
+:::
+
+::: test
+name: blank lines added or removed inside a claimed range carry the claim
+given: { workspace: fixture_two_modules, working_tree_edit: blank_lines_inside_attributed_range, add: module_form_without_attribution }
+expect: { add_outcome: staged, attribution_flag_needed: false }
+:::
+
+::: test
+name: check lines prints the numbers promptLines uses
+given: { workspace: fixture_two_modules, prompt: with_docs_fence, flags: [--lines] }
+expect: { line_is_semantic_body_line: true, file_line_present: true }
+:::
 
 ::: test
 name: a transport refusal lists each claim with its map index and note

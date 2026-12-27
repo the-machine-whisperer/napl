@@ -17,6 +17,9 @@
 //! user sees contains the whole grammar they were missing, and a checked file
 //! whose name lacks the `.napl` extension is told that discovery will never find
 //! it, naming the extension, whatever else is valid about its content.
+//!
+//! `--lines` prints the lines claims count by: each semantic body line with the
+//! number `promptLines` uses and the line it sits on in the file.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -24,9 +27,10 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::canon::canonical_bytes;
-use crate::cli::{positional, resolve_workspace, CliResult};
+use crate::cli::{has_switch, positional, resolve_workspace, CliResult};
 use crate::error::Result;
 use crate::kinds::ModuleKind;
+use crate::lines::BodyLines;
 use crate::source::{parse_source, MINIMAL_PROMPT, SOURCE_EXTENSION};
 
 /// The findings schema version. Bumped only when the shape changes.
@@ -70,10 +74,22 @@ pub(crate) fn run_check(cwd: &Path, args: &[String]) -> Result<CliResult> {
     if let Ok(kind @ (ModuleKind::Anchored | ModuleKind::Spec)) = kind {
         payload["kind"] = json!(kind.as_str());
     }
+    if let (true, Ok(source)) = (has_switch(args, "--lines"), &parsed) {
+        payload["lines"] = claim_lines(&text, &source.normalized_body);
+    }
     Ok(CliResult {
         stdout: canonical_bytes(&payload),
         exit_code,
     })
+}
+
+/// The semantic body as attribution counts it, each line beside its file line.
+fn claim_lines(text: &str, body: &str) -> Value {
+    let map = BodyLines::of(text);
+    body.lines()
+        .zip(1u32..)
+        .map(|(text, line)| json!({"fileLine": map.file_line(line), "line": line, "text": text}))
+        .collect()
 }
 
 /// The path a finding names: workspace-relative where a workspace contains the
