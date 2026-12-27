@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use napl_store::store_hash::{object_name, verify_object, ObjectKind};
+use napl_store::store_hash::{envelope_bytes, object_name, verify_object, ObjectKind};
 use napl_store::store_merge::{
     ancestors, merge_modules, predict, relate, site_of, site_token, Conflict, ConflictSite,
     ModuleInput, Modules, Outcome, Relation,
@@ -21,8 +21,10 @@ use crate::disk::{self, Store, POINTER_LOCK, STORE_DIR};
 use crate::error::{outcome_exit_code, outcome_slug, CompilerError, OutcomeCode, Result};
 use crate::kinds::{rejoin, ModuleKind};
 use crate::objects::Lineage;
+use crate::paths::normalize_path_key;
 use crate::source::SourceModule;
 use crate::store_view::{get_blob, get_json, get_object, ObjectSource};
+use crate::transaction::held_by_others;
 use crate::workspace::discover_sources;
 
 const MERGE_FLAGS: &[FlagSpec] = &[
@@ -542,12 +544,93 @@ fn merged_state(
     Ok(pending_json(pending, ObjectKind::ModuleState, &body))
 }
 
-/// What a diverged merge computed: the merged snapshot's name and the objects
-/// that make it up.
+/// The paths two or more recorded modules of these states hold, each with its
+/// holders as target and name. Spellings that differ only in case are one path.
+pub(crate) fn held_twice(
+    source: &dyn ObjectSource,
+    states: &StateTable,
+) -> Result<BTreeMap<String, Vec<(String, String)>>> {
+    let mut named: BTreeMap<String, (String, Vec<(String, String)>)> = BTreeMap::new();
+    for (path, holders) in held_by_others(source, states, &Default::default())? {
+        named
+            .entry(normalize_path_key(&path))
+            .or_insert_with(|| (path, Vec::new()))
+            .1
+            .extend(holders);
+    }
+    Ok(named
+        .into_values()
+        .filter(|(_, holders)| holders.len() > 1)
+        .map(|(path, mut holders)| {
+            holders.sort();
+            (path, holders)
+        })
+        .collect())
+}
+
+/// The `heldTwice` member, as `status` and `merge` both say it.
+pub(crate) fn held_twice_json(held: &BTreeMap<String, Vec<(String, String)>>) -> Vec<Value> {
+    held.iter()
+        .map(|(path, holders)| {
+            let held_by: Vec<Value> = holders
+                .iter()
+                .map(|(target, module)| json!({ "module": module, "target": target }))
+                .collect();
+            json!({ "heldBy": held_by, "path": path })
+        })
+        .collect()
+}
+
+/// The store with the objects a merge has not published yet laid over it.
+struct Unpublished<'a> {
+    source: &'a dyn ObjectSource,
+    pending: &'a Pending,
+}
+
+impl ObjectSource for Unpublished<'_> {
+    fn envelope(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        match self.pending.get(name) {
+            Some((kind, payload)) => Ok(Some(envelope_bytes(*kind, payload))),
+            None => self.source.envelope(name),
+        }
+    }
+
+    fn head(&self) -> Result<Option<String>> {
+        self.source.head()
+    }
+
+    fn names(&self) -> Result<Vec<String>> {
+        self.source.names()
+    }
+}
+
+/// The paths the merged states hold twice that neither side alone held twice.
+fn held_twice_by_merging(
+    source: &dyn ObjectSource,
+    merged: &StateTable,
+    pending: &Pending,
+    sides: &Sides,
+) -> Result<BTreeMap<String, Vec<(String, String)>>> {
+    let mut alone: BTreeSet<String> = BTreeSet::new();
+    for view in [&sides.ours_view, &sides.theirs_view] {
+        alone.extend(
+            held_twice(source, &view.states)?
+                .keys()
+                .map(|path| normalize_path_key(path)),
+        );
+    }
+    let mut held = held_twice(&Unpublished { source, pending }, merged)?;
+    held.retain(|path, _| !alone.contains(&normalize_path_key(path)));
+    Ok(held)
+}
+
+/// What a diverged merge computed: the merged snapshot's name, the objects that
+/// make it up, and the paths it holds twice through the merge.
 struct MergedSnapshot {
     head: String,
     parents: Vec<String>,
     pending: Pending,
+    held_twice: Vec<Value>,
 }
 
 struct Sides {
@@ -833,10 +916,12 @@ fn merge_snapshot(
     };
     let snapshot = crate::objects::snapshot_json(&event, &states, &lineage);
     let head = pending_json(&mut pending, ObjectKind::Snapshot, &snapshot);
+    let held = held_twice_by_merging(source, &states, &pending, sides).map_err(from_error)?;
     Ok(MergedSnapshot {
         head,
         parents,
         pending,
+        held_twice: held_twice_json(&held),
     })
 }
 
@@ -895,10 +980,10 @@ fn compare(workspace: &Path, request: &Request) -> Step<Value> {
         let sources = discover_sources(workspace).unwrap_or_default();
         return predict_sides(&store, &sources, &sides);
     }
-    let (result, head, parents) = match merge_sides(workspace, &store, &sides)? {
-        Merged::UpToDate => ("up-to-date", ours.clone(), Vec::new()),
-        Merged::FastForward => ("fast-forward", theirs.clone(), Vec::new()),
-        Merged::Snapshot(merged) => ("merged", merged.head, merged.parents),
+    let (result, head, parents, held) = match merge_sides(workspace, &store, &sides)? {
+        Merged::UpToDate => ("up-to-date", ours.clone(), Vec::new(), Vec::new()),
+        Merged::FastForward => ("fast-forward", theirs.clone(), Vec::new(), Vec::new()),
+        Merged::Snapshot(merged) => ("merged", merged.head, merged.parents, merged.held_twice),
     };
     Ok(result_json(
         "preview",
@@ -908,6 +993,7 @@ fn compare(workspace: &Path, request: &Request) -> Step<Value> {
         &head,
         &parents,
         &[],
+        &held,
         false,
     ))
 }
@@ -918,6 +1004,7 @@ fn predict_sides(
     sides: &Sides,
 ) -> Step<Value> {
     let relation = relate_events(source, &sides.ours_view.event, &sides.theirs_view.event)?;
+    let mut held = Vec::new();
     let (result, sites) = match relation {
         Relation::Same | Relation::UpToDate => ("up-to-date", Vec::new()),
         Relation::FastForward => ("fast-forward", Vec::new()),
@@ -940,6 +1027,11 @@ fn predict_sides(
                 _ => true,
             });
             let tokens: Vec<String> = found.iter().map(site_token).collect();
+            if tokens.is_empty() {
+                if let Ok(merged) = merge_snapshot(source, sources, sides, &base) {
+                    held = merged.held_twice;
+                }
+            }
             (
                 if tokens.is_empty() {
                     "merged"
@@ -950,16 +1042,27 @@ fn predict_sides(
             )
         }
     };
-    Ok(json!({
-        "conflicts": sites,
-        "mode": "predict",
-        "outcome": "success",
-        "ours": sides.ours,
-        "result": result,
-        "theirs": sides.theirs,
-        "v": RESULT_VERSION,
-        "written": false,
-    }))
+    Ok(say_held_twice(
+        json!({
+            "conflicts": sites,
+            "mode": "predict",
+            "outcome": "success",
+            "ours": sides.ours,
+            "result": result,
+            "theirs": sides.theirs,
+            "v": RESULT_VERSION,
+            "written": false,
+        }),
+        &held,
+    ))
+}
+
+/// The `heldTwice` member, said only when there is something to say.
+fn say_held_twice(mut body: Value, held: &[Value]) -> Value {
+    if !held.is_empty() {
+        body["heldTwice"] = json!(held);
+    }
+    body
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -971,9 +1074,10 @@ fn result_json(
     head: &str,
     parents: &[String],
     stage: &[String],
+    held: &[Value],
     written: bool,
 ) -> Value {
-    json!({
+    let body = json!({
         "head": head,
         "mode": mode,
         "ours": sides.ours,
@@ -986,7 +1090,8 @@ fn result_json(
         "theirsSource": theirs_source,
         "v": RESULT_VERSION,
         "written": written,
-    })
+    });
+    say_held_twice(body, held)
 }
 
 fn loose_path(name: &str) -> String {
@@ -1152,6 +1257,10 @@ fn repair_head(workspace: &Path, request: &Request) -> Step<Value> {
         &head,
         &parents,
         &stage,
+        match &merged {
+            Merged::Snapshot(snapshot) => &snapshot.held_twice,
+            _ => &[],
+        },
         write && moves_store,
     );
     if write && moves_store {

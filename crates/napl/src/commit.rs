@@ -107,6 +107,31 @@ pub fn commit_with_mode(
     mode: AttributionMode,
     staged_prompt: Option<&Path>,
 ) -> CommitReport {
+    commit_judged(
+        workspace,
+        receipt_path,
+        candidate_dir,
+        attribution_path,
+        mode,
+        staged_prompt,
+        None,
+    )
+}
+
+/// What a caller judges once more inside the lock, against the states the head
+/// then holds, before the head moves.
+pub(crate) type Judge<'a> = dyn Fn(&Store, &BTreeMap<(String, String), String>) -> Result<()> + 'a;
+
+/// [`commit_with_mode`] with one more refusal of the caller's own.
+pub(crate) fn commit_judged(
+    workspace: &Path,
+    receipt_path: &Path,
+    candidate_dir: &Path,
+    attribution_path: Option<&Path>,
+    mode: AttributionMode,
+    staged_prompt: Option<&Path>,
+    judge: Option<&Judge>,
+) -> CommitReport {
     let mut published = Published::default();
     match run(
         workspace,
@@ -115,6 +140,7 @@ pub fn commit_with_mode(
         attribution_path,
         mode,
         staged_prompt,
+        judge,
         &mut published,
     ) {
         Ok(payload) => CommitReport {
@@ -140,6 +166,7 @@ fn run(
     attribution_path: Option<&Path>,
     mode: AttributionMode,
     staged_prompt: Option<&Path>,
+    judge: Option<&Judge>,
     published: &mut Published,
 ) -> Result<Value> {
     let store = disk::init(workspace)?;
@@ -250,7 +277,7 @@ fn run(
     published.provenance = true;
 
     let mut payload = install(
-        &store, workspace, &target, &root, &receipt, &sources, &candidate, &derived,
+        &store, workspace, &target, &root, &receipt, &sources, &candidate, &derived, judge,
     )?;
     drop(publication);
 
@@ -269,10 +296,11 @@ fn install(
     sources: &[SourceModule],
     candidate: &Candidate,
     derived: &DerivedCommit,
+    judge: Option<&Judge>,
 ) -> Result<Value> {
     under_locks(store, &target.name, &receipt.module, || {
         locked_install(
-            store, workspace, target, root, receipt, sources, candidate, derived,
+            store, workspace, target, root, receipt, sources, candidate, derived, judge,
         )
     })
 }
@@ -287,6 +315,7 @@ fn locked_install(
     sources: &[SourceModule],
     candidate: &Candidate,
     derived: &DerivedCommit,
+    judge: Option<&Judge>,
 ) -> Result<Value> {
     let head = store.head()?;
 
@@ -330,6 +359,9 @@ fn locked_install(
     };
     if let Some(rejected) = rejection(&decide(&arriving, &head_facts)) {
         return Err(rejected);
+    }
+    if let Some(judge) = judge {
+        judge(store, &states)?;
     }
 
     let accepted = accept(

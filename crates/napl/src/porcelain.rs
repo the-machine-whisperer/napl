@@ -117,6 +117,10 @@ pub fn status(workspace: &Path, target: &str) -> Result<Value> {
         "pending": pending,
         "target": target,
     });
+    let held_twice = crate::merge::held_twice(&store, &states)?;
+    if !held_twice.is_empty() {
+        report["heldTwice"] = json!(crate::merge::held_twice_json(&held_twice));
+    }
     let drift = crate::drift::report(workspace)?;
     if drift["findings"]
         .as_array()

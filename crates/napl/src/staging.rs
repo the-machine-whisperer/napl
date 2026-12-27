@@ -29,11 +29,12 @@ use crate::attribution::{self, Attribution, ClaimEdit, Entry, SuppliedMap};
 use crate::authoring::draft_receipt_for;
 use crate::candidate::{default_limits, ingest, Candidate, EntryKind, ScannedEntry};
 use crate::commit::{commit_with_mode, AttributionMode, CommitReport};
-use crate::compile::head_states;
+use crate::compile::{head_states, state_of};
 use crate::disk::{self, Store};
 use crate::error::{error, error_payload, OutcomeCode, Result};
 use crate::kinds::ModuleKind;
 use crate::objects::{read_module_state, snapshot_states};
+use crate::receipt::parse_receipt;
 use crate::source::SourceModule;
 use crate::store_view::{flatten_tree, get_blob, has_object, ObjectSource};
 use crate::target::{
@@ -2087,7 +2088,9 @@ fn retryable_against_a_moved_head(outcome: OutcomeCode) -> bool {
     )
 }
 
-/// Re-derive a staged record against the current head, in place.
+/// Re-derive a staged record against the current head, in place, only while the
+/// module's own committed state is the one the staged receipt names: a newer
+/// recording of the module is never replaced by an older candidate.
 ///
 /// The record's ingested candidate bytes are the immutable truth of what was
 /// staged, whichever of the three sources produced them, so re-running the add
@@ -2097,7 +2100,25 @@ fn retryable_against_a_moved_head(outcome: OutcomeCode) -> bool {
 /// The record directory is keyed by the candidate tree hash, which the bytes did
 /// not change, so the record rewrites itself at the same path.
 fn rederive_against_head(workspace: &Path, record: &StagedRecord) -> Result<()> {
-    let (_, candidate_dir, attribution_path, mode) = resolve(&record.path)?;
+    let (receipt_path, candidate_dir, attribution_path, mode) = resolve(&record.path)?;
+    let read = || std::fs::read(&receipt_path).map_err(|e| disk::io(&receipt_path, &e));
+    let staged = read()?;
+    let named = parse_receipt(&staged)?.base_state_key;
+    let moved = || {
+        error(
+            OutcomeCode::BaseOutputChanged,
+            format!(
+                "module {:?} was recorded again after this record was staged",
+                record.module
+            ),
+        )
+    };
+    let store = disk::open(workspace);
+    let states = head_states(&store, store.head()?.as_deref())?;
+    let target = builtin_target(&record.target)?;
+    if state_of(&store, &states, &target, &record.module)?.1 != named {
+        return Err(moved());
+    }
     add(
         workspace,
         &record.target,
@@ -2108,6 +2129,10 @@ fn rederive_against_head(workspace: &Path, record: &StagedRecord) -> Result<()> 
         mode == AttributionMode::Escape,
         false,
     )?;
+    if parse_receipt(&read()?)?.base_state_key != named {
+        write_file(&receipt_path, &staged)?;
+        return Err(moved());
+    }
     Ok(())
 }
 

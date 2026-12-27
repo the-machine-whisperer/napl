@@ -138,6 +138,10 @@ before this rule, and a merge of two histories, can hold one path twice.
 There `remove`, and a commit or move that drops the path, leave the file
 and its `pub mod` line in place while another module holds it, and
 `restore` leaves the file while it holds what any of them recorded.
+`napl status` lists every path of the head that two or more recorded modules
+hold, of any target, as `heldTwice: [{path, heldBy: [{module, target}]}]`,
+sorted, two spellings that differ only in case being one path, and carries no
+such member when there is none.
 
 napl derives two things in a crate's `lib.rs`: the `pub mod <name>;` lines and
 the `registry()` function. Every command that writes the file, which is commit,
@@ -940,8 +944,11 @@ invocation moves the head so that a later one returns write-conflict
 or stale-input against it, bare commit re-derives that record against
 the new head, exactly what re-running add would produce, and retries
 it once, so modules sharing one crate land in one invocation instead
-of hand-ordered pairs. A retry that fails again returns its outcome
-honestly. A bare commit that finds nothing staged says so instead of
+of hand-ordered pairs. It retries only while the module's own committed
+state is the one the staged receipt names: where the module was recorded
+again since, it reports the first refusal with `retried: false` and keeps
+the staged record, so the newer code and claims stand. A retry that
+fails again returns its outcome honestly. A bare commit that finds nothing staged says so instead of
 dressing emptiness as success: the payload names that zero records
 were staged, and when any module carries working-tree drift it names
 each drifted module beside the exact `napl add` invocation that
@@ -2218,7 +2225,18 @@ left keeps every line but the two derived for it, its bare `pub mod` line
 and its call in `registry()`; a crate left empty is treated as `napl
 remove` treats it, so its entry file goes and the answer names the crate
 under `readyToDelete`. A commit that finds a module's earlier files under
-another crate root does the same. Manifests are the
+another crate root does the same. A move never discards an edit: where an
+old file on disk differs from what the module committed, or is missing,
+`mv` refuses with `base-output-changed`, names the paths in `paths`,
+changes nothing and says to record or restore first. A file that stands at
+its destination with the committed bytes, the old one gone, was moved by
+hand and is no refusal, and an old file another module holds stays where it
+is, so it is not judged. A move never overwrites a file: where one stands
+at a destination path and its bytes are not the ones the move writes there,
+`mv` refuses with `invalid-candidate`, names the paths and changes nothing.
+The entry file is no such path, since only its derived lines are napl's.
+Both are judged before anything is staged and again inside the lock, before
+the head moves. Manifests are the
 user's to update, and status diagnoses a placement the workspace
 manifest no longer lists. A move made outside `napl mv` is drift like any other:
 the store still holds the committed bytes, `napl restore` re-materializes

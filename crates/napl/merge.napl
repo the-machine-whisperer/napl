@@ -145,6 +145,16 @@ predictor's sites as `conflicts` with `result` `merged` or `conflict`, and
 exits 0. A `generated` site on an anchored or spec module that the merge would
 join is left out, so the predictor and the merge agree.
 
+Two sides can each give one file to a module of their own, so a merge can
+record one path under two modules. The outcome and the exit code stand, and the
+result of a preview, of `--repair-head` with or without `--dry-run` and of a
+`--predict` whose `result` is `merged` lists each path that two modules of the
+merged snapshot hold and that neither side alone held twice, as
+`heldTwice: [{path, heldBy: [{module, target}]}]`, sorted, absent when empty.
+Two spellings that differ only in case are one path. A refusal, a predicted
+conflict, a fast-forward and an up-to-date result have no merged snapshot of
+their own and list none.
+
 ## Tests
 
 `tests/merge_repair.rs` runs the 40 golden cases of `fixtures/merge`
@@ -167,3 +177,6 @@ merge preview on 100 divergent pairs cut from napl's own prompts, printing
 the agreement table. `tests/merge_join.rs` lands an anchored module on both
 sides and checks the join, its refusal for a file both changed, and that the
 preview is the same in either order and agrees with `--predict`.
+`tests/safe_moves.rs` merges two sides that each take one file and checks
+`heldTwice` in each form and in `status`, and its absence from a merge where
+one side held the path twice already.
