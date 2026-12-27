@@ -4,14 +4,13 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use napl_store::hash::content_hash;
-use napl_store::store_hash::{envelope_bytes, object_name, ObjectKind};
-use napl_store::store_linemap::fingerprint::{LineMap, Syntax};
-use napl_store::store_linemap::object;
+use napl_store::store_hash::{object_name, ObjectKind};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::amend::{holds, rebase, sentence_diff, targets, Overlap, Rebase, SentenceDiff};
 use crate::canon::{canonical_bytes, hash_json, is_object_name};
+use crate::claim_lines;
 use crate::cli::{
     positionals_from, resolve_workspace, usage, CliResult, CommandSpec, FlagSpec, WORKSPACE_FLAG,
 };
@@ -254,7 +253,7 @@ pub fn write_local_decision(workspace: &Path, decision: &Value) -> Result<String
     Ok(name)
 }
 
-fn hmac_hex(key: &[u8; 32], text: &str) -> String {
+pub(crate) fn hmac_hex(key: &[u8; 32], text: &str) -> String {
     let mut pads = ([0x36u8; HMAC_BLOCK], [0x5cu8; HMAC_BLOCK]);
     for (at, byte) in key.iter().enumerate() {
         pads.0[at] ^= byte;
@@ -563,65 +562,10 @@ fn payload_of(draft: &Value, base: &str, result: &str) -> Value {
         "rationale": rationale,
         "resolves": draft["resolves"],
     });
-    for member in ["claimFiles", "claimMaps"] {
-        if draft[member].is_object() {
-            payload[member] = draft[member].clone();
-        }
+    for (member, value) in claim_lines::members(draft) {
+        payload[member] = value;
     }
     payload
-}
-
-fn hex(digest: &[u8]) -> String {
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn digest_of(text: &str) -> Option<[u8; 32]> {
-    let mut digest = [0u8; 32];
-    if text.len() != 2 * digest.len() {
-        return None;
-    }
-    for (at, byte) in digest.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(text.get(2 * at..2 * at + 2)?, 16).ok()?;
-    }
-    Some(digest)
-}
-
-pub(crate) fn claim_map(path: &str, anchor: &Value) -> Option<(String, Vec<u8>)> {
-    let hash = digest_of(anchor["fileHash"].as_str()?)?;
-    let prints = serde_json::from_value(anchor["prints"].clone()).ok()?;
-    let payload = object::payload(&LineMap::from_prints(Syntax::of_path(path), prints), &hash);
-    Some((object_name(ObjectKind::LineMap, &payload), payload))
-}
-
-fn drafted_maps(draft: &Value) -> impl Iterator<Item = Vec<u8>> + '_ {
-    draft["claimMaps"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(path, name)| {
-            let (held, payload) = claim_map(path, &draft["anchors"][path])?;
-            (name.as_str() == Some(held.as_str())).then_some(payload)
-        })
-}
-
-fn anchor_from_map(store: &Store, draft: &Value, path: &str, name: &str) -> Option<Value> {
-    let (kind, payload) = get_object(store, name).ok()?;
-    let decoded = object::decode(&envelope_bytes(kind, &payload)).ok()?;
-    let hash = draft["claimFiles"][path].as_str()?;
-    (hex(&decoded.file_hash) == hash && decoded.map.syntax == Syntax::of_path(path))
-        .then(|| json!({"fileHash": hash, "prints": decoded.map.prints}))
-}
-
-fn anchors_from_maps(store: &Store, draft: &Value) -> Map<String, Value> {
-    draft["claimMaps"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(path, name)| {
-            let anchor = anchor_from_map(store, draft, path, name.as_str()?)?;
-            Some((path.clone(), anchor))
-        })
-        .collect()
 }
 
 struct StoredRef {
@@ -704,9 +648,9 @@ fn draft_from_store(store: &Store, id: &str, object: &str) -> Result<Value> {
     draft["baseText"] = json!(base);
     draft["result"] = json!({"hash": content_hash(&result), "text": result});
     draft["excerpts"] = json!("rationale");
-    let anchors = anchors_from_maps(store, &draft);
-    if !anchors.is_empty() {
-        draft["anchors"] = Value::Object(anchors);
+    let records = claim_lines::stored(store, &draft);
+    if !records.is_empty() {
+        draft["claimRecords"] = Value::Object(records);
     }
     Ok(draft)
 }
@@ -949,8 +893,8 @@ pub fn record(
         for text in [&proposal.base, &proposal.result] {
             disk::publish(&store, ObjectKind::Blob, text.as_bytes(), &object)?;
         }
-        for map in drafted_maps(&proposal.draft) {
-            disk::publish(&store, ObjectKind::LineMap, &map, &object)?;
+        for lines in claim_lines::published(&proposal.draft, &payload) {
+            disk::publish(&store, ObjectKind::ClaimLines, &lines, &object)?;
         }
         if get_object(&store, &proposal.object).is_err() {
             disk::publish(&store, ObjectKind::Proposal, &bytes, &object)?;
@@ -1195,7 +1139,7 @@ fn closure(
     source: &dyn ObjectSource,
     roots: Vec<String>,
     wanted: &dyn Fn(&str) -> bool,
-    claim_maps: bool,
+    with_claim_lines: bool,
 ) -> BTreeSet<String> {
     let mut reached: BTreeSet<String> = BTreeSet::new();
     let mut queue = roots;
@@ -1215,9 +1159,9 @@ fn closure(
         for key in ["basePrompt", "resultPrompt"] {
             queue.extend(value[key].as_str().map(str::to_string));
         }
-        if claim_maps {
+        if with_claim_lines {
             queue.extend(
-                value["claimMaps"]
+                value["claimLines"]
                     .as_object()
                     .into_iter()
                     .flat_map(Map::values)

@@ -5,11 +5,12 @@ targets: [rust]
 ---
 # proposals: the life of an amendment from draft to landed
 
-This module owns four files of the napl crate: `src/proposals.rs`, the
+This module owns five files of the napl crate: `src/proposals.rs`, the
 draft area, the committed records and the `napl proposal` verbs;
 `src/landing.rs`, what approval writes and what a commit lands;
-`src/principal.rs`, who a decision is recorded as; and
-`src/amend/rebase.rs`, the rebase of an amendment onto a module that
+`src/claim_lines.rs`, the fingerprints a shared proposal carries and how a
+claim is followed with them; `src/principal.rs`, who a decision is recorded
+as; and `src/amend/rebase.rs`, the rebase of an amendment onto a module that
 moved. It decides nothing about who may approve: the policy judgement is
 the one `src/review/` exposes.
 
@@ -22,8 +23,8 @@ or logic.
 
 ## Registration
 
-The registry projection `src/lib.rs` declares `landing`, `principal` and
-`proposals` and extends the registry from the command tables of
+The registry projection `src/lib.rs` declares `claim_lines`, `landing`,
+`principal` and `proposals` and extends the registry from the command tables of
 `principal`, which holds `config`, and `proposals`, which holds
 `proposal`.
 
@@ -53,22 +54,69 @@ promptRefs, rationale, resolves}`, where `base` is the store head the
 draft was written on or null. The rationale is null when the policy's
 `excerpts` was `none` at drafting. A draft of an `anchored` module also
 records, for every claimed file, its content hash and the fingerprint of
-every line. The object carries `claimFiles`, the content hash of each file a
-claim names lines of, and `claimMaps`, which for exactly those paths names a
-`line-map` object of the kind a landing stores for a covered file, built from
-the drafted fingerprints. Sharing and approving write those line maps with the
-two prompts, so a fingerprint of every line of each such file, as it stood at
-drafting, enters the repository with the proposal. A proposal from before
-`claimMaps` existed has none and stays valid. A reader that has only the
-object rebuilds from each map what the local draft held, and follows a claim
-to the bytes it has as a landing does. A map that is missing, damaged or of
-other bytes than `claimFiles` names is not used, and the claim then counts only
-while the file hashes as `claimFiles` says. Every writer of the objects and
-ref files above holds the publication lock the napl module describes. The
-ref file `.napl/store/proposals/<id>` holds the proposal object's name on its first
+every line, and for every file a claim names lines of a salt, the
+HMAC-SHA256 under the workspace secret of a text that names this use, the
+proposal id and the path. Every writer of the objects and ref files above
+holds the publication lock the napl module describes. The ref file
+`.napl/store/proposals/<id>` holds the proposal object's name on its first
 line and one approving `decision` object's name on each further line.
 Where a ref file exists it outranks the local draft, so a teammate or a
 CI run that has only the committed files reads the same state.
+
+## The fingerprints a proposal carries
+
+The proposal object carries `claimFiles`, the content hash of each file a
+claim names lines of, and `claimLines`, which for exactly those paths names a
+`claim-lines` record `{v: 1, fileHash, salt, runs, repeated}`: the hash
+`claimFiles` holds, the salt, runs `[first, [fingerprint, ...]]` of 1-based
+lines, ascending, neither overlapping nor adjacent, and in `repeated` those of
+the claimed lines whose fingerprint stood on more than one line of the file at
+drafting. The runs name exactly the union
+of the line ranges the `attribution` of the same object claims in that file,
+and not one line more, also after a person's edit, a rebase or a restated
+claim. A claim on a whole file adds no run. A landing stores a line map of
+every covered file; sharing and approving write no line map, so no
+fingerprint of an unclaimed line enters the repository through them.
+
+The hosted service receives the record's name inside an approved proposal and
+never the record, so the salt is what keeps the name from giving the
+fingerprints away: it is never sent, logged or printed, and `napl cat-file`
+and `napl show` leave it out of the record they print. Where the secret
+cannot be read or made at drafting there is no salt and no `claimLines`.
+
+A proposal read from the store keeps `claimFiles` and `claimLines` as they
+came, so its name stays. One revised after that is given new records from the
+lines and the salt the old ones held, and none at all when a claimed file has
+no record to take them from.
+
+## Following a claim without the draft
+
+A reader that has the local draft follows a claim by the drafted
+fingerprints, as a landing does. One that has only the object, a CI run or a
+teammate, follows it from its `claim-lines` record:
+
+- While the file hashes as `claimFiles` says, the claim stands as drafted.
+- Otherwise each claimed range is read from its first line to its last. At
+  each line it takes the longest stretch of claimed fingerprints starting
+  there, inside the range, that occurs as consecutive lines of the file. A
+  stretch that occurs exactly once and holds a line that is not in `repeated`
+  is placed there and reading goes on after it. Otherwise that one line is not
+  placed and reading goes on with the next. A line that had a double at
+  drafting is thus followed only together with a neighbour that had none, so
+  that rewriting it never moves the claim to its double.
+- The claim stands for the placed stretches and for no line between them, each
+  a claim of its own on the same sentence, and is lost when nothing is placed.
+  Lines not placed are not claimed, and a landing lists them. There is no
+  rename search and no formatting reading: a file that is gone loses its
+  claims.
+- A record that is missing, damaged, of another file hash than `claimFiles`
+  names or without a claimed line leaves that claim standing only while the
+  file hashes as `claimFiles` says. A claim on a whole file stands while the
+  file is there.
+
+This is stricter than the drafted fingerprints on purpose: a rewritten line
+inside a claim, a rewrite of the same length and a claimed line whose text
+stands twice in a changed file are not claimed.
 
 A prompt reference is `{id, hmac, harness, session, turn?, parent?}`.
 Both `hmac` and `session` are HMAC-SHA256 under the workspace secret,
@@ -80,10 +128,11 @@ referenced by its id alone.
 `napl gc`, and the repack that follows every commit, keep every object a
 ref file, a provenance file, the policy record or a verdict or question
 record of the `verdicts` module names, and `napl fsck` reports one that
-is missing as `missing-object` from that file. They keep the line maps
-`claimMaps` names too, and the commit gate asks for them with the record, but
-`fsck` does not report a missing one, since its claim is still judged without
-it.
+is missing as `missing-object` from that file. They keep the `claim-lines`
+records `claimLines` names too, and the commit gate asks for them with the
+record. `fsck` judges their shape and does not report a missing one, since
+its claim is still judged without it. A napl from before the records refuses
+both the member and the kind, so CI and every developer upgrade together.
 
 ## States
 
@@ -154,11 +203,8 @@ Claims are written against the files as they stood at drafting, so a
 landing first moves each to the file as it stands: a file whose hash is
 unchanged keeps its lines, and a changed or renamed one is followed through
 the line fingerprints by the transport rule `reanchor` implements. A
-proposal shared from another machine is followed the same way, from the
-fingerprints its line maps hold. One with no fingerprints, from before
-`claimMaps` or with a map that cannot be used, keeps a claim on a whole file
-that is still there, and a claim on lines only where the file still hashes as
-`claimFiles` says.
+proposal shared from another machine is followed from its `claim-lines`
+records instead, as above.
 
 An approved sentence lands even when the code it claimed was rewritten. A
 claim whose lines were rewritten follows the newer proposals of its module,
@@ -177,9 +223,10 @@ after them are not claimed.
 The landing's payload lists all it could not claim under `unclaimed`, each
 `{sentence, path, lines}`: `sentence` is the value the claim gave, `path` its
 file and `lines` the part not claimed, numbered as in the claim. It holds a
-claim whose sentence is gone, a claim dropped whole and each cut end of a
-claim that survives in part, so the lines claimed and the lines listed are
-together the lines the draft claimed. The member is absent when nothing is
+claim whose sentence is gone, a claim dropped whole, each cut end of a
+claim that survives in part and each run a claim followed from its records
+could not place, so the lines claimed and the lines listed are together the
+lines the draft claimed. The member is absent when nothing is
 listed, and the status of the landed proposal keeps it.
 
 A malformed claim, one on a path the covers do not reach or on lines that are
@@ -265,9 +312,39 @@ expect: { state: superseded, reason: claims-gone, head_moved: false }
 :::
 
 ::: test
-name: a shared claim follows its lines elsewhere and without its line map is kept only on the bytes it was read from
-given: { shared: [with_line_maps, without_line_maps], teammate_file: [unchanged, lines_inserted_above] }
-expect: { with_maps: claimed_on_both, without_maps: claimed_only_unchanged }
+name: a share and an approval that lands nothing store fingerprints of the claimed lines only
+given: { claimed: a_few_lines, uncommitted: lines_outside_the_claim, then: [share, approve_with_claims_gone] }
+expect: { line_maps: 0, records_hold: claimed_lines_only, salt_printed: false }
+:::
+
+::: test
+name: a shared claim read without its draft stands only for stretches found exactly once
+given: { claim: several_lines, edits: [elsewhere, inside, same_length, twice], reader: clone }
+expect: { claimed: unchanged_stretches, rewritten_or_repeated: unclaimed, draft_holder: as_before }
+:::
+
+::: test
+name: a shared claim on a line with an unclaimed double never moves to the double
+given: { claimed: one_of_two_equal_lines, edits: [elsewhere, claimed_line_rewritten], reader: clone }
+expect: { claimed_alone: lost, claimed_with_a_unique_neighbour: followed, double: unclaimed }
+:::
+
+::: test
+name: a shared claim approved elsewhere lands the stretches it places and lists the rest
+given: { shared: with_records, teammate_file: [unchanged, lines_inserted_above, claimed_line_rewritten] }
+expect: { landed: 3, unclaimed: rewritten_line, state: landed }
+:::
+
+::: test
+name: a shared claim with no usable record counts only on the bytes it was read from
+given: { record: [older, missing, damaged, another_file, short], teammate_file: [unchanged, lines_inserted_above] }
+expect: { unchanged: claimed, changed: unclaimed, short: the_claim_it_holds_only }
+:::
+
+::: test
+name: "a claim-lines record is kept by the commit gate, the repack and gc"
+given: { shared: claiming_proposal, then: [precommit_without_it, commit, gc_apply, fsck] }
+expect: { refused: store-objects-unstaged, kept: true, healthy: true }
 :::
 
 ::: test

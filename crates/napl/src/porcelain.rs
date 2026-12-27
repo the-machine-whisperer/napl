@@ -723,6 +723,7 @@ pub fn log(workspace: &Path, module: Option<&str>) -> Result<Value> {
 pub fn show(workspace: &Path, hash: &str) -> Result<Value> {
     let store = disk::open(workspace);
     let (kind, payload) = get_object(&store, hash)?;
+    let payload = printable(kind, payload);
     let body = if kind == ObjectKind::Blob {
         json!({ "bytes": payload.len() as u64 })
     } else {
@@ -816,9 +817,24 @@ fn attached_notes(store: &Store, transition: &str) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-/// The raw payload bytes of an object, with the envelope stripped.
+/// The raw payload bytes of an object, with the envelope stripped, the salt of
+/// a claim-lines record excepted.
 pub fn cat_file(workspace: &Path, hash: &str) -> Result<Vec<u8>> {
-    Ok(get_object(&disk::open(workspace), hash)?.1)
+    let (kind, payload) = get_object(&disk::open(workspace), hash)?;
+    Ok(printable(kind, payload))
+}
+
+/// The salt is what keeps the name of a claim-lines record from giving its
+/// fingerprints away, so no command prints it.
+fn printable(kind: ObjectKind, payload: Vec<u8>) -> Vec<u8> {
+    if kind != ObjectKind::ClaimLines {
+        return payload;
+    }
+    let mut record: Value = serde_json::from_slice(&payload).unwrap_or_default();
+    if let Some(fields) = record.as_object_mut() {
+        fields.remove("salt");
+    }
+    crate::canon::canonical_bytes(&record)
 }
 
 /// The recorded surface of a module as of HEAD.

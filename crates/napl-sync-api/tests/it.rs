@@ -309,7 +309,7 @@ async fn scenario_objects(server: &Server) -> Check {
     expect_error(&gone, 404, "object-absent")?;
     let wrong = server.put(project, &"1".repeat(64), &bytes).await?;
     expect_error(&wrong, 422, "envelope-invalid")?;
-    for token in ["line-map", "receipt", "verdict-detail"] {
+    for token in ["line-map", "claim-lines", "receipt", "verdict-detail"] {
         let refused = format!("napl-store {token} v1 3\nabc").into_bytes();
         let reply = server
             .put(project, &envelope_name(&refused), &refused)

@@ -23,7 +23,13 @@ pub const ROLE_LANDING: &str = "landing";
 pub const ROLE_PROPOSAL: &str = "proposal";
 pub const ROLE_DECISION: &str = "decision";
 
-const REFUSED_TOKENS: [&str; 4] = ["line-map", "verdict-detail", "surface", "receipt"];
+const REFUSED_TOKENS: [&str; 5] = [
+    "line-map",
+    "claim-lines",
+    "verdict-detail",
+    "surface",
+    "receipt",
+];
 const SYNCABLE_TOKENS: [&str; 13] = [
     "snapshot",
     "tree",

@@ -486,7 +486,7 @@ pub fn closure_of(workspace: &Path) -> Closure {
         let bytes = store.envelope(&name).expect("read").expect("present");
         let verified = verify_object(&name, &bytes).expect("verified");
         match verified.kind.as_wire() {
-            "receipt" | "surface" | "line-map" | "verdict-detail" => continue,
+            "receipt" | "surface" | "line-map" | "claim-lines" | "verdict-detail" => continue,
             "decision" => {
                 decisions.push((name, bytes));
                 continue;

@@ -70,13 +70,13 @@ diff. `deleted` counts the lines a hunk removed, where the change says so, and
 is absent otherwise; a claim that holds the line before the gap or the one
 after it reaches such a hunk. A shared proposal that is still open and claims a
 hunk is named as its `proposal`, and a hunk it claims only in part is split.
-Its claims are followed to the checked-out files from the line maps it names,
-so it still explains its lines after an edit elsewhere in the file and no
-longer explains lines that were rewritten. It reads them as a landing would, so
-two rewrites stay claimed: a line strictly inside a claim that survives on both
-sides, and a rewrite the transport rule reads as formatting, which keeps every
-loose length while nothing else in the claimed files changes length. Landing
-a module inside the pull request therefore removes only the hunks its claims cover.
+Its claims are followed to the checked-out files as the proposals module
+describes. Where this checkout holds no draft of it, that is from the
+`claim-lines` records it names: it still explains its lines after an edit
+elsewhere in the file, and it no longer explains a line that was rewritten,
+even to the same length or inside a claim, or whose text now stands twice.
+Landing a module inside the pull request therefore removes only the hunks its
+claims cover.
 `outsideCovers` are the files the diff changes or renames, not deleted, that
 the review module finds outside every module, and are null without a diff. A
 prompt that does not parse ends the command with its error. `promptRefs` are the references the new transitions'

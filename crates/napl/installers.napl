@@ -74,7 +74,10 @@ questions and commits included, and tell the agent:
   refused call;
 - before it commits code whose proposal is waiting, to run
   `napl proposal share <id>` and `git add .napl/store`, which puts the
-  proposed sentences and the redacted reason into git history;
+  proposed sentences, the redacted reason, the claims and a short fingerprint
+  of each claimed line into git history for good, never the code and never
+  other lines; that CI may stop recognising a claim when the claimed lines
+  change or repeat; and that CI's napl must be as new as the developers';
 - to leave approval to a person and never edit `.napl/` by hand.
 
 The text is the same for every harness, is short and plain, and names every

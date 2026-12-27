@@ -34,6 +34,7 @@ pub enum ObjectKind {
     Verdict,
     VerdictDetail,
     Migration,
+    ClaimLines,
 }
 
 impl ObjectKind {
@@ -57,6 +58,7 @@ impl ObjectKind {
             ObjectKind::Verdict => "verdict",
             ObjectKind::VerdictDetail => "verdict-detail",
             ObjectKind::Migration => "migration",
+            ObjectKind::ClaimLines => "claim-lines",
         }
     }
 
@@ -80,6 +82,7 @@ impl ObjectKind {
             "verdict" => Some(ObjectKind::Verdict),
             "verdict-detail" => Some(ObjectKind::VerdictDetail),
             "migration" => Some(ObjectKind::Migration),
+            "claim-lines" => Some(ObjectKind::ClaimLines),
             _ => None,
         }
     }
@@ -312,6 +315,7 @@ mod tests {
             (ObjectKind::Verdict, "verdict"),
             (ObjectKind::VerdictDetail, "verdict-detail"),
             (ObjectKind::Migration, "migration"),
+            (ObjectKind::ClaimLines, "claim-lines"),
         ] {
             assert_eq!(kind.as_wire(), token);
             assert_eq!(ObjectKind::from_wire(token), Some(kind));

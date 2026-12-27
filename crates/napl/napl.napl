@@ -2140,7 +2140,8 @@ expect: { drifted_outcome: refused, drift_named: true, history_tree_at_readable:
 :::
 
 `napl cat-file <hash>`
-raw plumbing. `napl lsp` a language server over stdio for editor
+raw plumbing. It and `napl show` leave the `salt` out of a `claim-lines`
+record, which no command prints. `napl lsp` a language server over stdio for editor
 extensions: hover, definition, references, and code lens over the
 prompt-to-code mapping. Everything it serves derives from committed
 records (attribution entries, module surfaces, the ir) resolved against
