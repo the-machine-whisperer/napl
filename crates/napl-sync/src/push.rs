@@ -280,17 +280,21 @@ fn sync_proposals(
         };
         done.push(json!({"id": proposal.id, "ref": ref_name, "result": result}));
     }
-    for id in &plan.landed {
-        let ref_name = proposal_ref(id);
-        let Some(value) = refs.get(&ref_name) else {
-            continue;
-        };
-        let body = cas_body(Some(value), None, &[], &[], &[], REASON, None);
-        let result = match remote.cas(&ref_name, &body)? {
-            CasOutcome::Moved => "removed",
-            CasOutcome::Conflict { .. } => "abandoned",
-        };
-        done.push(json!({"id": id, "ref": ref_name, "result": result}));
+    for (ids, rejected) in [(&plan.landed, false), (&plan.rejected, true)] {
+        for id in ids {
+            let ref_name = proposal_ref(id);
+            let Some(value) = refs.get(&ref_name) else {
+                continue;
+            };
+            let body = cas_body(Some(value), None, &[], &[], &[], REASON, None);
+            let result = match remote.cas(&ref_name, &body) {
+                Ok(CasOutcome::Moved) => "removed",
+                Ok(CasOutcome::Conflict { .. }) => "abandoned",
+                Err(failure) if rejected && forbidden(&failure) => "forbidden",
+                Err(failure) => return Err(failure),
+            };
+            done.push(json!({"id": id, "ref": ref_name, "result": result}));
+        }
     }
     Ok(done)
 }

@@ -637,14 +637,15 @@ fn the_binaries_spawn_no_process_and_name_no_provider() {
             );
         } else if file == "principal.rs" {
             assert_eq!(
-                reads, 2,
-                "{} reads the environment more than the two lookups that place git's own config files",
+                reads, 3,
+                "{} reads the environment more than the two lookups that place git's own config files and the one that spells the working directory as git does",
                 path.display()
             );
             assert!(
                 text.contains("std::env::var_os(\"XDG_CONFIG_HOME\")")
-                    && text.contains("std::env::var_os(\"HOME\")"),
-                "{} reads an environment variable other than the config home",
+                    && text.contains("std::env::var_os(\"HOME\")")
+                    && text.contains("std::env::var_os(\"PWD\")"),
+                "{} reads an environment variable other than the config home and PWD",
                 path.display()
             );
         } else if gate_env_by_contract {

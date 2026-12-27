@@ -149,7 +149,13 @@ fn run_binary(
     {
         let mut sink = child.stdin.take().expect("stdin is piped");
         if let Some(text) = stdin {
-            sink.write_all(text.as_bytes()).expect("stdin writes");
+            let written = sink.write_all(text.as_bytes());
+            let refused_unread =
+                |err: &std::io::Error| err.kind() == std::io::ErrorKind::BrokenPipe;
+            assert!(
+                written.as_ref().err().is_none_or(refused_unread),
+                "{written:?}"
+            );
         }
     }
     let out = child.wait_with_output().expect("the binary runs to completion");

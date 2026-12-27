@@ -44,12 +44,16 @@ fn run_stdin(cwd: &Path, args: &[&str], stdin: &str) -> (i32, String, String) {
         .stderr(Stdio::piped())
         .spawn()
         .expect("the napl binary runs");
-    child
+    let written = child
         .stdin
         .as_mut()
         .expect("stdin is piped")
-        .write_all(stdin.as_bytes())
-        .expect("content is writable");
+        .write_all(stdin.as_bytes());
+    let refused_unread = |err: &std::io::Error| err.kind() == std::io::ErrorKind::BrokenPipe;
+    assert!(
+        written.as_ref().err().is_none_or(refused_unread),
+        "{written:?}"
+    );
     let out = child.wait_with_output().expect("the binary exits");
     (
         out.status.code().unwrap_or(-1),

@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::path::Path;
 
 use napl_store::hash::content_hash;
@@ -185,6 +186,53 @@ fn apply_toml(
     put(target.root, target.path, after.as_bytes(), manifest, out)
 }
 
+const EDITED_BLOCK: &str = "its napl block holds text napl has no record of writing, such as a hand edit, so it stays; to get the current text, delete the block, from <!-- napl:instructions:begin --> through <!-- napl:instructions:end -->, and run napl init --agent codex again";
+
+fn block_span(document: &str) -> Option<Range<usize>> {
+    let start = document.find(BLOCK_BEGIN)?;
+    let end = start + document[start..].find(BLOCK_END)? + BLOCK_END.len();
+    Some(start..end)
+}
+
+fn replace_block(
+    target: Target,
+    existing: &str,
+    record: &mut Record,
+    manifest: &mut Manifest,
+    out: &mut Outcome,
+) -> Result<()> {
+    let current = format!("{BLOCK_BEGIN}\n{INSTRUCTIONS}{BLOCK_END}");
+    let Some(span) = block_span(existing) else {
+        out.keep(target.path, EDITED_BLOCK);
+        return Ok(());
+    };
+    let held = existing[span.clone()].replace("\r\n", "\n");
+    if held == current {
+        return Ok(());
+    }
+    let Some(segment) = record
+        .text
+        .iter_mut()
+        .find(|segment| block_span(segment).is_some_and(|at| segment[at] == held))
+    else {
+        out.keep(target.path, EDITED_BLOCK);
+        return Ok(());
+    };
+    let newline = if existing[span.clone()].contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let after = format!(
+        "{}{}{}",
+        &existing[..span.start],
+        current.replace('\n', newline),
+        &existing[span.end..]
+    );
+    *segment = segment.replacen(&held, &current, 1);
+    put(target.root, target.path, after.as_bytes(), manifest, out)
+}
+
 fn apply_block(
     target: Target,
     record: &mut Record,
@@ -193,7 +241,7 @@ fn apply_block(
 ) -> Result<()> {
     let existing = target.existing.clone().unwrap_or_default();
     if existing.contains(BLOCK_BEGIN) {
-        return Ok(());
+        return replace_block(target, &existing, record, manifest, out);
     }
     let segment = format!(
         "{}{BLOCK_BEGIN}\n{INSTRUCTIONS}{BLOCK_END}\n",
@@ -360,8 +408,7 @@ pub fn install(
 }
 
 fn strip_block(document: &str) -> Option<String> {
-    let start = document.find(BLOCK_BEGIN)?;
-    let end = start + document[start..].find(BLOCK_END)? + BLOCK_END.len();
+    let Range { start, end } = block_span(document)?;
     let after = document[end..]
         .strip_prefix('\n')
         .unwrap_or(&document[end..]);

@@ -88,6 +88,11 @@ sends the branch you have checked out:
 - **Recorded as a hash only, not sent:** code, the signatures and constants napl reads from
   it, line fingerprints (those of a proposal's claimed lines included), drift evidence and
   receipts.
-- **Never sent:** prompt events, unapproved drafts, rejected proposals, the workspace key.
+- **Never sent:** prompt events, unapproved drafts, proposals rejected before a push sent them,
+  the workspace key.
+
+If you reject a proposal that a push already sent, your next push removes its `proposals/<id>`
+ref on the server. What was already sent is not recalled. A reviewer, who may not move refs,
+leaves the ref in place, and the push says `forbidden`.
 
 A secret filter reads everything before it leaves. A hit stops the push and nothing is sent.

@@ -411,7 +411,12 @@ Without a configured id the principal is git's `user.email`, or
 `user.name` when there is no email, read from the system file, the global
 files and the repository's file in git's order, the last one winning. No
 git process runs. `include.path` and `includeIf` with `gitdir:` or
-`gitdir/i:` are followed ten levels deep. Any other condition, and a
+`gitdir/i:` are followed ten levels deep, and such a condition matches what
+git matches: the git directory with every link resolved, and, where `.git`
+is a directory, also `.git` under the repository top spelled as `PWD`
+spells it, when `PWD` is absolute and names that same directory. A linked
+worktree's git directory is only ever matched resolved. A `./` pattern
+starts at the resolved directory of the file that states it. Any other condition, and a
 `gitdir` pattern with brackets or backslashes, makes the principal
 `unresolved`, as does having no identity at all. The identity is
 unverified: it says who the machine claims to be.

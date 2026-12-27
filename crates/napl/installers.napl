@@ -103,7 +103,13 @@ created. A hook whose event already runs the same command is not added
 again, a setting that already holds another value is left and reported,
 and an owned file that already exists with other bytes is left and
 reported, unless it still holds exactly what an earlier napl wrote there,
-in which case the new text replaces it.
+in which case the new text replaces it. The block in `AGENTS.md` follows
+the same rule: a block that differs from the current one and is the one the
+install record says napl appended, line endings aside, is replaced in
+place, every byte outside its two marker lines stays, and the record takes
+the new text. A block that differs from both, such as one edited by hand or
+one with no end marker, stays and is named under `kept` with how to get the
+current text.
 
 A file napl cannot read is left alone and named under `skipped`: invalid
 UTF-8, JSON that is not strict, a value of the wrong shape where napl

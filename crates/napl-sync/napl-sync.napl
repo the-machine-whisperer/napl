@@ -12,7 +12,7 @@ You log in once, link the project, and push. A push sends the prompts, the decis
 
 `napl-sync web` prints a link that opens the hosted copy in your browser, signed in as you. The link works once and for five minutes, and the pages only read.
 
-Before anything leaves your machine a secret filter reads it. If it finds a secret, the push stops and says which object and which rule, and nothing is sent. Proposals you have not approved never leave your machine.
+Before anything leaves your machine a secret filter reads it. If it finds a secret, the push stops and says which object and which rule, and nothing is sent. Proposals you have not approved never leave your machine. If you reject one after a push sent it, your next push removes its reference on the server.
 :::
 
 # napl_sync: the C-13 sync client
@@ -67,7 +67,7 @@ A push reads the branch's records from the service, unions them with the local o
 
 `pull` fetches the objects the provenance, verdict and question records name, then writes those record files into the store, keeping what is already there: a union, except that a verdict file takes the service's order with local-only names last. It writes no proposal ref and no policy record, so it never changes what a local gate judges by.
 
-Approved proposals that have not landed go to `proposals/<id>`; drafts never leave the machine. A proposal is read from its ref file `.napl/store/proposals/<id>`, whose lines name the `proposal` object and its `decision` objects, and it is approved when the decisions about that object satisfy the `minApprovals` and `approvers` of `.napl/policy.json` (one approval by the author by default), ignoring `auto-policy` approvals; a policy file that does not parse approves nothing, and a proposal published without enough approvals is not sent. The proposal, its two prompts and its decisions are uploaded as the store holds them, decisions first, so a decision keeps naming the proposal it was written about. A proposal's `base` is the store head it was drafted on, and its closure is uploaded with the push even when the branch has moved past it; a proposal with no base, or whose base is not stored, is listed in `skipped`. A lost compare-and-swap on a proposal ref is retried once and then reported `abandoned`. A proposal named by a `.napl/store/provenance` record has landed, and its hosted ref is deleted.
+Approved proposals that have not landed go to `proposals/<id>`; drafts never leave the machine. A proposal is read from its ref file `.napl/store/proposals/<id>`, whose lines name the `proposal` object and its `decision` objects, and whether it is approved or rejected is what `napl` itself says (`napl::review::judge` and `napl::proposals::load_judged`, the reading behind `napl proposal list`), so the policy and an approval withdrawn because the module changed text the approver saw count here as they count there. One reading is narrower: an `auto-policy` approval never counts here, in any mode, and is not uploaded, because no person agreed that the proposal may leave the machine. A policy file that does not load lists every published proposal in `skipped` as `policy-invalid`, a store `napl` cannot read them from as `proposals-unreadable`, and a proposal that is not approved is not sent. The proposal, its two prompts and its decisions are uploaded as the store holds them, decisions first, so a decision keeps naming the proposal it was written about. A proposal's `base` is the store head it was drafted on, and its closure is uploaded with the push even when the branch has moved past it; a proposal with no base, or whose base is not stored, is listed in `skipped`. A lost compare-and-swap on a proposal ref is retried once and then reported `abandoned`. A proposal named by a `.napl/store/provenance` record has landed, and its hosted ref is deleted. A proposal that `napl` calls rejected on this machine also loses its hosted ref on the next push, with the same compare-and-swap and so the same right as after a landing; it is reported `removed`, and `forbidden` when the caller may not move refs, such as a reviewer, which fails nothing and leaves the ref. It has no ref file here, so it is not uploaded again. A proposal with no decision here, or one this machine does not know, is never removed. A rejection is this machine's alone: a ref file that git brings back makes the proposal published again.
 
 `--dry-run` sends no body and writes nothing: it reads the hosted refs, walks and scans, and answers what a push would move.
 
@@ -153,6 +153,18 @@ expect: { exit: 32, outcome: secret-detected, writes: 0 }
 name: an approved proposal gets its ref and loses it once landed while a draft and a rejected one never leave
 given: { proposals: [approved, draft, rejected] }
 expect: { refs: [proposals/p-approved], draft_bytes_sent: false }
+:::
+
+::: test
+name: a proposal rejected after its approval loses its hosted ref on the next push and no other ref does
+given: { proposals: [approved-then-rejected], hosted: [proposals/p-turned, proposals/p-elsewhere] }
+expect: { first_push: removed, refs: [proposals/p-elsewhere], next_push: up-to-date }
+:::
+
+::: test
+name: a proposal only the policy approved never leaves the machine
+given: { mode: auto, proposals: [approved-by-auto-policy] }
+expect: { refs: [], after_a_person_approves: pushed }
 :::
 
 ::: test
