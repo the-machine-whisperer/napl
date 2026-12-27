@@ -10,4 +10,5 @@ pub mod record;
 #[cfg(test)]
 pub mod test_support;
 pub mod ulid;
+pub mod usable;
 pub mod writer;

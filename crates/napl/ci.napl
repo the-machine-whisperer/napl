@@ -77,7 +77,8 @@ characters removed, so nothing in it mentions, links or renders.
 
 It needs a base snapshot and exactly one base policy input, and prints what
 the review module's spec sync prints with the new transitions and the store
-checked, exit 1 when a failing finding stands.
+checked, the head commit's spec files compared with its store among them,
+exit 1 when a failing finding stands.
 
 ## drift
 

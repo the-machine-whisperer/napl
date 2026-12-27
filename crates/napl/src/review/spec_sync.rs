@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use super::decisions::{judged_approved, policy_decisions, policy_subject, Judge};
 use super::policy::{failure_json, parse_policy, policy_read, POLICY_FILE};
 use super::queue::satisfied;
+use super::spec_gate::{self, Finding, Scope, Spec};
 use super::{emit, refusal_body, FINDINGS_EXIT};
 use crate::amend::sentence_diff;
 use crate::canon::is_object_name;
@@ -22,6 +23,7 @@ use crate::porcelain::{causal_order, fsck_store};
 use crate::proposals::{self, Proposal, APPROVED, PROVENANCE_DIR};
 use crate::source::parse_source;
 use crate::store_view::{get_blob, get_json, has_object, ObjectSource as _};
+use crate::workspace::source_paths;
 
 const NOT_EVALUATED: [&str; 2] = ["transition-undecided", "fsck-failed"];
 const REMOVAL_KIND: &str = "module-removed";
@@ -494,6 +496,56 @@ fn unreadable(code: &str, detail: String) -> Value {
     json!({"code": code, "level": "fail", "detail": detail})
 }
 
+fn spec_fix(finding: &Finding) -> String {
+    let path = finding.path.as_deref().unwrap_or("its prompt file");
+    let module = finding.module.as_deref().unwrap_or_default();
+    if finding.deleted {
+        return format!(
+            "the store still records module {module:?} and {path} is gone; run napl remove {module} and commit the result, or restore the file"
+        );
+    }
+    format!(
+        "{path} differs from the prompt napl records for module {module:?} and no shared proposal holds this text; call napl_propose with module \"{module}\" and fromWorkingTree: true, run napl proposal share <id> and commit .napl so this check sees it, or restore the recorded text"
+    )
+}
+
+fn spec_findings(workspace: &Path, effective: &Value) -> Result<Vec<Value>> {
+    let store = disk::open(workspace);
+    let recorded = spec_gate::recorded_in(&store, store.head()?.as_deref())?;
+    let mut specs = Vec::new();
+    let mut declared = BTreeSet::new();
+    for path in source_paths(workspace)? {
+        let text = std::fs::read(workspace.join(&path))
+            .map_err(|err| error(OutcomeCode::IoError, format!("{path} is unreadable: {err}")))?;
+        let text = String::from_utf8_lossy(&text).into_owned();
+        declared.extend(spec_gate::module_of(&path, &text));
+        specs.push(Spec {
+            path,
+            text: Some(text),
+        });
+    }
+    let judge = judge_of(effective);
+    let judged = spec_gate::judge(&recorded, &specs, &declared, Scope::Workspace, || {
+        Ok(proposals::load_judged(workspace, &judge, None)?
+            .into_iter()
+            .filter(|proposal| proposal.shared)
+            .collect())
+    })?;
+    let unexplained = judged.unexplained.iter().map(|finding| {
+        spec_gate::finding_json(
+            finding,
+            spec_gate::UNEXPLAINED,
+            "fail",
+            Some(&spec_fix(finding)),
+        )
+    });
+    let new = judged
+        .new
+        .iter()
+        .map(|finding| spec_gate::finding_json(finding, spec_gate::NEW, "warn", None));
+    Ok(unexplained.chain(new).collect())
+}
+
 pub fn spec_sync(workspace: &Path, base: &BasePolicy, since: Option<&Since>) -> Result<CliResult> {
     let governing = match govern(workspace, base) {
         Ok(governing) => governing,
@@ -513,6 +565,10 @@ pub fn spec_sync(workspace: &Path, base: &BasePolicy, since: Option<&Since>) -> 
             Err(err) => findings.push(unreadable("transition-undecided", err.detail)),
         }
         findings.extend(fsck_findings(workspace));
+    }
+    match spec_findings(workspace, &governing.effective) {
+        Ok(found) => findings.extend(found),
+        Err(err) => findings.push(unreadable(spec_gate::UNEXPLAINED, err.detail)),
     }
     let failing = findings.iter().any(|finding| finding["level"] == "fail");
     let body = json!({

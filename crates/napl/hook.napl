@@ -188,6 +188,13 @@ create, so no writer ever opens another writer's file. The index is
 written to a temporary name and renamed into place. The workspace secret
 is 32 random bytes created once by the indexer and never by the hook.
 
+`src/event_store/usable.rs` answers whether the store can take a record.
+`usable::check(workspace)` succeeds when the segments directory, or the
+nearest ancestor of it that exists, is a directory the user can write,
+and can list when it is the segments directory itself. A directory that
+does not exist yet but can be made is usable, and asking creates
+nothing. The commit gate of the review module and `napl doctor` ask it.
+
 ## Records and the checksum
 
 A segment is a text file of lines. `src/event_store/record.rs` frames each

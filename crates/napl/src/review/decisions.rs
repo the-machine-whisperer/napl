@@ -200,13 +200,16 @@ pub fn policy_subject(bytes: Option<&[u8]>) -> Subject {
 }
 
 pub fn undecided_policy(workspace: &Path) -> Option<Subject> {
-    let bytes = working_policy(workspace);
-    let current = bytes.as_deref().map_or_else(
+    undecided_bytes(workspace, working_policy(workspace).as_deref())
+}
+
+pub fn undecided_bytes(workspace: &Path, bytes: Option<&[u8]>) -> Option<Subject> {
+    let current = bytes.map_or_else(
         || ABSENT.to_string(),
         |bytes| object_name(ObjectKind::Blob, bytes),
     );
     let record = policy_record(&disk::open(workspace));
-    (record.governing != current).then(|| policy_subject(bytes.as_deref()))
+    (record.governing != current).then(|| policy_subject(bytes))
 }
 
 pub fn policy_decisions(workspace: &Path) -> Vec<Value> {

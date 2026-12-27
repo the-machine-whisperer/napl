@@ -1,10 +1,13 @@
 mod decisions;
 mod index;
+mod inflate;
 mod policy;
 mod precommit;
 mod presence;
 mod queue;
+mod spec_gate;
 mod spec_sync;
+mod staged;
 mod unattributed;
 pub mod surfaces;
 

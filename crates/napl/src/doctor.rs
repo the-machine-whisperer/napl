@@ -10,7 +10,7 @@ use crate::cli::{
     flag, switch, value, wants_human, CliResult, CommandSpec, FlagSpec, WORKSPACE_FLAG,
 };
 use crate::error::{error, OutcomeCode, Result};
-use crate::event_store::{layout, reader, record};
+use crate::event_store::{layout, reader, record, usable};
 use crate::installers::env::{self, Environment};
 use crate::installers::git_hooks;
 use crate::installers::harness::{command_line, hooks, Harness, BLOCK_BEGIN, HARNESSES};
@@ -675,6 +675,14 @@ fn events_check(root: &Path, environment: &Environment) -> Check {
         .fix("set HOME or XDG_DATA_HOME to an absolute path");
     };
     let segments = layout::segments_dir(&dir);
+    if let Err(cause) = usable::writable(&segments) {
+        return Check::new(
+            id,
+            Status::Fail,
+            format!("prompt events cannot be recorded: {cause}"),
+        )
+        .fix("make the data directory writable, or set XDG_DATA_HOME to one that is");
+    }
     if !segments.exists() {
         return Check::new(
             id,

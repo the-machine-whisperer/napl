@@ -52,7 +52,7 @@ fn in_landing_order<'a>(set: &[&'a Proposal]) -> Vec<&'a Proposal> {
     keyed.into_iter().map(|(_, proposal)| proposal).collect()
 }
 
-fn fold(start: &str, set: &[&Proposal]) -> Option<String> {
+pub(crate) fn fold(start: &str, set: &[&Proposal]) -> Option<String> {
     let mut text = start.to_string();
     for proposal in in_landing_order(set) {
         match rebase(

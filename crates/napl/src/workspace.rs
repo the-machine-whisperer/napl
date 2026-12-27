@@ -48,11 +48,31 @@ pub fn require_workspace_root(start: &Path) -> Result<PathBuf> {
     })
 }
 
-/// Discover and parse every `.napl` file under a workspace, sorted by module.
-pub fn discover_sources(root: &Path) -> Result<Vec<SourceModule>> {
+/// The workspace-relative paths of every `.napl` file under a workspace, sorted.
+pub fn source_paths(root: &Path) -> Result<Vec<String>> {
     let mut files: Vec<String> = Vec::new();
     walk_sources(root, root, &mut files)?;
     files.sort();
+    Ok(files)
+}
+
+/// Whether `path`, workspace-relative, is one [`source_paths`] would list,
+/// judged by its name and directories so that a path not on disk answers too.
+pub fn is_source_path(root: &Path, path: &str) -> bool {
+    let named = Path::new(path);
+    named.extension().and_then(|e| e.to_str()) == Some(SOURCE_EXTENSION)
+        && !path
+            .split('/')
+            .any(|segment| segment.starts_with('.') || segment == "node_modules")
+        && !named
+            .ancestors()
+            .skip(1)
+            .any(|dir| !dir.as_os_str().is_empty() && root.join(dir).join(".napl").is_dir())
+}
+
+/// Discover and parse every `.napl` file under a workspace, sorted by module.
+pub fn discover_sources(root: &Path) -> Result<Vec<SourceModule>> {
+    let files = source_paths(root)?;
 
     let mut modules: Vec<SourceModule> = Vec::new();
     for path in &files {
