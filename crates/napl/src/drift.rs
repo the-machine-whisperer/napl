@@ -30,7 +30,7 @@ use crate::error::Result;
 use crate::kinds::{self, ModuleKind};
 use crate::objects::{event_transition, read_module_state, ModuleState};
 use crate::porcelain::causal_order;
-use crate::reanchor::{file_hash_hex, follow, Moved, Tracked};
+use crate::reanchor::{file_hash_hex, follow, Tracked};
 use crate::source::SourceModule;
 use crate::store_view::{
     flatten_tree, get_blob, get_json, has_object, load_tree_objects, ObjectSource,
@@ -250,18 +250,14 @@ fn anchored_findings(
         });
     };
     let named = |reference: &str| Some(format!("{}#{reference}", source.module));
-    for (path, moved) in &observed.moved {
+    for path in observed.moved.keys() {
         if recorded.coverage.contains_key(path) {
             push(Kind::Byte, path, None, None);
         }
-        match moved {
-            Moved::Gone => {}
-            Moved::New => push(Kind::UncoveredChange, path, None, None),
-            Moved::Lines(runs) => {
-                for run in runs {
-                    push(Kind::UncoveredChange, path, Some(*run), None);
-                }
-            }
+    }
+    for (path, runs) in &observed.unexplained {
+        for lines in runs {
+            push(Kind::UncoveredChange, path, *lines, None);
         }
     }
     for claim in &observed.claims {

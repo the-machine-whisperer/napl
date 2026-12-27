@@ -68,7 +68,7 @@ fn sentence_message(finding: &Value, module: &str) -> String {
             sentence.unwrap_or("this sentence")
         ),
         "uncovered-change" => format!(
-            "uncovered change: these lines changed since module {module} last landed and no sentence claims them"
+            "uncovered change: these lines changed and no claim landed on module {module} explains them"
         ),
         "satisfies-stale" => format!(
             "satisfied section moved: module {module} last landed against an earlier text of {}",

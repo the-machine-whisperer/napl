@@ -29,7 +29,7 @@ sections of it they satisfy, and hear about it when one of those sections moves.
 
 # kinds: generated, anchored and spec modules
 
-This module owns `src/kinds.rs`. It implements C-03 and ADR-06: what a module's
+This module owns `src/kinds.rs` and the directory `src/kinds/`. It implements C-03 and ADR-06: what a module's
 kind is, how an anchored or spec module lands, and how its committed state reads
 against the working tree. The frontmatter reader, the covers walk, the claim
 follower and the sentence outline belong to the `source`, `workspace`, `reanchor`
@@ -119,6 +119,22 @@ and listed under `lostClaims` with `sentence-changed` or `code-changed`, and its
 sentence then reads as an orphan, so nothing is lost in silence. A landing with no
 claims is legal, and `orphanSentences` lists the sentences no code answers to.
 
+A landing never hides code nothing explains. The coverage entry of a file may
+carry `unexplained`, a sorted list of `{"lines": [first, last]}` in lines of the
+file as it landed, absent when empty, so a state without marks keeps its bytes
+and its name. A landing marks the lines `observe` reports as unexplained, less
+the lines a claim supplied with that landing covers; a claim that merely carried
+over explains nothing, also where the change lies inside its range. A mark moves
+with its line through later landings. It goes when a landing supplies a claim
+over the line, when the line is deleted, and when the line is restored to the
+recorded text, which is the text the last landing that left it unmarked saw.
+That text is read off the line maps of the module's earlier landings; where one
+is missing the mark stays. A line restored to a text that was itself marked, and
+the undoing of a change a claim explained, are changes. A first landing adopts
+the code it finds and marks nothing, and so does a file that enters only because
+the landing widened `covers`; a new file the module's landed globs already
+matched is a change, marked whole.
+
 `napl add --module <m> [--attribution <claims.json>]`, or `napl add <prompt>`,
 works the landing out and stages it whole, line maps included, so an edit made
 between add and commit changes nothing commit installs. `--check` works it out
@@ -151,7 +167,9 @@ three-way set on sentence, path and lines; each surviving claim must be held
 by a side whose recorded file is the one the join keeps, so its line numbers
 still mean that file, and a claim whose sentence did not survive is dropped.
 Each covered file and each satisfied section takes the one side that changed
-it. Where that cannot be done, one file changed by both or a claim made against
+it, its marks included. Where both sides recorded the same bytes of a file and
+different marks, a line both marked stays marked, and a line one side marked
+stays marked unless a surviving claim of the other side covers it. Where that cannot be done, one file changed by both or a claim made against
 another version of its file, no state is made and the reason is returned.
 
 ## Reading
@@ -163,6 +181,8 @@ another version of its file, no state is made and the reason is returned.
   and the lines that answer to it now, the covered files and the claim contract.
 - `napl blame <path>` on a covered file answers with the sentences that claim its
   lines as they stand now: `claims`, and `lines` with the sentences of each.
+  `unexplained` lists the changed lines no claim was landed for as `{lines}`,
+  `"file"` for a file no landing recorded, and is absent when there are none.
 - `napl prompt` materializes a committed ref to covered lines from the working
   tree while the file is still the one the landing saw, and refuses it once the
   file has changed, because the store holds no older bytes to serve.
@@ -182,7 +202,12 @@ inside the workspace, and never writes over a prompt.
 ## known limits
 
 - A claim follows its lines, not their meaning. An edit inside a claimed range
-  keeps the claim and reads as `byte` drift only.
+  keeps the claim, and its lines read as unexplained until a landing supplies a
+  claim over them.
+- Deleted code leaves no line to mark, so a deletion shows as `byte` drift until
+  the next landing and not after it.
+- The marks of a file renamed with no claim to follow it are not carried: the new
+  path is marked whole, or adopted when the landing widened `covers` to reach it.
 - `napl merge` joins two landings of one anchored module claim by claim, but
   keeps the conflict when both changed one covered file, because the store holds
   fingerprints of the code and not its bytes. The hosted merge preview still
@@ -200,6 +225,42 @@ expect: { outcome: success, drift_types: [orphan-sentence], line_map_bytes_per_l
 name: claims follow moved lines and blame answers with the sentence
 given: { languages: [python, go], claims_landed: true, edit: lines_inserted_above }
 expect: { stale_refs: 0, blame_lines_shifted: true, blame_names_sentence: true }
+:::
+
+::: test
+name: a landing keeps the lines nothing explains marked
+given: { edit: function_appended, land: { sentence: unrelated, claims: elsewhere } }
+expect: { drift: same_uncovered_change, coverage_unexplained: 1, blame_unexplained: 1, fsck: healthy }
+:::
+
+::: test
+name: a mark moves with its lines until a supplied claim covers them
+given: { landings: [marks_the_function, line_inserted_above, claims_half, claims_all] }
+expect: { marks: [4, 4, 2, 0], entry_without_marks_has_no_member: true }
+:::
+
+::: test
+name: a mark goes when its lines are deleted or restored to the recorded text
+given: { recorded: 50, landed_unexplained: [90, 95], edits: [50, 90] }
+expect: { marked_after: [false, true] }
+:::
+
+::: test
+name: an edit under a claim that only carried over is unexplained
+given: { edit: inside_a_claimed_range, land: { claims: 0 }, then: restate_the_claim }
+expect: { before_landing: reported, after_landing: reported, after_claim: none }
+:::
+
+::: test
+name: widened covers adopt and a new file under the landed ones is a change
+given: { covers_added: "lib/**", files: ["lib/mail.py", "app/audit.py"] }
+expect: { marked: ["app/audit.py"] }
+:::
+
+::: test
+name: a store merge joins the marks of both branches
+given: { ours_marks: "app/refunds.py", theirs_marks: "app/mail.py", also: same_bytes_claimed_on_one_side }
+expect: { marked: ["app/mail.py", "app/refunds.py"], claimed_lines: unmarked, fsck: healthy }
 :::
 
 ::: test

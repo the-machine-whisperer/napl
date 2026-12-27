@@ -242,9 +242,14 @@ fn claims_follow_moved_lines_and_blame_answers_with_the_sentence() {
     );
     let settled = ok(&ws, &["drift", "--module", "app"]);
     assert_eq!(
-        settled["findings"].as_array().unwrap().len(),
-        1,
+        findings(&settled, "byte").len(),
+        0,
         "commit installs what add saw: {settled}"
+    );
+    assert_eq!(
+        findings(&settled, "uncovered-change")[0],
+        findings(&drift, "uncovered-change")[0],
+        "the landing explained nothing: {settled}"
     );
     let section = &ok(
         &ws,
@@ -340,10 +345,11 @@ fn an_edited_claim_goes_stale_and_unclaimed_changes_are_uncovered() {
     assert_eq!(staged["records"][0]["lostClaims"], json!([]));
     ok(&ws, &["commit"]);
     let settled = ok(&ws, &["drift", "--module", "app"]);
+    assert_eq!(findings(&settled, "byte").len(), 0, "{settled}");
     assert_eq!(
-        settled["findings"].as_array().unwrap().len(),
-        1,
-        "{settled}"
+        findings(&settled, "uncovered-change"),
+        [uncovered[0].clone(), uncovered[2].clone()],
+        "only the claimed line was explained: {settled}"
     );
 
     write(
