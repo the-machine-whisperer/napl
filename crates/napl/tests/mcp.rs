@@ -463,7 +463,7 @@ fn refusal_cases(state: &Value) -> Vec<(&'static str, Value)> {
         ),
         (
             "usage",
-            json!({"promptEventIds": [e1()], "disposition": "amended", "module": "pricing", "fromWorkingTree": true}),
+            json!({"promptEventIds": [e1()], "disposition": "amended", "module": "pricing", "fromWorkingTree": true, "ops": []}),
         ),
         ("usage", amended(json!([{"op": "split-sentence"}]))),
         (

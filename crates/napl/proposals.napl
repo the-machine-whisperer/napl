@@ -84,12 +84,20 @@ A proposal is in one of six states, derived on every read.
 - `landed`: a transition carries it.
 - `rejected`: a person said no.
 - `superseded`: it was withdrawn, resolved by a later approved proposal
-  that names it in `resolves`, or approved when the committed module
-  already said the same.
+  that names it in `resolves`, replaced by a newer draft as the mcp module
+  describes, or approved when the committed module already said the same.
 - `conflict`: the module and the proposal changed the same text.
 
 An approval binds to the name of the proposal object, that is to its
 content and not to the base it was written on.
+
+## A person's edit
+
+`napl review` can rewrite the sentences of a proposal before it decides.
+The edited draft counts as decided on, so no newer draft supersedes it.
+When the draft was derived from the module file, the file still holds what
+it proposed and the ops can say all of it, the edit is written to the file
+too, so that the two stay one text.
 
 ## Rebase
 

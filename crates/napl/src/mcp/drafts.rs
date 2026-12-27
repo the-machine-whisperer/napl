@@ -18,11 +18,17 @@ fn refusal(err: &CompilerError) -> Refusal {
 
 pub type Landing = Result<Option<Value>, String>;
 
-pub fn write_proposal(workspace: &Path, id: &str, proposal: &Value) -> Result<Landing, Refusal> {
+pub fn write_proposal(
+    workspace: &Path,
+    id: &str,
+    proposal: &Value,
+    base: &str,
+    read: &str,
+) -> Result<Landing, Refusal> {
     let path = proposal["modulePath"].as_str().unwrap_or_default();
-    let base = std::fs::read_to_string(workspace.join(path))
+    std::fs::read_to_string(workspace.join(path))
         .ok()
-        .filter(|text| proposal["base"].as_str() == Some(content_hash(text).as_str()))
+        .filter(|text| content_hash(text) == content_hash(read))
         .ok_or_else(|| {
             Refusal::new(
                 "op-not-applicable",
@@ -30,7 +36,10 @@ pub fn write_proposal(workspace: &Path, id: &str, proposal: &Value) -> Result<La
                 format!("{path} changed while the amendment was drafted; read napl_state again and resend it"),
             )
         })?;
-    proposals::save_draft(workspace, id, proposal, &base).map_err(|err| refusal(&err))?;
+    proposals::save_draft(workspace, id, proposal, base).map_err(|err| refusal(&err))?;
+    if proposal["beyondOps"] == true {
+        return Ok(Ok(None));
+    }
     Ok(landing::auto_land(workspace, id).map_err(|err| {
         let _ = writeln!(
             std::io::stderr(),

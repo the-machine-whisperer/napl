@@ -77,25 +77,29 @@ pub fn amend(input: &AmendInput) -> Result<Amendment, Refusal> {
         Some(claims) => validate_claims(&context, claims)?,
         None => Vec::new(),
     };
-    let blocks = diff_prompt(
-        &segment(base, SEG_VERSION),
-        base,
-        &segment(&result, SEG_VERSION),
-        &result,
-    );
-    let canonical = serde_json::to_value(blocks).map_err(|err| {
-        Refusal::new(
-            "io-error",
-            "result",
-            format!("the canonical ops do not serialize: {err}"),
-        )
-    })?;
+    let canonical = canonical_ops(base, &result)?;
     Ok(Amendment {
         base_hash: content_hash(base),
         result_hash: content_hash(&result),
         result,
         canonical,
         attribution,
+    })
+}
+
+pub fn canonical_ops(base: &str, result: &str) -> Result<Value, Refusal> {
+    let blocks = diff_prompt(
+        &segment(base, SEG_VERSION),
+        base,
+        &segment(result, SEG_VERSION),
+        result,
+    );
+    serde_json::to_value(blocks).map_err(|err| {
+        Refusal::new(
+            "io-error",
+            "result",
+            format!("the canonical ops do not serialize: {err}"),
+        )
     })
 }
 
