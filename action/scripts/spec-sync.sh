@@ -11,7 +11,7 @@ mapfile -t since < <(since_args "$merge_base")
 mapfile -t policy < <(policy_args "$PR_BASE_SHA" "$tmp/base-policy.json")
 
 status=0
-napl ci spec-sync "${since[@]}" "${policy[@]}" >"$tmp/spec-sync.json" || status=$?
+napl ci spec-sync "${since[@]}" --base-commit "$merge_base" "${policy[@]}" >"$tmp/spec-sync.json" || status=$?
 cat "$tmp/spec-sync.json"
 printf '\n'
 jq -r 'def data: gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A");

@@ -323,3 +323,43 @@ fn the_pull_request_scripts_comment_once_and_report_each_check() {
         "a checkout that is not the head is refused"
     );
 }
+
+#[test]
+fn the_spec_sync_script_names_the_merge_base_so_only_a_new_spec_file_fails() {
+    let rig = rig("ci-action-unrecorded");
+    let checkout = &rig.checkout;
+    let spec = |module: &str| {
+        write(
+            &rig.workspace()
+                .join(format!("crates/{module}/{module}.napl")),
+            &format!("---\nmodule: {module}\nkind: spec\n---\n# {module}\n\n{module} exist.\n"),
+        );
+        commit_all(checkout, module)
+    };
+    let base = spec("gifts");
+    write(&checkout.join("notes.txt"), "something else\n");
+    let other = commit_all(checkout, "something else");
+    let sync = |head: &str| {
+        rig.script(
+            "spec-sync.sh",
+            &[("PR_BASE_SHA", base.as_str()), ("PR_HEAD_SHA", head)],
+        )
+    };
+
+    let output = sync(&other);
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(
+        text(&output).contains("::warning::napl spec sync: spec-new, gifts"),
+        "{}",
+        text(&output)
+    );
+
+    let added = spec("returns");
+    let output = sync(&added);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains("::error::napl spec sync: spec-new, returns"),
+        "{}",
+        text(&output)
+    );
+}

@@ -5,6 +5,8 @@
 //! again by an integrity pass: whether the payload is the record its kind says
 //! it is. Pure, like the verifier.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Map, Value};
 
 use crate::store_hash::{envelope_bytes, ObjectKind};
@@ -137,6 +139,14 @@ impl<'a> Record<'a> {
             .ok_or_else(|| format!("{key:?} must be a list"))
     }
 
+    fn paths(&self, key: &str) -> BTreeSet<&'a String> {
+        self.get(key)
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(Map::keys)
+            .collect()
+    }
+
     fn record(&self, key: &str) -> Result<Record<'a>, String> {
         Record::of(self.get(key).unwrap_or(&Value::Null), key)
     }
@@ -199,6 +209,7 @@ fn proposal(record: &Record) -> Check {
         "ops",
         "attribution",
         "claimFiles",
+        "claimMaps",
         "disposition",
         "promptRefs",
         "rationale",
@@ -217,6 +228,13 @@ fn proposal(record: &Record) -> Check {
     }
     record.may("attribution", "a list of claims", is_objects)?;
     record.may("claimFiles", "content hashes by path", is_hash_map)?;
+    record.may("claimMaps", "line map names by path", is_hash_map)?;
+    if record.get("claimMaps").is_some() && record.paths("claimMaps") != record.paths("claimFiles")
+    {
+        return Err(
+            "\"claimMaps\" must name the paths of \"claimFiles\" and no others".to_string(),
+        );
+    }
     record.one_of("disposition", &["amended"])?;
     record.may("promptRefs", "a list of prompt references", is_objects)?;
     for key in ["rationale", "resolves"] {
@@ -353,7 +371,7 @@ mod tests {
         vec![
             (
                 ObjectKind::Proposal,
-                json!({"v": 1, "id": "p-1", "base": null, "basePrompt": hash('1'), "resultPrompt": hash('2'), "module": "m", "modulePath": "m.napl", "ops": [{"op": "add-sentence"}], "attribution": null, "claimFiles": {"a.py": hash('3')}, "disposition": "amended", "promptRefs": [], "rationale": null, "resolves": null}),
+                json!({"v": 1, "id": "p-1", "base": null, "basePrompt": hash('1'), "resultPrompt": hash('2'), "module": "m", "modulePath": "m.napl", "ops": [{"op": "add-sentence"}], "attribution": null, "claimFiles": {"a.py": hash('3')}, "claimMaps": {"a.py": hash('4')}, "disposition": "amended", "promptRefs": [], "rationale": null, "resolves": null}),
             ),
             (
                 ObjectKind::Decision,
@@ -403,6 +421,25 @@ mod tests {
                 long["surprise"] = json!(1);
                 assert!(check(kind, &long).is_err(), "{}", kind.as_wire());
             }
+        }
+    }
+
+    #[test]
+    fn line_maps_are_named_for_exactly_the_paths_of_the_claimed_files() {
+        let (kind, mut proposal) = records().swap_remove(0);
+        proposal.as_object_mut().unwrap().remove("claimMaps");
+        assert_eq!(
+            check(kind, &proposal),
+            Ok(()),
+            "an older proposal stays valid"
+        );
+        for maps in [
+            json!({}),
+            json!({"b.py": hash('4')}),
+            json!({"a.py": "not a name"}),
+        ] {
+            proposal["claimMaps"] = maps.clone();
+            assert!(check(kind, &proposal).is_err(), "{maps}");
         }
     }
 

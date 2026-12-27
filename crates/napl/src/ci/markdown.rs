@@ -90,11 +90,14 @@ fn hunk_line(entry: &Value) -> String {
         (Some(first), Some(last)) => format!(" lines {first} to {last}"),
         _ => String::new(),
     };
+    let removed = entry["deleted"]
+        .as_u64()
+        .map_or_else(String::new, |count| format!(", {count} removed"));
     let proposal = entry["proposal"]
         .as_str()
         .map_or_else(String::new, |id| format!(", proposal {}", code(id)));
     format!(
-        "- {}{lines} (module {}{proposal})",
+        "- {}{lines}{removed} (module {}{proposal})",
         code(text_of(&entry["path"])),
         code(text_of(&entry["module"]))
     )
@@ -236,5 +239,17 @@ mod tests {
             "{out}"
         );
         assert_eq!(out.matches('\n').count(), out.lines().count());
+    }
+
+    #[test]
+    fn a_hunk_that_removed_lines_says_how_many() {
+        let body = json!({
+            "uncoveredHunks": [{"module": "m", "path": "a.py", "lines": [4, 4], "deleted": 2}],
+        });
+        let out = render(&body, &Unchanged::new());
+        assert!(
+            out.contains("- `a.py` line 4, 2 removed (module `m`)"),
+            "{out}"
+        );
     }
 }

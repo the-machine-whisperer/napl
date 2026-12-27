@@ -1,0 +1,23 @@
+{
+  "body": {
+    "sentencesAdded": [],
+    "sentencesChanged": [],
+    "sentencesRemoved": [],
+    "uncoveredHunks": [
+      {
+        "module": "m",
+        "path": "src/a.py",
+        "lines": [
+          3,
+          3
+        ],
+        "deleted": 0
+      }
+    ],
+    "outsideCovers": [],
+    "promptRefs": [],
+    "undispositioned": null,
+    "pendingProposals": [],
+    "policyChanged": false
+  }
+}

@@ -13,6 +13,8 @@ history of the checkout and the diff you pipe in, and it never runs git itself:
 base="$(git merge-base origin/main HEAD)"
 git diff --unified=0 "$base" HEAD |
   napl ci intent-diff --base "$(git show "$base:.napl/store/HEAD")" --hunks - --markdown
+napl ci spec-sync --base "$(git show "$base:.napl/store/HEAD")" \
+  --base-commit "$base" --base-policy-absent
 ```
 
 See `action/README.md` for the checks a repository gets.
@@ -37,12 +39,14 @@ check. Do not reimplement their types or logic.
 
 `napl ci <intent-diff|spec-sync|drift|land>` takes exactly one of those
 words. The flags are `--base <hash>` or `--base-absent`, the spec snapshot
-at the merge base of the pull request; `--base-policy <file|->` or
-`--base-policy-absent`, the policy of the base commit; `--hunks -`, a
-`git diff --unified=0` of the pull request on standard input;
-`--markdown` and `--workspace`. A flag a verb does not use, a hash that is
-not 64 lowercase hex, neither or both of the base flags where they are
-required, and two flags reading standard input are usage errors, exit 2.
+at the merge base of the pull request; `--base-commit <sha>`, that commit
+itself, which `spec-sync` takes and may do without; `--base-policy <file|->`
+or `--base-policy-absent`, the policy of the base commit; `--hunks -`, a
+`git diff --unified=0` of the pull request on standard input; `--markdown`
+and `--workspace`. A flag a verb does not use, a snapshot hash that is not 64
+lowercase hex, a commit id that is not 40 or 64, neither or both of the base
+flags where they are required, and two flags reading standard input are usage
+errors, exit 2.
 A missing or doubled policy input is `policy-input-absent`, exit 2, and a
 policy that does not parse is the review module's failure.
 
@@ -52,7 +56,7 @@ It needs a base snapshot. It takes an optional base policy and an optional
 diff, and prints I-13's object and nothing else: `sentencesAdded` and
 `sentencesRemoved` as `{module, sentence}`, `sentencesChanged` as
 `{module, before, after}`, `uncoveredHunks` as
-`{module, path, lines, proposal?}`, `outsideCovers` as a list of paths,
+`{module, path, lines, deleted?, proposal?}`, `outsideCovers` as a list of paths,
 `promptRefs`, `undispositioned`, `pendingProposals` as
 `{id, module, state}` and `policyChanged`.
 
@@ -62,9 +66,17 @@ words overlap by half or more are reported as one change. `uncoveredHunks`
 are the changes the reconcile module finds in the checked-out files, cut to
 the diff, with the drift report's `uncovered-change` findings of generated
 modules, the lines a landing left marked included, and are null without a
-diff. A shared proposal that is still open and claims a hunk is named as its
-`proposal`, and a hunk it claims only in part is split. Landing a module
-inside the pull request therefore removes only the hunks its claims cover.
+diff. `deleted` counts the lines a hunk removed, where the change says so, and
+is absent otherwise; a claim that holds the line before the gap or the one
+after it reaches such a hunk. A shared proposal that is still open and claims a
+hunk is named as its `proposal`, and a hunk it claims only in part is split.
+Its claims are followed to the checked-out files from the line maps it names,
+so it still explains its lines after an edit elsewhere in the file and no
+longer explains lines that were rewritten. It reads them as a landing would, so
+two rewrites stay claimed: a line strictly inside a claim that survives on both
+sides, and a rewrite the transport rule reads as formatting, which keeps every
+loose length while nothing else in the claimed files changes length. Landing
+a module inside the pull request therefore removes only the hunks its claims cover.
 `outsideCovers` are the files the diff changes or renames, not deleted, that
 the review module finds outside every module, and are null without a diff. A
 prompt that does not parse ends the command with its error. `promptRefs` are the references the new transitions'
@@ -96,7 +108,8 @@ the review module's spec sync prints with the new transitions and the store
 checked, the head commit's spec files compared with its store among them,
 exit 1 when a failing finding stands. A shared claims-only proposal warns.
 Against a base snapshot a module nothing recorded fails until a shared
-proposal holds its text, and with `--base-absent` it warns.
+proposal holds its text, unless the commit `--base-commit` names already holds
+that file with the same text, and with `--base-absent` it warns.
 
 ## drift
 
