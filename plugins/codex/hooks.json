@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "napl hook codex session-start",
+            "command": "napl hook codex session-start || exit 0",
             "timeout": 10
           }
         ]
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "napl hook codex prompt",
+            "command": "napl hook codex prompt || exit 0",
             "timeout": 10
           }
         ]
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "napl hook codex pre-tool",
+            "command": "napl hook codex pre-tool || exit 0",
             "timeout": 10
           }
         ]
@@ -40,7 +40,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "napl hook codex post-tool",
+            "command": "napl hook codex post-tool || exit 0",
             "timeout": 10
           }
         ]
@@ -51,7 +51,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "napl hook codex subagent-start",
+            "command": "napl hook codex subagent-start || exit 0",
             "timeout": 10
           }
         ]
@@ -62,7 +62,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "napl hook codex subagent-stop",
+            "command": "napl hook codex subagent-stop || exit 0",
             "timeout": 10
           }
         ]
@@ -73,7 +73,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "napl hook codex stop",
+            "command": "napl hook codex stop || exit 0",
             "timeout": 10
           }
         ]
@@ -84,7 +84,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "napl hook codex session-end",
+            "command": "napl hook codex session-end || exit 0",
             "timeout": 3
           }
         ]

@@ -11,6 +11,8 @@ use common::{scratch, write, Scratch};
 
 const BIN: &str = env!("CARGO_BIN_EXE_napl");
 
+const BUILD: &str = "cargo install --locked --force --git https://github.com/conciv-dev/napl napl";
+
 const HARNESS_NAMES: [&str; 4] = ["claude-code", "codex", "cursor", "copilot"];
 
 struct Rig {
@@ -189,7 +191,7 @@ fn init_merges_into_existing_settings_is_a_noop_the_second_time_and_removes_to_t
         ("Stop", "stop"),
         ("SessionEnd", "session-end"),
     ] {
-        let command = format!("napl hook claude-code {event}");
+        let command = format!("napl hook claude-code {event}; exit 0");
         let groups = settings["hooks"][native].as_array().unwrap();
         assert!(
             groups
@@ -254,21 +256,21 @@ fn every_harness_installs_together_passes_doctor_and_leaves_nothing_behind() {
     assert_eq!(cursor["version"], 1);
     assert_eq!(
         cursor["hooks"]["beforeSubmitPrompt"][0]["command"],
-        "napl hook cursor prompt"
+        "napl hook cursor prompt; exit 0"
     );
     let copilot: Value = serde_json::from_str(&rig.file(".github/hooks/napl.json")).unwrap();
     assert_eq!(
         copilot["hooks"]["agentStop"][0]["command"],
-        "napl hook copilot stop"
+        "napl hook copilot stop; exit 0"
     );
     assert_eq!(
         copilot["hooks"]["preToolUse"][0]["bash"],
-        "command -v napl >/dev/null 2>&1 || exit 0; napl hook copilot pre-tool"
+        "command -v napl >/dev/null 2>&1 || exit 0; napl hook copilot pre-tool; exit 0"
     );
     let codex: Value = serde_json::from_str(&rig.file(".codex/hooks.json")).unwrap();
     assert_eq!(
         codex["hooks"]["Stop"][0]["hooks"][0]["command"],
-        "napl hook codex stop"
+        "napl hook codex stop || exit 0"
     );
     let toml = rig.file(".codex/config.toml");
     assert!(
@@ -360,8 +362,8 @@ fn remove_keeps_what_someone_added_after_the_install() {
         1,
     );
     settings = settings.replacen(
-        "\"command\": \"napl hook claude-code prompt\",",
-        "\"command\": \"echo theirs\"},\n                    {\"type\": \"command\", \"command\": \"napl hook claude-code prompt\",",
+        "\"command\": \"napl hook claude-code prompt; exit 0\",",
+        "\"command\": \"echo theirs\"},\n                    {\"type\": \"command\", \"command\": \"napl hook claude-code prompt; exit 0\",",
         1,
     );
     rig.put(".claude/settings.json", &settings);
@@ -447,7 +449,7 @@ fn the_pin_refuses_store_writes_precommit_and_mcp_and_lets_hooks_through_with_a_
         let (code, refused) = rig.run(&args);
         assert_eq!(code, 24, "{args:?} {refused}");
         assert_eq!(refused["outcome"], "unsupported-version");
-        assert_eq!(refused["install"], "npm install -g \"napl-lang@>=9.0.0\"");
+        assert_eq!(refused["install"], BUILD);
         assert!(refused["detail"].as_str().unwrap().contains(">=9.0.0"));
     }
     let (code, status) = rig.run(&["status"]);
@@ -465,7 +467,7 @@ fn the_pin_refuses_store_writes_precommit_and_mcp_and_lets_hooks_through_with_a_
     assert_eq!(replies[1]["result"]["isError"], true);
     let refusal = replies[1]["result"]["content"][0]["text"].as_str().unwrap();
     assert!(
-        refusal.contains("npm install -g \"napl-lang@>=9.0.0\""),
+        refusal.contains(BUILD) && !refusal.contains("npm"),
         "{refusal}"
     );
 
@@ -569,12 +571,6 @@ fn a_hook_manager_gets_a_snippet_and_napl_writes_no_hook() {
             "repos: []\n",
             "pre-commit",
         ),
-        (
-            "hooks-path",
-            ".git/config",
-            "[core]\n\thooksPath = githooks\n",
-            "core.hooksPath",
-        ),
     ] {
         let rig = Rig::new(&format!("manager-{label}"));
         rig.put(file, contents);
@@ -648,8 +644,241 @@ fn a_shipped_snippet_names_the_same_hooks_the_installer_writes() {
         "session-end",
     ] {
         assert!(
-            managed.contains(&format!("napl hook codex {event}\"")),
+            managed.contains(&format!("napl hook codex {event} || exit 0\"")),
             "{event}"
         );
     }
+}
+
+fn set_hooks_path(rig: &Rig, value: &str) {
+    assert_eq!(rig.git(&["config", "core.hooksPath", value]).0, 0);
+}
+
+fn refused_policy_commit(rig: &Rig) -> String {
+    rig.put(".napl/policy.json", "{\"v\":1,\"mode\":\"auto\"}\n");
+    assert_eq!(rig.git(&["add", ".napl/policy.json"]).0, 0);
+    let (code, log) = rig.git(&["commit", "-qm", "policy"]);
+    assert_ne!(code, 0, "{log}");
+    log
+}
+
+#[test]
+fn git_hooks_follow_a_hooks_path_inside_the_repository_and_say_so_when_they_cannot() {
+    let rig = Rig::new("hooks-path-inside");
+    set_hooks_path(&rig, ".githooks");
+    let (code, out) = rig.run(&["init", "--git-hooks"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["outcome"], "installed");
+    assert_eq!(
+        out["gitHooks"]["written"],
+        json!(["pre-commit", "post-commit"])
+    );
+    assert!(!rig.repo.join(".git/hooks/pre-commit").exists());
+    assert!(refused_policy_commit(&rig).contains("policy-changed-undecided"));
+    let (_, report) = rig.doctor();
+    assert_eq!(check(&report, "git-hooks")["status"], "pass", "{report}");
+
+    set_hooks_path(&rig, "elsewhere");
+    let (_, report) = rig.doctor();
+    assert_eq!(check(&report, "git-hooks")["status"], "note", "{report}");
+
+    set_hooks_path(&rig, ".githooks");
+    let (code, out) = rig.run(&["init", "--git-hooks", "--remove"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!rig.repo.join(".githooks/pre-commit").exists());
+
+    let outside = rig.scratch.root.join("home/global-hooks");
+    set_hooks_path(&rig, outside.to_str().unwrap());
+    let (code, out) = rig.run(&["init", "--git-hooks"]);
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(out["outcome"], "incomplete");
+    assert_eq!(out["gitHooks"]["written"], json!([]));
+    assert!(out["gitHooks"]["snippet"]
+        .as_str()
+        .unwrap()
+        .contains("napl precommit"));
+    assert!(!outside.exists());
+
+    set_hooks_path(&rig, ".githooks");
+    rig.put(".githooks/pre-commit", "#!/bin/sh\necho mine\n");
+    let (code, out) = rig.run(&["init", "--git-hooks"]);
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(out["outcome"], "incomplete");
+    assert!(out["gitHooks"]["existing"][0]["snippet"]
+        .as_str()
+        .unwrap()
+        .contains("napl precommit"));
+}
+
+#[test]
+fn a_hook_manager_on_a_hooks_path_is_complete_only_once_git_reaches_napl() {
+    let rig = Rig::new("hooks-path-husky");
+    set_hooks_path(&rig, ".husky/_");
+    for name in ["pre-commit", "post-commit"] {
+        rig.put(&format!(".husky/_/{name}"), "#!/bin/sh\n");
+        rig.put(&format!(".husky/{name}"), "npm test\n");
+        assert_eq!(
+            rig.command("chmod", &rig.repo)
+                .args(["+x", &format!(".husky/_/{name}")])
+                .status()
+                .unwrap()
+                .code(),
+            Some(0)
+        );
+    }
+    let (code, out) = rig.run(&["init", "--git-hooks"]);
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(out["outcome"], "incomplete");
+    assert!(out["gitHooks"]["snippet"]
+        .as_str()
+        .unwrap()
+        .starts_with("add to .husky/pre-commit:"));
+
+    rig.put(".husky/pre-commit", "napl precommit\n");
+    rig.put(".husky/post-commit", "napl postcommit\n");
+    let (code, out) = rig.run(&["init", "--git-hooks"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["outcome"], "unchanged");
+    let (_, report) = rig.doctor();
+    assert_eq!(check(&report, "git-hooks")["status"], "pass", "{report}");
+
+    assert_eq!(rig.git(&["config", "--unset", "core.hooksPath"]).0, 0);
+    let (_, report) = rig.doctor();
+    assert_eq!(check(&report, "git-hooks")["status"], "warn", "{report}");
+}
+
+#[test]
+fn doctor_reads_disable_all_hooks_in_the_user_settings() {
+    let rig = Rig::new("doctor-user-disabled");
+    let (code, out) = rig.run(&["init", "--agent", "claude-code"]);
+    assert_eq!(code, 0, "{out}");
+    write(
+        &rig.scratch.root.join("home/.claude/settings.json"),
+        "{\"disableAllHooks\": true}\n",
+    );
+    let (code, report) = rig.doctor();
+    assert_eq!(code, 1, "{report}");
+    let hooks = check(&report, "hooks:claude-code");
+    assert_eq!(hooks["status"], "fail");
+    assert!(hooks["detail"]
+        .as_str()
+        .unwrap()
+        .ends_with("home/.claude/settings.json sets disableAllHooks"));
+
+    rig.put(
+        ".claude/settings.local.json",
+        "{\"disableAllHooks\": false}\n",
+    );
+    let (code, report) = rig.doctor();
+    assert_eq!(code, 0, "{report}");
+}
+
+fn commands(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::String(text) if text.contains("napl hook ") => out.push(text.clone()),
+        Value::Array(items) => items.iter().for_each(|item| commands(item, out)),
+        Value::Object(members) => members
+            .iter()
+            .filter(|(key, _)| key.as_str() != "powershell")
+            .for_each(|(_, item)| commands(item, out)),
+        _ => {}
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_installed_hook_lets_the_action_proceed_and_a_second_init_upgrades_old_entries() {
+    let rig = Rig::new("fail-open");
+    let stub = rig.scratch.root.join("stub");
+    write(&stub.join("napl"), "#!/bin/sh\nexit 2\n");
+    assert_eq!(
+        rig.command("chmod", &rig.repo)
+            .arg("+x")
+            .arg(stub.join("napl"))
+            .status()
+            .unwrap()
+            .code(),
+        Some(0)
+    );
+    let files = [
+        ".claude/settings.json",
+        ".codex/hooks.json",
+        ".cursor/hooks.json",
+        ".github/hooks/napl.json",
+    ];
+    let mut args = vec!["init"];
+    for name in HARNESS_NAMES {
+        args.extend(["--agent", name]);
+    }
+    let (code, out) = rig.run(&args);
+    assert_eq!(code, 0, "{out}");
+    let current: Vec<String> = files.iter().map(|file| rig.file(file)).collect();
+    for text in &current {
+        let mut found = Vec::new();
+        commands(&serde_json::from_str(text).unwrap(), &mut found);
+        assert_eq!(found.len(), 8, "{text}");
+        for command in found {
+            for path in [format!("{}:/usr/bin:/bin", stub.display()), String::new()] {
+                let status = rig
+                    .command("/bin/sh", &rig.repo)
+                    .env("PATH", path)
+                    .args(["-c", &command])
+                    .stderr(Stdio::null())
+                    .status()
+                    .unwrap();
+                assert_eq!(status.code(), Some(0), "{command}");
+            }
+        }
+    }
+
+    for (file, text) in files.iter().zip(&current) {
+        rig.put(
+            file,
+            &text
+                .replace("; exit 0\"", "\"")
+                .replace(" || exit 0\"", "\"")
+                .replace("; exit 0 }", " }")
+                .replace("}; exit 0\"", "}\""),
+        );
+    }
+    let (_, report) = rig.doctor();
+    for name in HARNESS_NAMES {
+        let hooks = check(&report, &format!("hooks:{name}"));
+        assert_eq!(hooks["status"], "warn", "{report}");
+        assert_eq!(hooks["fix"], format!("run napl init --agent {name}"));
+    }
+    let (code, out) = rig.run(&args);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["outcome"], "installed");
+    for (file, text) in files.iter().zip(&current) {
+        assert_eq!(&rig.file(file), text, "{file}");
+    }
+    let (_, report) = rig.doctor();
+    for name in HARNESS_NAMES {
+        assert_eq!(check(&report, &format!("hooks:{name}"))["status"], "pass");
+    }
+}
+
+#[test]
+fn every_install_advice_points_to_building_from_source() {
+    let rig = Rig::new("source-build");
+    let (code, out) = rig.run(&["init"]);
+    assert_eq!(code, 0, "{out}");
+    rig.put(
+        ".napl/requires.json",
+        "{\"v\":1,\"napl\":\">=9.0.0\",\"contract\":5}\n",
+    );
+    let out = rig
+        .command(BIN, &rig.repo)
+        .env("PATH", "/usr/bin:/bin")
+        .args(["doctor", "--json"])
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(check(&report, "pin")["fix"], BUILD);
+    assert!(check(&report, "install")["fix"]
+        .as_str()
+        .unwrap()
+        .contains("cargo install --locked --force --git https://github.com/conciv-dev/napl napl"));
+    assert!(!report.to_string().contains("npm"), "{report}");
 }

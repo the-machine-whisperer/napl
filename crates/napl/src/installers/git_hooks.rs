@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Value};
 
@@ -6,7 +6,7 @@ use super::env::Environment;
 use super::files;
 use crate::error::{error, OutcomeCode, Result};
 
-const HOOK_NAMES: [&str; 2] = ["pre-commit", "post-commit"];
+pub const HOOK_NAMES: [&str; 2] = ["pre-commit", "post-commit"];
 const MAX_INCLUDES: usize = 8;
 
 const LEFTHOOK_FILES: [&str; 6] = [
@@ -39,10 +39,7 @@ impl Manager {
 
     fn config(&self, repository: &Path) -> Vec<PathBuf> {
         match self {
-            Manager::HooksPath(dir) => HOOK_NAMES
-                .iter()
-                .map(|name| repository.join(dir).join(name))
-                .collect(),
+            Manager::HooksPath(_) => Vec::new(),
             Manager::Husky => HOOK_NAMES
                 .iter()
                 .map(|name| repository.join(".husky").join(name))
@@ -51,11 +48,28 @@ impl Manager {
         }
     }
 
-    pub fn calls_napl(&self, repository: &Path) -> bool {
-        self.config(repository).iter().any(|path| {
-            std::fs::read_to_string(path).is_ok_and(|text| text.contains("napl precommit"))
+    pub fn names_napl(&self, places: &[&Path]) -> bool {
+        places.iter().any(|place| {
+            self.config(place)
+                .iter()
+                .any(|path| HOOK_NAMES.iter().any(|hook| calls(path, hook)))
         })
     }
+}
+
+fn call(hook: &str) -> &'static str {
+    if hook == "pre-commit" {
+        "napl precommit"
+    } else {
+        "napl postcommit"
+    }
+}
+
+fn calls(path: &Path, hook: &str) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|text| {
+        text.lines()
+            .any(|line| !line.trim_start().starts_with('#') && line.contains(call(hook)))
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,18 +200,7 @@ pub fn setting(held: &[(String, String, String)], section: &str, key: &str) -> O
         .map(|(_, _, value)| value.clone())
 }
 
-pub fn manager(
-    repository: &Repository,
-    workspace: &Path,
-    environment: &Environment,
-) -> Option<Manager> {
-    if let Some(dir) = setting(
-        &settings(Some(repository), environment),
-        "core",
-        "hookspath",
-    ) {
-        return Some(Manager::HooksPath(dir));
-    }
+pub fn manager(repository: &Repository, workspace: &Path) -> Option<Manager> {
     let places = [repository.root.as_path(), workspace];
     if places.iter().any(|place| place.join(".husky").is_dir()) {
         return Some(Manager::Husky);
@@ -210,6 +213,129 @@ pub fn manager(
         .into_iter()
         .find(present)
         .map(Manager::PreCommit)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hooks {
+    pub dir: PathBuf,
+    pub configured: Option<String>,
+    pub inside: bool,
+}
+
+fn normalized(path: &Path) -> PathBuf {
+    path.components().fold(PathBuf::new(), |mut out, part| {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+        out
+    })
+}
+
+fn real(path: &Path) -> PathBuf {
+    let mut probe = normalized(path);
+    let mut rest = Vec::new();
+    loop {
+        if let Ok(found) = std::fs::canonicalize(&probe) {
+            return rest
+                .into_iter()
+                .rev()
+                .fold(found, |out, name| out.join(name));
+        }
+        let Some(name) = probe.file_name().map(|name| name.to_os_string()) else {
+            return normalized(path);
+        };
+        rest.push(name);
+        probe.pop();
+    }
+}
+
+pub fn hooks_of(repository: &Repository, environment: &Environment) -> Hooks {
+    let held = settings(Some(repository), environment);
+    let Some(value) = setting(&held, "core", "hookspath") else {
+        return Hooks {
+            dir: repository.common.join("hooks"),
+            configured: None,
+            inside: true,
+        };
+    };
+    let named = value
+        .strip_prefix("~/")
+        .and_then(|rest| environment.home_dir().map(|home| home.join(rest)))
+        .unwrap_or_else(|| repository.root.join(&value));
+    let dir = real(&named);
+    let inside = [&repository.root, &repository.common]
+        .iter()
+        .any(|held| dir.starts_with(real(held)));
+    Hooks {
+        dir,
+        configured: Some(value),
+        inside,
+    }
+}
+
+fn through_manager(
+    repository: &Repository,
+    workspace: &Path,
+    hooks: &Hooks,
+    hook: &str,
+    shim: &str,
+) -> bool {
+    let Some(found) = manager(repository, workspace) else {
+        return false;
+    };
+    let places = [repository.root.as_path(), workspace];
+    let named = places
+        .iter()
+        .any(|place| found.config(place).iter().any(|path| calls(path, hook)));
+    let launches = match found {
+        Manager::Husky => places
+            .iter()
+            .any(|place| real(&hooks.dir) == real(&place.join(".husky/_"))),
+        Manager::Lefthook(_) => shim.contains("lefthook"),
+        Manager::PreCommit(_) => ["pre-commit.com", "pre_commit", "prek"]
+            .iter()
+            .any(|mark| shim.contains(mark)),
+        Manager::HooksPath(_) => false,
+    };
+    named && launches
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Runs,
+    NotExecutable,
+    Absent,
+}
+
+pub fn state(repository: &Repository, workspace: &Path, hooks: &Hooks, hook: &str) -> State {
+    let path = hooks.dir.join(hook);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return State::Absent;
+    };
+    if !calls(&path, hook) && !through_manager(repository, workspace, hooks, hook, &text) {
+        State::Absent
+    } else if is_executable(&path) {
+        State::Runs
+    } else {
+        State::NotExecutable
+    }
+}
+
+fn runs_both(repository: &Repository, workspace: &Path, hooks: &Hooks) -> bool {
+    HOOK_NAMES
+        .iter()
+        .all(|name| state(repository, workspace, hooks, name) == State::Runs)
+}
+
+pub fn holds_own(repository: &Repository, dir: &Path) -> bool {
+    HOOK_NAMES.iter().any(|name| {
+        std::fs::read(dir.join(name))
+            .is_ok_and(|held| held == script(name, &repository.workspace).as_bytes())
+    })
 }
 
 fn quoted(text: &str) -> String {
@@ -319,18 +445,33 @@ fn required(workspace: &Path) -> Result<Repository> {
 
 pub fn install(workspace: &Path, environment: &Environment) -> Result<Value> {
     let repository = required(workspace)?;
-    if let Some(found) = manager(&repository, workspace, environment) {
-        return Ok(json!({
+    let hooks = hooks_of(&repository, environment);
+    let owner = match &hooks.configured {
+        Some(value) if !hooks.inside => Some(Manager::HooksPath(value.clone())),
+        _ => manager(&repository, workspace),
+    };
+    let mut report = match owner {
+        Some(found) => json!({
             "manager": found.name(),
             "snippet": snippet(&found, &repository.workspace),
             "written": Vec::<String>::new(),
-        }));
+        }),
+        None => write_hooks(&repository, &hooks.dir)?,
+    };
+    if let Some(value) = &hooks.configured {
+        report["hooksPath"] = json!(value);
+        if !runs_both(&repository, workspace, &hooks) {
+            report["manual"] = json!(true);
+        }
     }
-    let hooks = repository.common.join("hooks");
+    Ok(report)
+}
+
+fn write_hooks(repository: &Repository, dir: &Path) -> Result<Value> {
     let mut written = Vec::new();
     let mut existing = Vec::new();
     for name in HOOK_NAMES {
-        let path = hooks.join(name);
+        let path = dir.join(name);
         let body = script(name, &repository.workspace);
         match std::fs::symlink_metadata(&path) {
             Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {
@@ -352,38 +493,28 @@ pub fn install(workspace: &Path, environment: &Environment) -> Result<Value> {
     Ok(json!({"existing": existing, "written": written}))
 }
 
-pub fn remove(workspace: &Path) -> Result<Value> {
+pub fn remove(workspace: &Path, environment: &Environment) -> Result<Value> {
     let repository = required(workspace)?;
-    let hooks = repository.common.join("hooks");
+    let hooks = hooks_of(&repository, environment);
+    let mut dirs = vec![repository.common.join("hooks")];
+    if hooks.inside && real(&hooks.dir) != real(&dirs[0]) {
+        dirs.push(hooks.dir);
+    }
     let mut removed = Vec::new();
     let mut kept = Vec::new();
-    for name in HOOK_NAMES {
-        let path = hooks.join(name);
-        let Some(held) = files::read(&path)? else {
-            continue;
-        };
-        if held == script(name, &repository.workspace).as_bytes() {
-            files::delete(&path)?;
-            removed.push(name.to_string());
-        } else {
-            kept.push(name.to_string());
+    for dir in dirs {
+        for name in HOOK_NAMES {
+            let path = dir.join(name);
+            let Some(held) = files::read(&path)? else {
+                continue;
+            };
+            if held == script(name, &repository.workspace).as_bytes() {
+                files::delete(&path)?;
+                removed.push(name.to_string());
+            } else {
+                kept.push(name.to_string());
+            }
         }
     }
     Ok(json!({"kept": kept, "removed": removed}))
-}
-
-pub fn installed(repository: &Repository) -> Vec<(&'static str, bool)> {
-    HOOK_NAMES
-        .into_iter()
-        .filter(|name| {
-            std::fs::read(repository.common.join("hooks").join(name))
-                .is_ok_and(|held| held == script(name, &repository.workspace).as_bytes())
-        })
-        .map(|name| {
-            (
-                name,
-                is_executable(&repository.common.join("hooks").join(name)),
-            )
-        })
-        .collect()
 }

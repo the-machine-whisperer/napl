@@ -16,7 +16,8 @@ pub const INSTALLED: &str = env!("CARGO_PKG_VERSION");
 
 const PIN_VERSION: u64 = 1;
 const MIGRATE_COMMAND: &str = "napl migrate";
-const PACKAGE: &str = "napl-lang";
+pub const BUILD_COMMAND: &str =
+    "cargo install --locked --force --git https://github.com/conciv-dev/napl napl";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pin {
@@ -101,12 +102,10 @@ pub fn tool_refusal(workspace: &Path) -> Option<String> {
 }
 
 pub fn install_command(pin: &Pin) -> String {
-    let spec = match pin {
-        Pin::Behind { .. } => return MIGRATE_COMMAND.to_string(),
-        Pin::Mismatch { range, .. } => range.replace(',', " "),
-        _ => "latest".to_string(),
-    };
-    format!("npm install -g \"{PACKAGE}@{spec}\"")
+    match pin {
+        Pin::Behind { .. } => MIGRATE_COMMAND.to_string(),
+        _ => BUILD_COMMAND.to_string(),
+    }
 }
 
 pub fn refusal_detail(pin: &Pin) -> Option<String> {
@@ -122,7 +121,7 @@ pub fn refusal_detail(pin: &Pin) -> Option<String> {
             crate::disk::STORE_DIR,
         )),
         Pin::Mismatch { range, installed } => Some(format!(
-            "this workspace pins napl {range} in {PIN_FILE}, and the installed napl is {installed}; install a matching one with `{}`, then run the command again",
+            "this workspace pins napl {range} in {PIN_FILE}, and the installed napl is {installed}; build a matching one from source with `{}` (add `--rev <commit>` to choose the commit), then run the command again",
             install_command(pin)
         )),
         Pin::Invalid(reason) => Some(format!(

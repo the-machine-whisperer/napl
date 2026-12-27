@@ -78,8 +78,10 @@ napl init --git-hooks
 `git commit --no-verify` still works, and napl records a
 [`gate-bypassed` gap](/docs/troubleshooting#gate-bypassed) when it does.
 
-napl never overwrites a hook. With `core.hooksPath`, husky, lefthook or pre-commit in the
-repository it writes nothing and prints the snippet to add. Take the hooks out with
+napl never overwrites a hook. With `core.hooksPath` set to a directory inside the repository,
+the hooks go there. With husky, lefthook or pre-commit in the repository it writes nothing and
+prints the snippet to add, and so it does for a `core.hooksPath` outside the repository. While
+`core.hooksPath` is set and git would not run napl, the command exits 1. Take the hooks out with
 `napl init --git-hooks --remove`.
 
 ## CI checks

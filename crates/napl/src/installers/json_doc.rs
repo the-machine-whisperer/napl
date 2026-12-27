@@ -360,6 +360,10 @@ fn located(document: &str, path: &[String]) -> Result<Tree, String> {
         .ok_or_else(|| format!("no {}", path.join(".")))
 }
 
+pub fn replace_string(document: &str, tree: &Tree, value: &str) -> String {
+    splice(document, tree.start, tree.end, &quoted(value))
+}
+
 pub fn append_member(
     document: &str,
     path: &[String],

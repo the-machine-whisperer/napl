@@ -30,20 +30,27 @@ fix.
 - `workspace`: a `.napl` directory is here.
 - `install`: a `napl` on `PATH`, since the hooks run it by name, and
   whether it is the one running; a wrapper script such as the npm shim
-  counts.
+  counts. With none, the fix is
+  to build napl from source, as the site's install page says.
 - `pin`: the version pin; a missing pin is a warning, and so is a store or
   a pin still at contract 4, whose fix is `napl migrate`.
 - `hooks:<harness>`, `mcp:<harness>`, `instructions:<harness>` for each
   harness napl set up or that runs a napl hook: all eight events
   registered, no `disableAllHooks`, the server registered and the
-  instructions present. A Codex harness adds a note that Codex skips a
+  instructions present. For Claude Code `disableAllHooks` is read as
+  Claude reads it, from the local, project and user settings, the first
+  that sets it winning. A hook still holding the bare command an earlier
+  napl wrote warns, since an older napl on `PATH` could block with it. A Codex harness adds a note that Codex skips a
   changed hook until it is trusted again, which napl cannot read. With no
   harness at all, `harness` warns.
 - `plugin:claude-code`: the settings enable a `napl` plugin. It warns when
   the repository also registers the hooks, since both would record every
   prompt, and is a note otherwise.
-- `git-hooks`: napl's two hooks, executable, or the hook manager that owns
-  them and whether it runs napl.
+- `git-hooks`: the hooks git would really run, in `core.hooksPath` when it
+  is set. It passes only when both reach napl and are executable. It fails
+  on one that is not executable, and warns when one of the two is missing,
+  when napl's hooks sit in a directory git no longer runs, or when a hook
+  manager names napl but no hook git runs reaches it.
 - `store`: `fsck`.
 - `events`: the event store has a data directory, can be read and written,
   and its capture gaps are counted by reason.
@@ -68,6 +75,12 @@ and the project deny list.
 name: doctor passes after init and names the fix when a hook line is deleted
 given: { then: [init_agent_claude_code, doctor, delete_prompt_hook_command, doctor] }
 expect: { first_exit: 0, second_exit: 1, detail: "hooks missing for: prompt", fix_names: "napl init --agent claude-code" }
+:::
+
+::: test
+name: doctor fails when the user settings switch every hook off
+given: { then: [init_agent_claude_code, user_settings_disable_all_hooks, doctor] }
+expect: { exit_code: 1, check: "hooks:claude-code", status: fail }
 :::
 
 ::: test

@@ -3,7 +3,7 @@ use serde_json::Value;
 use super::harness::{HookEntry, Setting};
 use super::json_doc::{
     append_element, append_member, inner, is_empty, lookup, member, member_index, parse,
-    remove_entry, replace_inner, value_of, Body, Node, Tree,
+    remove_entry, replace_inner, replace_string, value_of, Body, Node, Tree,
 };
 use super::record::Record;
 
@@ -42,6 +42,47 @@ pub fn mentions(value: &Value, command: &str) -> bool {
         Value::Object(members) => members.values().any(|item| mentions(item, command)),
         _ => false,
     }
+}
+
+pub fn carries(value: &Value, command: &str) -> bool {
+    match value {
+        Value::String(text) => text == command,
+        Value::Array(items) => items.iter().any(|item| carries(item, command)),
+        Value::Object(members) => members.values().any(|item| carries(item, command)),
+        _ => false,
+    }
+}
+
+fn outdated<'a>(
+    document: &str,
+    tree: &Tree,
+    upgrades: &'a [(String, String)],
+) -> Option<(Tree, &'a str)> {
+    match &tree.body {
+        Body::Array(items) => items
+            .iter()
+            .find_map(|item| outdated(document, item, upgrades)),
+        Body::Object(members) => members
+            .iter()
+            .find_map(|member| outdated(document, &member.value, upgrades)),
+        Body::Scalar => {
+            let held = value_of(document, tree);
+            upgrades
+                .iter()
+                .find(|(old, _)| held.as_str() == Some(old.as_str()))
+                .map(|(_, new)| (tree.clone(), new.as_str()))
+        }
+    }
+}
+
+fn upgrade(mut document: String, at: &[String], upgrades: &[(String, String)]) -> Edit<String> {
+    while let Some(tree) = found(&document, at)? {
+        let Some((stale, new)) = outdated(&document, &tree, upgrades) else {
+            break;
+        };
+        document = replace_string(&document, &stale, new);
+    }
+    Ok(document)
 }
 
 fn shaped(document: &str, path: &[String], last_is_array: bool) -> Edit<()> {
@@ -156,6 +197,7 @@ pub fn add(
     }
     for hook in hooks {
         let at = keys(&[HOOKS_KEY, hook.native]);
+        document = upgrade(document, &at, &hook.upgrades)?;
         if let Some(tree) = found(&document, &at)? {
             if mentions(&value_of(&document, &tree), &hook.command) {
                 continue;

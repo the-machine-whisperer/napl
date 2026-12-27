@@ -64,6 +64,7 @@ pub struct Setting {
 pub struct HookEntry {
     pub native: &'static str,
     pub command: String,
+    pub upgrades: Vec<(String, String)>,
     pub node: Node,
 }
 
@@ -218,6 +219,41 @@ pub fn command_line(harness: Harness, event: &str) -> String {
     format!("napl hook {} {event}", harness.name())
 }
 
+pub fn fail_open(harness: Harness, command: &str) -> String {
+    match harness {
+        Harness::Codex => format!("{command} || exit 0"),
+        Harness::ClaudeCode | Harness::Cursor | Harness::Copilot => format!("{command}; exit 0"),
+    }
+}
+
+fn shells(harness: Harness, hook: &Hook) -> Vec<(&'static str, String)> {
+    let command = command_line(harness, hook.event);
+    if harness == Harness::Copilot && hook.event == "pre-tool" {
+        vec![
+            (
+                "bash",
+                format!("command -v napl >/dev/null 2>&1 || exit 0; {command}"),
+            ),
+            (
+                "powershell",
+                format!("if (Get-Command napl -ErrorAction SilentlyContinue) {{ {command} }}"),
+            ),
+        ]
+    } else {
+        vec![("command", command)]
+    }
+}
+
+pub fn upgrades(harness: Harness, hook: &Hook) -> Vec<(String, String)> {
+    shells(harness, hook)
+        .into_iter()
+        .map(|(_, old)| {
+            let new = fail_open(harness, &old);
+            (old, new)
+        })
+        .collect()
+}
+
 fn matcher_member(matcher: Option<&'static str>) -> Vec<(&'static str, Node)> {
     matcher
         .map(|value| ("matcher", text(value)))
@@ -226,7 +262,7 @@ fn matcher_member(matcher: Option<&'static str>) -> Vec<(&'static str, Node)> {
 }
 
 pub fn entry(harness: Harness, hook: &Hook) -> Node {
-    let command = command_line(harness, hook.event);
+    let command = fail_open(harness, &command_line(harness, hook.event));
     match harness {
         Harness::ClaudeCode | Harness::Codex => {
             let mut group = matcher_member(hook.matcher);
@@ -249,21 +285,8 @@ pub fn entry(harness: Harness, hook: &Hook) -> Node {
         Harness::Copilot => {
             let mut members = vec![("type", text("command"))];
             members.extend(matcher_member(hook.matcher));
-            if hook.event == "pre-tool" {
-                members.push((
-                    "bash",
-                    text(&format!(
-                        "command -v napl >/dev/null 2>&1 || exit 0; {command}"
-                    )),
-                ));
-                members.push((
-                    "powershell",
-                    text(&format!(
-                        "if (Get-Command napl -ErrorAction SilentlyContinue) {{ {command} }}"
-                    )),
-                ));
-            } else {
-                members.push(("command", text(&command)));
+            for (shell, line) in shells(harness, hook) {
+                members.push((shell, text(&fail_open(harness, &line))));
             }
             members.push(("timeoutSec", Node::Num(hook.timeout)));
             object(members)
@@ -277,6 +300,7 @@ fn hook_entries(harness: Harness) -> Vec<HookEntry> {
         .map(|hook| HookEntry {
             native: hook.native,
             command: command_line(harness, hook.event),
+            upgrades: upgrades(harness, hook),
             node: entry(harness, hook),
         })
         .collect()
