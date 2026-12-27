@@ -3,11 +3,14 @@ mod darwin;
 mod darwin_sys;
 mod decisions;
 mod index;
+mod inflate;
 mod policy;
 mod precommit;
 mod presence;
 mod queue;
+mod spec_gate;
 mod spec_sync;
+mod staged;
 pub mod surfaces;
 mod unattributed;
 

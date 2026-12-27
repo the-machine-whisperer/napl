@@ -52,8 +52,9 @@ fix.
   when napl's hooks sit in a directory git no longer runs, or when a hook
   manager names napl but no hook git runs reaches it.
 - `store`: `fsck`.
-- `events`: the event store has a data directory, can be read and written,
-  and its capture gaps are counted by reason.
+- `events`: the event store has a data directory that exists or can be
+  made, can be read and written, and its capture gaps are counted by
+  reason.
 - `principal`: the id a decision here is recorded as, which the principal
   module of the proposals prompt answers: the configured id, else git's
   `user.email` or `user.name` from the system, global, repository and
