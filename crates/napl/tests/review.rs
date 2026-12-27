@@ -1114,7 +1114,7 @@ fn the_principal_is_the_configured_id_then_the_git_identity_then_unresolved() {
     assert_eq!(shown(), owned("ann@example.org", "git-config"));
     let conditional = format!(
         "[includeIf \"gitdir:{}/\"]\n\tpath = work.inc\n",
-        display(&dir.root)
+        display(&dir.root.canonicalize().unwrap())
     );
     write(
         &home.join(".gitconfig"),

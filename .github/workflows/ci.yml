@@ -126,7 +126,7 @@ jobs:
 
   macos-presence:
     name: macos-presence
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 30
     permissions:
       contents: read
@@ -142,6 +142,7 @@ jobs:
         with:
           toolchain: stable
           components: clippy
+          targets: aarch64-apple-darwin
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
       - name: Parent processes of this step, to explain a presence refusal
         run: |
@@ -154,3 +155,5 @@ jobs:
         run: cargo test -p napl --locked --test presence --test editor --test review
       - name: Clippy on macOS
         run: cargo clippy -p napl --all-targets --locked -- -D warnings
+      - name: Check for Apple silicon
+        run: cargo check -p napl --locked --target aarch64-apple-darwin
