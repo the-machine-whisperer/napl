@@ -339,11 +339,18 @@ lines set aside, and that no shared proposal explains, is the failing
 finding `spec-unexplained`, and so is a recorded module whose file is
 gone. It holds for every module kind. A module the store has no record
 of is `spec-new`. It is a warning, except where the ci module runs the
-check with a base snapshot: there it fails until a shared proposal, other
+check with a base snapshot and the base commit does not already hold that
+file with the same text: there it fails until a shared proposal, other
 than a claims-only one, holds the file's text, so a new hand-written spec
 blocks like a changed one. A landing a person approved records the module,
-so it is not new. The check reads the head alone, so a prompt the base
-branch already carries and nobody recorded is new too. Where the base has
+so it is not new. A prompt an earlier pull request merged unrecorded
+warns in every later one until it is recorded, and texts compare with line
+endings, trailing blanks and runs of blank lines set aside. The check reads
+the base commit's file from the git objects itself, loose or packed,
+spawning nothing. Without a base to compare, in a local run, with no base
+commit given or where its objects were not fetched, the finding is what it
+is without the comparison, a failure against a base snapshot and a warning
+otherwise, and says that the base commit was not compared. Where the base has
 no store, as in the pull request that adopts napl, it warns. No policy
 field changes either level. An open proposal explains a file when composing the open
 proposals the file holds onto a recorded prompt, in the order a commit
@@ -430,7 +437,9 @@ findings below and `spec-new` under `findings` when there are any.
 
 When the five gates pass, it says what the staged code leaves unexplained.
 These are findings of `level: warn` and never change the exit code. Each is
-also a line on standard error, one line for each file or proposal.
+also a line on standard error, one line for each file or proposal. Standard
+error gets at most ten lines for each finding name and then one with the
+count of the rest; the JSON holds them all.
 
 - `code-unexplained` `{module, path, lines}`: a staged file under an
   anchored module's `covers` holds changed lines nothing explains, one

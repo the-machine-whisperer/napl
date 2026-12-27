@@ -548,7 +548,7 @@ fn intent_schema() -> Value {
             "sentencesAdded": row(&["module", "sentence"]),
             "sentencesChanged": row(&["module", "before", "after"]),
             "sentencesRemoved": row(&["module", "sentence"]),
-            "uncoveredHunks": {"type": ["array", "null"], "items": {"type": "object", "required": ["module", "path"], "additionalProperties": false, "properties": {"module": text, "path": text, "lines": {"type": "array", "items": {"type": "integer"}}, "proposal": text}}},
+            "uncoveredHunks": {"type": ["array", "null"], "items": {"type": "object", "required": ["module", "path"], "additionalProperties": false, "properties": {"module": text, "path": text, "lines": {"type": "array", "items": {"type": "integer"}}, "deleted": {"type": "integer", "minimum": 1}, "proposal": text}}},
             "outsideCovers": {"type": ["array", "null"], "items": text},
             "promptRefs": {"type": "array", "items": {"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": text, "hmac": text, "harness": text, "session": text, "turn": text, "parent": text}}},
             "undispositioned": {"type": "null"},

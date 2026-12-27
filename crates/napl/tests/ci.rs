@@ -7,7 +7,7 @@ mod common;
 #[path = "common/repo.rs"]
 mod repo;
 
-use common::{capture_prompt, napl_json, read, scratch, write, Scratch};
+use common::{capture_prompt, local_area, napl_json, read, scratch, write, Scratch};
 use napl::review::conduct;
 use repo::{
     approve, ci, commit_all, git, land, pr_diff, propose, run, spec_head, workspace, NAPL, PRICING,
@@ -300,6 +300,8 @@ fn the_ci_grammar_refuses_what_it_cannot_read() {
         vec!["intent-diff", "--base", &base, "--base-absent"],
         vec!["spec-sync", "--base-policy-absent"],
         vec!["drift", "--base-policy", "-", "--hunks", "-"],
+        vec!["intent-diff", "--base", &base, "--base-commit", &base],
+        vec!["spec-sync", "--base", &base, "--base-commit", "HEAD"],
     ] {
         let (code, body) = ci(&root, &args, "");
         assert_eq!(code, 2, "{args:?}: {body}");
@@ -592,4 +594,209 @@ fn doctor_notes_a_forge_remote_whose_workflows_never_run_spec_sync() {
         assert_eq!(status, "pass", "{detail}");
         assert!(detail.contains(".github/workflows/napl.yml"), "{detail}");
     }
+}
+
+fn shared_claim(root: &Path, prepare: impl Fn(&mut Value)) {
+    let refused =
+        napl_json(root, &["status", "--module", "refunds"])["plan"]["sentences"][0]["id"].clone();
+    write(
+        &root.join(REFUNDS),
+        &REFUNDS_CODE.replace("LIMIT = 50", "LIMIT = 80"),
+    );
+    let id = proposed(
+        root,
+        json!({"disposition": "no-spec-change", "reason": "a new bound", "module": "refunds",
+            "attribution": [{"sentence": refused, "path": REFUNDS, "lines": [3, 3]}]}),
+    );
+    let draft = local_area(root).join(format!("proposals/{id}.json"));
+    let mut held: Value = serde_json::from_str(&read(&draft)).unwrap();
+    assert!(held["claimMaps"][REFUNDS].is_string(), "{held}");
+    prepare(&mut held);
+    write(&draft, &held.to_string());
+    napl_json(root, &["proposal", "share", &id]);
+    commit_all(root, "claims");
+}
+
+fn hunks_in_a_clone(scratch: &Path, name: &str, base: &str, base_commit: &str) -> Vec<(u64, bool)> {
+    git(scratch, &["clone", "--quiet", "ws", name]);
+    let clone = scratch.join(name);
+    let empty = scratch.join(format!("{name}-data"));
+    let diff = pr_diff(&clone, base_commit);
+    let args = [
+        "ci",
+        "intent-diff",
+        "--base",
+        base,
+        "--base-policy-absent",
+        "--hunks",
+        "-",
+    ];
+    let envs = [("XDG_DATA_HOME", empty.to_str().unwrap())];
+    let output = run(&clone, NAPL, &args, &envs, &diff);
+    let body: Value = serde_json::from_slice(&output.stdout).unwrap();
+    body["uncoveredHunks"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{body}"))
+        .iter()
+        .map(|hunk| {
+            (
+                hunk["lines"][0].as_u64().unwrap(),
+                hunk.get("proposal").is_some(),
+            )
+        })
+        .collect()
+}
+
+fn edit_elsewhere(root: &Path) {
+    let code = read(&root.join(REFUNDS)).replace("refunded {order.id}", "paid back {order.id}");
+    write(&root.join(REFUNDS), &format!("import os\n{code}"));
+    commit_all(root, "an edit elsewhere in the file");
+}
+
+#[test]
+fn a_shared_claim_is_followed_in_a_pull_request_until_its_lines_are_rewritten() {
+    let (dir, root, base, base_commit) = refunds_repository("ci-follow");
+    shared_claim(&root, |_| {});
+    napl_json(&root, &["gc", "--apply"]);
+    commit_all(&root, "swept");
+    let read_in = |name: &str| hunks_in_a_clone(&dir.root, name, &base, &base_commit);
+
+    assert_eq!(read_in("drafted"), [(3, true)]);
+    edit_elsewhere(&root);
+    assert_eq!(read_in("moved"), [(1, false), (4, true), (15, false)]);
+    let code = read(&root.join(REFUNDS)).replace("LIMIT = 80", "LIMIT = order_total");
+    write(&root.join(REFUNDS), &code);
+    commit_all(&root, "the claimed line rewritten");
+    assert_eq!(read_in("rewritten"), [(1, false), (4, false), (15, false)]);
+}
+
+#[test]
+fn a_shared_claim_with_no_usable_line_map_counts_only_on_the_bytes_it_was_read_from() {
+    fn older(draft: &mut Value) {
+        assert!(draft.as_object_mut().unwrap().remove("claimMaps").is_some());
+    }
+    fn missing(draft: &mut Value) {
+        draft["claimMaps"][REFUNDS] = json!("0".repeat(64));
+    }
+    type Prepare = fn(&mut Value);
+    let cases: [(&str, Prepare); 2] = [("older", older), ("missing", missing)];
+    for (case, prepare) in cases {
+        let (dir, root, base, base_commit) = refunds_repository(&format!("ci-unmapped-{case}"));
+        shared_claim(&root, prepare);
+        let read_in = |name: &str| hunks_in_a_clone(&dir.root, name, &base, &base_commit);
+
+        assert_eq!(read_in("drafted"), [(3, true)], "{case}");
+        edit_elsewhere(&root);
+        assert_eq!(
+            read_in("moved"),
+            [(1, false), (4, false), (15, false)],
+            "{case}"
+        );
+        let (_, land) = ci(&root, &["land"], "");
+        assert_eq!(land["outcome"], "success", "{case}: {land}");
+    }
+}
+
+fn new_modules(body: &Value) -> Vec<(&str, &str)> {
+    body["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["code"] == "spec-new")
+        .map(|finding| {
+            (
+                finding["module"].as_str().unwrap(),
+                finding["level"].as_str().unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn hand_written(root: &Path, module: &str, sentence: &str) {
+    write(
+        &root.join(format!("crates/{module}/{module}.napl")),
+        &format!("---\nmodule: {module}\nkind: spec\n---\n# {module}\n\n{sentence}\n"),
+    );
+}
+
+#[test]
+fn a_spec_file_the_base_commit_already_held_unrecorded_warns_and_a_new_one_fails() {
+    let dir = scratch("ci-adopted");
+    let root = dir.root.join("ws");
+    write(&root.join("notes.txt"), "before napl\n");
+    git(&root, &["init", "--quiet", "-b", "main"]);
+    let before = commit_all(&root, "before napl");
+    assert_eq!(common::napl(&root, &["init"]).exit_code, 0);
+    write(&root.join(PROMPT), PRICING);
+    land(&root, "pricing");
+    hand_written(&root, "gifts", "Gifts are wrapped.");
+    let adopted = commit_all(&root, "adopt napl");
+
+    let args = [
+        "spec-sync",
+        "--base-absent",
+        "--base-commit",
+        &before,
+        "--base-policy-absent",
+    ];
+    let (status, body) = ci(&root, &args, "");
+    assert_eq!((status, new_modules(&body)), (0, vec![("gifts", "warn")]));
+
+    let base = spec_head(&root);
+    write(&root.join("notes.txt"), "something else\n");
+    let later = commit_all(&root, "something else");
+    let against = |commit: Option<&str>| {
+        let mut args = vec!["spec-sync", "--base", &base, "--base-policy-absent"];
+        args.extend(commit.into_iter().flat_map(|sha| ["--base-commit", sha]));
+        ci(&root, &args, "")
+    };
+    let detail = |body: &Value| body["findings"][0]["detail"].as_str().unwrap().to_string();
+
+    let (status, body) = against(Some(&adopted));
+    assert_eq!(
+        (status, new_modules(&body)),
+        (0, vec![("gifts", "warn")]),
+        "{body}"
+    );
+    assert!(detail(&body).contains("already holds this file"), "{body}");
+
+    let unfetched = "1".repeat(40);
+    for commit in [None, Some(unfetched.as_str())] {
+        let (status, body) = against(commit);
+        assert_eq!(
+            (status, new_modules(&body)),
+            (1, vec![("gifts", "fail")]),
+            "{commit:?}: {body}"
+        );
+        assert!(
+            detail(&body).contains("the base commit was not compared"),
+            "{commit:?}: {body}"
+        );
+    }
+    let local = run(&root, NAPL, &["spec-sync", "--base-policy-absent"], &[], "");
+    let body: Value = serde_json::from_slice(&local.stdout).unwrap();
+    assert!(local.status.success(), "{body}");
+    assert!(
+        detail(&body).contains("the base commit was not compared"),
+        "{body}"
+    );
+
+    hand_written(&root, "returns", "Returns are free.");
+    commit_all(&root, "a new module");
+    git(&root, &["gc", "--quiet", "--aggressive"]);
+    let (status, body) = against(Some(&later));
+    assert_eq!(
+        (status, new_modules(&body)),
+        (1, vec![("gifts", "warn"), ("returns", "fail")]),
+        "{body}"
+    );
+
+    hand_written(&root, "gifts", "Gifts are never wrapped.");
+    commit_all(&root, "the unrecorded module changed");
+    let (status, body) = against(Some(&later));
+    assert_eq!(
+        (status, new_modules(&body)),
+        (1, vec![("gifts", "fail"), ("returns", "fail")]),
+        "{body}"
+    );
 }

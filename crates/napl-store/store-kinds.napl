@@ -24,7 +24,8 @@ must hold no member the rule does not name. A null member counts as absent.
 - `proposal`: `v` 1, `id`, `module` and `modulePath` non-empty strings, `base` a snapshot name or absent, `basePrompt`
   and `resultPrompt` blob names, `ops` a list of objects whose `op` is one of the six amendment ops, `disposition`
   `amended`, and optionally `attribution` and `promptRefs` as lists of objects, `claimFiles` as content hashes by path,
-  `rationale` and `resolves` as strings.
+  `claimMaps` as line map names by path, `rationale` and `resolves` as strings. `claimMaps`, when present, names the
+  paths of `claimFiles` and no others; a proposal from before it existed has none and stays valid.
 - `decision`: `v` 1, `subject` holding `kind` (`proposal`, `verdict`, `conflict`, `question` or `policy`) and a non-empty
   `id`, `outcome` and `surface` from their closed lists, `principal` a name or an object, `at`, and optionally
   `durationMs` and `note`.

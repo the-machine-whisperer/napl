@@ -140,25 +140,29 @@ fn uncovered_hunks(
         finding
     }));
     let mut hunks: Vec<Value> = cut_to_diff(workspace, findings, diff)
-        .into_iter()
-        .map(|finding| {
-            let mut hunk = json!({"module": finding["module"], "path": finding["path"]});
-            for member in ["lines", "proposal"] {
-                if let Some(value) = finding.get(member) {
-                    hunk[member] = value.clone();
-                }
-            }
-            hunk
-        })
+        .iter()
+        .map(hunk_of)
         .collect();
     hunks.sort_by_key(hunk_order);
     Ok(hunks)
 }
 
+fn hunk_of(finding: &Value) -> Value {
+    let mut hunk = json!({"module": finding["module"], "path": finding["path"]});
+    for member in ["lines", "deleted", "proposal"] {
+        if let Some(value) = finding.get(member) {
+            hunk[member] = value.clone();
+        }
+    }
+    hunk
+}
+
 fn reaches(claim: &Value, hunk: &Value) -> bool {
     let line = |value: &Value, at: usize| value["lines"][at].as_u64();
+    let after_the_gap = u64::from(hunk.get("deleted").is_some());
     claim["path"] == hunk["path"]
-        && line(claim, 0).is_none_or(|first| line(hunk, 1).is_none_or(|last| first <= last))
+        && line(claim, 0)
+            .is_none_or(|first| line(hunk, 1).is_none_or(|last| first <= last + after_the_gap))
         && line(claim, 1).is_none_or(|last| line(hunk, 0).is_none_or(|first| first <= last))
 }
 
@@ -302,4 +306,31 @@ pub fn intent_diff(
         "policyChanged": policy_changed,
     });
     Ok((body, unchanged))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_deletion_keeps_its_count_and_is_reached_by_a_claim_on_either_side_of_the_gap() {
+        let change = reconcile::Change {
+            module: "m".to_string(),
+            path: "a.py".to_string(),
+            lines: (4, 4),
+            deleted: 2,
+            sentences: Vec::new(),
+            proposal: Some("p".to_string()),
+        };
+        let hunk = hunk_of(&change.to_json());
+        assert_eq!(
+            hunk,
+            json!({"module": "m", "path": "a.py", "lines": [4, 4], "deleted": 2, "proposal": "p"})
+        );
+        let claim = |lines: [u32; 2]| json!({"path": "a.py", "lines": lines});
+        assert!(reaches(&claim([5, 7]), &hunk) && reaches(&claim([1, 4]), &hunk));
+        assert!(!reaches(&claim([6, 7]), &hunk) && !reaches(&claim([1, 3]), &hunk));
+        let kept = hunk_of(&json!({"module": "m", "path": "a.py", "lines": [4, 4]}));
+        assert!(kept.get("deleted").is_none() && !reaches(&claim([5, 7]), &kept));
+    }
 }

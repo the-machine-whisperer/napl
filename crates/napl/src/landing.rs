@@ -468,6 +468,7 @@ pub fn anchor_claims(workspace: &Path, draft: &mut Value) {
     }
     let mut anchors = Map::new();
     let mut files = Map::new();
+    let mut maps = Map::new();
     for claim in draft["attribution"].as_array().into_iter().flatten() {
         let Some(path) = claim["path"].as_str() else {
             continue;
@@ -477,19 +478,21 @@ pub fn anchor_claims(workspace: &Path, draft: &mut Value) {
         };
         let hash = file_hash_hex(&bytes);
         let prints = LineMap::from_bytes(&bytes, Syntax::of_path(path)).prints;
-        anchors.insert(
-            path.to_string(),
-            json!({"fileHash": hash, "prints": prints}),
-        );
+        let anchor = json!({"fileHash": hash, "prints": prints});
         if claim["lines"].is_array() {
             files.insert(path.to_string(), json!(hash));
+            if let Some((name, _)) = proposals::claim_map(path, &anchor) {
+                maps.insert(path.to_string(), json!(name));
+            }
         }
+        anchors.insert(path.to_string(), anchor);
     }
     if !anchors.is_empty() {
         draft["anchors"] = Value::Object(anchors);
     }
     if !files.is_empty() {
         draft["claimFiles"] = Value::Object(files);
+        draft["claimMaps"] = Value::Object(maps);
     }
 }
 

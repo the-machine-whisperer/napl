@@ -342,3 +342,33 @@ fn a_prompt_that_does_not_parse_is_reported_and_the_commit_still_passes() {
     );
     assert_eq!(done.lines("code-unchecked").len(), 1, "{}", done.stderr);
 }
+
+#[test]
+fn the_gate_says_ten_lines_of_each_finding_name_and_counts_the_rest() {
+    let (_dir, ws) = repository("warn-capped");
+    for at in 0..13 {
+        write(
+            &ws.join(format!("app/new{at:02}.py")),
+            "def one():\n    pass\n",
+        );
+    }
+    for at in 0..12 {
+        write(&ws.join(format!("jobs/job{at:02}.sh")), "true\n");
+    }
+    git(&ws, &["add", "-A"]);
+
+    let done = gate(&ws);
+
+    assert_eq!(done.found("code-unexplained").len(), 13, "{}", done.stderr);
+    assert_eq!(
+        done.found("code-outside-covers").len(),
+        12,
+        "{}",
+        done.stderr
+    );
+    for (code, rest) in [("code-unexplained", 3), ("code-outside-covers", 2)] {
+        let said = done.lines(code);
+        assert_eq!(said.len(), 11, "{}", done.stderr);
+        assert!(said[10].contains(&format!(": {rest} more")), "{said:?}");
+    }
+}

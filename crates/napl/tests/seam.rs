@@ -423,19 +423,52 @@ fn a_malformed_claim_still_returns_the_proposal_to_proposed_and_names_it() {
     assert!(!ws.join(".napl/store/proposals").join(&id).exists());
 }
 
-#[test]
-fn a_shared_claim_approved_elsewhere_is_kept_only_on_the_bytes_it_was_read_from() {
-    let (scratch, ws) = anchored("claims-shared");
+fn elsewhere(ws: &Path, scratch: &Path, name: &str) -> PathBuf {
+    let copy = scratch.join(name);
+    copy_tree(ws, &copy);
+    copy
+}
+
+fn shared_to_teammates(label: &str, line_maps: bool) -> (Scratch, PathBuf, PathBuf) {
+    let (scratch, ws) = anchored(label);
     let id = proposed_claims(&ws);
+    if !line_maps {
+        let draft = local_area(&ws).join(format!("proposals/{id}.json"));
+        let mut held: Value = serde_json::from_str(&read(&draft)).unwrap();
+        assert!(held.as_object_mut().unwrap().remove("claimMaps").is_some());
+        write(&draft, &held.to_string());
+    }
     napl(&ws, &["proposal", "share", &id]);
-    let same = scratch.root.join("same");
-    let moved = scratch.root.join("moved");
-    copy_tree(&ws, &same);
-    copy_tree(&ws, &moved);
+    let same = elsewhere(&ws, &scratch.root, "same");
+    let moved = elsewhere(&ws, &scratch.root, "moved");
     write(
         &moved.join("app/refunds.py"),
         &format!("{SHIFT}{REFUNDS_PY}"),
     );
+    (scratch, same, moved)
+}
+
+fn landed_whole(ws: &Path) -> Vec<(Value, String)> {
+    let landed = approve(ws);
+    assert!(landed["landed"].is_string(), "{landed}");
+    assert!(landed.get("unclaimed").is_none(), "{landed}");
+    blamed(ws)
+}
+
+#[test]
+fn a_shared_claim_approved_elsewhere_follows_its_lines_by_its_line_map() {
+    let (_scratch, same, moved) = shared_to_teammates("claims-shared", true);
+
+    let claims = landed_whole(&moved);
+    for claim in shifted_claims() {
+        assert!(claims.contains(&claim), "{claim:?} in {claims:?}");
+    }
+    assert_eq!(landed_whole(&same).len(), 2);
+}
+
+#[test]
+fn a_shared_claim_with_no_line_map_is_kept_only_on_the_bytes_it_was_read_from() {
+    let (_scratch, same, moved) = shared_to_teammates("claims-shared-unmapped", false);
 
     let unfingerprinted = approve(&moved);
     assert!(unfingerprinted["landed"].is_string(), "{unfingerprinted}");
@@ -444,10 +477,7 @@ fn a_shared_claim_approved_elsewhere_is_kept_only_on_the_bytes_it_was_read_from(
         [json!([13, 14]), json!([9, 9])]
     );
     assert_eq!(blamed(&moved), []);
-    let landed = approve(&same);
-    assert!(landed["landed"].is_string(), "{landed}");
-    assert!(landed.get("unclaimed").is_none(), "{landed}");
-    assert_eq!(blamed(&same).len(), 2);
+    assert_eq!(landed_whole(&same).len(), 2);
 }
 
 fn dropped_lines(decided: &Value) -> Vec<Value> {

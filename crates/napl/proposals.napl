@@ -53,11 +53,19 @@ promptRefs, rationale, resolves}`, where `base` is the store head the
 draft was written on or null. The rationale is null when the policy's
 `excerpts` was `none` at drafting. A draft of an `anchored` module also
 records, for every claimed file, its content hash and the fingerprint of
-every line, which stay in the local draft, and the object carries a
-`claimFiles` member, the content hash of each file a claim names lines of,
-and no fingerprint. Every writer of the objects and ref files above holds
-the publication lock the napl module describes. The ref file
-`.napl/store/proposals/<id>` holds the proposal object's name on its first
+every line. The object carries `claimFiles`, the content hash of each file a
+claim names lines of, and `claimMaps`, which for exactly those paths names a
+`line-map` object of the kind a landing stores for a covered file, built from
+the drafted fingerprints. Sharing and approving write those line maps with the
+two prompts, so a fingerprint of every line of each such file, as it stood at
+drafting, enters the repository with the proposal. A proposal from before
+`claimMaps` existed has none and stays valid. A reader that has only the
+object rebuilds from each map what the local draft held, and follows a claim
+to the bytes it has as a landing does. A map that is missing, damaged or of
+other bytes than `claimFiles` names is not used, and the claim then counts only
+while the file hashes as `claimFiles` says. Every writer of the objects and
+ref files above holds the publication lock the napl module describes. The
+ref file `.napl/store/proposals/<id>` holds the proposal object's name on its first
 line and one approving `decision` object's name on each further line.
 Where a ref file exists it outranks the local draft, so a teammate or a
 CI run that has only the committed files reads the same state.
@@ -72,7 +80,10 @@ referenced by its id alone.
 `napl gc`, and the repack that follows every commit, keep every object a
 ref file, a provenance file, the policy record or a verdict or question
 record of the `verdicts` module names, and `napl fsck` reports one that
-is missing as `missing-object` from that file.
+is missing as `missing-object` from that file. They keep the line maps
+`claimMaps` names too, and the commit gate asks for them with the record, but
+`fsck` does not report a missing one, since its claim is still judged without
+it.
 
 ## States
 
@@ -143,9 +154,11 @@ Claims are written against the files as they stood at drafting, so a
 landing first moves each to the file as it stands: a file whose hash is
 unchanged keeps its lines, and a changed or renamed one is followed through
 the line fingerprints by the transport rule `reanchor` implements. A
-proposal with no local fingerprints, shared from another machine, keeps a
-claim on a whole file that is still there, and a claim on lines only where
-the file still hashes as `claimFiles` says.
+proposal shared from another machine is followed the same way, from the
+fingerprints its line maps hold. One with no fingerprints, from before
+`claimMaps` or with a map that cannot be used, keeps a claim on a whole file
+that is still there, and a claim on lines only where the file still hashes as
+`claimFiles` says.
 
 An approved sentence lands even when the code it claimed was rewritten. A
 claim whose lines were rewritten follows the newer proposals of its module,
@@ -155,7 +168,7 @@ and a newer claim counts when, moved to the file as it stands, it reaches
 the place in that run where the claimed lines stood. The claim takes the
 part of a counting claim that lies inside the run, when every counting claim
 gives the same part. Otherwise, and always for a file that is gone, for
-lines removed with nothing in their place and for a proposal with no local
+lines removed with nothing in their place and for a proposal with no
 fingerprints, the claim is dropped. A claim rewritten only in part keeps the
 rest: it takes the lines from the first that survives to the last, so what
 was rewritten between them stays inside it, and the drafted lines before and
@@ -252,9 +265,9 @@ expect: { state: superseded, reason: claims-gone, head_moved: false }
 :::
 
 ::: test
-name: a shared claim is kept elsewhere only on the bytes it was read from
-given: { shared: anchored_proposal, teammate_file: [unchanged, edited] }
-expect: { unchanged: claimed, edited: unclaimed }
+name: a shared claim follows its lines elsewhere and without its line map is kept only on the bytes it was read from
+given: { shared: [with_line_maps, without_line_maps], teammate_file: [unchanged, lines_inserted_above] }
+expect: { with_maps: claimed_on_both, without_maps: claimed_only_unchanged }
 :::
 
 ::: test

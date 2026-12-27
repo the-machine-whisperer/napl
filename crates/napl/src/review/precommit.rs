@@ -31,6 +31,7 @@ use crate::store_view::ObjectSource as _;
 use crate::workspace::{covered_files, covers_path, is_source_path, source_paths};
 
 const NAMED: usize = 20;
+const SAID_PER_NAME: usize = 10;
 const GAP: &str = "gate-bypassed";
 const STORE_UNUSABLE: &str = "store-unusable";
 const CODE_UNEXPLAINED: &str = "code-unexplained";
@@ -718,9 +719,18 @@ fn text_of<'a>(finding: &'a Value, member: &str) -> &'a str {
     finding[member].as_str().unwrap_or_default()
 }
 
+fn capped(name: &str, mut lines: Vec<String>) -> Vec<String> {
+    let rest = lines.len().saturating_sub(SAID_PER_NAME);
+    lines.truncate(SAID_PER_NAME);
+    if rest > 0 {
+        lines.push(format!("{name}: {rest} more, all of them in the JSON"));
+    }
+    lines
+}
+
 fn warning_lines(findings: &[Value]) -> Vec<String> {
     let mut unexplained: BTreeMap<&str, (BTreeSet<&str>, Vec<String>)> = BTreeMap::new();
-    let mut others = Vec::new();
+    let (mut outside, mut unshared, mut unchecked) = (Vec::new(), Vec::new(), Vec::new());
     for finding in findings {
         match finding["code"].as_str() {
             Some(CODE_UNEXPLAINED) => {
@@ -728,21 +738,21 @@ fn warning_lines(findings: &[Value]) -> Vec<String> {
                 entry.0.insert(text_of(finding, "module"));
                 entry.1.push(span(finding));
             }
-            Some(CODE_OUTSIDE) => others.push(format!(
+            Some(CODE_OUTSIDE) => outside.push(format!(
                 "{CODE_OUTSIDE}: {} is code no module covers; add it to the covers of a module",
                 text_of(finding, "path")
             )),
             Some(UNSHARED) => {
-                others.push(format!("{UNSHARED}: {}", text_of(finding, "detail")));
+                unshared.push(format!("{UNSHARED}: {}", text_of(finding, "detail")));
             }
-            Some(UNCHECKED) => others.push(format!(
+            Some(UNCHECKED) => unchecked.push(format!(
                 "{UNCHECKED}: the staged code was not checked: {}",
                 text_of(finding, "reason")
             )),
             _ => {}
         }
     }
-    unexplained
+    let unexplained = unexplained
         .into_iter()
         .map(|(path, (modules, spans))| {
             format!(
@@ -751,9 +761,17 @@ fn warning_lines(findings: &[Value]) -> Vec<String> {
                 modules.into_iter().collect::<Vec<&str>>().join(", ")
             )
         })
-        .chain(others)
-        .map(|line| plain(&format!("napl precommit: {line}")))
-        .collect()
+        .collect();
+    [
+        (CODE_UNEXPLAINED, unexplained),
+        (CODE_OUTSIDE, outside),
+        (UNSHARED, unshared),
+        (UNCHECKED, unchecked),
+    ]
+    .into_iter()
+    .flat_map(|(name, lines)| capped(name, lines))
+    .map(|line| plain(&format!("napl precommit: {line}")))
+    .collect()
 }
 
 enum Outcome {
