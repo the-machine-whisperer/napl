@@ -3,12 +3,13 @@ use std::path::Path;
 
 use crate::authoring::draft_receipt;
 use crate::commit::{commit, CommitReport};
-use crate::compile::base_output_files;
+use crate::compile::{base_output_files, head_states};
 use crate::disk;
-use crate::error::{error, error_payload, OutcomeCode, Result};
+use crate::error::{error, error_payload, error_with, CompilerError, OutcomeCode, Result};
 use crate::porcelain::committed_state;
-use crate::store_view::get_blob;
+use crate::store_view::{get_blob, ObjectSource};
 use crate::target::{builtin_target, placement_root, TargetDef};
+use crate::transaction::{owner_label, taken_json, taken_paths, target_flag, Taken};
 use crate::workspace::{discover_sources, write_file};
 
 /// Relocate a module's installed files to a new placement through the guarded
@@ -92,6 +93,12 @@ fn prepare(
 
     let old_root = derive_old_root(&files, &target)?;
     let relocated = relocate_files(&files, &old_root, dest)?;
+    let states = head_states(&store, store.head()?.as_deref())?;
+    let own = (target.name.clone(), module.to_string());
+    let taken = taken_paths(&store, &states, &own, relocated.keys())?;
+    if !taken.is_empty() {
+        return Err(destination_held(&own, dest, &taken));
+    }
 
     let scratch = crate::paths::encode_name(module);
     let staging = store.root.join("tmp").join(format!("mv-{scratch}"));
@@ -135,6 +142,46 @@ fn prepare(
         attribution_path,
         no_verify,
     })
+}
+
+/// The refusal for a destination where another module holds a file this one
+/// would write. The way on keeps that file under another name, because a move
+/// writes its own bytes at the old one.
+fn destination_held(own: &(String, String), dest: &str, taken: &[Taken]) -> CompilerError {
+    let (target, module) = own;
+    let listed: Vec<String> = taken
+        .iter()
+        .map(|one| {
+            let owners: Vec<String> = one
+                .owners
+                .iter()
+                .map(|owner| owner_label(owner, target))
+                .collect();
+            format!("{:?} is held by {}", one.path, owners.join(" and "))
+        })
+        .collect();
+    let renames: Vec<String> = taken
+        .iter()
+        .flat_map(|one| {
+            one.owners.iter().map(|(owner_target, owner)| {
+                format!(
+                    "move {path} to a new name, run `napl add {path} <new name> --module {owner}{}` and `napl commit`",
+                    target_flag(owner_target),
+                    path = one.path,
+                )
+            })
+        })
+        .collect();
+    error_with(
+        OutcomeCode::InvalidCandidate,
+        format!(
+            "module {module:?} may not move to {dest:?}, where it would write a file another recorded module holds, since a file has one owner: {}. Nothing moved. To keep those bytes, {}, then run `napl mv {module} {dest}{}` again. Where `add` lists claims on the old name, answer them with --attribution, or pass --no-verify, which records that module with no claims",
+            listed.join("; "),
+            renames.join(", then "),
+            target_flag(target),
+        ),
+        taken_json(own, taken),
+    )
 }
 
 /// The placement root a module's committed output currently occupies, read off

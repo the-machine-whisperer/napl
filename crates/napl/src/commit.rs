@@ -24,8 +24,8 @@ use crate::source::SourceModule;
 use crate::store_view::{get_blob, ObjectSource};
 use crate::target::{builtin_target, placement_root, TargetDef};
 use crate::transaction::{
-    accept, check_candidate_shape, derive_commit, intervening_write_set, success_payload,
-    BuiltAttribution, DerivedCommit, PendingObject,
+    accept, check_candidate_shape, check_one_owner, derive_commit, intervening_write_set,
+    success_payload, BuiltAttribution, DerivedCommit, PendingObject,
 };
 use napl_store::store_txn_core::CommitMarker;
 use serde_json::Value;
@@ -155,6 +155,14 @@ fn run(
     check_candidate_shape(&target, &root, &candidate)?;
 
     crate::transaction::verify_receipt(&store, &sources, &receipt, &candidate)?;
+    let found = head_states(&store, store.head()?.as_deref())?;
+    check_one_owner(
+        &store,
+        &found,
+        &target.name,
+        &receipt.module,
+        candidate.manifest.keys(),
+    )?;
 
     let built = build_attribution(
         &sources,
@@ -290,6 +298,13 @@ fn locked_install(
         head.as_deref(),
     )?;
     let states = head_states(store, head.as_deref())?;
+    check_one_owner(
+        store,
+        &states,
+        &target.name,
+        &receipt.module,
+        candidate.manifest.keys(),
+    )?;
     let head_state_key = state_of(store, &states, target, &receipt.module)?.1;
     let arriving = Arriving {
         input_key: receipt.input_key.clone(),

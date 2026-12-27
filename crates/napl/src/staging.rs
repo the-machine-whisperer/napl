@@ -29,6 +29,7 @@ use crate::attribution::{self, Attribution};
 use crate::authoring::draft_receipt_for;
 use crate::candidate::{default_limits, ingest, Candidate, EntryKind, ScannedEntry};
 use crate::commit::{commit_with_mode, AttributionMode, CommitReport};
+use crate::compile::head_states;
 use crate::disk::{self, Store};
 use crate::error::{error, error_payload, OutcomeCode, Result};
 use crate::kinds::ModuleKind;
@@ -36,10 +37,10 @@ use crate::objects::{read_module_state, snapshot_states};
 use crate::source::SourceModule;
 use crate::store_view::{flatten_tree, get_blob, has_object, ObjectSource};
 use crate::target::{
-    builtin_target, is_manifest_path, is_owned_path, owned_globs, placement_root,
+    builtin_target, entry_file_paths, is_manifest_path, is_owned_path, owned_globs, placement_root,
     projection_owned_paths, TargetDef,
 };
-use crate::transaction::check_candidate_shape;
+use crate::transaction::{check_candidate_shape, check_one_owner, held_by_others};
 use crate::transport::{
     refusal_detail, refusal_payload, transport_attribution, TransportInputs, TransportOutcome,
 };
@@ -113,6 +114,13 @@ pub fn add(
     let entries = scan_source(workspace, &store, &target, module, &sources, source)?;
     let candidate = ingest(&entries, default_limits())?;
     check_candidate_shape(&target, &root, &candidate)?;
+    check_one_owner(
+        &store,
+        &head_states(&store, store.head()?.as_deref())?,
+        target_name,
+        module,
+        candidate.manifest.keys(),
+    )?;
     if let Err(err) = crate::surface::parse_gate(&target, &root, &candidate.files) {
         let mut data = match err.data {
             Some(Value::Object(map)) => map,
@@ -387,12 +395,6 @@ pub fn add_working_tree_paths(
             && crate::porcelain::committed_state(&store, target_name, &module)?.is_none();
         let source = if never_recorded {
             for path in &paths {
-                if let Some(other) = ownership.get(path) {
-                    return Err(error(
-                        OutcomeCode::InvalidCandidate,
-                        format!("{path:?} is owned by module {other:?}, and a new module takes only files no module owns"),
-                    ));
-                }
                 if let Some(refusal) = covered_path(workspace, &sources, path)? {
                     return Err(refusal);
                 }
@@ -1081,9 +1083,12 @@ fn nothing_stageable(
     ))
 }
 
-/// Working-tree files under a module's owned globs that no module has committed
-/// and no other module's globs also match, which this module owns by
+/// Working-tree files under a module's owned globs that no module of any target
+/// holds and no other module's globs also match, which this module owns by
 /// elimination, and, for a module never recorded, the unowned files named for it.
+/// Hidden and ignored files, manifests, entry files and the code an anchored
+/// module covers are never taken. A source directory reached through a link is
+/// walked too, where no ignore rule can be read for what lies behind it.
 pub fn unclaimed_working_paths(
     workspace: &Path,
     store: &Store,
@@ -1097,29 +1102,32 @@ pub fn unclaimed_working_paths(
     };
     let root = placement_root(source);
     let src_dir = crate::paths::join_root(&root, &target.source_dir);
-    let dir = workspace.join(&src_dir);
-    if !dir.is_dir() {
-        return Ok(Vec::new());
-    }
+    let states = head_states(store, store.head()?.as_deref())?;
+    let held = held_by_others(store, &states, &(target.name.clone(), module.to_string()))?;
+    let mut covered: BTreeSet<String> = BTreeSet::new();
+    hold_covered(workspace, sources, &mut covered)?;
+    let entry_files = entry_file_paths(&root);
+    let linked = Path::new(&src_dir)
+        .ancestors()
+        .any(|dir| !dir.as_os_str().is_empty() && workspace.join(dir).is_symlink());
     let mut out: Vec<String> = Vec::new();
-    for entry in scan_candidate(&dir)? {
-        if entry.kind != EntryKind::File {
-            continue;
-        }
-        let path = crate::paths::join_root(&src_dir, &entry.path);
-        if !is_owned_path(target, &root, &path) {
-            continue;
-        }
-        if sole_glob_owner(target, sources, &path, &ownership).as_deref() == Some(module) {
-            out.push(path);
-        }
-    }
+    files_below(workspace, &src_dir, &mut out)?;
+    out.retain(|path| {
+        is_owned_path(target, &root, path)
+            && !is_manifest_path(target, path)
+            && !entry_files.contains(path)
+            && !held.contains_key(path)
+            && !covered.contains(path)
+            && sole_glob_owner(target, sources, path, &ownership).as_deref() == Some(module)
+            && (linked || is_source(workspace, &src_dir, path))
+    });
+    out.sort();
     if crate::porcelain::committed_state(store, &target.name, module)?.is_none() {
         let file = format!("{src_dir}/{module}.{}", target.source_extension);
         let below = format!("{src_dir}/{module}/");
-        let held = recorded_or_covered(workspace, store, sources)?;
+        let recorded = recorded_or_covered(workspace, store, sources)?;
         out.extend(
-            unowned_in_crate(workspace, target, &root, &held)?
+            unowned_in_crate(workspace, target, &root, &recorded)?
                 .into_iter()
                 .filter(|path| *path == file || path.starts_with(&below)),
         );
@@ -1127,6 +1135,12 @@ pub fn unclaimed_working_paths(
         out.dedup();
     }
     Ok(out)
+}
+
+/// Whether a file under a source directory is anybody's source: hidden and
+/// ignored files, links and nested workspaces are not.
+fn is_source(workspace: &Path, source_dir: &str, path: &str) -> bool {
+    covers_path(workspace, &[format!("{source_dir}/**")], path)
 }
 
 /// The source files of the crates that hold recorded modules which no module
@@ -1249,13 +1263,12 @@ fn unowned_in_crate(
     files_below(workspace, &src_dir, &mut found)?;
     let entry_files = projection_owned_paths(target, root);
     let main = format!("{src_dir}/main.{}", target.source_extension);
-    let globs = [format!("{src_dir}/**")];
     found.retain(|path| {
         !held.contains(path)
             && !entry_files.contains(path)
             && *path != main
             && !is_manifest_path(target, path)
-            && covers_path(workspace, &globs, path)
+            && is_source(workspace, &src_dir, path)
     });
     found.sort();
     Ok(found)

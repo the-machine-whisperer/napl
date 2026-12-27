@@ -124,6 +124,28 @@ pub fn projection_owned_paths(target: &TargetDef, root: &str) -> Vec<String> {
     }
 }
 
+/// Every target's entry files of a crate: no module of any target takes one from
+/// the working tree by elimination.
+pub(crate) fn entry_file_paths(root: &str) -> Vec<String> {
+    builtin_target_names()
+        .iter()
+        .filter_map(|name| builtin_target(name).ok())
+        .flat_map(|target| projection_owned_paths(&target, root))
+        .collect()
+}
+
+/// The crate root a source path sits under, empty for the workspace root.
+pub(crate) fn crate_root_of(path: &str, source_dir: &str) -> Option<String> {
+    if path
+        .strip_prefix(source_dir)
+        .is_some_and(|rest| rest.starts_with('/'))
+    {
+        return Some(String::new());
+    }
+    path.split_once(&format!("/{source_dir}/"))
+        .map(|(root, _)| root.to_string())
+}
+
 /// The stem a source file contributes to the crate root module list: its first
 /// path segment under `src/`, with a `.rs` file suffix removed. A nested file
 /// such as `store_blocks/mod.rs` contributes its top segment `store_blocks`.
@@ -275,6 +297,8 @@ struct Entry {
     mods: Vec<Declared>,
     registry: Option<Registry>,
     first_item: Option<usize>,
+    /// The modules a macro call at the top level declares, as `cfg_if!` does.
+    in_macros: BTreeSet<String>,
     /// The modules declared by a line of a file that does not parse whole,
     /// where an item may be lost inside the part that does not.
     also_declared: BTreeSet<String>,
@@ -325,6 +349,8 @@ fn read_entry(text: &str) -> Result<Entry> {
                     entry
                         .mods
                         .extend(declared(text, node, &attached, hand_placed));
+                } else if matches!(kind, "macro_invocation" | "expression_statement") {
+                    entry.in_macros.extend(declared_in_macro(text, node));
                 } else if kind == "function_item" && field(text, node, "name") == Some("registry") {
                     entry.registry = Some(Registry {
                         item: node.byte_range(),
@@ -359,6 +385,41 @@ fn declared(
         item: node.byte_range(),
         attached: attached.to_vec(),
     })
+}
+
+/// Every `mod name` a macro call holds among its tokens, outside comments,
+/// strings and the body of an inline module.
+fn declared_in_macro(text: &str, node: Node) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    let mut waiting = vec![node];
+    while let Some(next) = waiting.pop() {
+        let mut cursor = next.walk();
+        let tokens: Vec<Node> = next
+            .children(&mut cursor)
+            .filter(|child| !matches!(child.kind(), "line_comment" | "block_comment"))
+            .collect();
+        let mut bodies: Vec<usize> = Vec::new();
+        for window in tokens.windows(3) {
+            let [keyword, name, end] = window else {
+                continue;
+            };
+            let closes = &text[end.byte_range()];
+            if next.kind() == "token_tree"
+                && &text[keyword.byte_range()] == "mod"
+                && name.kind() == "identifier"
+                && (closes == ";" || closes.starts_with('{'))
+            {
+                out.insert(text[name.byte_range()].trim_start_matches("r#").to_string());
+                bodies.push(end.id());
+            }
+        }
+        waiting.extend(
+            tokens
+                .into_iter()
+                .filter(|token| !bodies.contains(&token.id())),
+        );
+    }
+    out
 }
 
 fn declaring_line(line: &str) -> Option<String> {
@@ -420,9 +481,16 @@ fn rewrite_entry(
         }
     }
 
+    for name in &entry.in_macros {
+        if has_source(name)? {
+            live.insert(name);
+        }
+    }
+
     let mut added: BTreeMap<usize, String> = BTreeMap::new();
     for stem in stems {
         if entry.also_declared.contains(stem)
+            || entry.in_macros.contains(stem)
             || entry.mods.iter().any(|module| &module.name == stem)
         {
             continue;
