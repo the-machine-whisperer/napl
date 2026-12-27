@@ -15,8 +15,12 @@ pub fn writable(target: &Path) -> io::Result<()> {
         match fs::metadata(at) {
             Ok(found) => break found,
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                if fs::symlink_metadata(at).is_ok() {
-                    return Err(named(at, io::Error::other("is a link to nothing")));
+                match fs::symlink_metadata(at) {
+                    Ok(entry) if entry.is_symlink() => {
+                        return Err(named(at, io::Error::other("is a link to nothing")));
+                    }
+                    Ok(_) => continue,
+                    Err(_) => {}
                 }
                 at = at
                     .parent()
