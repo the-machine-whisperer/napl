@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, Write};
 use std::path::Path;
 
@@ -11,7 +11,8 @@ use super::decisions::{
 use super::policy::{failure_json, load_policy_file, policy_read, POLICY_FILE};
 use super::presence::{probe, refusal};
 use super::surfaces::{
-    approve_proposal, change_lines, clipped, fingerprint, reject_proposal, waits, MAX_SHOWN_CHARS,
+    approve_proposal, change_lines, claim_lines, claims_of, clipped, fingerprint, reject_proposal,
+    waits, Claim, Claims, MAX_SHOWN_CHARS,
 };
 use super::{emit, refusal_body, REFUSED_EXIT};
 use crate::amend::{amend, AmendInput};
@@ -47,13 +48,119 @@ enum Answer {
     Ended,
 }
 
-struct Listed {
+struct Claiming {
+    module: String,
+    claims: Claims,
+    told: Vec<String>,
+}
+
+struct Member {
     id: String,
     face: Vec<String>,
+    claiming: Option<Claiming>,
     shown: String,
     moved: bool,
     refused: bool,
     entry: Option<Value>,
+}
+
+/// One numbered entry of a page: a proposal, or the claims-only proposals of one
+/// module that are answered together.
+struct Listed {
+    members: Vec<Member>,
+}
+
+impl Listed {
+    fn face(&self) -> Vec<String> {
+        match self.members.as_slice() {
+            [one] => one.face.clone(),
+            members => {
+                let claiming: Vec<&Claiming> = members
+                    .iter()
+                    .filter_map(|one| one.claiming.as_ref())
+                    .collect();
+                grouped(&claiming)
+            }
+        }
+    }
+
+    fn ids(&self) -> Vec<String> {
+        self.members.iter().map(|one| one.id.clone()).collect()
+    }
+
+    fn is_open(&self) -> bool {
+        self.members.iter().any(|one| one.entry.is_none())
+    }
+
+    fn takes(&self, member: &Member) -> bool {
+        let Some(new) = &member.claiming else {
+            return false;
+        };
+        let Some(mut claiming) = self
+            .members
+            .iter()
+            .map(|one| one.claiming.as_ref())
+            .collect::<Option<Vec<&Claiming>>>()
+        else {
+            return false;
+        };
+        if claiming.iter().any(|one| one.module != new.module) {
+            return false;
+        }
+        claiming.push(new);
+        size(&grouped(&claiming)) <= MAX_SHOWN_CHARS
+    }
+}
+
+fn size(lines: &[String]) -> usize {
+    lines.iter().map(|line| line.chars().count() + 1).sum()
+}
+
+fn merged<'a>(members: &[&'a Claiming]) -> Vec<&'a Claim> {
+    let mut sentences: Vec<&str> = Vec::new();
+    let mut ranges = BTreeMap::new();
+    for claim in members.iter().flat_map(|one| &one.claims.claims) {
+        let quoted = sentences
+            .iter()
+            .position(|sentence| *sentence == claim.sentence)
+            .unwrap_or_else(|| {
+                sentences.push(&claim.sentence);
+                sentences.len() - 1
+            });
+        ranges.insert((quoted, &claim.path, claim.lines, &claim.code), claim);
+    }
+    ranges.into_values().collect()
+}
+
+fn grouped(members: &[&Claiming]) -> Vec<String> {
+    let module = members.first().map_or("", |one| one.module.as_str());
+    let mut lines = vec![format!(
+        "{} proposals claim code for {}: the requirement text does not change",
+        members.len(),
+        plain(module)
+    )];
+    lines.extend(
+        claim_lines(merged(members))
+            .into_iter()
+            .chain(members.iter().flat_map(|one| one.told.iter().cloned()))
+            .map(|line| format!("    {line}")),
+    );
+    lines
+}
+
+/// Claims-only proposals of one module share an entry while it stays short
+/// enough to be shown whole; everything else has an entry of its own.
+fn bundled(members: Vec<Member>) -> Vec<Listed> {
+    let mut entries: Vec<Listed> = Vec::new();
+    for member in members {
+        match entries.iter().position(|entry| entry.takes(&member)) {
+            Some(at) => entries[at].members.push(member),
+            None => entries.push(Listed {
+                members: vec![member],
+            }),
+        }
+    }
+    entries
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -143,7 +250,42 @@ fn outcome_said(entry: &Value) -> String {
     }
 }
 
-fn facts(workspace: &Path, proposal: &Proposal, clip: bool) -> (Vec<String>, bool) {
+fn outcomes_said(number: usize, alone: bool, decided: &[(String, String)]) -> Vec<String> {
+    if alone {
+        return decided
+            .iter()
+            .map(|(_, said)| format!("{number}: {said}"))
+            .collect();
+    }
+    let mut outcomes: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (id, said) in decided {
+        match outcomes
+            .iter_mut()
+            .find(|(known, _)| *known == said.as_str())
+        {
+            Some((_, ids)) => ids.push(id),
+            None => outcomes.push((said, vec![id])),
+        }
+    }
+    match outcomes.as_slice() {
+        [(said, ids)] => vec![format!("{number}: {said} ({})", counted(ids.len()))],
+        _ => outcomes
+            .iter()
+            .map(|(said, ids)| format!("{number}: {said}: {}", ids.join(" ")))
+            .collect(),
+    }
+}
+
+fn counted(proposals: usize) -> String {
+    let noun = if proposals == 1 {
+        "proposal"
+    } else {
+        "proposals"
+    };
+    format!("{proposals} {noun}")
+}
+
+fn told(workspace: &Path, proposal: &Proposal, clip: bool) -> Vec<String> {
     let mut lines = vec![format!("why: {}", plain(&proposal.summary()))];
     for event in proposals::linked_prompts(workspace, proposal) {
         let prompt = if clip {
@@ -157,12 +299,21 @@ fn facts(workspace: &Path, proposal: &Proposal, clip: bool) -> (Vec<String>, boo
             plain(&event.harness)
         ));
     }
-    if let Some(reason) = &proposal.reason {
-        lines.push(format!(
-            "note: {}; what follows is what would land now",
+    lines
+}
+
+fn noted(proposal: &Proposal, what_would_land: &str) -> Option<String> {
+    proposal.reason.as_deref().map(|reason| {
+        format!(
+            "note: {}; {what_would_land} is what would land now",
             plain(reason)
-        ));
-    }
+        )
+    })
+}
+
+fn facts(workspace: &Path, proposal: &Proposal, clip: bool) -> (Vec<String>, bool) {
+    let mut lines = told(workspace, proposal, clip);
+    lines.extend(noted(proposal, "what follows"));
     for overlap in proposal.overlaps() {
         lines.push(format!("conflict on: {}", plain(&overlap.base)));
         let side = |text: &Option<String>| text.as_deref().map_or("(removed)".to_string(), plain);
@@ -194,8 +345,28 @@ fn face(workspace: &Path, proposal: &Proposal) -> (Vec<String>, bool) {
     let (facts, whole) = facts(workspace, proposal, true);
     let mut lines = vec![titled(proposal)];
     lines.extend(facts.iter().map(|line| format!("    {line}")));
-    let chars: usize = lines.iter().map(|line| line.chars().count() + 1).sum();
-    (lines, whole && chars <= MAX_SHOWN_CHARS)
+    let whole = whole && size(&lines) <= MAX_SHOWN_CHARS;
+    (lines, whole)
+}
+
+fn claiming(workspace: &Path, proposal: &Proposal) -> Option<Claiming> {
+    if !claims_only(proposal) {
+        return None;
+    }
+    let claims = claims_of(workspace, proposal).ok()?;
+    let mut lines = vec![format!("proposal {}", proposal.id)];
+    lines.extend(
+        told(workspace, proposal, true)
+            .into_iter()
+            .chain(noted(proposal, "what is shown above"))
+            .chain(claims.dropped())
+            .map(|line| format!("  {line}")),
+    );
+    Some(Claiming {
+        module: proposal.module.clone(),
+        claims,
+        told: lines,
+    })
 }
 
 fn answered(workspace: &Path) -> Result<BTreeMap<String, (String, Option<String>)>> {
@@ -312,6 +483,7 @@ struct Desk<'a> {
     principal: &'a str,
     input: &'a mut dyn BufRead,
     screen: &'a mut dyn Write,
+    ended: bool,
 }
 
 pub fn pending_items(workspace: &Path, principal: &str) -> Result<Vec<Item>> {
@@ -392,7 +564,10 @@ impl Desk<'_> {
         let mut answer = String::new();
         match self.input.read_line(&mut answer) {
             Ok(read) if read > 0 => Some(answer.trim_end_matches(['\r', '\n']).to_string()),
-            _ => None,
+            _ => {
+                self.ended = true;
+                None
+            }
         }
     }
 
@@ -429,15 +604,22 @@ impl Desk<'_> {
         }
     }
 
-    fn listing(&self, id: &str) -> Result<Option<Listed>> {
+    fn waiting(&self, id: &str) -> Option<Proposal> {
+        proposals::find(self.workspace, id).ok().filter(|proposal| {
+            proposal.state == PROPOSED && waits_for(self.workspace, proposal, self.principal)
+        })
+    }
+
+    fn listing(&self, id: &str) -> Result<Option<Member>> {
         let proposal = proposals::find(self.workspace, id)?;
         if proposal.state != PROPOSED || !waits_for(self.workspace, &proposal, self.principal) {
             return Ok(None);
         }
         let (face, whole) = face(self.workspace, &proposal);
-        Ok(whole.then(|| Listed {
+        Ok(whole.then(|| Member {
             id: id.to_string(),
             face,
+            claiming: claiming(self.workspace, &proposal),
             shown: fingerprint(self.workspace, &proposal),
             moved: false,
             refused: false,
@@ -445,36 +627,40 @@ impl Desk<'_> {
         }))
     }
 
-    fn still(&self, item: &Listed) -> Option<Proposal> {
-        proposals::find(self.workspace, &item.id)
-            .ok()
-            .filter(|proposal| {
-                proposal.state == PROPOSED
-                    && waits_for(self.workspace, proposal, self.principal)
-                    && face(self.workspace, proposal).0 == item.face
-            })
+    fn still(&self, member: &Member) -> Option<Proposal> {
+        self.waiting(&member.id)
+            .filter(|proposal| face(self.workspace, proposal).0 == member.face)
     }
 
     fn mark_moved(&self, items: &mut [Listed]) {
-        for item in items.iter_mut().filter(|item| item.entry.is_none()) {
-            item.moved |= proposals::find(self.workspace, &item.id)
-                .map_or(true, |now| fingerprint(self.workspace, &now) != item.shown);
+        for member in items
+            .iter_mut()
+            .flat_map(|item| &mut item.members)
+            .filter(|member| member.entry.is_none())
+        {
+            member.moved |= proposals::find(self.workspace, &member.id).map_or(true, |now| {
+                fingerprint(self.workspace, &now) != member.shown
+            });
         }
     }
 
     fn keep_own_moves(&self, items: &mut [Listed]) {
-        for item in items
+        for member in items
             .iter_mut()
-            .filter(|item| item.entry.is_none() && !item.moved)
+            .flat_map(|item| &mut item.members)
+            .filter(|member| member.entry.is_none() && !member.moved)
         {
-            match self.still(item) {
-                Some(now) => item.shown = fingerprint(self.workspace, &now),
-                None => item.moved = true,
+            match self.still(member) {
+                Some(now) => member.shown = fingerprint(self.workspace, &now),
+                None => member.moved = true,
             }
         }
     }
 
-    fn group(
+    /// Every member of an entry is compared with what was shown before any of
+    /// them is decided, so members that claim the same lines do not count as
+    /// changes to each other.
+    fn apply(
         &mut self,
         items: &mut [Listed],
         chosen: &BTreeMap<usize, bool>,
@@ -482,25 +668,59 @@ impl Desk<'_> {
     ) -> Result<()> {
         for (&at, &approve) in chosen {
             let number = at + 1;
-            let still = Some(&items[at])
-                .filter(|item| !item.moved)
-                .and_then(|item| self.still(item));
-            let Some(proposal) = still else {
-                items[at].moved = true;
-                items[at].refused = true;
-                self.say(&format!(
-                    "{number}: not decided, the proposal or its module changed since the page was printed; open {number} to see it as it is now"
-                ));
-                continue;
-            };
-            let duration = Some(clock::now_millis().saturating_sub(shown_at));
-            let entry = if approve {
-                approve_proposal(self.workspace, self.principal, proposal, "tty", duration)?
-            } else {
-                reject_proposal(self.workspace, self.principal, &proposal, "tty", duration)?
-            };
-            self.say(&format!("{number}: {}", outcome_said(&entry)));
-            items[at].entry = Some(entry);
+            let alone = items[at].members.len() == 1;
+            let unchanged: Vec<bool> = items[at]
+                .members
+                .iter()
+                .map(|member| {
+                    member.entry.is_none() && !member.moved && self.still(member).is_some()
+                })
+                .collect();
+            let mut decided: Vec<(String, String)> = Vec::new();
+            for (member, unchanged) in items[at]
+                .members
+                .iter_mut()
+                .zip(unchanged)
+                .filter(|(member, _)| member.entry.is_none())
+            {
+                let Some(proposal) = self.waiting(&member.id).filter(|_| unchanged) else {
+                    member.moved = true;
+                    member.refused = true;
+                    let named = if alone {
+                        String::new()
+                    } else {
+                        format!("{} ", member.id)
+                    };
+                    self.say(&format!(
+                        "{number}: {named}not decided, the proposal or its module changed since the page was printed; open {number} to see it as it is now"
+                    ));
+                    continue;
+                };
+                let duration = Some(clock::now_millis().saturating_sub(shown_at));
+                let entry = if approve {
+                    approve_proposal(self.workspace, self.principal, proposal, "tty", duration)?
+                } else {
+                    reject_proposal(self.workspace, self.principal, &proposal, "tty", duration)?
+                };
+                decided.push((member.id.clone(), outcome_said(&entry)));
+                member.entry = Some(entry);
+            }
+            self.print(&outcomes_said(number, alone, &decided));
+        }
+        Ok(())
+    }
+
+    fn open(&mut self, heading: &str, item: &mut Listed) -> Result<()> {
+        self.ended = false;
+        for member in item
+            .members
+            .iter_mut()
+            .filter(|member| member.entry.is_none())
+        {
+            member.entry = self.proposal(heading, &member.id)?;
+            if self.ended {
+                break;
+            }
         }
         Ok(())
     }
@@ -508,16 +728,15 @@ impl Desk<'_> {
     fn page(&mut self, heading: &str, items: &mut [Listed], after: &[String]) -> Result<()> {
         self.say(heading);
         for (at, item) in items.iter().enumerate() {
+            let face = item.face();
             self.say("");
-            self.say(&format!("[{}] {}", at + 1, item.face[0]));
-            self.print(&item.face[1..]);
+            self.say(&format!("[{}] {}", at + 1, face[0]));
+            self.print(&face[1..]);
         }
         self.print(after);
         let shown_at = clock::now_millis();
         loop {
-            let open: Vec<usize> = (0..items.len())
-                .filter(|at| items[*at].entry.is_none())
-                .collect();
+            let open: Vec<usize> = (0..items.len()).filter(|at| items[*at].is_open()).collect();
             if open.is_empty() {
                 return Ok(());
             }
@@ -534,9 +753,9 @@ impl Desk<'_> {
                 ),
                 Pick::Open(at) => {
                     let heading = format!("{}/{}", at + 1, items.len());
-                    items[at].entry = self.proposal(&heading, &items[at].id)?;
+                    self.open(&heading, &mut items[at])?;
                 }
-                Pick::Decide(chosen) => self.group(items, &chosen, shown_at)?,
+                Pick::Decide(chosen) => self.apply(items, &chosen, shown_at)?,
             }
             self.keep_own_moves(items);
         }
@@ -783,6 +1002,7 @@ pub fn conduct(
         principal,
         input,
         screen,
+        ended: false,
     };
     if let Some(detail) = unread {
         desk.say(&format!(
@@ -793,45 +1013,66 @@ pub fn conduct(
     desk.print(&elsewhere(workspace));
     let mut after = unexplained(workspace);
     let mut pageable = Vec::new();
+    let mut members = Vec::new();
     for item in &items {
         if let Item::Proposal(id) = item {
-            if desk.listing(id)?.is_some() {
+            if let Some(member) = desk.listing(id)? {
                 pageable.push((item, id.as_str()));
+                members.push(member);
             }
         }
     }
     if pageable.len() < 2 {
         pageable.clear();
+        members.clear();
     }
     let mut alone: Vec<&Item> = items
         .iter()
         .filter(|item| !pageable.iter().any(|(paged, _)| paged == item))
         .collect();
-    let proposals_alone = alone
-        .iter()
-        .filter(|item| matches!(item, Item::Proposal(_)))
-        .count();
-    let pages = pageable.len().div_ceil(PAGE_ITEMS);
+    let mut queue: VecDeque<Vec<String>> = bundled(members).iter().map(Listed::ids).collect();
+    let mut pages_shown = 0;
     let mut decided: Vec<Value> = Vec::new();
     let mut skipped: Vec<Value> = Vec::new();
-    for (index, ids) in pageable.chunks(PAGE_ITEMS).enumerate() {
-        let mut page = Vec::new();
-        for (item, id) in ids {
-            match desk.listing(id)? {
-                Some(listed) => page.push(listed),
-                None => {
-                    let others = alone
-                        .iter()
-                        .position(|one| !matches!(one, Item::Proposal(_)));
-                    alone.insert(others.unwrap_or(alone.len()), *item);
+    while !queue.is_empty() {
+        let mut page: Vec<Listed> = Vec::new();
+        while page.len() < PAGE_ITEMS {
+            let Some(ids) = queue.pop_front() else {
+                break;
+            };
+            let mut read = Vec::new();
+            for id in &ids {
+                match desk.listing(id)? {
+                    Some(member) => read.push(member),
+                    None => {
+                        let others = alone
+                            .iter()
+                            .position(|one| !matches!(one, Item::Proposal(_)))
+                            .unwrap_or(alone.len());
+                        if let Some((item, _)) = pageable.iter().find(|(_, paged)| paged == id) {
+                            alone.insert(others, item);
+                        }
+                    }
                 }
             }
+            let mut entries = bundled(read);
+            let over = entries.split_off(entries.len().min(PAGE_ITEMS - page.len()));
+            for entry in over.iter().rev() {
+                queue.push_front(entry.ids());
+            }
+            page.append(&mut entries);
         }
         if page.is_empty() {
             continue;
         }
+        pages_shown += 1;
+        let pages = pages_shown + queue.len().div_ceil(PAGE_ITEMS);
         let mut trailer = Vec::new();
-        if index + 1 == pages {
+        if queue.is_empty() {
+            let proposals_alone = alone
+                .iter()
+                .filter(|item| matches!(item, Item::Proposal(_)))
+                .count();
             if proposals_alone > 0 {
                 trailer.extend([
                     String::new(),
@@ -840,19 +1081,15 @@ pub fn conduct(
             }
             trailer.append(&mut after);
         }
-        let noun = if page.len() == 1 {
-            "proposal"
-        } else {
-            "proposals"
-        };
-        let heading = format!("page {}/{pages}: {} {noun}", index + 1, page.len());
+        let shown = page.iter().map(|item| item.members.len()).sum();
+        let heading = format!("page {pages_shown}/{pages}: {}", counted(shown));
         desk.page(&heading, &mut page, &trailer)?;
-        for item in page {
-            match item.entry {
+        for member in page.into_iter().flat_map(|item| item.members) {
+            match member.entry {
                 Some(entry) => decided.push(entry),
                 None => {
-                    let mut name = json!({"kind": "proposal", "id": item.id});
-                    if item.refused {
+                    let mut name = json!({"kind": "proposal", "id": member.id});
+                    if member.refused {
                         name["reason"] = json!("changed-since-shown");
                     }
                     skipped.push(name);
@@ -861,11 +1098,11 @@ pub fn conduct(
         }
     }
     for (index, item) in alone.iter().enumerate() {
-        let heading = format!("{}/{}", pageable.len() + index + 1, items.len());
+        let heading = format!("{}/{}", items.len() - alone.len() + index + 1, items.len());
         if !matches!(item, Item::Proposal(_)) {
             desk.print(&std::mem::take(&mut after));
         }
-        if pages > 0 {
+        if pages_shown > 0 {
             desk.say("");
         }
         let (entry, name) = match item {
