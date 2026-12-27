@@ -127,6 +127,7 @@ pub fn definition() -> Value {
                         "sentence": {"type": "string"},
                         "path": {"type": "string"},
                         "lines": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+                        "deleted": {"type": "integer", "minimum": 1},
                     },
                 }},
                 "verdicts": {"type": "array", "items": verdict_schema()},

@@ -67,8 +67,9 @@ fn sentence_message(finding: &Value, module: &str) -> String {
             "orphan sentence: no covered code of module {module} answers {}",
             sentence.unwrap_or("this sentence")
         ),
-        "uncovered-change" => format!(
-            "uncovered change: these lines changed and no claim landed on module {module} explains them"
+        "uncovered-change" => finding["deleted"].as_u64().map_or_else(
+            || format!("uncovered change: these lines changed and no claim landed on module {module} explains them"),
+            |count| format!("uncovered change: lines removed here: {count}, and no claim landed on module {module} explains it"),
         ),
         "satisfies-stale" => format!(
             "satisfied section moved: module {module} last landed against an earlier text of {}",

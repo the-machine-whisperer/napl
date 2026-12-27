@@ -152,16 +152,16 @@ pub fn reaches_unexplained(workspace: &Path, source: &SourceModule, claims: &[Va
         let basis = Basis::new(&store, store.head()?.as_deref(), &[])?;
         reconcile::changes(&basis, &[reconcile::on_disk(workspace, source.clone())?])
     };
-    let line = |claim: &Value, at: usize| claim["lines"][at].as_u64();
+    let line = |claim: &Value, at: usize| {
+        claim["lines"][at]
+            .as_u64()
+            .map(|line| u32::try_from(line).unwrap_or(u32::MAX))
+    };
     changes().unwrap_or_default().iter().any(|change| {
         claims
             .iter()
             .filter(|claim| claim["path"] == change.path.as_str())
-            .any(|claim| {
-                let (first, last) = (line(claim, 0), line(claim, 1));
-                first.is_none_or(|first| first <= u64::from(change.lines.1))
-                    && last.is_none_or(|last| u64::from(change.lines.0) <= last)
-            })
+            .any(|claim| change.is_reached(line(claim, 0).zip(line(claim, 1))))
     })
 }
 

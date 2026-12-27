@@ -182,11 +182,11 @@ with that reason, so an approval of claims never records text nobody
 approved. A claim whose lines were all rewritten is dropped and follows no
 newer proposal, because its author never saw the new lines. When no claim is
 left the proposal ends `superseded` with the reason `claims-gone` and nothing
-lands. Otherwise each sentence takes the proposal's claims beside every claim
-it still has. A line that is unexplained and that the proposal does not claim
-stays unexplained: an older claim of the sentence that holds it is kept as the
-ranges around it, so a landing never quiets a change nobody spoke for. No
-commit lands such a proposal.
+lands. Otherwise it lands through `land_adding` of the kinds module, so each
+sentence takes the proposal's claims beside every claim it still has, each as it
+stands. A changed or removed line that the proposal does not claim stays
+unexplained also where an older claim holds it, so a landing never quiets a
+change nobody spoke for. No commit lands such a proposal.
 
 Every approval and every commit, of any kind, then refreshes the AGENTS.md
 state block through `interop`. A refresh that fails leaves the landing as
