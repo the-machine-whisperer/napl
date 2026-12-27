@@ -56,7 +56,8 @@ questions and commits are recorded too, that `transient`, `deferred` and
 `abandoned` take a reason, that an amendment changes or removes what it
 replaces, that unexplained lines are settled as the answer's hint says, and
 that sharing a waiting proposal before its code is committed puts its
-sentences and redacted reason into git history. The second says to read
+sentences, redacted reason, claims and a short fingerprint of each claimed
+line into git history. The second says to read
 before changing behaviour and to report a change and a waiting proposal to
 the launching agent. When
 the data does not fit, lines are dropped from the end and the last line

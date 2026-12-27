@@ -37,7 +37,7 @@ Read the answer:
 - `unexplained` lists changed lines that another disposition left without an explanation. Do what `hint` says. If the product now behaves differently, send `amended`. If the sentences still hold, send `no-spec-change` again with `module` and the `attribution` the answer gave, keeping only the claims that are true. For a line no sentence claims, name the sentence it serves, or amend.
 - A refusal names a code, a place and a hint. Repair the call and send it again.
 
-Before you commit code whose proposal is still waiting, run `napl proposal share <id>`, then `git add .napl/store`, and commit both together. This puts the proposed sentences and the redacted reason into git history for good.
+Before you commit code whose proposal is still waiting, run `napl proposal share <id>`, then `git add .napl/store`, and commit both together. This puts the proposed sentences, the redacted reason, the claims and a short fingerprint of each claimed line into git history for good, never the code and never other lines. CI may stop recognising a claim when the claimed lines change or repeat, and CI's napl must be as new as the developers'.
 
 Never approve a proposal and never edit `.napl/` by hand. A person approves with `napl review`; say that the proposal is waiting.
 

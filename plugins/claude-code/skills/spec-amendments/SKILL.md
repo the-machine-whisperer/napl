@@ -69,7 +69,7 @@ Any disposition but `amended` may answer with `unexplained`: changed lines that 
 
 ## Before you commit
 
-If a proposal for the code you are about to commit is still waiting, run `napl proposal share <id>`, then `git add .napl/store`. This puts the proposed sentences and the redacted reason into git history for good, and never the prompt.
+If a proposal for the code you are about to commit is still waiting, run `napl proposal share <id>`, then `git add .napl/store`. This puts the proposed sentences, the redacted reason, the claims and a short fingerprint of each claimed line into git history for good, and never the prompt, the code or other lines.
 
 ## When a call is refused
 

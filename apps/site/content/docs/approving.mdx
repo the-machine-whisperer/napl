@@ -147,14 +147,23 @@ You can run the same two commands yourself. A commit that leaves a claiming prop
 warns with `proposals-unshared` and names them.
 
 What goes into git history, and stays there for good: the proposed sentences, together with
-the text of that module's prompt file before and after, the changes and the claims (paths,
-line numbers, file hashes and a short fingerprint of each line, never the code), the ids of
-the prompts behind it, and the reason with secrets and personal data replaced. Set [`excerpts`](/docs/teams#the-policy-file) to `none`
-to keep the reason out.
+the text of that module's prompt file before and after, the changes, the claims (paths and
+line numbers), a hash of each file a claim names lines of, a short fingerprint of each claimed
+line, the ids of the prompts behind it, and the reason with secrets and personal data
+replaced. Never the code, and never other lines: no fingerprint of a line the proposal does
+not claim, committed or not. Set [`excerpts`](/docs/teams#the-policy-file) to `none` to keep
+the reason out.
+
+The pull request check finds a shared claim by those fingerprints. It may stop recognising one
+when the claimed lines change, even to text of the same length, when their text now stands
+more than once in the file, or when the file is renamed. Runs of claimed lines that still stand
+exactly once stay claimed. Your own machine keeps the draft and follows its claims as before.
+CI's napl must be as new as the developers': an older one refuses what a newer one shares, so
+upgrade them together.
 
 What never goes: the text of your prompt. Sharing sends nothing to a server, and the
 [sync client](/docs/data-flow#what-a-sync-would-send) does not send a proposal nobody
-approved.
+approved. It never sends a fingerprint.
 
 ## What blocks a merge
 

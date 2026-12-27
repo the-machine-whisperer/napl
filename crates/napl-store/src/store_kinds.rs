@@ -69,6 +69,7 @@ pub fn validate_payload(kind: ObjectKind, payload: &[u8]) -> Check {
         ObjectKind::VerdictDetail => verdict_detail,
         ObjectKind::Migration => migration,
         ObjectKind::Snapshot => snapshot,
+        ObjectKind::ClaimLines => claim_lines,
         _ => return Ok(()),
     };
     let value: Value =
@@ -209,7 +210,7 @@ fn proposal(record: &Record) -> Check {
         "ops",
         "attribution",
         "claimFiles",
-        "claimMaps",
+        "claimLines",
         "disposition",
         "promptRefs",
         "rationale",
@@ -228,11 +229,12 @@ fn proposal(record: &Record) -> Check {
     }
     record.may("attribution", "a list of claims", is_objects)?;
     record.may("claimFiles", "content hashes by path", is_hash_map)?;
-    record.may("claimMaps", "line map names by path", is_hash_map)?;
-    if record.get("claimMaps").is_some() && record.paths("claimMaps") != record.paths("claimFiles")
+    record.may("claimLines", "claim-lines names by path", is_hash_map)?;
+    if record.get("claimLines").is_some()
+        && record.paths("claimLines") != record.paths("claimFiles")
     {
         return Err(
-            "\"claimMaps\" must name the paths of \"claimFiles\" and no others".to_string(),
+            "\"claimLines\" must name the paths of \"claimFiles\" and no others".to_string(),
         );
     }
     record.one_of("disposition", &["amended"])?;
@@ -338,6 +340,49 @@ fn migration(record: &Record) -> Check {
     Ok(())
 }
 
+fn claim_lines(record: &Record) -> Check {
+    record.only(&["v", "fileHash", "salt", "runs", "repeated"])?;
+    record.number("v", 1)?;
+    record.need("fileHash", "a content hash", is_hash)?;
+    record.need("salt", "64 hex digits", is_hash)?;
+    let mut free_from = 1;
+    let mut held: Vec<(u64, u64)> = Vec::new();
+    for run in record.list("runs")? {
+        let pair = run.as_array().map(Vec::as_slice).unwrap_or_default();
+        let [first, prints] = pair else {
+            return Err("a run is [first, fingerprints]".to_string());
+        };
+        let prints = prints
+            .as_array()
+            .filter(|prints| !prints.is_empty())
+            .ok_or("a run holds at least one fingerprint")?;
+        if !prints.iter().all(is_fingerprint) {
+            return Err("a fingerprint is a 32-bit number".to_string());
+        }
+        let first = first
+            .as_u64()
+            .filter(|first| (free_from..=u64::from(u32::MAX)).contains(first))
+            .ok_or("runs start at line 1 or later, ascend and neither overlap nor touch")?;
+        free_from = first + prints.len() as u64 + 1;
+        held.push((first, first + prints.len() as u64));
+    }
+    let mut above = 0;
+    for line in record.list("repeated")? {
+        above = line
+            .as_u64()
+            .filter(|line| *line > above)
+            .filter(|line| held.iter().any(|(from, to)| (from..to).contains(&line)))
+            .ok_or("repeated lines ascend and lie in the runs")?;
+    }
+    Ok(())
+}
+
+fn is_fingerprint(value: &Value) -> bool {
+    value
+        .as_u64()
+        .is_some_and(|print| u32::try_from(print).is_ok())
+}
+
 fn snapshot(record: &Record) -> Check {
     let contract = record.get("contractVersion").and_then(Value::as_u64);
     if contract.is_none_or(|contract| contract < PARENTED_CONTRACT) {
@@ -371,7 +416,7 @@ mod tests {
         vec![
             (
                 ObjectKind::Proposal,
-                json!({"v": 1, "id": "p-1", "base": null, "basePrompt": hash('1'), "resultPrompt": hash('2'), "module": "m", "modulePath": "m.napl", "ops": [{"op": "add-sentence"}], "attribution": null, "claimFiles": {"a.py": hash('3')}, "claimMaps": {"a.py": hash('4')}, "disposition": "amended", "promptRefs": [], "rationale": null, "resolves": null}),
+                json!({"v": 1, "id": "p-1", "base": null, "basePrompt": hash('1'), "resultPrompt": hash('2'), "module": "m", "modulePath": "m.napl", "ops": [{"op": "add-sentence"}], "attribution": null, "claimFiles": {"a.py": hash('3')}, "claimLines": {"a.py": hash('4')}, "disposition": "amended", "promptRefs": [], "rationale": null, "resolves": null}),
             ),
             (
                 ObjectKind::Decision,
@@ -396,6 +441,10 @@ mod tests {
             (
                 ObjectKind::Snapshot,
                 json!({"contractVersion": 5, "event": hash('1'), "states": [], "parents": [hash('2'), hash('3')]}),
+            ),
+            (
+                ObjectKind::ClaimLines,
+                json!({"v": 1, "fileHash": hash('1'), "salt": hash('2'), "runs": [[1, [5, 6]], [4, [7]]], "repeated": [2, 4]}),
             ),
         ]
     }
@@ -425,21 +474,58 @@ mod tests {
     }
 
     #[test]
-    fn line_maps_are_named_for_exactly_the_paths_of_the_claimed_files() {
+    fn claim_lines_are_named_for_exactly_the_paths_of_the_claimed_files() {
         let (kind, mut proposal) = records().swap_remove(0);
-        proposal.as_object_mut().unwrap().remove("claimMaps");
+        proposal.as_object_mut().unwrap().remove("claimLines");
         assert_eq!(
             check(kind, &proposal),
             Ok(()),
             "an older proposal stays valid"
         );
-        for maps in [
+        for named in [
             json!({}),
             json!({"b.py": hash('4')}),
             json!({"a.py": "not a name"}),
         ] {
-            proposal["claimMaps"] = maps.clone();
-            assert!(check(kind, &proposal).is_err(), "{maps}");
+            proposal["claimLines"] = named.clone();
+            assert!(check(kind, &proposal).is_err(), "{named}");
+        }
+        proposal.as_object_mut().unwrap().remove("claimLines");
+        proposal["claimMaps"] = json!({"a.py": hash('4')});
+        assert!(check(kind, &proposal)
+            .unwrap_err()
+            .contains("unknown member"));
+    }
+
+    #[test]
+    fn the_runs_of_a_claim_lines_record_ascend_apart_and_hold_something() {
+        let shaped = |runs: Value, repeated: Value| {
+            let value = json!({"v": 1, "fileHash": hash('1'), "salt": hash('2'), "runs": runs, "repeated": repeated});
+            check(ObjectKind::ClaimLines, &value)
+        };
+        let record = |runs: Value| shaped(runs, json!([]));
+        for repeated in [
+            json!([3]),
+            json!([2, 1]),
+            json!([1, 1]),
+            json!([0]),
+            json!(null),
+        ] {
+            let runs = json!([[1, [5, 6]], [4, [7]]]);
+            assert!(shaped(runs, repeated.clone()).is_err(), "{repeated}");
+        }
+        assert_eq!(record(json!([])), Ok(()));
+        for runs in [
+            json!([[0, [1]]]),
+            json!([[1, []]]),
+            json!([[1, [1, 2]], [3, [1]]]),
+            json!([[5, [1]], [2, [1]]]),
+            json!([[1, [1]], [1, [1]]]),
+            json!([[1, [4294967296u64]]]),
+            json!([[1, [-1]]]),
+            json!([[1]]),
+        ] {
+            assert!(record(runs.clone()).is_err(), "{runs}");
         }
     }
 

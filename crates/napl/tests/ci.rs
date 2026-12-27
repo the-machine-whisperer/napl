@@ -7,13 +7,18 @@ mod common;
 #[path = "common/repo.rs"]
 mod repo;
 
-use common::{capture_prompt, local_area, napl_json, read, scratch, write, Scratch};
+use common::{capture_prompt, napl_json, read, scratch, write, Scratch};
+use napl::canon::canonical_bytes;
 use napl::review::conduct;
+use napl::store_view::ObjectSource;
+use napl_store::store_hash::ObjectKind;
+use napl_store::store_linemap::fingerprint::{LineMap, Syntax};
 use repo::{
     approve, ci, commit_all, git, land, pr_diff, propose, run, spec_head, workspace, NAPL, PRICING,
     PROMPT,
 };
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
@@ -596,28 +601,53 @@ fn doctor_notes_a_forge_remote_whose_workflows_never_run_spec_sync() {
     }
 }
 
-fn shared_claim(root: &Path, prepare: impl Fn(&mut Value)) {
-    let refused =
-        napl_json(root, &["status", "--module", "refunds"])["plan"]["sentences"][0]["id"].clone();
-    write(
-        &root.join(REFUNDS),
-        &REFUNDS_CODE.replace("LIMIT = 50", "LIMIT = 80"),
-    );
-    let id = proposed(
-        root,
-        json!({"disposition": "no-spec-change", "reason": "a new bound", "module": "refunds",
-            "attribution": [{"sentence": refused, "path": REFUNDS, "lines": [3, 3]}]}),
-    );
-    let draft = local_area(root).join(format!("proposals/{id}.json"));
-    let mut held: Value = serde_json::from_str(&read(&draft)).unwrap();
-    assert!(held["claimMaps"][REFUNDS].is_string(), "{held}");
-    prepare(&mut held);
-    write(&draft, &held.to_string());
-    napl_json(root, &["proposal", "share", &id]);
-    commit_all(root, "claims");
+fn claimed_code() -> String {
+    REFUNDS_CODE
+        .replace("LIMIT = 50", "LIMIT = 80")
+        .replace("> order.total:", "> order.total + LIMIT:")
+        .replace("\"too much\"", "\"too much by far\"")
+        .replace("balance -= amount\n", "balance -= amount + 0\n")
 }
 
-fn hunks_in_a_clone(scratch: &Path, name: &str, base: &str, base_commit: &str) -> Vec<(u64, bool)> {
+fn drafted_claim(root: &Path, code: &str) -> String {
+    let sentences =
+        napl_json(root, &["status", "--module", "refunds"])["plan"]["sentences"].clone();
+    write(&root.join(REFUNDS), code);
+    proposed(
+        root,
+        json!({"disposition": "no-spec-change", "reason": "a new bound", "module": "refunds",
+        "attribution": [
+            {"sentence": sentences[0]["id"], "path": REFUNDS, "lines": [3, 3]},
+            {"sentence": sentences[1]["id"], "path": REFUNDS, "lines": [7, 9]},
+        ]}),
+    )
+}
+
+fn shared_claim(root: &Path) -> String {
+    let id = drafted_claim(root, &claimed_code());
+    napl_json(root, &["proposal", "share", &id]);
+    commit_all(root, "claims");
+    id
+}
+
+type Hunk = (u64, u64, bool);
+
+fn hunks(body: &Value) -> Vec<Hunk> {
+    body["uncoveredHunks"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{body}"))
+        .iter()
+        .map(|hunk| {
+            (
+                hunk["lines"][0].as_u64().unwrap(),
+                hunk["lines"][1].as_u64().unwrap(),
+                hunk.get("proposal").is_some(),
+            )
+        })
+        .collect()
+}
+
+fn hunks_in_a_clone(scratch: &Path, name: &str, base: &str, base_commit: &str) -> Vec<Hunk> {
     git(scratch, &["clone", "--quiet", "ws", name]);
     let clone = scratch.join(name);
     let empty = scratch.join(format!("{name}-data"));
@@ -633,68 +663,324 @@ fn hunks_in_a_clone(scratch: &Path, name: &str, base: &str, base_commit: &str) -
     ];
     let envs = [("XDG_DATA_HOME", empty.to_str().unwrap())];
     let output = run(&clone, NAPL, &args, &envs, &diff);
-    let body: Value = serde_json::from_slice(&output.stdout).unwrap();
-    body["uncoveredHunks"]
-        .as_array()
-        .unwrap_or_else(|| panic!("{body}"))
-        .iter()
-        .map(|hunk| {
-            (
-                hunk["lines"][0].as_u64().unwrap(),
-                hunk.get("proposal").is_some(),
-            )
-        })
-        .collect()
+    hunks(&serde_json::from_slice(&output.stdout).unwrap())
 }
 
-fn edit_elsewhere(root: &Path) {
-    let code = read(&root.join(REFUNDS)).replace("refunded {order.id}", "paid back {order.id}");
-    write(&root.join(REFUNDS), &format!("import os\n{code}"));
-    commit_all(root, "an edit elsewhere in the file");
+fn moved_code() -> String {
+    let code = claimed_code().replace("refunded {order.id}", "paid back {order.id}");
+    format!("import os\n{code}")
 }
 
 #[test]
-fn a_shared_claim_is_followed_in_a_pull_request_until_its_lines_are_rewritten() {
+fn a_shared_claim_explains_in_a_pull_request_only_the_claimed_lines_that_still_stand_once() {
     let (dir, root, base, base_commit) = refunds_repository("ci-follow");
-    shared_claim(&root, |_| {});
+    shared_claim(&root);
     napl_json(&root, &["gc", "--apply"]);
     commit_all(&root, "swept");
     let read_in = |name: &str| hunks_in_a_clone(&dir.root, name, &base, &base_commit);
+    let rewritten = |name: &str, code: String| {
+        write(&root.join(REFUNDS), &code);
+        commit_all(&root, name);
+        read_in(name)
+    };
 
-    assert_eq!(read_in("drafted"), [(3, true)]);
-    edit_elsewhere(&root);
-    assert_eq!(read_in("moved"), [(1, false), (4, true), (15, false)]);
-    let code = read(&root.join(REFUNDS)).replace("LIMIT = 80", "LIMIT = order_total");
-    write(&root.join(REFUNDS), &code);
-    commit_all(&root, "the claimed line rewritten");
-    assert_eq!(read_in("rewritten"), [(1, false), (4, false), (15, false)]);
+    assert_eq!(read_in("drafted"), [(3, 3, true), (7, 9, true)]);
+    assert_eq!(
+        rewritten("moved", moved_code()),
+        [(1, 1, false), (4, 4, true), (8, 10, true), (15, 15, false)]
+    );
+    let inside = moved_code().replace("too much by far", "far too much");
+    assert_eq!(
+        rewritten("inside", inside),
+        [
+            (1, 1, false),
+            (4, 4, true),
+            (8, 8, true),
+            (9, 9, false),
+            (10, 10, true),
+            (15, 15, false)
+        ]
+    );
+    let drafted_here = [
+        "intent-diff",
+        "--base",
+        &base,
+        "--base-policy-absent",
+        "--hunks",
+        "-",
+    ];
+    let (_, body) = ci(&root, &drafted_here, &pr_diff(&root, &base_commit));
+    assert!(
+        hunks(&body).contains(&(8, 10, true)),
+        "a reader with the draft follows it as before: {body}"
+    );
+    let same_length = moved_code().replace("LIMIT = 80", "LIMIT = 90");
+    assert_eq!(
+        rewritten("same-length", same_length),
+        [(1, 1, false), (4, 4, false), (8, 10, true), (15, 15, false)]
+    );
+    let twice = format!("{}\nLIMIT = 80\n", moved_code());
+    assert_eq!(
+        rewritten("twice", twice),
+        [(1, 1, false), (4, 4, false), (8, 10, true), (15, 17, false)]
+    );
 }
 
 #[test]
-fn a_shared_claim_with_no_usable_line_map_counts_only_on_the_bytes_it_was_read_from() {
-    fn older(draft: &mut Value) {
-        assert!(draft.as_object_mut().unwrap().remove("claimMaps").is_some());
+fn a_shared_claim_on_a_line_with_an_unclaimed_double_never_moves_to_the_double() {
+    let (dir, root, base, base_commit) = refunds_repository("ci-double");
+    let sentences =
+        napl_json(&root, &["status", "--module", "refunds"])["plan"]["sentences"].clone();
+    let code =
+        "def a(order):\n    check(order)\n    return order.paid\n\n\ndef b(order):\n    return order.paid\n";
+    write(&root.join(REFUNDS), code);
+    let shared = |lines: [u32; 2]| {
+        let id = proposed(
+            &root,
+            json!({"disposition": "no-spec-change", "reason": "same rule", "module": "refunds",
+                "attribution": [{"sentence": sentences[0]["id"], "path": REFUNDS, "lines": lines}]}),
+        );
+        napl_json(&root, &["proposal", "share", &id]);
+    };
+    let explained = |name: &str, code: String| -> Vec<(u64, u64)> {
+        write(&root.join(REFUNDS), &code);
+        commit_all(&root, name);
+        hunks_in_a_clone(&dir.root, name, &base, &base_commit)
+            .into_iter()
+            .filter(|(_, _, claimed)| *claimed)
+            .map(|(first, last, _)| (first, last))
+            .collect()
+    };
+    let rewritten = code.replacen("    return order.paid\n", "    return None\n", 1);
+
+    shared([3, 3]);
+    assert_eq!(explained("alone", code.to_string()), [(3, 3)]);
+    assert_eq!(explained("alone-rewritten", rewritten.clone()), []);
+    write(&root.join(REFUNDS), code);
+    shared([2, 3]);
+    assert_eq!(
+        explained("pair-moved", format!("import os\n{code}")),
+        [(3, 4)]
+    );
+    assert_eq!(explained("pair-rewritten", rewritten), [(2, 2)]);
+}
+
+fn renamed_record(root: &Path, id: &str, case: &str) {
+    let store = napl::disk::open(root);
+    let read_object = |name: &str| -> Value {
+        let (_, payload) = napl::store_view::get_object(&store, name).unwrap();
+        serde_json::from_slice(&payload).unwrap()
+    };
+    let reference = root.join(".napl/store/proposals").join(id);
+    let object = read(&reference).lines().next().unwrap().to_string();
+    let mut proposal = read_object(&object);
+    let mut record = read_object(proposal["claimLines"][REFUNDS].as_str().unwrap());
+    let publish = |record: &Value| {
+        json!(napl_store::store_io::publish_object(
+            &store.root,
+            ObjectKind::ClaimLines,
+            &canonical_bytes(record),
+            &object,
+        )
+        .unwrap())
+    };
+    match case {
+        "older" => assert!(proposal
+            .as_object_mut()
+            .unwrap()
+            .remove("claimLines")
+            .is_some()),
+        "missing" => proposal["claimLines"][REFUNDS] = json!("0".repeat(64)),
+        "damaged" => {
+            record.as_object_mut().unwrap().remove("salt");
+            proposal["claimLines"][REFUNDS] = publish(&record);
+        }
+        "another-file" => {
+            record["fileHash"] = json!("2".repeat(64));
+            proposal["claimLines"][REFUNDS] = publish(&record);
+        }
+        _ => {
+            assert_eq!(record["runs"].as_array_mut().unwrap().pop().unwrap()[0], 7);
+            proposal["claimLines"][REFUNDS] = publish(&record);
+        }
     }
-    fn missing(draft: &mut Value) {
-        draft["claimMaps"][REFUNDS] = json!("0".repeat(64));
-    }
-    type Prepare = fn(&mut Value);
-    let cases: [(&str, Prepare); 2] = [("older", older), ("missing", missing)];
-    for (case, prepare) in cases {
-        let (dir, root, base, base_commit) = refunds_repository(&format!("ci-unmapped-{case}"));
-        shared_claim(&root, prepare);
+    let renamed = napl::disk::publish(
+        &store,
+        ObjectKind::Proposal,
+        &canonical_bytes(&proposal),
+        &object,
+    )
+    .unwrap();
+    write(&reference, &format!("{renamed}\n"));
+}
+
+#[test]
+fn a_shared_claim_with_no_usable_record_counts_only_on_the_bytes_it_was_read_from() {
+    for case in ["older", "missing", "damaged", "another-file", "short"] {
+        let (dir, root, base, base_commit) = refunds_repository(&format!("ci-unrecorded-{case}"));
+        let id = shared_claim(&root);
+        renamed_record(&root, &id, case);
+        commit_all(&root, case);
         let read_in = |name: &str| hunks_in_a_clone(&dir.root, name, &base, &base_commit);
 
-        assert_eq!(read_in("drafted"), [(3, true)], "{case}");
-        edit_elsewhere(&root);
+        assert_eq!(read_in("drafted"), [(3, 3, true), (7, 9, true)], "{case}");
+        write(&root.join(REFUNDS), &moved_code());
+        commit_all(&root, "moved");
         assert_eq!(
             read_in("moved"),
-            [(1, false), (4, false), (15, false)],
+            [
+                (1, 1, false),
+                (4, 4, case == "short"),
+                (8, 10, false),
+                (15, 15, false)
+            ],
             "{case}"
         );
+        napl_json(&root, &["gc", "--apply"]);
         let (_, land) = ci(&root, &["land"], "");
-        assert_eq!(land["outcome"], "success", "{case}: {land}");
+        let found: Vec<&str> = land["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|finding| finding["kind"].as_str())
+            .collect();
+        let wanted: &[&str] = if case == "damaged" {
+            &["invalid-record"]
+        } else {
+            &[]
+        };
+        assert_eq!(found, wanted, "{case}: {land}");
+
+        let teammate = dir.root.join("drafted");
+        let reviewed = conduct(&teammate, "me", &mut Cursor::new("y\n"), &mut Vec::new()).unwrap();
+        assert!(
+            reviewed["decisions"][0]["landed"].is_string(),
+            "{case}: {reviewed}"
+        );
+        let shown = napl_json(&teammate, &["proposal", "show", &id]);
+        assert_eq!(shown["state"], "landed", "{case}: {shown}");
     }
+}
+
+fn store_names(root: &Path) -> BTreeSet<String> {
+    let store = napl::disk::open(root);
+    ObjectSource::names(&store).unwrap().into_iter().collect()
+}
+
+fn stored(root: &Path, name: &str) -> (ObjectKind, Vec<u8>) {
+    napl::store_view::get_object(&napl::disk::open(root), name).unwrap()
+}
+
+#[test]
+fn a_share_and_an_approval_that_lands_nothing_store_fingerprints_of_the_claimed_lines_only() {
+    let code = claimed_code().replace("refunded {order.id}", "paid back {order.id}")
+        + "\n\nTOKEN = \"not claimed\"\n";
+    let prints = LineMap::from_bytes(code.as_bytes(), Syntax::Python).prints;
+    let claimed = json!([[3, [prints[2]]], [7, prints[6..9]]]);
+    for act in ["share", "approve"] {
+        let (_dir, root, _, _) = refunds_repository(&format!("ci-claimed-only-{act}"));
+        let before = store_names(&root);
+        let id = drafted_claim(&root, &code);
+        assert_eq!(store_names(&root), before, "a draft stores nothing");
+        if act == "share" {
+            napl_json(&root, &["proposal", "share", &id]);
+        } else {
+            let rewritten = code
+                .replace("LIMIT = 80", "LIMIT = order_total")
+                .replace(
+                    "    if amount > order.total + LIMIT:\n",
+                    "    order.check()\n",
+                )
+                .replace("        raise ValueError(\"too much by far\")\n", "")
+                .replace(
+                    "    order.balance -= amount + 0\n",
+                    "    order.pay_back(amount)\n",
+                );
+            write(&root.join(REFUNDS), &rewritten);
+            let reviewed = conduct(&root, "me", &mut Cursor::new("y\n"), &mut Vec::new()).unwrap();
+            assert_eq!(
+                reviewed["decisions"][0]["superseded"], "claims-gone",
+                "{reviewed}"
+            );
+        }
+
+        let new: Vec<String> = store_names(&root).difference(&before).cloned().collect();
+        let mut kinds: Vec<&str> = new
+            .iter()
+            .map(|name| stored(&root, name).0.as_wire())
+            .collect();
+        kinds.sort_unstable();
+        let wanted: &[&str] = if act == "share" {
+            &["claim-lines", "proposal"]
+        } else {
+            &["claim-lines", "decision", "proposal"]
+        };
+        assert_eq!(kinds, wanted, "{act}: {new:?}");
+        let name = new
+            .iter()
+            .find(|name| stored(&root, name).0 == ObjectKind::ClaimLines)
+            .unwrap();
+        let record: Value = serde_json::from_slice(&stored(&root, name).1).unwrap();
+        assert_eq!(record["runs"], claimed, "{act}");
+        assert_eq!(record["repeated"], json!([]), "{act}");
+        for name in &new {
+            let payload = String::from_utf8_lossy(&stored(&root, name).1).into_owned();
+            assert!(!payload.contains("not claimed"), "{act}: {payload}");
+        }
+        let salt = record["salt"].as_str().unwrap();
+        assert_eq!(salt.len(), 64, "{record}");
+        for command in ["cat-file", "show"] {
+            let output = run(&root, NAPL, &[command, name], &[], "");
+            let printed = String::from_utf8_lossy(&output.stdout);
+            assert!(printed.contains("\"runs\""), "{command}: {printed}");
+            assert!(!printed.contains(salt), "{command} prints the salt");
+        }
+    }
+}
+
+#[test]
+fn a_claim_lines_record_is_kept_by_the_commit_gate_the_repack_and_gc() {
+    let dir = scratch("ci-kept");
+    let root = dir.root.join("ws");
+    write(&root.join(REFUNDS), REFUNDS_CODE);
+    write(&root.join("requirements/refunds.napl"), REFUNDS_SPEC);
+    git(&root, &["init", "--quiet", "-b", "main"]);
+    napl_json(&root, &["init"]);
+    let id = proposed(
+        &root,
+        json!({"disposition": "amended", "module": "refunds", "rationale": "keep a ledger",
+            "ops": [{"op": "add-sentence", "section": "rules", "text": "A refund is written to the ledger."}],
+            "attribution": [{"sentence": {"promptLines": [16, 16]}, "path": REFUNDS, "lines": [9, 9]}]}),
+    );
+    napl_json(&root, &["proposal", "share", &id]);
+    let name = store_names(&root)
+        .into_iter()
+        .find(|name| stored(&root, name).0 == ObjectKind::ClaimLines)
+        .unwrap();
+    let loose = format!(".napl/store/objects/{}/{}", &name[..2], &name[2..]);
+    assert!(root.join(&loose).is_file(), "nothing is packed yet");
+
+    git(&root, &["add", ".napl/store"]);
+    git(&root, &["rm", "--cached", "--quiet", &loose]);
+    let gate = || -> Value {
+        let staged = git(&root, &["diff", "--cached", "--name-only"]);
+        let output = run(&root, NAPL, &["precommit"], &[], &staged);
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let refused = gate();
+    assert_eq!(refused["outcome"], "store-objects-unstaged", "{refused}");
+    assert_eq!(refused["missing"], json!([loose]), "{refused}");
+    git(&root, &["add", &loose]);
+    assert_eq!(gate()["outcome"], "success", "{}", gate());
+
+    napl_json(&root, &["add", "--module", "refunds"]);
+    napl_json(&root, &["commit"]);
+    assert!(!root.join(&loose).is_file(), "the commit repacked");
+    assert!(store_names(&root).contains(&name));
+    napl_json(&root, &["gc", "--apply"]);
+    assert!(store_names(&root).contains(&name));
+    let checked = napl_json(&root, &["fsck"]);
+    assert_eq!(checked["healthy"], true, "{checked}");
 }
 
 fn new_modules(body: &Value) -> Vec<(&str, &str)> {

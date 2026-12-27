@@ -7,8 +7,10 @@ use napl_store::store_linemap::fingerprint::{LineMap, Syntax};
 use serde_json::{json, Map, Value};
 
 use crate::amend::{outline, rebase, Rebase, Sentence};
+use crate::claim_lines::{self, claimed_lines, Placed, Span};
 use crate::disk::{self, Store};
 use crate::error::{error, error_with, CompilerError, OutcomeCode, Result};
+use crate::event_store::links;
 use crate::interop::agents_block;
 use crate::kinds::{self, lines_json, ModuleKind, Statement};
 use crate::objects::{read_module_state, snapshot_states};
@@ -468,7 +470,9 @@ pub fn anchor_claims(workspace: &Path, draft: &mut Value) {
     }
     let mut anchors = Map::new();
     let mut files = Map::new();
-    let mut maps = Map::new();
+    let mut salts = Map::new();
+    let key = links::workspace_secret(workspace).ok();
+    let id = draft["id"].as_str().map(str::to_string);
     for claim in draft["attribution"].as_array().into_iter().flatten() {
         let Some(path) = claim["path"].as_str() else {
             continue;
@@ -478,32 +482,26 @@ pub fn anchor_claims(workspace: &Path, draft: &mut Value) {
         };
         let hash = file_hash_hex(&bytes);
         let prints = LineMap::from_bytes(&bytes, Syntax::of_path(path)).prints;
-        let anchor = json!({"fileHash": hash, "prints": prints});
         if claim["lines"].is_array() {
             files.insert(path.to_string(), json!(hash));
-            if let Some((name, _)) = proposals::claim_map(path, &anchor) {
-                maps.insert(path.to_string(), json!(name));
+            if let (Some(key), Some(id)) = (&key, &id) {
+                salts.insert(path.to_string(), json!(claim_lines::salt(key, id, path)));
             }
         }
-        anchors.insert(path.to_string(), anchor);
+        anchors.insert(
+            path.to_string(),
+            json!({"fileHash": hash, "prints": prints}),
+        );
     }
     if !anchors.is_empty() {
         draft["anchors"] = Value::Object(anchors);
     }
     if !files.is_empty() {
         draft["claimFiles"] = Value::Object(files);
-        draft["claimMaps"] = Value::Object(maps);
     }
-}
-
-fn claimed_lines(claim: &Value) -> Option<(u32, u32)> {
-    let pair = claim["lines"].as_array()?;
-    let line = |at: usize| {
-        pair.get(at)?
-            .as_u64()
-            .and_then(|line| u32::try_from(line).ok())
-    };
-    Some((line(0)?, line(1)?))
+    if !salts.is_empty() {
+        draft["claimSalts"] = Value::Object(salts);
+    }
 }
 
 fn unanchored(claim: &Value, why: &str) -> CompilerError {
@@ -522,8 +520,6 @@ fn unanchored(claim: &Value, why: &str) -> CompilerError {
     )
 }
 
-type Span = (u32, u32);
-
 fn drafted_map(proposal: &Proposal, path: &str) -> Option<LineMap> {
     let prints = serde_json::from_value(proposal.draft["anchors"][path]["prints"].clone()).ok()?;
     Some(LineMap::from_prints(Syntax::of_path(path), prints))
@@ -533,7 +529,7 @@ fn placed_claims(
     proposal: &Proposal,
     current: &BTreeMap<String, Vec<u8>>,
     claims: &[Value],
-) -> Result<Vec<Option<Value>>> {
+) -> Result<Vec<Placed>> {
     let hashes: BTreeMap<String, String> = proposal.draft["anchors"]
         .as_object()
         .into_iter()
@@ -562,20 +558,18 @@ fn placed_claims(
         .zip(placed)
         .map(|((claim, was), place)| {
             if !hashes.contains_key(&was.path) {
-                return current
-                    .get(&was.path)
-                    .is_some_and(|bytes| {
-                        was.lines.is_none()
-                            || proposal.draft["claimFiles"][&was.path].as_str()
-                                == Some(&file_hash_hex(bytes))
-                    })
-                    .then(|| claim.clone());
+                return claim_lines::place(&proposal.draft, claim, current);
             }
-            let place = place?;
-            let mut moved = claim.clone();
-            moved["path"] = json!(place.path);
-            moved["lines"] = lines_json(place.lines);
-            Some(moved)
+            let moved = place.map(|place| {
+                let mut moved = claim.clone();
+                moved["path"] = json!(place.path);
+                moved["lines"] = lines_json(place.lines);
+                moved
+            });
+            Placed {
+                moved: moved.into_iter().collect(),
+                cut: Vec::new(),
+            }
         })
         .collect())
 }
@@ -600,8 +594,26 @@ pub(crate) fn standing_claims(
     }
     Ok(placed_claims(proposal, files, &drafted)?
         .into_iter()
-        .flatten()
+        .flat_map(|one| one.moved)
         .collect())
+}
+
+/// The claims that stand, how many drafted ones are lost whole, and how many
+/// lines of the others no stretch of the file holds.
+pub(crate) fn reviewed_claims(
+    proposal: &Proposal,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<(Vec<Value>, usize, u32)> {
+    let drafted: Vec<Value> = drafted_claims(proposal).cloned().collect();
+    let placed = placed_claims(proposal, files, &drafted)?;
+    let lost = placed.iter().filter(|one| one.moved.is_empty()).count();
+    let cut = placed
+        .iter()
+        .flat_map(|one| &one.cut)
+        .map(|(first, last)| last - first + 1)
+        .sum();
+    let standing = placed.into_iter().flat_map(|one| one.moved).collect();
+    Ok((standing, lost, cut))
 }
 
 fn ranged(proposal: &Proposal, claim: &Value) -> bool {
@@ -620,11 +632,6 @@ fn ranged(proposal: &Proposal, claim: &Value) -> bool {
         }
         _ => false,
     }
-}
-
-struct Placed {
-    moved: Option<Value>,
-    cut: Vec<Span>,
 }
 
 fn single_lines(proposal: &Proposal, claim: &Value) -> Vec<Value> {
@@ -670,22 +677,22 @@ fn placed_in_part(
         .cloned()
         .collect();
     let mut answers = placed_claims(proposal, current, &asked)?.into_iter();
-    let whole: Vec<Option<Value>> = answers.by_ref().take(claims.len()).collect();
+    let whole: Vec<Placed> = answers.by_ref().take(claims.len()).collect();
     Ok(claims
         .iter()
         .zip(lines)
         .zip(whole)
-        .map(|((claim, lines), moved)| {
+        .map(|((claim, lines), mut placed)| {
             let stands: Vec<bool> = answers
                 .by_ref()
                 .take(lines.len())
-                .map(|one| one.is_some())
+                .map(|one| !one.moved.is_empty())
                 .collect();
-            let cut = match (&moved, claimed_lines(claim)) {
-                (Some(_), Some(span)) => cut_off(span, &stands),
-                _ => Vec::new(),
-            };
-            Placed { moved, cut }
+            let span = claimed_lines(claim).filter(|_| !stands.is_empty());
+            if let (false, Some(span)) = (placed.moved.is_empty(), span) {
+                placed.cut = cut_off(span, &stands);
+            }
+            placed
         })
         .collect())
 }
@@ -737,7 +744,7 @@ fn newer_claims(
             placed_claims(other, current, drafted).ok()
         })
         .flatten()
-        .flatten()
+        .flat_map(|one| one.moved)
         .collect())
 }
 
@@ -780,13 +787,13 @@ fn surviving_claims(
     let current = covered_files(workspace, &covers)?;
     let claims: Vec<Value> = spoken.iter().map(|(claim, _)| claim.clone()).collect();
     let placed = placed_in_part(proposal, &current, &claims)?;
-    let newer = if claims_only(proposal) || placed.iter().all(|one| one.moved.is_some()) {
+    let newer = if claims_only(proposal) || placed.iter().all(|one| !one.moved.is_empty()) {
         Vec::new()
     } else {
         newer_claims(workspace, proposal, &current)?
     };
     for ((claim, restated), place) in spoken.into_iter().zip(placed) {
-        let covered = place.moved.is_some()
+        let covered = !place.moved.is_empty()
             || claim["path"]
                 .as_str()
                 .is_some_and(|path| covers_path(workspace, &covers, path));
@@ -796,25 +803,31 @@ fn surviving_claims(
                 "it is not a line range of a file the module covers",
             ));
         }
-        let moved = place.moved.or_else(|| {
-            replacing_run(proposal, &current, &claim)
-                .and_then(|(run, stood)| followed(&claim, run, stood, &newer))
-        });
-        let Some(moved) = moved else {
+        let mut moved = place.moved;
+        if moved.is_empty() {
+            moved.extend(
+                replacing_run(proposal, &current, &claim)
+                    .and_then(|(run, stood)| followed(&claim, run, stood, &newer)),
+            );
+        }
+        if moved.is_empty() {
             unclaimed.push(not_claimed(&claim, claim["lines"].clone()));
             continue;
-        };
+        }
         unclaimed.extend(
             place
                 .cut
                 .iter()
                 .map(|span| not_claimed(&claim, lines_json(Some(*span)))),
         );
-        kept.extend(restated.into_iter().map(|mut one| {
-            one["path"] = moved["path"].clone();
-            one["lines"] = moved["lines"].clone();
-            one
-        }));
+        for stands in &moved {
+            kept.extend(restated.iter().map(|one| {
+                let mut one = one.clone();
+                one["path"] = stands["path"].clone();
+                one["lines"] = stands["lines"].clone();
+                one
+            }));
+        }
     }
     Ok((kept, unclaimed))
 }

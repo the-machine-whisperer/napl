@@ -369,7 +369,7 @@ fn put(state: &mut State, name: &str, bytes: &[u8]) -> (u16, Vec<u8>) {
     let (kind, body) = kind_and_body(bytes);
     if matches!(
         kind.as_str(),
-        "line-map" | "verdict-detail" | "surface" | "receipt"
+        "line-map" | "claim-lines" | "verdict-detail" | "surface" | "receipt"
     ) {
         return error(422, "kind-not-syncable");
     }

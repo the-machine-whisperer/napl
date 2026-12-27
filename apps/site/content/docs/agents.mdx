@@ -58,8 +58,11 @@ questions and commits included:
   `napl proposal share <id>` and `git add .napl/store`.
 - Never to approve, and never to edit `.napl/` by hand.
 
-Sharing puts the proposed sentences and the redacted reason into git history, for good. It
-never puts your prompt there, and sharing sends nothing to a server. See
+Sharing puts the proposed sentences, the redacted reason, the claims and a short fingerprint
+of each claimed line into git history, for good: never the code and never other lines. It
+never puts your prompt there, and sharing sends nothing to a server. The pull request check
+may stop recognising a claim when the claimed lines change or repeat, and CI's napl must be as
+new as the developers'. See
 [sharing a waiting proposal](/docs/approving#sharing-a-waiting-proposal).
 
 Running `napl init --agent <name>` again updates an instructions file you have not edited.

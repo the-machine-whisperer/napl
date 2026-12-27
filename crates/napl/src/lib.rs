@@ -8,6 +8,7 @@ pub mod canon;
 pub mod capture;
 pub mod check;
 pub mod ci;
+pub mod claim_lines;
 pub mod cli;
 pub mod commandset;
 pub mod commit;

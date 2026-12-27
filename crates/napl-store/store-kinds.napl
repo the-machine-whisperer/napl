@@ -24,8 +24,12 @@ must hold no member the rule does not name. A null member counts as absent.
 - `proposal`: `v` 1, `id`, `module` and `modulePath` non-empty strings, `base` a snapshot name or absent, `basePrompt`
   and `resultPrompt` blob names, `ops` a list of objects whose `op` is one of the six amendment ops, `disposition`
   `amended`, and optionally `attribution` and `promptRefs` as lists of objects, `claimFiles` as content hashes by path,
-  `claimMaps` as line map names by path, `rationale` and `resolves` as strings. `claimMaps`, when present, names the
-  paths of `claimFiles` and no others; a proposal from before it existed has none and stays valid.
+  `claimLines` as claim-lines record names by path, `rationale` and `resolves` as strings. `claimLines`, when present,
+  names the paths of `claimFiles` and no others; a proposal from before it existed has none and stays valid.
+- `claim-lines`: `v` 1, `fileHash` and `salt` as 64 hex digits, `repeated`, a list of ascending lines that lie in the
+  runs, and `runs`, a list of `[first, [fingerprint, ...]]`
+  where `first` is a 1-based line and the fingerprints are 32-bit numbers, one per line from there. The runs ascend and
+  neither overlap nor touch, and none is empty. The list itself may be empty.
 - `decision`: `v` 1, `subject` holding `kind` (`proposal`, `verdict`, `conflict`, `question` or `policy`) and a non-empty
   `id`, `outcome` and `surface` from their closed lists, `principal` a name or an object, `at`, and optionally
   `durationMs` and `note`.
@@ -43,7 +47,7 @@ must hold no member the rule does not name. A null member counts as absent.
 
 ::: test
 name: "each record kind accepts its own shape and refuses a missing or unknown member"
-given: { kinds: [proposal, decision, provenance, verdict, verdict-detail, migration] }
+given: { kinds: [proposal, decision, provenance, verdict, verdict-detail, migration, claim-lines] }
 expect: { own_shape: accepted, missing_member: refused, unknown_member: refused }
 :::
 

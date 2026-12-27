@@ -10,7 +10,7 @@ use super::queue::plain;
 use super::REFUSED_EXIT;
 use crate::error::{error_with, CompilerError, OutcomeCode, Result};
 use crate::kinds::{self, Statement};
-use crate::landing::{annotate, standing_claims};
+use crate::landing::{annotate, reviewed_claims};
 use crate::principal::principal;
 use crate::proposals::{self, Proposal, APPROVED, CONFLICT, PROPOSED, REJECTED};
 use crate::reconcile::claims_only;
@@ -88,8 +88,7 @@ fn claimed(workspace: &Path, proposal: &Proposal) -> Result<Vec<String>> {
     let now = proposal.current.as_deref().unwrap_or(&proposal.base);
     let now = kinds::statements(&proposal.module_path, now)?;
     let files = covered_files(workspace, &kinds::covers_of(&proposal.result)?)?;
-    let standing = standing_claims(proposal, &files)?;
-    let drafted = proposal.draft["attribution"].as_array().map_or(0, Vec::len);
+    let (standing, lost, cut) = reviewed_claims(proposal, &files)?;
     let mut lines = vec!["claims only: the requirement text does not change".to_string()];
     let mut last_said = None;
     for claim in &standing {
@@ -120,10 +119,14 @@ fn claimed(workspace: &Path, proposal: &Proposal) -> Result<Vec<String>> {
                 }),
         );
     }
-    if standing.len() < drafted {
+    if lost > 0 {
         lines.push(format!(
-            "{} claimed range(s) were rewritten since and will not be claimed",
-            drafted - standing.len()
+            "{lost} claimed range(s) changed or repeat since and will not be claimed"
+        ));
+    }
+    if cut > 0 {
+        lines.push(format!(
+            "{cut} more claimed line(s) changed or repeat since and will not be claimed"
         ));
     }
     Ok(lines)
