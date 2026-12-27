@@ -172,7 +172,7 @@ fn verdict(workspace: &Path, id: &str, landing: &Landing) -> Value {
         "policy": policy(Some(workspace), needs_approval, &hint),
     });
     if let Ok(Some(done)) = landing {
-        for member in ["agentsBlockRefused", "provenanceRefused"] {
+        for member in ["agentsBlockRefused", "provenanceRefused", "unclaimed"] {
             if let Some(detail) = done.get(member) {
                 response[member] = detail.clone();
             }
@@ -526,7 +526,13 @@ fn restated(
         return Ok(None);
     };
     dispose(workspace, request, link, Some(&settled))?;
-    Ok(Some(verdict(workspace, &settled, &Ok(None))))
+    let mut answer = verdict(workspace, &settled, &Ok(None));
+    if answer["outcome"] == "landed" {
+        if let Some(unclaimed) = proposals::landed_unclaimed(workspace, &settled) {
+            answer["unclaimed"] = unclaimed;
+        }
+    }
+    Ok(Some(answer))
 }
 
 fn draft(
@@ -641,6 +647,7 @@ fn draft(
             attribution: &amendment.attribution,
             prompt_ids: &request.prompt_event_ids,
             proposal: &id,
+            from_tree: asked.is_none(),
         };
         if let Some(Value::Object(members)) = unclaimed(&drafted) {
             for (name, value) in members {

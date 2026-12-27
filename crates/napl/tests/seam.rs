@@ -457,7 +457,11 @@ fn dropped_lines(decided: &Value) -> Vec<Value> {
         .iter()
         .map(|entry| {
             assert_eq!(entry["path"], "app/refunds.py", "{decided}");
-            assert!(entry["sentence"].is_string(), "{decided}");
+            assert!(
+                entry["sentence"].is_string()
+                    || entry["sentence"] == json!({"promptLines": [12, 12]}),
+                "{decided}"
+            );
             entry["lines"].clone()
         })
         .collect()

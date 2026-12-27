@@ -832,6 +832,13 @@ pub fn settle(
     drop_ref(workspace, &proposal.id)
 }
 
+pub fn landed_unclaimed(workspace: &Path, id: &str) -> Option<Value> {
+    read_local(workspace, STATUSES)
+        .get(id)?
+        .get("unclaimed")
+        .cloned()
+}
+
 fn drop_ref(workspace: &Path, id: &str) -> Result<()> {
     let store = disk::open(workspace);
     let path = ref_path(&store, id);

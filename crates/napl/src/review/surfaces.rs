@@ -200,10 +200,14 @@ fn adopted(workspace: &Path, proposal: &Proposal) -> Result<Proposal> {
     else {
         return Ok(proposal.clone());
     };
-    let changes = json!({
-        "attribution": crate::landing::claims_on(proposal, text),
+    let (claims, gone) = crate::landing::claims_on(proposal, text);
+    let mut changes = json!({
+        "attribution": claims,
         "result": {"hash": content_hash(text), "text": text},
     });
+    if !gone.is_empty() {
+        changes[crate::landing::DROPPED_CLAIMS] = Value::Array(gone);
+    }
     proposals::revise(workspace, proposal, changes, current)
 }
 

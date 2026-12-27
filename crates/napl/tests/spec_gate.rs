@@ -384,3 +384,71 @@ fn an_unusable_event_store_refuses_the_commit_and_fails_doctor() {
     let (code, findings) = spec_sync(&ws, &base);
     assert_eq!(code, 0, "CI keeps no event store: {findings:?}");
 }
+
+fn packed_as_delta(ws: &Path, spec: &str) -> bool {
+    let id = git(ws, &["rev-parse", &format!(":{spec}")]);
+    std::fs::read_dir(ws.join(".git/objects/pack"))
+        .unwrap()
+        .map(|pack| pack.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "idx"))
+        .any(|index| {
+            git(ws, &["verify-pack", "-v", index.to_str().unwrap()])
+                .lines()
+                .any(|line| line.starts_with(&id) && line.split_whitespace().count() == 7)
+        })
+}
+
+#[test]
+fn a_commit_passes_the_gate_after_git_gc_packed_the_objects_it_reads() {
+    let (_dir, ws) = repository("spec-gate-packed");
+    let rules: String = (0..40)
+        .map(|number| format!("Rule number {number} holds for every cart.\n\n"))
+        .collect();
+    write(
+        &ws.join(TILL),
+        &format!("---\nmodule: till\nkind: spec\n---\n# Till\n\n{rules}Totals include tax.\n"),
+    );
+    land(&ws, "till");
+    let (ok, log) = commit(&ws, &[]);
+    assert!(ok, "{log}");
+    edit(&ws, TILL, "\nTotals include tax.\n", "");
+    land(&ws, "till");
+
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["gc", "--quiet"]);
+    let loose = git(&ws, &["count-objects"]);
+    assert!(loose.starts_with("0 objects"), "{loose}");
+    assert!(packed_as_delta(&ws, TILL), "the gate reads through a delta");
+    let (ok, log) = commit(&ws, &[]);
+    assert!(ok, "{log}");
+
+    edit(&ws, TILL, "Rule number 7 ", "Rule number seven ");
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["gc", "--quiet"]);
+    let (ok, log) = commit(&ws, &[]);
+    assert!(!ok && log.contains("spec-unexplained"), "{log}");
+}
+
+#[test]
+fn a_hand_edit_the_gate_refuses_passes_after_napl_propose_from_the_working_tree() {
+    let (_dir, ws) = repository("spec-gate-drafted");
+    edit(&ws, PROMPT, "10000 cents", "5000 cents");
+    let (ok, log) = commit(&ws, &[]);
+    assert!(!ok, "{log}");
+    assert!(log.contains(r#""outcome":"spec-unexplained""#), "{log}");
+    assert!(log.contains("fromWorkingTree: true"), "{log}");
+
+    let event = common::capture_prompt(&ws, "free shipping starts at 5000 now");
+    let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "napl_propose", "arguments": {
+        "promptEventIds": [event], "disposition": "amended", "module": "pricing", "fromWorkingTree": true,
+    }}});
+    let served = repo::run(&ws, NAPL, &["mcp"], &[], &format!("{call}\n"));
+    let reply: Value = serde_json::from_slice(&served.stdout).unwrap();
+    assert_eq!(
+        reply["result"]["structuredContent"]["outcome"], "proposed",
+        "{reply}"
+    );
+
+    let (ok, log) = commit(&ws, &[]);
+    assert!(ok, "{log}");
+}

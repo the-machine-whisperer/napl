@@ -155,7 +155,10 @@ write the code and land it; one the policy landed, as it does an anchored
 or spec module, answers `landed`; one in conflict answers `conflict`. When
 a policy landing could not refresh the AGENTS.md block or record its
 provenance, the answer carries `agentsBlockRefused` or `provenanceRefused`
-with the reason.
+with the reason. Every answer that reports a landing, by policy, by a
+person in the client or for a proposal that had landed already, carries the
+`unclaimed` list of that landing as the proposals module describes it, each
+`{sentence, path, lines}`, absent when it is empty.
 
 - A key outside that list, a `promptEventIds` that is missing or not a
   list of non-empty strings, or a disposition outside `amended`,
@@ -183,8 +186,9 @@ with the reason.
   that already holds the edit cannot state it.
 - A call whose `module` and `ops` match a proposal that already landed or
   is approved, naming every prompt event that proposal answers, drafts
-  nothing: it records the disposition and answers for that proposal, so a
-  retry after approval cannot add the sentences twice.
+  nothing: it records the disposition and answers for that proposal, with
+  the `unclaimed` list its landing left when it landed, so a retry after
+  approval cannot add the sentences twice.
 - Every `amended` call, refused or not, records one `attempt` record with
   the well-formed event ids it named, its module, the outcome it answered
   and the proposal id, because an invalid draft is stored nowhere else and
@@ -279,23 +283,26 @@ the fact the agent needs, and an empty one is left out.
 
 When a proposal on an anchored module waits for a person and it adds or
 changes a sentence, `unclaimed` lists the changed line ranges that no claim
-names, as `{path, lines}`, at most 20. Only files a covered glob matches
-and that are among the `editedPaths` of a named prompt event, so a file a
-shell command changed counts as one an editing tool named, are looked at.
-A changed line is one the module's last landing does not explain,
-as the drift report measures it (every line of a module that never landed),
-and that no claim of this proposal, of the landing or of another open
-proposal on the module names. `hint` says to send the same call again with
-claims, `attribution` is a skeleton ready to send, naming the first added or
-changed sentence for every range, by id for a sentence a `modify-sentence`
-changes and by `promptLines` of the amended prompt otherwise, and `hint`
-lists the others when there are several. The `approveHint` asks the agent to
-read the hint before it stops. It stays a hint: the proposal is drafted
-either way.
+names, as `{path, lines}`, at most 20. Only files a covered glob matches and
+that are among the `editedPaths` of a named prompt event, so a file a shell
+command changed counts as one an editing tool named, are looked at. A line
+is changed when the drift report would call it unexplained: a mark an
+earlier landing recorded, where it stands now, and every change since the
+last landing, an edit under a claim that landing carried over included
+(every line of a module that never landed). It is unclaimed when no claim of
+this proposal or of another open proposal on the module names it. `hint`
+says to send the same call again with claims, naming `fromWorkingTree: true`
+instead of `ops` for a draft made that way, `attribution` is a skeleton
+ready to send, naming the first added or changed sentence for every range,
+by id for a sentence a `modify-sentence` changes and by `promptLines` of the
+amended prompt otherwise, and `hint` lists the others when there are
+several. The `approveHint` asks the agent to read the hint before it stops.
+It stays a hint: the proposal is drafted either way.
 
-A repeat of the call with the same module, ops and prompt events, and now
-with claims, drafts a different proposal, and the proposals module removes
-the one it restates, so one draft remains.
+A repeat of the call with the same module, ops (or, from the working tree,
+the same file) and prompt events, and now with claims, drafts a different
+proposal, and the proposals module removes the one it restates, so one draft
+remains.
 
 The proposal object holds `v: 1`, `base`, `module`, `modulePath`, the
 ops as sent, `canonical` (the changed blocks), the validated
@@ -389,13 +396,15 @@ automatic first choice approves nothing. On `2025-11-25` it sends
 retried call, with the same name and arguments, carries the answer. A
 state that is unknown, used or for other arguments answers -32602.
 
-Only an accepted `approve` approves and only an accepted `reject`
-rejects, both through `review::surfaces`, which checks the presence bars
-again and refuses a proposal changed since it was shown; anything else
-leaves it waiting. When a check refuses, the hint says which and that a
-person approves in `napl review`. A harness that runs the server marks
-its environment and is its ancestor, so inside Claude Code or Codex
-elicitation is never offered; that is the specified outcome.
+Only an accepted `approve` approves and only an accepted `reject` rejects,
+both through `review::surfaces`, which checks the presence bars again and
+refuses a proposal changed since it was shown; anything else leaves it
+waiting. An answer whose approval landed the proposal drops the `unclaimed`,
+`hint` and `attribution` it carried while waiting and lists what the landing
+could not claim. When a check refuses, the hint says which and that a person
+approves in `napl review`. A harness that runs the server marks its
+environment and is its ancestor, so inside Claude Code or Codex elicitation
+is never offered; that is the specified outcome.
 
 ## The local draft area
 
