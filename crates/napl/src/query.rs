@@ -109,7 +109,13 @@ const PROMPT_FLAGS: &[FlagSpec] = &[
     WORKSPACE_FLAG,
 ];
 
-const CHECK_FLAGS: &[FlagSpec] = &[WORKSPACE_FLAG];
+const CHECK_FLAGS: &[FlagSpec] = &[
+    switch(
+        "--lines",
+        "also list the body lines claims count by, with the number promptLines uses and the file line",
+    ),
+    WORKSPACE_FLAG,
+];
 
 /// The command table the `query` module contributes to the derived registry.
 ///
@@ -149,7 +155,7 @@ pub fn commands() -> &'static [CommandSpec] {
             name: "check",
             example: "napl check crates/leaf/leaf.napl",
             summary: "report what would stop a prompt file from being added",
-            usage: "napl check <prompt-path>",
+            usage: "napl check <prompt-path> [--lines]",
             flags: CHECK_FLAGS,
             passthrough: false,
             run: crate::check::run_check,
