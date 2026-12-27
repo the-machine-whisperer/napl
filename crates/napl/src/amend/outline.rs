@@ -1,5 +1,8 @@
+use std::collections::BTreeSet;
+
 use napl_store::hash::content_hash;
 use napl_store::store_blocks::{segment, SubSpanRecord, SEG_VERSION};
+use napl_store::store_merge::atoms_of;
 
 use crate::directive::split_docs;
 use crate::source::normalize_body;
@@ -153,6 +156,22 @@ pub fn outline(text: &str) -> Outline {
         atoms,
         length: text.len(),
     }
+}
+
+pub fn section_anchors(text: &str) -> BTreeSet<String> {
+    let mut end = 0;
+    let atoms: Vec<(usize, usize)> = atoms_of(text)
+        .iter()
+        .map(|atom| {
+            let start = end;
+            end += atom.text.len();
+            (start, end)
+        })
+        .collect();
+    heading_sections(text, &atoms, body_start(text))
+        .into_iter()
+        .map(|section| section.anchor)
+        .collect()
 }
 
 fn preamble_section(text: &str, sections: &[Section], atoms: &[(usize, usize)], body_start: usize) -> Option<Section> {

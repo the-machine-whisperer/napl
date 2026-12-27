@@ -8,7 +8,9 @@ use napl_store::store_hash::{object_name, ObjectKind};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::amend::{holds, rebase, sentence_diff, targets, Overlap, Rebase, SentenceDiff};
+use crate::amend::{
+    holds, rebase_with, sentence_diff, targets, Overlap, Readings, Rebase, SentenceDiff,
+};
 use crate::canon::{canonical_bytes, hash_json, is_object_name};
 use crate::claim_lines;
 use crate::cli::{
@@ -763,6 +765,7 @@ fn settled_state(status: &Value) -> Option<&'static str> {
 fn assemble(
     workspace: &Path,
     judge: &Judge,
+    readings: &mut Readings,
     id: String,
     known: Known,
     status: Option<&Value>,
@@ -781,7 +784,7 @@ fn assemble(
             ))
         });
     let rebased = match &current {
-        Some(current) => rebase(&module_path, &base, current, &result),
+        Some(current) => rebase_with(readings, &module_path, &base, current, &result),
         None => Rebase::Conflict(vec![Overlap {
             level: "module",
             base: format!("module {module:?} has no prompt file in the workspace"),
@@ -829,11 +832,12 @@ fn assemble(
 
 fn judged(workspace: &Path, judge: &Judge, found: BTreeMap<String, Known>) -> Vec<Proposal> {
     let statuses = read_local(workspace, STATUSES);
+    let mut readings = Readings::default();
     found
         .into_iter()
         .filter_map(|(id, known)| {
             let status = statuses.get(&id);
-            assemble(workspace, judge, id, known, status)
+            assemble(workspace, judge, &mut readings, id, known, status)
         })
         .collect()
 }
@@ -895,6 +899,7 @@ pub fn pending_in(workspace: &Path, modules: &BTreeSet<&str>) -> Result<Vec<Pend
             .is_some_and(|module| modules.contains(module))
     };
     let mut pending = Vec::new();
+    let mut readings = Readings::default();
     for id in ids {
         let local = drafts.remove(&id);
         let Some((object, names)) = refs
@@ -933,7 +938,7 @@ pub fn pending_in(workspace: &Path, modules: &BTreeSet<&str>) -> Result<Vec<Pend
                 shared: true,
                 decisions,
             };
-            assemble(workspace, &judge, id, known, None)
+            assemble(workspace, &judge, &mut readings, id, known, None)
                 .is_some_and(|proposal| [PROPOSED, CONFLICT].contains(&proposal.state))
         };
         pending.extend(one.filter(|_| waits));
