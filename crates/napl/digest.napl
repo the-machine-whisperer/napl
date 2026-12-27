@@ -113,6 +113,20 @@ that line fits. When the proposals cannot be judged, because the policy file
 or a proposal does not read, the note says `waiting proposals: unavailable`.
 The note makes no network call and spawns no process.
 
+A line says what the proposal adds, changes or removes between its own base
+and its own result, whatever the module says now; whether it is in conflict
+is for `napl_state` and `napl review` to say. The proposals module hands the
+note the waiting proposals of the quoted modules and merges only one that
+carries a decision. Each distinct base is outlined once, and one
+that is a quoted module's present text is outlined already. A section that a
+result keeps as it was, from the start of the module through the next heading
+or from its own heading to the end, has no line, and nor has a headed
+section the base lacks where the result has the base's heading lines. Otherwise only the part of
+the result from the section's heading to the heading that followed it in the
+base is outlined, from the start for the text before the first heading; where
+one of those heading lines is not exactly once in the base and in the result,
+the whole result is.
+
 A section matches when the prompt names its title as a whole phrase of at
 least three letters, or when its module matches, in which case the
 module's first three sections are offered. A module matches when the

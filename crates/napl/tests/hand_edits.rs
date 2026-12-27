@@ -7,11 +7,15 @@ mod common;
 #[path = "common/repo.rs"]
 mod repo;
 
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use common::{injected_event_id, read, scratch, write, Scratch};
 use napl::digest::{estimated_tokens, PROMPT_LIMIT_TOKENS};
-use repo::{ci, commit_all, git, propose, run, spec_head, workspace, NAPL, PROMPT};
+use napl::review::conduct;
+use repo::{
+    ci, commit_all, git, land, propose, propose_in, run, spec_head, workspace, NAPL, PROMPT,
+};
 use serde_json::{json, Value};
 
 const NO_CHANGE: &str = "No sentence of the spec changed.";
@@ -246,6 +250,61 @@ fn the_note_says_what_a_waiting_proposal_would_do_to_a_quoted_section() {
         "{elsewhere}"
     );
     assert!(!data.contains("boxed"), "{elsewhere}");
+}
+
+#[test]
+fn the_note_says_a_proposals_own_change_after_the_module_moved_on_and_drops_an_approved_one() {
+    let (_dir, ws) = repository("hand-note-moved");
+    let policy = ws.join(".napl/policy.json");
+    write(&policy, r#"{"v":1,"review":{"minApprovals":2}}"#);
+    let approved = propose(&ws, "shipping", "Orders ship boxed.");
+    conduct(&ws, "me", &mut Cursor::new("y\n"), &mut Vec::new()).unwrap();
+    let original = read(&ws.join(PROMPT));
+    hand_edit(&ws, "10000", "7500");
+    let event = prompted(&ws);
+    let drafted = tool(
+        &ws,
+        "napl_propose",
+        json!({"promptEventIds": [event], "disposition": "amended", "module": "pricing", "fromWorkingTree": true}),
+    );
+    let waiting = drafted["proposalId"].as_str().unwrap();
+    write(&ws.join(PROMPT), &original);
+    hand_edit(&ws, "10000", "9000");
+    let own = format!("proposal {waiting} waits for approval on pricing#shipping; it would change \"Shipping is free from 10000 cents.\" to \"Shipping is free from 7500 cents.\"");
+
+    let short = hook(&ws, None, ASKED);
+    assert!(data_block(&short).contains(&approved), "{short}");
+    assert!(data_block(&short).contains(&own), "{short}");
+
+    std::fs::remove_file(&policy).unwrap();
+    let note = hook(&ws, None, ASKED);
+    let data = data_block(&note);
+    assert!(data.lines().any(|line| line.ends_with(&own)), "{note}");
+    assert!(!data.contains(&approved), "{note}");
+    assert!(!data.contains("boxed"), "{note}");
+}
+
+#[test]
+fn the_note_names_only_what_is_open_in_the_modules_it_quotes() {
+    let (_dir, ws) = repository("hand-note-narrow");
+    write(
+        &ws.join("crates/stock/stock.napl"),
+        "---\nmodule: stock\nkind: spec\n---\n# Stock\n\n## Counting {#counting}\n\nA shelf is counted weekly.\n",
+    );
+    land(&ws, "stock");
+    let open = propose(&ws, "shipping", "Orders ship boxed.");
+    let settled = propose(&ws, "shipping", "Orders ship taped.");
+    let unquoted = propose_in(&ws, "stock", "counting", "A count is signed.");
+    let withdrawn = run(&ws, NAPL, &["proposal", "withdraw", &settled], &[], "");
+    assert!(withdrawn.status.success(), "{withdrawn:?}");
+
+    let note = hook(&ws, None, ASKED);
+    let data = data_block(&note);
+    assert!(data.contains(&open), "{note}");
+    assert!(!data.contains(&settled), "{note}");
+    assert!(!data.contains("taped"), "{note}");
+    assert!(!data.contains(&unquoted), "{note}");
+    assert!(!data.contains("stock#"), "{note}");
 }
 
 #[test]

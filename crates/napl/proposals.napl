@@ -159,6 +159,15 @@ A proposal is in one of six states, derived on every read.
 An approval binds to the name of the proposal object, that is to its
 content and not to the base it was written on.
 
+`pending_in` hands the note the proposals of the named modules that wait, in
+the order of their ids, each with its base and result texts and whether this
+machine lacks a draft holding its text. A proposal with no decision and no
+settled status waits, and nothing is merged for it. One that carries a
+decision is judged as every other read judges it, and waits when its state is
+`proposed` or `conflict`. It fails where a shared proposal of any module does
+not read, where a decision on a named module's proposal does not read, and,
+with at least one proposal in the workspace, where the policy file is invalid.
+
 ## A person's edit
 
 `napl review` can rewrite the sentences of a proposal before it decides.
