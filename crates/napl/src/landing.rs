@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use napl_store::hash::content_hash;
+use napl_store::store_linemap::align::Alignment;
 use napl_store::store_linemap::fingerprint::{LineMap, Syntax};
 use serde_json::{json, Map, Value};
 
@@ -17,7 +18,7 @@ use crate::reanchor::{file_hash_hex, follow, Tracked};
 use crate::receipt::Receipt;
 use crate::review::{auto_refusal, decision_json, judge, proposal_subject};
 use crate::store_view::{get_blob, ObjectSource};
-use crate::workspace::covered_files;
+use crate::workspace::{covered_files, covers_path};
 
 pub const MISMATCH: &str = "proposal-mismatch";
 const CLAIM_REFUSAL: &str = "claim-unanchored";
@@ -493,6 +494,64 @@ fn unanchored(claim: &Value, why: &str) -> CompilerError {
     )
 }
 
+type Span = (u32, u32);
+
+fn drafted_map(proposal: &Proposal, path: &str) -> Option<LineMap> {
+    let prints = serde_json::from_value(proposal.draft["anchors"][path]["prints"].clone()).ok()?;
+    Some(LineMap::from_prints(Syntax::of_path(path), prints))
+}
+
+fn placed_claims(
+    proposal: &Proposal,
+    current: &BTreeMap<String, Vec<u8>>,
+    claims: &[Value],
+) -> Result<Vec<Option<Value>>> {
+    let hashes: BTreeMap<String, String> = proposal.draft["anchors"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(path, anchor)| Some((path.clone(), anchor["fileHash"].as_str()?.to_string())))
+        .collect();
+    let load = |path: &str| {
+        drafted_map(proposal, path).ok_or_else(|| {
+            error(
+                OutcomeCode::StoreIntegrity,
+                format!("the draft holds no line fingerprints for {path}"),
+            )
+        })
+    };
+    let tracked: Vec<Tracked> = claims
+        .iter()
+        .map(|claim| Tracked {
+            path: claim["path"].as_str().unwrap_or_default().to_string(),
+            lines: claimed_lines(claim),
+        })
+        .collect();
+    let placed = follow(&hashes, &load, current, &tracked)?.placed;
+    Ok(claims
+        .iter()
+        .zip(tracked)
+        .zip(placed)
+        .map(|((claim, was), place)| {
+            if !hashes.contains_key(&was.path) {
+                return current
+                    .get(&was.path)
+                    .is_some_and(|bytes| {
+                        was.lines.is_none()
+                            || proposal.draft["claimFiles"][&was.path].as_str()
+                                == Some(&file_hash_hex(bytes))
+                    })
+                    .then(|| claim.clone());
+            }
+            let place = place?;
+            let mut moved = claim.clone();
+            moved["path"] = json!(place.path);
+            moved["lines"] = lines_json(place.lines);
+            Some(moved)
+        })
+        .collect())
+}
+
 pub(crate) fn reanchored(
     workspace: &Path,
     proposal: &Proposal,
@@ -503,58 +562,149 @@ pub(crate) fn reanchored(
         return Ok(claims);
     }
     let current = covered_files(workspace, &kinds::covers_of(text)?)?;
-    let anchors = proposal.draft["anchors"].as_object();
-    let hashes: BTreeMap<String, String> = anchors
-        .into_iter()
-        .flatten()
-        .filter_map(|(path, anchor)| Some((path.clone(), anchor["fileHash"].as_str()?.to_string())))
-        .collect();
-    let load = |path: &str| {
-        let prints = anchors
-            .and_then(|anchors| anchors.get(path))
-            .and_then(|anchor| serde_json::from_value(anchor["prints"].clone()).ok())
-            .ok_or_else(|| {
-                error(
-                    OutcomeCode::StoreIntegrity,
-                    format!("the draft holds no line fingerprints for {path}"),
-                )
-            })?;
-        Ok(LineMap::from_prints(Syntax::of_path(path), prints))
-    };
-    let tracked: Vec<Tracked> = claims
-        .iter()
-        .map(|claim| Tracked {
-            path: claim["path"].as_str().unwrap_or_default().to_string(),
-            lines: claimed_lines(claim),
-        })
-        .collect();
-    let placed = follow(&hashes, &load, &current, &tracked)?.placed;
+    let placed = placed_claims(proposal, &current, &claims)?;
     claims
-        .into_iter()
-        .zip(tracked)
+        .iter()
         .zip(placed)
-        .map(|((mut claim, was), place)| {
-            if !hashes.contains_key(&was.path) {
-                let unchanged = current.get(&was.path).is_some_and(|bytes| {
-                    proposal.draft["claimFiles"][&was.path].as_str() == Some(&file_hash_hex(bytes))
-                });
-                return if was.lines.is_none() || unchanged {
-                    Ok(claim)
-                } else {
-                    Err(unanchored(
-                        &claim,
-                        "the file is not the one the claim was read from, and this machine holds no fingerprints of it",
-                    ))
-                };
-            }
-            let place = place.ok_or_else(|| {
-                unanchored(&claim, "the file changed and the claimed lines are not in it")
-            })?;
-            claim["path"] = json!(place.path);
-            claim["lines"] = lines_json(place.lines);
-            Ok(claim)
+        .map(|(claim, place)| {
+            place.ok_or_else(|| {
+                unanchored(claim, "the claimed lines are not in the file as it stands")
+            })
         })
         .collect()
+}
+
+fn ranged(proposal: &Proposal, claim: &Value) -> bool {
+    match &claim["lines"] {
+        Value::String(whole) => whole == "file",
+        Value::Array(pair) => {
+            pair.len() == 2
+                && claimed_lines(claim).is_some_and(|(first, last)| {
+                    let drafted = claim["path"]
+                        .as_str()
+                        .and_then(|path| drafted_map(proposal, path));
+                    first >= 1
+                        && first <= last
+                        && drafted.is_none_or(|drafted| last as usize <= drafted.len())
+                })
+        }
+        _ => false,
+    }
+}
+
+fn replacing_run(
+    proposal: &Proposal,
+    current: &BTreeMap<String, Vec<u8>>,
+    claim: &Value,
+) -> Option<(Span, Span)> {
+    let path = claim["path"].as_str()?;
+    let (first, last) = claimed_lines(claim)?;
+    let (first, last) = (
+        (first as usize).checked_sub(1)?,
+        (last as usize).checked_sub(1)?,
+    );
+    let now = LineMap::from_bytes(current.get(path)?, Syntax::of_path(path));
+    let change = Alignment::between(&drafted_map(proposal, path)?, &now)
+        .changes
+        .into_iter()
+        .find(|change| change.old <= first && last < change.old + change.old_len)?;
+    let top = change.new_len.checked_sub(1)?;
+    let stood = |line: usize| (change.new + (line - change.old).min(top) + 1) as u32;
+    Some((
+        (change.new as u32 + 1, (change.new + change.new_len) as u32),
+        (stood(first), stood(last)),
+    ))
+}
+
+fn latest_prompt(proposal: &Proposal) -> Option<String> {
+    proposal.prompt_event_ids().into_iter().max()
+}
+
+fn newer_claims(
+    workspace: &Path,
+    proposal: &Proposal,
+    current: &BTreeMap<String, Vec<u8>>,
+) -> Result<Vec<Value>> {
+    let Some(since) = latest_prompt(proposal) else {
+        return Ok(Vec::new());
+    };
+    Ok(proposals::load(workspace, Some(&proposal.module))?
+        .iter()
+        .filter(|other| {
+            (other.is_open() || other.state == LANDED)
+                && latest_prompt(other).is_some_and(|at| at > since)
+        })
+        .filter_map(|other| {
+            let drafted = other.draft["attribution"].as_array()?;
+            placed_claims(other, current, drafted).ok()
+        })
+        .flatten()
+        .flatten()
+        .collect())
+}
+
+fn followed(claim: &Value, run: Span, stood: Span, newer: &[Value]) -> Option<Value> {
+    let parts: BTreeSet<Span> = newer
+        .iter()
+        .filter(|other| other["path"] == claim["path"])
+        .filter_map(claimed_lines)
+        .filter(|(first, last)| *first <= stood.1 && stood.0 <= *last)
+        .map(|(first, last)| (first.max(run.0), last.min(run.1)))
+        .collect();
+    let mut parts = parts.into_iter();
+    let (Some(only), None) = (parts.next(), parts.next()) else {
+        return None;
+    };
+    let mut moved = claim.clone();
+    moved["lines"] = lines_json(Some(only));
+    Some(moved)
+}
+
+fn surviving_claims(
+    workspace: &Path,
+    proposal: &Proposal,
+    text: &str,
+    claims: Vec<Value>,
+) -> Result<(Vec<Value>, Vec<Value>)> {
+    if claims.is_empty() {
+        return Ok((claims, Vec::new()));
+    }
+    let covers = kinds::covers_of(text)?;
+    let current = covered_files(workspace, &covers)?;
+    let placed = placed_claims(proposal, &current, &claims)?;
+    let newer = if placed.iter().all(Option::is_some) {
+        Vec::new()
+    } else {
+        newer_claims(workspace, proposal, &current)?
+    };
+    let (mut kept, mut unclaimed) = (Vec::new(), Vec::new());
+    for (claim, place) in claims.into_iter().zip(placed) {
+        let covered = place.is_some()
+            || claim["path"]
+                .as_str()
+                .is_some_and(|path| covers_path(workspace, &covers, path));
+        if !covered || !ranged(proposal, &claim) {
+            return Err(unanchored(
+                &claim,
+                "it is not a line range of a file the module covers",
+            ));
+        }
+        if let Some(moved) = place {
+            kept.push(moved);
+            continue;
+        }
+        match replacing_run(proposal, &current, &claim)
+            .and_then(|(run, stood)| followed(&claim, run, stood, &newer))
+        {
+            Some(moved) => kept.push(moved),
+            None => unclaimed.push(json!({
+                "sentence": claim["sentence"],
+                "path": claim["path"],
+                "lines": claim["lines"],
+            })),
+        }
+    }
+    Ok((kept, unclaimed))
 }
 
 fn is_claim_refusal(err: &CompilerError) -> bool {
@@ -563,9 +713,15 @@ fn is_claim_refusal(err: &CompilerError) -> bool {
     })
 }
 
-fn land_claimed(workspace: &Path, proposal: &Proposal, text: &str) -> Result<kinds::Landing> {
-    let claims = reanchored(workspace, proposal, text, landed_claims(proposal, text)?)?;
-    kinds::land(workspace, &proposal.module, text, &claims)
+fn land_claimed(
+    workspace: &Path,
+    proposal: &Proposal,
+    text: &str,
+) -> Result<(kinds::Landing, Vec<Value>)> {
+    let (claims, unclaimed) =
+        surviving_claims(workspace, proposal, text, landed_claims(proposal, text)?)?;
+    let landed = kinds::land(workspace, &proposal.module, text, &claims)?;
+    Ok((landed, unclaimed))
 }
 
 fn land_without_code(
@@ -575,7 +731,7 @@ fn land_without_code(
     current: &str,
 ) -> Result<Value> {
     let text = realized_text(store, workspace, proposal, current)?;
-    let landed = land_claimed(workspace, proposal, &text).map_err(|err| {
+    let (landed, unclaimed) = land_claimed(workspace, proposal, &text).map_err(|err| {
         if !is_claim_refusal(&err) {
             return err;
         }
@@ -585,6 +741,9 @@ fn land_without_code(
         }
     })?;
     let mut done = json!({"landed": landed.transition, "head": landed.head});
+    if !unclaimed.is_empty() {
+        done["unclaimed"] = Value::Array(unclaimed);
+    }
     match finish(
         store,
         workspace,
