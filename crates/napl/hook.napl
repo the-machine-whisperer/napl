@@ -263,7 +263,9 @@ is 32 random bytes created once by the indexer and never by the hook.
 nearest ancestor of it that exists, is a directory the user can write,
 and can list when it is the segments directory itself. A directory that
 does not exist yet but can be made is usable, and asking creates
-nothing. The hook, the commit gate of the review module and `napl doctor`
+nothing. A directory another process makes while the question is asked
+is looked at again and is no failure; only a symbolic link whose target
+is missing is a link to nothing. The hook, the commit gate of the review module and `napl doctor`
 ask it.
 
 ## Records and the checksum
