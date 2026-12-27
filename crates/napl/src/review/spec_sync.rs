@@ -21,6 +21,7 @@ use crate::objects::{
 };
 use crate::porcelain::{causal_order, fsck_store};
 use crate::proposals::{self, Proposal, APPROVED, PROVENANCE_DIR};
+use crate::reconcile::claims_only;
 use crate::source::parse_source;
 use crate::store_view::{get_blob, get_json, has_object, ObjectSource as _};
 use crate::workspace::source_paths;
@@ -169,27 +170,44 @@ fn judge_of(effective: &Value) -> Judge {
     }
 }
 
+fn shared_proposals(workspace: &Path, effective: &Value) -> Result<Vec<Proposal>> {
+    Ok(
+        proposals::load_judged(workspace, &judge_of(effective), None)?
+            .into_iter()
+            .filter(|proposal| proposal.shared)
+            .collect(),
+    )
+}
+
 fn pending_findings(workspace: &Path, effective: &Value) -> Result<Vec<Value>> {
-    let shared: Vec<Proposal> = proposals::load_judged(workspace, &judge_of(effective), None)?
+    let (claims, shared): (Vec<Proposal>, Vec<Proposal>) = shared_proposals(workspace, effective)?
         .into_iter()
-        .filter(|proposal| proposal.shared)
-        .collect();
+        .partition(claims_only);
     let approved = shared
         .iter()
         .filter(|proposal| proposal.state == APPROVED)
         .count();
     Ok([
-        ("proposed", shared.len() - approved),
-        ("approvedUnrealized", approved),
+        (
+            "proposed",
+            shared.len() - approved,
+            level_of(effective, "proposed"),
+        ),
+        (
+            "approvedUnrealized",
+            approved,
+            level_of(effective, "approvedUnrealized"),
+        ),
+        ("claims-only", claims.len(), "warn".to_string()),
     ]
     .into_iter()
-    .filter(|(_, count)| *count > 0)
-    .map(|(state, count)| {
+    .filter(|(_, count, _)| *count > 0)
+    .map(|(state, count, level)| {
         json!({
             "code": "pending-proposals",
             "state": state,
             "count": count,
-            "level": level_of(effective, state),
+            "level": level,
         })
     })
     .collect())
@@ -509,7 +527,50 @@ fn spec_fix(finding: &Finding) -> String {
     )
 }
 
-fn spec_findings(workspace: &Path, effective: &Value) -> Result<Vec<Value>> {
+fn new_module_fix(finding: &Finding) -> String {
+    let path = finding.path.as_deref().unwrap_or("its prompt file");
+    let module = finding.module.as_deref().unwrap_or_default();
+    format!(
+        "{path} is a new module napl has no record of and no shared proposal holds its text; call napl_propose with module \"{module}\" and fromWorkingTree: true, run napl proposal share <id> and commit .napl so this check sees it, or land it with napl add and napl commit once a person approved it"
+    )
+}
+
+fn holds_new_module(finding: &Finding, shared: &[Proposal]) -> bool {
+    let wanted = spec_gate::settled(finding.text.as_deref().unwrap_or_default());
+    shared.iter().any(|proposal| {
+        proposal.is_open()
+            && !claims_only(proposal)
+            && (finding.module.as_deref() == Some(proposal.module.as_str())
+                || finding.path.as_deref() == Some(proposal.module_path.as_str()))
+            && spec_gate::settled(&proposal.result) == wanted
+    })
+}
+
+fn new_findings(
+    workspace: &Path,
+    effective: &Value,
+    new: &[Finding],
+    adopted: bool,
+) -> Result<Vec<Value>> {
+    let shared = if adopted && !new.is_empty() {
+        shared_proposals(workspace, effective)?
+    } else {
+        Vec::new()
+    };
+    Ok(new
+        .iter()
+        .map(|finding| {
+            if adopted && !holds_new_module(finding, &shared) {
+                let fix = new_module_fix(finding);
+                spec_gate::finding_json(finding, spec_gate::NEW, "fail", Some(&fix))
+            } else {
+                spec_gate::finding_json(finding, spec_gate::NEW, "warn", None)
+            }
+        })
+        .collect())
+}
+
+fn spec_findings(workspace: &Path, effective: &Value, adopted: bool) -> Result<Vec<Value>> {
     let store = disk::open(workspace);
     let recorded = spec_gate::recorded_in(&store, store.head()?.as_deref())?;
     let mut specs = Vec::new();
@@ -524,12 +585,8 @@ fn spec_findings(workspace: &Path, effective: &Value) -> Result<Vec<Value>> {
             text: Some(text),
         });
     }
-    let judge = judge_of(effective);
     let judged = spec_gate::judge(&recorded, &specs, &declared, Scope::Workspace, || {
-        Ok(proposals::load_judged(workspace, &judge, None)?
-            .into_iter()
-            .filter(|proposal| proposal.shared)
-            .collect())
+        shared_proposals(workspace, effective)
     })?;
     let unexplained = judged.unexplained.iter().map(|finding| {
         spec_gate::finding_json(
@@ -539,10 +596,7 @@ fn spec_findings(workspace: &Path, effective: &Value) -> Result<Vec<Value>> {
             Some(&spec_fix(finding)),
         )
     });
-    let new = judged
-        .new
-        .iter()
-        .map(|finding| spec_gate::finding_json(finding, spec_gate::NEW, "warn", None));
+    let new = new_findings(workspace, effective, &judged.new, adopted)?;
     Ok(unexplained.chain(new).collect())
 }
 
@@ -566,7 +620,8 @@ pub fn spec_sync(workspace: &Path, base: &BasePolicy, since: Option<&Since>) -> 
         }
         findings.extend(fsck_findings(workspace));
     }
-    match spec_findings(workspace, &governing.effective) {
+    let adopted = matches!(since, Some(Since::Snapshot(_)));
+    match spec_findings(workspace, &governing.effective, adopted) {
         Ok(found) => findings.extend(found),
         Err(err) => findings.push(unreadable(spec_gate::UNEXPLAINED, err.detail)),
     }

@@ -1,6 +1,6 @@
 ---
 module: review
-deps: [napl, mcp, proposals, verdicts]
+deps: [napl, mcp, proposals, verdicts, reconcile]
 targets: [rust]
 ---
 # review: the review surface and policy reader
@@ -19,14 +19,16 @@ proposals module: the workspace discovery and the `--workspace`
 resolution, the command table types, the canonical JSON writer, the
 contract version, `hash::content_hash`, the amendment engine of `mcp`,
 the event store's clock and links, the proposal records, states and
-landing, and the standing verdicts of the `verdicts` module. Do not
-reimplement their types or logic.
+landing, the standing verdicts of the `verdicts` module and the comparison
+of the `reconcile` module, which alone decides whether a changed line is
+explained. Do not reimplement their types or logic.
 
 ## Files
 
 `staged.rs` reads the git index and object database, `inflate.rs` the
-zlib streams in them, and `spec_gate.rs` holds the spec comparison that
-`precommit` and `spec-sync` share.
+zlib streams in them, `spec_gate.rs` holds the spec comparison that
+`precommit` and `spec-sync` share, and `outside.rs` the changed files that
+lie outside every module, which `precommit` and the ci module report.
 
 ## Registration
 
@@ -257,7 +259,10 @@ base policy finds approved is `approvedUnrealized`, any other is
 `pending-proposals` at the level the base policy sets in
 `ci.pendingProposals`. The output is `{v, outcome, policy, findings,
 notEvaluated}`, with outcome `success` or `findings`. A failing level
-exits 1, and a warning keeps the outcome `success` and exit 0.
+exits 1, and a warning keeps the outcome `success` and exit 0. A shared
+claims-only proposal, as the reconcile module tells it, is counted apart:
+`pending-proposals` with `state: claims-only`, always a warning whatever
+the policy says, because it changes no sentence.
 `notEvaluated` lists `transition-undecided` and `fsck-failed`, which
 this command does not compute.
 
@@ -268,8 +273,14 @@ records for its module, line endings, trailing blanks and runs of blank
 lines set aside, and that no shared proposal explains, is the failing
 finding `spec-unexplained`, and so is a recorded module whose file is
 gone. It holds for every module kind. A module the store has no record
-of is the warning `spec-new`, which no policy field turns into a
-failure. An open proposal explains a file when composing the open
+of is `spec-new`. It is a warning, except where the ci module runs the
+check with a base snapshot: there it fails until a shared proposal, other
+than a claims-only one, holds the file's text, so a new hand-written spec
+blocks like a changed one. A landing a person approved records the module,
+so it is not new. The check reads the head alone, so a prompt the base
+branch already carries and nobody recorded is new too. Where the base has
+no store, as in the pull request that adopts napl, it warns. No policy
+field changes either level. An open proposal explains a file when composing the open
 proposals the file holds onto a recorded prompt, in the order a commit
 lands them, gives that file. A state recorded before the store kept
 prompt text is compared by its prompt body hash, and there a proposal
@@ -295,7 +306,8 @@ pass.
 
 The public functions this gives the ci module are the base policy input and
 its evaluation, the transitions new since a base, the provenance of a
-transition, the sentence changes between two snapshots and the check itself.
+transition, the sentence changes between two snapshots, the files outside
+every module and the check itself.
 
 ## napl precommit
 
@@ -346,7 +358,44 @@ staged one only in its line endings is read in its place.
   `missing`. What git tracks is read from its index file, versions 2 to 4;
   an index that cannot be read passes this gate.
 
-It prints `{v, outcome: success, checked}` when all five pass.
+It prints `{v, outcome: success, checked}` when all five pass, with the
+findings below and `spec-new` under `findings` when there are any.
+
+### Warnings about the staged code
+
+When the five gates pass, it says what the staged code leaves unexplained.
+These are findings of `level: warn` and never change the exit code. Each is
+also a line on standard error, one line for each file or proposal.
+
+- `code-unexplained` `{module, path, lines}`: a staged file under an
+  anchored module's `covers` holds changed lines nothing explains, one
+  finding for each run of lines. The reconcile module judges them from the
+  bytes and the prompt the index holds, the store head the index holds and
+  every open proposal of this machine, so lines a proposal claims are left
+  out and an edit that is not staged is not seen. A covered file is read
+  as the index has it, with the working file in its place only when the two
+  differ in line endings alone. `deleted` is there when lines were removed.
+  Only staged files are reported, a module is read only when one of them is
+  staged, and a generated or never-landed module gives none.
+- `code-outside-covers` `{path}`: a staged file, not deleted, that a `**`
+  cover would accept, that no anchored `covers` holds and no generated
+  module's directory, whose extension is none of md, mdx, txt, rst, json,
+  yaml, yml, toml, lock, csv and svg in any case, and that holds no NUL
+  byte. A workspace with no anchored module reports none.
+- `proposals-unshared` `{id, module, detail}`: an open proposal claims
+  unexplained staged lines and the commit does not hold its record, so the
+  pull request check cannot see it. Proposals whose record is staged or
+  tracked are asked first, so lines one of them holds are not reported. The
+  detail tells the agent that before committing it runs
+  `napl proposal share <id>` and `git add .napl/store`, or only the latter
+  where the proposal is shared already.
+- `code-unchecked` `{reason}`: the comparison could not be made, because
+  the index, a prompt, the store or a proposal cannot be read. A prompt that
+  does not parse also leaves out `code-outside-covers`, since what it covers
+  is unknown, and the rest is still compared. Silence is never an answer.
+
+Outside a git repository the working files and the store on disk stand for
+the index.
 
 Before the gates it records a signal that never refuses anything. A staged
 file under an anchored module's `covers` whose modification time falls
@@ -363,7 +412,8 @@ its `session-end`, or ten minutes past its last event.
 `napl postcommit [--workspace <path>]` reads the committed path list on
 standard input and runs the same gates. When one refuses, the commit went
 past it, so it records a `gate-bypassed` capture gap naming the gate and
-prints `{v, outcome: gate-bypassed, gate, detail, checked}`. It always
+prints `{v, outcome: gate-bypassed, gate, detail, checked}`. It gives no
+warning about the code, which the commit already showed. It always
 exits 0 once the list is read, because the commit exists, also when the
 refusal is `store-unusable` and the gap cannot be written.
 

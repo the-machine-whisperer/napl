@@ -46,6 +46,19 @@ const SNAPSHOT_FIXES: [(&str, &str); 2] = [
     ),
 ];
 
+const WORKFLOW_DIRS: [&str; 3] = [
+    ".github/workflows",
+    ".gitea/workflows",
+    ".forgejo/workflows",
+];
+
+const PIPELINE_FILES: [&str; 4] = [
+    ".gitlab-ci.yml",
+    ".circleci/config.yml",
+    "azure-pipelines.yml",
+    "bitbucket-pipelines.yml",
+];
+
 const DOCTOR_FLAGS: &[FlagSpec] = &[
     value(
         "--bundle",
@@ -194,6 +207,7 @@ pub fn run_checks(root: &Path, environment: &Environment) -> Vec<Check> {
     out.push(pin_check(root));
     out.extend(harness_checks(root, environment));
     out.push(git_hooks_check(root, environment));
+    out.push(ci_check(root));
     if workspace {
         out.push(store_check(root));
     }
@@ -706,6 +720,87 @@ fn git_hooks_check(root: &Path, environment: &Environment) -> Check {
             format!("no napl git hooks in {place} (they are optional)"),
         )
         .fix("napl init --git-hooks"),
+    }
+}
+
+fn forge_url(url: &str) -> bool {
+    match url.split_once("://") {
+        Some((scheme, _)) => scheme != "file",
+        None => url
+            .split_once(':')
+            .is_some_and(|(host, _)| host.len() > 1 && !host.contains('/')),
+    }
+}
+
+fn has_forge_remote(config: &str) -> bool {
+    let mut remote = false;
+    config.lines().map(str::trim).any(|line| {
+        if line.starts_with('[') {
+            remote = line.starts_with("[remote ");
+            return false;
+        }
+        remote
+            && line.split_once('=').is_some_and(|(key, value)| {
+                key.trim() == "url" && forge_url(value.trim().trim_matches('"'))
+            })
+    })
+}
+
+fn runs_spec_sync(workflow: &str) -> bool {
+    workflow
+        .lines()
+        .map(|line| line.trim_start().trim_start_matches("- "))
+        .filter(|line| !line.starts_with('#'))
+        .any(|line| {
+            line.contains("spec-sync") && (line.contains("napl") || line.starts_with("mode:"))
+        })
+}
+
+fn workflow_files(repository: &Path) -> Vec<PathBuf> {
+    let listed = WORKFLOW_DIRS
+        .iter()
+        .filter_map(|dir| std::fs::read_dir(repository.join(dir)).ok())
+        .flat_map(|entries| entries.filter_map(|entry| entry.ok().map(|entry| entry.path())));
+    let mut files: Vec<PathBuf> = PIPELINE_FILES
+        .iter()
+        .map(|file| repository.join(file))
+        .chain(listed)
+        .collect();
+    files.sort();
+    files
+}
+
+fn ci_check(root: &Path) -> Check {
+    let id = "ci";
+    let Some(repository) = git_hooks::repository_of(root) else {
+        return Check::new(id, Status::Pass, "not a git repository");
+    };
+    let config = std::fs::read_to_string(repository.common.join("config")).unwrap_or_default();
+    if !has_forge_remote(&config) {
+        return Check::new(
+            id,
+            Status::Pass,
+            "no forge remote, so no pull request to check",
+        );
+    }
+    let runs = workflow_files(&repository.root)
+        .into_iter()
+        .find(|file| std::fs::read_to_string(file).is_ok_and(|text| runs_spec_sync(&text)));
+    match runs {
+        Some(file) => {
+            let named = file.strip_prefix(&repository.root).unwrap_or(&file);
+            Check::new(
+                id,
+                Status::Pass,
+                format!("{} runs napl spec-sync", named.display()),
+            )
+        }
+        None => Check::new(
+            id,
+            Status::Note,
+            "the repository has a forge remote and no workflow runs napl spec-sync, so nothing checks the spec of a pull request",
+        )
+        .fix("add a workflow that runs napl ci spec-sync, as action/example-workflow.yml does, and make it a required check on the forge"),
     }
 }
 

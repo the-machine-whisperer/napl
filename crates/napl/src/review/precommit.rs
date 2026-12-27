@@ -7,7 +7,9 @@ use napl_store::store_io::{load_pack_index, loose_object_names, pack_names};
 use serde_json::{json, Value};
 
 use super::decisions::{undecided_bytes, Judge};
+use super::outside::outside_covers;
 use super::policy::{default_policy, failure_json, load_policy_file, parse_policy, POLICY_FILE};
+use super::queue::plain;
 use super::spec_gate::{self, Finding, Recorded, Scope, Spec};
 use super::staged::{self, repository_prefix, Staged};
 use super::unattributed;
@@ -20,14 +22,21 @@ use crate::event_store::links::{
 };
 use crate::event_store::origin::HARNESS_ORIGIN;
 use crate::event_store::{record, usable};
+use crate::kinds::ModuleKind;
 use crate::maintenance::pack_store_error;
-use crate::proposals;
+use crate::proposals::{self, Proposal, REF_DIR};
+use crate::reconcile::{self, Basis, Change, Module};
+use crate::source::{parse_source, SourceModule};
 use crate::store_view::ObjectSource as _;
-use crate::workspace::is_source_path;
+use crate::workspace::{covered_files, covers_path, is_source_path, source_paths};
 
 const NAMED: usize = 20;
 const GAP: &str = "gate-bypassed";
 const STORE_UNUSABLE: &str = "store-unusable";
+const CODE_UNEXPLAINED: &str = "code-unexplained";
+const CODE_OUTSIDE: &str = "code-outside-covers";
+const UNSHARED: &str = "proposals-unshared";
+const UNCHECKED: &str = "code-unchecked";
 
 struct HookEnv {
     index: Option<PathBuf>,
@@ -157,11 +166,31 @@ fn staged_bytes(workspace: &Path, staged: &Staged, path: &str) -> Result<Option<
     let Some(blob) = staged.read(path).map_err(unreadable)? else {
         return Ok(None);
     };
-    let lines = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace("\r\n", "\n");
     Ok(Some(match std::fs::read(workspace.join(path)) {
-        Ok(working) if lines(&working) == lines(&blob) => working,
+        Ok(working) if unix_lines(&working).eq(unix_lines(&blob)) => working,
         _ => blob,
     }))
+}
+
+fn unix_lines(bytes: &[u8]) -> impl Iterator<Item = u8> + '_ {
+    bytes
+        .iter()
+        .enumerate()
+        .filter(|(at, byte)| **byte != b'\r' || bytes.get(at + 1) != Some(&b'\n'))
+        .map(|(_, byte)| *byte)
+}
+
+fn held_bytes(workspace: &Path, staged: Option<&Staged>, path: &str) -> Result<Option<Vec<u8>>> {
+    if let Some(staged) = staged {
+        return staged_bytes(workspace, staged, path);
+    }
+    let full = workspace.join(path);
+    if !full.is_file() {
+        return Ok(None);
+    }
+    std::fs::read(&full)
+        .map(Some)
+        .map_err(|err| disk::io(&full, &err))
 }
 
 type Policy = (Option<Vec<u8>>, Value);
@@ -433,14 +462,308 @@ fn spec_gate_on(
     Ok((Some(body), new))
 }
 
+struct Held<'a> {
+    workspace: &'a Path,
+    staged: Option<&'a Staged>,
+    tracked: Option<BTreeSet<String>>,
+}
+
+type Source = (SourceModule, String);
+
+fn held_sources(held: &Held) -> Result<(Vec<Source>, Vec<String>)> {
+    let paths = match &held.tracked {
+        Some(tracked) => tracked
+            .iter()
+            .filter(|path| is_source_path(held.workspace, path))
+            .cloned()
+            .collect(),
+        None => source_paths(held.workspace)?,
+    };
+    let (mut sources, mut unread) = (Vec::new(), Vec::new());
+    for path in paths {
+        let Some(bytes) = held_bytes(held.workspace, held.staged, &path)? else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        match parse_source(&path, &text) {
+            Ok(source) => sources.push((source, text)),
+            Err(err) => unread.push(err.detail),
+        }
+    }
+    sources.sort_by(|left, right| left.0.module.cmp(&right.0.module));
+    Ok((sources, unread))
+}
+
+fn held_files(held: &Held, covers: &[String]) -> Result<BTreeMap<String, Vec<u8>>> {
+    let Some(tracked) = &held.tracked else {
+        return covered_files(held.workspace, covers);
+    };
+    let mut files = BTreeMap::new();
+    for path in tracked
+        .iter()
+        .filter(|path| covers_path(held.workspace, covers, path))
+    {
+        let bytes = held_bytes(held.workspace, held.staged, path)?;
+        if let Some(bytes) = bytes.filter(|bytes| !bytes.contains(&0)) {
+            files.insert(path.clone(), bytes);
+        }
+    }
+    Ok(files)
+}
+
+fn counted_proposals(held: &Held, effective: &Value) -> Result<(Vec<Proposal>, BTreeSet<String>)> {
+    let judge = Judge {
+        effective: effective.clone(),
+        auto: false,
+    };
+    let mut open: Vec<Proposal> = proposals::load_judged(held.workspace, &judge, None)?
+        .into_iter()
+        .filter(Proposal::is_open)
+        .collect();
+    let committed: BTreeSet<String> = open
+        .iter()
+        .filter(|proposal| {
+            let record = format!("{STORE_DIR}/{REF_DIR}/{}", proposal.id);
+            proposal.shared
+                && held
+                    .tracked
+                    .as_ref()
+                    .is_none_or(|tracked| tracked.contains(&record))
+        })
+        .map(|proposal| proposal.id.clone())
+        .collect();
+    open.sort_by_key(|proposal| !committed.contains(&proposal.id));
+    Ok((open, committed))
+}
+
+#[derive(Default)]
+struct Compared {
+    unexplained: Vec<Value>,
+    unshared: BTreeMap<String, Value>,
+    unchecked: Vec<String>,
+}
+
+fn unshared_finding(proposal: &Proposal) -> Value {
+    let id = &proposal.id;
+    let detail = if proposal.shared {
+        format!("{id} claims staged lines and its record is not staged, so the pull request check cannot see it; before committing, run git add {STORE_DIR}")
+    } else {
+        format!("{id} claims staged lines and only this machine holds it, so the pull request check cannot see it; before committing, run napl proposal share {id}, then git add {STORE_DIR}")
+    };
+    json!({"code": UNSHARED, "level": "warn", "id": id, "module": proposal.module, "detail": detail})
+}
+
+fn unexplained_finding(change: &Change) -> Value {
+    let mut finding = json!({
+        "code": CODE_UNEXPLAINED,
+        "level": "warn",
+        "module": change.module,
+        "path": change.path,
+        "lines": change.lines,
+    });
+    if change.deleted > 0 {
+        finding["deleted"] = json!(change.deleted);
+    }
+    finding
+}
+
+fn compare_staged(
+    held: &Held,
+    effective: &Value,
+    touched: &[&Source],
+    changed: &BTreeSet<String>,
+) -> Result<Compared> {
+    let mut compared = Compared::default();
+    if touched.is_empty() {
+        return Ok(compared);
+    }
+    let store = disk::open(held.workspace);
+    let head = staged_head(&store, held.staged)?;
+    let (open, committed) = counted_proposals(held, effective)?;
+    let basis = Basis::new(&store, head.as_deref(), &open)?;
+    for (source, text) in touched {
+        let changes = held_files(held, &source.covers).and_then(|files| {
+            let module = Module {
+                source: source.clone(),
+                text: text.clone(),
+                files,
+            };
+            reconcile::module_changes(&basis, &module)
+        });
+        let changes = match changes {
+            Ok(changes) => changes.unwrap_or_default(),
+            Err(err) => {
+                compared
+                    .unchecked
+                    .push(format!("module {}: {}", source.module, err.detail));
+                continue;
+            }
+        };
+        for change in changes
+            .iter()
+            .filter(|change| changed.contains(&change.path))
+        {
+            match &change.proposal {
+                None => compared.unexplained.push(unexplained_finding(change)),
+                Some(id) if !committed.contains(id) => {
+                    if let Some(proposal) = open.iter().find(|proposal| &proposal.id == id) {
+                        compared
+                            .unshared
+                            .insert(id.clone(), unshared_finding(proposal));
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    Ok(compared)
+}
+
+fn unchecked_finding(reason: String) -> Value {
+    json!({"code": UNCHECKED, "level": "warn", "reason": reason})
+}
+
+fn compared_findings(
+    held: &Held,
+    effective: &Value,
+    changed: &BTreeSet<String>,
+) -> Result<Vec<Value>> {
+    let (sources, unread) = held_sources(held)?;
+    let touched: Vec<&Source> = sources
+        .iter()
+        .filter(|(source, _)| {
+            source.kind == ModuleKind::Anchored
+                && changed
+                    .iter()
+                    .any(|path| covers_path(held.workspace, &source.covers, path))
+        })
+        .collect();
+    let mut compared =
+        compare_staged(held, effective, &touched, changed).unwrap_or_else(|err| Compared {
+            unchecked: vec![err.detail],
+            ..Compared::default()
+        });
+    let mut findings = std::mem::take(&mut compared.unexplained);
+    if unread.is_empty() {
+        let declared: Vec<SourceModule> =
+            sources.iter().map(|(source, _)| source.clone()).collect();
+        let outside = outside_covers(held.workspace, &declared, changed, |path| {
+            held_bytes(held.workspace, held.staged, path)
+        });
+        match outside {
+            Ok(paths) => findings.extend(
+                paths
+                    .iter()
+                    .map(|path| json!({"code": CODE_OUTSIDE, "level": "warn", "path": path})),
+            ),
+            Err(err) => compared.unchecked.push(err.detail),
+        }
+    }
+    findings.extend(compared.unshared.into_values());
+    findings.extend(
+        unread
+            .into_iter()
+            .chain(compared.unchecked)
+            .map(unchecked_finding),
+    );
+    Ok(findings)
+}
+
+fn code_findings(
+    workspace: &Path,
+    staged: Option<&Staged>,
+    effective: &Value,
+    paths: &BTreeSet<String>,
+) -> Vec<Value> {
+    let records = format!("{STORE_DIR}/");
+    let changed: BTreeSet<String> = paths
+        .iter()
+        .filter(|path| !path.starts_with(&records) && !is_source_path(workspace, path))
+        .cloned()
+        .collect();
+    if changed.is_empty() {
+        return Vec::new();
+    }
+    if staged.is_some_and(|staged| !staged.readable()) {
+        return vec![unchecked_finding(
+            "the git index cannot be read, so the staged code cannot be checked; a split index is not supported: run git update-index --no-split-index".to_string(),
+        )];
+    }
+    let held = Held {
+        workspace,
+        staged,
+        tracked: staged.and_then(Staged::tracked),
+    };
+    compared_findings(&held, effective, &changed)
+        .unwrap_or_else(|err| vec![unchecked_finding(err.detail)])
+}
+
+fn span(finding: &Value) -> String {
+    let line = |at: usize| finding["lines"][at].as_u64().unwrap_or_default();
+    let (first, last) = (line(0), line(1));
+    match finding["deleted"].as_u64() {
+        Some(removed) => format!("{first} ({removed} removed)"),
+        None if first == last => first.to_string(),
+        None => format!("{first} to {last}"),
+    }
+}
+
+fn numbered(spans: &[String]) -> String {
+    let one = spans.len() == 1 && !spans[0].contains(" to ");
+    let unit = if one { "line" } else { "lines" };
+    format!("{unit} {}", spans.join(", "))
+}
+
+fn text_of<'a>(finding: &'a Value, member: &str) -> &'a str {
+    finding[member].as_str().unwrap_or_default()
+}
+
+fn warning_lines(findings: &[Value]) -> Vec<String> {
+    let mut unexplained: BTreeMap<&str, (BTreeSet<&str>, Vec<String>)> = BTreeMap::new();
+    let mut others = Vec::new();
+    for finding in findings {
+        match finding["code"].as_str() {
+            Some(CODE_UNEXPLAINED) => {
+                let entry = unexplained.entry(text_of(finding, "path")).or_default();
+                entry.0.insert(text_of(finding, "module"));
+                entry.1.push(span(finding));
+            }
+            Some(CODE_OUTSIDE) => others.push(format!(
+                "{CODE_OUTSIDE}: {} is code no module covers; add it to the covers of a module",
+                text_of(finding, "path")
+            )),
+            Some(UNSHARED) => {
+                others.push(format!("{UNSHARED}: {}", text_of(finding, "detail")));
+            }
+            Some(UNCHECKED) => others.push(format!(
+                "{UNCHECKED}: the staged code was not checked: {}",
+                text_of(finding, "reason")
+            )),
+            _ => {}
+        }
+    }
+    unexplained
+        .into_iter()
+        .map(|(path, (modules, spans))| {
+            format!(
+                "{CODE_UNEXPLAINED}: {path} {} changed and no claim explains the change (module {}); have the agent call napl_propose",
+                numbered(&spans),
+                modules.into_iter().collect::<Vec<&str>>().join(", ")
+            )
+        })
+        .chain(others)
+        .map(|line| plain(&format!("napl precommit: {line}")))
+        .collect()
+}
+
 enum Outcome {
     Refused(Value, i32),
-    Passed(Vec<Value>),
+    Passed(Vec<Value>, Option<Staged>, Value),
 }
 
 fn first_refusal(workspace: &Path, paths: &BTreeSet<String>, env: &HookEnv) -> Result<Outcome> {
-    let staged = staged::open(workspace, env.index.as_deref()).map_err(unreadable)?;
-    let staged = staged.as_ref();
+    let index = staged::open(workspace, env.index.as_deref()).map_err(unreadable)?;
+    let staged = index.as_ref();
     let (policy, effective) = match gate_policy(workspace, staged)? {
         Ok(read) => read,
         Err((body, exit_code)) => return Ok(Outcome::Refused(body, exit_code)),
@@ -465,7 +788,7 @@ fn first_refusal(workspace: &Path, paths: &BTreeSet<String>, env: &HookEnv) -> R
     }
     let missing = unstaged_carriers(workspace, staged, paths)?;
     if missing.is_empty() {
-        return Ok(Outcome::Passed(new));
+        return Ok(Outcome::Passed(new, index, effective));
     }
     let mut body = refusal_body(
         "store-objects-unstaged",
@@ -496,7 +819,14 @@ pub fn run_precommit(cwd: &Path, args: &[String]) -> Result<CliResult> {
     }
     Ok(match first_refusal(&workspace, &paths, &hook_env(cwd))? {
         Outcome::Refused(body, exit_code) => emit(&body, exit_code),
-        Outcome::Passed(new) => passed(&paths, new),
+        Outcome::Passed(mut findings, staged, effective) => {
+            let code = code_findings(&workspace, staged.as_ref(), &effective, &paths);
+            for line in warning_lines(&code) {
+                eprintln!("{line}");
+            }
+            findings.extend(code);
+            passed(&paths, findings)
+        }
     })
 }
 
@@ -505,7 +835,7 @@ pub fn run_postcommit(cwd: &Path, args: &[String]) -> Result<CliResult> {
     let paths = piped_paths(&workspace)?;
     let refused = match first_refusal(&workspace, &paths, &hook_env(cwd))? {
         Outcome::Refused(body, _) => body,
-        Outcome::Passed(new) => return Ok(passed(&paths, new)),
+        Outcome::Passed(new, ..) => return Ok(passed(&paths, new)),
     };
     let gate = refused["outcome"].as_str().unwrap_or_default();
     if let Err(err) = links::record_gap(&workspace, GAP, gate) {

@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+use super::intent::Unchanged;
+
 pub const MARKER: &str = "<!-- napl:intent-diff -->";
 const MAX_COMMENT: usize = 60_000;
 const MAX_SPAN: usize = 600;
@@ -88,11 +90,60 @@ fn hunk_line(entry: &Value) -> String {
         (Some(first), Some(last)) => format!(" lines {first} to {last}"),
         _ => String::new(),
     };
+    let proposal = entry["proposal"]
+        .as_str()
+        .map_or_else(String::new, |id| format!(", proposal {}", code(id)));
     format!(
-        "- {}{lines} (module {})",
+        "- {}{lines} (module {}{proposal})",
         code(text_of(&entry["path"])),
         code(text_of(&entry["module"]))
     )
+}
+
+fn code_sections(lines: &mut Vec<String>, body: &Value, unchanged: &Unchanged) {
+    let hunks = entries(body, "uncoveredHunks");
+    let listed = |wanted: fn(&Value) -> bool| -> Vec<String> {
+        hunks
+            .iter()
+            .enumerate()
+            .filter(|(at, hunk)| !unchanged.contains_key(at) && wanted(hunk))
+            .map(|(_, hunk)| hunk_line(hunk))
+            .collect()
+    };
+    section(
+        lines,
+        "Unexplained code",
+        listed(|hunk| hunk.get("proposal").is_none()),
+    );
+    section(
+        lines,
+        "Code said to change no requirement",
+        unchanged
+            .iter()
+            .filter_map(|(at, sentences)| {
+                let line = hunk_line(hunks.get(*at)?);
+                let said: Vec<String> = sentences.iter().map(|sentence| code(sentence)).collect();
+                Some(if said.is_empty() {
+                    line
+                } else {
+                    format!("{line}: {}", said.join(" "))
+                })
+            })
+            .collect(),
+    );
+    section(
+        lines,
+        "Code a waiting proposal claims",
+        listed(|hunk| hunk.get("proposal").is_some()),
+    );
+    section(
+        lines,
+        "Code outside every `covers`",
+        entries(body, "outsideCovers")
+            .iter()
+            .map(|path| format!("- {}", code(text_of(path))))
+            .collect(),
+    );
 }
 
 fn clipped(lines: Vec<String>) -> String {
@@ -108,7 +159,7 @@ fn clipped(lines: Vec<String>) -> String {
     out
 }
 
-pub fn render(body: &Value) -> String {
+pub fn render(body: &Value, unchanged: &Unchanged) -> String {
     let count = |key: &str| entries(body, key).len();
     let (added, changed, removed) = (
         count("sentencesAdded"),
@@ -132,14 +183,7 @@ pub fn render(body: &Value) -> String {
     for (module, listed) in modules(body) {
         section(&mut lines, &code(&module), listed);
     }
-    section(
-        &mut lines,
-        "Code with no claim",
-        entries(body, "uncoveredHunks")
-            .iter()
-            .map(hunk_line)
-            .collect(),
-    );
+    code_sections(&mut lines, body, unchanged);
     section(
         &mut lines,
         "Proposals waiting",
@@ -185,7 +229,7 @@ mod tests {
             "pendingProposals": [],
             "promptRefs": [],
         });
-        let out = render(&body);
+        let out = render(&body, &Unchanged::new());
         assert!(out.starts_with(MARKER));
         assert!(
             out.contains("- added: ```` x ``` <!-- @everyone # h `` y` ````"),

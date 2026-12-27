@@ -1,6 +1,6 @@
 ---
 module: ci
-deps: [napl, drift, proposals, review]
+deps: [napl, drift, proposals, review, reconcile, kinds]
 targets: [rust]
 ---
 :::docs
@@ -25,11 +25,13 @@ network call: whatever comes from git arrives as a flag, a file or standard
 input. It reads the store and writes nothing.
 
 Use the public API of the napl module, of the drift module, of the proposals
-module and of the review module: the spec sync check, the base policy input
-and its evaluation, the transitions new since a base snapshot, the sentence
-changes between two snapshots, the drift report and its cut to a diff, the
-proposal records and states, and the store's integrity check. Do not
-reimplement their types or logic.
+module, of the reconcile module, of the kinds module and of the review
+module: the spec sync check, the base policy input and its evaluation, the
+transitions new since a base snapshot, the sentence changes between two
+snapshots, the files outside every module, the comparison of changed lines
+with claims, the sentences of a prompt, the drift report and its cut to a
+diff, the proposal records, states and claims, and the store's integrity
+check. Do not reimplement their types or logic.
 
 ## Grammar
 
@@ -49,16 +51,23 @@ policy that does not parse is the review module's failure.
 It needs a base snapshot. It takes an optional base policy and an optional
 diff, and prints I-13's object and nothing else: `sentencesAdded` and
 `sentencesRemoved` as `{module, sentence}`, `sentencesChanged` as
-`{module, before, after}`, `uncoveredHunks` as `{module, path, lines}`,
+`{module, before, after}`, `uncoveredHunks` as
+`{module, path, lines, proposal?}`, `outsideCovers` as a list of paths,
 `promptRefs`, `undispositioned`, `pendingProposals` as
 `{id, module, state}` and `policyChanged`.
 
 The sentence changes are those between the base snapshot and HEAD, read by
 the review module. A removed and an added sentence of one module whose
 words overlap by half or more are reported as one change. `uncoveredHunks`
-are the drift report's `uncovered-change` findings cut to the diff, the lines a
-landing left marked included, and are null without one. Landing a module inside
-the pull request therefore removes only the hunks its claims cover. `promptRefs` are the references the new transitions'
+are the changes the reconcile module finds in the checked-out files, cut to
+the diff, with the drift report's `uncovered-change` findings of generated
+modules, the lines a landing left marked included, and are null without a
+diff. A shared proposal that is still open and claims a hunk is named as its
+`proposal`, and a hunk it claims only in part is split. Landing a module
+inside the pull request therefore removes only the hunks its claims cover.
+`outsideCovers` are the files the diff changes or renames, not deleted, that
+the review module finds outside every module, and are null without a diff. A
+prompt that does not parse ends the command with its error. `promptRefs` are the references the new transitions'
 provenance and the listed proposals carry, one per event, never prompt
 text. `undispositioned` is always null, because prompt events stay on the
 developer's machine. `pendingProposals` are the shared proposals still open,
@@ -74,12 +83,20 @@ same bytes, and is cut at 60000 characters. Every string that came from the
 pull request sits in one inline code span, with control and direction
 characters removed, so nothing in it mentions, links or renders.
 
+The comment lists the uncovered code apart, each in its own section:
+unexplained code, which no proposal claims; code said to change no
+requirement, which a claims-only proposal claims, with the sentences it
+names; code a waiting proposal claims, which is one that changes sentences;
+and code outside every `covers`.
+
 ## spec-sync
 
 It needs a base snapshot and exactly one base policy input, and prints what
 the review module's spec sync prints with the new transitions and the store
 checked, the head commit's spec files compared with its store among them,
-exit 1 when a failing finding stands.
+exit 1 when a failing finding stands. A shared claims-only proposal warns.
+Against a base snapshot a module nothing recorded fails until a shared
+proposal holds its text, and with `--base-absent` it warns.
 
 ## drift
 

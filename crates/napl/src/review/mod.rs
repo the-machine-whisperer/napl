@@ -4,6 +4,7 @@ mod darwin_sys;
 mod decisions;
 mod index;
 mod inflate;
+mod outside;
 mod policy;
 mod precommit;
 mod presence;
@@ -27,6 +28,7 @@ pub use decisions::{
     policy_subject, proposal_subject, record_policy_decision, undecided_policy, Judge, Subject,
 };
 pub use index::parse_index;
+pub use outside::outside_covers;
 pub use policy::{
     failure_json, load_policy_file, parse_policy, policy_read, PolicyFailure, POLICY_FILE,
     POLICY_INVALID_EXIT,

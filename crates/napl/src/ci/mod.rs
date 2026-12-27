@@ -162,10 +162,11 @@ fn run_intent(cwd: &Path, workspace: &Path, args: &[String]) -> Result<CliResult
         Some(Err(refused)) => return Ok(refused),
         None => None,
     };
-    let body = intent::intent_diff(workspace, &since, diff.as_deref(), governing.as_ref())?;
+    let (body, unchanged) =
+        intent::intent_diff(workspace, &since, diff.as_deref(), governing.as_ref())?;
     Ok(if has_switch(args, MARKDOWN) {
         CliResult {
-            stdout: markdown::render(&body).into_bytes(),
+            stdout: markdown::render(&body, &unchanged).into_bytes(),
             exit_code: 0,
         }
     } else {
