@@ -151,7 +151,8 @@ It takes the I-01 draft input `{promptEventIds, disposition, reason?,
 module?, ops?, fromWorkingTree?, attribution?, rationale?, resolves?,
 supersedes?}` and answers `{outcome, proposalId?, refusal?, policy,
 redacted?, existing?, existingHint?, unclaimed?, unexplained?,
-unexplainedRefused?, hint?, attribution?, superseded?, overlapping?}`. `policy.mode` is
+unexplainedRefused?, unexplainedSpecs?, hint?, attribution?, superseded?,
+overlapping?}`. `policy.mode` is
 `auto` only under an approved auto policy, else `review`. The outcome and
 `needsApproval` of a drafted proposal are read from the state the
 proposals module computes after drafting: a `proposed` one answers
@@ -337,6 +338,23 @@ disposition is recorded either way, and the same call gives the same answer.
 When the store, the policy or a prompt does not read, the disposition is
 recorded and `unexplainedRefused` holds the reason instead. When no file is
 among the `editedPaths`, nothing is compared.
+
+An answer to any of these dispositions also names a prompt edited by hand.
+While a `.napl` file differs from every text that a landing or an open
+proposal of this machine explains, compared as the review module's
+`spec-unexplained` is, the answer carries `unexplainedSpecs` as
+`{module, path}`, and `hint`, after anything it already says, names the way
+out: send that module with disposition `amended` and `fromWorkingTree: true`,
+or restore the file. The call is recorded either way. The member is absent
+when no file differs, and when the files cannot be compared: there is no
+store, the store, the policy or a proposal does not read, or a prompt does
+not parse.
+
+::: test
+name: an answer that amends nothing names a prompt file edited by hand
+given: { prompt_file: edited_by_hand, disposition: [no_spec_change, transient, deferred, abandoned] }
+expect: { outcome: recorded, unexplained_specs: [edited_module], hint_names: [fromWorkingTree, restore] }
+:::
 
 ## An existing sentence still holds
 

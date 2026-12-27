@@ -26,8 +26,9 @@ clock for the time only to age local records, so it is deterministic for the
 same day.
 
 Use the public API of the napl module: the prompt reader `parse_source`,
-the amendment outline, the event store's prompt events, and the proposals,
-drift, kinds and verdicts modules. Do not reimplement their types or logic.
+the amendment outline, the event store's prompt events, the proposals,
+drift, kinds and verdicts modules, the sentence pairing of the ci module and
+the sentence difference of the review module. Do not reimplement their types or logic.
 
 Everything read from the workspace or the event store (module names,
 paths, anchors, titles, sentence excerpts, proposal summaries and prompt
@@ -92,6 +93,25 @@ one per other character. The note names the prompt event id and the
 at most eight sections, each as `module#anchor`, title and the section's
 first two sentences, between the data tags. Sections are dropped from the
 end until the note fits.
+
+Below the sections, inside the same tags, the note says what waits for them:
+one line for each quoted section and each proposal in state `proposed` or
+`conflict` that adds, changes or removes a sentence of that section, with
+the proposal id and, for a draft made on this machine in this workspace, the
+sentences it would add, change and remove there, cleaned as the quoted ones
+are. A sentence removed and one added whose words overlap by half or more
+are said as one change. A proposal with no draft here that holds its text
+came from another machine: it is named by id, and its text is left out. A
+claims-only proposal changes no sentence and has no line.
+
+The quoted sections come first and the whole note keeps the same limit.
+Where the waiting lines do not fit, each is shortened to the first sentence
+of each kind, cut after 40 characters, then to the id and section with
+`(text cut)`, and then the last lines are left out and one line says how
+many and points at `napl_state`. A section is dropped only when not even
+that line fits. When the proposals cannot be judged, because the policy file
+or a proposal does not read, the note says `waiting proposals: unavailable`.
+The note makes no network call and spawns no process.
 
 A section matches when the prompt names its title as a whole phrase of at
 least three letters, or when its module matches, in which case the

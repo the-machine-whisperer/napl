@@ -1624,7 +1624,614 @@ fn a_page_says_that_a_claimed_file_is_deleted() {
     let (_, screen) = reviewed(&root, "");
 
     assert!(
-        screen.contains(&format!("\"{DISCOUNT}\"\n    {CODE_PATH}: deleted or empty\n")),
+        screen.contains(&format!(
+            "\"{DISCOUNT}\"\n    {CODE_PATH}: deleted or empty\n"
+        )),
         "{screen}"
     );
+}
+
+const SHIPPING_PATH: &str = "requirements/shipping.napl";
+const SHIPPING: &str = "---\nmodule: shipping\nkind: anchored\ncovers: [\"ship/**\"]\n---\n# Shipping\n\n## Rates\n\nAn order over fifty ships free.\n\n## Parcels\n\nA parcel weighs at most twenty kilos.\n";
+const FREE: &str = "An order over fifty ships free.";
+const WEIGHT: &str = "A parcel weighs at most twenty kilos.";
+const RATES_PATH: &str = "ship/rates.py";
+const RULES_PATH: &str = "app/rules.py";
+
+fn functions(name: &str) -> String {
+    (1..=20)
+        .map(|at| format!("def {name}_{at}(amount):\n    return amount * {at}\n\n\n"))
+        .collect()
+}
+
+fn sentence_of(root: &Path, module: &str, text: &str) -> Value {
+    napl_json(root, &["status", "--module", module])["plan"]["sentences"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|sentence| sentence["text"] == text)
+        .unwrap()["id"]
+        .clone()
+}
+
+fn shop(label: &str) -> (Scratch, PathBuf) {
+    let (dir, root) = anchored(label);
+    write(&root.join(RULES_PATH), &functions("rule"));
+    write(&root.join(RATES_PATH), &functions("rate"));
+    write(&root.join(SHIPPING_PATH), SHIPPING);
+    let whole = |module: &str, text: &str, path: &str, lines: [u32; 2]| json!({"sentence": sentence_of(&root, module, text), "path": path, "lines": lines});
+    let listed = [
+        (
+            "pricing",
+            json!([
+                whole("pricing", TOTAL, CODE_PATH, [1, 2]),
+                whole("pricing", TOTAL, RULES_PATH, [1, 80])
+            ]),
+        ),
+        (
+            "shipping",
+            json!([whole("shipping", FREE, RATES_PATH, [1, 80])]),
+        ),
+    ];
+    for (module, claims) in listed {
+        let file = dir.root.join(format!("{module}-claims.json"));
+        write(&file, &claims.to_string());
+        napl_json(
+            &root,
+            &["add", "--module", module, "--attribution", &display(&file)],
+        );
+        napl_json(&root, &["commit"]);
+    }
+    (dir, root)
+}
+
+struct Restated {
+    id: String,
+    event: String,
+}
+
+fn restated(root: &Path, module: &str, prompt: &str, claims: Value) -> Restated {
+    let event = capture_prompt(root, prompt);
+    let drafted = answer(
+        root,
+        &json!({"promptEventIds": [event], "disposition": "no-spec-change", "reason": "a refactor", "module": module, "attribution": claims}),
+    );
+    Restated {
+        id: drafted["proposalId"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{drafted}"))
+            .to_string(),
+        event,
+    }
+}
+
+fn claim(root: &Path, module: &str, text: &str, path: &str, lines: [u32; 2]) -> Value {
+    json!({"sentence": sentence_of(root, module, text), "path": path, "lines": lines})
+}
+
+fn rewritten(root: &Path, path: &str, from: &str, to: &str) {
+    let file = root.join(path);
+    let text = read(&file);
+    assert!(text.contains(from), "no {from:?}");
+    write(&file, &text.replacen(from, to, 1));
+}
+
+fn refactored(
+    root: &Path,
+    module: &str,
+    path: &str,
+    text: &str,
+    at: u32,
+    prompt: &str,
+) -> Restated {
+    rewritten(
+        root,
+        path,
+        &format!("return amount * {at}\n"),
+        &format!("return {at} * amount\n"),
+    );
+    let line = 4 * at - 2;
+    let claims = json!([claim(root, module, text, path, [line, line])]);
+    restated(root, module, prompt, claims)
+}
+
+fn amended(root: &Path, module: &str, section: &str, text: &str) -> String {
+    let event = capture_prompt(root, "say what it does now");
+    let drafted = answer(
+        root,
+        &json!({"promptEventIds": [event], "disposition": "amended", "module": module, "rationale": "new behaviour",
+            "ops": [{"op": "add-sentence", "section": section, "text": text}]}),
+    );
+    drafted["proposalId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{drafted}"))
+        .to_string()
+}
+
+fn entry_at(screen: &str, title: &str) -> usize {
+    screen
+        .lines()
+        .find(|line| line.starts_with('[') && line.contains(title))
+        .unwrap_or_else(|| panic!("no entry {title:?} in\n{screen}"))[1..]
+        .split(']')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+fn entries(screen: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut open: Option<String> = None;
+    for line in screen.lines() {
+        if line.starts_with('[') {
+            found.extend(open.take());
+            open = Some(format!("{line}\n"));
+        } else if line.starts_with("    ") && open.is_some() {
+            open.iter_mut().for_each(|entry| {
+                entry.push_str(line);
+                entry.push('\n');
+            });
+        } else {
+            found.extend(open.take());
+        }
+    }
+    found.extend(open);
+    found
+}
+
+#[test]
+fn claims_only_proposals_of_a_module_are_one_entry_that_says_each_sentence_and_range_once() {
+    let (_dir, root) = shop("group-entry");
+    shell(&root, "return amount - amount * percent / 100", FACTORED);
+    let discount = || claim(&root, "pricing", DISCOUNT, CODE_PATH, [6, 6]);
+    let first = restated(&root, "pricing", "tidy the discount", json!([discount()]));
+    let second = restated(&root, "pricing", "name it better", json!([discount()]));
+    shell(
+        &root,
+        "sum(price for _, price in items)",
+        "sum(cost for _, cost in items)",
+    );
+    let total = json!([claim(&root, "pricing", TOTAL, CODE_PATH, [1, 2])]);
+    let third = restated(&root, "pricing", "rename price to cost", total);
+    let lone = refactored(&root, "shipping", RATES_PATH, WEIGHT, 2, "tidy the rates");
+    amendment(&root, "totals", ADDED);
+
+    let (body, screen) = reviewed(&root, "");
+
+    assert_eq!(body["decisions"], json!([]), "{body}");
+    assert_eq!(body["pending"], 5, "{body}");
+    assert!(screen.contains("page 1/1: 5 proposals"), "{screen}");
+    let listed = entries(&screen);
+    assert_eq!(listed.len(), 3, "{screen}");
+    let group = listed
+        .iter()
+        .find(|entry| {
+            entry.contains(
+                "] 3 proposals claim code for pricing: the requirement text does not change\n",
+            )
+        })
+        .unwrap_or_else(|| panic!("{screen}"));
+    for expected in [
+        format!("    \"{DISCOUNT}\"\n      {CODE_PATH}:6-6\n        6 |     {FACTORED}\n"),
+        format!("    \"{TOTAL}\"\n      {CODE_PATH}:1-2\n        1 | def total(items):\n        2 |     return sum(cost for _, cost in items)\n"),
+        format!("    proposal {}\n      why: a refactor\n      prompt {} (claude-code): tidy the discount\n", first.id, first.event),
+        format!("    proposal {}\n      why: a refactor\n      prompt {} (claude-code): name it better\n", second.id, second.event),
+        format!("    proposal {}\n      why: a refactor\n      prompt {} (claude-code): rename price to cost\n", third.id, third.event),
+    ] {
+        assert!(group.contains(&expected), "{expected:?} in\n{screen}");
+    }
+    assert_eq!(group.matches(DISCOUNT).count(), 1, "{group}");
+    assert_eq!(group.matches(":6-6").count(), 1, "{group}");
+    assert_eq!(group.matches(TOTAL).count(), 1, "{group}");
+    assert!(
+        listed.iter().any(|entry| entry.starts_with('[')
+            && entry.contains(&format!(
+                "] proposal {} claims code for shipping\n",
+                lone.id
+            ))
+            && entry.contains("claims only: the requirement text does not change\n")),
+        "{screen}"
+    );
+    assert!(!screen.contains("claim code for shipping"), "{screen}");
+}
+
+#[test]
+fn a_grouped_entry_shows_what_a_single_view_would_and_is_split_instead_of_cut() {
+    let (_dir, root) = shop("group-split");
+    let gone = refactored(
+        &root,
+        "pricing",
+        RULES_PATH,
+        DISCOUNT,
+        15,
+        "say discounts in vouchers",
+    );
+    let event = capture_prompt(&root, "drop discounts");
+    let removed = answer(
+        &root,
+        &json!({"promptEventIds": [event], "disposition": "amended", "module": "pricing", "rationale": "gone",
+            "ops": [{"op": "modify-sentence", "sentence": sentence(&root, DISCOUNT), "text": "A voucher takes a fixed sum off."}]}),
+    );
+    let removed = removed["proposalId"].as_str().unwrap().to_string();
+    reviewed(&root, &format!("{}\ny\n\n", number(&root, &removed)));
+    assert_eq!(state(&root, &removed), "landed");
+
+    let mut members = vec![gone.id];
+    let lost = refactored(&root, "pricing", RULES_PATH, TOTAL, 1, "tidy rule one");
+    rewritten(&root, RULES_PATH, "return 1 * amount\n", "return 0\n");
+    members.push(lost.id);
+    let event = capture_prompt(&root, "drop the module");
+    std::fs::remove_file(root.join(CODE_PATH)).unwrap();
+    let deleted = answer(
+        &root,
+        &json!({"promptEventIds": [event], "disposition": "no-spec-change", "reason": "it moved", "module": "pricing",
+            "attribution": [{"sentence": sentence(&root, TOTAL), "path": CODE_PATH, "lines": "file"}]}),
+    );
+    members.push(deleted["proposalId"].as_str().unwrap().to_string());
+    let long = "please tidy this rule and keep what it does ".repeat(12);
+    for at in 2..=14 {
+        members.push(refactored(&root, "pricing", RULES_PATH, TOTAL, at, &long).id);
+    }
+
+    let (_, screen) = reviewed(&root, "");
+
+    assert!(screen.contains("page 1/1: 16 proposals"), "{screen}");
+    let listed = entries(&screen);
+    assert!(listed.len() > 1 && listed.len() < 10, "{screen}");
+    for entry in &listed {
+        let (_, after_number) = entry.split_once("] ").unwrap();
+        assert!(after_number.chars().count() <= 4000, "{entry}");
+        assert!(
+            after_number.contains("proposals claim code for pricing"),
+            "{entry}"
+        );
+    }
+    for id in &members {
+        let said = listed
+            .iter()
+            .map(|entry| entry.matches(&format!("proposal {id}\n")).count())
+            .sum::<usize>();
+        assert_eq!(said, 1, "{id} in\n{screen}");
+    }
+    for expected in [
+        "the module no longer says this, so it will claim nothing\n".to_string(),
+        format!("      {CODE_PATH}: deleted or empty\n"),
+        "      1 claimed range(s) changed or repeat since and will not be claimed\n".to_string(),
+        "      app/rules.py:58-58\n        58 |     return 15 * amount\n".to_string(),
+    ] {
+        assert!(screen.contains(&expected), "{expected:?} in\n{screen}");
+    }
+    assert!(!screen.contains("asked about on their own"), "{screen}");
+}
+
+#[cfg(unix)]
+#[test]
+fn claimed_lines_that_cannot_be_read_never_join_a_group() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (_dir, root) = shop("group-unreadable");
+    let pricing = [2, 3].map(|at| refactored(&root, "pricing", RULES_PATH, TOTAL, at, "tidy"));
+    let shipping = [2, 3].map(|at| refactored(&root, "shipping", RATES_PATH, WEIGHT, at, "tidy"));
+    let rates = root.join(RATES_PATH);
+    std::fs::set_permissions(&rates, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let (_, screen) = reviewed(&root, "");
+
+    std::fs::set_permissions(&rates, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(screen.contains("page 1/1: 2 proposals"), "{screen}");
+    assert!(
+        screen.contains("2 proposals claim code for pricing"),
+        "{screen}"
+    );
+    assert!(!screen.contains("claim code for shipping"), "{screen}");
+    assert!(
+        screen.contains("2 more proposal(s) are asked about on their own"),
+        "{screen}"
+    );
+    for one in &shipping {
+        assert!(
+            screen.contains(&format!("proposal {} claims code for shipping\n", one.id)),
+            "{screen}"
+        );
+    }
+    assert!(
+        screen.contains("claimed lines could not be read"),
+        "{screen}"
+    );
+    for one in &pricing {
+        assert!(
+            screen.contains(&format!("    proposal {}\n", one.id)),
+            "{screen}"
+        );
+    }
+}
+
+#[test]
+fn one_answer_decides_every_member_and_reports_the_one_that_changed() {
+    let (_dir, root) = shop("group-answer");
+    shell(&root, "return amount - amount * percent / 100", FACTORED);
+    let discount = || claim(&root, "pricing", DISCOUNT, CODE_PATH, [6, 6]);
+    let first = restated(&root, "pricing", "tidy the discount", json!([discount()]));
+    let second = restated(&root, "pricing", "name it better", json!([discount()]));
+    let third = refactored(&root, "pricing", RULES_PATH, TOTAL, 2, "tidy rule two");
+    let fourth = refactored(&root, "shipping", RATES_PATH, WEIGHT, 3, "tidy rate three");
+    let (_, screen) = reviewed(&root, "");
+    let group = entry_at(&screen, "3 proposals claim code for pricing");
+    let other = entry_at(&screen, &fourth.id);
+    let mut meddling = Meddling {
+        screen: Vec::new(),
+        at_question: Some(|| rewritten(&root, RULES_PATH, "return 2 * amount\n", "return 0\n")),
+    };
+
+    let input = format!("a {group} r {other}\n\n");
+    let body = conduct(&root, "me", &mut Cursor::new(input), &mut meddling).unwrap();
+
+    let screen = String::from_utf8(meddling.screen).unwrap();
+    assert_eq!(state(&root, &first.id), "landed", "{screen}");
+    assert_eq!(state(&root, &second.id), "landed", "{screen}");
+    assert_eq!(state(&root, &third.id), "proposed", "{screen}");
+    assert_eq!(state(&root, &fourth.id), "rejected", "{screen}");
+    let decided = body["decisions"].as_array().unwrap();
+    assert_eq!(decided.len(), 3, "{body}");
+    let distinct = |member: &str| {
+        decided
+            .iter()
+            .map(|one| one[member].to_string())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    };
+    assert_eq!((distinct("subject"), distinct("id")), (3, 3), "{body}");
+    assert_eq!(
+        body["skipped"],
+        json!([{"kind": "proposal", "id": third.id, "reason": "changed-since-shown"}])
+    );
+    for expected in [
+        format!("{group}: {} not decided, the proposal or its module changed since the page was printed", third.id),
+        format!("{group}: approved and landed (2 proposals)\n"),
+        format!("{other}: rejected\n"),
+    ] {
+        assert!(screen.contains(&expected), "{expected:?} in\n{screen}");
+    }
+}
+
+#[test]
+fn a_rejected_group_rejects_every_member_with_a_decision_each() {
+    let (_dir, root) = shop("group-rejected");
+    let ids = [2, 3, 4].map(|at| refactored(&root, "pricing", RULES_PATH, TOTAL, at, "tidy").id);
+
+    let (body, screen) = reviewed(&root, "r 1\n");
+
+    assert!(screen.contains("1: rejected (3 proposals)\n"), "{screen}");
+    assert!(
+        ids.iter().all(|id| state(&root, id) == "rejected"),
+        "{screen}"
+    );
+    assert_eq!(body["decisions"].as_array().unwrap().len(), 3, "{body}");
+    assert_eq!(body["skipped"], json!([]), "{body}");
+}
+
+#[test]
+fn the_number_of_a_grouped_entry_opens_its_members_one_at_a_time() {
+    let (_dir, root) = shop("group-opened");
+    let mut ids =
+        [2, 3, 4].map(|at| refactored(&root, "pricing", RULES_PATH, TOTAL, at, "tidy").id);
+    ids.sort();
+
+    let (body, screen) = reviewed(&root, "1\ny\nn\ns\na 1\n");
+
+    for id in &ids {
+        assert!(
+            screen.contains(&format!("1/1 proposal {id} claims code for pricing\n")),
+            "{screen}"
+        );
+    }
+    assert_eq!(
+        screen
+            .matches("approve (y), reject (n) or skip (s)?")
+            .count(),
+        3,
+        "{screen}"
+    );
+    assert_eq!(
+        screen.matches("approve (a 1 2, a all)").count(),
+        2,
+        "{screen}"
+    );
+    assert_eq!(
+        ids.each_ref().map(|id| state(&root, id)),
+        ["landed", "rejected", "landed"],
+        "{screen}"
+    );
+    assert_eq!(body["decisions"].as_array().unwrap().len(), 3, "{body}");
+    assert_eq!(body["skipped"], json!([]), "{body}");
+}
+
+#[test]
+fn the_end_of_input_inside_a_grouped_entry_leaves_the_rest_waiting() {
+    let (_dir, root) = shop("group-ended");
+    let ids = [2, 3].map(|at| refactored(&root, "pricing", RULES_PATH, TOTAL, at, "tidy").id);
+
+    let (body, screen) = reviewed(&root, "1\n");
+
+    assert_eq!(
+        screen
+            .matches("approve (y), reject (n) or skip (s)?")
+            .count(),
+        1,
+        "{screen}"
+    );
+    assert!(
+        ids.iter().all(|id| state(&root, id) == "proposed"),
+        "{screen}"
+    );
+    assert_eq!(body["skipped"].as_array().unwrap().len(), 2, "{body}");
+}
+
+struct Ending(std::collections::VecDeque<&'static str>);
+
+impl std::io::Read for Ending {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        let line = self.0.pop_front().unwrap_or_default().as_bytes();
+        into[..line.len()].copy_from_slice(line);
+        Ok(line.len())
+    }
+}
+
+#[test]
+fn an_earlier_end_of_input_does_not_cut_a_later_opening_short() {
+    let (_dir, root) = shop("group-reopened");
+    let ids = [2, 3].map(|at| refactored(&root, "pricing", RULES_PATH, TOTAL, at, "tidy").id);
+    let typed = Ending(["1\n", "", "1\n", "y\n", "y\n"].into());
+
+    let mut screen = Vec::new();
+    conduct(
+        &root,
+        "me",
+        &mut std::io::BufReader::new(typed),
+        &mut screen,
+    )
+    .unwrap();
+
+    let screen = String::from_utf8(screen).unwrap();
+    assert!(
+        ids.iter().all(|id| state(&root, id) == "landed"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn only_claims_only_proposals_that_wait_are_grouped_and_nothing_lands_unanswered() {
+    let (_dir, root) = shop("group-unchanged");
+    let claims = [2, 3].map(|at| refactored(&root, "pricing", RULES_PATH, TOTAL, at, "tidy").id);
+    let added = amendment(&root, "totals", ADDED);
+    let event = capture_prompt(&root, "raise the free threshold");
+    let conflicted = answer(
+        &root,
+        &json!({"promptEventIds": [event], "disposition": "amended", "module": "shipping", "rationale": "wording",
+            "ops": [{"op": "modify-sentence", "sentence": sentence_of(&root, "shipping", FREE), "text": "An order over sixty ships free."}]}),
+    );
+    let conflicted = conflicted["proposalId"].as_str().unwrap().to_string();
+    write(
+        &root.join(SHIPPING_PATH),
+        &SHIPPING.replace("over fifty", "over seventy"),
+    );
+    write(&root.join(".napl/policy.json"), BASE_POLICY);
+
+    let (body, screen) = reviewed(&root, "");
+
+    assert_eq!(body["pending"], 5, "{body}");
+    assert_eq!(body["decisions"], json!([]), "{body}");
+    assert_eq!(body["skipped"].as_array().unwrap().len(), 5, "{body}");
+    assert!(screen.contains("page 1/1: 3 proposals"), "{screen}");
+    let listed = entries(&screen);
+    let group = listed
+        .iter()
+        .find(|entry| entry.contains("] 2 proposals claim code for pricing"))
+        .unwrap_or_else(|| panic!("{screen}"));
+    assert_eq!(listed.len(), 2, "{screen}");
+    assert!(
+        !group.contains(&added) && !group.contains(&conflicted),
+        "{group}"
+    );
+    assert!(
+        claims
+            .iter()
+            .chain([&added])
+            .all(|id| state(&root, id) == "proposed"),
+        "{screen}"
+    );
+    assert_eq!(state(&root, &conflicted), "conflict", "{screen}");
+
+    let (body, screen) = reviewed(&root, "a all\ny\n");
+
+    assert!(
+        screen.contains(&format!("proposal {conflicted} amends shipping\n")),
+        "{screen}"
+    );
+    assert!(screen.contains("policy"), "{screen}");
+    assert_eq!(state(&root, &conflicted), "conflict", "{screen}");
+    assert_eq!(
+        body["decisions"].as_array().unwrap().len(),
+        3,
+        "{body}\n{screen}"
+    );
+    assert!(
+        claims
+            .iter()
+            .chain([&added])
+            .all(|id| state(&root, id) == "landed"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn a_session_of_seventeen_claims_and_five_amendments_takes_one_answer() {
+    let (_dir, root) = shop("group-session");
+    let mut claims = Vec::new();
+    for at in 1..=9 {
+        let text = if at % 2 == 0 { TOTAL } else { DISCOUNT };
+        let prompt = format!("tidy rule {at} without changing what it does");
+        claims.push(refactored(&root, "pricing", RULES_PATH, text, at, &prompt).id);
+    }
+    for at in 2..=9 {
+        let text = if at % 2 == 0 { FREE } else { WEIGHT };
+        let prompt = format!("simplify rate {at}, keep behaviour");
+        claims.push(refactored(&root, "shipping", RATES_PATH, text, at, &prompt).id);
+    }
+    let amendments = [
+        ("pricing", "totals", ADDED),
+        ("pricing", "discounts", "A discount is never negative."),
+        ("pricing", "totals", "An empty cart totals zero."),
+        ("shipping", "rates", "Shipping is free on birthdays."),
+        ("shipping", "parcels", "A parcel has a label."),
+    ]
+    .map(|(module, section, text)| amended(&root, module, section, text));
+
+    let (body, screen) = reviewed(&root, "a all\n");
+
+    assert_eq!(claims.len(), 17);
+    assert_eq!(
+        screen.matches("approve (a 1 2, a all)").count(),
+        1,
+        "{screen}"
+    );
+    assert!(screen.contains("page 1/1: 22 proposals"), "{screen}");
+    let listed = entries(&screen);
+    let grouped = listed
+        .iter()
+        .filter(|entry| entry.contains("proposals claim code for"))
+        .count();
+    assert_eq!((listed.len(), grouped), (7, 2), "{screen}");
+    assert_eq!(body["decisions"].as_array().unwrap().len(), 22, "{body}");
+    assert!(
+        claims
+            .iter()
+            .chain(&amendments)
+            .all(|id| state(&root, id) == "landed"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn a_claim_that_names_two_standing_sentences_is_not_said_to_have_lost_them() {
+    let (_dir, root) = anchored("page-two-sentences");
+    let text = read(&root.join(PRICING_PATH));
+    let line = |wanted: &str| 1 + text.lines().position(|one| one.contains(wanted)).unwrap();
+    let (first, last) = (line(TOTAL), line(DISCOUNT));
+    let event = capture_prompt(&root, "tidy the discount");
+    shell(&root, "return amount - amount * percent / 100", FACTORED);
+    let drafted = answer(
+        &root,
+        &json!({"promptEventIds": [event], "disposition": "no-spec-change", "reason": "a refactor", "module": "pricing",
+            "attribution": [{"sentence": {"promptLines": [first, last]}, "path": CODE_PATH, "lines": [6, 6]}]}),
+    );
+    assert!(drafted["proposalId"].is_string(), "{drafted}");
+
+    let (_, screen) = reviewed(&root, "");
+
+    assert!(
+        screen.contains(TOTAL) && screen.contains(DISCOUNT),
+        "{screen}"
+    );
+    assert!(!screen.contains("no longer says this"), "{screen}");
 }

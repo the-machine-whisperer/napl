@@ -388,6 +388,18 @@ fn propose_output_schema() -> Value {
                 "type": "string",
                 "description": "why the changed lines could not be compared; the disposition is recorded",
             },
+            "unexplainedSpecs": {
+                "type": "array",
+                "description": "with any disposition but amended, the modules whose prompt file differs from every text a proposal or a landing explains; hint names the way out",
+                "items": {
+                    "type": "object",
+                    "required": ["module", "path"],
+                    "properties": {
+                        "module": {"type": "string"},
+                        "path": {"type": ["string", "null"]},
+                    },
+                },
+            },
             "superseded": string_list(),
             "overlapping": string_list(),
             "hint": {"type": "string"},

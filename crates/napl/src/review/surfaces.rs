@@ -63,9 +63,9 @@ pub(super) fn clipped(text: &str) -> String {
     kept
 }
 
-fn said(statements: &[Statement], named: &Value) -> String {
+fn named_by<'a>(statements: &'a [Statement], named: &Value) -> Vec<&'a str> {
     let line = |at: usize| named["promptLines"][at].as_u64();
-    let held: Vec<&str> = statements
+    statements
         .iter()
         .filter(|one| match (named.as_str(), line(0), line(1)) {
             (Some(id), _, _) => one.id == id,
@@ -75,64 +75,123 @@ fn said(statements: &[Statement], named: &Value) -> String {
             _ => false,
         })
         .map(|one| one.text.as_str())
-        .collect();
-    if held.is_empty() {
-        plain(&named.to_string())
-    } else {
-        plain(&held.join(" "))
+        .collect()
+}
+
+/// One line range a proposal claims for a sentence, with the code it holds now.
+pub(super) struct Claim {
+    pub(super) sentence: String,
+    kept: bool,
+    pub(super) path: String,
+    pub(super) lines: Option<(usize, usize)>,
+    pub(super) code: Vec<String>,
+}
+
+pub(super) struct Claims {
+    pub(super) claims: Vec<Claim>,
+    lost: usize,
+    cut: u32,
+}
+
+impl Claims {
+    pub(super) fn dropped(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if self.lost > 0 {
+            lines.push(format!(
+                "{} claimed range(s) changed or repeat since and will not be claimed",
+                self.lost
+            ));
+        }
+        if self.cut > 0 {
+            lines.push(format!(
+                "{} more claimed line(s) changed or repeat since and will not be claimed",
+                self.cut
+            ));
+        }
+        lines
     }
 }
 
-fn claimed(workspace: &Path, proposal: &Proposal) -> Result<Vec<String>> {
+pub(super) fn claims_of(workspace: &Path, proposal: &Proposal) -> Result<Claims> {
     let statements = kinds::statements(&proposal.module_path, &proposal.base)?;
     let now = proposal.current.as_deref().unwrap_or(&proposal.base);
     let now = kinds::statements(&proposal.module_path, now)?;
     let files = covered_files(workspace, &kinds::covers_of(&proposal.result)?)?;
     let (standing, lost, cut) = reviewed_claims(proposal, &files)?;
-    let mut lines = vec!["claims only: the requirement text does not change".to_string()];
-    let mut last_said = None;
-    for claim in &standing {
-        let sentence = said(&statements, &claim["sentence"]);
-        if last_said.as_ref() != Some(&sentence) {
-            lines.push(format!("\"{sentence}\""));
-            if !now.iter().any(|one| plain(&one.text) == sentence) {
+    let claims = standing
+        .iter()
+        .map(|claim| {
+            let held = named_by(&statements, &claim["sentence"]);
+            let kept = !held.is_empty()
+                && held
+                    .iter()
+                    .all(|text| now.iter().any(|one| plain(&one.text) == plain(text)));
+            let sentence = if held.is_empty() {
+                plain(&claim["sentence"].to_string())
+            } else {
+                plain(&held.join(" "))
+            };
+            let path = claim["path"].as_str().unwrap_or_default();
+            let code = files
+                .get(path)
+                .map(|bytes| String::from_utf8_lossy(bytes))
+                .unwrap_or_default();
+            let end = |at: usize| claim["lines"][at].as_u64().map(|line| line as usize);
+            let lines = (!code.is_empty()).then(|| {
+                (
+                    end(0).unwrap_or(1),
+                    end(1).unwrap_or_else(|| code.lines().count()),
+                )
+            });
+            let code = lines.map_or_else(Vec::new, |(first, last)| {
+                code.lines()
+                    .enumerate()
+                    .take(last)
+                    .skip(first.saturating_sub(1))
+                    .map(|(at, line)| {
+                        format!("    {} | {}", at + 1, plain(&line.replace('\t', "    ")))
+                    })
+                    .collect()
+            });
+            Claim {
+                sentence,
+                kept,
+                path: plain(path),
+                lines,
+                code,
+            }
+        })
+        .collect();
+    Ok(Claims { claims, lost, cut })
+}
+
+/// Each sentence quoted above the ranges that follow it, so claims that share a
+/// sentence have to stand together to share its quote.
+pub(super) fn claim_lines<'a>(claims: impl IntoIterator<Item = &'a Claim>) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut quoted = None;
+    for claim in claims {
+        if quoted != Some(&claim.sentence) {
+            lines.push(format!("\"{}\"", claim.sentence));
+            if !claim.kept {
                 lines.push("the module no longer says this, so it will claim nothing".to_string());
             }
-            last_said = Some(sentence);
+            quoted = Some(&claim.sentence);
         }
-        let path = claim["path"].as_str().unwrap_or_default();
-        let code = files
-            .get(path)
-            .map(|bytes| String::from_utf8_lossy(bytes))
-            .unwrap_or_default();
-        if code.is_empty() {
-            lines.push(format!("  {}: deleted or empty", plain(path)));
-            continue;
+        match claim.lines {
+            Some((first, last)) => lines.push(format!("  {}:{first}-{last}", claim.path)),
+            None => lines.push(format!("  {}: deleted or empty", claim.path)),
         }
-        let end = |at: usize| claim["lines"][at].as_u64().map(|line| line as usize);
-        let first = end(0).unwrap_or(1);
-        let last = end(1).unwrap_or_else(|| code.lines().count());
-        lines.push(format!("  {}:{first}-{last}", plain(path)));
-        lines.extend(
-            code.lines()
-                .enumerate()
-                .take(last)
-                .skip(first.saturating_sub(1))
-                .map(|(at, line)| {
-                    format!("    {} | {}", at + 1, plain(&line.replace('\t', "    ")))
-                }),
-        );
+        lines.extend(claim.code.iter().cloned());
     }
-    if lost > 0 {
-        lines.push(format!(
-            "{lost} claimed range(s) changed or repeat since and will not be claimed"
-        ));
-    }
-    if cut > 0 {
-        lines.push(format!(
-            "{cut} more claimed line(s) changed or repeat since and will not be claimed"
-        ));
-    }
+    lines
+}
+
+fn claimed(workspace: &Path, proposal: &Proposal) -> Result<Vec<String>> {
+    let found = claims_of(workspace, proposal)?;
+    let mut lines = vec!["claims only: the requirement text does not change".to_string()];
+    lines.extend(claim_lines(&found.claims));
+    lines.extend(found.dropped());
     Ok(lines)
 }
 

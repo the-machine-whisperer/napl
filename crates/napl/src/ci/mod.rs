@@ -18,6 +18,7 @@ use crate::review::{
     base_policy_input, govern, policy_input_refusal, spec_sync, BasePolicy, PolicyInput, Since,
 };
 
+pub(crate) use intent::paired;
 pub use markdown::MARKER;
 
 const BASE: &str = "--base";
@@ -184,11 +185,11 @@ fn run_intent(cwd: &Path, workspace: &Path, args: &[String]) -> Result<CliResult
         Some(Err(refused)) => return Ok(refused),
         None => None,
     };
-    let (body, unchanged) =
+    let (body, unchanged, compared) =
         intent::intent_diff(workspace, &since, diff.as_deref(), governing.as_ref())?;
     Ok(if has_switch(args, MARKDOWN) {
         CliResult {
-            stdout: markdown::render(&body, &unchanged).into_bytes(),
+            stdout: markdown::render(&body, &unchanged, compared).into_bytes(),
             exit_code: 0,
         }
     } else {
