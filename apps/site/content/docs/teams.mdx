@@ -210,7 +210,10 @@ It only warns on:
 - an approved proposal still waiting for its code, by default;
 - a new `.napl` file in the pull request that first adopts napl, because the base has no
   store. A file merged unrecorded by an earlier pull request keeps warning, in every later
-  one, until it is recorded. A run that has no base to compare says so;
+  one, until it is recorded. If its text changes before that, it fails like a new file.
+  The action passes the base commit this needs. A workflow of your own that calls
+  `napl ci spec-sync` has to add `--base-commit <sha>`, or the file fails. A run that has no
+  base to compare says so;
 - a module removed with `napl remove`, which records no decision.
 
 Code that no sentence explains, and code outside every `covers`, appear in the intent diff
