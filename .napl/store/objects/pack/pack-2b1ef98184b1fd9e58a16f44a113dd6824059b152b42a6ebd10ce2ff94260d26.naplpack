@@ -1,0 +1,1426 @@
+napl-store pack v1 20
+napl-store blob v1 1951
+module: "ci"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 15
+    file: "crates/napl/src/ci/mod.rs"
+    lines:
+      - 60
+      - 77
+    note: "the napl ci provider, over the public API of the drift, proposals, review, reconcile and kinds modules"
+  - promptLines:
+      - 19
+      - 30
+    file: "crates/napl/src/ci/mod.rs"
+    lines:
+      - 32
+      - 155
+    note: "ci takes exactly one of intent-diff, spec-sync, drift or land, with its base, policy and diff inputs"
+  - promptLines:
+      - 19
+      - 30
+    file: "crates/napl/src/ci/diff.rs"
+    lines:
+      - 8
+      - 56
+    note: "the paths a diff touches are read from the unified diff on standard input"
+  - promptLines:
+      - 34
+      - 72
+    file: "crates/napl/src/ci/intent.rs"
+    lines:
+      - 24
+      - 321
+    note: "intent-diff finds the sentence changes between the base snapshot and HEAD and the code left unexplained"
+  - promptLines:
+      - 74
+      - 83
+    file: "crates/napl/src/ci/mod.rs"
+    lines:
+      - 157
+      - 198
+    note: "unexplainedSpecs and newSpecs name prompt files no landing or shared proposal explains"
+  - promptLines:
+      - 85
+      - 103
+    file: "crates/napl/src/ci/markdown.rs"
+    lines:
+      - 7
+      - 245
+    note: "the markdown form is a capped pull request comment that renders every string as inert text"
+  - promptLines:
+      - 107
+      - 113
+    file: "crates/napl/src/ci/mod.rs"
+    lines:
+      - 200
+      - 258
+    note: "spec-sync needs a base snapshot and one base policy input and prints what the review spec sync prints"
+  - promptLines:
+      - 117
+      - 122
+    file: "crates/napl/src/ci/checks.rs"
+    lines:
+      - 14
+      - 45
+    note: "ci drift prints the drift findings and the verdicts awaiting a person"
+  - promptLines:
+      - 126
+      - 128
+    file: "crates/napl/src/ci/checks.rs"
+    lines:
+      - 47
+      - 59
+    note: "ci land checks the merged store as fsck does"
+napl-store snapshot v1 3865
+{"contractVersion":5,"event":"ede08b3eae2e2eb7f3e3574c963933d74a2ed6abc2b2ca8ba9210a28245dcc31","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["a5a3dfbedb5d2f4cc525ca15de63f6ae5181ecfff9093104978a32a71f7737a9"],"states":[{"module":"agent","state":"6c608c18738ae81d52191ee958f470bd14523405fbdcfd1c515e7ff5253db8f4","target":"rust"},{"module":"ci","state":"efb689faf206e66780f3a32a1864af3f1d1229244fcd3bd67a6bdca63e4a8a64","target":"rust"},{"module":"commands","state":"8ed7aaf66969288b57ea6b5bd5d17a55ec6d94b2381c10447a7c4b4eaa77f029","target":"rust"},{"module":"digest","state":"22149917fb12bd8882914b383d1e123b319b7c38c317b762f4c789ae177906a3","target":"rust"},{"module":"doctor","state":"005a1d6b8bfec6cd6d50a7e4c6bd97cda55ac15e6ffb3d86a883f0ef8caaba4b","target":"rust"},{"module":"drift","state":"2a8837345c52898076c0ea4e308f1d2f316bb896cbc2e5cc337b72cc12967f45","target":"rust"},{"module":"hook","state":"75e9488e12eda4be9bc27ccd8cad5cdc0c15a73aebc4f77f36e1b9ce800199d7","target":"rust"},{"module":"installers","state":"e990a6235ae2e932226c4a2a79a45fde7b38e58e00179e9226657117ce3ae85f","target":"rust"},{"module":"interop","state":"d579d562be88b6e520bac35595d6445f76ccc45d900bd3d43bd2dbb1a27173c4","target":"rust"},{"module":"kinds","state":"8eff4a202a2e95623b9376cceaf01e593da86cb07fcf8aab2e3a232efe8dbbb0","target":"rust"},{"module":"mcp","state":"78318ffcc66f723abbe9d54f2674611fde89df238fdd4047220230411bc7f1b5","target":"rust"},{"module":"merge","state":"e76cb0ab76c7220c8e27e8483d77e1f9730d98a4cecef3cf203a22df9e009fe5","target":"rust"},{"module":"migrate","state":"4e3359276f6dbc6d0d7118c71cdaa8c26dc84cf3d1eac092f3383a7ac6bc19da","target":"rust"},{"module":"napl","state":"e5a09b3450ac89ee925062ecff322f48c763b8550bb0e0e7b4e6fa6e9ed6e5ca","target":"rust"},{"module":"napl_redact","state":"f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","target":"rust"},{"module":"napl_store","state":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","target":"rust"},{"module":"napl_sync","state":"019c90d736fdb155d5736450bef6ee56709b378bdf9acd176c7f23d04397b0b1","target":"rust"},{"module":"napl_sync_api","state":"e251f0a1959282410905efc2a7d4342d809d75b159a5c48eab43ce56b6b59b70","target":"rust"},{"module":"proposals","state":"b03cf159f5968bf60e4ae49d941dddb55dcf64717fbe3b02a84d872a8979b612","target":"rust"},{"module":"query","state":"7815b1f0c7ab63a1b34030de60e8f808447a1ee5eff1827514fb1ae1bbece5ec","target":"rust"},{"module":"reanchor","state":"5c44a43d5e115097e5cc67ca1b506b081e7fb8931072b45b3d73fdfc62c3340a","target":"rust"},{"module":"reconcile","state":"fab11359253e38e37f3d17c4d84842cd32cae77a17d9e1e4bb5cbaade1ce0416","target":"rust"},{"module":"review","state":"03867645158a56bb76a2cdd8927fc8e2204596ceebafd1457be7bc6958d910af","target":"rust"},{"module":"scrub","state":"36ddf123d40d1b15bb3bdc3272f0e580e9f6dd3cd36988698c5de8e3730af63f","target":"rust"},{"module":"serve","state":"a2cd54a2254552f214c05cbeadf6e9663d5ab4f2a2e7d525347b66f145af723c","target":"rust"},{"module":"stats","state":"7b5b245882b327f19e7abf52b02364f76b3357286fec91968aa35f413c0fd9a8","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"e776cd1cfe6019f791e1ed86c46d4e188eea2a2bcb59d7ce637ab7d6976fb71c","target":"rust"},{"module":"verdicts","state":"db233d7402d975813260db473d75b9054388e15a50c2dbb355bf4c721c0c4dc2","target":"rust"}]}
+napl-store blob v1 8858
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+
+use super::intent::Unchanged;
+
+pub const MARKER: &str = "<!-- napl:intent-diff -->";
+const MAX_COMMENT: usize = 60_000;
+const MAX_SPAN: usize = 600;
+const CUT: &str = "\nThe comment is cut at the size limit; the check's JSON holds everything.\n";
+
+fn hidden(ch: char) -> bool {
+    matches!(ch, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+}
+
+fn code(text: &str) -> String {
+    let flat: String = text
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .filter(|ch| !hidden(*ch))
+        .collect();
+    let mut shown: String = flat.split_whitespace().collect::<Vec<&str>>().join(" ");
+    if shown.chars().count() > MAX_SPAN {
+        shown = shown.chars().take(MAX_SPAN).collect::<String>() + "...";
+    }
+    if shown.is_empty() {
+        return "` `".to_string();
+    }
+    let longest = shown.split(|ch| ch != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest + 1);
+    if shown.starts_with('`') || shown.ends_with('`') {
+        format!("{fence} {shown} {fence}")
+    } else {
+        format!("{fence}{shown}{fence}")
+    }
+}
+
+fn text_of(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+
+fn entries<'a>(body: &'a Value, key: &str) -> &'a [Value] {
+    body[key].as_array().map_or(&[], Vec::as_slice)
+}
+
+fn section(lines: &mut Vec<String>, title: &str, listed: Vec<String>) {
+    if !listed.is_empty() {
+        lines.push(String::new());
+        lines.push(format!("### {title}"));
+        lines.extend(listed);
+    }
+}
+
+fn modules(body: &Value) -> BTreeMap<String, Vec<String>> {
+    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut note = |entry: &Value, line: String| {
+        found
+            .entry(text_of(&entry["module"]).to_string())
+            .or_default()
+            .push(line);
+    };
+    for entry in entries(body, "sentencesAdded") {
+        note(
+            entry,
+            format!("- added: {}", code(text_of(&entry["sentence"]))),
+        );
+    }
+    for entry in entries(body, "sentencesChanged") {
+        note(
+            entry,
+            format!(
+                "- changed from {} to {}",
+                code(text_of(&entry["before"])),
+                code(text_of(&entry["after"]))
+            ),
+        );
+    }
+    for entry in entries(body, "sentencesRemoved") {
+        note(
+            entry,
+            format!("- removed: {}", code(text_of(&entry["sentence"]))),
+        );
+    }
+    found
+}
+
+fn hunk_line(entry: &Value) -> String {
+    let lines = match (entry["lines"][0].as_u64(), entry["lines"][1].as_u64()) {
+        (Some(first), Some(last)) if first == last => format!(" line {first}"),
+        (Some(first), Some(last)) => format!(" lines {first} to {last}"),
+        _ => String::new(),
+    };
+    let removed = entry["deleted"]
+        .as_u64()
+        .map_or_else(String::new, |count| format!(", {count} removed"));
+    let proposal = entry["proposal"]
+        .as_str()
+        .map_or_else(String::new, |id| format!(", proposal {}", code(id)));
+    format!(
+        "- {}{lines}{removed} (module {}{proposal})",
+        code(text_of(&entry["path"])),
+        code(text_of(&entry["module"]))
+    )
+}
+
+fn code_sections(lines: &mut Vec<String>, body: &Value, unchanged: &Unchanged) {
+    let hunks = entries(body, "uncoveredHunks");
+    let listed = |wanted: fn(&Value) -> bool| -> Vec<String> {
+        hunks
+            .iter()
+            .enumerate()
+            .filter(|(at, hunk)| !unchanged.contains_key(at) && wanted(hunk))
+            .map(|(_, hunk)| hunk_line(hunk))
+            .collect()
+    };
+    section(
+        lines,
+        "Unexplained code",
+        listed(|hunk| hunk.get("proposal").is_none()),
+    );
+    section(
+        lines,
+        "Code said to change no requirement",
+        unchanged
+            .iter()
+            .filter_map(|(at, sentences)| {
+                let line = hunk_line(hunks.get(*at)?);
+                let said: Vec<String> = sentences.iter().map(|sentence| code(sentence)).collect();
+                Some(if said.is_empty() {
+                    line
+                } else {
+                    format!("{line}: {}", said.join(" "))
+                })
+            })
+            .collect(),
+    );
+    section(
+        lines,
+        "Code a waiting proposal claims",
+        listed(|hunk| hunk.get("proposal").is_some()),
+    );
+    section(
+        lines,
+        "Code outside every `covers`",
+        entries(body, "outsideCovers")
+            .iter()
+            .map(|path| format!("- {}", code(text_of(path))))
+            .collect(),
+    );
+}
+
+fn clipped(lines: Vec<String>) -> String {
+    let mut out = String::new();
+    for line in lines {
+        if out.len() + line.len() + 1 > MAX_COMMENT - CUT.len() {
+            out.push_str(CUT);
+            return out;
+        }
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out
+}
+
+fn summary(body: &Value, compared: bool) -> Vec<String> {
+    let count = |key: &str| entries(body, key).len();
+    let (added, changed, removed) = (
+        count("sentencesAdded"),
+        count("sentencesChanged"),
+        count("sentencesRemoved"),
+    );
+    let edited = entries(body, "unexplainedSpecs");
+    let new = entries(body, "newSpecs");
+    let mut said = Vec::new();
+    if added + changed + removed > 0 {
+        said.push(format!(
+            "Spec sentences: {added} added, {changed} changed, {removed} removed."
+        ));
+    } else if compared && edited.is_empty() && new.is_empty() {
+        said.push("No sentence of the spec changed.".to_string());
+    }
+    if !compared {
+        said.push("The prompt files could not be compared with the spec history.".to_string());
+    }
+    for (files, done) in [
+        (edited, "was changed or deleted"),
+        (new, "is new and was added"),
+    ] {
+        said.extend(files.iter().map(|entry| {
+            let file = entry["path"]
+                .as_str()
+                .map_or_else(String::new, |path| format!(" {}", code(path)));
+            format!(
+                "**The prompt file{file} of module {} {done} without a proposal or a landing.**",
+                code(text_of(&entry["module"]))
+            )
+        }));
+    }
+    said
+}
+
+pub fn render(body: &Value, unchanged: &Unchanged, compared: bool) -> String {
+    let mut lines = vec![MARKER.to_string(), "## napl intent diff".to_string()];
+    for said in summary(body, compared) {
+        lines.push(String::new());
+        lines.push(said);
+    }
+    if body["policyChanged"] == true {
+        lines.push(String::new());
+        lines.push("**The policy file changes in this pull request.**".to_string());
+    }
+    for (module, listed) in modules(body) {
+        section(&mut lines, &code(&module), listed);
+    }
+    code_sections(&mut lines, body, unchanged);
+    section(
+        &mut lines,
+        "Proposals waiting",
+        entries(body, "pendingProposals")
+            .iter()
+            .map(|entry| {
+                format!(
+                    "- {} on {}: {}",
+                    code(text_of(&entry["id"])),
+                    code(text_of(&entry["module"])),
+                    text_of(&entry["state"])
+                )
+            })
+            .collect(),
+    );
+    section(
+        &mut lines,
+        "Prompts behind this change",
+        entries(body, "promptRefs")
+            .iter()
+            .map(|entry| {
+                let harness = entry["harness"]
+                    .as_str()
+                    .map_or_else(String::new, |harness| format!(" ({})", code(harness)));
+                format!("- {}{harness}", code(text_of(&entry["id"])))
+            })
+            .collect(),
+    );
+    clipped(lines)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn untrusted_text_stays_inside_one_code_span() {
+        let body = json!({
+            "sentencesAdded": [{"module": "m", "sentence": "x ``` <!-- @everyone\n# h `` y`"}],
+            "sentencesChanged": [],
+            "sentencesRemoved": [],
+            "pendingProposals": [],
+            "promptRefs": [],
+        });
+        let out = render(&body, &Unchanged::new(), true);
+        assert!(out.starts_with(MARKER));
+        assert!(
+            out.contains("- added: ```` x ``` <!-- @everyone # h `` y` ````"),
+            "{out}"
+        );
+        assert_eq!(out.matches('\n').count(), out.lines().count());
+    }
+
+    #[test]
+    fn a_hunk_that_removed_lines_says_how_many() {
+        let body = json!({
+            "uncoveredHunks": [{"module": "m", "path": "a.py", "lines": [4, 4], "deleted": 2}],
+        });
+        let out = render(&body, &Unchanged::new(), true);
+        assert!(
+            out.contains("- `a.py` line 4, 2 removed (module `m`)"),
+            "{out}"
+        );
+    }
+}
+napl-store tree v1 132
+{"entries":[{"hash":"4fa0853f9f325b283c298744509cc1d6d55bd0a661e82581e3ae1fb2066c0ae4","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store tree v1 130
+{"entries":[{"hash":"cd18470da0266de35b6724ac9e37a879d51339de75d37585468cdc9f4966c4ac","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store receipt v1 1286
+{"baseStateKey":"5a370b904bc8a94345c089f30ad06e852a5c9510f5240108d56a41a06e73fb94","baseStoreSnapshot":"a5a3dfbedb5d2f4cc525ca15de63f6ae5181ecfff9093104978a32a71f7737a9","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"2a6812326e26a4a501fbe3781018d7fa8269124c9252f99b15dc6c7123f09b1e","contractVersion":5,"inputKey":"03f1dcfb304d2d63fd04c7acad8857b605dc384280f7755177bb12c1aed78c63","module":"ci","outputManifest":[{"hash":"caa1bd29fe9dc2422b631c0d584ee8f64fffc79e9a93bc5c3fb175671fa91748","path":"crates/napl/src/ci/checks.rs"},{"hash":"ac77342862e8eb7811b6a0e42f26d9e85c3178548091b16e3df83c48da32c31f","path":"crates/napl/src/ci/diff.rs"},{"hash":"79d53fce555562474a50966f57e303d350dee7f36e7f8acf27c7d4ec4969d046","path":"crates/napl/src/ci/intent.rs"},{"hash":"1ab1bcc797a5dd56ff2640039ff49d1a64a72d66729dc9609dcee691b840000e","path":"crates/napl/src/ci/markdown.rs"},{"hash":"9133e12dffa5366daf5e3faa7b5922ec59aa9e7f06bf9e7f09e7a646c11f5e65","path":"crates/napl/src/ci/mod.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"82cc084fe74c1bed0d7cb61fef2029f59b1bfb9abf70097353e278bb130d353b","target":"rust"}
+napl-store blob v1 8665
+---
+module: ci
+deps: [napl, drift, proposals, review, reconcile, kinds]
+targets: [rust]
+---
+:::docs
+# Napl in a pull request
+
+`napl ci` is what the GitHub Action under `action/` runs. It reads the spec
+history of the checkout and the diff you pipe in, and it never runs git itself:
+
+```sh
+base="$(git merge-base origin/main HEAD)"
+git diff --unified=0 "$base" HEAD |
+  napl ci intent-diff --base "$(git show "$base:.napl/store/HEAD")" --hunks - --markdown
+napl ci spec-sync --base "$(git show "$base:.napl/store/HEAD")" \
+  --base-commit "$base" --base-policy-absent
+```
+
+See `action/README.md` for the checks a repository gets.
+:::
+# ci: the pull request and landing checks (C-14, I-13)
+
+This module owns the directory `src/ci/`, the `napl ci` provider of the
+napl crate. It spawns no process, runs no git, calls no model and makes no
+network call: whatever comes from git arrives as a flag, a file or standard
+input. It reads the store and writes nothing.
+
+Use the public API of the napl module, of the drift module, of the proposals
+module, of the reconcile module, of the kinds module and of the review
+module: the spec sync check, the base policy input and its evaluation, the
+transitions new since a base snapshot, the sentence changes between two
+snapshots, the files outside every module, the comparison of changed lines
+with claims, the sentences of a prompt, the drift report and its cut to a
+diff, the proposal records, states and claims, and the store's integrity
+check. Do not reimplement their types or logic.
+
+## Grammar
+
+`napl ci <intent-diff|spec-sync|drift|land>` takes exactly one of those
+words. The flags are `--base <hash>` or `--base-absent`, the spec snapshot
+at the merge base of the pull request; `--base-commit <sha>`, that commit
+itself, which `spec-sync` takes and may do without; `--base-policy <file|->`
+or `--base-policy-absent`, the policy of the base commit; `--hunks -`, a
+`git diff --unified=0` of the pull request on standard input; `--markdown`
+and `--workspace`. A flag a verb does not use, a snapshot hash that is not 64
+lowercase hex, a commit id that is not 40 or 64, neither or both of the base
+flags where they are required, and two flags reading standard input are usage
+errors, exit 2.
+A missing or doubled policy input is `policy-input-absent`, exit 2, and a
+policy that does not parse is the review module's failure.
+
+## intent-diff
+
+It needs a base snapshot. It takes an optional base policy and an optional
+diff, and prints I-13's object and nothing else: `sentencesAdded` and
+`sentencesRemoved` as `{module, sentence}`, `sentencesChanged` as
+`{module, before, after}`, `uncoveredHunks` as
+`{module, path, lines, deleted?, proposal?}`, `outsideCovers` as a list of paths,
+`promptRefs`, `undispositioned`, `pendingProposals` as
+`{id, module, state}` and `policyChanged`, and, only when it is not empty,
+`unexplainedSpecs` and `newSpecs` as `{module, path}`.
+
+The sentence changes are those between the base snapshot and HEAD, read by
+the review module. A removed and an added sentence of one module whose
+words overlap by half or more are reported as one change. `uncoveredHunks`
+are the changes the reconcile module finds in the checked-out files, cut to
+the diff, with the drift report's `uncovered-change` findings of generated
+modules, the lines a landing left marked included, and are null without a
+diff. A file that is gone or empty is a change that counts every line explained
+for it, and it stays when the diff deletes the file or renames it away.
+`deleted` counts the lines a hunk removed, where the change says so, and
+is absent otherwise; a claim that holds the line before the gap or the one
+after it reaches such a hunk. A shared proposal that is still open and claims a
+hunk is named as its `proposal`, and a hunk it claims only in part is split.
+Its claims are followed to the checked-out files as the proposals module
+describes. Where this checkout holds no draft of it, that is from the
+`claim-lines` records it names: it still explains its lines after an edit
+elsewhere in the file, and it no longer explains a line that was rewritten,
+even to the same length or inside a claim, or whose text now stands twice.
+Landing a module inside the pull request therefore removes only the hunks its
+claims cover.
+`outsideCovers` are the files the diff changes or renames, not deleted, that
+the review module finds outside every module, and are null without a diff. A
+prompt that does not parse ends the command with its error. `promptRefs` are the references the new transitions'
+provenance and the listed proposals carry, one per event, never prompt
+text. `undispositioned` is always null, because prompt events stay on the
+developer's machine. `pendingProposals` are the shared proposals still open,
+judged by the base policy or the defaults and never by the head's file, and
+with a diff only those whose ref file the diff touches. `policyChanged` is
+whether the diff touches the policy file; without a diff it is whether the
+head's file differs from the base policy, and null without either. A base
+snapshot the store does not hold is `reference-unresolvable`.
+
+`unexplainedSpecs` names the modules whose prompt file in the checked-out
+head differs from every text that a landing or a shared open proposal
+explains, a recorded module whose file is gone included. It is the
+comparison of the review module's `spec-unexplained`, not a second one. It
+changes no exit code: `spec-sync` is the check that fails. Where the files
+cannot be compared, because there is no store, the store or a proposal does
+not read or a prompt does not parse, the member is absent. `newSpecs` names,
+under the same rules, the modules that comparison calls `spec-new`: a prompt
+file whose module no landing and no shared open proposal knows. With `--hunks` a
+prompt that does not parse still ends the command with its error.
+
+With `--markdown` it prints a pull request comment instead. It starts with
+`<!-- napl:intent-diff -->`, holds no timestamp, so the same inputs give the
+same bytes, and is cut at 60000 characters. Every string that came from the
+pull request sits in one inline code span, with control and direction
+characters removed, so nothing in it mentions, links or renders.
+
+Below its heading the comment counts the spec sentences added, changed and
+removed. It says that no sentence of the spec changed only when the prompt
+files were compared and none is in `unexplainedSpecs` or `newSpecs`. For each
+module in `unexplainedSpecs` it says that the module's prompt file was
+changed or deleted without a proposal or a landing, and for each in `newSpecs` that it
+is new and was added without one, naming the module and the file, and where
+the files could not be compared it says so.
+
+The comment lists the uncovered code apart, each in its own section:
+unexplained code, which no proposal claims; code said to change no
+requirement, which a claims-only proposal claims, with the sentences it
+names; code a waiting proposal claims, which is one that changes sentences;
+and code outside every `covers`.
+
+## spec-sync
+
+It needs a base snapshot and exactly one base policy input, and prints what
+the review module's spec sync prints with the new transitions and the store
+checked, the head commit's spec files compared with its store among them,
+exit 1 when a failing finding stands. A shared claims-only proposal warns.
+Against a base snapshot a module nothing recorded fails until a shared
+proposal holds its text, unless the commit `--base-commit` names already holds
+that file with the same text, and with `--base-absent` it warns.
+
+## drift
+
+It needs exactly one base policy input and takes an optional diff. It prints
+`{v, outcome, conclusion, policy, findings, verdicts}`: the drift findings,
+cut to the diff when one is given and marked lines included, and the verdicts awaiting a person's
+direction. `conclusion` is `success` when nothing but byte drift was found,
+`warning` otherwise, and `failure`, exit 1, only when the base policy's
+`drift.ci` is `block`. Byte drift never blocks.
+
+## land
+
+`napl ci land` checks the merged store as `napl fsck` does and prints
+`{v, outcome, head, findings}`, exit 1 when it is unhealthy. It writes and
+pushes nothing; the action calls `napl-sync push` itself.
+
+## The action
+
+`action/` holds a composite action and its scripts, which are what run git:
+they fetch the merge base's spec head and the base commit's policy, pipe the
+diff in, keep one comment up to date, repair pull request branches whose
+spec head conflicts, and verify the landed head. A job that holds a push
+credential never runs code from a pull request and never hands the
+credential to napl or to `gh`.
+napl-store transition v1 962
+{"baseStateKey":"5a370b904bc8a94345c089f30ad06e852a5c9510f5240108d56a41a06e73fb94","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"03f1dcfb304d2d63fd04c7acad8857b605dc384280f7755177bb12c1aed78c63","installPaths":["crates/napl/src/ci/checks.rs","crates/napl/src/ci/diff.rs","crates/napl/src/ci/intent.rs","crates/napl/src/ci/markdown.rs","crates/napl/src/ci/mod.rs"],"module":"ci","newState":"efb689faf206e66780f3a32a1864af3f1d1229244fcd3bd67a6bdca63e4a8a64","readSet":["base-state:5a370b904bc8a94345c089f30ad06e852a5c9510f5240108d56a41a06e73fb94","input-key:03f1dcfb304d2d63fd04c7acad8857b605dc384280f7755177bb12c1aed78c63","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"f7b15c640519fc0f5cee6678fc8c585506d5966cab16dce6a35154d934119aef","surface":"b52604d606f62912a08c107a456530ec93177e2755e0a436718042b732822700","target":"rust","writeSet":["owned:crates/napl","module-state:rust/ci"]}
+napl-store blob v1 11972
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use super::diff::{touched, Touched};
+use crate::disk::{self, Store};
+use crate::drift::{cut_to_diff, report, repository_prefix};
+use crate::error::Result;
+use crate::kinds;
+use crate::landing::standing_claims;
+use crate::proposals::{self, Proposal};
+use crate::reconcile::{self, claims_only, Basis, Module};
+use crate::review::{
+    hand_edits, module_changes, new_transitions, outside_covers, parse_policy, provenance_records,
+    Governing, Judge, ModuleChange, Since,
+};
+use crate::store_view::ObjectSource as _;
+use crate::workspace::discover_sources;
+
+const UNCOVERED: &str = "uncovered-change";
+const PAIRED_AT: usize = 500;
+
+fn words(sentence: &str) -> Vec<String> {
+    sentence
+        .to_lowercase()
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn similarity(left: &str, right: &str) -> usize {
+    let (left, mut right) = (words(left), words(right));
+    let total = left.len() + right.len();
+    let mut common: usize = 0;
+    for word in &left {
+        if let Some(at) = right.iter().position(|other| other == word) {
+            right.swap_remove(at);
+            common += 1;
+        }
+    }
+    (common * 2000).checked_div(total).unwrap_or(0)
+}
+
+pub(crate) fn paired(removed: &[String], added: &[String]) -> BTreeMap<usize, usize> {
+    let mut candidates: Vec<(usize, usize, usize)> = removed
+        .iter()
+        .enumerate()
+        .flat_map(|(old, before)| {
+            added
+                .iter()
+                .enumerate()
+                .map(move |(new, after)| (similarity(before, after), old, new))
+        })
+        .filter(|(score, _, _)| *score >= PAIRED_AT)
+        .collect();
+    candidates.sort_by_key(|(score, old, new)| (usize::MAX - score, *old, *new));
+    let mut pairs = BTreeMap::new();
+    let mut taken = BTreeSet::new();
+    for (_, old, new) in candidates {
+        if !pairs.contains_key(&old) && taken.insert(new) {
+            pairs.insert(old, new);
+        }
+    }
+    pairs
+}
+
+#[derive(Default)]
+struct Sentences {
+    added: Vec<Value>,
+    changed: Vec<Value>,
+    removed: Vec<Value>,
+}
+
+fn sentence_changes(changed: &[ModuleChange]) -> Sentences {
+    let mut changes = Sentences::default();
+    for change in changed {
+        let pairs = paired(&change.removed, &change.added);
+        let used: BTreeSet<usize> = pairs.values().copied().collect();
+        for (at, sentence) in change.removed.iter().enumerate() {
+            match pairs.get(&at) {
+                Some(new) => changes.changed.push(
+                    json!({"module": change.module, "before": sentence, "after": change.added[*new]}),
+                ),
+                None => changes
+                    .removed
+                    .push(json!({"module": change.module, "sentence": sentence})),
+            }
+        }
+        changes.added.extend(
+            change
+                .added
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| !used.contains(at))
+                .map(|(_, sentence)| json!({"module": change.module, "sentence": sentence})),
+        );
+    }
+    changes
+}
+
+pub type Unchanged = BTreeMap<usize, Vec<String>>;
+
+fn hunk_order(hunk: &Value) -> (String, String, u64) {
+    (
+        hunk["module"].as_str().unwrap_or_default().to_string(),
+        hunk["path"].as_str().unwrap_or_default().to_string(),
+        hunk["lines"][0].as_u64().unwrap_or_default(),
+    )
+}
+
+fn uncovered_hunks(
+    workspace: &Path,
+    diff: &str,
+    modules: &[Module],
+    shared: &[Proposal],
+) -> Result<Vec<Value>> {
+    let store = disk::open(workspace);
+    let basis = Basis::new(&store, store.head()?.as_deref(), shared)?;
+    let anchored: BTreeSet<&str> = modules
+        .iter()
+        .map(|module| module.source.module.as_str())
+        .collect();
+    let mut findings: Vec<Value> = report(workspace)?["findings"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|finding| {
+            finding["type"] == UNCOVERED
+                && finding["module"]
+                    .as_str()
+                    .is_none_or(|module| !anchored.contains(module))
+        })
+        .collect();
+    findings.extend(reconcile::changes(&basis, modules)?.iter().map(|change| {
+        let mut finding = change.to_json();
+        finding["type"] = json!(UNCOVERED);
+        finding
+    }));
+    let mut hunks: Vec<Value> = cut_to_diff(workspace, findings, diff)
+        .iter()
+        .map(hunk_of)
+        .collect();
+    hunks.sort_by_key(hunk_order);
+    Ok(hunks)
+}
+
+fn hunk_of(finding: &Value) -> Value {
+    let mut hunk = json!({"module": finding["module"], "path": finding["path"]});
+    for member in ["lines", "deleted", "proposal"] {
+        if let Some(value) = finding.get(member) {
+            hunk[member] = value.clone();
+        }
+    }
+    hunk
+}
+
+fn reaches(claim: &Value, hunk: &Value) -> bool {
+    let line = |value: &Value, at: usize| value["lines"][at].as_u64();
+    let after_the_gap = u64::from(hunk.get("deleted").is_some());
+    claim["path"] == hunk["path"]
+        && line(claim, 0)
+            .is_none_or(|first| line(hunk, 1).is_none_or(|last| first <= last + after_the_gap))
+        && line(claim, 1).is_none_or(|last| line(hunk, 0).is_none_or(|first| first <= last))
+}
+
+fn claimed_sentences(proposal: &Proposal, module: &Module, hunk: &Value) -> Result<Vec<String>> {
+    let statements = kinds::statements(&module.source.path, &proposal.result)?;
+    let claimed: BTreeSet<String> = standing_claims(proposal, &module.files)?
+        .iter()
+        .filter(|claim| reaches(claim, hunk))
+        .filter_map(|claim| claim["sentence"].as_str())
+        .filter_map(|id| statements.iter().find(|statement| statement.id == id))
+        .map(|statement| statement.text.clone())
+        .collect();
+    Ok(claimed.into_iter().collect())
+}
+
+fn unchanged_hunks(hunks: &[Value], modules: &[Module], shared: &[Proposal]) -> Result<Unchanged> {
+    let mut unchanged = Unchanged::new();
+    for (at, hunk) in hunks.iter().enumerate() {
+        let Some(proposal) = shared
+            .iter()
+            .find(|proposal| hunk["proposal"] == proposal.id.as_str() && claims_only(proposal))
+        else {
+            continue;
+        };
+        if let Some(module) = modules
+            .iter()
+            .find(|module| module.source.module == proposal.module)
+        {
+            unchanged.insert(at, claimed_sentences(proposal, module, hunk)?);
+        }
+    }
+    Ok(unchanged)
+}
+
+fn judge_of(governing: Option<&Governing>) -> Result<Judge> {
+    let effective = match governing {
+        Some(governing) => governing.effective.clone(),
+        None => parse_policy(br#"{"v":1}"#).unwrap_or_default(),
+    };
+    Ok(Judge {
+        auto: effective["mode"].as_str() == Some("auto"),
+        effective,
+    })
+}
+
+fn shared_open(workspace: &Path, governing: Option<&Governing>) -> Result<Vec<Proposal>> {
+    Ok(
+        proposals::load_judged(workspace, &judge_of(governing)?, None)?
+            .into_iter()
+            .filter(|proposal| proposal.shared && proposal.is_open())
+            .collect(),
+    )
+}
+
+fn prompt_refs(
+    store: &Store,
+    transitions: &[(String, Value)],
+    waiting: &[&Proposal],
+) -> Vec<Value> {
+    let mut refs: BTreeMap<String, Value> = BTreeMap::new();
+    let mut keep = |listed: &Value| {
+        for reference in listed.as_array().into_iter().flatten() {
+            if let Some(id) = reference["id"].as_str() {
+                refs.entry(id.to_string())
+                    .or_insert_with(|| reference.clone());
+            }
+        }
+    };
+    for (transition, _) in transitions {
+        for record in provenance_records(store, transition) {
+            keep(&record["promptRefs"]);
+        }
+    }
+    for proposal in waiting {
+        keep(&proposal.draft["promptRefs"]);
+    }
+    refs.into_values().collect()
+}
+
+pub fn intent_diff(
+    workspace: &Path,
+    since: &Since,
+    diff: Option<&str>,
+    governing: Option<&Governing>,
+) -> Result<(Value, Unchanged, bool)> {
+    let store = disk::open(workspace);
+    let base = match since {
+        Since::Absent => None,
+        Since::Snapshot(hash) => Some(hash.as_str()),
+    };
+    let transitions = new_transitions(&store, since)?;
+    let head = store.head()?;
+    let changes = sentence_changes(&module_changes(&store, base, head.as_deref())?);
+    let changed: Option<Touched> = diff.map(|diff| touched(diff, &repository_prefix(workspace)));
+    let shared = shared_open(workspace, governing)?;
+    let waiting: Vec<&Proposal> = shared
+        .iter()
+        .filter(|proposal| {
+            changed
+                .as_ref()
+                .is_none_or(|changed| changed.proposals.contains(&proposal.id))
+        })
+        .collect();
+    let (mut uncovered, mut unchanged, mut outside) = (Value::Null, Unchanged::new(), Value::Null);
+    if let (Some(diff), Some(changed)) = (diff, &changed) {
+        let modules = reconcile::working_tree(workspace)?;
+        let hunks = uncovered_hunks(workspace, diff, &modules, &shared)?;
+        unchanged = unchanged_hunks(&hunks, &modules, &shared)?;
+        uncovered = Value::Array(hunks);
+        outside = json!(outside_covers(
+            workspace,
+            &discover_sources(workspace)?,
+            &changed.paths,
+            |path| {
+                let full = workspace.join(path);
+                if !full.is_file() {
+                    return Ok(None);
+                }
+                std::fs::read(&full)
+                    .map(Some)
+                    .map_err(|err| disk::io(&full, &err))
+            },
+        )?);
+    }
+    let policy_changed = changed
+        .as_ref()
+        .map(|changed| changed.policy)
+        .or_else(|| governing.map(|governing| governing.head_changed));
+    let mut body = json!({
+        "sentencesAdded": changes.added,
+        "sentencesChanged": changes.changed,
+        "sentencesRemoved": changes.removed,
+        "uncoveredHunks": uncovered,
+        "outsideCovers": outside,
+        "promptRefs": prompt_refs(&store, &transitions, &waiting),
+        "undispositioned": Value::Null,
+        "pendingProposals": waiting
+            .iter()
+            .map(|proposal| json!({"id": proposal.id, "module": proposal.module, "state": proposal.state}))
+            .collect::<Vec<Value>>(),
+        "policyChanged": policy_changed,
+    });
+    let hand_edited = hand_edits(workspace, || Ok(shared.clone()));
+    let compared = hand_edited.is_some();
+    if let Some(found) = hand_edited {
+        for (member, files) in [
+            ("unexplainedSpecs", found.unexplained),
+            ("newSpecs", found.new),
+        ] {
+            if !files.is_empty() {
+                body[member] = Value::Array(files);
+            }
+        }
+    }
+    Ok((body, unchanged, compared))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_deletion_keeps_its_count_and_is_reached_by_a_claim_on_either_side_of_the_gap() {
+        let change = reconcile::Change {
+            module: "m".to_string(),
+            path: "a.py".to_string(),
+            lines: (4, 4),
+            deleted: 2,
+            sentences: Vec::new(),
+            proposal: Some("p".to_string()),
+        };
+        let hunk = hunk_of(&change.to_json());
+        assert_eq!(
+            hunk,
+            json!({"module": "m", "path": "a.py", "lines": [4, 4], "deleted": 2, "proposal": "p"})
+        );
+        let claim = |lines: [u32; 2]| json!({"path": "a.py", "lines": lines});
+        assert!(reaches(&claim([5, 7]), &hunk) && reaches(&claim([1, 4]), &hunk));
+        assert!(!reaches(&claim([6, 7]), &hunk) && !reaches(&claim([1, 3]), &hunk));
+        let kept = hunk_of(&json!({"module": "m", "path": "a.py", "lines": [4, 4]}));
+        assert!(kept.get("deleted").is_none() && !reaches(&claim([5, 7]), &kept));
+    }
+}
+napl-store blob v1 8414
+mod checks;
+mod diff;
+mod intent;
+mod markdown;
+
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::canon::{canonical_bytes, is_object_name};
+use crate::cli::{
+    flag, has_switch, positionals_from, resolve_workspace, switch, usage, value, CliResult,
+    CommandSpec, FlagSpec, WORKSPACE_FLAG,
+};
+use crate::error::{error, OutcomeCode, Result};
+use crate::review::{
+    base_policy_input, govern, policy_input_refusal, spec_sync, BasePolicy, PolicyInput, Since,
+};
+
+pub(crate) use intent::paired;
+pub use markdown::MARKER;
+
+const BASE: &str = "--base";
+const BASE_ABSENT: &str = "--base-absent";
+const BASE_COMMIT: &str = "--base-commit";
+const BASE_POLICY: &str = "--base-policy";
+const BASE_POLICY_ABSENT: &str = "--base-policy-absent";
+const HUNKS: &str = "--hunks";
+const MARKDOWN: &str = "--markdown";
+
+const FLAGS: &[FlagSpec] = &[
+    value(
+        BASE,
+        "the spec snapshot at the merge base, as `git show <sha>:.napl/store/HEAD` prints it",
+    ),
+    switch(BASE_ABSENT, "the merge base has no spec snapshot"),
+    value(
+        BASE_COMMIT,
+        "the merge base commit, so spec-sync tells a spec file it already held from a new one",
+    ),
+    value(
+        BASE_POLICY,
+        "the base commit's policy file, or - for standard input",
+    ),
+    switch(
+        BASE_POLICY_ABSENT,
+        "the base commit has no policy file, so the defaults apply",
+    ),
+    value(
+        HUNKS,
+        "`-` reads `git diff --unified=0 <base>...<head>` on standard input",
+    ),
+    switch(MARKDOWN, "print the intent diff as a pull request comment"),
+    WORKSPACE_FLAG,
+];
+
+const USAGE: &str = "napl ci intent-diff|spec-sync|drift|land [--base <hash>|--base-absent] [--base-commit <sha>] [--base-policy <file|->|--base-policy-absent] [--hunks -] [--markdown] [--workspace <path>]";
+
+pub fn commands() -> &'static [CommandSpec] {
+    &[CommandSpec {
+        name: "ci",
+        example: "git diff --unified=0 main...HEAD | napl ci intent-diff --base-absent --hunks -",
+        summary: "report a pull request's spec changes, approval state and drift, for a CI job",
+        usage: USAGE,
+        flags: FLAGS,
+        passthrough: false,
+        run: run_ci,
+    }]
+}
+
+fn report(body: &Value, exit_code: i32) -> CliResult {
+    CliResult {
+        stdout: canonical_bytes(body),
+        exit_code,
+    }
+}
+
+fn refuse_flags(args: &[String], action: &str, allowed: &[&str]) -> Result<()> {
+    let given = |name: &str| {
+        args.iter()
+            .any(|arg| arg == name || arg.starts_with(&format!("{name}=")))
+    };
+    match [
+        BASE,
+        BASE_ABSENT,
+        BASE_COMMIT,
+        BASE_POLICY,
+        BASE_POLICY_ABSENT,
+        HUNKS,
+        MARKDOWN,
+    ]
+    .iter()
+    .find(|name| !allowed.contains(name) && given(name))
+    {
+        Some(name) => Err(usage(&format!("napl ci {action} does not take {name}"))),
+        None => Ok(()),
+    }
+}
+
+fn since_input(args: &[String]) -> Result<Since> {
+    match (flag(args, BASE)?, has_switch(args, BASE_ABSENT)) {
+        (Some(hash), false) => {
+            let hash = hash.trim().to_string();
+            if !is_object_name(&hash) {
+                return Err(usage(
+                    "--base takes a snapshot hash of 64 lowercase hex digits",
+                ));
+            }
+            Ok(Since::Snapshot(hash))
+        }
+        (None, true) => Ok(Since::Absent),
+        _ => Err(usage("give exactly one of --base <hash> and --base-absent")),
+    }
+}
+
+fn base_commit_input(args: &[String]) -> Result<Option<String>> {
+    let Some(commit) = flag(args, BASE_COMMIT)? else {
+        return Ok(None);
+    };
+    if !matches!(commit.len(), 40 | 64)
+        || !commit
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(usage(
+            "--base-commit takes a commit id of 40 or 64 lowercase hex digits",
+        ));
+    }
+    Ok(Some(commit))
+}
+
+fn hunks_input(args: &[String]) -> Result<Option<String>> {
+    match flag(args, HUNKS)?.as_deref() {
+        None => Ok(None),
+        Some("-") => {
+            if flag(args, BASE_POLICY)?.as_deref() == Some("-") {
+                return Err(usage(
+                    "only one of --base-policy - and --hunks - can read standard input",
+                ));
+            }
+            let mut diff = String::new();
+            std::io::stdin().read_to_string(&mut diff).map_err(|err| {
+                error(
+                    OutcomeCode::IoError,
+                    format!("the diff on standard input is unreadable: {err}"),
+                )
+            })?;
+            Ok(Some(diff))
+        }
+        Some(other) => Err(usage(&format!(
+            "--hunks takes `-` and reads the diff on stdin; {other:?} is not `-`"
+        ))),
+    }
+}
+
+fn optional_policy(cwd: &Path, args: &[String]) -> Result<Option<Option<BasePolicy>>> {
+    Ok(match base_policy_input(cwd, args)? {
+        PolicyInput::Both => None,
+        PolicyInput::None => Some(None),
+        PolicyInput::Given(base) => Some(Some(base)),
+    })
+}
+
+fn run_intent(cwd: &Path, workspace: &Path, args: &[String]) -> Result<CliResult> {
+    refuse_flags(
+        args,
+        "intent-diff",
+        &[
+            BASE,
+            BASE_ABSENT,
+            BASE_POLICY,
+            BASE_POLICY_ABSENT,
+            HUNKS,
+            MARKDOWN,
+        ],
+    )?;
+    let since = since_input(args)?;
+    let Some(base) = optional_policy(cwd, args)? else {
+        return Ok(policy_input_refusal());
+    };
+    let diff = hunks_input(args)?;
+    let governing = match base.as_ref().map(|base| govern(workspace, base)) {
+        Some(Ok(governing)) => Some(governing),
+        Some(Err(refused)) => return Ok(refused),
+        None => None,
+    };
+    let (body, unchanged, compared) =
+        intent::intent_diff(workspace, &since, diff.as_deref(), governing.as_ref())?;
+    Ok(if has_switch(args, MARKDOWN) {
+        CliResult {
+            stdout: markdown::render(&body, &unchanged, compared).into_bytes(),
+            exit_code: 0,
+        }
+    } else {
+        report(&body, 0)
+    })
+}
+
+fn run_ci(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let words = positionals_from(args, 1);
+    let resolved: PathBuf = resolve_workspace(cwd, args)?;
+    let workspace = std::fs::canonicalize(&resolved).unwrap_or(resolved);
+    let action = match words.as_slice() {
+        [action] => action.as_str(),
+        _ => {
+            return Err(usage(
+                "napl ci takes exactly one of intent-diff, spec-sync, drift and land",
+            ))
+        }
+    };
+    match action {
+        "intent-diff" => run_intent(cwd, &workspace, args),
+        "spec-sync" => {
+            refuse_flags(
+                args,
+                action,
+                &[
+                    BASE,
+                    BASE_ABSENT,
+                    BASE_COMMIT,
+                    BASE_POLICY,
+                    BASE_POLICY_ABSENT,
+                ],
+            )?;
+            let since = since_input(args)?;
+            let commit = base_commit_input(args)?;
+            match base_policy_input(cwd, args)? {
+                PolicyInput::Given(base) => {
+                    spec_sync(&workspace, &base, Some(&since), commit.as_deref())
+                }
+                PolicyInput::None | PolicyInput::Both => Ok(policy_input_refusal()),
+            }
+        }
+        "drift" => {
+            refuse_flags(args, action, &[BASE_POLICY, BASE_POLICY_ABSENT, HUNKS])?;
+            let base = match base_policy_input(cwd, args)? {
+                PolicyInput::Given(base) => base,
+                PolicyInput::None | PolicyInput::Both => return Ok(policy_input_refusal()),
+            };
+            let diff = hunks_input(args)?;
+            let governing = match govern(&workspace, &base) {
+                Ok(governing) => governing,
+                Err(refused) => return Ok(refused),
+            };
+            let (body, exit_code) = checks::drift(&workspace, &governing, diff.as_deref())?;
+            Ok(report(&body, exit_code))
+        }
+        "land" => {
+            refuse_flags(args, action, &[])?;
+            let (body, exit_code) = checks::land(&workspace)?;
+            Ok(report(&body, exit_code))
+        }
+        other => Err(usage(&format!(
+            "napl ci does not know {other:?}; it takes intent-diff, spec-sync, drift or land"
+        ))),
+    }
+}
+napl-store blob v1 2527
+use std::collections::BTreeSet;
+
+use crate::drift::unquote;
+use crate::review::POLICY_FILE;
+
+const PROPOSAL_DIR: &str = ".napl/store/proposals/";
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Touched {
+    pub policy: bool,
+    pub proposals: BTreeSet<String>,
+    pub paths: BTreeSet<String>,
+}
+
+fn named_path(header: &str) -> Option<String> {
+    if header.ends_with('"') {
+        let (_, quoted) = header.rsplit_once(" \"b/")?;
+        return unquote(quoted.strip_suffix('"')?);
+    }
+    let length = header.len().checked_sub(5)?;
+    let path = header.get(2..2 + length / 2)?;
+    (header.starts_with("a/") && header[2 + path.len()..] == format!(" b/{path}"))
+        .then(|| path.to_string())
+}
+
+fn renamed_path(line: &str) -> Option<String> {
+    let to = line
+        .strip_prefix("rename to ")
+        .or_else(|| line.strip_prefix("copy to "))?;
+    match to.strip_prefix('"') {
+        Some(quoted) => unquote(quoted.strip_suffix('"')?),
+        None => Some(to.to_string()),
+    }
+}
+
+pub fn touched(diff: &str, prefix: &str) -> Touched {
+    let policy = format!("{prefix}{POLICY_FILE}");
+    let proposals = format!("{prefix}{PROPOSAL_DIR}");
+    let mut found = Touched::default();
+    for path in diff.lines().filter_map(|line| {
+        line.strip_prefix("diff --git ")
+            .and_then(named_path)
+            .or_else(|| renamed_path(line))
+    }) {
+        if path == policy {
+            found.policy = true;
+        }
+        if let Some(id) = path.strip_prefix(&proposals) {
+            found.proposals.insert(id.to_string());
+        }
+        if let Some(inside) = path.strip_prefix(prefix) {
+            found.paths.insert(inside.to_string());
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn headers_name_their_paths_with_spaces_and_quoting() {
+        let diff = "diff --git a/pkg a/.napl/policy.json b/pkg a/.napl/policy.json\n+diff --git a/x b/x\ndiff --git \"a/pkg a/.napl/store/proposals/p-\\303\\251\" \"b/pkg a/.napl/store/proposals/p-\\303\\251\"\n";
+        let found = touched(diff, "pkg a/");
+        assert!(found.policy);
+        assert_eq!(found.proposals.iter().collect::<Vec<_>>(), ["p-\u{e9}"]);
+        let renamed =
+            "diff --git a/app/x.py b/lib/x.py\nrename from app/x.py\nrename to lib/x.py\n";
+        assert_eq!(
+            touched(renamed, "").paths.iter().collect::<Vec<_>>(),
+            ["lib/x.py"]
+        );
+        assert!(!touched("diff --git a/README.md b/README.md\n", "").policy);
+    }
+}
+napl-store surface v1 240
+{"contractVersion":4,"items":[{"kind":"use","path":"ci::MARKER","signature":"pub use markdown :: MARKER ;"},{"kind":"fn","path":"ci::commands","signature":"pub fn commands ( ) -> & ' static [ CommandSpec ]"}],"module":"ci","target":"rust"}
+napl-store tree v1 128
+{"entries":[{"hash":"c0295d33cff79a1607013734721d2d7d0de8aaa572ec86f9f7e09c900c26f1a3","kind":"dir","mode":16384,"name":"ci"}]}
+napl-store tree v1 621
+{"entries":[{"hash":"caa1bd29fe9dc2422b631c0d584ee8f64fffc79e9a93bc5c3fb175671fa91748","kind":"file","mode":33188,"name":"checks.rs"},{"hash":"ac77342862e8eb7811b6a0e42f26d9e85c3178548091b16e3df83c48da32c31f","kind":"file","mode":33188,"name":"diff.rs"},{"hash":"79d53fce555562474a50966f57e303d350dee7f36e7f8acf27c7d4ec4969d046","kind":"file","mode":33188,"name":"intent.rs"},{"hash":"1ab1bcc797a5dd56ff2640039ff49d1a64a72d66729dc9609dcee691b840000e","kind":"file","mode":33188,"name":"markdown.rs"},{"hash":"9133e12dffa5366daf5e3faa7b5922ec59aa9e7f06bf9e7f09e7a646c11f5e65","kind":"file","mode":33188,"name":"mod.rs"}]}
+napl-store blob v1 1842
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use crate::disk;
+use crate::drift::{cut_to_diff, report};
+use crate::error::Result;
+use crate::porcelain::fsck_store;
+use crate::review::{Governing, FINDINGS_EXIT};
+use crate::store_view::ObjectSource as _;
+
+const INFORMATIONAL: &str = "d0";
+
+pub fn drift(workspace: &Path, governing: &Governing, diff: Option<&str>) -> Result<(Value, i32)> {
+    let mut findings = report(workspace)?["findings"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if let Some(diff) = diff {
+        findings = cut_to_diff(workspace, findings, diff);
+    }
+    let verdicts = crate::verdicts::awaiting_direction(workspace)?;
+    let warned = !verdicts.is_empty()
+        || findings
+            .iter()
+            .any(|finding| finding["level"] != INFORMATIONAL);
+    let blocks = governing.effective["drift"]["ci"].as_str() == Some("block");
+    let conclusion = match (warned, blocks) {
+        (false, _) => "success",
+        (true, false) => "warning",
+        (true, true) => "failure",
+    };
+    let failing = conclusion == "failure";
+    Ok((
+        json!({
+            "v": 1,
+            "outcome": if failing { "findings" } else { "success" },
+            "conclusion": conclusion,
+            "policy": governing.read(),
+            "findings": findings,
+            "verdicts": verdicts,
+        }),
+        if failing { FINDINGS_EXIT } else { 0 },
+    ))
+}
+
+pub fn land(workspace: &Path) -> Result<(Value, i32)> {
+    let head = disk::open(workspace).head()?;
+    let (healthy, report) = fsck_store(workspace)?;
+    Ok((
+        json!({
+            "v": 1,
+            "outcome": if healthy { "success" } else { "findings" },
+            "head": head,
+            "findings": report["findings"],
+        }),
+        if healthy { 0 } else { FINDINGS_EXIT },
+    ))
+}
+napl-store blob v1 8032
+# ci: the pull request and landing checks (C-14, I-13)
+
+This module owns the directory `src/ci/`, the `napl ci` provider of the
+napl crate. It spawns no process, runs no git, calls no model and makes no
+network call: whatever comes from git arrives as a flag, a file or standard
+input. It reads the store and writes nothing.
+
+Use the public API of the napl module, of the drift module, of the proposals
+module, of the reconcile module, of the kinds module and of the review
+module: the spec sync check, the base policy input and its evaluation, the
+transitions new since a base snapshot, the sentence changes between two
+snapshots, the files outside every module, the comparison of changed lines
+with claims, the sentences of a prompt, the drift report and its cut to a
+diff, the proposal records, states and claims, and the store's integrity
+check. Do not reimplement their types or logic.
+
+## Grammar
+
+`napl ci <intent-diff|spec-sync|drift|land>` takes exactly one of those
+words. The flags are `--base <hash>` or `--base-absent`, the spec snapshot
+at the merge base of the pull request; `--base-commit <sha>`, that commit
+itself, which `spec-sync` takes and may do without; `--base-policy <file|->`
+or `--base-policy-absent`, the policy of the base commit; `--hunks -`, a
+`git diff --unified=0` of the pull request on standard input; `--markdown`
+and `--workspace`. A flag a verb does not use, a snapshot hash that is not 64
+lowercase hex, a commit id that is not 40 or 64, neither or both of the base
+flags where they are required, and two flags reading standard input are usage
+errors, exit 2.
+A missing or doubled policy input is `policy-input-absent`, exit 2, and a
+policy that does not parse is the review module's failure.
+
+## intent-diff
+
+It needs a base snapshot. It takes an optional base policy and an optional
+diff, and prints I-13's object and nothing else: `sentencesAdded` and
+`sentencesRemoved` as `{module, sentence}`, `sentencesChanged` as
+`{module, before, after}`, `uncoveredHunks` as
+`{module, path, lines, deleted?, proposal?}`, `outsideCovers` as a list of paths,
+`promptRefs`, `undispositioned`, `pendingProposals` as
+`{id, module, state}` and `policyChanged`, and, only when it is not empty,
+`unexplainedSpecs` and `newSpecs` as `{module, path}`.
+
+The sentence changes are those between the base snapshot and HEAD, read by
+the review module. A removed and an added sentence of one module whose
+words overlap by half or more are reported as one change. `uncoveredHunks`
+are the changes the reconcile module finds in the checked-out files, cut to
+the diff, with the drift report's `uncovered-change` findings of generated
+modules, the lines a landing left marked included, and are null without a
+diff. A file that is gone or empty is a change that counts every line explained
+for it, and it stays when the diff deletes the file or renames it away.
+`deleted` counts the lines a hunk removed, where the change says so, and
+is absent otherwise; a claim that holds the line before the gap or the one
+after it reaches such a hunk. A shared proposal that is still open and claims a
+hunk is named as its `proposal`, and a hunk it claims only in part is split.
+Its claims are followed to the checked-out files as the proposals module
+describes. Where this checkout holds no draft of it, that is from the
+`claim-lines` records it names: it still explains its lines after an edit
+elsewhere in the file, and it no longer explains a line that was rewritten,
+even to the same length or inside a claim, or whose text now stands twice.
+Landing a module inside the pull request therefore removes only the hunks its
+claims cover.
+`outsideCovers` are the files the diff changes or renames, not deleted, that
+the review module finds outside every module, and are null without a diff. A
+prompt that does not parse ends the command with its error. `promptRefs` are the references the new transitions'
+provenance and the listed proposals carry, one per event, never prompt
+text. `undispositioned` is always null, because prompt events stay on the
+developer's machine. `pendingProposals` are the shared proposals still open,
+judged by the base policy or the defaults and never by the head's file, and
+with a diff only those whose ref file the diff touches. `policyChanged` is
+whether the diff touches the policy file; without a diff it is whether the
+head's file differs from the base policy, and null without either. A base
+snapshot the store does not hold is `reference-unresolvable`.
+
+`unexplainedSpecs` names the modules whose prompt file in the checked-out
+head differs from every text that a landing or a shared open proposal
+explains, a recorded module whose file is gone included. It is the
+comparison of the review module's `spec-unexplained`, not a second one. It
+changes no exit code: `spec-sync` is the check that fails. Where the files
+cannot be compared, because there is no store, the store or a proposal does
+not read or a prompt does not parse, the member is absent. `newSpecs` names,
+under the same rules, the modules that comparison calls `spec-new`: a prompt
+file whose module no landing and no shared open proposal knows. With `--hunks` a
+prompt that does not parse still ends the command with its error.
+
+With `--markdown` it prints a pull request comment instead. It starts with
+`<!-- napl:intent-diff -->`, holds no timestamp, so the same inputs give the
+same bytes, and is cut at 60000 characters. Every string that came from the
+pull request sits in one inline code span, with control and direction
+characters removed, so nothing in it mentions, links or renders.
+
+Below its heading the comment counts the spec sentences added, changed and
+removed. It says that no sentence of the spec changed only when the prompt
+files were compared and none is in `unexplainedSpecs` or `newSpecs`. For each
+module in `unexplainedSpecs` it says that the module's prompt file was
+changed or deleted without a proposal or a landing, and for each in `newSpecs` that it
+is new and was added without one, naming the module and the file, and where
+the files could not be compared it says so.
+
+The comment lists the uncovered code apart, each in its own section:
+unexplained code, which no proposal claims; code said to change no
+requirement, which a claims-only proposal claims, with the sentences it
+names; code a waiting proposal claims, which is one that changes sentences;
+and code outside every `covers`.
+
+## spec-sync
+
+It needs a base snapshot and exactly one base policy input, and prints what
+the review module's spec sync prints with the new transitions and the store
+checked, the head commit's spec files compared with its store among them,
+exit 1 when a failing finding stands. A shared claims-only proposal warns.
+Against a base snapshot a module nothing recorded fails until a shared
+proposal holds its text, unless the commit `--base-commit` names already holds
+that file with the same text, and with `--base-absent` it warns.
+
+## drift
+
+It needs exactly one base policy input and takes an optional diff. It prints
+`{v, outcome, conclusion, policy, findings, verdicts}`: the drift findings,
+cut to the diff when one is given and marked lines included, and the verdicts awaiting a person's
+direction. `conclusion` is `success` when nothing but byte drift was found,
+`warning` otherwise, and `failure`, exit 1, only when the base policy's
+`drift.ci` is `block`. Byte drift never blocks.
+
+## land
+
+`napl ci land` checks the merged store as `napl fsck` does and prints
+`{v, outcome, head, findings}`, exit 1 when it is unhealthy. It writes and
+pushes nothing; the action calls `napl-sync push` itself.
+
+## The action
+
+`action/` holds a composite action and its scripts, which are what run git:
+they fetch the merge base's spec head and the base commit's policy, pipe the
+diff in, keep one comment up to date, repair pull request branches whose
+spec head conflicts, and verify the landed head. A job that holds a push
+credential never runs code from a pull request and never hands the
+credential to napl or to `gh`.
+napl-store tree v1 129
+{"entries":[{"hash":"b749fb8711383ea05f857672b26123d960c1c025b324edf0d3c874a6776a1ec2","kind":"dir","mode":16384,"name":"src"}]}
+napl-store event v1 158
+{"content":"5a20635aa9004c5284b4e136526c72fa691b9fa68da5f7543842928b0e9d2acf","parents":["8c88d6fcdf407ab7fca21706352de678337c81f223f4d612303b772174cae096"]}
+napl-store module-state v1 667
+{"attribution":{"promptHash":"cbd89daac75eb844d152b45b778c4d625a0380c5068a8bffa8da3f2502594f37","record":"04e318329cbb28ce24b9c40168a307c9cd79905229300e048ab3e14e3b0d42a8","stale":false},"contractVersion":5,"inputKey":"03f1dcfb304d2d63fd04c7acad8857b605dc384280f7755177bb12c1aed78c63","module":"ci","outputTree":"2a6812326e26a4a501fbe3781018d7fa8269124c9252f99b15dc6c7123f09b1e","prompt":"51307545e9b047e3fc7ff8fec7091a07c76bcd48a2468d38bd96a96be89a9c89","promptPath":"crates/napl/ci.napl","sliceHash":"82cc084fe74c1bed0d7cb61fef2029f59b1bfb9abf70097353e278bb130d353b","surfaceHash":"b52604d606f62912a08c107a456530ec93177e2755e0a436718042b732822700","target":"rust"}
+napl-store receipt v1 1157
+{"baseStateKey":"5a370b904bc8a94345c089f30ad06e852a5c9510f5240108d56a41a06e73fb94","baseStoreSnapshot":"a5a3dfbedb5d2f4cc525ca15de63f6ae5181ecfff9093104978a32a71f7737a9","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"2a6812326e26a4a501fbe3781018d7fa8269124c9252f99b15dc6c7123f09b1e","contractVersion":5,"inputKey":"03f1dcfb304d2d63fd04c7acad8857b605dc384280f7755177bb12c1aed78c63","module":"ci","outputManifest":[{"hash":"caa1bd29fe9dc2422b631c0d584ee8f64fffc79e9a93bc5c3fb175671fa91748","path":"crates/napl/src/ci/checks.rs"},{"hash":"ac77342862e8eb7811b6a0e42f26d9e85c3178548091b16e3df83c48da32c31f","path":"crates/napl/src/ci/diff.rs"},{"hash":"79d53fce555562474a50966f57e303d350dee7f36e7f8acf27c7d4ec4969d046","path":"crates/napl/src/ci/intent.rs"},{"hash":"1ab1bcc797a5dd56ff2640039ff49d1a64a72d66729dc9609dcee691b840000e","path":"crates/napl/src/ci/markdown.rs"},{"hash":"9133e12dffa5366daf5e3faa7b5922ec59aa9e7f06bf9e7f09e7a646c11f5e65","path":"crates/napl/src/ci/mod.rs"}],"receiptVersion":1,"sliceHash":"82cc084fe74c1bed0d7cb61fef2029f59b1bfb9abf70097353e278bb130d353b","target":"rust"}

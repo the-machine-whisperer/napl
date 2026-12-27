@@ -1,0 +1,823 @@
+napl-store pack v1 15
+napl-store receipt v1 709
+{"baseStateKey":"7738770a8d3f7358f7cc558f0d8c7c8caf575db33ccfaa6ef9420176d5edc524","baseStoreSnapshot":"19ccd4f0a69b36c39d346b9595f868816b3463dbcedb74ad66b10fc71600bae3","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"bedfdb985259751e488e25c94a7be5a09434d93d97a73a8db501da59c3c82c6e","contractVersion":5,"inputKey":"8d2ef03f60cb0a2916f416c0e6c6479f9c273b691ef490f848bb8100404b6b75","module":"verdicts","outputManifest":[{"hash":"04bcbddb53763033c01ea51f0590d96f1f90f9768bbf5bb9d8fbad012e3f870a","path":"crates/napl/src/verdicts.rs"}],"receiptVersion":1,"sliceHash":"899cac729d24bf15bf799cc716ea24cfa7b9b0a68823cc2a64e8d3c7a4537ea7","target":"rust"}
+napl-store blob v1 18244
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use napl_store::hash::content_hash;
+use napl_store::store_hash::ObjectKind;
+use napl_store::store_linemap::fingerprint::{LineMap, Syntax};
+use serde_json::{json, Value};
+
+use crate::amend::outline;
+use crate::attribution;
+use crate::canon::{canonical_bytes, is_object_name};
+use crate::compile::head_states;
+use crate::disk::{self, Store};
+use crate::error::{error, OutcomeCode, Result};
+use crate::kinds::{self, ModuleKind, Statement};
+use crate::objects::{read_module_state, ModuleState};
+use crate::reanchor::{file_hash_hex, follow, Tracked};
+use crate::source::SourceModule;
+use crate::store_view::{flatten_tree, get_blob, get_json, get_object, has_object, ObjectSource};
+use crate::workspace::{covered_files, discover_sources, read_listed};
+
+pub const CONSISTENT: &str = "consistent";
+pub const VERDICTS: [&str; 4] = [CONSISTENT, "code-deviates", "spec-outdated", "unclear"];
+pub const DIRECTIONS: [&str; 3] = ["update-spec", "update-code", "accept-divergence"];
+pub const VERDICT_DIR: &str = "verdicts";
+pub const ANSWER_DIR: &str = "questions";
+const LOCK: &str = "verdicts";
+const OWNER: &str = "verdict";
+const KEY_CHARS: usize = 32;
+
+type States = BTreeMap<(String, String), String>;
+type Places = BTreeMap<String, BTreeSet<(String, Option<(u32, u32)>)>>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Range {
+    pub path: String,
+    pub first: u32,
+    pub last: u32,
+    pub text: String,
+    hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Judged {
+    pub sentence: String,
+    pub module: String,
+    pub text: String,
+    pub spec_hash: String,
+    pub code: Vec<Range>,
+}
+
+impl Judged {
+    pub fn fingerprint(&self) -> String {
+        let mut hashes: Vec<&str> = self.code.iter().map(|range| range.hash.as_str()).collect();
+        hashes.sort_unstable();
+        content_hash(&hashes.join("\n"))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Standing {
+    pub judged: Judged,
+    pub verdict: String,
+    pub judge: Value,
+    pub evidence: String,
+    pub object: String,
+    pub direction: Option<String>,
+}
+
+impl Standing {
+    pub fn is_awaiting(&self) -> bool {
+        self.verdict != CONSISTENT && self.direction.is_none()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fresh {
+    pub sentence: String,
+    pub verdict: String,
+    pub spec_hash: String,
+    pub code_fingerprint: String,
+    pub evidence: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Latest {
+    object: String,
+    verdict: Value,
+    detail: Value,
+    direction: Option<String>,
+}
+
+pub fn sentences(workspace: &Path, only: Option<&BTreeSet<String>>) -> Result<Vec<Judged>> {
+    let store = disk::open(workspace);
+    let states = head_states(&store, store.head()?.as_deref())?;
+    let mut out = Vec::new();
+    for source in discover_sources(workspace)? {
+        if only.is_some_and(|only| !only.contains(&source.module)) {
+            continue;
+        }
+        let Some(text) = read_listed(&workspace.join(&source.path))? else {
+            continue;
+        };
+        let statements = kinds::statements(&source.path, &text)?;
+        let mut places = match source.kind {
+            ModuleKind::Anchored => anchored_places(workspace, &store, &states, &source, &text)?,
+            ModuleKind::Generated => {
+                generated_places(workspace, &store, &states, &source, &statements)?
+            }
+            ModuleKind::Spec => Places::new(),
+        };
+        let shape = outline(&text);
+        for statement in statements {
+            let Some(sentence) = shape.sentences.iter().find(|one| one.id == statement.id) else {
+                continue;
+            };
+            let code = places.remove(&statement.reference).unwrap_or_default();
+            out.push(Judged {
+                sentence: format!("{}#{}", source.module, statement.reference),
+                module: source.module.clone(),
+                text: statement.text.trim().to_string(),
+                spec_hash: sentence.hash.clone(),
+                code: ranges(workspace, code),
+            });
+        }
+    }
+    Ok(out)
+}
+
+fn anchored_places(
+    workspace: &Path,
+    store: &Store,
+    states: &States,
+    source: &SourceModule,
+    text: &str,
+) -> Result<Places> {
+    let Some(recorded) = kinds::recorded(store, states, source.kind, &source.module)? else {
+        return Ok(Places::new());
+    };
+    let current = covered_files(workspace, &source.covers)?;
+    let observed = kinds::observe(store, &source.path, text, &current, &recorded)?;
+    let mut out = Places::new();
+    for (statement, place) in observed.live() {
+        out.entry(statement.reference.clone())
+            .or_default()
+            .insert((place.path.clone(), place.lines));
+    }
+    Ok(out)
+}
+
+fn generated_places(
+    workspace: &Path,
+    store: &Store,
+    states: &States,
+    source: &SourceModule,
+    current: &[Statement],
+) -> Result<Places> {
+    let spoken: BTreeSet<&str> = current.iter().map(|one| one.reference.as_str()).collect();
+    let mut out = Places::new();
+    for target in &source.targets {
+        let Some(name) = states.get(&(target.clone(), source.module.clone())) else {
+            continue;
+        };
+        let state = read_module_state(store, name)?;
+        attributed(workspace, store, source, &state, &spoken, &mut out)?;
+    }
+    Ok(out)
+}
+
+fn attributed(
+    workspace: &Path,
+    store: &Store,
+    source: &SourceModule,
+    state: &ModuleState,
+    spoken: &BTreeSet<&str>,
+    out: &mut Places,
+) -> Result<()> {
+    let (Some(recorded), Some(prompt)) = (&state.attribution, &state.prompt) else {
+        return Ok(());
+    };
+    let held = [&recorded.record, prompt, &state.output_tree];
+    if !held.iter().all(|name| has_object(store, name)) {
+        return Ok(());
+    }
+    let bytes = get_blob(store, &recorded.record)?;
+    let Some(record) = attribution::parse(&String::from_utf8_lossy(&bytes)) else {
+        return Ok(());
+    };
+    let committed = crate::staging::committed_prompt(store, prompt, &source.module)?;
+    let statements = kinds::statements(&source.path, &committed)?;
+    let owned = flatten_tree(store, &state.output_tree)?;
+    let mut claims: Vec<(Vec<String>, Tracked)> = Vec::new();
+    for entry in record.entries {
+        let Some(path) = entry.file.clone().filter(|path| owned.contains_key(path)) else {
+            continue;
+        };
+        let answered: Vec<String> = statements
+            .iter()
+            .filter(|one| {
+                entry.whole_prompt
+                    || (one.body_lines.0 <= entry.prompt_end
+                        && entry.prompt_start <= one.body_lines.1)
+            })
+            .filter(|one| spoken.contains(one.reference.as_str()))
+            .map(|one| one.reference.clone())
+            .collect();
+        if answered.is_empty() {
+            continue;
+        }
+        let lines = (!entry.whole_file).then_some((entry.line_start, entry.line_end));
+        claims.push((answered, Tracked { path, lines }));
+    }
+    let mut hashes: BTreeMap<String, String> = BTreeMap::new();
+    let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for (_, claim) in &claims {
+        if hashes.contains_key(&claim.path) {
+            continue;
+        }
+        let committed = get_blob(store, &owned[&claim.path].0)?;
+        hashes.insert(claim.path.clone(), file_hash_hex(&committed));
+        if let Ok(bytes) = std::fs::read(workspace.join(&claim.path)) {
+            files.insert(claim.path.clone(), bytes);
+        }
+    }
+    let tracked: Vec<Tracked> = claims.iter().map(|(_, claim)| claim.clone()).collect();
+    let load = |path: &str| {
+        Ok(LineMap::from_bytes(
+            &get_blob(store, &owned[path].0)?,
+            Syntax::of_path(path),
+        ))
+    };
+    let followed = follow(&hashes, &load, &files, &tracked)?;
+    for ((answered, _), place) in claims.iter().zip(followed.placed) {
+        let Some(place) = place else {
+            continue;
+        };
+        for reference in answered {
+            out.entry(reference.clone())
+                .or_default()
+                .insert((place.path.clone(), place.lines));
+        }
+    }
+    Ok(())
+}
+
+fn ranges(workspace: &Path, places: BTreeSet<(String, Option<(u32, u32)>)>) -> Vec<Range> {
+    places
+        .into_iter()
+        .filter_map(|(path, lines)| {
+            let bytes = std::fs::read(workspace.join(&path)).ok()?;
+            let all: Vec<&[u8]> = bytes.split_inclusive(|byte| *byte == b'\n').collect();
+            let (first, last) = lines.unwrap_or((1, all.len().max(1) as u32));
+            let slice: Vec<u8> = all
+                .iter()
+                .skip(first.saturating_sub(1) as usize)
+                .take((last + 1).saturating_sub(first) as usize)
+                .flat_map(|line| line.iter().copied())
+                .collect();
+            Some(Range {
+                path,
+                first,
+                last,
+                text: String::from_utf8_lossy(&slice).into_owned(),
+                hash: file_hash_hex(&slice),
+            })
+        })
+        .collect()
+}
+
+fn files(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .collect();
+    files.sort();
+    files
+}
+
+fn names_of(path: &Path) -> Vec<String> {
+    std::fs::read(path)
+        .map(|bytes| {
+            String::from_utf8_lossy(&bytes)
+                .split_whitespace()
+                .filter(|word| is_object_name(word))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn roots(store: &Store) -> Vec<String> {
+    [VERDICT_DIR, ANSWER_DIR]
+        .iter()
+        .flat_map(|dir| files(&store.root.join(dir)))
+        .flat_map(|path| names_of(&path))
+        .collect()
+}
+
+fn latest(store: &Store, names: &[String]) -> Option<Latest> {
+    let kinds: Vec<(&String, ObjectKind)> = names
+        .iter()
+        .filter_map(|name| Some((name, get_object(store, name).ok()?.0)))
+        .collect();
+    let (object, _) = kinds
+        .iter()
+        .rev()
+        .find(|(_, kind)| *kind == ObjectKind::Verdict)?;
+    let verdict = get_json(store, object, ObjectKind::Verdict).ok()?;
+    let detail = verdict["detail"]
+        .as_str()
+        .and_then(|name| get_json(store, name, ObjectKind::VerdictDetail).ok())
+        .unwrap_or(Value::Null);
+    let direction = kinds
+        .iter()
+        .rev()
+        .filter(|(_, kind)| *kind == ObjectKind::Decision)
+        .filter_map(|(name, _)| get_json(store, name, ObjectKind::Decision).ok())
+        .filter(|decision| decision["subject"]["id"].as_str() == Some(object.as_str()))
+        .find_map(|decision| {
+            decision["outcome"]
+                .as_str()
+                .filter(|outcome| DIRECTIONS.contains(outcome))
+                .map(str::to_string)
+        });
+    Some(Latest {
+        object: (*object).clone(),
+        verdict,
+        detail,
+        direction,
+    })
+}
+
+pub fn standing(workspace: &Path) -> Result<Vec<Standing>> {
+    Ok(current(workspace)?
+        .into_iter()
+        .filter_map(|(judged, one)| {
+            let fingerprint = judged.fingerprint();
+            let holds = one.detail["codeFingerprint"].as_str() == Some(&fingerprint);
+            holds.then(|| Standing {
+                judged,
+                verdict: one.verdict["verdict"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                judge: one.verdict["judge"].clone(),
+                evidence: one.detail["evidence"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                object: one.object,
+                direction: one.direction,
+            })
+        })
+        .collect())
+}
+
+/// The latest verdict on each sentence whose spec hash is still the sentence's,
+/// whatever its code side says, sorted by sentence.
+fn current(workspace: &Path) -> Result<Vec<(Judged, Latest)>> {
+    let store = disk::open(workspace);
+    let recorded: Vec<Latest> = files(&store.root.join(VERDICT_DIR))
+        .iter()
+        .filter_map(|path| latest(&store, &names_of(path)))
+        .collect();
+    let modules: BTreeSet<String> = recorded
+        .iter()
+        .filter_map(|one| one.verdict["sentence"].as_str()?.split_once('#'))
+        .map(|(module, _)| module.to_string())
+        .collect();
+    if modules.is_empty() {
+        return Ok(Vec::new());
+    }
+    let now: BTreeMap<String, Judged> = sentences(workspace, Some(&modules))?
+        .into_iter()
+        .map(|judged| (judged.sentence.clone(), judged))
+        .collect();
+    let mut out: Vec<(Judged, Latest)> = recorded
+        .into_iter()
+        .filter_map(|one| {
+            let judged = now.get(one.verdict["sentence"].as_str()?)?;
+            (one.verdict["specHash"].as_str() == Some(&judged.spec_hash))
+                .then(|| (judged.clone(), one))
+        })
+        .collect();
+    out.sort_by(|left, right| left.0.sentence.cmp(&right.0.sentence));
+    Ok(out)
+}
+
+/// What [`awaiting_direction`] lists where the code side cannot be read, as on a
+/// hosted copy: every undirected, disagreeing verdict whose sentence has not
+/// moved, each naming under `promised` the detail that would have to judge it.
+pub fn awaiting_on_spec(workspace: &Path) -> Result<Vec<Value>> {
+    Ok(current(workspace)?
+        .into_iter()
+        .filter(|(_, one)| {
+            one.direction.is_none() && one.verdict["verdict"].as_str() != Some(CONSISTENT)
+        })
+        .map(|(judged, one)| {
+            json!({
+                "sentence": judged.sentence,
+                "verdict": one.verdict["verdict"],
+                "module": judged.module,
+                "judge": one.verdict["judge"],
+                "promised": one.verdict["detail"],
+            })
+        })
+        .collect())
+}
+
+pub fn awaiting_direction(workspace: &Path) -> Result<Vec<Value>> {
+    Ok(standing(workspace)?
+        .iter()
+        .filter(|one| one.is_awaiting())
+        .map(|one| {
+            json!({
+                "sentence": one.judged.sentence,
+                "verdict": one.verdict,
+                "module": one.judged.module,
+                "judge": one.judge,
+            })
+        })
+        .collect())
+}
+
+fn under_lock<T>(store: &Store, act: impl FnOnce() -> Result<T>) -> Result<T> {
+    let publication = disk::hold_publication(store)?;
+    let guard = disk::take_lock(store, LOCK)?;
+    let done = act();
+    disk::release_lock(guard)?;
+    drop(publication);
+    let done = done?;
+    crate::porcelain::repack_if_loose(store)?;
+    Ok(done)
+}
+
+fn keep(store: &Store, path: &Path, names: &[String]) -> Result<()> {
+    let text: String = names.iter().map(|name| format!("{name}\n")).collect();
+    napl_store::store_io::replace_file(&store.root, path, "record", text.as_bytes())
+        .map_err(crate::maintenance::pack_store_error)
+}
+
+fn publish(store: &Store, kind: ObjectKind, value: &Value) -> Result<String> {
+    disk::publish(store, kind, &canonical_bytes(value), OWNER)
+}
+
+fn sentence_path(store: &Store, sentence: &str) -> PathBuf {
+    store
+        .root
+        .join(VERDICT_DIR)
+        .join(&content_hash(sentence)[..KEY_CHARS])
+}
+
+fn file_one(store: &Store, bundle: &str, judge: &Value, one: &Fresh) -> Result<()> {
+    let path = sentence_path(store, &one.sentence);
+    let mut names = names_of(&path);
+    let decided = latest(store, &names).is_some_and(|latest| {
+        latest.direction.is_some()
+            && latest.verdict["verdict"].as_str() == Some(&one.verdict)
+            && latest.verdict["specHash"].as_str() == Some(&one.spec_hash)
+            && latest.detail["codeFingerprint"].as_str() == Some(&one.code_fingerprint)
+    });
+    if decided {
+        return Ok(());
+    }
+    let detail = publish(
+        store,
+        ObjectKind::VerdictDetail,
+        &json!({"bundleHash": bundle, "evidence": one.evidence, "codeFingerprint": one.code_fingerprint}),
+    )?;
+    let verdict = publish(
+        store,
+        ObjectKind::Verdict,
+        &json!({
+            "v": 1,
+            "sentence": one.sentence,
+            "verdict": one.verdict,
+            "judge": judge,
+            "specHash": one.spec_hash,
+            "detail": detail,
+        }),
+    )?;
+    names.retain(|name| *name != detail && *name != verdict);
+    names.extend([detail, verdict]);
+    keep(store, &path, &names)
+}
+
+pub fn record(workspace: &Path, bundle: &str, judge: &Value, fresh: &[Fresh]) -> Result<()> {
+    let store = disk::init(workspace)?;
+    under_lock(&store, || {
+        fresh
+            .iter()
+            .try_for_each(|one| file_one(&store, bundle, judge, one))
+    })
+}
+
+pub fn direct(workspace: &Path, sentence: &str, object: &str, decision: &Value) -> Result<String> {
+    let store = disk::init(workspace)?;
+    under_lock(&store, || {
+        let path = sentence_path(&store, sentence);
+        let mut names = names_of(&path);
+        if latest(&store, &names).is_none_or(|latest| latest.object != object) {
+            return Err(error(
+                OutcomeCode::WriteConflict,
+                format!("the verdict on {sentence} was replaced while you were reading it"),
+            ));
+        }
+        let name = publish(&store, ObjectKind::Decision, decision)?;
+        names.push(name.clone());
+        keep(&store, &path, &names)?;
+        Ok(name)
+    })
+}
+
+pub fn answer(workspace: &Path, question: &str) -> Option<String> {
+    names_of(&disk::open(workspace).root.join(ANSWER_DIR).join(question))
+        .into_iter()
+        .next()
+}
+
+pub fn record_answer(workspace: &Path, question: &str, decision: &Value) -> Result<String> {
+    let store = disk::init(workspace)?;
+    under_lock(&store, || {
+        let path = store.root.join(ANSWER_DIR).join(question);
+        if let Some(name) = names_of(&path).into_iter().next() {
+            return Ok(name);
+        }
+        let name = publish(&store, ObjectKind::Decision, decision)?;
+        keep(&store, &path, std::slice::from_ref(&name))?;
+        Ok(name)
+    })
+}
+napl-store blob v1 1473
+module: "verdicts"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 23
+      - 26
+    file: "crates/napl/src/verdicts.rs"
+    lines:
+      - 93
+      - 128
+    note: "sentences lists every sentence of the named modules with its claimed places"
+  - promptLines:
+      - 28
+      - 34
+    file: "crates/napl/src/verdicts.rs"
+    lines:
+      - 130
+      - 244
+    note: "the places of a sentence come from the live claims of the committed state, or from attribution for a generated module"
+  - promptLines:
+      - 38
+      - 44
+    file: "crates/napl/src/verdicts.rs"
+    lines:
+      - 455
+      - 496
+    note: "a verdict object is checked and recorded for a sentence"
+  - promptLines:
+      - 46
+      - 54
+    file: "crates/napl/src/verdicts.rs"
+    lines:
+      - 293
+      - 333
+    note: "ref files under the verdicts directory point at the latest verdict of a key"
+  - promptLines:
+      - 58
+      - 62
+    file: "crates/napl/src/verdicts.rs"
+    lines:
+      - 335
+      - 389
+    note: "a verdict stands while its sentence, spec hash and code still hold"
+  - promptLines:
+      - 64
+      - 73
+    file: "crates/napl/src/verdicts.rs"
+    lines:
+      - 391
+      - 425
+    note: "awaiting_direction lists the standing verdicts that still need a direction"
+  - promptLines:
+      - 77
+      - 81
+    file: "crates/napl/src/verdicts.rs"
+    lines:
+      - 498
+      - 533
+    note: "a direction is one of update-spec, update-code or accept-divergence"
+napl-store tree v1 130
+{"entries":[{"hash":"2fedbfd2a618a2b0500927bfc862fffd76905a3d078ef3dd04342ff0b69aded3","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store snapshot v1 2866
+{"contractVersion":5,"event":"59d8acfc6f0ef62ddcec3625322233e02633f2bab626525df3793be0b12bd4ed","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["19ccd4f0a69b36c39d346b9595f868816b3463dbcedb74ad66b10fc71600bae3"],"states":[{"module":"agent","state":"6c608c18738ae81d52191ee958f470bd14523405fbdcfd1c515e7ff5253db8f4","target":"rust"},{"module":"commands","state":"8ed7aaf66969288b57ea6b5bd5d17a55ec6d94b2381c10447a7c4b4eaa77f029","target":"rust"},{"module":"drift","state":"2a8837345c52898076c0ea4e308f1d2f316bb896cbc2e5cc337b72cc12967f45","target":"rust"},{"module":"hook","state":"75e9488e12eda4be9bc27ccd8cad5cdc0c15a73aebc4f77f36e1b9ce800199d7","target":"rust"},{"module":"interop","state":"d579d562be88b6e520bac35595d6445f76ccc45d900bd3d43bd2dbb1a27173c4","target":"rust"},{"module":"kinds","state":"8eff4a202a2e95623b9376cceaf01e593da86cb07fcf8aab2e3a232efe8dbbb0","target":"rust"},{"module":"merge","state":"65047bd296bd797a93908956cb19beed3dfa06713e62234a0e487b81b248caaf","target":"rust"},{"module":"napl","state":"e5a09b3450ac89ee925062ecff322f48c763b8550bb0e0e7b4e6fa6e9ed6e5ca","target":"rust"},{"module":"napl_redact","state":"f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","target":"rust"},{"module":"napl_store","state":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","target":"rust"},{"module":"napl_sync","state":"019c90d736fdb155d5736450bef6ee56709b378bdf9acd176c7f23d04397b0b1","target":"rust"},{"module":"napl_sync_api","state":"e251f0a1959282410905efc2a7d4342d809d75b159a5c48eab43ce56b6b59b70","target":"rust"},{"module":"query","state":"7815b1f0c7ab63a1b34030de60e8f808447a1ee5eff1827514fb1ae1bbece5ec","target":"rust"},{"module":"reanchor","state":"5c44a43d5e115097e5cc67ca1b506b081e7fb8931072b45b3d73fdfc62c3340a","target":"rust"},{"module":"reconcile","state":"fab11359253e38e37f3d17c4d84842cd32cae77a17d9e1e4bb5cbaade1ce0416","target":"rust"},{"module":"scrub","state":"36ddf123d40d1b15bb3bdc3272f0e580e9f6dd3cd36988698c5de8e3730af63f","target":"rust"},{"module":"serve","state":"a2cd54a2254552f214c05cbeadf6e9663d5ab4f2a2e7d525347b66f145af723c","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"e776cd1cfe6019f791e1ed86c46d4e188eea2a2bcb59d7ce637ab7d6976fb71c","target":"rust"},{"module":"verdicts","state":"db233d7402d975813260db473d75b9054388e15a50c2dbb355bf4c721c0c4dc2","target":"rust"}]}
+napl-store tree v1 129
+{"entries":[{"hash":"544a8c171b1724a0a12f85d93ef2fa807f0e6c34ce86c14f8350b6fa47ef7604","kind":"dir","mode":16384,"name":"src"}]}
+napl-store blob v1 4813
+---
+module: verdicts
+deps: [napl, kinds, reanchor, napl_store]
+targets: [rust]
+---
+# verdicts: what a judge said about code and sentences, and whether it still holds
+
+This module owns `src/verdicts.rs`, the D2 half of C-09. napl never
+judges. An external judge, the developer's agent, says whether the code a
+sentence claims still answers it, and this module records that verdict,
+decides from the bytes whether it still holds, and keeps the direction a
+person chose. It calls no model, spawns no process, reads no clock and
+builds no decision of its own: the caller passes the decision it built.
+
+Use the public API of the napl module, of the `kinds` and `reanchor`
+modules and of the napl-store crate: the sentences and the claims of a
+module, the line-map follow, the committed module states and trees, the
+object envelope, the store's locks and its crash-safe file replacement.
+Do not reimplement their types or logic.
+
+## Registration
+
+The registry projection `src/lib.rs` declares `verdicts`. The module adds
+no command.
+
+## A sentence and its code
+
+`sentences(workspace, only)` lists every sentence of the named modules,
+or of all of them: its durable reference `module#anchor/hash`, its text,
+the content hash of the sentence, and the code that answers it now as
+`{path, first, last, text}` ranges read from the working tree.
+
+For an anchored module the ranges are the live claims of its committed
+state, followed to the files as they stand. For a generated module they
+are the attribution entries of each committed target state whose prompt
+lines hold the sentence, followed from the committed bytes to the working
+files by line map; a whole-prompt entry holds every sentence and a
+whole-file entry every line of its file. A spec module has no code. A
+claim no fingerprint carried gives no range.
+
+## What is recorded
+
+A verdict is the object `{v: 1, sentence, verdict, judge: {harness,
+model?}, specHash, detail}`, where `verdict` is `consistent`,
+`code-deviates`, `spec-outdated` or `unclear`, `specHash` is the content
+hash of the sentence and `detail` names a `verdict-detail` object
+`{bundleHash, evidence, codeFingerprint}`. The code fingerprint covers
+the sorted content hashes of the claimed lines and neither paths nor line
+numbers, so lines that only move keep it.
+
+The ref file `.napl/store/verdicts/<key>`, where `<key>` is the first 32
+hex digits of the SHA-256 of the sentence reference, lists object names
+one per line, oldest first. The last verdict it lists is the current one,
+and a listed decision whose subject is that verdict gives its direction.
+Older names stay listed. A question a person answered keeps the name of
+its one decision in `.napl/store/questions/<id>`, and recording it again
+returns that name. `napl gc` and the repack that follows every commit
+keep every name both directories list, and `napl fsck` reports a missing
+one. Every writer holds the publication lock and a lock named `verdicts`.
+
+## Standing and expiry
+
+A verdict stands while its sentence reference resolves, its spec hash is
+the sentence's and its code fingerprint is the claimed code's. Otherwise
+it has expired: it is listed by no one, and it stands again if the old
+bytes come back. A verdict whose detail this machine does not hold has
+expired too.
+
+`awaiting_direction(workspace)` lists the standing verdicts that are not
+`consistent` and have no direction, each `{sentence, verdict, module,
+judge}`. `awaiting_on_spec(workspace)` answers the same for a reader that
+cannot see the code, the hosted copy: the latest verdict per sentence whose
+spec hash still holds, not `consistent` and with no direction, each with the
+name of its detail as `promised`, since the code fingerprint it holds is
+never hosted. A verdict that repeats a directed one, the same sentence,
+verdict, spec hash and code fingerprint, records nothing, so a direction
+is not reopened by asking the judge again; a different verdict replaces
+it and waits.
+
+## Direction
+
+A direction is `update-spec`, `update-code` or `accept-divergence`, a
+`decision` whose subject is `{kind: "verdict", id}` with the verdict
+object's name, which only a person records, through `napl review`. A
+direction for a verdict that another has replaced since it was read is
+refused.
+
+::: test
+name: "a verdict expires when the code or the sentence changes, and stands again with the old bytes"
+given: { verdict: code-deviates, edits: [code, code_restored, sentence] }
+expect: { awaiting_after_each: [0, 1, 0] }
+:::
+
+::: test
+name: a directed verdict repeated on the same bytes is not reopened
+given: { direction: update-spec, then: [same_verdict, other_verdict] }
+expect: { awaiting_after_each: [0, 1] }
+:::
+
+::: test
+name: gc keeps the verdict records
+given: { recorded_verdict: true, then: [gc_apply] }
+expect: { fsck_healthy: true, awaiting: 1 }
+:::
+napl-store tree v1 138
+{"entries":[{"hash":"04bcbddb53763033c01ea51f0590d96f1f90f9768bbf5bb9d8fbad012e3f870a","kind":"file","mode":33188,"name":"verdicts.rs"}]}
+napl-store event v1 158
+{"content":"c9cee1443957d53b26a22128b2d9150440004d4a1b62124a6b81377b3d3fb5f4","parents":["4d6e55a05b47c80bcc798ea0c9b1c02e45dfed66d365b3845f4ed6b2ae0fcb97"]}
+napl-store blob v1 4730
+# verdicts: what a judge said about code and sentences, and whether it still holds
+
+This module owns `src/verdicts.rs`, the D2 half of C-09. napl never
+judges. An external judge, the developer's agent, says whether the code a
+sentence claims still answers it, and this module records that verdict,
+decides from the bytes whether it still holds, and keeps the direction a
+person chose. It calls no model, spawns no process, reads no clock and
+builds no decision of its own: the caller passes the decision it built.
+
+Use the public API of the napl module, of the `kinds` and `reanchor`
+modules and of the napl-store crate: the sentences and the claims of a
+module, the line-map follow, the committed module states and trees, the
+object envelope, the store's locks and its crash-safe file replacement.
+Do not reimplement their types or logic.
+
+## Registration
+
+The registry projection `src/lib.rs` declares `verdicts`. The module adds
+no command.
+
+## A sentence and its code
+
+`sentences(workspace, only)` lists every sentence of the named modules,
+or of all of them: its durable reference `module#anchor/hash`, its text,
+the content hash of the sentence, and the code that answers it now as
+`{path, first, last, text}` ranges read from the working tree.
+
+For an anchored module the ranges are the live claims of its committed
+state, followed to the files as they stand. For a generated module they
+are the attribution entries of each committed target state whose prompt
+lines hold the sentence, followed from the committed bytes to the working
+files by line map; a whole-prompt entry holds every sentence and a
+whole-file entry every line of its file. A spec module has no code. A
+claim no fingerprint carried gives no range.
+
+## What is recorded
+
+A verdict is the object `{v: 1, sentence, verdict, judge: {harness,
+model?}, specHash, detail}`, where `verdict` is `consistent`,
+`code-deviates`, `spec-outdated` or `unclear`, `specHash` is the content
+hash of the sentence and `detail` names a `verdict-detail` object
+`{bundleHash, evidence, codeFingerprint}`. The code fingerprint covers
+the sorted content hashes of the claimed lines and neither paths nor line
+numbers, so lines that only move keep it.
+
+The ref file `.napl/store/verdicts/<key>`, where `<key>` is the first 32
+hex digits of the SHA-256 of the sentence reference, lists object names
+one per line, oldest first. The last verdict it lists is the current one,
+and a listed decision whose subject is that verdict gives its direction.
+Older names stay listed. A question a person answered keeps the name of
+its one decision in `.napl/store/questions/<id>`, and recording it again
+returns that name. `napl gc` and the repack that follows every commit
+keep every name both directories list, and `napl fsck` reports a missing
+one. Every writer holds the publication lock and a lock named `verdicts`.
+
+## Standing and expiry
+
+A verdict stands while its sentence reference resolves, its spec hash is
+the sentence's and its code fingerprint is the claimed code's. Otherwise
+it has expired: it is listed by no one, and it stands again if the old
+bytes come back. A verdict whose detail this machine does not hold has
+expired too.
+
+`awaiting_direction(workspace)` lists the standing verdicts that are not
+`consistent` and have no direction, each `{sentence, verdict, module,
+judge}`. `awaiting_on_spec(workspace)` answers the same for a reader that
+cannot see the code, the hosted copy: the latest verdict per sentence whose
+spec hash still holds, not `consistent` and with no direction, each with the
+name of its detail as `promised`, since the code fingerprint it holds is
+never hosted. A verdict that repeats a directed one, the same sentence,
+verdict, spec hash and code fingerprint, records nothing, so a direction
+is not reopened by asking the judge again; a different verdict replaces
+it and waits.
+
+## Direction
+
+A direction is `update-spec`, `update-code` or `accept-divergence`, a
+`decision` whose subject is `{kind: "verdict", id}` with the verdict
+object's name, which only a person records, through `napl review`. A
+direction for a verdict that another has replaced since it was read is
+refused.
+
+::: test
+name: "a verdict expires when the code or the sentence changes, and stands again with the old bytes"
+given: { verdict: code-deviates, edits: [code, code_restored, sentence] }
+expect: { awaiting_after_each: [0, 1, 0] }
+:::
+
+::: test
+name: a directed verdict repeated on the same bytes is not reopened
+given: { direction: update-spec, then: [same_verdict, other_verdict] }
+expect: { awaiting_after_each: [0, 1] }
+:::
+
+::: test
+name: gc keeps the verdict records
+given: { recorded_verdict: true, then: [gc_apply] }
+expect: { fsck_healthy: true, awaiting: 1 }
+:::
+napl-store surface v1 4309
+{"contractVersion":4,"items":[{"kind":"const","path":"verdicts::ANSWER_DIR","signature":"pub const ANSWER_DIR : & str = \" questions \" ;"},{"kind":"const","path":"verdicts::CONSISTENT","signature":"pub const CONSISTENT : & str = \" consistent \" ;"},{"kind":"const","path":"verdicts::DIRECTIONS","signature":"pub const DIRECTIONS : [ & str ; 3 ] = [ \" update-spec \" , \" update-code \" , \" accept-divergence \" ] ;"},{"kind":"struct","path":"verdicts::Fresh","signature":"pub struct Fresh"},{"kind":"field","path":"verdicts::Fresh.code_fingerprint","signature":"pub code_fingerprint : String"},{"kind":"field","path":"verdicts::Fresh.evidence","signature":"pub evidence : String"},{"kind":"field","path":"verdicts::Fresh.sentence","signature":"pub sentence : String"},{"kind":"field","path":"verdicts::Fresh.spec_hash","signature":"pub spec_hash : String"},{"kind":"field","path":"verdicts::Fresh.verdict","signature":"pub verdict : String"},{"kind":"struct","path":"verdicts::Judged","signature":"pub struct Judged"},{"kind":"field","path":"verdicts::Judged.code","signature":"pub code : Vec < Range >"},{"kind":"field","path":"verdicts::Judged.module","signature":"pub module : String"},{"kind":"field","path":"verdicts::Judged.sentence","signature":"pub sentence : String"},{"kind":"field","path":"verdicts::Judged.spec_hash","signature":"pub spec_hash : String"},{"kind":"field","path":"verdicts::Judged.text","signature":"pub text : String"},{"kind":"method","path":"verdicts::Judged::fingerprint","signature":"pub fn fingerprint ( & self ) -> String"},{"kind":"struct","path":"verdicts::Range","signature":"pub struct Range"},{"kind":"field","path":"verdicts::Range.first","signature":"pub first : u32"},{"kind":"field","path":"verdicts::Range.last","signature":"pub last : u32"},{"kind":"field","path":"verdicts::Range.path","signature":"pub path : String"},{"kind":"field","path":"verdicts::Range.text","signature":"pub text : String"},{"kind":"struct","path":"verdicts::Standing","signature":"pub struct Standing"},{"kind":"field","path":"verdicts::Standing.direction","signature":"pub direction : Option < String >"},{"kind":"field","path":"verdicts::Standing.evidence","signature":"pub evidence : String"},{"kind":"field","path":"verdicts::Standing.judge","signature":"pub judge : Value"},{"kind":"field","path":"verdicts::Standing.judged","signature":"pub judged : Judged"},{"kind":"field","path":"verdicts::Standing.object","signature":"pub object : String"},{"kind":"field","path":"verdicts::Standing.verdict","signature":"pub verdict : String"},{"kind":"method","path":"verdicts::Standing::is_awaiting","signature":"pub fn is_awaiting ( & self ) -> bool"},{"kind":"const","path":"verdicts::VERDICTS","signature":"pub const VERDICTS : [ & str ; 4 ] = [ CONSISTENT , \" code-deviates \" , \" spec-outdated \" , \" unclear \" ] ;"},{"kind":"const","path":"verdicts::VERDICT_DIR","signature":"pub const VERDICT_DIR : & str = \" verdicts \" ;"},{"kind":"fn","path":"verdicts::answer","signature":"pub fn answer ( workspace : & Path , question : & str ) -> Option < String >"},{"kind":"fn","path":"verdicts::awaiting_direction","signature":"pub fn awaiting_direction ( workspace : & Path ) -> Result < Vec < Value > >"},{"kind":"fn","path":"verdicts::awaiting_on_spec","signature":"pub fn awaiting_on_spec ( workspace : & Path ) -> Result < Vec < Value > >"},{"kind":"fn","path":"verdicts::direct","signature":"pub fn direct ( workspace : & Path , sentence : & str , object : & str , decision : & Value ) -> Result < String >"},{"kind":"fn","path":"verdicts::record","signature":"pub fn record ( workspace : & Path , bundle : & str , judge : & Value , fresh : & [ Fresh ] ) -> Result < ( ) >"},{"kind":"fn","path":"verdicts::record_answer","signature":"pub fn record_answer ( workspace : & Path , question : & str , decision : & Value ) -> Result < String >"},{"kind":"fn","path":"verdicts::roots","signature":"pub fn roots ( store : & Store ) -> Vec < String >"},{"kind":"fn","path":"verdicts::sentences","signature":"pub fn sentences ( workspace : & Path , only : Option < & BTreeSet < String > > ) -> Result < Vec < Judged > >"},{"kind":"fn","path":"verdicts::standing","signature":"pub fn standing ( workspace : & Path ) -> Result < Vec < Standing > >"}],"module":"verdicts","target":"rust"}
+napl-store tree v1 132
+{"entries":[{"hash":"23513f98812e8729c69ab1f5210713aa408e9b1526fb4987629146d3edfa172c","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store transition v1 852
+{"baseStateKey":"7738770a8d3f7358f7cc558f0d8c7c8caf575db33ccfaa6ef9420176d5edc524","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"8d2ef03f60cb0a2916f416c0e6c6479f9c273b691ef490f848bb8100404b6b75","installPaths":["crates/napl/src/verdicts.rs"],"module":"verdicts","newState":"db233d7402d975813260db473d75b9054388e15a50c2dbb355bf4c721c0c4dc2","readSet":["base-state:7738770a8d3f7358f7cc558f0d8c7c8caf575db33ccfaa6ef9420176d5edc524","input-key:8d2ef03f60cb0a2916f416c0e6c6479f9c273b691ef490f848bb8100404b6b75","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"03186eaaa12dc30f78e5cda66d39f74952903e10c773768ce1584914b941439d","surface":"792a9fe3e286f2340acbdbc81c5b2c8aa132f5d37b43b0a316a884eb5ac32032","target":"rust","writeSet":["owned:crates/napl","module-state:rust/verdicts"]}
+napl-store module-state v1 679
+{"attribution":{"promptHash":"60bf21b60199762660463c1f1bb6c7d0f8972bdb8158a6af8fc8c41e0c840a2b","record":"13bebb8c506f3963bf36c2b252d3b26a68dbd356d0165524640ab6486eabcf21","stale":false},"contractVersion":5,"inputKey":"8d2ef03f60cb0a2916f416c0e6c6479f9c273b691ef490f848bb8100404b6b75","module":"verdicts","outputTree":"bedfdb985259751e488e25c94a7be5a09434d93d97a73a8db501da59c3c82c6e","prompt":"476d72df18f0205164b20ef61b539a86d5ffd0e974d70b907dd1855500aaf608","promptPath":"crates/napl/verdicts.napl","sliceHash":"899cac729d24bf15bf799cc716ea24cfa7b9b0a68823cc2a64e8d3c7a4537ea7","surfaceHash":"792a9fe3e286f2340acbdbc81c5b2c8aa132f5d37b43b0a316a884eb5ac32032","target":"rust"}
+napl-store receipt v1 838
+{"baseStateKey":"7738770a8d3f7358f7cc558f0d8c7c8caf575db33ccfaa6ef9420176d5edc524","baseStoreSnapshot":"19ccd4f0a69b36c39d346b9595f868816b3463dbcedb74ad66b10fc71600bae3","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"bedfdb985259751e488e25c94a7be5a09434d93d97a73a8db501da59c3c82c6e","contractVersion":5,"inputKey":"8d2ef03f60cb0a2916f416c0e6c6479f9c273b691ef490f848bb8100404b6b75","module":"verdicts","outputManifest":[{"hash":"04bcbddb53763033c01ea51f0590d96f1f90f9768bbf5bb9d8fbad012e3f870a","path":"crates/napl/src/verdicts.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"899cac729d24bf15bf799cc716ea24cfa7b9b0a68823cc2a64e8d3c7a4537ea7","target":"rust"}

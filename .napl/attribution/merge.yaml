@@ -3,714 +3,714 @@ target: "rust"
 stale: false
 entries:
   - promptLines:
-      - 12
-      - 13
+      - 1
+      - 7
     file: "crates/napl/src/merge.rs"
     lines:
       - 1
-      - 3
-    note: "the merge provider is a prototype behind the proto-merge feature that drives the store_merge engine over real snapshots"
+      - 2
+    note: "the module drives the store_merge engine over real snapshots and writes the merge snapshot after git stops on HEAD"
   - promptLines:
-      - 12
+      - 1
+      - 7
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 4
+      - 25
+    note: "the merge provider drives the store_merge engine over snapshots and runs no git process"
+  - promptLines:
+      - 16
+      - 17
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 28
+      - 37
+    note: "the flags are repair-head, theirs, dry-run, predict and the global workspace"
+  - promptLines:
+      - 8
       - 13
     file: "crates/napl/src/merge.rs"
     lines:
-      - 5
-      - 30
-    note: "plumbing: the imports are each gated on proto-merge, except the command spec type the default variant returns"
+      - 39
+      - 49
+    note: "commands returns the one merge command spec that the registry takes"
+  - promptLines:
+      - 14
+      - 26
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 28
+      - 37
+    note: "the merge command flags: repair-head, theirs, dry-run and predict"
+  - promptLines:
+      - 119
+      - 119
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 51
+      - 51
+    note: "the result carries v 1"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 53
+      - 53
+    note: "repair-head reads ours from the working tree's .napl/store/HEAD"
+  - promptLines:
+      - 122
+      - 123
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 55
+      - 55
+    note: "stage lists each object file the store did not hold, named under the store's objects directory"
   - promptLines:
       - 18
       - 19
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 32
-      - 42
-    note: "the flags are repair-head, theirs, dry-run, predict and the global workspace"
-  - promptLines:
-      - 10
-      - 11
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 44
-      - 55
-    note: "with the proto-merge feature commands returns the one merge command spec"
-  - promptLines:
-      - 11
-      - 12
     file: "crates/napl/src/merge.rs"
     lines:
       - 57
-      - 60
-    note: "without the feature commands returns an empty slice so the default binary lists no merge"
+      - 70
+    note: "plumbing: the three forms of the command, repair-head, preview of two snapshots and predict, and the request they parse into"
   - promptLines:
-      - 96
-      - 96
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 62
-      - 63
-    note: "the result carries v 1"
-  - promptLines:
-      - 83
-      - 83
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 65
-      - 66
-    note: "repair-head reads ours from the working tree's .napl/store/HEAD"
-  - promptLines:
-      - 99
+      - 98
       - 100
     file: "crates/napl/src/merge.rs"
     lines:
-      - 68
-      - 69
-    note: "stage lists each object file the store did not hold, named under the store's objects directory"
+      - 72
+      - 97
+    note: "every refusal is one object with its exit code and extra fields, and a compiler failure keeps its own code in the same shape"
+  - promptLines:
+      - 98
+      - 100
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 99
+      - 99
+    note: "plumbing: a decision step yields a value or a refusal"
+  - promptLines:
+      - 22
+      - 23
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 101
+      - 110
+    note: "a hash that is not 64 lowercase hex after trimming ASCII whitespace is a usage refusal"
+  - promptLines:
+      - 16
+      - 17
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 112
+      - 117
+    note: "the switches and the theirs value the grammar lists are read from the arguments"
+  - promptLines:
+      - 19
+      - 20
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 118
+      - 124
+    note: "a positional with repair-head, or predict with repair-head, is a usage refusal"
+  - promptLines:
+      - 22
+      - 23
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 125
+      - 134
+    note: "the theirs value of a repair is validated as a snapshot hash"
   - promptLines:
       - 20
       - 21
     file: "crates/napl/src/merge.rs"
     lines:
-      - 71
-      - 86
-    note: "plumbing: the three forms of the command, repair-head, preview of two snapshots and predict, and the request they parse into"
+      - 135
+      - 137
+    note: "theirs or dry-run without repair-head is a usage refusal"
   - promptLines:
-      - 76
-      - 78
+      - 21
+      - 21
     file: "crates/napl/src/merge.rs"
     lines:
-      - 88
-      - 111
-    note: "every refusal is one object with its exit code and extra fields, and a compiler failure keeps its own code in the same shape"
-  - promptLines:
-      - 76
-      - 78
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 113
-      - 114
-    note: "plumbing: a decision step yields a value or a refusal"
-  - promptLines:
-      - 24
-      - 25
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 116
-      - 124
-    note: "a hash that is not 64 lowercase hex after trimming ASCII whitespace is a usage refusal"
+      - 138
+      - 142
+    note: "a preview without exactly two snapshots is a usage refusal"
   - promptLines:
       - 18
       - 19
     file: "crates/napl/src/merge.rs"
     lines:
-      - 126
-      - 132
-    note: "the switches and the theirs value the grammar lists are read from the arguments"
-  - promptLines:
-      - 21
-      - 22
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 133
-      - 139
-    note: "a positional with repair-head, or predict with repair-head, is a usage refusal"
-  - promptLines:
-      - 24
-      - 25
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 140
-      - 147
-    note: "the theirs value of a repair is validated as a snapshot hash"
-  - promptLines:
-      - 22
-      - 23
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 148
-      - 150
-    note: "theirs or dry-run without repair-head is a usage refusal"
-  - promptLines:
-      - 23
-      - 23
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 151
+      - 143
       - 153
-    note: "a preview without exactly two snapshots is a usage refusal"
-  - promptLines:
-      - 20
-      - 21
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 154
-      - 160
     note: "the two-snapshot forms are the preview and the predict"
   - promptLines:
-      - 20
-      - 21
+      - 18
+      - 19
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 155
+      - 161
+    note: "the command runs the repair form or the two-snapshot forms against the resolved workspace"
+  - promptLines:
+      - 119
+      - 119
     file: "crates/napl/src/merge.rs"
     lines:
       - 162
-      - 169
-    note: "the command runs the repair form or the two-snapshot forms against the resolved workspace"
-  - promptLines:
-      - 96
-      - 96
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 170
-      - 174
+      - 166
     note: "a successful result is printed as the canonical result and exits 0"
   - promptLines:
-      - 76
-      - 78
+      - 98
+      - 100
     file: "crates/napl/src/merge.rs"
     lines:
-      - 175
-      - 189
+      - 167
+      - 184
     note: "a refusal prints v, contractVersion, outcome, detail, exitCode and written false plus its extra fields, with its own exit code"
   - promptLines:
+      - 29
       - 31
-      - 33
     file: "crates/napl/src/merge.rs"
     lines:
-      - 191
-      - 197
+      - 186
+      - 193
     note: "a snapshot is read as its event and its module states"
   - promptLines:
+      - 29
       - 31
-      - 33
     file: "crates/napl/src/merge.rs"
     lines:
-      - 199
-      - 204
+      - 195
+      - 202
     note: "a snapshot's history is its event's causal graph, and its states are the merge input"
   - promptLines:
-      - 74
-      - 75
+      - 96
+      - 97
     file: "crates/napl/src/merge.rs"
     lines:
-      - 206
-      - 212
+      - 204
+      - 209
     note: "a theirs or ours that the store does not hold is the absent refusal the caller names"
   - promptLines:
-      - 42
       - 43
+      - 44
     file: "crates/napl/src/merge.rs"
     lines:
-      - 214
-      - 217
+      - 211
+      - 213
     note: "an event the walk needs that is absent or damaged is exit 25 store-integrity"
   - promptLines:
-      - 41
-      - 43
+      - 42
+      - 44
     file: "crates/napl/src/merge.rs"
     lines:
-      - 219
-      - 234
+      - 215
+      - 228
     note: "an event without a list of parents is exit 25 store-integrity naming it"
   - promptLines:
-      - 43
       - 44
+      - 45
     file: "crates/napl/src/merge.rs"
     lines:
-      - 236
-      - 277
+      - 230
+      - 269
     note: "the first unreadable event is kept so a truncated history is never read as a root"
   - promptLines:
-      - 41
-      - 41
+      - 42
+      - 42
     file: "crates/napl/src/merge.rs"
     lines:
-      - 279
-      - 284
+      - 271
+      - 275
     note: "the two sides' events are related with relate"
   - promptLines:
-      - 66
-      - 67
+      - 85
+      - 86
     file: "crates/napl/src/merge.rs"
     lines:
-      - 286
-      - 305
+      - 277
+      - 295
     note: "every snapshot the store holds paired with its event, from which the snapshots whose event is not an ancestor of ours are chosen"
   - promptLines:
-      - 47
       - 48
+      - 49
     file: "crates/napl/src/merge.rs"
     lines:
-      - 307
-      - 313
+      - 297
+      - 302
     note: "with one base its snapshot is the store's snapshot recording that event"
   - promptLines:
-      - 66
-      - 69
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 315
-      - 337
-    note: "theirs is inferred: the snapshots whose event is not an ancestor of ours' event, other than ours, are the candidates and the ones no other candidate descends from are the tips"
-  - promptLines:
-      - 69
-      - 71
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 338
-      - 340
-    note: "exactly one tip is theirs, and no tip means theirs is ours"
-  - promptLines:
-      - 71
-      - 73
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 341
-      - 351
-    note: "two or more tips are exit 31 theirs-ambiguous with candidates and a hint naming git show MERGE_HEAD:.napl/store/HEAD"
-  - promptLines:
-      - 33
-      - 33
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 353
-      - 356
-    note: "each state becomes one merge input keyed target:module"
-  - promptLines:
-      - 50
-      - 51
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 358
-      - 364
-    note: "module and target are split from the key"
-  - promptLines:
-      - 33
-      - 37
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 366
-      - 395
-    note: "a state's source is the text of its prompt blob, and its generated part is one entry state holding the module state without prompt"
-  - promptLines:
-      - 86
-      - 86
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 397
-      - 406
-    note: "plumbing: the objects a merge publishes, by name with kind and payload"
-  - promptLines:
-      - 52
-      - 55
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 408
-      - 409
-    note: "plumbing: the table of merged module states"
-  - promptLines:
-      - 52
-      - 53
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 411
-      - 425
-    note: "every merged module reuses the state of whichever side has the same input"
-  - promptLines:
-      - 53
-      - 55
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 426
-      - 439
-    note: "a prose-merged module gets a new prompt blob and a new module state equal to the base state with prompt pointing at it"
-  - promptLines:
-      - 59
-      - 61
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 441
-      - 448
-    note: "the merged snapshot's hash, its sorted parents and the objects that make it up"
-  - promptLines:
-      - 41
-      - 41
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 450
-      - 456
-    note: "plumbing: the two sides, each with its snapshot hash and its view"
-  - promptLines:
-      - 46
-      - 47
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 458
-      - 465
-    note: "the bases are named by the snapshot recording each base event"
-  - promptLines:
-      - 47
-      - 47
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 466
-      - 470
-    note: "with no base the base is empty"
-  - promptLines:
-      - 47
-      - 49
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 471
-      - 479
-    note: "with one base its snapshot is the store's snapshot recording that event, and a base event no snapshot records is exit 25"
-  - promptLines:
-      - 45
-      - 47
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 480
-      - 487
-    note: "more than one base is refused with exit 32 criss-cross listing bases"
-  - promptLines:
-      - 50
-      - 51
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 489
-      - 495
-    note: "a conflict entry is the engine's entry with module and target split from the key and a site token"
-  - promptLines:
-      - 51
-      - 51
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 496
-      - 502
-    note: "each conflict carries a detail"
-  - promptLines:
-      - 51
-      - 52
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 503
-      - 512
-    note: "texts are omitted for generated and module conflicts"
-  - promptLines:
-      - 33
-      - 37
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 514
-      - 518
-    note: "the three sides' module states are read as merge inputs"
-  - promptLines:
-      - 49
-      - 50
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 519
-      - 530
-    note: "a conflict is exit 30 merge-conflict listing conflicts"
-  - promptLines:
-      - 52
-      - 55
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 531
-      - 541
-    note: "every merged module reuses a side's state or gets a new prompt blob and module state"
-  - promptLines:
-      - 60
-      - 62
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 542
-      - 543
-    note: "the two side snapshot hashes in ascending order, so the merge hash does not depend on which side is ours"
-  - promptLines:
-      - 57
-      - 58
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 544
-      - 550
-    note: "the write set is the state write keys of modules whose merged state differs from either side"
-  - promptLines:
-      - 55
-      - 57
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 551
-      - 558
-    note: "the merge records a transition of kind merge with empty install paths and derived projections and the two sorted side hashes as read set"
-  - promptLines:
-      - 58
-      - 59
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 559
-      - 565
-    note: "an event whose content is that transition and whose parents are the two side events"
-  - promptLines:
-      - 59
-      - 61
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 566
-      - 570
-    note: "a snapshot equal to the ordinary snapshot body plus parents"
-  - promptLines:
-      - 44
-      - 45
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 572
-      - 579
-    note: "plumbing: the result of merging is up-to-date, fast-forward or a merged snapshot"
-  - promptLines:
-      - 44
-      - 45
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 581
-      - 591
-    note: "theirs an ancestor of ours or the same is up-to-date, and ours an ancestor of theirs is fast-forward"
-  - promptLines:
-      - 74
-      - 74
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 593
-      - 601
-    note: "theirs absent from the store is exit 33 theirs-absent with theirs"
-  - promptLines:
-      - 74
-      - 75
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 603
-      - 619
-    note: "theirs absent is exit 33 and ours absent is exit 25"
-  - promptLines:
-      - 103
-      - 104
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 621
-      - 626
-    note: "the preview reads both snapshots from the store and writes nothing"
-  - promptLines:
-      - 104
-      - 106
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 627
-      - 629
-    note: "predict reports the predictor's sites without merging"
-  - promptLines:
-      - 103
-      - 104
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 630
-      - 645
-    note: "the preview reports the merge snapshot's hash as head and writes nothing"
-  - promptLines:
-      - 104
-      - 106
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 647
-      - 675
-    note: "predict reports the predictor's sites as conflicts with result merged or conflict"
-  - promptLines:
-      - 96
-      - 99
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 677
-      - 694
-    note: "the result is MergeResult with v, outcome, mode, ours, theirs, theirsSource, result, head, parents and stage"
-  - promptLines:
-      - 100
-      - 101
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 695
-      - 695
-    note: "remove is always empty"
-  - promptLines:
-      - 98
-      - 102
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 696
-      - 703
-    note: "result, stage, theirsSource and written complete the result"
-  - promptLines:
-      - 99
-      - 100
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 705
-      - 708
-    note: "each object file the store did not hold is named by its loose path"
-  - promptLines:
-      - 93
-      - 94
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 710
-      - 716
-    note: "plumbing: what a decided repair does, keep HEAD, fast-forward it or move it to the merge snapshot"
-  - promptLines:
-      - 90
+      - 85
       - 91
     file: "crates/napl/src/merge.rs"
     lines:
-      - 718
-      - 726
-    note: "an object the merge would publish that the store already holds, loose or packed, is found by reading its loose file"
-  - promptLines:
-      - 90
-      - 92
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 728
-      - 742
-    note: "a held object is verified to hash to its name, and one that does not is exit 25 store-integrity naming it"
-  - promptLines:
-      - 99
-      - 100
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 744
-      - 753
-    note: "stage lists the object files the store did not hold"
-  - promptLines:
-      - 86
-      - 87
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 755
-      - 761
-    note: "publishes the merge snapshot's new objects loose and moves HEAD from ours to the merge snapshot with compare-and-set"
+      - 376
+      - 421
+    note: "theirs is inferred: the snapshots whose event is not an ancestor of ours' event, other than ours, are the candidates and the ones no other candidate descends from are the tips"
   - promptLines:
       - 88
-      - 89
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 763
-      - 774
-    note: "a HEAD that moved since the decision is exit 13"
-  - promptLines:
       - 93
-      - 94
     file: "crates/napl/src/merge.rs"
     lines:
-      - 775
-      - 777
-    note: "an up-to-date result moves nothing and a fast-forward moves HEAD to theirs"
-  - promptLines:
-      - 86
-      - 87
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 778
-      - 780
-    note: "a merge publishes its objects and moves HEAD with compare-and-set"
-  - promptLines:
-      - 84
-      - 89
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 782
-      - 791
-    note: "once the merge has decided it takes the pointer lock and checks that HEAD is still ours, and a held pointer lock is exit 13"
-  - promptLines:
-      - 84
-      - 84
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 793
-      - 795
-    note: "unless dry-run the repair is applied"
-  - promptLines:
-      - 83
-      - 84
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 797
-      - 797
-    note: "repair-head reads ours from the working tree's store HEAD and creates no store directory of its own"
-  - promptLines:
-      - 75
-      - 75
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 798
-      - 807
-    note: "HEAD naming nothing, or a snapshot the store does not hold, is exit 25"
-  - promptLines:
-      - 66
-      - 66
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 808
-      - 811
-    note: "theirs is the flag, or inferred when the flag is absent"
-  - promptLines:
-      - 41
-      - 41
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 812
-      - 813
-    note: "the two sides are loaded and merged"
-  - promptLines:
-      - 99
-      - 100
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 814
-      - 814
-    note: "stage lists HEAD and each object file the store did not hold, sorted"
-  - promptLines:
-      - 93
-      - 94
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 815
-      - 817
-    note: "an up-to-date result keeps HEAD and a fast-forward moves HEAD to theirs"
-  - promptLines:
-      - 99
-      - 100
-    file: "crates/napl/src/merge.rs"
-    lines:
-      - 818
-      - 825
-    note: "a merged repair stages its new object files and HEAD, sorted"
+      - 422
+      - 424
+    note: "exactly one tip is theirs, and no tip means theirs is ours"
   - promptLines:
       - 93
       - 95
     file: "crates/napl/src/merge.rs"
     lines:
-      - 826
-      - 829
-    note: "the repair is applied only when not a dry run and the result moves the store"
+      - 425
+      - 435
+    note: "two or more tips are exit 31 theirs-ambiguous with candidates and a hint naming git show MERGE_HEAD:.napl/store/HEAD"
   - promptLines:
-      - 102
-      - 103
+      - 31
+      - 31
     file: "crates/napl/src/merge.rs"
     lines:
-      - 830
-      - 832
-    note: "a writing repair prints one line on stderr naming what to git add"
+      - 437
+      - 439
+    note: "each state becomes one merge input keyed target:module"
+  - promptLines:
+      - 51
+      - 52
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 441
+      - 446
+    note: "module and target are split from the key"
+  - promptLines:
+      - 31
+      - 38
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 448
+      - 491
+    note: "a state's source is the text of its prompt blob, and its generated part is one entry state holding the module state without prompt"
+  - promptLines:
+      - 109
+      - 109
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 493
+      - 500
+    note: "plumbing: the objects a merge publishes, by name with kind and payload"
+  - promptLines:
+      - 53
+      - 56
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 502
+      - 502
+    note: "plumbing: the table of merged module states"
+  - promptLines:
+      - 53
+      - 54
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 504
+      - 517
+    note: "every merged module reuses the state of whichever side has the same input"
+  - promptLines:
+      - 54
+      - 56
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 518
+      - 543
+    note: "a prose-merged module gets a new prompt blob and a new module state equal to the base state with prompt pointing at it"
+  - promptLines:
+      - 60
+      - 62
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 545
+      - 551
+    note: "the merged snapshot's hash, its sorted parents and the objects that make it up"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 553
+      - 558
+    note: "plumbing: the two sides, each with its snapshot hash and its view"
+  - promptLines:
+      - 47
+      - 48
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 560
+      - 566
+    note: "the bases are named by the snapshot recording each base event"
+  - promptLines:
+      - 48
+      - 48
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 567
+      - 573
+    note: "with no base the base is empty"
+  - promptLines:
+      - 48
+      - 50
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 574
+      - 582
+    note: "with one base its snapshot is the store's snapshot recording that event, and a base event no snapshot records is exit 25"
+  - promptLines:
+      - 46
+      - 48
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 583
+      - 593
+    note: "more than one base is refused with exit 32 criss-cross listing bases"
+  - promptLines:
+      - 51
+      - 52
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 663
+      - 668
+    note: "a conflict entry is the engine's entry with module and target split from the key and a site token"
+  - promptLines:
+      - 52
+      - 52
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 669
+      - 675
+    note: "each conflict carries a detail"
+  - promptLines:
+      - 52
+      - 53
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 676
+      - 688
+    note: "texts are omitted for generated and module conflicts"
+  - promptLines:
+      - 31
+      - 38
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 721
+      - 726
+    note: "the three sides' module states are read as merge inputs"
+  - promptLines:
+      - 50
+      - 51
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 764
+      - 771
+    note: "a conflict is exit 30 merge-conflict listing conflicts"
+  - promptLines:
+      - 53
+      - 56
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 796
+      - 799
+    note: "every merged module reuses a side's state or gets a new prompt blob and module state"
+  - promptLines:
+      - 60
+      - 63
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 800
+      - 801
+    note: "the two side snapshot hashes in ascending order, so the merge hash does not depend on which side is ours"
+  - promptLines:
+      - 58
+      - 59
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 802
+      - 809
+    note: "the write set is the state write keys of modules whose merged state differs from either side"
+  - promptLines:
+      - 56
+      - 58
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 810
+      - 817
+    note: "the merge records a transition of kind merge with empty install paths and derived projections and the two sorted side hashes as read set"
+  - promptLines:
+      - 59
+      - 60
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 819
+      - 824
+    note: "an event whose content is that transition and whose parents are the two side events"
+  - promptLines:
+      - 60
+      - 62
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 825
+      - 835
+    note: "a snapshot equal to the ordinary snapshot body plus parents"
+  - promptLines:
+      - 45
+      - 46
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 843
+      - 849
+    note: "plumbing: the result of merging is up-to-date, fast-forward or a merged snapshot"
+  - promptLines:
+      - 45
+      - 46
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 851
+      - 861
+    note: "theirs an ancestor of ours or the same is up-to-date, and ours an ancestor of theirs is fast-forward"
   - promptLines:
       - 96
-      - 102
+      - 96
     file: "crates/napl/src/merge.rs"
     lines:
-      - 833
-      - 843
+      - 863
+      - 870
+    note: "theirs absent from the store is exit 33 theirs-absent with theirs"
+  - promptLines:
+      - 96
+      - 97
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 872
+      - 887
+    note: "theirs absent is exit 33 and ours absent is exit 25"
+  - promptLines:
+      - 126
+      - 129
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 889
+      - 893
+    note: "the preview reads both snapshots from the store and writes nothing"
+  - promptLines:
+      - 129
+      - 132
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 894
+      - 897
+    note: "predict reports the predictor's sites without merging"
+  - promptLines:
+      - 126
+      - 129
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 898
+      - 913
+    note: "the preview reports the merge snapshot's hash as head and writes nothing"
+  - promptLines:
+      - 129
+      - 132
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 915
+      - 963
+    note: "predict reports the predictor's sites as conflicts with result merged or conflict"
+  - promptLines:
+      - 119
+      - 122
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 965
+      - 981
+    note: "the result is MergeResult with v, outcome, mode, ours, theirs, theirsSource, result, head, parents and stage"
+  - promptLines:
+      - 123
+      - 124
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 982
+      - 982
+    note: "remove is always empty"
+  - promptLines:
+      - 121
+      - 125
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 983
+      - 990
+    note: "result, stage, theirsSource and written complete the result"
+  - promptLines:
+      - 122
+      - 123
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 992
+      - 994
+    note: "each object file the store did not hold is named by its loose path"
+  - promptLines:
+      - 116
+      - 117
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 996
+      - 1001
+    note: "plumbing: what a decided repair does, keep HEAD, fast-forward it or move it to the merge snapshot"
+  - promptLines:
+      - 113
+      - 114
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1003
+      - 1010
+    note: "an object the merge would publish that the store already holds, loose or packed, is found by reading its loose file"
+  - promptLines:
+      - 113
+      - 115
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1012
+      - 1025
+    note: "a held object is verified to hash to its name, and one that does not is exit 25 store-integrity naming it"
+  - promptLines:
+      - 122
+      - 123
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1027
+      - 1039
+    note: "stage lists the object files the store did not hold"
+  - promptLines:
+      - 109
+      - 110
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1041
+      - 1046
+    note: "publishes the merge snapshot's new objects loose and moves HEAD from ours to the merge snapshot with compare-and-set"
+  - promptLines:
+      - 111
+      - 112
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1048
+      - 1058
+    note: "a HEAD that moved since the decision is exit 13"
+  - promptLines:
+      - 116
+      - 117
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1059
+      - 1063
+    note: "an up-to-date result moves nothing and a fast-forward moves HEAD to theirs"
+  - promptLines:
+      - 109
+      - 110
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1064
+      - 1066
+    note: "a merge publishes its objects and moves HEAD with compare-and-set"
+  - promptLines:
+      - 106
+      - 112
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1068
+      - 1078
+    note: "once the merge has decided it takes the pointer lock and checks that HEAD is still ours, and a held pointer lock is exit 13"
+  - promptLines:
+      - 106
+      - 107
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1080
+      - 1081
+    note: "unless dry-run the repair is applied"
+  - promptLines:
+      - 105
+      - 107
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1083
+      - 1083
+    note: "repair-head reads ours from the working tree's store HEAD and creates no store directory of its own"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1087
+      - 1105
+    note: "HEAD naming nothing, or a snapshot the store does not hold, is exit 25"
+  - promptLines:
+      - 85
+      - 85
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1106
+      - 1112
+    note: "theirs is the flag, or inferred when the flag is absent"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1113
+      - 1114
+    note: "the two sides are loaded and merged"
+  - promptLines:
+      - 122
+      - 123
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1115
+      - 1115
+    note: "stage lists HEAD and each object file the store did not hold, sorted"
+  - promptLines:
+      - 116
+      - 117
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1116
+      - 1123
+    note: "an up-to-date result keeps HEAD and a fast-forward moves HEAD to theirs"
+  - promptLines:
+      - 122
+      - 123
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1124
+      - 1136
+    note: "a merged repair stages its new object files and HEAD, sorted"
+  - promptLines:
+      - 116
+      - 118
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1137
+      - 1140
+    note: "the repair is applied only when not a dry run and the result moves the store"
+  - promptLines:
+      - 125
+      - 128
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1141
+      - 1146
+    note: "a writing repair prints one line on stderr naming what to git add"
+  - promptLines:
+      - 119
+      - 125
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1147
+      - 1161
     note: "the result reports written only for a writing repair that moved the store"

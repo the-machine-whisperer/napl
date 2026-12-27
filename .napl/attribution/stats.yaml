@@ -1,0 +1,52 @@
+module: "stats"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 14
+    file: "crates/napl/src/stats.rs"
+    lines:
+      - 20
+      - 90
+    note: "the module owns stats.rs and counts one ISO week, with nothing sent anywhere"
+  - promptLines:
+      - 9
+      - 14
+    file: "crates/napl/src/stats.rs"
+    lines:
+      - 115
+      - 160
+    note: "the week is an ISO week parsed from its export name or the current one"
+  - promptLines:
+      - 18
+      - 24
+    file: "crates/napl/src/stats.rs"
+    lines:
+      - 369
+      - 406
+    note: "the exported object has exactly these members, the project name or unlinked"
+  - promptLines:
+      - 25
+      - 31
+    file: "crates/napl/src/stats.rs"
+    lines:
+      - 173
+      - 229
+    note: "proposals are counted by outcome and by the attempt at which they first land"
+  - promptLines:
+      - 32
+      - 37
+    file: "crates/napl/src/stats.rs"
+    lines:
+      - 237
+      - 306
+    note: "dispositions by harness and capture gaps by type"
+  - promptLines:
+      - 38
+      - 62
+    file: "crates/napl/src/stats.rs"
+    lines:
+      - 308
+      - 367
+    note: "decisions are counted by outcome and duration, and active principals"

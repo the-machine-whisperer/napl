@@ -1,0 +1,68 @@
+module: "doctor"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 7
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 62
+      - 81
+    note: "the module owns doctor.rs and extends the registry from its command table"
+  - promptLines:
+      - 9
+      - 14
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 143
+      - 217
+    note: "napl doctor prints a report of named checks and its problems set the exit code"
+  - promptLines:
+      - 18
+      - 24
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 219
+      - 311
+    note: "the workspace, install and pin checks"
+  - promptLines:
+      - 25
+      - 36
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 313
+      - 638
+    note: "the hooks, mcp, instructions and plugin checks for each harness"
+  - promptLines:
+      - 37
+      - 44
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 640
+      - 724
+    note: "the git hooks check looks at the hooks git would really run"
+  - promptLines:
+      - 45
+      - 53
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 726
+      - 805
+    note: "a note when the repository has a forge remote and no workflow runs spec-sync"
+  - promptLines:
+      - 54
+      - 66
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 807
+      - 979
+    note: "the store, event store and principal checks"
+  - promptLines:
+      - 68
+      - 101
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 989
+      - 1072
+    note: "the bug report bundle is one redacted file, written with owner-only permissions"

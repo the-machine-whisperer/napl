@@ -1,0 +1,1132 @@
+napl-store pack v1 15
+napl-store blob v1 1720
+module: "drift"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 10
+      - 15
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 49
+      - 101
+    note: "napl drift prints the report of the head and its findings"
+  - promptLines:
+      - 10
+      - 23
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 113
+      - 237
+    note: "the report names four kinds of finding, identified and ordered, at levels d0 and d1"
+  - promptLines:
+      - 25
+      - 35
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 256
+      - 322
+    note: "the baseline is the last landing: a covered file is compared with what that landing recorded, and a landing quiets the byte finding but never an uncovered change"
+  - promptLines:
+      - 37
+      - 50
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 533
+      - 618
+    note: "removed lines and gone or emptied covered files are uncovered changes"
+  - promptLines:
+      - 52
+      - 58
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 324
+      - 349
+    note: "satisfies-stale compares the hash of the spec section on disk with the one recorded"
+  - promptLines:
+      - 60
+      - 61
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 351
+      - 531
+    note: "a generated module is judged from its recorded references and the history of its landings"
+  - promptLines:
+      - 65
+      - 75
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 103
+      - 111
+    note: "the report narrows to one module and to the lines of a diff"
+  - promptLines:
+      - 65
+      - 75
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 620
+      - 794
+    note: "hunks read from git diff output keep only the uncovered changes inside them"
+napl-store module-state v1 673
+{"attribution":{"promptHash":"c75c269026fb6be02fa78d653c74571cb97d9ca353edb5ade1866ce97bf7b005","record":"06a983e94c5e0f8af7387a74fcfb8ee86f8f77c7bb29c22665d17c5ef77bafb4","stale":false},"contractVersion":5,"inputKey":"6c741fe96edd8687930eda86443aab6776ac681bcf22b5ee6bdf190243a06439","module":"drift","outputTree":"cc70d42a0482081408b0459b8f93722a57a0b7ba389237c60340d9d1ed728c63","prompt":"df50041d20d1c638d245c90c09fb1318e64bac422f9753d2193dbab2ec5b795d","promptPath":"crates/napl/drift.napl","sliceHash":"ea2dba3aeb8249d96227169849f00acdef756a93af9b6b4ea9c3a7ed8d46b420","surfaceHash":"c991bac042baee193b9562b929d7d84739f1befaa82a738f8b987faff70fd4ac","target":"rust"}
+napl-store blob v1 28386
+//! Deterministic drift: what moved between the committed record and the working
+//! tree, without judging whether a sentence is still true.
+//!
+//! Level d0 is bytes: a file is not the one the module's last landing saw. Level
+//! d1 is references: a claim whose lines no fingerprint carried, a sentence no
+//! code answers to, changed code no sentence claims, and a satisfied spec section
+//! whose text moved. Everything here is derived at read time and nothing is
+//! stored, so a finding appears and heals without a transition. A finding never
+//! says which side is wrong: that is a person's call.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read as _;
+use std::path::Path;
+
+use napl_store::hash::content_hash;
+use napl_store::store_blocks::{segment, SEG_VERSION};
+use napl_store::store_diff::{self, build_bundle, diff_prompt, OwnershipEntry};
+use napl_store::store_hash::ObjectKind;
+use napl_store::store_linemap::fingerprint::{LineMap, Syntax};
+use serde_json::{json, Map, Value};
+
+use crate::attribution::{self, code_drifted, Entry};
+use crate::canon::canonical_bytes;
+use crate::cli::{
+    flag, resolve_workspace, usage, value, CliResult, CommandSpec, FlagSpec, WORKSPACE_FLAG,
+};
+use crate::compile::head_states;
+use crate::disk::{self, Store};
+use crate::error::Result;
+use crate::kinds::{self, ModuleKind};
+use crate::objects::{event_transition, read_module_state, ModuleState};
+use crate::porcelain::causal_order;
+use crate::reanchor::{file_hash_hex, follow, Tracked};
+use crate::source::SourceModule;
+use crate::store_view::{
+    flatten_tree, get_blob, get_json, has_object, load_tree_objects, ObjectSource,
+};
+use crate::workspace::{covered_files, discover_sources, read_listed};
+
+const FLAGS: &[FlagSpec] = &[
+    value(
+        "--hunks",
+        "`-` reads `git diff --unified=0` on stdin and keeps only the uncovered changes inside its hunks",
+    ),
+    value("--module", "report one module's findings instead of the workspace's"),
+    WORKSPACE_FLAG,
+];
+
+/// The command table the drift module contributes to the derived registry.
+pub fn commands() -> &'static [CommandSpec] {
+    &[CommandSpec {
+        name: "drift",
+        example: "napl drift --module refunds",
+        summary: "report what moved between the committed claims and the working tree, as findings and never as a verdict",
+        usage: "napl drift [--module <name>] [--hunks -]",
+        flags: FLAGS,
+        passthrough: false,
+        run: run_drift,
+    }]
+}
+
+/// `napl drift`: the I-08 report, narrowed as asked. Findings are warnings, so
+/// the exit code is 0 whatever they say.
+fn run_drift(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let workspace = resolve_workspace(cwd, args)?;
+    let only = flag(args, "--module")?;
+    let diff = match flag(args, "--hunks")?.as_deref() {
+        None => None,
+        Some("-") => {
+            let mut diff = String::new();
+            std::io::stdin()
+                .read_to_string(&mut diff)
+                .map_err(|err| usage(&format!("--hunks - could not read a diff on stdin: {err}")))?;
+            Some(diff)
+        }
+        Some(other) => {
+            return Err(usage(&format!(
+                "--hunks takes `-` and reads the diff on stdin, as in git diff --unified=0 main...HEAD | napl drift --hunks -; {other:?} is not `-`"
+            )))
+        }
+    };
+    if let Some(module) = &only {
+        let known = discover_sources(&workspace)?;
+        if !known.iter().any(|source| &source.module == module) {
+            return Err(usage(&format!("no module is named {module:?}")));
+        }
+    }
+    let mut report = report(&workspace)?;
+    let mut findings = report["findings"].as_array().cloned().unwrap_or_default();
+    if let Some(module) = &only {
+        findings.retain(|finding| finding["module"].as_str() == Some(module));
+    }
+    if let Some(diff) = &diff {
+        findings = cut_to_diff(&workspace, findings, diff);
+    }
+    report["findings"] = Value::Array(findings);
+    Ok(CliResult {
+        stdout: canonical_bytes(&report),
+        exit_code: 0,
+    })
+}
+
+/// The findings as a `git diff --unified=0` cuts them: an uncovered change keeps
+/// only the lines the diff touched.
+pub fn cut_to_diff(workspace: &Path, findings: Vec<Value>, diff: &str) -> Vec<Value> {
+    let hunks = parse_hunks(diff, &repository_prefix(workspace));
+    findings
+        .into_iter()
+        .flat_map(|finding| within_hunks(finding, &hunks))
+        .collect()
+}
+
+/// The kinds of finding, each with its level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    Byte,
+    StaleRef,
+    OrphanSentence,
+    UncoveredChange,
+    SatisfiesStale,
+}
+
+impl Kind {
+    fn wire(self) -> (&'static str, &'static str) {
+        match self {
+            Kind::Byte => ("d0", "byte"),
+            Kind::StaleRef => ("d1", "stale-ref"),
+            Kind::OrphanSentence => ("d1", "orphan-sentence"),
+            Kind::UncoveredChange => ("d1", "uncovered-change"),
+            Kind::SatisfiesStale => ("d1", "satisfies-stale"),
+        }
+    }
+}
+
+/// One finding before it is spelled. The order of the fields is the order of the
+/// report.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Finding {
+    module: String,
+    kind: Kind,
+    path: Option<String>,
+    lines: Option<(u32, u32)>,
+    sentence: Option<String>,
+    /// How many covered lines are gone after `lines`, 0 when it names changed ones.
+    deleted: u32,
+}
+
+impl Finding {
+    fn json(&self) -> Value {
+        let (level, name) = self.kind.wire();
+        let mut out = Map::new();
+        out.insert("level".into(), json!(level));
+        out.insert("module".into(), json!(self.module));
+        out.insert("type".into(), json!(name));
+        if let Some(path) = &self.path {
+            out.insert("path".into(), json!(path));
+        }
+        if let Some(lines) = self.lines {
+            out.insert("lines".into(), json!(lines));
+        }
+        if let Some(sentence) = &self.sentence {
+            out.insert("sentence".into(), json!(sentence));
+        }
+        if self.deleted > 0 {
+            out.insert("deleted".into(), json!(self.deleted));
+        }
+        identified(Value::Object(out))
+    }
+}
+
+/// Name a finding after its own content, so the same finding keeps its id across
+/// runs and machines.
+fn identified(mut finding: Value) -> Value {
+    if let Some(members) = finding.as_object_mut() {
+        members.remove("id");
+    }
+    let id = content_hash(&String::from_utf8_lossy(&canonical_bytes(&finding)))[..16].to_string();
+    finding["id"] = json!(id);
+    finding
+}
+
+/// The drift report of a workspace: `{head, findings}`, findings in module order.
+pub fn report(workspace: &Path) -> Result<Value> {
+    let store = disk::open(workspace);
+    let Some(head) = store.head()? else {
+        return Ok(json!({"findings": [], "head": Value::Null}));
+    };
+    let states = head_states(&store, Some(&head))?;
+    let sources = discover_sources(workspace)?;
+    let mut findings: BTreeSet<Finding> = BTreeSet::new();
+    let history = generated_history(&store, &head, &sources)?;
+    for source in &sources {
+        if source.kind == ModuleKind::Generated {
+            for target in &source.targets {
+                let key = (target.clone(), source.module.clone());
+                if let Some(state) = states.get(&key) {
+                    let state = read_module_state(&store, state)?;
+                    generated_findings(
+                        workspace,
+                        &store,
+                        source,
+                        &state,
+                        history.get(&key),
+                        &mut findings,
+                    )?;
+                    satisfies_findings(
+                        workspace,
+                        &sources,
+                        source,
+                        &history
+                            .get(&key)
+                            .map(|landed| landed.satisfied.clone())
+                            .unwrap_or_default(),
+                        &mut findings,
+                    );
+                }
+            }
+        } else if let Some(recorded) =
+            kinds::recorded(&store, &states, source.kind, &source.module)?
+        {
+            if source.kind == ModuleKind::Anchored
+                && !anchored_findings(workspace, &store, source, &recorded, &mut findings)?
+            {
+                continue;
+            }
+            satisfies_findings(
+                workspace,
+                &sources,
+                source,
+                &recorded.satisfies,
+                &mut findings,
+            );
+        }
+    }
+    let findings: Vec<Value> = findings.iter().map(Finding::json).collect();
+    Ok(json!({"findings": findings, "head": head}))
+}
+
+fn finding_at(
+    source: &SourceModule,
+    kind: Kind,
+    path: &str,
+    lines: Option<(u32, u32)>,
+    sentence: Option<String>,
+) -> Finding {
+    Finding {
+        module: source.module.clone(),
+        kind,
+        path: Some(path.to_string()),
+        lines,
+        sentence,
+        deleted: 0,
+    }
+}
+
+fn anchored_findings(
+    workspace: &Path,
+    store: &Store,
+    source: &SourceModule,
+    recorded: &kinds::Recorded,
+    findings: &mut BTreeSet<Finding>,
+) -> Result<bool> {
+    let Some(text) = read_listed(&workspace.join(&source.path))? else {
+        return Ok(false);
+    };
+    let current = covered_files(workspace, &source.covers)?;
+    let observed = kinds::observe(store, &source.path, &text, &current, recorded)?;
+    let mut push = |kind: Kind, path: &str, lines: Option<(u32, u32)>, sentence: Option<String>| {
+        findings.insert(finding_at(source, kind, path, lines, sentence));
+    };
+    let named = |reference: &str| Some(format!("{}#{reference}", source.module));
+    for path in observed.moved.keys() {
+        if recorded.coverage.contains_key(path) {
+            push(Kind::Byte, path, None, None);
+        }
+    }
+    for (path, runs) in &observed.unexplained {
+        for lines in runs {
+            push(Kind::UncoveredChange, path, *lines, None);
+        }
+    }
+    for (path, gaps) in &observed.deleted {
+        for (line, count) in gaps {
+            findings.insert(Finding {
+                module: source.module.clone(),
+                kind: Kind::UncoveredChange,
+                path: Some(path.clone()),
+                lines: Some((*line, *line)),
+                sentence: None,
+                deleted: *count,
+            });
+        }
+    }
+    let mut push = |kind: Kind, path: &str, lines: Option<(u32, u32)>, sentence: Option<String>| {
+        findings.insert(finding_at(source, kind, path, lines, sentence));
+    };
+    for claim in &observed.claims {
+        if let (Some(at), None) = (claim.statement, &claim.place) {
+            push(
+                Kind::StaleRef,
+                &claim.recorded.path,
+                claim.recorded.lines,
+                named(&observed.statements[at].reference),
+            );
+        }
+    }
+    let answered: BTreeSet<&str> = observed
+        .live()
+        .map(|(statement, _)| statement.reference.as_str())
+        .collect();
+    for statement in &observed.statements {
+        if !answered.contains(statement.reference.as_str()) {
+            push(
+                Kind::OrphanSentence,
+                &source.path,
+                Some(statement.lines),
+                named(&statement.reference),
+            );
+        }
+    }
+    Ok(true)
+}
+
+/// Report each satisfied section whose text is not the one the module last landed
+/// against. A section that no longer resolves has moved too.
+fn satisfies_findings(
+    workspace: &Path,
+    sources: &[SourceModule],
+    source: &SourceModule,
+    landed: &BTreeMap<String, Option<String>>,
+    findings: &mut BTreeSet<Finding>,
+) {
+    for reference in &source.satisfies {
+        let now = kinds::satisfied_section(workspace, sources, reference);
+        let was = landed.get(reference).cloned().flatten();
+        let holds = matches!((&now, &was), (Some((_, hash, _)), Some(was)) if hash == was);
+        if holds {
+            continue;
+        }
+        findings.insert(Finding {
+            module: source.module.clone(),
+            kind: Kind::SatisfiesStale,
+            path: now.as_ref().map(|(spec, _, _)| spec.path.clone()),
+            lines: now.as_ref().map(|(_, _, lines)| *lines),
+            sentence: Some(reference.clone()),
+            deleted: 0,
+        });
+    }
+}
+
+fn generated_findings(
+    workspace: &Path,
+    store: &Store,
+    source: &SourceModule,
+    state: &ModuleState,
+    landed: Option<&Landed>,
+    findings: &mut BTreeSet<Finding>,
+) -> Result<()> {
+    if !has_object(store, &state.output_tree) {
+        return Ok(());
+    }
+    let mut push = |kind: Kind, path: &str, lines: Option<(u32, u32)>, sentence: Option<String>| {
+        findings.insert(finding_at(source, kind, path, lines, sentence));
+    };
+    let owned = flatten_tree(store, &state.output_tree)?;
+    let mut hashes: BTreeMap<String, String> = BTreeMap::new();
+    let mut current: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for (path, (blob, _)) in &owned {
+        let bytes = std::fs::read(workspace.join(path)).ok();
+        if !code_drifted(Some(blob), bytes.as_deref()) {
+            continue;
+        }
+        push(Kind::Byte, path, None, None);
+        hashes.insert(path.clone(), file_hash_hex(&get_blob(store, blob)?));
+        current.insert(path.clone(), bytes.unwrap_or_default());
+    }
+    if !current.is_empty() {
+        let entries = attribution_entries(store, state)?;
+        let ranged: Vec<(&Entry, Tracked)> = entries
+            .iter()
+            .filter(|entry| !entry.whole_file && entry.code_hash.is_none())
+            .filter_map(|entry| {
+                let path = entry
+                    .file
+                    .clone()
+                    .filter(|path| current.contains_key(path))?;
+                Some((
+                    entry,
+                    Tracked {
+                        path,
+                        lines: Some((entry.line_start, entry.line_end)),
+                    },
+                ))
+            })
+            .collect();
+        let tracked: Vec<Tracked> = ranged.iter().map(|(_, claim)| claim.clone()).collect();
+        let load = |path: &str| {
+            Ok(LineMap::from_bytes(
+                &get_blob(store, &owned[path].0)?,
+                Syntax::of_path(path),
+            ))
+        };
+        let followed = follow(&hashes, &load, &current, &tracked)?;
+        for ((entry, claim), place) in ranged.iter().zip(&followed.placed) {
+            if place.is_none() {
+                push(
+                    Kind::StaleRef,
+                    &claim.path,
+                    claim.lines,
+                    claiming_sentence(store, state, source, entry)?,
+                );
+            }
+        }
+    }
+    for path in unowned_changes(store, state, landed)? {
+        push(Kind::UncoveredChange, &path, None, None);
+    }
+    Ok(())
+}
+
+fn attribution_entries(store: &Store, state: &ModuleState) -> Result<Vec<Entry>> {
+    let Some(recorded) = &state.attribution else {
+        return Ok(Vec::new());
+    };
+    if !has_object(store, &recorded.record) {
+        return Ok(Vec::new());
+    }
+    let bytes = get_blob(store, &recorded.record)?;
+    Ok(attribution::parse(&String::from_utf8_lossy(&bytes))
+        .map(|record| record.entries)
+        .unwrap_or_default())
+}
+
+/// The one committed sentence an attribution entry names, when its prompt range
+/// holds exactly one. A range over several names none of them.
+fn claiming_sentence(
+    store: &Store,
+    state: &ModuleState,
+    source: &SourceModule,
+    entry: &Entry,
+) -> Result<Option<String>> {
+    let Some(prompt) = state
+        .prompt
+        .as_ref()
+        .filter(|prompt| has_object(store, prompt))
+    else {
+        return Ok(None);
+    };
+    let text = crate::staging::committed_prompt(store, prompt, &source.module)?;
+    let spoken = kinds::statements(&source.path, &text)?;
+    let mut inside = spoken.iter().filter(|statement| {
+        let (first, last) = statement.body_lines;
+        !entry.whole_prompt && first <= entry.prompt_end && entry.prompt_start <= last
+    });
+    Ok(match (inside.next(), inside.next()) {
+        (Some(only), None) => Some(format!("{}#{}", source.module, only.reference)),
+        _ => None,
+    })
+}
+
+/// What the last transition of one generated module landed on.
+#[derive(Debug, Clone, Default)]
+struct Landed {
+    base_state: String,
+    /// Each satisfied section's hash in the spec prompts committed by then.
+    satisfied: BTreeMap<String, Option<String>>,
+}
+
+/// The last transition of every generated module, read in one walk of the
+/// history. A generated state records no section hash, so what a module last
+/// landed against is the spec prompt history had reached at that transition.
+fn generated_history(
+    store: &Store,
+    head: &str,
+    sources: &[SourceModule],
+) -> Result<BTreeMap<(String, String), Landed>> {
+    let mut out: BTreeMap<(String, String), Landed> = BTreeMap::new();
+    let generated: BTreeMap<&str, &SourceModule> = sources
+        .iter()
+        .filter(|source| source.kind == ModuleKind::Generated)
+        .map(|source| (source.module.as_str(), source))
+        .collect();
+    if generated.is_empty() {
+        return Ok(out);
+    }
+    let mut specs: BTreeMap<String, String> = BTreeMap::new();
+    for event in causal_order(store, head)? {
+        let transition = get_json(
+            store,
+            &event_transition(store, &event)?,
+            ObjectKind::Transition,
+        )?;
+        let module = transition["module"].as_str().unwrap_or_default();
+        let target = transition["target"].as_str().unwrap_or_default();
+        if target == ModuleKind::Spec.as_str() {
+            match transition["prompt"].as_str() {
+                Some(prompt) => specs.insert(module.to_string(), prompt.to_string()),
+                None => specs.remove(module),
+            };
+            continue;
+        }
+        let Some(source) = generated.get(module) else {
+            continue;
+        };
+        let mut satisfied: BTreeMap<String, Option<String>> = BTreeMap::new();
+        for reference in &source.satisfies {
+            let hash = match reference
+                .split_once('#')
+                .and_then(|(spec, anchor)| Some((specs.get(spec)?, anchor)))
+            {
+                Some((prompt, anchor)) => {
+                    let text = crate::staging::committed_prompt(store, prompt, module)?;
+                    kinds::section_hash(&text, anchor).map(|(hash, _)| hash)
+                }
+                None => None,
+            };
+            satisfied.insert(reference.clone(), hash);
+        }
+        out.insert(
+            (target.to_string(), module.to_string()),
+            Landed {
+                base_state: transition["baseStateKey"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                satisfied,
+            },
+        );
+    }
+    Ok(out)
+}
+
+/// The files a generated module's last transition changed that no changed prompt
+/// block owns, read off the two stored trees by the store's own differ.
+fn unowned_changes(
+    store: &Store,
+    state: &ModuleState,
+    landed: Option<&Landed>,
+) -> Result<Vec<String>> {
+    let Some(base) = landed
+        .map(|landed| landed.base_state.as_str())
+        .filter(|base| has_object(store, base))
+    else {
+        return Ok(Vec::new());
+    };
+    let base = read_module_state(store, base)?;
+    if base.output_tree == state.output_tree || !has_object(store, &base.output_tree) {
+        return Ok(Vec::new());
+    }
+    let (Some(old), Some(new)) = (owned_side(store, &base)?, owned_side(store, state)?) else {
+        return Ok(Vec::new());
+    };
+    let old_index = segment(&old.0, SEG_VERSION);
+    let new_index = segment(&new.0, SEG_VERSION);
+    let changes = diff_prompt(&old_index, &old.0, &new_index, &new.0);
+    let mut trees = BTreeMap::new();
+    load_tree_objects(store, &base.output_tree, &mut trees)?;
+    load_tree_objects(store, &state.output_tree, &mut trees)?;
+    let bundle = build_bundle(
+        &state.module,
+        &changes,
+        &old_index,
+        &old.1,
+        &new_index,
+        &new.1,
+        Some(&base.output_tree),
+        Some(&state.output_tree),
+        &trees,
+    );
+    Ok(bundle
+        .map(|bundle| {
+            bundle
+                .unowned
+                .into_iter()
+                .map(|change| change.path)
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+/// One side of a transition as the store's differ reads it: the semantic body and
+/// the ownership recorded over it.
+fn owned_side(
+    store: &Store,
+    state: &ModuleState,
+) -> Result<Option<(String, store_diff::Attribution)>> {
+    let Some(recorded) = &state.attribution else {
+        return Ok(None);
+    };
+    if !has_object(store, &recorded.prompt_hash) {
+        return Ok(None);
+    }
+    let body = String::from_utf8_lossy(&get_blob(store, &recorded.prompt_hash)?).into_owned();
+    let last = body.lines().count().max(1) as u32;
+    let entries = attribution_entries(store, state)?
+        .into_iter()
+        .filter_map(|entry| {
+            Some(OwnershipEntry {
+                prompt_lines: if entry.whole_prompt {
+                    [1, last]
+                } else {
+                    [entry.prompt_start, entry.prompt_end]
+                },
+                file: entry.file?,
+                lines: [entry.line_start, entry.line_end],
+                note: entry.note,
+            })
+        })
+        .collect();
+    Ok(Some((
+        body,
+        store_diff::Attribution {
+            module: state.module.clone(),
+            target: state.target.clone(),
+            entries,
+        },
+    )))
+}
+
+/// One hunk of a diff: how many lines it removes, and the first line and count of
+/// its new side.
+#[derive(Debug, Clone, Copy)]
+struct Hunk {
+    removed: u32,
+    new: (u32, u32),
+}
+
+impl Hunk {
+    /// The part of a run of lines the hunk added or changed.
+    fn cut(self, (first, last): (u32, u32)) -> Option<(u32, u32)> {
+        let (start, count) = self.new;
+        let part = (first.max(start), last.min((start + count).checked_sub(1)?));
+        (count > 0 && part.0 <= part.1).then_some(part)
+    }
+
+    /// Whether the hunk removes lines in the gap after `line`. Git numbers a gap
+    /// above the first line 0, and a finding numbers it 1.
+    fn removes_after(self, line: u32) -> bool {
+        let (start, count) = self.new;
+        match count {
+            0 => self.removed > 0 && start.max(1) == line,
+            _ => self.removed > 0 && start <= line + 1 && line < start + count,
+        }
+    }
+}
+
+/// The hunks of a unified diff, by workspace-relative path.
+type Hunks = BTreeMap<String, Vec<Hunk>>;
+
+/// Where the workspace sits inside its git repository, as a path prefix ending in
+/// a slash, because a diff names paths from the repository's root.
+pub(crate) fn repository_prefix(workspace: &Path) -> String {
+    crate::git::enclosing_repository(workspace)
+        .and_then(|root| workspace.strip_prefix(root).ok().map(Path::to_path_buf))
+        .map(|inner| inner.to_string_lossy().replace('\\', "/"))
+        .filter(|inner| !inner.is_empty())
+        .map_or_else(String::new, |inner| format!("{inner}/"))
+}
+
+/// Read a `git diff --unified=0`. A hunk that only deletes adds no line on the
+/// new side, and the hunks of a file it deletes, which has no new side, are kept
+/// under the old name. A file it renames away counts as removed whole.
+///
+/// Every body line is counted against its hunk header, so an added line that
+/// reads like a file header is never taken for one.
+fn parse_hunks(diff: &str, prefix: &str) -> Hunks {
+    let mut out: Hunks = BTreeMap::new();
+    let mut file: Option<String> = None;
+    let mut old_name: Option<String> = None;
+    let mut body = (0u32, 0u32);
+    let inside = |named: Option<String>| {
+        named.and_then(|path| path.strip_prefix(prefix).map(str::to_string))
+    };
+    for line in diff.lines() {
+        if body.0 > 0 && line.starts_with('-') {
+            body.0 -= 1;
+            continue;
+        }
+        if body.1 > 0 && line.starts_with('+') {
+            body.1 -= 1;
+            continue;
+        }
+        if let Some(named) = line.strip_prefix("--- ") {
+            old_name = inside(diffed_path(named, "a/"));
+            continue;
+        }
+        if let Some(named) = line.strip_prefix("rename from ") {
+            if let Some(path) = inside(diffed_path(named, "")) {
+                out.entry(path).or_default().push(Hunk {
+                    removed: u32::MAX,
+                    new: (0, 0),
+                });
+            }
+            continue;
+        }
+        if let Some(named) = line.strip_prefix("+++ ") {
+            file = inside(diffed_path(named, "b/")).or_else(|| old_name.take());
+            if let Some(path) = &file {
+                out.entry(path.clone()).or_default();
+            }
+            continue;
+        }
+        let Some((old, new)) = line.strip_prefix("@@ ").and_then(hunk_ranges) else {
+            continue;
+        };
+        body = (old.1, new.1);
+        if let Some(path) = &file {
+            out.entry(path.clone()).or_default().push(Hunk {
+                removed: old.1,
+                new,
+            });
+        }
+    }
+    out
+}
+
+/// The start and count of both sides of a hunk header.
+fn hunk_ranges(header: &str) -> Option<((u32, u32), (u32, u32))> {
+    let mut words = header.split(' ');
+    let mut side = |sign: char| {
+        let range = words.next()?.strip_prefix(sign)?;
+        let (start, count) = range.split_once(',').unwrap_or((range, "1"));
+        Some((start.parse().ok()?, count.parse().ok()?))
+    };
+    Some((side('-')?, side('+')?))
+}
+
+/// The path a `---`, `+++` or `rename from` line names, without git's `side`
+/// prefix, unquoted when git quoted it, or `None` for `/dev/null`.
+fn diffed_path(named: &str, side: &str) -> Option<String> {
+    let named = named.split('\t').next().unwrap_or(named);
+    let path = match named
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+    {
+        Some(quoted) => unquote(quoted)?,
+        None => named.to_string(),
+    };
+    (path != "/dev/null").then(|| path.strip_prefix(side).unwrap_or(&path).to_string())
+}
+
+/// Undo git's C-style path quoting.
+pub(crate) fn unquote(quoted: &str) -> Option<String> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut bytes = quoted.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte != b'\\' {
+            out.push(byte);
+            continue;
+        }
+        out.push(match bytes.next()? {
+            b'n' => b'\n',
+            b't' => b'\t',
+            b'r' => b'\r',
+            first @ b'0'..=b'3' => {
+                let digit =
+                    |byte: Option<u8>| byte.filter(u8::is_ascii_digit).map(|byte| byte - b'0');
+                (first - b'0') * 64 + digit(bytes.next())? * 8 + digit(bytes.next())?
+            }
+            other => other,
+        });
+    }
+    String::from_utf8(out).ok()
+}
+
+/// One finding as a diff's hunks cut it: an uncovered change keeps the lines the
+/// diff touched and disappears when it touched none, a removal stays when a hunk
+/// removes lines at the same place, and every other finding is
+/// untouched, because only an uncovered change is about the diff.
+fn within_hunks(finding: Value, hunks: &Hunks) -> Vec<Value> {
+    if finding["type"].as_str() != Some(Kind::UncoveredChange.wire().1) {
+        return vec![finding];
+    }
+    let Some(touched) = finding["path"].as_str().and_then(|path| hunks.get(path)) else {
+        return Vec::new();
+    };
+    let line = |at: usize| finding["lines"][at].as_u64().map(|line| line as u32);
+    let (Some(first), Some(last)) = (line(0), line(1)) else {
+        return vec![finding];
+    };
+    if finding.get("deleted").is_some() {
+        let kept = touched.iter().any(|hunk| hunk.removes_after(first));
+        return kept.then_some(finding).into_iter().collect();
+    }
+    touched
+        .iter()
+        .filter_map(|hunk| hunk.cut((first, last)))
+        .map(|lines| {
+            let mut cut = finding.clone();
+            cut["lines"] = json!(lines);
+            identified(cut)
+        })
+        .collect()
+}
+napl-store tree v1 130
+{"entries":[{"hash":"a73068874b09b3b53fc6a8fa3494dfc395d8a398edd731b7da8e396c049f5630","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store tree v1 135
+{"entries":[{"hash":"430953c50860885c97fe41d36801d188b512a84e7d144ea8303b35223f754f46","kind":"file","mode":33188,"name":"drift.rs"}]}
+napl-store event v1 158
+{"content":"cb317cdfd164a6cc89908f5749634e2a62a386224ab9b21f932a931cee991a52","parents":["3e4db4ce65d91a606d4955808265d2fda39e1a46061e2e902c50d71550114fc5"]}
+napl-store tree v1 129
+{"entries":[{"hash":"6d6b5180b8600090f1719f0ce8c11ff6c44806a2615fedca212fb15c49637f90","kind":"dir","mode":16384,"name":"src"}]}
+napl-store receipt v1 703
+{"baseStateKey":"6668505b211fcba15f2bb3848f2a8d463a7f5928a292b46d6c746b968ace2bf9","baseStoreSnapshot":"589e00c32c6e4d18b57edb7b9b6140ad2f8fe02f6386e2be8398d02067683663","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"cc70d42a0482081408b0459b8f93722a57a0b7ba389237c60340d9d1ed728c63","contractVersion":5,"inputKey":"6c741fe96edd8687930eda86443aab6776ac681bcf22b5ee6bdf190243a06439","module":"drift","outputManifest":[{"hash":"430953c50860885c97fe41d36801d188b512a84e7d144ea8303b35223f754f46","path":"crates/napl/src/drift.rs"}],"receiptVersion":1,"sliceHash":"ea2dba3aeb8249d96227169849f00acdef756a93af9b6b4ea9c3a7ed8d46b420","target":"rust"}
+napl-store receipt v1 832
+{"baseStateKey":"6668505b211fcba15f2bb3848f2a8d463a7f5928a292b46d6c746b968ace2bf9","baseStoreSnapshot":"589e00c32c6e4d18b57edb7b9b6140ad2f8fe02f6386e2be8398d02067683663","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"cc70d42a0482081408b0459b8f93722a57a0b7ba389237c60340d9d1ed728c63","contractVersion":5,"inputKey":"6c741fe96edd8687930eda86443aab6776ac681bcf22b5ee6bdf190243a06439","module":"drift","outputManifest":[{"hash":"430953c50860885c97fe41d36801d188b512a84e7d144ea8303b35223f754f46","path":"crates/napl/src/drift.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"ea2dba3aeb8249d96227169849f00acdef756a93af9b6b4ea9c3a7ed8d46b420","target":"rust"}
+napl-store blob v1 6134
+# drift: the deterministic drift levels
+
+This module owns `src/drift.rs`. It implements levels D0 and D1 of C-09. Nothing
+here is stored: every finding is derived from the committed state and the working
+tree when it is asked for, so it appears and heals without a transition. It calls
+no model, spawns no process and runs no git.
+
+## The report
+
+`report(workspace)` returns `{head, findings}` (I-08), and `napl drift` prints it.
+A finding is `{id, level, type, module}` with `sentence`, `path`, `lines` and
+`deleted` where they apply. The `id` is 16 hex digits of the finding's own
+content, so the same finding keeps its id across runs. Findings are ordered by module, then type, path
+and lines. A workspace with no head has no findings. `napl status` carries the
+same findings as `driftFindings`, omitted when there are none.
+
+| level | type | an anchored module | a generated module |
+|---|---|---|---|
+| d0 | `byte` | a covered file is not the one the last landing saw, or is gone | an owned file differs from its committed bytes |
+| d1 | `stale-ref` | a claim's sentence stands and no fingerprint carried its lines | a recorded range no fingerprint carried from the committed bytes |
+| d1 | `orphan-sentence` | a sentence with no live claim | never |
+| d1 | `uncovered-change` | changed lines no landing supplied a claim for, one finding per run | a file the last transition changed that no changed prompt block owns, from `store_diff`'s unowned list |
+| d1 | `satisfies-stale` | a satisfied section is not the one this module landed against | the same |
+
+The baseline is the module's last landing, never a branch point. A covered file
+the landing did not record is one `uncovered-change` with no lines, unless a claim
+followed a rename into it. The line comparison is the line-map alignment of the
+`reanchor` module.
+
+A landing moves the `byte` baseline and never quiets an `uncovered-change`: the
+lines it left marked, as the kinds module records them, are reported as the change
+itself is. So after a landing the report holds the same `uncovered-change`
+findings as before it, with the same ids, less the lines a claim supplied with
+that landing covers. A changed line under a claim that only followed it is
+reported, because nobody said the sentence still holds there.
+
+Lines removed from a covered file are an `uncovered-change` too, inside a claimed
+range or outside every claim, before a landing and after it. `lines` is then
+`[n, n]`, the surviving line before the gap or 1 where there is none, and
+`deleted` counts the lines gone; the member is absent on every other finding. A
+removed comment or blank line is reported as an added one is: the comparison is
+by line and judges no meaning. Lines replaced by others are reported on the lines
+that replaced them. The finding goes when the text is back and when a landing
+supplies a claim that holds line `n` or `n + 1`.
+
+A covered file that is gone or empty is one `uncovered-change` at `[1, 1]` whose
+`deleted` is every line the text explained for it held, as the kinds module
+records it, beside any `byte` finding. It goes when the text is back and when a
+landing supplies a `"file"` claim on the path. A module whose prompt vanished
+after it was listed gives no finding.
+
+`satisfies-stale` compares the hash of the spec section on disk, its heading and
+everything under it, with the hash the module last landed against. An anchored or
+spec state records that hash. A generated state records none, so its baseline is
+the spec prompt history had committed when the module last landed, and a generated
+module landed before its spec reads stale until it lands again. A section that no
+longer resolves is stale. The finding's `sentence` is the `module#anchor`
+reference.
+
+A generated reference a capture verb recorded with content hashes is judged by
+`napl status` as a stale reference and is not repeated here.
+
+## Narrowing
+
+`--module <m>` keeps one module's findings. `--hunks -` reads `git diff
+--unified=0` on standard input and cuts each `uncovered-change` to the lines its
+hunks added or changed, dropping it when they touched none. A finding with
+`deleted` stays whole when a hunk removes lines at that place, also a hunk that
+only deletes, and is dropped otherwise. The hunks of a file the diff deletes are
+read under its old name, and a file the diff renames away counts as removed
+whole. A finding with no lines stays when the
+diff names its file. Every other finding is untouched. Paths in the
+diff are read from the repository root, so a workspace below it matches. The exit
+code is 0 whatever was found. The same cut is public, so the ci module applies it
+to the findings it reports for a pull request.
+
+::: test
+name: an edited claim is stale and the changed lines no claim covers are reported
+given: { claim_lines: [9, 9], edits: [9, 14], file_added: "app/new.py" }
+expect: { stale_ref_lines: [9, 9], uncovered: ["app/new.py", "9-9", "14-14"] }
+:::
+
+::: test
+name: a landing that explains nothing leaves the report as it was
+given: { edit: function_appended, land: { sentence: unrelated } }
+expect: { uncovered_change: same_ids, byte: 0 }
+:::
+
+::: test
+name: hunks on stdin keep only the uncovered changes inside them
+given: { uncovered_lines: [9, 14], hunk: "@@ -14 +14 @@" }
+expect: { uncovered_lines: [14], stale_refs_kept: true }
+:::
+
+::: test
+name: lines removed inside a claimed range are reported by a diff that only deletes
+given: { claim_lines: [6, 10], removed: [7, 8], hunk: "@@ -7,2 +6,0 @@" }
+expect: { uncovered_change: { lines: [6, 6], deleted: 2 }, after_an_empty_landing: same_id, elsewhere_hunk: dropped }
+:::
+
+::: test
+name: a removed first line and a removed blank line and an emptied file are reported
+given: { removed: [first_line, blank_line, every_line] }
+expect: { lines: [[1, 1], line_before_the_gap, [1, 1]], deleted: [1, 1, all] }
+:::
+
+::: test
+name: a spec section edit makes its satisfiers stale until they land again
+given: { satisfiers: [anchored, generated], edits: [another_section, satisfied_section], then: [land_spec, land_satisfiers] }
+expect: { after_other_section: 0, after_satisfied_section: 2, after_landing: 0 }
+:::
+napl-store surface v1 433
+{"contractVersion":4,"items":[{"kind":"fn","path":"drift::commands","signature":"pub fn commands ( ) -> & ' static [ CommandSpec ]"},{"kind":"fn","path":"drift::cut_to_diff","signature":"pub fn cut_to_diff ( workspace : & Path , findings : Vec < Value > , diff : & str ) -> Vec < Value >"},{"kind":"fn","path":"drift::report","signature":"pub fn report ( workspace : & Path ) -> Result < Value >"}],"module":"drift","target":"rust"}
+napl-store transition v1 843
+{"baseStateKey":"6668505b211fcba15f2bb3848f2a8d463a7f5928a292b46d6c746b968ace2bf9","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"6c741fe96edd8687930eda86443aab6776ac681bcf22b5ee6bdf190243a06439","installPaths":["crates/napl/src/drift.rs"],"module":"drift","newState":"2a8837345c52898076c0ea4e308f1d2f316bb896cbc2e5cc337b72cc12967f45","readSet":["base-state:6668505b211fcba15f2bb3848f2a8d463a7f5928a292b46d6c746b968ace2bf9","input-key:6c741fe96edd8687930eda86443aab6776ac681bcf22b5ee6bdf190243a06439","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"b1c1400cc5fb1d7b3d470f5f1bed87dbc01d07475109da6635b3fe7a595a4839","surface":"c991bac042baee193b9562b929d7d84739f1befaa82a738f8b987faff70fd4ac","target":"rust","writeSet":["owned:crates/napl","module-state:rust/drift"]}
+napl-store tree v1 132
+{"entries":[{"hash":"61fb83aba296c3ac93969a7818d0da95b47e804ebdc84d6f4c28ce09d9ded7bd","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store blob v1 6672
+---
+module: drift
+deps: [napl, kinds, reanchor, napl_store]
+targets: [rust]
+---
+:::docs
+# Seeing what moved
+
+`napl drift` reports where the committed claims and the working tree have come
+apart: a claimed line that is gone, a sentence no code answers to, changed code no
+sentence mentions, a requirement that changed under you.
+
+In a pull request, keep only what the branch touched:
+
+```sh
+git diff --unified=0 main...HEAD | napl drift --hunks -
+```
+
+A finding is a warning. It never says which side is wrong, because only you know.
+:::
+
+# drift: the deterministic drift levels
+
+This module owns `src/drift.rs`. It implements levels D0 and D1 of C-09. Nothing
+here is stored: every finding is derived from the committed state and the working
+tree when it is asked for, so it appears and heals without a transition. It calls
+no model, spawns no process and runs no git.
+
+## The report
+
+`report(workspace)` returns `{head, findings}` (I-08), and `napl drift` prints it.
+A finding is `{id, level, type, module}` with `sentence`, `path`, `lines` and
+`deleted` where they apply. The `id` is 16 hex digits of the finding's own
+content, so the same finding keeps its id across runs. Findings are ordered by module, then type, path
+and lines. A workspace with no head has no findings. `napl status` carries the
+same findings as `driftFindings`, omitted when there are none.
+
+| level | type | an anchored module | a generated module |
+|---|---|---|---|
+| d0 | `byte` | a covered file is not the one the last landing saw, or is gone | an owned file differs from its committed bytes |
+| d1 | `stale-ref` | a claim's sentence stands and no fingerprint carried its lines | a recorded range no fingerprint carried from the committed bytes |
+| d1 | `orphan-sentence` | a sentence with no live claim | never |
+| d1 | `uncovered-change` | changed lines no landing supplied a claim for, one finding per run | a file the last transition changed that no changed prompt block owns, from `store_diff`'s unowned list |
+| d1 | `satisfies-stale` | a satisfied section is not the one this module landed against | the same |
+
+The baseline is the module's last landing, never a branch point. A covered file
+the landing did not record is one `uncovered-change` with no lines, unless a claim
+followed a rename into it. The line comparison is the line-map alignment of the
+`reanchor` module.
+
+A landing moves the `byte` baseline and never quiets an `uncovered-change`: the
+lines it left marked, as the kinds module records them, are reported as the change
+itself is. So after a landing the report holds the same `uncovered-change`
+findings as before it, with the same ids, less the lines a claim supplied with
+that landing covers. A changed line under a claim that only followed it is
+reported, because nobody said the sentence still holds there.
+
+Lines removed from a covered file are an `uncovered-change` too, inside a claimed
+range or outside every claim, before a landing and after it. `lines` is then
+`[n, n]`, the surviving line before the gap or 1 where there is none, and
+`deleted` counts the lines gone; the member is absent on every other finding. A
+removed comment or blank line is reported as an added one is: the comparison is
+by line and judges no meaning. Lines replaced by others are reported on the lines
+that replaced them. The finding goes when the text is back and when a landing
+supplies a claim that holds line `n` or `n + 1`.
+
+A covered file that is gone or empty is one `uncovered-change` at `[1, 1]` whose
+`deleted` is every line the text explained for it held, as the kinds module
+records it, beside any `byte` finding. It goes when the text is back and when a
+landing supplies a `"file"` claim on the path. A module whose prompt vanished
+after it was listed gives no finding.
+
+`satisfies-stale` compares the hash of the spec section on disk, its heading and
+everything under it, with the hash the module last landed against. An anchored or
+spec state records that hash. A generated state records none, so its baseline is
+the spec prompt history had committed when the module last landed, and a generated
+module landed before its spec reads stale until it lands again. A section that no
+longer resolves is stale. The finding's `sentence` is the `module#anchor`
+reference.
+
+A generated reference a capture verb recorded with content hashes is judged by
+`napl status` as a stale reference and is not repeated here.
+
+## Narrowing
+
+`--module <m>` keeps one module's findings. `--hunks -` reads `git diff
+--unified=0` on standard input and cuts each `uncovered-change` to the lines its
+hunks added or changed, dropping it when they touched none. A finding with
+`deleted` stays whole when a hunk removes lines at that place, also a hunk that
+only deletes, and is dropped otherwise. The hunks of a file the diff deletes are
+read under its old name, and a file the diff renames away counts as removed
+whole. A finding with no lines stays when the
+diff names its file. Every other finding is untouched. Paths in the
+diff are read from the repository root, so a workspace below it matches. The exit
+code is 0 whatever was found. The same cut is public, so the ci module applies it
+to the findings it reports for a pull request.
+
+::: test
+name: an edited claim is stale and the changed lines no claim covers are reported
+given: { claim_lines: [9, 9], edits: [9, 14], file_added: "app/new.py" }
+expect: { stale_ref_lines: [9, 9], uncovered: ["app/new.py", "9-9", "14-14"] }
+:::
+
+::: test
+name: a landing that explains nothing leaves the report as it was
+given: { edit: function_appended, land: { sentence: unrelated } }
+expect: { uncovered_change: same_ids, byte: 0 }
+:::
+
+::: test
+name: hunks on stdin keep only the uncovered changes inside them
+given: { uncovered_lines: [9, 14], hunk: "@@ -14 +14 @@" }
+expect: { uncovered_lines: [14], stale_refs_kept: true }
+:::
+
+::: test
+name: lines removed inside a claimed range are reported by a diff that only deletes
+given: { claim_lines: [6, 10], removed: [7, 8], hunk: "@@ -7,2 +6,0 @@" }
+expect: { uncovered_change: { lines: [6, 6], deleted: 2 }, after_an_empty_landing: same_id, elsewhere_hunk: dropped }
+:::
+
+::: test
+name: a removed first line and a removed blank line and an emptied file are reported
+given: { removed: [first_line, blank_line, every_line] }
+expect: { lines: [[1, 1], line_before_the_gap, [1, 1]], deleted: [1, 1, all] }
+:::
+
+::: test
+name: a spec section edit makes its satisfiers stale until they land again
+given: { satisfiers: [anchored, generated], edits: [another_section, satisfied_section], then: [land_spec, land_satisfiers] }
+expect: { after_other_section: 0, after_satisfied_section: 2, after_landing: 0 }
+:::
+napl-store snapshot v1 2639
+{"contractVersion":5,"event":"a1d6385fa5053940088d51f7824e9cbb0a722469e31330c0914211b3c1f820c0","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["589e00c32c6e4d18b57edb7b9b6140ad2f8fe02f6386e2be8398d02067683663"],"states":[{"module":"agent","state":"6c608c18738ae81d52191ee958f470bd14523405fbdcfd1c515e7ff5253db8f4","target":"rust"},{"module":"commands","state":"8ed7aaf66969288b57ea6b5bd5d17a55ec6d94b2381c10447a7c4b4eaa77f029","target":"rust"},{"module":"drift","state":"2a8837345c52898076c0ea4e308f1d2f316bb896cbc2e5cc337b72cc12967f45","target":"rust"},{"module":"hook","state":"75e9488e12eda4be9bc27ccd8cad5cdc0c15a73aebc4f77f36e1b9ce800199d7","target":"rust"},{"module":"interop","state":"d579d562be88b6e520bac35595d6445f76ccc45d900bd3d43bd2dbb1a27173c4","target":"rust"},{"module":"kinds","state":"8eff4a202a2e95623b9376cceaf01e593da86cb07fcf8aab2e3a232efe8dbbb0","target":"rust"},{"module":"merge","state":"65047bd296bd797a93908956cb19beed3dfa06713e62234a0e487b81b248caaf","target":"rust"},{"module":"napl","state":"e5a09b3450ac89ee925062ecff322f48c763b8550bb0e0e7b4e6fa6e9ed6e5ca","target":"rust"},{"module":"napl_redact","state":"f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","target":"rust"},{"module":"napl_store","state":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","target":"rust"},{"module":"napl_sync","state":"019c90d736fdb155d5736450bef6ee56709b378bdf9acd176c7f23d04397b0b1","target":"rust"},{"module":"napl_sync_api","state":"e251f0a1959282410905efc2a7d4342d809d75b159a5c48eab43ce56b6b59b70","target":"rust"},{"module":"query","state":"7815b1f0c7ab63a1b34030de60e8f808447a1ee5eff1827514fb1ae1bbece5ec","target":"rust"},{"module":"reanchor","state":"5c44a43d5e115097e5cc67ca1b506b081e7fb8931072b45b3d73fdfc62c3340a","target":"rust"},{"module":"scrub","state":"36ddf123d40d1b15bb3bdc3272f0e580e9f6dd3cd36988698c5de8e3730af63f","target":"rust"},{"module":"serve","state":"a2cd54a2254552f214c05cbeadf6e9663d5ab4f2a2e7d525347b66f145af723c","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"e776cd1cfe6019f791e1ed86c46d4e188eea2a2bcb59d7ce637ab7d6976fb71c","target":"rust"}]}

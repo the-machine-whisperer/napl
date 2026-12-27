@@ -3,44 +3,42 @@ target: "rust"
 stale: false
 entries:
   - promptLines:
-      - 45
-      - 45
+      - 49
+      - 49
     file: "crates/napl-sync-api/src/auth.rs"
     lines:
       - 1
-      - 133
+      - 294
     note: "open and token auth modes, SHA-256 bearer lookup, project-absent for another project's token, mint_token and token_hash"
   - promptLines:
-      - 37
-      - 41
+      - 75
+      - 82
     file: "crates/napl-sync-api/src/cas.rs"
     lines:
       - 1
-      - 397
+      - 630
     note: "cas moves one ref in one transaction: project row lock, evaluation order, presence walk and closed, promised rules, draft rule, stale and fast-forward checks, the single-transaction write"
   - promptLines:
-      - 31
-      - 33
+      - 39
+      - 45
     file: "crates/napl-sync-api/src/db.rs"
-    lines:
-      - 1
-      - 552
-    note: "Db pool limits and timeouts, schema tables with the audit trigger, the single-statement queries, database failures reported as unavailable"
+    lines: whole
+    note: "Db pool limits and timeouts, the versioned schema files applied at start under an advisory lock, the service role and database failures reported as unavailable"
   - promptLines:
       - 19
       - 23
     file: "crates/napl-sync-api/src/envelope.rs"
     lines:
       - 1
-      - 378
+      - 763
     note: "inspect judges an uploaded object in order, the kind allowlist, per-kind body parse, edges with roles and promisable flags, the I-07 decision shape"
   - promptLines:
-      - 55
-      - 58
+      - 142
+      - 146
     file: "crates/napl-sync-api/src/main.rs"
     lines:
       - 1
-      - 91
+      - 234
     note: "the napl-sync-api binary: serve and provision, the SYNC_CAS environment variables, exit code 2 for usage or configuration errors"
   - promptLines:
       - 15
@@ -48,7 +46,7 @@ entries:
     file: "crates/napl-sync-api/src/refname.rs"
     lines:
       - 1
-      - 77
+      - 78
     note: "parse_ref classifies a ref name: the branches, proposals and conflicts families and their character sets and length limits"
   - promptLines:
       - 27
@@ -56,15 +54,15 @@ entries:
     file: "crates/napl-sync-api/src/s3.rs"
     lines:
       - 1
-      - 111
+      - 134
     note: "ObjectStore bucket client: object_key layout, put_if_absent with If-None-Match star and precondition answers as Exists, get, unavailable otherwise"
   - promptLines:
-      - 49
-      - 51
+      - 89
+      - 94
     file: "crates/napl-sync-api/src/server.rs"
     lines:
       - 1
-      - 540
+      - 1539
     note: "the router and the routes: path parsing, request-id handling, body parsing, error answers, the object and ref and events routes with the long-poll feed"
   - promptLines:
       - 11
@@ -72,5 +70,149 @@ entries:
     file: "crates/napl-sync-api/src/wire.rs"
     lines:
       - 1
-      - 190
+      - 271
     note: "SyncError and the status and outcome pairs, the request limits, is_hash and is_request_id"
+  - promptLines:
+      - 29
+      - 31
+    file: "crates/napl-sync-api/src/rescan.rs"
+    lines:
+      - 7
+      - 65
+    note: "the server-side rescan for secrets"
+  - promptLines:
+      - 33
+      - 35
+    file: "crates/napl-sync-api/src/transport.rs"
+    lines:
+      - 13
+      - 192
+    note: "postgres and the bucket are reached over verified tls"
+  - promptLines:
+      - 51
+      - 53
+    file: "crates/napl-sync-api/src/device.rs"
+    lines:
+      - 11
+      - 379
+    note: "the device flow that signs a person in"
+  - promptLines:
+      - 55
+      - 57
+    file: "crates/napl-sync-api/src/tenancy.rs"
+    lines:
+      - 14
+      - 498
+    note: "orgs, projects, members and grants"
+  - promptLines:
+      - 59
+      - 63
+    file: "crates/napl-sync-api/src/policy.rs"
+    lines:
+      - 4
+      - 317
+    note: "the policy of a project"
+  - promptLines:
+      - 65
+      - 73
+    file: "crates/napl-sync-api/src/landing.rs"
+    lines:
+      - 15
+      - 1027
+    note: "how a landing is judged when a branch moves"
+  - promptLines:
+      - 83
+      - 85
+    file: "crates/napl-sync-api/src/records.rs"
+    lines:
+      - 7
+      - 145
+    note: "the record files of a branch"
+  - promptLines:
+      - 95
+      - 118
+    file: "crates/napl-sync-api/src/web/mod.rs"
+    lines:
+      - 1
+      - 571
+    note: "the web read surface under app, server rendered and working without script"
+  - promptLines:
+      - 95
+      - 118
+    file: "crates/napl-sync-api/src/web/pages.rs"
+    lines:
+      - 10
+      - 673
+    note: "the pages of the web read surface"
+  - promptLines:
+      - 95
+      - 118
+    file: "crates/napl-sync-api/src/web/session.rs"
+    lines:
+      - 9
+      - 240
+    note: "the web sign-in links and sessions"
+  - promptLines:
+      - 95
+      - 118
+    file: "crates/napl-sync-api/src/web/html.rs"
+    lines:
+      - 1
+      - 156
+    note: "the html the web pages are written with"
+  - promptLines:
+      - 95
+      - 118
+    file: "crates/napl-sync-api/src/web/view.rs"
+    lines:
+      - 10
+      - 147
+    note: "what the web surface reads of a branch"
+  - promptLines:
+      - 95
+      - 118
+    file: "crates/napl-sync-api/src/web/blocks.rs"
+    lines:
+      - 3
+      - 137
+    note: "the blocks a prompt is shown as"
+  - promptLines:
+      - 95
+      - 118
+    file: "crates/napl-sync-api/src/web/style.rs"
+    lines:
+      - 1
+      - 9
+    note: "the style of the web pages"
+  - promptLines:
+      - 120
+      - 122
+    file: "crates/napl-sync-api/src/openapi.rs"
+    lines:
+      - 3
+      - 370
+    note: "the openapi document of the service"
+  - promptLines:
+      - 124
+      - 130
+    file: "crates/napl-sync-api/src/query.rs"
+    lines:
+      - 19
+      - 1130
+    note: "the hosted query document"
+  - promptLines:
+      - 132
+      - 134
+    file: "crates/napl-sync-api/src/merge.rs"
+    lines:
+      - 18
+      - 422
+    note: "the merge preview"
+  - promptLines:
+      - 136
+      - 138
+    file: "crates/napl-sync-api/src/maintenance.rs"
+    lines:
+      - 8
+      - 382
+    note: "the operator commands: provision, approve, erase and gc"

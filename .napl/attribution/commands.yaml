@@ -10,13 +10,13 @@ entries:
     note: "two porcelain additions each a thin composition over the shared derivations, the command table contributing init and watch"
   - promptLines:
       - 9
-      - 131
+      - 143
     file: "crates/napl/src/init.rs"
     lines: whole
-    note: "napl init bootstraps the store skeleton or reports already_initialized, names the directory it ran in as the workspace root, declares no flags beyond the shared help flag, teaches the first mile through nextSteps whose minimal prompt declares roots naming its own module so the first workspace is lint-ready, and scaffolds the agent glue by writing only the entry files that are absent, never touching one that exists, and spelling every command as a valid invocation under the live command line contract so the query example carries its expression, and scaffolds the store's git manners under the same never-clobber law, a gitattributes whose one glob marks the objects and the packs beneath them never text undiffed and generated because an eol-converting checkout would corrupt every envelope against its own name, whose HEAD line marks the pointer binary so a merge never writes conflict markers into it, and whose notes and attribution lines mark those records never text and nothing else because reading their diffs is what they are for, written only where no gitattributes exists and the exact lines printed where one does, and none of it appearing at all outside a git repository"
+    note: "napl init bootstraps the store skeleton or reports already_initialized, names the workspace root, takes seed, agent, git-hooks and remove flags, teaches the first steps and writes only the entry files and git attributes that are absent"
   - promptLines:
-      - 132
-      - 153
+      - 144
+      - 165
     file: "crates/napl/src/watch.rs"
     lines: whole
     note: "napl watch an io shell re-running compile on content change publishing nothing"

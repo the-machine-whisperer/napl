@@ -1,0 +1,4095 @@
+napl-store pack v1 25
+napl-store blob v1 1745
+use crate::engine::{compile, find, Pattern};
+use crate::heuristics;
+use crate::hit::{settle, Hit};
+use crate::personal::{self, iban_hits};
+use crate::secrets;
+use std::sync::OnceLock;
+
+pub const RULES_VERSION: u32 = 1;
+
+fn patterns() -> &'static [Pattern] {
+    static SET: OnceLock<Vec<Pattern>> = OnceLock::new();
+    SET.get_or_init(|| {
+        let specs: Vec<_> = secrets::SPECS
+            .iter()
+            .chain(heuristics::SPECS)
+            .chain(personal::SPECS)
+            .copied()
+            .collect();
+        compile(&specs)
+    })
+}
+
+pub fn scan(text: &str) -> Vec<Hit> {
+    let mut hits: Vec<Hit> = patterns()
+        .iter()
+        .flat_map(|pattern| find(pattern, text))
+        .collect();
+    hits.extend(iban_hits(text));
+    settle(hits)
+}
+
+pub fn rule_names() -> Vec<&'static str> {
+    let mut names: Vec<&'static str> = secrets::SPECS
+        .iter()
+        .chain(heuristics::SPECS)
+        .chain(personal::SPECS)
+        .map(|spec| spec.rule)
+        .collect();
+    names.push("iban");
+    names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rule_names_are_unique_across_the_three_tiers() {
+        let mut names = rule_names();
+        let before = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), before);
+    }
+
+    #[test]
+    fn plain_prose_and_empty_text_report_nothing() {
+        assert!(scan("").is_empty());
+        assert!(scan("The module finishes when the store is read.").is_empty());
+    }
+
+    #[test]
+    fn scanning_twice_gives_the_same_hits() {
+        let text = "mail alice.example@site.org then call (415) 555-0132";
+        assert_eq!(scan(text), scan(text));
+        assert_eq!(scan(text).len(), 2);
+    }
+}
+napl-store event v1 158
+{"content":"b5f5fbadb891bb0405d06524287325b2d3709466f5b2245ad00aef386237d814","parents":["8ba844690b4a072a9326a9e640b623980a9e3c57eb6f8da6f59838aafa8e2eaf"]}
+napl-store blob v1 3669
+use crate::check::{ascending_run, placeholder_like, shannon_entropy};
+use crate::engine::{spec, Edge, Spec};
+use crate::hit::Tier;
+
+const MIN_VALUE: usize = 8;
+const MIN_RUN: usize = 32;
+const MIN_ENTROPY: f64 = 4.2;
+const MAX_SLASHES: usize = 2;
+const NOT_CODE: &[char] = &['(', ')', '[', ']', '{', '}', '<', '>'];
+const ALPHABET_RUN: usize = 8;
+const NOT_A_RUN_START: &[&str] = &["base64,", "sha256-", "sha384-", "sha512-"];
+
+fn plausible_secret_value(text: &str, start: usize, end: usize) -> bool {
+    let value = &text[start..end];
+    value.len() >= MIN_VALUE && !value.contains(NOT_CODE) && !placeholder_like(value)
+}
+
+fn has_every_character_class(run: &str) -> bool {
+    run.bytes().any(|byte| byte.is_ascii_uppercase())
+        && run.bytes().any(|byte| byte.is_ascii_lowercase())
+        && run.bytes().any(|byte| byte.is_ascii_digit())
+}
+
+fn secret_looking_run(text: &str, start: usize, end: usize) -> bool {
+    let run = text[start..end].trim_end_matches('=');
+    let before = &text[..start];
+    run.len() >= MIN_RUN
+        && !NOT_A_RUN_START
+            .iter()
+            .any(|marker| before.ends_with(marker) || run.starts_with(marker))
+        && run.matches('/').count() <= MAX_SLASHES
+        && !ascending_run(run, ALPHABET_RUN)
+        && has_every_character_class(run)
+        && shannon_entropy(run) >= MIN_ENTROPY
+}
+
+pub const SPECS: &[Spec] = &[
+    Spec {
+        groups: &[1, 2, 3],
+        accept: plausible_secret_value,
+        ..spec(
+            "credential-assignment",
+            Tier::Medium,
+            r#"(?i)[A-Za-z0-9_.-]*?(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|private[_-]?key|signing[_-]?key|access[_-]?key|auth[_-]?key|credentials?)(?:[_.-][A-Za-z0-9_.-]*)?["']?[ \t]*[:=][ \t]*(?:"([^"\r\n]{8,})"|'([^'\r\n]{8,})'|([^\s"'`,;]{8,}))"#,
+            Edge::Open,
+            Edge::Open,
+        )
+    },
+    Spec {
+        accept: secret_looking_run,
+        ..spec(
+            "high-entropy-string",
+            Tier::Medium,
+            "[A-Za-z0-9+/_-]{32,}={0,2}",
+            Edge::Open,
+            Edge::Open,
+        )
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placeholders_and_short_values_are_not_secret_values() {
+        for refused in [
+            "$SECRET_FROM_ENV",
+            "<your-token-here>",
+            "{{ vault.password }}",
+            "********",
+            "aaaaaaaaaaaa",
+            "short",
+            "changeme-now-please",
+            "REDACTED-value",
+            "c.len_utf16()",
+            "tokens[index]",
+            "Optional[str]",
+            "lock_token(name)",
+        ] {
+            assert!(
+                !plausible_secret_value(refused, 0, refused.len()),
+                "{refused}"
+            );
+        }
+        assert!(plausible_secret_value("Zq81xLmP", 0, 8));
+    }
+
+    #[test]
+    fn a_run_needs_length_all_three_character_classes_and_entropy() {
+        let varied = "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF";
+        assert!(secret_looking_run(varied, 0, varied.len()));
+        let hex = "0123456789abcdef0123456789abcdef0123456789abcdef";
+        assert!(!secret_looking_run(hex, 0, hex.len()));
+        let short = "aB3dE6gH9jK2mN5p";
+        assert!(!secret_looking_run(short, 0, short.len()));
+        let data = format!("data:image/png;base64,{varied}");
+        assert!(!secret_looking_run(&data, 22, data.len()));
+        let integrity = format!("sha512-{varied}");
+        assert!(!secret_looking_run(&integrity, 0, integrity.len()));
+        let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        assert!(!secret_looking_run(alphabet, 0, alphabet.len()));
+    }
+}
+napl-store blob v1 2016
+use serde_json::Value;
+use std::io::ErrorKind;
+use std::path::Path;
+
+const CONFIG_PATH: &str = ".napl/redact.json";
+const CONFIG_VERSION: u64 = 1;
+const MAX_DENY_BYTES: usize = 1024;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RedactConfig {
+    pub deny: Vec<String>,
+    pub home: Option<String>,
+    pub user: Option<String>,
+}
+
+fn deny_entry(value: &Value) -> Result<String, String> {
+    value
+        .as_str()
+        .filter(|entry| !entry.trim().is_empty() && entry.len() <= MAX_DENY_BYTES)
+        .map(str::to_string)
+        .ok_or_else(|| {
+            format!("every deny entry must be a non-blank string of at most {MAX_DENY_BYTES} bytes")
+        })
+}
+
+fn parse(text: &str) -> Result<RedactConfig, String> {
+    let value: Value = serde_json::from_str(text).map_err(|error| format!("not JSON: {error}"))?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| "the top level must be an object".to_string())?;
+    if let Some(key) = object.keys().find(|key| *key != "v" && *key != "deny") {
+        return Err(format!("unknown field \"{key}\""));
+    }
+    if object.get("v").and_then(Value::as_u64) != Some(CONFIG_VERSION) {
+        return Err(format!("\"v\" must be {CONFIG_VERSION}"));
+    }
+    let deny = object
+        .get("deny")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "\"deny\" must be an array of strings".to_string())?
+        .iter()
+        .map(deny_entry)
+        .collect::<Result<Vec<String>, String>>()?;
+    Ok(RedactConfig {
+        deny,
+        home: None,
+        user: None,
+    })
+}
+
+pub fn load_config(workspace: &Path) -> Result<RedactConfig, String> {
+    let path = workspace.join(CONFIG_PATH);
+    let described = |reason: String| format!("{}: {reason}", path.display());
+    match std::fs::read_to_string(&path) {
+        Ok(text) => parse(&text).map_err(described),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(RedactConfig::default()),
+        Err(error) => Err(described(error.to_string())),
+    }
+}
+napl-store snapshot v1 1967
+{"contractVersion":5,"event":"1419bab0e80c2bf95aa11c00bfb9e2b565f0f543ad17071d5f2324d1d2e79229","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["1f2f817ff2af4082f931ba9bdbdc99f85f9ff26e0f0f97b78a8e9e4998b6a4b1"],"states":[{"module":"agent","state":"4aa121ba1e0319e014f23e7618b1274d4b722f86a36a1c6ad05c7290f82ba852","target":"rust"},{"module":"commands","state":"f36fa2cebe05123d03d0d9f70088fdc804ede5e421d2f3b217a8683d4e16bb9a","target":"rust"},{"module":"hook","state":"4179203d246dc573fde80316b0116fcc5c5d71511db4d3f21084c2f05b9d9e0c","target":"rust"},{"module":"merge","state":"65047bd296bd797a93908956cb19beed3dfa06713e62234a0e487b81b248caaf","target":"rust"},{"module":"napl","state":"75bfbed42d06b661d6b5832c994a28fd547ed431ec89a735d8efa6d70298e84d","target":"rust"},{"module":"napl_redact","state":"b6fa211ab3a56d4bde0587e6e96890c2008fcc5dd0f7d223afd8cd61e09f3ea0","target":"rust"},{"module":"napl_store","state":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","target":"rust"},{"module":"napl_sync_api","state":"3833c02fe429111f579112ba637d4ba6d4d2f9fc832a9ecddededa5ed6f13e2a","target":"rust"},{"module":"query","state":"ab9fdf3b7ec7efb3593b3a7b7727018ad6d3b12caf11c2acafda6739cef749f2","target":"rust"},{"module":"reanchor","state":"952e95e24b5f72f1b30f6fe912b44b836d2bb6dd2493d4deea604f474e82343a","target":"rust"},{"module":"serve","state":"adfbc98d5307e1fd39dcad93ba86ed39645194e1927ad719413811b53a7fa9de","target":"rust"},{"module":"store_linemap","state":"b39fcfb676afba9806835a1489e98577cee7a453541ff63d62677840ca0661dd","target":"rust"},{"module":"store_merge","state":"a29ee3a36b99ab49e82ffd32b4ce02bb70b2cc9d937a78a1470936b6b25e404f","target":"rust"},{"module":"store_pack","state":"7e796962abe45e34e25b2e86ab02713a1617bbfa29bd99bf3871b1b2f7716872","target":"rust"},{"module":"usage_proxy","state":"26fc8fe9c776a8880ccf6825e3f8d4e2d0ea24664abe42d94fb9d9c201361dae","target":"rust"}]}
+napl-store tree v1 132
+{"entries":[{"hash":"2e60a9250cedbf338ee9e9de00daba355ea77003b3f0f43328d2236b0a862f4c","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store blob v1 1997
+use crate::hit::Hit;
+use crate::scan::{scan, RULES_VERSION};
+
+pub type Server = fn(&str) -> Option<Vec<Hit>>;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Report {
+    pub items: usize,
+    pub differing: Vec<usize>,
+}
+
+pub fn check(texts: &[String], server: Server) -> Report {
+    let differing = texts
+        .iter()
+        .enumerate()
+        .filter(|(_, text)| server(text).is_none_or(|hits| hits != scan(text)))
+        .map(|(index, _)| index)
+        .collect();
+    Report {
+        items: texts.len(),
+        differing,
+    }
+}
+
+pub fn summary(report: &Report) -> String {
+    format!(
+        "parity items={} differing={} rules_version={RULES_VERSION}",
+        report.items,
+        report.differing.len()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::server_hits;
+
+    fn texts() -> Vec<String> {
+        vec![
+            "plain prose".to_string(),
+            "mail bob.smith@site.org and call (415) 555-0132".to_string(),
+            "tab\tand \"quotes\" and \\ and \u{e9}".to_string(),
+        ]
+    }
+
+    fn silent_server(_text: &str) -> Option<Vec<Hit>> {
+        Some(Vec::new())
+    }
+
+    fn failing_server(_text: &str) -> Option<Vec<Hit>> {
+        None
+    }
+
+    #[test]
+    fn the_real_server_agrees_with_the_client_on_every_text() {
+        let report = check(&texts(), server_hits);
+        assert_eq!(
+            report,
+            Report {
+                items: 3,
+                differing: Vec::new()
+            }
+        );
+        assert_eq!(
+            summary(&report),
+            "parity items=3 differing=0 rules_version=1"
+        );
+    }
+
+    #[test]
+    fn a_server_that_misses_a_hit_is_counted_as_differing() {
+        let report = check(&texts(), silent_server);
+        assert_eq!(report.differing, vec![1]);
+    }
+
+    #[test]
+    fn a_server_that_fails_is_counted_as_differing_for_every_text() {
+        let report = check(&texts(), failing_server);
+        assert_eq!(report.differing, vec![0, 1, 2]);
+    }
+}
+napl-store blob v1 6754
+use crate::check::{placeholder_like, token_checksum_ok};
+use crate::engine::{spec, Edge, Spec};
+use crate::hit::Tier;
+
+const GITHUB_ENTROPY: usize = 30;
+
+fn github_checksum_holds(text: &str, start: usize, end: usize) -> bool {
+    token_checksum_ok(&text[start + 4..end], GITHUB_ENTROPY)
+}
+
+fn github_checksum_fails(text: &str, start: usize, end: usize) -> bool {
+    !github_checksum_holds(text, start, end)
+}
+
+fn url_password_is_real(text: &str, start: usize, end: usize) -> bool {
+    let url = &text[start..end];
+    let userinfo = url
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split_once('@'))
+        .map(|(userinfo, _)| userinfo);
+    userinfo
+        .and_then(|userinfo| userinfo.split_once(':'))
+        .is_some_and(|(_, password)| !placeholder_like(password))
+}
+
+pub const SPECS: &[Spec] = &[
+    spec(
+        "aws-access-key-id",
+        Tier::High,
+        "(?:AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AIPA|ANPA|ANVA|AROA|APKA)[0-9A-Z]{16}",
+        Edge::Word,
+        Edge::Word,
+    ),
+    spec(
+        "aws-secret-access-key",
+        Tier::High,
+        r#"(?i)aws_?secret_?(?:access_?)?key[ \t]*[:=][ \t]*["']?[A-Za-z0-9/+]{40}"#,
+        Edge::Word,
+        Edge::Open,
+    ),
+    spec(
+        "gcp-api-key",
+        Tier::High,
+        "AIza[0-9A-Za-z_-]{35}",
+        Edge::Word,
+        Edge::Url,
+    ),
+    spec(
+        "azure-storage-connection-string",
+        Tier::High,
+        "DefaultEndpointsProtocol=https?;AccountName=[a-z0-9]{3,24};AccountKey=[A-Za-z0-9+/]{86}==(?:;EndpointSuffix=[A-Za-z0-9.-]+)?",
+        Edge::Word,
+        Edge::Open,
+    ),
+    spec(
+        "digitalocean-token",
+        Tier::High,
+        "do[opr]_v1_[a-f0-9]{64}",
+        Edge::Word,
+        Edge::Word,
+    ),
+    Spec {
+        accept: github_checksum_holds,
+        ..spec(
+            "github-token",
+            Tier::High,
+            "gh[pousr]_[A-Za-z0-9]{36}",
+            Edge::Word,
+            Edge::Word,
+        )
+    },
+    Spec {
+        accept: github_checksum_fails,
+        ..spec(
+            "github-token-unchecked",
+            Tier::Medium,
+            "gh[pousr]_[A-Za-z0-9]{36}",
+            Edge::Word,
+            Edge::Word,
+        )
+    },
+    spec(
+        "github-fine-grained-pat",
+        Tier::High,
+        "github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}",
+        Edge::Word,
+        Edge::Word,
+    ),
+    spec(
+        "gitlab-pat",
+        Tier::High,
+        "glpat-[A-Za-z0-9_-]{20,}",
+        Edge::Word,
+        Edge::Open,
+    ),
+    Spec {
+        accept: github_checksum_holds,
+        ..spec(
+            "npm-access-token",
+            Tier::High,
+            "npm_[A-Za-z0-9]{36}",
+            Edge::Word,
+            Edge::Word,
+        )
+    },
+    Spec {
+        accept: github_checksum_fails,
+        ..spec(
+            "npm-access-token-unchecked",
+            Tier::Medium,
+            "npm_[A-Za-z0-9]{36}",
+            Edge::Word,
+            Edge::Word,
+        )
+    },
+    spec(
+        "slack-token",
+        Tier::High,
+        "xox[abeoprs]-[0-9]{9,13}(?:-[0-9]{9,13}){1,2}-[A-Za-z0-9]{24,48}",
+        Edge::Word,
+        Edge::Url,
+    ),
+    spec(
+        "slack-webhook-url",
+        Tier::High,
+        r"https://hooks\.slack\.com/services/T[A-Z0-9]{8,12}/B[A-Z0-9]{8,12}/[A-Za-z0-9]{24}",
+        Edge::Word,
+        Edge::Word,
+    ),
+    spec(
+        "discord-bot-token",
+        Tier::High,
+        r"[MNO][A-Za-z0-9_-]{23,25}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,38}",
+        Edge::Url,
+        Edge::Url,
+    ),
+    spec(
+        "telegram-bot-token",
+        Tier::High,
+        "[0-9]{8,10}:AA[A-Za-z0-9_-]{33}",
+        Edge::Open,
+        Edge::Url,
+    ),
+    spec(
+        "stripe-live-key",
+        Tier::High,
+        "[rs]k_live_[A-Za-z0-9]{24,}",
+        Edge::Word,
+        Edge::Open,
+    ),
+    spec(
+        "stripe-webhook-secret",
+        Tier::High,
+        "whsec_[A-Za-z0-9]{32,}",
+        Edge::Word,
+        Edge::Open,
+    ),
+    spec(
+        "square-access-token",
+        Tier::High,
+        "sq0(?:atp-[A-Za-z0-9_-]{22}|csp-[A-Za-z0-9_-]{43})",
+        Edge::Word,
+        Edge::Url,
+    ),
+    spec(
+        "jwt",
+        Tier::High,
+        r"(?i:authorization:[ \t]*bearer[ \t]+)?eyJ[A-Za-z0-9_-]{16,}\.eyJ[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}",
+        Edge::Word,
+        Edge::Url,
+    ),
+    spec(
+        "private-key-block",
+        Tier::High,
+        r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----",
+        Edge::Open,
+        Edge::Open,
+    ),
+    spec(
+        "private-key-header",
+        Tier::High,
+        "-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----",
+        Edge::Open,
+        Edge::Open,
+    ),
+    Spec {
+        accept: url_password_is_real,
+        ..spec(
+            "database-url",
+            Tier::High,
+            r#"(?i)(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^\s:@/'"<>]+:[^\s@/'"<>]+@[^\s/?#'"<>]+(?:/[^\s?#'"<>)]*)?(?:\?[^\s'"<>)]*)?"#,
+            Edge::Word,
+            Edge::Open,
+        )
+    },
+    spec(
+        "anthropic-api-key",
+        Tier::High,
+        "sk-ant-(?:api|admin)[0-9]{2}-[A-Za-z0-9_-]{80,}",
+        Edge::Word,
+        Edge::Open,
+    ),
+    spec(
+        "openai-api-key",
+        Tier::High,
+        "sk-(?:(?:proj|svcacct|admin)-)?[A-Za-z0-9_-]{16,}T3BlbkFJ[A-Za-z0-9_-]{16,}",
+        Edge::Word,
+        Edge::Open,
+    ),
+    spec(
+        "huggingface-token",
+        Tier::High,
+        "hf_[A-Za-z0-9]{34}",
+        Edge::Word,
+        Edge::Word,
+    ),
+    spec(
+        "groq-api-key",
+        Tier::High,
+        "gsk_[A-Za-z0-9]{52}",
+        Edge::Word,
+        Edge::Word,
+    ),
+    spec(
+        "openrouter-api-key",
+        Tier::High,
+        "sk-or-v1-[a-f0-9]{64}",
+        Edge::Word,
+        Edge::Word,
+    ),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_templated_or_example_password_in_a_database_url_is_not_a_secret() {
+        for url in [
+            "postgres://${USER}:${PASSWORD}@host/db",
+            "postgres://app:password@localhost/db",
+            "mysql://root:$DB_PASS@db.internal/app",
+        ] {
+            assert!(!url_password_is_real(url, 0, url.len()), "{url}");
+        }
+        let real = "postgres://app:Zq81xLmPt0Vr5Ws@db.internal/app";
+        assert!(url_password_is_real(real, 0, real.len()));
+    }
+
+    #[test]
+    fn every_rule_name_is_unique_and_every_pattern_compiles() {
+        let mut names: Vec<&str> = SPECS.iter().map(|spec| spec.rule).collect();
+        names.sort_unstable();
+        let before = names.len();
+        names.dedup();
+        assert_eq!(names.len(), before);
+        assert_eq!(crate::engine::compile(SPECS).len(), SPECS.len());
+    }
+}
+napl-store tree v1 137
+{"entries":[{"hash":"80ce25bcff471d9f71d8a7ce3a43a747edf5b46ccc0b3174acbb04cf2454ef9e","kind":"dir","mode":16384,"name":"napl-redact"}]}
+napl-store blob v1 20276
+# napl_redact: the C-11 rule set and the server rescan
+
+This module is the redaction engine. It is a library, `napl_redact`, and one small binary, `napl-redact`, in the crate `crates/napl-redact`. The crate always builds: it has no cargo features, and it depends only on `regex` and `serde_json`. The scoring rig `napl-bench redaction` runs the binary as its rules command. Nothing here reads the clock or the environment or the network, starts a process, or uses randomness: the same text and config always give the same hits. The only file the library reads is the project config, in `load_config`. The binary reads standard input and writes standard output and nothing else. `src/lib.rs` is the sorted list of `pub mod` lines for the files below, followed by the re-export of the library API: `RedactConfig`, `load_config`, `redact`, `scan`, `Redaction` and `RuleHit`. The crate has no code comments.
+
+The rules are data plus a few checks. A hit is a half-open byte range of the scanned text, `start..end`, in UTF-8 bytes, with a tier and a rule name. A text with no hit is clean. Three tiers carry the meaning of C-11: `high` is a high-confidence secret, which blocks a push; `medium` is a key-name or entropy heuristic, which is redacted with a marker; `pii` is personal data, which is redacted.
+
+## hit
+
+Defines `Tier` with the variants `High`, `Medium` and `Pii`, ordered in that sequence, and `Tier::label`, which returns `high`, `medium` or `pii`. Defines `Hit` with `start`, `end`, `tier` and `rule`, ordered by those fields in that order, and `settle`, which turns the raw hits of all rules into the reported list.
+
+`settle` sorts the hits, removes duplicates, and removes every hit that another hit dominates. A hit dominates another when its range contains the other's range, its tier is the same or higher (`High` over `Medium` over `Pii`), and either the ranges differ or, on an equal range, it ranks first. Rank on an equal range is the tier, then a labelled rule before the fallback rule `high-entropy-string`, then the rule name in byte order. `settle` is one sweep over the hits ordered by start, so its time grows with the number of hits times the logarithm of that number, not with its square. So a personal-data hit inside a database URL is dropped, a high hit inside a medium hit stays, and two hits that overlap without nesting both stay. `blocks` is true when any hit is `High`.
+
+## check
+
+Pure functions over strings. `luhn_valid` is true for a digit string of at least two digits whose Luhn sum is a multiple of ten. `iban_valid` takes a compact upper-case IBAN, moves the first four characters to the end, reads each letter as its two-digit value from 10 to 35, and is true when the number modulo 97 is 1. `IBAN_LENGTHS` lists the country code and total length of 35 supported countries. `crc32` is the standard reflected CRC-32 with polynomial 0xEDB88320; its check value for `123456789` is 0xCBF43926. `base62_padded` writes a number in base 62 over the alphabet digits, upper case, lower case, left-padded with `0` to a width. `token_checksum_ok` splits a token body into its entropy and its checksum at a given entropy length and is true when the checksum equals the base 62 form of the CRC-32 of the entropy, padded to the checksum's length; this is the layout of GitHub and npm tokens, 30 characters of entropy and 6 of checksum. `shannon_entropy` is the Shannon entropy of the bytes in bits per byte, 0 for an empty string. `placeholder_like` is true for an empty value, a value that starts with one of `$ < { % ( [ *`, a value of one repeated character, a value that equals (ignoring case) one of `null undefined none nil true false password passwd secret token string`, or a value that contains (ignoring case) `changeme placeholder redacted example dummy xxxxxx ...... yourpassword your_password your-password`. `ascending_run` is true when a string holds a run of consecutive ascending byte values of at least a given length, which is how an alphabet constant such as `ABCDEFGH` shows itself.
+
+## engine
+
+The shared matcher. A `Spec` names a rule, its tier, a regular expression, optionally the capture groups whose first participating group gives the reported range (otherwise the whole match), an `Edge` for each side, and an accept function that receives the whole text and the candidate range. `Edge::Open` accepts any neighbour. `Edge::Word` rejects a neighbouring character that is an ASCII letter, digit or underscore. `Edge::Url` also rejects a hyphen. The edge is checked on the character just outside the reported range, and a missing neighbour, at the start or end of the text, is accepted. `compile` builds every pattern once and panics with the rule name when a pattern does not compile. `find` returns the hits of one compiled pattern: every match that passes both edges and the accept function. The regular expressions use the `regex` crate, whose search time is linear in the text, so no input can make a scan blow up.
+
+## secrets
+
+The `high` rules, one table, matched on every text. Each reports the whole secret, including a fixed label that is part of it. Rule names and shapes:
+
+- `aws-access-key-id`: one of the access-key prefixes (`AKIA`, `ASIA`, `ABIA`, `ACCA`, `AGPA`, `AIDA`, `AIPA`, `ANPA`, `ANVA`, `AROA`, `APKA`) and 16 upper-case letters or digits.
+- `aws-secret-access-key`: the label `aws_secret_access_key` or `aws_secret_key` (any case, the underscores optional), a colon or equals sign with optional spaces and an optional quote, then 40 base64 characters. The range runs from the label to the last of the 40.
+- `gcp-api-key`: `AIza` and 35 letters, digits, underscores or hyphens.
+- `azure-storage-connection-string`: `DefaultEndpointsProtocol=`, `http` or `https`, the account name, the account key of 86 base64 characters and `==`, and the optional `;EndpointSuffix=` part.
+- `digitalocean-token`: `dop_v1_`, `doo_v1_` or `dor_v1_` and 64 lower-case hex digits.
+- `github-token`: `ghp_`, `gho_`, `ghu_`, `ghs_` or `ghr_` and 36 letters or digits whose last 6 are the checksum of the first 30. `github-token-unchecked` is the same shape with a failing checksum and is `medium`.
+- `github-fine-grained-pat`: `github_pat_`, 22 letters or digits, an underscore, 59 letters or digits.
+- `gitlab-pat`: `glpat-` and at least 20 letters, digits, underscores or hyphens.
+- `npm-access-token`: `npm_` and 36 letters or digits with the same checksum rule; `npm-access-token-unchecked` is `medium`.
+- `slack-token`: `xox` and one of `a b e o p r s`, a hyphen, a run of 9 to 13 digits, one or two further hyphen-led digit runs of 9 to 13, a hyphen and 24 to 48 letters or digits.
+- `slack-webhook-url`: `https://hooks.slack.com/services/T`, 8 to 12 upper-case letters or digits, `/B`, 8 to 12 upper-case letters or digits, `/` and 24 letters or digits.
+- `discord-bot-token`: `M`, `N` or `O`, 23 to 25 URL-safe characters, a dot, 6 URL-safe characters, a dot, 27 to 38 URL-safe characters.
+- `telegram-bot-token`: 8 to 10 digits, a colon, `AA` and 33 URL-safe characters. The left edge is open so `bot123456:AA...` in a URL is found.
+- `stripe-live-key`: `sk_live_` or `rk_live_` and at least 24 letters or digits. `stripe-webhook-secret`: `whsec_` and at least 32.
+- `square-access-token`: `sq0atp-` and 22 URL-safe characters, or `sq0csp-` and 43.
+- `jwt`: optionally the words `Authorization:` and `Bearer` (any case, spaces and tabs between), then three dot-separated URL-safe runs of at least 16 characters, the first two starting `eyJ`. When the prefix is present it is part of the one hit.
+- `private-key-block`: a `-----BEGIN` line naming any words then `PRIVATE KEY` or `PRIVATE KEY BLOCK`, everything up to the nearest matching `-----END` line. `private-key-header`: the begin line alone, so a truncated paste is still blocked.
+- `database-url`: scheme `postgres`, `postgresql`, `mysql`, `mariadb`, `mongodb`, `mongodb+srv`, `redis`, `rediss`, `amqp` or `amqps` (any case), `://`, a user, a colon, a password, an `@`, the host with its port, then an optional path and an optional query. The user may not contain whitespace, quotes, angle brackets, `:`, `/` or `@`; the password may not contain whitespace, quotes, angle brackets, `/` or `@`. The path and query stop before whitespace, quotes, angle brackets and a closing parenthesis. The URL is refused when its password is `placeholder_like`.
+- `anthropic-api-key`: `sk-ant-api` or `sk-ant-admin`, two digits, a hyphen and at least 80 URL-safe characters.
+- `openai-api-key`: `sk-`, optionally `proj-`, `svcacct-` or `admin-`, at least 16 URL-safe characters, `T3BlbkFJ`, at least 16 URL-safe characters.
+- `huggingface-token`: `hf_` and 34 letters or digits. `groq-api-key`: `gsk_` and 52. `openrouter-api-key`: `sk-or-v1-` and 64 lower-case hex digits.
+
+A secret inside a longer word is not a hit. The left edge is `Edge::Word` for every rule except `discord-bot-token` (`Edge::Url`) and the telegram and private key rules (`Edge::Open`). The right edge is `Edge::Word` or `Edge::Url` where the secret has a fixed length and `Edge::Open` where it ends in an open-ended run, so a letter before a key, or one more letter after a fixed-length key, reports nothing, while a key in parentheses is found.
+
+## heuristics
+
+The `medium` rules. `credential-assignment` finds a key whose name holds a credential word (`password`, `passwd`, `pwd`, `passphrase`, `secret`, `token`, `api_key` with an optional underscore or hyphen, `private_key`, `signing_key`, `access_key`, `auth_key`, `credential`; any case, anywhere in the name, but followed by the end of the name or by a separator, so `tokenizer` is not a key), an optional closing quote, optional spaces and tabs, a colon or equals sign, optional spaces and tabs, and a value that is double-quoted, single-quoted, or an unquoted run without whitespace, quotes, backticks, commas or semicolons. The hit is the value without its quotes. The value must be at least 8 bytes, must not contain any of `( ) [ ] { } < >` (so a call, an index or a template is code, not a secret) and must not be `placeholder_like`. Keys and values do not span a line.
+
+`high-entropy-string` is the fallback rule: a run of at least 32 letters, digits, `+`, `/`, `_` and `-` with up to two trailing `=`, reported without the `=`. It is a hit only when the run holds an upper-case letter, a lower-case letter and a digit, has Shannon entropy of at least 4.2 bits per byte, holds at most two slashes, holds no ascending run of 8 characters, does not start right after `base64,` and does not itself start with `sha256-`, `sha384-` or `sha512-`. So a hex digest, a UUID, a data URI, a subresource integrity hash, an alphabet constant and a long path are not hits.
+
+## personal
+
+The `pii` rules. `email`: a local part of letters, digits and `._%+-`, an `@`, and a host with a top level of two or more letters; the local part `git` is not an email, so `git@github.com` is not a hit. `phone-international`: `+`, a digit run, then up to five further digit groups each optionally parenthesised and optionally preceded by a space, dot or hyphen, with the whole match holding 8 to 15 digits. `phone-us`: `(ddd) ddd-dddd` with the separator after the parenthesis optional, or `ddd-ddd-dddd`, with `Edge::Url` on both sides. `payment-card`: 13 to 19 digits, written plain, in four groups of four with a trailing group of up to three, or as four, six and five digits for 15-digit cards, with space or hyphen separators; the digits must pass `luhn_valid` and start like a known network (13 digits starting `4`; 14 digits starting `30`, `36` or `38`; 15 digits starting `34` or `37`; 16 digits starting `4`, `51` to `55`, `2221` to `2720`, `6011`, `65` or `35`; 17 to 19 digits starting `4`, `6011`, `65` or `35`). A digit string that fails the Luhn sum, such as an order number, is not a card. `home-path`: `/home/` or `/Users/` and a user name of letters, digits and `._-`, or a drive letter, `:\Users\` and a user name; the hit is the path up to and including the user name. `username-field`: the key `username`, `user_name`, `login`, `userid`, `user_id` or `account_name` (any case, the key not part of a longer name), an optional closing quote, a colon or equals sign, and a value of 3 to 64 characters that is not a placeholder name (`true false null none nil string str user username example required optional changeme undefined unknown`) and holds no whitespace; the hit is the value without its quotes.
+
+`iban_hits` finds an IBAN by scanning for two upper-case letters and two digits that do not follow a letter, digit or underscore, looking the country up in `IBAN_LENGTHS`, and reading that many upper-case letters and digits, with single spaces required after every fourth character when the fifth character is a space. The next character must not be a letter or a digit, and the compact number must pass `iban_valid`. The hit is `iban`.
+
+## scan
+
+`RULES_VERSION` is 1; a change to any rule changes it, and the version is recorded wherever hits are used so a rule change can be audited. `scan` runs every compiled pattern of `secrets`, `heuristics` and `personal` over the text, adds `iban_hits`, and returns `settle` of all of them. The patterns are compiled once per process. `rule_names` lists every rule name, which must be unique.
+
+## config
+
+`RedactConfig` holds `deny`, a list of strings, and `home` and `user`, both optional. Its default is empty. `load_config(workspace)` reads `.napl/redact.json` under the workspace. A missing file gives the default. The file is a JSON object with exactly the fields `v`, which must be 1, and `deny`, an array of strings, each not blank and at most 1024 bytes. Anything else, an unreadable file, another field, a missing field or a wrong type, is an error that names the file and the reason. `load_config` never sets `home` or `user`: the caller sets them, and the library reads no environment.
+
+## library
+
+The API of C-11 for the rest of napl. `redact(text, config)` returns a `Redaction`: the clean text and the hits. `scan(text, config)` returns the same hits alone. A `RuleHit` is a rule name, a class and the half-open byte range `start..end` in the input. Hits are sorted and do not overlap, and each is replaced in the clean text by `[redacted:<class>]`. Neither function panics on any string.
+
+The classes are `secret` (every `high` rule except the private key rules), `private-key`, `credential` (every `medium` rule except `high-entropy-string`), `high-entropy`, `email`, `phone`, `card`, `iban`, `home-path`, `username` and `deny`. So a hit whose class is `secret` or `private-key` is a high-confidence secret.
+
+The hits are those of `scan::scan` plus three from the config. A `deny` entry matches as a whole token, ignoring case: when the entry starts or ends with a letter, digit or underscore, the character beside it must not be one. The rule is `deny-list`. `user`, when at least 2 bytes long, matches the same way, with the rule `local-user` and the class `username`. `home`, without trailing separators and at least 2 bytes long, matches exactly and only when the path does not continue into a longer name; the rule is `home-directory` and the class `home-path`.
+
+Hits that overlap merge into one range. It takes the rule and class of the strongest: `high` first, then the deny list, then `medium`, then `pii`; on a tie a labelled rule before `high-entropy-string`, then the longer range, then the rule name.
+
+Redaction is idempotent: redacting the clean text again changes nothing and reports no hit. A marker with one of the classes above is never redacted, and a find that only partly covers a marker is cut to the parts outside it that hold a letter or a digit. Replacing one secret can expose another that touched it, so `redact` scans its own output again, mapping every find back to input offsets, until no new range appears.
+
+## wire
+
+The line protocol of the rig and of the server. A request is one JSON object per line, `{"id": <non-negative integer>, "text": <string>}`, with an optional `rules_version` integer. `client_request` writes one with the current `RULES_VERSION` and no newline. `parse_request` refuses anything else, naming the reason. `response_line` writes `{"id": <id>, "hits": [{"tier", "rule", "start", "end"}]}` with the tier label and UTF-8 byte offsets.
+
+`rescan_line` is the server side: it parses a request, refuses with a reason beginning `rules-version-mismatch` when the request carries a `rules_version` other than its own, and otherwise scans the decoded text and returns the id, the hits and `blocked`, true when any hit is `High`. A request with no `rules_version` is served. `server_hits` sends a text through `client_request` and `rescan_line`, so the server's answer is what a server holding only the wire form of the text would compute; it is `None` when the server refuses.
+
+## parity
+
+`check` takes the texts and a server function, scans each text as the client does, asks the server function for its hits, and reports the number of texts and the indexes where the two hit lists differ or the server function failed. `summary` renders `parity items=<n> differing=<k> rules_version=<v>`.
+
+## main
+
+The binary `napl-redact`. Exit code 2 is a usage or input error: it prints the reason, then the usage lines, to standard error.
+
+- `napl-redact rules` reads requests, one per non-blank line of standard input, and writes one response line per request, in order, to standard output, using the client scan. `napl-redact rules --server` answers through `rescan_line` instead. A line that does not parse stops the run with exit code 2 and the message `input line <n>: <reason>`. This is the command passed to `napl-bench redaction --rules`.
+- `napl-redact parity` reads lines of JSON, each with a `text` string (the id and any other keys are ignored, so the output of `napl-bench redaction --emit` is a valid input), runs `check` with `server_hits`, prints the summary line and a line `blocked_items=<n>` with the number of texts that hold a high hit, and prints each differing index to standard error. Exit code 0 when there is at least one item and none differs, 1 when any differs, 3 when there are no items, 2 on an unreadable line.
+- `napl-redact version` prints `RULES_VERSION`.
+- Anything else is exit code 2.
+
+## Tests
+
+::: test
+name: a high-confidence secret in a sentence is found and its whole range is covered
+given: { text: "Keep the module small. Use <a GitHub token with a valid checksum> for the staging environment." }
+expect: { hits: [{ tier: high, rule: github-token, covers_the_token: true }] }
+:::
+
+::: test
+name: a token whose checksum fails is a medium hit and not a block
+given: { text: "<a GitHub-shaped token with one changed character>" }
+expect: { hits: [{ tier: medium, rule: github-token-unchecked }] }
+:::
+
+::: test
+name: text that only looks like a secret reports nothing
+given: { text: "commit <40 hex digits>, sha256:<64 hex digits>, a data URI, a long URL, order <16 digits failing Luhn>, let token = c.len_utf16();" }
+expect: { hits: [] }
+:::
+
+::: test
+name: the server rescan of the wire form gives the same hits as the client scan
+given: { texts: ["plain prose", "mail bob.smith@site.org and call (415) 555-0132", "tab, quote, backslash and an accented letter"] }
+expect: { parity: "parity items=3 differing=0 rules_version=1" }
+:::
+
+::: test
+name: a request from another rules version is refused by the server
+given: { line: "{\"id\": 1, \"rules_version\": 999, \"text\": \"x\"}" }
+expect: { error_starts_with: rules-version-mismatch }
+:::
+
+::: test
+name: a rationale with a secret and personal data comes back clean and stays clean
+given: { text: "a sentence holding an API key, an email address and /home/<user>/x" }
+expect: { classes: [secret, email, home-path], second_pass_changes: nothing }
+:::
+
+::: test
+name: "the deny list, home and user of the config are scrubbed as whole tokens"
+given: { config: { deny: [acme], home: "/srv/people/jodoe", user: jodoe }, text: "/srv/people/jodoe/x, JoDoe, acme-corp, acmeville" }
+expect: { classes: [home-path, username, deny], untouched: [acmeville] }
+:::
+
+::: test
+name: a redaction config with an unknown field or a bad shape is refused
+given: { file: ".napl/redact.json", body: "{\"v\":1,\"deny\":[],\"allow\":[]}" }
+expect: { load: error }
+:::
+napl-store blob v1 4302
+use crate::hit::{Hit, Tier};
+use regex::Regex;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Open,
+    Word,
+    Url,
+}
+
+pub type Accept = fn(&str, usize, usize) -> bool;
+
+#[derive(Clone, Copy)]
+pub struct Spec {
+    pub rule: &'static str,
+    pub tier: Tier,
+    pub pattern: &'static str,
+    pub groups: &'static [usize],
+    pub left: Edge,
+    pub right: Edge,
+    pub accept: Accept,
+}
+
+pub struct Pattern {
+    spec: Spec,
+    regex: Regex,
+}
+
+pub fn always(_text: &str, _start: usize, _end: usize) -> bool {
+    true
+}
+
+pub const fn spec(
+    rule: &'static str,
+    tier: Tier,
+    pattern: &'static str,
+    left: Edge,
+    right: Edge,
+) -> Spec {
+    Spec {
+        rule,
+        tier,
+        pattern,
+        groups: &[],
+        left,
+        right,
+        accept: always,
+    }
+}
+
+pub fn compile(specs: &[Spec]) -> Vec<Pattern> {
+    specs
+        .iter()
+        .map(|spec| Pattern {
+            spec: *spec,
+            regex: Regex::new(spec.pattern)
+                .unwrap_or_else(|error| panic!("rule {} does not compile: {error}", spec.rule)),
+        })
+        .collect()
+}
+
+fn edge_ok(edge: Edge, neighbour: Option<char>) -> bool {
+    let Some(ch) = neighbour else {
+        return true;
+    };
+    match edge {
+        Edge::Open => true,
+        Edge::Word => !(ch.is_ascii_alphanumeric() || ch == '_'),
+        Edge::Url => !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'),
+    }
+}
+
+pub fn find(pattern: &Pattern, text: &str) -> Vec<Hit> {
+    let spec = &pattern.spec;
+    pattern
+        .regex
+        .captures_iter(text)
+        .filter_map(|captures| {
+            let span = spec
+                .groups
+                .iter()
+                .find_map(|group| captures.get(*group))
+                .or_else(|| captures.get(0))?;
+            let (start, end) = (span.start(), span.end());
+            let fits = edge_ok(spec.left, text[..start].chars().next_back())
+                && edge_ok(spec.right, text[end..].chars().next())
+                && (spec.accept)(text, start, end);
+            fits.then_some(Hit {
+                start,
+                end,
+                tier: spec.tier,
+                rule: spec.rule,
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn never(_text: &str, _start: usize, _end: usize) -> bool {
+        false
+    }
+
+    #[test]
+    fn a_word_edge_rejects_a_match_inside_a_longer_word() {
+        let patterns = compile(&[spec("t", Tier::High, "ab[0-9]{2}", Edge::Word, Edge::Word)]);
+        assert_eq!(find(&patterns[0], "see ab12 now").len(), 1);
+        assert!(find(&patterns[0], "xab12").is_empty());
+        assert!(find(&patterns[0], "ab123").is_empty());
+        assert_eq!(find(&patterns[0], "(ab12)").len(), 1);
+    }
+
+    #[test]
+    fn a_url_edge_also_rejects_a_hyphen_neighbour() {
+        let patterns = compile(&[spec("t", Tier::High, "ab[0-9]{2}", Edge::Url, Edge::Url)]);
+        assert!(find(&patterns[0], "-ab12").is_empty());
+        assert!(find(&patterns[0], "ab12-").is_empty());
+        assert_eq!(find(&patterns[0], "ab12.").len(), 1);
+    }
+
+    #[test]
+    fn a_capture_group_narrows_the_span_and_the_first_participating_group_wins() {
+        let narrowed = Spec {
+            groups: &[1, 2],
+            ..spec(
+                "t",
+                Tier::Medium,
+                r#"key=(?:"([a-z]+)"|([0-9]+))"#,
+                Edge::Open,
+                Edge::Open,
+            )
+        };
+        let patterns = compile(&[narrowed]);
+        let quoted = find(&patterns[0], r#"key="abc""#);
+        assert_eq!((quoted[0].start, quoted[0].end), (5, 8));
+        let bare = find(&patterns[0], "key=1234");
+        assert_eq!((bare[0].start, bare[0].end), (4, 8));
+    }
+
+    #[test]
+    fn an_accept_function_can_refuse_a_match() {
+        let refused = Spec {
+            accept: never,
+            ..spec("t", Tier::High, "ab", Edge::Open, Edge::Open)
+        };
+        assert!(find(&compile(&[refused])[0], "ab").is_empty());
+    }
+
+    #[test]
+    fn offsets_are_utf8_byte_offsets() {
+        let patterns = compile(&[spec("t", Tier::High, "ab[0-9]{2}", Edge::Word, Edge::Word)]);
+        let hits = find(&patterns[0], "\u{e9}\u{e9} ab12");
+        assert_eq!((hits[0].start, hits[0].end), (5, 9));
+    }
+}
+napl-store tree v1 129
+{"entries":[{"hash":"befcb2c05ae44657ccf8e0bbb506278ed786314576ee6f3092408cf6d3692e9a","kind":"dir","mode":16384,"name":"src"}]}
+napl-store receipt v1 2142
+{"baseStateKey":"948491cdb13db3fcecb8eea3ab2a4535348351c347e816e308aa493ded3da13e","baseStoreSnapshot":"1f2f817ff2af4082f931ba9bdbdc99f85f9ff26e0f0f97b78a8e9e4998b6a4b1","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"1fd60992c9103fb9d33cc857b83d98ff63dfcf2268bc470074eb4bb3bef4f8d0","contractVersion":5,"inputKey":"8eaf0d28dbe6548744df33653d9db0beab8bee66ee50df6baca54e2c89f22ef8","module":"napl_redact","outputManifest":[{"hash":"c2fe257f8cb6417c1d264877ac6605e628b5b866db3effdf7d2dc5e9a0689085","path":"crates/napl-redact/src/check.rs"},{"hash":"1d39cadd94e0acdd15158b8044b40c48969630ea0d51c4356f2186b6ba55ddc6","path":"crates/napl-redact/src/config.rs"},{"hash":"6cea09df5ed5fce2c26b69c143cc17e79add996c49da472af751b3b4787b5280","path":"crates/napl-redact/src/engine.rs"},{"hash":"1c7c02d1b3ecda380966e039c01ec9a1d3f939ef52d11eebda509f89caf3f8d9","path":"crates/napl-redact/src/heuristics.rs"},{"hash":"b2e61aa8da9b8f876c6c3ae3ebfa17393fcf911b77f14ae0513cbf96dc07153c","path":"crates/napl-redact/src/hit.rs"},{"hash":"e0eab78a101982fa543ad9b2ae1f854bac689a13d618fbe2813e49cd982fcbe5","path":"crates/napl-redact/src/library.rs"},{"hash":"b4e1bfd06c730f6f7595d0f32cbd4f3791b8f04bf18ed0e0f370478f273d5dad","path":"crates/napl-redact/src/main.rs"},{"hash":"2176d44d3688fb795640bcd7ebc6bf25b341ec441a5bca865699b217eca2e262","path":"crates/napl-redact/src/parity.rs"},{"hash":"c0fdf218f74583f460da60e67f55040a339a001a7e2f8a2715fd85c563d93645","path":"crates/napl-redact/src/personal.rs"},{"hash":"0fcd0023a5e6b03dbad4ecf51ead6e5367098ba9e328e4103d64f2d242924a1d","path":"crates/napl-redact/src/scan.rs"},{"hash":"2b768d99f89c3e9cc141dd42141478147c924cb0f5d9160010d28e84acfe708e","path":"crates/napl-redact/src/secrets.rs"},{"hash":"b000fa478b6a2ef522caebacd253379ac19975465babf700fdec375ba1a75b87","path":"crates/napl-redact/src/wire.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"e13cfbd753aff2c5a5823236f1c696094d91d9bed255c55c2e2ecaddbe14fe61","target":"rust"}
+napl-store blob v1 4223
+use crate::hit::{blocks, Hit};
+use crate::scan::{scan, RULES_VERSION};
+use serde_json::{json, Value};
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Request {
+    pub id: u64,
+    pub text: String,
+    pub rules_version: Option<u64>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Rescan {
+    pub id: u64,
+    pub hits: Vec<Hit>,
+    pub blocked: bool,
+}
+
+pub fn client_request(id: u64, text: &str) -> String {
+    json!({"id": id, "rules_version": RULES_VERSION, "text": text}).to_string()
+}
+
+pub fn parse_request(line: &str) -> Result<Request, String> {
+    let value: Value =
+        serde_json::from_str(line).map_err(|error| format!("request is not JSON: {error}"))?;
+    let id = value
+        .get("id")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| "request.id must be a non-negative integer".to_string())?;
+    let text = value
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "request.text must be a string".to_string())?;
+    let rules_version =
+        match value.get("rules_version") {
+            None | Some(Value::Null) => None,
+            Some(version) => Some(version.as_u64().ok_or_else(|| {
+                "request.rules_version must be a non-negative integer".to_string()
+            })?),
+        };
+    Ok(Request {
+        id,
+        text: text.to_string(),
+        rules_version,
+    })
+}
+
+pub fn response_line(id: u64, hits: &[Hit]) -> String {
+    let rendered: Vec<Value> = hits
+        .iter()
+        .map(|hit| json!({"tier": hit.tier.label(), "rule": hit.rule, "start": hit.start, "end": hit.end}))
+        .collect();
+    json!({"id": id, "hits": rendered}).to_string()
+}
+
+pub fn rescan_line(line: &str) -> Result<Rescan, String> {
+    let request = parse_request(line)?;
+    if let Some(version) = request
+        .rules_version
+        .filter(|version| *version != u64::from(RULES_VERSION))
+    {
+        return Err(format!(
+            "rules-version-mismatch: the request carries {version}, this server runs {RULES_VERSION}"
+        ));
+    }
+    let hits = scan(&request.text);
+    Ok(Rescan {
+        id: request.id,
+        blocked: blocks(&hits),
+        hits,
+    })
+}
+
+pub fn server_hits(text: &str) -> Option<Vec<Hit>> {
+    rescan_line(&client_request(0, text))
+        .ok()
+        .map(|rescan| rescan.hits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_round_trips_with_awkward_text() {
+        let text = "line one\nline \"two\" \\ \u{e9} \u{1f600} \u{7}";
+        let line = client_request(7, text);
+        assert!(!line.contains('\n'));
+        let request = parse_request(&line).unwrap();
+        assert_eq!((request.id, request.text.as_str()), (7, text));
+        assert_eq!(request.rules_version, Some(u64::from(RULES_VERSION)));
+    }
+
+    #[test]
+    fn a_bare_request_without_a_rules_version_is_served() {
+        let rescan = rescan_line(r#"{"id": 3, "text": "mail bob.smith@site.org"}"#).unwrap();
+        assert_eq!(rescan.id, 3);
+        assert_eq!(rescan.hits.len(), 1);
+        assert!(!rescan.blocked);
+    }
+
+    #[test]
+    fn a_request_from_another_rules_version_is_refused() {
+        let line = r#"{"id": 1, "rules_version": 999, "text": "x"}"#;
+        assert!(rescan_line(line)
+            .unwrap_err()
+            .starts_with("rules-version-mismatch"));
+    }
+
+    #[test]
+    fn malformed_requests_are_rejected_with_a_reason() {
+        for bad in [
+            "",
+            "[]",
+            "{}",
+            r#"{"id": "1", "text": "x"}"#,
+            r#"{"id": 1}"#,
+            r#"{"id": -1, "text": "x"}"#,
+            r#"{"id": 1, "text": "x", "rules_version": "1"}"#,
+        ] {
+            assert!(parse_request(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_response_line_carries_the_tier_label_the_rule_and_byte_offsets() {
+        let hits = scan("mail bob.smith@site.org");
+        let value: Value = serde_json::from_str(&response_line(4, &hits)).unwrap();
+        assert_eq!(value["id"], json!(4));
+        assert_eq!(value["hits"][0]["tier"], json!("pii"));
+        assert_eq!(value["hits"][0]["rule"], json!("email"));
+        assert_eq!(value["hits"][0]["start"], json!(5));
+        assert_eq!(value["hits"][0]["end"], json!(23));
+    }
+}
+napl-store blob v1 5163
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Tier {
+    High,
+    Medium,
+    Pii,
+}
+
+impl Tier {
+    pub fn label(self) -> &'static str {
+        match self {
+            Tier::High => "high",
+            Tier::Medium => "medium",
+            Tier::Pii => "pii",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Hit {
+    pub start: usize,
+    pub end: usize,
+    pub tier: Tier,
+    pub rule: &'static str,
+}
+
+const FALLBACK_RULES: &[&str] = &["high-entropy-string"];
+
+fn precedence(hit: &Hit) -> (Tier, bool, &'static str) {
+    (hit.tier, FALLBACK_RULES.contains(&hit.rule), hit.rule)
+}
+
+fn slot(tier: Tier) -> usize {
+    match tier {
+        Tier::High => 0,
+        Tier::Medium => 1,
+        Tier::Pii => 2,
+    }
+}
+
+pub fn settle(mut hits: Vec<Hit>) -> Vec<Hit> {
+    hits.sort_by(|left, right| {
+        left.start
+            .cmp(&right.start)
+            .then(right.end.cmp(&left.end))
+            .then_with(|| precedence(left).cmp(&precedence(right)))
+    });
+    hits.dedup();
+    let mut reach: [Option<usize>; 3] = [None; 3];
+    let mut kept = Vec::new();
+    for hit in hits {
+        let own = slot(hit.tier);
+        let covered = reach[..=own].iter().flatten().any(|end| *end >= hit.end);
+        reach[own] = Some(reach[own].map_or(hit.end, |end| end.max(hit.end)));
+        if !covered {
+            kept.push(hit);
+        }
+    }
+    kept.sort();
+    kept
+}
+
+pub fn blocks(hits: &[Hit]) -> bool {
+    hits.iter().any(|hit| hit.tier == Tier::High)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hit(start: usize, end: usize, tier: Tier, rule: &'static str) -> Hit {
+        Hit {
+            start,
+            end,
+            tier,
+            rule,
+        }
+    }
+
+    fn dominates(winner: &Hit, loser: &Hit) -> bool {
+        let contains = winner.start <= loser.start && loser.end <= winner.end;
+        let same_span = winner.start == loser.start && winner.end == loser.end;
+        contains
+            && winner.tier <= loser.tier
+            && (!same_span || precedence(winner) < precedence(loser))
+    }
+
+    fn quadratic_reference(mut hits: Vec<Hit>) -> Vec<Hit> {
+        hits.sort();
+        hits.dedup();
+        let kept: Vec<bool> = hits
+            .iter()
+            .map(|hit| !hits.iter().any(|other| dominates(other, hit)))
+            .collect();
+        hits.into_iter()
+            .zip(kept)
+            .filter_map(|(hit, keep)| keep.then_some(hit))
+            .collect()
+    }
+
+    #[test]
+    fn the_sweep_agrees_with_the_pairwise_definition_on_many_random_hit_sets() {
+        const RULES: [&str; 4] = ["a", "b", "high-entropy-string", "z"];
+        const TIERS: [Tier; 3] = [Tier::High, Tier::Medium, Tier::Pii];
+        let mut state: u64 = 0x2545_F491_4F6C_DD1D;
+        let mut next = |bound: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state % u64::try_from(bound).unwrap()).unwrap()
+        };
+        for _ in 0..400 {
+            let hits: Vec<Hit> = (0..next(30))
+                .map(|_| {
+                    let start = next(20);
+                    hit(start, start + 1 + next(12), TIERS[next(3)], RULES[next(4)])
+                })
+                .collect();
+            assert_eq!(
+                settle(hits.clone()),
+                quadratic_reference(hits.clone()),
+                "{hits:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_hit_inside_a_stronger_hit_is_dropped() {
+        let settled = settle(vec![
+            hit(4, 9, Tier::Pii, "email"),
+            hit(0, 20, Tier::High, "database-url"),
+            hit(2, 6, Tier::Medium, "credential-assignment"),
+        ]);
+        assert_eq!(settled, vec![hit(0, 20, Tier::High, "database-url")]);
+    }
+
+    #[test]
+    fn a_stronger_hit_inside_a_weaker_one_stays() {
+        let settled = settle(vec![
+            hit(0, 30, Tier::Pii, "email"),
+            hit(5, 12, Tier::High, "jwt"),
+        ]);
+        assert_eq!(settled.len(), 2);
+    }
+
+    #[test]
+    fn equal_spans_keep_the_stronger_tier_then_the_first_rule_name() {
+        let settled = settle(vec![
+            hit(0, 8, Tier::Pii, "phone-us"),
+            hit(0, 8, Tier::Medium, "zeta"),
+            hit(0, 8, Tier::Medium, "alpha"),
+        ]);
+        assert_eq!(settled, vec![hit(0, 8, Tier::Medium, "alpha")]);
+    }
+
+    #[test]
+    fn a_labelled_rule_beats_the_fallback_entropy_rule_on_the_same_span() {
+        let settled = settle(vec![
+            hit(0, 40, Tier::Medium, "high-entropy-string"),
+            hit(0, 40, Tier::Medium, "npm-access-token-unchecked"),
+        ]);
+        assert_eq!(
+            settled,
+            vec![hit(0, 40, Tier::Medium, "npm-access-token-unchecked")]
+        );
+    }
+
+    #[test]
+    fn overlapping_hits_that_do_not_nest_both_stay_and_blocks_reads_the_high_tier() {
+        let settled = settle(vec![
+            hit(0, 10, Tier::Medium, "a"),
+            hit(5, 15, Tier::High, "b"),
+        ]);
+        assert_eq!(settled.len(), 2);
+        assert!(blocks(&settled));
+        assert!(!blocks(&settled[..1]));
+    }
+}
+napl-store transition v1 1260
+{"baseStateKey":"948491cdb13db3fcecb8eea3ab2a4535348351c347e816e308aa493ded3da13e","contractVersion":5,"derivedProjections":["crates/napl-redact/src/lib.rs"],"inputKey":"8eaf0d28dbe6548744df33653d9db0beab8bee66ee50df6baca54e2c89f22ef8","installPaths":["crates/napl-redact/src/check.rs","crates/napl-redact/src/config.rs","crates/napl-redact/src/engine.rs","crates/napl-redact/src/heuristics.rs","crates/napl-redact/src/hit.rs","crates/napl-redact/src/library.rs","crates/napl-redact/src/main.rs","crates/napl-redact/src/parity.rs","crates/napl-redact/src/personal.rs","crates/napl-redact/src/scan.rs","crates/napl-redact/src/secrets.rs","crates/napl-redact/src/wire.rs"],"module":"napl_redact","newState":"b6fa211ab3a56d4bde0587e6e96890c2008fcc5dd0f7d223afd8cd61e09f3ea0","readSet":["base-state:948491cdb13db3fcecb8eea3ab2a4535348351c347e816e308aa493ded3da13e","input-key:8eaf0d28dbe6548744df33653d9db0beab8bee66ee50df6baca54e2c89f22ef8","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"cd216b39a3104ef2f206a7a6961b7ed4251d79090039cd97440ce51452d2ac78","surface":"d804ec6424dd6c9f50da68bebcf1c926eb9ee8ab620cab15f4dd05ab29de05ea","target":"rust","writeSet":["owned:crates/napl-redact","module-state:rust/napl_redact"]}
+napl-store module-state v1 692
+{"attribution":{"promptHash":"4a4f9e94ed1eeb4fcbc4e93ba338af059fa5211d5cb0fb19c8e8f71628ac2b87","record":"b7f81b6cf5f1c0567bb449e315f8bdc8d327246ea8fbaf6dae60d6ac98497141","stale":false},"contractVersion":5,"inputKey":"8eaf0d28dbe6548744df33653d9db0beab8bee66ee50df6baca54e2c89f22ef8","module":"napl_redact","outputTree":"1fd60992c9103fb9d33cc857b83d98ff63dfcf2268bc470074eb4bb3bef4f8d0","prompt":"ba0f1e5da695315a9dedc394ddf77de314655745d4d133a434031efe7e56aab7","promptPath":"crates/napl-redact/napl-redact.napl","sliceHash":"e13cfbd753aff2c5a5823236f1c696094d91d9bed255c55c2e2ecaddbe14fe61","surfaceHash":"d804ec6424dd6c9f50da68bebcf1c926eb9ee8ab620cab15f4dd05ab29de05ea","target":"rust"}
+napl-store blob v1 48081
+module: "napl_redact"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 1
+      - 1
+    note: "base62_padded writes a number in base 62 over the alphabet digits, upper case, lower case"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 3
+      - 39
+    note: "IBAN_LENGTHS lists the country code and total length of 35 supported countries"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 41
+      - 41
+    note: "placeholder_like is true for a value that starts with one of $ < { % ( [ *"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 42
+      - 54
+    note: "placeholder_like is true for a value that equals one of null undefined none nil true false password passwd secret token string, ignoring case"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 55
+      - 66
+    note: "placeholder_like is true for a value that contains changeme placeholder redacted example dummy xxxxxx ...... yourpassword your_password your-password, ignoring case"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 68
+      - 78
+    note: "placeholder_like is true for an empty value, a start character, one repeated character, an exact word or a contained fragment"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 80
+      - 94
+    note: "ascending_run is true when a string holds a run of consecutive ascending byte values of at least a given length"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 96
+      - 112
+    note: "luhn_valid is true for a digit string of at least two digits whose Luhn sum is a multiple of ten"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 114
+      - 128
+    note: "iban_valid moves the first four characters to the end, reads each letter as 10 to 35 and is true when the number modulo 97 is 1"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 130
+      - 140
+    note: "crc32 is the standard reflected CRC-32 with polynomial 0xEDB88320"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 142
+      - 155
+    note: "base62_padded writes a number in base 62, left-padded with 0 to a width"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 157
+      - 163
+    note: "token_checksum_ok splits a token body at an entropy length and is true when the checksum equals the base 62 form of the CRC-32 of the entropy, padded to the checksum length"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 165
+      - 182
+    note: "shannon_entropy is the Shannon entropy of the bytes in bits per byte, 0 for an empty string"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 188
+      - 194
+    note: "the unit test pins luhn_valid on a known valid number, a changed digit, a non-digit and one digit"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 196
+      - 202
+    note: "the unit test pins iban_valid on the published examples and a changed digit"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 204
+      - 219
+    note: "the unit test pins placeholder_like on start characters, exact words, case and a contained fragment"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 221
+      - 227
+    note: "the unit test pins ascending_run on an alphabet constant and a random key"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 229
+      - 232
+    note: "the unit test pins the CRC-32 check value for 123456789"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 234
+      - 239
+    note: "the unit test pins base62_padded padding to the requested width"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 241
+      - 249
+    note: "the unit test pins that a token checksum validates and a flipped character breaks it"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 251
+      - 256
+    note: "the unit test pins shannon_entropy on a repeated run, a varied run and an empty string"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 1
+      - 2
+    note: "the matcher uses the Hit and Tier types and the regex crate"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 4
+      - 9
+    note: "Edge::Open, Edge::Word and Edge::Url are the three edge kinds"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 11
+      - 11
+    note: "the accept function receives the whole text and the candidate range"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 13
+      - 22
+    note: "a Spec names a rule, its tier, a regular expression, the capture groups, an Edge for each side and an accept function"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 24
+      - 27
+    note: "compile builds each pattern once, a spec with its regular expression"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 29
+      - 31
+    note: "a spec without an accept function accepts every candidate"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 33
+      - 49
+    note: "a spec with no capture groups reports the whole match and accepts every candidate"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 51
+      - 60
+    note: "compile builds every pattern once and panics with the rule name when a pattern does not compile"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 62
+      - 71
+    note: "Edge::Word rejects an ASCII letter, digit or underscore, Edge::Url also rejects a hyphen and a missing neighbour is accepted"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 73
+      - 84
+    note: "find reports the range of the first participating capture group, otherwise the whole match"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 85
+      - 96
+    note: "find returns every match that passes both edges, checked on the character just outside the range, and the accept function"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 102
+      - 104
+    note: "a test accept function refuses every candidate"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 106
+      - 113
+    note: "the unit test pins that a word edge rejects a match inside a longer word and accepts one in parentheses"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 115
+      - 121
+    note: "the unit test pins that a url edge also rejects a hyphen neighbour"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 123
+      - 140
+    note: "the unit test pins that a capture group narrows the span and the first participating group wins"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 142
+      - 149
+    note: "the unit test pins that an accept function can refuse a match"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 151
+      - 156
+    note: "the unit test pins that offsets are UTF-8 byte offsets"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 1
+      - 3
+    note: "the medium rules use the placeholder test, the entropy and run checks and the spec constructor"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 5
+      - 5
+    note: "the value must be at least 8 bytes"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 6
+      - 8
+    note: "high-entropy-string is a run of at least 32 with entropy of at least 4.2 bits per byte and at most two slashes"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 9
+      - 9
+    note: "the value must not contain any of ( ) [ ] { } < >"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 10
+      - 11
+    note: "no ascending run of 8 characters, and the run does not start right after base64, or itself start with sha256-, sha384- or sha512-"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 13
+      - 16
+    note: "the value must be at least 8 bytes, contain none of the code characters and not be placeholder_like"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 18
+      - 22
+    note: "the run holds an upper-case letter, a lower-case letter and a digit"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 24
+      - 35
+    note: "a run is a hit only when it passes the length, marker, slash, ascending-run, class and entropy tests, reported without the trailing ="
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 37
+      - 37
+    note: "the medium rules are credential-assignment and the fallback high-entropy-string"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 38
+      - 48
+    note: "credential-assignment finds a credential-word key, a colon or equals sign and a quoted or unquoted value, reporting the value without its quotes"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 49
+      - 58
+    note: "high-entropy-string is the fallback rule over a run of letters, digits, + / _ and - with up to two trailing ="
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 59
+      - 59
+    note: "the medium rules are credential-assignment and the fallback high-entropy-string"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 65
+      - 87
+    note: "the unit test pins that placeholders, short values and code-looking values are not secret values"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 89
+      - 103
+    note: "the unit test pins that a run needs length, all three character classes and entropy, and that hex, data URIs, integrity hashes and alphabet constants are not hits"
+  - promptLines:
+      - 9
+      - 9
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 1
+      - 6
+    note: "Tier has the variants High, Medium and Pii, ordered in that sequence"
+  - promptLines:
+      - 9
+      - 9
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 8
+      - 16
+    note: "Tier::label returns high, medium or pii"
+  - promptLines:
+      - 9
+      - 9
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 18
+      - 24
+    note: "Hit has start, end, tier and rule, ordered by those fields in that order"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 26
+      - 30
+    note: "on an equal range the rank is the tier, then a labelled rule before the fallback rule high-entropy-string, then the rule name in byte order"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 32
+      - 38
+    note: "the tiers are ranked High over Medium over Pii for the sweep"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 40
+      - 47
+    note: "settle sorts the hits and removes duplicates"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 48
+      - 60
+    note: "settle removes every hit another hit dominates in one sweep, so its time does not grow with the square of the hits"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 62
+      - 64
+    note: "blocks is true when any hit is High"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 70
+      - 77
+    note: "a hit helper builds a hit from its fields"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 79
+      - 98
+    note: "the pairwise reference states domination by range containment, tier and equal-range rank"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 100
+      - 124
+    note: "the unit test pins that the sweep agrees with the pairwise definition on many random hit sets"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 126
+      - 134
+    note: "the unit test pins that a personal-data hit inside a stronger hit is dropped"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 136
+      - 143
+    note: "the unit test pins that a high hit inside a weaker hit stays"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 145
+      - 153
+    note: "the unit test pins that equal spans keep the stronger tier, then the first rule name"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 155
+      - 165
+    note: "the unit test pins that a labelled rule beats the fallback entropy rule on the same span"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 167
+      - 176
+    note: "the unit test pins that hits overlapping without nesting both stay and blocks reads the high tier"
+  - promptLines:
+      - 93
+      - 93
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 1
+      - 7
+    note: "the binary reads standard input, writes standard output and uses the library scan, wire and parity functions"
+  - promptLines:
+      - 93
+      - 93
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 9
+      - 10
+    note: "the usage lines are printed to standard error after the reason"
+  - promptLines:
+      - 93
+      - 93
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 12
+      - 15
+    note: "exit code 2 is a usage or input error that prints the reason, then the usage lines, to standard error"
+  - promptLines:
+      - 95
+      - 95
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 17
+      - 24
+    note: "rules reads requests, one per non-blank line of standard input"
+  - promptLines:
+      - 95
+      - 95
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 26
+      - 33
+    note: "rules answers through the client scan, and with --server through rescan_line"
+  - promptLines:
+      - 95
+      - 95
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 35
+      - 55
+    note: "rules writes one response line per request in order, and a line that does not parse stops the run with exit code 2 and the message input line <n>: <reason>"
+  - promptLines:
+      - 96
+      - 96
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 57
+      - 65
+    note: "parity reads lines of JSON, each with a text string, and ignores the id and any other keys"
+  - promptLines:
+      - 96
+      - 96
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 67
+      - 80
+    note: "parity runs check with server_hits, prints the summary line and a line blocked_items=<n>"
+  - promptLines:
+      - 96
+      - 96
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 81
+      - 85
+    note: "parity prints each differing index to standard error"
+  - promptLines:
+      - 96
+      - 96
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 86
+      - 91
+    note: "parity exits 0 when there is at least one item and none differs, 1 when any differs, 3 when there are no items"
+  - promptLines:
+      - 93
+      - 93
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 93
+      - 100
+    note: "the binary napl-redact takes its command from the arguments"
+  - promptLines:
+      - 95
+      - 95
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 101
+      - 102
+    note: "napl-redact rules answers with the client scan and napl-redact rules --server answers through rescan_line"
+  - promptLines:
+      - 96
+      - 96
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 103
+      - 103
+    note: "napl-redact parity runs the parity check"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 104
+      - 107
+    note: "napl-redact version prints RULES_VERSION"
+  - promptLines:
+      - 98
+      - 98
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 108
+      - 108
+    note: "anything else is exit code 2"
+  - promptLines:
+      - 93
+      - 93
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 109
+      - 110
+    note: "the binary napl-redact takes its command from the arguments"
+  - promptLines:
+      - 89
+      - 89
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 1
+      - 2
+    note: "parity uses the Hit type, scan and RULES_VERSION"
+  - promptLines:
+      - 89
+      - 89
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 4
+      - 4
+    note: "check takes a server function from a text to its hits"
+  - promptLines:
+      - 89
+      - 89
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 6
+      - 10
+    note: "check reports the number of texts and the indexes where the two hit lists differ"
+  - promptLines:
+      - 89
+      - 89
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 12
+      - 23
+    note: "check scans each text as the client does, asks the server function and reports the differing or failed indexes"
+  - promptLines:
+      - 89
+      - 89
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 25
+      - 31
+    note: "summary renders parity items=<n> differing=<k> rules_version=<v>"
+  - promptLines:
+      - 89
+      - 89
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 38
+      - 52
+    note: "the unit tests use three texts, a silent server and a failing server"
+  - promptLines:
+      - 89
+      - 89
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 54
+      - 68
+    note: "the unit test pins that the real server agrees with the client on every text"
+  - promptLines:
+      - 89
+      - 89
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 70
+      - 74
+    note: "the unit test pins that a server that misses a hit is counted as differing"
+  - promptLines:
+      - 89
+      - 89
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 76
+      - 80
+    note: "the unit test pins that a server that fails is counted as differing for every text"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 1
+      - 3
+    note: "the pii rules use the Luhn and IBAN checks, the spec constructor and the hit types"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 4
+      - 5
+    note: "the IBAN scan finds an anchor of two upper-case letters and two digits"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 7
+      - 8
+    note: "phone-international holds 8 to 15 digits"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 9
+      - 25
+    note: "a username-field value is not a placeholder name from the fifteen listed"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 27
+      - 29
+    note: "the digits of a match are counted for the phone and card rules"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 31
+      - 33
+    note: "phone-international holds 8 to 15 digits"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 35
+      - 53
+    note: "a card must start like a known network for its length"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 55
+      - 58
+    note: "a card has 13 to 19 digits, a known network start and a passing Luhn sum"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 60
+      - 65
+    note: "the email local part git is not an email, so git@github.com is not a hit"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 67
+      - 71
+    note: "a username-field value is not a placeholder name and holds no whitespace"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 73
+      - 73
+    note: "the pii rules are email, phone-international, phone-us, payment-card, home-path and username-field"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 74
+      - 83
+    note: "email is a local part, an @ and a host with a top level of two or more letters"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 84
+      - 93
+    note: "phone-international is +, a digit run and up to five further optionally parenthesised digit groups"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 94
+      - 100
+    note: "phone-us is (ddd) ddd-dddd with an optional separator after the parenthesis, or ddd-ddd-dddd, with Edge::Url on both sides"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 101
+      - 110
+    note: "payment-card is 13 to 19 digits written plain, in groups of four, or as four, six and five"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 111
+      - 117
+    note: "home-path is /home/ or /Users/ and a user name, or a drive letter, a Users directory and a user name"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 118
+      - 128
+    note: "username-field is a username key, a colon or equals sign and a value of 3 to 64 characters, reported without its quotes"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 129
+      - 129
+    note: "the pii rules are email, phone-international, phone-us, payment-card, home-path and username-field"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 131
+      - 134
+    note: "iban_hits scans for two upper-case letters and two digits"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 136
+      - 144
+    note: "the two letters and two digits must not follow a letter, digit or underscore"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 145
+      - 146
+    note: "the country is looked up in IBAN_LENGTHS"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 147
+      - 163
+    note: "the IBAN reads that many upper-case letters and digits, with single spaces required after every fourth character when the fifth character is a space"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 164
+      - 166
+    note: "the next character must not be a letter or a digit"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 167
+      - 173
+    note: "the compact number must pass iban_valid and the hit is iban"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 175
+      - 180
+    note: "iban_hits finds every IBAN in the text"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 186
+      - 194
+    note: "the unit test pins that a card needs a known prefix, a length and a Luhn sum"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 196
+      - 210
+    note: "the unit test pins that an IBAN is found compact and in groups of four and that a wrong check, a preceding letter or a trailing digit is not"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 212
+      - 217
+    note: "the unit test pins that placeholder names and values with whitespace are not real looking"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 1
+      - 6
+    note: "scan runs every compiled pattern of secrets, heuristics and personal and adds the IBAN hits"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 8
+      - 8
+    note: "RULES_VERSION is 1"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 10
+      - 21
+    note: "the patterns of secrets, heuristics and personal are compiled once per process"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 23
+      - 30
+    note: "scan runs every compiled pattern over the text, adds iban_hits and returns settle of all of them"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 32
+      - 41
+    note: "rule_names lists every rule name"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 47
+      - 54
+    note: "the unit test pins that rule names are unique across the three tiers"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 56
+      - 60
+    note: "the unit test pins that plain prose and empty text report nothing"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 62
+      - 67
+    note: "the unit test pins that scanning twice gives the same hits"
+  - promptLines:
+      - 23
+      - 23
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 1
+      - 3
+    note: "the high rules table uses the placeholder test, the token checksum, the spec constructor and the Tier type"
+  - promptLines:
+      - 30
+      - 30
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 5
+      - 5
+    note: "the first 30 characters of the 36 are the checksummed entropy"
+  - promptLines:
+      - 30
+      - 30
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 7
+      - 9
+    note: "github-token requires the last 6 of the 36 to be the checksum of the first 30"
+  - promptLines:
+      - 30
+      - 30
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 11
+      - 13
+    note: "github-token-unchecked is the same shape with a failing checksum"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 15
+      - 24
+    note: "the database url is refused when its password is placeholder_like"
+  - promptLines:
+      - 23
+      - 23
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 26
+      - 26
+    note: "the high rules are one table matched on every text"
+  - promptLines:
+      - 25
+      - 25
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 27
+      - 30
+    note: "aws-access-key-id is one of the access-key prefixes and 16 upper-case letters or digits"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 31
+      - 32
+    note: "the edges of aws-access-key-id are left Word and right Word"
+  - promptLines:
+      - 25
+      - 25
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 33
+      - 33
+    note: "the entry of aws-access-key-id ends here"
+  - promptLines:
+      - 26
+      - 26
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 34
+      - 37
+    note: "aws-secret-access-key is the label aws_secret_access_key or aws_secret_key, a colon or equals sign, an optional quote and 40 base64 characters"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 38
+      - 39
+    note: "the edges of aws-secret-access-key are left Word and right Open"
+  - promptLines:
+      - 26
+      - 26
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 40
+      - 40
+    note: "the entry of aws-secret-access-key ends here"
+  - promptLines:
+      - 27
+      - 27
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 41
+      - 44
+    note: "gcp-api-key is AIza and 35 letters, digits, underscores or hyphens"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 45
+      - 46
+    note: "the edges of gcp-api-key are left Word and right Url"
+  - promptLines:
+      - 27
+      - 27
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 47
+      - 47
+    note: "the entry of gcp-api-key ends here"
+  - promptLines:
+      - 28
+      - 28
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 48
+      - 51
+    note: "azure-storage-connection-string is the DefaultEndpointsProtocol form with the account name, an 86 character account key and ==, and the optional EndpointSuffix"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 52
+      - 53
+    note: "the edges of azure-storage-connection-string are left Word and right Open"
+  - promptLines:
+      - 28
+      - 28
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 54
+      - 54
+    note: "the entry of azure-storage-connection-string ends here"
+  - promptLines:
+      - 29
+      - 29
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 55
+      - 58
+    note: "digitalocean-token is dop_v1_, doo_v1_ or dor_v1_ and 64 lower-case hex digits"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 59
+      - 60
+    note: "the edges of digitalocean-token are left Word and right Word"
+  - promptLines:
+      - 29
+      - 29
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 61
+      - 61
+    note: "the entry of digitalocean-token ends here"
+  - promptLines:
+      - 30
+      - 30
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 62
+      - 67
+    note: "github-token is ghp_, gho_, ghu_, ghs_ or ghr_ and 36 letters or digits with a valid checksum"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 68
+      - 69
+    note: "the edges of github-token are left Word and right Word"
+  - promptLines:
+      - 30
+      - 30
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 70
+      - 71
+    note: "the entry of github-token ends here"
+  - promptLines:
+      - 30
+      - 30
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 72
+      - 77
+    note: "github-token-unchecked is the same shape with a failing checksum and is medium"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 78
+      - 79
+    note: "the edges of github-token-unchecked are left Word and right Word"
+  - promptLines:
+      - 30
+      - 30
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 80
+      - 81
+    note: "the entry of github-token-unchecked ends here"
+  - promptLines:
+      - 31
+      - 31
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 82
+      - 85
+    note: "github-fine-grained-pat is github_pat_, 22 letters or digits, an underscore and 59 letters or digits"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 86
+      - 87
+    note: "the edges of github-fine-grained-pat are left Word and right Word"
+  - promptLines:
+      - 31
+      - 31
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 88
+      - 88
+    note: "the entry of github-fine-grained-pat ends here"
+  - promptLines:
+      - 32
+      - 32
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 89
+      - 92
+    note: "gitlab-pat is glpat- and at least 20 letters, digits, underscores or hyphens"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 93
+      - 94
+    note: "the edges of gitlab-pat are left Word and right Open"
+  - promptLines:
+      - 32
+      - 32
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 95
+      - 95
+    note: "the entry of gitlab-pat ends here"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 96
+      - 101
+    note: "npm-access-token is npm_ and 36 letters or digits with the same checksum rule"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 102
+      - 103
+    note: "the edges of npm-access-token are left Word and right Word"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 104
+      - 105
+    note: "the entry of npm-access-token ends here"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 106
+      - 111
+    note: "npm-access-token-unchecked is the same shape with a failing checksum and is medium"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 112
+      - 113
+    note: "the edges of npm-access-token-unchecked are left Word and right Word"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 114
+      - 115
+    note: "the entry of npm-access-token-unchecked ends here"
+  - promptLines:
+      - 34
+      - 34
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 116
+      - 119
+    note: "slack-token is xox, one of a b e o p r s, and the digit runs and 24 to 48 trailing letters or digits"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 120
+      - 121
+    note: "the edges of slack-token are left Word and right Url"
+  - promptLines:
+      - 34
+      - 34
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 122
+      - 122
+    note: "the entry of slack-token ends here"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 123
+      - 126
+    note: "slack-webhook-url is the hooks.slack.com services URL with the T, B and 24 character parts"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 127
+      - 128
+    note: "the edges of slack-webhook-url are left Word and right Word"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 129
+      - 129
+    note: "the entry of slack-webhook-url ends here"
+  - promptLines:
+      - 36
+      - 36
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 130
+      - 133
+    note: "discord-bot-token is M, N or O, 23 to 25 URL-safe characters, a dot, 6, a dot and 27 to 38"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 134
+      - 135
+    note: "the edges of discord-bot-token are left Url and right Url"
+  - promptLines:
+      - 36
+      - 36
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 136
+      - 136
+    note: "the entry of discord-bot-token ends here"
+  - promptLines:
+      - 37
+      - 37
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 137
+      - 140
+    note: "telegram-bot-token is 8 to 10 digits, a colon, AA and 33 URL-safe characters"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 141
+      - 142
+    note: "the edges of telegram-bot-token are left Open and right Url"
+  - promptLines:
+      - 37
+      - 37
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 143
+      - 143
+    note: "the entry of telegram-bot-token ends here"
+  - promptLines:
+      - 38
+      - 38
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 144
+      - 147
+    note: "stripe-live-key is sk_live_ or rk_live_ and at least 24 letters or digits"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 148
+      - 149
+    note: "the edges of stripe-live-key are left Word and right Open"
+  - promptLines:
+      - 38
+      - 38
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 150
+      - 150
+    note: "the entry of stripe-live-key ends here"
+  - promptLines:
+      - 38
+      - 38
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 151
+      - 154
+    note: "stripe-webhook-secret is whsec_ and at least 32 letters or digits"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 155
+      - 156
+    note: "the edges of stripe-webhook-secret are left Word and right Open"
+  - promptLines:
+      - 38
+      - 38
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 157
+      - 157
+    note: "the entry of stripe-webhook-secret ends here"
+  - promptLines:
+      - 39
+      - 39
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 158
+      - 161
+    note: "square-access-token is sq0atp- and 22 URL-safe characters or sq0csp- and 43"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 162
+      - 163
+    note: "the edges of square-access-token are left Word and right Url"
+  - promptLines:
+      - 39
+      - 39
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 164
+      - 164
+    note: "the entry of square-access-token ends here"
+  - promptLines:
+      - 40
+      - 40
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 165
+      - 168
+    note: "jwt is the optional Authorization Bearer prefix and three dot-separated URL-safe runs of at least 16, the first two starting eyJ"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 169
+      - 170
+    note: "the edges of jwt are left Word and right Url"
+  - promptLines:
+      - 40
+      - 40
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 171
+      - 171
+    note: "the entry of jwt ends here"
+  - promptLines:
+      - 41
+      - 41
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 172
+      - 175
+    note: "private-key-block is a BEGIN line naming PRIVATE KEY or PRIVATE KEY BLOCK up to the nearest matching END line"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 176
+      - 177
+    note: "the edges of private-key-block are left Open and right Open"
+  - promptLines:
+      - 41
+      - 41
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 178
+      - 178
+    note: "the entry of private-key-block ends here"
+  - promptLines:
+      - 41
+      - 41
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 179
+      - 182
+    note: "private-key-header is the begin line alone"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 183
+      - 184
+    note: "the edges of private-key-header are left Open and right Open"
+  - promptLines:
+      - 41
+      - 41
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 185
+      - 185
+    note: "the entry of private-key-header ends here"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 186
+      - 191
+    note: "database-url is a listed scheme, ://, a user, a colon, a password, an @, the host and port, then an optional path and query"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 192
+      - 193
+    note: "the edges of database-url are left Word and right Open"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 194
+      - 195
+    note: "the entry of database-url ends here"
+  - promptLines:
+      - 43
+      - 43
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 196
+      - 199
+    note: "anthropic-api-key is sk-ant-api or sk-ant-admin, two digits, a hyphen and at least 80 URL-safe characters"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 200
+      - 201
+    note: "the edges of anthropic-api-key are left Word and right Open"
+  - promptLines:
+      - 43
+      - 43
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 202
+      - 202
+    note: "the entry of anthropic-api-key ends here"
+  - promptLines:
+      - 44
+      - 44
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 203
+      - 206
+    note: "openai-api-key is sk-, an optional proj-, svcacct- or admin-, T3BlbkFJ between two runs of at least 16 URL-safe characters"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 207
+      - 208
+    note: "the edges of openai-api-key are left Word and right Open"
+  - promptLines:
+      - 44
+      - 44
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 209
+      - 209
+    note: "the entry of openai-api-key ends here"
+  - promptLines:
+      - 45
+      - 45
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 210
+      - 213
+    note: "huggingface-token is hf_ and 34 letters or digits"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 214
+      - 215
+    note: "the edges of huggingface-token are left Word and right Word"
+  - promptLines:
+      - 45
+      - 45
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 216
+      - 216
+    note: "the entry of huggingface-token ends here"
+  - promptLines:
+      - 45
+      - 45
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 217
+      - 220
+    note: "groq-api-key is gsk_ and 52 letters or digits"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 221
+      - 222
+    note: "the edges of groq-api-key are left Word and right Word"
+  - promptLines:
+      - 45
+      - 45
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 223
+      - 223
+    note: "the entry of groq-api-key ends here"
+  - promptLines:
+      - 45
+      - 45
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 224
+      - 227
+    note: "openrouter-api-key is sk-or-v1- and 64 lower-case hex digits"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 228
+      - 229
+    note: "the edges of openrouter-api-key are left Word and right Word"
+  - promptLines:
+      - 45
+      - 45
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 230
+      - 230
+    note: "the entry of openrouter-api-key ends here"
+  - promptLines:
+      - 23
+      - 23
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 231
+      - 231
+    note: "the high rules are one table matched on every text"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 237
+      - 248
+    note: "the unit test pins that a templated or example password in a database url is not a secret"
+  - promptLines:
+      - 23
+      - 23
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 250
+      - 258
+    note: "the unit test pins that every rule name is unique and every pattern compiles"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 1
+      - 3
+    note: "the wire module uses blocks, scan, RULES_VERSION and serde_json"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 5
+      - 10
+    note: "a request is one JSON object per line with an id, a text and an optional rules_version"
+  - promptLines:
+      - 85
+      - 85
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 12
+      - 17
+    note: "rescan_line returns the id, the hits and blocked"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 19
+      - 21
+    note: "client_request writes a request with the current RULES_VERSION and no newline"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 23
+      - 46
+    note: "parse_request refuses anything else, naming the reason"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 48
+      - 54
+    note: "response_line writes the id and the hits with the tier label, the rule and UTF-8 byte offsets"
+  - promptLines:
+      - 85
+      - 85
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 56
+      - 57
+    note: "rescan_line parses a request"
+  - promptLines:
+      - 85
+      - 85
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 58
+      - 65
+    note: "rescan_line refuses with a reason beginning rules-version-mismatch when the request carries another rules_version"
+  - promptLines:
+      - 85
+      - 85
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 66
+      - 72
+    note: "rescan_line otherwise scans the decoded text and returns the id, the hits and blocked"
+  - promptLines:
+      - 85
+      - 85
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 74
+      - 78
+    note: "server_hits sends a text through client_request and rescan_line and is None when the server refuses"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 84
+      - 92
+    note: "the unit test pins that a request round trips with awkward text on one line"
+  - promptLines:
+      - 85
+      - 85
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 94
+      - 100
+    note: "the unit test pins that a request with no rules_version is served"
+  - promptLines:
+      - 85
+      - 85
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 102
+      - 108
+    note: "the unit test pins that a request from another rules version is refused"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 110
+      - 123
+    note: "the unit test pins that malformed requests are rejected with a reason"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 125
+      - 134
+    note: "the unit test pins that a response line carries the tier label, the rule and byte offsets"
+napl-store blob v1 21050
+---
+module: napl_redact
+deps: []
+targets: [rust]
+---
+:::docs
+# Keeping secrets out of what napl syncs
+
+Before anything leaves your machine, napl looks for secrets and personal data in the text.
+
+A deterministic rule set finds known token formats, private keys, database URLs with a password, password and key assignments, long high-entropy strings, email addresses, phone numbers, card numbers, IBANs, home paths and usernames. Each find is replaced by a marker such as `[redacted:email]`. A high-confidence secret blocks the push until you edit it out. The server runs the same rules again on what it receives.
+
+A project can list its own words to remove, such as a customer or product name, in `.napl/redact.json`:
+
+```json
+{ "v": 1, "deny": ["Project Falcon"] }
+```
+:::
+
+# napl_redact: the C-11 rule set and the server rescan
+
+This module is the redaction engine. It is a library, `napl_redact`, and one small binary, `napl-redact`, in the crate `crates/napl-redact`. The crate always builds: it has no cargo features, and it depends only on `regex` and `serde_json`. The scoring rig `napl-bench redaction` runs the binary as its rules command. Nothing here reads the clock or the environment or the network, starts a process, or uses randomness: the same text and config always give the same hits. The only file the library reads is the project config, in `load_config`. The binary reads standard input and writes standard output and nothing else. `src/lib.rs` is the sorted list of `pub mod` lines for the files below, followed by the re-export of the library API: `RedactConfig`, `load_config`, `redact`, `scan`, `Redaction` and `RuleHit`. The crate has no code comments.
+
+The rules are data plus a few checks. A hit is a half-open byte range of the scanned text, `start..end`, in UTF-8 bytes, with a tier and a rule name. A text with no hit is clean. Three tiers carry the meaning of C-11: `high` is a high-confidence secret, which blocks a push; `medium` is a key-name or entropy heuristic, which is redacted with a marker; `pii` is personal data, which is redacted.
+
+## hit
+
+Defines `Tier` with the variants `High`, `Medium` and `Pii`, ordered in that sequence, and `Tier::label`, which returns `high`, `medium` or `pii`. Defines `Hit` with `start`, `end`, `tier` and `rule`, ordered by those fields in that order, and `settle`, which turns the raw hits of all rules into the reported list.
+
+`settle` sorts the hits, removes duplicates, and removes every hit that another hit dominates. A hit dominates another when its range contains the other's range, its tier is the same or higher (`High` over `Medium` over `Pii`), and either the ranges differ or, on an equal range, it ranks first. Rank on an equal range is the tier, then a labelled rule before the fallback rule `high-entropy-string`, then the rule name in byte order. `settle` is one sweep over the hits ordered by start, so its time grows with the number of hits times the logarithm of that number, not with its square. So a personal-data hit inside a database URL is dropped, a high hit inside a medium hit stays, and two hits that overlap without nesting both stay. `blocks` is true when any hit is `High`.
+
+## check
+
+Pure functions over strings. `luhn_valid` is true for a digit string of at least two digits whose Luhn sum is a multiple of ten. `iban_valid` takes a compact upper-case IBAN, moves the first four characters to the end, reads each letter as its two-digit value from 10 to 35, and is true when the number modulo 97 is 1. `IBAN_LENGTHS` lists the country code and total length of 35 supported countries. `crc32` is the standard reflected CRC-32 with polynomial 0xEDB88320; its check value for `123456789` is 0xCBF43926. `base62_padded` writes a number in base 62 over the alphabet digits, upper case, lower case, left-padded with `0` to a width. `token_checksum_ok` splits a token body into its entropy and its checksum at a given entropy length and is true when the checksum equals the base 62 form of the CRC-32 of the entropy, padded to the checksum's length; this is the layout of GitHub and npm tokens, 30 characters of entropy and 6 of checksum. `shannon_entropy` is the Shannon entropy of the bytes in bits per byte, 0 for an empty string. `placeholder_like` is true for an empty value, a value that starts with one of `$ < { % ( [ *`, a value of one repeated character, a value that equals (ignoring case) one of `null undefined none nil true false password passwd secret token string`, or a value that contains (ignoring case) `changeme placeholder redacted example dummy xxxxxx ...... yourpassword your_password your-password`. `ascending_run` is true when a string holds a run of consecutive ascending byte values of at least a given length, which is how an alphabet constant such as `ABCDEFGH` shows itself.
+
+## engine
+
+The shared matcher. A `Spec` names a rule, its tier, a regular expression, optionally the capture groups whose first participating group gives the reported range (otherwise the whole match), an `Edge` for each side, and an accept function that receives the whole text and the candidate range. `Edge::Open` accepts any neighbour. `Edge::Word` rejects a neighbouring character that is an ASCII letter, digit or underscore. `Edge::Url` also rejects a hyphen. The edge is checked on the character just outside the reported range, and a missing neighbour, at the start or end of the text, is accepted. `compile` builds every pattern once and panics with the rule name when a pattern does not compile. `find` returns the hits of one compiled pattern: every match that passes both edges and the accept function. The regular expressions use the `regex` crate, whose search time is linear in the text, so no input can make a scan blow up.
+
+## secrets
+
+The `high` rules, one table, matched on every text. Each reports the whole secret, including a fixed label that is part of it. Rule names and shapes:
+
+- `aws-access-key-id`: one of the access-key prefixes (`AKIA`, `ASIA`, `ABIA`, `ACCA`, `AGPA`, `AIDA`, `AIPA`, `ANPA`, `ANVA`, `AROA`, `APKA`) and 16 upper-case letters or digits.
+- `aws-secret-access-key`: the label `aws_secret_access_key` or `aws_secret_key` (any case, the underscores optional), a colon or equals sign with optional spaces and an optional quote, then 40 base64 characters. The range runs from the label to the last of the 40.
+- `gcp-api-key`: `AIza` and 35 letters, digits, underscores or hyphens.
+- `azure-storage-connection-string`: `DefaultEndpointsProtocol=`, `http` or `https`, the account name, the account key of 86 base64 characters and `==`, and the optional `;EndpointSuffix=` part.
+- `digitalocean-token`: `dop_v1_`, `doo_v1_` or `dor_v1_` and 64 lower-case hex digits.
+- `github-token`: `ghp_`, `gho_`, `ghu_`, `ghs_` or `ghr_` and 36 letters or digits whose last 6 are the checksum of the first 30. `github-token-unchecked` is the same shape with a failing checksum and is `medium`.
+- `github-fine-grained-pat`: `github_pat_`, 22 letters or digits, an underscore, 59 letters or digits.
+- `gitlab-pat`: `glpat-` and at least 20 letters, digits, underscores or hyphens.
+- `npm-access-token`: `npm_` and 36 letters or digits with the same checksum rule; `npm-access-token-unchecked` is `medium`.
+- `slack-token`: `xox` and one of `a b e o p r s`, a hyphen, a run of 9 to 13 digits, one or two further hyphen-led digit runs of 9 to 13, a hyphen and 24 to 48 letters or digits.
+- `slack-webhook-url`: `https://hooks.slack.com/services/T`, 8 to 12 upper-case letters or digits, `/B`, 8 to 12 upper-case letters or digits, `/` and 24 letters or digits.
+- `discord-bot-token`: `M`, `N` or `O`, 23 to 25 URL-safe characters, a dot, 6 URL-safe characters, a dot, 27 to 38 URL-safe characters.
+- `telegram-bot-token`: 8 to 10 digits, a colon, `AA` and 33 URL-safe characters. The left edge is open so `bot123456:AA...` in a URL is found.
+- `stripe-live-key`: `sk_live_` or `rk_live_` and at least 24 letters or digits. `stripe-webhook-secret`: `whsec_` and at least 32.
+- `square-access-token`: `sq0atp-` and 22 URL-safe characters, or `sq0csp-` and 43.
+- `jwt`: optionally the words `Authorization:` and `Bearer` (any case, spaces and tabs between), then three dot-separated URL-safe runs of at least 16 characters, the first two starting `eyJ`. When the prefix is present it is part of the one hit.
+- `private-key-block`: a `-----BEGIN` line naming any words then `PRIVATE KEY` or `PRIVATE KEY BLOCK`, everything up to the nearest matching `-----END` line. `private-key-header`: the begin line alone, so a truncated paste is still blocked.
+- `database-url`: scheme `postgres`, `postgresql`, `mysql`, `mariadb`, `mongodb`, `mongodb+srv`, `redis`, `rediss`, `amqp` or `amqps` (any case), `://`, a user, a colon, a password, an `@`, the host with its port, then an optional path and an optional query. The user may not contain whitespace, quotes, angle brackets, `:`, `/` or `@`; the password may not contain whitespace, quotes, angle brackets, `/` or `@`. The path and query stop before whitespace, quotes, angle brackets and a closing parenthesis. The URL is refused when its password is `placeholder_like`.
+- `anthropic-api-key`: `sk-ant-api` or `sk-ant-admin`, two digits, a hyphen and at least 80 URL-safe characters.
+- `openai-api-key`: `sk-`, optionally `proj-`, `svcacct-` or `admin-`, at least 16 URL-safe characters, `T3BlbkFJ`, at least 16 URL-safe characters.
+- `huggingface-token`: `hf_` and 34 letters or digits. `groq-api-key`: `gsk_` and 52. `openrouter-api-key`: `sk-or-v1-` and 64 lower-case hex digits.
+
+A secret inside a longer word is not a hit. The left edge is `Edge::Word` for every rule except `discord-bot-token` (`Edge::Url`) and the telegram and private key rules (`Edge::Open`). The right edge is `Edge::Word` or `Edge::Url` where the secret has a fixed length and `Edge::Open` where it ends in an open-ended run, so a letter before a key, or one more letter after a fixed-length key, reports nothing, while a key in parentheses is found.
+
+## heuristics
+
+The `medium` rules. `credential-assignment` finds a key whose name holds a credential word (`password`, `passwd`, `pwd`, `passphrase`, `secret`, `token`, `api_key` with an optional underscore or hyphen, `private_key`, `signing_key`, `access_key`, `auth_key`, `credential`; any case, anywhere in the name, but followed by the end of the name or by a separator, so `tokenizer` is not a key), an optional closing quote, optional spaces and tabs, a colon or equals sign, optional spaces and tabs, and a value that is double-quoted, single-quoted, or an unquoted run without whitespace, quotes, backticks, commas or semicolons. The hit is the value without its quotes. The value must be at least 8 bytes, must not contain any of `( ) [ ] { } < >` (so a call, an index or a template is code, not a secret) and must not be `placeholder_like`. Keys and values do not span a line.
+
+`high-entropy-string` is the fallback rule: a run of at least 32 letters, digits, `+`, `/`, `_` and `-` with up to two trailing `=`, reported without the `=`. It is a hit only when the run holds an upper-case letter, a lower-case letter and a digit, has Shannon entropy of at least 4.2 bits per byte, holds at most two slashes, holds no ascending run of 8 characters, does not start right after `base64,` and does not itself start with `sha256-`, `sha384-` or `sha512-`. So a hex digest, a UUID, a data URI, a subresource integrity hash, an alphabet constant and a long path are not hits.
+
+## personal
+
+The `pii` rules. `email`: a local part of letters, digits and `._%+-`, an `@`, and a host with a top level of two or more letters; the local part `git` is not an email, so `git@github.com` is not a hit. `phone-international`: `+`, a digit run, then up to five further digit groups each optionally parenthesised and optionally preceded by a space, dot or hyphen, with the whole match holding 8 to 15 digits. `phone-us`: `(ddd) ddd-dddd` with the separator after the parenthesis optional, or `ddd-ddd-dddd`, with `Edge::Url` on both sides. `payment-card`: 13 to 19 digits, written plain, in four groups of four with a trailing group of up to three, or as four, six and five digits for 15-digit cards, with space or hyphen separators; the digits must pass `luhn_valid` and start like a known network (13 digits starting `4`; 14 digits starting `30`, `36` or `38`; 15 digits starting `34` or `37`; 16 digits starting `4`, `51` to `55`, `2221` to `2720`, `6011`, `65` or `35`; 17 to 19 digits starting `4`, `6011`, `65` or `35`). A digit string that fails the Luhn sum, such as an order number, is not a card. `home-path`: `/home/` or `/Users/` and a user name of letters, digits and `._-`, or a drive letter, `:\Users\` and a user name; the hit is the path up to and including the user name. `username-field`: the key `username`, `user_name`, `login`, `userid`, `user_id` or `account_name` (any case, the key not part of a longer name), an optional closing quote, a colon or equals sign, and a value of 3 to 64 characters that is not a placeholder name (`true false null none nil string str user username example required optional changeme undefined unknown`) and holds no whitespace; the hit is the value without its quotes.
+
+`iban_hits` finds an IBAN by scanning for two upper-case letters and two digits that do not follow a letter, digit or underscore, looking the country up in `IBAN_LENGTHS`, and reading that many upper-case letters and digits, with single spaces required after every fourth character when the fifth character is a space. The next character must not be a letter or a digit, and the compact number must pass `iban_valid`. The hit is `iban`.
+
+## scan
+
+`RULES_VERSION` is 1; a change to any rule changes it, and the version is recorded wherever hits are used so a rule change can be audited. `scan` runs every compiled pattern of `secrets`, `heuristics` and `personal` over the text, adds `iban_hits`, and returns `settle` of all of them. The patterns are compiled once per process. `rule_names` lists every rule name, which must be unique.
+
+## config
+
+`RedactConfig` holds `deny`, a list of strings, and `home` and `user`, both optional. Its default is empty. `load_config(workspace)` reads `.napl/redact.json` under the workspace. A missing file gives the default. The file is a JSON object with exactly the fields `v`, which must be 1, and `deny`, an array of strings, each not blank and at most 1024 bytes. Anything else, an unreadable file, another field, a missing field or a wrong type, is an error that names the file and the reason. `load_config` never sets `home` or `user`: the caller sets them, and the library reads no environment.
+
+## library
+
+The API of C-11 for the rest of napl. `redact(text, config)` returns a `Redaction`: the clean text and the hits. `scan(text, config)` returns the same hits alone. A `RuleHit` is a rule name, a class and the half-open byte range `start..end` in the input. Hits are sorted and do not overlap, and each is replaced in the clean text by `[redacted:<class>]`. Neither function panics on any string.
+
+The classes are `secret` (every `high` rule except the private key rules), `private-key`, `credential` (every `medium` rule except `high-entropy-string`), `high-entropy`, `email`, `phone`, `card`, `iban`, `home-path`, `username` and `deny`. So a hit whose class is `secret` or `private-key` is a high-confidence secret.
+
+The hits are those of `scan::scan` plus three from the config. A `deny` entry matches as a whole token, ignoring case: when the entry starts or ends with a letter, digit or underscore, the character beside it must not be one. The rule is `deny-list`. `user`, when at least 2 bytes long, matches the same way, with the rule `local-user` and the class `username`. `home`, without trailing separators and at least 2 bytes long, matches exactly and only when the path does not continue into a longer name; the rule is `home-directory` and the class `home-path`.
+
+Hits that overlap merge into one range. It takes the rule and class of the strongest: `high` first, then the deny list, then `medium`, then `pii`; on a tie a labelled rule before `high-entropy-string`, then the longer range, then the rule name.
+
+Redaction is idempotent: redacting the clean text again changes nothing and reports no hit. A marker with one of the classes above is never redacted, and a find that only partly covers a marker is cut to the parts outside it that hold a letter or a digit. Replacing one secret can expose another that touched it, so `redact` scans its own output again, mapping every find back to input offsets, until no new range appears.
+
+## wire
+
+The line protocol of the rig and of the server. A request is one JSON object per line, `{"id": <non-negative integer>, "text": <string>}`, with an optional `rules_version` integer. `client_request` writes one with the current `RULES_VERSION` and no newline. `parse_request` refuses anything else, naming the reason. `response_line` writes `{"id": <id>, "hits": [{"tier", "rule", "start", "end"}]}` with the tier label and UTF-8 byte offsets.
+
+`rescan_line` is the server side: it parses a request, refuses with a reason beginning `rules-version-mismatch` when the request carries a `rules_version` other than its own, and otherwise scans the decoded text and returns the id, the hits and `blocked`, true when any hit is `High`. A request with no `rules_version` is served. `server_hits` sends a text through `client_request` and `rescan_line`, so the server's answer is what a server holding only the wire form of the text would compute; it is `None` when the server refuses.
+
+## parity
+
+`check` takes the texts and a server function, scans each text as the client does, asks the server function for its hits, and reports the number of texts and the indexes where the two hit lists differ or the server function failed. `summary` renders `parity items=<n> differing=<k> rules_version=<v>`.
+
+## main
+
+The binary `napl-redact`. Exit code 2 is a usage or input error: it prints the reason, then the usage lines, to standard error.
+
+- `napl-redact rules` reads requests, one per non-blank line of standard input, and writes one response line per request, in order, to standard output, using the client scan. `napl-redact rules --server` answers through `rescan_line` instead. A line that does not parse stops the run with exit code 2 and the message `input line <n>: <reason>`. This is the command passed to `napl-bench redaction --rules`.
+- `napl-redact parity` reads lines of JSON, each with a `text` string (the id and any other keys are ignored, so the output of `napl-bench redaction --emit` is a valid input), runs `check` with `server_hits`, prints the summary line and a line `blocked_items=<n>` with the number of texts that hold a high hit, and prints each differing index to standard error. Exit code 0 when there is at least one item and none differs, 1 when any differs, 3 when there are no items, 2 on an unreadable line.
+- `napl-redact version` prints `RULES_VERSION`.
+- Anything else is exit code 2.
+
+## Tests
+
+::: test
+name: a high-confidence secret in a sentence is found and its whole range is covered
+given: { text: "Keep the module small. Use <a GitHub token with a valid checksum> for the staging environment." }
+expect: { hits: [{ tier: high, rule: github-token, covers_the_token: true }] }
+:::
+
+::: test
+name: a token whose checksum fails is a medium hit and not a block
+given: { text: "<a GitHub-shaped token with one changed character>" }
+expect: { hits: [{ tier: medium, rule: github-token-unchecked }] }
+:::
+
+::: test
+name: text that only looks like a secret reports nothing
+given: { text: "commit <40 hex digits>, sha256:<64 hex digits>, a data URI, a long URL, order <16 digits failing Luhn>, let token = c.len_utf16();" }
+expect: { hits: [] }
+:::
+
+::: test
+name: the server rescan of the wire form gives the same hits as the client scan
+given: { texts: ["plain prose", "mail bob.smith@site.org and call (415) 555-0132", "tab, quote, backslash and an accented letter"] }
+expect: { parity: "parity items=3 differing=0 rules_version=1" }
+:::
+
+::: test
+name: a request from another rules version is refused by the server
+given: { line: "{\"id\": 1, \"rules_version\": 999, \"text\": \"x\"}" }
+expect: { error_starts_with: rules-version-mismatch }
+:::
+
+::: test
+name: a rationale with a secret and personal data comes back clean and stays clean
+given: { text: "a sentence holding an API key, an email address and /home/<user>/x" }
+expect: { classes: [secret, email, home-path], second_pass_changes: nothing }
+:::
+
+::: test
+name: "the deny list, home and user of the config are scrubbed as whole tokens"
+given: { config: { deny: [acme], home: "/srv/people/jodoe", user: jodoe }, text: "/srv/people/jodoe/x, JoDoe, acme-corp, acmeville" }
+expect: { classes: [home-path, username, deny], untouched: [acmeville] }
+:::
+
+::: test
+name: a redaction config with an unknown field or a bad shape is refused
+given: { file: ".napl/redact.json", body: "{\"v\":1,\"deny\":[],\"allow\":[]}" }
+expect: { load: error }
+:::
+napl-store tree v1 1476
+{"entries":[{"hash":"c2fe257f8cb6417c1d264877ac6605e628b5b866db3effdf7d2dc5e9a0689085","kind":"file","mode":33188,"name":"check.rs"},{"hash":"1d39cadd94e0acdd15158b8044b40c48969630ea0d51c4356f2186b6ba55ddc6","kind":"file","mode":33188,"name":"config.rs"},{"hash":"6cea09df5ed5fce2c26b69c143cc17e79add996c49da472af751b3b4787b5280","kind":"file","mode":33188,"name":"engine.rs"},{"hash":"1c7c02d1b3ecda380966e039c01ec9a1d3f939ef52d11eebda509f89caf3f8d9","kind":"file","mode":33188,"name":"heuristics.rs"},{"hash":"b2e61aa8da9b8f876c6c3ae3ebfa17393fcf911b77f14ae0513cbf96dc07153c","kind":"file","mode":33188,"name":"hit.rs"},{"hash":"e0eab78a101982fa543ad9b2ae1f854bac689a13d618fbe2813e49cd982fcbe5","kind":"file","mode":33188,"name":"library.rs"},{"hash":"b4e1bfd06c730f6f7595d0f32cbd4f3791b8f04bf18ed0e0f370478f273d5dad","kind":"file","mode":33188,"name":"main.rs"},{"hash":"2176d44d3688fb795640bcd7ebc6bf25b341ec441a5bca865699b217eca2e262","kind":"file","mode":33188,"name":"parity.rs"},{"hash":"c0fdf218f74583f460da60e67f55040a339a001a7e2f8a2715fd85c563d93645","kind":"file","mode":33188,"name":"personal.rs"},{"hash":"0fcd0023a5e6b03dbad4ecf51ead6e5367098ba9e328e4103d64f2d242924a1d","kind":"file","mode":33188,"name":"scan.rs"},{"hash":"2b768d99f89c3e9cc141dd42141478147c924cb0f5d9160010d28e84acfe708e","kind":"file","mode":33188,"name":"secrets.rs"},{"hash":"b000fa478b6a2ef522caebacd253379ac19975465babf700fdec375ba1a75b87","kind":"file","mode":33188,"name":"wire.rs"}]}
+napl-store blob v1 6674
+use crate::check::{iban_valid, luhn_valid, IBAN_LENGTHS};
+use crate::engine::{spec, Edge, Spec};
+use crate::hit::{Hit, Tier};
+use regex::Regex;
+use std::sync::OnceLock;
+
+const MIN_PHONE_DIGITS: usize = 8;
+const MAX_PHONE_DIGITS: usize = 15;
+const PLACEHOLDER_NAMES: &[&str] = &[
+    "true",
+    "false",
+    "null",
+    "none",
+    "nil",
+    "string",
+    "str",
+    "user",
+    "username",
+    "example",
+    "required",
+    "optional",
+    "changeme",
+    "undefined",
+    "unknown",
+];
+
+fn digits_of(text: &str) -> String {
+    text.chars().filter(char::is_ascii_digit).collect()
+}
+
+fn phone_digit_count_fits(text: &str, start: usize, end: usize) -> bool {
+    (MIN_PHONE_DIGITS..=MAX_PHONE_DIGITS).contains(&digits_of(&text[start..end]).len())
+}
+
+fn card_prefix_fits(digits: &str) -> bool {
+    let two = digits.get(..2).unwrap_or_default();
+    let four = digits.get(..4).unwrap_or_default();
+    match digits.len() {
+        13 => digits.starts_with('4'),
+        14 => ["30", "36", "38"].contains(&two),
+        15 => ["34", "37"].contains(&two),
+        16 => {
+            digits.starts_with('4')
+                || ("51".."56").contains(&two)
+                || ("2221"..="2720").contains(&four)
+                || four == "6011"
+                || two == "65"
+                || two == "35"
+        }
+        17..=19 => digits.starts_with('4') || four == "6011" || two == "65" || two == "35",
+        _ => false,
+    }
+}
+
+fn card_number_holds(text: &str, start: usize, end: usize) -> bool {
+    let digits = digits_of(&text[start..end]);
+    (13..=19).contains(&digits.len()) && card_prefix_fits(&digits) && luhn_valid(&digits)
+}
+
+fn not_a_code_host_login(text: &str, start: usize, end: usize) -> bool {
+    text[start..end]
+        .split('@')
+        .next()
+        .is_some_and(|local| !local.eq_ignore_ascii_case("git"))
+}
+
+fn real_looking_name(text: &str, start: usize, end: usize) -> bool {
+    let value = &text[start..end];
+    !PLACEHOLDER_NAMES.contains(&value.to_ascii_lowercase().as_str())
+        && !value.chars().any(char::is_whitespace)
+}
+
+pub const SPECS: &[Spec] = &[
+    Spec {
+        accept: not_a_code_host_login,
+        ..spec(
+            "email",
+            Tier::Pii,
+            r"[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.[A-Za-z]{2,}",
+            Edge::Open,
+            Edge::Word,
+        )
+    },
+    Spec {
+        accept: phone_digit_count_fits,
+        ..spec(
+            "phone-international",
+            Tier::Pii,
+            r"\+[0-9]+(?:[ .-]?\(?[0-9]+\)?){0,5}",
+            Edge::Word,
+            Edge::Word,
+        )
+    },
+    spec(
+        "phone-us",
+        Tier::Pii,
+        r"\(?[0-9]{3}\)[ .-]?[0-9]{3}[ .-][0-9]{4}|[0-9]{3}-[0-9]{3}-[0-9]{4}",
+        Edge::Url,
+        Edge::Url,
+    ),
+    Spec {
+        accept: card_number_holds,
+        ..spec(
+            "payment-card",
+            Tier::Pii,
+            r"[0-9]{4}[ -][0-9]{6}[ -][0-9]{5}|[0-9]{4}(?:[ -][0-9]{4}){3}(?:[ -][0-9]{1,3})?|[0-9]{13,19}",
+            Edge::Url,
+            Edge::Url,
+        )
+    },
+    spec(
+        "home-path",
+        Tier::Pii,
+        r"(?:/home|/Users)/[A-Za-z0-9._-]+|[A-Za-z]:\\Users\\[A-Za-z0-9._-]+",
+        Edge::Url,
+        Edge::Open,
+    ),
+    Spec {
+        groups: &[1, 2, 3],
+        accept: real_looking_name,
+        ..spec(
+            "username-field",
+            Tier::Pii,
+            r#"(?im)(?:^|[^A-Za-z0-9_.-])(?:user_?name|login|user_?id|account_?name)["']?[ \t]*[:=][ \t]*(?:"([^"\r\n]{3,64})"|'([^'\r\n]{3,64})'|([A-Za-z0-9._@-]{3,64}))"#,
+            Edge::Open,
+            Edge::Open,
+        )
+    },
+];
+
+fn iban_anchor() -> &'static Regex {
+    static ANCHOR: OnceLock<Regex> = OnceLock::new();
+    ANCHOR.get_or_init(|| Regex::new("[A-Z]{2}[0-9]{2}").expect("the IBAN anchor compiles"))
+}
+
+fn iban_at(text: &str, start: usize) -> Option<Hit> {
+    let bytes = text.as_bytes();
+    let preceded = start > 0
+        && bytes
+            .get(start - 1)
+            .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
+    if preceded {
+        return None;
+    }
+    let country = text.get(start..start + 2)?;
+    let (_, needed) = IBAN_LENGTHS.iter().find(|(code, _)| *code == country)?;
+    let spaced = bytes.get(start + 4) == Some(&b' ');
+    let mut compact = String::new();
+    let mut cursor = start;
+    while compact.len() < *needed {
+        if spaced && !compact.is_empty() && compact.len().is_multiple_of(4) {
+            if bytes.get(cursor) != Some(&b' ') {
+                return None;
+            }
+            cursor += 1;
+        }
+        let byte = *bytes.get(cursor)?;
+        if !(byte.is_ascii_digit() || byte.is_ascii_uppercase()) {
+            return None;
+        }
+        compact.push(char::from(byte));
+        cursor += 1;
+    }
+    if bytes.get(cursor).is_some_and(u8::is_ascii_alphanumeric) {
+        return None;
+    }
+    iban_valid(&compact).then_some(Hit {
+        start,
+        end: cursor,
+        tier: Tier::Pii,
+        rule: "iban",
+    })
+}
+
+pub fn iban_hits(text: &str) -> Vec<Hit> {
+    iban_anchor()
+        .find_iter(text)
+        .filter_map(|anchor| iban_at(text, anchor.start()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_needs_a_known_prefix_a_length_and_a_luhn_sum() {
+        let valid = format!("{}{}", "411111111111", "1111");
+        assert!(card_number_holds(&valid, 0, valid.len()));
+        let broken = format!("{}{}", "411111111111", "1112");
+        assert!(!card_number_holds(&broken, 0, broken.len()));
+        let unknown_prefix = format!("{}{}", "911111111111", "1115");
+        assert!(!card_number_holds(&unknown_prefix, 0, unknown_prefix.len()));
+    }
+
+    #[test]
+    fn an_iban_is_found_compact_and_in_groups_of_four_and_a_wrong_check_is_not() {
+        let compact = "pay DE89370400440532013000 now";
+        let hits = iban_hits(compact);
+        assert_eq!((hits[0].start, hits[0].end), (4, 26));
+        let spaced = "IBAN: GB82 WEST 1234 5698 7654 32.";
+        let hits = iban_hits(spaced);
+        assert_eq!(
+            &spaced[hits[0].start..hits[0].end],
+            "GB82 WEST 1234 5698 7654 32"
+        );
+        assert!(iban_hits("DE89370400440532013001").is_empty());
+        assert!(iban_hits("xDE89370400440532013000").is_empty());
+        assert!(iban_hits("DE893704004405320130000").is_empty());
+    }
+
+    #[test]
+    fn placeholder_names_are_not_real_looking() {
+        assert!(!real_looking_name("required", 0, 8));
+        assert!(!real_looking_name("two words", 0, 9));
+        assert!(real_looking_name("mallory", 0, 7));
+    }
+}
+napl-store blob v1 6896
+const BASE62: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+pub const IBAN_LENGTHS: &[(&str, usize)] = &[
+    ("AD", 24),
+    ("AT", 20),
+    ("BE", 16),
+    ("BG", 22),
+    ("CH", 21),
+    ("CY", 28),
+    ("CZ", 24),
+    ("DE", 22),
+    ("DK", 18),
+    ("EE", 20),
+    ("ES", 24),
+    ("FI", 18),
+    ("FR", 27),
+    ("GB", 22),
+    ("GR", 27),
+    ("HR", 21),
+    ("HU", 28),
+    ("IE", 22),
+    ("IS", 26),
+    ("IT", 27),
+    ("LI", 21),
+    ("LT", 20),
+    ("LU", 20),
+    ("LV", 21),
+    ("MC", 27),
+    ("MT", 31),
+    ("NL", 18),
+    ("NO", 15),
+    ("PL", 28),
+    ("PT", 25),
+    ("RO", 24),
+    ("SE", 24),
+    ("SI", 19),
+    ("SK", 24),
+    ("SM", 27),
+];
+
+const PLACEHOLDER_STARTS: &[char] = &['$', '<', '{', '%', '(', '[', '*'];
+const PLACEHOLDER_EXACT: &[&str] = &[
+    "null",
+    "undefined",
+    "none",
+    "nil",
+    "true",
+    "false",
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "string",
+];
+const PLACEHOLDER_CONTAINS: &[&str] = &[
+    "changeme",
+    "placeholder",
+    "redacted",
+    "example",
+    "dummy",
+    "xxxxxx",
+    "......",
+    "yourpassword",
+    "your_password",
+    "your-password",
+];
+
+pub fn placeholder_like(value: &str) -> bool {
+    let lowered = value.to_ascii_lowercase();
+    let first = value.chars().next();
+    first.is_none()
+        || first.is_some_and(|ch| PLACEHOLDER_STARTS.contains(&ch))
+        || value.chars().all(|ch| Some(ch) == first)
+        || PLACEHOLDER_EXACT.contains(&lowered.as_str())
+        || PLACEHOLDER_CONTAINS
+            .iter()
+            .any(|word| lowered.contains(word))
+}
+
+pub fn ascending_run(value: &str, length: usize) -> bool {
+    let bytes = value.as_bytes();
+    let mut run = 1;
+    for pair in bytes.windows(2) {
+        run = if pair[1] == pair[0].wrapping_add(1) {
+            run + 1
+        } else {
+            1
+        };
+        if run >= length {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn luhn_valid(digits: &str) -> bool {
+    let sum = digits
+        .bytes()
+        .rev()
+        .enumerate()
+        .try_fold(0u32, |sum, (index, byte)| {
+            let digit = u32::from(byte.checked_sub(b'0').filter(|value| *value < 10)?);
+            let doubled = digit * 2;
+            let value = match (index % 2, doubled) {
+                (1, twice) if twice > 9 => twice - 9,
+                (1, twice) => twice,
+                _ => digit,
+            };
+            Some(sum + value)
+        });
+    digits.len() >= 2 && sum.is_some_and(|total| total.is_multiple_of(10))
+}
+
+pub fn iban_valid(compact: &str) -> bool {
+    if compact.len() < 5 || !compact.is_ascii() {
+        return false;
+    }
+    let (head, tail) = compact.split_at(4);
+    let remainder = tail
+        .chars()
+        .chain(head.chars())
+        .try_fold(0u32, |remainder, symbol| {
+            let value = symbol.to_digit(36)?;
+            let scale = if value >= 10 { 100 } else { 10 };
+            Some((remainder * scale + value) % 97)
+        });
+    remainder == Some(1)
+}
+
+pub fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = u32::MAX;
+    for byte in bytes {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+pub fn base62_padded(value: u32, width: usize) -> String {
+    let mut digits = Vec::new();
+    let mut rest = u64::from(value);
+    while rest > 0 {
+        let index = usize::try_from(rest % 62).unwrap_or(0);
+        digits.push(BASE62[index]);
+        rest /= 62;
+    }
+    while digits.len() < width {
+        digits.push(b'0');
+    }
+    digits.reverse();
+    digits.into_iter().map(char::from).collect()
+}
+
+pub fn token_checksum_ok(body: &str, entropy_length: usize) -> bool {
+    if !body.is_ascii() || body.len() <= entropy_length {
+        return false;
+    }
+    let (entropy, checksum) = body.split_at(entropy_length);
+    base62_padded(crc32(entropy.as_bytes()), checksum.len()) == checksum
+}
+
+pub fn shannon_entropy(token: &str) -> f64 {
+    let mut counts = [0u32; 256];
+    for byte in token.bytes() {
+        counts[usize::from(byte)] += 1;
+    }
+    let total = f64::from(u32::try_from(token.len()).unwrap_or(u32::MAX));
+    if total == 0.0 {
+        return 0.0;
+    }
+    counts
+        .iter()
+        .filter(|count| **count > 0)
+        .map(|count| {
+            let share = f64::from(*count) / total;
+            -share * share.log2()
+        })
+        .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn luhn_accepts_a_known_valid_number_and_rejects_a_changed_digit() {
+        assert!(luhn_valid("79927398713"));
+        assert!(!luhn_valid("79927398714"));
+        assert!(!luhn_valid("7992739871x"));
+        assert!(!luhn_valid("0"));
+    }
+
+    #[test]
+    fn iban_mod_97_accepts_the_published_examples_and_rejects_a_changed_digit() {
+        assert!(iban_valid("GB82WEST12345698765432"));
+        assert!(iban_valid("DE89370400440532013000"));
+        assert!(!iban_valid("GB82WEST12345698765433"));
+        assert!(!iban_valid("GB82"));
+    }
+
+    #[test]
+    fn placeholders_are_recognised_by_start_word_or_repetition() {
+        for placeholder in [
+            "$SECRET",
+            "<token>",
+            "{{ vault }}",
+            "********",
+            "",
+            "NULL",
+            "Password",
+            "use-changeme-now",
+        ] {
+            assert!(placeholder_like(placeholder), "{placeholder}");
+        }
+        assert!(!placeholder_like("Zq81xLmPt0"));
+    }
+
+    #[test]
+    fn an_alphabet_constant_has_an_ascending_run_and_a_random_key_does_not() {
+        assert!(ascending_run("xxABCDEFGHxx", 8));
+        assert!(ascending_run("0123456789", 8));
+        assert!(!ascending_run("aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF", 8));
+        assert!(!ascending_run("a", 8));
+    }
+
+    #[test]
+    fn crc32_matches_the_standard_check_value() {
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+    }
+
+    #[test]
+    fn base62_pads_to_the_requested_width() {
+        assert_eq!(base62_padded(0, 6), "000000");
+        assert_eq!(base62_padded(61, 3), "00z");
+        assert_eq!(base62_padded(62, 3), "010");
+    }
+
+    #[test]
+    fn a_token_checksum_validates_and_a_flipped_character_breaks_it() {
+        let entropy = "abcdefghijklmnopqrstuvwxyz0123";
+        let body = format!("{entropy}{}", base62_padded(crc32(entropy.as_bytes()), 6));
+        assert!(token_checksum_ok(&body, 30));
+        let flipped = body.replacen('a', "b", 1);
+        assert!(!token_checksum_ok(&flipped, 30));
+        assert!(!token_checksum_ok("short", 30));
+    }
+
+    #[test]
+    fn entropy_separates_a_repeated_run_from_a_varied_one() {
+        assert!(shannon_entropy("aaaaaaaaaaaaaaaa") < 0.01);
+        assert!(shannon_entropy("aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF") > 4.5);
+        assert_eq!(shannon_entropy(""), 0.0);
+    }
+}
+napl-store receipt v1 2013
+{"baseStateKey":"948491cdb13db3fcecb8eea3ab2a4535348351c347e816e308aa493ded3da13e","baseStoreSnapshot":"1f2f817ff2af4082f931ba9bdbdc99f85f9ff26e0f0f97b78a8e9e4998b6a4b1","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"1fd60992c9103fb9d33cc857b83d98ff63dfcf2268bc470074eb4bb3bef4f8d0","contractVersion":5,"inputKey":"8eaf0d28dbe6548744df33653d9db0beab8bee66ee50df6baca54e2c89f22ef8","module":"napl_redact","outputManifest":[{"hash":"c2fe257f8cb6417c1d264877ac6605e628b5b866db3effdf7d2dc5e9a0689085","path":"crates/napl-redact/src/check.rs"},{"hash":"1d39cadd94e0acdd15158b8044b40c48969630ea0d51c4356f2186b6ba55ddc6","path":"crates/napl-redact/src/config.rs"},{"hash":"6cea09df5ed5fce2c26b69c143cc17e79add996c49da472af751b3b4787b5280","path":"crates/napl-redact/src/engine.rs"},{"hash":"1c7c02d1b3ecda380966e039c01ec9a1d3f939ef52d11eebda509f89caf3f8d9","path":"crates/napl-redact/src/heuristics.rs"},{"hash":"b2e61aa8da9b8f876c6c3ae3ebfa17393fcf911b77f14ae0513cbf96dc07153c","path":"crates/napl-redact/src/hit.rs"},{"hash":"e0eab78a101982fa543ad9b2ae1f854bac689a13d618fbe2813e49cd982fcbe5","path":"crates/napl-redact/src/library.rs"},{"hash":"b4e1bfd06c730f6f7595d0f32cbd4f3791b8f04bf18ed0e0f370478f273d5dad","path":"crates/napl-redact/src/main.rs"},{"hash":"2176d44d3688fb795640bcd7ebc6bf25b341ec441a5bca865699b217eca2e262","path":"crates/napl-redact/src/parity.rs"},{"hash":"c0fdf218f74583f460da60e67f55040a339a001a7e2f8a2715fd85c563d93645","path":"crates/napl-redact/src/personal.rs"},{"hash":"0fcd0023a5e6b03dbad4ecf51ead6e5367098ba9e328e4103d64f2d242924a1d","path":"crates/napl-redact/src/scan.rs"},{"hash":"2b768d99f89c3e9cc141dd42141478147c924cb0f5d9160010d28e84acfe708e","path":"crates/napl-redact/src/secrets.rs"},{"hash":"b000fa478b6a2ef522caebacd253379ac19975465babf700fdec375ba1a75b87","path":"crates/napl-redact/src/wire.rs"}],"receiptVersion":1,"sliceHash":"e13cfbd753aff2c5a5823236f1c696094d91d9bed255c55c2e2ecaddbe14fe61","target":"rust"}
+napl-store surface v1 13654
+{"contractVersion":4,"items":[{"kind":"const","path":"check::IBAN_LENGTHS","signature":"pub const IBAN_LENGTHS : & [ ( & str , usize ) ] = & [ ( \" AD \" , 24 ) , ( \" AT \" , 20 ) , ( \" BE \" , 16 ) , ( \" BG \" , 22 ) , ( \" CH \" , 21 ) , ( \" CY \" , 28 ) , ( \" CZ \" , 24 ) , ( \" DE \" , 22 ) , ( \" DK \" , 18 ) , ( \" EE \" , 20 ) , ( \" ES \" , 24 ) , ( \" FI \" , 18 ) , ( \" FR \" , 27 ) , ( \" GB \" , 22 ) , ( \" GR \" , 27 ) , ( \" HR \" , 21 ) , ( \" HU \" , 28 ) , ( \" IE \" , 22 ) , ( \" IS \" , 26 ) , ( \" IT \" , 27 ) , ( \" LI \" , 21 ) , ( \" LT \" , 20 ) , ( \" LU \" , 20 ) , ( \" LV \" , 21 ) , ( \" MC \" , 27 ) , ( \" MT \" , 31 ) , ( \" NL \" , 18 ) , ( \" NO \" , 15 ) , ( \" PL \" , 28 ) , ( \" PT \" , 25 ) , ( \" RO \" , 24 ) , ( \" SE \" , 24 ) , ( \" SI \" , 19 ) , ( \" SK \" , 24 ) , ( \" SM \" , 27 ) ] ;"},{"kind":"fn","path":"check::ascending_run","signature":"pub fn ascending_run ( value : & str , length : usize ) -> bool"},{"kind":"fn","path":"check::base62_padded","signature":"pub fn base62_padded ( value : u32 , width : usize ) -> String"},{"kind":"fn","path":"check::crc32","signature":"pub fn crc32 ( bytes : & [ u8 ] ) -> u32"},{"kind":"fn","path":"check::iban_valid","signature":"pub fn iban_valid ( compact : & str ) -> bool"},{"kind":"fn","path":"check::luhn_valid","signature":"pub fn luhn_valid ( digits : & str ) -> bool"},{"kind":"fn","path":"check::placeholder_like","signature":"pub fn placeholder_like ( value : & str ) -> bool"},{"kind":"fn","path":"check::shannon_entropy","signature":"pub fn shannon_entropy ( token : & str ) -> f64"},{"kind":"fn","path":"check::token_checksum_ok","signature":"pub fn token_checksum_ok ( body : & str , entropy_length : usize ) -> bool"},{"kind":"struct","path":"config::RedactConfig","signature":"pub struct RedactConfig"},{"kind":"field","path":"config::RedactConfig.deny","signature":"pub deny : Vec < String >"},{"kind":"field","path":"config::RedactConfig.home","signature":"pub home : Option < String >"},{"kind":"field","path":"config::RedactConfig.user","signature":"pub user : Option < String >"},{"kind":"fn","path":"config::load_config","signature":"pub fn load_config ( workspace : & Path ) -> Result < RedactConfig , String >"},{"kind":"type","path":"engine::Accept","signature":"pub type Accept = fn ( & str , usize , usize ) -> bool ;"},{"kind":"enum","path":"engine::Edge","signature":"pub enum Edge { Open , Word , Url }"},{"kind":"struct","path":"engine::Pattern","signature":"pub struct Pattern"},{"kind":"struct","path":"engine::Spec","signature":"pub struct Spec"},{"kind":"field","path":"engine::Spec.accept","signature":"pub accept : Accept"},{"kind":"field","path":"engine::Spec.groups","signature":"pub groups : & ' static [ usize ]"},{"kind":"field","path":"engine::Spec.left","signature":"pub left : Edge"},{"kind":"field","path":"engine::Spec.pattern","signature":"pub pattern : & ' static str"},{"kind":"field","path":"engine::Spec.right","signature":"pub right : Edge"},{"kind":"field","path":"engine::Spec.rule","signature":"pub rule : & ' static str"},{"kind":"field","path":"engine::Spec.tier","signature":"pub tier : Tier"},{"kind":"fn","path":"engine::always","signature":"pub fn always ( _text : & str , _start : usize , _end : usize ) -> bool"},{"kind":"fn","path":"engine::compile","signature":"pub fn compile ( specs : & [ Spec ] ) -> Vec < Pattern >"},{"kind":"fn","path":"engine::find","signature":"pub fn find ( pattern : & Pattern , text : & str ) -> Vec < Hit >"},{"kind":"fn","path":"engine::spec","signature":"pub const fn spec ( rule : & ' static str , tier : Tier , pattern : & ' static str , left : Edge , right : Edge ) -> Spec"},{"kind":"const","path":"heuristics::SPECS","signature":"pub const SPECS : & [ Spec ] = & [ Spec { groups : & [ 1 , 2 , 3 ] , accept : plausible_secret_value , .. spec ( \" credential-assignment \" , Tier :: Medium , (?i)[A-Za-z0-9_.-]*?(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|private[_-]?key|signing[_-]?key|access[_-]?key|auth[_-]?key|credentials?)(?:[_.-][A-Za-z0-9_.-]*)?[\"']?[ \\t]*[:=][ \\t]*(?:\"([^\"\\r\\n]{8,})\"|'([^'\\r\\n]{8,})'|([^\\s\"'`,;]{8,})) , Edge :: Open , Edge :: Open ) } , Spec { accept : secret_looking_run , .. spec ( \" high-entropy-string \" , Tier :: Medium , \" [A-Za-z0-9+/_-]{32,}={0,2} \" , Edge :: Open , Edge :: Open ) } ] ;"},{"kind":"struct","path":"hit::Hit","signature":"pub struct Hit"},{"kind":"field","path":"hit::Hit.end","signature":"pub end : usize"},{"kind":"field","path":"hit::Hit.rule","signature":"pub rule : & ' static str"},{"kind":"field","path":"hit::Hit.start","signature":"pub start : usize"},{"kind":"field","path":"hit::Hit.tier","signature":"pub tier : Tier"},{"kind":"enum","path":"hit::Tier","signature":"pub enum Tier { High , Medium , Pii }"},{"kind":"method","path":"hit::Tier::label","signature":"pub fn label ( self ) -> & ' static str"},{"kind":"fn","path":"hit::blocks","signature":"pub fn blocks ( hits : & [ Hit ] ) -> bool"},{"kind":"fn","path":"hit::settle","signature":"pub fn settle ( mut hits : Vec < Hit > ) -> Vec < Hit >"},{"kind":"struct","path":"library::Redaction","signature":"pub struct Redaction"},{"kind":"field","path":"library::Redaction.hits","signature":"pub hits : Vec < RuleHit >"},{"kind":"field","path":"library::Redaction.text","signature":"pub text : String"},{"kind":"struct","path":"library::RuleHit","signature":"pub struct RuleHit"},{"kind":"field","path":"library::RuleHit.class","signature":"pub class : String"},{"kind":"field","path":"library::RuleHit.end","signature":"pub end : usize"},{"kind":"field","path":"library::RuleHit.rule","signature":"pub rule : String"},{"kind":"field","path":"library::RuleHit.start","signature":"pub start : usize"},{"kind":"fn","path":"library::redact","signature":"pub fn redact ( text : & str , config : & RedactConfig ) -> Redaction"},{"kind":"fn","path":"library::scan","signature":"pub fn scan ( text : & str , config : & RedactConfig ) -> Vec < RuleHit >"},{"kind":"struct","path":"parity::Report","signature":"pub struct Report"},{"kind":"field","path":"parity::Report.differing","signature":"pub differing : Vec < usize >"},{"kind":"field","path":"parity::Report.items","signature":"pub items : usize"},{"kind":"type","path":"parity::Server","signature":"pub type Server = fn ( & str ) -> Option < Vec < Hit > > ;"},{"kind":"fn","path":"parity::check","signature":"pub fn check ( texts : & [ String ] , server : Server ) -> Report"},{"kind":"fn","path":"parity::summary","signature":"pub fn summary ( report : & Report ) -> String"},{"kind":"const","path":"personal::SPECS","signature":"pub const SPECS : & [ Spec ] = & [ Spec { accept : not_a_code_host_login , .. spec ( \" email \" , Tier :: Pii , [A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\\.[A-Za-z]{2,} , Edge :: Open , Edge :: Word ) } , Spec { accept : phone_digit_count_fits , .. spec ( \" phone-international \" , Tier :: Pii , \\+[0-9]+(?:[ .-]?\\(?[0-9]+\\)?){0,5} , Edge :: Word , Edge :: Word ) } , spec ( \" phone-us \" , Tier :: Pii , \\(?[0-9]{3}\\)[ .-]?[0-9]{3}[ .-][0-9]{4}|[0-9]{3}-[0-9]{3}-[0-9]{4} , Edge :: Url , Edge :: Url ) , Spec { accept : card_number_holds , .. spec ( \" payment-card \" , Tier :: Pii , [0-9]{4}[ -][0-9]{6}[ -][0-9]{5}|[0-9]{4}(?:[ -][0-9]{4}){3}(?:[ -][0-9]{1,3})?|[0-9]{13,19} , Edge :: Url , Edge :: Url ) } , spec ( \" home-path \" , Tier :: Pii , (?:/home|/Users)/[A-Za-z0-9._-]+|[A-Za-z]:\\\\Users\\\\[A-Za-z0-9._-]+ , Edge :: Url , Edge :: Open ) , Spec { groups : & [ 1 , 2 , 3 ] , accept : real_looking_name , .. spec ( \" username-field \" , Tier :: Pii , (?im)(?:^|[^A-Za-z0-9_.-])(?:user_?name|login|user_?id|account_?name)[\"']?[ \\t]*[:=][ \\t]*(?:\"([^\"\\r\\n]{3,64})\"|'([^'\\r\\n]{3,64})'|([A-Za-z0-9._@-]{3,64})) , Edge :: Open , Edge :: Open ) } ] ;"},{"kind":"fn","path":"personal::iban_hits","signature":"pub fn iban_hits ( text : & str ) -> Vec < Hit >"},{"kind":"const","path":"scan::RULES_VERSION","signature":"pub const RULES_VERSION : u32 = 1 ;"},{"kind":"fn","path":"scan::rule_names","signature":"pub fn rule_names ( ) -> Vec < & ' static str >"},{"kind":"fn","path":"scan::scan","signature":"pub fn scan ( text : & str ) -> Vec < Hit >"},{"kind":"const","path":"secrets::SPECS","signature":"pub const SPECS : & [ Spec ] = & [ spec ( \" aws-access-key-id \" , Tier :: High , \" (?:AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AIPA|ANPA|ANVA|AROA|APKA)[0-9A-Z]{16} \" , Edge :: Word , Edge :: Word ) , spec ( \" aws-secret-access-key \" , Tier :: High , (?i)aws_?secret_?(?:access_?)?key[ \\t]*[:=][ \\t]*[\"']?[A-Za-z0-9/+]{40} , Edge :: Word , Edge :: Open ) , spec ( \" gcp-api-key \" , Tier :: High , \" AIza[0-9A-Za-z_-]{35} \" , Edge :: Word , Edge :: Url ) , spec ( \" azure-storage-connection-string \" , Tier :: High , \" DefaultEndpointsProtocol=https?;AccountName=[a-z0-9]{3,24};AccountKey=[A-Za-z0-9+/]{86}==(?:;EndpointSuffix=[A-Za-z0-9.-]+)? \" , Edge :: Word , Edge :: Open ) , spec ( \" digitalocean-token \" , Tier :: High , \" do[opr]_v1_[a-f0-9]{64} \" , Edge :: Word , Edge :: Word ) , Spec { accept : github_checksum_holds , .. spec ( \" github-token \" , Tier :: High , \" gh[pousr]_[A-Za-z0-9]{36} \" , Edge :: Word , Edge :: Word ) } , Spec { accept : github_checksum_fails , .. spec ( \" github-token-unchecked \" , Tier :: Medium , \" gh[pousr]_[A-Za-z0-9]{36} \" , Edge :: Word , Edge :: Word ) } , spec ( \" github-fine-grained-pat \" , Tier :: High , \" github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59} \" , Edge :: Word , Edge :: Word ) , spec ( \" gitlab-pat \" , Tier :: High , \" glpat-[A-Za-z0-9_-]{20,} \" , Edge :: Word , Edge :: Open ) , Spec { accept : github_checksum_holds , .. spec ( \" npm-access-token \" , Tier :: High , \" npm_[A-Za-z0-9]{36} \" , Edge :: Word , Edge :: Word ) } , Spec { accept : github_checksum_fails , .. spec ( \" npm-access-token-unchecked \" , Tier :: Medium , \" npm_[A-Za-z0-9]{36} \" , Edge :: Word , Edge :: Word ) } , spec ( \" slack-token \" , Tier :: High , \" xox[abeoprs]-[0-9]{9,13}(?:-[0-9]{9,13}){1,2}-[A-Za-z0-9]{24,48} \" , Edge :: Word , Edge :: Url ) , spec ( \" slack-webhook-url \" , Tier :: High , https://hooks\\.slack\\.com/services/T[A-Z0-9]{8,12}/B[A-Z0-9]{8,12}/[A-Za-z0-9]{24} , Edge :: Word , Edge :: Word ) , spec ( \" discord-bot-token \" , Tier :: High , [MNO][A-Za-z0-9_-]{23,25}\\.[A-Za-z0-9_-]{6}\\.[A-Za-z0-9_-]{27,38} , Edge :: Url , Edge :: Url ) , spec ( \" telegram-bot-token \" , Tier :: High , \" [0-9]{8,10}:AA[A-Za-z0-9_-]{33} \" , Edge :: Open , Edge :: Url ) , spec ( \" stripe-live-key \" , Tier :: High , \" [rs]k_live_[A-Za-z0-9]{24,} \" , Edge :: Word , Edge :: Open ) , spec ( \" stripe-webhook-secret \" , Tier :: High , \" whsec_[A-Za-z0-9]{32,} \" , Edge :: Word , Edge :: Open ) , spec ( \" square-access-token \" , Tier :: High , \" sq0(?:atp-[A-Za-z0-9_-]{22}|csp-[A-Za-z0-9_-]{43}) \" , Edge :: Word , Edge :: Url ) , spec ( \" jwt \" , Tier :: High , (?i:authorization:[ \\t]*bearer[ \\t]+)?eyJ[A-Za-z0-9_-]{16,}\\.eyJ[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,} , Edge :: Word , Edge :: Url ) , spec ( \" private-key-block \" , Tier :: High , -----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\\s\\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?----- , Edge :: Open , Edge :: Open ) , spec ( \" private-key-header \" , Tier :: High , \" -----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?----- \" , Edge :: Open , Edge :: Open ) , Spec { accept : url_password_is_real , .. spec ( \" database-url \" , Tier :: High , (?i)(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?|amqps?)://[^\\s:@/'\"<>]+:[^\\s@/'\"<>]+@[^\\s/?#'\"<>]+(?:/[^\\s?#'\"<>)]*)?(?:\\?[^\\s'\"<>)]*)? , Edge :: Word , Edge :: Open ) } , spec ( \" anthropic-api-key \" , Tier :: High , \" sk-ant-(?:api|admin)[0-9]{2}-[A-Za-z0-9_-]{80,} \" , Edge :: Word , Edge :: Open ) , spec ( \" openai-api-key \" , Tier :: High , \" sk-(?:(?:proj|svcacct|admin)-)?[A-Za-z0-9_-]{16,}T3BlbkFJ[A-Za-z0-9_-]{16,} \" , Edge :: Word , Edge :: Open ) , spec ( \" huggingface-token \" , Tier :: High , \" hf_[A-Za-z0-9]{34} \" , Edge :: Word , Edge :: Word ) , spec ( \" groq-api-key \" , Tier :: High , \" gsk_[A-Za-z0-9]{52} \" , Edge :: Word , Edge :: Word ) , spec ( \" openrouter-api-key \" , Tier :: High , \" sk-or-v1-[a-f0-9]{64} \" , Edge :: Word , Edge :: Word ) ] ;"},{"kind":"struct","path":"wire::Request","signature":"pub struct Request"},{"kind":"field","path":"wire::Request.id","signature":"pub id : u64"},{"kind":"field","path":"wire::Request.rules_version","signature":"pub rules_version : Option < u64 >"},{"kind":"field","path":"wire::Request.text","signature":"pub text : String"},{"kind":"struct","path":"wire::Rescan","signature":"pub struct Rescan"},{"kind":"field","path":"wire::Rescan.blocked","signature":"pub blocked : bool"},{"kind":"field","path":"wire::Rescan.hits","signature":"pub hits : Vec < Hit >"},{"kind":"field","path":"wire::Rescan.id","signature":"pub id : u64"},{"kind":"fn","path":"wire::client_request","signature":"pub fn client_request ( id : u64 , text : & str ) -> String"},{"kind":"fn","path":"wire::parse_request","signature":"pub fn parse_request ( line : & str ) -> Result < Request , String >"},{"kind":"fn","path":"wire::rescan_line","signature":"pub fn rescan_line ( line : & str ) -> Result < Rescan , String >"},{"kind":"fn","path":"wire::response_line","signature":"pub fn response_line ( id : u64 , hits : & [ Hit ] ) -> String"},{"kind":"fn","path":"wire::server_hits","signature":"pub fn server_hits ( text : & str ) -> Option < Vec < Hit > >"}],"module":"napl_redact","target":"rust"}
+napl-store blob v1 9950
+use crate::config::RedactConfig;
+use crate::hit::{Hit, Tier};
+use crate::scan::scan as scan_rules;
+use regex::{Regex, RegexBuilder};
+use std::cmp::Reverse;
+use std::sync::OnceLock;
+
+const MIN_SCRUB_USER: usize = 2;
+const DENY_RANK: u8 = 1;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleHit {
+    pub rule: String,
+    pub class: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Redaction {
+    pub text: String,
+    pub hits: Vec<RuleHit>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Span {
+    start: usize,
+    end: usize,
+    rank: u8,
+    rule: &'static str,
+    class: &'static str,
+}
+
+fn class_of(rule: &str, tier: Tier) -> &'static str {
+    match rule {
+        "private-key-block" | "private-key-header" => "private-key",
+        "high-entropy-string" => "high-entropy",
+        "email" => "email",
+        "phone-international" | "phone-us" => "phone",
+        "payment-card" => "card",
+        "iban" => "iban",
+        "home-path" => "home-path",
+        "username-field" => "username",
+        _ if tier == Tier::High => "secret",
+        _ => "credential",
+    }
+}
+
+fn rank_of(tier: Tier) -> u8 {
+    match tier {
+        Tier::High => 0,
+        Tier::Medium => 2,
+        Tier::Pii => 3,
+    }
+}
+
+fn rule_span(hit: &Hit) -> Span {
+    Span {
+        start: hit.start,
+        end: hit.end,
+        rank: rank_of(hit.tier),
+        rule: hit.rule,
+        class: class_of(hit.rule, hit.tier),
+    }
+}
+
+fn marker() -> &'static Regex {
+    static MARKER: OnceLock<Regex> = OnceLock::new();
+    MARKER.get_or_init(|| {
+        Regex::new(r"\[redacted:(?:secret|private-key|credential|high-entropy|email|phone|card|iban|home-path|username|deny)\]")
+            .expect("the marker pattern compiles")
+    })
+}
+
+fn markers(text: &str) -> Vec<(usize, usize)> {
+    marker()
+        .find_iter(text)
+        .map(|found| (found.start(), found.end()))
+        .collect()
+}
+
+fn is_word(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+fn whole_token(text: &str, start: usize, end: usize) -> bool {
+    let token = &text[start..end];
+    let joins_left = token.chars().next().is_some_and(is_word)
+        && text[..start].chars().next_back().is_some_and(is_word);
+    let joins_right = token.chars().next_back().is_some_and(is_word)
+        && text[end..].chars().next().is_some_and(is_word);
+    !joins_left && !joins_right
+}
+
+struct Token<'a> {
+    needle: &'a str,
+    folded: Option<Regex>,
+    rank: u8,
+    rule: &'static str,
+    class: &'static str,
+}
+
+fn token<'a>(needle: &'a str, rank: u8, rule: &'static str, class: &'static str) -> Token<'a> {
+    Token {
+        needle,
+        folded: RegexBuilder::new(&regex::escape(needle))
+            .case_insensitive(true)
+            .build()
+            .ok(),
+        rank,
+        rule,
+        class,
+    }
+}
+
+fn tokens(config: &RedactConfig) -> Vec<Token<'_>> {
+    let denied = config
+        .deny
+        .iter()
+        .filter(|entry| !entry.trim().is_empty())
+        .map(|entry| token(entry, DENY_RANK, "deny-list", "deny"));
+    let user = config
+        .user
+        .as_deref()
+        .filter(|user| user.trim().len() >= MIN_SCRUB_USER)
+        .map(|user| token(user, rank_of(Tier::Pii), "local-user", "username"));
+    denied.chain(user).collect()
+}
+
+fn occurrences(text: &str, token: &Token) -> Vec<(usize, usize)> {
+    match &token.folded {
+        Some(pattern) => pattern
+            .find_iter(text)
+            .map(|found| (found.start(), found.end()))
+            .collect(),
+        None => text
+            .match_indices(token.needle)
+            .map(|(start, found)| (start, start + found.len()))
+            .collect(),
+    }
+}
+
+fn token_spans(text: &str, token: &Token) -> Vec<Span> {
+    occurrences(text, token)
+        .into_iter()
+        .filter(|(start, end)| whole_token(text, *start, *end))
+        .map(|(start, end)| Span {
+            start,
+            end,
+            rank: token.rank,
+            rule: token.rule,
+            class: token.class,
+        })
+        .collect()
+}
+
+fn home_spans(text: &str, home: &str) -> Vec<Span> {
+    let home = home.trim_end_matches(['/', '\\']);
+    if home.len() < 2 {
+        return Vec::new();
+    }
+    let continues = |ch: char| is_word(ch) || ch == '-' || ch == '.';
+    text.match_indices(home)
+        .map(|(start, found)| (start, start + found.len()))
+        .filter(|(_, end)| {
+            let mut rest = text[*end..].chars();
+            match rest.next() {
+                Some('.') => !rest.next().is_some_and(is_word),
+                next => !next.is_some_and(continues),
+            }
+        })
+        .map(|(start, end)| Span {
+            start,
+            end,
+            rank: rank_of(Tier::Pii),
+            rule: "home-directory",
+            class: "home-path",
+        })
+        .collect()
+}
+
+fn detect(text: &str, tokens: &[Token], home: Option<&str>) -> Vec<Span> {
+    let mut spans: Vec<Span> = scan_rules(text).iter().map(rule_span).collect();
+    for token in tokens {
+        spans.extend(token_spans(text, token));
+    }
+    if let Some(home) = home {
+        spans.extend(home_spans(text, home));
+    }
+    spans
+}
+
+fn replacement(span: &Span) -> String {
+    format!("[redacted:{}]", span.class)
+}
+
+fn render(text: &str, spans: &[Span]) -> (String, Vec<(usize, usize)>) {
+    let mut out = String::with_capacity(text.len());
+    let mut placed = Vec::with_capacity(spans.len());
+    let mut copied = 0;
+    for span in spans {
+        out.push_str(&text[copied..span.start]);
+        let start = out.len();
+        out.push_str(&replacement(span));
+        placed.push((start, out.len()));
+        copied = span.end;
+    }
+    out.push_str(&text[copied..]);
+    (out, placed)
+}
+
+fn enclosing(ranges: &[(usize, usize)], start: usize, end: usize) -> bool {
+    let after = ranges.partition_point(|(from, _)| *from <= start);
+    after > 0 && end <= ranges[after - 1].1
+}
+
+fn in_input(span: Span, placed: &[(usize, usize)], spans: &[Span]) -> Span {
+    let map = |position: usize, is_end: bool| {
+        let before = placed.partition_point(|(from, _)| {
+            if is_end {
+                *from < position
+            } else {
+                *from <= position
+            }
+        });
+        let Some(index) = before.checked_sub(1) else {
+            return position;
+        };
+        let (_, to) = placed[index];
+        let inside = if is_end {
+            position <= to
+        } else {
+            position < to
+        };
+        match (inside, is_end) {
+            (true, true) => spans[index].end,
+            (true, false) => spans[index].start,
+            (false, _) => spans[index].end + (position - to),
+        }
+    };
+    Span {
+        start: map(span.start, false),
+        end: map(span.end, true),
+        ..span
+    }
+}
+
+fn outside(span: Span, text: &str, fixed: &[(usize, usize)]) -> Vec<Span> {
+    let first = fixed.partition_point(|(_, to)| *to <= span.start);
+    let covering: Vec<(usize, usize)> = fixed[first..]
+        .iter()
+        .take_while(|(from, _)| *from < span.end)
+        .copied()
+        .collect();
+    if covering.is_empty() {
+        return vec![span];
+    }
+    let mut pieces = Vec::new();
+    let mut start = span.start;
+    for (from, to) in covering.into_iter().chain([(span.end, span.end)]) {
+        if start < from && text[start..from].chars().any(char::is_alphanumeric) {
+            pieces.push(Span {
+                start,
+                end: from,
+                ..span
+            });
+        }
+        start = start.max(to);
+    }
+    pieces
+}
+
+fn strength(span: &Span) -> (u8, bool, Reverse<usize>, &'static str) {
+    (
+        span.rank,
+        span.rule == "high-entropy-string",
+        Reverse(span.end - span.start),
+        span.rule,
+    )
+}
+
+fn merge(mut spans: Vec<Span>) -> Vec<Span> {
+    spans.sort_by_key(|span| (span.start, span.end));
+    let mut merged: Vec<Span> = Vec::with_capacity(spans.len());
+    for span in spans {
+        match merged.last_mut() {
+            Some(last) if span.start < last.end => {
+                let winner = if strength(&span) < strength(last) {
+                    span
+                } else {
+                    *last
+                };
+                *last = Span {
+                    start: last.start,
+                    end: last.end.max(span.end),
+                    ..winner
+                };
+            }
+            _ => merged.push(span),
+        }
+    }
+    merged
+}
+
+fn same_cover(left: &[Span], right: &[Span]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(a, b)| (a.start, a.end, a.class) == (b.start, b.end, b.class))
+}
+
+fn settled(text: &str, config: &RedactConfig) -> (String, Vec<Span>) {
+    let fixed = markers(text);
+    let tokens = tokens(config);
+    let mut spans: Vec<Span> = Vec::new();
+    loop {
+        let (out, placed) = render(text, &spans);
+        let shown = markers(&out);
+        let found: Vec<Span> = detect(&out, &tokens, config.home.as_deref())
+            .into_iter()
+            .filter(|span| !enclosing(&shown, span.start, span.end))
+            .flat_map(|span| outside(in_input(span, &placed, &spans), text, &fixed))
+            .collect();
+        let next = merge(spans.iter().copied().chain(found).collect());
+        if same_cover(&spans, &next) {
+            return (out, spans);
+        }
+        spans = next;
+    }
+}
+
+fn reported(span: &Span) -> RuleHit {
+    RuleHit {
+        rule: span.rule.to_string(),
+        class: span.class.to_string(),
+        start: span.start,
+        end: span.end,
+    }
+}
+
+pub fn redact(text: &str, config: &RedactConfig) -> Redaction {
+    let (out, spans) = settled(text, config);
+    Redaction {
+        text: out,
+        hits: spans.iter().map(reported).collect(),
+    }
+}
+
+pub fn scan(text: &str, config: &RedactConfig) -> Vec<RuleHit> {
+    redact(text, config).hits
+}

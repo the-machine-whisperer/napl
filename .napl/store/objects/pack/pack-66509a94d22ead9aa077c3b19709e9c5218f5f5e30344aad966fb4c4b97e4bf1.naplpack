@@ -1,0 +1,480 @@
+napl-store pack v1 16
+napl-store blob v1 4756
+---
+module: store_pack
+deps: [napl_store]
+targets: [rust]
+---
+:::docs
+# Geometric pack consolidation
+
+With incremental packs every commit adds one small pack and never
+rewrites an old one. A scheduled `napl gc` keeps the number of packs
+small by merging the smallest ones, so each pack is at least a fixed
+multiple of the next smaller one and the count grows only with the
+logarithm of the store's size.
+:::
+# store_pack: which packs a scheduled gc merges
+
+This module owns the policy half of incremental packs in the
+napl-store crate: the geometric plan that decides which packs a
+scheduled `gc` merges, the geometric base it merges by, and the shipped
+`gc` schedule. It owns `src/store_pack/mod.rs`, `src/store_pack/geometric.rs`
+and `src/store_pack/tests.rs`. The mechanism, writing a pack of the
+loose objects and rewriting a named set of packs into one, belongs to
+the store_io section of the napl_store module; use its public API, do
+not reimplement its types or logic.
+
+## The schedule and the base
+
+Expose `BASE_ENV`, the name `NAPL_PACK_BASE`; `SHIPPED_BASE: u64`,
+the base a scheduled `gc` merges by when nothing overrides it, 2; and
+`SHIPPED_GC_EVERY: u64`, how many commits the shipped schedule lets
+pass between two `gc` runs, 100. The schedule is what the toolchain
+advertises to whatever runs `gc` on a schedule; the store itself never
+runs `gc` on its own.
+
+Expose the enum `BaseSource` with `Shipped` and `Environment`, whose
+`as_wire` tokens are `shipped` and `env`, and the struct `Schedule`
+with `gc_every`, `base` and `base_source`. `schedule_from(value:
+Option<&str>)` returns the shipped base for `None`; for `Some` it takes
+a whole number of at least 2 (surrounding whitespace ignored) as the
+base with source `Environment`, and refuses anything else with a
+message naming `BASE_ENV` and the value, never silently falling back to
+the shipped base. `schedule()` applies `schedule_from` to the process
+environment's `BASE_ENV`.
+
+::: test
+name: no override is the shipped base and schedule
+given: { override: none }
+expect: { base: 2, gc_every: 100, base_source: shipped }
+:::
+
+::: test
+name: an override of at least two is taken and anything else is refused
+given: { overrides: ["8", "1", "0", "", "two", "-3", "2.5"] }
+expect: { accepted: { "8": env }, refused: ["1", "0", "", "two", "-3", "2.5"] }
+:::
+
+## The geometric plan
+
+`PackWeight` pairs a pack name with the number of objects its index
+names. `plan_geometric(packs, base)` returns the names of the packs a
+merge rolls into one. It orders packs by object count, ties by name,
+and keeps the largest suffix that already forms a geometric progression
+by `base`, each pack at least `base` times the next smaller one. Every
+pack below that suffix is rolled up, and the roll keeps absorbing the
+next larger pack while that pack holds fewer than `base` times the
+objects rolled so far. Fewer than two packs to roll, or a set that is
+already a progression, means nothing to merge. After a merge the packs
+form a progression by `base`, so their count is at most the logarithm
+of the total object count to that base, plus one.
+
+::: test
+name: fewer than two packs or an existing progression merge nothing
+given: { counts: [[], [7], [1, 2, 4, 8]], base: 2, and: { counts: [1, 8, 64], base: 8 } }
+expect: { rolled: [] }
+:::
+
+::: test
+name: equal packs merge and the roll stops below a large enough pack
+given: { cases: [[[5, 5], 2], [[1, 1, 1, 100], 2], [[1, 4, 64], 8], [[3, 3, 3, 10], 2]] }
+expect: { rolled: [[5, 5], [1, 1, 1], [1, 4], [3, 3, 3, 10]] }
+:::
+
+::: test
+name: a merge always leaves a geometric progression with logarithmic count
+given: { bases: [2, 3, 4, 8], commits: 2000, objects_per_commit: 7, gc_every: 100 }
+expect: { geometric_after_every_gc: true, packs_at_most: "floor(log_base(total objects)) + 1" }
+:::
+
+## The scheduled gc
+
+`PackGc` reports a scheduled `gc`'s pack work: `loose`, the incremental
+pack of the loose objects; `rolled`, the packs the plan rolled; `merged`,
+the pack they were merged into; and `packs_after`, the pack count
+afterwards. `gc(root, reachable, base, owner_token)` first packs the
+loose objects through the store's incremental repack, then plans over
+every pack's object count and, when the plan rolls any packs, rewrites
+exactly those into one through the store's pack rewrite, which keeps
+only reachable members. No pack outside the plan is read for rewriting
+or removed. `plan_gc(root, reachable, base)` reports what `gc` would do
+without touching the store: the incremental pack it would write, the
+packs the plan would roll counting that pack, and the resulting pack
+count; it leaves the merged pack unnamed because it reads no members.
+
+The caller holds the store's objects lock around `gc`; this module
+takes no lock of its own.
+napl-store transition v1 972
+{"baseStateKey":"7e796962abe45e34e25b2e86ab02713a1617bbfa29bd99bf3871b1b2f7716872","contractVersion":5,"derivedProjections":["crates/napl-store/src/lib.rs"],"inputKey":"2d437ac3c016c4934adef3252d37849b92cb48de8631f95ccb79856823dd8c14","installPaths":["crates/napl-store/src/store_pack/geometric.rs","crates/napl-store/src/store_pack/mod.rs","crates/napl-store/src/store_pack/tests.rs"],"module":"store_pack","newState":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","readSet":["base-state:7e796962abe45e34e25b2e86ab02713a1617bbfa29bd99bf3871b1b2f7716872","input-key:2d437ac3c016c4934adef3252d37849b92cb48de8631f95ccb79856823dd8c14","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"fa8dbbe3a01482630053a1c1819f7ae008bd8f57624a3ab0a5ebd238bd10dfe0","surface":"5a9da6d110e4c6d38a2695273b371d4a30b3b6a3402c7812dfd916e4b953b31e","target":"rust","writeSet":["owned:crates/napl-store","module-state:rust/store_pack"]}
+napl-store tree v1 136
+{"entries":[{"hash":"b2f16fac03cb5627b7489354a36169eafa74f14c0f3279152dce7a611781be4e","kind":"dir","mode":16384,"name":"store_pack"}]}
+napl-store tree v1 132
+{"entries":[{"hash":"e66b11452dd1dd770894d1f35fa04788d55b4015c379aee9c4700c6ec3a80a19","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store blob v1 5822
+use crate::store_io::{self, RepackOutcome, StoreIoError};
+use std::collections::BTreeSet;
+use std::path::Path;
+
+/// The environment variable that overrides the shipped geometric base.
+pub const BASE_ENV: &str = "NAPL_PACK_BASE";
+
+/// The geometric base a scheduled `gc` merges by when no override is set.
+pub const SHIPPED_BASE: u64 = 2;
+
+/// How many commits the shipped schedule lets pass between two `gc` runs.
+pub const SHIPPED_GC_EVERY: u64 = 100;
+
+/// Where the base in force came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BaseSource {
+    /// The compiled-in shipped base.
+    Shipped,
+    /// The override named by [`BASE_ENV`].
+    Environment,
+}
+
+impl BaseSource {
+    /// The wire token of the source.
+    pub fn as_wire(self) -> &'static str {
+        match self {
+            BaseSource::Shipped => "shipped",
+            BaseSource::Environment => "env",
+        }
+    }
+}
+
+/// The `gc` schedule and the geometric base in force.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Schedule {
+    /// Commits between two scheduled `gc` runs.
+    pub gc_every: u64,
+    /// The geometric base a `gc` merges by.
+    pub base: u64,
+    /// Where the base came from.
+    pub base_source: BaseSource,
+}
+
+/// The schedule for an override value, the shipped base when there is none.
+///
+/// An override is a whole number of at least 2; anything else is refused
+/// rather than silently replaced by the shipped base.
+pub fn schedule_from(value: Option<&str>) -> Result<Schedule, String> {
+    let (base, base_source) = match value {
+        None => (SHIPPED_BASE, BaseSource::Shipped),
+        Some(text) => match text.trim().parse::<u64>() {
+            Ok(base) if base >= 2 => (base, BaseSource::Environment),
+            _ => {
+                return Err(format!(
+                    "{BASE_ENV} must be a whole number of at least 2, got `{text}`"
+                ))
+            }
+        },
+    };
+    Ok(Schedule {
+        gc_every: SHIPPED_GC_EVERY,
+        base,
+        base_source,
+    })
+}
+
+/// The schedule in force for this process.
+pub fn schedule() -> Result<Schedule, String> {
+    schedule_from(std::env::var(BASE_ENV).ok().as_deref())
+}
+
+/// A pack and the number of objects it holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackWeight {
+    /// The pack's name.
+    pub pack: String,
+    /// The number of objects its index names.
+    pub objects: u64,
+}
+
+/// The packs a geometric merge rolls into one, smallest first.
+///
+/// Packs are ordered by object count. The largest suffix that already forms a
+/// geometric progression by `base` is kept; every pack below it is rolled up,
+/// and the roll keeps absorbing the next pack while that pack is smaller than
+/// `base` times the roll. Fewer than two packs to roll means nothing to merge.
+pub fn plan_geometric(packs: &[PackWeight], base: u64) -> Vec<String> {
+    let mut sorted: Vec<&PackWeight> = packs.iter().collect();
+    sorted.sort_by(|a, b| a.objects.cmp(&b.objects).then_with(|| a.pack.cmp(&b.pack)));
+    let split = (1..sorted.len())
+        .rev()
+        .find(|index| sorted[*index].objects < base.saturating_mul(sorted[index - 1].objects))
+        .unwrap_or(0);
+    if split == 0 {
+        return Vec::new();
+    }
+    let mut end = split;
+    let mut rolled: u64 = sorted[..end].iter().map(|weight| weight.objects).sum();
+    while end < sorted.len() && sorted[end].objects < base.saturating_mul(rolled) {
+        rolled += sorted[end].objects;
+        end += 1;
+    }
+    if end < 2 {
+        return Vec::new();
+    }
+    sorted[..end]
+        .iter()
+        .map(|weight| weight.pack.clone())
+        .collect()
+}
+
+/// What a scheduled `gc` did to the packs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackGc {
+    /// The incremental pack of the loose objects, written first.
+    pub loose: RepackOutcome,
+    /// The packs the geometric merge rolled into one.
+    pub rolled: Vec<String>,
+    /// The merged pack.
+    pub merged: RepackOutcome,
+    /// How many packs the store holds afterwards.
+    pub packs_after: usize,
+}
+
+fn nothing() -> RepackOutcome {
+    RepackOutcome {
+        pack: None,
+        objects_packed: 0,
+        files_removed: 0,
+    }
+}
+
+fn weights(root: &Path) -> Result<Vec<PackWeight>, StoreIoError> {
+    Ok(store_io::pack_object_counts(root)?
+        .into_iter()
+        .map(|(pack, objects)| PackWeight {
+            pack,
+            objects: objects as u64,
+        })
+        .collect())
+}
+
+/// Pack the loose objects, then merge the packs the geometric plan rolls up.
+pub fn gc(
+    root: &Path,
+    reachable: &BTreeSet<String>,
+    base: u64,
+    owner_token: &str,
+) -> Result<PackGc, StoreIoError> {
+    let loose = store_io::pack_loose(root, reachable, owner_token)?;
+    let rolled = plan_geometric(&weights(root)?, base);
+    let merged = if rolled.is_empty() {
+        nothing()
+    } else {
+        store_io::rewrite_packs(root, &rolled, reachable, owner_token)?
+    };
+    Ok(PackGc {
+        loose,
+        rolled,
+        merged,
+        packs_after: store_io::pack_names(root)?.len(),
+    })
+}
+
+/// What [`gc`] would do, without touching the store. The merged pack is not
+/// named because its members are not read.
+pub fn plan_gc(
+    root: &Path,
+    reachable: &BTreeSet<String>,
+    base: u64,
+) -> Result<PackGc, StoreIoError> {
+    let loose = store_io::plan_pack_loose(root, reachable)?;
+    let mut packs = weights(root)?;
+    if let Some(pack) = &loose.pack {
+        packs.push(PackWeight {
+            pack: pack.clone(),
+            objects: loose.objects_packed as u64,
+        });
+    }
+    let rolled = plan_geometric(&packs, base);
+    let packs_after = packs.len() - rolled.len() + usize::from(!rolled.is_empty());
+    Ok(PackGc {
+        loose,
+        rolled,
+        merged: nothing(),
+        packs_after,
+    })
+}
+napl-store tree v1 129
+{"entries":[{"hash":"514c5b8b670cced89b92c89fbc3f4e2547789eb212aa69dc833e4d641d8112f2","kind":"dir","mode":16384,"name":"src"}]}
+napl-store blob v1 660
+//! Geometric pack consolidation: which packs a scheduled `gc` merges, the
+//! geometric base it merges by, and the shipped `gc` schedule.
+//!
+//! Commits only ever add packs. A scheduled `gc` restores the geometric
+//! invariant, every pack at least `base` times the size of the next smaller
+//! one, by merging the smallest packs, so the pack count stays logarithmic in
+//! the number of objects while the largest packs are rewritten least often.
+
+mod geometric;
+#[cfg(test)]
+mod tests;
+
+pub use geometric::{
+    gc, plan_gc, plan_geometric, schedule, schedule_from, BaseSource, PackGc, PackWeight, Schedule,
+    BASE_ENV, SHIPPED_BASE, SHIPPED_GC_EVERY,
+};
+napl-store snapshot v1 1967
+{"contractVersion":5,"event":"ec5aacf0bc1acb97919a91538b011f5fc2da81bc383c3e477fc4662259d09025","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["37a7c99dd302ae8fdd7ec3ecbef5c4b1962228baef84f29bc206c5a61a532594"],"states":[{"module":"agent","state":"4aa121ba1e0319e014f23e7618b1274d4b722f86a36a1c6ad05c7290f82ba852","target":"rust"},{"module":"commands","state":"f36fa2cebe05123d03d0d9f70088fdc804ede5e421d2f3b217a8683d4e16bb9a","target":"rust"},{"module":"hook","state":"4179203d246dc573fde80316b0116fcc5c5d71511db4d3f21084c2f05b9d9e0c","target":"rust"},{"module":"merge","state":"65047bd296bd797a93908956cb19beed3dfa06713e62234a0e487b81b248caaf","target":"rust"},{"module":"napl","state":"e5a09b3450ac89ee925062ecff322f48c763b8550bb0e0e7b4e6fa6e9ed6e5ca","target":"rust"},{"module":"napl_redact","state":"f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","target":"rust"},{"module":"napl_store","state":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","target":"rust"},{"module":"napl_sync_api","state":"3833c02fe429111f579112ba637d4ba6d4d2f9fc832a9ecddededa5ed6f13e2a","target":"rust"},{"module":"query","state":"ab9fdf3b7ec7efb3593b3a7b7727018ad6d3b12caf11c2acafda6739cef749f2","target":"rust"},{"module":"reanchor","state":"952e95e24b5f72f1b30f6fe912b44b836d2bb6dd2493d4deea604f474e82343a","target":"rust"},{"module":"serve","state":"adfbc98d5307e1fd39dcad93ba86ed39645194e1927ad719413811b53a7fa9de","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"e776cd1cfe6019f791e1ed86c46d4e188eea2a2bcb59d7ce637ab7d6976fb71c","target":"rust"}]}
+napl-store blob v1 4348
+# store_pack: which packs a scheduled gc merges
+
+This module owns the policy half of incremental packs in the
+napl-store crate: the geometric plan that decides which packs a
+scheduled `gc` merges, the geometric base it merges by, and the shipped
+`gc` schedule. It owns `src/store_pack/mod.rs`, `src/store_pack/geometric.rs`
+and `src/store_pack/tests.rs`. The mechanism, writing a pack of the
+loose objects and rewriting a named set of packs into one, belongs to
+the store_io section of the napl_store module; use its public API, do
+not reimplement its types or logic.
+
+## The schedule and the base
+
+Expose `BASE_ENV`, the name `NAPL_PACK_BASE`; `SHIPPED_BASE: u64`,
+the base a scheduled `gc` merges by when nothing overrides it, 2; and
+`SHIPPED_GC_EVERY: u64`, how many commits the shipped schedule lets
+pass between two `gc` runs, 100. The schedule is what the toolchain
+advertises to whatever runs `gc` on a schedule; the store itself never
+runs `gc` on its own.
+
+Expose the enum `BaseSource` with `Shipped` and `Environment`, whose
+`as_wire` tokens are `shipped` and `env`, and the struct `Schedule`
+with `gc_every`, `base` and `base_source`. `schedule_from(value:
+Option<&str>)` returns the shipped base for `None`; for `Some` it takes
+a whole number of at least 2 (surrounding whitespace ignored) as the
+base with source `Environment`, and refuses anything else with a
+message naming `BASE_ENV` and the value, never silently falling back to
+the shipped base. `schedule()` applies `schedule_from` to the process
+environment's `BASE_ENV`.
+
+::: test
+name: no override is the shipped base and schedule
+given: { override: none }
+expect: { base: 2, gc_every: 100, base_source: shipped }
+:::
+
+::: test
+name: an override of at least two is taken and anything else is refused
+given: { overrides: ["8", "1", "0", "", "two", "-3", "2.5"] }
+expect: { accepted: { "8": env }, refused: ["1", "0", "", "two", "-3", "2.5"] }
+:::
+
+## The geometric plan
+
+`PackWeight` pairs a pack name with the number of objects its index
+names. `plan_geometric(packs, base)` returns the names of the packs a
+merge rolls into one. It orders packs by object count, ties by name,
+and keeps the largest suffix that already forms a geometric progression
+by `base`, each pack at least `base` times the next smaller one. Every
+pack below that suffix is rolled up, and the roll keeps absorbing the
+next larger pack while that pack holds fewer than `base` times the
+objects rolled so far. Fewer than two packs to roll, or a set that is
+already a progression, means nothing to merge. After a merge the packs
+form a progression by `base`, so their count is at most the logarithm
+of the total object count to that base, plus one.
+
+::: test
+name: fewer than two packs or an existing progression merge nothing
+given: { counts: [[], [7], [1, 2, 4, 8]], base: 2, and: { counts: [1, 8, 64], base: 8 } }
+expect: { rolled: [] }
+:::
+
+::: test
+name: equal packs merge and the roll stops below a large enough pack
+given: { cases: [[[5, 5], 2], [[1, 1, 1, 100], 2], [[1, 4, 64], 8], [[3, 3, 3, 10], 2]] }
+expect: { rolled: [[5, 5], [1, 1, 1], [1, 4], [3, 3, 3, 10]] }
+:::
+
+::: test
+name: a merge always leaves a geometric progression with logarithmic count
+given: { bases: [2, 3, 4, 8], commits: 2000, objects_per_commit: 7, gc_every: 100 }
+expect: { geometric_after_every_gc: true, packs_at_most: "floor(log_base(total objects)) + 1" }
+:::
+
+## The scheduled gc
+
+`PackGc` reports a scheduled `gc`'s pack work: `loose`, the incremental
+pack of the loose objects; `rolled`, the packs the plan rolled; `merged`,
+the pack they were merged into; and `packs_after`, the pack count
+afterwards. `gc(root, reachable, base, owner_token)` first packs the
+loose objects through the store's incremental repack, then plans over
+every pack's object count and, when the plan rolls any packs, rewrites
+exactly those into one through the store's pack rewrite, which keeps
+only reachable members. No pack outside the plan is read for rewriting
+or removed. `plan_gc(root, reachable, base)` reports what `gc` would do
+without touching the store: the incremental pack it would write, the
+packs the plan would roll counting that pack, and the resulting pack
+count; it leaves the merged pack unnamed because it reads no members.
+
+The caller holds the store's objects lock around `gc`; this module
+takes no lock of its own.
+napl-store blob v1 2080
+module: "store_pack"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 7
+    file: "crates/napl-store/src/store_pack/mod.rs"
+    lines:
+      - 9
+      - 16
+    note: "the root declares the geometric submodule and the tests and re-exports the schedule and gc API the module owns"
+  - promptLines:
+      - 12
+      - 30
+    file: "crates/napl-store/src/store_pack/geometric.rs"
+    lines:
+      - 5
+      - 70
+    note: "the base environment variable, the shipped base and gc cadence, the source of the base in force, and the schedule that takes an override of at least two and refuses anything else naming the variable and the value"
+  - promptLines:
+      - 31
+      - 41
+    file: "crates/napl-store/src/store_pack/tests.rs"
+    lines:
+      - 36
+      - 56
+    note: "the pins that the shipped schedule holds with no override and that an override of at least two is taken while every other value is refused"
+  - promptLines:
+      - 43
+      - 56
+    file: "crates/napl-store/src/store_pack/geometric.rs"
+    lines:
+      - 72
+      - 110
+    note: "the geometric plan orders packs by object count, keeps the largest suffix that already forms a progression by the base, rolls up everything below it while absorbing the next pack that is smaller than the base times the roll, and names nothing when fewer than two packs would roll"
+  - promptLines:
+      - 57
+      - 73
+    file: "crates/napl-store/src/store_pack/tests.rs"
+    lines:
+      - 58
+      - 105
+    note: "the pins that an existing progression or fewer than two packs merge nothing, that equal packs merge and the roll stops below a large enough pack, and that a merge leaves a geometric progression with logarithmic count"
+  - promptLines:
+      - 75
+      - 91
+    file: "crates/napl-store/src/store_pack/geometric.rs"
+    lines:
+      - 112
+      - 188
+    note: "the scheduled gc packs the loose objects first, then rewrites exactly the packs the plan rolls through the store's pack rewrite, and its dry form reports what it would do without touching the store or naming the merged pack"
+napl-store module-state v1 689
+{"attribution":{"promptHash":"9d84903634203061acba95b5a24aed3a91f7cb5b59d90a441e21383b22f5c39a","record":"a0de08a15da7b6852dbf35b83b1aae15e24678425aa0ed42d715c4f175fbb7b7","stale":false},"contractVersion":5,"inputKey":"2d437ac3c016c4934adef3252d37849b92cb48de8631f95ccb79856823dd8c14","module":"store_pack","outputTree":"6352eb834d9e6d39cb39369069a48b72cb8e1f1f4b34f0a40bc53baab1527247","prompt":"2a38be13229305c9ab1ee6ae33443a4778a40b69e797cc4223ada717a289ea4d","promptPath":"crates/napl-store/store-pack.napl","sliceHash":"618fbf5f5a2884bcd79b2e50060b8ec99bf512cbc68231e7e718a826b53d52de","surfaceHash":"5a9da6d110e4c6d38a2695273b371d4a30b3b6a3402c7812dfd916e4b953b31e","target":"rust"}
+napl-store tree v1 379
+{"entries":[{"hash":"6428842d833e9d581bc8b954e1ba24b2385bdaa8a917bd8a2559f53c6a55f20a","kind":"file","mode":33188,"name":"geometric.rs"},{"hash":"8bc201b32c4882ac0675c8462b45623fe40caf777ae8f023d77b581111b7dfa2","kind":"file","mode":33188,"name":"mod.rs"},{"hash":"24d0c99efbe3efbdf12b8f220c78f2c5c139d0e5cbc47d958b1a0d358c45e7ec","kind":"file","mode":33188,"name":"tests.rs"}]}
+napl-store tree v1 136
+{"entries":[{"hash":"80fa61b4209412d8dde2b10d45627b24957b1009c72890d006b806243b79b3f6","kind":"dir","mode":16384,"name":"napl-store"}]}
+napl-store event v1 158
+{"content":"36096ac33234e172b4044a95f4fa25002e0de9e5b80f6d088d83f824ffe0dbfd","parents":["80ef75ce0ac48d9e99c407b1b71eb763ebd76b5f19181f6f4d0ebae04c2e4546"]}
+napl-store receipt v1 1110
+{"baseStateKey":"7e796962abe45e34e25b2e86ab02713a1617bbfa29bd99bf3871b1b2f7716872","baseStoreSnapshot":"37a7c99dd302ae8fdd7ec3ecbef5c4b1962228baef84f29bc206c5a61a532594","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"6352eb834d9e6d39cb39369069a48b72cb8e1f1f4b34f0a40bc53baab1527247","contractVersion":5,"inputKey":"2d437ac3c016c4934adef3252d37849b92cb48de8631f95ccb79856823dd8c14","module":"store_pack","outputManifest":[{"hash":"6428842d833e9d581bc8b954e1ba24b2385bdaa8a917bd8a2559f53c6a55f20a","path":"crates/napl-store/src/store_pack/geometric.rs"},{"hash":"8bc201b32c4882ac0675c8462b45623fe40caf777ae8f023d77b581111b7dfa2","path":"crates/napl-store/src/store_pack/mod.rs"},{"hash":"24d0c99efbe3efbdf12b8f220c78f2c5c139d0e5cbc47d958b1a0d358c45e7ec","path":"crates/napl-store/src/store_pack/tests.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"618fbf5f5a2884bcd79b2e50060b8ec99bf512cbc68231e7e718a826b53d52de","target":"rust"}
+napl-store receipt v1 981
+{"baseStateKey":"7e796962abe45e34e25b2e86ab02713a1617bbfa29bd99bf3871b1b2f7716872","baseStoreSnapshot":"37a7c99dd302ae8fdd7ec3ecbef5c4b1962228baef84f29bc206c5a61a532594","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"6352eb834d9e6d39cb39369069a48b72cb8e1f1f4b34f0a40bc53baab1527247","contractVersion":5,"inputKey":"2d437ac3c016c4934adef3252d37849b92cb48de8631f95ccb79856823dd8c14","module":"store_pack","outputManifest":[{"hash":"6428842d833e9d581bc8b954e1ba24b2385bdaa8a917bd8a2559f53c6a55f20a","path":"crates/napl-store/src/store_pack/geometric.rs"},{"hash":"8bc201b32c4882ac0675c8462b45623fe40caf777ae8f023d77b581111b7dfa2","path":"crates/napl-store/src/store_pack/mod.rs"},{"hash":"24d0c99efbe3efbdf12b8f220c78f2c5c139d0e5cbc47d958b1a0d358c45e7ec","path":"crates/napl-store/src/store_pack/tests.rs"}],"receiptVersion":1,"sliceHash":"618fbf5f5a2884bcd79b2e50060b8ec99bf512cbc68231e7e718a826b53d52de","target":"rust"}

@@ -1,0 +1,1233 @@
+napl-store pack v1 15
+napl-store blob v1 7946
+# store_merge: the C-10 three-way merge engine
+
+This module is the pure merge engine of the napl-store crate (01 section
+8.2). It owns `src/store_merge/mod.rs`, `src/store_merge/segment.rs`,
+`src/store_merge/align.rs`, `src/store_merge/engine.rs`,
+`src/store_merge/json.rs`, `src/store_merge/predict.rs`,
+`src/store_merge/claims.rs` and `src/store_merge/dag.rs`. It reads no
+file, takes no lock and writes nothing: the CLI, the CI update-branch job
+and the hosted preview worker run the same functions, so a retry anywhere
+gives the same result.
+
+## Segmentation
+
+`atoms_of(source)` cuts a prompt into atoms, each with its exact bytes, a
+region (frontmatter or body), a kind and, for a frontmatter field, its key.
+A source that opens with a `---` line and closes it with another has
+frontmatter atoms: the opening fence, one atom per top-level field (a line
+matching a key of letters, digits, `_` and `-` followed by a colon, with
+its continuation lines), and the closing fence. A source without a closed
+frontmatter block is all body. Body atoms are a heading, a fenced block
+(fence to fence), a list item, or a paragraph; blank lines are absorbed
+into the atom they follow, and a non-blank line starts a new atom only
+after a blank line, a heading or a closed fence. The atoms concatenate back
+to the source.
+
+`sentences_of(text)` splits an atom after `.`, `!` or `?` when whitespace
+and then an uppercase letter or a digit follow; the cut falls before that
+letter, so every sentence keeps its trailing whitespace and the sentences
+concatenate back to the text.
+
+## Alignment and the three-way walk
+
+`align(base, side)` aligns a side against the base by the longest common
+subsequence of exact elements. Between two matches the first elements of
+the two gaps pair up positionally as replacements; an unpaired base element
+is a deletion and an unpaired side element is an insertion at the gap's
+end. Inserts at one position from both sides are merged by
+`merge_inserts`, as a multiset. One side's inserts alone are taken as they
+are, in order and with their repeats. When both sides inserted, each
+distinct insert is kept as many times as the side that holds it most often
+does, so an insert both sides made counts once and a paragraph one side
+inserted twice stays twice whichever side is ours; the result is ordered by
+the ascending lowercase-hex SHA-256 of each insert's exact bytes
+(`content_hash`), so the order does not depend on which side is ours.
+
+`merge_sequence` walks the base: an element kept by both stays, an element
+one side replaced takes the replacement, an identical replacement is taken
+once, a deletion on either side against a keep or a deletion drops it, and
+an element both sides changed differently, or deleted on one side and
+replaced on the other, is handed to a descend function the caller supplies.
+
+## The module merge
+
+`merge_modules(base, ours, theirs)` merges two sides of modules, each a
+`ModuleInput` with the exact `source` and an optional `generated` map, over
+every module path any side holds, in ascending path order:
+
+- If ours equals theirs, or theirs equals the base, take ours; if ours
+  equals the base, take theirs.
+- A module absent from any of the three sides after those rules (added on
+  both sides differently, or deleted on one side and changed on the other)
+  is a `module` conflict and is left out of the merged modules.
+- When the module changed differently on both sides, and either side's
+  `generated` differs from the base's, that is a `generated` conflict,
+  because code is never text-merged; this covers both sides regenerating
+  differently and the cases 01 section 8.2 item 5 leaves open (one side
+  regenerated and the other changed only prose, or both regenerated to
+  identical code from different prose). The merged prose is still computed.
+- The source: equal on both sides, or changed on one side only, takes that
+  text. Otherwise frontmatter atoms are walked first and body atoms second.
+  A frontmatter field both sides changed differently takes, for a list field
+  (`deps`, `covers`, `satisfies`) written as an inline list on all three
+  sides, the set union of additions and removals as a sorted inline list
+  `key: [a, b]`; any other field is a `frontmatter-scalar` conflict carrying
+  the three values after `key: `. A body atom both sides changed differently
+  descends into sentences when it is a paragraph or a list item replaced on
+  both sides; a heading, a fenced block, or a deletion against a replacement
+  is an `atom` conflict. A sentence replaced differently, or deleted against
+  replaced, is a `sentence` conflict.
+- A module whose prose merged keeps the base's `generated` when no side
+  regenerated, and carries none when its only conflict is `generated`; a
+  module with a prose conflict is left out of the merged modules.
+
+The outcome is `Merged(modules)` or `Conflicted { conflicts, merged }`, the
+conflicts ordered by module path, then document position, with a module's
+`generated` conflict last. `Outcome::swapped` and `Conflict::swapped`
+exchange ours and theirs inside every conflict; the merge is symmetric in
+that merge(B, T, O) swapped equals merge(B, O, T).
+
+## JSON
+
+`outcome_json`, `modules_json`, `modules_from_json` and `conflict_json`
+read and write the shape of the golden fixtures in `fixtures/merge`
+(`SCHEMA.md`): a side is `{"modules": {path: {source, generated?}}}`; a
+merged outcome adds `"outcome": "merged"` and `"parents": "ours+theirs"`; a
+conflict outcome is `{"outcome": "conflict", "conflicts": [...], "merged":
+{"modules": ...}}`. A conflict entry carries `module` and `level`, plus
+`atomIndex`, `subIndex` or `field` where the level has them, and the three
+texts or generated maps (`null` where a side deleted or lacked it).
+
+## The predictor
+
+`predict(base, ours, theirs)` returns the set of conflict sites
+(`ConflictSite`: a whole module, a module's generated code, or one base
+atom) without assembling any text and without descending into sentences: a
+prose atom both sides changed differently is predicted to conflict even
+when its sentences would merge. `site_of` projects a merge conflict onto
+the same sites, a sentence conflict onto its atom, and `site_token` renders
+a site as `<module>#module`, `<module>#generated` or `<module>#atom/<n>`.
+
+## Attribution and the merge base
+
+`merge_claims(merged, ours, theirs)` takes the union of both sides'
+`Claim`s (a module, a sentence, a code range) and keeps each whose sentence
+is a sentence of the merged module's source, reporting every other as
+dropped; two sentences claiming one range are both kept.
+
+`relate(ours, theirs, parents_of)` relates two nodes of a DAG given by a
+parent function: `Same`, `UpToDate` (theirs is an ancestor of ours),
+`FastForward` (ours is an ancestor of theirs), or `Diverged { bases }`
+with the lowest common ancestors sorted, empty when the two share no
+history; more than one base is a criss-cross, which callers refuse.
+`ancestors` is the inclusive closure the relation is built on.
+
+## Tests
+
+`tests/merge_props.rs` is V-13: a property test over random atom,
+sentence, frontmatter and generated-code edits applied to windows of
+napl's own prompt files and to synthetic prompts, checking that the merge
+is deterministic, symmetric, idempotent (merge(B, O, O) and merge(B, O, B)
+are O) and safe (every kept claim's sentence is in the result, and every
+dropped claim's sentence is not). The edits include inserting one pooled
+paragraph and inserting it twice, so both sides often insert equal
+paragraphs, and two further properties check that nothing is lost or
+invented: with inserts only, the merge never conflicts, holds every atom
+either side holds, and holds each inserted paragraph as often as the
+larger of the two sides' runs at each position; and a paragraph conflicts
+exactly when both sides rewrote it differently, with every one-sided
+rewrite landing. It runs `PROPTEST_CASES` cases and writes no
+failure-persistence file.
+napl-store blob v1 663
+//! The C-10 merge engine: three-way merge of prompt sources at atom and
+//! sentence level, the conflict predictor, the attribution union, and the
+//! merge base.
+
+mod align;
+mod claims;
+mod dag;
+mod engine;
+mod json;
+mod predict;
+mod segment;
+
+pub use align::content_hash;
+pub use claims::{merge_claims, Claim, ClaimMerge};
+pub use dag::{ancestors, relate, Relation};
+pub use engine::{merge_modules, Conflict, Generated, ModuleInput, Modules, Outcome};
+pub use json::{conflict_json, modules_from_json, modules_json, outcome_json};
+pub use predict::{predict, site_of, site_token, ConflictSite};
+pub use segment::{atoms_of, sentences_of, Atom, AtomKind, Region};
+napl-store module-state v1 691
+{"attribution":{"promptHash":"152b2efcd4b2f2a662d1c5f3f3996f0fa9f8a30cc56b6183c5ad3266cbdde09c","record":"38f986777df3eacbb41943beb432d59dfc50b9720a62ef16542a23b97b984fa3","stale":false},"contractVersion":5,"inputKey":"8e225d6eac4cfad89e6b80d8c0ab8390dfad2ed3d367569f5dd1c7038088d0e4","module":"store_merge","outputTree":"595ab4a98c8ff635e5bf53c9d5f7e64c375be4a42996077ce1377f6fd38897f5","prompt":"d807847983d2daf7a169ca2d5b252ac95decb71e0fdc416b7ce46e91d770e8bc","promptPath":"crates/napl-store/store-merge.napl","sliceHash":"45804cc6c2fe6c211d990384642d838a472866a2b8a70c86af129e56127d6d87","surfaceHash":"126d43325d2cfd84aeca4214939e9456de7a79990fa92539d27e45d81c1df90a","target":"rust"}
+napl-store snapshot v1 1967
+{"contractVersion":5,"event":"80ef75ce0ac48d9e99c407b1b71eb763ebd76b5f19181f6f4d0ebae04c2e4546","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["32656a8d0952cf8dce6622cfa201e8dd5aea410a1fbd0184ef6daa6dfc4b6113"],"states":[{"module":"agent","state":"4aa121ba1e0319e014f23e7618b1274d4b722f86a36a1c6ad05c7290f82ba852","target":"rust"},{"module":"commands","state":"f36fa2cebe05123d03d0d9f70088fdc804ede5e421d2f3b217a8683d4e16bb9a","target":"rust"},{"module":"hook","state":"4179203d246dc573fde80316b0116fcc5c5d71511db4d3f21084c2f05b9d9e0c","target":"rust"},{"module":"merge","state":"65047bd296bd797a93908956cb19beed3dfa06713e62234a0e487b81b248caaf","target":"rust"},{"module":"napl","state":"e5a09b3450ac89ee925062ecff322f48c763b8550bb0e0e7b4e6fa6e9ed6e5ca","target":"rust"},{"module":"napl_redact","state":"f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","target":"rust"},{"module":"napl_store","state":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","target":"rust"},{"module":"napl_sync_api","state":"3833c02fe429111f579112ba637d4ba6d4d2f9fc832a9ecddededa5ed6f13e2a","target":"rust"},{"module":"query","state":"ab9fdf3b7ec7efb3593b3a7b7727018ad6d3b12caf11c2acafda6739cef749f2","target":"rust"},{"module":"reanchor","state":"952e95e24b5f72f1b30f6fe912b44b836d2bb6dd2493d4deea604f474e82343a","target":"rust"},{"module":"serve","state":"adfbc98d5307e1fd39dcad93ba86ed39645194e1927ad719413811b53a7fa9de","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"7e796962abe45e34e25b2e86ab02713a1617bbfa29bd99bf3871b1b2f7716872","target":"rust"},{"module":"usage_proxy","state":"e776cd1cfe6019f791e1ed86c46d4e188eea2a2bcb59d7ce637ab7d6976fb71c","target":"rust"}]}
+napl-store blob v1 24150
+module: "store_merge"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 4
+    file: "crates/napl-store/src/store_merge/mod.rs"
+    lines:
+      - 1
+      - 3
+    note: "the module root documents the pure merge engine of the napl-store crate"
+  - promptLines:
+      - 4
+      - 7
+    file: "crates/napl-store/src/store_merge/mod.rs"
+    lines:
+      - 5
+      - 11
+    note: "the root declares the private submodules the module owns"
+  - promptLines:
+      - 7
+      - 10
+    file: "crates/napl-store/src/store_merge/mod.rs"
+    lines:
+      - 13
+      - 19
+    note: "the root re-exports the pure public API that the CLI, the CI job and the preview worker run"
+  - promptLines:
+      - 14
+      - 15
+    file: "crates/napl-store/src/store_merge/segment.rs"
+    lines:
+      - 1
+      - 7
+    note: "a region of an atom is frontmatter or body"
+  - promptLines:
+      - 14
+      - 15
+    file: "crates/napl-store/src/store_merge/segment.rs"
+    lines:
+      - 9
+      - 17
+    note: "an atom has a kind"
+  - promptLines:
+      - 14
+      - 15
+    file: "crates/napl-store/src/store_merge/segment.rs"
+    lines:
+      - 19
+      - 26
+    note: "an atom has its exact bytes, a region, a kind and for a frontmatter field its key"
+  - promptLines:
+      - 22
+      - 23
+    file: "crates/napl-store/src/store_merge/segment.rs"
+    lines:
+      - 28
+      - 38
+    note: "plumbing: the scan state that says whether a non-blank line starts a new body atom"
+  - promptLines:
+      - 23
+      - 24
+    file: "crates/napl-store/src/store_merge/segment.rs"
+    lines:
+      - 40
+      - 42
+    note: "the atoms concatenate back to the source, so lines are split keeping their line ends"
+  - promptLines:
+      - 22
+      - 23
+    file: "crates/napl-store/src/store_merge/segment.rs"
+    lines:
+      - 44
+      - 50
+    note: "plumbing: line content and blank detection for the atom scan"
+  - promptLines:
+      - 20
+      - 21
+    file: "crates/napl-store/src/store_merge/segment.rs"
+    lines:
+      - 52
+      - 54
+    note: "a fenced block runs fence to fence"
+  - promptLines:
+      - 20
+      - 20
+    file: "crates/napl-store/src/store_merge/segment.rs"
+    lines:
+      - 56
+      - 58
+    note: "a heading is a body atom"
+  - promptLines:
+      - 20
+      - 21
+    file: "crates/napl-store/src/store_merge/segment.rs"
+    lines:
+      - 60
+      - 71
+    note: "a list item is a body atom"
+  - promptLines:
+      - 17
+      - 18
+    file: "crates/napl-store/src/store_merge/segment.rs"
+    lines:
+      - 73
+      - 85
+    note: "a frontmatter field is a line matching a key of letters, digits, underscore and hyphen followed by a colon"
+  - promptLines:
+      - 16
+      - 17
+    file: "crates/napl-store/src/store_merge/segment.rs"
+    lines:
+      - 87
+      - 92
+    note: "a source that opens with a --- line and closes it with another has frontmatter atoms"
+  - promptLines:
+      - 22
+      - 23
+    file: "crates/napl-store/src/store_merge/segment.rs"
+    lines:
+      - 94
+      - 99
+    note: "blank lines and continuation lines are absorbed into the atom they follow"
+  - promptLines:
+      - 20
+      - 21
+    file: "crates/napl-store/src/store_merge/segment.rs"
+    lines:
+      - 101
+      - 111
+    note: "a body atom is a heading, a fenced block or a paragraph"
+  - promptLines:
+      - 22
+      - 23
+    file: "crates/napl-store/src/store_merge/segment.rs"
+    lines:
+      - 113
+      - 132
+    note: "plumbing: the scan state after each line, blank, heading, fence or list"
+  - promptLines:
+      - 21
+      - 23
+    file: "crates/napl-store/src/store_merge/segment.rs"
+    lines:
+      - 134
+      - 149
+    note: "blank lines are absorbed into the atom they follow, and a non-blank line starts a new atom only after a blank line, a heading or a closed fence"
+  - promptLines:
+      - 14
+      - 15
+    file: "crates/napl-store/src/store_merge/segment.rs"
+    lines:
+      - 151
+      - 155
+    note: "atoms_of cuts a prompt into frontmatter atoms first and then body atoms"
+  - promptLines:
+      - 16
+      - 19
+    file: "crates/napl-store/src/store_merge/segment.rs"
+    lines:
+      - 156
+      - 181
+    note: "frontmatter atoms are the opening fence, one atom per top-level field with its continuation lines, and the closing fence; a source without a closed frontmatter block is all body"
+  - promptLines:
+      - 20
+      - 24
+    file: "crates/napl-store/src/store_merge/segment.rs"
+    lines:
+      - 182
+      - 196
+    note: "body atoms are cut by the scan and concatenate back to the source"
+  - promptLines:
+      - 26
+      - 29
+    file: "crates/napl-store/src/store_merge/segment.rs"
+    lines:
+      - 198
+      - 226
+    note: "sentences_of splits an atom after a period, bang or question mark when whitespace and then an uppercase letter or a digit follow, and the pieces concatenate back to the text"
+  - promptLines:
+      - 33
+      - 34
+    file: "crates/napl-store/src/store_merge/align.rs"
+    lines:
+      - 1
+      - 6
+    note: "plumbing: the imports of the alignment, the ordered map and the SHA-256 digest"
+  - promptLines:
+      - 35
+      - 36
+    file: "crates/napl-store/src/store_merge/align.rs"
+    lines:
+      - 8
+      - 14
+    note: "between two matches the paired elements are replacements and an unpaired base element is a deletion"
+  - promptLines:
+      - 35
+      - 37
+    file: "crates/napl-store/src/store_merge/align.rs"
+    lines:
+      - 16
+      - 22
+    note: "one side aligned against the base is an op per base element and the inserts before each base position"
+  - promptLines:
+      - 33
+      - 34
+    file: "crates/napl-store/src/store_merge/align.rs"
+    lines:
+      - 24
+      - 51
+    note: "a side is aligned against the base by the longest common subsequence of exact elements"
+  - promptLines:
+      - 33
+      - 37
+    file: "crates/napl-store/src/store_merge/align.rs"
+    lines:
+      - 53
+      - 77
+    note: "between two matches the first elements of the two gaps pair up positionally as replacements, an unpaired base element is a deletion and an unpaired side element is an insertion at the gap's end"
+  - promptLines:
+      - 42
+      - 44
+    file: "crates/napl-store/src/store_merge/align.rs"
+    lines:
+      - 79
+      - 86
+    note: "the order of simultaneous inserts is the ascending lowercase-hex SHA-256 of each insert's exact bytes"
+  - promptLines:
+      - 38
+      - 39
+    file: "crates/napl-store/src/store_merge/align.rs"
+    lines:
+      - 88
+      - 99
+    note: "one side's inserts alone are taken as they are, in order and with their repeats"
+  - promptLines:
+      - 39
+      - 41
+    file: "crates/napl-store/src/store_merge/align.rs"
+    lines:
+      - 100
+      - 110
+    note: "when both sides inserted, each distinct insert is kept as many times as the side that holds it most often does"
+  - promptLines:
+      - 42
+      - 44
+    file: "crates/napl-store/src/store_merge/align.rs"
+    lines:
+      - 111
+      - 117
+    note: "the result is ordered by content hash, so the order does not depend on which side is ours"
+  - promptLines:
+      - 49
+      - 50
+    file: "crates/napl-store/src/store_merge/align.rs"
+    lines:
+      - 119
+      - 127
+    note: "an element both sides changed differently is handed to a descend function the caller supplies"
+  - promptLines:
+      - 46
+      - 46
+    file: "crates/napl-store/src/store_merge/align.rs"
+    lines:
+      - 129
+      - 149
+    note: "merge_sequence walks the base, inserts first, and an element kept by both stays"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-store/src/store_merge/align.rs"
+    lines:
+      - 150
+      - 152
+    note: "an element one side replaced takes the replacement"
+  - promptLines:
+      - 47
+      - 48
+    file: "crates/napl-store/src/store_merge/align.rs"
+    lines:
+      - 153
+      - 153
+    note: "an identical replacement is taken once"
+  - promptLines:
+      - 48
+      - 48
+    file: "crates/napl-store/src/store_merge/align.rs"
+    lines:
+      - 154
+      - 154
+    note: "a deletion on either side against a keep or a deletion drops the element"
+  - promptLines:
+      - 49
+      - 50
+    file: "crates/napl-store/src/store_merge/align.rs"
+    lines:
+      - 155
+      - 166
+    note: "an element both sides changed differently, or deleted on one side and replaced on the other, is handed to the descend function"
+  - promptLines:
+      - 54
+      - 54
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 1
+      - 6
+    note: "plumbing: the imports of the module merge"
+  - promptLines:
+      - 54
+      - 55
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 8
+      - 9
+    note: "a module's generated map"
+  - promptLines:
+      - 54
+      - 55
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 11
+      - 17
+    note: "a ModuleInput has the exact source and an optional generated map"
+  - promptLines:
+      - 54
+      - 56
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 19
+      - 20
+    note: "merge_modules merges two sides of modules keyed by module path"
+  - promptLines:
+      - 71
+      - 72
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 22
+      - 23
+    note: "the list fields deps, covers and satisfies merge as a set union"
+  - promptLines:
+      - 78
+      - 79
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 25
+      - 35
+    note: "a sentence replaced differently, or deleted against replaced, is a sentence conflict"
+  - promptLines:
+      - 77
+      - 78
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 36
+      - 42
+    note: "a heading, a fenced block, or a deletion against a replacement is an atom conflict"
+  - promptLines:
+      - 74
+      - 75
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 43
+      - 50
+    note: "any other frontmatter field is a frontmatter-scalar conflict carrying the three values"
+  - promptLines:
+      - 63
+      - 68
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 51
+      - 56
+    note: "a generated conflict carries the three generated maps"
+  - promptLines:
+      - 60
+      - 62
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 57
+      - 63
+    note: "a module added differently on both sides, or deleted on one side and changed on the other, is a module conflict"
+  - promptLines:
+      - 84
+      - 84
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 65
+      - 74
+    note: "the outcome is Merged of the modules or Conflicted with the conflicts and the merged modules"
+  - promptLines:
+      - 84
+      - 85
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 76
+      - 86
+    note: "each conflict names its module, by which the conflicts are ordered"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 88
+      - 98
+    note: "a conflict carries a level naming its kind"
+  - promptLines:
+      - 86
+      - 88
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 100
+      - 112
+    note: "Conflict swapped exchanges ours and theirs inside the conflict"
+  - promptLines:
+      - 84
+      - 84
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 114
+      - 129
+    note: "the outcome gives its conflicts, empty for a clean merge, and its merged modules"
+  - promptLines:
+      - 86
+      - 88
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 131
+      - 141
+    note: "Outcome swapped exchanges ours and theirs inside every conflict"
+  - promptLines:
+      - 58
+      - 59
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 143
+      - 145
+    note: "two module states are the same when they are equal"
+  - promptLines:
+      - 72
+      - 74
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 147
+      - 153
+    note: "a list field written as an inline list is read as its items"
+  - promptLines:
+      - 74
+      - 75
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 155
+      - 161
+    note: "the three values of a field are what follows its key"
+  - promptLines:
+      - 72
+      - 74
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 163
+      - 179
+    note: "a list field both sides changed takes the set union of additions and removals as a sorted inline list"
+  - promptLines:
+      - 71
+      - 72
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 181
+      - 188
+    note: "a frontmatter atom both sides changed differently is walked field by field"
+  - promptLines:
+      - 71
+      - 74
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 207
+      - 211
+    note: "a list field written as an inline list on all three sides takes the set union"
+  - promptLines:
+      - 74
+      - 75
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 212
+      - 220
+    note: "any other field changed differently is a frontmatter-scalar conflict carrying the three values"
+  - promptLines:
+      - 75
+      - 76
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 222
+      - 231
+    note: "a body atom both sides changed differently descends into sentences when it is a paragraph or a list item replaced on both sides"
+  - promptLines:
+      - 76
+      - 78
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 232
+      - 241
+    note: "a heading, a fenced block, or a deletion against a replacement is an atom conflict"
+  - promptLines:
+      - 78
+      - 79
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 242
+      - 251
+    note: "a sentence replaced differently, or deleted against replaced, is a sentence conflict"
+  - promptLines:
+      - 76
+      - 76
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 252
+      - 258
+    note: "a paragraph both sides replaced descends into its sentences"
+  - promptLines:
+      - 70
+      - 70
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 260
+      - 270
+    note: "plumbing: the frontmatter and body atoms are walked separately"
+  - promptLines:
+      - 69
+      - 70
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 272
+      - 297
+    note: "frontmatter atoms are walked first and body atoms second"
+  - promptLines:
+      - 81
+      - 82
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 299
+      - 308
+    note: "a module with a prose conflict is left out of the merged modules"
+  - promptLines:
+      - 60
+      - 62
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 310
+      - 318
+    note: "a module conflict names the three sources"
+  - promptLines:
+      - 54
+      - 56
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 320
+      - 325
+    note: "merge_module merges one module path"
+  - promptLines:
+      - 58
+      - 59
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 326
+      - 331
+    note: "if ours equals theirs or theirs equals the base take ours, and if ours equals the base take theirs"
+  - promptLines:
+      - 60
+      - 62
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 332
+      - 334
+    note: "a module absent from any of the three sides after those rules is a module conflict"
+  - promptLines:
+      - 63
+      - 64
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 335
+      - 335
+    note: "either side's generated differing from the base's marks the module regenerated"
+  - promptLines:
+      - 69
+      - 70
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 336
+      - 341
+    note: "the source is equal on both sides, or changed on one side only, and takes that text"
+  - promptLines:
+      - 70
+      - 70
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 342
+      - 348
+    note: "otherwise the prose is merged and its conflicts are collected"
+  - promptLines:
+      - 63
+      - 68
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 349
+      - 356
+    note: "a module changed differently on both sides in which a side's generated differs from the base's is a generated conflict"
+  - promptLines:
+      - 80
+      - 81
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 357
+      - 362
+    note: "a merged module keeps the base's generated when no side regenerated and carries none when its only conflict is generated"
+  - promptLines:
+      - 54
+      - 56
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 364
+      - 379
+    note: "every module path any side holds is merged in ascending path order"
+  - promptLines:
+      - 84
+      - 85
+    file: "crates/napl-store/src/store_merge/engine.rs"
+    lines:
+      - 380
+      - 388
+    note: "the outcome is Merged or Conflicted with the conflicts ordered by module path"
+  - promptLines:
+      - 92
+      - 93
+    file: "crates/napl-store/src/store_merge/json.rs"
+    lines:
+      - 1
+      - 5
+    note: "plumbing: the JSON shape of sides and outcomes as the golden fixtures write them"
+  - promptLines:
+      - 98
+      - 99
+    file: "crates/napl-store/src/store_merge/json.rs"
+    lines:
+      - 7
+      - 9
+    note: "a generated map is null where a side lacked it"
+  - promptLines:
+      - 94
+      - 94
+    file: "crates/napl-store/src/store_merge/json.rs"
+    lines:
+      - 11
+      - 18
+    note: "a module is its source and an optional generated map"
+  - promptLines:
+      - 94
+      - 94
+    file: "crates/napl-store/src/store_merge/json.rs"
+    lines:
+      - 20
+      - 27
+    note: "a side is a modules object keyed by path"
+  - promptLines:
+      - 94
+      - 94
+    file: "crates/napl-store/src/store_merge/json.rs"
+    lines:
+      - 29
+      - 35
+    note: "a generated map is read back as path to text"
+  - promptLines:
+      - 92
+      - 94
+    file: "crates/napl-store/src/store_merge/json.rs"
+    lines:
+      - 37
+      - 50
+    note: "a side is read back from its modules object, or none when the shape is wrong"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-store/src/store_merge/json.rs"
+    lines:
+      - 52
+      - 56
+    note: "a conflict entry carries module and level"
+  - promptLines:
+      - 97
+      - 99
+    file: "crates/napl-store/src/store_merge/json.rs"
+    lines:
+      - 57
+      - 77
+    note: "a conflict entry carries atomIndex, subIndex or field where the level has them and the three texts"
+  - promptLines:
+      - 98
+      - 99
+    file: "crates/napl-store/src/store_merge/json.rs"
+    lines:
+      - 78
+      - 90
+    note: "the three texts or generated maps are null where a side deleted or lacked it"
+  - promptLines:
+      - 95
+      - 95
+    file: "crates/napl-store/src/store_merge/json.rs"
+    lines:
+      - 92
+      - 100
+    note: "a merged outcome adds outcome merged and parents ours+theirs"
+  - promptLines:
+      - 96
+      - 97
+    file: "crates/napl-store/src/store_merge/json.rs"
+    lines:
+      - 101
+      - 107
+    note: "a conflict outcome is conflicts plus the merged modules"
+  - promptLines:
+      - 103
+      - 103
+    file: "crates/napl-store/src/store_merge/predict.rs"
+    lines:
+      - 1
+      - 8
+    note: "plumbing: the imports of the predictor"
+  - promptLines:
+      - 104
+      - 105
+    file: "crates/napl-store/src/store_merge/predict.rs"
+    lines:
+      - 10
+      - 17
+    note: "a conflict site is a whole module, a module's generated code, or one base atom"
+  - promptLines:
+      - 107
+      - 108
+    file: "crates/napl-store/src/store_merge/predict.rs"
+    lines:
+      - 19
+      - 30
+    note: "site_of projects a merge conflict onto the same sites, a sentence conflict onto its atom"
+  - promptLines:
+      - 108
+      - 109
+    file: "crates/napl-store/src/store_merge/predict.rs"
+    lines:
+      - 32
+      - 39
+    note: "site_token renders a site as module#module, module#generated or module#atom/n"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl-store/src/store_merge/predict.rs"
+    lines:
+      - 41
+      - 47
+    note: "plumbing: the predictor works on atoms and assembles no text"
+  - promptLines:
+      - 105
+      - 106
+    file: "crates/napl-store/src/store_merge/predict.rs"
+    lines:
+      - 57
+      - 63
+    note: "a prose atom both sides changed differently is predicted to conflict"
+  - promptLines:
+      - 105
+      - 106
+    file: "crates/napl-store/src/store_merge/predict.rs"
+    lines:
+      - 65
+      - 73
+    note: "the predictor aligns each side against the base atoms and marks an atom both sides changed differently"
+  - promptLines:
+      - 106
+      - 107
+    file: "crates/napl-store/src/store_merge/predict.rs"
+    lines:
+      - 76
+      - 76
+    note: "a body atom is predicted to conflict even when its sentences would merge"
+  - promptLines:
+      - 104
+      - 105
+    file: "crates/napl-store/src/store_merge/predict.rs"
+    lines:
+      - 78
+      - 82
+    note: "one base atom is a conflict site"
+  - promptLines:
+      - 104
+      - 104
+    file: "crates/napl-store/src/store_merge/predict.rs"
+    lines:
+      - 88
+      - 91
+    note: "a module added or deleted differently is a whole-module site"
+  - promptLines:
+      - 104
+      - 104
+    file: "crates/napl-store/src/store_merge/predict.rs"
+    lines:
+      - 92
+      - 94
+    note: "a module whose generated code either side changed is a generated site"
+  - promptLines:
+      - 104
+      - 105
+    file: "crates/napl-store/src/store_merge/predict.rs"
+    lines:
+      - 98
+      - 102
+    note: "the frontmatter and body atoms are predicted separately by atom"
+  - promptLines:
+      - 103
+      - 106
+    file: "crates/napl-store/src/store_merge/predict.rs"
+    lines:
+      - 104
+      - 114
+    note: "predict returns the set of conflict sites without descending into sentences"
+  - promptLines:
+      - 113
+      - 116
+    file: "crates/napl-store/src/store_merge/claims.rs"
+    lines:
+      - 1
+      - 7
+    note: "plumbing: attribution after a merge is re-validated against the merged text"
+  - promptLines:
+      - 114
+      - 114
+    file: "crates/napl-store/src/store_merge/claims.rs"
+    lines:
+      - 9
+      - 15
+    note: "a claim names a module, a sentence and a code range"
+  - promptLines:
+      - 115
+      - 116
+    file: "crates/napl-store/src/store_merge/claims.rs"
+    lines:
+      - 17
+      - 22
+    note: "the claims that survive a merge and the claims it dropped are reported"
+  - promptLines:
+      - 115
+      - 115
+    file: "crates/napl-store/src/store_merge/claims.rs"
+    lines:
+      - 24
+      - 29
+    note: "the sentences of the merged module's source"
+  - promptLines:
+      - 113
+      - 116
+    file: "crates/napl-store/src/store_merge/claims.rs"
+    lines:
+      - 31
+      - 54
+    note: "the union of both sides' claims is kept where the claim's sentence is a sentence of the merged source, every other is dropped, and two sentences claiming one range are both kept"
+  - promptLines:
+      - 118
+      - 118
+    file: "crates/napl-store/src/store_merge/dag.rs"
+    lines:
+      - 1
+      - 3
+    note: "plumbing: the merge base is found in a DAG of named nodes"
+  - promptLines:
+      - 119
+      - 122
+    file: "crates/napl-store/src/store_merge/dag.rs"
+    lines:
+      - 5
+      - 17
+    note: "two nodes relate as Same, UpToDate, FastForward or Diverged with the sorted lowest common ancestors"
+  - promptLines:
+      - 123
+      - 123
+    file: "crates/napl-store/src/store_merge/dag.rs"
+    lines:
+      - 19
+      - 29
+    note: "ancestors is the inclusive closure the relation is built on"
+  - promptLines:
+      - 118
+      - 122
+    file: "crates/napl-store/src/store_merge/dag.rs"
+    lines:
+      - 31
+      - 56
+    note: "relate relates two nodes given a parent function and finds the lowest common ancestors, empty when the two share no history"
+napl-store tree v1 129
+{"entries":[{"hash":"d41c3e23b8bfac1bd2b33e07abcaf8d2ac38037cd2f18c51d39906350ba1c4bf","kind":"dir","mode":16384,"name":"src"}]}
+napl-store tree v1 132
+{"entries":[{"hash":"6f4cac135a3bd488d194b0b7161d107d53a2fc0c704f7fe9c2d26e5b1b474b2c","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store tree v1 983
+{"entries":[{"hash":"7c5484bc291898228f0add73f42530bbca4703fa7c7d4fb8e75a0438f855e659","kind":"file","mode":33188,"name":"align.rs"},{"hash":"ae398a093ae14cf74aa33f112e7da77b5882f9b549cef2e5d230622523360acc","kind":"file","mode":33188,"name":"claims.rs"},{"hash":"780c37ebfcd86823ad782849f0aeb65fee5f2e4bb759326c659fe0c3d76f5916","kind":"file","mode":33188,"name":"dag.rs"},{"hash":"9293ab387894b036b98bf3b9b510c294f060724444d5aae7172308bd3a0c2d76","kind":"file","mode":33188,"name":"engine.rs"},{"hash":"1859b24be3a616f2130d9634e83fce77e07b1f02470f40aa3f211f1baed377aa","kind":"file","mode":33188,"name":"json.rs"},{"hash":"3110b55b6d5fa696bf3fa4f9d8eebf9fdacd6e3f1a7197c8bf164f9a2025e26d","kind":"file","mode":33188,"name":"mod.rs"},{"hash":"590e634a2fcabdbc59654c688220328d48fc6ffb558343f2c5d577b021f4059e","kind":"file","mode":33188,"name":"predict.rs"},{"hash":"c6254988df67986315ded20979d45d273f7d243b56c1cb368d1e22968714515f","kind":"file","mode":33188,"name":"segment.rs"}]}
+napl-store tree v1 136
+{"entries":[{"hash":"4fe5ec57848d2e31043c6f6a17e3ba5b7c31b77ea3ce3e3d2c0ea468e947d4b8","kind":"dir","mode":16384,"name":"napl-store"}]}
+napl-store event v1 158
+{"content":"a0c7ecfa935a0d02398ed1691e05b5a054eaf6dbf3f85cbf3a19f434e40568e6","parents":["71daa9b1e6b7311ddd113dd70fbe87c3436c028bfac4e640e0cb95c1351d8d7b"]}
+napl-store receipt v1 1624
+{"baseStateKey":"a29ee3a36b99ab49e82ffd32b4ce02bb70b2cc9d937a78a1470936b6b25e404f","baseStoreSnapshot":"32656a8d0952cf8dce6622cfa201e8dd5aea410a1fbd0184ef6daa6dfc4b6113","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"595ab4a98c8ff635e5bf53c9d5f7e64c375be4a42996077ce1377f6fd38897f5","contractVersion":5,"inputKey":"8e225d6eac4cfad89e6b80d8c0ab8390dfad2ed3d367569f5dd1c7038088d0e4","module":"store_merge","outputManifest":[{"hash":"7c5484bc291898228f0add73f42530bbca4703fa7c7d4fb8e75a0438f855e659","path":"crates/napl-store/src/store_merge/align.rs"},{"hash":"ae398a093ae14cf74aa33f112e7da77b5882f9b549cef2e5d230622523360acc","path":"crates/napl-store/src/store_merge/claims.rs"},{"hash":"780c37ebfcd86823ad782849f0aeb65fee5f2e4bb759326c659fe0c3d76f5916","path":"crates/napl-store/src/store_merge/dag.rs"},{"hash":"9293ab387894b036b98bf3b9b510c294f060724444d5aae7172308bd3a0c2d76","path":"crates/napl-store/src/store_merge/engine.rs"},{"hash":"1859b24be3a616f2130d9634e83fce77e07b1f02470f40aa3f211f1baed377aa","path":"crates/napl-store/src/store_merge/json.rs"},{"hash":"3110b55b6d5fa696bf3fa4f9d8eebf9fdacd6e3f1a7197c8bf164f9a2025e26d","path":"crates/napl-store/src/store_merge/mod.rs"},{"hash":"590e634a2fcabdbc59654c688220328d48fc6ffb558343f2c5d577b021f4059e","path":"crates/napl-store/src/store_merge/predict.rs"},{"hash":"c6254988df67986315ded20979d45d273f7d243b56c1cb368d1e22968714515f","path":"crates/napl-store/src/store_merge/segment.rs"}],"receiptVersion":1,"sliceHash":"45804cc6c2fe6c211d990384642d838a472866a2b8a70c86af129e56127d6d87","target":"rust"}
+napl-store transition v1 1201
+{"baseStateKey":"a29ee3a36b99ab49e82ffd32b4ce02bb70b2cc9d937a78a1470936b6b25e404f","contractVersion":5,"derivedProjections":["crates/napl-store/src/lib.rs"],"inputKey":"8e225d6eac4cfad89e6b80d8c0ab8390dfad2ed3d367569f5dd1c7038088d0e4","installPaths":["crates/napl-store/src/store_merge/align.rs","crates/napl-store/src/store_merge/claims.rs","crates/napl-store/src/store_merge/dag.rs","crates/napl-store/src/store_merge/engine.rs","crates/napl-store/src/store_merge/json.rs","crates/napl-store/src/store_merge/mod.rs","crates/napl-store/src/store_merge/predict.rs","crates/napl-store/src/store_merge/segment.rs"],"module":"store_merge","newState":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","readSet":["base-state:a29ee3a36b99ab49e82ffd32b4ce02bb70b2cc9d937a78a1470936b6b25e404f","input-key:8e225d6eac4cfad89e6b80d8c0ab8390dfad2ed3d367569f5dd1c7038088d0e4","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"9b2b74e804e51a12905c87d6c27aaa1e70b0b37c2ab5de4e5d3ca0d6f27ed4f9","surface":"126d43325d2cfd84aeca4214939e9456de7a79990fa92539d27e45d81c1df90a","target":"rust","writeSet":["owned:crates/napl-store","module-state:rust/store_merge"]}
+napl-store receipt v1 1753
+{"baseStateKey":"a29ee3a36b99ab49e82ffd32b4ce02bb70b2cc9d937a78a1470936b6b25e404f","baseStoreSnapshot":"32656a8d0952cf8dce6622cfa201e8dd5aea410a1fbd0184ef6daa6dfc4b6113","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"595ab4a98c8ff635e5bf53c9d5f7e64c375be4a42996077ce1377f6fd38897f5","contractVersion":5,"inputKey":"8e225d6eac4cfad89e6b80d8c0ab8390dfad2ed3d367569f5dd1c7038088d0e4","module":"store_merge","outputManifest":[{"hash":"7c5484bc291898228f0add73f42530bbca4703fa7c7d4fb8e75a0438f855e659","path":"crates/napl-store/src/store_merge/align.rs"},{"hash":"ae398a093ae14cf74aa33f112e7da77b5882f9b549cef2e5d230622523360acc","path":"crates/napl-store/src/store_merge/claims.rs"},{"hash":"780c37ebfcd86823ad782849f0aeb65fee5f2e4bb759326c659fe0c3d76f5916","path":"crates/napl-store/src/store_merge/dag.rs"},{"hash":"9293ab387894b036b98bf3b9b510c294f060724444d5aae7172308bd3a0c2d76","path":"crates/napl-store/src/store_merge/engine.rs"},{"hash":"1859b24be3a616f2130d9634e83fce77e07b1f02470f40aa3f211f1baed377aa","path":"crates/napl-store/src/store_merge/json.rs"},{"hash":"3110b55b6d5fa696bf3fa4f9d8eebf9fdacd6e3f1a7197c8bf164f9a2025e26d","path":"crates/napl-store/src/store_merge/mod.rs"},{"hash":"590e634a2fcabdbc59654c688220328d48fc6ffb558343f2c5d577b021f4059e","path":"crates/napl-store/src/store_merge/predict.rs"},{"hash":"c6254988df67986315ded20979d45d273f7d243b56c1cb368d1e22968714515f","path":"crates/napl-store/src/store_merge/segment.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"45804cc6c2fe6c211d990384642d838a472866a2b8a70c86af129e56127d6d87","target":"rust"}
+napl-store tree v1 137
+{"entries":[{"hash":"671145ab48ad07f0d99d3f5b2381deba0670290ee80740ca384078cca236d2e6","kind":"dir","mode":16384,"name":"store_merge"}]}
+napl-store blob v1 8475
+---
+module: store_merge
+deps: [napl_store]
+targets: [rust]
+---
+:::docs
+# Merging two lines of prompt history
+
+When two branches change the same prompts, napl merges them the way a
+careful reviewer would: block by block, and sentence by sentence inside a
+paragraph both sides touched. Two edits to different sentences both land.
+Two different rewrites of one sentence are a conflict for a person to
+resolve. Generated code is never merged as text: if both sides changed a
+module and its code moved, that module is a conflict.
+:::
+# store_merge: the C-10 three-way merge engine
+
+This module is the pure merge engine of the napl-store crate (01 section
+8.2). It owns `src/store_merge/mod.rs`, `src/store_merge/segment.rs`,
+`src/store_merge/align.rs`, `src/store_merge/engine.rs`,
+`src/store_merge/json.rs`, `src/store_merge/predict.rs`,
+`src/store_merge/claims.rs` and `src/store_merge/dag.rs`. It reads no
+file, takes no lock and writes nothing: the CLI, the CI update-branch job
+and the hosted preview worker run the same functions, so a retry anywhere
+gives the same result.
+
+## Segmentation
+
+`atoms_of(source)` cuts a prompt into atoms, each with its exact bytes, a
+region (frontmatter or body), a kind and, for a frontmatter field, its key.
+A source that opens with a `---` line and closes it with another has
+frontmatter atoms: the opening fence, one atom per top-level field (a line
+matching a key of letters, digits, `_` and `-` followed by a colon, with
+its continuation lines), and the closing fence. A source without a closed
+frontmatter block is all body. Body atoms are a heading, a fenced block
+(fence to fence), a list item, or a paragraph; blank lines are absorbed
+into the atom they follow, and a non-blank line starts a new atom only
+after a blank line, a heading or a closed fence. The atoms concatenate back
+to the source.
+
+`sentences_of(text)` splits an atom after `.`, `!` or `?` when whitespace
+and then an uppercase letter or a digit follow; the cut falls before that
+letter, so every sentence keeps its trailing whitespace and the sentences
+concatenate back to the text.
+
+## Alignment and the three-way walk
+
+`align(base, side)` aligns a side against the base by the longest common
+subsequence of exact elements. Between two matches the first elements of
+the two gaps pair up positionally as replacements; an unpaired base element
+is a deletion and an unpaired side element is an insertion at the gap's
+end. Inserts at one position from both sides are merged by
+`merge_inserts`, as a multiset. One side's inserts alone are taken as they
+are, in order and with their repeats. When both sides inserted, each
+distinct insert is kept as many times as the side that holds it most often
+does, so an insert both sides made counts once and a paragraph one side
+inserted twice stays twice whichever side is ours; the result is ordered by
+the ascending lowercase-hex SHA-256 of each insert's exact bytes
+(`content_hash`), so the order does not depend on which side is ours.
+
+`merge_sequence` walks the base: an element kept by both stays, an element
+one side replaced takes the replacement, an identical replacement is taken
+once, a deletion on either side against a keep or a deletion drops it, and
+an element both sides changed differently, or deleted on one side and
+replaced on the other, is handed to a descend function the caller supplies.
+
+## The module merge
+
+`merge_modules(base, ours, theirs)` merges two sides of modules, each a
+`ModuleInput` with the exact `source` and an optional `generated` map, over
+every module path any side holds, in ascending path order:
+
+- If ours equals theirs, or theirs equals the base, take ours; if ours
+  equals the base, take theirs.
+- A module absent from any of the three sides after those rules (added on
+  both sides differently, or deleted on one side and changed on the other)
+  is a `module` conflict and is left out of the merged modules.
+- When the module changed differently on both sides, and either side's
+  `generated` differs from the base's, that is a `generated` conflict,
+  because code is never text-merged; this covers both sides regenerating
+  differently and the cases 01 section 8.2 item 5 leaves open (one side
+  regenerated and the other changed only prose, or both regenerated to
+  identical code from different prose). The merged prose is still computed.
+- The source: equal on both sides, or changed on one side only, takes that
+  text. Otherwise frontmatter atoms are walked first and body atoms second.
+  A frontmatter field both sides changed differently takes, for a list field
+  (`deps`, `covers`, `satisfies`) written as an inline list on all three
+  sides, the set union of additions and removals as a sorted inline list
+  `key: [a, b]`; any other field is a `frontmatter-scalar` conflict carrying
+  the three values after `key: `. A body atom both sides changed differently
+  descends into sentences when it is a paragraph or a list item replaced on
+  both sides; a heading, a fenced block, or a deletion against a replacement
+  is an `atom` conflict. A sentence replaced differently, or deleted against
+  replaced, is a `sentence` conflict.
+- A module whose prose merged keeps the base's `generated` when no side
+  regenerated, and carries none when its only conflict is `generated`; a
+  module with a prose conflict is left out of the merged modules.
+
+The outcome is `Merged(modules)` or `Conflicted { conflicts, merged }`, the
+conflicts ordered by module path, then document position, with a module's
+`generated` conflict last. `Outcome::swapped` and `Conflict::swapped`
+exchange ours and theirs inside every conflict; the merge is symmetric in
+that merge(B, T, O) swapped equals merge(B, O, T).
+
+## JSON
+
+`outcome_json`, `modules_json`, `modules_from_json` and `conflict_json`
+read and write the shape of the golden fixtures in `fixtures/merge`
+(`SCHEMA.md`): a side is `{"modules": {path: {source, generated?}}}`; a
+merged outcome adds `"outcome": "merged"` and `"parents": "ours+theirs"`; a
+conflict outcome is `{"outcome": "conflict", "conflicts": [...], "merged":
+{"modules": ...}}`. A conflict entry carries `module` and `level`, plus
+`atomIndex`, `subIndex` or `field` where the level has them, and the three
+texts or generated maps (`null` where a side deleted or lacked it).
+
+## The predictor
+
+`predict(base, ours, theirs)` returns the set of conflict sites
+(`ConflictSite`: a whole module, a module's generated code, or one base
+atom) without assembling any text and without descending into sentences: a
+prose atom both sides changed differently is predicted to conflict even
+when its sentences would merge. `site_of` projects a merge conflict onto
+the same sites, a sentence conflict onto its atom, and `site_token` renders
+a site as `<module>#module`, `<module>#generated` or `<module>#atom/<n>`.
+
+## Attribution and the merge base
+
+`merge_claims(merged, ours, theirs)` takes the union of both sides'
+`Claim`s (a module, a sentence, a code range) and keeps each whose sentence
+is a sentence of the merged module's source, reporting every other as
+dropped; two sentences claiming one range are both kept.
+
+`relate(ours, theirs, parents_of)` relates two nodes of a DAG given by a
+parent function: `Same`, `UpToDate` (theirs is an ancestor of ours),
+`FastForward` (ours is an ancestor of theirs), or `Diverged { bases }`
+with the lowest common ancestors sorted, empty when the two share no
+history; more than one base is a criss-cross, which callers refuse.
+`ancestors` is the inclusive closure the relation is built on.
+
+## Tests
+
+`tests/merge_props.rs` is V-13: a property test over random atom,
+sentence, frontmatter and generated-code edits applied to windows of
+napl's own prompt files and to synthetic prompts, checking that the merge
+is deterministic, symmetric, idempotent (merge(B, O, O) and merge(B, O, B)
+are O) and safe (every kept claim's sentence is in the result, and every
+dropped claim's sentence is not). The edits include inserting one pooled
+paragraph and inserting it twice, so both sides often insert equal
+paragraphs, and two further properties check that nothing is lost or
+invented: with inserts only, the merge never conflicts, holds every atom
+either side holds, and holds each inserted paragraph as often as the
+larger of the two sides' runs at each position; and a paragraph conflicts
+exactly when both sides rewrote it differently, with every one-sided
+rewrite landing. It runs `PROPTEST_CASES` cases and writes no
+failure-persistence file.

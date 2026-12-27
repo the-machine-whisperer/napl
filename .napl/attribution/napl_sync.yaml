@@ -1,0 +1,172 @@
+module: "napl_sync"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-sync/src/main.rs"
+    lines:
+      - 6
+      - 18
+    note: "the module is the napl-sync binary and library, the client of the sync protocol"
+  - promptLines:
+      - 5
+      - 15
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 21
+      - 422
+    note: "the login, logout, whoami, link, push, pull, run, web and service commands"
+  - promptLines:
+      - 7
+      - 7
+    file: "crates/napl-sync/src/main.rs"
+    lines:
+      - 6
+      - 18
+    note: "every command prints one canonical json object and exits with its code"
+  - promptLines:
+      - 9
+      - 11
+    file: "crates/napl-sync/src/auth.rs"
+    lines:
+      - 13
+      - 193
+    note: "login runs the device flow, logout revokes and removes the token, whoami answers the principal"
+  - promptLines:
+      - 17
+      - 17
+    file: "crates/napl-sync/src/config.rs"
+    lines:
+      - 9
+      - 65
+    note: "the server is the flag, else the remote file, else the only logged-in server, and only https or loopback"
+  - promptLines:
+      - 19
+      - 21
+    file: "crates/napl-sync/src/outcome.rs"
+    lines:
+      - 4
+      - 110
+    note: "the exit codes are stable and each failure has its outcome"
+  - promptLines:
+      - 23
+      - 25
+    file: "crates/napl-sync/src/credentials.rs"
+    lines:
+      - 12
+      - 148
+    note: "tokens live behind the credential store trait in a file only its owner reads"
+  - promptLines:
+      - 27
+      - 29
+    file: "crates/napl-sync/src/filter.rs"
+    lines:
+      - 7
+      - 58
+    note: "the filter names the rules that block text from leaving the machine"
+  - promptLines:
+      - 31
+      - 33
+    file: "crates/napl-sync/src/workspace.rs"
+    lines:
+      - 29
+      - 86
+    note: "the branch is read from the git head file, following a linked worktree"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl-sync/src/remote.rs"
+    lines:
+      - 12
+      - 198
+    note: "the hosted branch value is read and compared before anything is uploaded"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl-sync/src/closure.rs"
+    lines:
+      - 11
+      - 275
+    note: "the closure of a head is walked and the two heads are related"
+  - promptLines:
+      - 37
+      - 37
+    file: "crates/napl-sync/src/contract.rs"
+    lines:
+      - 7
+      - 29
+    note: "a head written at an older contract stops push, pull and run"
+  - promptLines:
+      - 39
+      - 39
+    file: "crates/napl-sync/src/objects.rs"
+    lines:
+      - 11
+      - 251
+    note: "a compiled snapshot names its objects, and each kind has its edges"
+  - promptLines:
+      - 41
+      - 43
+    file: "crates/napl-sync/src/landings.rs"
+    lines:
+      - 12
+      - 89
+    note: "a landing goes with its evidence, and an upload of a decision is the uploaders own approval"
+  - promptLines:
+      - 31
+      - 43
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 20
+      - 652
+    note: "push sends the objects the hosted branch lacks, after the filter, and moves the ref"
+  - promptLines:
+      - 45
+      - 51
+    file: "crates/napl-sync/src/records.rs"
+    lines:
+      - 17
+      - 352
+    note: "the record files of the store go with the branch and are unioned with the local ones"
+  - promptLines:
+      - 53
+      - 55
+    file: "crates/napl-sync/src/proposals.rs"
+    lines:
+      - 15
+      - 203
+    note: "approved proposals that have not landed go to proposals refs, and drafts never leave the machine"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-sync/src/pull.rs"
+    lines:
+      - 18
+      - 148
+    note: "pull fetches the closure of the hosted branch into the store, checking every object and publishing children first"
+  - promptLines:
+      - 61
+      - 61
+    file: "crates/napl-sync/src/workspace.rs"
+    lines:
+      - 14
+      - 239
+    note: "push and pull record what they saw in the sync state file"
+  - promptLines:
+      - 63
+      - 65
+    file: "crates/napl-sync/src/runner.rs"
+    lines:
+      - 8
+      - 111
+    note: "run pushes and pulls every interval, backing off on failure and stopping on a signal"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-sync/src/service.rs"
+    lines:
+      - 5
+      - 80
+    note: "service print answers the unit of systemd or launchd"

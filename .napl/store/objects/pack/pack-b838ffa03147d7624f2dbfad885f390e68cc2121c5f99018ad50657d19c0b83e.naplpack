@@ -1,0 +1,602 @@
+napl-store pack v1 7
+napl-store receipt v1 2505
+{"baseStateKey":"03867645158a56bb76a2cdd8927fc8e2204596ceebafd1457be7bc6958d910af","baseStoreSnapshot":"0501b15ea1fb53bd388a3cf5c78d376d61e0d98fb3c0fda8b755a9b3744b5ec6","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"4ec0b977e697f2d03361ce9308e36051e6f0738fd6879b57a8122d541108a330","contractVersion":5,"inputKey":"467a5a00422281e74fdff5b85c5f2c9c17535cee1c82ebc9059520cd12b4ad62","module":"review","outputManifest":[{"hash":"72c9ddad7da97d8fae16c7241b2e5ebba65f6cb600becb9c2a54075c08d87c0d","path":"crates/napl/src/review/darwin.rs"},{"hash":"d6cd4fb51b35f6c721ac99d7288c7b73f311581775d3fc97f8d2ab3e482c31e9","path":"crates/napl/src/review/darwin_sys.rs"},{"hash":"5b97df929924a84714eccac4d438bc048604eaac81197c80a171633b7c4d90a3","path":"crates/napl/src/review/decisions.rs"},{"hash":"62b382bd048064dc5336e0fc43f01862feaedba028b5c0f8997c40606efb8083","path":"crates/napl/src/review/index.rs"},{"hash":"d8c2f8a450a3a76643a089ba0aa291fe58c636fc247b0262d184900f0b8f4605","path":"crates/napl/src/review/inflate.rs"},{"hash":"b6c9a270e6c7f7569a80d68138985933fd84c9a73dc3ec29c6af73a86162ccd5","path":"crates/napl/src/review/mod.rs"},{"hash":"c84baf9883ef8e9dcdab5fa21fbf51caa2f10098dd4443149baef17b587eb0af","path":"crates/napl/src/review/outside.rs"},{"hash":"2c83a05bcfc0d73aa5a7bea75a546e7e29251013586f0746e897bb5f6515e813","path":"crates/napl/src/review/policy.rs"},{"hash":"f2104f52e0fa11ad6710e4f6eab71428f0ccd83565c9f024eac60527d6f905d5","path":"crates/napl/src/review/precommit.rs"},{"hash":"6f506e951dcf05be83979ccbf3bfef621b08fb8f67662421a25bf73fd76438b3","path":"crates/napl/src/review/presence.rs"},{"hash":"5a11c6126261f750e41db95517d77b604a861a93a1a33dd34d8ba578839fe3de","path":"crates/napl/src/review/queue.rs"},{"hash":"b289556c57b6ee0b17c5e19e74dfe4ebd6322a8c79d82d28f9de22a9edf3be56","path":"crates/napl/src/review/spec_gate.rs"},{"hash":"650f2ab2ebf6be451b5c293d0e1690c34e01a135c81ae52637efe0d592375e17","path":"crates/napl/src/review/spec_sync.rs"},{"hash":"6545b6c226692757ce88d4f2aecf67f85bd0f484bb01b7eb70e37e0115b90bce","path":"crates/napl/src/review/staged.rs"},{"hash":"369504049592aa1e3ed7925e51cd339cff93bd723317675b8fd6746851093a1a","path":"crates/napl/src/review/surfaces.rs"},{"hash":"28065a415e91cb65d497a5e8d9a72618044102436e3a31d5d2676196a66f2842","path":"crates/napl/src/review/unattributed.rs"}],"receiptVersion":1,"sliceHash":"f436dfaac57282ce63673d89019646b0e9d5d63471c3986591620a91948e6941","target":"rust"}
+napl-store blob v1 14912
+module: "review"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 19
+    file: "crates/napl/src/review/mod.rs"
+    lines:
+      - 1
+      - 50
+    note: "the module owns the review directory, the local half of C-05, with its exit codes"
+  - promptLines:
+      - 28
+      - 32
+    file: "crates/napl/src/review/mod.rs"
+    lines:
+      - 66
+      - 123
+    note: "the registry takes the review, precommit, spec-sync and postcommit commands"
+  - promptLines:
+      - 34
+      - 65
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 80
+      - 399
+    note: "the policy file is read, checked and overlaid on the defaults, and the first failure in document order is reported"
+  - promptLines:
+      - 67
+      - 113
+    file: "crates/napl/src/review/presence.rs"
+    lines:
+      - 42
+      - 230
+    note: "the presence checks decide whether a person is at the terminal"
+  - promptLines:
+      - 67
+      - 113
+    file: "crates/napl/src/review/darwin.rs"
+    lines:
+      - 3
+      - 123
+    note: "the darwin facts of the ancestor walk that the presence checks read"
+  - promptLines:
+      - 67
+      - 113
+    file: "crates/napl/src/review/darwin_sys.rs"
+    lines:
+      - 7
+      - 91
+    note: "the darwin system calls behind the ancestor walk"
+  - promptLines:
+      - 115
+      - 129
+    file: "crates/napl/src/review/queue.rs"
+    lines:
+      - 31
+      - 232
+    note: "napl review lists the waiting items and takes the answer a person picks"
+  - promptLines:
+      - 131
+      - 142
+    file: "crates/napl/src/review/surfaces.rs"
+    lines:
+      - 396
+      - 451
+    note: "an approval or rejection writes the decision on the proposal"
+  - promptLines:
+      - 144
+      - 197
+    file: "crates/napl/src/review/queue.rs"
+    lines:
+      - 331
+      - 370
+    note: "the page shows each item with its sentences, claims and code lines"
+  - promptLines:
+      - 199
+      - 211
+    file: "crates/napl/src/review/queue.rs"
+    lines:
+      - 394
+      - 479
+    note: "lines nothing explains are listed apart on the page"
+  - promptLines:
+      - 213
+      - 252
+    file: "crates/napl/src/review/queue.rs"
+    lines:
+      - 234
+      - 329
+    note: "the questions a person is asked and what each answer is said to mean"
+  - promptLines:
+      - 254
+      - 273
+    file: "crates/napl/src/review/decisions.rs"
+    lines:
+      - 22
+      - 276
+    note: "decisions are recorded per subject and the judging of an approval follows the policy"
+  - promptLines:
+      - 275
+      - 285
+    file: "crates/napl/src/review/decisions.rs"
+    lines:
+      - 138
+      - 270
+    note: "the policy in force is the recorded one until its change is decided"
+  - promptLines:
+      - 287
+      - 321
+    file: "crates/napl/src/review/surfaces.rs"
+    lines:
+      - 31
+      - 367
+    note: "the surfaces without a terminal share the bars a decision passes"
+  - promptLines:
+      - 323
+      - 403
+    file: "crates/napl/src/review/spec_sync.rs"
+    lines:
+      - 35
+      - 756
+    note: "spec-sync checks a branch against the policy of its base commit"
+  - promptLines:
+      - 323
+      - 403
+    file: "crates/napl/src/review/spec_gate.rs"
+    lines:
+      - 52
+      - 246
+    note: "spec files are compared with the text a landing or shared proposal explains"
+  - promptLines:
+      - 405
+      - 455
+    file: "crates/napl/src/review/precommit.rs"
+    lines:
+      - 199
+      - 322
+    note: "precommit refuses a commit with an unanswered prompt or an undecided policy change"
+  - promptLines:
+      - 405
+      - 455
+    file: "crates/napl/src/review/staged.rs"
+    lines:
+      - 19
+      - 329
+    note: "the staged files are read from the git index without a git process"
+  - promptLines:
+      - 405
+      - 455
+    file: "crates/napl/src/review/index.rs"
+    lines:
+      - 3
+      - 111
+    note: "the git index is parsed to tell what is staged"
+  - promptLines:
+      - 405
+      - 455
+    file: "crates/napl/src/review/inflate.rs"
+    lines:
+      - 3
+      - 230
+    note: "the git objects the staged check reads are inflated in the tree"
+  - promptLines:
+      - 457
+      - 503
+    file: "crates/napl/src/review/precommit.rs"
+    lines:
+      - 547
+      - 775
+    note: "warnings about the staged code are printed before the commit and never refuse it"
+  - promptLines:
+      - 505
+      - 513
+    file: "crates/napl/src/review/unattributed.rs"
+    lines:
+      - 9
+      - 71
+    note: "postcommit records a capture gap when a commit went past the gate"
+  - promptLines:
+      - 505
+      - 513
+    file: "crates/napl/src/review/precommit.rs"
+    lines:
+      - 851
+      - 871
+    note: "the postcommit command checks the commit that went through"
+  - promptLines:
+      - 36
+      - 39
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 4
+      - 7
+    note: "plumbing: the imports of the policy reader, the content hash, the JSON value types and the contract version"
+  - promptLines:
+      - 36
+      - 36
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 9
+      - 9
+    note: "the policy is the file .napl/policy.json"
+  - promptLines:
+      - 41
+      - 42
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 10
+      - 10
+    note: "a policy-invalid refusal exits 36"
+  - promptLines:
+      - 44
+      - 44
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 11
+      - 11
+    note: "an unsupported-version refusal exits 24"
+  - promptLines:
+      - 37
+      - 37
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 12
+      - 12
+    note: "the policy is at most 64 KiB"
+  - promptLines:
+      - 49
+      - 52
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 13
+      - 14
+    note: "the approver list holds 1 to 32 entries and a principal id is at most 128 characters"
+  - promptLines:
+      - 50
+      - 51
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 15
+      - 15
+    note: "the roles an approver entry may name are reviewer, owner and contributor"
+  - promptLines:
+      - 48
+      - 59
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 17
+      - 24
+    note: "plumbing: the kinds of check a field can carry (boolean, integer range, choice, approver list, kind list, nested group)"
+  - promptLines:
+      - 49
+      - 52
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 26
+      - 30
+    note: "the review group holds minApprovals as an integer 1 to 10, approvers, and viaPr as a boolean"
+  - promptLines:
+      - 53
+      - 55
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 32
+      - 36
+    note: "the autoGuards group holds maxChangedSentences as an integer 0 to 1000, forbidKinds and forbidRemove as a boolean"
+  - promptLines:
+      - 56
+      - 56
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 38
+      - 38
+    note: "drift.ci is warn or block"
+  - promptLines:
+      - 57
+      - 58
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 40
+      - 45
+    note: "ci.pendingProposals holds proposed and approvedUnrealized, each warn or fail"
+  - promptLines:
+      - 48
+      - 59
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 47
+      - 56
+    note: "the top-level fields are mode, review, autoGuards, commitGate, drift, ci, excerpts and rawSync with their choices"
+  - promptLines:
+      - 54
+      - 55
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 58
+      - 58
+    note: "forbidKinds is a subset of spec, anchored and generated"
+  - promptLines:
+      - 64
+      - 65
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 60
+      - 66
+    note: "a policy failure carries an outcome, an exit code, a detail and the offending field"
+  - promptLines:
+      - 42
+      - 43
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 68
+      - 78
+    note: "plumbing: a problem pairs the dotted path of a field with the detail naming it"
+  - promptLines:
+      - 39
+      - 40
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 94
+      - 108
+    note: "the given fields overlay the defaults so the effective policy always has every field"
+  - promptLines:
+      - 42
+      - 43
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 110
+      - 116
+    note: "a field is named as a dotted path"
+  - promptLines:
+      - 41
+      - 43
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 118
+      - 124
+    note: "plumbing: a list of field names is spelled for an error detail"
+  - promptLines:
+      - 49
+      - 52
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 126
+      - 140
+    note: "an approver entry is author, role:reviewer, role:owner, role:contributor or principal:<id> with the id made of letters, digits, dot, underscore, at sign and hyphen, at most 128"
+  - promptLines:
+      - 42
+      - 43
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 142
+      - 160
+    note: "a list entry that is not allowed or that repeats an earlier one is a problem at its indexed path"
+  - promptLines:
+      - 48
+      - 59
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 162
+      - 178
+    note: "a boolean, an integer range or a choice field is checked against its rule"
+  - promptLines:
+      - 49
+      - 52
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 179
+      - 186
+    note: "the approver list needs 1 to 32 entries"
+  - promptLines:
+      - 54
+      - 55
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 187
+      - 189
+    note: "the forbidKinds list is a unique subset of the three kinds"
+  - promptLines:
+      - 48
+      - 59
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 190
+      - 192
+    note: "a nested group is checked field by field"
+  - promptLines:
+      - 40
+      - 41
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 194
+      - 207
+    note: "a group that is not an object, and a field that is not a policy field, are problems"
+  - promptLines:
+      - 42
+      - 43
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 209
+      - 293
+    note: "the byte offset of every field in the document is scanned so problems can be ordered by document order"
+  - promptLines:
+      - 42
+      - 43
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 295
+      - 311
+    note: "of all the problems the first in document order is the one reported"
+  - promptLines:
+      - 41
+      - 42
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 313
+      - 320
+    note: "a field problem is a policy-invalid failure with exit 36"
+  - promptLines:
+      - 37
+      - 37
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 322
+      - 328
+    note: "a policy over 64 KiB is invalid"
+  - promptLines:
+      - 37
+      - 38
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 329
+      - 333
+    note: "the policy is one JSON object"
+  - promptLines:
+      - 43
+      - 46
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 334
+      - 349
+    note: "a v that is an integer other than 1 is unsupported-version, and a missing or non-integer v is policy-invalid on v"
+  - promptLines:
+      - 40
+      - 41
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 350
+      - 358
+    note: "an unknown field, a wrong type or a value out of range is a problem"
+  - promptLines:
+      - 42
+      - 43
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 359
+      - 361
+    note: "the failure names the first offending field in document order"
+  - promptLines:
+      - 38
+      - 40
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 362
+      - 365
+    note: "the effective policy is the defaults overlaid with the given fields"
+  - promptLines:
+      - 62
+      - 63
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 367
+      - 373
+    note: "an absent policy file gives the defaults and no hash"
+  - promptLines:
+      - 36
+      - 37
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 374
+      - 375
+    note: "the policy file is parsed as the contract shapes it and its text must be UTF-8"
+  - promptLines:
+      - 62
+      - 63
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 376
+      - 377
+    note: "the hash of a policy is the SHA-256 of its input text"
+  - promptLines:
+      - 61
+      - 64
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 379
+      - 387
+    note: "a policy read holds v, source, policyHash, effective and headPolicyChanged, the last null when unknown"
+  - promptLines:
+      - 64
+      - 65
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 389
+      - 399
+    note: "a policy failure prints v, contractVersion, outcome, detail, exitCode, source and field"
+  - promptLines:
+      - 69
+      - 70
+    file: "crates/napl/src/review/presence.rs"
+    lines:
+      - 1
+      - 4
+    note: "plumbing: the imports of the presence checks, the terminal test, the path type and the JSON value type"
+  - promptLines:
+      - 84
+      - 88
+    file: "crates/napl/src/review/presence.rs"
+    lines:
+      - 6
+      - 18
+    note: "the harness markers are the eleven environment variable names the prompt lists"
+  - promptLines:
+      - 103
+      - 106
+    file: "crates/napl/src/review/presence.rs"
+    lines:
+      - 22
+      - 23
+    note: "the elicitation events are Elicitation and ElicitationResult, read from the two project settings files"
+  - promptLines:
+      - 69
+      - 70
+    file: "crates/napl/src/review/presence.rs"
+    lines:
+      - 26
+      - 33
+    note: "the result of the five checks: terminal, readable environment, markers, ancestors and elicitation hooks"
+  - promptLines:
+      - 72
+      - 74
+    file: "crates/napl/src/review/presence.rs"
+    lines:
+      - 145
+      - 147
+    note: "a terminal is present when standard input is a terminal and /dev/tty opens"
+  - promptLines:
+      - 84
+      - 88
+    file: "crates/napl/src/review/presence.rs"
+    lines:
+      - 211
+      - 216
+    note: "a set harness marker refuses with harness-markers"
+  - promptLines:
+      - 103
+      - 106
+    file: "crates/napl/src/review/presence.rs"
+    lines:
+      - 223
+      - 228
+    note: "a registered elicitation hook refuses with elicitation-hook"
+  - promptLines:
+      - 69
+      - 70
+    file: "crates/napl/src/review/presence.rs"
+    lines:
+      - 229
+      - 230
+    note: "no refusal is returned when none of the five checks fails"
+  - promptLines:
+      - 326
+      - 326
+    file: "crates/napl/src/review/spec_sync.rs"
+    lines:
+      - 754
+      - 754
+    note: "the workspace comes from --workspace"
+  - promptLines:
+      - 23
+      - 26
+    file: "crates/napl/src/review/outside.rs"
+    lines:
+      - 8
+      - 57
+    note: "outside.rs names the changed files that lie outside every module, which precommit and the ci module report"
+napl-store transition v1 1401
+{"baseStateKey":"03867645158a56bb76a2cdd8927fc8e2204596ceebafd1457be7bc6958d910af","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"467a5a00422281e74fdff5b85c5f2c9c17535cee1c82ebc9059520cd12b4ad62","installPaths":["crates/napl/src/review/darwin.rs","crates/napl/src/review/darwin_sys.rs","crates/napl/src/review/decisions.rs","crates/napl/src/review/index.rs","crates/napl/src/review/inflate.rs","crates/napl/src/review/mod.rs","crates/napl/src/review/outside.rs","crates/napl/src/review/policy.rs","crates/napl/src/review/precommit.rs","crates/napl/src/review/presence.rs","crates/napl/src/review/queue.rs","crates/napl/src/review/spec_gate.rs","crates/napl/src/review/spec_sync.rs","crates/napl/src/review/staged.rs","crates/napl/src/review/surfaces.rs","crates/napl/src/review/unattributed.rs"],"module":"review","newState":"eb42f50036e104442055b4792e235cb9c836fba2ef71ee22fef71945ef2467c8","readSet":["base-state:03867645158a56bb76a2cdd8927fc8e2204596ceebafd1457be7bc6958d910af","input-key:467a5a00422281e74fdff5b85c5f2c9c17535cee1c82ebc9059520cd12b4ad62","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"078dcde5d9e37ab3f33bf281a2ad2b62bf1b175f572621be09ba3ef00c66ef98","surface":"d51f34c634ecf7a36e6f3e41a19ed7cfa31faf6f559ac446ac6578a01f0fcf11","target":"rust","writeSet":["owned:crates/napl","module-state:rust/review"]}
+napl-store event v1 158
+{"content":"582072f94c306c1aacd128e65307ffd40601a4852ca4ecf182e38e8add7bd442","parents":["ede08b3eae2e2eb7f3e3574c963933d74a2ed6abc2b2ca8ba9210a28245dcc31"]}
+napl-store receipt v1 2634
+{"baseStateKey":"03867645158a56bb76a2cdd8927fc8e2204596ceebafd1457be7bc6958d910af","baseStoreSnapshot":"0501b15ea1fb53bd388a3cf5c78d376d61e0d98fb3c0fda8b755a9b3744b5ec6","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"4ec0b977e697f2d03361ce9308e36051e6f0738fd6879b57a8122d541108a330","contractVersion":5,"inputKey":"467a5a00422281e74fdff5b85c5f2c9c17535cee1c82ebc9059520cd12b4ad62","module":"review","outputManifest":[{"hash":"72c9ddad7da97d8fae16c7241b2e5ebba65f6cb600becb9c2a54075c08d87c0d","path":"crates/napl/src/review/darwin.rs"},{"hash":"d6cd4fb51b35f6c721ac99d7288c7b73f311581775d3fc97f8d2ab3e482c31e9","path":"crates/napl/src/review/darwin_sys.rs"},{"hash":"5b97df929924a84714eccac4d438bc048604eaac81197c80a171633b7c4d90a3","path":"crates/napl/src/review/decisions.rs"},{"hash":"62b382bd048064dc5336e0fc43f01862feaedba028b5c0f8997c40606efb8083","path":"crates/napl/src/review/index.rs"},{"hash":"d8c2f8a450a3a76643a089ba0aa291fe58c636fc247b0262d184900f0b8f4605","path":"crates/napl/src/review/inflate.rs"},{"hash":"b6c9a270e6c7f7569a80d68138985933fd84c9a73dc3ec29c6af73a86162ccd5","path":"crates/napl/src/review/mod.rs"},{"hash":"c84baf9883ef8e9dcdab5fa21fbf51caa2f10098dd4443149baef17b587eb0af","path":"crates/napl/src/review/outside.rs"},{"hash":"2c83a05bcfc0d73aa5a7bea75a546e7e29251013586f0746e897bb5f6515e813","path":"crates/napl/src/review/policy.rs"},{"hash":"f2104f52e0fa11ad6710e4f6eab71428f0ccd83565c9f024eac60527d6f905d5","path":"crates/napl/src/review/precommit.rs"},{"hash":"6f506e951dcf05be83979ccbf3bfef621b08fb8f67662421a25bf73fd76438b3","path":"crates/napl/src/review/presence.rs"},{"hash":"5a11c6126261f750e41db95517d77b604a861a93a1a33dd34d8ba578839fe3de","path":"crates/napl/src/review/queue.rs"},{"hash":"b289556c57b6ee0b17c5e19e74dfe4ebd6322a8c79d82d28f9de22a9edf3be56","path":"crates/napl/src/review/spec_gate.rs"},{"hash":"650f2ab2ebf6be451b5c293d0e1690c34e01a135c81ae52637efe0d592375e17","path":"crates/napl/src/review/spec_sync.rs"},{"hash":"6545b6c226692757ce88d4f2aecf67f85bd0f484bb01b7eb70e37e0115b90bce","path":"crates/napl/src/review/staged.rs"},{"hash":"369504049592aa1e3ed7925e51cd339cff93bd723317675b8fd6746851093a1a","path":"crates/napl/src/review/surfaces.rs"},{"hash":"28065a415e91cb65d497a5e8d9a72618044102436e3a31d5d2676196a66f2842","path":"crates/napl/src/review/unattributed.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"f436dfaac57282ce63673d89019646b0e9d5d63471c3986591620a91948e6941","target":"rust"}
+napl-store snapshot v1 3865
+{"contractVersion":5,"event":"a370ccd13cb5a0db527d6f6206880820b50ccb50ce29e94b1a49d300fc3045d5","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["0501b15ea1fb53bd388a3cf5c78d376d61e0d98fb3c0fda8b755a9b3744b5ec6"],"states":[{"module":"agent","state":"6c608c18738ae81d52191ee958f470bd14523405fbdcfd1c515e7ff5253db8f4","target":"rust"},{"module":"ci","state":"efb689faf206e66780f3a32a1864af3f1d1229244fcd3bd67a6bdca63e4a8a64","target":"rust"},{"module":"commands","state":"8ed7aaf66969288b57ea6b5bd5d17a55ec6d94b2381c10447a7c4b4eaa77f029","target":"rust"},{"module":"digest","state":"22149917fb12bd8882914b383d1e123b319b7c38c317b762f4c789ae177906a3","target":"rust"},{"module":"doctor","state":"005a1d6b8bfec6cd6d50a7e4c6bd97cda55ac15e6ffb3d86a883f0ef8caaba4b","target":"rust"},{"module":"drift","state":"2a8837345c52898076c0ea4e308f1d2f316bb896cbc2e5cc337b72cc12967f45","target":"rust"},{"module":"hook","state":"75e9488e12eda4be9bc27ccd8cad5cdc0c15a73aebc4f77f36e1b9ce800199d7","target":"rust"},{"module":"installers","state":"e990a6235ae2e932226c4a2a79a45fde7b38e58e00179e9226657117ce3ae85f","target":"rust"},{"module":"interop","state":"d579d562be88b6e520bac35595d6445f76ccc45d900bd3d43bd2dbb1a27173c4","target":"rust"},{"module":"kinds","state":"8eff4a202a2e95623b9376cceaf01e593da86cb07fcf8aab2e3a232efe8dbbb0","target":"rust"},{"module":"mcp","state":"78318ffcc66f723abbe9d54f2674611fde89df238fdd4047220230411bc7f1b5","target":"rust"},{"module":"merge","state":"e76cb0ab76c7220c8e27e8483d77e1f9730d98a4cecef3cf203a22df9e009fe5","target":"rust"},{"module":"migrate","state":"4e3359276f6dbc6d0d7118c71cdaa8c26dc84cf3d1eac092f3383a7ac6bc19da","target":"rust"},{"module":"napl","state":"e5a09b3450ac89ee925062ecff322f48c763b8550bb0e0e7b4e6fa6e9ed6e5ca","target":"rust"},{"module":"napl_redact","state":"f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","target":"rust"},{"module":"napl_store","state":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","target":"rust"},{"module":"napl_sync","state":"019c90d736fdb155d5736450bef6ee56709b378bdf9acd176c7f23d04397b0b1","target":"rust"},{"module":"napl_sync_api","state":"e251f0a1959282410905efc2a7d4342d809d75b159a5c48eab43ce56b6b59b70","target":"rust"},{"module":"proposals","state":"b03cf159f5968bf60e4ae49d941dddb55dcf64717fbe3b02a84d872a8979b612","target":"rust"},{"module":"query","state":"7815b1f0c7ab63a1b34030de60e8f808447a1ee5eff1827514fb1ae1bbece5ec","target":"rust"},{"module":"reanchor","state":"5c44a43d5e115097e5cc67ca1b506b081e7fb8931072b45b3d73fdfc62c3340a","target":"rust"},{"module":"reconcile","state":"fab11359253e38e37f3d17c4d84842cd32cae77a17d9e1e4bb5cbaade1ce0416","target":"rust"},{"module":"review","state":"eb42f50036e104442055b4792e235cb9c836fba2ef71ee22fef71945ef2467c8","target":"rust"},{"module":"scrub","state":"36ddf123d40d1b15bb3bdc3272f0e580e9f6dd3cd36988698c5de8e3730af63f","target":"rust"},{"module":"serve","state":"a2cd54a2254552f214c05cbeadf6e9663d5ab4f2a2e7d525347b66f145af723c","target":"rust"},{"module":"stats","state":"7b5b245882b327f19e7abf52b02364f76b3357286fec91968aa35f413c0fd9a8","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"e776cd1cfe6019f791e1ed86c46d4e188eea2a2bcb59d7ce637ab7d6976fb71c","target":"rust"},{"module":"verdicts","state":"db233d7402d975813260db473d75b9054388e15a50c2dbb355bf4c721c0c4dc2","target":"rust"}]}
+napl-store module-state v1 675
+{"attribution":{"promptHash":"7a1e4f8c64d966aa70a720a62213d8c5c75919183714446f2998ddef7c122370","record":"2a3a02533b6e616242a32358b77585c659cfd2cf8f7c5175665c7445ca094a62","stale":false},"contractVersion":5,"inputKey":"467a5a00422281e74fdff5b85c5f2c9c17535cee1c82ebc9059520cd12b4ad62","module":"review","outputTree":"4ec0b977e697f2d03361ce9308e36051e6f0738fd6879b57a8122d541108a330","prompt":"45fb6baad84e25a244e56744fdaf61d5223bfde23c15b14020701b8f57e26d24","promptPath":"crates/napl/review.napl","sliceHash":"f436dfaac57282ce63673d89019646b0e9d5d63471c3986591620a91948e6941","surfaceHash":"d51f34c634ecf7a36e6f3e41a19ed7cfa31faf6f559ac446ac6578a01f0fcf11","target":"rust"}

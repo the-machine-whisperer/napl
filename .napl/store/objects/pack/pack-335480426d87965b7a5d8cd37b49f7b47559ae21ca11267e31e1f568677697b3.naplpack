@@ -1,0 +1,896 @@
+napl-store pack v1 15
+napl-store snapshot v1 1967
+{"contractVersion":5,"event":"71daa9b1e6b7311ddd113dd70fbe87c3436c028bfac4e640e0cb95c1351d8d7b","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["8dd73382df3f1507cc27bb400dc487ec1b061ef11fa2921dabcf3f915efdfff8"],"states":[{"module":"agent","state":"4aa121ba1e0319e014f23e7618b1274d4b722f86a36a1c6ad05c7290f82ba852","target":"rust"},{"module":"commands","state":"f36fa2cebe05123d03d0d9f70088fdc804ede5e421d2f3b217a8683d4e16bb9a","target":"rust"},{"module":"hook","state":"4179203d246dc573fde80316b0116fcc5c5d71511db4d3f21084c2f05b9d9e0c","target":"rust"},{"module":"merge","state":"65047bd296bd797a93908956cb19beed3dfa06713e62234a0e487b81b248caaf","target":"rust"},{"module":"napl","state":"e5a09b3450ac89ee925062ecff322f48c763b8550bb0e0e7b4e6fa6e9ed6e5ca","target":"rust"},{"module":"napl_redact","state":"f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","target":"rust"},{"module":"napl_store","state":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","target":"rust"},{"module":"napl_sync_api","state":"3833c02fe429111f579112ba637d4ba6d4d2f9fc832a9ecddededa5ed6f13e2a","target":"rust"},{"module":"query","state":"ab9fdf3b7ec7efb3593b3a7b7727018ad6d3b12caf11c2acafda6739cef749f2","target":"rust"},{"module":"reanchor","state":"952e95e24b5f72f1b30f6fe912b44b836d2bb6dd2493d4deea604f474e82343a","target":"rust"},{"module":"serve","state":"adfbc98d5307e1fd39dcad93ba86ed39645194e1927ad719413811b53a7fa9de","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"a29ee3a36b99ab49e82ffd32b4ce02bb70b2cc9d937a78a1470936b6b25e404f","target":"rust"},{"module":"store_pack","state":"7e796962abe45e34e25b2e86ab02713a1617bbfa29bd99bf3871b1b2f7716872","target":"rust"},{"module":"usage_proxy","state":"e776cd1cfe6019f791e1ed86c46d4e188eea2a2bcb59d7ce637ab7d6976fb71c","target":"rust"}]}
+napl-store tree v1 132
+{"entries":[{"hash":"734f6d7ee15a840c2284c9a2346fc0aad67643b397c4f46b315bd6dfe7287e2c","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store transition v1 1179
+{"baseStateKey":"b39fcfb676afba9806835a1489e98577cee7a453541ff63d62677840ca0661dd","contractVersion":5,"derivedProjections":["crates/napl-store/src/lib.rs"],"inputKey":"528880c85ef490733b3c54532e1ffdf21bd098f138975e81b70bdc745a5ee18c","installPaths":["crates/napl-store/src/store_linemap/align.rs","crates/napl-store/src/store_linemap/anchor.rs","crates/napl-store/src/store_linemap/fingerprint.rs","crates/napl-store/src/store_linemap/mod.rs","crates/napl-store/src/store_linemap/object.rs","crates/napl-store/src/store_linemap/tests.rs","crates/napl-store/src/store_linemap/xdiff.rs"],"module":"store_linemap","newState":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","readSet":["base-state:b39fcfb676afba9806835a1489e98577cee7a453541ff63d62677840ca0661dd","input-key:528880c85ef490733b3c54532e1ffdf21bd098f138975e81b70bdc745a5ee18c","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"bc09e7b71283a64885dba124308d464ef02ec3d01d23b1f42c3eb29febfd61c1","surface":"d8140424cef95ecf17bb90f1c7302accb0eaa6dade0ada5f30865d3ebd3213ee","target":"rust","writeSet":["owned:crates/napl-store","module-state:rust/store_linemap"]}
+napl-store receipt v1 1646
+{"baseStateKey":"b39fcfb676afba9806835a1489e98577cee7a453541ff63d62677840ca0661dd","baseStoreSnapshot":"8dd73382df3f1507cc27bb400dc487ec1b061ef11fa2921dabcf3f915efdfff8","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"36dd520b3d6ef1c59765d58d5709e030585a8ae270c8b9fe080e1940c854bd94","contractVersion":5,"inputKey":"528880c85ef490733b3c54532e1ffdf21bd098f138975e81b70bdc745a5ee18c","module":"store_linemap","outputManifest":[{"hash":"936cc61078ca554d4f1feb6563ccf699c0fffdee7e88c84c4f1ec64bf0693fb1","path":"crates/napl-store/src/store_linemap/align.rs"},{"hash":"915e5224f650f538d2a902f1e1fecd11ecf3565ca9c12c2c5615a822b087c48f","path":"crates/napl-store/src/store_linemap/anchor.rs"},{"hash":"75d4cbda582d8604cc7589da18b9a29ca062ad95480cbeb39b412b1d4376261c","path":"crates/napl-store/src/store_linemap/fingerprint.rs"},{"hash":"665ac503b2cd6a2c159aa419970de9bcffce13b0dd238f926857f45b8cf98db2","path":"crates/napl-store/src/store_linemap/mod.rs"},{"hash":"b1df829c5094abd237d161671e6f803c3e3ca2256878ce9d080f313339e05f5d","path":"crates/napl-store/src/store_linemap/object.rs"},{"hash":"cf570e91594d4567595c46fcdc8f42a33aac83793d8c00e3fd15da231415f2d3","path":"crates/napl-store/src/store_linemap/tests.rs"},{"hash":"43225af63a6c39f06e778f67f2f886cea2a752c06aa376d6b7bd70008383f795","path":"crates/napl-store/src/store_linemap/xdiff.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"575ddbb5255700f77ca664eebd182e0e6e88168a7480be37a59014333d7eab04","target":"rust"}
+napl-store module-state v1 695
+{"attribution":{"promptHash":"6cd30016b0e4cbcdb0f3854a77f189e6501fd47c5c8f43cc7c8a4c36eff3cd91","record":"c11e5894980db476635c115ea893fc6428d19d3bc088453cbf38270dee0b2bbb","stale":false},"contractVersion":5,"inputKey":"528880c85ef490733b3c54532e1ffdf21bd098f138975e81b70bdc745a5ee18c","module":"store_linemap","outputTree":"36dd520b3d6ef1c59765d58d5709e030585a8ae270c8b9fe080e1940c854bd94","prompt":"f423687f4c1db4b889e3c11e16fe0a35abf7a1460c7e615c2756babd72f7c92d","promptPath":"crates/napl-store/store-linemap.napl","sliceHash":"575ddbb5255700f77ca664eebd182e0e6e88168a7480be37a59014333d7eab04","surfaceHash":"d8140424cef95ecf17bb90f1c7302accb0eaa6dade0ada5f30865d3ebd3213ee","target":"rust"}
+napl-store tree v1 867
+{"entries":[{"hash":"936cc61078ca554d4f1feb6563ccf699c0fffdee7e88c84c4f1ec64bf0693fb1","kind":"file","mode":33188,"name":"align.rs"},{"hash":"915e5224f650f538d2a902f1e1fecd11ecf3565ca9c12c2c5615a822b087c48f","kind":"file","mode":33188,"name":"anchor.rs"},{"hash":"75d4cbda582d8604cc7589da18b9a29ca062ad95480cbeb39b412b1d4376261c","kind":"file","mode":33188,"name":"fingerprint.rs"},{"hash":"665ac503b2cd6a2c159aa419970de9bcffce13b0dd238f926857f45b8cf98db2","kind":"file","mode":33188,"name":"mod.rs"},{"hash":"b1df829c5094abd237d161671e6f803c3e3ca2256878ce9d080f313339e05f5d","kind":"file","mode":33188,"name":"object.rs"},{"hash":"cf570e91594d4567595c46fcdc8f42a33aac83793d8c00e3fd15da231415f2d3","kind":"file","mode":33188,"name":"tests.rs"},{"hash":"43225af63a6c39f06e778f67f2f886cea2a752c06aa376d6b7bd70008383f795","kind":"file","mode":33188,"name":"xdiff.rs"}]}
+napl-store blob v1 218
+//! Line maps: the per-file 32-bit line fingerprints of ADR-07 and the in-process re-anchorer built on them.
+
+pub mod align;
+pub mod anchor;
+pub mod fingerprint;
+pub mod object;
+pub mod xdiff;
+
+#[cfg(test)]
+mod tests;
+napl-store blob v1 9038
+# store_linemap: line fingerprints and the in-process re-anchorer
+
+This module implements ADR-07 inside the napl-store crate. It lives in the directory `src/store_linemap/`. Its root file
+`mod.rs` declares the submodules, so the crate's `lib.rs` stays the plain sorted `pub mod` projection. Everything here is
+pure except `object.rs`, which reads and writes the objects directory it is handed. Nothing here starts a process, reads the clock, or touches the network, and nothing
+here reads git: the baseline for a changed-line query is the stored fingerprint sequence of the old file and the
+fingerprints of the current file, and nothing else.
+
+## fingerprint
+
+One line becomes one `u32`. The top 18 bits are the first bits of the SHA-256 of the line's bytes followed by a newline
+byte when the line is newline-terminated, so a final line without a newline differs from the same line with one, as it
+does for git. The next 6 bits hold the indentation: 0 for a blank line (only whitespace), 1 to 62 for an indent of 0 to 61 columns
+(1 plus the indent, a tab advancing to the next multiple of 8), and 63 for a deep line, one indented 62 columns or more.
+The indent is capped at 200 columns, which is git's `MAX_INDENT`, and a whitespace-only line of 200 columns or more
+reads as 200, as it does for git. The low 8 bits of a line that is not deep hold the loose length: the number of
+UTF-16 code units of the line left after dropping every whitespace character as JavaScript's `\s` defines it, plus
+commas and semicolons for script and Python files, plus commas for Rust and Go files, capped at 255. The low 8 bits of
+a deep line hold its columns above 61 instead, so a deep line has no loose length and its loose length reads as 0. The syntax is chosen
+from the path: `.ts .tsx .mts .cts .js .jsx .mjs .cjs` script, `.py` Python, `.rs` Rust, `.go` Go, anything else text.
+Expose `Syntax`, `LineMap` with `from_bytes`, `from_prints`, `source`, `fingerprint`, and the field readers `indent_of`,
+`is_deep`, `loose_len_of` and `weight_of`. Split a file on newline bytes, count a trailing unterminated piece as a line,
+and count no line after a final newline. `from_bytes` also keeps the file's bytes in memory, only so the diff can trim a
+common tail as git does; `from_prints` builds a map without them, as reading an object does, and two maps are equal
+when their syntax and their fingerprints are equal. The bytes are never written to an object.
+
+## xdiff
+
+A port of git's line diff over fingerprint sequences, producing for each side the set of changed lines. Reproduce the
+Myers algorithm exactly as git's `--diff-algorithm=myers` runs it, including: first, the tail trim that git's `xdi_diff`
+runs when the context length is 0 (`trim_common_tail`): take the common tail of the two files in bytes, cut it down to a
+whole number of 1024-byte blocks, drop from the cut region everything up to and including its first newline, and diff
+only what precedes the remainder, so that the lines of that remainder are unchanged and are not in the diff at all, not
+even as context for the heuristics; a cut region without a newline trims nothing. Then trimming the common head and tail,
+classifying lines into equivalence classes, discarding lines the other side lacks and frequent lines inside runs of
+such lines, the divide-and-conquer split with its snake, cost and furthest-path heuristics, the change compaction that
+slides each changed group to its lowest position and merges groups, and the indent heuristic that scores the possible
+slide positions from the indentation fields. Two lines are equal when their fingerprints are equal. The result must equal
+the changed lines of `git diff -U0 --diff-algorithm=myers --indent-heuristic` on the same two files. Expose
+`changed_between` over two line maps, which applies the tail trim and then runs the diff, `trimmed_tail_lines`, the
+number of lines the tail trim removes, and `changed_lines` over two fingerprint sequences with no tail trim. When both
+maps hold their bytes, the common tail is the longest common suffix of the two byte strings, which may run into the
+ending of the last changed line on both sides, exactly as in git. When the old map holds no bytes, the common tail is
+the run of trailing lines with equal fingerprints, measured in bytes on the new side, which stops at the last changed
+line.
+
+## align
+
+Turn the two changed-line sets into an alignment: the new line each unchanged old line moved to, which new lines are
+changed, and the list of changes, each an old run and a new run between the same two unchanged lines. Group changes into
+hunks the way git merges them at `--inter-hunk-context=3`: two changes whose gap of unchanged old lines is at most 3
+share a hunk. Offer the formatting reading: when, in every hunk, the loose lengths of the old side and of the new side
+add up to the same total, map each removed line with a non-empty loose text to the new line of that hunk that holds the
+same offset in the running loose text; otherwise there is no formatting reading. There is also no formatting reading
+when any line of a hunk is a deep line, because a deep line has no loose length.
+
+## anchor
+
+Place claims. A claim is an id, a file and an inclusive 1-based line range at the old side. Pair each claimed file with
+its counterpart: the same path when the new side has it, otherwise the added file with the highest similarity of at
+least 50 percent, where similarity is the weight of the fingerprints the two files share (taking the smaller count of
+each) over the larger total weight, and a tie goes to the file with the same base name. Align each pair. The commit
+reads as formatting only when every claimed file is paired in place, at least one has a change, and each has the
+formatting reading. A claim moves to the range from the smallest to the largest new line that any of its old lines maps
+to, through the alignment and, for a formatting commit, through the formatting targets. A claim none of whose lines maps
+is lost. Also report, on request, the changed new lines of every paired file that no placed claim covers, as runs of
+consecutive lines.
+
+## object
+
+The persistent form. A line-map object is the envelope `napl-store line-map v1 <payload length>` and a newline, then the
+payload: one syntax tag byte, the 32 bytes of the SHA-256 of the file's bytes, and the fingerprints as little-endian
+`u32`s, 4 bytes per line. The object's name is the SHA-256 of the envelope bytes in lowercase hex, and it is stored at
+`objects/<first two hex digits>/<rest>` under the root it is given, written to a temporary name and renamed into place.
+Storing the same bytes and syntax twice writes the object once and reports the second as not created. Reading verifies
+the header, the kind, the version, the length and the syntax tag, and refuses a damaged object.
+
+## known limits
+
+These are measured, stated gaps, not defects the module hides.
+
+- The formatting reading compares the loose length of a hunk, not its loose text, so a change that keeps every loose
+  length but alters the text, such as renaming a variable to another name of the same length, reads as formatting only
+  and its claims are carried over instead of lost. On the drift corpus this is 12 of the 17 wrong single-commit claims.
+- A rename target is chosen file by file, the most similar added file with the same base name winning a tie, not by
+  pairing every removed file with every added file at once as git does, so among near-identical copies the module can
+  follow a different one than git does. On the drift corpus this is 4 wrong single-commit claims.
+- A line fingerprint holds 18 bits of hash, so two different lines of one file can collide and read as equal; the
+  expected rate is about 1 in 10,000 claims.
+- A deep line, indented 62 columns or more, has no loose length, so a hunk holding one never reads as formatting.
+- Against a stored map with no bytes, the tail trim cannot see whether the last changed lines of the two sides share
+  their ending, so it can trim one block less than git does.
+
+## tests
+
+The unit tests in `tests.rs` and the integration tests in `crates/napl-store/tests/linemap.rs` cover the field layout,
+the exact indent up to 200 columns and the deep line, the unterminated last line,
+the cost of an object being exactly 4 bytes per line plus fixed framing, the dedupe of an unchanged file, the refusal of
+a damaged object, claim movement, loss and shrinking, the rename threshold at 49 and 50 percent, the formatting reading
+and its end at 62 columns of indent, the edges of the changed lines a claim covers, hunk merging, the tail trim, and a
+differential test that compares the diff with real `git diff` output on 420 random edits and requires them to agree on
+every one. The random edits include common tails longer than 1024 bytes, indents up to 240 columns with spaces and
+tabs, files whose last line has no newline, and carriage returns, and the test fails, never passes, when git cannot be
+run or when a kind of edit is not generated at least 100 times.
+napl-store event v1 158
+{"content":"4421de991a6f1d658317ae11c7923a58b2212cf9d67c10cd2385d2ff70e2e686","parents":["73177609d8c2438f7e565e350509a0f95bcddeeb1c7ed465edecafd0ece7ffd5"]}
+napl-store tree v1 136
+{"entries":[{"hash":"bfa9edc9493837fa6359cf590308791de7206676885f7d9762085e07679bff2d","kind":"dir","mode":16384,"name":"napl-store"}]}
+napl-store receipt v1 1517
+{"baseStateKey":"b39fcfb676afba9806835a1489e98577cee7a453541ff63d62677840ca0661dd","baseStoreSnapshot":"8dd73382df3f1507cc27bb400dc487ec1b061ef11fa2921dabcf3f915efdfff8","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"36dd520b3d6ef1c59765d58d5709e030585a8ae270c8b9fe080e1940c854bd94","contractVersion":5,"inputKey":"528880c85ef490733b3c54532e1ffdf21bd098f138975e81b70bdc745a5ee18c","module":"store_linemap","outputManifest":[{"hash":"936cc61078ca554d4f1feb6563ccf699c0fffdee7e88c84c4f1ec64bf0693fb1","path":"crates/napl-store/src/store_linemap/align.rs"},{"hash":"915e5224f650f538d2a902f1e1fecd11ecf3565ca9c12c2c5615a822b087c48f","path":"crates/napl-store/src/store_linemap/anchor.rs"},{"hash":"75d4cbda582d8604cc7589da18b9a29ca062ad95480cbeb39b412b1d4376261c","path":"crates/napl-store/src/store_linemap/fingerprint.rs"},{"hash":"665ac503b2cd6a2c159aa419970de9bcffce13b0dd238f926857f45b8cf98db2","path":"crates/napl-store/src/store_linemap/mod.rs"},{"hash":"b1df829c5094abd237d161671e6f803c3e3ca2256878ce9d080f313339e05f5d","path":"crates/napl-store/src/store_linemap/object.rs"},{"hash":"cf570e91594d4567595c46fcdc8f42a33aac83793d8c00e3fd15da231415f2d3","path":"crates/napl-store/src/store_linemap/tests.rs"},{"hash":"43225af63a6c39f06e778f67f2f886cea2a752c06aa376d6b7bd70008383f795","path":"crates/napl-store/src/store_linemap/xdiff.rs"}],"receiptVersion":1,"sliceHash":"575ddbb5255700f77ca664eebd182e0e6e88168a7480be37a59014333d7eab04","target":"rust"}
+napl-store tree v1 129
+{"entries":[{"hash":"dd193072ea5b2d566290621373c19559e384154e34404f188cbac047545f227b","kind":"dir","mode":16384,"name":"src"}]}
+napl-store blob v1 19701
+module: "store_linemap"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 5
+    file: "crates/napl-store/src/store_linemap/mod.rs"
+    lines:
+      - 1
+      - 1
+    note: "the module implements the line-map design inside the napl-store crate, in its own directory"
+  - promptLines:
+      - 4
+      - 5
+    file: "crates/napl-store/src/store_linemap/mod.rs"
+    lines:
+      - 3
+      - 10
+    note: "the root file declares the public submodules and the test module"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 1
+      - 3
+    note: "one line becomes one 32-bit word whose high bits come from a SHA-256 of the line, so the module takes the Arc buffer and the sha2 digest"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 5
+      - 5
+    note: "the fingerprint keeps the top 18 bits of the line digest in the high bits of the 32-bit word"
+  - promptLines:
+      - 13
+      - 13
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 6
+      - 7
+    note: "the next 6 bits above the low byte hold the indentation field"
+  - promptLines:
+      - 16
+      - 18
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 8
+      - 8
+    note: "the low 8 bits hold the loose length and it is capped at 255"
+  - promptLines:
+      - 14
+      - 14
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 9
+      - 9
+    note: "indentation code 63 marks a deep line"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 10
+      - 10
+    note: "a deep line stores its columns above 61 in the low 8 bits instead of a loose length"
+  - promptLines:
+      - 15
+      - 16
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 11
+      - 11
+    note: "the indent is capped at 200 columns, git's MAX_INDENT, and a whitespace-only line of 200 columns or more reads as 200"
+  - promptLines:
+      - 20
+      - 21
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 13
+      - 20
+    note: "the syntax is one of script, Python, Rust, Go or text and is exposed as Syntax"
+  - promptLines:
+      - 20
+      - 20
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 22
+      - 32
+    note: "the syntax is chosen from the path by extension: the script extensions, py, rs, go, and anything else text"
+  - promptLines:
+      - 20
+      - 21
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 34
+      - 53
+    note: "each syntax has a one-byte tag and a tag outside the five known ones reads as no syntax"
+  - promptLines:
+      - 17
+      - 18
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 55
+      - 69
+    note: "the loose length drops every whitespace character as JavaScript defines it, plus commas and semicolons for script and Python and commas for Rust and Go"
+  - promptLines:
+      - 23
+      - 25
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 71
+      - 84
+    note: "a line map holds its syntax, its fingerprints and optionally the file's bytes, and two maps are equal when their syntax and fingerprints are equal"
+  - promptLines:
+      - 24
+      - 25
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 86
+      - 93
+    note: "from_prints builds a map without the file's bytes, as reading an object does"
+  - promptLines:
+      - 21
+      - 21
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 95
+      - 97
+    note: "the map exposes the bytes it kept through source"
+  - promptLines:
+      - 22
+      - 23
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 99
+      - 116
+    note: "from_bytes splits on newline bytes, counts a trailing unterminated piece as a line, counts no line after a final newline, and keeps the file's bytes in memory"
+  - promptLines:
+      - 21
+      - 21
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 118
+      - 125
+    note: "the map exposes its length in lines"
+  - promptLines:
+      - 11
+      - 19
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 127
+      - 141
+    note: "a line becomes one word: the top 18 hash bits of the line plus a newline when it is terminated, then the indentation field, then the loose length or the deep columns"
+  - promptLines:
+      - 13
+      - 15
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 143
+      - 157
+    note: "the indentation is 0 for a blank line, 1 plus the columns otherwise with a tab advancing to the next multiple of 8, and is capped at 200"
+  - promptLines:
+      - 16
+      - 18
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 159
+      - 167
+    note: "the loose length counts the UTF-16 code units left after dropping the syntax's dropped characters and is capped at 255"
+  - promptLines:
+      - 21
+      - 22
+    file: "crates/napl-store/src/store_linemap/fingerprint.rs"
+    lines:
+      - 169
+      - 191
+    note: "the field readers indent_of, is_deep, loose_len_of and weight_of are exposed"
+  - promptLines:
+      - 49
+      - 49
+    file: "crates/napl-store/src/store_linemap/align.rs"
+    lines:
+      - 1
+      - 4
+    note: "the alignment is built from the changed-line sets that changed_between computes over two line maps"
+  - promptLines:
+      - 51
+      - 52
+    file: "crates/napl-store/src/store_linemap/align.rs"
+    lines:
+      - 6
+      - 6
+    note: "changes whose gap of unchanged old lines is at most 3 share a hunk, as git merges at inter-hunk-context 3"
+  - promptLines:
+      - 54
+      - 55
+    file: "crates/napl-store/src/store_linemap/align.rs"
+    lines:
+      - 8
+      - 10
+    note: "a deep line has no loose length so it contributes no size to the formatting reading"
+  - promptLines:
+      - 49
+      - 50
+    file: "crates/napl-store/src/store_linemap/align.rs"
+    lines:
+      - 12
+      - 25
+    note: "an alignment names the new line each unchanged old line moved to, which new lines changed, and the changes, each an old run and a new run"
+  - promptLines:
+      - 49
+      - 50
+    file: "crates/napl-store/src/store_linemap/align.rs"
+    lines:
+      - 27
+      - 64
+    note: "the alignment is computed by walking both changed-line sets, pairing unchanged lines and recording each change between the same two unchanged lines"
+  - promptLines:
+      - 50
+      - 52
+    file: "crates/napl-store/src/store_linemap/align.rs"
+    lines:
+      - 66
+      - 80
+    note: "changes are grouped into hunks, and two changes with a gap of at most 3 unchanged old lines share one"
+  - promptLines:
+      - 52
+      - 55
+    file: "crates/napl-store/src/store_linemap/align.rs"
+    lines:
+      - 82
+      - 129
+    note: "the formatting reading holds only when every hunk's old and new loose lengths sum to the same total, and each removed line with non-empty loose text maps to the new line holding the same offset in the running loose text, with no reading when a hunk holds a deep line"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-store/src/store_linemap/anchor.rs"
+    lines:
+      - 1
+      - 4
+    note: "claim placement works over the alignment of each paired file and the fingerprint weights of its lines"
+  - promptLines:
+      - 60
+      - 61
+    file: "crates/napl-store/src/store_linemap/anchor.rs"
+    lines:
+      - 6
+      - 6
+    note: "a rename counterpart needs a similarity of at least 50 percent"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-store/src/store_linemap/anchor.rs"
+    lines:
+      - 8
+      - 14
+    note: "a claim is an id, a file and an inclusive 1-based line range at the old side"
+  - promptLines:
+      - 64
+      - 67
+    file: "crates/napl-store/src/store_linemap/anchor.rs"
+    lines:
+      - 16
+      - 33
+    note: "a placed claim names the file and its new range, a claim none of whose lines maps is lost, and the answer lists the changed new lines no claim covers as runs"
+  - promptLines:
+      - 59
+      - 60
+    file: "crates/napl-store/src/store_linemap/anchor.rs"
+    lines:
+      - 35
+      - 38
+    note: "each claimed file is paired with its counterpart and the pair carries the alignment"
+  - promptLines:
+      - 61
+      - 62
+    file: "crates/napl-store/src/store_linemap/anchor.rs"
+    lines:
+      - 40
+      - 59
+    note: "similarity is the weight of the fingerprints two files share, taking the smaller count of each, over the larger total weight"
+  - promptLines:
+      - 62
+      - 62
+    file: "crates/napl-store/src/store_linemap/anchor.rs"
+    lines:
+      - 61
+      - 63
+    note: "a tie goes to the file with the same base name"
+  - promptLines:
+      - 60
+      - 62
+    file: "crates/napl-store/src/store_linemap/anchor.rs"
+    lines:
+      - 65
+      - 88
+    note: "the counterpart of a renamed file is the added file with the highest similarity of at least 50 percent, a tie going to the same base name"
+  - promptLines:
+      - 59
+      - 62
+    file: "crates/napl-store/src/store_linemap/anchor.rs"
+    lines:
+      - 90
+      - 119
+    note: "each claimed file is paired with the same path when the new side has it, otherwise the best added file, and each pair is aligned"
+  - promptLines:
+      - 62
+      - 64
+    file: "crates/napl-store/src/store_linemap/anchor.rs"
+    lines:
+      - 121
+      - 140
+    note: "a commit reads as formatting only when every claimed file is paired in place, at least one has a change, and each has the formatting reading"
+  - promptLines:
+      - 64
+      - 66
+    file: "crates/napl-store/src/store_linemap/anchor.rs"
+    lines:
+      - 142
+      - 166
+    note: "a claim moves to the range from the smallest to the largest new line any of its old lines maps to, through the alignment and the formatting targets, and a claim none of whose lines maps is lost"
+  - promptLines:
+      - 66
+      - 67
+    file: "crates/napl-store/src/store_linemap/anchor.rs"
+    lines:
+      - 168
+      - 219
+    note: "the changed new lines of every paired file that no placed claim covers are reported as runs of consecutive lines"
+  - promptLines:
+      - 59
+      - 67
+    file: "crates/napl-store/src/store_linemap/anchor.rs"
+    lines:
+      - 221
+      - 254
+    note: "claims are placed by pairing each claimed file, deciding whether the commit is formatting only, placing each claim, and reporting the uncovered runs only on request"
+  - promptLines:
+      - 71
+      - 71
+    file: "crates/napl-store/src/store_linemap/object.rs"
+    lines:
+      - 1
+      - 7
+    note: "a line-map object is stored under a root as a file whose name is a SHA-256"
+  - promptLines:
+      - 71
+      - 72
+    file: "crates/napl-store/src/store_linemap/object.rs"
+    lines:
+      - 9
+      - 11
+    note: "the envelope kind is line-map at version 1 and the payload begins with one tag byte and the 32-byte file hash"
+  - promptLines:
+      - 75
+      - 76
+    file: "crates/napl-store/src/store_linemap/object.rs"
+    lines:
+      - 13
+      - 26
+    note: "reading refuses a damaged object by header, kind, version, length or syntax tag, and returns the file hash with the map"
+  - promptLines:
+      - 75
+      - 75
+    file: "crates/napl-store/src/store_linemap/object.rs"
+    lines:
+      - 28
+      - 34
+    note: "storing reports the object name, its byte size, its line count and whether it was created, so a repeat reads as not created"
+  - promptLines:
+      - 72
+      - 72
+    file: "crates/napl-store/src/store_linemap/object.rs"
+    lines:
+      - 36
+      - 38
+    note: "the payload carries the SHA-256 of the file's bytes"
+  - promptLines:
+      - 72
+      - 73
+    file: "crates/napl-store/src/store_linemap/object.rs"
+    lines:
+      - 40
+      - 48
+    note: "the payload is one syntax tag byte, the file hash, and the fingerprints as little-endian 32-bit words"
+  - promptLines:
+      - 71
+      - 71
+    file: "crates/napl-store/src/store_linemap/object.rs"
+    lines:
+      - 50
+      - 56
+    note: "the envelope is napl-store line-map v1 with the payload length and a newline, then the payload"
+  - promptLines:
+      - 73
+      - 73
+    file: "crates/napl-store/src/store_linemap/object.rs"
+    lines:
+      - 58
+      - 63
+    note: "the object's name is the SHA-256 of the envelope bytes in lowercase hex"
+  - promptLines:
+      - 75
+      - 76
+    file: "crates/napl-store/src/store_linemap/object.rs"
+    lines:
+      - 65
+      - 100
+    note: "reading verifies the header, the kind, the version, the length and the syntax tag and refuses a damaged object"
+  - promptLines:
+      - 73
+      - 74
+    file: "crates/napl-store/src/store_linemap/object.rs"
+    lines:
+      - 102
+      - 104
+    note: "an object is stored at objects, the first two hex digits, then the rest of the name, under the root given"
+  - promptLines:
+      - 73
+      - 75
+    file: "crates/napl-store/src/store_linemap/object.rs"
+    lines:
+      - 106
+      - 126
+    note: "storing writes to a temporary name and renames it into place, and storing the same bytes and syntax twice writes the object once and reports the second as not created"
+  - promptLines:
+      - 75
+      - 76
+    file: "crates/napl-store/src/store_linemap/object.rs"
+    lines:
+      - 128
+      - 139
+    note: "reading an object by name returns nothing for an absent one and refuses a damaged one"
+  - promptLines:
+      - 29
+      - 29
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 1
+      - 3
+    note: "the diff is over line maps and uses their indentation fields"
+  - promptLines:
+      - 31
+      - 32
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 5
+      - 5
+    note: "the tail trim cuts the common tail down to a whole number of 1024-byte blocks"
+  - promptLines:
+      - 35
+      - 36
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 6
+      - 6
+    note: "a line that matches many lines of the other side, up to a limit of at most 1024, is discarded only inside runs of discarded lines"
+  - promptLines:
+      - 36
+      - 36
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 7
+      - 10
+    note: "the split uses git's cost and snake heuristic thresholds"
+  - promptLines:
+      - 35
+      - 36
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 11
+      - 12
+    note: "the discard of frequent lines scans a window of 100 and tests a run ratio of 4"
+  - promptLines:
+      - 36
+      - 36
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 13
+      - 13
+    note: "the furthest-path search starts from an unreachable sentinel"
+  - promptLines:
+      - 37
+      - 38
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 14
+      - 15
+    note: "the indent heuristic looks across at most 20 blank lines and slides at most 100 positions"
+  - promptLines:
+      - 37
+      - 38
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 17
+      - 27
+    note: "the indent heuristic scores slide positions with git's penalty weights"
+  - promptLines:
+      - 29
+      - 29
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 29
+      - 33
+    note: "the diff yields for each side the set of changed lines"
+  - promptLines:
+      - 35
+      - 36
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 35
+      - 52
+    note: "the diff keeps per side the line classes, the changed flags and the lines kept after discarding, and the split state and cost limit"
+  - promptLines:
+      - 35
+      - 36
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 54
+      - 61
+    note: "the cost limit and the discard limit come from git's integer square root approximation"
+  - promptLines:
+      - 41
+      - 45
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 63
+      - 95
+    note: "the common tail is the longest common suffix of the two byte strings when both hold bytes, and otherwise the run of trailing lines with equal fingerprints measured in bytes on the new side"
+  - promptLines:
+      - 30
+      - 34
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 97
+      - 112
+    note: "the tail trim cuts the common tail to whole 1024-byte blocks, drops everything up to and including the first newline of the cut region, and counts the lines it removes, trimming nothing for a region without a newline"
+  - promptLines:
+      - 40
+      - 41
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 114
+      - 123
+    note: "changed_between applies the tail trim and then runs the diff over the remainder"
+  - promptLines:
+      - 34
+      - 39
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 125
+      - 182
+    note: "the diff trims the common head and tail, classifies lines, discards, splits, then compacts each side, treating two lines as equal when their fingerprints are equal"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 184
+      - 210
+    note: "lines are classified into equivalence classes by fingerprint"
+  - promptLines:
+      - 35
+      - 36
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 212
+      - 283
+    note: "lines the other side lacks are discarded, and frequent lines inside runs of such lines are discarded"
+  - promptLines:
+      - 36
+      - 36
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 285
+      - 651
+    note: "the divide-and-conquer split with its snake, cost and furthest-path heuristics"
+  - promptLines:
+      - 36
+      - 37
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 653
+      - 724
+    note: "the change compaction slides each changed group to its lowest position and merges groups"
+  - promptLines:
+      - 37
+      - 38
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 726
+      - 833
+    note: "the indent heuristic scores each possible slide position from the indentation fields"
+  - promptLines:
+      - 36
+      - 38
+    file: "crates/napl-store/src/store_linemap/xdiff.rs"
+    lines:
+      - 835
+      - 912
+    note: "compaction slides each changed group, merges groups across the other side, and picks the best slide position by the indent score"
+  - promptLines:
+      - 96
+      - 97
+    file: "crates/napl-store/src/store_linemap/tests.rs"
+    lines:
+      - 1
+      - 7
+    note: "the unit tests build line maps from text with the text syntax"
+  - promptLines:
+      - 96
+      - 97
+    file: "crates/napl-store/src/store_linemap/tests.rs"
+    lines:
+      - 9
+      - 33
+    note: "the unit tests pin the syntax chosen from a path extension and the round trip of the syntax tags, part of the field layout"
+  - promptLines:
+      - 100
+      - 100
+    file: "crates/napl-store/src/store_linemap/tests.rs"
+    lines:
+      - 35
+      - 42
+    note: "the unit test pins that changes three unchanged lines apart share a hunk and four apart do not"
+  - promptLines:
+      - 99
+      - 99
+    file: "crates/napl-store/src/store_linemap/tests.rs"
+    lines:
+      - 44
+      - 55
+    note: "the unit test pins the weighted similarity share between two files, the near-half case and the empty case, behind the rename threshold"
+napl-store tree v1 139
+{"entries":[{"hash":"64609076dd1a54899f303c7ab1ba2106515a2ba04658f8351fd44f658b5aa46c","kind":"dir","mode":16384,"name":"store_linemap"}]}
+napl-store blob v1 9557
+---
+module: store_linemap
+deps: [napl_store]
+targets: [rust]
+---
+:::docs
+# Line maps for anchored modules
+
+A line map is the per-file memory that lets napl follow a claim through an edit without reading git.
+
+For an anchored module, napl records for each covered file one 32-bit fingerprint per line, keyed by the file's content
+hash. Later, napl compares those fingerprints with the working tree to move claims to their new lines and to find the
+changed lines no claim covers. The stored map holds no code bytes.
+:::
+
+# store_linemap: line fingerprints and the in-process re-anchorer
+
+This module implements ADR-07 inside the napl-store crate. It lives in the directory `src/store_linemap/`. Its root file
+`mod.rs` declares the submodules, so the crate's `lib.rs` stays the plain sorted `pub mod` projection. Everything here is
+pure except `object.rs`, which reads and writes the objects directory it is handed. Nothing here starts a process, reads the clock, or touches the network, and nothing
+here reads git: the baseline for a changed-line query is the stored fingerprint sequence of the old file and the
+fingerprints of the current file, and nothing else.
+
+## fingerprint
+
+One line becomes one `u32`. The top 18 bits are the first bits of the SHA-256 of the line's bytes followed by a newline
+byte when the line is newline-terminated, so a final line without a newline differs from the same line with one, as it
+does for git. The next 6 bits hold the indentation: 0 for a blank line (only whitespace), 1 to 62 for an indent of 0 to 61 columns
+(1 plus the indent, a tab advancing to the next multiple of 8), and 63 for a deep line, one indented 62 columns or more.
+The indent is capped at 200 columns, which is git's `MAX_INDENT`, and a whitespace-only line of 200 columns or more
+reads as 200, as it does for git. The low 8 bits of a line that is not deep hold the loose length: the number of
+UTF-16 code units of the line left after dropping every whitespace character as JavaScript's `\s` defines it, plus
+commas and semicolons for script and Python files, plus commas for Rust and Go files, capped at 255. The low 8 bits of
+a deep line hold its columns above 61 instead, so a deep line has no loose length and its loose length reads as 0. The syntax is chosen
+from the path: `.ts .tsx .mts .cts .js .jsx .mjs .cjs` script, `.py` Python, `.rs` Rust, `.go` Go, anything else text.
+Expose `Syntax`, `LineMap` with `from_bytes`, `from_prints`, `source`, `fingerprint`, and the field readers `indent_of`,
+`is_deep`, `loose_len_of` and `weight_of`. Split a file on newline bytes, count a trailing unterminated piece as a line,
+and count no line after a final newline. `from_bytes` also keeps the file's bytes in memory, only so the diff can trim a
+common tail as git does; `from_prints` builds a map without them, as reading an object does, and two maps are equal
+when their syntax and their fingerprints are equal. The bytes are never written to an object.
+
+## xdiff
+
+A port of git's line diff over fingerprint sequences, producing for each side the set of changed lines. Reproduce the
+Myers algorithm exactly as git's `--diff-algorithm=myers` runs it, including: first, the tail trim that git's `xdi_diff`
+runs when the context length is 0 (`trim_common_tail`): take the common tail of the two files in bytes, cut it down to a
+whole number of 1024-byte blocks, drop from the cut region everything up to and including its first newline, and diff
+only what precedes the remainder, so that the lines of that remainder are unchanged and are not in the diff at all, not
+even as context for the heuristics; a cut region without a newline trims nothing. Then trimming the common head and tail,
+classifying lines into equivalence classes, discarding lines the other side lacks and frequent lines inside runs of
+such lines, the divide-and-conquer split with its snake, cost and furthest-path heuristics, the change compaction that
+slides each changed group to its lowest position and merges groups, and the indent heuristic that scores the possible
+slide positions from the indentation fields. Two lines are equal when their fingerprints are equal. The result must equal
+the changed lines of `git diff -U0 --diff-algorithm=myers --indent-heuristic` on the same two files. Expose
+`changed_between` over two line maps, which applies the tail trim and then runs the diff, `trimmed_tail_lines`, the
+number of lines the tail trim removes, and `changed_lines` over two fingerprint sequences with no tail trim. When both
+maps hold their bytes, the common tail is the longest common suffix of the two byte strings, which may run into the
+ending of the last changed line on both sides, exactly as in git. When the old map holds no bytes, the common tail is
+the run of trailing lines with equal fingerprints, measured in bytes on the new side, which stops at the last changed
+line.
+
+## align
+
+Turn the two changed-line sets into an alignment: the new line each unchanged old line moved to, which new lines are
+changed, and the list of changes, each an old run and a new run between the same two unchanged lines. Group changes into
+hunks the way git merges them at `--inter-hunk-context=3`: two changes whose gap of unchanged old lines is at most 3
+share a hunk. Offer the formatting reading: when, in every hunk, the loose lengths of the old side and of the new side
+add up to the same total, map each removed line with a non-empty loose text to the new line of that hunk that holds the
+same offset in the running loose text; otherwise there is no formatting reading. There is also no formatting reading
+when any line of a hunk is a deep line, because a deep line has no loose length.
+
+## anchor
+
+Place claims. A claim is an id, a file and an inclusive 1-based line range at the old side. Pair each claimed file with
+its counterpart: the same path when the new side has it, otherwise the added file with the highest similarity of at
+least 50 percent, where similarity is the weight of the fingerprints the two files share (taking the smaller count of
+each) over the larger total weight, and a tie goes to the file with the same base name. Align each pair. The commit
+reads as formatting only when every claimed file is paired in place, at least one has a change, and each has the
+formatting reading. A claim moves to the range from the smallest to the largest new line that any of its old lines maps
+to, through the alignment and, for a formatting commit, through the formatting targets. A claim none of whose lines maps
+is lost. Also report, on request, the changed new lines of every paired file that no placed claim covers, as runs of
+consecutive lines.
+
+## object
+
+The persistent form. A line-map object is the envelope `napl-store line-map v1 <payload length>` and a newline, then the
+payload: one syntax tag byte, the 32 bytes of the SHA-256 of the file's bytes, and the fingerprints as little-endian
+`u32`s, 4 bytes per line. The object's name is the SHA-256 of the envelope bytes in lowercase hex, and it is stored at
+`objects/<first two hex digits>/<rest>` under the root it is given, written to a temporary name and renamed into place.
+Storing the same bytes and syntax twice writes the object once and reports the second as not created. Reading verifies
+the header, the kind, the version, the length and the syntax tag, and refuses a damaged object.
+
+## known limits
+
+These are measured, stated gaps, not defects the module hides.
+
+- The formatting reading compares the loose length of a hunk, not its loose text, so a change that keeps every loose
+  length but alters the text, such as renaming a variable to another name of the same length, reads as formatting only
+  and its claims are carried over instead of lost. On the drift corpus this is 12 of the 17 wrong single-commit claims.
+- A rename target is chosen file by file, the most similar added file with the same base name winning a tie, not by
+  pairing every removed file with every added file at once as git does, so among near-identical copies the module can
+  follow a different one than git does. On the drift corpus this is 4 wrong single-commit claims.
+- A line fingerprint holds 18 bits of hash, so two different lines of one file can collide and read as equal; the
+  expected rate is about 1 in 10,000 claims.
+- A deep line, indented 62 columns or more, has no loose length, so a hunk holding one never reads as formatting.
+- Against a stored map with no bytes, the tail trim cannot see whether the last changed lines of the two sides share
+  their ending, so it can trim one block less than git does.
+
+## tests
+
+The unit tests in `tests.rs` and the integration tests in `crates/napl-store/tests/linemap.rs` cover the field layout,
+the exact indent up to 200 columns and the deep line, the unterminated last line,
+the cost of an object being exactly 4 bytes per line plus fixed framing, the dedupe of an unchanged file, the refusal of
+a damaged object, claim movement, loss and shrinking, the rename threshold at 49 and 50 percent, the formatting reading
+and its end at 62 columns of indent, the edges of the changed lines a claim covers, hunk merging, the tail trim, and a
+differential test that compares the diff with real `git diff` output on 420 random edits and requires them to agree on
+every one. The random edits include common tails longer than 1024 bytes, indents up to 240 columns with spaces and
+tabs, files whose last line has no newline, and carriage returns, and the test fails, never passes, when git cannot be
+run or when a kind of edit is not generated at least 100 times.

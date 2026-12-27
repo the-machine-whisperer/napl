@@ -1,0 +1,68 @@
+module: "digest"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 13
+    file: "crates/napl/src/digest.rs"
+    lines:
+      - 1
+      - 39
+    note: "the two texts napl hook injects, their limits, tags and prefaces, built over the public prompt reader"
+  - promptLines:
+      - 15
+      - 22
+    file: "crates/napl/src/digest.rs"
+    lines:
+      - 88
+      - 97
+    note: "every name read from the workspace or the event store is data and is kept to one line"
+  - promptLines:
+      - 26
+      - 50
+    file: "crates/napl/src/digest.rs"
+    lines:
+      - 341
+      - 487
+    note: "the state digest is at most the character limit: a preface, then the data lines"
+  - promptLines:
+      - 54
+      - 68
+    file: "crates/napl/src/digest.rs"
+    lines:
+      - 99
+      - 258
+    note: "what waits and what went: proposals, set-aside prompts, other checkouts, expiry and capture gaps"
+  - promptLines:
+      - 72
+      - 96
+    file: "crates/napl/src/digest.rs"
+    lines:
+      - 821
+      - 898
+    note: "the note on a prompt stays within its token limit and leads with the quoted sections"
+  - promptLines:
+      - 98
+      - 110
+    file: "crates/napl/src/digest.rs"
+    lines:
+      - 761
+      - 819
+    note: "a line says what a proposal adds, changes or removes between its own base and result"
+  - promptLines:
+      - 112
+      - 122
+    file: "crates/napl/src/digest.rs"
+    lines:
+      - 495
+      - 601
+    note: "a section matches when the prompt names its title or a path, scored against the module"
+  - promptLines:
+      - 126
+      - 134
+    file: "crates/napl/src/digest.rs"
+    lines:
+      - 273
+      - 339
+    note: "the digest reads the module list by walking the workspace, skipping the excluded directories"

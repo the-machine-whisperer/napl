@@ -1,0 +1,610 @@
+napl-store pack v1 15
+napl-store tree v1 139
+{"entries":[{"hash":"ea432f6f2cb898ea45b25cdc4c1c45067dbe88a1a0b0d0a945e6333abec45e37","kind":"file","mode":33188,"name":"reconcile.rs"}]}
+napl-store tree v1 130
+{"entries":[{"hash":"c7b141d494477ef7af6ee039e8cff4d2fad1ecbc52ed7de9f422348a991dbfc9","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store receipt v1 840
+{"baseStateKey":"7c06fb0040f9ff0c672e52ca936e3ade90a0f65aabee83283dabaa8db23c9bc3","baseStoreSnapshot":"e6ba8ef085cbe4029ac3e2ea124c53d0500c89e18328ab1ccd929adcd2b65473","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"426903374ecb3d51b526cbf279068a990e5fb718debf7ceb77b65b9079592311","contractVersion":5,"inputKey":"7773e7cb443276d8c159e5095aaaf205205b86d2039271a50a1de63bd23413ba","module":"reconcile","outputManifest":[{"hash":"ea432f6f2cb898ea45b25cdc4c1c45067dbe88a1a0b0d0a945e6333abec45e37","path":"crates/napl/src/reconcile.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"15a31528e1f95c3140390c36e5602a4d55268b5d2fa7a6b666a06e50df39b15a","target":"rust"}
+napl-store snapshot v1 2753
+{"contractVersion":5,"event":"4d6e55a05b47c80bcc798ea0c9b1c02e45dfed66d365b3845f4ed6b2ae0fcb97","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["e6ba8ef085cbe4029ac3e2ea124c53d0500c89e18328ab1ccd929adcd2b65473"],"states":[{"module":"agent","state":"6c608c18738ae81d52191ee958f470bd14523405fbdcfd1c515e7ff5253db8f4","target":"rust"},{"module":"commands","state":"8ed7aaf66969288b57ea6b5bd5d17a55ec6d94b2381c10447a7c4b4eaa77f029","target":"rust"},{"module":"drift","state":"2a8837345c52898076c0ea4e308f1d2f316bb896cbc2e5cc337b72cc12967f45","target":"rust"},{"module":"hook","state":"75e9488e12eda4be9bc27ccd8cad5cdc0c15a73aebc4f77f36e1b9ce800199d7","target":"rust"},{"module":"interop","state":"d579d562be88b6e520bac35595d6445f76ccc45d900bd3d43bd2dbb1a27173c4","target":"rust"},{"module":"kinds","state":"8eff4a202a2e95623b9376cceaf01e593da86cb07fcf8aab2e3a232efe8dbbb0","target":"rust"},{"module":"merge","state":"65047bd296bd797a93908956cb19beed3dfa06713e62234a0e487b81b248caaf","target":"rust"},{"module":"napl","state":"e5a09b3450ac89ee925062ecff322f48c763b8550bb0e0e7b4e6fa6e9ed6e5ca","target":"rust"},{"module":"napl_redact","state":"f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","target":"rust"},{"module":"napl_store","state":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","target":"rust"},{"module":"napl_sync","state":"019c90d736fdb155d5736450bef6ee56709b378bdf9acd176c7f23d04397b0b1","target":"rust"},{"module":"napl_sync_api","state":"e251f0a1959282410905efc2a7d4342d809d75b159a5c48eab43ce56b6b59b70","target":"rust"},{"module":"query","state":"7815b1f0c7ab63a1b34030de60e8f808447a1ee5eff1827514fb1ae1bbece5ec","target":"rust"},{"module":"reanchor","state":"5c44a43d5e115097e5cc67ca1b506b081e7fb8931072b45b3d73fdfc62c3340a","target":"rust"},{"module":"reconcile","state":"fab11359253e38e37f3d17c4d84842cd32cae77a17d9e1e4bb5cbaade1ce0416","target":"rust"},{"module":"scrub","state":"36ddf123d40d1b15bb3bdc3272f0e580e9f6dd3cd36988698c5de8e3730af63f","target":"rust"},{"module":"serve","state":"a2cd54a2254552f214c05cbeadf6e9663d5ab4f2a2e7d525347b66f145af723c","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"e776cd1cfe6019f791e1ed86c46d4e188eea2a2bcb59d7ce637ab7d6976fb71c","target":"rust"}]}
+napl-store tree v1 132
+{"entries":[{"hash":"04e16612e4ae56cbc30d16302d953468e068b652ee4b27558c0c8b48c2c603f7","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store transition v1 855
+{"baseStateKey":"7c06fb0040f9ff0c672e52ca936e3ade90a0f65aabee83283dabaa8db23c9bc3","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"7773e7cb443276d8c159e5095aaaf205205b86d2039271a50a1de63bd23413ba","installPaths":["crates/napl/src/reconcile.rs"],"module":"reconcile","newState":"fab11359253e38e37f3d17c4d84842cd32cae77a17d9e1e4bb5cbaade1ce0416","readSet":["base-state:7c06fb0040f9ff0c672e52ca936e3ade90a0f65aabee83283dabaa8db23c9bc3","input-key:7773e7cb443276d8c159e5095aaaf205205b86d2039271a50a1de63bd23413ba","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"680b6f89afe76768e0a2f09c58c7730359ca505714630e94d7deef6ee61554b8","surface":"632166ed91f66dddc32f842d5c784514fb47145aca3c22a88e7683df8d32e723","target":"rust","writeSet":["owned:crates/napl","module-state:rust/reconcile"]}
+napl-store event v1 158
+{"content":"44523667e01c421f09f7537aa5ec4ed3c3baa593a507e06c7ba75cb8d154ccef","parents":["a1d6385fa5053940088d51f7824e9cbb0a722469e31330c0914211b3c1f820c0"]}
+napl-store surface v1 3028
+{"contractVersion":4,"items":[{"kind":"struct","path":"reconcile::Basis","signature":"pub struct Basis < ' a >"},{"kind":"method","path":"reconcile::Basis < ' a >::new","signature":"pub fn new ( store : & ' a Store , head : Option < & str > , proposals : & ' a [ Proposal ] ) -> Result < Self >"},{"kind":"struct","path":"reconcile::Change","signature":"pub struct Change"},{"kind":"field","path":"reconcile::Change.deleted","signature":"pub deleted : u32"},{"kind":"field","path":"reconcile::Change.lines","signature":"pub lines : Lines"},{"kind":"field","path":"reconcile::Change.module","signature":"pub module : String"},{"kind":"field","path":"reconcile::Change.path","signature":"pub path : String"},{"kind":"field","path":"reconcile::Change.proposal","signature":"pub proposal : Option < String >"},{"kind":"field","path":"reconcile::Change.sentences","signature":"pub sentences : Vec < Statement >"},{"kind":"method","path":"reconcile::Change::is_reached","signature":"pub fn is_reached ( & self , claimed : Option < Lines > ) -> bool"},{"kind":"method","path":"reconcile::Change::to_json","signature":"pub fn to_json ( & self ) -> Value"},{"kind":"type","path":"reconcile::Lines","signature":"pub type Lines = ( u32 , u32 ) ;"},{"kind":"struct","path":"reconcile::Module","signature":"pub struct Module"},{"kind":"field","path":"reconcile::Module.files","signature":"pub files : BTreeMap < String , Vec < u8 > >"},{"kind":"field","path":"reconcile::Module.source","signature":"pub source : SourceModule"},{"kind":"field","path":"reconcile::Module.text","signature":"pub text : String"},{"kind":"method","path":"reconcile::Module::claim_lines","signature":"pub fn claim_lines ( & self , path : & str , lines : Lines ) -> Value"},{"kind":"fn","path":"reconcile::changes","signature":"pub fn changes ( basis : & Basis , modules : & [ Module ] ) -> Result < Vec < Change > >"},{"kind":"fn","path":"reconcile::claims_only","signature":"pub fn claims_only ( proposal : & Proposal ) -> bool"},{"kind":"fn","path":"reconcile::every_line","signature":"pub fn every_line ( basis : & Basis , module : & Module ) -> Result < Vec < Change > >"},{"kind":"fn","path":"reconcile::line_count","signature":"pub fn line_count ( bytes : & [ u8 ] ) -> u32"},{"kind":"fn","path":"reconcile::module_changes","signature":"pub fn module_changes ( basis : & Basis , module : & Module ) -> Result < Option < Vec < Change > > >"},{"kind":"fn","path":"reconcile::on_disk","signature":"pub fn on_disk ( workspace : & Path , source : SourceModule ) -> Result < Module >"},{"kind":"fn","path":"reconcile::unexplained_runs","signature":"pub fn unexplained_runs ( observed : & Observed , path : & str , bytes : & [ u8 ] ) -> Vec < Lines >"},{"kind":"fn","path":"reconcile::without","signature":"pub fn without ( runs : Vec < Lines > , ( first , last ) : Lines ) -> Vec < Lines >"},{"kind":"fn","path":"reconcile::working_tree","signature":"pub fn working_tree ( workspace : & Path ) -> Result < Vec < Module > >"}],"module":"reconcile","target":"rust"}
+napl-store receipt v1 711
+{"baseStateKey":"7c06fb0040f9ff0c672e52ca936e3ade90a0f65aabee83283dabaa8db23c9bc3","baseStoreSnapshot":"e6ba8ef085cbe4029ac3e2ea124c53d0500c89e18328ab1ccd929adcd2b65473","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"426903374ecb3d51b526cbf279068a990e5fb718debf7ceb77b65b9079592311","contractVersion":5,"inputKey":"7773e7cb443276d8c159e5095aaaf205205b86d2039271a50a1de63bd23413ba","module":"reconcile","outputManifest":[{"hash":"ea432f6f2cb898ea45b25cdc4c1c45067dbe88a1a0b0d0a945e6333abec45e37","path":"crates/napl/src/reconcile.rs"}],"receiptVersion":1,"sliceHash":"15a31528e1f95c3140390c36e5602a4d55268b5d2fa7a6b666a06e50df39b15a","target":"rust"}
+napl-store blob v1 1442
+module: "reconcile"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 12
+    file: "crates/napl/src/reconcile.rs"
+    lines:
+      - 1
+      - 27
+    note: "the one place that decides whether a changed line is explained, over the committed state, the claims and the kept line maps"
+  - promptLines:
+      - 21
+      - 30
+    file: "crates/napl/src/reconcile.rs"
+    lines:
+      - 120
+      - 159
+    note: "the caller gives the store, head, proposals and each module with its source, prompt and covered bytes, and the comparison reads no file of its own"
+  - promptLines:
+      - 32
+      - 45
+    file: "crates/napl/src/reconcile.rs"
+    lines:
+      - 35
+      - 62
+    note: "the answer is a list of changes, each a run of lines with the open proposal that claims it"
+  - promptLines:
+      - 46
+      - 55
+    file: "crates/napl/src/reconcile.rs"
+    lines:
+      - 175
+      - 256
+    note: "a change carries the sentences whose claims reach its lines and counts removed lines"
+  - promptLines:
+      - 57
+      - 58
+    file: "crates/napl/src/reconcile.rs"
+    lines:
+      - 312
+      - 386
+    note: "the changes of every anchored module are compared, and an object, policy or prompt that cannot be read is an error"
+  - promptLines:
+      - 62
+      - 64
+    file: "crates/napl/src/reconcile.rs"
+    lines:
+      - 98
+      - 103
+    note: "a proposal with no ops and equal base and result holds claims alone"
+napl-store tree v1 129
+{"entries":[{"hash":"03325d6ef893e85fa639a2bddeaa4a937b6ee564f13da339315e6d1a8e14bb26","kind":"dir","mode":16384,"name":"src"}]}
+napl-store blob v1 4022
+---
+module: reconcile
+deps: [napl, kinds, reanchor, napl_store]
+targets: [rust]
+---
+# reconcile: is a changed line explained
+
+This module owns `src/reconcile.rs`. It is the one place that decides whether
+a changed line of covered code is explained, so the agent's answer, the commit
+gate, the pull request and the review page say the same. It stores nothing,
+calls no model, spawns no process and reads no clock.
+
+Use the public API of the napl module, of the `kinds` and `reanchor` modules
+and of the napl-store crate: the committed state of a module, the observation
+of its claims and changed lines, the kept line maps and their alignment; and
+from the proposals module the claims of a proposal moved to the files as they
+stand. Do not reimplement their types or logic.
+
+## Registration
+
+The registry projection `src/lib.rs` declares `reconcile`. The module adds no
+command.
+
+## The comparison
+
+The caller gives the store, its head, the proposals that count, and for each
+anchored module its source, its prompt text and the bytes of its covered
+files. The bytes are the working tree's for an agent's answer and may be the
+index's for a commit: the comparison itself reads no covered file and no
+prompt from the disk. `working_tree` reads every anchored module of a
+workspace for a caller that means the disk, and leaves out one whose prompt
+vanished since it was listed. A file the last landing saw that is not among the
+bytes given, and that the kinds module reads as gone, is one change at line 1
+twice with `deleted`, and the sentences that claimed it reach it. A skeleton
+claims such a file, and an empty one, as `"file"`.
+
+The answer is a list of changes, `{module, path, lines, sentences, deleted?,
+proposal?}`, in the order of the modules given, then by path and lines. With
+no open proposal its lines are the lines of the `uncovered-change` findings
+`napl drift` reports for the same bytes. Where such a finding names no lines,
+because no landing recorded the file, the change holds the file's first to
+last line, and an empty file gives none. A generated or spec module gives no
+change, nor does an anchored module that never landed; the caller is told
+which that is, and can ask for every line of its files instead.
+
+- `lines` is one run of changed lines, first and last, as the file stands.
+- `proposal` is the id of an open proposal on the module, one that is
+  `proposed`, `approved-unrealized` or in `conflict`, whose claims hold the
+  lines once they are moved to the file as it stands. A run held in part is
+  split there, and the first of several proposals by id is named.
+- `sentences` are the sentences of the module whose claims reach the lines. A
+  claim reaches them when it holds one of them where it stands now, or when
+  one of its landed lines is among those the changed run replaced, which is
+  how a claim on a line that was rewritten is still found. When no claim
+  reaches them, the sentences are those whose claims end or begin on the line
+  next to the run. A sentence the prompt no longer says is never listed.
+- `deleted` counts removed lines and is absent when there are none. `lines` is
+  then the line before the gap twice, or line 1. A claim reaches such a change,
+  and an open proposal holds it, when its lines hold that line or the next one;
+  a claim that held one of the removed lines where they landed reaches it too.
+
+A store object, a policy or a prompt that cannot be read is an error with its
+reason. The caller reports it and never reads it as nothing to explain.
+
+## Proposals that hold claims alone
+
+A proposal whose `ops` are empty, whose base and result text are equal and
+whose `attribution` is not empty says that sentences still describe changed
+lines. It is told apart by that shape alone.
+
+::: test
+name: the changes are the uncovered changes of the drift report
+given: { edit: last_line_of_a_claimed_range, proposals: [none, claims_the_line] }
+expect: { none: { lines: same_as_drift, sentences: [claiming_sentence] }, claims_the_line: { proposal: named } }
+:::
+napl-store blob v1 11776
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use napl_store::store_linemap::align::Alignment;
+use napl_store::store_linemap::fingerprint::{LineMap, Syntax};
+use napl_store::store_linemap::object;
+use serde_json::{json, Value};
+
+use crate::compile::head_states;
+use crate::disk::{self, Store};
+use crate::error::{error, OutcomeCode, Result};
+use crate::kinds::{self, lines_json, LiveClaim, ModuleKind, Observed, Recorded, Statement};
+use crate::landing::placed_lines;
+use crate::proposals::Proposal;
+use crate::reanchor::file_hash_hex;
+use crate::source::SourceModule;
+use crate::store_view::ObjectSource as _;
+use crate::workspace::{covered_files, discover_sources, read_listed};
+
+pub type Lines = (u32, u32);
+
+#[derive(Debug, Clone)]
+pub struct Module {
+    pub source: SourceModule,
+    pub text: String,
+    pub files: BTreeMap<String, Vec<u8>>,
+}
+
+pub struct Basis<'a> {
+    store: &'a Store,
+    states: BTreeMap<(String, String), String>,
+    proposals: &'a [Proposal],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub module: String,
+    pub path: String,
+    pub lines: Lines,
+    pub deleted: u32,
+    pub sentences: Vec<Statement>,
+    pub proposal: Option<String>,
+}
+
+impl Change {
+    pub fn to_json(&self) -> Value {
+        let sentences: Vec<&str> = self.sentences.iter().map(|one| one.id.as_str()).collect();
+        let mut out = json!({
+            "module": self.module,
+            "path": self.path,
+            "lines": self.lines,
+            "sentences": sentences,
+        });
+        if self.deleted > 0 {
+            out["deleted"] = json!(self.deleted);
+        }
+        if let Some(proposal) = &self.proposal {
+            out["proposal"] = json!(proposal);
+        }
+        out
+    }
+}
+
+impl<'a> Basis<'a> {
+    pub fn new(store: &'a Store, head: Option<&str>, proposals: &'a [Proposal]) -> Result<Self> {
+        Ok(Basis {
+            store,
+            states: head_states(store, head)?,
+            proposals,
+        })
+    }
+}
+
+fn reached(lines: Lines, deleted: u32, claimed: Option<Lines>) -> bool {
+    if deleted > 0 {
+        kinds::reaches(claimed, lines.0)
+    } else {
+        claimed.is_none_or(|claimed| meet(claimed, lines))
+    }
+}
+
+impl Change {
+    pub fn is_reached(&self, claimed: Option<Lines>) -> bool {
+        reached(self.lines, self.deleted, claimed)
+    }
+}
+
+impl Module {
+    pub fn claim_lines(&self, path: &str, lines: Lines) -> Value {
+        if self.files.get(path).is_none_or(Vec::is_empty) {
+            json!("file")
+        } else {
+            lines_json(Some(lines))
+        }
+    }
+}
+
+pub fn claims_only(proposal: &Proposal) -> bool {
+    let list = |member: &str| proposal.draft[member].as_array().map(Vec::len);
+    list("ops") == Some(0)
+        && proposal.base == proposal.result
+        && list("attribution").is_some_and(|claims| claims > 0)
+}
+
+pub fn on_disk(workspace: &Path, source: SourceModule) -> Result<Module> {
+    let full = workspace.join(&source.path);
+    let text = std::fs::read_to_string(&full).map_err(|err| disk::io(&full, &err))?;
+    module_of(workspace, source, text)
+}
+
+fn module_of(workspace: &Path, source: SourceModule, text: String) -> Result<Module> {
+    let files = covered_files(workspace, &source.covers)?;
+    Ok(Module {
+        source,
+        text,
+        files,
+    })
+}
+
+pub fn working_tree(workspace: &Path) -> Result<Vec<Module>> {
+    let mut modules = Vec::new();
+    for source in discover_sources(workspace)? {
+        if source.kind != ModuleKind::Anchored {
+            continue;
+        }
+        if let Some(text) = read_listed(&workspace.join(&source.path))? {
+            modules.push(module_of(workspace, source, text)?);
+        }
+    }
+    Ok(modules)
+}
+
+pub fn line_count(bytes: &[u8]) -> u32 {
+    LineMap::from_bytes(bytes, Syntax::Text).len() as u32
+}
+
+pub fn without(runs: Vec<Lines>, (first, last): Lines) -> Vec<Lines> {
+    runs.into_iter()
+        .flat_map(|(start, end)| {
+            [
+                (start, end.min(first.saturating_sub(1))),
+                (start.max(last.saturating_add(1)), end),
+            ]
+        })
+        .filter(|(start, end)| start <= end)
+        .collect()
+}
+
+pub fn unexplained_runs(observed: &Observed, path: &str, bytes: &[u8]) -> Vec<Lines> {
+    let whole = (1, line_count(bytes));
+    observed
+        .unexplained
+        .get(path)
+        .into_iter()
+        .flatten()
+        .map(|run| run.unwrap_or(whole))
+        .filter(|(first, last)| first <= last)
+        .collect()
+}
+
+fn meet(one: Lines, other: Lines) -> bool {
+    one.0 <= other.1 && other.0 <= one.1
+}
+
+fn beside(one: Lines, other: Lines) -> bool {
+    one.1 + 1 == other.0 || other.1 + 1 == one.0
+}
+
+struct Replaced {
+    was: Lines,
+    now: Lines,
+    deleted: bool,
+}
+
+fn replaced(store: &Store, recorded: &Recorded, path: &str, bytes: &[u8]) -> Result<Vec<Replaced>> {
+    let Some((_, name)) = recorded
+        .coverage
+        .get(path)
+        .filter(|(hash, _)| *hash != file_hash_hex(bytes))
+    else {
+        return Ok(Vec::new());
+    };
+    let landed = store
+        .envelope(name)?
+        .and_then(|bytes| object::decode(&bytes).ok())
+        .ok_or_else(|| {
+            error(
+                OutcomeCode::StoreIntegrity,
+                format!("the line map recorded for {path:?} is missing or damaged"),
+            )
+        })?;
+    let now = LineMap::from_bytes(bytes, Syntax::of_path(path));
+    let span = |start: usize, count: usize| (start as u32 + 1, (start + count) as u32);
+    Ok(Alignment::between(&landed.map, &now)
+        .changes
+        .iter()
+        .filter(|change| change.old_len > 0)
+        .map(|change| {
+            let deleted = change.new_len == 0;
+            let line = (change.new as u32).max(1);
+            Replaced {
+                was: span(change.old, change.old_len),
+                now: if deleted {
+                    (line, line)
+                } else {
+                    span(change.new, change.new_len)
+                },
+                deleted,
+            }
+        })
+        .collect())
+}
+
+fn sentences(
+    observed: &Observed,
+    path: &str,
+    lines: Lines,
+    deleted: u32,
+    replaced: &[Replaced],
+    gone: bool,
+) -> Vec<Statement> {
+    let claiming = |reaches: &dyn Fn(&LiveClaim) -> bool| -> BTreeSet<usize> {
+        observed
+            .claims
+            .iter()
+            .filter(|claim| reaches(claim))
+            .filter_map(|claim| claim.statement)
+            .collect()
+    };
+    let stands = |claim: &LiveClaim, holds: &dyn Fn(Lines) -> bool, whole: bool| {
+        claim
+            .place
+            .as_ref()
+            .filter(|place| place.path == path)
+            .is_some_and(|place| place.lines.map_or(whole, holds))
+    };
+    let mut found = claiming(&|claim| {
+        let rewritten = claim.recorded.path == path
+            && claim.recorded.lines.is_some_and(|claimed| {
+                replaced
+                    .iter()
+                    .filter(|run| run.deleted == (deleted > 0))
+                    .any(|run| meet(run.was, claimed) && meet(run.now, lines))
+            });
+        rewritten
+            || (gone && claim.recorded.path == path)
+            || stands(claim, &|held| reached(lines, deleted, Some(held)), true)
+    });
+    if found.is_empty() && deleted == 0 {
+        found = claiming(&|claim| stands(claim, &|held| beside(held, lines), false));
+    }
+    found
+        .into_iter()
+        .map(|at| observed.statements[at].clone())
+        .collect()
+}
+
+type OpenClaim = (String, String, Option<Lines>);
+
+fn open_claims(basis: &Basis, module: &Module) -> Result<Vec<OpenClaim>> {
+    let mut found = Vec::new();
+    for proposal in basis
+        .proposals
+        .iter()
+        .filter(|proposal| proposal.is_open() && proposal.module == module.source.module)
+    {
+        for (path, lines) in placed_lines(proposal, &module.files)? {
+            found.push((proposal.id.clone(), path, lines));
+        }
+    }
+    Ok(found)
+}
+
+fn split(run: Lines, path: &str, claims: &[OpenClaim]) -> Vec<(Lines, Option<String>)> {
+    let mut left = vec![run];
+    let mut parts: Vec<(Lines, Option<String>)> = Vec::new();
+    for (proposal, _, claimed) in claims.iter().filter(|(_, claimed, _)| claimed == path) {
+        let (first, last) = claimed.unwrap_or((1, u32::MAX));
+        parts.extend(
+            left.iter()
+                .map(|(start, end)| (first.max(*start), last.min(*end)))
+                .filter(|(start, end)| start <= end)
+                .map(|part| (part, Some(proposal.clone()))),
+        );
+        left = without(left, (first, last));
+    }
+    parts.extend(left.into_iter().map(|part| (part, None)));
+    parts.sort();
+    parts
+}
+
+fn changed(
+    module: &Module,
+    claims: &[OpenClaim],
+    path: &str,
+    runs: Vec<Lines>,
+    named: impl Fn(Lines) -> Vec<Statement>,
+) -> Vec<Change> {
+    runs.into_iter()
+        .flat_map(|run| split(run, path, claims))
+        .map(|(lines, proposal)| Change {
+            module: module.source.module.clone(),
+            path: path.to_string(),
+            lines,
+            deleted: 0,
+            sentences: named(lines),
+            proposal,
+        })
+        .collect()
+}
+
+pub fn module_changes(basis: &Basis, module: &Module) -> Result<Option<Vec<Change>>> {
+    let Some(recorded) = kinds::recorded(
+        basis.store,
+        &basis.states,
+        ModuleKind::Anchored,
+        &module.source.module,
+    )?
+    else {
+        return Ok(None);
+    };
+    let observed = kinds::observe(
+        basis.store,
+        &module.source.path,
+        &module.text,
+        &module.files,
+        &recorded,
+    )?;
+    let claims = open_claims(basis, module)?;
+    let mut found = Vec::new();
+    let paths: BTreeSet<&String> = observed
+        .unexplained
+        .keys()
+        .chain(observed.deleted.keys())
+        .collect();
+    for path in paths {
+        let gone = !module.files.contains_key(path);
+        let bytes = module.files.get(path).map_or(&[][..], Vec::as_slice);
+        let before = found.len();
+        let replaced = replaced(basis.store, &recorded, path, bytes)?;
+        let runs = unexplained_runs(&observed, path, bytes);
+        found.extend(changed(module, &claims, path, runs, |lines| {
+            sentences(&observed, path, lines, 0, &replaced, gone)
+        }));
+        for (line, count) in observed.deleted.get(path).into_iter().flatten() {
+            let lines = (*line, *line);
+            let proposal = claims
+                .iter()
+                .find(|(_, claimed, held)| claimed == path && reached(lines, *count, *held))
+                .map(|(proposal, _, _)| proposal.clone());
+            found.push(Change {
+                module: module.source.module.clone(),
+                path: path.clone(),
+                lines,
+                deleted: *count,
+                sentences: sentences(&observed, path, lines, *count, &replaced, gone),
+                proposal,
+            });
+        }
+        found[before..].sort_by_key(|change| (change.lines, change.deleted));
+    }
+    Ok(Some(found))
+}
+
+pub fn every_line(basis: &Basis, module: &Module) -> Result<Vec<Change>> {
+    let claims = open_claims(basis, module)?;
+    Ok(module
+        .files
+        .iter()
+        .flat_map(|(path, bytes)| {
+            let whole = Some((1, line_count(bytes)))
+                .filter(|(first, last)| first <= last)
+                .into_iter()
+                .collect();
+            changed(module, &claims, path, whole, |_| Vec::new())
+        })
+        .collect())
+}
+
+pub fn changes(basis: &Basis, modules: &[Module]) -> Result<Vec<Change>> {
+    let mut found = Vec::new();
+    for module in modules {
+        found.extend(module_changes(basis, module)?.unwrap_or_default());
+    }
+    Ok(found)
+}
+napl-store blob v1 3938
+# reconcile: is a changed line explained
+
+This module owns `src/reconcile.rs`. It is the one place that decides whether
+a changed line of covered code is explained, so the agent's answer, the commit
+gate, the pull request and the review page say the same. It stores nothing,
+calls no model, spawns no process and reads no clock.
+
+Use the public API of the napl module, of the `kinds` and `reanchor` modules
+and of the napl-store crate: the committed state of a module, the observation
+of its claims and changed lines, the kept line maps and their alignment; and
+from the proposals module the claims of a proposal moved to the files as they
+stand. Do not reimplement their types or logic.
+
+## Registration
+
+The registry projection `src/lib.rs` declares `reconcile`. The module adds no
+command.
+
+## The comparison
+
+The caller gives the store, its head, the proposals that count, and for each
+anchored module its source, its prompt text and the bytes of its covered
+files. The bytes are the working tree's for an agent's answer and may be the
+index's for a commit: the comparison itself reads no covered file and no
+prompt from the disk. `working_tree` reads every anchored module of a
+workspace for a caller that means the disk, and leaves out one whose prompt
+vanished since it was listed. A file the last landing saw that is not among the
+bytes given, and that the kinds module reads as gone, is one change at line 1
+twice with `deleted`, and the sentences that claimed it reach it. A skeleton
+claims such a file, and an empty one, as `"file"`.
+
+The answer is a list of changes, `{module, path, lines, sentences, deleted?,
+proposal?}`, in the order of the modules given, then by path and lines. With
+no open proposal its lines are the lines of the `uncovered-change` findings
+`napl drift` reports for the same bytes. Where such a finding names no lines,
+because no landing recorded the file, the change holds the file's first to
+last line, and an empty file gives none. A generated or spec module gives no
+change, nor does an anchored module that never landed; the caller is told
+which that is, and can ask for every line of its files instead.
+
+- `lines` is one run of changed lines, first and last, as the file stands.
+- `proposal` is the id of an open proposal on the module, one that is
+  `proposed`, `approved-unrealized` or in `conflict`, whose claims hold the
+  lines once they are moved to the file as it stands. A run held in part is
+  split there, and the first of several proposals by id is named.
+- `sentences` are the sentences of the module whose claims reach the lines. A
+  claim reaches them when it holds one of them where it stands now, or when
+  one of its landed lines is among those the changed run replaced, which is
+  how a claim on a line that was rewritten is still found. When no claim
+  reaches them, the sentences are those whose claims end or begin on the line
+  next to the run. A sentence the prompt no longer says is never listed.
+- `deleted` counts removed lines and is absent when there are none. `lines` is
+  then the line before the gap twice, or line 1. A claim reaches such a change,
+  and an open proposal holds it, when its lines hold that line or the next one;
+  a claim that held one of the removed lines where they landed reaches it too.
+
+A store object, a policy or a prompt that cannot be read is an error with its
+reason. The caller reports it and never reads it as nothing to explain.
+
+## Proposals that hold claims alone
+
+A proposal whose `ops` are empty, whose base and result text are equal and
+whose `attribution` is not empty says that sentences still describe changed
+lines. It is told apart by that shape alone.
+
+::: test
+name: the changes are the uncovered changes of the drift report
+given: { edit: last_line_of_a_claimed_range, proposals: [none, claims_the_line] }
+expect: { none: { lines: same_as_drift, sentences: [claiming_sentence] }, claims_the_line: { proposal: named } }
+:::
+napl-store module-state v1 681
+{"attribution":{"promptHash":"faadd1354bc13874ae0d4b02bdcff46b3aab0c32a5db68f949ed61d296b9921f","record":"a8687e14219fe773089ec0d1d96a7b63c6832ba0eb6cea5d999dd0a56da0cc20","stale":false},"contractVersion":5,"inputKey":"7773e7cb443276d8c159e5095aaaf205205b86d2039271a50a1de63bd23413ba","module":"reconcile","outputTree":"426903374ecb3d51b526cbf279068a990e5fb718debf7ceb77b65b9079592311","prompt":"d3ab79554a77520ccc590101bb7377b7576aa7387b8c49aea6773dfa7fc9f115","promptPath":"crates/napl/reconcile.napl","sliceHash":"15a31528e1f95c3140390c36e5602a4d55268b5d2fa7a6b666a06e50df39b15a","surfaceHash":"632166ed91f66dddc32f842d5c784514fb47145aca3c22a88e7683df8d32e723","target":"rust"}
