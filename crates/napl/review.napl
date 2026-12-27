@@ -69,18 +69,34 @@ lists a proposal or writes anything, and the first that fails refuses.
 - A terminal: standard input must be a terminal and `/dev/tty` must
   open, so a process with no controlling terminal, a pipe, a file or
   `yes` on standard input refuses with `no-controlling-terminal`.
-- A readable environment: the process environment, read from
-  `/proc/self/environ` where the platform has it, must be readable,
-  else `presence-unverifiable`. The check fails closed.
+- A readable environment: the process environment must be readable,
+  else `presence-unverifiable`. The check fails closed. Linux reads
+  `/proc/self/environ`. macOS asks `sysctl` for `KERN_PROCARGS2` and
+  looks for markers in every string after the executable path, argument
+  words included, so no reading of the buffer layout can hide one; a
+  buffer that does not parse, or that the kernel filled to its end, is
+  unreadable. On any other system the refusal says that napl checks
+  presence only on Linux and macOS, and it comes before the terminal
+  check.
 - Harness markers: any of `AI_AGENT`, `CLAUDECODE`,
   `CLAUDE_CODE_ENTRYPOINT`, `CODEX_MANAGED_BY_NPM`, `CODEX_SANDBOX`,
   `COPILOT_AGENT`, `CURSOR_AGENT`, `CURSOR_TRACE_ID`,
   `GITHUB_COPILOT_CLI`, `NAPL_HARNESS` or `OPENCODE` set to a non-empty
   value refuses with `harness-markers`.
-- A harness ancestor: walking the parent chain through `/proc`, a
-  process named `claude`, `codex`, `copilot`, `cursor-agent` or
-  `gemini`, by its command name or by the base name of either of the
-  first two words of its command line, refuses with `harness-ancestor`.
+- A harness ancestor: walking the parent chain, a process named
+  `claude`, `codex`, `copilot`, `cursor-agent` or `gemini`, by its
+  command name or by the base name of either of the first two words of
+  its command line, refuses with `harness-ancestor`. Linux walks
+  `/proc`. macOS walks up to `launchd` with the short process record of
+  `proc_pidinfo`, which every user may read, and `KERN_PROCARGS2` for the
+  command line, and a walk that cannot read every ancestor refuses with
+  `presence-unverifiable` unless it found a harness or a marker. The
+  kernel withholds the command line of another user's process, so one
+  such ancestor passes only when it runs as the superuser and
+  `proc_pidpath` names a program that sits between a terminal and a
+  shell: `/usr/bin/login`, `/usr/bin/su`, `/usr/bin/sudo`,
+  `/usr/sbin/sshd`, and under `/usr/libexec` the programs `sshd-auth`,
+  `sshd-keygen-wrapper` and `sshd-session`.
 - An elicitation hook: the project's `.claude/settings.json` or
   `.claude/settings.local.json` registering a non-empty `Elicitation` or
   `ElicitationResult` hook under `hooks` refuses with `elicitation-hook`.
@@ -301,9 +317,10 @@ exits 0 once the list is read, because the commit exists.
 ## Limits
 
 `napl review` does not commit an approved proposal, does not read the
-hosted copy of the policy and does not resolve roles. It reads the process
-environment and the parent chain from `/proc`, so on a platform without it
-every review refuses with `presence-unverifiable`. The gates judge the
+hosted copy of the policy and does not resolve roles. It can read the
+process environment and the parent chain only on Linux and macOS, so on any
+other system every review refuses with `presence-unverifiable`. No check
+spawns a process. The gates judge the
 working tree, not the staged bytes. The records live in the working tree,
 so a process that can write files can write one, which is the documented
 residual of K-09 under `approvers: ["author"]`.
