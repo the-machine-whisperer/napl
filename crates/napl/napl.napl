@@ -118,11 +118,24 @@ therefore never includes the shared entry files, two modules can never
 claim the same path, and a commit that would write a projection-owned
 path is rejected as invalid-candidate.
 
-The store cannot name a module it has not recorded yet. So while a prompt of
-the crate has no committed module, commit, remove, restore and the status plan
-keep a `pub mod` line already in the entry file, with its command table line,
-when its source file is on disk and the change does not retire that file. Every
-other line the committed module file sets do not derive is dropped.
+napl derives two things in a crate's `lib.rs`: the `pub mod <name>;` lines and
+the `registry()` function. Every command that writes the file, which is commit,
+remove and restore, writes them into the file that is on disk and keeps every
+other line, in its order; a merge and a landing write no entry file. Where the
+derived part does not change, the file does not change by a byte. A crate with no
+entry file yet gets the derived text alone. A new line goes after the last one
+that sorts before it, the lines already there are not reordered, and a module the
+file declares another way (`mod x;`, `pub(crate) mod x;`, an inline module or a
+`#[path]` attribute) gets no second line, nor does one declared by a line of a
+file that does not parse. The status plan shows the same file.
+
+A `pub mod` line is written only when its source file, `src/<name>.rs` or
+`src/<name>/mod.rs`, is on disk or is part of the change being written, also
+while another recorded module's files are missing; a bare `pub mod` line whose
+source file is gone leaves with its attributes and doc comments. The store cannot
+name what it has not recorded, so the line of a file no module owns stays while
+the file does, with its command table line in `registry()`. For a recorded module
+the recorded surface alone says whether `registry()` calls it.
 
 A prompt at the workspace root is legal and means the workspace root is
 the crate directory, exactly as git treats the directory it was
@@ -940,7 +953,12 @@ working tree is the default one, exactly as in git:
   stage one record per module in one invocation. A path no module owns
   is a usage error naming the owned globs that do exist.
 - `napl add --module <name>` stages the module's whole owned tree as
-  it sits in the working tree.
+  it sits in the working tree. For a module never recorded it also takes
+  the crate's files that no recorded module owns and that are named for
+  it, `src/<name>.rs` and `src/<name>/**`, so a new module of a shared
+  crate needs no candidate directory. Where nothing is there to take,
+  the refusal names the crate's unowned files and `napl add <path>
+  --module <name>`.
 - `napl add <candidate-dir> --module <name>` stages explicit candidate
   bytes, for the rare case where the bytes to stage are not the
   working tree.
@@ -948,6 +966,14 @@ working tree is the default one, exactly as in git:
 For an anchored or spec module, `napl add --module <name>` and `napl add
 <prompt-path>` stage a landing record instead: the prompt, its claims and
 its line maps, never a candidate.
+
+Where a crate that holds recorded modules has source files no module owns,
+the answers of `napl add` and `napl status` list them in `unownedFiles`,
+workspace-relative and sorted; the member is absent when there are none,
+and no exit code changes. The entry file, `src/main.rs`, manifests, hidden
+and ignored files, the code an anchored module covers and the files a
+staged record already carries are not listed. A directory that cannot be
+read ends the command with its error.
 
 A module's own prompt path is the one path add accepts that no owned
 glob names, and it is accepted for exactly one purpose: recording a
@@ -1099,7 +1125,9 @@ hand and a whole-file claim survives any growth of its file.
 Two more spellings close the remaining gaps: `napl add <path>
 --module <name>` stages a path under a module explicitly, for the file
 that is new in a crate several modules share, where neither the
-committed manifest nor the globs can disambiguate it alone; and
+committed manifest nor the globs can disambiguate it alone (for a
+module never recorded it adds the named files, which no other module
+may own, to what `add --module` takes); and
 `napl add --check` with any form runs the entire pipeline, transport
 verdict and refusal listing included, and writes nothing, not even a
 staged record, the dry run that answers before anything lands. The

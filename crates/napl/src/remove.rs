@@ -32,7 +32,7 @@ use crate::objects::{
 };
 use crate::store_view::{get_blob, has_object, ObjectSource};
 use crate::target::{builtin_target, is_manifest_path, projection_owned_paths, TargetDef};
-use crate::transaction::PendingObject;
+use crate::transaction::{crate_module_facts, project_entry, Change, PendingObject};
 use crate::workspace::{apply_step, discover_sources};
 
 /// The transition kind a removal records, so history never confuses the end of a
@@ -374,12 +374,8 @@ fn locked_remove(
             _ => None,
         })
         .collect();
-    let leaver = crate::transaction::Leaver {
-        module,
-        files: &retired,
-    };
-    let (projection, bytes) = re_derive(workspace, store, target, leaving, &states, &leaver)?;
-    let vacated = if bytes.is_empty() {
+    let (projection, bytes) = re_derive(workspace, store, target, leaving, &states, &retired)?;
+    let vacated = if bytes.iter().all(u8::is_ascii_whitespace) {
         changes.push(TreeChange::Removed {
             path: projection,
             hash: String::new(),
@@ -462,61 +458,26 @@ fn ready_to_delete(workspace: &Path, module: &str, vacated: Option<String>) -> V
 
 /// Re-derive one crate's entry file from the states that survive the removal.
 ///
-/// This is the whole of the projection law at work: the entry file is a function
-/// of the committed states, so the module stops being named the moment no state
-/// owns its files, and nothing here has to know which line to strike. A crate
-/// the removal emptied derives to no bytes at all, which is how the caller knows
-/// the entry file should leave rather than be rewritten empty.
+/// This is the whole of the projection law at work: what napl writes in the entry
+/// file is a function of the committed states and of the files that stay, so the
+/// module stops being named the moment its files leave, and every line napl did
+/// not derive stays. A crate the removal emptied of both comes to nothing but
+/// white space, which is how the caller knows the entry file should leave rather
+/// than be rewritten empty.
 fn re_derive(
     workspace: &Path,
     store: &Store,
     target: &TargetDef,
     root: &str,
     states: &BTreeMap<(String, String), String>,
-    leaver: &crate::transaction::Leaver,
+    retired: &[String],
 ) -> Result<(String, Vec<u8>)> {
-    let src_root = crate::paths::join_root(root, &target.source_dir);
-    let mut files: Vec<String> = Vec::new();
-    let mut providers: Vec<String> = Vec::new();
-    for ((state_target, _module), state_key) in states {
-        if state_target != &target.name {
-            continue;
-        }
-        let state = read_module_state(store, state_key)?;
-        let owned = base_output_files(store, &state)?;
-        if !owned
-            .iter()
-            .any(|(path, _)| crate::paths::is_under(path, &src_root))
-        {
-            continue;
-        }
-        for (path, _hash) in &owned {
-            files.push(path.clone());
-        }
-        for item in crate::compile::read_surface_items(store, &state.surface_hash)? {
-            if item.kind != "fn" {
-                continue;
-            }
-            let Some(prefix) = item.path.strip_suffix("::commands") else {
-                continue;
-            };
-            if !prefix.is_empty() && !prefix.contains(' ') {
-                providers.push(prefix.to_string());
-            }
-        }
-    }
-    crate::transaction::keep_unrecorded(
-        workspace,
-        target,
-        root,
-        states,
-        leaver,
-        &mut files,
-        &mut providers,
-    )?;
-    Ok(crate::target::derive_lib_projection(
-        target, root, &files, &providers,
-    ))
+    let (files, providers) = crate_module_facts(store, target, states, root)?;
+    let change = Change {
+        written: &BTreeSet::new(),
+        retired,
+    };
+    project_entry(workspace, target, root, &files, &providers, &change)
 }
 
 fn publish_all(store: &Store, objects: &[PendingObject], owner: &str) -> Result<()> {

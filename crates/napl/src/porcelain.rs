@@ -134,7 +134,18 @@ pub fn status(workspace: &Path, target: &str) -> Result<Value> {
     if let Some(sync) = sync_state(workspace) {
         report["sync"] = sync;
     }
+    say_unowned(
+        &mut report,
+        &crate::staging::unowned_files(workspace, &store, &target_def, &sources)?,
+    );
     Ok(report)
+}
+
+/// The source files no module owns, said only when there are some.
+pub(crate) fn say_unowned(answer: &mut Value, unowned: &[String]) {
+    if !unowned.is_empty() {
+        answer["unownedFiles"] = json!(unowned);
+    }
 }
 
 /// The hosted head `napl-sync` last saw, when it has recorded one.
@@ -251,6 +262,15 @@ pub fn module_plan(workspace: &Path, target_name: &str, module: &str) -> Result<
     if !waiting.is_empty() {
         report["awaitingDirection"] = Value::Array(waiting);
     }
+    say_unowned(
+        &mut report,
+        &crate::staging::unowned_files(
+            workspace,
+            &disk::open(workspace),
+            &builtin_target(target_name)?,
+            &discover_sources(workspace)?,
+        )?,
+    );
     Ok(report)
 }
 
@@ -384,7 +404,7 @@ fn planned(workspace: &Path, target_name: &str, module: &str) -> Result<Value> {
 /// the rejection that would otherwise teach it.
 pub const PROJECTION_OWNERSHIP: &str = "tool-derived";
 pub const PROJECTION_OWNER: &str =
-    "no module: this path is recomputed by commit from the crate's committed module file sets and is never user-supplied; a candidate that carries it is rejected as invalid-candidate";
+    "no module: commit writes this path's `pub mod` lines and `registry()` from the crate's committed module file sets and keeps every other line; it is never user-supplied, and a candidate that carries it is rejected as invalid-candidate";
 
 /// Every projection path this module's crate has, each labeled for what it is.
 pub fn projection_labels(target: &TargetDef, root: &str) -> Vec<Value> {
@@ -479,24 +499,13 @@ fn working_tree_projection(
             providers.push(provider);
         }
     }
-    files.extend(working.into_keys());
-    let mut planned = states.clone();
-    planned.insert((target.name.clone(), module.to_string()), String::new());
-    crate::transaction::keep_unrecorded(
-        workspace,
-        target,
-        root,
-        &planned,
-        &crate::transaction::Leaver {
-            module: "",
-            files: &[],
-        },
-        &mut files,
-        &mut providers,
-    )?;
-    Ok(crate::target::derive_lib_projection(
-        target, root, &files, &providers,
-    ))
+    let written: BTreeSet<String> = working.into_keys().collect();
+    files.extend(written.iter().cloned());
+    let change = crate::transaction::Change {
+        written: &written,
+        retired: &[],
+    };
+    crate::transaction::project_entry(workspace, target, root, &files, &providers, &change)
 }
 
 /// The module stem a surface item declares a command table for, when it declares
@@ -1368,8 +1377,42 @@ impl RepackAttempt {
 /// projections, and optionally apply it.
 pub fn restore(workspace: &Path, target: &str, apply: bool) -> Result<Value> {
     let store = disk::open(workspace);
-    let projections = committed_projections(&store, target)?;
-    let expected: Vec<FileFact> = committed_manifest(&store, target)?
+    let mut projections = committed_projections(&store, target, &[])?;
+    let mut plan = repair_plan(workspace, &store, target, &projections)?;
+    let moved = moved_away(&plan);
+    if !moved.is_empty() {
+        projections = committed_projections(&store, target, &moved)?;
+        plan = repair_plan(workspace, &store, target, &projections)?;
+    }
+    if apply {
+        if let RestorePlan::Apply(steps) = &plan {
+            apply_restore(&store, workspace, steps, &projections)?;
+        }
+    }
+    Ok(restore_json(&plan, apply))
+}
+
+/// The paths a repair plan moves a file away from.
+fn moved_away(plan: &RestorePlan) -> Vec<String> {
+    let RestorePlan::Apply(steps) = plan else {
+        return Vec::new();
+    };
+    steps
+        .iter()
+        .filter_map(|step| match step {
+            RestoreStep::Move { from, .. } => Some(from.clone()),
+            RestoreStep::Write { .. } => None,
+        })
+        .collect()
+}
+
+fn repair_plan(
+    workspace: &Path,
+    store: &Store,
+    target: &str,
+    projections: &BTreeMap<String, Vec<u8>>,
+) -> Result<RestorePlan> {
+    let expected: Vec<FileFact> = committed_manifest(store, target)?
         .into_iter()
         .filter(|(path, _)| !projections.contains_key(path))
         .map(|(path, hash)| FileFact { path, hash })
@@ -1391,7 +1434,7 @@ pub fn restore(workspace: &Path, target: &str, apply: bool) -> Result<Value> {
         .chain(&derived)
         .map(|fact| fact.path.as_str())
         .collect();
-    let committed = committed_manifest_all_targets(&store)?;
+    let committed = committed_manifest_all_targets(store)?;
     let definition = builtin_target(target).ok();
     let observed: Vec<FileFact> = observed_facts(workspace, &roots)?
         .into_iter()
@@ -1404,28 +1447,27 @@ pub fn restore(workspace: &Path, target: &str, apply: bool) -> Result<Value> {
                         .is_some_and(|definition| is_manifest_path(definition, &found.path)))
         })
         .collect();
-    let plan = match plan_repair(&expected, &derived, &observed) {
-        RestorePlan::Apply(steps) => unobstructed(workspace, steps)?,
-        blocked => blocked,
-    };
-    if apply {
-        if let RestorePlan::Apply(steps) = &plan {
-            apply_restore(&store, workspace, steps, &projections)?;
-        }
+    match plan_repair(&expected, &derived, &observed) {
+        RestorePlan::Apply(steps) => unobstructed(workspace, steps),
+        blocked => Ok(blocked),
     }
-    Ok(restore_json(&plan, apply))
 }
 
 /// Each committed crate's entry file as the committed states project it, keyed
-/// by path: the bytes a commit installed, derived again rather than read back,
-/// because no state holds them.
-fn committed_projections(store: &Store, target: &str) -> Result<BTreeMap<String, Vec<u8>>> {
+/// by path: what napl derives, written into the file on disk, because no state
+/// holds the entry file.
+fn committed_projections(
+    store: &Store,
+    target: &str,
+    moved: &[String],
+) -> Result<BTreeMap<String, Vec<u8>>> {
     let mut out: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let (Ok(definition), Some(head)) = (builtin_target(target), store.head()?) else {
         return Ok(out);
     };
     let states = snapshot_states(store, &head)?;
     let mut roots: BTreeSet<String> = BTreeSet::new();
+    let mut restored: BTreeSet<String> = BTreeSet::new();
     for ((state_target, _), hash) in &states {
         if state_target != target {
             continue;
@@ -1433,28 +1475,27 @@ fn committed_projections(store: &Store, target: &str) -> Result<BTreeMap<String,
         let state = read_module_state(store, hash)?;
         for path in flatten_tree(store, &state.output_tree)?.into_keys() {
             roots.extend(crate_root_of(&path, &definition.source_dir));
+            restored.insert(path);
         }
     }
+    let change = crate::transaction::Change {
+        written: &restored,
+        retired: moved,
+    };
     for root in roots {
         if projection_owned_paths(&definition, &root).is_empty() {
             continue;
         }
-        let (mut files, mut providers) =
+        let (files, providers) =
             crate::transaction::crate_module_facts(store, &definition, &states, &root)?;
-        crate::transaction::keep_unrecorded(
+        let (path, bytes) = crate::transaction::project_entry(
             &store.workspace,
             &definition,
             &root,
-            &states,
-            &crate::transaction::Leaver {
-                module: "",
-                files: &[],
-            },
-            &mut files,
-            &mut providers,
+            &files,
+            &providers,
+            &change,
         )?;
-        let (path, bytes) =
-            crate::target::derive_lib_projection(&definition, &root, &files, &providers);
         out.insert(path, bytes);
     }
     Ok(out)
