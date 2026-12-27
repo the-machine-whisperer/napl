@@ -34,13 +34,18 @@ use crate::error::{error, error_payload, OutcomeCode, Result};
 use crate::kinds::ModuleKind;
 use crate::objects::{read_module_state, snapshot_states};
 use crate::source::SourceModule;
-use crate::store_view::{flatten_tree, get_blob, ObjectSource};
-use crate::target::{builtin_target, is_owned_path, owned_globs, placement_root, TargetDef};
+use crate::store_view::{flatten_tree, get_blob, has_object, ObjectSource};
+use crate::target::{
+    builtin_target, is_manifest_path, is_owned_path, owned_globs, placement_root,
+    projection_owned_paths, TargetDef,
+};
 use crate::transaction::check_candidate_shape;
 use crate::transport::{
     refusal_detail, refusal_payload, transport_attribution, TransportInputs, TransportOutcome,
 };
-use crate::workspace::{discover_sources, scan_candidate, write_file};
+use crate::workspace::{
+    covered_files, covers_path, discover_sources, scan_candidate, vanished, write_file,
+};
 
 /// The disposable staging area for `add`, workspace-relative.
 pub const STAGING_DIR: &str = ".napl/staging";
@@ -58,6 +63,9 @@ pub enum AddSource {
     /// The module's committed output with exactly these workspace-relative paths
     /// overlaid from the working tree.
     Overlay(Vec<String>),
+    /// A module never recorded: what its whole owned tree holds, with these
+    /// workspace-relative paths added.
+    NewModule(Vec<String>),
 }
 
 /// Stage one module state from any of the three sources.
@@ -85,8 +93,10 @@ pub fn add(
             format!("module {module:?} has no prompt file in the workspace"),
         )
     })?;
+    let store = disk::open(workspace);
     if prompt.kind != ModuleKind::Generated {
-        return add_landing(
+        let unowned = unowned_files(workspace, &store, &target, &sources)?;
+        let mut record = add_landing(
             workspace,
             prompt,
             source,
@@ -94,10 +104,11 @@ pub fn add(
             usage_path,
             no_verify,
             check,
-        );
+        )?;
+        record["unownedFiles"] = json!(unowned);
+        return Ok(record);
     }
     let root = placement_root(prompt);
-    let store = disk::open(workspace);
 
     let entries = scan_source(workspace, &store, &target, module, &sources, source)?;
     let candidate = ingest(&entries, default_limits())?;
@@ -133,6 +144,8 @@ pub fn add(
         attribution_path,
         no_verify,
     )?;
+    let mut unowned = unowned_files(workspace, &store, &target, &sources)?;
+    unowned.retain(|path| !candidate.files.contains_key(path));
 
     if check {
         return Ok(json!({
@@ -143,6 +156,7 @@ pub fn add(
             "outcome": "would-stage",
             "staged": false,
             "target": target_name,
+            "unownedFiles": unowned,
             "validations": validations_run(attribution_path.is_some()),
         }));
     }
@@ -192,6 +206,7 @@ pub fn add(
         "outcome": "staged",
         "record": display_path(workspace, &record_dir),
         "target": target_name,
+        "unownedFiles": unowned,
     }))
 }
 
@@ -210,7 +225,7 @@ fn add_landing(
     let whole = match source {
         AddSource::WorkingTree => true,
         AddSource::Overlay(paths) => paths.iter().all(|path| path == &prompt.path),
-        AddSource::CandidateDir(_) => false,
+        AddSource::CandidateDir(_) | AddSource::NewModule(_) => false,
     };
     if !whole || usage_path.is_some() || no_verify {
         return Err(crate::cli::usage(&format!(
@@ -339,7 +354,8 @@ pub fn add_working_tree_paths(
     let mut records: Vec<Value> = Vec::new();
     for prompt in &prompts {
         if prompt.kind != ModuleKind::Generated {
-            records.push(add_landing(
+            let unowned = unowned_files(workspace, &store, &target, &sources)?;
+            let mut record = add_landing(
                 workspace,
                 prompt,
                 &AddSource::WorkingTree,
@@ -347,7 +363,9 @@ pub fn add_working_tree_paths(
                 usage_path,
                 no_verify,
                 check,
-            )?);
+            )?;
+            record["unownedFiles"] = json!(unowned);
+            records.push(record);
             continue;
         }
         if attribution_path.is_some() || usage_path.is_some() {
@@ -356,14 +374,38 @@ pub fn add_working_tree_paths(
                 prompt.path, prompt.module, prompt.module
             )));
         }
-        records.push(add_docs(workspace, target_name, prompt, check)?);
+        let unowned = unowned_files(workspace, &store, &target, &sources)?;
+        let mut record = add_docs(workspace, target_name, prompt, check)?;
+        record["unownedFiles"] = json!(unowned);
+        records.push(record);
     }
     for (module, paths) in grouped {
+        let never_recorded = explicit_module.is_some()
+            && sources
+                .iter()
+                .any(|source| source.module == module && source.kind == ModuleKind::Generated)
+            && crate::porcelain::committed_state(&store, target_name, &module)?.is_none();
+        let source = if never_recorded {
+            for path in &paths {
+                if let Some(other) = ownership.get(path) {
+                    return Err(error(
+                        OutcomeCode::InvalidCandidate,
+                        format!("{path:?} is owned by module {other:?}, and a new module takes only files no module owns"),
+                    ));
+                }
+                if let Some(refusal) = covered_path(workspace, &sources, path)? {
+                    return Err(refusal);
+                }
+            }
+            AddSource::NewModule(paths)
+        } else {
+            AddSource::Overlay(paths)
+        };
         records.push(add(
             workspace,
             target_name,
             &module,
-            &AddSource::Overlay(paths),
+            &source,
             attribution_path,
             usage_path,
             no_verify,
@@ -717,8 +759,11 @@ fn docs_validations() -> Value {
 /// `records` is the whole truth, one entry per staged module. A single-record
 /// invocation also states its module and record at the top level, because that is
 /// what a caller pipes straight into `commit --staged`.
-pub fn staged_payload(target_name: &str, records: Vec<Value>) -> Value {
+pub fn staged_payload(target_name: &str, mut records: Vec<Value>) -> Value {
     let mut payload = serde_json::Map::new();
+    if let Some(unowned) = take_unowned(&mut records) {
+        payload.insert("unownedFiles".into(), unowned);
+    }
     payload.insert(
         "contractVersion".into(),
         json!(crate::version::CONTRACT_VERSION),
@@ -750,6 +795,31 @@ pub fn staged_payload(target_name: &str, records: Vec<Value>) -> Value {
     }
     payload.insert("records".into(), Value::Array(records));
     Value::Object(payload)
+}
+
+/// The files no module owns once every record of this answer is counted: each
+/// record lists what is left beside its own candidate, so what every list names
+/// is what the invocation leaves unowned.
+fn take_unowned(records: &mut [Value]) -> Option<Value> {
+    let mut left: Option<BTreeSet<String>> = None;
+    for record in records {
+        let Some(Value::Array(listed)) = record
+            .as_object_mut()
+            .and_then(|members| members.remove("unownedFiles"))
+        else {
+            continue;
+        };
+        let listed: BTreeSet<String> = listed
+            .iter()
+            .filter_map(|path| path.as_str().map(str::to_string))
+            .collect();
+        left = Some(match left {
+            Some(earlier) => earlier.intersection(&listed).cloned().collect(),
+            None => listed,
+        });
+    }
+    left.filter(|paths| !paths.is_empty())
+        .map(|paths| json!(paths))
 }
 
 /// Resolve a path as the caller spelled it to a workspace-relative path.
@@ -902,28 +972,52 @@ fn scan_source(
             Ok(entries_from(&staged))
         }
         AddSource::WorkingTree => {
-            let committed = committed_output(store, &target.name, module)?;
-            let mut staged: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-            for path in committed.keys() {
-                match std::fs::read(workspace.join(path)) {
-                    Ok(bytes) => {
-                        staged.insert(path.clone(), bytes);
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(disk::io(&workspace.join(path), &e)),
-                }
-            }
-            for path in unclaimed_working_paths(workspace, store, target, module, sources)? {
-                let bytes = std::fs::read(workspace.join(&path))
-                    .map_err(|e| disk::io(&workspace.join(&path), &e))?;
-                staged.insert(path, bytes);
-            }
+            let staged = working_tree_output(workspace, store, target, module, sources)?;
             if staged.is_empty() {
-                return Err(nothing_stageable(workspace, target, module, sources));
+                return Err(nothing_stageable(
+                    workspace, store, target, module, sources,
+                )?);
+            }
+            Ok(entries_from(&staged))
+        }
+        AddSource::NewModule(paths) => {
+            let mut staged = working_tree_output(workspace, store, target, module, sources)?;
+            for path in paths {
+                let full = workspace.join(path);
+                let bytes = std::fs::read(&full).map_err(|e| disk::io(&full, &e))?;
+                staged.insert(path.clone(), bytes);
             }
             Ok(entries_from(&staged))
         }
     }
+}
+
+/// A module's owned tree as it sits on disk: its committed paths that are still
+/// there, and the files it owns by elimination or by name.
+fn working_tree_output(
+    workspace: &Path,
+    store: &Store,
+    target: &TargetDef,
+    module: &str,
+    sources: &[SourceModule],
+) -> Result<BTreeMap<String, Vec<u8>>> {
+    let committed = committed_output(store, &target.name, module)?;
+    let mut staged: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for path in committed.keys() {
+        match std::fs::read(workspace.join(path)) {
+            Ok(bytes) => {
+                staged.insert(path.clone(), bytes);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(disk::io(&workspace.join(path), &e)),
+        }
+    }
+    for path in unclaimed_working_paths(workspace, store, target, module, sources)? {
+        let bytes = std::fs::read(workspace.join(&path))
+            .map_err(|e| disk::io(&workspace.join(&path), &e))?;
+        staged.insert(path, bytes);
+    }
+    Ok(staged)
 }
 
 /// The refusal for a module whose owned tree holds nothing stageable.
@@ -936,10 +1030,11 @@ fn scan_source(
 /// warned against here rather than one rejection later.
 fn nothing_stageable(
     workspace: &Path,
+    store: &Store,
     target: &TargetDef,
     module: &str,
     sources: &[SourceModule],
-) -> crate::error::CompilerError {
+) -> Result<crate::error::CompilerError> {
     let root = sources
         .iter()
         .find(|s| s.module == module)
@@ -960,22 +1055,35 @@ fn nothing_stageable(
         ),
         None => String::new(),
     };
-    crate::error::error_with(
-        OutcomeCode::InvalidCandidate,
+    let held = recorded_or_covered(workspace, store, sources)?;
+    let unowned = unowned_in_crate(workspace, target, &root, &held)?;
+    let way_on = if unowned.is_empty() {
+        "Write an owned file, or stage an explicit candidate directory".to_string()
+    } else {
         format!(
-            "module {module:?} owns nothing stageable in the working tree yet{hint}. Write an owned file, or stage an explicit candidate directory"
-        ),
-        json!({
-            "firstOutput": first,
-            "ownedGlobs": owned_globs(target, &root),
-            "placementRoot": root,
-            "projectionsPresent": present,
-        }),
-    )
+            "No unowned file of its crate is named for it. Unowned files: {}. Add one with `napl add <path> --module {module}`",
+            unowned.join(", ")
+        )
+    };
+    let mut data = json!({
+        "firstOutput": first,
+        "ownedGlobs": owned_globs(target, &root),
+        "placementRoot": root,
+        "projectionsPresent": present,
+    });
+    if !unowned.is_empty() {
+        data["unownedFiles"] = json!(unowned);
+    }
+    Ok(crate::error::error_with(
+        OutcomeCode::InvalidCandidate,
+        format!("module {module:?} owns nothing stageable in the working tree yet{hint}. {way_on}"),
+        data,
+    ))
 }
 
 /// Working-tree files under a module's owned globs that no module has committed
-/// and no other module's globs also match: files this module owns by elimination.
+/// and no other module's globs also match, which this module owns by
+/// elimination, and, for a module never recorded, the unowned files named for it.
 pub fn unclaimed_working_paths(
     workspace: &Path,
     store: &Store,
@@ -1006,7 +1114,179 @@ pub fn unclaimed_working_paths(
             out.push(path);
         }
     }
+    if crate::porcelain::committed_state(store, &target.name, module)?.is_none() {
+        let file = format!("{src_dir}/{module}.{}", target.source_extension);
+        let below = format!("{src_dir}/{module}/");
+        let held = recorded_or_covered(workspace, store, sources)?;
+        out.extend(
+            unowned_in_crate(workspace, target, &root, &held)?
+                .into_iter()
+                .filter(|path| *path == file || path.starts_with(&below)),
+        );
+        out.sort();
+        out.dedup();
+    }
     Ok(out)
+}
+
+/// The source files of the crates that hold recorded modules which no module
+/// owns, sorted: not recorded by any target, not carried by a staged record
+/// waiting for commit, and not covered by an anchored module.
+pub(crate) fn unowned_files(
+    workspace: &Path,
+    store: &Store,
+    target: &TargetDef,
+    sources: &[SourceModule],
+) -> Result<Vec<String>> {
+    let mut committed = committed_trees(store)?;
+    let mut roots: BTreeSet<String> = sources.iter().map(placement_root).collect();
+    roots.extend(committed.iter().filter_map(|tree| {
+        let prompt = tree.prompt_path.as_deref()?;
+        Some(
+            prompt
+                .rsplit_once('/')
+                .map_or_else(String::new, |(dir, _)| dir.to_string()),
+        )
+    }));
+    roots.retain(|root| {
+        let src_dir = crate::paths::join_root(root, &target.source_dir);
+        committed
+            .iter()
+            .filter(|tree| tree.target == target.name)
+            .flat_map(|tree| &tree.paths)
+            .any(|path| crate::paths::is_under(path, &src_dir))
+    });
+    if roots.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut held: BTreeSet<String> = committed
+        .iter_mut()
+        .flat_map(|tree| std::mem::take(&mut tree.paths))
+        .collect();
+    hold_covered(workspace, sources, &mut held)?;
+    for record in staged_records(workspace)? {
+        let candidate = record.path.join("candidate");
+        let mut carried: Vec<String> = Vec::new();
+        files_below(&candidate, "", &mut carried)?;
+        held.extend(carried);
+    }
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    for root in roots {
+        out.extend(unowned_in_crate(workspace, target, &root, &held)?);
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// What one committed state owns.
+struct CommittedTree {
+    target: String,
+    paths: Vec<String>,
+    prompt_path: Option<String>,
+}
+
+fn committed_trees(store: &Store) -> Result<Vec<CommittedTree>> {
+    let Some(head) = store.head()? else {
+        return Ok(Vec::new());
+    };
+    let mut out: Vec<CommittedTree> = Vec::new();
+    for ((target, _), hash) in snapshot_states(store, &head)? {
+        let state = read_module_state(store, &hash)?;
+        let paths = if has_object(store, &state.output_tree) {
+            flatten_tree(store, &state.output_tree)?
+                .into_keys()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        out.push(CommittedTree {
+            target,
+            paths,
+            prompt_path: state.prompt_path,
+        });
+    }
+    Ok(out)
+}
+
+/// Every path a module of any target has committed, with the code every anchored
+/// module covers.
+fn recorded_or_covered(
+    workspace: &Path,
+    store: &Store,
+    sources: &[SourceModule],
+) -> Result<BTreeSet<String>> {
+    let mut out: BTreeSet<String> = committed_trees(store)?
+        .into_iter()
+        .flat_map(|tree| tree.paths)
+        .collect();
+    hold_covered(workspace, sources, &mut out)?;
+    Ok(out)
+}
+
+fn hold_covered(
+    workspace: &Path,
+    sources: &[SourceModule],
+    held: &mut BTreeSet<String>,
+) -> Result<()> {
+    for source in sources {
+        if source.kind == ModuleKind::Anchored {
+            held.extend(covered_files(workspace, &source.covers)?.into_keys());
+        }
+    }
+    Ok(())
+}
+
+/// The files under one crate's source directory that are not held: every file a
+/// module could own, the entry file, `main.rs` and manifests aside. Hidden and
+/// ignored files are nobody's source.
+fn unowned_in_crate(
+    workspace: &Path,
+    target: &TargetDef,
+    root: &str,
+    held: &BTreeSet<String>,
+) -> Result<Vec<String>> {
+    let src_dir = crate::paths::join_root(root, &target.source_dir);
+    let mut found: Vec<String> = Vec::new();
+    files_below(workspace, &src_dir, &mut found)?;
+    let entry_files = projection_owned_paths(target, root);
+    let main = format!("{src_dir}/main.{}", target.source_extension);
+    let globs = [format!("{src_dir}/**")];
+    found.retain(|path| {
+        !held.contains(path)
+            && !entry_files.contains(path)
+            && *path != main
+            && !is_manifest_path(target, path)
+            && covers_path(workspace, &globs, path)
+    });
+    found.sort();
+    Ok(found)
+}
+
+/// The files under `base`/`dir`, named from `base`. A directory that cannot be
+/// read ends the walk with its error.
+fn files_below(base: &Path, dir: &str, out: &mut Vec<String>) -> Result<()> {
+    let full = base.join(dir);
+    let entries = match std::fs::read_dir(&full) {
+        Ok(entries) => entries,
+        Err(e) if vanished(&e) => return Ok(()),
+        Err(e) => return Err(disk::io(&full, &e)),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|e| disk::io(&full, &e))?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if name.starts_with('.') || name == "node_modules" {
+            continue;
+        }
+        let path = crate::paths::join_root(dir, &name);
+        let kind = entry.file_type().map_err(|e| disk::io(&entry.path(), &e))?;
+        if kind.is_dir() {
+            files_below(base, &path, out)?;
+        } else if kind.is_file() {
+            out.push(path);
+        }
+    }
+    Ok(())
 }
 
 fn entries_from(files: &BTreeMap<String, Vec<u8>>) -> Vec<ScannedEntry> {

@@ -5,8 +5,12 @@
 //! own, therefore invalidates every outstanding receipt rather than silently
 //! reinterpreting one.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+
 use napl_store::store_hash::ObjectKind;
 use serde_json::{json, Value};
+use tree_sitter::{Node, Parser};
 
 use crate::canon::json_hash;
 use crate::error::{error, OutcomeCode, Result};
@@ -91,7 +95,10 @@ pub fn owned_globs(_target: &TargetDef, root: &str) -> Vec<String> {
 /// they are never ownable even though they sit under the source tree; the
 /// manifest is a user-owned seam and is never ownable either.
 pub fn is_owned_path(target: &TargetDef, root: &str, path: &str) -> bool {
-    if projection_owned_paths(target, root).iter().any(|p| p == path) {
+    if projection_owned_paths(target, root)
+        .iter()
+        .any(|p| p == path)
+    {
         return false;
     }
     let src = join_root(root, &target.source_dir);
@@ -148,38 +155,426 @@ pub fn derive_lib_projection(
     file_paths: &[String],
     command_providers: &[String],
 ) -> (String, Vec<u8>) {
-    let mut stems: Vec<String> = file_paths
-        .iter()
-        .filter_map(|path| module_list_stem(target, root, path))
-        .collect();
-    stems.sort();
-    stems.dedup();
-    let mut providers: Vec<String> = command_providers.to_vec();
-    providers.sort();
-    providers.dedup();
+    let stems = module_stems(target, root, file_paths);
+    let providers: BTreeSet<String> = command_providers.iter().cloned().collect();
 
-    let mut out = String::new();
-    for stem in &stems {
-        out.push_str("pub mod ");
-        out.push_str(stem);
-        out.push_str(";\n");
-    }
+    let mut out: String = stems.iter().map(|stem| declaration(stem, "\n")).collect();
     if !providers.is_empty() {
         out.push('\n');
-        out.push_str("pub fn registry() -> Vec<crate::cli::CommandSpec> {\n");
-        out.push_str("    let mut specs: Vec<crate::cli::CommandSpec> = Vec::new();\n");
-        for provider in &providers {
-            out.push_str("    specs.extend_from_slice(crate::");
-            out.push_str(provider);
-            out.push_str("::commands());\n");
-        }
-        out.push_str("    specs\n");
-        out.push_str("}\n");
+        out.push_str(&registry_function(&providers, "\n"));
     }
     (
         join_root(root, &format!("{}/lib.rs", target.source_dir)),
         out.into_bytes(),
     )
+}
+
+/// The entry file after a change: the two things napl derives, the `pub mod`
+/// lines and `registry()`, written into the bytes that are on disk, with every
+/// other line kept where it is.
+///
+/// `has_source` answers whether a module stem has its source file once the change
+/// lands. A `pub mod` line is written only for one that does, and a bare one that
+/// is there already for one that does not is dropped. When neither derived thing
+/// moves, the bytes come back unchanged. A crate with no entry file yet gets the
+/// derived text alone.
+pub fn project_lib(
+    target: &TargetDef,
+    root: &str,
+    current: Option<&str>,
+    file_paths: &[String],
+    command_providers: &[String],
+    has_source: &dyn Fn(&str) -> Result<bool>,
+) -> Result<(String, Vec<u8>)> {
+    let owned = module_stems(target, root, file_paths);
+    let mut stems: BTreeSet<String> = BTreeSet::new();
+    for stem in &owned {
+        if has_source(stem)? {
+            stems.insert(stem.clone());
+        }
+    }
+    let path = join_root(root, &format!("{}/lib.rs", target.source_dir));
+    let Some(current) = current else {
+        let files: Vec<String> = file_paths
+            .iter()
+            .filter(|file| {
+                module_list_stem(target, root, file).is_some_and(|stem| stems.contains(&stem))
+            })
+            .cloned()
+            .collect();
+        let providers: Vec<String> = command_providers
+            .iter()
+            .filter(|provider| stems.contains(first_segment(provider)))
+            .cloned()
+            .collect();
+        return Ok(derive_lib_projection(target, root, &files, &providers));
+    };
+    let entry = read_entry(current)?;
+    let bytes = rewrite_entry(
+        current,
+        &entry,
+        &owned,
+        &stems,
+        command_providers,
+        has_source,
+    )?;
+    Ok((path, bytes.into_bytes()))
+}
+
+fn module_stems(target: &TargetDef, root: &str, file_paths: &[String]) -> BTreeSet<String> {
+    file_paths
+        .iter()
+        .filter_map(|path| module_list_stem(target, root, path))
+        .collect()
+}
+
+fn first_segment(provider: &str) -> &str {
+    provider.split("::").next().unwrap_or(provider)
+}
+
+fn declaration(stem: &str, newline: &str) -> String {
+    format!("pub mod {stem};{newline}")
+}
+
+fn registry_function(providers: &BTreeSet<String>, newline: &str) -> String {
+    let mut lines = vec![
+        "pub fn registry() -> Vec<crate::cli::CommandSpec> {".to_string(),
+        "    let mut specs: Vec<crate::cli::CommandSpec> = Vec::new();".to_string(),
+    ];
+    lines.extend(
+        providers
+            .iter()
+            .map(|provider| format!("    specs.extend_from_slice(crate::{provider}::commands());")),
+    );
+    lines.push("    specs".to_string());
+    lines.push("}".to_string());
+    lines
+        .iter()
+        .map(|line| format!("{line}{newline}"))
+        .collect()
+}
+
+/// One `mod` declaration at the top level of an entry file.
+struct Declared {
+    name: String,
+    /// `pub mod name;` with no `#[path]`, the one form napl writes.
+    derived_form: bool,
+    item: Range<usize>,
+    attached: Vec<Range<usize>>,
+}
+
+struct Registry {
+    item: Range<usize>,
+    attached: Vec<Range<usize>>,
+    providers: BTreeSet<String>,
+}
+
+/// The parts of an entry file napl has a say in.
+#[derive(Default)]
+struct Entry {
+    mods: Vec<Declared>,
+    registry: Option<Registry>,
+    first_item: Option<usize>,
+    /// The modules declared by a line of a file that does not parse whole,
+    /// where an item may be lost inside the part that does not.
+    also_declared: BTreeSet<String>,
+    /// Such a file spells a `registry` function that was not read as an item.
+    registry_unread: bool,
+}
+
+fn read_entry(text: &str) -> Result<Entry> {
+    let mut parser = Parser::new();
+    let parsed = parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .ok()
+        .and_then(|()| parser.parse(text, None));
+    let Some(tree) = parsed else {
+        return Err(error(
+            OutcomeCode::InvalidCandidate,
+            "the entry file could not be read as Rust",
+        ));
+    };
+    let mut entry = Entry::default();
+    if tree.root_node().has_error() {
+        entry.also_declared = text.lines().filter_map(declaring_line).collect();
+        entry.registry_unread = text.contains("fn registry(");
+    }
+    let mut attached: Vec<Range<usize>> = Vec::new();
+    let mut hand_placed = false;
+    let mut cursor = tree.root_node().walk();
+    for node in tree.root_node().children(&mut cursor) {
+        let written = &text[node.byte_range()];
+        match node.kind() {
+            "attribute_item" => {
+                let compact: String = written.split_whitespace().collect();
+                hand_placed |= compact.contains("path=\"");
+                attached.push(node.byte_range());
+            }
+            "line_comment" | "block_comment" => {
+                if is_outer_doc(written) {
+                    attached.push(node.byte_range());
+                }
+            }
+            "inner_attribute_item" => {}
+            kind => {
+                let start = attached
+                    .first()
+                    .map_or(node.start_byte(), |first| first.start);
+                entry.first_item.get_or_insert(start);
+                if kind == "mod_item" {
+                    entry
+                        .mods
+                        .extend(declared(text, node, &attached, hand_placed));
+                } else if kind == "function_item" && field(text, node, "name") == Some("registry") {
+                    entry.registry = Some(Registry {
+                        item: node.byte_range(),
+                        attached: attached.clone(),
+                        providers: called_providers(text, node),
+                    });
+                }
+                attached.clear();
+                hand_placed = false;
+            }
+        }
+    }
+    Ok(entry)
+}
+
+fn declared(
+    text: &str,
+    node: Node,
+    attached: &[Range<usize>],
+    hand_placed: bool,
+) -> Option<Declared> {
+    let name = field(text, node, "name")?
+        .trim_start_matches("r#")
+        .to_string();
+    let mut cursor = node.walk();
+    let public = node
+        .children(&mut cursor)
+        .any(|child| child.kind() == "visibility_modifier" && &text[child.byte_range()] == "pub");
+    Some(Declared {
+        name,
+        derived_form: public && !hand_placed && node.child_by_field_name("body").is_none(),
+        item: node.byte_range(),
+        attached: attached.to_vec(),
+    })
+}
+
+fn declaring_line(line: &str) -> Option<String> {
+    let mut words = line.trim().strip_suffix(';')?.rsplit(' ');
+    let name = words.next()?;
+    (words.next()? == "mod").then(|| name.trim_start_matches("r#").to_string())
+}
+
+fn field<'a>(text: &'a str, node: Node, name: &str) -> Option<&'a str> {
+    node.child_by_field_name(name)
+        .map(|child| &text[child.byte_range()])
+}
+
+fn is_outer_doc(comment: &str) -> bool {
+    (comment.starts_with("///") && !comment.starts_with("////"))
+        || (comment.starts_with("/**") && !comment.starts_with("/***") && comment != "/**/")
+}
+
+/// The modules whose command table a `registry()` body calls.
+fn called_providers(text: &str, node: Node) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    let mut waiting = vec![node];
+    while let Some(next) = waiting.pop() {
+        if next.kind() == "call_expression" {
+            let called = field(text, next, "function").unwrap_or_default();
+            if let Some(provider) = called
+                .strip_prefix("crate::")
+                .and_then(|path| path.strip_suffix("::commands"))
+            {
+                out.insert(provider.to_string());
+            }
+        }
+        let mut cursor = next.walk();
+        waiting.extend(next.children(&mut cursor));
+    }
+    out
+}
+
+fn rewrite_entry(
+    text: &str,
+    entry: &Entry,
+    owned: &BTreeSet<String>,
+    stems: &BTreeSet<String>,
+    command_providers: &[String],
+    has_source: &dyn Fn(&str) -> Result<bool>,
+) -> Result<String> {
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    let mut live: BTreeSet<&str> = stems.iter().map(String::as_str).collect();
+    for module in &entry.mods {
+        if module.derived_form && !has_source(&module.name)? {
+            edits.extend(
+                leaving(text, &module.attached, &module.item)
+                    .into_iter()
+                    .map(|range| (range, String::new())),
+            );
+        } else {
+            live.insert(&module.name);
+        }
+    }
+
+    let mut added: BTreeMap<usize, String> = BTreeMap::new();
+    for stem in stems {
+        if entry.also_declared.contains(stem)
+            || entry.mods.iter().any(|module| &module.name == stem)
+        {
+            continue;
+        }
+        added
+            .entry(place_of(text, entry, stem))
+            .or_default()
+            .push_str(&declaration(stem, newline));
+    }
+    let bare = !entry.mods.iter().any(|module| module.derived_form);
+    for (at, mut lines) in added {
+        if at == text.len() && !text.is_empty() && !text.ends_with('\n') {
+            lines.insert_str(0, newline);
+        }
+        if bare && at < text.len() && !text[at..].starts_with(['\n', '\r']) {
+            lines.push_str(newline);
+        }
+        edits.push((at..at, lines));
+    }
+
+    let mut providers: BTreeSet<String> = command_providers
+        .iter()
+        .filter(|provider| live.contains(first_segment(provider)))
+        .cloned()
+        .collect();
+    if let Some(registry) = &entry.registry {
+        providers.extend(
+            registry
+                .providers
+                .iter()
+                .filter(|provider| {
+                    let stem = first_segment(provider);
+                    !owned.contains(stem) && live.contains(stem)
+                })
+                .cloned(),
+        );
+    }
+    let mut appended = None;
+    match &entry.registry {
+        Some(registry) if registry.providers == providers => {}
+        Some(registry) if providers.is_empty() => edits.extend(removed(text, registry)),
+        Some(registry) => edits.push((
+            registry.item.clone(),
+            registry_function(&providers, newline)
+                .trim_end()
+                .to_string(),
+        )),
+        None if providers.is_empty() || entry.registry_unread => {}
+        None => appended = Some(registry_function(&providers, newline)),
+    }
+
+    edits.sort_by_key(|(range, _)| (range.start, range.end));
+    let mut out = String::new();
+    let mut done = 0;
+    for (range, replacement) in edits {
+        if range.start > done {
+            out.push_str(&text[done..range.start]);
+        }
+        out.push_str(&replacement);
+        done = done.max(range.end);
+    }
+    out.push_str(&text[done..]);
+    if let Some(function) = appended {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push_str(newline);
+        }
+        if !out.is_empty() && !out.ends_with(&newline.repeat(2)) {
+            out.push_str(newline);
+        }
+        out.push_str(&function);
+    }
+    Ok(out)
+}
+
+/// What leaves with an item: it and its attributes and doc comments, each with
+/// its lines when nothing but a trailing comment shares them.
+fn leaving(text: &str, attached: &[Range<usize>], item: &Range<usize>) -> Vec<Range<usize>> {
+    let mut spans: Vec<Range<usize>> = Vec::new();
+    for range in attached.iter().chain([item]) {
+        match spans.last_mut() {
+            Some(last)
+                if text[last.end.min(range.start)..range.start]
+                    .trim_matches([' ', '\t'])
+                    .is_empty() =>
+            {
+                last.end = range.end;
+            }
+            _ => spans.push(range.clone()),
+        }
+    }
+    spans
+        .into_iter()
+        .map(|span| {
+            let start = text[..span.start].rfind('\n').map_or(0, |at| at + 1);
+            let end = if text[..span.end].ends_with('\n') {
+                span.end
+            } else {
+                line_end(text, span.end)
+            };
+            let after = text[span.end..end].trim();
+            if text[start..span.start].trim().is_empty()
+                && (after.is_empty() || after.starts_with("//"))
+            {
+                start..end
+            } else {
+                let spaces = text[span.end..]
+                    .len()
+                    .saturating_sub(text[span.end..].trim_start_matches([' ', '\t']).len());
+                span.start..span.end + spaces
+            }
+        })
+        .collect()
+}
+
+/// Where the line holding `at` ends, its newline included.
+fn line_end(text: &str, at: usize) -> usize {
+    text[at..]
+        .find('\n')
+        .map_or(text.len(), |found| at + found + 1)
+}
+
+/// Where a new declaration goes: after the last one that sorts before it, else
+/// before the first, else before the first item.
+fn place_of(text: &str, entry: &Entry, stem: &str) -> usize {
+    let written = || entry.mods.iter().filter(|module| module.derived_form);
+    if let Some(before) = written().rfind(|module| module.name.as_str() < stem) {
+        return line_end(text, before.item.end);
+    }
+    let start = written()
+        .next()
+        .map(|first| first.attached.first().unwrap_or(&first.item).start)
+        .or(entry.first_item);
+    start.map_or(text.len(), |at| {
+        text[..at].rfind('\n').map_or(0, |line| line + 1)
+    })
+}
+
+/// The edits that take `registry()` out, with the blank line that set it apart.
+fn removed(text: &str, registry: &Registry) -> Vec<(Range<usize>, String)> {
+    let mut ranges = leaving(text, &registry.attached, &registry.item);
+    let after = &text[ranges.last().map_or(0, |last| last.end)..];
+    if let Some(first) = ranges.first_mut() {
+        let before = &text[..first.start];
+        let blank = before.ends_with("\n\n") || before.ends_with("\n\r\n");
+        if blank && (after.is_empty() || after.starts_with(['\n', '\r'])) {
+            first.start -= if before.ends_with("\r\n") { 2 } else { 1 };
+        }
+    }
+    ranges
+        .into_iter()
+        .map(|range| (range, String::new()))
+        .collect()
 }
 
 /// The surface grammar that makes extraction sound by construction.
@@ -231,4 +626,3 @@ pub fn placement_facts(target: &TargetDef, root: &str) -> Value {
         "root": root,
     })
 }
-
