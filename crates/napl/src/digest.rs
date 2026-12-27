@@ -3,13 +3,13 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::amend::{outline, Outline, Rebase};
+use crate::amend::{outline, Outline, Section};
 use crate::ci::paired;
 use crate::error::Result;
 use crate::event_store::indexer::{RETENTION_MILLIS, WARNING_MILLIS};
 use crate::event_store::links::{self, Aside, PromptEvent, Undecided};
 use crate::event_store::{checkouts, clock, ulid};
-use crate::proposals::{self, Proposal, ProposalView, CONFLICT, PROPOSED};
+use crate::proposals::{self, Pending, ProposalView};
 use crate::review::beyond;
 use crate::source::{parse_source, MAX_SOURCE_BYTES, SOURCE_EXTENSION};
 use crate::workspace::covers_path;
@@ -51,9 +51,9 @@ struct Quoted {
 }
 
 struct Waiting {
+    at: usize,
     id: String,
     place: String,
-    conflict: bool,
     elsewhere: bool,
     added: Vec<String>,
     changed: Vec<(String, String)>,
@@ -73,6 +73,7 @@ struct Module {
     cover: String,
     covers: Vec<String>,
     headings: Vec<Heading>,
+    outlined: (String, Outline),
 }
 
 struct Unreadable {
@@ -351,14 +352,16 @@ fn catalog(root: &Path, seen: Option<&[String]>) -> Catalog {
             unreadable.push(Unreadable { path });
             continue;
         };
+        let shape = outline(&text);
         modules.push(Module {
             name: source.module,
             cover: path
                 .rsplit_once('/')
                 .map_or(String::new(), |(dir, _)| dir.to_string()),
             covers: kinds::covers_of(&text).unwrap_or_default(),
-            headings: headings(&outline(&text)),
+            headings: headings(&shape),
             path,
+            outlined: (text, shape),
         });
     }
     modules.sort_by(|left, right| left.name.cmp(&right.name));
@@ -541,7 +544,12 @@ fn module_score(
     named + touched + placed
 }
 
-fn related(root: &Path, cwd: &Path, prompt: &str, seen: Option<&[String]>) -> Vec<Quoted> {
+fn related(
+    root: &Path,
+    cwd: &Path,
+    prompt: &str,
+    seen: Option<&[String]>,
+) -> (Vec<Quoted>, Vec<(String, Outline)>) {
     let prompt: String = prompt.chars().take(MATCHED_PROMPT_CHARS).collect();
     let prompt = prompt.as_str();
     let said = words(prompt);
@@ -568,7 +576,7 @@ fn related(root: &Path, cwd: &Path, prompt: &str, seen: Option<&[String]>) -> Ve
             .then_with(|| left.1.cmp(right.1))
             .then_with(|| left.2.cmp(&right.2))
     });
-    scored
+    let quoted: Vec<Quoted> = scored
         .iter()
         .take(MATCH_LIMIT)
         .map(|(_, module, _, heading)| Quoted {
@@ -582,39 +590,95 @@ fn related(root: &Path, cwd: &Path, prompt: &str, seen: Option<&[String]>) -> Ve
                 heading.excerpt
             ),
         })
-        .collect()
-}
-
-fn section_sentences(shape: &Outline, anchor: &str) -> Vec<String> {
-    shape
-        .sections_named(anchor)
+        .collect();
+    let read = catalog
+        .modules
         .into_iter()
-        .flat_map(|section| shape.sentences_of(section))
-        .map(|sentence| {
-            sentence
-                .text
-                .split_whitespace()
-                .collect::<Vec<&str>>()
-                .join(" ")
-        })
+        .filter(|module| quoted.iter().any(|one| one.module == module.name))
+        .map(|module| module.outlined)
+        .collect();
+    (quoted, read)
+}
+
+fn sentences_at(shape: &Outline, sections: &[usize]) -> Vec<String> {
+    sections
+        .iter()
+        .flat_map(|section| shape.sentences_of(*section))
+        .map(|sentence| sentence.text.clone())
         .collect()
 }
 
-fn sides(proposal: &Proposal) -> (&str, &str) {
-    match (&proposal.current, &proposal.rebase) {
-        (Some(current), Rebase::Clean { text, .. }) if text != current => (current, text),
-        _ => (&proposal.base, &proposal.result),
+fn line_at(text: &str, from: usize) -> &str {
+    text[from..]
+        .split_inclusive('\n')
+        .next()
+        .unwrap_or_default()
+}
+
+fn only_at(text: &str, line: &str) -> Option<usize> {
+    let mut found = text
+        .match_indices(line)
+        .filter(|(at, _)| *at == 0 || text[..*at].ends_with('\n'));
+    let (at, _) = found.next()?;
+    found.next().is_none().then_some(at)
+}
+
+fn part_of<'a>(base: &str, section: &Section, result: &'a str) -> Option<(usize, &'a str)> {
+    let found = |at: usize| {
+        let line = line_at(base, at);
+        only_at(base, line).and(only_at(result, line))
+    };
+    let (start, from) = match section.level {
+        0 => (0, 0),
+        _ => (section.start, found(section.start)?),
+    };
+    let to = if section.body_end == base.len() {
+        result.len()
+    } else {
+        found(section.body_end)?
+    };
+    Some((start, result.get(from..to)?))
+}
+
+fn heading_lines(text: &str) -> Vec<&str> {
+    text.lines().filter(|line| line.starts_with('#')).collect()
+}
+
+fn said_after(
+    base: &str,
+    shape: &Outline,
+    anchor: &str,
+    result: &str,
+    whole: &mut Option<Outline>,
+) -> Option<Vec<String>> {
+    let named = shape.sections_named(anchor);
+    if named.is_empty() && anchor != "_preamble" && heading_lines(base) == heading_lines(result) {
+        return None;
     }
+    if let [at] = named[..] {
+        let section = &shape.sections[at];
+        let next = line_at(base, section.body_end);
+        if (section.level > 0 && result.ends_with(&base[section.start..]))
+            || (!next.is_empty() && result.starts_with(&base[..section.body_end + next.len()]))
+        {
+            return None;
+        }
+        if let Some((start, part)) = part_of(base, section, result) {
+            return (part != &base[start..section.body_end])
+                .then(|| sentences_at(&outline(part), &[0]));
+        }
+    }
+    let whole = whole.get_or_insert_with(|| outline(result));
+    Some(sentences_at(whole, &whole.sections_named(anchor)))
 }
 
 fn waiting_on(
-    proposal: &Proposal,
-    (before, after): &(Outline, Outline),
+    proposal: &Pending,
+    before: Vec<String>,
+    after: Vec<String>,
+    at: usize,
     quoted: &Quoted,
-    elsewhere: bool,
 ) -> Option<Waiting> {
-    let before = section_sentences(before, &quoted.anchor);
-    let after = section_sentences(after, &quoted.anchor);
     let (mut removed, mut added) = (beyond(&before, &after), beyond(&after, &before));
     if removed.is_empty() && added.is_empty() {
         return None;
@@ -638,49 +702,60 @@ fn waiting_on(
         .map(|(_, sentence)| sentence)
         .collect();
     Some(Waiting {
+        at,
         id: inline(&proposal.id, PREVIEW_CHARS),
         place: format!(
             "{}#{}",
             inline(&quoted.module, PREVIEW_CHARS),
             inline(&quoted.anchor, PREVIEW_CHARS)
         ),
-        conflict: proposal.state == CONFLICT,
-        elsewhere,
+        elsewhere: proposal.elsewhere,
         added,
         changed,
         removed,
     })
 }
 
-fn waiting_in_sections(root: &Path, open: &[Proposal], quoted: &[Quoted]) -> Vec<Waiting> {
-    let drafted: BTreeMap<String, String> = proposals::local_drafts(root)
+fn waiting_in_sections(
+    root: &Path,
+    quoted: &[Quoted],
+    read: &[(String, Outline)],
+) -> Result<Vec<Waiting>> {
+    let modules: BTreeSet<&str> = quoted
         .iter()
-        .filter_map(|draft| {
-            let id = draft["id"].as_str()?.to_string();
-            Some((id, draft["result"]["text"].as_str()?.to_string()))
-        })
+        .map(|section| section.module.as_str())
         .collect();
-    let read: Vec<(&Proposal, (Outline, Outline))> = open
-        .iter()
-        .filter(|proposal| quoted.iter().any(|one| one.module == proposal.module))
-        .filter_map(|proposal| {
-            let (before, after) = sides(proposal);
-            (before != after).then(|| (proposal, (outline(before), outline(after))))
-        })
-        .collect();
-    let mut seen = BTreeSet::new();
-    quoted
-        .iter()
-        .filter(|section| seen.insert((&section.module, &section.anchor)))
-        .flat_map(|section| {
-            read.iter()
-                .filter(|(proposal, _)| proposal.module == section.module)
-                .filter_map(|(proposal, shapes)| {
-                    let elsewhere = drafted.get(&proposal.id) != Some(&proposal.result);
-                    waiting_on(proposal, shapes, section, elsewhere)
-                })
-        })
-        .collect()
+    let pending = proposals::pending_in(root, &modules)?;
+    let mut others: BTreeMap<&str, Outline> = BTreeMap::new();
+    let mut found = Vec::new();
+    for proposal in &pending {
+        let shape = match read.iter().find(|(text, _)| *text == proposal.base) {
+            Some((_, shape)) => shape,
+            None => others
+                .entry(&proposal.base)
+                .or_insert_with(|| outline(&proposal.base)),
+        };
+        let mut whole = None;
+        let mut seen = BTreeSet::new();
+        for (at, section) in quoted.iter().enumerate() {
+            if section.module != proposal.module || !seen.insert(&section.anchor) {
+                continue;
+            }
+            let after = said_after(
+                &proposal.base,
+                shape,
+                &section.anchor,
+                &proposal.result,
+                &mut whole,
+            );
+            found.extend(after.and_then(|after| {
+                let before = sentences_at(shape, &shape.sections_named(&section.anchor));
+                waiting_on(proposal, before, after, at, section)
+            }));
+        }
+    }
+    found.sort_by_key(|one| one.at);
+    Ok(found)
 }
 
 fn listed_texts(verb: &str, sentences: Vec<String>, detail: Detail) -> Option<String> {
@@ -722,13 +797,8 @@ fn changed_texts(changed: &[(String, String)], detail: Detail) -> Option<String>
 }
 
 fn waiting_line(one: &Waiting, detail: Detail) -> String {
-    let conflict = if one.conflict {
-        " (in conflict with the module)"
-    } else {
-        ""
-    };
     let head = format!(
-        "- waiting: proposal {} waits for approval on {}{conflict}",
+        "- waiting: proposal {} waits for approval on {}",
         one.id, one.place
     );
     if one.elsewhere {
@@ -798,22 +868,20 @@ pub fn prompt_context(
     let note = format!(
         "napl note: this prompt is event {id}. This workspace expects one napl_propose call for it before the turn ends, with promptEventIds [\"{id}\"] and a disposition: amended (with module and ops), no-spec-change, transient, deferred or abandoned."
     );
-    let mut quoted = related(root, cwd, prompt, seen);
+    let (mut quoted, read) = related(root, cwd, prompt, seen);
     while !quoted.is_empty() && !fits(&note_text(&note, &quoted, &[])) {
         quoted.pop();
     }
     if quoted.is_empty() {
         return note;
     }
-    let open: Option<Vec<Proposal>> = proposals::load(root, None).ok().map(|found| {
-        found
-            .into_iter()
-            .filter(|proposal| [PROPOSED, CONFLICT].contains(&proposal.state))
-            .collect()
-    });
+    let waiting = waiting_in_sections(root, &quoted, &read).ok();
     while !quoted.is_empty() {
-        let text = match &open {
-            Some(open) => with_waiting(&note, &quoted, &waiting_in_sections(root, open, &quoted)),
+        let text = match &waiting {
+            Some(waiting) => {
+                let here = waiting.partition_point(|one| one.at < quoted.len());
+                with_waiting(&note, &quoted, &waiting[..here])
+            }
             None => Some(note_text(
                 &note,
                 &quoted,
