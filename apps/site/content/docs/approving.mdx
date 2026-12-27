@@ -25,8 +25,8 @@ It first names any other live checkout of the repository that holds waiting draf
 
 ### The page
 
-When two or more proposals wait, they come first, on numbered pages of at most ten, each
-shown in full. Here is one page, shortened:
+When two or more proposals wait, they come first, on numbered pages of at most ten
+[entries](#proposals-that-only-claim-code), each shown in full. Here is one page, shortened:
 
 ```text
 page 1/1: 2 proposals
@@ -53,8 +53,8 @@ approve (a 1 2, a all), reject (r 1), open one (its number) or leave the rest (e
 - A number alone opens that proposal on its own, where you can also edit or skip it.
 - Enter or `s` leaves the rest waiting.
 
-Read the page before you answer `a all`. An entry that changed after the page was printed is
-not decided, and the review says so.
+Read the page before you answer `a all`. A proposal that changed after the page was printed
+is not decided, and the review says so.
 
 These are never part of an answer for several, and are asked one at a time: a proposal in
 conflict, one approved already, one too long to show in full, a policy change and every
@@ -70,8 +70,40 @@ changed lines no sentence explains, from prompts answered without an amendment (
     answered no-spec-change: only a keyword
 ```
 
+### Proposals that only claim code
+
 A proposal that **claims code** changes no sentence. It says that the sentence shown still
 describes those lines. Approve it only if the code shown does what the sentence says.
+
+One coding session can leave many of them, so two or more for the same module are one entry.
+This one holds two:
+
+```text
+[2] 2 proposals claim code for pricing: the requirement text does not change
+    "The total of a cart is the sum of its item prices."
+      app/pricing.py:1-2
+        1 | def total(items):
+        2 |     return sum(cost for _, cost in items)
+    "A discount takes a percentage off an amount."
+      app/pricing.py:6-6
+        6 |     return amount * (1 - percent / 100)
+    proposal p-b35514698d18fb46
+      why: a refactor
+      prompt 01MAW0MQ868VT50XFMZ44XH4M3 (claude-code): call the price a cost
+    proposal p-d660fd7461830d09
+      why: a refactor
+      prompt 01MAW0MQ4B2ZHRBX4WK3WR8MTX (claude-code): tidy the discount
+```
+
+- Each sentence is quoted once, with every line range claimed for it. A range that several
+  proposals claim is shown once. Then each proposal is listed with its reason and prompt.
+- `a 2` approves both and `r 2` rejects both. Each proposal still gets its own decision, and
+  one that changed after the page was printed is left out and reported.
+- `2` opens them one at a time, so you can approve some and reject others.
+- An entry is never cut. Proposals that would make it longer than 4000 characters are in a
+  further entry.
+
+The page heading counts proposals, not entries. A lone claim has an entry of its own.
 
 ### One at a time
 

@@ -149,28 +149,52 @@ so nothing an agent wrote drives the terminal.
 ### The page
 
 When two or more proposals are `proposed` and can each be shown in full,
-they come first, as numbered pages of at most ten. A proposal is too long
-to be shown in full when its entry on the page passes 4000 characters,
-claimed lines that cannot be read included. A page prints each prompt
-clipped to 300 characters and everything else whole, and then takes one
-answer:
+they come first, as numbered pages of at most ten entries. A proposal is
+too long to be shown in full when its entry on the page passes 4000
+characters, claimed lines that cannot be read included. A page prints each
+prompt clipped to 300 characters and everything else whole.
+
+Two or more of those proposals that hold claims alone and belong to one
+module are one entry, `[n] <count> proposals claim code for <module>: the
+requirement text does not change`; a lone one has the entry of any other
+proposal. The entry quotes each claimed sentence once, under it every
+claimed path, line range and the text of those lines as they stand, a range
+that several of them claim for one sentence only once, a sentence the module
+no longer says marked as above and a deleted or empty file said to be so.
+Then, for each of them, come its id, reason, clipped prompts, the note a
+single view would give and how much of what it claimed will not be claimed.
+The 4000 characters bound this entry too: the proposals that would push it
+past them are in a further entry of the same kind, so no entry is cut, and
+one that would be alone there has the entry of any other proposal. A
+proposal whose claimed lines cannot be read is never in such an entry, and
+nor is one that changes a sentence, one in conflict or one approved already.
+An entry counts as one of the ten; the page heading and every other count
+count proposals.
+
+A page takes one answer:
 
 - `a` or `r` followed by numbers, or `all`, approves or rejects those, and
   both may stand in one answer (`a 1 3 r 2`). `all` means every number of
-  the page still open.
+  the page still open. The number of an entry that holds several proposals
+  answers for each of them.
 - A number alone opens that proposal as the single view below, with edit
-  and skip, after which the page asks again about what is left.
+  and skip, after which the page asks again about what is left. An entry of
+  several opens them one at a time, so some can be approved and others
+  rejected or skipped, and it stays open while any of them waits.
 - An empty line or `s` leaves the rest waiting, and so does the end of
   input.
 - Anything else, a number that is not open and two verbs for one number
   decide nothing and the question is asked again.
 
-Each approved or rejected entry gets its own decision object, as in the
+Each approved or rejected proposal gets its own decision object, as in the
 single view. A proposal whose text, state, claimed lines or module changed
 since the page was printed is not decided: the review says so and lists it
-under `skipped` with `reason: changed-since-shown`. A change the same
-answer or an earlier one made to the module does not count while the entry
-would print as it did. Each page is read when it is printed.
+under `skipped` with `reason: changed-since-shown`, and the others of the
+same answer are decided. A change the same answer or an earlier one made to
+the module does not count while the proposal would print as it did. The
+proposals of one entry are all compared before the first of them is decided,
+so claiming the same lines does not count as a change to each other. Each
+page is read when it is printed.
 
 A proposal in conflict, one approved already, one too long to be shown in
 full, the policy and every verdict are never part of an answer for
