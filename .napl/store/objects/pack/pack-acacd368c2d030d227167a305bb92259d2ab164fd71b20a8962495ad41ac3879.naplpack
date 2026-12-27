@@ -1,0 +1,752 @@
+napl-store pack v1 15
+napl-store snapshot v1 2083
+{"contractVersion":5,"event":"694bf565cc0b69bd4fd0d45fbc6ad39a8f2235175017aef495dfe794be91ce47","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["9614c718347d38e3aea0895418a48d0fe2dd56111c47cd234c0630bc04ba42a1"],"states":[{"module":"agent","state":"4aa121ba1e0319e014f23e7618b1274d4b722f86a36a1c6ad05c7290f82ba852","target":"rust"},{"module":"commands","state":"f36fa2cebe05123d03d0d9f70088fdc804ede5e421d2f3b217a8683d4e16bb9a","target":"rust"},{"module":"hook","state":"4179203d246dc573fde80316b0116fcc5c5d71511db4d3f21084c2f05b9d9e0c","target":"rust"},{"module":"merge","state":"65047bd296bd797a93908956cb19beed3dfa06713e62234a0e487b81b248caaf","target":"rust"},{"module":"napl","state":"e5a09b3450ac89ee925062ecff322f48c763b8550bb0e0e7b4e6fa6e9ed6e5ca","target":"rust"},{"module":"napl_redact","state":"f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","target":"rust"},{"module":"napl_store","state":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","target":"rust"},{"module":"napl_sync_api","state":"3833c02fe429111f579112ba637d4ba6d4d2f9fc832a9ecddededa5ed6f13e2a","target":"rust"},{"module":"query","state":"ab9fdf3b7ec7efb3593b3a7b7727018ad6d3b12caf11c2acafda6739cef749f2","target":"rust"},{"module":"reanchor","state":"952e95e24b5f72f1b30f6fe912b44b836d2bb6dd2493d4deea604f474e82343a","target":"rust"},{"module":"serve","state":"adfbc98d5307e1fd39dcad93ba86ed39645194e1927ad719413811b53a7fa9de","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"e776cd1cfe6019f791e1ed86c46d4e188eea2a2bcb59d7ce637ab7d6976fb71c","target":"rust"}]}
+napl-store surface v1 444
+{"contractVersion":4,"items":[{"kind":"const","path":"store_kinds::MAX_SNAPSHOT_PARENTS","signature":"pub const MAX_SNAPSHOT_PARENTS : usize = 2 ;"},{"kind":"const","path":"store_kinds::PARENTED_CONTRACT","signature":"pub const PARENTED_CONTRACT : u64 = 5 ;"},{"kind":"fn","path":"store_kinds::validate_payload","signature":"pub fn validate_payload ( kind : ObjectKind , payload : & [ u8 ] ) -> Check"}],"module":"store_kinds","target":"rust"}
+napl-store tree v1 136
+{"entries":[{"hash":"624d4b995d67c0f3697603c6011625105c55344d652554f973440a4318d1162c","kind":"dir","mode":16384,"name":"napl-store"}]}
+napl-store receipt v1 721
+{"baseStateKey":"1032374d2bf4da7c1f19da866f54929445f491887dc51e7438d34a6672445f25","baseStoreSnapshot":"9614c718347d38e3aea0895418a48d0fe2dd56111c47cd234c0630bc04ba42a1","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"9e01b80e8473d108a4783d773f25bec7b145697a6306f1c330f73674c9f3962c","contractVersion":5,"inputKey":"37f71c421d3d96432e4d4561e212e8cb481a858a8629a48789c0f6f3643a1df8","module":"store_kinds","outputManifest":[{"hash":"d4b93470da460f803c94c9d23f47440823b384db9b18a3cc440791cb3dd73701","path":"crates/napl-store/src/store_kinds.rs"}],"receiptVersion":1,"sliceHash":"fba76580fe2b5115e6f7ec0ca1f0a7df08f57da363a92bc5558a72a2c69eb3d7","target":"rust"}
+napl-store tree v1 129
+{"entries":[{"hash":"8e31b5f5de5c84bbfea3c35293765c5fac88f5ec0091279b60d9adcf0feadd28","kind":"dir","mode":16384,"name":"src"}]}
+napl-store event v1 158
+{"content":"fe57d9b21f5d47a14597f48c13e1c6509778f2f0171d7de946e3bcacabe1ca1c","parents":["ec5aacf0bc1acb97919a91538b011f5fc2da81bc383c3e477fc4662259d09025"]}
+napl-store tree v1 141
+{"entries":[{"hash":"d4b93470da460f803c94c9d23f47440823b384db9b18a3cc440791cb3dd73701","kind":"file","mode":33188,"name":"store_kinds.rs"}]}
+napl-store tree v1 132
+{"entries":[{"hash":"38b079d5ff645d7d5a5554c9e3c2d957009fafdb37b00a53ca33cbfe1db3fde0","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store blob v1 4050
+---
+module: store_kinds
+deps: [napl_store, store_linemap]
+targets: [rust]
+---
+:::docs
+# What each store record must hold
+
+An object's name proves its bytes, not its meaning. For the record kinds that carry decisions, napl also checks that the
+payload is the record its kind says it is, once before the object is written and again whenever `napl fsck` runs.
+:::
+
+# store_kinds: strict payload rules for the record kinds
+
+This module owns `src/store_kinds.rs` in the napl-store crate. It is pure: it reads a payload and answers, and it opens
+no file. The read verifier of the napl_store module proves an object's bytes against its name and stops there; this
+module answers the second question. Use the public API of both dependencies, do not reimplement their types or logic.
+
+Expose `validate_payload(kind: ObjectKind, payload: &[u8]) -> Result<(), String>`, whose error is the first reason the
+payload is not a valid record, and the constants `PARENTED_CONTRACT`, 5, and `MAX_SNAPSHOT_PARENTS`, 2. A kind without a
+rule below passes. A record with a rule must be a JSON object, must hold every required member with the type named, and
+must hold no member the rule does not name. A null member counts as absent.
+
+- `proposal`: `v` 1, `id`, `module` and `modulePath` non-empty strings, `base` a snapshot name or absent, `basePrompt`
+  and `resultPrompt` blob names, `ops` a list of objects whose `op` is one of the six amendment ops, `disposition`
+  `amended`, and optionally `attribution` and `promptRefs` as lists of objects, `claimFiles` as content hashes by path,
+  `claimLines` as claim-lines record names by path, `rationale` and `resolves` as strings. `claimLines`, when present,
+  names the paths of `claimFiles` and no others; a proposal from before it existed has none and stays valid.
+- `claim-lines`: `v` 1, `fileHash` and `salt` as 64 hex digits, `repeated`, a list of ascending lines that lie in the
+  runs, and `runs`, a list of `[first, [fingerprint, ...]]`
+  where `first` is a 1-based line and the fingerprints are 32-bit numbers, one per line from there. The runs ascend and
+  neither overlap nor touch, and none is empty. The list itself may be empty.
+- `decision`: `v` 1, `subject` holding `kind` (`proposal`, `verdict`, `conflict`, `question` or `policy`) and a non-empty
+  `id`, `outcome` and `surface` from their closed lists, `principal` a name or an object, `at`, and optionally
+  `durationMs` and `note`.
+- `provenance`: `v` 1, `transition` a transition name, `principal` holding `local` and optionally `hosted`, `agent`
+  holding at most `harness` and `model`, `promptRefs`, and optionally `decision`, `decisions` and `proposals` as names.
+- `verdict`: `v` 1, `sentence` a `module#anchor/sentence` reference, `verdict` one of `consistent`, `code-deviates`,
+  `spec-outdated` and `unclear`, `judge` holding `harness` and optionally `model`, `specHash` and `detail` as hashes.
+- `verdict-detail`: `bundleHash` a hash, `evidence` a string, `codeFingerprint` of any type but null, and optionally `v`.
+- `migration`: `from` 4, `to` 5, `base` a snapshot name, and `equivalences`, a list of entries holding exactly `module`,
+  `target`, `oldInputKey` and `newInputKey`.
+- `line-map`: whatever the line-map decoder of the store_linemap module accepts.
+- `snapshot`: only one whose `contractVersion` is 5 or more is judged. It names its `event`, its `states` and its
+  `parents`, a list of zero to two snapshot names, and its `migrations`, when present, are names. Other members are left
+  alone, and an older snapshot passes as it is.
+
+::: test
+name: "each record kind accepts its own shape and refuses a missing or unknown member"
+given: { kinds: [proposal, decision, provenance, verdict, verdict-detail, migration, claim-lines] }
+expect: { own_shape: accepted, missing_member: refused, unknown_member: refused }
+:::
+
+::: test
+name: "a contract 5 snapshot has at most two parents and an older one is left alone"
+given: { contract_5_parents: 3, contract_4_parents: absent }
+expect: { contract_5: refused, contract_4: accepted }
+:::
+napl-store module-state v1 691
+{"attribution":{"promptHash":"c5e47027b13fe2acfc989b915d32726aaeb32629a55754e7b5917a9e0fbe02d7","record":"d3f0bdf62c27b0dfba40f80d385fb417697722c88dfc8c8c48554d399d8cf239","stale":false},"contractVersion":5,"inputKey":"37f71c421d3d96432e4d4561e212e8cb481a858a8629a48789c0f6f3643a1df8","module":"store_kinds","outputTree":"9e01b80e8473d108a4783d773f25bec7b145697a6306f1c330f73674c9f3962c","prompt":"b5337152a25541a0daabfc762d5d85a49be4fe83e0c0c5ea04e85bb134b6c95e","promptPath":"crates/napl-store/store-kinds.napl","sliceHash":"fba76580fe2b5115e6f7ec0ca1f0a7df08f57da363a92bc5558a72a2c69eb3d7","surfaceHash":"29ebe57afea2ff51c3eec8a93b4493733790900926d935811a92258c00037a06","target":"rust"}
+napl-store blob v1 3688
+# store_kinds: strict payload rules for the record kinds
+
+This module owns `src/store_kinds.rs` in the napl-store crate. It is pure: it reads a payload and answers, and it opens
+no file. The read verifier of the napl_store module proves an object's bytes against its name and stops there; this
+module answers the second question. Use the public API of both dependencies, do not reimplement their types or logic.
+
+Expose `validate_payload(kind: ObjectKind, payload: &[u8]) -> Result<(), String>`, whose error is the first reason the
+payload is not a valid record, and the constants `PARENTED_CONTRACT`, 5, and `MAX_SNAPSHOT_PARENTS`, 2. A kind without a
+rule below passes. A record with a rule must be a JSON object, must hold every required member with the type named, and
+must hold no member the rule does not name. A null member counts as absent.
+
+- `proposal`: `v` 1, `id`, `module` and `modulePath` non-empty strings, `base` a snapshot name or absent, `basePrompt`
+  and `resultPrompt` blob names, `ops` a list of objects whose `op` is one of the six amendment ops, `disposition`
+  `amended`, and optionally `attribution` and `promptRefs` as lists of objects, `claimFiles` as content hashes by path,
+  `claimLines` as claim-lines record names by path, `rationale` and `resolves` as strings. `claimLines`, when present,
+  names the paths of `claimFiles` and no others; a proposal from before it existed has none and stays valid.
+- `claim-lines`: `v` 1, `fileHash` and `salt` as 64 hex digits, `repeated`, a list of ascending lines that lie in the
+  runs, and `runs`, a list of `[first, [fingerprint, ...]]`
+  where `first` is a 1-based line and the fingerprints are 32-bit numbers, one per line from there. The runs ascend and
+  neither overlap nor touch, and none is empty. The list itself may be empty.
+- `decision`: `v` 1, `subject` holding `kind` (`proposal`, `verdict`, `conflict`, `question` or `policy`) and a non-empty
+  `id`, `outcome` and `surface` from their closed lists, `principal` a name or an object, `at`, and optionally
+  `durationMs` and `note`.
+- `provenance`: `v` 1, `transition` a transition name, `principal` holding `local` and optionally `hosted`, `agent`
+  holding at most `harness` and `model`, `promptRefs`, and optionally `decision`, `decisions` and `proposals` as names.
+- `verdict`: `v` 1, `sentence` a `module#anchor/sentence` reference, `verdict` one of `consistent`, `code-deviates`,
+  `spec-outdated` and `unclear`, `judge` holding `harness` and optionally `model`, `specHash` and `detail` as hashes.
+- `verdict-detail`: `bundleHash` a hash, `evidence` a string, `codeFingerprint` of any type but null, and optionally `v`.
+- `migration`: `from` 4, `to` 5, `base` a snapshot name, and `equivalences`, a list of entries holding exactly `module`,
+  `target`, `oldInputKey` and `newInputKey`.
+- `line-map`: whatever the line-map decoder of the store_linemap module accepts.
+- `snapshot`: only one whose `contractVersion` is 5 or more is judged. It names its `event`, its `states` and its
+  `parents`, a list of zero to two snapshot names, and its `migrations`, when present, are names. Other members are left
+  alone, and an older snapshot passes as it is.
+
+::: test
+name: "each record kind accepts its own shape and refuses a missing or unknown member"
+given: { kinds: [proposal, decision, provenance, verdict, verdict-detail, migration, claim-lines] }
+expect: { own_shape: accepted, missing_member: refused, unknown_member: refused }
+:::
+
+::: test
+name: "a contract 5 snapshot has at most two parents and an older one is left alone"
+given: { contract_5_parents: 3, contract_4_parents: absent }
+expect: { contract_5: refused, contract_4: accepted }
+:::
+napl-store blob v1 1739
+module: "store_kinds"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 7
+      - 10
+    file: "crates/napl-store/src/store_kinds.rs"
+    lines:
+      - 56
+      - 79
+    note: "validate_payload judges a payload against the shape its record kind must hold"
+  - promptLines:
+      - 12
+      - 16
+    file: "crates/napl-store/src/store_kinds.rs"
+    lines:
+      - 201
+      - 246
+    note: "the required members of a proposal"
+  - promptLines:
+      - 17
+      - 20
+    file: "crates/napl-store/src/store_kinds.rs"
+    lines:
+      - 343
+      - 384
+    note: "claim-lines holds a file hash, a salt and sorted line fingerprints"
+  - promptLines:
+      - 21
+      - 23
+    file: "crates/napl-store/src/store_kinds.rs"
+    lines:
+      - 248
+      - 272
+    note: "the required members of a decision"
+  - promptLines:
+      - 24
+      - 25
+    file: "crates/napl-store/src/store_kinds.rs"
+    lines:
+      - 274
+      - 299
+    note: "the required members of a provenance record"
+  - promptLines:
+      - 26
+      - 27
+    file: "crates/napl-store/src/store_kinds.rs"
+    lines:
+      - 301
+      - 316
+    note: "the required members of a verdict"
+  - promptLines:
+      - 28
+      - 28
+    file: "crates/napl-store/src/store_kinds.rs"
+    lines:
+      - 318
+      - 323
+    note: "the required members of a verdict detail"
+  - promptLines:
+      - 29
+      - 30
+    file: "crates/napl-store/src/store_kinds.rs"
+    lines:
+      - 325
+      - 341
+    note: "the required members of a migration from contract four to five"
+  - promptLines:
+      - 32
+      - 34
+    file: "crates/napl-store/src/store_kinds.rs"
+    lines:
+      - 386
+      - 400
+    note: "only a snapshot of contract five or later is judged, and what it names"
+napl-store blob v1 18718
+//! What a payload of each contract-5 record kind must hold.
+//!
+//! The read verifier proves an object's bytes against its name and stops
+//! there. This is the second question, asked before an object is published and
+//! again by an integrity pass: whether the payload is the record its kind says
+//! it is. Pure, like the verifier.
+
+use std::collections::BTreeSet;
+
+use serde_json::{Map, Value};
+
+use crate::store_hash::{envelope_bytes, ObjectKind};
+use crate::store_linemap::object;
+
+/// The first contract whose snapshots name their parents.
+pub const PARENTED_CONTRACT: u64 = 5;
+
+/// The most parents a snapshot names.
+pub const MAX_SNAPSHOT_PARENTS: usize = 2;
+
+const OPS: [&str; 6] = [
+    "add-sentence",
+    "modify-sentence",
+    "remove-sentence",
+    "add-section",
+    "rename-section",
+    "remove-section",
+];
+
+const SUBJECTS: [&str; 5] = ["proposal", "verdict", "conflict", "question", "policy"];
+
+const OUTCOMES: [&str; 8] = [
+    "approved",
+    "rejected",
+    "edited",
+    "update-spec",
+    "update-code",
+    "accept-divergence",
+    "resolved",
+    "answered",
+];
+
+const SURFACES: [&str; 6] = [
+    "tty",
+    "elicitation",
+    "ide",
+    "pr-review",
+    "auto-policy",
+    "web",
+];
+
+const VERDICTS: [&str; 4] = ["consistent", "code-deviates", "spec-outdated", "unclear"];
+
+type Check = Result<(), String>;
+
+/// Whether a payload is a valid record of its kind, with the first reason it is
+/// not. A kind with no rule here, and a snapshot from before contract 5, passes.
+pub fn validate_payload(kind: ObjectKind, payload: &[u8]) -> Check {
+    if kind == ObjectKind::LineMap {
+        return object::decode(&envelope_bytes(kind, payload))
+            .map(|_| ())
+            .map_err(|error| format!("not a line map: {error:?}"));
+    }
+    let rule: fn(&Record) -> Check = match kind {
+        ObjectKind::Proposal => proposal,
+        ObjectKind::Decision => decision,
+        ObjectKind::Provenance => provenance,
+        ObjectKind::Verdict => verdict,
+        ObjectKind::VerdictDetail => verdict_detail,
+        ObjectKind::Migration => migration,
+        ObjectKind::Snapshot => snapshot,
+        ObjectKind::ClaimLines => claim_lines,
+        _ => return Ok(()),
+    };
+    let value: Value =
+        serde_json::from_slice(payload).map_err(|error| format!("not JSON: {error}"))?;
+    let fields = value.as_object().ok_or("not a JSON object")?;
+    rule(&Record { fields })
+}
+
+struct Record<'a> {
+    fields: &'a Map<String, Value>,
+}
+
+impl<'a> Record<'a> {
+    fn of(value: &'a Value, what: &str) -> Result<Record<'a>, String> {
+        value
+            .as_object()
+            .map(|fields| Record { fields })
+            .ok_or_else(|| format!("{what} is not an object"))
+    }
+
+    fn only(&self, members: &[&str]) -> Check {
+        match self
+            .fields
+            .keys()
+            .find(|key| !members.contains(&key.as_str()))
+        {
+            Some(unknown) => Err(format!("unknown member {unknown:?}")),
+            None => Ok(()),
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<&'a Value> {
+        self.fields.get(key).filter(|value| !value.is_null())
+    }
+
+    fn need(&self, key: &str, wanted: &str, holds: fn(&Value) -> bool) -> Check {
+        match self.get(key) {
+            Some(value) if holds(value) => Ok(()),
+            _ => Err(format!("{key:?} must be {wanted}")),
+        }
+    }
+
+    fn may(&self, key: &str, wanted: &str, holds: fn(&Value) -> bool) -> Check {
+        match self.get(key) {
+            Some(value) if !holds(value) => Err(format!("{key:?} must be {wanted}")),
+            _ => Ok(()),
+        }
+    }
+
+    fn number(&self, key: &str, wanted: u64) -> Check {
+        match self.get(key).and_then(Value::as_u64) {
+            Some(found) if found == wanted => Ok(()),
+            _ => Err(format!("{key:?} must be {wanted}")),
+        }
+    }
+
+    fn one_of(&self, key: &str, allowed: &[&str]) -> Check {
+        match self.get(key).and_then(Value::as_str) {
+            Some(found) if allowed.contains(&found) => Ok(()),
+            _ => Err(format!("{key:?} must be one of {}", allowed.join(", "))),
+        }
+    }
+
+    fn list(&self, key: &str) -> Result<&'a [Value], String> {
+        self.get(key)
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .ok_or_else(|| format!("{key:?} must be a list"))
+    }
+
+    fn paths(&self, key: &str) -> BTreeSet<&'a String> {
+        self.get(key)
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(Map::keys)
+            .collect()
+    }
+
+    fn record(&self, key: &str) -> Result<Record<'a>, String> {
+        Record::of(self.get(key).unwrap_or(&Value::Null), key)
+    }
+}
+
+fn is_hash(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        text.len() == 64
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    })
+}
+
+fn is_text(value: &Value) -> bool {
+    value.is_string()
+}
+
+fn is_named(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| !text.is_empty())
+}
+
+fn is_objects(value: &Value) -> bool {
+    value
+        .as_array()
+        .is_some_and(|items| items.iter().all(Value::is_object))
+}
+
+fn is_hashes(value: &Value) -> bool {
+    value
+        .as_array()
+        .is_some_and(|items| items.iter().all(is_hash))
+}
+
+fn is_hash_map(value: &Value) -> bool {
+    value
+        .as_object()
+        .is_some_and(|entries| entries.values().all(is_hash))
+}
+
+fn is_sentence(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        text.split_once('#')
+            .and_then(|(module, rest)| Some((module, rest.rsplit_once('/')?)))
+            .is_some_and(|(module, (anchor, sentence))| {
+                !module.is_empty() && !anchor.is_empty() && !sentence.is_empty()
+            })
+    })
+}
+
+fn proposal(record: &Record) -> Check {
+    record.only(&[
+        "v",
+        "id",
+        "base",
+        "basePrompt",
+        "resultPrompt",
+        "module",
+        "modulePath",
+        "ops",
+        "attribution",
+        "claimFiles",
+        "claimLines",
+        "disposition",
+        "promptRefs",
+        "rationale",
+        "resolves",
+    ])?;
+    record.number("v", 1)?;
+    for key in ["id", "module", "modulePath"] {
+        record.need(key, "a non-empty string", is_named)?;
+    }
+    record.may("base", "a snapshot name", is_hash)?;
+    for key in ["basePrompt", "resultPrompt"] {
+        record.need(key, "a blob name", is_hash)?;
+    }
+    for op in record.list("ops")? {
+        Record::of(op, "an op")?.one_of("op", &OPS)?;
+    }
+    record.may("attribution", "a list of claims", is_objects)?;
+    record.may("claimFiles", "content hashes by path", is_hash_map)?;
+    record.may("claimLines", "claim-lines names by path", is_hash_map)?;
+    if record.get("claimLines").is_some()
+        && record.paths("claimLines") != record.paths("claimFiles")
+    {
+        return Err(
+            "\"claimLines\" must name the paths of \"claimFiles\" and no others".to_string(),
+        );
+    }
+    record.one_of("disposition", &["amended"])?;
+    record.may("promptRefs", "a list of prompt references", is_objects)?;
+    for key in ["rationale", "resolves"] {
+        record.may(key, "a string", is_text)?;
+    }
+    Ok(())
+}
+
+fn decision(record: &Record) -> Check {
+    record.only(&[
+        "v",
+        "subject",
+        "outcome",
+        "principal",
+        "surface",
+        "at",
+        "durationMs",
+        "note",
+    ])?;
+    record.number("v", 1)?;
+    let subject = record.record("subject")?;
+    subject.only(&["kind", "id"])?;
+    subject.one_of("kind", &SUBJECTS)?;
+    subject.need("id", "a non-empty string", is_named)?;
+    record.one_of("outcome", &OUTCOMES)?;
+    record.need("principal", "a principal", |value| {
+        is_named(value) || value.is_object()
+    })?;
+    record.one_of("surface", &SURFACES)?;
+    record.need("at", "a time", is_named)?;
+    record.may("durationMs", "a whole number", Value::is_u64)?;
+    record.may("note", "a string", is_text)
+}
+
+fn provenance(record: &Record) -> Check {
+    record.only(&[
+        "v",
+        "transition",
+        "principal",
+        "agent",
+        "promptRefs",
+        "decision",
+        "decisions",
+        "proposals",
+    ])?;
+    record.number("v", 1)?;
+    record.need("transition", "a transition name", is_hash)?;
+    let principal = record.record("principal")?;
+    principal.only(&["local", "hosted"])?;
+    principal.need("local", "a non-empty string", is_named)?;
+    principal.may("hosted", "a string", is_text)?;
+    let agent = record.record("agent")?;
+    agent.only(&["harness", "model"])?;
+    agent.may("harness", "a string", is_text)?;
+    agent.may("model", "a string", is_text)?;
+    record.need("promptRefs", "a list of prompt references", is_objects)?;
+    record.may("decision", "a decision name", is_hash)?;
+    record.may("decisions", "decision names", is_hashes)?;
+    record.may("proposals", "proposal names", is_hashes)
+}
+
+fn verdict(record: &Record) -> Check {
+    record.only(&["v", "sentence", "verdict", "judge", "specHash", "detail"])?;
+    record.number("v", 1)?;
+    record.need(
+        "sentence",
+        "a module#anchor/sentence reference",
+        is_sentence,
+    )?;
+    record.one_of("verdict", &VERDICTS)?;
+    let judge = record.record("judge")?;
+    judge.only(&["harness", "model"])?;
+    judge.need("harness", "a non-empty string", is_named)?;
+    judge.may("model", "a string", is_text)?;
+    record.need("specHash", "a content hash", is_hash)?;
+    record.need("detail", "a verdict-detail name", is_hash)
+}
+
+fn verdict_detail(record: &Record) -> Check {
+    record.only(&["v", "bundleHash", "evidence", "codeFingerprint"])?;
+    record.need("bundleHash", "a content hash", is_hash)?;
+    record.need("evidence", "a string", is_text)?;
+    record.need("codeFingerprint", "present", |_| true)
+}
+
+fn migration(record: &Record) -> Check {
+    record.only(&["from", "to", "base", "equivalences"])?;
+    record.number("from", PARENTED_CONTRACT - 1)?;
+    record.number("to", PARENTED_CONTRACT)?;
+    record.need("base", "a snapshot name", is_hash)?;
+    for entry in record.list("equivalences")? {
+        let entry = Record::of(entry, "an equivalence")?;
+        entry.only(&["module", "target", "oldInputKey", "newInputKey"])?;
+        for key in ["module", "target"] {
+            entry.need(key, "a non-empty string", is_named)?;
+        }
+        for key in ["oldInputKey", "newInputKey"] {
+            entry.need(key, "an inputKey", is_hash)?;
+        }
+    }
+    Ok(())
+}
+
+fn claim_lines(record: &Record) -> Check {
+    record.only(&["v", "fileHash", "salt", "runs", "repeated"])?;
+    record.number("v", 1)?;
+    record.need("fileHash", "a content hash", is_hash)?;
+    record.need("salt", "64 hex digits", is_hash)?;
+    let mut free_from = 1;
+    let mut held: Vec<(u64, u64)> = Vec::new();
+    for run in record.list("runs")? {
+        let pair = run.as_array().map(Vec::as_slice).unwrap_or_default();
+        let [first, prints] = pair else {
+            return Err("a run is [first, fingerprints]".to_string());
+        };
+        let prints = prints
+            .as_array()
+            .filter(|prints| !prints.is_empty())
+            .ok_or("a run holds at least one fingerprint")?;
+        if !prints.iter().all(is_fingerprint) {
+            return Err("a fingerprint is a 32-bit number".to_string());
+        }
+        let first = first
+            .as_u64()
+            .filter(|first| (free_from..=u64::from(u32::MAX)).contains(first))
+            .ok_or("runs start at line 1 or later, ascend and neither overlap nor touch")?;
+        free_from = first + prints.len() as u64 + 1;
+        held.push((first, first + prints.len() as u64));
+    }
+    let mut above = 0;
+    for line in record.list("repeated")? {
+        above = line
+            .as_u64()
+            .filter(|line| *line > above)
+            .filter(|line| held.iter().any(|(from, to)| (from..to).contains(&line)))
+            .ok_or("repeated lines ascend and lie in the runs")?;
+    }
+    Ok(())
+}
+
+fn is_fingerprint(value: &Value) -> bool {
+    value
+        .as_u64()
+        .is_some_and(|print| u32::try_from(print).is_ok())
+}
+
+fn snapshot(record: &Record) -> Check {
+    let contract = record.get("contractVersion").and_then(Value::as_u64);
+    if contract.is_none_or(|contract| contract < PARENTED_CONTRACT) {
+        return Ok(());
+    }
+    record.need("event", "an event name", is_hash)?;
+    record.need("states", "a list of states", is_objects)?;
+    record.need("parents", "snapshot names", is_hashes)?;
+    if record.list("parents")?.len() > MAX_SNAPSHOT_PARENTS {
+        return Err(format!(
+            "a snapshot has 0 to {MAX_SNAPSHOT_PARENTS} parents"
+        ));
+    }
+    record.may("migrations", "migration names", is_hashes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn hash(digit: char) -> String {
+        digit.to_string().repeat(64)
+    }
+
+    fn check(kind: ObjectKind, value: &Value) -> Check {
+        validate_payload(kind, &crate::store_hash::canonical_json(value))
+    }
+
+    fn records() -> Vec<(ObjectKind, Value)> {
+        vec![
+            (
+                ObjectKind::Proposal,
+                json!({"v": 1, "id": "p-1", "base": null, "basePrompt": hash('1'), "resultPrompt": hash('2'), "module": "m", "modulePath": "m.napl", "ops": [{"op": "add-sentence"}], "attribution": null, "claimFiles": {"a.py": hash('3')}, "claimLines": {"a.py": hash('4')}, "disposition": "amended", "promptRefs": [], "rationale": null, "resolves": null}),
+            ),
+            (
+                ObjectKind::Decision,
+                json!({"v": 1, "subject": {"kind": "proposal", "id": "p-1"}, "outcome": "approved", "principal": "dev", "surface": "tty", "at": "2026-12-26T00:00:00Z"}),
+            ),
+            (
+                ObjectKind::Provenance,
+                json!({"v": 1, "transition": hash('1'), "principal": {"local": "dev"}, "agent": {"harness": null}, "promptRefs": [], "proposals": [hash('2')], "decisions": []}),
+            ),
+            (
+                ObjectKind::Verdict,
+                json!({"v": 1, "sentence": "m#intro/0011223344556677", "verdict": "unclear", "judge": {"harness": "codex"}, "specHash": hash('1'), "detail": hash('2')}),
+            ),
+            (
+                ObjectKind::VerdictDetail,
+                json!({"bundleHash": hash('1'), "evidence": "", "codeFingerprint": hash('2')}),
+            ),
+            (
+                ObjectKind::Migration,
+                json!({"from": 4, "to": 5, "base": hash('1'), "equivalences": [{"module": "m", "target": "rust", "oldInputKey": hash('2'), "newInputKey": hash('3')}]}),
+            ),
+            (
+                ObjectKind::Snapshot,
+                json!({"contractVersion": 5, "event": hash('1'), "states": [], "parents": [hash('2'), hash('3')]}),
+            ),
+            (
+                ObjectKind::ClaimLines,
+                json!({"v": 1, "fileHash": hash('1'), "salt": hash('2'), "runs": [[1, [5, 6]], [4, [7]]], "repeated": [2, 4]}),
+            ),
+        ]
+    }
+
+    #[test]
+    fn each_record_kind_accepts_its_own_shape_and_refuses_a_missing_or_unknown_member() {
+        for (kind, value) in records() {
+            assert_eq!(check(kind, &value), Ok(()), "{}", kind.as_wire());
+            let last = value
+                .as_object()
+                .and_then(|fields| fields.iter().rfind(|(_, value)| !value.is_null()))
+                .map(|(key, _)| key.clone())
+                .unwrap();
+            let mut short = value.clone();
+            short.as_object_mut().unwrap().remove(&last);
+            assert!(
+                check(kind, &short).is_err(),
+                "{} without {last}",
+                kind.as_wire()
+            );
+            if kind != ObjectKind::Snapshot {
+                let mut long = value.clone();
+                long["surprise"] = json!(1);
+                assert!(check(kind, &long).is_err(), "{}", kind.as_wire());
+            }
+        }
+    }
+
+    #[test]
+    fn claim_lines_are_named_for_exactly_the_paths_of_the_claimed_files() {
+        let (kind, mut proposal) = records().swap_remove(0);
+        proposal.as_object_mut().unwrap().remove("claimLines");
+        assert_eq!(
+            check(kind, &proposal),
+            Ok(()),
+            "an older proposal stays valid"
+        );
+        for named in [
+            json!({}),
+            json!({"b.py": hash('4')}),
+            json!({"a.py": "not a name"}),
+        ] {
+            proposal["claimLines"] = named.clone();
+            assert!(check(kind, &proposal).is_err(), "{named}");
+        }
+        proposal.as_object_mut().unwrap().remove("claimLines");
+        proposal["claimMaps"] = json!({"a.py": hash('4')});
+        assert!(check(kind, &proposal)
+            .unwrap_err()
+            .contains("unknown member"));
+    }
+
+    #[test]
+    fn the_runs_of_a_claim_lines_record_ascend_apart_and_hold_something() {
+        let shaped = |runs: Value, repeated: Value| {
+            let value = json!({"v": 1, "fileHash": hash('1'), "salt": hash('2'), "runs": runs, "repeated": repeated});
+            check(ObjectKind::ClaimLines, &value)
+        };
+        let record = |runs: Value| shaped(runs, json!([]));
+        for repeated in [
+            json!([3]),
+            json!([2, 1]),
+            json!([1, 1]),
+            json!([0]),
+            json!(null),
+        ] {
+            let runs = json!([[1, [5, 6]], [4, [7]]]);
+            assert!(shaped(runs, repeated.clone()).is_err(), "{repeated}");
+        }
+        assert_eq!(record(json!([])), Ok(()));
+        for runs in [
+            json!([[0, [1]]]),
+            json!([[1, []]]),
+            json!([[1, [1, 2]], [3, [1]]]),
+            json!([[5, [1]], [2, [1]]]),
+            json!([[1, [1]], [1, [1]]]),
+            json!([[1, [4294967296u64]]]),
+            json!([[1, [-1]]]),
+            json!([[1]]),
+        ] {
+            assert!(record(runs.clone()).is_err(), "{runs}");
+        }
+    }
+
+    #[test]
+    fn a_contract_5_snapshot_has_at_most_two_parents_and_an_older_one_is_left_alone() {
+        let three = json!({"contractVersion": 5, "event": hash('1'), "states": [], "parents": [hash('2'), hash('3'), hash('4')]});
+        assert!(check(ObjectKind::Snapshot, &three).is_err());
+        let old = json!({"contractVersion": 4, "event": hash('1'), "states": []});
+        assert_eq!(check(ObjectKind::Snapshot, &old), Ok(()));
+    }
+
+    #[test]
+    fn a_line_map_is_checked_by_its_own_decoder() {
+        assert!(validate_payload(ObjectKind::LineMap, &[1, 2, 3]).is_err());
+        assert_eq!(validate_payload(ObjectKind::Blob, &[1, 2, 3]), Ok(()));
+    }
+}
+napl-store receipt v1 850
+{"baseStateKey":"1032374d2bf4da7c1f19da866f54929445f491887dc51e7438d34a6672445f25","baseStoreSnapshot":"9614c718347d38e3aea0895418a48d0fe2dd56111c47cd234c0630bc04ba42a1","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"9e01b80e8473d108a4783d773f25bec7b145697a6306f1c330f73674c9f3962c","contractVersion":5,"inputKey":"37f71c421d3d96432e4d4561e212e8cb481a858a8629a48789c0f6f3643a1df8","module":"store_kinds","outputManifest":[{"hash":"d4b93470da460f803c94c9d23f47440823b384db9b18a3cc440791cb3dd73701","path":"crates/napl-store/src/store_kinds.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"fba76580fe2b5115e6f7ec0ca1f0a7df08f57da363a92bc5558a72a2c69eb3d7","target":"rust"}
+napl-store transition v1 879
+{"baseStateKey":"1032374d2bf4da7c1f19da866f54929445f491887dc51e7438d34a6672445f25","contractVersion":5,"derivedProjections":["crates/napl-store/src/lib.rs"],"inputKey":"37f71c421d3d96432e4d4561e212e8cb481a858a8629a48789c0f6f3643a1df8","installPaths":["crates/napl-store/src/store_kinds.rs"],"module":"store_kinds","newState":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","readSet":["base-state:1032374d2bf4da7c1f19da866f54929445f491887dc51e7438d34a6672445f25","input-key:37f71c421d3d96432e4d4561e212e8cb481a858a8629a48789c0f6f3643a1df8","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"3d4db45698fc1392a2d542f877205bc35ecd697db21ef02fe87912c7af622f99","surface":"29ebe57afea2ff51c3eec8a93b4493733790900926d935811a92258c00037a06","target":"rust","writeSet":["owned:crates/napl-store","module-state:rust/store_kinds"]}

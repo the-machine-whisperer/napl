@@ -1,0 +1,76 @@
+module: "kinds"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 93
+      - 114
+    file: "crates/napl/src/kinds/unexplained.rs"
+    lines:
+      - 37
+      - 358
+    note: "a landing marks the changed lines no supplied claim covers, and the marks move with their lines until a claim covers them"
+  - promptLines:
+      - 10
+      - 28
+    file: "crates/napl/src/kinds.rs"
+    lines:
+      - 57
+      - 99
+    note: "the frontmatter kind is generated, anchored or spec, and kind_of and covers_of read it without judging the body"
+  - promptLines:
+      - 30
+      - 52
+    file: "crates/napl/src/ignore_rules.rs"
+    lines:
+      - 8
+      - 240
+    note: "covered files leave out what gitignore names, read as files without a git process"
+  - promptLines:
+      - 54
+      - 72
+    file: "crates/napl/src/kinds.rs"
+    lines:
+      - 142
+      - 275
+    note: "the sentences of a prompt have durable references and a claim names one of them"
+  - promptLines:
+      - 54
+      - 72
+    file: "crates/napl/src/kinds.rs"
+    lines:
+      - 624
+      - 815
+    note: "a claim is validated against its covered file and refused naming the claim and the contract"
+  - promptLines:
+      - 74
+      - 173
+    file: "crates/napl/src/kinds.rs"
+    lines:
+      - 1379
+      - 1565
+    note: "a landing records the prompt, the claims and one line map per covered file, never the code, and reports the claims it lost"
+  - promptLines:
+      - 175
+      - 189
+    file: "crates/napl/src/kinds.rs"
+    lines:
+      - 1165
+      - 1342
+    note: "two landings of one module are joined by their claims and coverage"
+  - promptLines:
+      - 191
+      - 211
+    file: "crates/napl/src/kinds.rs"
+    lines:
+      - 501
+      - 602
+    note: "a committed state is read against the working tree by following its claims"
+  - promptLines:
+      - 213
+      - 219
+    file: "crates/napl/src/kinds.rs"
+    lines:
+      - 2118
+      - 2228
+    note: "napl init --seed writes a starter anchored prompt for a directory"

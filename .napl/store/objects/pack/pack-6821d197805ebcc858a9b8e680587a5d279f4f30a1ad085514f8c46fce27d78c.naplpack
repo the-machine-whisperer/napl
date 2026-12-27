@@ -1,0 +1,748 @@
+napl-store pack v1 16
+napl-store tree v1 261
+{"entries":[{"hash":"2f4e42b4f718f5b2ff7e4ad07a8749de478227c82cd9ecc1cc3dfb62b793746e","kind":"file","mode":33188,"name":"contract.rs"},{"hash":"569f13871e01bfb614daf5c0eb81236295d7ded6bb6a2f50ebfb4e818bf34b1d","kind":"file","mode":33188,"name":"migrate.rs"}]}
+napl-store snapshot v1 3758
+{"contractVersion":5,"event":"8b489b9ba44fcf509a82e41ddcf7a21e3ed8b85482bd1a1593700778b20d4b8e","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["977f5681657d02061ec4e1b2a3978e50d745d006d124a4ca5da7487046698169"],"states":[{"module":"agent","state":"6c608c18738ae81d52191ee958f470bd14523405fbdcfd1c515e7ff5253db8f4","target":"rust"},{"module":"commands","state":"8ed7aaf66969288b57ea6b5bd5d17a55ec6d94b2381c10447a7c4b4eaa77f029","target":"rust"},{"module":"digest","state":"22149917fb12bd8882914b383d1e123b319b7c38c317b762f4c789ae177906a3","target":"rust"},{"module":"doctor","state":"005a1d6b8bfec6cd6d50a7e4c6bd97cda55ac15e6ffb3d86a883f0ef8caaba4b","target":"rust"},{"module":"drift","state":"2a8837345c52898076c0ea4e308f1d2f316bb896cbc2e5cc337b72cc12967f45","target":"rust"},{"module":"hook","state":"75e9488e12eda4be9bc27ccd8cad5cdc0c15a73aebc4f77f36e1b9ce800199d7","target":"rust"},{"module":"installers","state":"e990a6235ae2e932226c4a2a79a45fde7b38e58e00179e9226657117ce3ae85f","target":"rust"},{"module":"interop","state":"d579d562be88b6e520bac35595d6445f76ccc45d900bd3d43bd2dbb1a27173c4","target":"rust"},{"module":"kinds","state":"8eff4a202a2e95623b9376cceaf01e593da86cb07fcf8aab2e3a232efe8dbbb0","target":"rust"},{"module":"mcp","state":"78318ffcc66f723abbe9d54f2674611fde89df238fdd4047220230411bc7f1b5","target":"rust"},{"module":"merge","state":"65047bd296bd797a93908956cb19beed3dfa06713e62234a0e487b81b248caaf","target":"rust"},{"module":"migrate","state":"4e3359276f6dbc6d0d7118c71cdaa8c26dc84cf3d1eac092f3383a7ac6bc19da","target":"rust"},{"module":"napl","state":"e5a09b3450ac89ee925062ecff322f48c763b8550bb0e0e7b4e6fa6e9ed6e5ca","target":"rust"},{"module":"napl_redact","state":"f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","target":"rust"},{"module":"napl_store","state":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","target":"rust"},{"module":"napl_sync","state":"019c90d736fdb155d5736450bef6ee56709b378bdf9acd176c7f23d04397b0b1","target":"rust"},{"module":"napl_sync_api","state":"e251f0a1959282410905efc2a7d4342d809d75b159a5c48eab43ce56b6b59b70","target":"rust"},{"module":"proposals","state":"b03cf159f5968bf60e4ae49d941dddb55dcf64717fbe3b02a84d872a8979b612","target":"rust"},{"module":"query","state":"7815b1f0c7ab63a1b34030de60e8f808447a1ee5eff1827514fb1ae1bbece5ec","target":"rust"},{"module":"reanchor","state":"5c44a43d5e115097e5cc67ca1b506b081e7fb8931072b45b3d73fdfc62c3340a","target":"rust"},{"module":"reconcile","state":"fab11359253e38e37f3d17c4d84842cd32cae77a17d9e1e4bb5cbaade1ce0416","target":"rust"},{"module":"review","state":"03867645158a56bb76a2cdd8927fc8e2204596ceebafd1457be7bc6958d910af","target":"rust"},{"module":"scrub","state":"36ddf123d40d1b15bb3bdc3272f0e580e9f6dd3cd36988698c5de8e3730af63f","target":"rust"},{"module":"serve","state":"a2cd54a2254552f214c05cbeadf6e9663d5ab4f2a2e7d525347b66f145af723c","target":"rust"},{"module":"stats","state":"7b5b245882b327f19e7abf52b02364f76b3357286fec91968aa35f413c0fd9a8","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"e776cd1cfe6019f791e1ed86c46d4e188eea2a2bcb59d7ce637ab7d6976fb71c","target":"rust"},{"module":"verdicts","state":"db233d7402d975813260db473d75b9054388e15a50c2dbb355bf4c721c0c4dc2","target":"rust"}]}
+napl-store tree v1 132
+{"entries":[{"hash":"8cd88475861837219630ede6661abfede56b4c22b7c208b112cad4a13e1a6948","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store blob v1 6513
+# migrate: contract 5 and the way to it
+
+This module owns `src/contract.rs` and `src/migrate.rs` in the napl crate (C-02, C-25, I-11, I-18, ADR-23). The version
+pin itself is the installers module's. Nothing with an older contract was ever released, so there is no bridge release
+and nothing here serves an older binary. Use the public API of the dependencies, do not reimplement their types or
+logic. It calls no model, spawns no process, reads no git object and reads no clock.
+
+## What contract a store is at
+
+A store is at the contract its HEAD snapshot records: 5 when `contractVersion` is 5 or more, and 4 for anything older.
+`contract_at(source, snapshot)` answers a `StoreContract`: the version, the contracts the branch came from, and the
+inputKey equivalences of every migration the snapshot names. No snapshot is contract 5.
+
+Reading goes by that answer, not by the binary's own constant. The contract component of an inputKey computed for a
+module is the store's, and a transition's recorded contract counts as moved only when it is neither the store's nor one
+the branch was migrated from. A committed inputKey still stands when it equals the current one, when a migration pairs
+the two, or when the module's current components give it under a contract the branch came from. The last rule is what
+lets a prompt edited before the migration and put back after it read as clean. So no module reads
+`contract-version-changed` because of the bump, on either side of it, and a module pending for another reason keeps
+that reason.
+
+`DEFINITION_CONTRACT`, 4, is the contract a recorded surface and a target definition name in their bodies. Their shape
+did not change in contract 5, and both hashes are components of a dependent's inputKey, so naming the new contract
+there would leave every dependent pending after its dependency's next landing.
+
+## The conversion
+
+`convert(source, head, sources)` is pure. It answers these new objects and changes no other:
+
+- a `migration`, `{from: 4, to: 5, base, equivalences}`, where `base` is the old head and `equivalences` holds
+  `{module, target, oldInputKey, newInputKey}` for each committed generated module whose current components, at
+  contract 4, give its committed inputKey. A module pending for its own sake has no entry;
+- an event whose content is that migration and whose one parent is the old head's event. It carries no transition, so
+  history, blame and every other reader of transitions leaves it out;
+- for every state whose module the workspace holds a prompt for, and which names no `promptPath`, a copy that adds
+  it and names contract 5; a state of a module with no prompt left stays as it is;
+- a contract 5 snapshot over those states, the old head as its one parent, and the migration listed in
+  `migrations`. Every later snapshot carries that list on, and a merge joins the lists of its two sides, so a reader
+  finds the record without walking the history.
+
+A transition names the state it installed as it stood when it landed. The reasons a module is pending are read from the
+transition of its state, so a state with no transition of its own is looked up under the name it had before its
+`promptPath`: without the member, at contract 4.
+
+The older objects stay where they are, byte for byte. The conversion runs under the publication and pointer locks. It
+first rolls forward a dead writer's marker, and refuses a store whose `fsck` finds a damaged object or a missing parent
+event. HEAD moves once, by compare-and-set, at the end, so a crash before that leaves the branch at contract 4.
+
+## Eager and lazy
+
+`napl migrate` converts the branch and raises the pin: `contract` becomes 5 in `.napl/requires.json`, whose other
+members are kept, or the default pin is written when there is none. It answers `{contractVersion, outcome, head, pin,
+stage, migration?}`, with `outcome` `migrated`, or `unchanged` when there was nothing to do, which exits 0 and writes
+nothing. `stage` lists what to `git add`.
+
+`before_a_write(workspace)` runs before any store write. A branch that is behind and whose pin says contract 5 is
+converted there, giving the store `napl migrate` would. A branch whose pin says 4, or a contract 4 store with no pin,
+is refused with `unsupported-version`, exit 24, and the `napl migrate` hint, and not a byte of `.napl/` changes. A
+store with no head is a new workspace and is written at contract 5.
+
+`napl migrate --plan` writes nothing. It answers `branch` (its contract, head and the counts of modules, objects and
+packs), `conversion` (the objects, bytes and equivalences it would add, or null), `pin`, `unmergedTips` (each snapshot
+tip in the store that HEAD's history lacks, with its contract) and `procedure`, the steps of the team: everyone
+installs a napl that writes contract 5, one pull request runs `napl migrate`, each open branch merges it, and the pull
+request check runs `napl fsck`. It lists no git branches, because napl reads no git object.
+
+::: test
+name: an unmigrated store answers every read and refuses every write until it is migrated
+given: { store: contract_4, pin: [absent, contract_4], then: [status, log, fsck, add, commit, remove, gc_apply, mcp_propose, hook] }
+expect: { reads: answered, contract_version_changed: 0, writes_exit: 24, hint: napl migrate, gap: version-skew, store_bytes_unchanged: true }
+:::
+
+::: test
+name: migrate converts a store without moving a module and the next commit lands on it
+given: { store: contract_4, pending: [top], then: [migrate, migrate, commit] }
+expect: { status_unchanged: true, history_unchanged: true, second_run: unchanged, fsck_findings: 0 }
+:::
+
+::: test
+name: every state records its prompt path after migration and after a landing
+given: { store: contract_4, then: [migrate, land_generated, land_spec] }
+expect: { prompt_paths: each_module_prompt, pending: [] }
+:::
+
+::: test
+name: a raised pin lets the first write convert the branch to the store migrate gives
+given: { store: contract_4, pin: contract_5, then: recover }
+expect: { head_equals_eager_head: true }
+:::
+
+::: test
+name: migrated branches merge and an open contract 4 branch joins a migrated one from either side
+given: { main: migrated, branches: [migrated, contract_4], directions: [into_main, into_branch] }
+expect: { result: merged, parents: 2, pending: [], fsck_findings: 0 }
+:::
+
+::: test
+name: fsck refuses a contract 4 transition on a contract 5 parent
+given: { store: migrated, forged: contract_4_transition }
+expect: { exit_code: 25, finding: contract-regression }
+:::
+napl-store blob v1 3254
+use std::collections::BTreeSet;
+
+use napl_store::store_hash::ObjectKind;
+use serde_json::{json, Value};
+
+use crate::canon::json_hash;
+use crate::error::Result;
+use crate::objects::snapshot_migrations;
+use crate::store_view::{get_json, ObjectSource};
+use crate::version::CONTRACT_VERSION;
+
+pub const MIGRATED_FROM: u32 = CONTRACT_VERSION - 1;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreContract {
+    pub version: u32,
+    from: BTreeSet<u32>,
+    equivalences: BTreeSet<[String; 4]>,
+}
+
+pub fn snapshot_contract(source: &dyn ObjectSource, snapshot: &str) -> Result<u32> {
+    let recorded = get_json(source, snapshot, ObjectKind::Snapshot)?["contractVersion"].as_u64();
+    Ok(match recorded {
+        Some(version) if version >= u64::from(CONTRACT_VERSION) => CONTRACT_VERSION,
+        _ => MIGRATED_FROM,
+    })
+}
+
+pub fn contract_at(source: &dyn ObjectSource, snapshot: Option<&str>) -> Result<StoreContract> {
+    let mut contract = StoreContract {
+        version: CONTRACT_VERSION,
+        from: BTreeSet::new(),
+        equivalences: BTreeSet::new(),
+    };
+    let Some(snapshot) = snapshot else {
+        return Ok(contract);
+    };
+    contract.version = snapshot_contract(source, snapshot)?;
+    for name in snapshot_migrations(source, snapshot)? {
+        let migration = get_json(source, &name, ObjectKind::Migration)?;
+        contract
+            .from
+            .extend(migration["from"].as_u64().map(|version| version as u32));
+        for entry in migration["equivalences"].as_array().into_iter().flatten() {
+            let text = |key: &str| entry[key].as_str().unwrap_or_default().to_string();
+            contract.equivalences.insert([
+                text("target"),
+                text("module"),
+                text("oldInputKey"),
+                text("newInputKey"),
+            ]);
+        }
+    }
+    Ok(contract)
+}
+
+pub fn manifest_under(manifest: &Value, version: u32) -> Value {
+    let mut under = manifest.clone();
+    under["contractVersion"] = json!(version);
+    under
+}
+
+pub fn key_under(manifest: &Value, version: u32) -> String {
+    json_hash(ObjectKind::Blob, &manifest_under(manifest, version))
+}
+
+impl StoreContract {
+    pub fn input_key(&self, manifest: &Value) -> String {
+        key_under(manifest, self.version)
+    }
+
+    pub fn accepts(&self, recorded: u64) -> bool {
+        recorded == u64::from(self.version)
+            || self
+                .from
+                .iter()
+                .any(|version| u64::from(*version) == recorded)
+    }
+
+    pub fn versions(&self) -> impl Iterator<Item = u32> + '_ {
+        std::iter::once(self.version).chain(self.from.iter().copied())
+    }
+
+    pub fn stands(&self, target: &str, module: &str, committed: &str, manifest: &Value) -> bool {
+        let current = self.input_key(manifest);
+        let pair = [target, module, committed, &current].map(str::to_string);
+        self.equivalences.contains(&pair)
+            || self
+                .versions()
+                .any(|version| key_under(manifest, version) == committed)
+    }
+}
+
+pub fn workspace_contract(workspace: &std::path::Path) -> Option<u32> {
+    let store = crate::disk::open(workspace);
+    let head = store.head().ok()??;
+    snapshot_contract(&store, &head).ok()
+}
+napl-store surface v1 2900
+{"contractVersion":4,"items":[{"kind":"const","path":"contract::MIGRATED_FROM","signature":"pub const MIGRATED_FROM : u32 = CONTRACT_VERSION - 1 ;"},{"kind":"struct","path":"contract::StoreContract","signature":"pub struct StoreContract"},{"kind":"field","path":"contract::StoreContract.version","signature":"pub version : u32"},{"kind":"method","path":"contract::StoreContract::accepts","signature":"pub fn accepts ( & self , recorded : u64 ) -> bool"},{"kind":"method","path":"contract::StoreContract::input_key","signature":"pub fn input_key ( & self , manifest : & Value ) -> String"},{"kind":"method","path":"contract::StoreContract::stands","signature":"pub fn stands ( & self , target : & str , module : & str , committed : & str , manifest : & Value ) -> bool"},{"kind":"method","path":"contract::StoreContract::versions","signature":"pub fn versions ( & self ) -> impl Iterator < Item = u32 > + ' _"},{"kind":"fn","path":"contract::contract_at","signature":"pub fn contract_at ( source : & dyn ObjectSource , snapshot : Option < & str > ) -> Result < StoreContract >"},{"kind":"fn","path":"contract::key_under","signature":"pub fn key_under ( manifest : & Value , version : u32 ) -> String"},{"kind":"fn","path":"contract::manifest_under","signature":"pub fn manifest_under ( manifest : & Value , version : u32 ) -> Value"},{"kind":"fn","path":"contract::snapshot_contract","signature":"pub fn snapshot_contract ( source : & dyn ObjectSource , snapshot : & str ) -> Result < u32 >"},{"kind":"fn","path":"contract::workspace_contract","signature":"pub fn workspace_contract ( workspace : & std :: path :: Path ) -> Option < u32 >"},{"kind":"struct","path":"migrate::Conversion","signature":"pub struct Conversion"},{"kind":"field","path":"migrate::Conversion.base","signature":"pub base : String"},{"kind":"field","path":"migrate::Conversion.equivalences","signature":"pub equivalences : Vec < Value >"},{"kind":"field","path":"migrate::Conversion.event","signature":"pub event : String"},{"kind":"field","path":"migrate::Conversion.lineage","signature":"pub lineage : Lineage"},{"kind":"field","path":"migrate::Conversion.migration","signature":"pub migration : String"},{"kind":"field","path":"migrate::Conversion.objects","signature":"pub objects : Vec < PendingObject >"},{"kind":"field","path":"migrate::Conversion.snapshot","signature":"pub snapshot : String"},{"kind":"field","path":"migrate::Conversion.states","signature":"pub states : States"},{"kind":"fn","path":"migrate::before_a_write","signature":"pub fn before_a_write ( workspace : & Path ) -> Result < ( ) >"},{"kind":"fn","path":"migrate::commands","signature":"pub fn commands ( ) -> & ' static [ CommandSpec ]"},{"kind":"fn","path":"migrate::convert","signature":"pub fn convert ( source : & dyn ObjectSource , head : & str , sources : & [ SourceModule ] ) -> Result < Conversion >"}],"module":"migrate","target":"rust"}
+napl-store module-state v1 677
+{"attribution":{"promptHash":"2c2bb04c38bb24fb14d7e6a6eca7716eda91d63791afd6a106598c8b4dec8567","record":"f61e9354b5e1aa0bd5b6e5a1c8eb42a8339cc7964d0e1997f8ec4cc950a340f8","stale":false},"contractVersion":5,"inputKey":"7b1de1c9c017c6e3e1340c5af6b6e90ceded952152d41705ebbf9f8fd1e3bc9e","module":"migrate","outputTree":"2a9a0d93e4f5ed8e23d10384627ca44d8a9d8b6a50331d6471110557116bbc8d","prompt":"9ddca7a3b28c67e69e764ffd0308da23653c0c93c8127317a251e61869321b38","promptPath":"crates/napl/migrate.napl","sliceHash":"4f852462cd6c6f7f073edb83035bc09d3a073b24b7304c2080d3c9aa26ae2ae1","surfaceHash":"4c47e040379a88fe5dd32c55fc3070eb2efcd85c6eb3f6ffe7f437a7de1f45b0","target":"rust"}
+napl-store blob v1 12553
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use napl_store::store_hash::{envelope_bytes, ObjectKind};
+use serde_json::{json, Value};
+
+use crate::canon::{canonical_bytes, hash_json, json_hash};
+use crate::cli::{
+    has_switch, resolve_workspace, switch, CliResult, CommandSpec, FlagSpec, WORKSPACE_FLAG,
+};
+use crate::compile::{dep_surfaces, head_states};
+use crate::contract::{key_under, snapshot_contract, MIGRATED_FROM};
+use crate::disk::{self, Store, POINTER_LOCK, STORE_DIR};
+use crate::error::{error, OutcomeCode, Result};
+use crate::kinds::ModuleKind;
+use crate::maintenance::{fsck, unmerged_snapshots, unmerged_tips, FsckFinding};
+use crate::objects::{
+    event_json, lineage_over, read_module_state, snapshot_event, snapshot_json, Lineage,
+};
+use crate::requires::{self, Pin, PIN_FILE};
+use crate::slice::closure_manifest;
+use crate::source::SourceModule;
+use crate::store_view::{get_json, ObjectSource};
+use crate::target::builtin_target;
+use crate::transaction::PendingObject;
+use crate::version::CONTRACT_VERSION;
+use crate::workspace::discover_sources;
+
+const OWNER: &str = "migrate";
+
+type States = BTreeMap<(String, String), String>;
+
+const MIGRATE_FLAGS: &[FlagSpec] = &[
+    switch(
+        "--plan",
+        "print the team procedure and what this branch's conversion would write, and write nothing",
+    ),
+    WORKSPACE_FLAG,
+];
+
+pub fn commands() -> &'static [CommandSpec] {
+    &[CommandSpec {
+        name: "migrate",
+        example: "napl migrate",
+        summary: "move this branch's store to the contract this napl writes, and pin it",
+        usage: "napl migrate [--plan] [--workspace <path>]",
+        flags: MIGRATE_FLAGS,
+        passthrough: false,
+        run: run_migrate,
+    }]
+}
+
+pub struct Conversion {
+    pub base: String,
+    pub migration: String,
+    pub event: String,
+    pub snapshot: String,
+    pub states: States,
+    pub lineage: Lineage,
+    pub equivalences: Vec<Value>,
+    pub objects: Vec<PendingObject>,
+}
+
+fn pending(kind: ObjectKind, value: &Value) -> PendingObject {
+    let (name, payload) = hash_json(kind, value);
+    PendingObject {
+        name,
+        kind,
+        payload,
+    }
+}
+
+/// Every state with the path of its prompt filled in where it lacks one, beside
+/// the module-states that filling it writes. A state of a module the workspace no
+/// longer has a prompt for stays as it is.
+pub(crate) fn placed_states(
+    source: &dyn ObjectSource,
+    states: &States,
+    sources: &[SourceModule],
+) -> Result<(States, Vec<PendingObject>)> {
+    let mut placed = states.clone();
+    let mut objects = Vec::new();
+    for (key, name) in states {
+        let mut body = get_json(source, name, ObjectKind::ModuleState)?;
+        let Some(declared) = sources
+            .iter()
+            .find(|one| one.module == key.1 && body.get("promptPath").is_none())
+        else {
+            continue;
+        };
+        body["contractVersion"] = json!(CONTRACT_VERSION);
+        body["promptPath"] = json!(declared.path);
+        let state = pending(ObjectKind::ModuleState, &body);
+        placed.insert(key.clone(), state.name.clone());
+        objects.push(state);
+    }
+    Ok((placed, objects))
+}
+
+/// The name a state had before the migration filled its prompt path, which is
+/// the one the transitions that landed it name.
+pub(crate) fn unplaced_name(source: &dyn ObjectSource, state: &str) -> Result<Option<String>> {
+    let mut body = get_json(source, state, ObjectKind::ModuleState)?;
+    let Some(fields) = body.as_object_mut() else {
+        return Ok(None);
+    };
+    if fields.remove("promptPath").is_none() {
+        return Ok(None);
+    }
+    fields.insert("contractVersion".to_string(), json!(MIGRATED_FROM));
+    Ok(Some(json_hash(ObjectKind::ModuleState, &body)))
+}
+
+fn equivalences(
+    source: &dyn ObjectSource,
+    head: &str,
+    sources: &[SourceModule],
+) -> Result<Vec<Value>> {
+    let states = head_states(source, Some(head))?;
+    let mut out: Vec<Value> = Vec::new();
+    for ((target, module), state) in &states {
+        let Ok(definition) = builtin_target(target) else {
+            continue;
+        };
+        let declared = sources
+            .iter()
+            .find(|one| one.module == *module && one.kind == ModuleKind::Generated);
+        let (Some(declared), Some(committed)) =
+            (declared, read_module_state(source, state)?.input_key)
+        else {
+            continue;
+        };
+        let deps = dep_surfaces(source, declared, &definition, &states)?;
+        let manifest = closure_manifest(declared, &definition, &deps);
+        if key_under(&manifest, MIGRATED_FROM) == committed {
+            out.push(json!({
+                "module": module,
+                "newInputKey": key_under(&manifest, CONTRACT_VERSION),
+                "oldInputKey": committed,
+                "target": target,
+            }));
+        }
+    }
+    Ok(out)
+}
+
+pub fn convert(
+    source: &dyn ObjectSource,
+    head: &str,
+    sources: &[SourceModule],
+) -> Result<Conversion> {
+    let equivalences = equivalences(source, head, sources)?;
+    let migration = pending(
+        ObjectKind::Migration,
+        &json!({
+            "base": head,
+            "equivalences": equivalences,
+            "from": MIGRATED_FROM,
+            "to": CONTRACT_VERSION,
+        }),
+    );
+    let event = pending(
+        ObjectKind::Event,
+        &event_json(&migration.name, &[snapshot_event(source, head)?]),
+    );
+    let mut lineage = lineage_over(source, &[head])?;
+    lineage.migrations.push(migration.name.clone());
+    let (states, mut objects) = placed_states(source, &head_states(source, Some(head))?, sources)?;
+    let snapshot = pending(
+        ObjectKind::Snapshot,
+        &snapshot_json(&event.name, &states, &lineage),
+    );
+    let done = Conversion {
+        base: head.to_string(),
+        migration: migration.name.clone(),
+        event: event.name.clone(),
+        snapshot: snapshot.name.clone(),
+        states,
+        lineage,
+        equivalences,
+        objects: Vec::new(),
+    };
+    objects.extend([migration, event, snapshot]);
+    Ok(Conversion { objects, ..done })
+}
+
+fn refuse_damage(store: &Store) -> Result<()> {
+    let damaged = fsck(store)?.into_iter().any(|finding| {
+        matches!(
+            finding,
+            FsckFinding::HashMismatch { .. } | FsckFinding::MissingParent { .. }
+        )
+    });
+    if damaged {
+        return Err(error(
+            OutcomeCode::StoreIntegrity,
+            "the store holds damaged objects or a broken history, so it was not migrated; `napl fsck` names them",
+        ));
+    }
+    Ok(())
+}
+
+fn behind(store: &Store) -> Option<String> {
+    let head = store.head().ok()??;
+    let contract = snapshot_contract(store, &head).ok()?;
+    (contract < CONTRACT_VERSION).then_some(head)
+}
+
+fn convert_locked(store: &Store) -> Result<Option<Conversion>> {
+    crate::commit::recover(store)?;
+    let Some(head) = behind(store) else {
+        return Ok(None);
+    };
+    refuse_damage(store)?;
+    let converted = convert(store, &head, &discover_sources(&store.workspace)?)?;
+    for object in &converted.objects {
+        disk::publish(store, object.kind, &object.payload, OWNER)?;
+    }
+    disk::compare_and_set_head(store, Some(&head), &converted.snapshot)?;
+    Ok(Some(converted))
+}
+
+fn convert_head(workspace: &Path) -> Result<Option<Conversion>> {
+    if behind(&disk::open(workspace)).is_none() {
+        return Ok(None);
+    }
+    let store = disk::skeleton(workspace)?;
+    let publication = disk::hold_publication(&store)?;
+    let pointer = disk::take_lock(&store, POINTER_LOCK)?;
+    let converted = convert_locked(&store);
+    disk::release_lock(pointer)?;
+    let converted = converted?;
+    drop(publication);
+    crate::porcelain::repack_if_loose(&store)?;
+    Ok(converted)
+}
+
+/// Bring a branch to the contract this binary writes before its first write.
+///
+/// The pin is the team's switch: a branch whose pin does not say contract 5 is
+/// refused here with the migrate hint, and one whose pin does is converted.
+pub fn before_a_write(workspace: &Path) -> Result<()> {
+    let pin = requires::check(workspace);
+    if matches!(pin, Pin::Behind { .. }) {
+        return Err(requires::refusal(&pin));
+    }
+    if behind(&disk::open(workspace)).is_none() {
+        return Ok(());
+    }
+    if pin != Pin::Ok {
+        return Err(requires::refusal(&pin));
+    }
+    convert_head(workspace).map(|_| ())
+}
+
+fn migrate(workspace: &Path) -> Result<Value> {
+    let converted = convert_head(workspace)?;
+    let pinned = requires::raise(workspace)?;
+    let mut stage: Vec<&str> = Vec::new();
+    if converted.is_some() {
+        stage.push(STORE_DIR);
+    }
+    if pinned {
+        stage.push(PIN_FILE);
+    }
+    let mut report = json!({
+        "contractVersion": CONTRACT_VERSION,
+        "head": disk::open(workspace).head()?,
+        "outcome": if stage.is_empty() { "unchanged" } else { "migrated" },
+        "pin": {"contract": CONTRACT_VERSION, "path": PIN_FILE, "written": pinned},
+        "stage": stage,
+    });
+    if let Some(converted) = converted {
+        report["migration"] = json!({
+            "base": converted.base,
+            "equivalences": converted.equivalences.len() as u64,
+            "from": MIGRATED_FROM,
+            "object": converted.migration,
+            "to": CONTRACT_VERSION,
+        });
+    }
+    Ok(report)
+}
+
+fn procedure() -> Value {
+    json!([
+        {
+            "command": "napl --version",
+            "step": format!("every teammate installs a napl that writes contract {CONTRACT_VERSION}; it reads a contract {MIGRATED_FROM} branch as it is and refuses to write one"),
+        },
+        {
+            "command": "napl migrate",
+            "step": format!("one pull request converts the main branch and raises the pin; it commits {STORE_DIR} and {PIN_FILE}, and touches no module"),
+        },
+        {
+            "command": "napl merge --repair-head --theirs \"$(git show MERGE_HEAD:.napl/store/HEAD)\"",
+            "step": format!("each open branch merges the main branch once that lands: where git stops on {STORE_DIR}/HEAD this converts the older side and joins the two, and otherwise the raised pin lets the branch's next write convert it"),
+        },
+        {
+            "command": "napl fsck",
+            "step": format!("the pull request check refuses a contract {MIGRATED_FROM} transition an older napl wrote on a migrated branch"),
+        },
+    ])
+}
+
+fn plan(workspace: &Path) -> Result<Value> {
+    let store = disk::open(workspace);
+    let head = store.head()?;
+    let unmerged = unmerged_snapshots(&store, head.as_deref())?;
+    let mut tips: Vec<Value> = Vec::new();
+    for tip in unmerged_tips(&store, &unmerged) {
+        tips.push(json!({"contract": snapshot_contract(&store, &tip)?, "head": tip}));
+    }
+    let modules = head_states(&store, head.as_deref())?.len();
+    let packs = napl_store::store_io::pack_names(&store.root)
+        .map_err(crate::maintenance::pack_store_error)?
+        .len();
+    let contract = head
+        .as_deref()
+        .map(|head| snapshot_contract(&store, head))
+        .transpose()?;
+    let conversion = match behind(&store) {
+        Some(head) => {
+            let converted = convert(&store, &head, &discover_sources(workspace)?)?;
+            let bytes: usize = converted
+                .objects
+                .iter()
+                .map(|object| envelope_bytes(object.kind, &object.payload).len())
+                .sum();
+            json!({
+                "equivalences": converted.equivalences.len() as u64,
+                "estimatedBytes": bytes as u64,
+                "objects": converted.objects.len() as u64,
+            })
+        }
+        None => Value::Null,
+    };
+    Ok(json!({
+        "branch": {
+            "contract": contract,
+            "head": head,
+            "modules": modules as u64,
+            "objects": store.names()?.len() as u64,
+            "packs": packs as u64,
+        },
+        "contractVersion": CONTRACT_VERSION,
+        "conversion": conversion,
+        "outcome": "plan",
+        "pin": {"contract": requires::pinned_contract(workspace), "path": PIN_FILE},
+        "procedure": procedure(),
+        "unmergedTips": tips,
+    }))
+}
+
+fn run_migrate(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let workspace = resolve_workspace(cwd, args)?;
+    let report = if has_switch(args, "--plan") {
+        plan(&workspace)?
+    } else {
+        migrate(&workspace)?
+    };
+    Ok(CliResult {
+        stdout: canonical_bytes(&report),
+        exit_code: 0,
+    })
+}
+napl-store transition v1 879
+{"baseStateKey":"4cf4ffec227f892b228c594ef8178fac4e2a1bef9e6ffe6e76c6d8d7205994d0","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"7b1de1c9c017c6e3e1340c5af6b6e90ceded952152d41705ebbf9f8fd1e3bc9e","installPaths":["crates/napl/src/contract.rs","crates/napl/src/migrate.rs"],"module":"migrate","newState":"4e3359276f6dbc6d0d7118c71cdaa8c26dc84cf3d1eac092f3383a7ac6bc19da","readSet":["base-state:4cf4ffec227f892b228c594ef8178fac4e2a1bef9e6ffe6e76c6d8d7205994d0","input-key:7b1de1c9c017c6e3e1340c5af6b6e90ceded952152d41705ebbf9f8fd1e3bc9e","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"be689b59f9b698fd80e86b3829f04ee0b7b09a5e2235cf1c6def8bdf3ebb42b6","surface":"4c47e040379a88fe5dd32c55fc3070eb2efcd85c6eb3f6ffe7f437a7de1f45b0","target":"rust","writeSet":["owned:crates/napl","module-state:rust/migrate"]}
+napl-store event v1 158
+{"content":"662f827c3c8be1809e4a5938e8e76ab2cdd2e12f9672bab558cb4a6ff36c58d3","parents":["1edb9737699b66e2956c0ae2b307928bb836d69ea2bcc831d42bbcd4c14691e9"]}
+napl-store tree v1 130
+{"entries":[{"hash":"d5551fbf0253efee177c1284428ea1c0780c15e0a9e0a88932d17196a26e765c","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store blob v1 7106
+---
+module: migrate
+deps: [napl, kinds, installers, napl_store, store_kinds]
+targets: [rust]
+---
+:::docs
+# Moving a store to a new contract
+
+When napl changes the format of its store, `napl migrate` moves your branch to it. Your code, your prompts and every
+module stay exactly as they were, and nothing needs landing again. Commit `.napl/store` and `.napl/requires.json`
+afterwards.
+
+`napl migrate --plan` writes nothing. It prints what the conversion would add and the steps a team follows, open
+branches included.
+
+Until a branch is migrated, napl reads it and refuses to write to it.
+:::
+
+# migrate: contract 5 and the way to it
+
+This module owns `src/contract.rs` and `src/migrate.rs` in the napl crate (C-02, C-25, I-11, I-18, ADR-23). The version
+pin itself is the installers module's. Nothing with an older contract was ever released, so there is no bridge release
+and nothing here serves an older binary. Use the public API of the dependencies, do not reimplement their types or
+logic. It calls no model, spawns no process, reads no git object and reads no clock.
+
+## What contract a store is at
+
+A store is at the contract its HEAD snapshot records: 5 when `contractVersion` is 5 or more, and 4 for anything older.
+`contract_at(source, snapshot)` answers a `StoreContract`: the version, the contracts the branch came from, and the
+inputKey equivalences of every migration the snapshot names. No snapshot is contract 5.
+
+Reading goes by that answer, not by the binary's own constant. The contract component of an inputKey computed for a
+module is the store's, and a transition's recorded contract counts as moved only when it is neither the store's nor one
+the branch was migrated from. A committed inputKey still stands when it equals the current one, when a migration pairs
+the two, or when the module's current components give it under a contract the branch came from. The last rule is what
+lets a prompt edited before the migration and put back after it read as clean. So no module reads
+`contract-version-changed` because of the bump, on either side of it, and a module pending for another reason keeps
+that reason.
+
+`DEFINITION_CONTRACT`, 4, is the contract a recorded surface and a target definition name in their bodies. Their shape
+did not change in contract 5, and both hashes are components of a dependent's inputKey, so naming the new contract
+there would leave every dependent pending after its dependency's next landing.
+
+## The conversion
+
+`convert(source, head, sources)` is pure. It answers these new objects and changes no other:
+
+- a `migration`, `{from: 4, to: 5, base, equivalences}`, where `base` is the old head and `equivalences` holds
+  `{module, target, oldInputKey, newInputKey}` for each committed generated module whose current components, at
+  contract 4, give its committed inputKey. A module pending for its own sake has no entry;
+- an event whose content is that migration and whose one parent is the old head's event. It carries no transition, so
+  history, blame and every other reader of transitions leaves it out;
+- for every state whose module the workspace holds a prompt for, and which names no `promptPath`, a copy that adds
+  it and names contract 5; a state of a module with no prompt left stays as it is;
+- a contract 5 snapshot over those states, the old head as its one parent, and the migration listed in
+  `migrations`. Every later snapshot carries that list on, and a merge joins the lists of its two sides, so a reader
+  finds the record without walking the history.
+
+A transition names the state it installed as it stood when it landed. The reasons a module is pending are read from the
+transition of its state, so a state with no transition of its own is looked up under the name it had before its
+`promptPath`: without the member, at contract 4.
+
+The older objects stay where they are, byte for byte. The conversion runs under the publication and pointer locks. It
+first rolls forward a dead writer's marker, and refuses a store whose `fsck` finds a damaged object or a missing parent
+event. HEAD moves once, by compare-and-set, at the end, so a crash before that leaves the branch at contract 4.
+
+## Eager and lazy
+
+`napl migrate` converts the branch and raises the pin: `contract` becomes 5 in `.napl/requires.json`, whose other
+members are kept, or the default pin is written when there is none. It answers `{contractVersion, outcome, head, pin,
+stage, migration?}`, with `outcome` `migrated`, or `unchanged` when there was nothing to do, which exits 0 and writes
+nothing. `stage` lists what to `git add`.
+
+`before_a_write(workspace)` runs before any store write. A branch that is behind and whose pin says contract 5 is
+converted there, giving the store `napl migrate` would. A branch whose pin says 4, or a contract 4 store with no pin,
+is refused with `unsupported-version`, exit 24, and the `napl migrate` hint, and not a byte of `.napl/` changes. A
+store with no head is a new workspace and is written at contract 5.
+
+`napl migrate --plan` writes nothing. It answers `branch` (its contract, head and the counts of modules, objects and
+packs), `conversion` (the objects, bytes and equivalences it would add, or null), `pin`, `unmergedTips` (each snapshot
+tip in the store that HEAD's history lacks, with its contract) and `procedure`, the steps of the team: everyone
+installs a napl that writes contract 5, one pull request runs `napl migrate`, each open branch merges it, and the pull
+request check runs `napl fsck`. It lists no git branches, because napl reads no git object.
+
+::: test
+name: an unmigrated store answers every read and refuses every write until it is migrated
+given: { store: contract_4, pin: [absent, contract_4], then: [status, log, fsck, add, commit, remove, gc_apply, mcp_propose, hook] }
+expect: { reads: answered, contract_version_changed: 0, writes_exit: 24, hint: napl migrate, gap: version-skew, store_bytes_unchanged: true }
+:::
+
+::: test
+name: migrate converts a store without moving a module and the next commit lands on it
+given: { store: contract_4, pending: [top], then: [migrate, migrate, commit] }
+expect: { status_unchanged: true, history_unchanged: true, second_run: unchanged, fsck_findings: 0 }
+:::
+
+::: test
+name: every state records its prompt path after migration and after a landing
+given: { store: contract_4, then: [migrate, land_generated, land_spec] }
+expect: { prompt_paths: each_module_prompt, pending: [] }
+:::
+
+::: test
+name: a raised pin lets the first write convert the branch to the store migrate gives
+given: { store: contract_4, pin: contract_5, then: recover }
+expect: { head_equals_eager_head: true }
+:::
+
+::: test
+name: migrated branches merge and an open contract 4 branch joins a migrated one from either side
+given: { main: migrated, branches: [migrated, contract_4], directions: [into_main, into_branch] }
+expect: { result: merged, parents: 2, pending: [], fsck_findings: 0 }
+:::
+
+::: test
+name: fsck refuses a contract 4 transition on a contract 5 parent
+given: { store: migrated, forged: contract_4_transition }
+expect: { exit_code: 25, finding: contract-regression }
+:::
+napl-store receipt v1 820
+{"baseStateKey":"4cf4ffec227f892b228c594ef8178fac4e2a1bef9e6ffe6e76c6d8d7205994d0","baseStoreSnapshot":"977f5681657d02061ec4e1b2a3978e50d745d006d124a4ca5da7487046698169","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"2a9a0d93e4f5ed8e23d10384627ca44d8a9d8b6a50331d6471110557116bbc8d","contractVersion":5,"inputKey":"7b1de1c9c017c6e3e1340c5af6b6e90ceded952152d41705ebbf9f8fd1e3bc9e","module":"migrate","outputManifest":[{"hash":"2f4e42b4f718f5b2ff7e4ad07a8749de478227c82cd9ecc1cc3dfb62b793746e","path":"crates/napl/src/contract.rs"},{"hash":"569f13871e01bfb614daf5c0eb81236295d7ded6bb6a2f50ebfb4e818bf34b1d","path":"crates/napl/src/migrate.rs"}],"receiptVersion":1,"sliceHash":"4f852462cd6c6f7f073edb83035bc09d3a073b24b7304c2080d3c9aa26ae2ae1","target":"rust"}
+napl-store tree v1 129
+{"entries":[{"hash":"1e2f84836b24619582155a53a807506656f8c1761be0876edc5490b69fe6f149","kind":"dir","mode":16384,"name":"src"}]}
+napl-store receipt v1 949
+{"baseStateKey":"4cf4ffec227f892b228c594ef8178fac4e2a1bef9e6ffe6e76c6d8d7205994d0","baseStoreSnapshot":"977f5681657d02061ec4e1b2a3978e50d745d006d124a4ca5da7487046698169","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"2a9a0d93e4f5ed8e23d10384627ca44d8a9d8b6a50331d6471110557116bbc8d","contractVersion":5,"inputKey":"7b1de1c9c017c6e3e1340c5af6b6e90ceded952152d41705ebbf9f8fd1e3bc9e","module":"migrate","outputManifest":[{"hash":"2f4e42b4f718f5b2ff7e4ad07a8749de478227c82cd9ecc1cc3dfb62b793746e","path":"crates/napl/src/contract.rs"},{"hash":"569f13871e01bfb614daf5c0eb81236295d7ded6bb6a2f50ebfb4e818bf34b1d","path":"crates/napl/src/migrate.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"4f852462cd6c6f7f073edb83035bc09d3a073b24b7304c2080d3c9aa26ae2ae1","target":"rust"}
+napl-store blob v1 917
+module: "migrate"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 1
+      - 6
+    file: "crates/napl/src/migrate.rs"
+    lines:
+      - 33
+      - 51
+    note: "the module owns contract.rs and migrate.rs and adds the migrate command"
+  - promptLines:
+      - 8
+      - 24
+    file: "crates/napl/src/contract.rs"
+    lines:
+      - 12
+      - 98
+    note: "the contract a store is at is the one its head snapshot records, and reads go by it"
+  - promptLines:
+      - 26
+      - 47
+    file: "crates/napl/src/migrate.rs"
+    lines:
+      - 64
+      - 236
+    note: "the conversion is a pure function of the old head, run under the publication and pointer locks and moving HEAD once"
+  - promptLines:
+      - 49
+      - 101
+    file: "crates/napl/src/migrate.rs"
+    lines:
+      - 238
+      - 366
+    note: "migrate converts and raises the pin, a behind store refuses writes, and the plan writes nothing"

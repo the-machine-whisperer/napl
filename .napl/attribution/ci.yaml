@@ -1,0 +1,76 @@
+module: "ci"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 15
+    file: "crates/napl/src/ci/mod.rs"
+    lines:
+      - 60
+      - 77
+    note: "the napl ci provider, over the public API of the drift, proposals, review, reconcile and kinds modules"
+  - promptLines:
+      - 19
+      - 30
+    file: "crates/napl/src/ci/mod.rs"
+    lines:
+      - 32
+      - 155
+    note: "ci takes exactly one of intent-diff, spec-sync, drift or land, with its base, policy and diff inputs"
+  - promptLines:
+      - 19
+      - 30
+    file: "crates/napl/src/ci/diff.rs"
+    lines:
+      - 8
+      - 56
+    note: "the paths a diff touches are read from the unified diff on standard input"
+  - promptLines:
+      - 34
+      - 72
+    file: "crates/napl/src/ci/intent.rs"
+    lines:
+      - 24
+      - 321
+    note: "intent-diff finds the sentence changes between the base snapshot and HEAD and the code left unexplained"
+  - promptLines:
+      - 74
+      - 83
+    file: "crates/napl/src/ci/mod.rs"
+    lines:
+      - 157
+      - 198
+    note: "unexplainedSpecs and newSpecs name prompt files no landing or shared proposal explains"
+  - promptLines:
+      - 85
+      - 103
+    file: "crates/napl/src/ci/markdown.rs"
+    lines:
+      - 7
+      - 245
+    note: "the markdown form is a capped pull request comment that renders every string as inert text"
+  - promptLines:
+      - 107
+      - 113
+    file: "crates/napl/src/ci/mod.rs"
+    lines:
+      - 200
+      - 258
+    note: "spec-sync needs a base snapshot and one base policy input and prints what the review spec sync prints"
+  - promptLines:
+      - 117
+      - 122
+    file: "crates/napl/src/ci/checks.rs"
+    lines:
+      - 14
+      - 45
+    note: "ci drift prints the drift findings and the verdicts awaiting a person"
+  - promptLines:
+      - 126
+      - 128
+    file: "crates/napl/src/ci/checks.rs"
+    lines:
+      - 47
+      - 59
+    note: "ci land checks the merged store as fsck does"

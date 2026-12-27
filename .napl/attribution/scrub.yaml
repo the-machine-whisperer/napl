@@ -1,0 +1,28 @@
+module: "scrub"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 7
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 1
+      - 27
+    note: "every free text written into a store passes this redaction door"
+  - promptLines:
+      - 9
+      - 13
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 9
+      - 27
+    note: "the redaction config is the workspace redact file with the home directory"
+  - promptLines:
+      - 15
+      - 20
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 9
+      - 27
+    note: "the listed texts pass through scrub before anything is hashed or stored"

@@ -1,0 +1,36 @@
+module: "migrate"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 1
+      - 6
+    file: "crates/napl/src/migrate.rs"
+    lines:
+      - 33
+      - 51
+    note: "the module owns contract.rs and migrate.rs and adds the migrate command"
+  - promptLines:
+      - 8
+      - 24
+    file: "crates/napl/src/contract.rs"
+    lines:
+      - 12
+      - 98
+    note: "the contract a store is at is the one its head snapshot records, and reads go by it"
+  - promptLines:
+      - 26
+      - 47
+    file: "crates/napl/src/migrate.rs"
+    lines:
+      - 64
+      - 236
+    note: "the conversion is a pure function of the old head, run under the publication and pointer locks and moving HEAD once"
+  - promptLines:
+      - 49
+      - 101
+    file: "crates/napl/src/migrate.rs"
+    lines:
+      - 238
+      - 366
+    note: "migrate converts and raises the pin, a behind store refuses writes, and the plan writes nothing"

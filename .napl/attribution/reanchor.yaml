@@ -3,194 +3,194 @@ target: "rust"
 stale: false
 entries:
   - promptLines:
-      - 12
-      - 13
+      - 17
+      - 18
     file: "crates/napl/src/reanchor.rs"
     lines:
       - 1
-      - 8
+      - 4
     note: "the verb reads files with the standard library only"
   - promptLines:
       - 4
       - 5
     file: "crates/napl/src/reanchor.rs"
     lines:
+      - 7
       - 10
-      - 17
     note: "the verb uses store_linemap's public API for line maps, claim placement and line-map objects, and serde_json for the request and reply"
   - promptLines:
       - 3
       - 3
     file: "crates/napl/src/reanchor.rs"
     lines:
-      - 19
-      - 23
+      - 12
+      - 14
     note: "the command joins the crate's registry as a command spec with a result carrying stdout and an exit code"
   - promptLines:
       - 3
       - 3
     file: "crates/napl/src/reanchor.rs"
     lines:
-      - 25
-      - 39
+      - 16
+      - 29
     note: "the command table holds one reanchor command that reads a request on stdin and prints one JSON line"
   - promptLines:
-      - 8
-      - 10
+      - 7
+      - 13
     file: "crates/napl/src/reanchor.rs"
     lines:
-      - 41
-      - 44
-    note: "without the feature the command table is empty and the registry projection extends from it unchanged"
+      - 208
+      - 341
+    note: "follow, the in-process form the kinds and drift modules read an anchored module through: one place per claim and every file that moved"
   - promptLines:
-      - 26
-      - 27
+      - 31
+      - 32
     file: "crates/napl/src/reanchor.rs"
     lines:
-      - 46
-      - 57
+      - 31
+      - 40
     note: "a refused request prints one JSON object with the reason and exits with code 2"
   - promptLines:
-      - 27
-      - 27
+      - 32
+      - 32
     file: "crates/napl/src/reanchor.rs"
     lines:
-      - 59
-      - 67
+      - 42
+      - 49
     note: "a successful reply is one compact JSON line ending in a newline with exit code 0"
   - promptLines:
-      - 12
-      - 12
-    file: "crates/napl/src/reanchor.rs"
-    lines:
-      - 69
-      - 79
-    note: "the command reads all of standard input, and unreadable input is refused"
-  - promptLines:
-      - 12
-      - 12
-    file: "crates/napl/src/reanchor.rs"
-    lines:
-      - 81
-      - 90
-    note: "the request is parsed as one JSON object and dispatched on its op, and any other op is refused"
-  - promptLines:
-      - 26
-      - 26
-    file: "crates/napl/src/reanchor.rs"
-    lines:
-      - 92
-      - 105
-    note: "a missing field is refused with a reason naming it"
-  - promptLines:
-      - 21
-      - 22
-    file: "crates/napl/src/reanchor.rs"
-    lines:
-      - 107
-      - 112
-    note: "a path that is not a plain relative path yields a deleted claim"
-  - promptLines:
-      - 16
-      - 16
-    file: "crates/napl/src/reanchor.rs"
-    lines:
-      - 114
-      - 136
-    note: "the files under both directories are listed"
-  - promptLines:
-      - 16
+      - 17
       - 17
     file: "crates/napl/src/reanchor.rs"
     lines:
-      - 138
-      - 144
-    note: "a line map is built for each claimed file"
+      - 51
+      - 60
+    note: "the command reads all of standard input, and unreadable input is refused"
   - promptLines:
-      - 15
-      - 16
+      - 17
+      - 17
     file: "crates/napl/src/reanchor.rs"
     lines:
-      - 146
-      - 162
-    note: "claims are an array of id, file, start and end"
+      - 62
+      - 70
+    note: "the request is parsed as one JSON object and dispatched on its op, and any other op is refused"
   - promptLines:
-      - 15
-      - 22
+      - 31
+      - 31
     file: "crates/napl/src/reanchor.rs"
     lines:
-      - 164
-      - 191
-    note: "the reanchor op lists both directories, builds line maps for the claimed files and the new side's counterparts and added files, places the claims, and asks for uncovered lines only for a commit"
+      - 72
+      - 83
+    note: "a missing field is refused with a reason naming it"
   - promptLines:
-      - 20
-      - 20
+      - 26
+      - 27
     file: "crates/napl/src/reanchor.rs"
     lines:
-      - 193
-      - 196
-    note: "an uncovered line row is a file, a start and an end"
+      - 85
+      - 89
+    note: "a path that is not a plain relative path yields a deleted claim"
   - promptLines:
-      - 19
+      - 21
       - 21
     file: "crates/napl/src/reanchor.rs"
     lines:
-      - 198
-      - 212
-    note: "the reply is the claims, each a row with id, file, start and end or id with deleted true, and the uncovered lines"
+      - 91
+      - 112
+    note: "the files under both directories are listed"
   - promptLines:
-      - 23
+      - 21
+      - 22
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 114
+      - 119
+    note: "a line map is built for each claimed file"
+  - promptLines:
+      - 20
+      - 21
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 121
+      - 136
+    note: "claims are an array of id, file, start and end"
+  - promptLines:
+      - 20
+      - 27
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 138
+      - 164
+    note: "the reanchor op lists both directories, builds line maps for the claimed files and the new side's counterparts and added files, places the claims, and asks for uncovered lines only for a commit"
+  - promptLines:
+      - 25
       - 25
     file: "crates/napl/src/reanchor.rs"
     lines:
-      - 214
-      - 236
+      - 166
+      - 168
+    note: "an uncovered line row is a file, a start and an end"
+  - promptLines:
+      - 24
+      - 26
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 170
+      - 183
+    note: "the reply is the claims, each a row with id, file, start and end or id with deleted true, and the uncovered lines"
+  - promptLines:
+      - 28
+      - 30
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 185
+      - 206
     note: "a linemap request stores a line-map object for each file under the store directory and replies with each path, its lines, object, bytes and created"
   - promptLines:
-      - 29
-      - 63
+      - 34
+      - 62
     file: "crates/napl/src/reanchor.rs"
     lines:
-      - 238
-      - 267
+      - 379
+      - 408
     note: "the tests run the verb against scratch directories of before and after files"
   - promptLines:
-      - 59
-      - 63
+      - 15
+      - 15
     file: "crates/napl/src/reanchor.rs"
     lines:
-      - 269
-      - 274
-    note: "the command is registered when the feature is on"
-  - promptLines:
+      - 19
       - 29
-      - 39
+    note: "the registry projection extends from this command table"
+  - promptLines:
+      - 34
+      - 44
     file: "crates/napl/src/reanchor.rs"
     lines:
-      - 276
-      - 308
+      - 417
+      - 449
     note: "the tests pin that a claim moves down by the lines inserted above it, a claim on a removed line is deleted, a claim follows a renamed file, a missing file deletes the claim and an uncovered run is reported"
   - promptLines:
-      - 41
-      - 45
+      - 46
+      - 50
     file: "crates/napl/src/reanchor.rs"
     lines:
-      - 310
-      - 318
+      - 451
+      - 459
     note: "the test pins that a chain case reports no uncovered lines"
   - promptLines:
-      - 47
-      - 51
+      - 52
+      - 56
     file: "crates/napl/src/reanchor.rs"
     lines:
-      - 320
-      - 330
+      - 461
+      - 471
     note: "the test pins that a malformed or unknown request is refused with a reason"
   - promptLines:
-      - 53
-      - 57
+      - 58
+      - 62
     file: "crates/napl/src/reanchor.rs"
     lines:
-      - 332
-      - 353
+      - 473
+      - 494
     note: "the test pins that a linemap request stores 4 bytes per line and reports a repeat as not created with the same object"

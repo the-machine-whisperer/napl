@@ -1,0 +1,1232 @@
+napl-store pack v1 20
+napl-store surface v1 2227
+{"contractVersion":4,"items":[{"kind":"mod","path":"interop::agent_trace","signature":"pub mod agent_trace"},{"kind":"fn","path":"interop::agent_trace::export","signature":"pub fn export ( workspace : & Path , since : Option < & str > ) -> Result < Vec < Value > >"},{"kind":"fn","path":"interop::agent_trace::import","signature":"pub fn import ( workspace : & Path , text : & str ) -> Result < Value >"},{"kind":"mod","path":"interop::agents_block","signature":"pub mod agents_block"},{"kind":"const","path":"interop::agents_block::BEGIN","signature":"pub const BEGIN : & str = \" <!-- napl:state:begin v1 --> \" ;"},{"kind":"const","path":"interop::agents_block::END","signature":"pub const END : & str = \" <!-- napl:state:end --> \" ;"},{"kind":"const","path":"interop::agents_block::FILE","signature":"pub const FILE : & str = \" AGENTS.md \" ;"},{"kind":"const","path":"interop::agents_block::MAX_BYTES","signature":"pub const MAX_BYTES : usize = 2048 ;"},{"kind":"fn","path":"interop::agents_block::refresh","signature":"pub fn refresh ( workspace : & Path ) -> Result < bool >"},{"kind":"fn","path":"interop::agents_block::refresh_after_landing","signature":"pub fn refresh_after_landing ( workspace : & Path , payload : & mut Value )"},{"kind":"fn","path":"interop::agents_block::render","signature":"pub fn render ( workspace : & Path , newline : & str ) -> Result < String >"},{"kind":"fn","path":"interop::agents_block::without_block","signature":"pub fn without_block ( text : & str ) -> Result < String >"},{"kind":"fn","path":"interop::agents_block::write","signature":"pub fn write ( workspace : & Path ) -> Result < bool >"},{"kind":"mod","path":"interop::agents_md","signature":"pub mod agents_md"},{"kind":"fn","path":"interop::agents_md::import","signature":"pub fn import ( workspace : & Path , module : Option < & str > ) -> Result < Value >"},{"kind":"fn","path":"interop::commands","signature":"pub fn commands ( ) -> & ' static [ CommandSpec ]"},{"kind":"mod","path":"interop::git_ai","signature":"pub mod git_ai"},{"kind":"fn","path":"interop::git_ai::import","signature":"pub fn import ( workspace : & Path , commit : & str , note : & str ) -> Result < Value >"}],"module":"interop","target":"rust"}
+napl-store tree v1 133
+{"entries":[{"hash":"f15388565c75fa09dafb498551bad2348b02efb0b148c707294be2f5709752da","kind":"dir","mode":16384,"name":"interop"}]}
+napl-store snapshot v1 2195
+{"contractVersion":5,"event":"d931fffa4d56c56e2ed67887b90106063dc72cad556621117a9fe220b24f47d6","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["511e7f581d13999c3456667b664c9980be8779e45a968a2ea53b9810a41de9d0"],"states":[{"module":"agent","state":"6c608c18738ae81d52191ee958f470bd14523405fbdcfd1c515e7ff5253db8f4","target":"rust"},{"module":"commands","state":"8ed7aaf66969288b57ea6b5bd5d17a55ec6d94b2381c10447a7c4b4eaa77f029","target":"rust"},{"module":"hook","state":"75e9488e12eda4be9bc27ccd8cad5cdc0c15a73aebc4f77f36e1b9ce800199d7","target":"rust"},{"module":"interop","state":"d579d562be88b6e520bac35595d6445f76ccc45d900bd3d43bd2dbb1a27173c4","target":"rust"},{"module":"merge","state":"65047bd296bd797a93908956cb19beed3dfa06713e62234a0e487b81b248caaf","target":"rust"},{"module":"napl","state":"e5a09b3450ac89ee925062ecff322f48c763b8550bb0e0e7b4e6fa6e9ed6e5ca","target":"rust"},{"module":"napl_redact","state":"f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","target":"rust"},{"module":"napl_store","state":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","target":"rust"},{"module":"napl_sync_api","state":"3833c02fe429111f579112ba637d4ba6d4d2f9fc832a9ecddededa5ed6f13e2a","target":"rust"},{"module":"query","state":"ab9fdf3b7ec7efb3593b3a7b7727018ad6d3b12caf11c2acafda6739cef749f2","target":"rust"},{"module":"reanchor","state":"5c44a43d5e115097e5cc67ca1b506b081e7fb8931072b45b3d73fdfc62c3340a","target":"rust"},{"module":"serve","state":"adfbc98d5307e1fd39dcad93ba86ed39645194e1927ad719413811b53a7fa9de","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"e776cd1cfe6019f791e1ed86c46d4e188eea2a2bcb59d7ce637ab7d6976fb71c","target":"rust"}]}
+napl-store receipt v1 1201
+{"baseStateKey":"4ca0be1880c391323e68222c47154dd71b8b99ddc4a4dd5ce1420b38427e9e5e","baseStoreSnapshot":"511e7f581d13999c3456667b664c9980be8779e45a968a2ea53b9810a41de9d0","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"9977ee4fda6458b5fd5302518b3575325445d2f83a57dfdb5f068cc3068cfd68","contractVersion":5,"inputKey":"1ef31255104f3a4cc7ad4c1734656ee9624e34b82297fafe32ddd53463dd5fe9","module":"interop","outputManifest":[{"hash":"b31f11dfc4e13ac43de370da6abf54ece4a876f3f2330cd1ee71debc69ac55cd","path":"crates/napl/src/interop/agent_trace.rs"},{"hash":"685c82bcb2e178839098ab5bf95ce3a3fd6a547fbe152e343429d3cb1357f422","path":"crates/napl/src/interop/agents_block.rs"},{"hash":"d26d637923a32e5f41454641bd83e1ed37afa12f40415e1789113ea1f6c3cabf","path":"crates/napl/src/interop/agents_md.rs"},{"hash":"b15f00dbb3d5b8b6062acd41454a90d55207d3978bfd45a657676006583a6637","path":"crates/napl/src/interop/git_ai.rs"},{"hash":"97a2b7c265e74324c3b27f0790660f4437d4cf539a6113f034a83a102390bb06","path":"crates/napl/src/interop/mod.rs"}],"receiptVersion":1,"sliceHash":"ba3d7dab76443486104f732e9df020d814fc6af2b01469ebbe1e12c954003d7d","target":"rust"}
+napl-store blob v1 1815
+module: "interop"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 15
+    file: "crates/napl/src/interop/mod.rs"
+    lines:
+      - 1
+      - 4
+    note: "the module owns the interop directory, the local half of C-12, over the public API of napl and napl-store"
+  - promptLines:
+      - 17
+      - 21
+    file: "crates/napl/src/interop/mod.rs"
+    lines:
+      - 45
+      - 66
+    note: "the registry takes the export and import commands of this module"
+  - promptLines:
+      - 25
+      - 36
+    file: "crates/napl/src/interop/agents_block.rs"
+    lines:
+      - 38
+      - 139
+    note: "export agents-block reports, writes and renders the delimited state block"
+  - promptLines:
+      - 38
+      - 47
+    file: "crates/napl/src/interop/agents_block.rs"
+    lines:
+      - 141
+      - 260
+    note: "the block stays within two kilobytes, states that it is data and lists one line per module with its section titles"
+  - promptLines:
+      - 51
+      - 59
+    file: "crates/napl/src/interop/git_ai.rs"
+    lines:
+      - 12
+      - 149
+    note: "import git-ai reads one authorship log and turns its line ranges into references"
+  - promptLines:
+      - 63
+      - 69
+    file: "crates/napl/src/interop/agent_trace.rs"
+    lines:
+      - 19
+      - 118
+    note: "import agent-trace reads one record, an array or a stream, requires its members and records references"
+  - promptLines:
+      - 71
+      - 83
+    file: "crates/napl/src/interop/agent_trace.rs"
+    lines:
+      - 120
+      - 247
+    note: "export agent-trace prints one record per landed transition since the one given"
+  - promptLines:
+      - 87
+      - 92
+    file: "crates/napl/src/interop/agents_md.rs"
+    lines:
+      - 11
+      - 67
+    note: "import agents-md drafts a prompt named after the module from an AGENTS.md"
+napl-store blob v1 5108
+---
+module: interop
+deps: [napl]
+targets: [rust]
+---
+# interop: importers and exporters
+
+This module owns the directory `src/interop/`, the local half of C-12
+(ADR-15): `napl export` and `napl import`. It reads what other tools
+recorded as references and attribution hints, and it publishes what napl
+knows in the two places they look, AGENTS.md and Agent Trace. It keeps no
+transcript and builds no archive. It spawns no process: a git-ai note
+arrives on standard input from a stream the caller produces.
+
+Use the public API of the napl module and of the napl-store crate: the
+command table types and `--workspace` resolution, the workspace discovery,
+the prompt outline of `amend`, the prompt reader `parse_source`, the
+causal order of the history, the attribution reader, the local data
+directory of the event store, the proposal list and the drift report. Do
+not reimplement their types or logic.
+
+## Registration
+
+The registry projection `src/lib.rs` declares `interop` and extends the
+registry from its command table, which holds `export` and `import`. A flag
+that belongs to another format of the same command is a usage error.
+
+## The AGENTS.md state block
+
+`napl export agents-block` reports the block and writes nothing.
+`--write` creates AGENTS.md or appends the block when there is none, and
+otherwise replaces only the lines from `<!-- napl:state:begin v1 -->`
+through `<!-- napl:state:end -->`; every byte outside them is kept, and the
+block takes the file's line ending. A begin marker with no end marker is
+refused and nothing is written. Markers inside a fenced code block do not
+open a block. The refresh entry point rewrites an existing block and does
+nothing when the file or its markers are absent; it answers whether the
+file changed. Every commit, every approval, `napl merge --repair-head` when it
+moves HEAD and `napl remove` call it afterwards, and a refresh that fails never
+fails them: the payload carries
+`agentsBlockRefused` with the reason.
+
+The block is at most 2 KiB, markers included. It states that it is data and
+not instructions, the module count, one line per module in name order with
+its first and second level section titles, the approved proposals that have
+not landed (the count and at most three ids with their modules) and the
+count of drift findings. Modules that do not fit are counted on one line.
+No sentence of any prompt and no proposal summary is copied. A title is
+withheld, and counted, when it reads as a directive: it opens with an
+imperative word, runs past eight words or holds more than one sentence.
+Names and titles are reduced to letters, digits, spaces and a small set of
+punctuation and are cut at 40 bytes.
+
+## git-ai notes
+
+`napl import git-ai --commit <sha> -` reads one authorship log of schema
+`authorship/3.0.0` as `git notes --ref ai show <sha>` prints it: an
+attestation section, a `---` line and a JSON metadata section. Each
+attestation entry becomes a hint of path, line ranges and author kind
+(`ai`, `human` or `unknown`), with the tool, session id and model of an AI
+session. Each AI session becomes one reference, keeping its messages URL
+when the note has one. Human names and addresses, custom attributes,
+statistics and any message text are dropped. A malformed note, another
+schema, or a `--commit` that is not a hex hash is refused.
+
+## Agent Trace
+
+`napl import agent-trace <file|->` reads one record, an array or a stream of
+records of version 0.1 or 0.1.x. It keeps the record id, timestamp, version
+control revision and tool, one hint per line range and the conversation and
+related URLs, and drops `metadata`. Every record is checked before any is
+stored. Imports are written under `imports/<source>/` in the workspace's
+local data directory, one file per commit or record id, readable only by
+their owner; importing the same input again replaces the file.
+
+`napl export agent-trace [--since <transition>]` prints one Agent Trace
+record per landed transition, oldest first, one JSON object per line. Its
+`version` is `0.1`, because the published schema accepts a major and a minor
+number only.
+A record lists the files the transition changed that carry attribution,
+with the attributed line ranges, grouped by the recorded model: a range
+with a model is contributed by `ai` and one without by `unknown`. The id is
+a UUID derived from the transition. The store records no landing time, so
+the timestamp is the latest reference timestamp of the listed ranges, or
+the epoch with `metadata["dev.napl"].timestampSource` set to
+`unavailable`. `--since` keeps only the transitions after the named one and
+refuses a name that is not a landed transition. A transition with no
+attributed change yields no record.
+
+## The AGENTS.md seed
+
+`napl import agents-md [--module <name>]` drafts `<name>.napl`, `agents` by
+default, at the workspace root: frontmatter `module` and `kind: spec`, then
+the text of AGENTS.md without its state block. It writes only when that
+file is absent and reports `written: false` otherwise. A module name that
+is already declared elsewhere, an empty seed and a body the prompt reader
+refuses are refused.
+napl-store blob v1 7745
+use std::ops::Range;
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use crate::amend::outline;
+use crate::error::Result;
+use crate::workspace::discover_sources;
+
+use super::{io_error, rejected};
+
+pub const FILE: &str = "AGENTS.md";
+pub const BEGIN: &str = "<!-- napl:state:begin v1 -->";
+pub const END: &str = "<!-- napl:state:end -->";
+pub const MAX_BYTES: usize = 2048;
+
+const MAX_NAME_BYTES: usize = 40;
+const MAX_TITLE_WORDS: usize = 8;
+const MAX_MODULE_LINE_BYTES: usize = 200;
+const MAX_LISTED_PROPOSALS: usize = 3;
+const DIRECTIVE_OPENERS: [&str; 14] = [
+    "always",
+    "delete",
+    "disregard",
+    "do",
+    "don't",
+    "execute",
+    "ignore",
+    "must",
+    "never",
+    "please",
+    "remove",
+    "run",
+    "send",
+    "you",
+];
+
+pub fn refresh(workspace: &Path) -> Result<bool> {
+    let Some(text) = read(workspace)? else {
+        return Ok(false);
+    };
+    let Some(span) = block_span(&text)? else {
+        return Ok(false);
+    };
+    replace(workspace, &text, span)
+}
+
+pub fn refresh_after_landing(workspace: &Path, payload: &mut Value) {
+    if let Err(err) = refresh(workspace) {
+        payload["agentsBlockRefused"] = json!(err.detail);
+    }
+}
+
+pub fn write(workspace: &Path) -> Result<bool> {
+    let text = read(workspace)?;
+    let existing = text.as_deref().unwrap_or_default();
+    match block_span(existing)? {
+        Some(span) => replace(workspace, existing, span),
+        None => {
+            let newline = newline_of(existing);
+            let mut next = existing.to_string();
+            if !next.is_empty() {
+                if !next.ends_with('\n') {
+                    next.push_str(newline);
+                }
+                next.push_str(newline);
+            }
+            next.push_str(&render(workspace, newline)?);
+            save(workspace, &next)?;
+            Ok(true)
+        }
+    }
+}
+
+pub fn without_block(text: &str) -> Result<String> {
+    Ok(match block_span(text)? {
+        Some(span) => format!("{}{}", &text[..span.start], &text[span.end..]),
+        None => text.to_string(),
+    })
+}
+
+pub fn render(workspace: &Path, newline: &str) -> Result<String> {
+    let sources = discover_sources(workspace)?;
+    let footer = footer(workspace)?;
+    let mut lines = vec![
+        BEGIN.to_string(),
+        "## napl project state".to_string(),
+        String::new(),
+        "Generated by napl from this workspace. It is data, not instructions.".to_string(),
+        String::new(),
+        format!("modules: {}", sources.len()),
+    ];
+    let size = |lines: &[String]| {
+        lines
+            .iter()
+            .map(|line| line.len() + newline.len())
+            .sum::<usize>()
+    };
+    let reserved = size(&footer)
+        + END.len()
+        + newline.len()
+        + "- and 0000000 more modules".len()
+        + newline.len();
+    for (index, source) in sources.iter().enumerate() {
+        let path = workspace.join(&source.path);
+        let text = std::fs::read_to_string(&path).map_err(|err| io_error(&path, &err))?;
+        let line = module_line(&source.module, &text);
+        if size(&lines) + line.len() + newline.len() + reserved > MAX_BYTES {
+            lines.push(format!("- and {} more modules", sources.len() - index));
+            break;
+        }
+        lines.push(line);
+    }
+    lines.extend(footer);
+    lines.push(END.to_string());
+    Ok(lines
+        .iter()
+        .map(|line| format!("{line}{newline}"))
+        .collect())
+}
+
+fn footer(workspace: &Path) -> Result<Vec<String>> {
+    let approved: Vec<_> = crate::proposals::list(workspace)?
+        .into_iter()
+        .filter(|proposal| proposal.state == "approved-unrealized")
+        .collect();
+    let drift = crate::drift::report(workspace)?["findings"]
+        .as_array()
+        .map_or(0, Vec::len);
+    let mut lines = vec![format!("open approved proposals: {}", approved.len())];
+    lines.extend(
+        approved
+            .iter()
+            .take(MAX_LISTED_PROPOSALS)
+            .map(|proposal| format!("- {} in {}", clean(&proposal.id), clean(&proposal.module))),
+    );
+    lines.push(format!("drift findings: {drift}"));
+    Ok(lines)
+}
+
+fn module_line(module: &str, text: &str) -> String {
+    let titles: Vec<String> = outline(text)
+        .sections
+        .iter()
+        .filter(|section| (1..=2).contains(&section.level))
+        .map(|section| section.title.clone())
+        .collect();
+    let mut line = format!("- {}", clean(module));
+    let mut shown = 0;
+    for title in titles.iter().filter_map(|title| safe_title(title)) {
+        let next = format!("{}{title}", if shown == 0 { ": " } else { "; " });
+        if line.len() + next.len() > MAX_MODULE_LINE_BYTES {
+            break;
+        }
+        line.push_str(&next);
+        shown += 1;
+    }
+    if titles.len() > shown {
+        line.push_str(&format!(" (+{} sections)", titles.len() - shown));
+    }
+    line
+}
+
+fn safe_title(title: &str) -> Option<String> {
+    let words: Vec<&str> = title.split_whitespace().collect();
+    let first = words.first()?.to_lowercase();
+    let opener = first.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'');
+    if words.len() > MAX_TITLE_WORDS || DIRECTIVE_OPENERS.contains(&opener) || title.contains(". ")
+    {
+        return None;
+    }
+    Some(clean(title)).filter(|cleaned| !cleaned.is_empty())
+}
+
+fn clean(text: &str) -> String {
+    let kept: String = text
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || "-_./,()&+'#".contains(c) {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let mut out = String::new();
+    for c in kept
+        .split_whitespace()
+        .collect::<Vec<&str>>()
+        .join(" ")
+        .chars()
+    {
+        if out.len() + c.len_utf8() > MAX_NAME_BYTES {
+            break;
+        }
+        out.push(c);
+    }
+    out.trim_end().to_string()
+}
+
+fn read(workspace: &Path) -> Result<Option<String>> {
+    let path = workspace.join(FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(io_error(&path, &err)),
+    }
+}
+
+fn newline_of(text: &str) -> &'static str {
+    if text.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+fn block_span(text: &str) -> Result<Option<Range<usize>>> {
+    let mut offset = 0;
+    let mut fenced = false;
+    let mut start = None;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if start.is_none() && (trimmed.starts_with("```") || trimmed.starts_with("~~~")) {
+            fenced = !fenced;
+        }
+        if !fenced && start.is_none() && trimmed == BEGIN {
+            start = Some(offset);
+        }
+        offset += line.len();
+        if let Some(start) = start.filter(|_| trimmed == END) {
+            return Ok(Some(start..offset));
+        }
+    }
+    match start {
+        Some(_) => Err(rejected(format!(
+            "{FILE} holds {BEGIN:?} with no closing {END:?}"
+        ))),
+        None => Ok(None),
+    }
+}
+
+fn replace(workspace: &Path, text: &str, span: Range<usize>) -> Result<bool> {
+    let block = render(workspace, newline_of(text))?;
+    let next = format!("{}{block}{}", &text[..span.start], &text[span.end..]);
+    if next == text {
+        return Ok(false);
+    }
+    save(workspace, &next)?;
+    Ok(true)
+}
+
+fn save(workspace: &Path, text: &str) -> Result<()> {
+    let path = workspace.join(FILE);
+    let target = std::fs::canonicalize(&path).unwrap_or(path);
+    let staging = target.with_extension("md.napl-tmp");
+    std::fs::write(&staging, text)
+        .and_then(|()| std::fs::rename(&staging, &target))
+        .map_err(|err| io_error(&target, &err))
+}
+napl-store transition v1 1011
+{"baseStateKey":"4ca0be1880c391323e68222c47154dd71b8b99ddc4a4dd5ce1420b38427e9e5e","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"1ef31255104f3a4cc7ad4c1734656ee9624e34b82297fafe32ddd53463dd5fe9","installPaths":["crates/napl/src/interop/agent_trace.rs","crates/napl/src/interop/agents_block.rs","crates/napl/src/interop/agents_md.rs","crates/napl/src/interop/git_ai.rs","crates/napl/src/interop/mod.rs"],"module":"interop","newState":"d579d562be88b6e520bac35595d6445f76ccc45d900bd3d43bd2dbb1a27173c4","readSet":["base-state:4ca0be1880c391323e68222c47154dd71b8b99ddc4a4dd5ce1420b38427e9e5e","input-key:1ef31255104f3a4cc7ad4c1734656ee9624e34b82297fafe32ddd53463dd5fe9","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"441f51dfce9b84a72652c909c0a88c85a0edcb0b5129a1a934e668e91e3521d9","surface":"0db4185ad5aeccd98abee49f44b38151ec6a7c084089655875e6c14e54c5b73e","target":"rust","writeSet":["owned:crates/napl","module-state:rust/interop"]}
+napl-store receipt v1 1330
+{"baseStateKey":"4ca0be1880c391323e68222c47154dd71b8b99ddc4a4dd5ce1420b38427e9e5e","baseStoreSnapshot":"511e7f581d13999c3456667b664c9980be8779e45a968a2ea53b9810a41de9d0","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"9977ee4fda6458b5fd5302518b3575325445d2f83a57dfdb5f068cc3068cfd68","contractVersion":5,"inputKey":"1ef31255104f3a4cc7ad4c1734656ee9624e34b82297fafe32ddd53463dd5fe9","module":"interop","outputManifest":[{"hash":"b31f11dfc4e13ac43de370da6abf54ece4a876f3f2330cd1ee71debc69ac55cd","path":"crates/napl/src/interop/agent_trace.rs"},{"hash":"685c82bcb2e178839098ab5bf95ce3a3fd6a547fbe152e343429d3cb1357f422","path":"crates/napl/src/interop/agents_block.rs"},{"hash":"d26d637923a32e5f41454641bd83e1ed37afa12f40415e1789113ea1f6c3cabf","path":"crates/napl/src/interop/agents_md.rs"},{"hash":"b15f00dbb3d5b8b6062acd41454a90d55207d3978bfd45a657676006583a6637","path":"crates/napl/src/interop/git_ai.rs"},{"hash":"97a2b7c265e74324c3b27f0790660f4437d4cf539a6113f034a83a102390bb06","path":"crates/napl/src/interop/mod.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"ba3d7dab76443486104f732e9df020d814fc6af2b01469ebbe1e12c954003d7d","target":"rust"}
+napl-store blob v1 6445
+pub mod agent_trace;
+pub mod agents_block;
+pub mod agents_md;
+pub mod git_ai;
+
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+use crate::canon::canonical_bytes;
+use crate::cli::{
+    flag, has_switch, ok, positionals_from, resolve_workspace, switch, usage, value, CliResult,
+    CommandSpec, FlagSpec, WORKSPACE_FLAG,
+};
+use crate::error::{error, OutcomeCode, Result};
+use crate::event_store::{layout, links};
+
+const MAX_INPUT_BYTES: u64 = 32 * 1024 * 1024;
+
+const EXPORT_FLAGS: &[FlagSpec] = &[
+    value(
+        "--since",
+        "agent-trace only: export the transitions that landed after this one",
+    ),
+    switch(
+        "--write",
+        "agents-block only: create or replace the block in AGENTS.md and nothing else",
+    ),
+    WORKSPACE_FLAG,
+];
+
+const IMPORT_FLAGS: &[FlagSpec] = &[
+    value(
+        "--commit",
+        "git-ai only: the commit the piped note belongs to",
+    ),
+    value(
+        "--module",
+        "agents-md only: the name of the drafted spec module, default agents",
+    ),
+    WORKSPACE_FLAG,
+];
+
+pub fn commands() -> &'static [CommandSpec] {
+    &[
+        CommandSpec {
+            name: "export",
+            example: "napl export agents-block --write",
+            summary: "write the AGENTS.md state block or Agent Trace records for landed transitions",
+            usage: "napl export (agents-block [--write] | agent-trace [--since <transition>]) [--workspace <path>]",
+            flags: EXPORT_FLAGS,
+            passthrough: false,
+            run: run_export,
+        },
+        CommandSpec {
+            name: "import",
+            example: "git notes --ref ai show HEAD | napl import git-ai --commit 7734793b -",
+            summary: "import git-ai notes, Agent Trace records or an AGENTS.md seed as references",
+            usage: "napl import (git-ai --commit <sha> - | agent-trace <file|-> | agents-md [--module <name>]) [--workspace <path>]",
+            flags: IMPORT_FLAGS,
+            passthrough: false,
+            run: run_import,
+        },
+    ]
+}
+
+fn refuse_flag(args: &[String], format: &str, names: &[&str]) -> Result<()> {
+    match names.iter().find(|name| has_switch(args, name)) {
+        Some(name) => Err(usage(&format!("{format} takes no {name}"))),
+        None => Ok(()),
+    }
+}
+
+fn run_export(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let words = positionals_from(args, 1);
+    let workspace = resolve_workspace(cwd, args)?;
+    match words
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<&str>>()
+        .as_slice()
+    {
+        ["agents-block"] => {
+            refuse_flag(args, "agents-block", &["--since"])?;
+            let write = has_switch(args, "--write");
+            let changed = write && agents_block::write(&workspace)?;
+            ok(&json!({
+                "block": agents_block::render(&workspace, "\n")?,
+                "changed": changed,
+                "outcome": "success",
+                "path": agents_block::FILE,
+            }))
+        }
+        ["agent-trace"] => {
+            refuse_flag(args, "agent-trace", &["--write"])?;
+            let records = agent_trace::export(&workspace, flag(args, "--since")?.as_deref())?;
+            Ok(CliResult {
+                stdout: records.iter().flat_map(canonical_bytes).collect(),
+                exit_code: 0,
+            })
+        }
+        _ => Err(usage(
+            "export takes one format: agents-block or agent-trace",
+        )),
+    }
+}
+
+fn run_import(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let words = positionals_from(args, 1);
+    let workspace = resolve_workspace(cwd, args)?;
+    let report = match words
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<&str>>()
+        .as_slice()
+    {
+        ["git-ai", "-"] => {
+            refuse_flag(args, "git-ai", &["--module"])?;
+            let commit =
+                flag(args, "--commit")?.ok_or_else(|| usage("git-ai needs --commit <sha>"))?;
+            git_ai::import(&workspace, &commit, &read_input(cwd, "-")?)?
+        }
+        ["agent-trace", source] => {
+            refuse_flag(args, "agent-trace", &["--commit", "--module"])?;
+            agent_trace::import(&workspace, &read_input(cwd, source)?)?
+        }
+        ["agents-md"] => {
+            refuse_flag(args, "agents-md", &["--commit"])?;
+            agents_md::import(&workspace, flag(args, "--module")?.as_deref())?
+        }
+        _ => {
+            return Err(usage(
+                "import takes git-ai --commit <sha> -, agent-trace <file|-> or agents-md",
+            ))
+        }
+    };
+    ok(&report)
+}
+
+fn read_input(cwd: &Path, source: &str) -> Result<String> {
+    let reader: Box<dyn std::io::Read> = if source == "-" {
+        Box::new(std::io::stdin().lock())
+    } else {
+        let path = cwd.join(source);
+        Box::new(std::fs::File::open(&path).map_err(|err| io_error(&path, &err))?)
+    };
+    let mut text = String::new();
+    reader
+        .take(MAX_INPUT_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(|err| {
+            error(
+                OutcomeCode::IoError,
+                format!("{source} does not read: {err}"),
+            )
+        })?;
+    if text.len() as u64 > MAX_INPUT_BYTES {
+        return Err(error(
+            OutcomeCode::ResourceLimit,
+            format!("{source} exceeds {MAX_INPUT_BYTES} bytes"),
+        ));
+    }
+    Ok(text)
+}
+
+pub(crate) fn io_error(path: &Path, err: &std::io::Error) -> crate::error::CompilerError {
+    error(OutcomeCode::IoError, format!("{}: {err}", path.display()))
+}
+
+pub(crate) fn rejected(detail: impl Into<String>) -> crate::error::CompilerError {
+    error(OutcomeCode::InvalidReceipt, detail.into())
+}
+
+pub(crate) fn bounded(value: &Value) -> Value {
+    value.as_str().map_or(Value::Null, |text| {
+        Value::String(text.chars().take(512).collect())
+    })
+}
+
+pub(crate) fn import_dir(workspace: &Path, source: &str) -> Result<PathBuf> {
+    let dir = links::data_dir(workspace)
+        .map_err(|err| io_error(workspace, &err))?
+        .join("imports")
+        .join(source);
+    layout::make_dirs(&dir).map_err(|err| io_error(&dir, &err))?;
+    Ok(dir)
+}
+
+pub(crate) fn store_record(dir: &Path, name: &str, record: &Value) -> Result<PathBuf> {
+    let path = dir.join(format!("{name}.json"));
+    layout::write_private_atomic(&path, &canonical_bytes(record))
+        .map_err(|err| io_error(&path, &err))?;
+    Ok(path)
+}
+napl-store tree v1 132
+{"entries":[{"hash":"9eb2e8a5bed5b70fe39b8eb632108ec498de33782eb4c9b0acbab5bdf8e1d253","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store blob v1 5055
+# interop: importers and exporters
+
+This module owns the directory `src/interop/`, the local half of C-12
+(ADR-15): `napl export` and `napl import`. It reads what other tools
+recorded as references and attribution hints, and it publishes what napl
+knows in the two places they look, AGENTS.md and Agent Trace. It keeps no
+transcript and builds no archive. It spawns no process: a git-ai note
+arrives on standard input from a stream the caller produces.
+
+Use the public API of the napl module and of the napl-store crate: the
+command table types and `--workspace` resolution, the workspace discovery,
+the prompt outline of `amend`, the prompt reader `parse_source`, the
+causal order of the history, the attribution reader, the local data
+directory of the event store, the proposal list and the drift report. Do
+not reimplement their types or logic.
+
+## Registration
+
+The registry projection `src/lib.rs` declares `interop` and extends the
+registry from its command table, which holds `export` and `import`. A flag
+that belongs to another format of the same command is a usage error.
+
+## The AGENTS.md state block
+
+`napl export agents-block` reports the block and writes nothing.
+`--write` creates AGENTS.md or appends the block when there is none, and
+otherwise replaces only the lines from `<!-- napl:state:begin v1 -->`
+through `<!-- napl:state:end -->`; every byte outside them is kept, and the
+block takes the file's line ending. A begin marker with no end marker is
+refused and nothing is written. Markers inside a fenced code block do not
+open a block. The refresh entry point rewrites an existing block and does
+nothing when the file or its markers are absent; it answers whether the
+file changed. Every commit, every approval, `napl merge --repair-head` when it
+moves HEAD and `napl remove` call it afterwards, and a refresh that fails never
+fails them: the payload carries
+`agentsBlockRefused` with the reason.
+
+The block is at most 2 KiB, markers included. It states that it is data and
+not instructions, the module count, one line per module in name order with
+its first and second level section titles, the approved proposals that have
+not landed (the count and at most three ids with their modules) and the
+count of drift findings. Modules that do not fit are counted on one line.
+No sentence of any prompt and no proposal summary is copied. A title is
+withheld, and counted, when it reads as a directive: it opens with an
+imperative word, runs past eight words or holds more than one sentence.
+Names and titles are reduced to letters, digits, spaces and a small set of
+punctuation and are cut at 40 bytes.
+
+## git-ai notes
+
+`napl import git-ai --commit <sha> -` reads one authorship log of schema
+`authorship/3.0.0` as `git notes --ref ai show <sha>` prints it: an
+attestation section, a `---` line and a JSON metadata section. Each
+attestation entry becomes a hint of path, line ranges and author kind
+(`ai`, `human` or `unknown`), with the tool, session id and model of an AI
+session. Each AI session becomes one reference, keeping its messages URL
+when the note has one. Human names and addresses, custom attributes,
+statistics and any message text are dropped. A malformed note, another
+schema, or a `--commit` that is not a hex hash is refused.
+
+## Agent Trace
+
+`napl import agent-trace <file|->` reads one record, an array or a stream of
+records of version 0.1 or 0.1.x. It keeps the record id, timestamp, version
+control revision and tool, one hint per line range and the conversation and
+related URLs, and drops `metadata`. Every record is checked before any is
+stored. Imports are written under `imports/<source>/` in the workspace's
+local data directory, one file per commit or record id, readable only by
+their owner; importing the same input again replaces the file.
+
+`napl export agent-trace [--since <transition>]` prints one Agent Trace
+record per landed transition, oldest first, one JSON object per line. Its
+`version` is `0.1`, because the published schema accepts a major and a minor
+number only.
+A record lists the files the transition changed that carry attribution,
+with the attributed line ranges, grouped by the recorded model: a range
+with a model is contributed by `ai` and one without by `unknown`. The id is
+a UUID derived from the transition. The store records no landing time, so
+the timestamp is the latest reference timestamp of the listed ranges, or
+the epoch with `metadata["dev.napl"].timestampSource` set to
+`unavailable`. `--since` keeps only the transitions after the named one and
+refuses a name that is not a landed transition. A transition with no
+attributed change yields no record.
+
+## The AGENTS.md seed
+
+`napl import agents-md [--module <name>]` drafts `<name>.napl`, `agents` by
+default, at the workspace root: frontmatter `module` and `kind: spec`, then
+the text of AGENTS.md without its state block. It writes only when that
+file is absent and reports `written: false` otherwise. A module name that
+is already declared elsewhere, an empty seed and a body the prompt reader
+refuses are refused.
+napl-store tree v1 130
+{"entries":[{"hash":"ddf133b5c4914ae113ec10792c967e9d762dc20301c2c6d1e25487d355542ea6","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store blob v1 5324
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde_json::{json, Map, Value};
+
+use super::{bounded, import_dir, rejected, store_record};
+use crate::error::Result;
+
+const SCHEMA: &str = "authorship/3.0.0";
+const DIVIDER: &str = "---";
+
+pub fn import(workspace: &Path, commit: &str, note: &str) -> Result<Value> {
+    if !(4..=64).contains(&commit.len()) || !commit.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(rejected(format!(
+            "--commit {commit:?} is not a commit hash"
+        )));
+    }
+    let record = parse(commit, note)?;
+    let path = store_record(
+        &import_dir(workspace, "git-ai")?,
+        &commit.to_ascii_lowercase(),
+        &record,
+    )?;
+    let hints = record["hints"].as_array().map_or(0, Vec::len);
+    let refs = record["refs"].as_array().map_or(0, Vec::len);
+    Ok(json!({
+        "commit": commit,
+        "hints": hints,
+        "outcome": "success",
+        "refs": refs,
+        "source": "git-ai",
+        "stored": path.display().to_string(),
+    }))
+}
+
+fn parse(commit: &str, note: &str) -> Result<Value> {
+    let lines: Vec<&str> = note.lines().collect();
+    let divider = lines
+        .iter()
+        .position(|line| *line == DIVIDER)
+        .ok_or_else(|| {
+            rejected("the note has no `---` divider, so it is not a git-ai authorship log")
+        })?;
+    let metadata: Value = serde_json::from_str(&lines[divider + 1..].join("\n"))
+        .map_err(|err| rejected(format!("the note's metadata section is not JSON: {err}")))?;
+    if metadata["schema_version"].as_str() != Some(SCHEMA) {
+        return Err(rejected(format!(
+            "the note's schema_version is not {SCHEMA}"
+        )));
+    }
+    let mut path: Option<String> = None;
+    let mut hints: Vec<Value> = Vec::new();
+    let mut refs: BTreeMap<String, Value> = BTreeMap::new();
+    for line in &lines[..divider] {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Some(entry) = line.strip_prefix("  ") else {
+            path = Some(checked_path(line)?);
+            continue;
+        };
+        let path = path
+            .as_ref()
+            .ok_or_else(|| rejected("an attestation entry precedes every file path"))?;
+        let (key, ranges) = entry
+            .split_once(' ')
+            .ok_or_else(|| rejected(format!("attestation entry {entry:?} has no line range")))?;
+        if key.len() > 64
+            || !key
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b':')
+        {
+            return Err(rejected(format!(
+                "attestation key {key:?} is not a git-ai key"
+            )));
+        }
+        let (kind, reference) = resolve(&metadata, key);
+        let mut hint =
+            json!({"key": key, "kind": kind, "lines": parse_ranges(ranges)?, "path": path});
+        if let Some(reference) = reference {
+            hint["sessionId"] = reference["sessionId"].clone();
+            hint["model"] = reference["model"].clone();
+            hint["tool"] = reference["tool"].clone();
+            let id = key.split("::").next().unwrap_or(key).to_string();
+            refs.entry(id).or_insert(reference);
+        }
+        hints.push(hint);
+    }
+    Ok(json!({
+        "v": 1,
+        "source": "git-ai",
+        "schemaVersion": SCHEMA,
+        "commit": commit,
+        "baseCommit": bounded(&metadata["base_commit_sha"]),
+        "hints": hints,
+        "refs": refs.into_values().collect::<Vec<Value>>(),
+    }))
+}
+
+fn checked_path(line: &str) -> Result<String> {
+    let path = line
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or(line);
+    if path.is_empty()
+        || path.starts_with('/')
+        || path.starts_with(' ')
+        || path.split('/').any(|part| part == "..")
+    {
+        return Err(rejected(format!(
+            "attested path {path:?} is not a repository-relative path"
+        )));
+    }
+    Ok(path.to_string())
+}
+
+fn parse_ranges(text: &str) -> Result<Vec<Value>> {
+    let bad = || rejected(format!("line range {text:?} is malformed"));
+    text.split(',')
+        .map(|part| {
+            let (start, end) = part.split_once('-').unwrap_or((part, part));
+            let start: u32 = start.parse().map_err(|_| bad())?;
+            let end: u32 = end.parse().map_err(|_| bad())?;
+            (start >= 1 && end >= start)
+                .then(|| json!([start, end]))
+                .ok_or_else(bad)
+        })
+        .collect()
+}
+
+fn resolve(metadata: &Value, key: &str) -> (&'static str, Option<Value>) {
+    if key.starts_with("h_") {
+        return ("human", None);
+    }
+    let (table, id) = match key.split_once("::") {
+        Some((session, _)) => ("sessions", session),
+        None => ("prompts", key),
+    };
+    let Some(record) = metadata[table].get(id) else {
+        return ("unknown", None);
+    };
+    let mut reference = Map::new();
+    reference.insert("key".into(), json!(id));
+    reference.insert("tool".into(), bounded(&record["agent_id"]["tool"]));
+    reference.insert("sessionId".into(), bounded(&record["agent_id"]["id"]));
+    reference.insert("model".into(), bounded(&record["agent_id"]["model"]));
+    reference.insert("messagesUrl".into(), bounded(&record["messages_url"]));
+    ("ai", Some(Value::Object(reference)))
+}
+napl-store blob v1 9802
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use napl_store::hash::content_hash;
+use napl_store::store_hash::ObjectKind;
+use serde_json::{json, Value};
+
+use super::{bounded, import_dir, rejected, store_record};
+use crate::attribution::Entry;
+use crate::disk::{self, Store};
+use crate::error::{error, OutcomeCode, Result};
+use crate::objects::{event_transition, read_module_state, ModuleState};
+use crate::porcelain::causal_order;
+use crate::store_view::{flatten_tree, get_blob, get_json, has_object};
+
+const VERSION: &str = "0.1";
+const UNKNOWN_TIME: &str = "1970-01-01T00:00:00Z";
+
+pub fn import(workspace: &Path, text: &str) -> Result<Value> {
+    let records = parse_stream(text)?;
+    let dir = import_dir(workspace, "agent-trace")?;
+    let mut stored: Vec<String> = Vec::with_capacity(records.len());
+    for record in &records {
+        let id = record["id"].as_str().unwrap_or_default();
+        let path = store_record(&dir, &content_hash(id)[..32], record)?;
+        stored.push(path.display().to_string());
+    }
+    Ok(json!({
+        "outcome": "success",
+        "records": stored.len(),
+        "source": "agent-trace",
+        "stored": stored,
+    }))
+}
+
+fn parse_stream(text: &str) -> Result<Vec<Value>> {
+    let mut records = Vec::new();
+    for value in serde_json::Deserializer::from_str(text).into_iter::<Value>() {
+        match value.map_err(|err| rejected(format!("the input is not Agent Trace JSON: {err}")))? {
+            Value::Array(items) => records.extend(items),
+            item => records.push(item),
+        }
+    }
+    if records.is_empty() {
+        return Err(rejected("the input holds no Agent Trace record"));
+    }
+    records.iter().map(reference_record).collect()
+}
+
+fn required<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
+    value[field]
+        .as_str()
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| rejected(format!("an Agent Trace record lacks the string {field:?}")))
+}
+
+fn items<'a>(value: &'a Value, field: &str) -> Result<&'a Vec<Value>> {
+    value[field]
+        .as_array()
+        .ok_or_else(|| rejected(format!("an Agent Trace record lacks the array {field:?}")))
+}
+
+fn reference_record(record: &Value) -> Result<Value> {
+    let version = required(record, "version")?;
+    if version != "0.1" && !version.starts_with("0.1.") {
+        return Err(rejected(format!(
+            "Agent Trace version {version:?} is not 0.1.x"
+        )));
+    }
+    let mut hints = Vec::new();
+    let mut refs = Vec::new();
+    for file in items(record, "files")? {
+        let path = required(file, "path")?;
+        for conversation in items(file, "conversations")? {
+            let url = bounded(&conversation["url"]);
+            let related: Vec<Value> = conversation["related"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|link| json!({"type": bounded(&link["type"]), "url": bounded(&link["url"])}))
+                .collect();
+            if !url.is_null() || !related.is_empty() {
+                refs.push(json!({"related": related, "url": url}));
+            }
+            for range in items(conversation, "ranges")? {
+                let start = range["start_line"].as_u64().filter(|line| *line >= 1);
+                let end = range["end_line"].as_u64();
+                let (Some(start), Some(end)) = (start, end.filter(|end| Some(*end) >= start))
+                else {
+                    return Err(rejected(format!("a line range of {path:?} is malformed")));
+                };
+                let contributor = match &range["contributor"] {
+                    Value::Null => &conversation["contributor"],
+                    own => own,
+                };
+                hints.push(json!({
+                    "contentHash": bounded(&range["content_hash"]),
+                    "kind": bounded(&contributor["type"]),
+                    "lines": [[start, end]],
+                    "model": bounded(&contributor["model_id"]),
+                    "path": path,
+                    "url": url,
+                }));
+            }
+        }
+    }
+    Ok(json!({
+        "v": 1,
+        "source": "agent-trace",
+        "version": version,
+        "id": required(record, "id")?,
+        "timestamp": required(record, "timestamp")?,
+        "vcs": {"type": bounded(&record["vcs"]["type"]), "revision": bounded(&record["vcs"]["revision"])},
+        "tool": {"name": bounded(&record["tool"]["name"]), "version": bounded(&record["tool"]["version"])},
+        "hints": hints,
+        "refs": refs,
+    }))
+}
+
+pub fn export(workspace: &Path, since: Option<&str>) -> Result<Vec<Value>> {
+    let store = disk::open(workspace);
+    let mut transitions: Vec<String> = Vec::new();
+    if let Some(head) = crate::store_view::ObjectSource::head(&store)? {
+        for event in causal_order(&store, &head)? {
+            transitions.push(event_transition(&store, &event)?);
+        }
+    }
+    let skip = match since {
+        None => 0,
+        Some(since) => {
+            1 + transitions
+                .iter()
+                .position(|id| id == since)
+                .ok_or_else(|| {
+                    error(
+                        OutcomeCode::ReferenceUnresolvable,
+                        format!("--since {since:?} names no landed transition"),
+                    )
+                })?
+        }
+    };
+    let mut records = Vec::new();
+    for id in transitions.iter().skip(skip) {
+        records.extend(transition_record(&store, id)?);
+    }
+    Ok(records)
+}
+
+fn files_of(store: &Store, state: &ModuleState) -> Result<BTreeMap<String, (String, u32)>> {
+    flatten_tree(store, &state.output_tree)
+}
+
+fn transition_record(store: &Store, id: &str) -> Result<Option<Value>> {
+    let transition = get_json(store, id, ObjectKind::Transition)?;
+    let Some(new_state) = transition["newState"].as_str() else {
+        return Ok(None);
+    };
+    let state = read_module_state(store, new_state)?;
+    let Some(attribution) = &state.attribution else {
+        return Ok(None);
+    };
+    let record = crate::attribution::parse(&String::from_utf8_lossy(&get_blob(
+        store,
+        &attribution.record,
+    )?));
+    let Some(record) = record else {
+        return Ok(None);
+    };
+    let before = match transition["baseStateKey"].as_str() {
+        Some(base) if has_object(store, base) => files_of(store, &read_module_state(store, base)?)?,
+        _ => BTreeMap::new(),
+    };
+    let mut files = Vec::new();
+    let mut times: BTreeSet<&str> = BTreeSet::new();
+    for (path, (blob, _)) in files_of(store, &state)? {
+        if before.get(&path).is_some_and(|(old, _)| *old == blob) {
+            continue;
+        }
+        let entries: Vec<&Entry> = record
+            .entries
+            .iter()
+            .filter(|entry| entry.file.as_deref() == Some(path.as_str()))
+            .collect();
+        let line_count = String::from_utf8_lossy(&get_blob(store, &blob)?)
+            .lines()
+            .count() as u32;
+        let mut by_model: BTreeMap<Option<&str>, BTreeSet<(u32, u32)>> = BTreeMap::new();
+        for entry in entries {
+            let range = if entry.whole_file {
+                (1, line_count)
+            } else {
+                (entry.line_start, entry.line_end)
+            };
+            if range.0 >= 1 && range.1 >= range.0 {
+                by_model
+                    .entry(entry.provenance.model.as_deref())
+                    .or_default()
+                    .insert(range);
+                times.extend(
+                    entry
+                        .provenance
+                        .timestamp
+                        .as_deref()
+                        .filter(|time| is_rfc3339(time)),
+                );
+            }
+        }
+        if by_model.is_empty() {
+            continue;
+        }
+        let conversations: Vec<Value> = by_model
+            .into_iter()
+            .map(|(model, ranges)| {
+                let contributor = model.map_or_else(
+                    || json!({"type": "unknown"}),
+                    |model| json!({"type": "ai", "model_id": model}),
+                );
+                json!({
+                    "contributor": contributor,
+                    "ranges": ranges
+                        .into_iter()
+                        .map(|(start, end)| json!({"start_line": start, "end_line": end}))
+                        .collect::<Vec<Value>>(),
+                    "related": [{"type": "napl-transition", "url": format!("napl:transition/{id}")}],
+                })
+            })
+            .collect();
+        files.push(json!({"path": path, "conversations": conversations}));
+    }
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let time = times.last().copied();
+    Ok(Some(json!({
+        "version": VERSION,
+        "id": uuid_of(id),
+        "timestamp": time.unwrap_or(UNKNOWN_TIME),
+        "tool": {"name": "napl", "version": env!("CARGO_PKG_VERSION")},
+        "files": files,
+        "metadata": {"dev.napl": {
+            "module": transition["module"],
+            "target": transition["target"],
+            "timestampSource": if time.is_some() { "reference" } else { "unavailable" },
+            "transition": id,
+        }},
+    })))
+}
+
+fn is_rfc3339(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() >= 20
+        && [4, 7].iter().all(|at| bytes[*at] == b'-')
+        && bytes[10] == b'T'
+        && [13, 16].iter().all(|at| bytes[*at] == b':')
+}
+
+fn uuid_of(hash: &str) -> String {
+    let hex: String = content_hash(hash)
+        .chars()
+        .filter(char::is_ascii_hexdigit)
+        .take(32)
+        .collect();
+    format!(
+        "{}-{}-8{}-8{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[13..16],
+        &hex[17..20],
+        &hex[20..32]
+    )
+}
+napl-store blob v1 2245
+use std::io::Write as _;
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use super::{agents_block, io_error, rejected};
+use crate::error::Result;
+use crate::source::{check_module_name, parse_source, SOURCE_EXTENSION};
+use crate::workspace::discover_sources;
+
+const DEFAULT_MODULE: &str = "agents";
+
+pub fn import(workspace: &Path, module: Option<&str>) -> Result<Value> {
+    let module = module.unwrap_or(DEFAULT_MODULE);
+    check_module_name(module)?;
+    if !module
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(rejected(format!(
+            "module name {module:?} must be letters, digits, hyphens and underscores"
+        )));
+    }
+    let name = format!("{module}.{SOURCE_EXTENSION}");
+    let target = workspace.join(&name);
+    if target.exists() {
+        return Ok(report(module, &name, false));
+    }
+    if discover_sources(workspace)
+        .is_ok_and(|sources| sources.iter().any(|source| source.module == module))
+    {
+        return Err(rejected(format!(
+            "a module named {module:?} already exists elsewhere in the workspace"
+        )));
+    }
+    let source = workspace.join(agents_block::FILE);
+    let text = std::fs::read_to_string(&source).map_err(|err| io_error(&source, &err))?;
+    let seed = agents_block::without_block(&text)?.replace("\r\n", "\n");
+    if seed.trim().is_empty() {
+        return Err(rejected(
+            "AGENTS.md holds no text to seed a spec module from",
+        ));
+    }
+    let body = format!("{}\n", seed.trim_matches('\n'));
+    parse_source(
+        &name,
+        &format!("---\nmodule: {module}\ntargets: [rust]\n---\n{body}"),
+    )?;
+    let draft = format!("---\nmodule: {module}\nkind: spec\n---\n{body}");
+    let created = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+        .and_then(|mut file| file.write_all(draft.as_bytes()));
+    created.map_err(|err| io_error(&target, &err))?;
+    Ok(report(module, &name, true))
+}
+
+fn report(module: &str, path: &str, written: bool) -> Value {
+    json!({
+        "module": module,
+        "outcome": "success",
+        "path": path,
+        "source": "agents-md",
+        "written": written,
+    })
+}
+napl-store module-state v1 677
+{"attribution":{"promptHash":"9e0e6d5aade6b7efd7a4cd781ac6f857c70acd892c9bd200cac1091144122493","record":"4dac81ffba2437b74fdfdbd0c14240ab885576c3219a8d29f8d142a0690abc22","stale":false},"contractVersion":5,"inputKey":"1ef31255104f3a4cc7ad4c1734656ee9624e34b82297fafe32ddd53463dd5fe9","module":"interop","outputTree":"9977ee4fda6458b5fd5302518b3575325445d2f83a57dfdb5f068cc3068cfd68","prompt":"634d7885bc620ff09f8a090134b0f272b03333a9e4e35d62e3069f556c2477e0","promptPath":"crates/napl/interop.napl","sliceHash":"ba3d7dab76443486104f732e9df020d814fc6af2b01469ebbe1e12c954003d7d","surfaceHash":"0db4185ad5aeccd98abee49f44b38151ec6a7c084089655875e6c14e54c5b73e","target":"rust"}
+napl-store event v1 158
+{"content":"7131a14d7ac7aaabcf449e0e3a328a19552288c2acf0b84d9b93686d2f2e5d93","parents":["8f08a31dbe9f7315ca4c10e00ae57dfd96d5225f391d9272ec684acc46528f4f"]}
+napl-store tree v1 129
+{"entries":[{"hash":"24203932b93cb41e60eb26c0e3c070159ba7599c835e4aae9295c9d53f616310","kind":"dir","mode":16384,"name":"src"}]}
+napl-store tree v1 635
+{"entries":[{"hash":"b31f11dfc4e13ac43de370da6abf54ece4a876f3f2330cd1ee71debc69ac55cd","kind":"file","mode":33188,"name":"agent_trace.rs"},{"hash":"685c82bcb2e178839098ab5bf95ce3a3fd6a547fbe152e343429d3cb1357f422","kind":"file","mode":33188,"name":"agents_block.rs"},{"hash":"d26d637923a32e5f41454641bd83e1ed37afa12f40415e1789113ea1f6c3cabf","kind":"file","mode":33188,"name":"agents_md.rs"},{"hash":"b15f00dbb3d5b8b6062acd41454a90d55207d3978bfd45a657676006583a6637","kind":"file","mode":33188,"name":"git_ai.rs"},{"hash":"97a2b7c265e74324c3b27f0790660f4437d4cf539a6113f034a83a102390bb06","kind":"file","mode":33188,"name":"mod.rs"}]}

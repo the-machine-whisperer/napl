@@ -1,0 +1,855 @@
+napl-store pack v1 15
+napl-store event v1 158
+{"content":"b15698455f6644ea22787fae7fe1ec3d4fc657b6dbaa50a2aa172688c8d2c14c","parents":["694bf565cc0b69bd4fd0d45fbc6ad39a8f2235175017aef495dfe794be91ce47"]}
+napl-store surface v1 1216
+{"contractVersion":4,"items":[{"kind":"struct","path":"reanchor::Followed","signature":"pub struct Followed"},{"kind":"field","path":"reanchor::Followed.moved","signature":"pub moved : BTreeMap < String , Moved >"},{"kind":"field","path":"reanchor::Followed.placed","signature":"pub placed : Vec < Option < Tracked > >"},{"kind":"enum","path":"reanchor::Moved","signature":"pub enum Moved { New , Lines ( Vec < ( u32 , u32 ) > ) , Gone }"},{"kind":"struct","path":"reanchor::Tracked","signature":"pub struct Tracked"},{"kind":"field","path":"reanchor::Tracked.lines","signature":"pub lines : Option < ( u32 , u32 ) >"},{"kind":"field","path":"reanchor::Tracked.path","signature":"pub path : String"},{"kind":"fn","path":"reanchor::commands","signature":"pub fn commands ( ) -> & ' static [ CommandSpec ]"},{"kind":"fn","path":"reanchor::file_hash_hex","signature":"pub fn file_hash_hex ( bytes : & [ u8 ] ) -> String"},{"kind":"fn","path":"reanchor::follow","signature":"pub fn follow ( recorded : & BTreeMap < String , String > , load : & dyn Fn ( & str ) -> Result < LineMap > , current : & BTreeMap < String , Vec < u8 > > , claims : & [ Tracked ] ) -> Result < Followed >"}],"module":"reanchor","target":"rust"}
+napl-store blob v1 5248
+module: "reanchor"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 17
+      - 18
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 1
+      - 4
+    note: "the verb reads files with the standard library only"
+  - promptLines:
+      - 4
+      - 5
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 7
+      - 10
+    note: "the verb uses store_linemap's public API for line maps, claim placement and line-map objects, and serde_json for the request and reply"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 12
+      - 14
+    note: "the command joins the crate's registry as a command spec with a result carrying stdout and an exit code"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 16
+      - 29
+    note: "the command table holds one reanchor command that reads a request on stdin and prints one JSON line"
+  - promptLines:
+      - 7
+      - 13
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 208
+      - 341
+    note: "follow, the in-process form the kinds and drift modules read an anchored module through: one place per claim and every file that moved"
+  - promptLines:
+      - 31
+      - 32
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 31
+      - 40
+    note: "a refused request prints one JSON object with the reason and exits with code 2"
+  - promptLines:
+      - 32
+      - 32
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 42
+      - 49
+    note: "a successful reply is one compact JSON line ending in a newline with exit code 0"
+  - promptLines:
+      - 17
+      - 17
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 51
+      - 60
+    note: "the command reads all of standard input, and unreadable input is refused"
+  - promptLines:
+      - 17
+      - 17
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 62
+      - 70
+    note: "the request is parsed as one JSON object and dispatched on its op, and any other op is refused"
+  - promptLines:
+      - 31
+      - 31
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 72
+      - 83
+    note: "a missing field is refused with a reason naming it"
+  - promptLines:
+      - 26
+      - 27
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 85
+      - 89
+    note: "a path that is not a plain relative path yields a deleted claim"
+  - promptLines:
+      - 21
+      - 21
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 91
+      - 112
+    note: "the files under both directories are listed"
+  - promptLines:
+      - 21
+      - 22
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 114
+      - 119
+    note: "a line map is built for each claimed file"
+  - promptLines:
+      - 20
+      - 21
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 121
+      - 136
+    note: "claims are an array of id, file, start and end"
+  - promptLines:
+      - 20
+      - 27
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 138
+      - 164
+    note: "the reanchor op lists both directories, builds line maps for the claimed files and the new side's counterparts and added files, places the claims, and asks for uncovered lines only for a commit"
+  - promptLines:
+      - 25
+      - 25
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 166
+      - 168
+    note: "an uncovered line row is a file, a start and an end"
+  - promptLines:
+      - 24
+      - 26
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 170
+      - 183
+    note: "the reply is the claims, each a row with id, file, start and end or id with deleted true, and the uncovered lines"
+  - promptLines:
+      - 28
+      - 30
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 185
+      - 206
+    note: "a linemap request stores a line-map object for each file under the store directory and replies with each path, its lines, object, bytes and created"
+  - promptLines:
+      - 34
+      - 62
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 379
+      - 408
+    note: "the tests run the verb against scratch directories of before and after files"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 19
+      - 29
+    note: "the registry projection extends from this command table"
+  - promptLines:
+      - 34
+      - 44
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 417
+      - 449
+    note: "the tests pin that a claim moves down by the lines inserted above it, a claim on a removed line is deleted, a claim follows a renamed file, a missing file deletes the claim and an uncovered run is reported"
+  - promptLines:
+      - 46
+      - 50
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 451
+      - 459
+    note: "the test pins that a chain case reports no uncovered lines"
+  - promptLines:
+      - 52
+      - 56
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 461
+      - 471
+    note: "the test pins that a malformed or unknown request is refused with a reason"
+  - promptLines:
+      - 58
+      - 62
+    file: "crates/napl/src/reanchor.rs"
+    lines:
+      - 473
+      - 494
+    note: "the test pins that a linemap request stores 4 bytes per line and reports a repeat as not created with the same object"
+napl-store snapshot v1 2083
+{"contractVersion":5,"event":"15021fb51f6d3d4d466518b98eb317e7477986d338f4dda7596363e0192617e2","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["0d3f0a701243903a132a9006daad4291e16ef48527ad6727d1764cced9c6a140"],"states":[{"module":"agent","state":"4aa121ba1e0319e014f23e7618b1274d4b722f86a36a1c6ad05c7290f82ba852","target":"rust"},{"module":"commands","state":"f36fa2cebe05123d03d0d9f70088fdc804ede5e421d2f3b217a8683d4e16bb9a","target":"rust"},{"module":"hook","state":"4179203d246dc573fde80316b0116fcc5c5d71511db4d3f21084c2f05b9d9e0c","target":"rust"},{"module":"merge","state":"65047bd296bd797a93908956cb19beed3dfa06713e62234a0e487b81b248caaf","target":"rust"},{"module":"napl","state":"e5a09b3450ac89ee925062ecff322f48c763b8550bb0e0e7b4e6fa6e9ed6e5ca","target":"rust"},{"module":"napl_redact","state":"f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","target":"rust"},{"module":"napl_store","state":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","target":"rust"},{"module":"napl_sync_api","state":"3833c02fe429111f579112ba637d4ba6d4d2f9fc832a9ecddededa5ed6f13e2a","target":"rust"},{"module":"query","state":"ab9fdf3b7ec7efb3593b3a7b7727018ad6d3b12caf11c2acafda6739cef749f2","target":"rust"},{"module":"reanchor","state":"5c44a43d5e115097e5cc67ca1b506b081e7fb8931072b45b3d73fdfc62c3340a","target":"rust"},{"module":"serve","state":"adfbc98d5307e1fd39dcad93ba86ed39645194e1927ad719413811b53a7fa9de","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"e776cd1cfe6019f791e1ed86c46d4e188eea2a2bcb59d7ce637ab7d6976fb71c","target":"rust"}]}
+napl-store module-state v1 679
+{"attribution":{"promptHash":"7c3e022a99215d7c3e1298cfcf902eed46fbcd935cd3d247e5cebac6e72067d6","record":"4372c48e045aae80414011605ed2fe273ac579c27cabc2283f18986cb8df96bd","stale":false},"contractVersion":5,"inputKey":"0ee80f70382288a98ee05de92d11f4a1534a437c022574d99387fbfafabe8065","module":"reanchor","outputTree":"62090cb1898b18f5933a25ef7b9b0177d3d59de9da05279f42f101363dc69471","prompt":"b215c4131745aef4e40980a9f307a1b85a059799fe997b85fdf2e07a0598a794","promptPath":"crates/napl/reanchor.napl","sliceHash":"b579753a89b5b08b697b3d2d89690a815a3a780d60e58b9c4a6ae9f0b69fe8ed","surfaceHash":"3f741afe134fe89a7e207d9704f7e05567fdf9092fa3c71af89cb86d9bf823d6","target":"rust"}
+napl-store tree v1 138
+{"entries":[{"hash":"7ef7cc1224f84665e7f77edadee2a339496aa6c5c512e5e7f07f2d68db2b311a","kind":"file","mode":33188,"name":"reanchor.rs"}]}
+napl-store tree v1 132
+{"entries":[{"hash":"8f5620d20834cac2835473d2c84893b3b1f246622a680f5f760d32955296758d","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store receipt v1 838
+{"baseStateKey":"952e95e24b5f72f1b30f6fe912b44b836d2bb6dd2493d4deea604f474e82343a","baseStoreSnapshot":"0d3f0a701243903a132a9006daad4291e16ef48527ad6727d1764cced9c6a140","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"62090cb1898b18f5933a25ef7b9b0177d3d59de9da05279f42f101363dc69471","contractVersion":5,"inputKey":"0ee80f70382288a98ee05de92d11f4a1534a437c022574d99387fbfafabe8065","module":"reanchor","outputManifest":[{"hash":"7ef7cc1224f84665e7f77edadee2a339496aa6c5c512e5e7f07f2d68db2b311a","path":"crates/napl/src/reanchor.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"b579753a89b5b08b697b3d2d89690a815a3a780d60e58b9c4a6ae9f0b69fe8ed","target":"rust"}
+napl-store blob v1 4114
+# reanchor: the re-anchoring verb
+
+`napl reanchor` is a thin command joining the napl crate's derived registry like every other command. It owns one file,
+`src/reanchor.rs`. Use the `store_linemap` module's public API for fingerprints, alignment, claim placement and
+line-map objects; do not reimplement its types or logic here.
+
+It also exposes `follow`, the in-process form the `kinds` and `drift` modules read an anchored module with. It takes the
+content hash the baseline recorded for each file, a loader for a file's kept line map, the current bytes of the covered
+files, and the claims, where a claim with no lines takes the whole file. It answers with one place per claim, in order,
+or none where no fingerprint carried it, and with every file that moved: new, gone, or the runs of changed lines no
+placed claim covers. A file whose hash still matches keeps its claims where they are and its line map is not read. A
+claim follows its file into the most similar added file when its own is gone, and that file's changed lines are then
+measured against the one it came from. A whole-file claim stands as long as its file does.
+
+The registry projection `src/lib.rs` extends the registry from this module's command table.
+
+Behavior: read all of standard input, parse it as one JSON object and dispatch on its `op`. This module spawns no
+process and opens no network connection; it reads files with the standard library only.
+
+- `op: "reanchor"` with `before` and `after` (directories), `kind` (`commit` or `chain`) and `claims` (an array of
+  `{id, file, start, end}`, lines 1-based and inclusive at `before`). List the files under both directories, build a
+  line map for each claimed file that `before` holds, and, for the new side, a line map for every claimed file's
+  counterpart path and, only when some claimed file has no counterpart there, for every file that `after` holds and
+  `before` does not. Place the claims with `store_linemap`. Reply with `{"claims": [...], "uncovered": [...]}` where a
+  claim row is `{id, file, start, end}` or `{id, deleted: true}`, and `uncovered` lists changed lines no claim covers
+  only when `kind` is `commit`, otherwise it is empty. A claimed file the old side lacks, or a path that is not a plain
+  relative path, yields a deleted claim.
+- `op: "linemap"` with `store` (a directory) and `files` (an array of `{path}`). Store a line-map object for each file
+  under the store directory and reply with `{"maps": [{path, lines, object, bytes, created}]}`, so a caller can measure
+  what the maps cost and that an unchanged file is stored once.
+- Any other `op`, unreadable input, or a missing field is refused: print one JSON object `{"error": <reason>}` and exit
+  with code 2. A successful reply is one compact JSON line ending in a newline, exit code 0.
+
+::: test
+name: a claim moves down by the lines inserted above it and a claim on a removed line is deleted
+given: { op: reanchor, kind: commit, before_a: "one two three four", after_a: "zero one two four", claims: [{ lines: "1-2" }, { lines: "3-3" }] }
+expect: { first: { start: 2, end: 3 }, second: { deleted: true }, uncovered: [{ start: 1, end: 1 }] }
+:::
+
+::: test
+name: a claim follows a renamed file and a missing file deletes the claim
+given: { op: reanchor, before: "old/b.rs, 20 lines", after: "new/b.rs, the same 20 lines", claims: [{ file: "old/b.rs", lines: "5-6" }, { file: "missing.rs", lines: "1-1" }] }
+expect: { first: { file: "new/b.rs", start: 5, end: 6 }, second: { deleted: true } }
+:::
+
+::: test
+name: a chain case reports no uncovered lines
+given: { op: reanchor, kind: chain, before_a: "one two", after_a: "zero one two", claims: [{ lines: "1-1" }] }
+expect: { uncovered: [] }
+:::
+
+::: test
+name: a malformed or unknown request is refused with a reason
+given: { stdin: "not json", then: { op: nothing } }
+expect: { exit_code: 2, error_present: true }
+:::
+
+::: test
+name: a linemap request stores 4 bytes per line and reports a repeat as not created
+given: { op: linemap, file_lines: 4, repeat: 2 }
+expect: { lines: 4, first_created: true, second_created: false, same_object: true }
+:::
+napl-store blob v1 17693
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::Read as _;
+use std::path::{Component, Path};
+
+use napl_store::store_linemap::align::Alignment;
+use napl_store::store_linemap::anchor::{reanchor, Answer, Claim, Spot};
+use napl_store::store_linemap::fingerprint::{LineMap, Syntax};
+use napl_store::store_linemap::object;
+use serde_json::{json, Value};
+
+use crate::cli::CliResult;
+use crate::cli::CommandSpec;
+use crate::error::Result;
+
+/// `napl reanchor` reads one JSON request on stdin and answers with one JSON
+/// line: the claims placed at their new lines, and the changed lines no claim
+/// covers.
+pub fn commands() -> &'static [CommandSpec] {
+    &[CommandSpec {
+        name: "reanchor",
+        example: "napl reanchor < request.json",
+        summary: "move claims to their new lines by line fingerprint, with no git process",
+        usage: "napl reanchor < request",
+        flags: &[],
+        passthrough: false,
+        run: run_reanchor,
+    }]
+}
+
+const EXIT_REFUSED: i32 = 2;
+
+fn refuse(message: &str) -> CliResult {
+    let mut stdout = serde_json::to_vec(&json!({"error": message})).unwrap_or_default();
+    stdout.push(b'\n');
+    CliResult {
+        stdout,
+        exit_code: EXIT_REFUSED,
+    }
+}
+
+fn reply(value: &Value) -> CliResult {
+    let mut stdout = serde_json::to_vec(value).unwrap_or_default();
+    stdout.push(b'\n');
+    CliResult {
+        stdout,
+        exit_code: 0,
+    }
+}
+
+pub(crate) fn run_reanchor(_cwd: &Path, _args: &[String]) -> Result<CliResult> {
+    let mut input = Vec::new();
+    if std::io::stdin().read_to_end(&mut input).is_err() {
+        return Ok(refuse("could not read stdin"));
+    }
+    Ok(match serve(&input) {
+        Ok(value) => reply(&value),
+        Err(message) => refuse(&message),
+    })
+}
+
+fn serve(input: &[u8]) -> std::result::Result<Value, String> {
+    let request: Value = serde_json::from_slice(input)
+        .map_err(|error| format!("the request is not JSON: {error}"))?;
+    match request.get("op").and_then(Value::as_str) {
+        Some("reanchor") => answer_reanchor(&request),
+        Some("linemap") => answer_linemap(&request),
+        other => Err(format!("unknown op {other:?}")),
+    }
+}
+
+fn text<'a>(row: &'a Value, key: &str) -> std::result::Result<&'a str, String> {
+    row.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("missing string field `{key}`"))
+}
+
+fn number(row: &Value, key: &str) -> std::result::Result<usize, String> {
+    row.get(key)
+        .and_then(Value::as_u64)
+        .and_then(|value| usize::try_from(value).ok())
+        .ok_or_else(|| format!("missing number field `{key}`"))
+}
+
+fn plain_relative(path: &str) -> bool {
+    Path::new(path)
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)))
+}
+
+fn list_files(root: &Path) -> std::result::Result<BTreeSet<String>, String> {
+    let mut files = BTreeSet::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let entries = fs::read_dir(&dir)
+            .map_err(|error| format!("cannot read {}: {error}", dir.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| format!("cannot read {}: {error}", dir.display()))?;
+            let kind = entry
+                .file_type()
+                .map_err(|error| format!("cannot stat {}: {error}", entry.path().display()))?;
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if kind.is_file() {
+                if let Ok(relative) = entry.path().strip_prefix(root) {
+                    files.insert(relative.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+    }
+    Ok(files)
+}
+
+fn map_of(root: &Path, relative: &str) -> std::result::Result<LineMap, String> {
+    let path = root.join(relative);
+    let bytes =
+        fs::read(&path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    Ok(LineMap::from_bytes(&bytes, Syntax::of_path(relative)))
+}
+
+fn claims_of(request: &Value) -> std::result::Result<Vec<Claim>, String> {
+    let rows = request
+        .get("claims")
+        .and_then(Value::as_array)
+        .ok_or("the request has no `claims` array")?;
+    rows.iter()
+        .map(|row| {
+            Ok(Claim {
+                id: text(row, "id")?.to_string(),
+                file: text(row, "file")?.to_string(),
+                start: number(row, "start")?,
+                end: number(row, "end")?,
+            })
+        })
+        .collect()
+}
+
+fn answer_reanchor(request: &Value) -> std::result::Result<Value, String> {
+    let before_root = Path::new(text(request, "before")?);
+    let after_root = Path::new(text(request, "after")?);
+    let claims = claims_of(request)?;
+    let before_names = list_files(before_root)?;
+    let after_names = list_files(after_root)?;
+    let mut before: BTreeMap<String, LineMap> = BTreeMap::new();
+    for claim in &claims {
+        if before_names.contains(&claim.file)
+            && plain_relative(&claim.file)
+            && !before.contains_key(&claim.file)
+        {
+            before.insert(claim.file.clone(), map_of(before_root, &claim.file)?);
+        }
+    }
+    let missing = before.keys().any(|file| !after_names.contains(file));
+    let mut after: BTreeMap<String, LineMap> = BTreeMap::new();
+    for name in &after_names {
+        let wanted = before.contains_key(name) || (missing && !before_names.contains(name));
+        if wanted && plain_relative(name) {
+            after.insert(name.clone(), map_of(after_root, name)?);
+        }
+    }
+    let commit = request.get("kind").and_then(Value::as_str) == Some("commit");
+    let answer = reanchor(&before, &after, &before_names, &claims, commit);
+    Ok(render(&answer))
+}
+
+fn spot_json(spot: &Spot) -> Value {
+    json!({"file": spot.file, "start": spot.start, "end": spot.end})
+}
+
+fn render(answer: &Answer) -> Value {
+    let claims: Vec<Value> = answer
+        .placements
+        .iter()
+        .map(|placement| match &placement.spot {
+            Some(spot) => {
+                json!({"id": placement.id, "file": spot.file, "start": spot.start, "end": spot.end})
+            }
+            None => json!({"id": placement.id, "deleted": true}),
+        })
+        .collect();
+    let uncovered: Vec<Value> = answer.uncovered.iter().map(spot_json).collect();
+    json!({"claims": claims, "uncovered": uncovered})
+}
+
+fn answer_linemap(request: &Value) -> std::result::Result<Value, String> {
+    let store = Path::new(text(request, "store")?);
+    let files = request
+        .get("files")
+        .and_then(Value::as_array)
+        .ok_or("the request has no `files` array")?;
+    let mut maps = Vec::new();
+    for row in files {
+        let path = text(row, "path")?;
+        let bytes = fs::read(path).map_err(|error| format!("cannot read {path}: {error}"))?;
+        let stored = object::put(store, &bytes, Syntax::of_path(path))
+            .map_err(|error| format!("cannot write the line map of {path}: {error}"))?;
+        maps.push(json!({
+            "path": path,
+            "lines": stored.lines,
+            "object": stored.name,
+            "bytes": stored.bytes,
+            "created": stored.created,
+        }));
+    }
+    Ok(json!({"maps": maps}))
+}
+
+/// One claim to follow. No lines means the claim takes the whole file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tracked {
+    pub path: String,
+    pub lines: Option<(u32, u32)>,
+}
+
+/// What changed in one file since its baseline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Moved {
+    /// The baseline holds no such file, so the whole of it is new.
+    New,
+    /// Runs of changed lines, 1-based and inclusive, that no live claim covers.
+    /// Empty when claims cover every changed line.
+    Lines(Vec<(u32, u32)>),
+    /// The baseline holds the file and the working tree does not.
+    Gone,
+}
+
+/// Where every claim stands now and what changed around them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Followed {
+    /// One entry per tracked claim, in order; `None` is a claim no fingerprint
+    /// carried.
+    pub placed: Vec<Option<Tracked>>,
+    /// Every file whose bytes differ from the baseline, by path.
+    pub moved: BTreeMap<String, Moved>,
+}
+
+/// Follow claims from a recorded baseline to the working bytes, in process.
+///
+/// `recorded` names each baseline file's content hash and `load` reads the line
+/// map kept for it, which is asked for only when the file changed. A file whose
+/// hash still matches keeps its claims where they are.
+pub fn follow(
+    recorded: &BTreeMap<String, String>,
+    load: &dyn Fn(&str) -> Result<LineMap>,
+    current: &BTreeMap<String, Vec<u8>>,
+    claims: &[Tracked],
+) -> Result<Followed> {
+    let mut same: BTreeSet<&String> = BTreeSet::new();
+    let mut before: BTreeMap<String, LineMap> = BTreeMap::new();
+    let mut after: BTreeMap<String, LineMap> = BTreeMap::new();
+    let mut moved: BTreeMap<String, Moved> = BTreeMap::new();
+    let map_now = |path: &str, bytes: &[u8]| LineMap::from_bytes(bytes, Syntax::of_path(path));
+    for (path, hash) in recorded {
+        match current.get(path) {
+            Some(bytes) if &file_hash_hex(bytes) == hash => {
+                same.insert(path);
+            }
+            Some(bytes) => {
+                before.insert(path.clone(), load(path)?);
+                after.insert(path.clone(), map_now(path, bytes));
+            }
+            None => {
+                moved.insert(path.clone(), Moved::Gone);
+                if claims.iter().any(|claim| &claim.path == path) {
+                    before.insert(path.clone(), load(path)?);
+                }
+            }
+        }
+    }
+    let follows_a_rename = moved.keys().any(|path| before.contains_key(path));
+    for (path, bytes) in current {
+        if !recorded.contains_key(path) {
+            moved.insert(path.clone(), Moved::New);
+            if follows_a_rename {
+                after.insert(path.clone(), map_now(path, bytes));
+            }
+        }
+    }
+
+    let asked: Vec<Claim> = claims
+        .iter()
+        .enumerate()
+        .filter_map(|(index, claim)| {
+            let length = before.get(&claim.path)?.len();
+            let (start, end) = claim
+                .lines
+                .map_or((1, length), |(start, end)| (start as usize, end as usize));
+            Some(Claim {
+                id: index.to_string(),
+                file: claim.path.clone(),
+                start,
+                end,
+            })
+        })
+        .collect();
+    let names: BTreeSet<String> = recorded.keys().cloned().collect();
+    let answer = reanchor(&before, &after, &names, &asked, false);
+    let spots: BTreeMap<String, Option<Spot>> = answer
+        .placements
+        .into_iter()
+        .map(|placement| (placement.id, placement.spot))
+        .collect();
+
+    let mut renamed: BTreeMap<String, String> = BTreeMap::new();
+    let placed: Vec<Option<Tracked>> = claims
+        .iter()
+        .enumerate()
+        .map(|(index, claim)| {
+            if same.contains(&claim.path) {
+                return Some(claim.clone());
+            }
+            let spot = spots.get(&index.to_string()).cloned().flatten();
+            if claim.lines.is_none() && after.contains_key(&claim.path) {
+                return Some(claim.clone());
+            }
+            let spot = spot?;
+            if spot.file != claim.path {
+                renamed.insert(spot.file.clone(), claim.path.clone());
+            }
+            Some(Tracked {
+                path: spot.file,
+                lines: claim.lines.map(|_| (spot.start as u32, spot.end as u32)),
+            })
+        })
+        .collect();
+
+    for (path, now) in &after {
+        let source = if recorded.contains_key(path) {
+            path
+        } else if let Some(source) = renamed.get(path) {
+            source
+        } else {
+            continue;
+        };
+        let runs = uncovered_runs(&Alignment::between(&before[source], now), path, &placed);
+        moved.insert(path.clone(), Moved::Lines(runs));
+    }
+    Ok(Followed { placed, moved })
+}
+
+/// The runs of changed new lines no placed claim on this path covers.
+fn uncovered_runs(
+    alignment: &Alignment,
+    path: &str,
+    placed: &[Option<Tracked>],
+) -> Vec<(u32, u32)> {
+    let covering: Vec<&Tracked> = placed
+        .iter()
+        .flatten()
+        .filter(|claim| claim.path == path)
+        .collect();
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    for (index, changed) in alignment.new_changed.iter().enumerate() {
+        let line = index as u32 + 1;
+        let covered = covering.iter().any(|claim| {
+            claim
+                .lines
+                .is_none_or(|(start, end)| start <= line && line <= end)
+        });
+        if !*changed || covered {
+            continue;
+        }
+        match runs.last_mut() {
+            Some(run) if run.1 + 1 == line => run.1 = line,
+            _ => runs.push((line, line)),
+        }
+    }
+    runs
+}
+
+/// The content hash a line map is keyed by, in lowercase hex.
+pub fn file_hash_hex(bytes: &[u8]) -> String {
+    object::file_hash(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/rigs/reanchor-tests")
+            .join(name);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write(root: &Path, relative: &str, text: &str) {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn request(root: &Path, kind: &str, claims: Value) -> Vec<u8> {
+        serde_json::to_vec(&json!({
+            "v": 1,
+            "op": "reanchor",
+            "kind": kind,
+            "before": root.join("before").display().to_string(),
+            "after": root.join("after").display().to_string(),
+            "claims": claims,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn the_command_is_registered_only_with_the_feature() {
+        assert_eq!(commands().len(), 1);
+        assert_eq!(commands()[0].name, "reanchor");
+        assert!(crate::registry().iter().any(|spec| spec.name == "reanchor"));
+    }
+
+    #[test]
+    fn a_claim_is_moved_lost_or_followed_across_a_rename() {
+        let root = scratch("moved-lost-renamed");
+        write(&root, "before/a.rs", "one\ntwo\nthree\nfour\n");
+        write(&root, "after/a.rs", "zero\none\ntwo\nfour\n");
+        let body: String = (0..20)
+            .map(|line| format!("statement {line} of the module\n"))
+            .collect();
+        write(&root, "before/old/b.rs", &body);
+        write(&root, "after/new/b.rs", &body);
+        let claims = json!([
+            {"id": "moved", "file": "a.rs", "start": 1, "end": 2},
+            {"id": "lost", "file": "a.rs", "start": 3, "end": 3},
+            {"id": "renamed", "file": "old/b.rs", "start": 5, "end": 6},
+            {"id": "absent", "file": "missing.rs", "start": 1, "end": 1},
+        ]);
+        let reply = serve(&request(&root, "commit", claims)).unwrap();
+        let rows = reply["claims"].as_array().unwrap();
+        assert_eq!(
+            rows[0],
+            json!({"id": "moved", "file": "a.rs", "start": 2, "end": 3})
+        );
+        assert_eq!(rows[1], json!({"id": "lost", "deleted": true}));
+        assert_eq!(
+            rows[2],
+            json!({"id": "renamed", "file": "new/b.rs", "start": 5, "end": 6})
+        );
+        assert_eq!(rows[3], json!({"id": "absent", "deleted": true}));
+        assert_eq!(
+            reply["uncovered"],
+            json!([{"file": "a.rs", "start": 1, "end": 1}])
+        );
+    }
+
+    #[test]
+    fn a_chain_case_reports_no_uncovered_lines() {
+        let root = scratch("chain-no-uncovered");
+        write(&root, "before/a.rs", "one\ntwo\n");
+        write(&root, "after/a.rs", "zero\none\ntwo\n");
+        let claims = json!([{"id": "c", "file": "a.rs", "start": 1, "end": 1}]);
+        let reply = serve(&request(&root, "chain", claims)).unwrap();
+        assert_eq!(reply["uncovered"], json!([]));
+    }
+
+    #[test]
+    fn a_malformed_request_is_refused_with_a_reason() {
+        assert!(serve(b"not json").is_err());
+        assert!(serve(b"{\"op\":\"reanchor\"}").is_err());
+        assert!(serve(b"{\"op\":\"nothing\"}")
+            .unwrap_err()
+            .contains("unknown op"));
+        let root = scratch("malformed");
+        let missing = request(&root, "commit", json!([{"id": "c", "file": "a.rs"}]));
+        assert!(serve(&missing).is_err());
+    }
+
+    #[test]
+    fn a_linemap_request_stores_four_bytes_per_line_and_reports_a_repeat_as_not_created() {
+        let root = scratch("linemap-op");
+        write(&root, "src/x.rs", "a\nb\nc\nd\n");
+        let file = root.join("src/x.rs").display().to_string();
+        let ask = serde_json::to_vec(&json!({
+            "v": 1,
+            "op": "linemap",
+            "store": root.join("store").display().to_string(),
+            "files": [{"path": file}],
+        }))
+        .unwrap();
+        let first = serve(&ask).unwrap();
+        let again = serve(&ask).unwrap();
+        assert_eq!(first["maps"][0]["lines"], json!(4));
+        assert_eq!(first["maps"][0]["created"], json!(true));
+        assert_eq!(again["maps"][0]["created"], json!(false));
+        assert_eq!(first["maps"][0]["object"], again["maps"][0]["object"]);
+        let bytes = first["maps"][0]["bytes"].as_u64().unwrap();
+        assert!((4 * 4 + 33..4 * 4 + 33 + 40).contains(&bytes), "{bytes}");
+    }
+}
+napl-store receipt v1 709
+{"baseStateKey":"952e95e24b5f72f1b30f6fe912b44b836d2bb6dd2493d4deea604f474e82343a","baseStoreSnapshot":"0d3f0a701243903a132a9006daad4291e16ef48527ad6727d1764cced9c6a140","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"62090cb1898b18f5933a25ef7b9b0177d3d59de9da05279f42f101363dc69471","contractVersion":5,"inputKey":"0ee80f70382288a98ee05de92d11f4a1534a437c022574d99387fbfafabe8065","module":"reanchor","outputManifest":[{"hash":"7ef7cc1224f84665e7f77edadee2a339496aa6c5c512e5e7f07f2d68db2b311a","path":"crates/napl/src/reanchor.rs"}],"receiptVersion":1,"sliceHash":"b579753a89b5b08b697b3d2d89690a815a3a780d60e58b9c4a6ae9f0b69fe8ed","target":"rust"}
+napl-store tree v1 130
+{"entries":[{"hash":"c38c8fadd81f3eca67448c5962343868311fed6088916b6b2eb37be1c9a80c88","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store transition v1 852
+{"baseStateKey":"952e95e24b5f72f1b30f6fe912b44b836d2bb6dd2493d4deea604f474e82343a","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"0ee80f70382288a98ee05de92d11f4a1534a437c022574d99387fbfafabe8065","installPaths":["crates/napl/src/reanchor.rs"],"module":"reanchor","newState":"5c44a43d5e115097e5cc67ca1b506b081e7fb8931072b45b3d73fdfc62c3340a","readSet":["base-state:952e95e24b5f72f1b30f6fe912b44b836d2bb6dd2493d4deea604f474e82343a","input-key:0ee80f70382288a98ee05de92d11f4a1534a437c022574d99387fbfafabe8065","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"81bfb7fa4fe6a15f64a3d1b3a1d4c897e32a06f4cbc81b5ef5af3eaac01e67c4","surface":"3f741afe134fe89a7e207d9704f7e05567fdf9092fa3c71af89cb86d9bf823d6","target":"rust","writeSet":["owned:crates/napl","module-state:rust/reanchor"]}
+napl-store blob v1 4557
+---
+module: reanchor
+deps: [napl, store_linemap]
+targets: [rust]
+---
+:::docs
+# Moving claims after an edit
+
+`napl reanchor` moves anchored claims to their new lines by line fingerprint, with no git process.
+
+It reads one JSON request on standard input and prints one JSON line. `napl status`, `napl drift`, `napl blame` and the
+next `napl commit` follow an anchored module's claims the same way, from the line maps the last landing kept.
+:::
+
+# reanchor: the re-anchoring verb
+
+`napl reanchor` is a thin command joining the napl crate's derived registry like every other command. It owns one file,
+`src/reanchor.rs`. Use the `store_linemap` module's public API for fingerprints, alignment, claim placement and
+line-map objects; do not reimplement its types or logic here.
+
+It also exposes `follow`, the in-process form the `kinds` and `drift` modules read an anchored module with. It takes the
+content hash the baseline recorded for each file, a loader for a file's kept line map, the current bytes of the covered
+files, and the claims, where a claim with no lines takes the whole file. It answers with one place per claim, in order,
+or none where no fingerprint carried it, and with every file that moved: new, gone, or the runs of changed lines no
+placed claim covers. A file whose hash still matches keeps its claims where they are and its line map is not read. A
+claim follows its file into the most similar added file when its own is gone, and that file's changed lines are then
+measured against the one it came from. A whole-file claim stands as long as its file does.
+
+The registry projection `src/lib.rs` extends the registry from this module's command table.
+
+Behavior: read all of standard input, parse it as one JSON object and dispatch on its `op`. This module spawns no
+process and opens no network connection; it reads files with the standard library only.
+
+- `op: "reanchor"` with `before` and `after` (directories), `kind` (`commit` or `chain`) and `claims` (an array of
+  `{id, file, start, end}`, lines 1-based and inclusive at `before`). List the files under both directories, build a
+  line map for each claimed file that `before` holds, and, for the new side, a line map for every claimed file's
+  counterpart path and, only when some claimed file has no counterpart there, for every file that `after` holds and
+  `before` does not. Place the claims with `store_linemap`. Reply with `{"claims": [...], "uncovered": [...]}` where a
+  claim row is `{id, file, start, end}` or `{id, deleted: true}`, and `uncovered` lists changed lines no claim covers
+  only when `kind` is `commit`, otherwise it is empty. A claimed file the old side lacks, or a path that is not a plain
+  relative path, yields a deleted claim.
+- `op: "linemap"` with `store` (a directory) and `files` (an array of `{path}`). Store a line-map object for each file
+  under the store directory and reply with `{"maps": [{path, lines, object, bytes, created}]}`, so a caller can measure
+  what the maps cost and that an unchanged file is stored once.
+- Any other `op`, unreadable input, or a missing field is refused: print one JSON object `{"error": <reason>}` and exit
+  with code 2. A successful reply is one compact JSON line ending in a newline, exit code 0.
+
+::: test
+name: a claim moves down by the lines inserted above it and a claim on a removed line is deleted
+given: { op: reanchor, kind: commit, before_a: "one two three four", after_a: "zero one two four", claims: [{ lines: "1-2" }, { lines: "3-3" }] }
+expect: { first: { start: 2, end: 3 }, second: { deleted: true }, uncovered: [{ start: 1, end: 1 }] }
+:::
+
+::: test
+name: a claim follows a renamed file and a missing file deletes the claim
+given: { op: reanchor, before: "old/b.rs, 20 lines", after: "new/b.rs, the same 20 lines", claims: [{ file: "old/b.rs", lines: "5-6" }, { file: "missing.rs", lines: "1-1" }] }
+expect: { first: { file: "new/b.rs", start: 5, end: 6 }, second: { deleted: true } }
+:::
+
+::: test
+name: a chain case reports no uncovered lines
+given: { op: reanchor, kind: chain, before_a: "one two", after_a: "zero one two", claims: [{ lines: "1-1" }] }
+expect: { uncovered: [] }
+:::
+
+::: test
+name: a malformed or unknown request is refused with a reason
+given: { stdin: "not json", then: { op: nothing } }
+expect: { exit_code: 2, error_present: true }
+:::
+
+::: test
+name: a linemap request stores 4 bytes per line and reports a repeat as not created
+given: { op: linemap, file_lines: 4, repeat: 2 }
+expect: { lines: 4, first_created: true, second_created: false, same_object: true }
+:::
+napl-store tree v1 129
+{"entries":[{"hash":"60338d491ed57a821b9424642ec3d496dd6a686f45f9832ac8d7ebf5a3f1565f","kind":"dir","mode":16384,"name":"src"}]}

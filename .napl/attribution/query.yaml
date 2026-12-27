@@ -180,3 +180,11 @@ entries:
       - 31
       - 34
     note: "the working-tree switch is argv grammar rather than an operand so the three q forms and the one-input rule hold"
+  - promptLines:
+      - 106
+      - 127
+    file: "crates/napl/src/records.rs"
+    lines:
+      - 27
+      - 490
+    note: "the proposals, decisions, prompt references, verdicts and capture gaps the document holds, and what the network reading copies"

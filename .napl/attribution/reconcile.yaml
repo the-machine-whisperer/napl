@@ -1,0 +1,52 @@
+module: "reconcile"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 12
+    file: "crates/napl/src/reconcile.rs"
+    lines:
+      - 1
+      - 27
+    note: "the one place that decides whether a changed line is explained, over the committed state, the claims and the kept line maps"
+  - promptLines:
+      - 21
+      - 30
+    file: "crates/napl/src/reconcile.rs"
+    lines:
+      - 120
+      - 159
+    note: "the caller gives the store, head, proposals and each module with its source, prompt and covered bytes, and the comparison reads no file of its own"
+  - promptLines:
+      - 32
+      - 45
+    file: "crates/napl/src/reconcile.rs"
+    lines:
+      - 35
+      - 62
+    note: "the answer is a list of changes, each a run of lines with the open proposal that claims it"
+  - promptLines:
+      - 46
+      - 55
+    file: "crates/napl/src/reconcile.rs"
+    lines:
+      - 175
+      - 256
+    note: "a change carries the sentences whose claims reach its lines and counts removed lines"
+  - promptLines:
+      - 57
+      - 58
+    file: "crates/napl/src/reconcile.rs"
+    lines:
+      - 312
+      - 386
+    note: "the changes of every anchored module are compared, and an object, policy or prompt that cannot be read is an error"
+  - promptLines:
+      - 62
+      - 64
+    file: "crates/napl/src/reconcile.rs"
+    lines:
+      - 98
+      - 103
+    note: "a proposal with no ops and equal base and result holds claims alone"

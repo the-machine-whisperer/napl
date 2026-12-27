@@ -1,0 +1,68 @@
+module: "drift"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 10
+      - 15
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 49
+      - 101
+    note: "napl drift prints the report of the head and its findings"
+  - promptLines:
+      - 10
+      - 23
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 113
+      - 237
+    note: "the report names four kinds of finding, identified and ordered, at levels d0 and d1"
+  - promptLines:
+      - 25
+      - 35
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 256
+      - 322
+    note: "the baseline is the last landing: a covered file is compared with what that landing recorded, and a landing quiets the byte finding but never an uncovered change"
+  - promptLines:
+      - 37
+      - 50
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 533
+      - 618
+    note: "removed lines and gone or emptied covered files are uncovered changes"
+  - promptLines:
+      - 52
+      - 58
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 324
+      - 349
+    note: "satisfies-stale compares the hash of the spec section on disk with the one recorded"
+  - promptLines:
+      - 60
+      - 61
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 351
+      - 531
+    note: "a generated module is judged from its recorded references and the history of its landings"
+  - promptLines:
+      - 65
+      - 75
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 103
+      - 111
+    note: "the report narrows to one module and to the lines of a diff"
+  - promptLines:
+      - 65
+      - 75
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 620
+      - 794
+    note: "hunks read from git diff output keep only the uncovered changes inside them"

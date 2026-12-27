@@ -1,0 +1,204 @@
+napl-store pack v1 7
+napl-store event v1 158
+{"content":"ca536b6cc4e5052a34039cc8e9a95f6af40c85ee7ad82cc0adf35dd61eda2b75","parents":["912eb37e2e3b2790d86daad6dfb6b88b9e6a92be2e1e72d488a6c56eb33001c0"]}
+napl-store receipt v1 1263
+{"baseStateKey":"69d9625d40bdc85c2dbf194f6b2457cc343a3a773555ea5ebbfdb039fc22d556","baseStoreSnapshot":"17a25cefeea4b181e149fbad966ab469e989c0ef5c62ee6cbf2fe2e4eae63580","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"de86351a4b47a5fd00a10f754873f324d9ff6778ded0e7f2557286794b15e26a","contractVersion":5,"inputKey":"365e4bfcc344f75d041acb09547f2c658e62fd40d7df0421d195f3a0b389f32a","module":"query","outputManifest":[{"hash":"faa2552f45d5d92820f659164762f00128b3ef506a1a9411afa4864ccef0f829","path":"crates/napl/src/check.rs"},{"hash":"a118347f5c766ad092df59d2fb0368fd9bc946549167bf453cc0e7f7d40944bb","path":"crates/napl/src/docs.rs"},{"hash":"d3567d0ff5a59247f829eccd7940abb4d09d3b154c46404990feb8c002acc8f8","path":"crates/napl/src/document.rs"},{"hash":"fdee126a2018179eb7f440dee55894b9d76bd6b9038d4051453ff80f2befcaf6","path":"crates/napl/src/promptbuild.rs"},{"hash":"85b249d75ce575f839bc3f6660a54a96ab70851f10e4cb3fdd07bd7556638b56","path":"crates/napl/src/query.rs"},{"hash":"0bf1f2ef05068ed7d48a863a66cea54cee71f5d9e926ac24a50c53c54f2354e1","path":"crates/napl/src/records.rs"}],"receiptVersion":1,"sliceHash":"504b5e9918643eb21c15b3ad34800bac652a204ae928e2b953ecdf9ad4d3ca2e","target":"rust"}
+napl-store receipt v1 1392
+{"baseStateKey":"69d9625d40bdc85c2dbf194f6b2457cc343a3a773555ea5ebbfdb039fc22d556","baseStoreSnapshot":"17a25cefeea4b181e149fbad966ab469e989c0ef5c62ee6cbf2fe2e4eae63580","baseWorkspaceHash":"d652a3e4f4961500fff8d2d5f7d4a067f3b1feedfc3f4b0f106b6bbfec8e4753","candidateTreeHash":"de86351a4b47a5fd00a10f754873f324d9ff6778ded0e7f2557286794b15e26a","contractVersion":5,"inputKey":"365e4bfcc344f75d041acb09547f2c658e62fd40d7df0421d195f3a0b389f32a","module":"query","outputManifest":[{"hash":"faa2552f45d5d92820f659164762f00128b3ef506a1a9411afa4864ccef0f829","path":"crates/napl/src/check.rs"},{"hash":"a118347f5c766ad092df59d2fb0368fd9bc946549167bf453cc0e7f7d40944bb","path":"crates/napl/src/docs.rs"},{"hash":"d3567d0ff5a59247f829eccd7940abb4d09d3b154c46404990feb8c002acc8f8","path":"crates/napl/src/document.rs"},{"hash":"fdee126a2018179eb7f440dee55894b9d76bd6b9038d4051453ff80f2befcaf6","path":"crates/napl/src/promptbuild.rs"},{"hash":"85b249d75ce575f839bc3f6660a54a96ab70851f10e4cb3fdd07bd7556638b56","path":"crates/napl/src/query.rs"},{"hash":"0bf1f2ef05068ed7d48a863a66cea54cee71f5d9e926ac24a50c53c54f2354e1","path":"crates/napl/src/records.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"504b5e9918643eb21c15b3ad34800bac652a204ae928e2b953ecdf9ad4d3ca2e","target":"rust"}
+napl-store blob v1 7648
+module: "query"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 1
+      - 15
+    file: "crates/napl/src/query.rs"
+    lines: whole
+    note: "the query module owns napl q and napl prompt and the canonical document they share"
+  - promptLines:
+      - 16
+      - 227
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 1
+      - 900
+    note: "the canonical document docVersion 1 built purely from committed records and the working tree, totally ordered, no absolute paths"
+  - promptLines:
+      - 16
+      - 227
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 276
+      - 300
+    note: "the prompt body heading outline served with body-normalized one-based lines so a heading position is a query"
+  - promptLines:
+      - 54
+      - 56
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 527
+      - 546
+    note: "every file ref carries the claim discriminator so a consumer never guesses whether lines bounds the claim or samples it"
+  - promptLines:
+      - 58
+      - 68
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 505
+      - 525
+    note: "docs payloads are served per section in physical prompt coordinates, the one place the document speaks them, because docs fences are excluded from the semantic body every other coordinate speaks in"
+  - promptLines:
+      - 70
+      - 88
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 349
+      - 404
+    note: "the committed document reads its docs from the module state's prompt object by splitting fences alone, never re-running the example validation the commit door applies, so a grammar that has moved since those bytes were recorded can never erase served prose; a state with no readable prompt baseline serves empty lists rather than guessing from the working tree"
+  - promptLines:
+      - 90
+      - 93
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 437
+      - 503
+    note: "the document's freshness verdicts and the language server's are one analysis, never a hardcoded fresh"
+  - promptLines:
+      - 228
+      - 330
+    file: "crates/napl/src/query.rs"
+    lines: whole
+    note: "napl q shaped exactly like jq via the embedded jaq engine, impure builtins refused, 64 MiB output ceiling, and the expression always required so a bare invocation is a usage error teaching the explicit dot rather than a document dump"
+  - promptLines:
+      - 228
+      - 330
+    file: "crates/napl/src/query.rs"
+    lines:
+      - 357
+      - 384
+    note: "raw output emits string results as their contents exactly as jq does, one newline between results and one at the end, never doubled when the string itself ends in one, so a raw result diffs clean against the file it came from"
+  - promptLines:
+      - 331
+      - 479
+    file: "crates/napl/src/docs.rs"
+    lines: whole
+    note: "the docs envelope section governs the envelope module as a whole, its pinned cases included"
+  - promptLines:
+      - 331
+      - 342
+    file: "crates/napl/src/docs.rs"
+    lines:
+      - 1
+      - 30
+    note: "the docs envelope exists because every docs consumer wants prose, stable section identities, and the attributed code at once, and because an emitter that walks recorded structure cannot produce the escaping defects regexing prose outside the toolchain produced"
+  - promptLines:
+      - 344
+      - 351
+    file: "crates/napl/src/query.rs"
+    lines:
+      - 77
+      - 95
+    note: "the rendering is declared as one flag value on napl q, so the closed flag table names it and an unknown rendering is refused before anything is read"
+  - promptLines:
+      - 344
+      - 351
+    file: "crates/napl/src/query.rs"
+    lines:
+      - 166
+      - 267
+    note: "the flag composes with the document form alone, so an input operand is a usage refusal teaching that markdown rendering is a reading of the store rather than a jq transformation, and the required expression is evaluated against the document before anything is rendered"
+  - promptLines:
+      - 344
+      - 351
+    file: "crates/napl/src/docs.rs"
+    lines:
+      - 27
+      - 55
+    note: "the three shapes an expression result may take, the document itself, one module value, or an array of module values, with every other result refused by a message that names all three"
+  - promptLines:
+      - 353
+      - 360
+    file: "crates/napl/src/docs.rs"
+    lines:
+      - 57
+      - 225
+    note: "the envelope under the document's own canonical serialization law, each module carrying its prompt path, the title and description read out of its preamble docs fence, and that preamble rendered"
+  - promptLines:
+      - 362
+      - 394
+    file: "crates/napl/src/docs.rs"
+    lines:
+      - 227
+      - 501
+    note: "the regroup from one section per file ref into prose shape: identical ranges merge with files deduplicated by path and lines and every constituent provenance record kept, a file-less group strictly inside exactly one surviving section joins it carrying its cases, files, and staleness, each served file ref gains the committed span it claims, and the section is served fence by fence with every fence resolving its own semantic position against every attribution entry of the module that contains it, narrowest span first then path then start, each source carrying that entry's files with their excerpts"
+  - promptLines:
+      - 396
+      - 406
+    file: "crates/napl/src/docs.rs"
+    lines:
+      - 503
+      - 592
+    note: "rendering walks the recorded fence split into CommonMark plus GFM and nothing else: a docs body passes through, a note or warning becomes an alert blockquote, and an example becomes a fenced block whose run outgrows the longest run inside its body"
+  - promptLines:
+      - 480
+      - 561
+    file: "crates/napl/src/promptbuild.rs"
+    lines:
+      - 1
+      - 569
+    note: "napl prompt reads typed refs and materializes prose and code from committed blobs at the refs snapshot, with law closure"
+  - promptLines:
+      - 562
+      - 726
+    file: "crates/napl/src/check.rs"
+    lines:
+      - 1
+      - 319
+    note: "napl check dry validation of an on-disk prompt through the same reader add uses, teaching while it refuses: the missing-fence finding embeds a complete minimal valid prompt that itself passes check, and a file whose name lacks the .napl extension is told discovery will never find it whatever else is valid about its content"
+  - promptLines:
+      - 562
+      - 726
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 664
+      - 777
+    note: "the working-tree document enumerates sections from the on-disk prompt body so a heading and its cases are served the moment they are typed, marked workingTree and carrying no invented head"
+  - promptLines:
+      - 562
+      - 726
+    file: "crates/napl/src/promptbuild.rs"
+    lines:
+      - 247
+      - 257
+    note: "a working-tree ref resolves against the on-disk prompt body rather than a committed blob"
+  - promptLines:
+      - 562
+      - 726
+    file: "crates/napl/src/promptbuild.rs"
+    lines:
+      - 431
+      - 503
+    note: "ref parsing separates a committed head from a working-tree ref and refuses a ref carrying both, naming the input line"
+  - promptLines:
+      - 562
+      - 726
+    file: "crates/napl/src/query.rs"
+    lines:
+      - 31
+      - 34
+    note: "the working-tree switch is argv grammar rather than an operand so the three q forms and the one-input rule hold"
+  - promptLines:
+      - 106
+      - 127
+    file: "crates/napl/src/records.rs"
+    lines:
+      - 27
+      - 490
+    note: "the proposals, decisions, prompt references, verdicts and capture gaps the document holds, and what the network reading copies"
+napl-store module-state v1 673
+{"attribution":{"promptHash":"17d3ee009dcdb684fab6a6b6c6838a459bb78e0737341bdbd41bd9c359c01703","record":"712fa1360748edf3df7230e7a203a1b32b832f55be6aa773ad10e30230825e49","stale":false},"contractVersion":5,"inputKey":"365e4bfcc344f75d041acb09547f2c658e62fd40d7df0421d195f3a0b389f32a","module":"query","outputTree":"de86351a4b47a5fd00a10f754873f324d9ff6778ded0e7f2557286794b15e26a","prompt":"2aa2deb9b3afe47a3df5dc8d0fb7aa5d8a0069b0b291d6760d23d8db17c3a1c4","promptPath":"crates/napl/query.napl","sliceHash":"504b5e9918643eb21c15b3ad34800bac652a204ae928e2b953ecdf9ad4d3ca2e","surfaceHash":"e10f878853e35cf2169c813761a95d21cf2be65759f7ed483467cc637b0ca102","target":"rust"}
+napl-store transition v1 988
+{"baseStateKey":"69d9625d40bdc85c2dbf194f6b2457cc343a3a773555ea5ebbfdb039fc22d556","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"365e4bfcc344f75d041acb09547f2c658e62fd40d7df0421d195f3a0b389f32a","installPaths":["crates/napl/src/check.rs","crates/napl/src/docs.rs","crates/napl/src/document.rs","crates/napl/src/promptbuild.rs","crates/napl/src/query.rs","crates/napl/src/records.rs"],"module":"query","newState":"7815b1f0c7ab63a1b34030de60e8f808447a1ee5eff1827514fb1ae1bbece5ec","readSet":["base-state:69d9625d40bdc85c2dbf194f6b2457cc343a3a773555ea5ebbfdb039fc22d556","input-key:365e4bfcc344f75d041acb09547f2c658e62fd40d7df0421d195f3a0b389f32a","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"126ab7d12a42d920f9c4d1125e32b80fd90883315a8fa053a37b8ab3d43e0861","surface":"e10f878853e35cf2169c813761a95d21cf2be65759f7ed483467cc637b0ca102","target":"rust","writeSet":["owned:crates/napl","module-state:rust/query"]}
+napl-store snapshot v1 2195
+{"contractVersion":5,"event":"0975dbc2e81a16046e0b9fc0abfde721c5efa6948b2e2843fe805b84e03a50de","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["17a25cefeea4b181e149fbad966ab469e989c0ef5c62ee6cbf2fe2e4eae63580"],"states":[{"module":"agent","state":"6c608c18738ae81d52191ee958f470bd14523405fbdcfd1c515e7ff5253db8f4","target":"rust"},{"module":"commands","state":"8ed7aaf66969288b57ea6b5bd5d17a55ec6d94b2381c10447a7c4b4eaa77f029","target":"rust"},{"module":"hook","state":"75e9488e12eda4be9bc27ccd8cad5cdc0c15a73aebc4f77f36e1b9ce800199d7","target":"rust"},{"module":"interop","state":"d579d562be88b6e520bac35595d6445f76ccc45d900bd3d43bd2dbb1a27173c4","target":"rust"},{"module":"merge","state":"65047bd296bd797a93908956cb19beed3dfa06713e62234a0e487b81b248caaf","target":"rust"},{"module":"napl","state":"e5a09b3450ac89ee925062ecff322f48c763b8550bb0e0e7b4e6fa6e9ed6e5ca","target":"rust"},{"module":"napl_redact","state":"f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","target":"rust"},{"module":"napl_store","state":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","target":"rust"},{"module":"napl_sync_api","state":"3833c02fe429111f579112ba637d4ba6d4d2f9fc832a9ecddededa5ed6f13e2a","target":"rust"},{"module":"query","state":"7815b1f0c7ab63a1b34030de60e8f808447a1ee5eff1827514fb1ae1bbece5ec","target":"rust"},{"module":"reanchor","state":"5c44a43d5e115097e5cc67ca1b506b081e7fb8931072b45b3d73fdfc62c3340a","target":"rust"},{"module":"serve","state":"adfbc98d5307e1fd39dcad93ba86ed39645194e1927ad719413811b53a7fa9de","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"e776cd1cfe6019f791e1ed86c46d4e188eea2a2bcb59d7ce637ab7d6976fb71c","target":"rust"}]}

@@ -1,0 +1,76 @@
+module: "installers"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 1
+      - 17
+    file: "crates/napl/src/installers/mod.rs"
+    lines:
+      - 1
+      - 8
+    note: "the module owns the harness setup of C-07 and the version pin, and env reads the environment in one place"
+  - promptLines:
+      - 1
+      - 17
+    file: "crates/napl/src/installers/env.rs"
+    lines:
+      - 4
+      - 36
+    note: "env is the one place these modules read the environment"
+  - promptLines:
+      - 19
+      - 81
+    file: "crates/napl/src/installers/harness.rs"
+    lines:
+      - 3
+      - 391
+    note: "each harness gets its own events, instructions, hooks and server entry"
+  - promptLines:
+      - 83
+      - 108
+    file: "crates/napl/src/installers/merge_json.rs"
+    lines:
+      - 10
+      - 317
+    note: "a file the user owns is merged entry by entry and what was added can be taken back"
+  - promptLines:
+      - 83
+      - 108
+    file: "crates/napl/src/installers/json_doc.rs"
+    lines:
+      - 3
+      - 418
+    note: "the merge edits the user document in place and keeps its formatting"
+  - promptLines:
+      - 110
+      - 127
+    file: "crates/napl/src/installers/record.rs"
+    lines:
+      - 10
+      - 249
+    note: "the install record remembers what was written so removal takes back only that"
+  - promptLines:
+      - 110
+      - 127
+    file: "crates/napl/src/installers/apply.rs"
+    lines:
+      - 381
+      - 590
+    note: "installing and removing apply each artifact and prune what is left empty"
+  - promptLines:
+      - 129
+      - 159
+    file: "crates/napl/src/installers/git_hooks.rs"
+    lines:
+      - 9
+      - 521
+    note: "git hooks are written where git runs them, through a hook manager when one owns them"
+  - promptLines:
+      - 161
+      - 229
+    file: "crates/napl/src/requires.rs"
+    lines:
+      - 44
+      - 417
+    note: "the version pin says which napl may write this store and refuses the rest"
