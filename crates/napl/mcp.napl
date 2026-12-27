@@ -305,7 +305,9 @@ instead of `ops` for a draft made that way, `attribution` is a skeleton
 ready to send, naming the first added or changed sentence for every range,
 by id for a sentence a `modify-sentence` changes and by `promptLines` of the
 amended prompt otherwise, and `hint` lists the others when there are
-several. The `approveHint` asks the agent to read the hint before it stops.
+several. A range of a file that is gone or empty is claimed as `file` in the
+skeleton, and a file that a shell command removed is looked at. The
+`approveHint` asks the agent to read the hint before it stops.
 It stays a hint: the proposal is drafted either way.
 
 A repeat of the call with the same module, ops (or, from the working tree,
@@ -322,8 +324,9 @@ proposal claims and whose file is among the `editedPaths` of a named prompt
 event, each `{module, path, lines, sentences}` with the sentences as ids. At
 most 100 are listed and `hint` counts the rest. `attribution` is a skeleton
 ready to send back with `no-spec-change`, `module` and the same event ids: one
-claim for each listed change of one module and each of its sentences, the
-module being the first with such a change. A change no sentence claims is
+claim for each listed change of one module and each of its sentences, `file`
+where the change's file is gone or empty, the module being the first with such
+a change. A change no sentence claims is
 listed and is not in the skeleton, because naming a sentence for it is the
 agent's judgement. `hint` says to amend when the product behaves differently,
 names the module and quotes the sentences of the skeleton, says what to do
@@ -626,11 +629,13 @@ else `attribution-out-of-cover`. The cover of a generated module is every
 file under the directory holding its prompt, free of hidden segments, not
 a `.napl` file, and an existing regular file. The cover of an anchored
 module is every file its `covers` globs match, as the kinds module reads
-them, wherever the prompt sits; its claims must also name a sentence a
+them, wherever the prompt sits, and a file the last landing saw that the kinds
+module reads as gone; its claims must also name a sentence a
 landing can hold, so a heading or a test block is
 `reference-unresolvable`. A spec module takes no claims and refuses one
 as `attribution-out-of-cover`. Lines are `file` or a 1-based inclusive
-pair inside the file, else `reference-unresolvable`.
+pair inside the file, else `reference-unresolvable`; a pair on a gone or
+empty file of an anchored module is refused with a hint that names `file`.
 
 ## The refusal vocabulary
 

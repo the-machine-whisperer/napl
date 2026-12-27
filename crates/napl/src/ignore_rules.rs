@@ -3,6 +3,7 @@ use std::path::Path;
 use crate::disk::io;
 use crate::error::Result;
 use crate::git::enclosing_repository;
+use crate::workspace::vanished;
 
 pub(crate) const IGNORE_FILE: &str = ".gitignore";
 
@@ -128,7 +129,11 @@ fn read_rules(dir: &Path) -> Result<Vec<Rule>> {
     if !std::fs::symlink_metadata(&path).is_ok_and(|found| found.is_file()) {
         return Ok(Vec::new());
     }
-    let bytes = std::fs::read(&path).map_err(|e| io(&path, &e))?;
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if vanished(&e) => return Ok(Vec::new()),
+        Err(e) => return Err(io(&path, &e)),
+    };
     Ok(String::from_utf8_lossy(&bytes)
         .lines()
         .filter_map(parse_rule)

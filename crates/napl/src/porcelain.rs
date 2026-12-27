@@ -38,7 +38,7 @@ use napl_store::store_hash::ObjectKind;
 use serde_json::{json, Value};
 
 use crate::disk::{self, Store};
-use crate::workspace::{discover_sources, read_working_text};
+use crate::workspace::{discover_sources, read_working_text, vanished};
 
 /// A snapshot-consistent status report for one target: observation, zero
 /// mutation.
@@ -1706,8 +1706,17 @@ fn observed_facts(workspace: &Path, roots: &BTreeSet<String>) -> Result<Vec<File
 
 fn observe(workspace: &Path, dir: &str, out: &mut Vec<FileFact>) -> Result<()> {
     let full = workspace.join(dir);
-    for entry in std::fs::read_dir(&full).map_err(|e| disk::io(&full, &e))? {
-        let entry = entry.map_err(|e| disk::io(&full, &e))?;
+    let entries = match std::fs::read_dir(&full) {
+        Ok(entries) => entries,
+        Err(e) if vanished(&e) => return Ok(()),
+        Err(e) => return Err(disk::io(&full, &e)),
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) if vanished(&e) => break,
+            Err(e) => return Err(disk::io(&full, &e)),
+        };
         let Some(name) = entry.file_name().to_str().map(str::to_string) else {
             continue;
         };
@@ -1715,11 +1724,19 @@ fn observe(workspace: &Path, dir: &str, out: &mut Vec<FileFact>) -> Result<()> {
             continue;
         }
         let path = crate::paths::join_root(dir, &name);
-        let kind = entry.file_type().map_err(|e| disk::io(&entry.path(), &e))?;
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(e) if vanished(&e) => continue,
+            Err(e) => return Err(disk::io(&entry.path(), &e)),
+        };
         if kind.is_dir() {
             observe(workspace, &path, out)?;
         } else if kind.is_file() {
-            let bytes = std::fs::read(entry.path()).map_err(|e| disk::io(&entry.path(), &e))?;
+            let bytes = match std::fs::read(entry.path()) {
+                Ok(bytes) => bytes,
+                Err(e) if vanished(&e) => continue,
+                Err(e) => return Err(disk::io(&entry.path(), &e)),
+            };
             out.push(FileFact {
                 path,
                 hash: napl_store::store_hash::object_name(ObjectKind::Blob, &bytes),

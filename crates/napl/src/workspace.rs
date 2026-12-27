@@ -70,6 +70,26 @@ pub fn is_source_path(root: &Path, path: &str) -> bool {
             .any(|dir| !dir.as_os_str().is_empty() && root.join(dir).join(".napl").is_dir())
 }
 
+/// Whether an error says that what a walk had listed is no longer there, as
+/// opposed to being there and unreadable.
+pub(crate) fn vanished(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::NotFound
+            | std::io::ErrorKind::NotADirectory
+            | std::io::ErrorKind::IsADirectory
+    )
+}
+
+/// The text of a listed file, or `None` when it has vanished since.
+pub(crate) fn read_listed(full: &Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(full) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if vanished(&e) => Ok(None),
+        Err(e) => Err(io(full, &e)),
+    }
+}
+
 /// Discover and parse every `.napl` file under a workspace, sorted by module.
 pub fn discover_sources(root: &Path) -> Result<Vec<SourceModule>> {
     let files = source_paths(root)?;
@@ -77,14 +97,20 @@ pub fn discover_sources(root: &Path) -> Result<Vec<SourceModule>> {
     let mut modules: Vec<SourceModule> = Vec::new();
     for path in &files {
         let full = root.join(path);
-        let meta = std::fs::symlink_metadata(&full).map_err(|e| io(&full, &e))?;
+        let meta = match std::fs::symlink_metadata(&full) {
+            Ok(meta) => meta,
+            Err(e) if vanished(&e) => continue,
+            Err(e) => return Err(io(&full, &e)),
+        };
         if meta.len() as usize > MAX_SOURCE_BYTES {
             return Err(error(
                 OutcomeCode::ResourceLimit,
                 format!("{path}: source exceeds {MAX_SOURCE_BYTES} bytes"),
             ));
         }
-        let text = std::fs::read_to_string(&full).map_err(|e| io(&full, &e))?;
+        let Some(text) = read_listed(&full)? else {
+            continue;
+        };
         modules.push(parse_source(path, &text)?);
     }
     modules.sort_by(|a, b| a.module.cmp(&b.module));
@@ -140,7 +166,7 @@ pub fn covered_files(root: &Path, covers: &[String]) -> Result<BTreeMap<String, 
         let full = root.join(&path);
         let bytes = match std::fs::read(&full) {
             Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) if vanished(&e) => continue,
             Err(e) => return Err(io(&full, &e)),
         };
         if !bytes.contains(&0) {
@@ -236,18 +262,15 @@ fn walk_covered(
     let full = root.join(dir);
     let entries = match std::fs::read_dir(&full) {
         Ok(entries) => entries,
-        Err(e)
-            if matches!(
-                e.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-            ) =>
-        {
-            return Ok(())
-        }
+        Err(e) if vanished(&e) => return Ok(()),
         Err(e) => return Err(io(&full, &e)),
     };
     for entry in entries {
-        let entry = entry.map_err(|e| io(&full, &e))?;
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) if vanished(&e) => break,
+            Err(e) => return Err(io(&full, &e)),
+        };
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
@@ -255,7 +278,11 @@ fn walk_covered(
         if never_covered(&name, &path) {
             continue;
         }
-        let kind = entry.file_type().map_err(|e| io(&entry.path(), &e))?;
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(e) if vanished(&e) => continue,
+            Err(e) => return Err(io(&entry.path(), &e)),
+        };
         if ignores.ignored(&path, kind.is_dir()) {
             continue;
         }
@@ -388,35 +415,46 @@ fn set_mode(_path: &Path, _mode: u32) -> Result<()> {
 fn walk_sources(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<()> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if vanished(&e) => return Ok(()),
         Err(e) => return Err(io(dir, &e)),
     };
     let mut children: Vec<PathBuf> = Vec::new();
     for entry in entries {
-        children.push(entry.map_err(|e| io(dir, &e))?.path());
+        match entry {
+            Ok(entry) => children.push(entry.path()),
+            Err(e) if vanished(&e) => break,
+            Err(e) => return Err(io(dir, &e)),
+        }
     }
     children.sort();
     for child in children {
-        let Some(name) = child.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if name.starts_with('.') {
-            continue;
+        visit_listed(root, &child, out)?;
+    }
+    Ok(())
+}
+
+fn visit_listed(root: &Path, child: &Path, out: &mut Vec<String>) -> Result<()> {
+    let Some(name) = child.file_name().and_then(|n| n.to_str()) else {
+        return Ok(());
+    };
+    if name.starts_with('.') {
+        return Ok(());
+    }
+    let meta = match std::fs::symlink_metadata(child) {
+        Ok(meta) => meta,
+        Err(e) if vanished(&e) => return Ok(()),
+        Err(e) => return Err(io(child, &e)),
+    };
+    if meta.file_type().is_symlink() {
+        return Ok(());
+    }
+    if meta.is_dir() {
+        if name != "node_modules" && !child.join(".napl").is_dir() {
+            walk_sources(root, child, out)?;
         }
-        let meta = std::fs::symlink_metadata(&child).map_err(|e| io(&child, &e))?;
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            if name == "node_modules" || child.join(".napl").is_dir() {
-                continue;
-            }
-            walk_sources(root, &child, out)?;
-        } else if meta.is_file()
-            && child.extension().and_then(|e| e.to_str()) == Some(SOURCE_EXTENSION)
-        {
-            out.push(relative(root, &child, OutcomeCode::MappingIntegrity)?);
-        }
+    } else if meta.is_file() && child.extension().and_then(|e| e.to_str()) == Some(SOURCE_EXTENSION)
+    {
+        out.push(relative(root, child, OutcomeCode::MappingIntegrity)?);
     }
     Ok(())
 }
@@ -485,4 +523,19 @@ fn relative(root: &Path, path: &Path, code: OutcomeCode) -> Result<String> {
     let joined = parts.join("/");
     check_canonical_path(&joined, code)?;
     Ok(joined)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_walk_listed_and_cannot_find_any_more_is_absent() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("no-such-folder");
+        let mut listed = Vec::new();
+        visit_listed(&root, &root.join("gone.napl"), &mut listed).unwrap();
+        walk_sources(&root, &root.join("gone"), &mut listed).unwrap();
+        assert!(listed.is_empty());
+        assert_eq!(read_listed(&root.join("gone.napl")).unwrap(), None);
+    }
 }

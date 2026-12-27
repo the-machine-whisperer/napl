@@ -44,7 +44,9 @@ for `*.napl` files, and the workspace root is the nearest ancestor
 directory containing `.napl`. A subtree that contains its own `.napl`
 directory is a separate workspace: discovery never descends into it, the
 way git never descends into a nested repository. Hidden directories and
-`node_modules` are never descended into.
+`node_modules` are never descended into. In every walk of the workspace, a file
+or folder that vanishes between being listed and being read counts as absent,
+and any other read error stays an error that names the path.
 
 The proven store already exists as a hand-ported crate at
 `crates/napl-store/` (same envelope format `napl-store <kind> v1

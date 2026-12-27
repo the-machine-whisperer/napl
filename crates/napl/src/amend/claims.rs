@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 use super::ops::resolve_sentence;
 use super::outline::Outline;
 use super::refusal::{usage, Refusal};
-use crate::kinds::{statements, ModuleKind};
+use crate::kinds::{gone_files, statements, ModuleKind};
 use crate::source::SourceModule;
 use crate::workspace::covered_files;
 
@@ -218,7 +218,7 @@ fn claim_path(
         ));
     }
     if let Cover::Globs(files) = cover {
-        if files.contains_key(path) {
+        if files.contains_key(path) || gone(context, path)? {
             return Ok(path.clone());
         }
         return refuse(format!(
@@ -247,6 +247,12 @@ fn claim_path(
     Ok(path.clone())
 }
 
+fn gone(context: &ClaimContext, path: &str) -> Result<bool, Refusal> {
+    gone_files(context.workspace, context.module, context.result)
+        .map(|gone| gone.contains(path))
+        .map_err(|err| Refusal::new("io-error", "attribution", err.detail))
+}
+
 fn claim_lines(
     context: &ClaimContext,
     cover: &Cover,
@@ -270,6 +276,13 @@ fn claim_lines(
                     .map(|bytes| line_count(&bytes))
                     .unwrap_or(0),
             };
+            if count == 0 && matches!(cover, Cover::Globs(_)) {
+                return Err(Refusal::new(
+                    "reference-unresolvable",
+                    where_lines,
+                    format!("{path} is deleted or empty, so lines [{first}, {last}] is outside it; claim it with \"lines\": \"file\""),
+                ));
+            }
             if first == 0 || first > last || last > count {
                 return Err(Refusal::new(
                     "reference-unresolvable",
