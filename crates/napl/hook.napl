@@ -130,7 +130,9 @@ The events of a turn are the session's prompt events recorded since the
 session's previous `stop`, so a prompt queued or interrupted before a
 stop is still named. An event is pending when it has no disposition and no
 earlier reminder named it. Stop blocks at most once per turn, names at most
-the twenty newest pending ids, and records a `reminder` record before it
+the twenty newest pending ids, names the dispositions, those that take a
+reason and that an amendment changes or removes the sentence it replaces,
+and records a `reminder` record before it
 blocks; when that record cannot be written it allows. It allows whenever
 `stop_hook_active` is true, when `loop_count` is above zero, and for a
 Cursor stop whose status is not `completed`. So it never loops, whatever

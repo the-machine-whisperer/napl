@@ -9,9 +9,9 @@ A `.napl` prompt states what the software must do. An amendment changes that sta
 
 ## Decide whether there is anything to amend
 
-Send `amended` only when the request sets behaviour that must still hold next week. Otherwise record one of these, with a `reason` where it helps:
+Every turn ends with one `napl_propose` call, questions and commits included. Send `amended` when the request sets or reverses lasting behaviour, however casually it is put. Otherwise record one of these, the last three each with a `reason`:
 
-- `no-spec-change`: a question, a fix that restores behaviour the prompt already states, a refactor.
+- `no-spec-change`: a question, a commit, a fix that restores behaviour the prompt already states, a refactor.
 - `transient`: a one-off task, such as running a command or writing a throwaway script.
 - `deferred`: wanted, but not decided or not now.
 - `abandoned`: the user dropped the request.
@@ -62,6 +62,14 @@ A worked example. The module `pricing.napl` has `covers: ["pricing/**/*.py"]` an
 `lines` are code lines (or `"file"` for a whole file). `sentence` is a sentence id for a sentence that exists, as in a `modify-sentence`, and `{"promptLines": [a, b]}` for a sentence this call adds, where the lines are its lines in the amended module file.
 
 When the answer carries `unclaimed`, those are changed lines of files you edited that no claim names. Send the same call again (same module, ops and ids) with claims for the lines your sentences implement; the draft is replaced, not added. Leave out a line that implements no sentence. `unclaimed` is a hint, not a refusal. The list is measured from the last landing, so a change an earlier turn made and never claimed can show up again; claim it only if a sentence here implements it.
+
+## When an answer lists `unexplained`
+
+Any disposition but `amended` may answer with `unexplained`: changed lines that no sentence explains. Follow `hint`. If the product now behaves differently, send `amended`. If the sentences still hold, send `no-spec-change` again with `module` and the `attribution` the answer gave, keeping only the claims that are true. That is a proposal of claims alone, and a person approves it.
+
+## Before you commit
+
+If a proposal for the code you are about to commit is still waiting, run `napl proposal share <id>`, then `git add .napl/store`. This puts the proposed sentences and the redacted reason into git history for good, and never the prompt.
 
 ## When a call is refused
 

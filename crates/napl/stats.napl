@@ -46,8 +46,8 @@ value: anything outside a closed set counts under `other`.
   wrote that week, as `captured`, and how many of them carry each
   disposition.
 - `captureGaps.byType`: the week's capture gaps by reason,
-  `unattributed-change`, `snapshot-too-large` and `snapshot-failed` among
-  them.
+  `unattributed-change`, `snapshot-too-large`, `snapshot-failed`,
+  `draft-expired`, `prompt-expired` and `checkout-gone` among them.
 - `decisions.byOutcome`: the week's decisions, from this machine and from
   the store, each counted once.
 - `decisions.durationMsHistogram`: `[{leMs, count}]`, cumulative: the

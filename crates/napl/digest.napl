@@ -50,7 +50,15 @@ a line saying they are unavailable), the module count, one line per
 module with its path and section anchors, and one line per prompt that
 does not parse; then how a prompt is recorded with `napl_propose`, or, for
 a subagent, that the prompt events belong to the main session and a
-subagent records only an event it was given. When
+subagent records only an event it was given. The first says that the
+sentences are read with `napl_state` before behaviour changes, that
+questions and commits are recorded too, that `transient`, `deferred` and
+`abandoned` take a reason, that an amendment changes or removes what it
+replaces, that unexplained lines are settled as the answer's hint says, and
+that sharing a waiting proposal before its code is committed puts its
+sentences and redacted reason into git history. The second says to read
+before changing behaviour and to report a change and a waiting proposal to
+the launching agent. When
 the data does not fit, lines are dropped from the end and the last line
 says how many and points at `napl_state`. Open proposals are those of the
 proposals module whose state is `proposed`, `approved-unrealized` or

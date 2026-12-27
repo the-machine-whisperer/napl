@@ -18,7 +18,8 @@ repository that uses napl:
    on the repository, stored as the `NAPL_PUSH_TOKEN` secret. A push made with the default `GITHUB_TOKEN` starts no
    workflow run, so required checks would never report on the repair commit. Without the secret the job pushes nothing
    and comments the local steps.
-4. Mark `napl spec sync` as a required check if approvals must block merging.
+4. Mark `napl spec sync` as a required check. Nothing blocks a merge until a person sets this in the branch rules of the
+   forge.
 5. Protect `.github/` with a `CODEOWNERS` rule. A pull request can change the workflow it runs under.
 6. Turn off rebase merging in the repository settings. Merge commits and squash merges keep the repaired spec head; a
    rebase merge replays commits without the repair and can conflict on it again.
@@ -45,9 +46,18 @@ action refuses a checkout that is not that commit.
 
 `napl spec sync` judges the change the pull request would land, from the spec head at the merge base to the head's. Every
 sentence added or removed must be covered by a proposal that the base branch's policy finds approved. The policy comes
-from the base commit, never from the pull request. A change to `.napl/policy.json` needs its own decision, proposals that
-are still waiting follow `ci.pendingProposals`, and `napl fsck` must pass. A repository whose base has no napl store yet
-is warned and not blocked.
+from the base commit, never from the pull request. A change to `.napl/policy.json` needs its own decision, shared
+proposals that are still waiting follow `ci.pendingProposals`, and `napl fsck` must pass. A repository whose base has no
+napl store yet is warned and not blocked.
+
+A new hand-written `.napl` module blocks until it is approved. It only warns in the pull request that first adopts napl,
+and when the base commit already holds the file with the same text. A shared proposal that only says the code still does
+what the spec says warns and never blocks.
+
+CI sees only shared proposals. An agent shares a waiting one with `napl proposal share <id>` before it commits the code.
+
+The `napl intent diff` comment also lists code no sentence explains, code said to change no requirement, code a waiting
+proposal claims, and changed files outside every `covers`. These lists do not fail a check.
 
 `napl drift` warns. It fails only when the base policy sets `drift.ci` to `block`.
 

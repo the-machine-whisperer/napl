@@ -59,8 +59,7 @@ const APPROVE_HINT: &str = "the proposal waits for a person to approve it in nap
 const CLAIM_FIRST_HINT: &str = "the proposal waits for a person to approve it in napl review; first read hint about the changed lines it claims nothing for, then stop and tell the user it is waiting (no tool can approve it)";
 const APPROVED_HINT: &str = "it is approved and the prose is in the module; write the code, then land both with napl add and napl commit";
 const CONFLICT_HINT: &str = "it conflicts with the module as it stands; a person rejects it in napl review, or propose again naming it in resolves";
-const CLOSED_HINT: &str =
-    "nothing waits: the committed module already says this, or the proposal is closed";
+const CLOSED_HINT: &str = "nothing waits: this proposal is closed, because the committed module already says this, a person rejected it, or none of its claims still holds (napl proposal list gives the reason)";
 const WAY_OUT: &str = "The module file already differs from its recorded prompt: to draft that edit as it stands, send this module with fromWorkingTree: true and no ops";
 const CHECK_FIRST: &str =
     "first check existing against your new sentence and follow existingHint if one contradicts or repeats it; then ";

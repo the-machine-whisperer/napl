@@ -452,7 +452,7 @@ fn reminder_text(events: &[String]) -> String {
     let newest = &events[events.len().saturating_sub(REMINDED_IDS)..];
     let quoted: Vec<String> = newest.iter().map(|id| format!("\"{id}\"")).collect();
     format!(
-        "{REMINDER_MARKER} {} prompt event(s) of this turn have no disposition. Call napl_propose once with promptEventIds [{}] and a disposition (amended with module and ops, or no-spec-change, transient, deferred, abandoned), then finish. This reminder is sent once.",
+        "{REMINDER_MARKER} {} prompt event(s) of this turn have no disposition. Call napl_propose once with promptEventIds [{}] and a disposition: amended (with module and ops, changing or removing the sentence it replaces), no-spec-change, or transient, deferred, abandoned (each with a reason). Then finish. This reminder is sent once.",
         events.len(),
         quoted.join(", ")
     )

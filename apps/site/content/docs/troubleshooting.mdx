@@ -21,6 +21,7 @@ fix, and the command exits 1 when one fails.
 | `trust:codex`                               | A reminder: napl cannot read Codex's trust state.                     |
 | `plugin:claude-code`                        | A warning when the plugin and the project hooks are both active.      |
 | `git-hooks`                                 | napl's two hooks, or the hook manager that owns them.                 |
+| `ci`                                        | A note when there is a forge remote and no workflow runs spec sync.   |
 | `store`                                     | `napl fsck`.                                                          |
 | `events`                                    | The event log is writable, and capture gaps counted by reason.        |
 | `principal`                                 | Who a decision here is recorded as.                                   |
@@ -108,6 +109,31 @@ workspace and napl's data directory are readable and writable and the disk is no
 [What stays on your machine](/docs/data-flow#what-stays-on-your-machine). The next prompt
 compares again.
 
+### draft-expired
+
+A proposal nobody decided on was not touched for 90 days, and napl removed it. The gap names
+its id and module, never its text. If you still want the change, ask your agent to propose it
+again. The session digest announces removals 14 days ahead. Decide on a draft, or
+[share](/docs/approving#sharing-a-waiting-proposal) it, before then.
+
+### prompt-expired
+
+A prompt that was never recorded, or was set aside as `deferred`, became 90 days old and was
+removed. The gap names its id, never its text. If the request still matters, ask for it
+again. To avoid this, record open prompts: see
+[undispositioned prompts](#the-stop-reminder-and-undispositioned-prompts).
+
+### checkout-gone
+
+A checkout of this repository, such as a removed worktree or a renamed folder, no longer
+exists. The next session in another checkout took over its drafts and your local decisions.
+Prompts left open stayed behind: the gap names the old path, counts them and previews the
+newest five. Ask for anything there that still matters.
+
+A checkout on a drive that is not mounted counts as gone. Mount it before you start a session
+in another checkout of the same repository. If its drafts were already moved, decide on them
+where they are now, shown by `napl proposal list`.
+
 ### torn-tail
 
 A record in the event log was cut off, for example by a power loss. That one record is lost.
@@ -138,6 +164,10 @@ to. It never asks twice. A prompt still unrecorded stays listed under `undisposi
 `napl status`. Ask your agent to record the open prompts, or use the MCP prompt
 `napl-reconcile`.
 
+A prompt the agent set aside as `deferred` is listed under `setAside`, with its reason, until
+it gets another disposition. It blocks nothing. `otherCheckouts` lists other checkouts of the
+repository that hold waiting work.
+
 ## Refusals
 
 | Outcome                  | Exit | What to do                                                                                                           |
@@ -149,7 +179,8 @@ to. It never asks twice. A prompt still unrecorded stays listed under `undisposi
 | `merge-conflict`         | 30   | See [Merging](/docs/teams#merging).                                                                                  |
 
 A commit or a check that reports `spec-unexplained` is covered under
-[spec-unexplained](/docs/teams#spec-unexplained).
+[spec-unexplained](/docs/teams#spec-unexplained). Commit warnings such as `code-unexplained`
+are listed under [warnings about staged code](/docs/teams#warnings-about-staged-code).
 
 ### Approval sent the proposal back
 

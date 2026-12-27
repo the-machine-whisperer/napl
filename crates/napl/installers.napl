@@ -57,12 +57,29 @@ through `cmd.exe` on Windows and gets `|| exit 0`. Setting a harness up
 again rewrites an entry that still holds exactly the bare command an
 earlier napl wrote, in place, and leaves every other command alone.
 
-The MCP entry runs `napl mcp`. The instructions tell the agent to read
-with `napl_state`, to call `napl_propose` once before it ends a turn with
-the prompt event ids it was given and one disposition, to claim the lines
-it changed with one worked example of a claim, to send a call again when
-the answer lists `unclaimed` lines, to repair a refused call, and to leave
-approval to a person. They never ask it to approve.
+The MCP entry runs `napl mcp`. The instructions apply to every request,
+questions and commits included, and tell the agent:
+
+- to read with `napl_state` once before it changes behaviour;
+- to call `napl_propose` once before it ends a turn, with the prompt event
+  ids it was given and one disposition: `amended` for lasting behaviour,
+  `no-spec-change` for a question, a commit, a refactor or a fix that
+  restores stated behaviour, and `transient`, `deferred` or `abandoned`
+  with a `reason` for anything else;
+- to change or remove a sentence a request replaces, never only add one,
+  and to withdraw or supersede a waiting proposal it makes obsolete;
+- to claim the lines it changed, with one worked example of a claim;
+- to send a call again when the answer lists `unclaimed` lines, to do what
+  the `hint` says when it lists `unexplained` lines, and to repair a
+  refused call;
+- before it commits code whose proposal is waiting, to run
+  `napl proposal share <id>` and `git add .napl/store`, which puts the
+  proposed sentences and the redacted reason into git history;
+- to leave approval to a person and never edit `.napl/` by hand.
+
+The text is the same for every harness, is short and plain, and names every
+tool, the arguments of `napl_state` and `napl_propose` and every
+disposition as the server spells them. It never asks the agent to approve.
 
 The shared files are written whichever harness is set up: inside a git
 repository, the `.gitattributes` lines init writes, adding only those that
@@ -175,6 +192,12 @@ pin is ahead of its store; `merge` and `review` do that at their own write.
 name: "init merges into existing files, is a no-op the second time and removes to the original bytes"
 given: { project: with_settings_mcp_and_gitattributes, then: [init_agent, init_agent, init_agent_remove] }
 expect: { second_run: unchanged, after_remove: original_bytes }
+:::
+
+::: test
+name: "the instructions name the tools, arguments and dispositions the server lists"
+given: { harness: [claude-code, codex, cursor, copilot], server: tools_list }
+expect: { every_name_in_the_text: true }
 :::
 
 ::: test
