@@ -10,7 +10,7 @@ use crate::cli::{
     flag, switch, value, wants_human, CliResult, CommandSpec, FlagSpec, WORKSPACE_FLAG,
 };
 use crate::error::{error, OutcomeCode, Result};
-use crate::event_store::{layout, reader, record, usable};
+use crate::event_store::{layout, reader, record, snapshot, usable};
 use crate::installers::env::{self, Environment};
 use crate::installers::git_hooks::{self, State};
 use crate::installers::harness::{command_line, hooks, upgrades, Harness, BLOCK_BEGIN, HARNESSES};
@@ -33,6 +33,17 @@ const DESCRIBABLE_GAPS: [&str; 9] = [
     reader::HOOK_INCOMPLETE,
     reader::EMPTY_SEGMENT,
     reader::UNREADABLE_SEGMENT,
+];
+
+const SNAPSHOT_FIXES: [(&str, &str); 2] = [
+    (
+        snapshot::TOO_LARGE_GAP,
+        "snapshot-too-large: the workspace has too many files to compare, so only files named by edit tools are listed; add build output and generated trees to .gitignore, or keep the napl workspace in a smaller directory",
+    ),
+    (
+        snapshot::FAILED_GAP,
+        "snapshot-failed: the files of a turn could not be compared; make the workspace and the data directory readable and writable and free disk space, then the next prompt compares again",
+    ),
 ];
 
 const DOCTOR_FLAGS: &[FlagSpec] = &[
@@ -767,6 +778,26 @@ fn events_of(segments: &Path) -> std::io::Result<Events> {
     })
 }
 
+fn gap_fix(counted: &BTreeMap<String, usize>, segments: &Path) -> String {
+    let mut fixes: Vec<String> = SNAPSHOT_FIXES
+        .iter()
+        .filter(|(reason, _)| counted.contains_key(*reason))
+        .map(|(_, fix)| (*fix).to_string())
+        .collect();
+    if counted.len() > fixes.len() {
+        let which = if fixes.is_empty() {
+            "those"
+        } else {
+            "the other"
+        };
+        fixes.push(format!(
+            "prompts in {which} gaps were not captured; see the records under {}",
+            segments.display()
+        ));
+    }
+    fixes.join("; ")
+}
+
 fn events_check(root: &Path, environment: &Environment) -> Check {
     let id = "events";
     let Some(dir) = data_dir(root, environment) else {
@@ -830,10 +861,7 @@ fn events_check(root: &Path, environment: &Environment) -> Check {
                     listed.join(", ")
                 ),
             )
-            .fix(format!(
-                "prompts in those gaps were not captured; see the records under {}",
-                segments.display()
-            ))
+            .fix(gap_fix(&counted, &segments))
         }
     }
 }

@@ -450,6 +450,7 @@ pub fn install(workspace: &Path, environment: &Environment) -> Result<Value> {
         Some(value) if !hooks.inside => Some(Manager::HooksPath(value.clone())),
         _ => manager(&repository, workspace),
     };
+    let elsewhere = owner.is_some() || hooks.configured.is_some();
     let mut report = match owner {
         Some(found) => json!({
             "manager": found.name(),
@@ -460,9 +461,9 @@ pub fn install(workspace: &Path, environment: &Environment) -> Result<Value> {
     };
     if let Some(value) = &hooks.configured {
         report["hooksPath"] = json!(value);
-        if !runs_both(&repository, workspace, &hooks) {
-            report["manual"] = json!(true);
-        }
+    }
+    if elsewhere && !runs_both(&repository, workspace, &hooks) {
+        report["manual"] = json!(true);
     }
     Ok(report)
 }

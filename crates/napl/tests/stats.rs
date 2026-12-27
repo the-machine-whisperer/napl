@@ -4,7 +4,8 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use common::{data_home, napl, napl_json, scratch, write};
+use common::{data_home, local_area, napl, napl_json, scratch, write};
+use napl::event_store::snapshot;
 use napl::proposals::write_local_decision;
 use serde_json::{json, Value};
 
@@ -195,4 +196,40 @@ fn the_weekly_export_counts_the_week_and_holds_nothing_below_project_level() {
     let empty = napl_json(&root, &["stats", "--export", "2001-W02"]);
     std::fs::remove_file(empty["path"].as_str().unwrap()).unwrap();
     assert_eq!(napl(&root, &["stats", "--export", "2001-02"]).exit_code, 2);
+}
+
+#[test]
+fn snapshot_gaps_are_counted_by_stats_and_doctor_says_what_to_do() {
+    let dir = scratch("stats-snapshot-gaps");
+    let root = dir.root.join("ws");
+    std::fs::create_dir_all(root.join(".napl")).unwrap();
+    let blocked = local_area(&root).join(snapshot::SNAPSHOTS);
+    std::fs::create_dir_all(local_area(&root)).unwrap();
+    write(&blocked, "a file where the snapshots go");
+    prompt(&root, "claude-code", "s1", "compare nothing");
+    std::fs::remove_file(&blocked).unwrap();
+    for number in 0..=snapshot::FILE_CAP {
+        std::fs::File::create(root.join(format!("file-{number}"))).unwrap();
+    }
+    prompt(&root, "claude-code", "s2", "too many files");
+
+    let counted = napl_json(&root, &["stats"]);
+    let by_type = &counted["captureGaps"]["byType"];
+    assert_eq!(by_type["snapshot-failed"], 1, "{counted}");
+    assert_eq!(by_type["snapshot-too-large"], 1, "{counted}");
+    assert_eq!(by_type["other"], 0, "{counted}");
+
+    let report: Value = serde_json::from_slice(&napl(&root, &["doctor", "--json"]).stdout).unwrap();
+    let events = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "events")
+        .unwrap();
+    assert_eq!(events["status"], "warn", "{report}");
+    let fix = events["fix"].as_str().unwrap();
+    assert!(fix.contains("snapshot-too-large: "), "{fix}");
+    assert!(fix.contains(".gitignore"), "{fix}");
+    assert!(fix.contains("snapshot-failed: "), "{fix}");
+    assert!(!fix.contains("were not captured"), "{fix}");
 }

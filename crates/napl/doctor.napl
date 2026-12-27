@@ -50,11 +50,18 @@ fix.
   is set. It passes only when both reach napl and are executable. It fails
   on one that is not executable, and warns when one of the two is missing,
   when napl's hooks sit in a directory git no longer runs, or when a hook
-  manager names napl but no hook git runs reaches it.
+  manager names napl but no hook git runs reaches it. A manager that does
+  not name napl is a note, since the hooks are optional. With a manager or
+  `core.hooksPath`, the check passes exactly when `napl init --git-hooks`
+  would not report `incomplete`.
 - `store`: `fsck`.
 - `events`: the event store has a data directory that exists or can be
   made, can be read and written, and its capture gaps are counted by
-  reason.
+  reason. The fix says what to do for `snapshot-too-large` (ignore build
+  output in `.gitignore`, or use a smaller workspace) and for
+  `snapshot-failed` (make the workspace and the data directory readable and
+  writable and free disk space), neither naming the cap, and says of any
+  other gap that its prompts were not captured.
 - `principal`: the id a decision here is recorded as, which the principal
   module of the proposals prompt answers: the configured id, else git's
   `user.email` or `user.name` from the system, global, repository and
@@ -76,6 +83,12 @@ and the project deny list.
 name: doctor passes after init and names the fix when a hook line is deleted
 given: { then: [init_agent_claude_code, doctor, delete_prompt_hook_command, doctor] }
 expect: { first_exit: 0, second_exit: 1, detail: "hooks missing for: prompt", fix_names: "napl init --agent claude-code" }
+:::
+
+::: test
+name: doctor says what to do about each snapshot gap
+given: { events: [snapshot_failed, snapshot_too_large] }
+expect: { check: events, status: warn, fix_names: [snapshot-too-large, snapshot-failed] }
 :::
 
 ::: test

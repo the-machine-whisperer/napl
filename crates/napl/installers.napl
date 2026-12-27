@@ -129,9 +129,10 @@ it. With napl missing from `PATH` a hook says so and lets git go on.
 A hook manager means napl writes no hook and prints the snippet for it:
 `.husky/`, then a lefthook file, then `.pre-commit-config.yaml` or
 `prek.toml`. A `core.hooksPath` outside the repository also writes nothing
-and prints the lines for that directory. When `core.hooksPath` is set and
-git does not reach napl from both hooks after the run, the outcome is
-`incomplete` and the exit code is 1.
+and prints the lines for that directory. When a hook manager owns the hooks
+or `core.hooksPath` is set, and git does not reach napl from both hooks
+after the run, the outcome is `incomplete` and the exit code is 1; once git
+reaches it the run reports `unchanged` and exits 0.
 
 A hook git would run reaches napl when the file in that directory calls
 `napl precommit` or `napl postcommit` on a line that is not a comment, or
@@ -183,9 +184,9 @@ expect: { exit_code: 1, outcome: incomplete, both_files_unchanged: true }
 :::
 
 ::: test
-name: a hook manager gets a snippet and no hook file is written
-given: { repository: [husky, lefthook, pre_commit] }
-expect: { hooks_written: none, snippet_runs: napl precommit }
+name: a hook manager gets a snippet and is incomplete until its hooks reach napl
+given: { repository: [husky, lefthook, pre_commit], then: [init, add_snippet, install_manager_hooks, init] }
+expect: { hooks_written: none, snippet_runs: napl precommit, first: incomplete, exit_code: 1, last: unchanged }
 :::
 
 ::: test

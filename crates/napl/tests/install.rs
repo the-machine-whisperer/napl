@@ -561,21 +561,29 @@ fn git_hooks_run_napl_and_never_replace_a_hook_that_is_there() {
 }
 
 #[test]
-fn a_hook_manager_gets_a_snippet_and_napl_writes_no_hook() {
-    for (label, file, contents, named) in [
-        ("husky", ".husky/pre-commit", "npm test\n", "husky"),
-        ("lefthook", "lefthook.yml", "pre-commit: {}\n", "lefthook"),
+fn a_hook_manager_is_incomplete_until_its_hooks_reach_napl() {
+    for (label, file, contents, named, launcher) in [
+        ("husky", ".husky/pre-commit", "npm test\n", "husky", None),
+        (
+            "lefthook",
+            "lefthook.yml",
+            "",
+            "lefthook",
+            Some("lefthook run"),
+        ),
         (
             "pre-commit",
             ".pre-commit-config.yaml",
-            "repos: []\n",
+            "repos:\n",
             "pre-commit",
+            Some("python -m pre_commit hook-impl --hook-type"),
         ),
     ] {
         let rig = Rig::new(&format!("manager-{label}"));
         rig.put(file, contents);
         let (code, out) = rig.run(&["init", "--git-hooks"]);
-        assert_eq!(code, 0, "{out}");
+        assert_eq!(code, 1, "{out}");
+        assert_eq!(out["outcome"], "incomplete");
         assert!(
             out["gitHooks"]["manager"]
                 .as_str()
@@ -583,13 +591,39 @@ fn a_hook_manager_gets_a_snippet_and_napl_writes_no_hook() {
                 .starts_with(named),
             "{out}"
         );
-        assert!(out["gitHooks"]["snippet"]
-            .as_str()
-            .unwrap()
-            .contains("napl precommit"));
+        let snippet = out["gitHooks"]["snippet"].as_str().unwrap().to_string();
+        assert!(snippet.contains("napl precommit"));
         assert_eq!(out["gitHooks"]["written"], json!([]));
         assert!(!rig.repo.join(".git/hooks/pre-commit").exists());
         assert_eq!(rig.file(file), contents);
+        let (_, report) = rig.doctor();
+        assert_eq!(check(&report, "git-hooks")["status"], "note", "{report}");
+
+        let Some(launcher) = launcher else {
+            continue;
+        };
+        let (_, added) = snippet.split_once('\n').unwrap();
+        rig.put(file, &format!("{contents}{added}"));
+        let (code, out) = rig.run(&["init", "--git-hooks"]);
+        assert_eq!(code, 1, "the manager's hooks are not installed yet: {out}");
+        let (_, report) = rig.doctor();
+        assert_eq!(check(&report, "git-hooks")["status"], "warn", "{report}");
+
+        for name in ["pre-commit", "post-commit"] {
+            let path = format!(".git/hooks/{name}");
+            rig.put(&path, &format!("#!/bin/sh\n# {launcher} {name}\n"));
+            assert!(rig
+                .command("chmod", &rig.repo)
+                .args(["+x", &path])
+                .status()
+                .unwrap()
+                .success());
+        }
+        let (code, out) = rig.run(&["init", "--git-hooks"]);
+        assert_eq!(code, 0, "{out}");
+        assert_eq!(out["outcome"], "unchanged");
+        let (_, report) = rig.doctor();
+        assert_eq!(check(&report, "git-hooks")["status"], "pass", "{report}");
     }
 }
 
@@ -743,6 +777,9 @@ fn a_hook_manager_on_a_hooks_path_is_complete_only_once_git_reaches_napl() {
     assert_eq!(check(&report, "git-hooks")["status"], "pass", "{report}");
 
     assert_eq!(rig.git(&["config", "--unset", "core.hooksPath"]).0, 0);
+    let (code, out) = rig.run(&["init", "--git-hooks"]);
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(out["outcome"], "incomplete");
     let (_, report) = rig.doctor();
     assert_eq!(check(&report, "git-hooks")["status"], "warn", "{report}");
 }
