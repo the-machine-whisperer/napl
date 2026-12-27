@@ -1,0 +1,2004 @@
+napl-store pack v1 14
+napl-store blob v1 9987
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use napl_store::store_merge::{
+    atoms_of, merge_modules, sentences_of, Conflict, ModuleInput, Modules, Outcome,
+};
+use serde_json::{json, Value};
+
+use super::outline::section_anchors;
+use crate::source::parse_source;
+
+const MODULE_KEY: &str = "module";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Overlap {
+    pub level: &'static str,
+    pub base: String,
+    pub current: Option<String>,
+    pub proposed: Option<String>,
+}
+
+impl Overlap {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "level": self.level,
+            "base": self.base,
+            "current": self.current,
+            "proposed": self.proposed,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rebase {
+    Clean { text: String, altered: bool },
+    Conflict(Vec<Overlap>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SentenceDiff {
+    pub removed: Vec<String>,
+    pub added: Vec<String>,
+}
+
+impl SentenceDiff {
+    pub fn is_empty(&self) -> bool {
+        self.removed.is_empty() && self.added.is_empty()
+    }
+
+    pub fn changed(&self) -> usize {
+        self.removed.len().max(self.added.len())
+    }
+}
+
+fn sentences(text: &str) -> Vec<String> {
+    atoms_of(text)
+        .iter()
+        .flat_map(|atom| sentences_of(&atom.text))
+        .map(|sentence| collapsed(&sentence))
+        .filter(|sentence| !sentence.is_empty())
+        .collect()
+}
+
+fn collapsed(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<&str>>().join(" ")
+}
+
+#[derive(Default)]
+pub struct Readings {
+    sentences: BTreeMap<String, Rc<Vec<String>>>,
+    anchors: BTreeMap<String, Rc<BTreeSet<String>>>,
+}
+
+fn once<T>(kept: &mut BTreeMap<String, Rc<T>>, text: &str, read: fn(&str) -> T) -> Rc<T> {
+    if let Some(found) = kept.get(text) {
+        return Rc::clone(found);
+    }
+    let found = Rc::new(read(text));
+    kept.insert(text.to_string(), Rc::clone(&found));
+    found
+}
+
+fn counted(sentences: &[String]) -> BTreeMap<&str, usize> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for sentence in sentences {
+        *counts.entry(sentence.as_str()).or_default() += 1;
+    }
+    counts
+}
+
+fn beyond(sentences: &[String], other: &[String]) -> Vec<String> {
+    let mut left = counted(other);
+    sentences
+        .iter()
+        .filter(|sentence| match left.get_mut(sentence.as_str()) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                false
+            }
+            _ => true,
+        })
+        .cloned()
+        .collect()
+}
+
+fn difference(before: &[String], after: &[String]) -> SentenceDiff {
+    SentenceDiff {
+        removed: beyond(before, after),
+        added: beyond(after, before),
+    }
+}
+
+pub fn sentence_diff(base: &str, result: &str) -> SentenceDiff {
+    difference(&sentences(base), &sentences(result))
+}
+
+pub fn holds(base: &str, result: &str, text: &str) -> bool {
+    keeps(&sentences(base), &sentences(result), &sentences(text))
+}
+
+fn keeps(before: &[String], after: &[String], text: &[String]) -> bool {
+    let diff = difference(before, after);
+    let (wanted, found) = (counted(after), counted(text));
+    let count = |counts: &BTreeMap<&str, usize>, sentence: &String| {
+        counts.get(sentence.as_str()).copied().unwrap_or(0)
+    };
+    diff.added
+        .iter()
+        .all(|sentence| count(&found, sentence) >= count(&wanted, sentence))
+        && diff
+            .removed
+            .iter()
+            .all(|sentence| count(&found, sentence) <= count(&wanted, sentence))
+}
+
+fn padded(text: &str) -> String {
+    format!("{}\n\n", text.trim_end_matches('\n'))
+}
+
+fn side(text: &str) -> Modules {
+    Modules::from([(
+        MODULE_KEY.to_string(),
+        ModuleInput {
+            source: padded(text),
+            generated: None,
+        },
+    )])
+}
+
+fn overlap(conflict: &Conflict) -> Overlap {
+    let level = conflict.level();
+    let shown = |text: &Option<String>| text.as_deref().map(|text| text.trim().to_string());
+    match conflict {
+        Conflict::Sentence {
+            base, ours, theirs, ..
+        }
+        | Conflict::Atom {
+            base, ours, theirs, ..
+        } => Overlap {
+            level,
+            base: base.trim().to_string(),
+            current: shown(ours),
+            proposed: shown(theirs),
+        },
+        Conflict::FrontmatterScalar {
+            field,
+            base,
+            ours,
+            theirs,
+            ..
+        } => Overlap {
+            level,
+            base: format!("{field}: {base}"),
+            current: Some(format!("{field}: {ours}")),
+            proposed: Some(format!("{field}: {theirs}")),
+        },
+        Conflict::Module {
+            base, ours, theirs, ..
+        } => Overlap {
+            level,
+            base: base.clone().unwrap_or_default(),
+            current: ours.clone(),
+            proposed: theirs.clone(),
+        },
+        Conflict::Generated { .. } => Overlap {
+            level,
+            base: String::new(),
+            current: None,
+            proposed: None,
+        },
+    }
+}
+
+fn moved_anchors(
+    base: &BTreeSet<String>,
+    current: &BTreeSet<String>,
+    result: &BTreeSet<String>,
+    merged: &BTreeSet<String>,
+) -> Vec<Overlap> {
+    current
+        .union(result)
+        .filter(|anchor| {
+            !base.contains(*anchor) || (current.contains(*anchor) && result.contains(*anchor))
+        })
+        .filter(|anchor| !merged.contains(*anchor))
+        .map(|anchor| Overlap {
+            level: "section",
+            base: format!("#{anchor}"),
+            current: current.contains(anchor).then(|| format!("#{anchor}")),
+            proposed: result.contains(anchor).then(|| format!("#{anchor}")),
+        })
+        .collect()
+}
+
+pub fn rebase(module_path: &str, base: &str, current: &str, result: &str) -> Rebase {
+    rebase_with(&mut Readings::default(), module_path, base, current, result)
+}
+
+pub fn rebase_with(
+    readings: &mut Readings,
+    module_path: &str,
+    base: &str,
+    current: &str,
+    result: &str,
+) -> Rebase {
+    if current == base {
+        return Rebase::Clean {
+            text: result.to_string(),
+            altered: false,
+        };
+    }
+    let before = once(&mut readings.sentences, base, sentences);
+    let after = sentences(result);
+    let now = once(&mut readings.sentences, current, sentences);
+    if keeps(&before, &after, &now) {
+        return Rebase::Clean {
+            text: current.to_string(),
+            altered: false,
+        };
+    }
+    let merged = match merge_modules(&side(base), &side(current), &side(result)) {
+        Outcome::Merged(modules) => modules.get(MODULE_KEY).map(|module| module.source.clone()),
+        Outcome::Conflicted { conflicts, .. } => {
+            return Rebase::Conflict(conflicts.iter().map(overlap).collect())
+        }
+    };
+    let ending = &current[current.trim_end_matches('\n').len()..];
+    let text = format!(
+        "{}{ending}",
+        merged.unwrap_or_default().trim_end_matches('\n')
+    );
+    let moved = moved_anchors(
+        &once(&mut readings.anchors, base, section_anchors),
+        &once(&mut readings.anchors, current, section_anchors),
+        &section_anchors(result),
+        &section_anchors(&text),
+    );
+    if !moved.is_empty() {
+        return Rebase::Conflict(moved);
+    }
+    if let Err(err) = parse_source(module_path, &text) {
+        return Rebase::Conflict(vec![Overlap {
+            level: "module",
+            base: format!("the merged prompt would not parse: {}", err.detail),
+            current: None,
+            proposed: None,
+        }]);
+    }
+    Rebase::Clean {
+        altered: !keeps(&before, &after, &sentences(&text)),
+        text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASE: &str =
+        "---\nmodule: m\ndeps: [a]\ntargets: [rust]\n---\n# M\n\nOne stays. Two stays.\n";
+
+    fn change(from: &str, to: &str) -> String {
+        assert!(BASE.contains(from));
+        BASE.replace(from, to)
+    }
+
+    #[test]
+    fn disjoint_sentences_of_one_paragraph_and_paragraphs_at_one_place_both_survive() {
+        let result = change("One stays.", "One moves.");
+        let rebased = rebase("m.napl", BASE, &change("Two stays.", "Two moves."), &result);
+        let text = change("One stays. Two stays.", "One moves. Two moves.");
+        assert_eq!(
+            rebased,
+            Rebase::Clean {
+                text,
+                altered: false
+            }
+        );
+        let (left, right) = (format!("{BASE}\nLeft.\n"), format!("{BASE}\nRight.\n"));
+        let merged = rebase("m.napl", BASE, &left, &right);
+        assert_eq!(
+            merged,
+            rebase("m.napl", BASE, &right, &left),
+            "the order of approval does not matter"
+        );
+        assert!(
+            matches!(merged, Rebase::Clean { altered: false, text } if text.contains("Left.\n\nRight.\n") || text.contains("Right.\n\nLeft.\n"))
+        );
+    }
+
+    #[test]
+    fn a_merge_that_rewrites_what_the_approver_saw_is_marked_and_an_overlap_names_its_sentences() {
+        let result = change("deps: [a]", "deps: [a, b]");
+        let rebased = rebase(
+            "m.napl",
+            BASE,
+            &change("deps: [a]", "deps: [a, c]"),
+            &result,
+        );
+        let text = change("deps: [a]", "deps: [a, b, c]");
+        assert_eq!(
+            rebased,
+            Rebase::Clean {
+                text,
+                altered: true
+            }
+        );
+        let Rebase::Conflict(overlaps) = rebase(
+            "m.napl",
+            BASE,
+            &change("One stays.", "One goes."),
+            &change("One stays.", "One moves."),
+        ) else {
+            panic!("one sentence changed twice is a conflict");
+        };
+        assert_eq!(overlaps[0].base, "One stays.");
+        assert_eq!(overlaps[0].current.as_deref(), Some("One goes."));
+        assert_eq!(overlaps[0].proposed.as_deref(), Some("One moves."));
+    }
+}
+napl-store module-state v1 681
+{"attribution":{"promptHash":"dcce71d9c372c315400a55517243cd0ca3a373a913cd7746cd8f3ce9767f5401","record":"f094c23ceb5298142792f40bb9869918ea6ef9d04cca1a7974ff6d4343f9f213","stale":false},"contractVersion":5,"inputKey":"eb979e89928b30ec8dab89a9321b44b3f212b18ed861210509a5fc043e2890ae","module":"proposals","outputTree":"baa523f8cccb9b485133ecc3016d3e621929395835264f6cc68495992c7b58c5","prompt":"3c20b7900a9b0032eb207f06eb8c71fe597557e966e69da8be59f04e2c73182f","promptPath":"crates/napl/proposals.napl","sliceHash":"028a6b014ec1c431d4401cc1e15c3f4077a8ddf6e90e5b8b528a557dd538d1bf","surfaceHash":"2164fe56e2825732df0649b990d4b8465936a4bcecf9dd5db1a5e2e0bee2b894","target":"rust"}
+napl-store event v1 158
+{"content":"9b834179bf6dc2f4d9341f63cda86fba98b65cafc5fcb41fb826eeef248e3dbf","parents":["58476e2d54c1665991c28234e8bec2b9622d20755fdb3112123d26da1df7c0e1"]}
+napl-store receipt v1 1170
+{"baseStateKey":"b03cf159f5968bf60e4ae49d941dddb55dcf64717fbe3b02a84d872a8979b612","baseStoreSnapshot":"63f973af2a9a368bb5126003cd1730f3cfb587b99df834c9160d282ed4ea6c47","baseWorkspaceHash":"8229b8928d7a91f818242d91a6ef45deab9e47fa933be1523db54e27a699b5f2","candidateTreeHash":"baa523f8cccb9b485133ecc3016d3e621929395835264f6cc68495992c7b58c5","contractVersion":5,"inputKey":"eb979e89928b30ec8dab89a9321b44b3f212b18ed861210509a5fc043e2890ae","module":"proposals","outputManifest":[{"hash":"29f31563340c1285844b1e0832ba0eb6809fbe9d29e32017b36bf9955afdf7bd","path":"crates/napl/src/amend/rebase.rs"},{"hash":"a144162dda13c6c4443fdacf7c986e397c5f6304532909d7fa5786997674f436","path":"crates/napl/src/claim_lines.rs"},{"hash":"a772a58962d4e1a61e6f702990874d1797b9fb46e3b0bf98657cad79f1282949","path":"crates/napl/src/landing.rs"},{"hash":"95fdafeb9b9c48edcf85b907057bd4436464c0ed0897f59a0b383810a29921d8","path":"crates/napl/src/principal.rs"},{"hash":"d2f75067abedc91ad04f8dafa280c77312b15f5dccaba3c2be4c72c99ab04ce4","path":"crates/napl/src/proposals.rs"}],"receiptVersion":1,"sliceHash":"028a6b014ec1c431d4401cc1e15c3f4077a8ddf6e90e5b8b528a557dd538d1bf","target":"rust"}
+napl-store transition v1 982
+{"baseStateKey":"b03cf159f5968bf60e4ae49d941dddb55dcf64717fbe3b02a84d872a8979b612","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"eb979e89928b30ec8dab89a9321b44b3f212b18ed861210509a5fc043e2890ae","installPaths":["crates/napl/src/amend/rebase.rs","crates/napl/src/claim_lines.rs","crates/napl/src/landing.rs","crates/napl/src/principal.rs","crates/napl/src/proposals.rs"],"module":"proposals","newState":"41e0550506e960c0b24b58328731654c1db8f6cccae0827e8fbed8ec8a86a6ab","readSet":["base-state:b03cf159f5968bf60e4ae49d941dddb55dcf64717fbe3b02a84d872a8979b612","input-key:eb979e89928b30ec8dab89a9321b44b3f212b18ed861210509a5fc043e2890ae","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"9a2fca550bfd6d08c8c08a6231bc982068cebabe661827994a515e17e0866bb7","surface":"2164fe56e2825732df0649b990d4b8465936a4bcecf9dd5db1a5e2e0bee2b894","target":"rust","writeSet":["owned:crates/napl","module-state:rust/proposals"]}
+napl-store tree v1 130
+{"entries":[{"hash":"ae2ae258a43e8978b503c504fb5ccc8e5478ae2f79727792ef89fde3b8c4fab2","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store tree v1 136
+{"entries":[{"hash":"29f31563340c1285844b1e0832ba0eb6809fbe9d29e32017b36bf9955afdf7bd","kind":"file","mode":33188,"name":"rebase.rs"}]}
+napl-store tree v1 129
+{"entries":[{"hash":"e5f4975074dce03fe4adbee136e64e95ac88e339f3572e7833c7f24b4cd51dda","kind":"dir","mode":16384,"name":"src"}]}
+napl-store receipt v1 1299
+{"baseStateKey":"b03cf159f5968bf60e4ae49d941dddb55dcf64717fbe3b02a84d872a8979b612","baseStoreSnapshot":"63f973af2a9a368bb5126003cd1730f3cfb587b99df834c9160d282ed4ea6c47","baseWorkspaceHash":"8229b8928d7a91f818242d91a6ef45deab9e47fa933be1523db54e27a699b5f2","candidateTreeHash":"baa523f8cccb9b485133ecc3016d3e621929395835264f6cc68495992c7b58c5","contractVersion":5,"inputKey":"eb979e89928b30ec8dab89a9321b44b3f212b18ed861210509a5fc043e2890ae","module":"proposals","outputManifest":[{"hash":"29f31563340c1285844b1e0832ba0eb6809fbe9d29e32017b36bf9955afdf7bd","path":"crates/napl/src/amend/rebase.rs"},{"hash":"a144162dda13c6c4443fdacf7c986e397c5f6304532909d7fa5786997674f436","path":"crates/napl/src/claim_lines.rs"},{"hash":"a772a58962d4e1a61e6f702990874d1797b9fb46e3b0bf98657cad79f1282949","path":"crates/napl/src/landing.rs"},{"hash":"95fdafeb9b9c48edcf85b907057bd4436464c0ed0897f59a0b383810a29921d8","path":"crates/napl/src/principal.rs"},{"hash":"d2f75067abedc91ad04f8dafa280c77312b15f5dccaba3c2be4c72c99ab04ce4","path":"crates/napl/src/proposals.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"028a6b014ec1c431d4401cc1e15c3f4077a8ddf6e90e5b8b528a557dd538d1bf","target":"rust"}
+napl-store tree v1 132
+{"entries":[{"hash":"a0c73f042052fe70f252c6708fb84a2d4ccde06a1174ad07e78ca6adcb502ce7","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store blob v1 50401
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use napl_store::hash::content_hash;
+use napl_store::store_hash::{object_name, ObjectKind};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+use crate::amend::{
+    holds, rebase_with, sentence_diff, targets, Overlap, Readings, Rebase, SentenceDiff,
+};
+use crate::canon::{canonical_bytes, hash_json, is_object_name};
+use crate::claim_lines;
+use crate::cli::{
+    positionals_from, resolve_workspace, usage, CliResult, CommandSpec, FlagSpec, WORKSPACE_FLAG,
+};
+use crate::disk::{self, Store};
+use crate::error::{error, error_with, OutcomeCode, Result};
+use crate::event_store::indexer::{RETENTION_MILLIS, WARNING_MILLIS};
+use crate::event_store::links::{self, EventLookup, PromptEvent};
+use crate::event_store::{checkouts, layout};
+use crate::review::{judge, judged_approved, Judge};
+use crate::store_view::{get_blob, get_json, get_object, ObjectSource};
+
+pub const REF_DIR: &str = "proposals";
+pub const PROVENANCE_DIR: &str = "provenance";
+const LOCK: &str = "proposals";
+const DRAFTS: &str = "proposals";
+const STATUSES: &str = "proposal-status";
+const LOCAL_DECISIONS: &str = "decisions";
+pub const DRAFT_EXPIRED_GAP: &str = "draft-expired";
+const UNREADABLE_MODULE: &str = "unknown";
+const MAX_ID: usize = 128;
+const HMAC_BLOCK: usize = 64;
+
+pub const PROPOSED: &str = "proposed";
+pub const APPROVED: &str = "approved-unrealized";
+pub const LANDED: &str = "landed";
+pub const REJECTED: &str = "rejected";
+pub const SUPERSEDED: &str = "superseded";
+pub const CONFLICT: &str = "conflict";
+
+const PROPOSAL_FLAGS: &[FlagSpec] = &[WORKSPACE_FLAG];
+
+pub fn commands() -> &'static [CommandSpec] {
+    &[CommandSpec {
+        name: "proposal",
+        example: "napl proposal list",
+        summary: "list, show, share or withdraw the amendments drafted for this workspace",
+        usage: "napl proposal list | show <id> | share <id> | withdraw <id> [--workspace <path>]",
+        flags: PROPOSAL_FLAGS,
+        passthrough: false,
+        run: run_proposal,
+    }]
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposalView {
+    pub id: String,
+    pub module: String,
+    pub state: &'static str,
+    pub summary: String,
+    pub prompt_event_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Proposal {
+    pub id: String,
+    pub module: String,
+    pub module_path: String,
+    pub draft: Value,
+    pub base: String,
+    pub result: String,
+    pub object: String,
+    pub shared: bool,
+    pub approved: bool,
+    pub decisions: Vec<(String, Value)>,
+    pub state: &'static str,
+    pub reason: Option<String>,
+    pub current: Option<String>,
+    pub rebase: Rebase,
+}
+
+impl Proposal {
+    pub fn is_open(&self) -> bool {
+        matches!(self.state, PROPOSED | APPROVED | CONFLICT)
+    }
+
+    pub fn held_by(&self, text: &str) -> bool {
+        holds(&self.base, &self.result, text)
+    }
+
+    pub fn diff(&self) -> SentenceDiff {
+        match (&self.current, &self.rebase) {
+            (Some(current), Rebase::Clean { text, .. }) if text != current => {
+                sentence_diff(current, text)
+            }
+            _ => sentence_diff(&self.base, &self.result),
+        }
+    }
+
+    pub fn overlaps(&self) -> &[Overlap] {
+        match &self.rebase {
+            Rebase::Conflict(overlaps) => overlaps,
+            Rebase::Clean { .. } => &[],
+        }
+    }
+
+    pub fn is_altered(&self) -> bool {
+        matches!(self.rebase, Rebase::Clean { altered: true, .. })
+    }
+
+    pub fn summary(&self) -> String {
+        self.draft["rationale"]
+            .as_str()
+            .unwrap_or("an amendment with no rationale")
+            .to_string()
+    }
+
+    pub fn prompt_event_ids(&self) -> Vec<String> {
+        self.draft["promptRefs"]
+            .as_array()
+            .map(|refs| {
+                refs.iter()
+                    .filter_map(|one| one["id"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn decision_names(&self) -> Vec<String> {
+        self.decisions
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    pub fn naming(&self) -> Value {
+        json!({
+            "id": self.id,
+            "object": self.object,
+            "module": self.module,
+            "decisions": self.decision_names(),
+            "promptRefs": self.draft["promptRefs"],
+            "resultHash": content_hash(&self.result),
+        })
+    }
+}
+
+fn id_is_safe(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_ID
+        && !id.starts_with('.')
+        && id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+}
+
+fn unwritable(path: &Path, err: &std::io::Error) -> crate::error::CompilerError {
+    error(
+        OutcomeCode::IoError,
+        format!("{} is not writable: {err}", path.display()),
+    )
+}
+
+fn local_dir(workspace: &Path, name: &str) -> Result<PathBuf> {
+    links::data_dir(workspace)
+        .map(|dir| dir.join(name))
+        .map_err(|err| {
+            error(
+                OutcomeCode::IoError,
+                format!("the local data directory is unavailable: {err}"),
+            )
+        })
+}
+
+fn write_local(workspace: &Path, area: &str, name: &str, value: &Value) -> Result<()> {
+    let dir = local_dir(workspace, area)?;
+    layout::make_dirs(&dir).map_err(|err| unwritable(&dir, &err))?;
+    let path = dir.join(format!("{name}.json"));
+    layout::write_private_atomic(&path, &canonical_bytes(value))
+        .map_err(|err| unwritable(&path, &err))
+}
+
+fn read_local(workspace: &Path, area: &str) -> BTreeMap<String, Value> {
+    local_dir(workspace, area)
+        .map(|dir| json_files(&dir))
+        .unwrap_or_default()
+}
+
+fn json_files(dir: &Path) -> BTreeMap<String, Value> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return BTreeMap::new();
+    };
+    entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
+        .filter_map(|path| {
+            let name = path.file_stem()?.to_str()?.to_string();
+            let value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+            Some((name, value))
+        })
+        .collect()
+}
+
+pub fn waiting_in(data: &Path) -> Vec<String> {
+    let statuses = json_files(&data.join(STATUSES));
+    json_files(&data.join(DRAFTS))
+        .into_iter()
+        .filter(|(name, draft)| {
+            draft["id"].as_str() == Some(name)
+                && statuses.get(name).and_then(settled_state).is_none()
+        })
+        .map(|(name, _)| name)
+        .collect()
+}
+
+pub fn adopt(from: &Path, into: &Path) -> std::io::Result<()> {
+    let waiting = waiting_in(from);
+    let decisions = json_files(&from.join(LOCAL_DECISIONS));
+    let moves = waiting
+        .iter()
+        .flat_map(|id| [(STATUSES, id), (DRAFTS, id)])
+        .chain(decisions.keys().map(|name| (LOCAL_DECISIONS, name)));
+    for (area, name) in moves {
+        let file = format!("{name}.json");
+        let source = from.join(area).join(&file);
+        let target = into.join(area).join(&file);
+        if !source.exists() || target.exists() {
+            continue;
+        }
+        layout::make_dirs(&into.join(area))?;
+        std::fs::rename(&source, &target)?;
+    }
+    Ok(())
+}
+
+pub fn local_drafts(workspace: &Path) -> Vec<Value> {
+    read_local(workspace, DRAFTS)
+        .into_iter()
+        .filter(|(name, draft)| draft["id"].as_str() == Some(name))
+        .map(|(_, draft)| draft)
+        .collect()
+}
+
+pub fn local_decisions(workspace: &Path) -> Vec<(String, Value)> {
+    read_local(workspace, LOCAL_DECISIONS).into_iter().collect()
+}
+
+pub fn write_local_decision(workspace: &Path, decision: &Value) -> Result<String> {
+    let name = object_name(ObjectKind::Decision, &canonical_bytes(decision));
+    write_local(workspace, LOCAL_DECISIONS, &name, decision)?;
+    Ok(name)
+}
+
+pub(crate) fn hmac_hex(key: &[u8; 32], text: &str) -> String {
+    let mut pads = ([0x36u8; HMAC_BLOCK], [0x5cu8; HMAC_BLOCK]);
+    for (at, byte) in key.iter().enumerate() {
+        pads.0[at] ^= byte;
+        pads.1[at] ^= byte;
+    }
+    let inner = Sha256::new()
+        .chain_update(pads.0)
+        .chain_update(text.as_bytes())
+        .finalize();
+    Sha256::new()
+        .chain_update(pads.1)
+        .chain_update(inner)
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+pub fn prompt_ref(key: &[u8; 32], event: &PromptEvent) -> Value {
+    let mut reference = json!({
+        "id": event.id,
+        "hmac": hmac_hex(key, &event.prompt),
+        "harness": event.harness,
+        "session": hmac_hex(key, &event.session),
+    });
+    for (name, value) in [("turn", &event.turn), ("parent", &event.parent)] {
+        if let Some(value) = value {
+            reference[name] = json!(value);
+        }
+    }
+    reference
+}
+
+fn prompt_refs(workspace: &Path, given: &Value) -> Vec<Value> {
+    let ids: Vec<String> = given
+        .as_array()
+        .map(|refs| {
+            refs.iter()
+                .filter_map(|one| one["id"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let known: BTreeMap<String, Value> = match (
+        links::lookup(workspace, &ids),
+        links::workspace_secret(workspace),
+    ) {
+        (Ok(EventLookup::Known(events)), Ok(key)) => events
+            .iter()
+            .map(|event| (event.id.clone(), prompt_ref(&key, event)))
+            .collect(),
+        _ => BTreeMap::new(),
+    };
+    ids.iter()
+        .map(|id| known.get(id).cloned().unwrap_or_else(|| json!({"id": id})))
+        .collect()
+}
+
+pub fn linked_prompts(workspace: &Path, proposal: &Proposal) -> Vec<PromptEvent> {
+    match links::lookup(workspace, &proposal.prompt_event_ids()) {
+        Ok(EventLookup::Known(events)) => events,
+        _ => Vec::new(),
+    }
+}
+
+pub fn save_draft(workspace: &Path, id: &str, proposal: &Value, base_text: &str) -> Result<()> {
+    if !id_is_safe(id) {
+        return Err(usage(&format!("{id:?} is not a proposal id")));
+    }
+    let store = disk::open(workspace);
+    let mut draft = proposal.clone();
+    draft["id"] = json!(id);
+    draft["baseText"] = json!(base_text);
+    draft["snapshot"] = store.head()?.map_or(Value::Null, Value::String);
+    draft["promptRefs"] = Value::Array(prompt_refs(workspace, &proposal["promptRefs"]));
+    draft["excerpts"] = judge(workspace)
+        .map(|judge| judge.effective["excerpts"].clone())
+        .unwrap_or_else(|_| json!("none"));
+    crate::landing::anchor_claims(workspace, &mut draft);
+    let reopened = read_local(workspace, STATUSES)
+        .get(id)
+        .is_some_and(|status| status["state"].as_str() != Some(REJECTED));
+    if reopened {
+        remove_status(workspace, id)?;
+    }
+    write_local(workspace, DRAFTS, id, &draft)?;
+    if let Err(err) = checkouts::register(workspace) {
+        let _ = writeln!(
+            std::io::stderr(),
+            "napl: this checkout is not registered, so its drafts stay here if it is removed: {err}"
+        );
+    }
+    discard_restated(workspace, &store, &draft)
+}
+
+fn prompt_ids_of(draft: &Value) -> BTreeSet<&str> {
+    draft["promptRefs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|one| one["id"].as_str())
+        .collect()
+}
+
+fn same_request(old: &Value, module: &Value, ops: &Value, prompt_ids: &BTreeSet<&str>) -> bool {
+    &old["module"] == module && &old["ops"] == ops && prompt_ids_of(old).is_subset(prompt_ids)
+}
+
+fn discard_restated(workspace: &Path, store: &Store, draft: &Value) -> Result<()> {
+    let shared: BTreeSet<String> = record_files(&store.root.join(REF_DIR))
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    let statuses = read_local(workspace, STATUSES);
+    let ids = prompt_ids_of(draft);
+    for old in local_drafts(workspace) {
+        let Some(name) = old["id"].as_str() else {
+            continue;
+        };
+        let kept = Some(name) == draft["id"].as_str()
+            || Some(name) == draft["resolves"].as_str()
+            || shared.contains(name)
+            || statuses.get(name).and_then(settled_state).is_some()
+            || old["base"] != draft["base"]
+            || !same_request(&old, &draft["module"], &draft["ops"], &ids);
+        if !kept {
+            remove_local(workspace, DRAFTS, name)?;
+            remove_status(workspace, name)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn restated_settled(
+    workspace: &Path,
+    module: &str,
+    ops: &Value,
+    prompt_ids: &[String],
+) -> Option<String> {
+    let ids: BTreeSet<&str> = prompt_ids.iter().map(String::as_str).collect();
+    if ids.is_empty() {
+        return None;
+    }
+    let module = json!(module);
+    local_drafts(workspace)
+        .iter()
+        .filter(|old| same_request(old, &module, ops, &ids))
+        .filter_map(|old| old["id"].as_str())
+        .find(|id| find(workspace, id).is_ok_and(|found| matches!(found.state, APPROVED | LANDED)))
+        .map(str::to_string)
+}
+
+fn modified_millis(path: &Path) -> Option<u64> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let since = modified.duration_since(UNIX_EPOCH).ok()?;
+    u64::try_from(since.as_millis()).ok()
+}
+
+fn shared_ids(workspace: &Path) -> BTreeSet<String> {
+    record_files(&disk::open(workspace).root.join(REF_DIR))
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect()
+}
+
+fn last_written(workspace: &Path) -> BTreeMap<(&'static str, String), u64> {
+    let mut written: BTreeMap<(&str, String), u64> = BTreeMap::new();
+    for area in [DRAFTS, STATUSES, LOCAL_DECISIONS] {
+        let Ok(entries) = local_dir(workspace, area)
+            .and_then(|dir| std::fs::read_dir(&dir).map_err(|err| unwritable(&dir, &err)))
+        else {
+            continue;
+        };
+        let group = if area == LOCAL_DECISIONS {
+            area
+        } else {
+            DRAFTS
+        };
+        for path in entries.filter_map(|entry| entry.ok().map(|entry| entry.path())) {
+            let Some(name) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            let Some(modified) = modified_millis(&path) else {
+                continue;
+            };
+            let latest = written.entry((group, name.to_string())).or_default();
+            *latest = (*latest).max(modified);
+        }
+    }
+    written
+}
+
+fn module_of(draft: &Value) -> &str {
+    draft["module"].as_str().unwrap_or(UNREADABLE_MODULE)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expiring {
+    pub id: String,
+    pub module: String,
+    pub gone_at_millis: u64,
+}
+
+pub fn expiring(workspace: &Path, now_millis: u64) -> Vec<Expiring> {
+    let written = last_written(workspace);
+    let shared = shared_ids(workspace);
+    let Ok(data) = links::data_dir(workspace) else {
+        return Vec::new();
+    };
+    let drafts = read_local(workspace, DRAFTS);
+    waiting_in(&data)
+        .into_iter()
+        .filter(|id| !shared.contains(id))
+        .filter_map(|id| {
+            let gone_at_millis = written
+                .get(&(DRAFTS, id.clone()))?
+                .saturating_add(RETENTION_MILLIS);
+            (gone_at_millis <= now_millis.saturating_add(WARNING_MILLIS)).then(|| Expiring {
+                module: drafts
+                    .get(&id)
+                    .map_or(UNREADABLE_MODULE, module_of)
+                    .to_string(),
+                id,
+                gone_at_millis,
+            })
+        })
+        .collect()
+}
+
+pub fn expire_drafts(workspace: &Path, now_millis: u64) -> usize {
+    let cutoff = now_millis.saturating_sub(RETENTION_MILLIS);
+    let shared = shared_ids(workspace);
+    let due: Vec<(&str, String)> = last_written(workspace)
+        .into_iter()
+        .filter(|((group, name), modified)| {
+            *modified < cutoff && !(*group == DRAFTS && shared.contains(name))
+        })
+        .map(|(key, _)| key)
+        .collect();
+    let drafts = local_dir(workspace, DRAFTS).ok();
+    let statuses = read_local(workspace, STATUSES);
+    let held = read_local(workspace, DRAFTS);
+    let gaps: Vec<(&str, String)> = due
+        .iter()
+        .filter(|(group, name)| {
+            *group == DRAFTS
+                && statuses.get(name).and_then(settled_state).is_none()
+                && drafts
+                    .as_ref()
+                    .is_some_and(|dir| dir.join(format!("{name}.json")).exists())
+        })
+        .map(|(_, name)| {
+            let module = held.get(name).map_or(UNREADABLE_MODULE, module_of);
+            let detail = format!("proposal {name} of module {module} was never landed and its draft is removed after 90 days without a change");
+            (DRAFT_EXPIRED_GAP, detail)
+        })
+        .collect();
+    if links::record_gaps(workspace, &gaps).is_err() {
+        return 0;
+    }
+    let mut removed = 0;
+    for (group, name) in due {
+        let areas: &[&str] = if group == DRAFTS {
+            &[DRAFTS, STATUSES]
+        } else {
+            &[LOCAL_DECISIONS]
+        };
+        let gone = areas
+            .iter()
+            .filter(|area| remove_local(workspace, area, &name).is_ok())
+            .count();
+        removed += usize::from(gone == areas.len());
+    }
+    removed
+}
+
+fn remove_local(workspace: &Path, area: &str, name: &str) -> Result<()> {
+    let path = local_dir(workspace, area)?.join(format!("{name}.json"));
+    match std::fs::remove_file(&path) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(unwritable(&path, &err)),
+        _ => Ok(()),
+    }
+}
+
+fn remove_status(workspace: &Path, id: &str) -> Result<()> {
+    remove_local(workspace, STATUSES, id)
+}
+
+fn payload_of(draft: &Value, base: &str, result: &str) -> Value {
+    let rationale = if draft["excerpts"].as_str() == Some("none") {
+        Value::Null
+    } else {
+        draft["rationale"].clone()
+    };
+    let mut payload = json!({
+        "v": 1,
+        "id": draft["id"],
+        "base": draft["snapshot"],
+        "basePrompt": object_name(ObjectKind::Blob, base.as_bytes()),
+        "resultPrompt": object_name(ObjectKind::Blob, result.as_bytes()),
+        "module": draft["module"],
+        "modulePath": draft["modulePath"],
+        "ops": draft["ops"],
+        "attribution": draft["attribution"],
+        "disposition": draft["disposition"],
+        "promptRefs": draft["promptRefs"],
+        "rationale": rationale,
+        "resolves": draft["resolves"],
+    });
+    for (member, value) in claim_lines::members(draft) {
+        payload[member] = value;
+    }
+    payload
+}
+
+struct StoredRef {
+    proposal: Option<String>,
+    decisions: Vec<String>,
+}
+
+fn ref_path(store: &Store, id: &str) -> PathBuf {
+    store.root.join(REF_DIR).join(id)
+}
+
+fn names_in(bytes: &[u8]) -> Vec<String> {
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    String::from_utf8_lossy(bytes)
+        .split_whitespace()
+        .filter(|word| is_object_name(word))
+        .filter(|word| seen.insert((*word).to_string()))
+        .map(str::to_string)
+        .collect()
+}
+
+fn record_files(dir: &Path) -> Vec<(String, Vec<String>)> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(String, Vec<String>)> = entries
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name().to_str()?.to_string();
+            let bytes = std::fs::read(entry.path()).ok()?;
+            id_is_safe(&name).then(|| (name, names_in(&bytes)))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+fn stored_refs(store: &Store) -> BTreeMap<String, StoredRef> {
+    record_files(&store.root.join(REF_DIR))
+        .into_iter()
+        .map(|(id, names)| {
+            let mut entry = StoredRef {
+                proposal: None,
+                decisions: Vec::new(),
+            };
+            for name in names {
+                match get_object(store, &name) {
+                    Ok((ObjectKind::Proposal, _)) if entry.proposal.is_none() => {
+                        entry.proposal = Some(name)
+                    }
+                    Ok((ObjectKind::Decision, _)) => entry.decisions.push(name),
+                    _ => {}
+                }
+            }
+            (id, entry)
+        })
+        .collect()
+}
+
+pub fn write_record(store: &Store, path: &Path, names: &[String]) -> Result<()> {
+    let text: String = names.iter().map(|name| format!("{name}\n")).collect();
+    napl_store::store_io::replace_file(&store.root, path, "record", text.as_bytes())
+        .map_err(crate::maintenance::pack_store_error)
+}
+
+fn draft_from_store(store: &Store, id: &str, object: &str) -> Result<Value> {
+    let mut draft = get_json(store, object, ObjectKind::Proposal)?;
+    let text = |name: &Value| -> Result<String> {
+        let bytes = get_blob(store, name.as_str().unwrap_or_default())?;
+        String::from_utf8(bytes).map_err(|_| {
+            error(
+                OutcomeCode::StoreIntegrity,
+                format!("proposal {id:?} names a prompt that is not UTF-8"),
+            )
+        })
+    };
+    let (base, result) = (text(&draft["basePrompt"])?, text(&draft["resultPrompt"])?);
+    draft["snapshot"] = draft["base"].clone();
+    draft["base"] = json!(content_hash(&base));
+    draft["baseText"] = json!(base);
+    draft["result"] = json!({"hash": content_hash(&result), "text": result});
+    draft["excerpts"] = json!("rationale");
+    let records = claim_lines::stored(store, &draft);
+    if !records.is_empty() {
+        draft["claimRecords"] = Value::Object(records);
+    }
+    Ok(draft)
+}
+
+fn module_text(workspace: &Path, module: &str, path: &str) -> (String, Option<String>) {
+    let direct = std::fs::read_to_string(workspace.join(path))
+        .ok()
+        .filter(|text| {
+            crate::source::parse_source(path, text).map_or(true, |parsed| parsed.module == module)
+        });
+    if direct.is_some() {
+        return (path.to_string(), direct);
+    }
+    crate::workspace::discover_sources(workspace)
+        .ok()
+        .and_then(|sources| sources.into_iter().find(|source| source.module == module))
+        .map_or((path.to_string(), None), |source| {
+            let text = std::fs::read_to_string(workspace.join(&source.path)).ok();
+            (source.path, text)
+        })
+}
+
+struct Known {
+    draft: Value,
+    object: String,
+    shared: bool,
+    decisions: Vec<(String, Value)>,
+}
+
+fn object_of(draft: &Value) -> Option<String> {
+    let (base, result) = (
+        draft["baseText"].as_str()?,
+        draft["result"]["text"].as_str()?,
+    );
+    Some(crate::canon::json_hash(
+        ObjectKind::Proposal,
+        &payload_of(draft, base, result),
+    ))
+}
+
+fn decisions_on(store: &Store, names: Vec<String>, object: &str) -> Result<Vec<(String, Value)>> {
+    let mut decisions = Vec::with_capacity(names.len());
+    for name in names {
+        let decision = get_json(store, &name, ObjectKind::Decision)?;
+        if decision["subject"]["id"].as_str() == Some(object) {
+            decisions.push((name, decision));
+        }
+    }
+    Ok(decisions)
+}
+
+fn known(workspace: &Path, store: &Store, module: Option<&str>) -> Result<BTreeMap<String, Known>> {
+    let of_module =
+        |draft: &Value| module.is_none_or(|name| draft["module"].as_str() == Some(name));
+    let mut found: BTreeMap<String, Known> = BTreeMap::new();
+    for draft in local_drafts(workspace)
+        .into_iter()
+        .filter(|draft| of_module(draft))
+    {
+        let (Some(id), Some(object)) =
+            (draft["id"].as_str().map(str::to_string), object_of(&draft))
+        else {
+            continue;
+        };
+        found.insert(
+            id,
+            Known {
+                draft,
+                object,
+                shared: false,
+                decisions: Vec::new(),
+            },
+        );
+    }
+    for (id, entry) in stored_refs(store) {
+        let Some(object) = entry.proposal else {
+            continue;
+        };
+        let local = found
+            .get(&id)
+            .filter(|known| known.object == object)
+            .map(|known| known.draft.clone());
+        let draft = match local {
+            Some(draft) => draft,
+            None => draft_from_store(store, &id, &object)?,
+        };
+        if !of_module(&draft) {
+            continue;
+        }
+        let decisions = decisions_on(store, entry.decisions, &object)?;
+        found.insert(
+            id,
+            Known {
+                draft,
+                object,
+                shared: true,
+                decisions,
+            },
+        );
+    }
+    Ok(found)
+}
+
+fn settled_state(status: &Value) -> Option<&'static str> {
+    [LANDED, REJECTED, SUPERSEDED]
+        .into_iter()
+        .find(|state| status["state"].as_str() == Some(state))
+}
+
+fn assemble(
+    workspace: &Path,
+    judge: &Judge,
+    readings: &mut Readings,
+    id: String,
+    known: Known,
+    status: Option<&Value>,
+) -> Option<Proposal> {
+    let module = known.draft["module"].as_str()?.to_string();
+    let base = known.draft["baseText"].as_str()?.to_string();
+    let result = known.draft["result"]["text"].as_str()?.to_string();
+    let (module_path, current) =
+        module_text(workspace, &module, known.draft["modulePath"].as_str()?);
+    let settled = status
+        .filter(|status| !known.shared && status["object"].as_str() == Some(known.object.as_str()))
+        .and_then(|status| {
+            Some((
+                settled_state(status)?,
+                status["reason"].as_str().map(str::to_string),
+            ))
+        });
+    let rebased = match &current {
+        Some(current) => rebase_with(readings, &module_path, &base, current, &result),
+        None => Rebase::Conflict(vec![Overlap {
+            level: "module",
+            base: format!("module {module:?} has no prompt file in the workspace"),
+            current: None,
+            proposed: None,
+        }]),
+    };
+    let refused = status
+        .filter(|status| {
+            !known.shared
+                && status["object"].as_str() == Some(known.object.as_str())
+                && status["state"].as_str() == Some(PROPOSED)
+        })
+        .and_then(|status| status["reason"].as_str().map(str::to_string));
+    let altered = matches!(rebased, Rebase::Clean { altered: true, .. });
+    let approved =
+        !altered && judged_approved(judge, &known.decisions, &known.object, &known.draft);
+    let (state, reason) = match (settled, &rebased) {
+        (Some((state, reason)), _) => (state, reason),
+        (None, Rebase::Conflict(_)) => (CONFLICT, None),
+        (None, _) if approved => (APPROVED, None),
+        (None, _) if altered => (
+            PROPOSED,
+            Some("the module changed text the approver saw".to_string()),
+        ),
+        (None, _) => (PROPOSED, refused),
+    };
+    Some(Proposal {
+        approved: approved && !matches!(state, LANDED | REJECTED | SUPERSEDED),
+        id,
+        module,
+        module_path,
+        draft: known.draft,
+        base,
+        result,
+        object: known.object,
+        shared: known.shared,
+        decisions: known.decisions,
+        state,
+        reason,
+        current,
+        rebase: rebased,
+    })
+}
+
+fn judged(workspace: &Path, judge: &Judge, found: BTreeMap<String, Known>) -> Vec<Proposal> {
+    let statuses = read_local(workspace, STATUSES);
+    let mut readings = Readings::default();
+    found
+        .into_iter()
+        .filter_map(|(id, known)| {
+            let status = statuses.get(&id);
+            assemble(workspace, judge, &mut readings, id, known, status)
+        })
+        .collect()
+}
+
+pub fn load_judged(workspace: &Path, judge: &Judge, module: Option<&str>) -> Result<Vec<Proposal>> {
+    let found = known(workspace, &disk::open(workspace), module)?;
+    Ok(judged(workspace, judge, found))
+}
+
+pub fn load(workspace: &Path, module: Option<&str>) -> Result<Vec<Proposal>> {
+    let found = known(workspace, &disk::open(workspace), module)?;
+    if found.is_empty() {
+        return Ok(Vec::new());
+    }
+    let judge = judge(workspace).map_err(|failure| {
+        error(
+            OutcomeCode::InvalidReceipt,
+            format!(
+                "the policy file is invalid, so no proposal can be judged approved: {}",
+                failure.detail
+            ),
+        )
+    })?;
+    Ok(judged(workspace, &judge, found))
+}
+
+pub struct Pending {
+    pub id: String,
+    pub module: String,
+    pub base: String,
+    pub result: String,
+    pub elsewhere: bool,
+}
+
+fn pending_of(id: &str, draft: &Value, elsewhere: bool) -> Option<Pending> {
+    Some(Pending {
+        id: id.to_string(),
+        module: draft["module"].as_str()?.to_string(),
+        base: draft["baseText"].as_str()?.to_string(),
+        result: draft["result"]["text"].as_str()?.to_string(),
+        elsewhere,
+    })
+}
+
+pub fn pending_in(workspace: &Path, modules: &BTreeSet<&str>) -> Result<Vec<Pending>> {
+    let Ok(judge) = judge(workspace) else {
+        return load(workspace, None).map(|_| Vec::new());
+    };
+    let store = disk::open(workspace);
+    let mut refs = stored_refs(&store);
+    refs.retain(|_, entry| entry.proposal.is_some());
+    let mut drafts = read_local(workspace, DRAFTS);
+    drafts.retain(|id, draft| draft["id"].as_str() == Some(id));
+    let statuses = read_local(workspace, STATUSES);
+    let ids: BTreeSet<String> = drafts.keys().chain(refs.keys()).cloned().collect();
+    let wanted = |draft: &Value| {
+        draft["module"]
+            .as_str()
+            .is_some_and(|module| modules.contains(module))
+    };
+    let mut pending = Vec::new();
+    let mut readings = Readings::default();
+    for id in ids {
+        let local = drafts.remove(&id);
+        let Some((object, names)) = refs
+            .remove(&id)
+            .and_then(|entry| Some((entry.proposal?, entry.decisions)))
+        else {
+            let Some(draft) = local.filter(|draft| wanted(draft)) else {
+                continue;
+            };
+            let settled = statuses.get(&id).is_some_and(|status| {
+                settled_state(status).is_some()
+                    && status["object"].as_str() == object_of(&draft).as_deref()
+            });
+            if !settled {
+                pending.extend(pending_of(&id, &draft, false));
+            }
+            continue;
+        };
+        let here = local
+            .as_ref()
+            .and_then(|draft| draft["result"]["text"].as_str().map(str::to_string));
+        let draft = match local {
+            Some(draft) if object_of(&draft).as_ref() == Some(&object) => draft,
+            _ => draft_from_store(&store, &id, &object)?,
+        };
+        if !wanted(&draft) {
+            continue;
+        }
+        let elsewhere = here.as_deref() != draft["result"]["text"].as_str();
+        let decisions = decisions_on(&store, names, &object)?;
+        let one = pending_of(&id, &draft, elsewhere);
+        let waits = decisions.is_empty() || {
+            let known = Known {
+                draft,
+                object,
+                shared: true,
+                decisions,
+            };
+            assemble(workspace, &judge, &mut readings, id, known, None)
+                .is_some_and(|proposal| [PROPOSED, CONFLICT].contains(&proposal.state))
+        };
+        pending.extend(one.filter(|_| waits));
+    }
+    Ok(pending)
+}
+
+pub fn find(workspace: &Path, id: &str) -> Result<Proposal> {
+    load(workspace, None)?
+        .into_iter()
+        .find(|proposal| proposal.id == id)
+        .ok_or_else(|| {
+            error(
+                OutcomeCode::ReferenceUnresolvable,
+                format!("no proposal has the id {id:?}; napl proposal list names the ones this workspace knows"),
+            )
+        })
+}
+
+pub fn exists(workspace: &Path, id: &str) -> bool {
+    known(workspace, &disk::open(workspace), None).is_ok_and(|known| known.contains_key(id))
+}
+
+pub fn list(workspace: &Path) -> Result<Vec<ProposalView>> {
+    Ok(load(workspace, None)?
+        .into_iter()
+        .map(|proposal| ProposalView {
+            summary: proposal.summary(),
+            prompt_event_ids: proposal.prompt_event_ids(),
+            id: proposal.id,
+            module: proposal.module,
+            state: proposal.state,
+        })
+        .collect())
+}
+
+fn under_lock<T>(store: &Store, act: impl FnOnce() -> Result<T>) -> Result<T> {
+    let guard = disk::take_lock(store, LOCK)?;
+    let done = act();
+    disk::release_lock(guard)?;
+    done
+}
+
+pub fn record(
+    workspace: &Path,
+    proposal: &Proposal,
+    decision: Option<&Value>,
+) -> Result<Option<String>> {
+    let store = disk::init(workspace)?;
+    let payload = payload_of(&proposal.draft, &proposal.base, &proposal.result);
+    let (object, bytes) = hash_json(ObjectKind::Proposal, &payload);
+    let publication = disk::hold_publication(&store)?;
+    let name = under_lock(&store, || {
+        for text in [&proposal.base, &proposal.result] {
+            disk::publish(&store, ObjectKind::Blob, text.as_bytes(), &object)?;
+        }
+        for lines in claim_lines::published(&proposal.draft, &payload) {
+            disk::publish(&store, ObjectKind::ClaimLines, &lines, &object)?;
+        }
+        if get_object(&store, &proposal.object).is_err() {
+            disk::publish(&store, ObjectKind::Proposal, &bytes, &object)?;
+        }
+        let name = decision
+            .map(|decision| {
+                disk::publish(
+                    &store,
+                    ObjectKind::Decision,
+                    &canonical_bytes(decision),
+                    &object,
+                )
+            })
+            .transpose()?;
+        let prior = stored_refs(&store)
+            .remove(&proposal.id)
+            .filter(|entry| entry.proposal.as_deref() == Some(proposal.object.as_str()))
+            .map(|entry| entry.decisions)
+            .unwrap_or_default();
+        let mut names = vec![proposal.object.clone()];
+        names.extend(prior);
+        names.extend(
+            name.iter()
+                .filter(|name| !names.contains(name))
+                .cloned()
+                .collect::<Vec<String>>(),
+        );
+        write_record(&store, &ref_path(&store, &proposal.id), &names)?;
+        Ok(name)
+    })?;
+    drop(publication);
+    crate::porcelain::repack_if_loose(&store)?;
+    Ok(name)
+}
+
+pub fn settle(
+    workspace: &Path,
+    proposal: &Proposal,
+    state: &str,
+    reason: Option<&str>,
+    extra: Value,
+) -> Result<()> {
+    let mut status = json!({"v": 1, "state": state, "object": proposal.object});
+    if let Some(reason) = reason {
+        status["reason"] = json!(reason);
+    }
+    if let (Some(into), Some(from)) = (status.as_object_mut(), extra.as_object()) {
+        into.extend(from.clone());
+    }
+    write_local(workspace, STATUSES, &proposal.id, &status)?;
+    if read_local(workspace, DRAFTS)
+        .get(&proposal.id)
+        .is_none_or(|draft| *draft != proposal.draft)
+    {
+        write_local(workspace, DRAFTS, &proposal.id, &proposal.draft)?;
+    }
+    drop_ref(workspace, &proposal.id)
+}
+
+pub fn landed_unclaimed(workspace: &Path, id: &str) -> Option<Value> {
+    read_local(workspace, STATUSES)
+        .get(id)?
+        .get("unclaimed")
+        .cloned()
+}
+
+fn drop_ref(workspace: &Path, id: &str) -> Result<()> {
+    let store = disk::open(workspace);
+    let path = ref_path(&store, id);
+    if !path.exists() {
+        return Ok(());
+    }
+    let _publication = disk::hold_publication(&store)?;
+    under_lock(&store, || match std::fs::remove_file(&path) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(unwritable(&path, &err)),
+        _ => Ok(()),
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    Unknown,
+    Closed,
+    Decided,
+    Open,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Replaced {
+    pub superseded: Vec<String>,
+    pub overlapping: Vec<String>,
+}
+
+fn decided(proposal: &Proposal, local: &[(String, Value)]) -> bool {
+    proposal.approved
+        || !proposal.decisions.is_empty()
+        || proposal.draft["revised"] == true
+        || local
+            .iter()
+            .any(|(_, decision)| decision["subject"]["id"].as_str() == Some(&proposal.object))
+}
+
+pub fn standing(workspace: &Path, id: &str) -> Result<Standing> {
+    let Some(proposal) = load(workspace, None)?
+        .into_iter()
+        .find(|proposal| proposal.id == id)
+    else {
+        return Ok(Standing::Unknown);
+    };
+    Ok(if !proposal.is_open() {
+        Standing::Closed
+    } else if decided(&proposal, &local_decisions(workspace)) {
+        Standing::Decided
+    } else {
+        Standing::Open
+    })
+}
+
+fn changes(proposal: &Proposal) -> BTreeSet<(String, String)> {
+    targets(&proposal.base, &proposal.result, &proposal.draft["ops"])
+}
+
+pub fn replace_older(workspace: &Path, id: &str, named: &[String]) -> Result<Replaced> {
+    let proposals = load(workspace, None)?;
+    let mut replaced = Replaced::default();
+    let Some(newer) = proposals
+        .iter()
+        .find(|proposal| proposal.id == id && !matches!(proposal.state, SUPERSEDED | REJECTED))
+    else {
+        return Ok(replaced);
+    };
+    let wanted = changes(newer);
+    let local = local_decisions(workspace);
+    for older in proposals
+        .iter()
+        .filter(|proposal| proposal.id != id && proposal.is_open())
+    {
+        let own = changes(older);
+        let beside = older.module == newer.module;
+        let covered = beside && !older.shared && !own.is_empty() && own.is_subset(&wanted);
+        if (covered || named.contains(&older.id)) && !decided(older, &local) {
+            settle(workspace, older, SUPERSEDED, Some(id), json!({}))?;
+            replaced.superseded.push(older.id.clone());
+        } else if beside && !own.is_disjoint(&wanted) {
+            replaced.overlapping.push(older.id.clone());
+        }
+    }
+    Ok(replaced)
+}
+
+fn take(from: &mut Vec<String>, taken: &[String]) {
+    for one in taken {
+        if let Some(at) = from.iter().position(|sentence| sentence == one) {
+            from.remove(at);
+        }
+    }
+}
+
+pub fn approved_holding(
+    workspace: &Path,
+    module: &str,
+    recorded: &str,
+    text: &str,
+) -> Result<Vec<String>> {
+    let mut left = sentence_diff(recorded, text);
+    if left.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut holding = Vec::new();
+    for proposal in load(workspace, Some(module))?
+        .into_iter()
+        .filter(|proposal| proposal.approved && proposal.held_by(text))
+    {
+        let own = sentence_diff(&proposal.base, &proposal.result);
+        take(&mut left.added, &own.added);
+        take(&mut left.removed, &own.removed);
+        holding.push(proposal.id);
+    }
+    Ok(if left.is_empty() { holding } else { Vec::new() })
+}
+
+fn follow_in_file(workspace: &Path, proposal: &Proposal, text: &str) -> Result<()> {
+    let holds_it = proposal.draft["fromWorkingTree"] == true
+        && proposal.current.as_deref() == Some(proposal.result.as_str());
+    if !holds_it || text == proposal.result {
+        return Ok(());
+    }
+    let path = workspace.join(&proposal.module_path);
+    let staging = path.with_extension("napl.sas-tmp");
+    std::fs::write(&staging, text.as_bytes())
+        .and_then(|()| std::fs::rename(&staging, &path))
+        .map_err(|err| unwritable(&path, &err))
+}
+
+pub fn revise(
+    workspace: &Path,
+    proposal: &Proposal,
+    changes: Value,
+    base: &str,
+) -> Result<Proposal> {
+    let mut draft = proposal.draft.clone();
+    if let (Some(into), Some(from)) = (draft.as_object_mut(), changes.as_object()) {
+        into.extend(from.clone());
+    }
+    draft["revised"] = json!(true);
+    if let Some(text) = changes["result"]["text"].as_str() {
+        follow_in_file(workspace, proposal, text)?;
+    }
+    let store = disk::open(workspace);
+    draft["base"] = json!(content_hash(base));
+    draft["baseText"] = json!(base);
+    draft["snapshot"] = store.head()?.map_or(Value::Null, Value::String);
+    write_local(workspace, DRAFTS, &proposal.id, &draft)?;
+    remove_status(workspace, &proposal.id)?;
+    drop_ref(workspace, &proposal.id)?;
+    find(workspace, &proposal.id)
+}
+
+pub fn write_provenance(store: &Store, transition: &str, provenance: &Value) -> Result<String> {
+    let _publication = disk::hold_publication(store)?;
+    let name = disk::publish(
+        store,
+        ObjectKind::Provenance,
+        &canonical_bytes(provenance),
+        transition,
+    )?;
+    under_lock(store, || {
+        let path = store.root.join(PROVENANCE_DIR).join(transition);
+        let mut names = std::fs::read(&path)
+            .map(|bytes| names_in(&bytes))
+            .unwrap_or_default();
+        if !names.contains(&name) {
+            names.push(name.clone());
+            names.sort();
+        }
+        write_record(store, &path, &names)
+    })?;
+    Ok(name)
+}
+
+fn closure(
+    source: &dyn ObjectSource,
+    roots: Vec<String>,
+    wanted: &dyn Fn(&str) -> bool,
+    with_claim_lines: bool,
+) -> BTreeSet<String> {
+    let mut reached: BTreeSet<String> = BTreeSet::new();
+    let mut queue = roots;
+    while let Some(name) = queue.pop() {
+        if !wanted(&name) || !reached.insert(name.clone()) {
+            continue;
+        }
+        let Ok((kind, payload)) = get_object(source, &name) else {
+            continue;
+        };
+        let value: Value = match kind {
+            ObjectKind::Proposal | ObjectKind::Provenance => {
+                serde_json::from_slice(&payload).unwrap_or(Value::Null)
+            }
+            _ => continue,
+        };
+        for key in ["basePrompt", "resultPrompt"] {
+            queue.extend(value[key].as_str().map(str::to_string));
+        }
+        if with_claim_lines {
+            queue.extend(
+                value["claimLines"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(Map::values)
+                    .filter_map(|one| one.as_str().map(str::to_string)),
+            );
+        }
+        for key in ["proposals", "decisions"] {
+            let listed = value[key].as_array().cloned().unwrap_or_default();
+            queue.extend(
+                listed
+                    .iter()
+                    .filter_map(|one| one.as_str().map(str::to_string)),
+            );
+        }
+    }
+    reached
+}
+
+fn open_roots(store: &Store) -> Vec<String> {
+    let mut roots: Vec<String> = record_files(&store.root.join(REF_DIR))
+        .into_iter()
+        .flat_map(|(_, names)| names)
+        .collect();
+    roots.extend(crate::review::policy_objects(store));
+    roots.extend(crate::verdicts::roots(store));
+    roots
+}
+
+pub fn provenance_files(store: &Store) -> Vec<String> {
+    record_files(&store.root.join(PROVENANCE_DIR))
+        .into_iter()
+        .map(|(file, _)| format!("{}/{PROVENANCE_DIR}/{file}", disk::STORE_DIR))
+        .collect()
+}
+
+pub fn recorded_objects(store: &Store) -> BTreeSet<String> {
+    let mut roots = open_roots(store);
+    roots.extend(
+        record_files(&store.root.join(PROVENANCE_DIR))
+            .into_iter()
+            .flat_map(|(_, names)| names),
+    );
+    closure(store, roots, &|_| true, true)
+}
+
+pub fn loose_recorded_objects(store: &Store, loose: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut roots = open_roots(store);
+    roots.extend(
+        loose
+            .iter()
+            .filter(|name| matches!(get_object(store, name), Ok((ObjectKind::Provenance, _))))
+            .cloned(),
+    );
+    closure(store, roots, &|name| loose.contains(name), true)
+}
+
+pub fn record_findings(store: &Store) -> Vec<Value> {
+    let mut findings: Vec<Value> = Vec::new();
+    for dir in [
+        REF_DIR,
+        PROVENANCE_DIR,
+        crate::verdicts::VERDICT_DIR,
+        crate::verdicts::ANSWER_DIR,
+    ] {
+        for (file, names) in record_files(&store.root.join(dir)) {
+            let missing = closure(store, names, &|_| true, false)
+                .into_iter()
+                .filter(|name| !matches!(store.envelope(name), Ok(Some(_))));
+            findings.extend(missing.map(|name| {
+                json!({"from": format!("{}/{dir}/{file}", disk::STORE_DIR), "kind": "missing-object", "missing": name})
+            }));
+        }
+    }
+    findings
+}
+
+pub fn status_view(workspace: &Path) -> Option<(&'static str, Value)> {
+    match load(workspace, None) {
+        Ok(proposals) => {
+            let open: Vec<Value> = proposals
+                .iter()
+                .filter(|proposal| proposal.is_open())
+                .map(|proposal| {
+                    json!({
+                        "id": proposal.id,
+                        "module": proposal.module,
+                        "state": proposal.state,
+                        "shared": proposal.shared,
+                    })
+                })
+                .collect();
+            (!open.is_empty()).then_some(("proposals", Value::Array(open)))
+        }
+        Err(err) => Some(("proposalsRefused", Value::String(err.detail))),
+    }
+}
+
+pub fn pending_view(workspace: &Path) -> Result<Value> {
+    let pending: Vec<Value> = load(workspace, None)?
+        .iter()
+        .filter(|proposal| proposal.is_open())
+        .map(|proposal| {
+            let mut entry = proposal.naming();
+            entry["state"] = json!(proposal.state);
+            entry["files"] = if proposal.shared {
+                json!([format!("{}/{REF_DIR}/{}", disk::STORE_DIR, proposal.id)])
+            } else {
+                json!([])
+            };
+            if let Some(fields) = entry.as_object_mut() {
+                fields.remove("promptRefs");
+            }
+            entry
+        })
+        .collect();
+    Ok(json!(pending))
+}
+
+fn view_json(proposal: &Proposal) -> Value {
+    json!({
+        "id": proposal.id,
+        "module": proposal.module,
+        "state": proposal.state,
+        "summary": proposal.summary(),
+        "promptEventIds": proposal.prompt_event_ids(),
+        "shared": proposal.shared,
+        "reason": proposal.reason,
+    })
+}
+
+fn detail_json(proposal: &Proposal) -> Value {
+    let diff = proposal.diff();
+    let mut body = view_json(proposal);
+    body["v"] = json!(1);
+    body["outcome"] = json!("success");
+    body["object"] = json!(proposal.object);
+    body["modulePath"] = json!(proposal.module_path);
+    body["ops"] = proposal.draft["ops"].clone();
+    body["attribution"] = proposal.draft["attribution"].clone();
+    body["promptRefs"] = proposal.draft["promptRefs"].clone();
+    body["resolves"] = proposal.draft["resolves"].clone();
+    body["sentences"] = json!({"removed": diff.removed, "added": diff.added});
+    body["conflicts"] = proposal.overlaps().iter().map(Overlap::to_json).collect();
+    body["decisions"] = proposal
+        .decisions
+        .iter()
+        .map(|(_, decision)| decision.clone())
+        .collect();
+    body
+}
+
+fn closed(proposal: &Proposal, verb: &str) -> crate::error::CompilerError {
+    error_with(
+        OutcomeCode::InvalidCandidate,
+        format!(
+            "proposal {:?} is {}, so there is nothing to {verb}",
+            proposal.id, proposal.state
+        ),
+        json!({"id": proposal.id, "state": proposal.state}),
+    )
+}
+
+fn share(workspace: &Path, proposal: &Proposal) -> Result<Value> {
+    if !proposal.is_open() {
+        return Err(closed(proposal, "share"));
+    }
+    record(workspace, proposal, None)?;
+    Ok(json!({
+        "v": 1,
+        "outcome": "shared",
+        "id": proposal.id,
+        "state": proposal.state,
+        "object": proposal.object,
+        "files": [format!("{}/{REF_DIR}/{}", disk::STORE_DIR, proposal.id)],
+    }))
+}
+
+fn withdraw(workspace: &Path, proposal: &Proposal) -> Result<Value> {
+    if !proposal.is_open() {
+        return Err(closed(proposal, "withdraw"));
+    }
+    settle(
+        workspace,
+        proposal,
+        SUPERSEDED,
+        Some("withdrawn"),
+        json!({}),
+    )?;
+    let written = proposal.approved
+        && proposal
+            .current
+            .as_deref()
+            .is_some_and(|text| proposal.held_by(text));
+    Ok(json!({
+        "v": 1,
+        "outcome": "withdrawn",
+        "id": proposal.id,
+        "state": SUPERSEDED,
+        "proseInWorkingTree": written,
+    }))
+}
+
+fn run_proposal(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let words = positionals_from(args, 1);
+    let workspace = resolve_workspace(cwd, args)?;
+    let body = match words
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<&str>>()
+        .as_slice()
+    {
+        ["list"] => {
+            let proposals: Vec<Value> = load(&workspace, None)?.iter().map(view_json).collect();
+            json!({"v": 1, "outcome": "success", "proposals": proposals})
+        }
+        ["show", id] => detail_json(&find(&workspace, id)?),
+        ["share", id] => share(&workspace, &find(&workspace, id)?)?,
+        ["withdraw", id] => withdraw(&workspace, &find(&workspace, id)?)?,
+        _ => {
+            return Err(usage(
+                "napl proposal takes list, show <id>, share <id> or withdraw <id>",
+            ))
+        }
+    };
+    Ok(CliResult {
+        stdout: canonical_bytes(&body),
+        exit_code: 0,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_prompt_reference_is_keyed_and_carries_no_prompt_text() {
+        let mut key = [0u8; 32];
+        key[..4].copy_from_slice(b"Jefe");
+        assert_eq!(
+            hmac_hex(&key, "what do ya want for nothing?"),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        let event = PromptEvent {
+            id: "e1".to_string(),
+            harness: "claude-code".to_string(),
+            session: "session-one".to_string(),
+            turn: None,
+            parent: None,
+            prompt: "make shipping free".to_string(),
+            at: "2026-01-01T00:00:00Z".to_string(),
+            edited_paths: Vec::new(),
+        };
+        let reference = prompt_ref(&key, &event);
+        assert_eq!(reference["id"], "e1");
+        assert_eq!(reference["harness"], "claude-code");
+        let text = reference.to_string();
+        assert!(
+            !text.contains("shipping") && !text.contains("session-one"),
+            "{text}"
+        );
+        key[0] ^= 1;
+        assert_ne!(prompt_ref(&key, &event)["hmac"], reference["hmac"]);
+    }
+}
+napl-store snapshot v1 3865
+{"contractVersion":5,"event":"8898ed6d2d13886f88a9c565aac1f6646b295687dddcb9ee89e2eaf025fd9d32","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["63f973af2a9a368bb5126003cd1730f3cfb587b99df834c9160d282ed4ea6c47"],"states":[{"module":"agent","state":"6c608c18738ae81d52191ee958f470bd14523405fbdcfd1c515e7ff5253db8f4","target":"rust"},{"module":"ci","state":"efb689faf206e66780f3a32a1864af3f1d1229244fcd3bd67a6bdca63e4a8a64","target":"rust"},{"module":"commands","state":"8ed7aaf66969288b57ea6b5bd5d17a55ec6d94b2381c10447a7c4b4eaa77f029","target":"rust"},{"module":"digest","state":"22149917fb12bd8882914b383d1e123b319b7c38c317b762f4c789ae177906a3","target":"rust"},{"module":"doctor","state":"005a1d6b8bfec6cd6d50a7e4c6bd97cda55ac15e6ffb3d86a883f0ef8caaba4b","target":"rust"},{"module":"drift","state":"2a8837345c52898076c0ea4e308f1d2f316bb896cbc2e5cc337b72cc12967f45","target":"rust"},{"module":"hook","state":"75e9488e12eda4be9bc27ccd8cad5cdc0c15a73aebc4f77f36e1b9ce800199d7","target":"rust"},{"module":"installers","state":"e990a6235ae2e932226c4a2a79a45fde7b38e58e00179e9226657117ce3ae85f","target":"rust"},{"module":"interop","state":"d579d562be88b6e520bac35595d6445f76ccc45d900bd3d43bd2dbb1a27173c4","target":"rust"},{"module":"kinds","state":"8eff4a202a2e95623b9376cceaf01e593da86cb07fcf8aab2e3a232efe8dbbb0","target":"rust"},{"module":"mcp","state":"25272b09cbd7c5491c3acdab77b539ca992a3e0a4d94081312671c2307a70525","target":"rust"},{"module":"merge","state":"e76cb0ab76c7220c8e27e8483d77e1f9730d98a4cecef3cf203a22df9e009fe5","target":"rust"},{"module":"migrate","state":"4e3359276f6dbc6d0d7118c71cdaa8c26dc84cf3d1eac092f3383a7ac6bc19da","target":"rust"},{"module":"napl","state":"95d6e04c8b1cc324c2789fd08755aaf3060064c3d1f7f59f9e497a21a314fc7f","target":"rust"},{"module":"napl_redact","state":"f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","target":"rust"},{"module":"napl_store","state":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","target":"rust"},{"module":"napl_sync","state":"019c90d736fdb155d5736450bef6ee56709b378bdf9acd176c7f23d04397b0b1","target":"rust"},{"module":"napl_sync_api","state":"e251f0a1959282410905efc2a7d4342d809d75b159a5c48eab43ce56b6b59b70","target":"rust"},{"module":"proposals","state":"41e0550506e960c0b24b58328731654c1db8f6cccae0827e8fbed8ec8a86a6ab","target":"rust"},{"module":"query","state":"7815b1f0c7ab63a1b34030de60e8f808447a1ee5eff1827514fb1ae1bbece5ec","target":"rust"},{"module":"reanchor","state":"5c44a43d5e115097e5cc67ca1b506b081e7fb8931072b45b3d73fdfc62c3340a","target":"rust"},{"module":"reconcile","state":"fab11359253e38e37f3d17c4d84842cd32cae77a17d9e1e4bb5cbaade1ce0416","target":"rust"},{"module":"review","state":"eb42f50036e104442055b4792e235cb9c836fba2ef71ee22fef71945ef2467c8","target":"rust"},{"module":"scrub","state":"36ddf123d40d1b15bb3bdc3272f0e580e9f6dd3cd36988698c5de8e3730af63f","target":"rust"},{"module":"serve","state":"a2cd54a2254552f214c05cbeadf6e9663d5ab4f2a2e7d525347b66f145af723c","target":"rust"},{"module":"stats","state":"7b5b245882b327f19e7abf52b02364f76b3357286fec91968aa35f413c0fd9a8","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"e776cd1cfe6019f791e1ed86c46d4e188eea2a2bcb59d7ce637ab7d6976fb71c","target":"rust"},{"module":"verdicts","state":"db233d7402d975813260db473d75b9054388e15a50c2dbb355bf4c721c0c4dc2","target":"rust"}]}
+napl-store tree v1 631
+{"entries":[{"hash":"a67319614cb275c71687792855b2fbad62b50dbc7c755ecc3a8829520b654f3b","kind":"dir","mode":16384,"name":"amend"},{"hash":"a144162dda13c6c4443fdacf7c986e397c5f6304532909d7fa5786997674f436","kind":"file","mode":33188,"name":"claim_lines.rs"},{"hash":"a772a58962d4e1a61e6f702990874d1797b9fb46e3b0bf98657cad79f1282949","kind":"file","mode":33188,"name":"landing.rs"},{"hash":"95fdafeb9b9c48edcf85b907057bd4436464c0ed0897f59a0b383810a29921d8","kind":"file","mode":33188,"name":"principal.rs"},{"hash":"d2f75067abedc91ad04f8dafa280c77312b15f5dccaba3c2be4c72c99ab04ce4","kind":"file","mode":33188,"name":"proposals.rs"}]}
+napl-store blob v1 2683
+module: "proposals"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 1
+      - 17
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 1
+      - 28
+    note: "the module owns five files: proposals, landing, claim lines, principal and the rebase of an amendment"
+  - promptLines:
+      - 19
+      - 24
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 47
+      - 57
+    note: "the registry takes the proposal and config commands"
+  - promptLines:
+      - 26
+      - 59
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 59
+      - 246
+    note: "a proposal lives as a local draft, a shared ref or a provenance record, read through one view"
+  - promptLines:
+      - 61
+      - 85
+    file: "crates/napl/src/claim_lines.rs"
+    lines:
+      - 35
+      - 207
+    note: "a shared proposal carries salted fingerprints of the lines it claims, not the file bytes"
+  - promptLines:
+      - 87
+      - 137
+    file: "crates/napl/src/claim_lines.rs"
+    lines:
+      - 209
+      - 317
+    note: "a claim is followed with the fingerprints when the draft is not there"
+  - promptLines:
+      - 139
+      - 164
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 454
+      - 1057
+    note: "the states of a proposal are derived from drafts, refs and decisions"
+  - promptLines:
+      - 166
+      - 172
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 1059
+      - 1148
+    note: "a person editing the prompt moves a proposal to the state the edit makes true"
+  - promptLines:
+      - 174
+      - 194
+    file: "crates/napl/src/amend/rebase.rs"
+    lines:
+      - 13
+      - 273
+    note: "a proposal on a module that moved is rebased or named as an overlap"
+  - promptLines:
+      - 196
+      - 365
+    file: "crates/napl/src/landing.rs"
+    lines:
+      - 145
+      - 1004
+    note: "approval writes the decision and lands what the proposal composes, with its claims"
+  - promptLines:
+      - 367
+      - 395
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 1218
+      - 1310
+    note: "what a commit lands is recorded as provenance"
+  - promptLines:
+      - 397
+      - 411
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 1343
+      - 1495
+    note: "napl proposal lists, shows, shares and withdraws the drafts"
+  - promptLines:
+      - 413
+      - 433
+    file: "crates/napl/src/principal.rs"
+    lines:
+      - 21
+      - 395
+    note: "napl config principal reads or sets who decisions are recorded as, from the git identity or a config file"
+  - promptLines:
+      - 435
+      - 452
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 35
+      - 36
+    note: "the limits of an id and of the HMAC key"

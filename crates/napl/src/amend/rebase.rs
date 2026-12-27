@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use napl_store::store_merge::{
     atoms_of, merge_modules, sentences_of, Conflict, ModuleInput, Modules, Outcome,
 };
 use serde_json::{json, Value};
 
-use super::outline::outline;
+use super::outline::section_anchors;
 use crate::source::parse_source;
 
 const MODULE_KEY: &str = "module";
@@ -64,6 +65,21 @@ fn collapsed(text: &str) -> String {
     text.split_whitespace().collect::<Vec<&str>>().join(" ")
 }
 
+#[derive(Default)]
+pub struct Readings {
+    sentences: BTreeMap<String, Rc<Vec<String>>>,
+    anchors: BTreeMap<String, Rc<BTreeSet<String>>>,
+}
+
+fn once<T>(kept: &mut BTreeMap<String, Rc<T>>, text: &str, read: fn(&str) -> T) -> Rc<T> {
+    if let Some(found) = kept.get(text) {
+        return Rc::clone(found);
+    }
+    let found = Rc::new(read(text));
+    kept.insert(text.to_string(), Rc::clone(&found));
+    found
+}
+
 fn counted(sentences: &[String]) -> BTreeMap<&str, usize> {
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for sentence in sentences {
@@ -87,18 +103,24 @@ fn beyond(sentences: &[String], other: &[String]) -> Vec<String> {
         .collect()
 }
 
-pub fn sentence_diff(base: &str, result: &str) -> SentenceDiff {
-    let (before, after) = (sentences(base), sentences(result));
+fn difference(before: &[String], after: &[String]) -> SentenceDiff {
     SentenceDiff {
-        removed: beyond(&before, &after),
-        added: beyond(&after, &before),
+        removed: beyond(before, after),
+        added: beyond(after, before),
     }
 }
 
+pub fn sentence_diff(base: &str, result: &str) -> SentenceDiff {
+    difference(&sentences(base), &sentences(result))
+}
+
 pub fn holds(base: &str, result: &str, text: &str) -> bool {
-    let diff = sentence_diff(base, result);
-    let (wanted, found) = (sentences(result), sentences(text));
-    let (wanted, found) = (counted(&wanted), counted(&found));
+    keeps(&sentences(base), &sentences(result), &sentences(text))
+}
+
+fn keeps(before: &[String], after: &[String], text: &[String]) -> bool {
+    let diff = difference(before, after);
+    let (wanted, found) = (counted(after), counted(text));
     let count = |counts: &BTreeMap<&str, usize>, sentence: &String| {
         counts.get(sentence.as_str()).copied().unwrap_or(0)
     };
@@ -169,24 +191,14 @@ fn overlap(conflict: &Conflict) -> Overlap {
     }
 }
 
-fn anchors(text: &str) -> BTreeSet<String> {
-    outline(text)
-        .sections
-        .into_iter()
-        .filter(|section| section.level > 0)
-        .map(|section| section.anchor)
-        .collect()
-}
-
-fn moved_anchors(base: &str, current: &str, result: &str, merged: &str) -> Vec<Overlap> {
-    let (base, current, result, merged) = (
-        anchors(base),
-        anchors(current),
-        anchors(result),
-        anchors(merged),
-    );
+fn moved_anchors(
+    base: &BTreeSet<String>,
+    current: &BTreeSet<String>,
+    result: &BTreeSet<String>,
+    merged: &BTreeSet<String>,
+) -> Vec<Overlap> {
     current
-        .union(&result)
+        .union(result)
         .filter(|anchor| {
             !base.contains(*anchor) || (current.contains(*anchor) && result.contains(*anchor))
         })
@@ -201,13 +213,26 @@ fn moved_anchors(base: &str, current: &str, result: &str, merged: &str) -> Vec<O
 }
 
 pub fn rebase(module_path: &str, base: &str, current: &str, result: &str) -> Rebase {
+    rebase_with(&mut Readings::default(), module_path, base, current, result)
+}
+
+pub fn rebase_with(
+    readings: &mut Readings,
+    module_path: &str,
+    base: &str,
+    current: &str,
+    result: &str,
+) -> Rebase {
     if current == base {
         return Rebase::Clean {
             text: result.to_string(),
             altered: false,
         };
     }
-    if holds(base, result, current) {
+    let before = once(&mut readings.sentences, base, sentences);
+    let after = sentences(result);
+    let now = once(&mut readings.sentences, current, sentences);
+    if keeps(&before, &after, &now) {
         return Rebase::Clean {
             text: current.to_string(),
             altered: false,
@@ -224,7 +249,12 @@ pub fn rebase(module_path: &str, base: &str, current: &str, result: &str) -> Reb
         "{}{ending}",
         merged.unwrap_or_default().trim_end_matches('\n')
     );
-    let moved = moved_anchors(base, current, result, &text);
+    let moved = moved_anchors(
+        &once(&mut readings.anchors, base, section_anchors),
+        &once(&mut readings.anchors, current, section_anchors),
+        &section_anchors(result),
+        &section_anchors(&text),
+    );
     if !moved.is_empty() {
         return Rebase::Conflict(moved);
     }
@@ -237,7 +267,7 @@ pub fn rebase(module_path: &str, base: &str, current: &str, result: &str) -> Reb
         }]);
     }
     Rebase::Clean {
-        altered: !holds(base, result, &text),
+        altered: !keeps(&before, &after, &sentences(&text)),
         text,
     }
 }
