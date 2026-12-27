@@ -391,232 +391,232 @@ entries:
       - 535
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 2
-      - 5
+      - 4
+      - 8
     note: "the outline imports the store's segmenter and sub-span record, the docs-fence splitter and the body normalizer"
   - promptLines:
       - 540
       - 542
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 7
-      - 7
+      - 10
+      - 10
     note: "the text before the first heading is the section _preamble"
   - promptLines:
       - 560
       - 561
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 9
-      - 9
+      - 12
+      - 12
     note: "a sentence id carries the first 16 hex digits of its content hash"
   - promptLines:
       - 537
       - 539
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 26
-      - 37
+      - 29
+      - 40
     note: "a section holds its anchor, title, level, byte ranges and parent, and runs to the next heading of equal or higher level"
   - promptLines:
       - 544
       - 545
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 39
-      - 45
+      - 42
+      - 48
     note: "a heading holds its start, level, title and optional explicit anchor"
   - promptLines:
       - 532
       - 533
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 47
-      - 53
+      - 50
+      - 56
     note: "the outline holds the sections, the sentences and the atoms of the segmented prompt"
   - promptLines:
       - 550
       - 552
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 55
-      - 63
+      - 58
+      - 66
     note: "sections are looked up by anchor"
   - promptLines:
       - 537
       - 539
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 72
-      - 78
+      - 75
+      - 81
     note: "the sentences within a section are all those that start inside its range, including its child sections"
   - promptLines:
       - 537
       - 539
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 80
-      - 85
+      - 83
+      - 88
     note: "a section contains another when the other starts inside its range"
   - promptLines:
       - 537
       - 539
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 87
-      - 91
+      - 90
+      - 94
     note: "the first heading at or after a byte position is found by start"
   - promptLines:
       - 559
       - 561
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 93
-      - 95
+      - 96
+      - 98
     note: "the sentences of one atom are its sub-spans"
   - promptLines:
       - 532
       - 533
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 97
       - 100
+      - 103
     note: "an atom's byte range is read from the segmentation"
   - promptLines:
       - 559
       - 561
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 102
-      - 104
+      - 105
+      - 107
     note: "a sentence id is the parent atom index, a dot, the sub index, a colon and the first 16 hex digits of the content hash"
   - promptLines:
       - 547
       - 549
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 106
-      - 116
+      - 109
+      - 119
     note: "a slug is the title lowercased with each run of characters other than a-z, 0-9 and underscore turned into one hyphen and the ends trimmed"
   - promptLines:
       - 536
       - 537
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 118
-      - 119
+      - 121
+      - 122
     note: "a heading's level is the count of leading hash characters"
   - promptLines:
       - 544
       - 545
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 120
-      - 128
+      - 123
+      - 131
     note: "a heading ending in {#id} with a non-empty id has the explicit anchor id, and the title is the text before it"
   - promptLines:
       - 532
       - 533
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 130
-      - 137
+      - 133
+      - 140
     note: "the outline segments the prompt with segment and takes the atoms that start at or after the end of the frontmatter"
   - promptLines:
       - 540
       - 541
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 138
-      - 144
+      - 141
+      - 147
     note: "the atoms before the first heading that hold text form the _preamble section, level 0 and listed first"
   - promptLines:
       - 559
       - 560
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 145
-      - 156
+      - 148
+      - 159
     note: "every sentence sub-span of the segmentation is a sentence with its id"
   - promptLines:
       - 540
       - 542
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 158
-      - 174
+      - 177
+      - 193
     note: "the _preamble section is present when atoms with text precede the first heading, has level 0 and no heading"
   - promptLines:
       - 533
       - 533
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 176
-      - 192
+      - 195
+      - 211
     note: "the body starts after the closing fence of the frontmatter, or at the start when there is none"
   - promptLines:
       - 534
       - 536
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 194
-      - 199
+      - 213
+      - 218
     note: "the lines inside docs-family fences are found with split_docs"
   - promptLines:
       - 534
       - 536
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 201
-      - 203
+      - 220
+      - 222
     note: "a byte offset is turned into a body line number to compare it with the fences"
   - promptLines:
       - 533
       - 536
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 205
-      - 227
+      - 224
+      - 246
     note: "atoms that start at or after the frontmatter with a first byte # are headings, except those inside a docs-family fence"
   - promptLines:
       - 537
       - 540
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 229
-      - 253
+      - 248
+      - 272
     note: "a section is its heading plus every atom up to the next heading of equal or higher level, and the text it owns directly runs only to the next heading of any level"
   - promptLines:
       - 548
       - 550
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 255
-      - 257
+      - 274
+      - 276
     note: "a title with an empty slug gets the slug section-n from its 1-based heading position"
   - promptLines:
       - 548
       - 550
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 259
-      - 276
+      - 278
+      - 295
     note: "an empty slug is replaced by section-n and an explicit anchor stands as the heading's own base"
   - promptLines:
       - 550
       - 556
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 277
-      - 301
+      - 296
+      - 320
     note: "the anchor is the slug unless another heading shares it or an explicit anchor equals it, then it is the heading path, and when that path equals an explicit anchor it is section-n"
   - promptLines:
       - 552
       - 554
     file: "crates/napl/src/amend/outline.rs"
     lines:
-      - 303
-      - 312
+      - 322
+      - 331
     note: "the heading path is the anchors or slugs of the enclosing headings and the heading's own slug joined by a dot"
   - promptLines:
       - 570
