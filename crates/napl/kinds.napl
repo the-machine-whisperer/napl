@@ -142,6 +142,22 @@ goes when a landing supplies a claim that holds line `n` or `n + 1`, or the
 whole file, and when the text is back. Removing lines that were themselves
 marked as unexplained is no change.
 
+A covered file that is gone, which is absent from the covered files while the
+module's globs still match it, or that is empty, has lost every line of the text
+explained for it. It is one mark of removed lines at line 1, `deleted` counting
+the lines that text held, which `observe` reports before a landing and after one
+that does not explain it. A file no claim, adoption or first landing left
+explained holds no such text and is no change. While such a mark stands on a gone
+file, a landing keeps a coverage entry for it with the hash and the line map of an
+empty file, so a state has the same shape whether the file was emptied or
+removed, and the report counts only the files that are there. A file whose lines
+a claim carried into a file of another name is judged there, as that file's, and
+is not gone. A `"file"` claim on a gone file, by a standing or added sentence,
+settles the mark and is not recorded, because nothing is left for it to claim,
+and takes no claim from its sentence that stands elsewhere. A line claim on a
+gone or empty file is refused with a hint that names `"file"`. The text coming
+back settles the mark too.
+
 The recorded text is read off the line maps of the module's earlier landings,
 found from the state itself: the anchored transitions the store holds that lead
 to it, and for a state a merge made those that first recorded the same bytes.
@@ -195,7 +211,8 @@ still mean that file, and a claim whose sentence did not survive is dropped.
 Each covered file and each satisfied section takes the one side that changed
 it, its marks included. Where both sides recorded the same bytes of a file and
 different marks, a line both marked stays marked, and a line one side marked
-stays marked unless a surviving claim of the other side covers it. A mark of
+stays marked unless a surviving claim of the other side covers it. A gone file
+that one side explained and the other left marked is dropped. A mark of
 removed lines joins the same way, by its line, with the larger count. Where that
 cannot be done, one file changed by both or a claim made against
 another version of its file, no state is made and the reason is returned.
@@ -203,8 +220,10 @@ another version of its file, no state is made and the reason is returned.
 ## Reading
 
 - `napl status` lists each committed anchored or spec module with its `kind`,
-  claim count and covered file count, and adds every one waiting for a landing to
-  `pending`, for `never-committed` or `source-changed`.
+  claim count and covered file count, a gone file counted until its removal is
+  explained, and adds every one waiting for a landing to `pending`, for
+  `never-committed` or `source-changed`. A module whose prompt vanished after it
+  was listed gets no row.
 - `napl status --module <m>` answers with the module's sentences, each with its id
   and the lines that answer to it now, the covered files and the claim contract.
 - `napl blame <path>` on a covered file answers with the sentences that claim its
@@ -233,8 +252,13 @@ inside the workspace, and never writes over a prompt.
 - A claim follows its lines, not their meaning. An edit inside a claimed range
   keeps the claim, and its lines read as unexplained until a landing supplies a
   claim over them.
-- A covered file that is gone as a whole has no line left to mark and no claim can
-  name it, so it shows as `byte` drift until the next landing and not after it.
+- A `"file"` claim on a gone file is not recorded, so a sentence that claims
+  nothing else reads as an orphan after it.
+- A file that a claim carried into a file of another name is reported at the new
+  path and not at the old one. A file renamed with no claim to follow it reads as
+  one gone and one new.
+- A file that stops being covered, by narrowing `covers` or by removing its
+  module or prompt, leaves the report without a finding.
 - A mark of removed lines above the first line and one after it both say line 1,
   so a claim on line 2 settles both.
 - Lines are told apart by their text alone. Where equal lines repeat, a mark left

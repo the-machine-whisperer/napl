@@ -35,7 +35,7 @@ use crate::source::SourceModule;
 use crate::store_view::{
     flatten_tree, get_blob, get_json, has_object, load_tree_objects, ObjectSource,
 };
-use crate::workspace::{covered_files, discover_sources};
+use crate::workspace::{covered_files, discover_sources, read_listed};
 
 const FLAGS: &[FlagSpec] = &[
     value(
@@ -218,8 +218,10 @@ pub fn report(workspace: &Path) -> Result<Value> {
         } else if let Some(recorded) =
             kinds::recorded(&store, &states, source.kind, &source.module)?
         {
-            if source.kind == ModuleKind::Anchored {
-                anchored_findings(workspace, &store, source, &recorded, &mut findings)?;
+            if source.kind == ModuleKind::Anchored
+                && !anchored_findings(workspace, &store, source, &recorded, &mut findings)?
+            {
+                continue;
             }
             satisfies_findings(
                 workspace,
@@ -257,9 +259,10 @@ fn anchored_findings(
     source: &SourceModule,
     recorded: &kinds::Recorded,
     findings: &mut BTreeSet<Finding>,
-) -> Result<()> {
-    let full = workspace.join(&source.path);
-    let text = std::fs::read_to_string(&full).map_err(|e| disk::io(&full, &e))?;
+) -> Result<bool> {
+    let Some(text) = read_listed(&workspace.join(&source.path))? else {
+        return Ok(false);
+    };
     let current = covered_files(workspace, &source.covers)?;
     let observed = kinds::observe(store, &source.path, &text, &current, recorded)?;
     let mut push = |kind: Kind, path: &str, lines: Option<(u32, u32)>, sentence: Option<String>| {
@@ -315,7 +318,7 @@ fn anchored_findings(
             );
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Report each satisfied section whose text is not the one the module last landed
@@ -655,14 +658,19 @@ pub(crate) fn repository_prefix(workspace: &Path) -> String {
 }
 
 /// Read a `git diff --unified=0`. A hunk that only deletes adds no line on the
-/// new side, and a file it deletes has no new side at all.
+/// new side, and the hunks of a file it deletes, which has no new side, are kept
+/// under the old name. A file it renames away counts as removed whole.
 ///
 /// Every body line is counted against its hunk header, so an added line that
 /// reads like a file header is never taken for one.
 fn parse_hunks(diff: &str, prefix: &str) -> Hunks {
     let mut out: Hunks = BTreeMap::new();
     let mut file: Option<String> = None;
+    let mut old_name: Option<String> = None;
     let mut body = (0u32, 0u32);
+    let inside = |named: Option<String>| {
+        named.and_then(|path| path.strip_prefix(prefix).map(str::to_string))
+    };
     for line in diff.lines() {
         if body.0 > 0 && line.starts_with('-') {
             body.0 -= 1;
@@ -672,9 +680,21 @@ fn parse_hunks(diff: &str, prefix: &str) -> Hunks {
             body.1 -= 1;
             continue;
         }
+        if let Some(named) = line.strip_prefix("--- ") {
+            old_name = inside(diffed_path(named, "a/"));
+            continue;
+        }
+        if let Some(named) = line.strip_prefix("rename from ") {
+            if let Some(path) = inside(diffed_path(named, "")) {
+                out.entry(path).or_default().push(Hunk {
+                    removed: u32::MAX,
+                    new: (0, 0),
+                });
+            }
+            continue;
+        }
         if let Some(named) = line.strip_prefix("+++ ") {
-            file =
-                diffed_path(named).and_then(|path| path.strip_prefix(prefix).map(str::to_string));
+            file = inside(diffed_path(named, "b/")).or_else(|| old_name.take());
             if let Some(path) = &file {
                 out.entry(path.clone()).or_default();
             }
@@ -705,9 +725,9 @@ fn hunk_ranges(header: &str) -> Option<((u32, u32), (u32, u32))> {
     Some((side('-')?, side('+')?))
 }
 
-/// The path a `+++` line names, without git's `b/` prefix, unquoted when git
-/// quoted it, or `None` for a deleted file.
-fn diffed_path(named: &str) -> Option<String> {
+/// The path a `---`, `+++` or `rename from` line names, without git's `side`
+/// prefix, unquoted when git quoted it, or `None` for `/dev/null`.
+fn diffed_path(named: &str, side: &str) -> Option<String> {
     let named = named.split('\t').next().unwrap_or(named);
     let path = match named
         .strip_prefix('"')
@@ -716,7 +736,7 @@ fn diffed_path(named: &str) -> Option<String> {
         Some(quoted) => unquote(quoted)?,
         None => named.to_string(),
     };
-    (path != "/dev/null").then(|| path.strip_prefix("b/").unwrap_or(&path).to_string())
+    (path != "/dev/null").then(|| path.strip_prefix(side).unwrap_or(&path).to_string())
 }
 
 /// Undo git's C-style path quoting.

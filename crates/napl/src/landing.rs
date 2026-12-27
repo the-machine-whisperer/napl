@@ -473,16 +473,28 @@ pub fn anchor_claims(workspace: &Path, draft: &mut Value) {
     let mut salts = Map::new();
     let key = links::workspace_secret(workspace).ok();
     let id = draft["id"].as_str().map(str::to_string);
+    let covered = draft["result"]["text"]
+        .as_str()
+        .and_then(|text| kinds::covers_of(text).ok())
+        .and_then(|covers| covered_files(workspace, &covers).ok());
     for claim in draft["attribution"].as_array().into_iter().flatten() {
         let Some(path) = claim["path"].as_str() else {
             continue;
         };
-        let Ok(bytes) = std::fs::read(workspace.join(path)) else {
-            continue;
+        let absent = claim["lines"] == "file"
+            && covered
+                .as_ref()
+                .is_some_and(|files| !files.contains_key(path));
+        let (hash, prints) = if absent {
+            (absent_file(), Vec::new())
+        } else {
+            let Ok(bytes) = std::fs::read(workspace.join(path)) else {
+                continue;
+            };
+            let map = LineMap::from_bytes(&bytes, Syntax::of_path(path));
+            (file_hash_hex(&bytes), map.prints)
         };
-        let hash = file_hash_hex(&bytes);
-        let prints = LineMap::from_bytes(&bytes, Syntax::of_path(path)).prints;
-        if claim["lines"].is_array() {
+        if claim["lines"].is_array() || absent {
             files.insert(path.to_string(), json!(hash));
             if let (Some(key), Some(id)) = (&key, &id) {
                 salts.insert(path.to_string(), json!(claim_lines::salt(key, id, path)));
@@ -502,6 +514,34 @@ pub fn anchor_claims(workspace: &Path, draft: &mut Value) {
     if !salts.is_empty() {
         draft["claimSalts"] = Value::Object(salts);
     }
+}
+
+/// The content hash a draft records for a claimed path that held no covered file
+/// when it was drafted: a covered file never holds a NUL byte, so no file has it.
+fn absent_file() -> String {
+    file_hash_hex(b"\0")
+}
+
+/// Where a `"file"` claim drafted on a path that held no covered file stands: it
+/// accounts for the removal, so it holds only while there is still nothing there.
+/// `None` for every other claim.
+fn placed_absent(
+    draft: &Value,
+    claim: &Value,
+    current: &BTreeMap<String, Vec<u8>>,
+) -> Option<Placed> {
+    let path = claim["path"].as_str()?;
+    let drafted = draft["anchors"][path]["fileHash"] == absent_file().as_str()
+        || draft["claimFiles"][path] == absent_file().as_str();
+    (drafted && claim["lines"] == "file").then(|| Placed {
+        moved: current
+            .get(path)
+            .is_none_or(Vec::is_empty)
+            .then(|| claim.clone())
+            .into_iter()
+            .collect(),
+        cut: Vec::new(),
+    })
 }
 
 fn unanchored(claim: &Value, why: &str) -> CompilerError {
@@ -535,6 +575,7 @@ fn placed_claims(
         .into_iter()
         .flatten()
         .filter_map(|(path, anchor)| Some((path.clone(), anchor["fileHash"].as_str()?.to_string())))
+        .filter(|(_, hash)| *hash != absent_file())
         .collect();
     let load = |path: &str| {
         drafted_map(proposal, path).ok_or_else(|| {
@@ -557,6 +598,9 @@ fn placed_claims(
         .zip(tracked)
         .zip(placed)
         .map(|((claim, was), place)| {
+            if let Some(placed) = placed_absent(&proposal.draft, claim, current) {
+                return placed;
+            }
             if !hashes.contains_key(&was.path) {
                 return claim_lines::place(&proposal.draft, claim, current);
             }

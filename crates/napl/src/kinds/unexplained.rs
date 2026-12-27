@@ -12,6 +12,7 @@ use crate::disk::Store;
 use crate::error::Result;
 use crate::reanchor::{file_hash_hex, Moved};
 use crate::store_view::{get_json, ObjectSource as _};
+use crate::workspace::glob_matches;
 
 pub type Lines = (u32, u32);
 
@@ -389,10 +390,32 @@ pub(super) struct Found {
     pub deleted: BTreeMap<String, Vec<Gap>>,
 }
 
+fn gone<'a>(
+    recorded: &'a Recorded,
+    current: &BTreeMap<String, Vec<u8>>,
+    covers: &'a [String],
+    renamed: &'a BTreeMap<&str, &str>,
+) -> impl Iterator<Item = &'a String> + 'a {
+    let carried: BTreeSet<&str> = current
+        .keys()
+        .filter(|path| !recorded.coverage.contains_key(*path))
+        .filter_map(|path| renamed.get(path.as_str()).copied())
+        .collect();
+    let absent: Vec<&String> = recorded
+        .coverage
+        .keys()
+        .filter(|path| !current.contains_key(*path))
+        .collect();
+    absent.into_iter().filter(move |path| {
+        !carried.contains(path.as_str()) && covers.iter().any(|glob| glob_matches(glob, path))
+    })
+}
+
 pub(super) fn observed(
     store: &Store,
     recorded: &Recorded,
     current: &BTreeMap<String, Vec<u8>>,
+    covers: &[String],
     claims: &[LiveClaim],
     moved: &BTreeMap<String, Moved>,
 ) -> Result<Found> {
@@ -406,7 +429,9 @@ pub(super) fn observed(
         .collect();
     let history = OnceCell::new();
     let mut out = Found::default();
-    for (path, bytes) in current {
+    let nothing = Vec::new();
+    let absent = gone(recorded, current, covers, &renamed).map(|path| (path, &nothing));
+    for (path, bytes) in current.iter().chain(absent) {
         let source = match moved.get(path) {
             Some(Moved::New) => {
                 out.unexplained.insert(path.clone(), vec![None]);

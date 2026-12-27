@@ -8,12 +8,13 @@ use crate::digest::inline;
 use crate::disk;
 use crate::error::Result;
 use crate::event_store::links::{self, EventLookup};
-use crate::kinds::{self, lines_json, ModuleKind};
+use crate::kinds::{self, ModuleKind};
 use crate::landing::{committed_prompt, standing_claims};
 use crate::proposals::{self, Proposal};
 use crate::reconcile::{self, claims_only, Basis, Change, Module};
 use crate::source::SourceModule;
 use crate::store_view::ObjectSource as _;
+use crate::workspace::covers_path;
 
 const RANGE_LIMIT: usize = 20;
 const CHANGE_LIMIT: usize = 100;
@@ -86,15 +87,18 @@ fn edited_files(workspace: &Path, prompt_ids: &[String]) -> BTreeSet<String> {
     }
 }
 
-fn unnamed(drafted: &Drafted) -> Result<Vec<Change>> {
+fn touches(workspace: &Path, source: &SourceModule, edited: &BTreeSet<String>) -> bool {
+    edited
+        .iter()
+        .any(|path| covers_path(workspace, &source.covers, path))
+}
+
+fn unnamed(drafted: &Drafted) -> Result<Vec<(Change, Value)>> {
     let edited = edited_files(drafted.workspace, drafted.prompt_ids);
-    if edited.is_empty() {
+    if !touches(drafted.workspace, drafted.source, &edited) {
         return Ok(Vec::new());
     }
     let module = reconcile::on_disk(drafted.workspace, drafted.source.clone())?;
-    if !edited.iter().any(|path| module.files.contains_key(path)) {
-        return Ok(Vec::new());
-    }
     let store = disk::open(drafted.workspace);
     let open = proposals::load(drafted.workspace, Some(&drafted.source.module))?;
     let basis = Basis::new(&store, store.head()?.as_deref(), &open)?;
@@ -106,6 +110,10 @@ fn unnamed(drafted: &Drafted) -> Result<Vec<Change>> {
         .into_iter()
         .filter(|change| change.proposal.is_none() && edited.contains(&change.path))
         .take(RANGE_LIMIT)
+        .map(|change| {
+            let claimed = module.claim_lines(&change.path, change.lines);
+            (change, claimed)
+        })
         .collect())
 }
 
@@ -133,13 +141,13 @@ pub fn unclaimed(drafted: &Drafted) -> Option<Value> {
     let changes = unnamed(drafted).ok().filter(|found| !found.is_empty())?;
     let skeleton: Vec<Value> = changes
         .iter()
-        .map(|change| {
-            json!({"sentence": sentences[0].0, "path": change.path, "lines": change.lines})
+        .map(|(change, claimed)| {
+            json!({"sentence": sentences[0].0, "path": change.path, "lines": claimed})
         })
         .collect();
     let listed: Vec<Value> = changes
         .iter()
-        .map(|change| json!({"path": change.path, "lines": change.lines}))
+        .map(|(change, _)| json!({"path": change.path, "lines": change.lines}))
         .collect();
     Some(
         json!({"unclaimed": listed, "hint": hint(&sentences, drafted.from_tree), "attribution": skeleton}),
@@ -175,7 +183,7 @@ struct Left {
 fn left_open(workspace: &Path, edited: &BTreeSet<String>) -> Result<Left> {
     let modules: Vec<Module> = reconcile::working_tree(workspace)?
         .into_iter()
-        .filter(|module| edited.iter().any(|path| module.files.contains_key(path)))
+        .filter(|module| touches(workspace, &module.source, edited))
         .collect();
     let store = disk::open(workspace);
     let open = proposals::load(workspace, None)?;
@@ -300,10 +308,17 @@ fn asked(workspace: &Path, edited: &BTreeSet<String>, prompt_ids: &[String]) -> 
     });
     if let Some(module) = module {
         let mut skeleton = waiting_claims(&left, module, prompt_ids)?;
-        for change in listed.iter().filter(|change| change.module == module) {
-            skeleton.extend(change.sentences.iter().map(|sentence| {
-                json!({"sentence": sentence.id, "path": change.path, "lines": lines_json(Some(change.lines))})
-            }));
+        for held in left
+            .modules
+            .iter()
+            .filter(|one| one.source.module == module)
+        {
+            for change in listed.iter().filter(|change| change.module == module) {
+                let claimed = held.claim_lines(&change.path, change.lines);
+                skeleton.extend(change.sentences.iter().map(
+                    |sentence| json!({"sentence": sentence.id, "path": change.path, "lines": claimed}),
+                ));
+            }
         }
         members["attribution"] = json!(skeleton);
     }

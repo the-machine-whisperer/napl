@@ -372,3 +372,40 @@ fn the_gate_says_ten_lines_of_each_finding_name_and_counts_the_rest() {
         assert!(said[10].contains(&format!(": {rest} more")), "{said:?}");
     }
 }
+
+#[test]
+fn a_deleted_or_emptied_covered_file_is_warned_at_the_commit_and_in_the_pull_request() {
+    for (label, emptied) in [("warn-gone", false), ("warn-emptied", true)] {
+        let (_dir, ws) = repository(label);
+        let base = spec_head(&ws);
+        if emptied {
+            write(&ws.join(REFUNDS), "");
+            git(&ws, &["add", "-A"]);
+        } else {
+            git(&ws, &["rm", "--quiet", REFUNDS]);
+        }
+
+        let done = gate(&ws);
+
+        assert_eq!(
+            done.found("code-unexplained"),
+            [
+                json!({"code": "code-unexplained", "level": "warn", "module": "refunds", "path": REFUNDS, "lines": [1, 1], "deleted": 14})
+            ],
+            "{}",
+            done.stderr
+        );
+        assert!(
+            done.lines("code-unexplained")[0].contains("app/refunds.py line 1 (14 removed)"),
+            "{}",
+            done.stderr
+        );
+        let diff = git(&ws, &["diff", "--cached", "--unified=0"]);
+        let args = ["intent-diff", "--base", &base, "--hunks", "-"];
+        assert_eq!(
+            ci(&ws, &args, &diff).1["uncoveredHunks"],
+            json!([{"module": "refunds", "path": REFUNDS, "lines": [1, 1], "deleted": 14}]),
+            "{diff}"
+        );
+    }
+}

@@ -575,3 +575,392 @@ fn a_claims_only_landing_keeps_an_older_claim_whole_and_its_changes_reported() {
     assert_eq!(removed(&ws), json!([]));
     healthy(&ws);
 }
+
+const GONE: &str = "app/refunds.py";
+
+fn tool(ws: &Path, arguments: Value) -> Value {
+    let line = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "napl_propose", "arguments": arguments}});
+    run(ws, &["mcp"], &format!("{line}\n")).1["result"]["structuredContent"].clone()
+}
+
+fn lost(ws: &Path) -> Value {
+    changes(ws)
+        .iter()
+        .map(|finding| json!([finding["path"], finding["lines"], finding["deleted"]]))
+        .collect()
+}
+
+fn uncovered_in_status(ws: &Path) -> Vec<Value> {
+    ok(ws, &["status"])["driftFindings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|finding| finding["type"] == "uncovered-change")
+        .cloned()
+        .collect()
+}
+
+fn intent_hunks(ws: &Path, base: &str, diff: &str) -> Value {
+    let args = ["ci", "intent-diff", "--base", base, "--hunks", "-"];
+    run(ws, &args, diff).1["uncoveredHunks"].clone()
+}
+
+fn removal_diff(new_side: &str) -> String {
+    let body: String = CODE.lines().map(|line| format!("-{line}\n")).collect();
+    let mode = if new_side == "/dev/null" {
+        "deleted file mode 100644\n"
+    } else {
+        ""
+    };
+    format!("diff --git a/{GONE} b/{GONE}\n{mode}--- a/{GONE}\n+++ {new_side}\n@@ -1,14 +0,0 @@\n{body}")
+}
+
+fn remove(ws: &Path) {
+    std::fs::remove_file(ws.join(GONE)).unwrap();
+}
+
+fn empty(ws: &Path) {
+    code(ws, "");
+}
+
+fn shows_until_explained(label: &str, take: fn(&Path), new_side: &str) {
+    let (_scratch, ws) = repository(label);
+    code(&ws, &format!("{CODE}{EXTRA}"));
+    land(&ws, &json!([]));
+    write(&ws.join("app/audit.py"), "def audit():\n    pass\n");
+    land(&ws, &json!([]));
+    let base = common::head(&ws).unwrap();
+    let event = capture_prompt(&ws, "drop the refunds");
+    take(&ws);
+    std::fs::remove_file(ws.join("app/audit.py")).unwrap();
+
+    let found = json!([[GONE, [1, 1], 14]]);
+    assert_eq!(lost(&ws), found, "14 lines were explained, 18 were there");
+    let drifted = changes(&ws);
+    assert_eq!(uncovered_in_status(&ws), drifted);
+    let hunk = json!([{"module": "refunds", "path": GONE, "lines": [1, 1], "deleted": 14}]);
+    let diff = removal_diff(new_side);
+    assert_eq!(intent_hunks(&ws, &base, &diff), hunk);
+    let asked = tool(
+        &ws,
+        json!({"promptEventIds": [event], "disposition": "no-spec-change", "reason": "a tidy up"}),
+    );
+    let answered = |asked: &Value| -> Value {
+        asked["unexplained"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{asked}"))
+            .iter()
+            .filter(|change| change["path"] == GONE)
+            .map(|change| json!([change["path"], change["lines"], change["deleted"]]))
+            .collect()
+    };
+    assert_eq!(answered(&asked), found);
+
+    ok(&ws, &["add", "--module", "refunds"]);
+    ok(&ws, &["commit"]);
+    assert_eq!(changes(&ws), drifted);
+    assert_eq!(uncovered_in_status(&ws), drifted);
+    assert_eq!(intent_hunks(&ws, &base, &diff), hunk);
+    let (exit, again) = run(&ws, &["add", "--module", "refunds"], "");
+    assert_ne!(exit, 0, "nothing is left to record: {again}");
+    code(&ws, CODE);
+    let event = capture_prompt(&ws, "drop the refunds again");
+    take(&ws);
+    let later = tool(
+        &ws,
+        json!({"promptEventIds": [event], "disposition": "no-spec-change", "reason": "a tidy up"}),
+    );
+    assert_eq!(answered(&later), found, "{later}");
+    healthy(&ws);
+}
+
+#[test]
+fn a_deleted_covered_file_is_a_change_until_it_is_explained() {
+    shows_until_explained("gone-file", remove, "/dev/null");
+}
+
+#[test]
+fn an_emptied_covered_file_reads_as_a_deleted_one() {
+    shows_until_explained("gone-emptied", empty, &format!("b/{GONE}"));
+}
+
+#[test]
+fn a_renamed_away_file_no_claim_followed_is_in_the_pull_request_findings() {
+    let (_scratch, ws) = repository("gone-renamed");
+    write(&ws.join("app/notes.py"), "NOTE = 1\nMORE = 2\n");
+    write(&ws.join("lib/notes.py"), "NOTE = 1\nMORE = 2\n");
+    write(
+        &ws.join("requirements/refunds.napl"),
+        &SPEC.replace("[\"app/**\"]", "[\"app/**\", \"lib/**\"]"),
+    );
+    land(&ws, &json!([]));
+    let base = common::head(&ws).unwrap();
+    std::fs::rename(ws.join("lib/notes.py"), ws.join("lib/memo.py")).unwrap();
+    let diff = "diff --git a/lib/notes.py b/lib/memo.py\nsimilarity index 100%\nrename from lib/notes.py\nrename to lib/memo.py\n";
+    let hunks = intent_hunks(&ws, &base, diff);
+    assert!(
+        hunks
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hunk| hunk["path"] == "lib/notes.py" && hunk["deleted"] == 2),
+        "{hunks} {}",
+        lost(&ws)
+    );
+}
+
+fn refused_naming_file(ws: &Path, event: &str) {
+    let by_line = claims(8, json!([1, 1]));
+    let refusal = tool(
+        ws,
+        json!({"promptEventIds": [event], "disposition": "no-spec-change", "reason": "a refactor", "module": "refunds",
+            "attribution": [{"sentence": {"promptLines": [8, 8]}, "path": GONE, "lines": [1, 1]}]}),
+    );
+    let hint = refusal["refusal"]["hint"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{refusal}"));
+    assert!(hint.contains("\"file\""), "{refusal}");
+    let file = ws.join("../claims.json");
+    write(&file, &by_line.to_string());
+    let args = [
+        "add",
+        "--module",
+        "refunds",
+        "--attribution",
+        file.to_str().unwrap(),
+    ];
+    let (exit, refused) = run(ws, &args, "");
+    assert_ne!(exit, 0, "{refused}");
+    let detail = refused.to_string();
+    assert!(detail.contains("\\\"file\\\""), "{detail}");
+}
+
+fn uncovered_refunds(ws: &Path) -> bool {
+    changes(ws).iter().any(|finding| finding["path"] == GONE)
+}
+
+#[test]
+fn a_file_claim_or_the_text_back_clears_a_deleted_or_emptied_file() {
+    for (label, take) in [
+        ("cleared-gone", remove as fn(&Path)),
+        ("cleared-empty", empty),
+    ] {
+        let (_scratch, ws) = repository(label);
+        let event = capture_prompt(&ws, "drop the refunds");
+        take(&ws);
+        refused_naming_file(&ws, &event);
+
+        code(&ws, CODE);
+        assert!(!uncovered_refunds(&ws), "{label}: the text is back");
+        take(&ws);
+        ok(&ws, &["add", "--module", "refunds"]);
+        ok(&ws, &["commit"]);
+        assert!(uncovered_refunds(&ws), "{label}");
+        code(&ws, CODE);
+        assert!(
+            !uncovered_refunds(&ws),
+            "{label}: the text is back after a landing"
+        );
+        take(&ws);
+
+        let asked = tool(
+            &ws,
+            json!({"promptEventIds": [event], "disposition": "no-spec-change", "reason": "a refactor"}),
+        );
+        assert!(asked["unexplained"].is_array(), "{asked}");
+        land(&ws, &claims(8, json!("file")));
+        assert!(!uncovered_refunds(&ws), "{label}: {:?}", changes(&ws));
+        healthy(&ws);
+    }
+}
+
+#[test]
+fn the_skeleton_napl_propose_answers_with_explains_a_deleted_or_emptied_file_as_it_is() {
+    for (label, take) in [
+        ("skeleton-gone", remove as fn(&Path)),
+        ("skeleton-empty", empty),
+    ] {
+        let (scratch, ws) = repository(label);
+        let event = capture_prompt(&ws, "drop the refunds");
+        take(&ws);
+        let asked = tool(
+            &ws,
+            json!({"promptEventIds": [event], "disposition": "no-spec-change", "reason": "a refactor"}),
+        );
+        let skeleton = asked["attribution"].clone();
+        assert!(
+            skeleton
+                .as_array()
+                .is_some_and(|claims| !claims.is_empty()
+                    && claims.iter().all(|claim| claim["lines"] == "file")),
+            "{asked}"
+        );
+        let proposed = tool(
+            &ws,
+            json!({"promptEventIds": [event], "disposition": "no-spec-change", "reason": "a refactor", "module": "refunds", "attribution": skeleton}),
+        );
+        let id = proposed["proposalId"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{proposed}"));
+        ok(&ws, &["proposal", "share", id]);
+        let base = common::head(&ws).unwrap();
+        let new_side = if label == "skeleton-gone" {
+            "/dev/null"
+        } else {
+            "b/app/refunds.py"
+        };
+        let hunks = intent_hunks(&ws, &base, &removal_diff(new_side));
+        assert_eq!(hunks[0]["proposal"], id, "{hunks}");
+        let elsewhere = scratch.root.join("elsewhere/ws");
+        copy_tree(&ws, &elsewhere);
+        approve(&ws);
+        approve(&elsewhere);
+        assert_eq!(changes(&ws), Vec::<Value>::new(), "{label}");
+        assert_eq!(
+            changes(&elsewhere),
+            Vec::<Value>::new(),
+            "{label}: a checkout that holds only the shared proposal"
+        );
+        assert_eq!(
+            state(&ws)["coverage"].get(GONE).is_some(),
+            label == "skeleton-empty"
+        );
+        healthy(&ws);
+    }
+}
+
+#[test]
+fn the_skeleton_of_an_amendment_names_a_deleted_file_as_a_file() {
+    let (_scratch, ws) = repository("skeleton-amended");
+    let event = capture_prompt(&ws, "drop the refunds");
+    remove(&ws);
+    let mut call = json!({"promptEventIds": [event], "disposition": "amended", "module": "refunds",
+        "ops": [{"op": "add-sentence", "section": "refunds", "text": "Refunds are no longer handled here."}]});
+    let asked = tool(&ws, call.clone());
+    let skeleton = asked["attribution"].clone();
+    assert_eq!(skeleton[0]["lines"], "file", "{asked}");
+    assert_eq!(skeleton[0]["path"], GONE, "{asked}");
+    call["attribution"] = skeleton;
+    let proposed = tool(&ws, call);
+    assert!(proposed["proposalId"].is_string(), "{proposed}");
+    assert!(proposed.get("unclaimed").is_none(), "{proposed}");
+    approve(&ws);
+    assert_eq!(changes(&ws), Vec::<Value>::new());
+    healthy(&ws);
+}
+
+#[test]
+fn a_merge_drops_a_deleted_file_that_one_side_explained() {
+    let (scratch, ws) = repository("gone-merged");
+    let other = scratch.root.join("other/ws");
+    copy_tree(&ws, &other);
+    remove(&ws);
+    land(&ws, &json!([]));
+    remove(&other);
+    land(&other, &claims(8, json!("file")));
+
+    merged(&ws, &other);
+    assert_eq!(changes(&ws), Vec::<Value>::new());
+    healthy(&ws);
+}
+
+#[test]
+fn a_shared_proposal_keeps_a_deleted_file_beside_changed_lines() {
+    let (scratch, ws) = repository("gone-shared");
+    write(&ws.join("app/mail.py"), "SENDER = 1\nRETRY = 1\n");
+    land(
+        &ws,
+        &json!([{"sentence": {"promptLines": [12, 12]}, "path": "app/mail.py", "lines": "file"}]),
+    );
+    let base = common::head(&ws).unwrap();
+    let event = capture_prompt(&ws, "move the mail out");
+    std::fs::remove_file(ws.join("app/mail.py")).unwrap();
+    code(
+        &ws,
+        &CODE.replace("order.balance -= amount", "order.balance -= amount + 0"),
+    );
+    let asked = tool(
+        &ws,
+        json!({"promptEventIds": [event], "disposition": "no-spec-change", "reason": "a move"}),
+    );
+    let proposed = tool(
+        &ws,
+        json!({"promptEventIds": [event], "disposition": "no-spec-change", "reason": "a move", "module": "refunds", "attribution": asked["attribution"]}),
+    );
+    let id = proposed["proposalId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{asked} {proposed}"));
+    ok(&ws, &["proposal", "share", id]);
+    let elsewhere = scratch.root.join("elsewhere/ws");
+    copy_tree(&ws, &elsewhere);
+    let diff = "diff --git a/app/mail.py b/app/mail.py\ndeleted file mode 100644\n--- a/app/mail.py\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-SENDER = 1\n-RETRY = 1\ndiff --git a/app/refunds.py b/app/refunds.py\n--- a/app/refunds.py\n+++ b/app/refunds.py\n@@ -9 +9 @@\n-    order.balance -= amount\n+    order.balance -= amount + 0\n";
+    for checkout in [&ws, &elsewhere] {
+        let hunks = intent_hunks(checkout, &base, diff);
+        let named: Vec<&Value> = hunks
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hunk| &hunk["proposal"])
+            .collect();
+        assert_eq!(named, [&json!(id), &json!(id)], "{hunks}");
+        approve(checkout);
+        assert_eq!(changes(checkout), Vec::<Value>::new());
+        healthy(checkout);
+    }
+}
+
+fn drafted(ws: &Path, event: &str, lines: &str) -> Value {
+    tool(
+        ws,
+        json!({"promptEventIds": [event], "disposition": "no-spec-change", "reason": "a refactor", "module": "refunds",
+            "attribution": [{"sentence": {"promptLines": [8, 8]}, "path": GONE, "lines": lines}]}),
+    )
+}
+
+#[test]
+fn a_file_claim_explains_a_removal_only_when_it_was_drafted_on_it() {
+    let (_scratch, ws) = repository("gone-drafted-before");
+    let event = capture_prompt(&ws, "drop the refunds");
+    code(&ws, &format!("{CODE}{EXTRA}"));
+    let proposed = drafted(&ws, &event, "file");
+    assert!(proposed["proposalId"].is_string(), "{proposed}");
+    remove(&ws);
+    conduct(&ws, "me", &mut Cursor::new("y\n"), &mut Vec::new()).unwrap();
+    assert_eq!(lost(&ws), json!([[GONE, [1, 1], 14]]));
+
+    let (_scratch, ws) = repository("gone-drafted-after");
+    let event = capture_prompt(&ws, "drop the refunds");
+    remove(&ws);
+    let proposed = drafted(&ws, &event, "file");
+    assert!(proposed["proposalId"].is_string(), "{proposed}");
+    code(&ws, "def other():\n    pass\n");
+    conduct(&ws, "me", &mut Cursor::new("y\n"), &mut Vec::new()).unwrap();
+    assert!(uncovered_refunds(&ws), "{:?}", changes(&ws));
+}
+
+#[test]
+fn a_claim_on_a_deleted_file_leaves_the_sentence_its_other_claims() {
+    let (_scratch, ws) = repository("gone-other-claims");
+    write(&ws.join("app/mail.py"), "SENDER = 1\n");
+    land(
+        &ws,
+        &json!([{"sentence": {"promptLines": [12, 12]}, "path": "app/mail.py", "lines": "file"}]),
+    );
+    std::fs::remove_file(ws.join("app/mail.py")).unwrap();
+    land(
+        &ws,
+        &json!([{"sentence": {"promptLines": [8, 8]}, "path": "app/mail.py", "lines": "file"}]),
+    );
+    assert_eq!(changes(&ws), Vec::<Value>::new());
+    let claims = state(&ws)["claims"].clone();
+    assert!(
+        claims
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|claim| claim["path"] == GONE && claim["lines"] == json!([7, 8])),
+        "{claims}"
+    );
+    assert!(state(&ws)["coverage"].get("app/mail.py").is_none());
+    healthy(&ws);
+}

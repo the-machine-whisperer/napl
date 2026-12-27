@@ -9,13 +9,13 @@ use serde_json::{json, Value};
 use crate::compile::head_states;
 use crate::disk::{self, Store};
 use crate::error::{error, OutcomeCode, Result};
-use crate::kinds::{self, LiveClaim, ModuleKind, Observed, Recorded, Statement};
+use crate::kinds::{self, lines_json, LiveClaim, ModuleKind, Observed, Recorded, Statement};
 use crate::landing::placed_lines;
 use crate::proposals::Proposal;
 use crate::reanchor::file_hash_hex;
 use crate::source::SourceModule;
 use crate::store_view::ObjectSource as _;
-use crate::workspace::{covered_files, discover_sources};
+use crate::workspace::{covered_files, discover_sources, read_listed};
 
 pub type Lines = (u32, u32);
 
@@ -85,6 +85,16 @@ impl Change {
     }
 }
 
+impl Module {
+    pub fn claim_lines(&self, path: &str, lines: Lines) -> Value {
+        if self.files.get(path).is_none_or(Vec::is_empty) {
+            json!("file")
+        } else {
+            lines_json(Some(lines))
+        }
+    }
+}
+
 pub fn claims_only(proposal: &Proposal) -> bool {
     let list = |member: &str| proposal.draft[member].as_array().map(Vec::len);
     list("ops") == Some(0)
@@ -95,6 +105,10 @@ pub fn claims_only(proposal: &Proposal) -> bool {
 pub fn on_disk(workspace: &Path, source: SourceModule) -> Result<Module> {
     let full = workspace.join(&source.path);
     let text = std::fs::read_to_string(&full).map_err(|err| disk::io(&full, &err))?;
+    module_of(workspace, source, text)
+}
+
+fn module_of(workspace: &Path, source: SourceModule, text: String) -> Result<Module> {
     let files = covered_files(workspace, &source.covers)?;
     Ok(Module {
         source,
@@ -104,11 +118,16 @@ pub fn on_disk(workspace: &Path, source: SourceModule) -> Result<Module> {
 }
 
 pub fn working_tree(workspace: &Path) -> Result<Vec<Module>> {
-    discover_sources(workspace)?
-        .into_iter()
-        .filter(|source| source.kind == ModuleKind::Anchored)
-        .map(|source| on_disk(workspace, source))
-        .collect()
+    let mut modules = Vec::new();
+    for source in discover_sources(workspace)? {
+        if source.kind != ModuleKind::Anchored {
+            continue;
+        }
+        if let Some(text) = read_listed(&workspace.join(&source.path))? {
+            modules.push(module_of(workspace, source, text)?);
+        }
+    }
+    Ok(modules)
 }
 
 pub fn line_count(bytes: &[u8]) -> u32 {
@@ -198,6 +217,7 @@ fn sentences(
     lines: Lines,
     deleted: u32,
     replaced: &[Replaced],
+    gone: bool,
 ) -> Vec<Statement> {
     let claiming = |reaches: &dyn Fn(&LiveClaim) -> bool| -> BTreeSet<usize> {
         observed
@@ -222,7 +242,9 @@ fn sentences(
                     .filter(|run| run.deleted == (deleted > 0))
                     .any(|run| meet(run.was, claimed) && meet(run.now, lines))
             });
-        rewritten || stands(claim, &|held| reached(lines, deleted, Some(held)), true)
+        rewritten
+            || (gone && claim.recorded.path == path)
+            || stands(claim, &|held| reached(lines, deleted, Some(held)), true)
     });
     if found.is_empty() && deleted == 0 {
         found = claiming(&|claim| stands(claim, &|held| beside(held, lines), false));
@@ -312,14 +334,13 @@ pub fn module_changes(basis: &Basis, module: &Module) -> Result<Option<Vec<Chang
         .chain(observed.deleted.keys())
         .collect();
     for path in paths {
-        let Some(bytes) = module.files.get(path) else {
-            continue;
-        };
+        let gone = !module.files.contains_key(path);
+        let bytes = module.files.get(path).map_or(&[][..], Vec::as_slice);
         let before = found.len();
         let replaced = replaced(basis.store, &recorded, path, bytes)?;
         let runs = unexplained_runs(&observed, path, bytes);
         found.extend(changed(module, &claims, path, runs, |lines| {
-            sentences(&observed, path, lines, 0, &replaced)
+            sentences(&observed, path, lines, 0, &replaced, gone)
         }));
         for (line, count) in observed.deleted.get(path).into_iter().flatten() {
             let lines = (*line, *line);
@@ -332,7 +353,7 @@ pub fn module_changes(basis: &Basis, module: &Module) -> Result<Option<Vec<Chang
                 path: path.clone(),
                 lines,
                 deleted: *count,
-                sentences: sentences(&observed, path, lines, *count, &replaced),
+                sentences: sentences(&observed, path, lines, *count, &replaced, gone),
                 proposal,
             });
         }

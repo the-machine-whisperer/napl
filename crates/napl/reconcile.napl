@@ -28,7 +28,11 @@ anchored module its source, its prompt text and the bytes of its covered
 files. The bytes are the working tree's for an agent's answer and may be the
 index's for a commit: the comparison itself reads no covered file and no
 prompt from the disk. `working_tree` reads every anchored module of a
-workspace for a caller that means the disk.
+workspace for a caller that means the disk, and leaves out one whose prompt
+vanished since it was listed. A file the last landing saw that is not among the
+bytes given, and that the kinds module reads as gone, is one change at line 1
+twice with `deleted`, and the sentences that claimed it reach it. A skeleton
+claims such a file, and an empty one, as `"file"`.
 
 The answer is a list of changes, `{module, path, lines, sentences, deleted?,
 proposal?}`, in the order of the modules given, then by path and lines. With
