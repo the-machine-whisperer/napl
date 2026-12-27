@@ -9,14 +9,19 @@ use super::existing::{self, existing, Beside};
 use super::state::{discover, read_module, unknown_module};
 use super::tools::no_workspace;
 use super::unclaimed::{unclaimed, Drafted};
-use crate::amend::{amend, AmendInput, Refusal};
+use crate::amend::{amend, derive, AmendInput, Amendment, Refusal, WorktreeInput};
 use crate::canon::canonical_bytes;
 use crate::digest::inline;
+use crate::disk;
 use crate::event_store::links::{self, EventLookup, NO_HOOK_GAP};
 use crate::event_store::ulid;
-use crate::proposals::{self, APPROVED, CONFLICT, LANDED, PROPOSED, REJECTED, SUPERSEDED};
+use crate::landing::committed_prompt;
+use crate::proposals::{
+    self, Standing, APPROVED, CONFLICT, LANDED, PROPOSED, REJECTED, SUPERSEDED,
+};
 use crate::review::judge;
 use crate::scrub::scrub;
+use crate::source::SourceModule;
 
 const DISPOSITIONS: [&str; 5] = [
     "amended",
@@ -26,7 +31,7 @@ const DISPOSITIONS: [&str; 5] = [
     "abandoned",
 ];
 
-const PROPOSE_KEYS: [&str; 9] = [
+const PROPOSE_KEYS: [&str; 10] = [
     "promptEventIds",
     "disposition",
     "reason",
@@ -36,14 +41,16 @@ const PROPOSE_KEYS: [&str; 9] = [
     "attribution",
     "rationale",
     "resolves",
+    "supersedes",
 ];
 
-const AMENDMENT_ONLY: [&str; 5] = [
+const AMENDMENT_ONLY: [&str; 6] = [
     "module",
     "ops",
     "attribution",
     "resolves",
     "fromWorkingTree",
+    "supersedes",
 ];
 
 const NAMED_EVENTS: usize = 5;
@@ -55,6 +62,7 @@ const APPROVED_HINT: &str = "it is approved and the prose is in the module; writ
 const CONFLICT_HINT: &str = "it conflicts with the module as it stands; a person rejects it in napl review, or propose again naming it in resolves";
 const CLOSED_HINT: &str =
     "nothing waits: the committed module already says this, or the proposal is closed";
+const WAY_OUT: &str = "The module file already differs from its recorded prompt: to draft that edit as it stands, send this module with fromWorkingTree: true and no ops";
 const CHECK_FIRST: &str =
     "first check existing against your new sentence and follow existingHint if one contradicts or repeats it; then ";
 
@@ -62,6 +70,13 @@ struct Request<'a> {
     prompt_event_ids: Vec<String>,
     disposition: String,
     map: &'a Map<String, Value>,
+}
+
+struct Change {
+    base: String,
+    ops: Value,
+    amendment: Amendment,
+    mark: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -243,20 +258,25 @@ fn propose(workspace: Option<&Path>, arguments: &Value) -> Result<Value, Refusal
         let link = link(workspace, &request.prompt_event_ids)?;
         return record(workspace, &request, link);
     }
-    if request.map.get("fromWorkingTree").and_then(Value::as_bool) == Some(true) {
-        return Err(usage(
-            "fromWorkingTree",
-            "napl drafts amendments from ops only; send module and ops",
-        ));
-    }
+    let from_tree = match request.map.get("fromWorkingTree") {
+        None => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(_) => return Err(usage("fromWorkingTree", "fromWorkingTree is a boolean")),
+    };
     let module = optional_string(request.map, "module")?
         .ok_or_else(|| usage("module", "disposition amended names the module it amends"))?;
-    let ops = request.map.get("ops").ok_or_else(|| {
-        usage(
+    let ops = match (from_tree, request.map.get("ops")) {
+        (true, None) => None,
+        (false, Some(ops)) => Some(ops),
+        (true, Some(_)) => return Err(usage(
             "ops",
-            "disposition amended carries the ops that state the change",
-        )
-    })?;
+            "fromWorkingTree takes the ops from what the file changes; send module and fromWorkingTree without ops",
+        )),
+        (false, None) => return Err(usage(
+            "ops",
+            "disposition amended carries the ops that state the change, or fromWorkingTree: true when the module file already states it",
+        )),
+    };
     let workspace = workspace.ok_or_else(no_workspace)?;
     let link = link(workspace, &request.prompt_event_ids)?;
     draft(workspace, &request, module, ops, link)
@@ -336,11 +356,184 @@ fn record(workspace: &Path, request: &Request, link: Link) -> Result<Value, Refu
     Ok(json!({"outcome": "recorded", "policy": policy(Some(workspace), false, "")}))
 }
 
-fn draft(
+fn recorded_prompt(workspace: &Path, module: &str) -> Result<Option<String>, Refusal> {
+    committed_prompt(&disk::open(workspace), module).map_err(|err| {
+        Refusal::new(
+            "io-error",
+            "module",
+            format!("the recorded prompt does not read: {}", err.detail),
+        )
+    })
+}
+
+fn way_out(workspace: &Path, module: &str, current: &str, mut refusal: Refusal) -> Refusal {
+    if !matches!(refusal.code, "op-not-applicable" | "sentence-not-found") {
+        return refusal;
+    }
+    let unrecorded = recorded_prompt(workspace, module)
+        .ok()
+        .flatten()
+        .filter(|recorded| recorded != current)
+        .is_some_and(|recorded| {
+            proposals::approved_holding(workspace, module, &recorded, current)
+                .unwrap_or_default()
+                .is_empty()
+        });
+    if unrecorded {
+        refusal.hint = format!("{}. {WAY_OUT}", refusal.hint.trim_end_matches('.'));
+    }
+    refusal
+}
+
+fn stated(
+    workspace: &Path,
+    request: &Request,
+    source: &SourceModule,
+    current: &str,
+    ops: &Value,
+) -> Result<Change, Refusal> {
+    let amendment = amend(&AmendInput {
+        workspace,
+        module_path: &source.path,
+        base: current,
+        ops,
+        attribution: request.map.get("attribution"),
+    })
+    .map_err(|refusal| way_out(workspace, &source.module, current, refusal))?;
+    Ok(Change {
+        base: current.to_string(),
+        ops: ops.clone(),
+        amendment,
+        mark: None,
+    })
+}
+
+fn on_disk(
+    workspace: &Path,
+    request: &Request,
+    source: &SourceModule,
+    current: &str,
+) -> Result<Change, Refusal> {
+    let recorded = recorded_prompt(workspace, &source.module)?;
+    let derived = derive(&WorktreeInput {
+        workspace,
+        module_path: &source.path,
+        recorded: recorded.as_deref(),
+        current,
+        attribution: request.map.get("attribution"),
+    })?;
+    Ok(Change {
+        base: derived.base,
+        ops: derived.ops,
+        amendment: derived.amendment,
+        mark: Some(if derived.replayable {
+            "fromWorkingTree"
+        } else {
+            "beyondOps"
+        }),
+    })
+}
+
+fn already_approved(
+    workspace: &Path,
+    source: &SourceModule,
+    change: &Change,
+) -> Result<(), Refusal> {
+    let holding = proposals::approved_holding(
+        workspace,
+        &source.module,
+        &change.base,
+        &change.amendment.result,
+    )
+    .unwrap_or_default();
+    if holding.is_empty() {
+        return Ok(());
+    }
+    Err(Refusal::new(
+        "op-not-applicable",
+        "fromWorkingTree",
+        format!(
+            "what {} changes is the prose of the approved proposal {}, so there is nothing to draft; write the code, then land both with napl add and napl commit",
+            source.path,
+            holding.join(", ")
+        ),
+    ))
+}
+
+fn older_named(workspace: &Path, map: &Map<String, Value>) -> Result<Vec<String>, Refusal> {
+    let Some(value) = map.get("supersedes") else {
+        return Ok(Vec::new());
+    };
+    let ids = value
+        .as_array()
+        .and_then(|items| {
+            items
+                .iter()
+                .map(|item| item.as_str().map(str::to_string))
+                .collect::<Option<Vec<String>>>()
+        })
+        .ok_or_else(|| usage("supersedes", "supersedes is an array of proposal ids"))?;
+    for (index, id) in ids.iter().enumerate() {
+        let at = format!("supersedes[{index}]");
+        match proposals::standing(workspace, id) {
+            Ok(Standing::Open | Standing::Closed) => {}
+            Ok(Standing::Unknown) => return Err(Refusal::new(
+                "reference-unresolvable",
+                at,
+                format!("no proposal has the id {id:?}; napl_state lists the open proposals"),
+            )),
+            Ok(Standing::Decided) => return Err(Refusal::new(
+                "op-not-applicable",
+                at,
+                format!("proposal {id} is approved or a person has decided on it, so no new draft supersedes it; drop it from supersedes"),
+            )),
+            Err(err) => return Err(Refusal::new("io-error", at, err.detail)),
+        }
+    }
+    Ok(ids)
+}
+
+fn replace_older(workspace: &Path, id: &str, named: &[String], response: &mut Value) {
+    match proposals::replace_older(workspace, id, named) {
+        Ok(replaced) => {
+            if !replaced.superseded.is_empty() {
+                response["superseded"] = json!(replaced.superseded);
+            }
+            if !replaced.overlapping.is_empty() {
+                response["overlapping"] = json!(replaced.overlapping);
+            }
+        }
+        Err(err) => {
+            let _ = writeln!(
+                std::io::stderr(),
+                "napl mcp: the drafts proposal {id} replaces are left as they are: {}",
+                err.detail
+            );
+        }
+    }
+}
+
+fn restated(
     workspace: &Path,
     request: &Request,
     module: &str,
     ops: &Value,
+    link: Link,
+) -> Result<Option<Value>, Refusal> {
+    let Some(settled) =
+        proposals::restated_settled(workspace, module, ops, &request.prompt_event_ids)
+    else {
+        return Ok(None);
+    };
+    dispose(workspace, request, link, Some(&settled))?;
+    Ok(Some(verdict(workspace, &settled, &Ok(None))))
+}
+
+fn draft(
+    workspace: &Path,
+    request: &Request,
+    module: &str,
+    asked: Option<&Value>,
     link: Link,
 ) -> Result<Value, Refusal> {
     let sources = discover(workspace)?;
@@ -357,20 +550,29 @@ fn draft(
             ));
         }
     }
-    if let Some(settled) =
-        proposals::restated_settled(workspace, module, ops, &request.prompt_event_ids)
-    {
-        dispose(workspace, request, link, Some(&settled))?;
-        return Ok(verdict(workspace, &settled, &Ok(None)));
+    let named = older_named(workspace, request.map)?;
+    if let Some(ops) = asked {
+        if let Some(answer) = restated(workspace, request, module, ops, link)? {
+            return Ok(answer);
+        }
     }
-    let base = read_module(workspace, source)?;
-    let amendment = amend(&AmendInput {
-        workspace,
-        module_path: &source.path,
-        base: &base,
+    let current = read_module(workspace, source)?;
+    let change = match asked {
+        Some(ops) => stated(workspace, request, source, &current, ops)?,
+        None => on_disk(workspace, request, source, &current)?,
+    };
+    if asked.is_none() {
+        if let Some(answer) = restated(workspace, request, module, &change.ops, link)? {
+            return Ok(answer);
+        }
+        already_approved(workspace, source, &change)?;
+    }
+    let Change {
+        base,
         ops,
-        attribution: request.map.get("attribution"),
-    })?;
+        amendment,
+        mark,
+    } = change;
     let refs: Vec<Value> = request
         .prompt_event_ids
         .iter()
@@ -396,18 +598,24 @@ fn draft(
         "resolves": request.map.get("resolves").cloned().unwrap_or(Value::Null),
         "result": {"hash": amendment.result_hash, "text": amendment.result},
     });
+    if let Some(mark) = mark {
+        proposal[mark] = json!(true);
+    }
     let id = format!(
         "p-{}",
         &content_hash(&String::from_utf8_lossy(&canonical_bytes(&proposal)))[..16]
     );
     proposal["id"] = Value::String(id.clone());
-    let landing = write_proposal(workspace, &id, &proposal)?;
+    let landing = write_proposal(workspace, &id, &proposal, &base, &current)?;
     dispose(workspace, request, link, Some(&id))?;
     let mut response = verdict(workspace, &id, &landing);
     if !rules.is_empty() {
         response["redacted"] = json!(rules);
     }
-    let current = read_module(workspace, source).unwrap_or_else(|_| base.clone());
+    if response["outcome"] != "conflict" {
+        replace_older(workspace, &id, &named, &mut response);
+    }
+    let after = read_module(workspace, source).unwrap_or_else(|_| current.clone());
     let beside = if response["outcome"] == "conflict" {
         Vec::new()
     } else {
@@ -415,8 +623,8 @@ fn draft(
             module,
             path: &source.path,
             base: &base,
-            current: &current,
-            ops,
+            current: &after,
+            ops: &ops,
         })
     };
     if !beside.is_empty() {
@@ -429,7 +637,7 @@ fn draft(
             source,
             base: &base,
             result: &amendment.result,
-            ops,
+            ops: &ops,
             attribution: &amendment.attribution,
             prompt_ids: &request.prompt_event_ids,
             proposal: &id,

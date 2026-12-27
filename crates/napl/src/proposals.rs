@@ -7,7 +7,7 @@ use napl_store::store_hash::{object_name, ObjectKind};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::amend::{holds, rebase, sentence_diff, Overlap, Rebase, SentenceDiff};
+use crate::amend::{holds, rebase, sentence_diff, targets, Overlap, Rebase, SentenceDiff};
 use crate::canon::{canonical_bytes, hash_json, is_object_name};
 use crate::cli::{
     positionals_from, resolve_workspace, usage, CliResult, CommandSpec, FlagSpec, WORKSPACE_FLAG,
@@ -845,6 +845,121 @@ fn drop_ref(workspace: &Path, id: &str) -> Result<()> {
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    Unknown,
+    Closed,
+    Decided,
+    Open,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Replaced {
+    pub superseded: Vec<String>,
+    pub overlapping: Vec<String>,
+}
+
+fn decided(proposal: &Proposal, local: &[(String, Value)]) -> bool {
+    proposal.approved
+        || !proposal.decisions.is_empty()
+        || proposal.draft["revised"] == true
+        || local
+            .iter()
+            .any(|(_, decision)| decision["subject"]["id"].as_str() == Some(&proposal.object))
+}
+
+pub fn standing(workspace: &Path, id: &str) -> Result<Standing> {
+    let Some(proposal) = load(workspace, None)?
+        .into_iter()
+        .find(|proposal| proposal.id == id)
+    else {
+        return Ok(Standing::Unknown);
+    };
+    Ok(if !proposal.is_open() {
+        Standing::Closed
+    } else if decided(&proposal, &local_decisions(workspace)) {
+        Standing::Decided
+    } else {
+        Standing::Open
+    })
+}
+
+fn changes(proposal: &Proposal) -> BTreeSet<(String, String)> {
+    targets(&proposal.base, &proposal.result, &proposal.draft["ops"])
+}
+
+pub fn replace_older(workspace: &Path, id: &str, named: &[String]) -> Result<Replaced> {
+    let proposals = load(workspace, None)?;
+    let mut replaced = Replaced::default();
+    let Some(newer) = proposals
+        .iter()
+        .find(|proposal| proposal.id == id && !matches!(proposal.state, SUPERSEDED | REJECTED))
+    else {
+        return Ok(replaced);
+    };
+    let wanted = changes(newer);
+    let local = local_decisions(workspace);
+    for older in proposals
+        .iter()
+        .filter(|proposal| proposal.id != id && proposal.is_open())
+    {
+        let own = changes(older);
+        let beside = older.module == newer.module;
+        let covered = beside && !older.shared && !own.is_empty() && own.is_subset(&wanted);
+        if (covered || named.contains(&older.id)) && !decided(older, &local) {
+            settle(workspace, older, SUPERSEDED, Some(id), json!({}))?;
+            replaced.superseded.push(older.id.clone());
+        } else if beside && !own.is_disjoint(&wanted) {
+            replaced.overlapping.push(older.id.clone());
+        }
+    }
+    Ok(replaced)
+}
+
+fn take(from: &mut Vec<String>, taken: &[String]) {
+    for one in taken {
+        if let Some(at) = from.iter().position(|sentence| sentence == one) {
+            from.remove(at);
+        }
+    }
+}
+
+pub fn approved_holding(
+    workspace: &Path,
+    module: &str,
+    recorded: &str,
+    text: &str,
+) -> Result<Vec<String>> {
+    let mut left = sentence_diff(recorded, text);
+    if left.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut holding = Vec::new();
+    for proposal in load(workspace, Some(module))?
+        .into_iter()
+        .filter(|proposal| proposal.approved && proposal.held_by(text))
+    {
+        let own = sentence_diff(&proposal.base, &proposal.result);
+        take(&mut left.added, &own.added);
+        take(&mut left.removed, &own.removed);
+        holding.push(proposal.id);
+    }
+    Ok(if left.is_empty() { holding } else { Vec::new() })
+}
+
+fn follow_in_file(workspace: &Path, proposal: &Proposal, text: &str) -> Result<()> {
+    let holds_it = proposal.draft["fromWorkingTree"] == true
+        && proposal.current.as_deref() == Some(proposal.result.as_str());
+    if !holds_it || text == proposal.result {
+        return Ok(());
+    }
+    let path = workspace.join(&proposal.module_path);
+    let staging = path.with_extension("napl.sas-tmp");
+    std::fs::write(&staging, text.as_bytes())
+        .and_then(|()| std::fs::rename(&staging, &path))
+        .map_err(|err| unwritable(&path, &err))
+}
+
 pub fn revise(
     workspace: &Path,
     proposal: &Proposal,
@@ -854,6 +969,10 @@ pub fn revise(
     let mut draft = proposal.draft.clone();
     if let (Some(into), Some(from)) = (draft.as_object_mut(), changes.as_object()) {
         into.extend(from.clone());
+    }
+    draft["revised"] = json!(true);
+    if let Some(text) = changes["result"]["text"].as_str() {
+        follow_in_file(workspace, proposal, text)?;
     }
     let store = disk::open(workspace);
     draft["base"] = json!(content_hash(base));
