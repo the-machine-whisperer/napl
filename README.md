@@ -60,8 +60,8 @@ Or, without keeping a checkout:
 cargo install --locked --git https://github.com/conciv-dev/napl napl
 ```
 
-Linux runs the whole loop. On macOS capture, specs, drift and commits work, but approving a proposal does not yet,
-because the presence checks need `/proc`. Hosted sync is not available.
+Linux and macOS run the whole loop. On macOS the approval tests have run on Intel only; on Apple silicon napl builds, but
+approval has not been tried. Hosted sync is not available.
 
 ## Quickstart
 

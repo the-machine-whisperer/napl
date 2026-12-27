@@ -179,7 +179,7 @@ own change to them, the check would be empty. So there is no tool that approves,
 | Reason in the refusal     | What it saw                                                                  |
 | ------------------------- | ---------------------------------------------------------------------------- |
 | `no-controlling-terminal` | Input is not a terminal, for example a pipe or `yes` on standard input.      |
-| `presence-unverifiable`   | The process environment could not be read.                                   |
+| `presence-unverifiable`   | The environment or a parent process could not be read.                       |
 | `harness-markers`         | An environment variable a harness sets, such as `CLAUDECODE`.                |
 | `harness-ancestor`        | A harness process among the parents of this one.                             |
 | `elicitation-hook`        | A project hook that could answer the question by itself.                     |
@@ -207,9 +207,13 @@ the store files directly. Where approval has to be enforced, enforce it on the
 
 ## Where approval works
 
-The checks read the environment and the process tree from `/proc`. macOS has no `/proc`, so
-there `napl review` and the editor both refuse with `presence-unverifiable`. Today, approval
-works on Linux only.
+Approval works on Linux and macOS. Linux reads the environment and the process tree from
+`/proc`; macOS asks the kernel for the same facts, and starts no process to do it. On macOS
+every parent process has to be readable, apart from the system programs between a terminal
+and its shell, such as `login` and `sshd`. Other systems refuse with `presence-unverifiable`.
+
+The approval tests run on Linux and on an Intel Mac. On Apple silicon napl builds, but approval
+has not been tried there yet.
 
 ## Who you are recorded as
 
