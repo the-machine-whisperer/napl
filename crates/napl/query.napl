@@ -41,7 +41,10 @@ anything being stored; and the working-tree read mode below serves the
 pending prompt when asked to explicitly. The same committed state plus
 the same working tree produces the same bytes. This module owns `src/query.rs` (taken over
 from the commands module), plus the document builder and prompt builder
-sources it introduces.
+sources it introduces. It holds `src/records.rs`, which adds to the document's
+`state` the proposals, decisions, prompt references, verdicts awaiting a
+direction and capture gap counts that the reader, local or over a socket, may
+see.
 
 ## The canonical document
 

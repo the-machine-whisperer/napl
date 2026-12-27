@@ -76,7 +76,8 @@ napl status --module greeting
 
 `check` confirms the prompt parses. `status` answers the module's plan: where output
 may live (`src/greeting.rs`), which globs the module owns, and that `src/lib.rs` is a
-derived projection commit computes: no module owns it and no candidate may carry it.
+derived projection: no module owns it and no candidate may carry it. napl derives its
+`pub mod` lines and its `registry()` function, and every other line in it is yours.
 
 </Step>
 
@@ -109,7 +110,7 @@ napl commit
 
 `add` stages the working tree as the module's output; a first add needs no attribution
 map. `commit` installs it through the one guarded transaction: the report names the
-installed file, the derived `src/lib.rs`, the receipt, and the store transition. When
+installed file, `src/lib.rs` as the derived projection, the receipt, and the store transition. When
 something is wrong, the door refuses with a reason and the exact next step, and nothing
 on disk changes.
 

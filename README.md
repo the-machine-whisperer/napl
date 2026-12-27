@@ -187,8 +187,8 @@ directory under `$XDG_DATA_HOME/napl/workspaces/`.
 
 Manifests (`Cargo.toml`, `package.json`) are yours: the toolchain never owns, installs or rewrites one, and `napl status`
 only diagnoses a crate directory missing its manifest or a module placed in a crate the workspace manifest does not
-list. When several modules share a crate, its shared entry files (the `lib.rs` module list,
-the command registry) are derived projections that `commit` recomputes; no module owns them.
+list. In a crate's `lib.rs` napl derives the `pub mod` lines and the `registry()` function, and every other line is yours;
+no module owns the file.
 
 ## Editors and tools
 

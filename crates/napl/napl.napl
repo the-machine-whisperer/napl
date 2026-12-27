@@ -2181,7 +2181,11 @@ owning prompt lines and note, definition jumps across the mapping in both
 directions, references enumerates every attributed span, code lens counts
 attributed files per prompt section. Every line the server speaks or
 reads is a file line, so a prompt's frontmatter and docs fences are
-counted, and attribution's semantic body lines are mapped both ways. On a
+counted, and attribution's semantic body lines are mapped both ways. This
+module holds `src/editor.rs`, which gives the server its drift and verdict
+marks, the claims and reasons behind a covered line and the proposal lenses
+and passes an approval to the decision surface, and `src/lines.rs`, which
+maps a semantic body line to its file line and back. On a
 covered line of an anchored module, hover, definition and references
 follow the claim to where its lines stand now: the hover names each
 sentence, its place in the prompt, and why the module says it, the
