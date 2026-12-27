@@ -369,22 +369,14 @@ fn planned(workspace: &Path, target_name: &str, module: &str) -> Result<Value> {
         }
     };
 
-    let (projection_path, projection_bytes) =
-        working_tree_projection(workspace, &store, &target, &sources, module, &root)?;
-    Ok(json!({
+    let projection = working_tree_projection(workspace, &store, &target, &sources, module, &root)?;
+    let mut report = json!({
         "contractVersion": crate::version::CONTRACT_VERSION,
         "module": module,
         "plan": {
             "firstOutput": first_output(&target, &root, module),
             "ownedGlobs": owned_globs(&target, &root),
             "placementRoot": root,
-            "projection": {
-                "content": String::from_utf8_lossy(&projection_bytes),
-                "ownership": PROJECTION_OWNERSHIP,
-                "owner": PROJECTION_OWNER,
-                "path": projection_path,
-                "userSupplied": false,
-            },
             "projectionOwned": projection_owned_paths(&target, &root),
             "projections": projection_labels(&target, &root),
             "receiptRequirements": receipt_requirements(),
@@ -392,7 +384,17 @@ fn planned(workspace: &Path, target_name: &str, module: &str) -> Result<Value> {
         },
         "state": state,
         "target": target_name,
-    }))
+    });
+    if let Some((path, bytes)) = projection {
+        report["plan"]["projection"] = json!({
+            "content": String::from_utf8_lossy(&bytes),
+            "ownership": PROJECTION_OWNERSHIP,
+            "owner": PROJECTION_OWNER,
+            "path": path,
+            "userSupplied": false,
+        });
+    }
+    Ok(report)
 }
 
 /// What a projection path is, said in the plan every time one is mentioned.
@@ -459,7 +461,7 @@ fn working_tree_projection(
     sources: &[crate::source::SourceModule],
     module: &str,
     root: &str,
-) -> Result<(String, Vec<u8>)> {
+) -> Result<Option<(String, Vec<u8>)>> {
     let src_root = crate::paths::join_root(root, &target.source_dir);
     let mut files: Vec<String> = Vec::new();
     let mut providers: Vec<String> = Vec::new();
@@ -928,7 +930,7 @@ pub fn blame_path(workspace: &Path, path: &str) -> Result<Value> {
             "this workspace has no committed head, so no module owns this path yet",
         ));
     };
-    if !committed_manifest_all_targets(&store)?.contains(path) {
+    if !committed_manifest_all_targets(&store)?.contains_key(path) {
         if let Some(covered) = crate::kinds::blame(workspace, &store, path)? {
             return Ok(covered);
         }
@@ -1412,7 +1414,7 @@ fn repair_plan(
     target: &str,
     projections: &BTreeMap<String, Vec<u8>>,
 ) -> Result<RestorePlan> {
-    let expected: Vec<FileFact> = committed_manifest(store, target)?
+    let mut expected: Vec<FileFact> = committed_manifest(store, target)?
         .into_iter()
         .filter(|(path, _)| !projections.contains_key(path))
         .map(|(path, hash)| FileFact { path, hash })
@@ -1429,24 +1431,35 @@ fn repair_plan(
         .chain(&derived)
         .filter_map(|fact| fact.path.split('/').next().map(str::to_string))
         .collect();
-    let wanted: BTreeSet<&str> = expected
+    let wanted: BTreeSet<String> = expected
         .iter()
         .chain(&derived)
-        .map(|fact| fact.path.as_str())
+        .map(|fact| fact.path.clone())
         .collect();
     let committed = committed_manifest_all_targets(store)?;
     let definition = builtin_target(target).ok();
     let observed: Vec<FileFact> = observed_facts(workspace, &roots)?
         .into_iter()
         .filter(|found| {
-            wanted.contains(found.path.as_str())
-                || !(committed.contains(&found.path)
+            wanted.contains(&found.path)
+                || !(committed.contains_key(&found.path)
                     || found.path.ends_with(".napl")
                     || definition
                         .as_ref()
                         .is_some_and(|definition| is_manifest_path(definition, &found.path)))
         })
         .collect();
+    for fact in &mut expected {
+        let kept = observed.iter().find(|found| {
+            found.path == fact.path
+                && committed
+                    .get(&found.path)
+                    .is_some_and(|recorded| recorded.contains(&found.hash))
+        });
+        if let Some(found) = kept {
+            fact.hash = found.hash.clone();
+        }
+    }
     match plan_repair(&expected, &derived, &observed) {
         RestorePlan::Apply(steps) => unobstructed(workspace, steps),
         blocked => Ok(blocked),
@@ -1474,7 +1487,7 @@ fn committed_projections(
         }
         let state = read_module_state(store, hash)?;
         for path in flatten_tree(store, &state.output_tree)?.into_keys() {
-            roots.extend(crate_root_of(&path, &definition.source_dir));
+            roots.extend(crate::target::crate_root_of(&path, &definition.source_dir));
             restored.insert(path);
         }
     }
@@ -1483,34 +1496,18 @@ fn committed_projections(
         retired: moved,
     };
     for root in roots {
-        if projection_owned_paths(&definition, &root).is_empty() {
-            continue;
-        }
         let (files, providers) =
             crate::transaction::crate_module_facts(store, &definition, &states, &root)?;
-        let (path, bytes) = crate::transaction::project_entry(
+        out.extend(crate::transaction::project_entry(
             &store.workspace,
             &definition,
             &root,
             &files,
             &providers,
             &change,
-        )?;
-        out.insert(path, bytes);
+        )?);
     }
     Ok(out)
-}
-
-/// The crate root an owned path sits under, empty for the workspace root.
-fn crate_root_of(path: &str, source_dir: &str) -> Option<String> {
-    if path
-        .strip_prefix(source_dir)
-        .is_some_and(|rest| rest.starts_with('/'))
-    {
-        return Some(String::new());
-    }
-    path.split_once(&format!("/{source_dir}/"))
-        .map(|(root, _)| root.to_string())
 }
 
 /// Attach later provenance to a recorded transition without touching semantic
@@ -1672,17 +1669,18 @@ fn is_object_name(given: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// Every path any committed module owns, across every target: the set that
-/// decides whether a path is tracked at all.
-fn committed_manifest_all_targets(store: &Store) -> Result<BTreeSet<String>> {
-    let mut out: BTreeSet<String> = BTreeSet::new();
+/// Every path any committed module owns, across every target, with what each of
+/// its holders recorded there: the set that decides whether a path is tracked at
+/// all.
+fn committed_manifest_all_targets(store: &Store) -> Result<BTreeMap<String, BTreeSet<String>>> {
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let Some(head) = store.head()? else {
         return Ok(out);
     };
     for (_, hash) in snapshot_states(store, &head)? {
         let state = read_module_state(store, &hash)?;
-        for (path, _) in flatten_tree(store, &state.output_tree)? {
-            out.insert(path);
+        for (path, (blob, _)) in flatten_tree(store, &state.output_tree)? {
+            out.entry(path).or_default().insert(blob);
         }
     }
     Ok(out)

@@ -118,16 +118,42 @@ therefore never includes the shared entry files, two modules can never
 claim the same path, and a commit that would write a projection-owned
 path is rejected as invalid-candidate.
 
+A file has one owner. `napl add` and `napl commit` refuse, as
+`invalid-candidate`, a candidate that holds a path another recorded module
+of any target holds, unless this module's committed state holds it
+already; a module's record under another target is another owner, and two
+spellings that differ only in case are one path. Commit judges it against
+the head it lands on, before it publishes anything and again inside the
+lock, so a record staged earlier is judged too. The refusal writes nothing,
+lists each path with its owners in `heldPaths`, and says how to hand a file
+over with its bytes kept: move it out of `src`, let each owner record
+without it (`napl add <path> --module <owner>` then `napl commit`, or
+`napl remove <owner>` where the moved files are all it holds), move it
+back, and add it to the new module. `napl mv` goes through the same guard;
+its refusal asks for the other module's file to take a new name, since a
+move writes its own bytes at the old one.
+
+No command deletes a file another recorded module holds. A store written
+before this rule, and a merge of two histories, can hold one path twice.
+There `remove`, and a commit or move that drops the path, leave the file
+and its `pub mod` line in place while another module holds it, and
+`restore` leaves the file while it holds what any of them recorded.
+
 napl derives two things in a crate's `lib.rs`: the `pub mod <name>;` lines and
 the `registry()` function. Every command that writes the file, which is commit,
-remove and restore, writes them into the file that is on disk and keeps every
-other line, in its order; a merge and a landing write no entry file. Where the
-derived part does not change, the file does not change by a byte. A crate with no
-entry file yet gets the derived text alone. A new line goes after the last one
-that sorts before it, the lines already there are not reordered, and a module the
-file declares another way (`mod x;`, `pub(crate) mod x;`, an inline module or a
-`#[path]` attribute) gets no second line, nor does one declared by a line of a
-file that does not parse. The status plan shows the same file.
+remove, restore and `napl mv`, writes them into the file that is on disk and
+keeps every other line, in its order; a merge and a landing write no entry file.
+Where the derived part does not change, the file does not change by a byte. A
+crate with no entry file yet gets the derived text alone. A new line goes after
+the last one that sorts before it, the lines already there are not reordered, and
+a module the file declares another way (`mod x;`, `pub(crate) mod x;`, an inline
+module or a `#[path]` attribute) gets no second line, nor does one declared inside
+a macro call at the top level such as `cfg_if!`, or by a line of a file that does
+not parse. The status plan shows the same file.
+
+Only the rust target has an entry file. A TypeScript commit, remove, restore or
+move creates and changes no `lib.rs` and reports no derived projection, and the
+status plan of such a module names none.
 
 A `pub mod` line is written only when its source file, `src/<name>.rs` or
 `src/<name>/mod.rs`, is on disk or is part of the change being written, also
@@ -958,10 +984,16 @@ working tree is the default one, exactly as in git:
   it, `src/<name>.rs` and `src/<name>/**`, so a new module of a shared
   crate needs no candidate directory. Where nothing is there to take,
   the refusal names the crate's unowned files and `napl add <path>
-  --module <name>`.
+  --module <name>`. A file it has not recorded before is taken only when
+  no module of any target holds it: hidden and ignored files, links under
+  `src/`, nested workspaces, manifests, the entry file of every target and
+  the code an anchored module covers are never taken, so a `.DS_Store` under
+  `src/` does not stop it. Where `src/` itself is reached through a link,
+  its files are taken and no ignore rule is read for them.
 - `napl add <candidate-dir> --module <name>` stages explicit candidate
   bytes, for the rare case where the bytes to stage are not the
-  working tree.
+  working tree. Every file in it is judged, a hidden one included, and a
+  hidden one is refused.
 
 For an anchored or spec module, `napl add --module <name>` and `napl add
 <prompt-path>` stage a landing record instead: the prompt, its claims and
@@ -1312,7 +1344,8 @@ expect: { outcome_in: [installed_from_immutable_blobs, store_integrity], mixed_c
 `napl commit --staged <record>` is the one guarded
 transaction over what add staged. Pipeline: verify the staged record
 (recompute sliceHash, inputKey, baseStateKey at the recorded bases,
-reject mismatches, enforce evidence bounds); extract and record the
+reject mismatches, enforce evidence bounds); refuse a path that would gain
+a second owner; extract and record the
 surface; derive the complete transition (three-part footprint, member-set
 delta, shared projections recomputed from the merged head); publish all
 materialization under the publication lock and no other; then one bounded
@@ -2180,7 +2213,12 @@ as a semantic operation: moves a module's installed files to a new
 placement, recomputes every placement-derived fact (derived entry-file
 projections, attribution file paths) from the destination, passes
 through the guarded commit path, and re-verifies there; failed
-verification at the destination installs nothing; manifests are the
+verification at the destination installs nothing. The crate the module
+left keeps every line but the two derived for it, its bare `pub mod` line
+and its call in `registry()`; a crate left empty is treated as `napl
+remove` treats it, so its entry file goes and the answer names the crate
+under `readyToDelete`. A commit that finds a module's earlier files under
+another crate root does the same. Manifests are the
 user's to update, and status diagnoses a placement the workspace
 manifest no longer lists. A move made outside `napl mv` is drift like any other:
 the store still holds the committed bytes, `napl restore` re-materializes
@@ -2189,10 +2227,12 @@ a committed state exactly the plan may instead adopt the new placement
 through the commit path; anything ambiguous blocks. `napl remove
 <module>` ends a module's tenancy as a semantic operation through the
 same guarded door: it publishes a new snapshot without the module's
-state, deletes the installed files the module owned, re-derives every
+state, deletes the installed files the module owned and no other module
+holds, re-derives every
 projection that mentioned it (a crate's derived entry file stops
 naming the module the moment no committed state owns its files), and
-closes the module's attribution record. It refuses when another
+closes the module's attribution record. Without an entry file, a crate
+counts as emptied when no recorded module holds a file under its `src`. It refuses when another
 committed module depends on the one leaving, naming the dependents;
 it refuses an unknown module; and it refuses when the module's
 working tree diverges from its committed state, naming the drift,
