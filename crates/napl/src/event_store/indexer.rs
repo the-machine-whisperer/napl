@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -13,8 +14,11 @@ use super::reader::{
 use super::record::{kind_of, parse_line};
 use super::ulid::{encode, fresh_random, millis_of, LENGTH};
 use super::writer::sync_directory;
+use super::{links, writer};
 
 pub const RETENTION_MILLIS: u64 = 90 * 24 * 60 * 60 * 1000;
+pub const WARNING_MILLIS: u64 = 14 * 24 * 60 * 60 * 1000;
+pub const PROMPT_EXPIRED_GAP: &str = "prompt-expired";
 const SWEEP_LIMIT: usize = 4096;
 pub const COMPACT_THRESHOLD: usize = 128;
 pub const QUIET_MILLIS: u64 = 10 * 60 * 1000;
@@ -109,13 +113,45 @@ fn expired(segments_dir: &Path, name: &str, cutoff: u64) -> bool {
             .all(|record| millis_of(&record.id).is_some_and(|made| made < cutoff))
 }
 
+fn report_removals(segments_dir: &Path, doomed: &[String]) -> io::Result<()> {
+    let going: BTreeSet<String> = scan_named(segments_dir, doomed)
+        .records
+        .into_iter()
+        .map(|record| record.id)
+        .collect();
+    let left = links::undecided(&scan(segments_dir)?.records);
+    let open = left.open.iter().map(|event| {
+        (
+            &event.id,
+            format!("prompt event {} had no disposition", event.id),
+        )
+    });
+    let aside = left.aside.iter().map(|aside| {
+        let id = &aside.event.id;
+        (id, format!("prompt event {id} was set aside"))
+    });
+    let gaps: Vec<(&str, String)> = open
+        .chain(aside)
+        .filter(|(id, _)| going.contains(*id))
+        .map(|(_, what)| {
+            let detail = format!("{what} and its record is removed after 90 days");
+            (PROMPT_EXPIRED_GAP, detail)
+        })
+        .collect();
+    if gaps.is_empty() {
+        return Ok(());
+    }
+    let mut segment = writer::create(segments_dir, &std::process::id().to_string())?;
+    links::append_gaps(&mut segment, &gaps)
+}
+
 pub fn sweep(segments_dir: &Path, now_millis: u64) -> usize {
     let cutoff = now_millis.saturating_sub(RETENTION_MILLIS);
     let Ok(names) = list_segments(segments_dir) else {
         return 0;
     };
-    names
-        .iter()
+    let doomed: Vec<String> = names
+        .into_iter()
         .take_while(|name| {
             name.get(..LENGTH)
                 .and_then(millis_of)
@@ -123,6 +159,12 @@ pub fn sweep(segments_dir: &Path, now_millis: u64) -> usize {
         })
         .take(SWEEP_LIMIT)
         .filter(|name| expired(segments_dir, name, cutoff))
+        .collect();
+    if doomed.is_empty() || report_removals(segments_dir, &doomed).is_err() {
+        return 0;
+    }
+    doomed
+        .iter()
         .filter(|name| fs::remove_file(segments_dir.join(name)).is_ok())
         .count()
 }

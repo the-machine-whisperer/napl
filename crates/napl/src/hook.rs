@@ -11,7 +11,9 @@ use crate::digest;
 use crate::error::Result;
 use crate::event_store::links::{self, REMINDER_MARKER};
 use crate::event_store::origin::HARNESS_ORIGIN;
-use crate::event_store::{clock, indexer, layout, normalize, record, snapshot, usable, writer};
+use crate::event_store::{
+    checkouts, clock, indexer, layout, normalize, record, snapshot, usable, writer,
+};
 use crate::proposals;
 use crate::requires::{self, Pin};
 
@@ -35,6 +37,12 @@ struct Captured {
     id: String,
     event: Value,
     payload: Map<String, Value>,
+}
+
+#[derive(Default)]
+struct Followed {
+    held: Vec<snapshot::Held>,
+    prompts: Option<Vec<String>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -129,16 +137,23 @@ fn capture(cwd: &Path, args: &[String]) -> std::result::Result<Vec<u8>, String> 
     };
     let followed = match (&captured, &workspace) {
         (Some(captured), Some(root)) => follow_files(&mut segment, root, &event, captured),
-        _ => Vec::new(),
+        _ => Followed::default(),
     };
     if matches!(event.as_str(), SESSION_START | SESSION_END) {
-        maintain(store_root, workspace.as_deref());
+        maintain(store_root, workspace.as_deref(), &event);
     }
     let (Some(captured), Some(root)) = (captured, workspace) else {
         return Ok(Vec::new());
     };
-    let reply = answer(&mut segment, &root, harness, &event, &captured);
-    finish_files(&event, &captured, &reply, &followed);
+    let reply = answer(
+        &mut segment,
+        &root,
+        harness,
+        &event,
+        &captured,
+        followed.prompts.as_deref(),
+    );
+    finish_files(&event, &captured, &reply, &followed.held);
     Ok(render(harness, &event, &reply))
 }
 
@@ -159,24 +174,26 @@ fn follow_files(
     root: &Path,
     event: &str,
     captured: &Captured,
-) -> Vec<snapshot::Held> {
+) -> Followed {
     let prompted = event == PROMPT;
     let reminder = prompted && text(&captured.event, "prompt").starts_with(REMINDER_MARKER);
     if reminder || !(prompted || matches!(event, STOP | SESSION_END)) {
-        return Vec::new();
+        return Followed::default();
     }
     let session = text(&captured.event, "session");
+    let mut prompts = None;
     let followed = std::panic::catch_unwind(AssertUnwindSafe(|| {
         let data = links::data_dir(root)?;
         let root = links::canonical(root);
         if prompted {
-            snapshot::begin(segment, &data, &root, session, &captured.id).map(|()| Vec::new())
+            snapshot::begin(segment, &data, &root, session, &captured.id, &mut prompts)
+                .map(|()| Vec::new())
         } else {
             snapshot::settle(segment, &data, &root, session)
         }
     }));
     let failure = match followed {
-        Ok(Ok(held)) => return held,
+        Ok(Ok(held)) => return Followed { held, prompts },
         Ok(Err(error)) => error.to_string(),
         Err(_) => "comparing the files aborted on an internal error".to_string(),
     };
@@ -184,7 +201,10 @@ fn follow_files(
     if let Err(error) = links::record_gap(root, snapshot::FAILED_GAP, &failure) {
         note(&format!("cannot record the capture gap: {error}"));
     }
-    Vec::new()
+    Followed {
+        held: Vec::new(),
+        prompts,
+    }
 }
 
 fn finish_files(event: &str, captured: &Captured, reply: &Reply, held: &[snapshot::Held]) {
@@ -203,10 +223,17 @@ fn finish_files(event: &str, captured: &Captured, reply: &Reply, held: &[snapsho
     }
 }
 
-fn maintain(store_root: &Path, workspace: Option<&Path>) {
+fn maintain(store_root: &Path, workspace: Option<&Path>, event: &str) {
     let Ok(data) = links::data_dir(store_root) else {
         return;
     };
+    if let (SESSION_START, Some(root)) = (event, workspace) {
+        if let Err(error) = checkouts::arrive(root) {
+            note(&format!(
+                "cannot bring in what waits in other checkouts: {error}"
+            ));
+        }
+    }
     let now = clock::now_millis();
     indexer::sweep(&layout::segments_dir(&data), now);
     snapshot::sweep(&data, now, indexer::RETENTION_MILLIS);
@@ -315,9 +342,10 @@ fn answer(
     harness: &str,
     event: &str,
     captured: &Captured,
+    prompts: Option<&[String]>,
 ) -> Reply {
     let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        reply_to(segment, root, harness, event, captured)
+        reply_to(segment, root, harness, event, captured, prompts)
     }));
     let failure = match outcome {
         Ok(Ok(reply)) => return reply,
@@ -377,6 +405,7 @@ fn reply_to(
     harness: &str,
     event: &str,
     captured: &Captured,
+    prompts: Option<&[String]>,
 ) -> std::result::Result<Reply, String> {
     let injects = can_inject(harness, event);
     let stops = event == STOP && can_block(harness);
@@ -397,6 +426,7 @@ fn reply_to(
                 &cwd,
                 &captured.id,
                 prompt,
+                prompts,
             )))
         }
         STOP => stop_reply(segment, root, harness, captured),

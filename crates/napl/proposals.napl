@@ -331,7 +331,16 @@ unverified: it says who the machine claims to be.
 Drafts follow the retention of prompt events: `session-start` and
 `session-end` remove the draft and status of a proposal, and each local
 decision, that nothing has written for 90 days by the file's modification
-time, unless a ref file publishes the proposal. The hook passes the time
-in; this module reads no clock of its own. The rationale in a draft is the
+time, unless a ref file publishes the proposal. A draft that is not landed,
+rejected or superseded is removed only after a `draft-expired` capture gap
+names its id and module, and when the gaps cannot be written nothing is
+removed. `expiring` names the drafts 14 days or less from that. The hook
+passes the time in; this module reads no clock of its own.
+
+Drafts outlive their checkout: `waiting_in` lists the drafts of a workspace
+directory that are not landed, rejected or superseded, and `adopt` moves
+them, their statuses and every local decision into another, never over a
+file already there. Storing a draft registers the checkout, as the hook
+module describes. The rationale in a draft is the
 text the amendment server scrubbed before drafting it. An approval on a
 module whose prompt file is gone reads `conflict`.
