@@ -121,7 +121,9 @@ and prompt event ids. When the policy file cannot be judged, the list is
 empty and `proposalsRefused` says why.
 
 `undispositioned` lists the newest 50 prompt events with no disposition,
-as `{promptEventId, preview, at, editedPaths}`; `captureGaps` lists the
+as `{promptEventId, preview, at, editedPaths}`, where `editedPaths` holds
+the paths editing tools named and those seen changed in the working tree
+since the prompt arrived, as the hook module records; `captureGaps` lists the
 newest 50 capture gaps; `omitted` counts what was left out and is present
 only then. `drift` counts the findings of the drift report at levels `d0`
 and `d1`, null when the report cannot be made, and `d2Open`, the number
@@ -213,8 +215,9 @@ the fact the agent needs, and an empty one is left out.
 When a proposal on an anchored module waits for a person and it adds or
 changes a sentence, `unclaimed` lists the changed line ranges that no claim
 names, as `{path, lines}`, at most 20. Only files a covered glob matches
-and that a `post-tool` event lists on one of the named prompt events are
-looked at. A changed line is one the module's last landing does not explain,
+and that are among the `editedPaths` of a named prompt event, so a file a
+shell command changed counts as one an editing tool named, are looked at.
+A changed line is one the module's last landing does not explain,
 as the drift report measures it (every line of a module that never landed),
 and that no claim of this proposal, of the landing or of another open
 proposal on the module names. `hint` says to send the same call again with
