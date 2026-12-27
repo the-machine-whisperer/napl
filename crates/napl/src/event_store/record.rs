@@ -101,6 +101,10 @@ pub fn attempt(
     })
 }
 
+pub fn changes(id: &str, event_id: &str, paths: &[String], at: &str) -> Value {
+    json!({"v": 1, "kind": "changes", "id": id, "event": event_id, "paths": paths, "at": at})
+}
+
 pub fn mcp_session(id: &str, revision: &str) -> Value {
     json!({"v": 1, "kind": "mcp-session", "id": id, "revision": revision})
 }

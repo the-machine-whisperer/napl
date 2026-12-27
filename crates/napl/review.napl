@@ -349,10 +349,11 @@ It prints `{v, outcome: success, checked}` when all five pass.
 
 Before the gates it records a signal that never refuses anything. A staged
 file under an anchored module's `covers` whose modification time falls
-inside a harness session of this workspace, and that no prompt event lists,
-is a change the capture missed, so `precommit` records an
+inside a harness session of this workspace, and that no prompt event lists
+among its `editedPaths` (named by an editing tool or seen changed during a
+turn), is a change the capture missed, so `precommit` records an
 `unattributed-change` capture gap naming the files, once per set of files.
-A hand edit during a session causes it too, so `napl status` shows it and
+A hand edit between turns of a session causes it too, so `napl status` shows it and
 nothing counts it against capture. A session lasts from its first event to
 its `session-end`, or ten minutes past its last event.
 
