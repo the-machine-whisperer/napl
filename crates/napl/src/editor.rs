@@ -343,14 +343,14 @@ fn sentence_changes(before: &str, after: &str) -> Value {
 
 /// What an approve command carries: what a client shows before approving, and
 /// the fingerprint it sends back.
-fn approval_arguments(proposal: &Proposal, uri: &str, shown: String) -> Value {
+fn approval_arguments(workspace: &Path, proposal: &Proposal, uri: &str, shown: String) -> Value {
     let (before, after) = match (&proposal.current, &proposal.rebase) {
         (Some(current), Rebase::Clean { text, .. }) if text != current => (current, text),
         _ => (&proposal.base, &proposal.result),
     };
     let mut arguments = sentence_changes(before, after);
     arguments["module"] = json!(surfaces::legible(&proposal.module));
-    arguments["note"] = json!(proposal.reason.as_deref().map(surfaces::legible));
+    arguments["note"] = json!(surfaces::lens_note(workspace, proposal));
     arguments["proposal"] = json!(proposal.id);
     arguments["rationale"] = json!(surfaces::legible(&proposal.summary()));
     arguments["shown"] = json!(shown);
@@ -374,7 +374,7 @@ pub fn proposal_lenses(workspace: &Path, module: &str, uri: &str) -> Vec<Value> 
                             "Approve proposal {id}: {}",
                             inline(&proposal.summary(), TITLE_CHARS)
                         ),
-                        vec![approval_arguments(proposal, uri, shown)],
+                        vec![approval_arguments(workspace, proposal, uri, shown)],
                     ),
                     None => lens(
                         "",

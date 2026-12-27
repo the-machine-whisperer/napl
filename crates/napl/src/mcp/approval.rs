@@ -3,6 +3,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::event_store::clock;
+use crate::landing::CLAIMS_GONE;
 use crate::review::surfaces::{self, Offer, ELICITATION};
 use crate::review::Probe;
 
@@ -17,6 +18,7 @@ const REJECTED_HINT: &str =
 const APPROVED_HINT: &str = "a person approved it in your client and the prose is in the module; write the code, then land both with napl add and napl commit";
 const LANDED_HINT: &str = "a person approved it in your client and it landed";
 const SUPERSEDED_HINT: &str = "nothing waits: the committed module already says this";
+const CLAIMS_GONE_HINT: &str = "a person approved it in your client and nothing was recorded: no claim still holds, because the claimed lines were rewritten or the module no longer says their sentences; call napl_propose again with no-spec-change to see the lines as they stand";
 const MORE_HINT: &str =
     "one approval is recorded and the policy needs more; the proposal still waits";
 
@@ -122,6 +124,8 @@ fn approved(answer: &mut Value, entry: &Value) {
         ("proposed", true, MORE_HINT.to_string())
     } else if entry.get("landed").is_some() {
         ("landed", false, LANDED_HINT.to_string())
+    } else if entry["superseded"] == CLAIMS_GONE {
+        ("proposed", false, CLAIMS_GONE_HINT.to_string())
     } else if entry.get("superseded").is_some() {
         ("proposed", false, SUPERSEDED_HINT.to_string())
     } else if let Some(reason) = entry["unrealized"].as_str() {
@@ -136,7 +140,7 @@ fn approved(answer: &mut Value, entry: &Value) {
     answer["outcome"] = json!(outcome);
     answer["policy"]["needsApproval"] = json!(needs_approval);
     answer["policy"]["approveHint"] = json!(text);
-    if outcome == "landed" {
+    if outcome == "landed" || entry["superseded"] == CLAIMS_GONE {
         if let Some(members) = answer.as_object_mut() {
             for waiting in ["unclaimed", "hint", "attribution"] {
                 members.remove(waiting);
@@ -184,4 +188,23 @@ pub fn settled(
         }
     }
     answer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claims_that_no_longer_hold_are_not_worded_as_already_said() {
+        let mut answer = json!({"outcome": "proposed", "attribution": [], "policy": {}});
+
+        approved(
+            &mut answer,
+            &json!({"satisfied": true, "superseded": CLAIMS_GONE}),
+        );
+
+        let hint = answer["policy"]["approveHint"].as_str().unwrap();
+        assert!(hint.contains("nothing was recorded"), "{hint}");
+        assert!(answer.get("attribution").is_none(), "{answer}");
+    }
 }

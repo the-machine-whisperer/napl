@@ -457,7 +457,9 @@ both through `review::surfaces`, which checks the presence bars again and
 refuses a proposal changed since it was shown; anything else leaves it
 waiting. An answer whose approval landed the proposal drops the `unclaimed`,
 `hint` and `attribution` it carried while waiting and lists what the landing
-could not claim. When a check refuses, the hint says which and that a person
+could not claim. An approval of claims none of which still holds records
+nothing: the hint says that, never that the module already says it, and the
+waiting `unclaimed`, `hint` and `attribution` are dropped too. When a check refuses, the hint says which and that a person
 approves in `napl review`. A harness that runs the server marks its
 environment and is its ancestor, so inside Claude Code or Codex elicitation
 is never offered; that is the specified outcome.

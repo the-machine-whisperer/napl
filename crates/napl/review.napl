@@ -1,6 +1,6 @@
 ---
 module: review
-deps: [napl, mcp, proposals, verdicts]
+deps: [napl, mcp, proposals, verdicts, kinds, reconcile]
 targets: [rust]
 ---
 # review: the review surface and policy reader
@@ -119,27 +119,86 @@ they cannot close.
 
 `napl review [--workspace <path>]` resolves the workspace, runs the
 presence checks, reads the working-tree policy (advisory, I-10 section
-2) and goes through what is open, in order: each proposal that is in
-`conflict`, or is `proposed` and lacks this principal's approval, or,
-where `.napl/remote.json` names a hosted copy, is approved, not landed and
-lacks this principal's approval, sorted by id, then the policy file when its content is not the content last
-approved, then each drift verdict that awaits a direction, sorted by
-sentence. Each proposal is read again when its turn comes, because the
-approval before it may have moved the module.
+2) and goes through what is open: each proposal that is in `conflict`, or
+is `proposed` and lacks this principal's approval, or, where
+`.napl/remote.json` names a hosted copy, is approved, not landed and lacks
+this principal's approval, sorted by id, then the policy file when its
+content is not the content last approved, then each drift verdict that
+awaits a direction, sorted by sentence.
 
-For a proposal it writes to standard error the module, the rationale, the
-text of each linked prompt this machine still holds, the overlaps of a
-conflict and the sentences the proposal removes and adds against the
-module as it stands. For the policy it writes the new text, or that the
+Before anything it asks, it names each other live checkout of the
+repository that holds waiting drafts, with its path and the count, also
+when nothing waits here. The checkouts are those `event_store::checkouts`
+knows.
+
+### What it writes of a proposal
+
+To standard error go the module, the rationale, the text of each linked
+prompt this machine still holds, the overlaps of a conflict and the
+sentences the proposal removes and adds against the module as it stands. A
+proposal that holds claims alone changes no sentence, so in place of them
+it shows each claimed sentence, the claimed paths and line ranges as they
+stand now and the text of those lines. A claimed sentence the module no
+longer says is marked as claiming nothing, and claimed ranges that were
+rewritten since the draft are counted and said not to be claimed. Control
+characters and characters that reorder text are replaced or dropped first,
+so nothing an agent wrote drives the terminal.
+
+### The page
+
+When two or more proposals are `proposed` and can each be shown in full,
+they come first, as numbered pages of at most ten. A proposal is too long
+to be shown in full when its entry on the page passes 4000 characters,
+claimed lines that cannot be read included. A page prints each prompt
+clipped to 300 characters and everything else whole, and then takes one
+answer:
+
+- `a` or `r` followed by numbers, or `all`, approves or rejects those, and
+  both may stand in one answer (`a 1 3 r 2`). `all` means every number of
+  the page still open.
+- A number alone opens that proposal as the single view below, with edit
+  and skip, after which the page asks again about what is left.
+- An empty line or `s` leaves the rest waiting, and so does the end of
+  input.
+- Anything else, a number that is not open and two verbs for one number
+  decide nothing and the question is asked again.
+
+Each approved or rejected entry gets its own decision object, as in the
+single view. A proposal whose text, state, claimed lines or module changed
+since the page was printed is not decided: the review says so and lists it
+under `skipped` with `reason: changed-since-shown`. A change the same
+answer or an earlier one made to the module does not count while the entry
+would print as it did. Each page is read when it is printed.
+
+A proposal in conflict, one approved already, one too long to be shown in
+full, the policy and every verdict are never part of an answer for
+several. They are asked about one at a time after the pages, as is a lone
+`proposed` proposal.
+
+### Lines nothing explains
+
+After the proposals, and before the question of the last page, the review
+lists the changed lines that the `reconcile` module finds unexplained and
+no open proposal claims, in a file that a prompt answered with anything but
+`amended` changed: the path and lines, and the id, clipped text,
+disposition and reason of the newest such prompt. It asks nothing about
+them. Which of several prompts changed one line is not recorded, so the
+newest is named. When the comparison cannot be made the review says why.
+
+For the policy it writes the new text, or that the
 file was deleted. Control characters and characters that reorder text are
 replaced or dropped first, so nothing an agent wrote drives the terminal.
+
+### The questions
 
 For a proposal that is approved already it asks only `add your approval
 (y) or skip (s)?`, and adding one writes nothing but the decision. For any
 other it asks `approve (y), reject (n), edit (e) or skip (s)?` and reads
 one line from standard input: `y` or `yes` approves, `n` or `no` rejects,
 `e` or `edit` edits, anything else skips, and the end of input skips the
-rest. A policy item offers no edit. A verdict item shows the judge's
+rest. A policy item and a proposal of claims alone offer no edit. Each
+proposal is read again when its turn comes, because the approval before it
+may have moved the module. A verdict item shows the judge's
 verdict, the judge, the sentence, the evidence and the claimed lines, and
 asks `update the spec (u), update the code (c), accept the divergence (a)
 or skip (s)?`; the person's answer is recorded as a direction decision,
@@ -223,11 +282,17 @@ another approval.
 `surfaces::offer(workspace, id)` builds what a person is shown: the
 module, the rationale, the linked prompts and the sentences removed and
 added, with control and text-reordering characters replaced, and a
-fingerprint of the proposal as shown. A decision made against an offer
-whose proposal, rationale or module changed since is refused. A proposal
-too long to show whole is offered to no one through `offer`. The editor
-lens takes the same fingerprint from `surfaces::shown_as`, with no such
-bound, because its client can open a long diff as a document.
+fingerprint of the proposal as shown. For a proposal of claims alone it
+asks whether the lines are what the sentences describe and shows the
+sentences, the claimed lines and their text, never an empty change. A
+decision made against an offer whose proposal, rationale, claimed lines or
+module changed since is refused. A proposal too long to show whole, or
+whose claimed lines cannot be read, is offered to no one through `offer`.
+The editor lens takes the same fingerprint from `surfaces::shown_as`, with
+no such bound, because its client can open a long diff as a document. The
+`note` of its command comes from `surfaces::lens_note`: for a proposal of
+claims alone it holds the sentences, the claimed lines and their text,
+since `added`, `changed` and `removed` are empty.
 
 A harness that launches the server is a harness ancestor and sets its
 markers, so inside Claude Code, Codex or another listed harness these
