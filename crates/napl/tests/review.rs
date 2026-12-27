@@ -1608,3 +1608,23 @@ fn the_review_names_another_checkout_whose_drafts_wait() {
     );
     assert_eq!(body["pending"], 1, "{body}");
 }
+
+#[test]
+fn a_page_says_that_a_claimed_file_is_deleted() {
+    let (_dir, root) = anchored("page-deleted");
+    let event = capture_prompt(&root, "drop the module");
+    std::fs::remove_file(root.join(CODE_PATH)).unwrap();
+    let drafted = answer(
+        &root,
+        &json!({"promptEventIds": [event], "disposition": "no-spec-change", "reason": "it moves elsewhere", "module": "pricing",
+            "attribution": [{"sentence": sentence(&root, DISCOUNT), "path": CODE_PATH, "lines": "file"}]}),
+    );
+    assert!(drafted["proposalId"].is_string(), "{drafted}");
+
+    let (_, screen) = reviewed(&root, "");
+
+    assert!(
+        screen.contains(&format!("\"{DISCOUNT}\"\n    {CODE_PATH}: deleted or empty\n")),
+        "{screen}"
+    );
+}

@@ -146,8 +146,9 @@ when any git config file sets it (includes followed, `~/` and a path
 relative to the repository root resolved) and it lies inside the
 repository, else the hooks directory of the repository, shared by its
 linked worktrees. It never overwrites a file that is there: it reports
-the line to add instead. `pre-commit` pipes the staged paths and the
-tracked store paths into `napl precommit`; `post-commit` pipes the
+the line to add instead. `pre-commit` pipes the staged paths, the old name
+of a renamed file among them, and the tracked store paths into
+`napl precommit`; `post-commit` pipes the
 committed paths into `napl postcommit`. When the workspace is below the
 repository root both name it with `--workspace` and pass paths relative to
 it. With napl missing from `PATH` a hook says so and lets git go on.

@@ -371,7 +371,7 @@ pub fn command(hook: &str, workspace: &str) -> String {
         )
     };
     if hook == "pre-commit" {
-        format!("{{ {git} diff --cached --name-only{relative}; {store}; }} | napl precommit{flag}")
+        format!("{{ {git} diff --cached --name-only --no-renames{relative}; {store}; }} | napl precommit{flag}")
     } else {
         format!("{git} diff-tree --no-commit-id --name-only -r --root{relative} HEAD | napl postcommit{flag}")
     }

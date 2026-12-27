@@ -245,6 +245,14 @@ fn a_renamed_covered_directory_is_outside_covers_at_commit_and_in_the_pull_reque
         done.stderr
     );
     assert_eq!(done.lines("code-outside-covers").len(), 2);
+    assert_eq!(
+        done.found("code-unexplained"),
+        [
+            json!({"code": "code-unexplained", "level": "warn", "module": "refunds", "path": REFUNDS, "lines": [1, 1], "deleted": 14})
+        ],
+        "{}",
+        done.stderr
+    );
 
     let args = ["intent-diff", "--base", &base, "--hunks", "-"];
     let renamed = run(
