@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use common::{capture_prompt, data_home, napl_json, read, scratch, write, Scratch};
+use napl::proposals;
 use napl::review::{conduct, pending_items, Item};
 use serde_json::{json, Value};
 
@@ -116,15 +117,31 @@ fn open_proposals(root: &Path) -> Vec<String> {
         .collect()
 }
 
-fn approved(root: &Path, id: &str) -> Value {
-    let input: String = pending_items(root, "me")
-        .unwrap()
+fn answering(root: &Path, id: &str, answers: &str) -> String {
+    let items = pending_items(root, "me").unwrap();
+    let page: Vec<&String> = items
         .iter()
-        .map(|item| match item {
-            Item::Proposal(found) if found == id => "y\n",
-            _ => "s\n",
+        .filter_map(|item| match item {
+            Item::Proposal(found) => Some(found),
+            _ => None,
         })
+        .filter(|found| proposals::find(root, found).unwrap().state == "proposed")
         .collect();
+    let number = page.iter().position(|found| *found == id);
+    let first = match number.filter(|_| page.len() > 1) {
+        Some(at) => format!("{}\n{answers}\n", at + 1),
+        None => String::new(),
+    };
+    let alone = items.iter().filter_map(|item| match item {
+        Item::Proposal(found) if page.len() > 1 && page.contains(&found) => None,
+        Item::Proposal(found) if found == id => Some(answers),
+        _ => Some("s\n"),
+    });
+    first + &alone.collect::<String>()
+}
+
+fn approved(root: &Path, id: &str) -> Value {
+    let input = answering(root, id, "y\n");
     let reviewed = conduct(root, "me", &mut Cursor::new(input), &mut Vec::new()).unwrap();
     let decided = reviewed["decisions"][0].clone();
     assert!(decided["landed"].is_string(), "{reviewed}");

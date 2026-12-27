@@ -178,15 +178,31 @@ fn both(first: &str, second: &str) -> Vec<String> {
     sorted(&json!([first, second]))
 }
 
-fn review(root: &Path, id: &str, answers: &str) {
-    let input: String = pending_items(root, "me")
-        .unwrap()
+fn answering(root: &Path, id: &str, answers: &str) -> String {
+    let items = pending_items(root, "me").unwrap();
+    let page: Vec<&String> = items
         .iter()
-        .map(|item| match item {
-            Item::Proposal(found) if found == id => answers,
-            _ => "s\n",
+        .filter_map(|item| match item {
+            Item::Proposal(found) => Some(found),
+            _ => None,
         })
+        .filter(|found| proposals::find(root, found).unwrap().state == "proposed")
         .collect();
+    let number = page.iter().position(|found| *found == id);
+    let first = match number.filter(|_| page.len() > 1) {
+        Some(at) => format!("{}\n{answers}\n", at + 1),
+        None => String::new(),
+    };
+    let alone = items.iter().filter_map(|item| match item {
+        Item::Proposal(found) if page.len() > 1 && page.contains(&found) => None,
+        Item::Proposal(found) if found == id => Some(answers),
+        _ => Some("s\n"),
+    });
+    first + &alone.collect::<String>()
+}
+
+fn review(root: &Path, id: &str, answers: &str) {
+    let input = answering(root, id, answers);
     conduct(root, "me", &mut Cursor::new(input), &mut Vec::new()).unwrap();
 }
 
