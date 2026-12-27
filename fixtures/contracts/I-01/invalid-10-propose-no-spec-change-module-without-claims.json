@@ -1,0 +1,9 @@
+{
+  "tool": "napl_propose",
+  "arguments": {
+    "promptEventIds": [],
+    "disposition": "no-spec-change",
+    "module": "pricing"
+  },
+  "code": "usage"
+}

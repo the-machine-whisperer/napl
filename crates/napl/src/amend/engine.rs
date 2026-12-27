@@ -4,7 +4,7 @@ use std::path::Path;
 use napl_store::hash::content_hash;
 use napl_store::store_blocks::{segment, SEG_VERSION};
 use napl_store::store_diff::diff_prompt;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::claims::{line_count, validate_claims, ClaimContext};
 use super::ops::{
@@ -13,7 +13,7 @@ use super::ops::{
 };
 use super::outline::{outline, slug, Outline};
 use super::pins::{keep_anchors, survivors};
-use super::refusal::Refusal;
+use super::refusal::{usage, Refusal};
 use crate::source::parse_source;
 
 pub struct AmendInput<'a> {
@@ -83,6 +83,46 @@ pub fn amend(input: &AmendInput) -> Result<Amendment, Refusal> {
         result_hash: content_hash(&result),
         result,
         canonical,
+        attribution,
+    })
+}
+
+pub struct RestateInput<'a> {
+    pub workspace: &'a Path,
+    pub module_path: &'a str,
+    pub text: &'a str,
+    pub attribution: &'a Value,
+}
+
+pub fn restate(input: &RestateInput) -> Result<Amendment, Refusal> {
+    let text = input.text;
+    let module = parse_source(input.module_path, text)
+        .map_err(|err| Refusal::new("prompt-invalid", "module", err.detail))?;
+    let attribution = validate_claims(
+        &ClaimContext {
+            workspace: input.workspace,
+            cover: "",
+            module: &module,
+            base: text,
+            result: text,
+            outline: &outline(text),
+            removed: &[],
+            result_lines: line_count(text.as_bytes()),
+        },
+        input.attribution,
+    )?;
+    if attribution.is_empty() {
+        return Err(usage(
+            "attribution",
+            "attribution holds at least one claim; without one, send disposition no-spec-change alone",
+        ));
+    }
+    let hash = content_hash(text);
+    Ok(Amendment {
+        base_hash: hash.clone(),
+        result_hash: hash,
+        result: text.to_string(),
+        canonical: json!([]),
         attribution,
     })
 }

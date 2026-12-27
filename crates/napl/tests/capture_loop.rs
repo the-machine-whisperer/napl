@@ -221,7 +221,7 @@ fn a_workspace_without_hooks_accepts_an_empty_id_list_and_records_the_gap() {
     assert_eq!(refused["refusal"]["code"], "reference-unresolvable");
     let recorded = rig.tool(
         "napl_propose",
-        json!({"promptEventIds": [], "disposition": "transient"}),
+        json!({"promptEventIds": [], "disposition": "transient", "reason": "a question"}),
     );
     assert_eq!(recorded["outcome"], "recorded");
     let state = rig.tool("napl_state", json!({}));

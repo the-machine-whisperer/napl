@@ -52,6 +52,7 @@ pub mod proposals;
 pub mod query;
 pub mod reanchor;
 pub mod receipt;
+pub mod reconcile;
 pub mod records;
 pub mod remove;
 pub mod requires;

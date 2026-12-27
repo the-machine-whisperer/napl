@@ -1,6 +1,6 @@
 ---
 module: proposals
-deps: [napl, mcp, verdicts]
+deps: [napl, mcp, verdicts, reconcile]
 targets: [rust]
 ---
 # proposals: the life of an amendment from draft to landed
@@ -85,7 +85,8 @@ A proposal is in one of six states, derived on every read.
 - `rejected`: a person said no.
 - `superseded`: it was withdrawn, resolved by a later approved proposal
   that names it in `resolves`, replaced by a newer draft as the mcp module
-  describes, or approved when the committed module already said the same.
+  describes, approved when the committed module already said the same, or
+  approved when it held claims alone and none could be placed.
 - `conflict`: the module and the proposal changed the same text.
 
 An approval binds to the name of the proposal object, that is to its
@@ -174,6 +175,19 @@ return the proposal to `proposed` with a refusal that names it: the
 approval's ref is removed, the reason is the proposal's `reason`, and
 nothing lands. It is never left `approved-unrealized`.
 
+A proposal that holds claims alone, as the `reconcile` module tells it, lands
+through the same path and changes no text. It lands on the recorded prompt:
+when the module's file differs from it, the proposal returns to `proposed`
+with that reason, so an approval of claims never records text nobody
+approved. A claim whose lines were all rewritten is dropped and follows no
+newer proposal, because its author never saw the new lines. When no claim is
+left the proposal ends `superseded` with the reason `claims-gone` and nothing
+lands. Otherwise each sentence takes the proposal's claims beside every claim
+it still has. A line that is unexplained and that the proposal does not claim
+stays unexplained: an older claim of the sentence that holds it is kept as the
+ranges around it, so a landing never quiets a change nobody spoke for. No
+commit lands such a proposal.
+
 Every approval and every commit, of any kind, then refreshes the AGENTS.md
 state block through `interop`. A refresh that fails leaves the landing as
 it is and puts `agentsBlockRefused` with the reason in the payload.
@@ -223,6 +237,18 @@ expect: { landed: 3, unclaimed: [first_claim] }
 name: a malformed claim returns the proposal to proposed and names it
 given: { module: anchored, claim_lines: past_the_end_of_the_file, then: [approve] }
 expect: { state: proposed, reason_names: claim, prompt_unchanged: true, ref_removed: true }
+:::
+
+::: test
+name: claims alone land beside the claims a sentence has and change no text
+given: { proposal: claims_only, claims: rewritten_line, then: [approve] }
+expect: { landed: true, prompt_unchanged: true, earlier_claims_kept: true, line_unexplained: false }
+:::
+
+::: test
+name: claims alone end superseded when every line they claim was rewritten
+given: { proposal: claims_only, claimed_lines: rewritten, then: [approve] }
+expect: { state: superseded, reason: claims-gone, head_moved: false }
 :::
 
 ::: test

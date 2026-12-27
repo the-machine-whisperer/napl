@@ -1,26 +1,25 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
-use crate::amend::{line_count, sentence_diff};
-use crate::compile::head_states;
+use crate::amend::sentence_diff;
 use crate::digest::inline;
 use crate::disk;
+use crate::error::Result;
 use crate::event_store::links::{self, EventLookup};
-use crate::kinds::{self, ModuleKind};
-use crate::landing::reanchored;
-use crate::proposals;
+use crate::kinds::{self, lines_json, ModuleKind};
+use crate::landing::{committed_prompt, standing_claims};
+use crate::proposals::{self, Proposal};
+use crate::reconcile::{self, claims_only, Basis, Change, Module};
 use crate::source::SourceModule;
 use crate::store_view::ObjectSource as _;
-use crate::workspace::covered_files;
 
 const RANGE_LIMIT: usize = 20;
+const CHANGE_LIMIT: usize = 100;
 const SENTENCE_CHARS: usize = 80;
 const SENT_OPS: &str = "module, ops and promptEventIds";
 const SENT_FROM_TREE: &str = "module, fromWorkingTree: true and promptEventIds";
-
-type Lines = Vec<(u32, u32)>;
 
 pub struct Drafted<'a> {
     pub workspace: &'a Path,
@@ -28,9 +27,7 @@ pub struct Drafted<'a> {
     pub base: &'a str,
     pub result: &'a str,
     pub ops: &'a Value,
-    pub attribution: &'a [Value],
     pub prompt_ids: &'a [String],
-    pub proposal: &'a str,
     pub from_tree: bool,
 }
 
@@ -78,156 +75,38 @@ fn workspace_path(root: &Path, path: &str) -> String {
     path.to_string()
 }
 
-fn edited_files(drafted: &Drafted) -> BTreeSet<String> {
-    match links::lookup(drafted.workspace, drafted.prompt_ids) {
+fn edited_files(workspace: &Path, prompt_ids: &[String]) -> BTreeSet<String> {
+    match links::lookup(workspace, prompt_ids) {
         Ok(EventLookup::Known(events)) => events
             .iter()
             .flat_map(|event| event.edited_paths.iter())
-            .map(|path| workspace_path(drafted.workspace, path))
+            .map(|path| workspace_path(workspace, path))
             .collect(),
         _ => BTreeSet::new(),
     }
 }
 
-fn whole(bytes: &[u8]) -> Lines {
-    let count = u32::try_from(line_count(bytes)).unwrap_or(u32::MAX);
-    if count == 0 {
-        Vec::new()
-    } else {
-        vec![(1, count)]
-    }
-}
-
-fn unexplained_since_landing(
-    drafted: &Drafted,
-    files: &BTreeMap<String, Vec<u8>>,
-) -> Option<BTreeMap<String, Lines>> {
-    let store = disk::open(drafted.workspace);
-    let states = head_states(&store, store.head().ok()?.as_deref()).ok()?;
-    let recorded = kinds::recorded(
-        &store,
-        &states,
-        ModuleKind::Anchored,
-        &drafted.source.module,
-    )
-    .ok()?;
-    let Some(recorded) = recorded else {
-        return Some(
-            files
-                .iter()
-                .map(|(path, bytes)| (path.clone(), whole(bytes)))
-                .collect(),
-        );
-    };
-    let observed =
-        kinds::observe(&store, &drafted.source.path, drafted.base, files, &recorded).ok()?;
-    Some(
-        observed
-            .unexplained
-            .into_iter()
-            .map(|(path, marks)| {
-                let runs = marks
-                    .into_iter()
-                    .flat_map(|mark| match mark {
-                        Some(run) => vec![run],
-                        None => files.get(&path).map_or_else(Vec::new, |bytes| whole(bytes)),
-                    })
-                    .collect();
-                (path, runs)
-            })
-            .collect(),
-    )
-}
-
-fn claims_of(attribution: &Value) -> Vec<Value> {
-    attribution.as_array().cloned().unwrap_or_default()
-}
-
-fn pending_claims(drafted: &Drafted, edited: &BTreeSet<String>) -> Vec<Value> {
-    let Ok(open) = proposals::load(drafted.workspace, Some(&drafted.source.module)) else {
-        return Vec::new();
-    };
-    open.iter()
-        .filter(|proposal| proposal.is_open() && proposal.id != drafted.proposal)
-        .flat_map(|proposal| {
-            let mut claims = claims_of(&proposal.draft["attribution"]);
-            claims.retain(|claim| {
-                claim["path"]
-                    .as_str()
-                    .is_some_and(|path| edited.contains(path))
-            });
-            reanchored(
-                drafted.workspace,
-                proposal,
-                &proposal.result,
-                claims.clone(),
-            )
-            .unwrap_or(claims)
-        })
-        .collect()
-}
-
-fn line_pair(value: &Value) -> Option<(u32, u32)> {
-    let pair = value.as_array()?;
-    let line = |at: usize| {
-        pair.get(at)?
-            .as_u64()
-            .and_then(|line| u32::try_from(line).ok())
-    };
-    Some((line(0)?, line(1)?))
-}
-
-fn without(runs: Lines, claimed: (u32, u32)) -> Lines {
-    let (first, last) = claimed;
-    runs.into_iter()
-        .flat_map(|(start, end)| {
-            if last < start || end < first {
-                return vec![(start, end)];
-            }
-            let mut kept = Vec::new();
-            if start < first {
-                kept.push((start, first - 1));
-            }
-            if last < end {
-                kept.push((last + 1, end));
-            }
-            kept
-        })
-        .collect()
-}
-
-fn unnamed(mut runs: Lines, path: &str, claims: &[Value]) -> Lines {
-    for claim in claims.iter().filter(|claim| claim["path"] == path) {
-        match line_pair(&claim["lines"]) {
-            Some(claimed) => runs = without(runs, claimed),
-            None => return Vec::new(),
-        }
-    }
-    runs
-}
-
-fn uncovered(drafted: &Drafted) -> Option<Vec<(String, (u32, u32))>> {
-    let edited = edited_files(drafted);
+fn unnamed(drafted: &Drafted) -> Result<Vec<Change>> {
+    let edited = edited_files(drafted.workspace, drafted.prompt_ids);
     if edited.is_empty() {
-        return None;
+        return Ok(Vec::new());
     }
-    let files = covered_files(drafted.workspace, &drafted.source.covers).ok()?;
-    if !edited.iter().any(|path| files.contains_key(path)) {
-        return None;
+    let module = reconcile::on_disk(drafted.workspace, drafted.source.clone())?;
+    if !edited.iter().any(|path| module.files.contains_key(path)) {
+        return Ok(Vec::new());
     }
-    let mut claims = drafted.attribution.to_vec();
-    claims.extend(pending_claims(drafted, &edited));
-    let ranges: Vec<(String, (u32, u32))> = unexplained_since_landing(drafted, &files)?
+    let store = disk::open(drafted.workspace);
+    let open = proposals::load(drafted.workspace, Some(&drafted.source.module))?;
+    let basis = Basis::new(&store, store.head()?.as_deref(), &open)?;
+    let changes = match reconcile::module_changes(&basis, &module)? {
+        Some(changes) => changes,
+        None => reconcile::every_line(&basis, &module)?,
+    };
+    Ok(changes
         .into_iter()
-        .filter(|(path, _)| edited.contains(path))
-        .flat_map(|(path, runs)| {
-            unnamed(runs, &path, &claims)
-                .into_iter()
-                .map(move |run| (path.clone(), run))
-        })
+        .filter(|change| change.proposal.is_none() && edited.contains(&change.path))
         .take(RANGE_LIMIT)
-        .collect();
-    (!ranges.is_empty()).then_some(ranges)
+        .collect())
 }
 
 fn hint(sentences: &[(Value, String)], from_tree: bool) -> String {
@@ -251,18 +130,192 @@ pub fn unclaimed(drafted: &Drafted) -> Option<Value> {
         return None;
     }
     let sentences = claimable(drafted)?;
-    let ranges = uncovered(drafted)?;
-    let skeleton: Vec<Value> = ranges
+    let changes = unnamed(drafted).ok().filter(|found| !found.is_empty())?;
+    let skeleton: Vec<Value> = changes
         .iter()
-        .map(|(path, (first, last))| {
-            json!({"sentence": sentences[0].0, "path": path, "lines": [first, last]})
+        .map(|change| {
+            json!({"sentence": sentences[0].0, "path": change.path, "lines": change.lines})
         })
         .collect();
-    let listed: Vec<Value> = ranges
+    let listed: Vec<Value> = changes
         .iter()
-        .map(|(path, (first, last))| json!({"path": path, "lines": [first, last]}))
+        .map(|change| json!({"path": change.path, "lines": change.lines}))
         .collect();
     Some(
         json!({"unclaimed": listed, "hint": hint(&sentences, drafted.from_tree), "attribution": skeleton}),
     )
+}
+
+pub fn reaches_unexplained(workspace: &Path, source: &SourceModule, claims: &[Value]) -> bool {
+    let changes = || -> Result<Vec<Change>> {
+        let store = disk::open(workspace);
+        let basis = Basis::new(&store, store.head()?.as_deref(), &[])?;
+        reconcile::changes(&basis, &[reconcile::on_disk(workspace, source.clone())?])
+    };
+    let line = |claim: &Value, at: usize| claim["lines"][at].as_u64();
+    changes().unwrap_or_default().iter().any(|change| {
+        claims
+            .iter()
+            .filter(|claim| claim["path"] == change.path.as_str())
+            .any(|claim| {
+                let (first, last) = (line(claim, 0), line(claim, 1));
+                first.is_none_or(|first| first <= u64::from(change.lines.1))
+                    && last.is_none_or(|last| u64::from(change.lines.0) <= last)
+            })
+    })
+}
+
+struct Left {
+    changes: Vec<Change>,
+    unrecorded: BTreeMap<String, String>,
+    modules: Vec<Module>,
+    open: Vec<Proposal>,
+}
+
+fn left_open(workspace: &Path, edited: &BTreeSet<String>) -> Result<Left> {
+    let modules: Vec<Module> = reconcile::working_tree(workspace)?
+        .into_iter()
+        .filter(|module| edited.iter().any(|path| module.files.contains_key(path)))
+        .collect();
+    let store = disk::open(workspace);
+    let open = proposals::load(workspace, None)?;
+    let basis = Basis::new(&store, store.head()?.as_deref(), &open)?;
+    let changes: Vec<Change> = reconcile::changes(&basis, &modules)?
+        .into_iter()
+        .filter(|change| change.proposal.is_none() && edited.contains(&change.path))
+        .collect();
+    let mut unrecorded = BTreeMap::new();
+    for module in &modules {
+        let name = &module.source.module;
+        if committed_prompt(&store, name)?.as_deref() != Some(module.text.as_str()) {
+            unrecorded.insert(name.clone(), module.source.path.clone());
+        }
+    }
+    Ok(Left {
+        changes,
+        unrecorded,
+        modules,
+        open,
+    })
+}
+
+fn waiting_claims(left: &Left, name: &str, prompt_ids: &[String]) -> Result<Vec<Value>> {
+    let Some(module) = left
+        .modules
+        .iter()
+        .find(|module| module.source.module == name)
+    else {
+        return Ok(Vec::new());
+    };
+    let mut found = Vec::new();
+    for proposal in left.open.iter().filter(|proposal| {
+        proposal.module == name
+            && claims_only(proposal)
+            && !proposal.shared
+            && proposal.base == module.text
+            && proposal
+                .prompt_event_ids()
+                .iter()
+                .all(|id| prompt_ids.contains(id))
+    }) {
+        found.extend(standing_claims(proposal, &module.files)?);
+    }
+    Ok(found
+        .iter()
+        .map(|claim| json!({"sentence": claim["sentence"], "path": claim["path"], "lines": claim["lines"]}))
+        .collect())
+}
+
+fn quoted(changes: &[&Change]) -> String {
+    let texts: BTreeMap<&str, &str> = changes
+        .iter()
+        .flat_map(|change| &change.sentences)
+        .map(|sentence| (sentence.id.as_str(), sentence.text.as_str()))
+        .collect();
+    texts
+        .iter()
+        .map(|(id, text)| format!("{id} is \"{}\"", inline(text, SENTENCE_CHARS)))
+        .collect::<Vec<String>>()
+        .join("; ")
+}
+
+fn question(left: &Left, module: Option<&str>) -> String {
+    let mut parts = vec![String::from(
+        "these lines changed and no claim explains them. If the product now behaves differently, send disposition amended with the new text",
+    )];
+    if let Some(module) = module {
+        let named: Vec<&Change> = left
+            .changes
+            .iter()
+            .filter(|change| change.module == module)
+            .collect();
+        parts.push(format!(
+            "If a sentence still describes its changed lines, send this call again with disposition no-spec-change, module {module:?} and the attribution below, and keep only the claims that are true: {}",
+            quoted(&named)
+        ));
+    }
+    let silent = |change: &&Change| {
+        change.sentences.is_empty() && !left.unrecorded.contains_key(&change.module)
+    };
+    if left.changes.iter().any(|change| silent(&change)) {
+        parts.push(String::from("No sentence claims the lines listed with empty sentences: amend, or send no-spec-change with module and an attribution that names the sentence they serve (napl_state with depth full lists the ids)"));
+    }
+    if module.is_some_and(|module| left.changes.iter().any(|change| change.module != module)) {
+        parts.push(String::from(
+            "The answer to that call asks about the other modules",
+        ));
+    }
+    parts.extend(
+        left.unrecorded
+            .iter()
+            .filter(|(name, _)| left.changes.iter().any(|change| change.module == **name))
+            .map(|(name, path)| {
+                format!("{path} holds text napl has not recorded, so first send disposition amended with module {name:?} and fromWorkingTree: true")
+            }),
+    );
+    let omitted = left.changes.len().saturating_sub(CHANGE_LIMIT);
+    if omitted > 0 {
+        parts.push(format!(
+            "{omitted} more ranges are not listed; a later answer lists them"
+        ));
+    }
+    parts.join(". ")
+}
+
+fn asked(workspace: &Path, edited: &BTreeSet<String>, prompt_ids: &[String]) -> Result<Value> {
+    let left = left_open(workspace, edited)?;
+    if left.changes.is_empty() {
+        return Ok(json!({}));
+    }
+    let listed = &left.changes[..left.changes.len().min(CHANGE_LIMIT)];
+    let module = listed
+        .iter()
+        .find(|change| {
+            !change.sentences.is_empty() && !left.unrecorded.contains_key(&change.module)
+        })
+        .map(|change| change.module.as_str());
+    let mut members = json!({
+        "unexplained": listed.iter().map(Change::to_json).collect::<Vec<Value>>(),
+        "hint": question(&left, module),
+    });
+    if let Some(module) = module {
+        let mut skeleton = waiting_claims(&left, module, prompt_ids)?;
+        for change in listed.iter().filter(|change| change.module == module) {
+            skeleton.extend(change.sentences.iter().map(|sentence| {
+                json!({"sentence": sentence.id, "path": change.path, "lines": lines_json(Some(change.lines))})
+            }));
+        }
+        members["attribution"] = json!(skeleton);
+    }
+    Ok(members)
+}
+
+pub fn unexplained(workspace: &Path, prompt_ids: &[String]) -> Map<String, Value> {
+    let edited = edited_files(workspace, prompt_ids);
+    if edited.is_empty() {
+        return Map::new();
+    }
+    let members = asked(workspace, &edited, prompt_ids)
+        .unwrap_or_else(|err| json!({"unexplainedRefused": err.detail}));
+    members.as_object().cloned().unwrap_or_default()
 }
