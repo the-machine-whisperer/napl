@@ -92,6 +92,9 @@ When the event store cannot be written, because the data directory is not
 writable, is not a directory or has no location, the hook still exits 0 and
 says so to the agent and to the person: nothing was recorded. A data
 directory that does not exist yet and can be created is not this case.
+The hook asks `usable::check` before it writes anything and treats a write
+that fails later the same way, so a store the commit gate would refuse
+gets no record from it.
 `session-start`, `subagent-start` and `prompt` in Claude Code and Codex
 answer with the warning as `hookSpecificOutput.additionalContext` and as
 `systemMessage`, and `stop` with `systemMessage` alone, so it never blocks.
@@ -260,7 +263,8 @@ is 32 random bytes created once by the indexer and never by the hook.
 nearest ancestor of it that exists, is a directory the user can write,
 and can list when it is the segments directory itself. A directory that
 does not exist yet but can be made is usable, and asking creates
-nothing. The commit gate of the review module and `napl doctor` ask it.
+nothing. The hook, the commit gate of the review module and `napl doctor`
+ask it.
 
 ## Records and the checksum
 

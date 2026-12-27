@@ -11,7 +11,7 @@ use crate::digest;
 use crate::error::Result;
 use crate::event_store::links::{self, REMINDER_MARKER};
 use crate::event_store::origin::HARNESS_ORIGIN;
-use crate::event_store::{clock, indexer, layout, normalize, record, snapshot, writer};
+use crate::event_store::{clock, indexer, layout, normalize, record, snapshot, usable, writer};
 use crate::proposals;
 use crate::requires::{self, Pin};
 
@@ -111,7 +111,10 @@ fn capture(cwd: &Path, args: &[String]) -> std::result::Result<Vec<u8>, String> 
     let (harness, event) = invocation(args);
     let workspace = crate::workspace::find_workspace_root(cwd);
     let store_root = workspace.as_deref().unwrap_or(cwd);
-    let opened = segments_for(store_root).and_then(|dir| open_segment(&dir, harness, &event));
+    let opened = usable::check(store_root)
+        .map_err(|error| error.to_string())
+        .and_then(|()| segments_for(store_root))
+        .and_then(|dir| open_segment(&dir, harness, &event));
     let (payload, overflowed) = read_payload();
     let recorded = opened.and_then(|mut segment| {
         record_payload(&mut segment, harness, &event, cwd, &payload, overflowed)

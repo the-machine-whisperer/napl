@@ -1,4 +1,5 @@
 use std::io::Write as _;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
@@ -257,6 +258,22 @@ fn an_unwritable_data_directory_still_exits_zero_and_the_response_says_so() {
         .contains("napl did not record this turn"));
     assert!(stopped.get("decision").is_none(), "{stopped}");
     assert_eq!(rig.hook("s1", "post-tool", json!({})), None);
+
+    std::fs::remove_file(rig.root.join("xdg/napl")).unwrap();
+    rig.prompt("s1", "t1", "Add shipping");
+    let segments = layout::segments_dir(&rig.data());
+    let recorded = std::fs::read_dir(&segments).unwrap().count();
+    let allow = |mode| {
+        std::fs::set_permissions(&segments, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    allow(0o300);
+    let reply = rig.hook("s1", "prompt", json!({"prompt": "Add tax"}));
+    allow(0o700);
+    assert!(reply.unwrap()["systemMessage"]
+        .as_str()
+        .unwrap()
+        .contains("napl did not record this prompt"));
+    assert_eq!(std::fs::read_dir(&segments).unwrap().count(), recorded);
 }
 
 #[test]
