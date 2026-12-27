@@ -337,7 +337,9 @@ commit. A `.napl` file whose text differs from every prompt the store
 records for its module, line endings, trailing blanks and runs of blank
 lines set aside, and that no shared proposal explains, is the failing
 finding `spec-unexplained`, and so is a recorded module whose file is
-gone. It holds for every module kind. A module the store has no record
+gone. It holds for every module kind. This comparison is the only one: the
+intent diff of the ci module and the answers of the mcp module call it for
+the workspace. A module the store has no record
 of is `spec-new`. It is a warning, except where the ci module runs the
 check with a base snapshot and the base commit does not already hold that
 file with the same text: there it fails until a shared proposal, other

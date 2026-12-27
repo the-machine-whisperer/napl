@@ -12,8 +12,8 @@ use crate::landing::standing_claims;
 use crate::proposals::{self, Proposal};
 use crate::reconcile::{self, claims_only, Basis, Module};
 use crate::review::{
-    module_changes, new_transitions, outside_covers, parse_policy, provenance_records, Governing,
-    Judge, ModuleChange, Since,
+    hand_edits, module_changes, new_transitions, outside_covers, parse_policy, provenance_records,
+    Governing, Judge, ModuleChange, Since,
 };
 use crate::store_view::ObjectSource as _;
 use crate::workspace::discover_sources;
@@ -43,7 +43,7 @@ fn similarity(left: &str, right: &str) -> usize {
     (common * 2000).checked_div(total).unwrap_or(0)
 }
 
-fn paired(removed: &[String], added: &[String]) -> BTreeMap<usize, usize> {
+pub(crate) fn paired(removed: &[String], added: &[String]) -> BTreeMap<usize, usize> {
     let mut candidates: Vec<(usize, usize, usize)> = removed
         .iter()
         .enumerate()
@@ -247,7 +247,7 @@ pub fn intent_diff(
     since: &Since,
     diff: Option<&str>,
     governing: Option<&Governing>,
-) -> Result<(Value, Unchanged)> {
+) -> Result<(Value, Unchanged, bool)> {
     let store = disk::open(workspace);
     let base = match since {
         Since::Absent => None,
@@ -291,7 +291,7 @@ pub fn intent_diff(
         .as_ref()
         .map(|changed| changed.policy)
         .or_else(|| governing.map(|governing| governing.head_changed));
-    let body = json!({
+    let mut body = json!({
         "sentencesAdded": changes.added,
         "sentencesChanged": changes.changed,
         "sentencesRemoved": changes.removed,
@@ -305,7 +305,19 @@ pub fn intent_diff(
             .collect::<Vec<Value>>(),
         "policyChanged": policy_changed,
     });
-    Ok((body, unchanged))
+    let hand_edited = hand_edits(workspace, || Ok(shared.clone()));
+    let compared = hand_edited.is_some();
+    if let Some(found) = hand_edited {
+        for (member, files) in [
+            ("unexplainedSpecs", found.unexplained),
+            ("newSpecs", found.new),
+        ] {
+            if !files.is_empty() {
+                body[member] = Value::Array(files);
+            }
+        }
+    }
+    Ok((body, unchanged, compared))
 }
 
 #[cfg(test)]

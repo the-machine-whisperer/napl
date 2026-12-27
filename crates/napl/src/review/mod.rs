@@ -39,6 +39,8 @@ pub use presence::{
     unsupported_system, Facts, Probe, HARNESS_MARKERS, HARNESS_PROCESSES,
 };
 pub use queue::{conduct, pending_items, satisfied, Item};
+pub(crate) use spec_gate::hand_edits;
+pub(crate) use spec_sync::beyond;
 pub use spec_sync::{
     base_policy_input, govern, module_changes, new_transitions, policy_input_refusal,
     provenance_records, spec_sync, BasePolicy, Governing, ModuleChange, PolicyInput, Since,

@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use super::decisions::{judged_approved, policy_decisions, policy_subject, Judge};
 use super::policy::{failure_json, parse_policy, policy_read, POLICY_FILE};
 use super::queue::satisfied;
-use super::spec_gate::{self, Finding, Scope, Spec};
+use super::spec_gate::{self, Finding};
 use super::staged::{self, repository_prefix, Staged};
 use super::{emit, refusal_body, FINDINGS_EXIT};
 use crate::amend::sentence_diff;
@@ -25,7 +25,6 @@ use crate::proposals::{self, Proposal, APPROVED, PROVENANCE_DIR};
 use crate::reconcile::claims_only;
 use crate::source::parse_source;
 use crate::store_view::{get_blob, get_json, has_object, ObjectSource as _};
-use crate::workspace::source_paths;
 
 const NOT_EVALUATED: [&str; 2] = ["transition-undecided", "fsck-failed"];
 const REMOVAL_KIND: &str = "module-removed";
@@ -386,7 +385,7 @@ fn union_of<'a>(texts: impl Iterator<Item = &'a String>) -> Vec<String> {
     union
 }
 
-fn beyond(sentences: &[String], other: &[String]) -> Vec<String> {
+pub fn beyond(sentences: &[String], other: &[String]) -> Vec<String> {
     let mut left: BTreeMap<&str, usize> = BTreeMap::new();
     for sentence in other {
         *left.entry(sentence.as_str()).or_default() += 1;
@@ -693,23 +692,7 @@ fn new_findings(
 }
 
 fn spec_findings(workspace: &Path, effective: &Value, base: &Base) -> Result<Vec<Value>> {
-    let store = disk::open(workspace);
-    let recorded = spec_gate::recorded_in(&store, store.head()?.as_deref())?;
-    let mut specs = Vec::new();
-    let mut declared = BTreeSet::new();
-    for path in source_paths(workspace)? {
-        let text = std::fs::read(workspace.join(&path))
-            .map_err(|err| error(OutcomeCode::IoError, format!("{path} is unreadable: {err}")))?;
-        let text = String::from_utf8_lossy(&text).into_owned();
-        declared.extend(spec_gate::module_of(&path, &text));
-        specs.push(Spec {
-            path,
-            text: Some(text),
-        });
-    }
-    let judged = spec_gate::judge(&recorded, &specs, &declared, Scope::Workspace, || {
-        shared_proposals(workspace, effective)
-    })?;
+    let judged = spec_gate::judge_workspace(workspace, || shared_proposals(workspace, effective))?;
     let unexplained = judged.unexplained.iter().map(|finding| {
         spec_gate::finding_json(
             finding,

@@ -162,23 +162,49 @@ fn clipped(lines: Vec<String>) -> String {
     out
 }
 
-pub fn render(body: &Value, unchanged: &Unchanged) -> String {
+fn summary(body: &Value, compared: bool) -> Vec<String> {
     let count = |key: &str| entries(body, key).len();
     let (added, changed, removed) = (
         count("sentencesAdded"),
         count("sentencesChanged"),
         count("sentencesRemoved"),
     );
-    let mut lines = vec![
-        MARKER.to_string(),
-        "## napl intent diff".to_string(),
-        String::new(),
-    ];
-    lines.push(if added + changed + removed == 0 {
-        "No sentence of the spec changed.".to_string()
-    } else {
-        format!("Spec sentences: {added} added, {changed} changed, {removed} removed.")
-    });
+    let edited = entries(body, "unexplainedSpecs");
+    let new = entries(body, "newSpecs");
+    let mut said = Vec::new();
+    if added + changed + removed > 0 {
+        said.push(format!(
+            "Spec sentences: {added} added, {changed} changed, {removed} removed."
+        ));
+    } else if compared && edited.is_empty() && new.is_empty() {
+        said.push("No sentence of the spec changed.".to_string());
+    }
+    if !compared {
+        said.push("The prompt files could not be compared with the spec history.".to_string());
+    }
+    for (files, done) in [
+        (edited, "was changed or deleted"),
+        (new, "is new and was added"),
+    ] {
+        said.extend(files.iter().map(|entry| {
+            let file = entry["path"]
+                .as_str()
+                .map_or_else(String::new, |path| format!(" {}", code(path)));
+            format!(
+                "**The prompt file{file} of module {} {done} without a proposal or a landing.**",
+                code(text_of(&entry["module"]))
+            )
+        }));
+    }
+    said
+}
+
+pub fn render(body: &Value, unchanged: &Unchanged, compared: bool) -> String {
+    let mut lines = vec![MARKER.to_string(), "## napl intent diff".to_string()];
+    for said in summary(body, compared) {
+        lines.push(String::new());
+        lines.push(said);
+    }
     if body["policyChanged"] == true {
         lines.push(String::new());
         lines.push("**The policy file changes in this pull request.**".to_string());
@@ -232,7 +258,7 @@ mod tests {
             "pendingProposals": [],
             "promptRefs": [],
         });
-        let out = render(&body, &Unchanged::new());
+        let out = render(&body, &Unchanged::new(), true);
         assert!(out.starts_with(MARKER));
         assert!(
             out.contains("- added: ```` x ``` <!-- @everyone # h `` y` ````"),
@@ -246,7 +272,7 @@ mod tests {
         let body = json!({
             "uncoveredHunks": [{"module": "m", "path": "a.py", "lines": [4, 4], "deleted": 2}],
         });
-        let out = render(&body, &Unchanged::new());
+        let out = render(&body, &Unchanged::new(), true);
         assert!(
             out.contains("- `a.py` line 4, 2 removed (module `m`)"),
             "{out}"

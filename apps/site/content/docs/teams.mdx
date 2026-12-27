@@ -117,7 +117,9 @@ JSON holds all of them.
 The text of a module's `.napl` file differs from the prompt napl records for that module, and no
 proposal holds that text: the requirements changed and nothing says who asked for it or why.
 `napl precommit` refuses such a commit and `napl ci spec-sync` fails it. `commitGate: off` does
-not switch this off.
+not switch this off. The intent diff comment names the module and says its prompt file was changed
+or deleted without a proposal or a landing, and it names a new prompt file that has neither. An agent that records a prompt with anything but `amended` while
+such a file stands is told so in the answer, under `unexplainedSpecs`.
 
 To clear it, ask your agent to call `napl_propose` with the `module` and `fromWorkingTree: true`
 and no ops. That drafts a proposal from the recorded prompt to the file on disk. A waiting
