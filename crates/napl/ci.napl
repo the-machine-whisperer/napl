@@ -56,8 +56,9 @@ diff, and prints I-13's object and nothing else: `sentencesAdded` and
 The sentence changes are those between the base snapshot and HEAD, read by
 the review module. A removed and an added sentence of one module whose
 words overlap by half or more are reported as one change. `uncoveredHunks`
-are the drift report's `uncovered-change` findings cut to the diff, and are
-null without one. `promptRefs` are the references the new transitions'
+are the drift report's `uncovered-change` findings cut to the diff, the lines a
+landing left marked included, and are null without one. Landing a module inside
+the pull request therefore removes only the hunks its claims cover. `promptRefs` are the references the new transitions'
 provenance and the listed proposals carry, one per event, never prompt
 text. `undispositioned` is always null, because prompt events stay on the
 developer's machine. `pendingProposals` are the shared proposals still open,
@@ -83,7 +84,7 @@ checked, exit 1 when a failing finding stands.
 
 It needs exactly one base policy input and takes an optional diff. It prints
 `{v, outcome, conclusion, policy, findings, verdicts}`: the drift findings,
-cut to the diff when one is given, and the verdicts awaiting a person's
+cut to the diff when one is given and marked lines included, and the verdicts awaiting a person's
 direction. `conclusion` is `success` when nothing but byte drift was found,
 `warning` otherwise, and `failure`, exit 1, only when the base policy's
 `drift.ci` is `block`. Byte drift never blocks.

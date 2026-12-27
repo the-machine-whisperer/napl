@@ -40,13 +40,20 @@ same findings as `driftFindings`, omitted when there are none.
 | d0 | `byte` | a covered file is not the one the last landing saw, or is gone | an owned file differs from its committed bytes |
 | d1 | `stale-ref` | a claim's sentence stands and no fingerprint carried its lines | a recorded range no fingerprint carried from the committed bytes |
 | d1 | `orphan-sentence` | a sentence with no live claim | never |
-| d1 | `uncovered-change` | changed lines no live claim covers, one finding per run | a file the last transition changed that no changed prompt block owns, from `store_diff`'s unowned list |
+| d1 | `uncovered-change` | changed lines no landing supplied a claim for, one finding per run | a file the last transition changed that no changed prompt block owns, from `store_diff`'s unowned list |
 | d1 | `satisfies-stale` | a satisfied section is not the one this module landed against | the same |
 
 The baseline is the module's last landing, never a branch point. A covered file
 the landing did not record is one `uncovered-change` with no lines, unless a claim
 followed a rename into it. The line comparison is the line-map alignment of the
 `reanchor` module.
+
+A landing moves the `byte` baseline and never quiets an `uncovered-change`: the
+lines it left marked, as the kinds module records them, are reported as the change
+itself is. So after a landing the report holds the same `uncovered-change`
+findings as before it, with the same ids, less the lines a claim supplied with
+that landing covers. A changed line under a claim that only followed it is
+reported, because nobody said the sentence still holds there.
 
 `satisfies-stale` compares the hash of the spec section on disk, its heading and
 everything under it, with the hash the module last landed against. An anchored or
@@ -73,6 +80,12 @@ to the findings it reports for a pull request.
 name: an edited claim is stale and the changed lines no claim covers are reported
 given: { claim_lines: [9, 9], edits: [9, 14], file_added: "app/new.py" }
 expect: { stale_ref_lines: [9, 9], uncovered: ["app/new.py", "9-9", "14-14"] }
+:::
+
+::: test
+name: a landing that explains nothing leaves the report as it was
+given: { edit: function_appended, land: { sentence: unrelated } }
+expect: { uncovered_change: same_ids, byte: 0 }
 :::
 
 ::: test
