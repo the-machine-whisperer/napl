@@ -60,6 +60,12 @@ impl Segment {
         self.file.write_all(&frame(record))?;
         self.file.sync_data()
     }
+
+    pub fn append_all(&mut self, records: &[Value]) -> io::Result<()> {
+        let lines: Vec<u8> = records.iter().flat_map(frame).collect();
+        self.file.write_all(&lines)?;
+        self.file.sync_data()
+    }
 }
 
 #[cfg(test)]

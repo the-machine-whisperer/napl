@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value};
 
 use super::tools::no_workspace;
 use crate::amend::{outline, Outline, Refusal, Sentence};
-use crate::digest::{drift_counts, inline, open_proposals};
+use crate::digest::{aside_view, drift_counts, inline, newest_aside, open_proposals};
 use crate::error::OutcomeCode;
 use crate::event_store::links::{self, PromptEvent};
 use crate::kinds::ModuleKind;
@@ -33,7 +33,8 @@ pub fn napl_state(workspace: Option<&Path>, arguments: &Value) -> Result<Value, 
         let text = read_module(workspace, source)?;
         modules.push(module_json(source, &text, scope.full));
     }
-    let events = links::undispositioned(workspace).map_err(|err| store_refusal(&err))?;
+    let left = links::open_and_aside(workspace).map_err(|err| store_refusal(&err))?;
+    let events = left.open;
     let gaps = links::capture_gaps(workspace).map_err(|err| store_refusal(&err))?;
     let omitted_events = events.len().saturating_sub(LISTED_LIMIT);
     let omitted_gaps = gaps.len().saturating_sub(LISTED_LIMIT);
@@ -58,8 +59,19 @@ pub fn napl_state(workspace: Option<&Path>, arguments: &Value) -> Result<Value, 
     if let Some(detail) = refused {
         state["proposalsRefused"] = Value::String(detail);
     }
-    if omitted_events + omitted_gaps > 0 {
+    let shown = newest_aside(&left.aside);
+    if !shown.is_empty() {
+        state["setAside"] = shown
+            .iter()
+            .map(|aside| aside_view(aside, PREVIEW_CHARS))
+            .collect();
+    }
+    let omitted_aside = left.aside.len() - shown.len();
+    if omitted_events + omitted_gaps + omitted_aside > 0 {
         state["omitted"] = json!({"undispositioned": omitted_events, "captureGaps": omitted_gaps});
+    }
+    if omitted_aside > 0 {
+        state["omitted"]["setAside"] = json!(omitted_aside);
     }
     Ok(state)
 }

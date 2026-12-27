@@ -39,8 +39,12 @@ pub fn workspace_id(root: &Path) -> String {
         .collect()
 }
 
+pub fn workspaces_dir(data_home: &Path) -> PathBuf {
+    data_home.join("napl").join("workspaces")
+}
+
 pub fn workspace_dir(data_home: &Path, id: &str) -> PathBuf {
-    data_home.join("napl").join("workspaces").join(id)
+    workspaces_dir(data_home).join(id)
 }
 
 pub fn segments_dir(workspace: &Path) -> PathBuf {

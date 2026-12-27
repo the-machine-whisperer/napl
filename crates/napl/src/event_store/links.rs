@@ -44,6 +44,7 @@ const RECENT_SEGMENTS: usize = 2000;
 const STOP_WINDOW: usize = 4096;
 const STOP_CHUNK: usize = 128;
 const SECRET_BYTES: usize = 32;
+const SET_ASIDE: &str = "deferred";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptEvent {
@@ -77,9 +78,27 @@ pub struct Activity {
     pub edited_paths: BTreeSet<String>,
 }
 
+struct Disposed {
+    outcome: String,
+    reason: Option<String>,
+}
+
 struct Journal {
     events: Vec<Indexed>,
-    disposed: BTreeSet<String>,
+    disposed: BTreeMap<String, Disposed>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Aside {
+    pub event: PromptEvent,
+    pub disposition: String,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Undecided {
+    pub open: Vec<PromptEvent>,
+    pub aside: Vec<Aside>,
 }
 
 pub(crate) fn canonical(workspace: &Path) -> PathBuf {
@@ -201,7 +220,7 @@ fn prompt_event(id: &str, event: &Value) -> Option<Indexed> {
 
 fn journal(records: &[Record], root: &Path) -> Journal {
     let mut events: Vec<Indexed> = Vec::new();
-    let mut disposed = BTreeSet::new();
+    let mut disposed = BTreeMap::new();
     for found in records {
         match record::kind_of(&found.value) {
             Some("event") => {
@@ -227,7 +246,11 @@ fn journal(records: &[Record], root: &Path) -> Journal {
             }
             Some("disposition") => {
                 if let Some(target) = found.value.get("event").and_then(Value::as_str) {
-                    disposed.insert(target.to_string());
+                    let latest = Disposed {
+                        outcome: text(&found.value, "disposition").unwrap_or_default(),
+                        reason: text(&found.value, "reason"),
+                    };
+                    disposed.insert(target.to_string(), latest);
                 }
             }
             _ => {}
@@ -322,26 +345,48 @@ pub fn lookup(workspace: &Path, ids: &[String]) -> io::Result<EventLookup> {
     ))
 }
 
-fn open_events(workspace: &Path, newest: Option<usize>) -> io::Result<Vec<PromptEvent>> {
-    let mut journal = journal(&scanned(workspace, newest)?.records, &canonical(workspace));
-    let disposed = journal.disposed;
-    if newest.is_none() {
-        observe(&mut journal.events, workspace, |id| !disposed.contains(id));
+fn split(events: Vec<Indexed>, mut disposed: BTreeMap<String, Disposed>) -> Undecided {
+    let mut found = Undecided::default();
+    for event in events.into_iter().map(|indexed| indexed.event) {
+        match disposed.remove(&event.id) {
+            None => found.open.push(event),
+            Some(latest) if latest.outcome == SET_ASIDE => found.aside.push(Aside {
+                event,
+                disposition: latest.outcome,
+                reason: latest.reason,
+            }),
+            Some(_) => {}
+        }
     }
-    Ok(journal
-        .events
-        .into_iter()
-        .map(|indexed| indexed.event)
-        .filter(|event| !disposed.contains(&event.id))
-        .collect())
+    found
+}
+
+pub fn undecided(records: &[Record]) -> Undecided {
+    let journal = journal(records, Path::new(""));
+    split(journal.events, journal.disposed)
+}
+
+fn waiting(workspace: &Path, newest: Option<usize>) -> io::Result<Undecided> {
+    let mut journal = journal(&scanned(workspace, newest)?.records, &canonical(workspace));
+    if newest.is_none() {
+        let disposed = &journal.disposed;
+        observe(&mut journal.events, workspace, |id| {
+            !disposed.contains_key(id)
+        });
+    }
+    Ok(split(journal.events, journal.disposed))
+}
+
+pub fn open_and_aside(workspace: &Path) -> io::Result<Undecided> {
+    waiting(workspace, None)
 }
 
 pub fn undispositioned(workspace: &Path) -> io::Result<Vec<PromptEvent>> {
-    open_events(workspace, None)
+    waiting(workspace, None).map(|found| found.open)
 }
 
 pub fn recent_undispositioned(workspace: &Path) -> io::Result<Vec<PromptEvent>> {
-    open_events(workspace, Some(RECENT_SEGMENTS))
+    waiting(workspace, Some(RECENT_SEGMENTS)).map(|found| found.open)
 }
 
 fn is_earlier_stop(found: &Record, session: &str, current: &str) -> bool {
@@ -419,7 +464,7 @@ pub fn pending_at_stop(
                 .as_ref()
                 .is_none_or(|boundary| &event.id > boundary)
         })
-        .filter(|event| !journal.disposed.contains(&event.id))
+        .filter(|event| !journal.disposed.contains_key(&event.id))
         .filter(|event| !reminded.contains(event.id.as_str()))
         .map(|event| event.id.clone())
         .collect())
@@ -516,8 +561,34 @@ pub fn record_gap(workspace: &Path, reason: &str, detail: &str) -> io::Result<()
     segment.append(&record::gap(&id, reason, detail, &now()))
 }
 
+pub fn append_gaps(segment: &mut writer::Segment, gaps: &[(&str, String)]) -> io::Result<()> {
+    let at = now();
+    let records: Vec<Value> = gaps
+        .iter()
+        .map(|(reason, detail)| record::gap(&segment.next_id(), reason, detail, &at))
+        .collect();
+    segment.append_all(&records)
+}
+
+pub fn record_gaps(workspace: &Path, gaps: &[(&str, String)]) -> io::Result<()> {
+    if gaps.is_empty() {
+        return Ok(());
+    }
+    append_gaps(&mut open_segment(workspace)?, gaps)
+}
+
+pub fn gap_millis(gap: &Value) -> Option<u64> {
+    let named = gap["id"]
+        .as_str()
+        .or_else(|| gap["segment"].as_str()?.get(..ulid::LENGTH))?;
+    ulid::millis_of(named)
+}
+
 pub fn capture_gaps(workspace: &Path) -> io::Result<Vec<Value>> {
-    let scanned = scanned(workspace, None)?;
+    scanned(workspace, None).map(|scanned| gaps_of(&scanned))
+}
+
+pub fn gaps_of(scanned: &reader::Scan) -> Vec<Value> {
     let mut gaps: Vec<(String, Value)> = scanned
         .gaps
         .iter()
@@ -546,17 +617,20 @@ pub fn capture_gaps(workspace: &Path) -> io::Result<Vec<Value>> {
             }),
     );
     gaps.sort_by(|left, right| left.0.cmp(&right.0));
-    Ok(gaps.into_iter().map(|(_, gap)| gap).collect())
+    gaps.into_iter().map(|(_, gap)| gap).collect()
 }
 
-fn publish_secret(dir: &Path, target: &Path) -> io::Result<()> {
-    let staged = dir.join(format!(
-        "{SECRET}.tmp-{}-{}",
+pub(super) fn publish_once(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    let name = target
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let staged = target.with_file_name(format!(
+        "{name}.tmp-{}-{}",
         std::process::id(),
         ulid::encode(clock::now_millis(), ulid::fresh_random())
     ));
-    let written = create_private_file(&staged)
-        .and_then(|mut file| file.write_all(&ulid::random_bytes(SECRET_BYTES)));
+    let written = create_private_file(&staged).and_then(|mut file| file.write_all(bytes));
     let linked = written.and_then(|()| match fs::hard_link(&staged, target) {
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
         _ => Ok(()),
@@ -570,7 +644,7 @@ pub fn workspace_secret(workspace: &Path) -> io::Result<[u8; 32]> {
     make_dirs(&dir)?;
     let target = dir.join(SECRET);
     if !target.exists() {
-        publish_secret(&dir, &target)?;
+        publish_once(&target, &ulid::random_bytes(SECRET_BYTES))?;
     }
     <[u8; SECRET_BYTES]>::try_from(fs::read(&target)?).map_err(|bytes| {
         io::Error::new(

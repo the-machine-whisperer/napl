@@ -189,6 +189,20 @@ fn gap_schema() -> Value {
     })
 }
 
+fn aside_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["promptEventId", "disposition", "reason", "preview", "at"],
+        "properties": {
+            "promptEventId": {"type": "string"},
+            "disposition": {"enum": ["deferred"]},
+            "reason": {"type": ["string", "null"]},
+            "preview": {"type": "string"},
+            "at": {"type": "string"},
+        },
+    })
+}
+
 fn state_output_schema() -> Value {
     let state = json!({
         "type": "object",
@@ -218,11 +232,12 @@ fn state_output_schema() -> Value {
                 "properties": {"d0": nullable_count(), "d1": nullable_count(), "d2Open": nullable_count()},
             },
             "captureGaps": {"type": "array", "items": gap_schema()},
+            "setAside": {"type": "array", "items": aside_schema()},
             "proposalsRefused": {"type": "string"},
             "resourceLink": {"type": "string"},
             "omitted": {
                 "type": "object",
-                "properties": {"undispositioned": {"type": "integer"}, "captureGaps": {"type": "integer"}},
+                "properties": {"undispositioned": {"type": "integer"}, "captureGaps": {"type": "integer"}, "setAside": {"type": "integer"}},
             },
         },
     });
