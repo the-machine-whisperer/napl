@@ -71,15 +71,17 @@ const spellingsIn = (file: string): Spelling[] => {
     for (const segment of segmentsOf(raw)) {
       if (!segment.startsWith('napl ') && segment !== 'napl') continue
       const tokens = tokenize(segment)
-      const command = tokens[1]
-      if (command === undefined || command.startsWith('-')) continue
-      const rest = tokens.slice(2)
+      const named = tokens[1]
+      if (named === undefined || named.startsWith('-')) continue
+      const quotesOutput = named.endsWith(':')
+      const command = quotesOutput ? named.slice(0, -1) : named
+      const rest = quotesOutput ? [] : tokens.slice(2)
       found.push({
         file: rel,
         line: index + 1,
         command,
         flags: rest.filter((token) => token.startsWith('-') && token !== '-'),
-        bare: rest.length === 0,
+        bare: !quotesOutput && rest.length === 0,
       })
     }
   })
