@@ -708,7 +708,7 @@ fn napl_mcp_serves_line_delimited_json_rpc_on_stdio_and_exits_zero_at_end_of_inp
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}}),
         json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
         json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "napl_state", "arguments": {}}}),
-        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "napl_propose", "arguments": {"promptEventIds": [e1()], "disposition": "transient"}}}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "napl_propose", "arguments": {"promptEventIds": [e1()], "disposition": "transient", "reason": "a question"}}}),
     ];
     let mut stdin = child.stdin.take().unwrap();
     for message in &script {

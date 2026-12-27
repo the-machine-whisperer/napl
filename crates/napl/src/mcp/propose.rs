@@ -8,13 +8,16 @@ use super::drafts::{proposal_exists, write_proposal, Landing};
 use super::existing::{self, existing, Beside};
 use super::state::{discover, read_module, unknown_module};
 use super::tools::no_workspace;
-use super::unclaimed::{unclaimed, Drafted};
-use crate::amend::{amend, derive, AmendInput, Amendment, Refusal, WorktreeInput};
+use super::unclaimed::{reaches_unexplained, unclaimed, unexplained, Drafted};
+use crate::amend::{
+    amend, derive, restate, AmendInput, Amendment, Refusal, RestateInput, WorktreeInput,
+};
 use crate::canon::canonical_bytes;
 use crate::digest::inline;
 use crate::disk;
 use crate::event_store::links::{self, EventLookup, NO_HOOK_GAP};
 use crate::event_store::ulid;
+use crate::kinds::ModuleKind;
 use crate::landing::committed_prompt;
 use crate::proposals::{
     self, Standing, APPROVED, CONFLICT, LANDED, PROPOSED, REJECTED, SUPERSEDED,
@@ -23,9 +26,11 @@ use crate::review::judge;
 use crate::scrub::scrub;
 use crate::source::SourceModule;
 
+const AMENDED: &str = "amended";
+const NO_SPEC_CHANGE: &str = "no-spec-change";
 const DISPOSITIONS: [&str; 5] = [
-    "amended",
-    "no-spec-change",
+    AMENDED,
+    NO_SPEC_CHANGE,
     "transient",
     "deferred",
     "abandoned",
@@ -44,14 +49,8 @@ const PROPOSE_KEYS: [&str; 10] = [
     "supersedes",
 ];
 
-const AMENDMENT_ONLY: [&str; 6] = [
-    "module",
-    "ops",
-    "attribution",
-    "resolves",
-    "fromWorkingTree",
-    "supersedes",
-];
+const AMENDMENT_ONLY: [&str; 4] = ["ops", "resolves", "fromWorkingTree", "supersedes"];
+const RESTATEMENT: [&str; 2] = ["module", "attribution"];
 
 const NAMED_EVENTS: usize = 5;
 const PREVIEW_CHARS: usize = 40;
@@ -242,21 +241,16 @@ fn parse_request(arguments: &Value) -> Result<Request<'_>, Refusal> {
 
 fn propose(workspace: Option<&Path>, arguments: &Value) -> Result<Value, Refusal> {
     let request = parse_request(arguments)?;
-    if request.disposition != "amended" {
-        if let Some(extra) = AMENDMENT_ONLY
-            .iter()
-            .find(|key| request.map.contains_key(**key))
-        {
-            return Err(usage(
-                extra,
-                format!(
-                    "{extra} belongs to disposition amended; drop it or send disposition amended"
-                ),
-            ));
-        }
+    if request.disposition != AMENDED {
+        let restatement = restatement(&request)?;
         let workspace = workspace.ok_or_else(no_workspace)?;
         let link = link(workspace, &request.prompt_event_ids)?;
-        return record(workspace, &request, link);
+        let mut answer = match restatement {
+            Some((module, claims)) => restated_claims(workspace, &request, module, claims, link)?,
+            None => record(workspace, &request, link)?,
+        };
+        ask_about_the_rest(workspace, &request, &mut answer);
+        return Ok(answer);
     }
     let from_tree = match request.map.get("fromWorkingTree") {
         None => false,
@@ -280,6 +274,40 @@ fn propose(workspace: Option<&Path>, arguments: &Value) -> Result<Value, Refusal
     let workspace = workspace.ok_or_else(no_workspace)?;
     let link = link(workspace, &request.prompt_event_ids)?;
     draft(workspace, &request, module, ops, link)
+}
+
+fn restatement<'a>(request: &Request<'a>) -> Result<Option<(&'a str, &'a Value)>, Refusal> {
+    let given = |key: &&&str| request.map.contains_key(**key);
+    if let Some(extra) = AMENDMENT_ONLY.iter().find(given) {
+        return Err(usage(
+            extra,
+            format!("{extra} belongs to disposition amended; drop it or send disposition amended"),
+        ));
+    }
+    if request.disposition != NO_SPEC_CHANGE {
+        return match RESTATEMENT.iter().find(given) {
+            Some(extra) => Err(usage(
+                extra,
+                format!("{extra} goes with disposition amended or no-spec-change; drop it or send one of those"),
+            )),
+            None => Ok(None),
+        };
+    }
+    match (
+        optional_string(request.map, "module")?,
+        request.map.get("attribution"),
+    ) {
+        (Some(module), Some(claims)) => Ok(Some((module, claims))),
+        (None, None) => Ok(None),
+        (Some(_), None) => Err(usage(
+            "attribution",
+            "no-spec-change with a module says which of its sentences still hold for which lines; send attribution too, or drop module",
+        )),
+        (None, Some(_)) => Err(usage(
+            "module",
+            "attribution names sentences of one module; send module too",
+        )),
+    }
 }
 
 fn unresolvable(hint: impl Into<String>) -> Refusal {
@@ -352,8 +380,28 @@ fn dispose(
 }
 
 fn record(workspace: &Path, request: &Request, link: Link) -> Result<Value, Refusal> {
+    let reason = optional_string(request.map, "reason")?.unwrap_or_default();
+    if request.disposition != NO_SPEC_CHANGE && reason.trim().is_empty() {
+        return Err(usage(
+            "reason",
+            format!(
+                "disposition {} needs a reason, in a few words a person can check later",
+                request.disposition
+            ),
+        ));
+    }
     dispose(workspace, request, link, None)?;
     Ok(json!({"outcome": "recorded", "policy": policy(Some(workspace), false, "")}))
+}
+
+fn ask_about_the_rest(workspace: &Path, request: &Request, answer: &mut Value) {
+    let rest = unexplained(workspace, &request.prompt_event_ids);
+    if rest.contains_key("hint") && answer["policy"]["approveHint"] == APPROVE_HINT {
+        answer["policy"]["approveHint"] = json!(CLAIM_FIRST_HINT);
+    }
+    for (name, value) in rest {
+        answer[name] = value;
+    }
 }
 
 fn recorded_prompt(workspace: &Path, module: &str) -> Result<Option<String>, Refusal> {
@@ -525,14 +573,177 @@ fn restated(
     else {
         return Ok(None);
     };
-    dispose(workspace, request, link, Some(&settled))?;
-    let mut answer = verdict(workspace, &settled, &Ok(None));
+    answer_settled(workspace, request, &settled, link).map(Some)
+}
+
+fn answer_settled(
+    workspace: &Path,
+    request: &Request,
+    settled: &str,
+    link: Link,
+) -> Result<Value, Refusal> {
+    dispose(workspace, request, link, Some(settled))?;
+    let mut answer = verdict(workspace, settled, &Ok(None));
     if answer["outcome"] == "landed" {
-        if let Some(unclaimed) = proposals::landed_unclaimed(workspace, &settled) {
+        if let Some(unclaimed) = proposals::landed_unclaimed(workspace, settled) {
             answer["unclaimed"] = unclaimed;
         }
     }
-    Ok(Some(answer))
+    Ok(answer)
+}
+
+fn landed_claims(
+    workspace: &Path,
+    request: &Request,
+    source: &SourceModule,
+    amendment: &Amendment,
+) -> Option<String> {
+    let named: Vec<&str> = request
+        .prompt_event_ids
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let same = |draft: &Value| {
+        let mut refs = draft["promptRefs"].as_array().into_iter().flatten();
+        draft["module"] == source.module.as_str()
+            && draft["ops"] == json!([])
+            && draft["attribution"] == json!(amendment.attribution)
+            && !named.is_empty()
+            && refs.all(|one| one["id"].as_str().is_some_and(|id| named.contains(&id)))
+    };
+    proposals::local_drafts(workspace)
+        .iter()
+        .filter(|draft| same(draft))
+        .filter_map(|draft| draft["id"].as_str())
+        .find(|id| {
+            proposals::find(workspace, id)
+                .is_ok_and(|found| matches!(found.state, APPROVED | LANDED))
+        })
+        .filter(|_| !reaches_unexplained(workspace, source, &amendment.attribution))
+        .map(str::to_string)
+}
+
+fn restated_claims(
+    workspace: &Path,
+    request: &Request,
+    module: &str,
+    claims: &Value,
+    link: Link,
+) -> Result<Value, Refusal> {
+    let sources = discover(workspace)?;
+    let source = named_source(&sources, module)?;
+    if source.kind != ModuleKind::Anchored {
+        return Err(Refusal::new(
+            "op-not-applicable",
+            "module",
+            format!("{module} is not an anchored module, so its sentences claim no code this way; send no-spec-change without module and attribution"),
+        ));
+    }
+    let current = read_module(workspace, source)?;
+    if recorded_prompt(workspace, module)?.as_deref() != Some(current.as_str()) {
+        return Err(Refusal::new(
+            "op-not-applicable",
+            "module",
+            format!(
+                "{} is not the prompt napl recorded for it, so nobody approved what it says now; first send disposition amended with this module and fromWorkingTree: true",
+                source.path
+            ),
+        ));
+    }
+    let amendment = restate(&RestateInput {
+        workspace,
+        module_path: &source.path,
+        text: &current,
+        attribution: claims,
+    })?;
+    if let Some(settled) = landed_claims(workspace, request, source, &amendment) {
+        return answer_settled(workspace, request, &settled, link);
+    }
+    let why = ["rationale", "reason"]
+        .iter()
+        .find_map(|key| request.map.get(*key).and_then(Value::as_str));
+    let (id, landing, rules) = store_draft(
+        workspace,
+        request,
+        &Unstored {
+            source,
+            base: &current,
+            current: &current,
+            ops: &json!([]),
+            amendment: &amendment,
+            mark: None,
+            why,
+        },
+    )?;
+    dispose(workspace, request, link, Some(&id))?;
+    let mut answer = verdict(workspace, &id, &landing);
+    if !rules.is_empty() {
+        answer["redacted"] = json!(rules);
+    }
+    Ok(answer)
+}
+
+fn named_source<'a>(
+    sources: &'a [SourceModule],
+    module: &str,
+) -> Result<&'a SourceModule, Refusal> {
+    sources
+        .iter()
+        .find(|source| source.module == module)
+        .ok_or_else(|| unknown_module(sources, module, "module"))
+}
+
+struct Unstored<'a> {
+    source: &'a SourceModule,
+    base: &'a str,
+    current: &'a str,
+    ops: &'a Value,
+    amendment: &'a Amendment,
+    mark: Option<&'a str>,
+    why: Option<&'a str>,
+}
+
+fn store_draft(
+    workspace: &Path,
+    request: &Request,
+    draft: &Unstored,
+) -> Result<(String, Landing, Vec<String>), Refusal> {
+    let refs: Vec<Value> = request
+        .prompt_event_ids
+        .iter()
+        .map(|id| json!({"id": id}))
+        .collect();
+    let (rationale, rules) = match draft.why {
+        Some(text) => scrub(workspace, text)
+            .map(|(clean, rules)| (Value::String(clean), rules))
+            .map_err(|err| Refusal::new("io-error", "rationale", err.detail))?,
+        None => (Value::Null, Vec::new()),
+    };
+    let amendment = draft.amendment;
+    let mut proposal = json!({
+        "v": 1,
+        "base": amendment.base_hash,
+        "module": draft.source.module,
+        "modulePath": draft.source.path,
+        "ops": draft.ops,
+        "canonical": amendment.canonical,
+        "attribution": amendment.attribution,
+        "disposition": AMENDED,
+        "promptRefs": refs,
+        "rationale": rationale,
+        "resolves": request.map.get("resolves").cloned().unwrap_or(Value::Null),
+        "result": {"hash": amendment.result_hash, "text": amendment.result},
+    });
+    if let Some(mark) = draft.mark {
+        proposal[mark] = json!(true);
+    }
+    let id = format!(
+        "p-{}",
+        &content_hash(&String::from_utf8_lossy(&canonical_bytes(&proposal)))[..16]
+    );
+    proposal["id"] = Value::String(id.clone());
+    let landing = write_proposal(workspace, &id, &proposal, draft.base, draft.current)?;
+    Ok((id, landing, rules))
 }
 
 fn draft(
@@ -543,10 +754,7 @@ fn draft(
     link: Link,
 ) -> Result<Value, Refusal> {
     let sources = discover(workspace)?;
-    let source = sources
-        .iter()
-        .find(|source| source.module == module)
-        .ok_or_else(|| unknown_module(&sources, module, "module"))?;
+    let source = named_source(&sources, module)?;
     if let Some(resolves) = request.map.get("resolves").and_then(Value::as_str) {
         if !proposal_exists(workspace, resolves) {
             return Err(Refusal::new(
@@ -579,40 +787,19 @@ fn draft(
         amendment,
         mark,
     } = change;
-    let refs: Vec<Value> = request
-        .prompt_event_ids
-        .iter()
-        .map(|id| json!({"id": id}))
-        .collect();
-    let (rationale, rules) = match request.map.get("rationale").and_then(Value::as_str) {
-        Some(text) => scrub(workspace, text)
-            .map(|(clean, rules)| (Value::String(clean), rules))
-            .map_err(|err| Refusal::new("io-error", "rationale", err.detail))?,
-        None => (Value::Null, Vec::new()),
-    };
-    let mut proposal = json!({
-        "v": 1,
-        "base": amendment.base_hash,
-        "module": module,
-        "modulePath": source.path,
-        "ops": ops,
-        "canonical": amendment.canonical,
-        "attribution": amendment.attribution,
-        "disposition": "amended",
-        "promptRefs": refs,
-        "rationale": rationale,
-        "resolves": request.map.get("resolves").cloned().unwrap_or(Value::Null),
-        "result": {"hash": amendment.result_hash, "text": amendment.result},
-    });
-    if let Some(mark) = mark {
-        proposal[mark] = json!(true);
-    }
-    let id = format!(
-        "p-{}",
-        &content_hash(&String::from_utf8_lossy(&canonical_bytes(&proposal)))[..16]
-    );
-    proposal["id"] = Value::String(id.clone());
-    let landing = write_proposal(workspace, &id, &proposal, &base, &current)?;
+    let (id, landing, rules) = store_draft(
+        workspace,
+        request,
+        &Unstored {
+            source,
+            base: &base,
+            current: &current,
+            ops: &ops,
+            amendment: &amendment,
+            mark,
+            why: request.map.get("rationale").and_then(Value::as_str),
+        },
+    )?;
     dispose(workspace, request, link, Some(&id))?;
     let mut response = verdict(workspace, &id, &landing);
     if !rules.is_empty() {
@@ -644,9 +831,7 @@ fn draft(
             base: &base,
             result: &amendment.result,
             ops: &ops,
-            attribution: &amendment.attribution,
             prompt_ids: &request.prompt_event_ids,
-            proposal: &id,
             from_tree: asked.is_none(),
         };
         if let Some(Value::Object(members)) = unclaimed(&drafted) {
