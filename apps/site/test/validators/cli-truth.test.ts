@@ -57,6 +57,15 @@ const segmentsOf = (line: string): string[] =>
     .split(/\|\||&&|[|;]/)
     .map((segment) => segment.trim().replace(/^\$\s*/, ''))
 
+const spelledIn = (segment: string): Pick<Spelling, 'command' | 'flags' | 'bare'> | null => {
+  if (!segment.startsWith('napl ')) return null
+  const [, named, ...rest] = tokenize(segment)
+  if (named === undefined || named.startsWith('-')) return null
+  if (named.endsWith(':')) return {command: named.slice(0, -1), flags: [], bare: false}
+  const flags = rest.filter((token) => token.startsWith('-') && token !== '-')
+  return {command: named, flags, bare: rest.length === 0}
+}
+
 const spellingsIn = (file: string): Spelling[] => {
   const source = readFileSync(file, 'utf8')
   const rel = relative(contentDir, file)
@@ -69,18 +78,8 @@ const spellingsIn = (file: string): Spelling[] => {
     }
     if (!fenced) return
     for (const segment of segmentsOf(raw)) {
-      if (!segment.startsWith('napl ') && segment !== 'napl') continue
-      const tokens = tokenize(segment)
-      const command = tokens[1]
-      if (command === undefined || command.startsWith('-')) continue
-      const rest = tokens.slice(2)
-      found.push({
-        file: rel,
-        line: index + 1,
-        command,
-        flags: rest.filter((token) => token.startsWith('-') && token !== '-'),
-        bare: rest.length === 0,
-      })
+      const spelled = spelledIn(segment)
+      if (spelled !== null) found.push({file: rel, line: index + 1, ...spelled})
     }
   })
   return found

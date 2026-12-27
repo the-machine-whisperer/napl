@@ -17,17 +17,31 @@ pub const BLOCK_END: &str = "<!-- napl:instructions:end -->";
 pub const INSTRUCTIONS: &str = "\
 ## napl keeps this project's requirements
 
-The requirements of this workspace live in `.napl` prompt files. Two tools of the `napl` MCP server read and amend them: `napl_state` and `napl_propose`.
+The requirements of this workspace live in `.napl` prompt files. The `napl` MCP server reads and amends them. These rules apply to every request, questions, commits and one word follow-ups included.
 
-- Before you change behaviour, call `napl_state` (depth `full` when you will amend) and read the sentences of the modules you touch.
-- Before you end a turn, call `napl_propose` once, with the prompt event ids napl gave you for that turn and one disposition:
-  - `amended` when the request sets lasting behaviour. Send the `module`, the `ops` that state the change, a one line `rationale` and, for code you changed, `attribution` claims.
-  - `no-spec-change` for a question, a fix that restores stated behaviour, or a refactor.
-  - `transient`, `deferred` or `abandoned`, with a `reason`, for anything else.
-- A claim says which lines implement which sentence. Say you add the sentence \"A discount never takes the amount below zero.\" to `pricing.napl`, where it becomes line 15, and you change line 6 of `pricing/cart.py`. Send `\"attribution\": [{\"sentence\": {\"promptLines\": [15, 15]}, \"path\": \"pricing/cart.py\", \"lines\": [6, 6]}]`. `promptLines` are the lines of the sentence in the amended module file and `lines` are code lines; name a sentence that already exists by its id.
-- If the answer lists `unclaimed` lines, send the same call again with claims for the lines your sentences implement. It replaces the draft. Claims are optional: leave out a line that implements no sentence.
-- A refused call names a code, a place and a hint. Repair the call and send it again.
-- Never approve a proposal and never edit `.napl/` by hand. A person approves with `napl review`; say that the proposal is waiting.
+Before you change behaviour, call `napl_state` once and read the sentences of the modules you touch. Ask for `depth` `full` to get the sentence ids, and narrow it with `scope`.
+
+Before you end a turn, call `napl_propose` once, whatever the turn did, with `promptEventIds` and one `disposition`. Send the ids napl gave you for the turn. If it gave none, `napl_state` lists the open ones under `undispositioned`; send `[]` only where it lists none.
+
+- `amended` when the request sets or reverses lasting behaviour, however casually it is put. Send the `module`, the `ops` that state the change, a one line `rationale` and, for code you changed, `attribution` claims.
+- `no-spec-change` for a question, a commit, a refactor, or a fix that restores stated behaviour.
+- `transient`, `deferred` or `abandoned`, each with a `reason`, for anything else.
+
+When a request reverses or replaces a requirement, change or remove the old sentence (`modify-sentence`, `remove-sentence`); never only add a new one. If that makes a waiting proposal obsolete, name its id in `supersedes`, or run `napl proposal withdraw <id>`. `resolves` names the conflicting draft a new one replaces. If you edited a `.napl` file by hand, send `amended` with `module`, `fromWorkingTree` set to `true` and no `ops`.
+
+A claim says which lines implement which sentence. Say you add the sentence \"A discount never takes the amount below zero.\" to `pricing.napl`, where it becomes line 15, and change line 6 of `pricing/cart.py`. Send `\"attribution\": [{\"sentence\": {\"promptLines\": [15, 15]}, \"path\": \"pricing/cart.py\", \"lines\": [6, 6]}]`. Name a sentence that already exists by its id.
+
+Read the answer:
+
+- `unclaimed` lists changed lines your amendment claims nothing for. Send the call again with claims for the lines your sentences implement; it replaces the draft. Leave out a line that implements no sentence.
+- `unexplained` lists changed lines that another disposition left without an explanation. Do what `hint` says. If the product now behaves differently, send `amended`. If the sentences still hold, send `no-spec-change` again with `module` and the `attribution` the answer gave, keeping only the claims that are true. For a line no sentence claims, name the sentence it serves, or amend.
+- A refusal names a code, a place and a hint. Repair the call and send it again.
+
+Before you commit code whose proposal is still waiting, run `napl proposal share <id>`, then `git add .napl/store`, and commit both together. This puts the proposed sentences, the redacted reason, the claims and a short fingerprint of each claimed line into git history for good, never the code and never other lines. CI may stop recognising a claim when the claimed lines change or repeat, and CI's napl must be as new as the developers'.
+
+Never approve a proposal and never edit `.napl/` by hand. A person approves with `napl review`; say that the proposal is waiting.
+
+The other tools: `napl_context` reads requirement text by reference, `napl_check` reports drift, `napl_drift_bundle` and `napl_drift_verdict` judge whether code still matches its sentences, and `napl_note_decision` records a question you asked and its answer.
 ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

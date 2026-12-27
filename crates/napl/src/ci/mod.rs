@@ -22,6 +22,7 @@ pub use markdown::MARKER;
 
 const BASE: &str = "--base";
 const BASE_ABSENT: &str = "--base-absent";
+const BASE_COMMIT: &str = "--base-commit";
 const BASE_POLICY: &str = "--base-policy";
 const BASE_POLICY_ABSENT: &str = "--base-policy-absent";
 const HUNKS: &str = "--hunks";
@@ -33,6 +34,10 @@ const FLAGS: &[FlagSpec] = &[
         "the spec snapshot at the merge base, as `git show <sha>:.napl/store/HEAD` prints it",
     ),
     switch(BASE_ABSENT, "the merge base has no spec snapshot"),
+    value(
+        BASE_COMMIT,
+        "the merge base commit, so spec-sync tells a spec file it already held from a new one",
+    ),
     value(
         BASE_POLICY,
         "the base commit's policy file, or - for standard input",
@@ -49,7 +54,7 @@ const FLAGS: &[FlagSpec] = &[
     WORKSPACE_FLAG,
 ];
 
-const USAGE: &str = "napl ci intent-diff|spec-sync|drift|land [--base <hash>|--base-absent] [--base-policy <file|->|--base-policy-absent] [--hunks -] [--markdown] [--workspace <path>]";
+const USAGE: &str = "napl ci intent-diff|spec-sync|drift|land [--base <hash>|--base-absent] [--base-commit <sha>] [--base-policy <file|->|--base-policy-absent] [--hunks -] [--markdown] [--workspace <path>]";
 
 pub fn commands() -> &'static [CommandSpec] {
     &[CommandSpec {
@@ -78,6 +83,7 @@ fn refuse_flags(args: &[String], action: &str, allowed: &[&str]) -> Result<()> {
     match [
         BASE,
         BASE_ABSENT,
+        BASE_COMMIT,
         BASE_POLICY,
         BASE_POLICY_ABSENT,
         HUNKS,
@@ -105,6 +111,22 @@ fn since_input(args: &[String]) -> Result<Since> {
         (None, true) => Ok(Since::Absent),
         _ => Err(usage("give exactly one of --base <hash> and --base-absent")),
     }
+}
+
+fn base_commit_input(args: &[String]) -> Result<Option<String>> {
+    let Some(commit) = flag(args, BASE_COMMIT)? else {
+        return Ok(None);
+    };
+    if !matches!(commit.len(), 40 | 64)
+        || !commit
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(usage(
+            "--base-commit takes a commit id of 40 or 64 lowercase hex digits",
+        ));
+    }
+    Ok(Some(commit))
 }
 
 fn hunks_input(args: &[String]) -> Result<Option<String>> {
@@ -162,10 +184,11 @@ fn run_intent(cwd: &Path, workspace: &Path, args: &[String]) -> Result<CliResult
         Some(Err(refused)) => return Ok(refused),
         None => None,
     };
-    let body = intent::intent_diff(workspace, &since, diff.as_deref(), governing.as_ref())?;
+    let (body, unchanged) =
+        intent::intent_diff(workspace, &since, diff.as_deref(), governing.as_ref())?;
     Ok(if has_switch(args, MARKDOWN) {
         CliResult {
-            stdout: markdown::render(&body).into_bytes(),
+            stdout: markdown::render(&body, &unchanged).into_bytes(),
             exit_code: 0,
         }
     } else {
@@ -191,11 +214,20 @@ fn run_ci(cwd: &Path, args: &[String]) -> Result<CliResult> {
             refuse_flags(
                 args,
                 action,
-                &[BASE, BASE_ABSENT, BASE_POLICY, BASE_POLICY_ABSENT],
+                &[
+                    BASE,
+                    BASE_ABSENT,
+                    BASE_COMMIT,
+                    BASE_POLICY,
+                    BASE_POLICY_ABSENT,
+                ],
             )?;
             let since = since_input(args)?;
+            let commit = base_commit_input(args)?;
             match base_policy_input(cwd, args)? {
-                PolicyInput::Given(base) => spec_sync(&workspace, &base, Some(&since)),
+                PolicyInput::Given(base) => {
+                    spec_sync(&workspace, &base, Some(&since), commit.as_deref())
+                }
                 PolicyInput::None | PolicyInput::Both => Ok(policy_input_refusal()),
             }
         }

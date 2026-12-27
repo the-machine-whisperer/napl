@@ -10,4 +10,4 @@
 
 Project files load only in a trusted project, and Codex skips a new or changed hook until it is trusted with `/hooks`. Hooks declared in `requirements.toml` are trusted by policy. They call `/usr/local/bin/napl`; change the path if you install napl elsewhere.
 
-Also tell the agent when to record what a prompt meant. `napl init --agent codex` adds a block to `AGENTS.md`; copy that block if you set things up by hand.
+Also tell the agent when to record what a prompt meant, and to share a waiting proposal before it commits the code. `napl init --agent codex` adds a block to `AGENTS.md`; copy that block if you set things up by hand.

@@ -37,21 +37,25 @@ remove them now, delete that directory.
 `.napl/` in your repository is committed with your code, so it goes wherever your repository
 goes, and git history keeps it.
 
-| Data                                | Contents                                                                                        |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Prompts and their history           | Every landed version of every `.napl` file.                                                     |
-| Attribution                         | Which sentences claim which lines of which files.                                               |
-| Code, `generated` modules           | The generated files themselves.                                                                 |
-| Code, `anchored` modules            | No code. A file hash and a short fingerprint of each line.                                      |
-| Approved and shared proposals       | The sentences, and the agent's one line reason, which may repeat your wording.                  |
-| Decisions                           | **Your principal** (your git email by default), the outcome, where, when, and how long you took. |
-| Provenance                          | The harness, prompt ids, and keyed hashes of the prompt and session. Not the prompt text.       |
-| Drift verdicts                      | The verdict, the judge, and its written evidence.                                               |
-| Notes and answered questions        | What you or your agent wrote, after the filter below.                                           |
-| Policy                              | `.napl/policy.json` as you wrote it.                                                            |
-| Setup files                         | `requires.json`, `install.json`, `policy.json` and the harness files.                           |
+| Data                          | Contents                                                                                                                             |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Prompts and their history     | Every landed version of every `.napl` file.                                                                                          |
+| Attribution                   | Which sentences claim which lines of which files.                                                                                    |
+| Code, `generated` modules     | The generated files themselves.                                                                                                      |
+| Code, `anchored` modules      | No code. A file hash and a short fingerprint of each line.                                                                           |
+| Approved and shared proposals | The sentences, the agent's one line reason, which may repeat your wording, the claims, and a short fingerprint of each claimed line. |
+| Decisions                     | **Your principal** (your git email by default), the outcome, where, when, and how long you took.                                     |
+| Provenance                    | The harness, prompt ids, and keyed hashes of the prompt and session. Not the prompt text.                                            |
+| Drift verdicts                | The verdict, the judge, and its written evidence.                                                                                    |
+| Notes and answered questions  | What you or your agent wrote, after the filter below.                                                                                |
+| Policy                        | `.napl/policy.json` as you wrote it.                                                                                                 |
+| Setup files                   | `requires.json`, `install.json`, `policy.json` and the harness files.                                                                |
 
-`napl proposal share` puts an unapproved draft into git too. Nothing else does.
+`napl proposal share` puts an unapproved draft into git too. Nothing else does. It puts there,
+for good, the sentences, the redacted reason, the claims and a short fingerprint of each
+claimed line, never the code and never other lines. The pull request check may stop
+recognising a claim when the claimed lines change or repeat, and CI's napl must be as new as
+the developers'. See [sharing a waiting proposal](/docs/approving#sharing-a-waiting-proposal).
 
 Before napl stores free text an agent or you write (a reason, a note, a verdict's evidence)
 it replaces what looks like a secret or personal data with a marker. Add your own words in
@@ -82,7 +86,8 @@ sends the branch you have checked out:
   provenance, decisions (with the principal), standing verdicts, answered questions and the
   policy.
 - **Recorded as a hash only, not sent:** code, the signatures and constants napl reads from
-  it, line fingerprints, drift evidence and receipts.
+  it, line fingerprints (those of a proposal's claimed lines included), drift evidence and
+  receipts.
 - **Never sent:** prompt events, unapproved drafts, rejected proposals, the workspace key.
 
 A secret filter reads everything before it leaves. A hit stops the push and nothing is sent.

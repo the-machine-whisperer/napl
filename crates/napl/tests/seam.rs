@@ -423,31 +423,95 @@ fn a_malformed_claim_still_returns_the_proposal_to_proposed_and_names_it() {
     assert!(!ws.join(".napl/store/proposals").join(&id).exists());
 }
 
-#[test]
-fn a_shared_claim_approved_elsewhere_is_kept_only_on_the_bytes_it_was_read_from() {
-    let (scratch, ws) = anchored("claims-shared");
-    let id = proposed_claims(&ws);
-    napl(&ws, &["proposal", "share", &id]);
-    let same = scratch.root.join("same");
-    let moved = scratch.root.join("moved");
-    copy_tree(&ws, &same);
-    copy_tree(&ws, &moved);
-    write(
-        &moved.join("app/refunds.py"),
-        &format!("{SHIFT}{REFUNDS_PY}"),
-    );
+fn elsewhere(ws: &Path, scratch: &Path, name: &str) -> PathBuf {
+    let copy = scratch.join(name);
+    copy_tree(ws, &copy);
+    copy
+}
 
-    let unfingerprinted = approve(&moved);
+struct Teammates {
+    _scratch: Scratch,
+    id: String,
+    same: PathBuf,
+    moved: PathBuf,
+    rewritten: PathBuf,
+}
+
+fn shared_to_teammates(label: &str, fingerprinted: bool) -> Teammates {
+    let (scratch, ws) = anchored(label);
+    let id = proposed_claims(&ws);
+    if !fingerprinted {
+        let draft = local_area(&ws).join(format!("proposals/{id}.json"));
+        let mut held: Value = serde_json::from_str(&read(&draft)).unwrap();
+        assert!(held.as_object_mut().unwrap().remove("claimSalts").is_some());
+        write(&draft, &held.to_string());
+    }
+    napl(&ws, &["proposal", "share", &id]);
+    let same = elsewhere(&ws, &scratch.root, "same");
+    let moved = elsewhere(&ws, &scratch.root, "moved");
+    let rewritten = elsewhere(&ws, &scratch.root, "rewritten");
+    let shifted = format!("{SHIFT}{REFUNDS_PY}");
+    write(&moved.join("app/refunds.py"), &shifted);
+    write(
+        &rewritten.join("app/refunds.py"),
+        &shifted.replace("refunded {order.id}", "paid back {order.id}"),
+    );
+    Teammates {
+        _scratch: scratch,
+        id,
+        same,
+        moved,
+        rewritten,
+    }
+}
+
+fn stays_landed(ws: &Path, id: &str) {
+    let shown = napl(ws, &["proposal", "show", id]);
+    assert_eq!(shown["state"], "landed", "{shown}");
+}
+
+fn landed_whole(ws: &Path, id: &str) -> Vec<(Value, String)> {
+    let landed = approve(ws);
+    assert!(landed["landed"].is_string(), "{landed}");
+    assert!(landed.get("unclaimed").is_none(), "{landed}");
+    stays_landed(ws, id);
+    blamed(ws)
+}
+
+#[test]
+fn a_shared_claim_approved_elsewhere_lands_the_stretches_it_places_and_lists_the_rest() {
+    let teammates = shared_to_teammates("claims-shared", true);
+
+    let claims = landed_whole(&teammates.moved, &teammates.id);
+    for claim in shifted_claims() {
+        assert!(claims.contains(&claim), "{claim:?} in {claims:?}");
+    }
+    assert_eq!(landed_whole(&teammates.same, &teammates.id).len(), 2);
+
+    let partly = approve(&teammates.rewritten);
+    assert!(partly["landed"].is_string(), "{partly}");
+    assert_eq!(dropped_lines(&partly), [json!([14, 14])]);
+    stays_landed(&teammates.rewritten, &teammates.id);
+    let claims = blamed(&teammates.rewritten);
+    assert!(
+        claims.contains(&(json!([16, 16]), RECEIPTS.to_string())),
+        "{claims:?}"
+    );
+    assert_eq!(claims.len(), 2, "{claims:?}");
+}
+
+#[test]
+fn a_shared_claim_with_no_record_is_kept_only_on_the_bytes_it_was_read_from() {
+    let teammates = shared_to_teammates("claims-shared-unrecorded", false);
+
+    let unfingerprinted = approve(&teammates.moved);
     assert!(unfingerprinted["landed"].is_string(), "{unfingerprinted}");
     assert_eq!(
         dropped_lines(&unfingerprinted),
         [json!([13, 14]), json!([9, 9])]
     );
-    assert_eq!(blamed(&moved), []);
-    let landed = approve(&same);
-    assert!(landed["landed"].is_string(), "{landed}");
-    assert!(landed.get("unclaimed").is_none(), "{landed}");
-    assert_eq!(blamed(&same).len(), 2);
+    assert_eq!(blamed(&teammates.moved), []);
+    assert_eq!(landed_whole(&teammates.same, &teammates.id).len(), 2);
 }
 
 fn dropped_lines(decided: &Value) -> Vec<Value> {

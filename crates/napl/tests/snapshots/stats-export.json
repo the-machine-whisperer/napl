@@ -72,6 +72,9 @@
       "snapshot-too-large": 0,
       "snapshot-failed": 0,
       "gate-bypassed": 0,
+      "draft-expired": 0,
+      "prompt-expired": 0,
+      "checkout-gone": 0,
       "other": 0
     }
   },

@@ -11,13 +11,19 @@ the workspace's requirements: its modules and their sections, what is
 still waiting for an answer, and how a change gets recorded. With each
 prompt it adds one note naming the prompt's id and the spec sections that
 look related.
+
+The summary also says what you set aside and why, what another checkout of
+the same repository holds, what is about to be removed for its age, and
+what napl recently failed to capture.
 :::
 # digest: the text the hooks inject
 
 This module owns `src/digest.rs`. It builds the two texts `napl hook`
 injects: the state digest and the note attached to a prompt. Both are
-deterministic for the same workspace and event store, use no model, read
-no clock and write nothing.
+deterministic for the same workspace and event store, use no model and write
+nothing. The note reads no clock. The state digest asks the event store's
+clock for the time only to age local records, so it is deterministic for the
+same day.
 
 Use the public API of the napl module: the prompt reader `parse_source`,
 the amendment outline, the event store's prompt events, and the proposals,
@@ -36,19 +42,47 @@ instructions.
 
 At most 8,000 characters. In order: a preface; then, between the data
 tags, the count of undispositioned prompt events in the recent log with
-the newest ten, the count of open proposals with the first ten, the drift
-counts (`d0` and `d1`, or `unavailable`), when any drift verdict awaits a
+the newest ten, the count of open proposals with the first ten, what waits
+and what went, the drift counts (`d0` and `d1`, or `unavailable`), when any
+drift verdict awaits a
 person's direction their count and the first ten as `sentence: verdict` (or
 a line saying they are unavailable), the module count, one line per
 module with its path and section anchors, and one line per prompt that
 does not parse; then how a prompt is recorded with `napl_propose`, or, for
 a subagent, that the prompt events belong to the main session and a
-subagent records only an event it was given. When
+subagent records only an event it was given. The first says that the
+sentences are read with `napl_state` before behaviour changes, that
+questions and commits are recorded too, that `transient`, `deferred` and
+`abandoned` take a reason, that an amendment changes or removes what it
+replaces, that unexplained lines are settled as the answer's hint says, and
+that sharing a waiting proposal before its code is committed puts its
+sentences, redacted reason, claims and a short fingerprint of each claimed
+line into git history. The second says to read
+before changing behaviour and to report a change and a waiting proposal to
+the launching agent. When
 the data does not fit, lines are dropped from the end and the last line
 says how many and points at `napl_state`. Open proposals are those of the
 proposals module whose state is `proposed`, `approved-unrealized` or
 `conflict`; when the policy file cannot be judged the line reads
 `open proposals: unavailable`.
+
+## What waits and what went
+
+Each part appears only when it has something to say, from one scan of the
+whole event store.
+
+- The prompt events set aside (latest disposition `deferred`): their count
+  and the newest ten as id, preview and reason.
+- The other checkouts of the repository holding work, each with its path,
+  waiting drafts and open prompts, at most ten.
+- What goes within 14 days: every unshared open draft, by the time its
+  files were last written, and every prompt event with no disposition or set
+  aside, by the time it arrived, each 90 days later, with the date it goes
+  after, soonest first, at most ten and their count.
+- The capture gaps of the last 7 days: their count and their reasons, and
+  each `checkout-gone` gap's detail, newest first, at most ten.
+
+A scan that fails says the parts are unavailable.
 
 ## The note on a prompt
 
@@ -73,11 +107,15 @@ path segment and `**` spans segments.
 
 ## Reading the workspace
 
-The module list is read by walking the workspace, skipping hidden
-directories, symbolic links, `node_modules`, `target` and nested
+The state digest reads the module list by walking the workspace, skipping
+hidden directories, symbolic links, `node_modules`, `target` and nested
 workspaces, and stopping after 20,000 entries, so the hook stays fast on a
-large tree. A prompt that does not parse is listed and skipped; it never
-stops the digest.
+large tree. The note on a prompt takes the list from the walk the hook's
+snapshot already made, leaving out hidden entries, and walks only when there
+was no such list, so a prompt reads each directory once. That list leaves
+out a prompt inside a directory the snapshot does not read: one a
+`.gitignore` covers, `tmp` or `__pycache__`. A prompt that does not parse is
+listed and skipped; it never stops the digest.
 
 ::: test
 name: data cannot close its own delimiter

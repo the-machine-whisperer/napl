@@ -310,6 +310,18 @@ fn byte_drift_alone_informs_an_open_covered_file_and_clears_when_healed() {
     let landed = std::fs::read_to_string(ws.join("app/refunds.py")).unwrap();
     let shortened = landed.replace("LIMIT = 50\n", "");
     write(&ws.join("app/refunds.py"), &shortened);
+    let removed = drive(vec![open(&ws, "app/refunds.py")]);
+    let marks = diagnostics(&removed, &ws, "app/refunds.py");
+    assert_eq!(marks.len(), 1, "{marks:?}");
+    assert_eq!(marks[0]["code"], "uncovered-change");
+    let said = marks[0]["message"].as_str().unwrap();
+    assert!(said.contains("lines removed here: 1"), "{said}");
+
+    let extended = format!("{landed}\nAUDIT = True\n");
+    write(&ws.join("app/refunds.py"), &extended);
+    napl(&ws, &["add", "--module", "refunds"]);
+    napl(&ws, &["commit"]);
+    write(&ws.join("app/refunds.py"), &landed);
 
     let change = |text: &str| json!({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {"textDocument": {"uri": uri(&ws, "app/refunds.py")}, "contentChanges": [{"text": text}]}});
     let healed = drive(vec![open(&ws, "app/refunds.py")]);
@@ -321,9 +333,10 @@ fn byte_drift_alone_informs_an_open_covered_file_and_clears_when_healed() {
         "{marks:?}"
     );
 
-    write(&ws.join("app/refunds.py"), &landed);
-    let after = drive(vec![change(&landed)]);
-    assert!(diagnostics(&after, &ws, "app/refunds.py").is_empty());
+    write(&ws.join("app/refunds.py"), &extended);
+    let after = drive(vec![change(&extended)]);
+    let marks = diagnostics(&after, &ws, "app/refunds.py");
+    assert!(marks.iter().all(|d| d["code"] != "byte"), "{marks:?}");
 }
 
 #[test]

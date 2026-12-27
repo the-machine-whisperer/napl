@@ -40,6 +40,34 @@ Then ask napl whether it is wired up:
 napl doctor
 ```
 
+## What the agent is told
+
+The instructions file is the same for every harness. It tells the agent, for every request,
+questions and commits included:
+
+- Before it changes behaviour, to call `napl_state` once and read the sentences it touches.
+- Before it ends a turn, to call `napl_propose` once with a disposition: `amended` for
+  lasting behaviour, `no-spec-change` for a question, a commit, a refactor or a fix that
+  restores what the sentences say, and `transient`, `deferred` or `abandoned`, each with a
+  reason, for anything else.
+- To change or remove the sentence a request replaces, never only add a new one.
+- To settle the lines an answer lists as `unexplained`: amend the requirement, or say which
+  sentence still describes them. That second answer is a proposal too, with claims and no
+  change of text, and it waits for you like any other.
+- Before it commits code whose proposal is still waiting, to run
+  `napl proposal share <id>` and `git add .napl/store`.
+- Never to approve, and never to edit `.napl/` by hand.
+
+Sharing puts the proposed sentences, the redacted reason, the claims and a short fingerprint
+of each claimed line into git history, for good: never the code and never other lines. It
+never puts your prompt there, and sharing sends nothing to a server. The pull request check
+may stop recognising a claim when the claimed lines change or repeat, and CI's napl must be as
+new as the developers'. See
+[sharing a waiting proposal](/docs/approving#sharing-a-waiting-proposal).
+
+Running `napl init --agent <name>` again updates an instructions file you have not edited.
+It does not update the block in `AGENTS.md` for Codex: remove the setup and add it again.
+
 ## How much each one can do
 
 Only the Claude Code setup has been run against a live client. The Codex, Cursor and Copilot
@@ -58,8 +86,8 @@ against the real thing. Treat them as untried.
 ### Claude Code
 
 - It cannot approve a proposal. Approval is `napl review` in your own terminal.
-- A file changed by a shell command is not attached to the prompt. Only the edit tools
-  report paths, so `napl` cannot point out unclaimed lines in such a file.
+- A file changed by a shell command counts like one an edit tool changed: napl compares the
+  working tree with how it was when the prompt arrived.
 - A project that registers an `Elicitation` or `ElicitationResult` hook cannot use
   `napl review` at all until the hook is removed.
 
@@ -78,7 +106,7 @@ recorded twice. The project still needs a workspace (`napl init`).
 - Project hooks run only in a trusted project, and Codex skips a new or changed hook until
   you trust it again with `/hooks`. napl cannot read that state. If prompts stop being
   recorded after an update, this is the first thing to check.
-- It cannot approve a proposal, and shell edits are not attached to the prompt, as above.
+- It cannot approve a proposal.
 - `plugins/codex/` holds the same settings for administrators who distribute them with a
   managed `requirements.toml`. Those hooks call `/usr/local/bin/napl`.
 

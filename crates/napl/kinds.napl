@@ -128,9 +128,28 @@ over explains nothing, also where the change lies inside its range. A mark moves
 with its line through later landings. It goes when a landing supplies a claim
 over the line, when the line is deleted, and when the line is restored to the
 recorded text, which is the text the last landing that left it unmarked saw.
-That text is read off the line maps of the module's earlier landings; where one
-is missing the mark stays. A line restored to a text that was itself marked, and
-the undoing of a change a claim explained, are changes. A first landing adopts
+A line restored to a text that was itself marked, and the undoing of a change a
+claim explained, are changes.
+
+Removed lines are a change like any other. Where the recorded text holds a run
+of lines and the file holds nothing in its place, the mark is `{"lines": [n, n],
+"deleted": k}`: `n` is the line before the gap, or 1 when the gap opens the file
+or the file is empty, and `k` counts the lines gone; gaps that share an `n` are
+one mark. Which lines were removed does not matter, so a blank line or a comment
+counts. A run replaced by other lines is marked on those lines and carries no
+`deleted`. The mark moves with the place and grows when more lines go there. It
+goes when a landing supplies a claim that holds line `n` or `n + 1`, or the
+whole file, and when the text is back. Removing lines that were themselves
+marked as unexplained is no change.
+
+The recorded text is read off the line maps of the module's earlier landings,
+found from the state itself: the anchored transitions the store holds that lead
+to it, and for a state a merge made those that first recorded the same bytes.
+`observe` answers from its arguments alone and never asks the store which head
+the disk names, so a reader judging git's index or another branch is told about
+that state. Where a line map is missing, the landings that lead to the state
+disagree about the text, or the text does not hold the lines a mark says are gone,
+as after a rename, the marks stay. A first landing adopts
 the code it finds and marks nothing, and so does a file that enters only because
 the landing widened `covers`; a new file the module's landed globs already
 matched is a change, marked whole.
@@ -154,6 +173,13 @@ that holds the text, such as an approved proposal: it writes the prompt file and
 moves the store in one guarded transaction, the file write being the marker's one
 install step, so a crash between the two rolls forward.
 
+`land_adding(workspace, module, prompt_text, claims)` is `land` for claims that
+join the ones a sentence has. Every recorded claim that still stands is kept as
+it stands, also one of a sentence `claims` names, so the live claims after are
+those before plus `claims`. Only `claims` explain a change: a line inside an
+older claim that they do not cover stays unexplained while that claim stays
+whole.
+
 A module that holds generated output cannot become anchored or spec until
 `napl remove` ends that tenancy. An anchored module becoming a spec, or the
 reverse, replaces its state in the same transaction. `napl remove` of an anchored
@@ -169,7 +195,9 @@ still mean that file, and a claim whose sentence did not survive is dropped.
 Each covered file and each satisfied section takes the one side that changed
 it, its marks included. Where both sides recorded the same bytes of a file and
 different marks, a line both marked stays marked, and a line one side marked
-stays marked unless a surviving claim of the other side covers it. Where that cannot be done, one file changed by both or a claim made against
+stays marked unless a surviving claim of the other side covers it. A mark of
+removed lines joins the same way, by its line, with the larger count. Where that
+cannot be done, one file changed by both or a claim made against
 another version of its file, no state is made and the reason is returned.
 
 ## Reading
@@ -182,7 +210,8 @@ another version of its file, no state is made and the reason is returned.
 - `napl blame <path>` on a covered file answers with the sentences that claim its
   lines as they stand now: `claims`, and `lines` with the sentences of each.
   `unexplained` lists the changed lines no claim was landed for as `{lines}`,
-  `"file"` for a file no landing recorded, and is absent when there are none.
+  `"file"` for a file no landing recorded, with `deleted` where lines are gone
+  after that line, and is absent when there are none.
 - `napl prompt` materializes a committed ref to covered lines from the working
   tree while the file is still the one the landing saw, and refuses it once the
   file has changed, because the store holds no older bytes to serve.
@@ -204,8 +233,12 @@ inside the workspace, and never writes over a prompt.
 - A claim follows its lines, not their meaning. An edit inside a claimed range
   keeps the claim, and its lines read as unexplained until a landing supplies a
   claim over them.
-- Deleted code leaves no line to mark, so a deletion shows as `byte` drift until
-  the next landing and not after it.
+- A covered file that is gone as a whole has no line left to mark and no claim can
+  name it, so it shows as `byte` drift until the next landing and not after it.
+- A mark of removed lines above the first line and one after it both say line 1,
+  so a claim on line 2 settles both.
+- Lines are told apart by their text alone. Where equal lines repeat, a mark left
+  by a claim over part of its run may later read on an equal line beside it.
 - The marks of a file renamed with no claim to follow it are not carried: the new
   path is marked whole, or adopted when the landing widened `covers` to reach it.
 - `napl merge` joins two landings of one anchored module claim by claim, but
@@ -261,6 +294,24 @@ expect: { marked: ["app/audit.py"] }
 name: a store merge joins the marks of both branches
 given: { ours_marks: "app/refunds.py", theirs_marks: "app/mail.py", also: same_bytes_claimed_on_one_side }
 expect: { marked: ["app/mail.py", "app/refunds.py"], claimed_lines: unmarked, fsck: healthy }
+:::
+
+::: test
+name: removed lines stay marked until the text is back or a supplied claim reaches the place
+given: { edit: lines_removed_inside_a_claimed_range, land: { sentence: unrelated }, then: [insert_above, restore, remove_again, claim_the_line_after] }
+expect: { mark: { lines: line_before_the_gap, deleted: 2 }, after_restore: none, after_claim: none, fsck: healthy }
+:::
+
+::: test
+name: an observation depends on the given state and not on the head on disk
+given: { state: marked, disk_head: [that_state, an_earlier_one] }
+expect: { observed: same }
+:::
+
+::: test
+name: claims added to a sentence leave its older claims whole and their changes marked
+given: { older_claim_spans: [changed_line, removed_lines], land_adding: another_line }
+expect: { live_claims: before_plus_added, still_marked: [changed_line, removed_lines] }
 :::
 
 ::: test

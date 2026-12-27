@@ -650,7 +650,7 @@ fn two_stacked_proposals_are_approved_together_and_one_commit_lands_both_with_pr
     let (_dir, root) = baseline("sas-stacked");
     let (first, second) = (propose(&root, RULES[0]), propose(&root, RULES[1]));
     let count = transitions(&root);
-    let reviewed = at_a_terminal(&root, "y\ny\n");
+    let reviewed = at_a_terminal(&root, "a all\n");
     assert_eq!(
         reviewed["decisions"].as_array().unwrap().len(),
         2,
@@ -929,7 +929,7 @@ fn three_stacked_the_third_rewriting_the_first_line(label: &str, third: [u32; 2]
     write(&root.join(CART), &cart(rounded, capped));
     propose_claiming(&root, "discounts", CAPPED, 15, third);
 
-    let reviewed = at_a_terminal(&root, "y\ny\ny\n");
+    let reviewed = at_a_terminal(&root, "a all\n");
     let decisions = reviewed["decisions"].as_array().unwrap();
     assert_eq!(decisions.len(), 3, "{reviewed}");
     for decided in decisions {

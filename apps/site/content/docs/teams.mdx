@@ -6,8 +6,9 @@ description: The policy file, git hooks, the CI checks, and merging two branches
 Start with the plain fact: **the default policy enforces nothing for a team.**
 
 - Each author may approve their own proposals.
-- A person can edit a `.napl` file and `napl add` and `napl commit` it with no proposal and
-  no approval.
+- A hand edit of a `.napl` file is refused at commit until napl records it. But a person can
+  record it with `napl add` and `napl commit` without any approval, and then only the pull
+  request check catches it.
 - Git hooks are optional and installed per clone.
 - Nothing runs in CI until you add it.
 - The name on a decision is whatever the machine claims.
@@ -52,7 +53,7 @@ Write only the fields you change. To require two named people:
 | `review.approvers`    | `author` (any local principal), `principal:<id>`, or `role:<role>`, which matches nobody on your machine. |
 | `commitGate`          | `undispositioned` makes the git pre-commit hook refuse while a prompt is unrecorded, or `off`. `off` does not switch off [`spec-unexplained`](#spec-unexplained). |
 | `drift.ci`            | `warn` or `block`.                                                                                       |
-| `ci.pendingProposals` | `warn` or `fail`, for proposals in the branch still `proposed` or `approvedUnrealized`.                  |
+| `ci.pendingProposals` | `warn` or `fail`, for proposals in the branch still `proposed` or `approvedUnrealized`. A proposal of claims alone always warns. |
 | `excerpts`            | `none` keeps the reason for a change out of the committed proposal.                                      |
 
 `review.viaPr` and `rawSync` are accepted and change nothing on your machine. An unknown
@@ -72,6 +73,7 @@ napl init --git-hooks
 `pre-commit` refuses a commit when:
 
 - the policy file changed and the decision for it is not recorded,
+- napl's local event store cannot be written (with `commitGate` at `undispositioned`),
 - a prompt event has no disposition (with `commitGate` at `undispositioned`),
 - a staged `.napl` file holds text napl never recorded
   ([`spec-unexplained`](#spec-unexplained), whatever `commitGate` says),
@@ -88,6 +90,27 @@ exits 1. Add the lines, install the manager's hooks (husky's install sets `core.
 `lefthook install`; `pre-commit install --hook-type pre-commit --hook-type post-commit`), and run
 the command again: it reports `unchanged` and exits 0.
 Take the hooks out with `napl init --git-hooks --remove`.
+
+### Warnings about staged code
+
+A commit that passes can still warn. Warnings never change the exit code. Each is in the
+JSON and is one line on standard error:
+
+```text
+napl precommit: code-unexplained: app/pricing.py lines 3 to 6 changed and no claim explains the change (module pricing); have the agent call napl_propose
+napl precommit: code-outside-covers: tools/x.py is code no module covers; add it to the covers of a module
+```
+
+| Warning               | It means                                                                                  |
+| --------------------- | ----------------------------------------------------------------------------------------- |
+| `code-unexplained`    | A staged, covered file holds changed lines that no sentence and no open proposal explains. |
+| `code-outside-covers` | A staged code file is under no module's `covers`.                                          |
+| `proposals-unshared`  | A proposal claims staged lines and is not in the commit, so the pull request cannot see it. [Share it](/docs/approving#sharing-a-waiting-proposal). |
+| `code-unchecked`      | The comparison could not be made. The reason says why.                                     |
+| `spec-new`            | A staged `.napl` module napl has no record of.                                             |
+
+Standard error shows at most ten lines of each warning, then how many more there are. The
+JSON holds all of them.
 
 ### spec-unexplained
 
@@ -110,8 +133,8 @@ hosted service:
 
 | Check               | What it does                                                                                               |
 | ------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `napl intent diff`  | One pull request comment with the requirement changes.                                                     |
-| `napl spec sync`    | Fails when a sentence was added or removed without a proposal the base branch's policy finds approved, or on [`spec-unexplained`](#spec-unexplained). |
+| `napl intent diff`  | One pull request comment: the requirement changes, the code no sentence explains, code said to change no requirement, code a waiting proposal claims, and code outside every `covers`. |
+| `napl spec sync`    | Fails or warns as listed [below](#what-blocks-a-merge-and-what-only-warns).                                 |
 | `napl drift`        | Warns.                                                                                                     |
 | `update-branch`     | Repairs open pull requests whose spec head conflicts after the base branch moved.                          |
 | `land`              | Verifies the merged store on the base branch.                                                              |
@@ -139,7 +162,9 @@ Start from `action/example-workflow.yml`, which has all five jobs, and then:
    push made with the default `GITHUB_TOKEN` starts no workflow, so required checks would
    never run on the repair commit. Without the secret the job comments the local steps
    instead. Rotate it as you would any write credential.
-2. Make `napl spec sync` a required check, if approvals must block merging.
+2. Make `napl spec sync` a required check. Nothing blocks a merge until you do, and only a
+   person can set it, in the branch rules of your forge. `napl doctor` notes a repository
+   with a forge remote and no workflow that runs the check.
 3. Protect `.github/` with a `CODEOWNERS` rule. A pull request can change the workflow it
    runs under.
 4. Turn off rebase merging in the repository settings. Merge commits and squash merges keep
@@ -165,8 +190,39 @@ A hand-edited requirement shows up like this:
 }]}
 ```
 
-Removing a whole module records no decision, so it only warns. A repository whose base
-branch has no store yet is warned, not blocked.
+### What blocks a merge and what only warns
+
+`napl spec sync` fails on:
+
+- a sentence added or removed with no proposal the base branch's policy finds approved
+  (`transition-undecided`);
+- a shared proposal that changes sentences and still waits (`pending-proposals`, at the level
+  `ci.pendingProposals` sets, `fail` by default);
+- a `.napl` file whose text differs from what napl records, with no shared proposal holding
+  it ([`spec-unexplained`](#spec-unexplained));
+- a new hand-written `.napl` file (`spec-new`), until it is approved;
+- a changed policy file without its decision, or a store that fails `napl fsck`.
+
+It only warns on:
+
+- a shared proposal that says code still does what the spec says
+  (`pending-proposals` with `state: claims-only`);
+- an approved proposal still waiting for its code, by default;
+- a new `.napl` file in the pull request that first adopts napl, because the base has no
+  store. A file merged unrecorded by an earlier pull request keeps warning, in every later
+  one, until it is recorded. If its text changes before that, it fails like a new file.
+  The action passes the base commit this needs. A workflow of your own that calls
+  `napl ci spec-sync` has to add `--base-commit <sha>`, or the file fails. A run that has no
+  base to compare says so;
+- a module removed with `napl remove`, which records no decision.
+
+Code that no sentence explains, and code outside every `covers`, appear in the intent diff
+comment. They do not fail `napl spec sync`. `napl drift` warns, unless the base policy sets
+`drift.ci` to `block`.
+
+A private draft never reaches CI. That is why the agent is told to
+[share a waiting proposal](/docs/approving#sharing-a-waiting-proposal) before it commits the
+code, and why the commit warns when it has not.
 
 ## Merging
 

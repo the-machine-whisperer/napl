@@ -189,6 +189,20 @@ fn gap_schema() -> Value {
     })
 }
 
+fn aside_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["promptEventId", "disposition", "reason", "preview", "at"],
+        "properties": {
+            "promptEventId": {"type": "string"},
+            "disposition": {"enum": ["deferred"]},
+            "reason": {"type": ["string", "null"]},
+            "preview": {"type": "string"},
+            "at": {"type": "string"},
+        },
+    })
+}
+
 fn state_output_schema() -> Value {
     let state = json!({
         "type": "object",
@@ -218,11 +232,12 @@ fn state_output_schema() -> Value {
                 "properties": {"d0": nullable_count(), "d1": nullable_count(), "d2Open": nullable_count()},
             },
             "captureGaps": {"type": "array", "items": gap_schema()},
+            "setAside": {"type": "array", "items": aside_schema()},
             "proposalsRefused": {"type": "string"},
             "resourceLink": {"type": "string"},
             "omitted": {
                 "type": "object",
-                "properties": {"undispositioned": {"type": "integer"}, "captureGaps": {"type": "integer"}},
+                "properties": {"undispositioned": {"type": "integer"}, "captureGaps": {"type": "integer"}, "setAside": {"type": "integer"}},
             },
         },
     });
@@ -289,7 +304,10 @@ fn propose_input_schema() -> Value {
         "properties": {
             "promptEventIds": {"type": "array", "items": {"type": "string"}},
             "disposition": {"enum": ["amended", "no-spec-change", "transient", "deferred", "abandoned"]},
-            "reason": {"type": "string"},
+            "reason": {
+                "type": "string",
+                "description": "why, in a few words; required for transient, deferred and abandoned",
+            },
             "module": {"type": "string"},
             "ops": ops_schema(),
             "fromWorkingTree": {
@@ -298,6 +316,7 @@ fn propose_input_schema() -> Value {
             },
             "attribution": {
                 "type": "array",
+                "description": "which sentence describes which lines; with amended for the lines the change is about, with no-spec-change and module for changed lines an existing sentence still describes",
                 "items": {"type": "object", "required": ["sentence", "path", "lines"]},
             },
             "rationale": {"type": "string"},
@@ -350,6 +369,25 @@ fn propose_output_schema() -> Value {
                     },
                 },
             },
+            "unexplained": {
+                "type": "array",
+                "description": "with any disposition but amended, the changed lines of the files these prompts edited that no claim explains; sentences are the ids of those that claim the lines",
+                "items": {
+                    "type": "object",
+                    "required": ["module", "path", "lines", "sentences"],
+                    "properties": {
+                        "module": {"type": "string"},
+                        "path": {"type": "string"},
+                        "lines": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+                        "deleted": {"type": "integer"},
+                        "sentences": string_list(),
+                    },
+                },
+            },
+            "unexplainedRefused": {
+                "type": "string",
+                "description": "why the changed lines could not be compared; the disposition is recorded",
+            },
             "superseded": string_list(),
             "overlapping": string_list(),
             "hint": {"type": "string"},
@@ -384,7 +422,7 @@ pub fn tool_definitions() -> Value {
         {
             "name": "napl_propose",
             "title": "Propose a requirements amendment or record a disposition",
-            "description": "Record what a prompt meant for the requirements. promptEventIds are the captured prompt event ids, given in napl's note on each prompt and listed by napl_state; send an empty list only when no hooks are installed. disposition amended needs module and ops (add-sentence, modify-sentence, remove-sentence, add-section, rename-section, remove-section), or fromWorkingTree: true and no ops when the module file was already edited by hand, and may carry attribution claims; napl validates them against the module as it stands and either stores a proposal, saying whether it waits for a person, or returns a refusal {code, where, hint} to repair. An add-sentence is answered with existing, the sentences already standing in that section: read them and never leave a contradiction. A landed answer lists as unclaimed the claims it could not make, whole or in part, because their lines were rewritten or their sentence is gone. superseded lists the waiting proposals this one replaced; overlapping names older ones that still stand and change some of the same sentences. Other dispositions record the prompt and need no ops.",
+            "description": "Record what a prompt meant for the requirements. promptEventIds are the captured prompt event ids, given in napl's note on each prompt and listed by napl_state; send an empty list only when no hooks are installed. disposition amended needs module and ops (add-sentence, modify-sentence, remove-sentence, add-section, rename-section, remove-section), or fromWorkingTree: true and no ops when the module file was already edited by hand, and may carry attribution claims; napl validates them against the module as it stands and either stores a proposal, saying whether it waits for a person, or returns a refusal {code, where, hint} to repair. An add-sentence is answered with existing, the sentences already standing in that section: read them and never leave a contradiction. A landed answer lists as unclaimed the claims it could not make, whole or in part, because their lines were rewritten or their sentence is gone. superseded lists the waiting proposals this one replaced; overlapping names older ones that still stand and change some of the same sentences. The other dispositions record the prompt and take no ops; transient, deferred and abandoned need a reason. When the prompt changed covered lines no claim explains, such an answer lists them as unexplained: follow its hint. no-spec-change with module and attribution drafts a proposal that changes no text and says those sentences still describe those lines.",
             "inputSchema": propose_input_schema(),
             "outputSchema": propose_output_schema(),
         },

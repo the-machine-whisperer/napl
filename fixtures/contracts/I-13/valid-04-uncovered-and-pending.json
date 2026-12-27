@@ -11,7 +11,28 @@
           3,
           4
         ]
+      },
+      {
+        "module": "m",
+        "path": "src/a.py",
+        "lines": [
+          9,
+          9
+        ],
+        "proposal": "p-1"
+      },
+      {
+        "module": "m",
+        "path": "src/a.py",
+        "lines": [
+          12,
+          12
+        ],
+        "deleted": 3
       }
+    ],
+    "outsideCovers": [
+      "scripts/deploy.sh"
     ],
     "promptRefs": [],
     "undispositioned": null,

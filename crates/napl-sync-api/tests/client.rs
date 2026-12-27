@@ -468,7 +468,13 @@ fn hosted_q_is_napl_q_shareable_on_a_migrated_store_but_for_what_is_promised() {
     for kind in ["migration", "provenance", "verdict", "proposal", "decision"] {
         assert!(kinds.iter().any(|have| have == kind), "{kind}: {kinds:?}");
     }
-    for kind in ["verdict-detail", "line-map", "surface", "receipt"] {
+    for kind in [
+        "verdict-detail",
+        "line-map",
+        "claim-lines",
+        "surface",
+        "receipt",
+    ] {
         assert!(!kinds.iter().any(|have| have == kind), "{kind}: {kinds:?}");
     }
 
@@ -569,4 +575,97 @@ fn hosted_q_is_napl_q_shareable_on_a_migrated_store_but_for_what_is_promised() {
     }
     let (code, out) = cli(&clone, &["fsck"]);
     assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));
+}
+
+#[test]
+fn a_shared_proposal_is_accepted_and_sends_no_claim_lines_and_no_salt() {
+    let service = Service::start();
+    service.provision("org-1", "p-a", ALICE);
+    let alice = service.token(ALICE);
+    let scratch = Scratch::new("claims");
+    let workspace = greeting_workspace(&scratch);
+    write(
+        &workspace.join("notes/notes.napl"),
+        "---\nmodule: notes\nkind: anchored\ncovers: [\"notes/**\"]\n---\n# Notes\n\nA greeting is short.\n",
+    );
+    write(&workspace.join("notes/greet.py"), "LIMIT = 5\nNAME = 1\n");
+    let (code, out) = cli(&workspace, &["add", "--module", "notes"]);
+    assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));
+    let (code, out) = cli(&workspace, &["commit"]);
+    assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));
+    let ann = Machine::new(&service, &scratch, &workspace, ALICE);
+
+    let (_, status) = cli(&workspace, &["status", "--module", "notes"]);
+    let status: Value = serde_json::from_slice(&status).expect("status");
+    write(&workspace.join("notes/greet.py"), "LIMIT = 50\nNAME = 1\n");
+    let event = prompted(&workspace, "raise the limit");
+    let answer = tool(
+        &workspace,
+        "napl_propose",
+        json!({"promptEventIds": [event], "disposition": "no-spec-change", "reason": "a new bound", "module": "notes",
+               "attribution": [{"sentence": status["plan"]["sentences"][0]["id"], "path": "notes/greet.py", "lines": [1, 1]}]}),
+    );
+    let id = answer["proposalId"].as_str().expect("a proposal");
+    let proposal = napl::proposals::find(&workspace, id).expect("the proposal");
+    let decision = napl::review::decision_json(
+        &napl::review::proposal_subject(&proposal),
+        "approved",
+        ALICE,
+        "tty",
+        None,
+    );
+    let decided = napl::proposals::record(&workspace, &proposal, Some(&decision))
+        .expect("shared")
+        .expect("a decision");
+    ann.decided_here(&decided);
+    let store = napl::disk::open(&workspace);
+    let stored = |name: &str| -> Value {
+        let (_, payload) = napl::store_view::get_object(&store, name).expect("stored");
+        serde_json::from_slice(&payload).expect("a JSON object")
+    };
+    let named = stored(&proposal.object)["claimLines"]["notes/greet.py"]
+        .as_str()
+        .expect("a claim-lines name")
+        .to_string();
+    let salt = stored(&named)["salt"].as_str().expect("a salt").to_string();
+    let held = napl::store_view::ObjectSource::envelope(&store, &named)
+        .expect("read")
+        .expect("the record is in the store");
+
+    let pushed = ann.sync(&["push"], 0);
+    assert_eq!(pushed["proposals"][0]["result"], "pushed", "{pushed}");
+    let hosted = |name: &str| -> String {
+        let bytes = service
+            .get(&format!("/v1/p/p-a/objects/{name}"), Some(&alice))
+            .expect(200)
+            .bytes
+            .clone();
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    assert!(
+        hosted(&proposal.object).contains(&format!(
+            "\"claimLines\":{{\"notes/greet.py\":\"{named}\"}}"
+        )),
+        "{}",
+        hosted(&proposal.object)
+    );
+    let sent: Vec<String> = service
+        .admin_rows("select hash from objects")
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert!(sent.contains(&proposal.object), "{sent:?}");
+    for name in &sent {
+        assert!(!hosted(name).contains(&salt), "{name} holds the salt");
+    }
+    assert!(
+        !service.logs().contains(&salt),
+        "the service logged the salt"
+    );
+    service
+        .get(&format!("/v1/p/p-a/objects/{named}"), Some(&alice))
+        .refused(404, "object-absent");
+    service
+        .put_object("p-a", &alice, &(named, held))
+        .refused(422, "kind-not-syncable");
 }

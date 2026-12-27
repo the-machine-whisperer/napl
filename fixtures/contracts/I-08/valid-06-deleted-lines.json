@@ -1,0 +1,21 @@
+{
+  "kind": "report",
+  "value": {
+    "head": "9999999999999999999999999999999999999999999999999999999999999999",
+    "findings": [
+      {
+        "id": "0123456789abcdef",
+        "level": "d1",
+        "type": "uncovered-change",
+        "module": "pricing",
+        "path": "pricing/cart.py",
+        "lines": [
+          6,
+          6
+        ],
+        "deleted": 2
+      }
+    ],
+    "verdicts": []
+  }
+}

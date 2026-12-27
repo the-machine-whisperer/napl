@@ -1,6 +1,6 @@
 ---
 module: mcp
-deps: [napl, drift, digest, kinds, interop, verdicts]
+deps: [napl, drift, digest, kinds, interop, verdicts, reconcile]
 targets: [rust]
 ---
 # mcp: the MCP server and amendment engine
@@ -23,7 +23,7 @@ workspace discovery, the prompt reader `parse_source`, the canonical
 JSON writer, the command table types, `store_blocks::segment`,
 `store_diff::diff_prompt` and `hash::content_hash`, and of the modules
 that own the event store's links, the proposals, the review surfaces and
-decisions, the drift report, the module kinds, the digest, the AGENTS.md
+decisions, the drift report, the comparison of changed lines with claims, the module kinds, the digest, the AGENTS.md
 state block, the verdicts and `scrub`. Do not reimplement their types
 or logic.
 
@@ -69,7 +69,8 @@ zero for what changes with the workspace. Every other request follows the
 - `initialize` answers `2025-11-25`, the only handshake revision,
   declaring the tools, resources and prompts capabilities without
   list-change notifications or subscriptions, naming the server and
-  carrying short instructions for the agent. It remembers whether the
+  carrying short instructions for the agent: the rules the installed
+  instructions give, under 2,048 characters. It remembers whether the
   client declared form elicitation.
 - `notifications/initialized` marks the session initialized and
   `notifications/cancelled` drops an approval waiting on that call; no
@@ -127,8 +128,13 @@ empty and `proposalsRefused` says why.
 as `{promptEventId, preview, at, editedPaths}`, where `editedPaths` holds
 the paths editing tools named and those seen changed in the working tree
 since the prompt arrived, as the hook module records; `captureGaps` lists the
-newest 50 capture gaps; `omitted` counts what was left out and is present
-only then. `drift` counts the findings of the drift report at levels `d0`
+newest 50 capture gaps. `setAside` lists the prompt events whose latest
+disposition is `deferred`, newest 50, each `{promptEventId, disposition,
+reason, preview, at}` with `reason` null when none was given, as the hook
+module describes them, and is absent when there are none; it counts for no
+gate and no reminder. `omitted` counts what was left out, under
+`undispositioned`, `captureGaps` and, when set-aside entries were left out,
+`setAside`, and is present only then. `drift` counts the findings of the drift report at levels `d0`
 and `d1`, null when the report cannot be made, and `d2Open`, the number
 of standing verdicts awaiting a direction, null when they cannot be read.
 A prompt that does not parse refuses with `prompt-invalid`; an unreadable
@@ -144,15 +150,19 @@ lost its sentences and `napl://state/digest` otherwise, and adds a
 It takes the I-01 draft input `{promptEventIds, disposition, reason?,
 module?, ops?, fromWorkingTree?, attribution?, rationale?, resolves?,
 supersedes?}` and answers `{outcome, proposalId?, refusal?, policy,
-redacted?, existing?, existingHint?, unclaimed?, hint?, attribution?,
-superseded?, overlapping?}`. `policy.mode` is
+redacted?, existing?, existingHint?, unclaimed?, unexplained?,
+unexplainedRefused?, hint?, attribution?, superseded?, overlapping?}`. `policy.mode` is
 `auto` only under an approved auto policy, else `review`. The outcome and
 `needsApproval` of a drafted proposal are read from the state the
 proposals module computes after drafting: a `proposed` one answers
 `proposed` and needs a person, whose hint tells the agent to stop; one the
 policy approved answers `proposed` with `needsApproval` false and a hint to
 write the code and land it; one the policy landed, as it does an anchored
-or spec module, answers `landed`; one in conflict answers `conflict`. When
+or spec module, answers `landed`; one in conflict answers `conflict`. One
+that is closed answers `proposed` with `needsApproval` false, and its hint
+says that nothing waits because the committed module already says it, a
+person rejected it or none of its claims still holds, and that
+`napl proposal list` gives the reason. When
 a policy landing could not refresh the AGENTS.md block or record its
 provenance, the answer carries `agentsBlockRefused` or `provenanceRefused`
 with the reason. Every answer that reports a landing, by policy, by a
@@ -170,11 +180,13 @@ person in the client or for a proposal that had landed already, carries the
   retry. Where no prompt event was ever captured, because no hooks are
   installed, an empty list is accepted and records a `no-hook-events`
   capture gap; any id is unknown there.
-- Any disposition but `amended` must carry none of `module`, `ops`,
-  `attribution`, `resolves`, `fromWorkingTree` and `supersedes`, else
-  `usage`. It writes
-  one disposition per id to the event store, the only record of it, and
-  answers `recorded`.
+- Any disposition but `amended` must carry none of `ops`, `resolves`,
+  `fromWorkingTree` and `supersedes`, else `usage`. `no-spec-change` may
+  carry `module` and `attribution` together, never one alone, and the other
+  three carry neither. It writes one disposition per id to the event store,
+  the only record of it, and answers `recorded`.
+- `transient`, `deferred` and `abandoned` need a `reason` that is not blank,
+  else `usage` naming `reason`.
 - `amended` needs `module` and either `ops` or `fromWorkingTree: true`,
   and never both, else `usage`. `fromWorkingTree` is a boolean. An
   unknown module, or a `resolves` naming no drafted proposal, refuses
@@ -285,12 +297,9 @@ When a proposal on an anchored module waits for a person and it adds or
 changes a sentence, `unclaimed` lists the changed line ranges that no claim
 names, as `{path, lines}`, at most 20. Only files a covered glob matches and
 that are among the `editedPaths` of a named prompt event, so a file a shell
-command changed counts as one an editing tool named, are looked at. A line
-is changed when the drift report would call it unexplained: a mark an
-earlier landing recorded, where it stands now, and every change since the
-last landing, an edit under a claim that landing carried over included
-(every line of a module that never landed). It is unclaimed when no claim of
-this proposal or of another open proposal on the module names it. `hint`
+command changed counts as one an editing tool named, are looked at. The
+lines are the changes the `reconcile` module finds that no open proposal
+claims, this one included (every line of a module that never landed). `hint`
 says to send the same call again with claims, naming `fromWorkingTree: true`
 instead of `ops` for a draft made that way, `attribution` is a skeleton
 ready to send, naming the first added or changed sentence for every range,
@@ -303,6 +312,63 @@ A repeat of the call with the same module, ops (or, from the working tree,
 the same file) and prompt events, and now with claims, drafts a different
 proposal, and the proposals module removes the one it restates, so one draft
 remains.
+
+## Changed lines behind another disposition
+
+An answer to any disposition but `amended` names the changed lines the prompt
+left without an explanation. `unexplained` lists the changes the `reconcile`
+module finds in the working tree, every open proposal counted, that no
+proposal claims and whose file is among the `editedPaths` of a named prompt
+event, each `{module, path, lines, sentences}` with the sentences as ids. At
+most 100 are listed and `hint` counts the rest. `attribution` is a skeleton
+ready to send back with `no-spec-change`, `module` and the same event ids: one
+claim for each listed change of one module and each of its sentences, the
+module being the first with such a change. A change no sentence claims is
+listed and is not in the skeleton, because naming a sentence for it is the
+agent's judgement. `hint` says to amend when the product behaves differently,
+names the module and quotes the sentences of the skeleton, says what to do
+with lines no sentence claims, and says that the next answer asks about
+another module. Each of the three is absent when it would be empty. The
+disposition is recorded either way, and the same call gives the same answer.
+
+When the store, the policy or a prompt does not read, the disposition is
+recorded and `unexplainedRefused` holds the reason instead. When no file is
+among the `editedPaths`, nothing is compared.
+
+## An existing sentence still holds
+
+`no-spec-change` with `module` and `attribution` drafts a proposal that holds
+claims and no ops: its base and its result are the module's text as it stands,
+its `ops` and `canonical` are empty, its `disposition` member reads `amended`
+as in every proposal object, and its rationale is the call's `rationale` or
+else its `reason`. The disposition recorded for the prompt stays
+`no-spec-change` and names the proposal. The policy judges it like any other,
+so it waits for a person or lands at once, and the answer has the outcome,
+the proposal id and the policy of a drafted proposal. It also carries
+`unexplained` for the lines still open, and its `attribution` then repeats the
+claims of the waiting proposal this prompt already has, because the next call
+replaces that proposal.
+
+Every claim must be one the amendment engine accepts, naming a sentence that
+exists and lines of a covered file, and there must be at least one, else the
+call is refused and records nothing. The module must be anchored, and its file
+must be the prompt the store records, else `op-not-applicable`: claims alone
+would otherwise record text nobody approved. The skeleton leaves out such a
+module and the hint asks for its text first, with `fromWorkingTree`. A repeat
+of a call whose proposal landed or is approved drafts nothing and answers for
+that proposal, unless a line it claims has changed again since.
+
+::: test
+name: no-spec-change is answered with the lines that changed and lands the claims sent back
+given: { edit: claimed_line, by: [edit_tool, shell], then: [no_spec_change, skeleton, approve] }
+expect: { unexplained: [changed_line], proposals: 1, drift_after: none, prompt_changed: false, other_claims_kept: true }
+:::
+
+::: test
+name: a disposition that sets a prompt aside needs a reason
+given: { disposition: [transient, deferred, abandoned], reason: [absent, blank] }
+expect: { refusal: usage, where: reason }
+:::
 
 The proposal object holds `v: 1`, `base`, `module`, `modulePath`, the
 ops as sent, `canonical` (the changed blocks), the validated
@@ -401,7 +467,9 @@ both through `review::surfaces`, which checks the presence bars again and
 refuses a proposal changed since it was shown; anything else leaves it
 waiting. An answer whose approval landed the proposal drops the `unclaimed`,
 `hint` and `attribution` it carried while waiting and lists what the landing
-could not claim. When a check refuses, the hint says which and that a person
+could not claim. An approval of claims none of which still holds records
+nothing: the hint says that, never that the module already says it, and the
+waiting `unclaimed`, `hint` and `attribution` are dropped too. When a check refuses, the hint says which and that a person
 approves in `napl review`. A harness that runs the server marks its
 environment and is its ancestor, so inside Claude Code or Codex elicitation
 is never offered; that is the specified outcome.
@@ -437,6 +505,11 @@ the base before any edit applies, ops never see each other's effects.
   of the result, serialized as the store serializes changed blocks.
 - The amendment carries the base hash, the result hash, the result text,
   the canonical ops and the normalized claims.
+
+`restate` takes the workspace, the prompt path, the prompt text and claims,
+and returns an amendment whose base and result are that text, with no
+canonical ops. It validates the claims as `amend` does and refuses an empty
+list with `usage`.
 
 ## Sections, sentences and ids
 

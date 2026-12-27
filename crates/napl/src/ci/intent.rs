@@ -7,12 +7,16 @@ use super::diff::{touched, Touched};
 use crate::disk::{self, Store};
 use crate::drift::{cut_to_diff, report, repository_prefix};
 use crate::error::Result;
+use crate::kinds;
+use crate::landing::standing_claims;
 use crate::proposals::{self, Proposal};
+use crate::reconcile::{self, claims_only, Basis, Module};
 use crate::review::{
-    module_changes, new_transitions, parse_policy, provenance_records, Governing, Judge,
-    ModuleChange, Since,
+    module_changes, new_transitions, outside_covers, parse_policy, provenance_records, Governing,
+    Judge, ModuleChange, Since,
 };
 use crate::store_view::ObjectSource as _;
+use crate::workspace::discover_sources;
 
 const UNCOVERED: &str = "uncovered-change";
 const PAIRED_AT: usize = 500;
@@ -96,24 +100,101 @@ fn sentence_changes(changed: &[ModuleChange]) -> Sentences {
     changes
 }
 
-fn uncovered_hunks(workspace: &Path, diff: &str) -> Result<Value> {
-    let findings = report(workspace)?["findings"]
+pub type Unchanged = BTreeMap<usize, Vec<String>>;
+
+fn hunk_order(hunk: &Value) -> (String, String, u64) {
+    (
+        hunk["module"].as_str().unwrap_or_default().to_string(),
+        hunk["path"].as_str().unwrap_or_default().to_string(),
+        hunk["lines"][0].as_u64().unwrap_or_default(),
+    )
+}
+
+fn uncovered_hunks(
+    workspace: &Path,
+    diff: &str,
+    modules: &[Module],
+    shared: &[Proposal],
+) -> Result<Vec<Value>> {
+    let store = disk::open(workspace);
+    let basis = Basis::new(&store, store.head()?.as_deref(), shared)?;
+    let anchored: BTreeSet<&str> = modules
+        .iter()
+        .map(|module| module.source.module.as_str())
+        .collect();
+    let mut findings: Vec<Value> = report(workspace)?["findings"]
         .as_array()
         .cloned()
-        .unwrap_or_default();
-    Ok(Value::Array(
-        cut_to_diff(workspace, findings, diff)
-            .into_iter()
-            .filter(|finding| finding["type"] == UNCOVERED)
-            .map(|finding| {
-                let mut hunk = json!({"module": finding["module"], "path": finding["path"]});
-                if let Some(lines) = finding.get("lines") {
-                    hunk["lines"] = lines.clone();
-                }
-                hunk
-            })
-            .collect(),
-    ))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|finding| {
+            finding["type"] == UNCOVERED
+                && finding["module"]
+                    .as_str()
+                    .is_none_or(|module| !anchored.contains(module))
+        })
+        .collect();
+    findings.extend(reconcile::changes(&basis, modules)?.iter().map(|change| {
+        let mut finding = change.to_json();
+        finding["type"] = json!(UNCOVERED);
+        finding
+    }));
+    let mut hunks: Vec<Value> = cut_to_diff(workspace, findings, diff)
+        .iter()
+        .map(hunk_of)
+        .collect();
+    hunks.sort_by_key(hunk_order);
+    Ok(hunks)
+}
+
+fn hunk_of(finding: &Value) -> Value {
+    let mut hunk = json!({"module": finding["module"], "path": finding["path"]});
+    for member in ["lines", "deleted", "proposal"] {
+        if let Some(value) = finding.get(member) {
+            hunk[member] = value.clone();
+        }
+    }
+    hunk
+}
+
+fn reaches(claim: &Value, hunk: &Value) -> bool {
+    let line = |value: &Value, at: usize| value["lines"][at].as_u64();
+    let after_the_gap = u64::from(hunk.get("deleted").is_some());
+    claim["path"] == hunk["path"]
+        && line(claim, 0)
+            .is_none_or(|first| line(hunk, 1).is_none_or(|last| first <= last + after_the_gap))
+        && line(claim, 1).is_none_or(|last| line(hunk, 0).is_none_or(|first| first <= last))
+}
+
+fn claimed_sentences(proposal: &Proposal, module: &Module, hunk: &Value) -> Result<Vec<String>> {
+    let statements = kinds::statements(&module.source.path, &proposal.result)?;
+    let claimed: BTreeSet<String> = standing_claims(proposal, &module.files)?
+        .iter()
+        .filter(|claim| reaches(claim, hunk))
+        .filter_map(|claim| claim["sentence"].as_str())
+        .filter_map(|id| statements.iter().find(|statement| statement.id == id))
+        .map(|statement| statement.text.clone())
+        .collect();
+    Ok(claimed.into_iter().collect())
+}
+
+fn unchanged_hunks(hunks: &[Value], modules: &[Module], shared: &[Proposal]) -> Result<Unchanged> {
+    let mut unchanged = Unchanged::new();
+    for (at, hunk) in hunks.iter().enumerate() {
+        let Some(proposal) = shared
+            .iter()
+            .find(|proposal| hunk["proposal"] == proposal.id.as_str() && claims_only(proposal))
+        else {
+            continue;
+        };
+        if let Some(module) = modules
+            .iter()
+            .find(|module| module.source.module == proposal.module)
+        {
+            unchanged.insert(at, claimed_sentences(proposal, module, hunk)?);
+        }
+    }
+    Ok(unchanged)
 }
 
 fn judge_of(governing: Option<&Governing>) -> Result<Judge> {
@@ -127,23 +208,20 @@ fn judge_of(governing: Option<&Governing>) -> Result<Judge> {
     })
 }
 
-fn pending(
-    workspace: &Path,
-    governing: Option<&Governing>,
-    changed: Option<&Touched>,
-) -> Result<Vec<Proposal>> {
+fn shared_open(workspace: &Path, governing: Option<&Governing>) -> Result<Vec<Proposal>> {
     Ok(
         proposals::load_judged(workspace, &judge_of(governing)?, None)?
             .into_iter()
             .filter(|proposal| proposal.shared && proposal.is_open())
-            .filter(|proposal| {
-                changed.is_none_or(|changed| changed.proposals.contains(&proposal.id))
-            })
             .collect(),
     )
 }
 
-fn prompt_refs(store: &Store, transitions: &[(String, Value)], waiting: &[Proposal]) -> Vec<Value> {
+fn prompt_refs(
+    store: &Store,
+    transitions: &[(String, Value)],
+    waiting: &[&Proposal],
+) -> Vec<Value> {
     let mut refs: BTreeMap<String, Value> = BTreeMap::new();
     let mut keep = |listed: &Value| {
         for reference in listed.as_array().into_iter().flatten() {
@@ -169,7 +247,7 @@ pub fn intent_diff(
     since: &Since,
     diff: Option<&str>,
     governing: Option<&Governing>,
-) -> Result<Value> {
+) -> Result<(Value, Unchanged)> {
     let store = disk::open(workspace);
     let base = match since {
         Since::Absent => None,
@@ -178,21 +256,47 @@ pub fn intent_diff(
     let transitions = new_transitions(&store, since)?;
     let head = store.head()?;
     let changes = sentence_changes(&module_changes(&store, base, head.as_deref())?);
-    let changed = diff.map(|diff| touched(diff, &repository_prefix(workspace)));
-    let waiting = pending(workspace, governing, changed.as_ref())?;
-    let uncovered = match diff {
-        Some(diff) => uncovered_hunks(workspace, diff)?,
-        None => Value::Null,
-    };
+    let changed: Option<Touched> = diff.map(|diff| touched(diff, &repository_prefix(workspace)));
+    let shared = shared_open(workspace, governing)?;
+    let waiting: Vec<&Proposal> = shared
+        .iter()
+        .filter(|proposal| {
+            changed
+                .as_ref()
+                .is_none_or(|changed| changed.proposals.contains(&proposal.id))
+        })
+        .collect();
+    let (mut uncovered, mut unchanged, mut outside) = (Value::Null, Unchanged::new(), Value::Null);
+    if let (Some(diff), Some(changed)) = (diff, &changed) {
+        let modules = reconcile::working_tree(workspace)?;
+        let hunks = uncovered_hunks(workspace, diff, &modules, &shared)?;
+        unchanged = unchanged_hunks(&hunks, &modules, &shared)?;
+        uncovered = Value::Array(hunks);
+        outside = json!(outside_covers(
+            workspace,
+            &discover_sources(workspace)?,
+            &changed.paths,
+            |path| {
+                let full = workspace.join(path);
+                if !full.is_file() {
+                    return Ok(None);
+                }
+                std::fs::read(&full)
+                    .map(Some)
+                    .map_err(|err| disk::io(&full, &err))
+            },
+        )?);
+    }
     let policy_changed = changed
         .as_ref()
         .map(|changed| changed.policy)
         .or_else(|| governing.map(|governing| governing.head_changed));
-    Ok(json!({
+    let body = json!({
         "sentencesAdded": changes.added,
         "sentencesChanged": changes.changed,
         "sentencesRemoved": changes.removed,
         "uncoveredHunks": uncovered,
+        "outsideCovers": outside,
         "promptRefs": prompt_refs(&store, &transitions, &waiting),
         "undispositioned": Value::Null,
         "pendingProposals": waiting
@@ -200,5 +304,33 @@ pub fn intent_diff(
             .map(|proposal| json!({"id": proposal.id, "module": proposal.module, "state": proposal.state}))
             .collect::<Vec<Value>>(),
         "policyChanged": policy_changed,
-    }))
+    });
+    Ok((body, unchanged))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_deletion_keeps_its_count_and_is_reached_by_a_claim_on_either_side_of_the_gap() {
+        let change = reconcile::Change {
+            module: "m".to_string(),
+            path: "a.py".to_string(),
+            lines: (4, 4),
+            deleted: 2,
+            sentences: Vec::new(),
+            proposal: Some("p".to_string()),
+        };
+        let hunk = hunk_of(&change.to_json());
+        assert_eq!(
+            hunk,
+            json!({"module": "m", "path": "a.py", "lines": [4, 4], "deleted": 2, "proposal": "p"})
+        );
+        let claim = |lines: [u32; 2]| json!({"path": "a.py", "lines": lines});
+        assert!(reaches(&claim([5, 7]), &hunk) && reaches(&claim([1, 4]), &hunk));
+        assert!(!reaches(&claim([6, 7]), &hunk) && !reaches(&claim([1, 3]), &hunk));
+        let kept = hunk_of(&json!({"module": "m", "path": "a.py", "lines": [4, 4]}));
+        assert!(kept.get("deleted").is_none() && !reaches(&claim([5, 7]), &kept));
+    }
 }

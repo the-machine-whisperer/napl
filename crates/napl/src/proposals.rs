@@ -1,22 +1,24 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use napl_store::hash::content_hash;
 use napl_store::store_hash::{object_name, ObjectKind};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::amend::{holds, rebase, sentence_diff, targets, Overlap, Rebase, SentenceDiff};
 use crate::canon::{canonical_bytes, hash_json, is_object_name};
+use crate::claim_lines;
 use crate::cli::{
     positionals_from, resolve_workspace, usage, CliResult, CommandSpec, FlagSpec, WORKSPACE_FLAG,
 };
 use crate::disk::{self, Store};
 use crate::error::{error, error_with, OutcomeCode, Result};
-use crate::event_store::indexer::RETENTION_MILLIS;
-use crate::event_store::layout;
+use crate::event_store::indexer::{RETENTION_MILLIS, WARNING_MILLIS};
 use crate::event_store::links::{self, EventLookup, PromptEvent};
+use crate::event_store::{checkouts, layout};
 use crate::review::{judge, judged_approved, Judge};
 use crate::store_view::{get_blob, get_json, get_object, ObjectSource};
 
@@ -26,6 +28,8 @@ const LOCK: &str = "proposals";
 const DRAFTS: &str = "proposals";
 const STATUSES: &str = "proposal-status";
 const LOCAL_DECISIONS: &str = "decisions";
+pub const DRAFT_EXPIRED_GAP: &str = "draft-expired";
+const UNREADABLE_MODULE: &str = "unknown";
 const MAX_ID: usize = 128;
 const HMAC_BLOCK: usize = 64;
 
@@ -179,10 +183,13 @@ fn write_local(workspace: &Path, area: &str, name: &str, value: &Value) -> Resul
 }
 
 fn read_local(workspace: &Path, area: &str) -> BTreeMap<String, Value> {
-    let Some(entries) = local_dir(workspace, area)
-        .ok()
-        .and_then(|dir| std::fs::read_dir(dir).ok())
-    else {
+    local_dir(workspace, area)
+        .map(|dir| json_files(&dir))
+        .unwrap_or_default()
+}
+
+fn json_files(dir: &Path) -> BTreeMap<String, Value> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return BTreeMap::new();
     };
     entries
@@ -194,6 +201,38 @@ fn read_local(workspace: &Path, area: &str) -> BTreeMap<String, Value> {
             Some((name, value))
         })
         .collect()
+}
+
+pub fn waiting_in(data: &Path) -> Vec<String> {
+    let statuses = json_files(&data.join(STATUSES));
+    json_files(&data.join(DRAFTS))
+        .into_iter()
+        .filter(|(name, draft)| {
+            draft["id"].as_str() == Some(name)
+                && statuses.get(name).and_then(settled_state).is_none()
+        })
+        .map(|(name, _)| name)
+        .collect()
+}
+
+pub fn adopt(from: &Path, into: &Path) -> std::io::Result<()> {
+    let waiting = waiting_in(from);
+    let decisions = json_files(&from.join(LOCAL_DECISIONS));
+    let moves = waiting
+        .iter()
+        .flat_map(|id| [(STATUSES, id), (DRAFTS, id)])
+        .chain(decisions.keys().map(|name| (LOCAL_DECISIONS, name)));
+    for (area, name) in moves {
+        let file = format!("{name}.json");
+        let source = from.join(area).join(&file);
+        let target = into.join(area).join(&file);
+        if !source.exists() || target.exists() {
+            continue;
+        }
+        layout::make_dirs(&into.join(area))?;
+        std::fs::rename(&source, &target)?;
+    }
+    Ok(())
 }
 
 pub fn local_drafts(workspace: &Path) -> Vec<Value> {
@@ -214,7 +253,7 @@ pub fn write_local_decision(workspace: &Path, decision: &Value) -> Result<String
     Ok(name)
 }
 
-fn hmac_hex(key: &[u8; 32], text: &str) -> String {
+pub(crate) fn hmac_hex(key: &[u8; 32], text: &str) -> String {
     let mut pads = ([0x36u8; HMAC_BLOCK], [0x5cu8; HMAC_BLOCK]);
     for (at, byte) in key.iter().enumerate() {
         pads.0[at] ^= byte;
@@ -300,6 +339,12 @@ pub fn save_draft(workspace: &Path, id: &str, proposal: &Value, base_text: &str)
         remove_status(workspace, id)?;
     }
     write_local(workspace, DRAFTS, id, &draft)?;
+    if let Err(err) = checkouts::register(workspace) {
+        let _ = writeln!(
+            std::io::stderr(),
+            "napl: this checkout is not registered, so its drafts stay here if it is removed: {err}"
+        );
+    }
     discard_restated(workspace, &store, &draft)
 }
 
@@ -366,13 +411,15 @@ fn modified_millis(path: &Path) -> Option<u64> {
     u64::try_from(since.as_millis()).ok()
 }
 
-pub fn expire_drafts(workspace: &Path, now_millis: u64) -> usize {
-    let cutoff = now_millis.saturating_sub(RETENTION_MILLIS);
-    let shared: BTreeSet<String> = record_files(&disk::open(workspace).root.join(REF_DIR))
+fn shared_ids(workspace: &Path) -> BTreeSet<String> {
+    record_files(&disk::open(workspace).root.join(REF_DIR))
         .into_iter()
         .map(|(id, _)| id)
-        .collect();
-    let mut touched: BTreeMap<(&str, String), u64> = BTreeMap::new();
+        .collect()
+}
+
+fn last_written(workspace: &Path) -> BTreeMap<(&'static str, String), u64> {
+    let mut written: BTreeMap<(&str, String), u64> = BTreeMap::new();
     for area in [DRAFTS, STATUSES, LOCAL_DECISIONS] {
         let Ok(entries) = local_dir(workspace, area)
             .and_then(|dir| std::fs::read_dir(&dir).map_err(|err| unwritable(&dir, &err)))
@@ -391,15 +438,83 @@ pub fn expire_drafts(workspace: &Path, now_millis: u64) -> usize {
             let Some(modified) = modified_millis(&path) else {
                 continue;
             };
-            let latest = touched.entry((group, name.to_string())).or_default();
+            let latest = written.entry((group, name.to_string())).or_default();
             *latest = (*latest).max(modified);
         }
     }
+    written
+}
+
+fn module_of(draft: &Value) -> &str {
+    draft["module"].as_str().unwrap_or(UNREADABLE_MODULE)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expiring {
+    pub id: String,
+    pub module: String,
+    pub gone_at_millis: u64,
+}
+
+pub fn expiring(workspace: &Path, now_millis: u64) -> Vec<Expiring> {
+    let written = last_written(workspace);
+    let shared = shared_ids(workspace);
+    let Ok(data) = links::data_dir(workspace) else {
+        return Vec::new();
+    };
+    let drafts = read_local(workspace, DRAFTS);
+    waiting_in(&data)
+        .into_iter()
+        .filter(|id| !shared.contains(id))
+        .filter_map(|id| {
+            let gone_at_millis = written
+                .get(&(DRAFTS, id.clone()))?
+                .saturating_add(RETENTION_MILLIS);
+            (gone_at_millis <= now_millis.saturating_add(WARNING_MILLIS)).then(|| Expiring {
+                module: drafts
+                    .get(&id)
+                    .map_or(UNREADABLE_MODULE, module_of)
+                    .to_string(),
+                id,
+                gone_at_millis,
+            })
+        })
+        .collect()
+}
+
+pub fn expire_drafts(workspace: &Path, now_millis: u64) -> usize {
+    let cutoff = now_millis.saturating_sub(RETENTION_MILLIS);
+    let shared = shared_ids(workspace);
+    let due: Vec<(&str, String)> = last_written(workspace)
+        .into_iter()
+        .filter(|((group, name), modified)| {
+            *modified < cutoff && !(*group == DRAFTS && shared.contains(name))
+        })
+        .map(|(key, _)| key)
+        .collect();
+    let drafts = local_dir(workspace, DRAFTS).ok();
+    let statuses = read_local(workspace, STATUSES);
+    let held = read_local(workspace, DRAFTS);
+    let gaps: Vec<(&str, String)> = due
+        .iter()
+        .filter(|(group, name)| {
+            *group == DRAFTS
+                && statuses.get(name).and_then(settled_state).is_none()
+                && drafts
+                    .as_ref()
+                    .is_some_and(|dir| dir.join(format!("{name}.json")).exists())
+        })
+        .map(|(_, name)| {
+            let module = held.get(name).map_or(UNREADABLE_MODULE, module_of);
+            let detail = format!("proposal {name} of module {module} was never landed and its draft is removed after 90 days without a change");
+            (DRAFT_EXPIRED_GAP, detail)
+        })
+        .collect();
+    if links::record_gaps(workspace, &gaps).is_err() {
+        return 0;
+    }
     let mut removed = 0;
-    for ((group, name), modified) in touched {
-        if modified >= cutoff || (group == DRAFTS && shared.contains(&name)) {
-            continue;
-        }
+    for (group, name) in due {
         let areas: &[&str] = if group == DRAFTS {
             &[DRAFTS, STATUSES]
         } else {
@@ -447,8 +562,8 @@ fn payload_of(draft: &Value, base: &str, result: &str) -> Value {
         "rationale": rationale,
         "resolves": draft["resolves"],
     });
-    if draft["claimFiles"].is_object() {
-        payload["claimFiles"] = draft["claimFiles"].clone();
+    for (member, value) in claim_lines::members(draft) {
+        payload[member] = value;
     }
     payload
 }
@@ -533,6 +648,10 @@ fn draft_from_store(store: &Store, id: &str, object: &str) -> Result<Value> {
     draft["baseText"] = json!(base);
     draft["result"] = json!({"hash": content_hash(&result), "text": result});
     draft["excerpts"] = json!("rationale");
+    let records = claim_lines::stored(store, &draft);
+    if !records.is_empty() {
+        draft["claimRecords"] = Value::Object(records);
+    }
     Ok(draft)
 }
 
@@ -773,6 +892,9 @@ pub fn record(
     let name = under_lock(&store, || {
         for text in [&proposal.base, &proposal.result] {
             disk::publish(&store, ObjectKind::Blob, text.as_bytes(), &object)?;
+        }
+        for lines in claim_lines::published(&proposal.draft, &payload) {
+            disk::publish(&store, ObjectKind::ClaimLines, &lines, &object)?;
         }
         if get_object(&store, &proposal.object).is_err() {
             disk::publish(&store, ObjectKind::Proposal, &bytes, &object)?;
@@ -1017,6 +1139,7 @@ fn closure(
     source: &dyn ObjectSource,
     roots: Vec<String>,
     wanted: &dyn Fn(&str) -> bool,
+    with_claim_lines: bool,
 ) -> BTreeSet<String> {
     let mut reached: BTreeSet<String> = BTreeSet::new();
     let mut queue = roots;
@@ -1035,6 +1158,15 @@ fn closure(
         };
         for key in ["basePrompt", "resultPrompt"] {
             queue.extend(value[key].as_str().map(str::to_string));
+        }
+        if with_claim_lines {
+            queue.extend(
+                value["claimLines"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(Map::values)
+                    .filter_map(|one| one.as_str().map(str::to_string)),
+            );
         }
         for key in ["proposals", "decisions"] {
             let listed = value[key].as_array().cloned().unwrap_or_default();
@@ -1072,7 +1204,7 @@ pub fn recorded_objects(store: &Store) -> BTreeSet<String> {
             .into_iter()
             .flat_map(|(_, names)| names),
     );
-    closure(store, roots, &|_| true)
+    closure(store, roots, &|_| true, true)
 }
 
 pub fn loose_recorded_objects(store: &Store, loose: &BTreeSet<String>) -> BTreeSet<String> {
@@ -1083,7 +1215,7 @@ pub fn loose_recorded_objects(store: &Store, loose: &BTreeSet<String>) -> BTreeS
             .filter(|name| matches!(get_object(store, name), Ok((ObjectKind::Provenance, _))))
             .cloned(),
     );
-    closure(store, roots, &|name| loose.contains(name))
+    closure(store, roots, &|name| loose.contains(name), true)
 }
 
 pub fn record_findings(store: &Store) -> Vec<Value> {
@@ -1095,7 +1227,7 @@ pub fn record_findings(store: &Store) -> Vec<Value> {
         crate::verdicts::ANSWER_DIR,
     ] {
         for (file, names) in record_files(&store.root.join(dir)) {
-            let missing = closure(store, names, &|_| true)
+            let missing = closure(store, names, &|_| true, false)
                 .into_iter()
                 .filter(|name| !matches!(store.envelope(name), Ok(Some(_))));
             findings.extend(missing.map(|name| {

@@ -2140,7 +2140,8 @@ expect: { drifted_outcome: refused, drift_named: true, history_tree_at_readable:
 :::
 
 `napl cat-file <hash>`
-raw plumbing. `napl lsp` a language server over stdio for editor
+raw plumbing. It and `napl show` leave the `salt` out of a `claim-lines`
+record, which no command prints. `napl lsp` a language server over stdio for editor
 extensions: hover, definition, references, and code lens over the
 prompt-to-code mapping. Everything it serves derives from committed
 records (attribution entries, module surfaces, the ir) resolved against
@@ -2185,7 +2186,8 @@ module that awaits a direction is published the same way, as
 at warning severity. A claim a reference diagnostic already
 marks is not marked twice, byte drift is noted only on an open document
 nothing else marks, at information severity, and every other finding is a
-warning. The findings are read from disk when a document is opened, saved
+warning. Removed lines are marked on the line before the gap, and the
+message says how many are gone. The findings are read from disk when a document is opened, saved
 or reloaded, not on every keystroke, and a change to a buffer that is not
 a prompt and not yet on disk publishes nothing, because its diagnostics
 follow the disk. A healed document is published empty. The server publishes diagnostics

@@ -141,6 +141,8 @@ struct Finding {
     path: Option<String>,
     lines: Option<(u32, u32)>,
     sentence: Option<String>,
+    /// How many covered lines are gone after `lines`, 0 when it names changed ones.
+    deleted: u32,
 }
 
 impl Finding {
@@ -158,6 +160,9 @@ impl Finding {
         }
         if let Some(sentence) = &self.sentence {
             out.insert("sentence".into(), json!(sentence));
+        }
+        if self.deleted > 0 {
+            out.insert("deleted".into(), json!(self.deleted));
         }
         identified(Value::Object(out))
     }
@@ -229,6 +234,23 @@ pub fn report(workspace: &Path) -> Result<Value> {
     Ok(json!({"findings": findings, "head": head}))
 }
 
+fn finding_at(
+    source: &SourceModule,
+    kind: Kind,
+    path: &str,
+    lines: Option<(u32, u32)>,
+    sentence: Option<String>,
+) -> Finding {
+    Finding {
+        module: source.module.clone(),
+        kind,
+        path: Some(path.to_string()),
+        lines,
+        sentence,
+        deleted: 0,
+    }
+}
+
 fn anchored_findings(
     workspace: &Path,
     store: &Store,
@@ -241,13 +263,7 @@ fn anchored_findings(
     let current = covered_files(workspace, &source.covers)?;
     let observed = kinds::observe(store, &source.path, &text, &current, recorded)?;
     let mut push = |kind: Kind, path: &str, lines: Option<(u32, u32)>, sentence: Option<String>| {
-        findings.insert(Finding {
-            module: source.module.clone(),
-            kind,
-            path: Some(path.to_string()),
-            lines,
-            sentence,
-        });
+        findings.insert(finding_at(source, kind, path, lines, sentence));
     };
     let named = |reference: &str| Some(format!("{}#{reference}", source.module));
     for path in observed.moved.keys() {
@@ -260,6 +276,21 @@ fn anchored_findings(
             push(Kind::UncoveredChange, path, *lines, None);
         }
     }
+    for (path, gaps) in &observed.deleted {
+        for (line, count) in gaps {
+            findings.insert(Finding {
+                module: source.module.clone(),
+                kind: Kind::UncoveredChange,
+                path: Some(path.clone()),
+                lines: Some((*line, *line)),
+                sentence: None,
+                deleted: *count,
+            });
+        }
+    }
+    let mut push = |kind: Kind, path: &str, lines: Option<(u32, u32)>, sentence: Option<String>| {
+        findings.insert(finding_at(source, kind, path, lines, sentence));
+    };
     for claim in &observed.claims {
         if let (Some(at), None) = (claim.statement, &claim.place) {
             push(
@@ -309,6 +340,7 @@ fn satisfies_findings(
             path: now.as_ref().map(|(spec, _, _)| spec.path.clone()),
             lines: now.as_ref().map(|(_, _, lines)| *lines),
             sentence: Some(reference.clone()),
+            deleted: 0,
         });
     }
 }
@@ -325,13 +357,7 @@ fn generated_findings(
         return Ok(());
     }
     let mut push = |kind: Kind, path: &str, lines: Option<(u32, u32)>, sentence: Option<String>| {
-        findings.insert(Finding {
-            module: source.module.clone(),
-            kind,
-            path: Some(path.to_string()),
-            lines,
-            sentence,
-        });
+        findings.insert(finding_at(source, kind, path, lines, sentence));
     };
     let owned = flatten_tree(store, &state.output_tree)?;
     let mut hashes: BTreeMap<String, String> = BTreeMap::new();
@@ -588,8 +614,35 @@ fn owned_side(
     )))
 }
 
-/// The new-side line runs of a unified diff, by workspace-relative path.
-type Hunks = BTreeMap<String, Vec<(u32, u32)>>;
+/// One hunk of a diff: how many lines it removes, and the first line and count of
+/// its new side.
+#[derive(Debug, Clone, Copy)]
+struct Hunk {
+    removed: u32,
+    new: (u32, u32),
+}
+
+impl Hunk {
+    /// The part of a run of lines the hunk added or changed.
+    fn cut(self, (first, last): (u32, u32)) -> Option<(u32, u32)> {
+        let (start, count) = self.new;
+        let part = (first.max(start), last.min((start + count).checked_sub(1)?));
+        (count > 0 && part.0 <= part.1).then_some(part)
+    }
+
+    /// Whether the hunk removes lines in the gap after `line`. Git numbers a gap
+    /// above the first line 0, and a finding numbers it 1.
+    fn removes_after(self, line: u32) -> bool {
+        let (start, count) = self.new;
+        match count {
+            0 => self.removed > 0 && start.max(1) == line,
+            _ => self.removed > 0 && start <= line + 1 && line < start + count,
+        }
+    }
+}
+
+/// The hunks of a unified diff, by workspace-relative path.
+type Hunks = BTreeMap<String, Vec<Hunk>>;
 
 /// Where the workspace sits inside its git repository, as a path prefix ending in
 /// a slash, because a diff names paths from the repository's root.
@@ -601,8 +654,8 @@ pub(crate) fn repository_prefix(workspace: &Path) -> String {
         .map_or_else(String::new, |inner| format!("{inner}/"))
 }
 
-/// Read the new side of a `git diff --unified=0`. A hunk that only deletes adds
-/// no line on the new side, and a file it deletes has no new side at all.
+/// Read a `git diff --unified=0`. A hunk that only deletes adds no line on the
+/// new side, and a file it deletes has no new side at all.
 ///
 /// Every body line is counted against its hunk header, so an added line that
 /// reads like a file header is never taken for one.
@@ -631,10 +684,11 @@ fn parse_hunks(diff: &str, prefix: &str) -> Hunks {
             continue;
         };
         body = (old.1, new.1);
-        if let Some(path) = file.as_ref().filter(|_| new.1 > 0) {
-            out.entry(path.clone())
-                .or_default()
-                .push((new.0, new.0 + new.1 - 1));
+        if let Some(path) = &file {
+            out.entry(path.clone()).or_default().push(Hunk {
+                removed: old.1,
+                new,
+            });
         }
     }
     out
@@ -690,7 +744,8 @@ pub(crate) fn unquote(quoted: &str) -> Option<String> {
 }
 
 /// One finding as a diff's hunks cut it: an uncovered change keeps the lines the
-/// diff touched and disappears when it touched none, and every other finding is
+/// diff touched and disappears when it touched none, a removal stays when a hunk
+/// removes lines at the same place, and every other finding is
 /// untouched, because only an uncovered change is about the diff.
 fn within_hunks(finding: Value, hunks: &Hunks) -> Vec<Value> {
     if finding["type"].as_str() != Some(Kind::UncoveredChange.wire().1) {
@@ -703,10 +758,13 @@ fn within_hunks(finding: Value, hunks: &Hunks) -> Vec<Value> {
     let (Some(first), Some(last)) = (line(0), line(1)) else {
         return vec![finding];
     };
+    if finding.get("deleted").is_some() {
+        let kept = touched.iter().any(|hunk| hunk.removes_after(first));
+        return kept.then_some(finding).into_iter().collect();
+    }
     touched
         .iter()
-        .map(|(from, to)| (first.max(*from), last.min(*to)))
-        .filter(|(from, to)| from <= to)
+        .filter_map(|hunk| hunk.cut((first, last)))
         .map(|lines| {
             let mut cut = finding.clone();
             cut["lines"] = json!(lines);

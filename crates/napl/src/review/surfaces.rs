@@ -9,14 +9,17 @@ use super::presence::{probe, refusal, Probe};
 use super::queue::plain;
 use super::REFUSED_EXIT;
 use crate::error::{error_with, CompilerError, OutcomeCode, Result};
-use crate::landing::annotate;
+use crate::kinds::{self, Statement};
+use crate::landing::{annotate, reviewed_claims};
 use crate::principal::principal;
 use crate::proposals::{self, Proposal, APPROVED, CONFLICT, PROPOSED, REJECTED};
+use crate::reconcile::claims_only;
+use crate::workspace::covered_files;
 
 pub const ELICITATION: &str = "elicitation";
 pub const IDE: &str = "ide";
 const SURFACES: [&str; 2] = [ELICITATION, IDE];
-const MAX_SHOWN_CHARS: usize = 4000;
+pub(super) const MAX_SHOWN_CHARS: usize = 4000;
 const PROMPT_CHARS: usize = 300;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,37 +54,152 @@ pub(super) fn waits(workspace: &Path, proposal: &Proposal, who: &str) -> bool {
     }
 }
 
-fn fingerprint(proposal: &Proposal) -> String {
+pub(super) fn clipped(text: &str) -> String {
+    let text = plain(text);
+    let mut kept: String = text.chars().take(PROMPT_CHARS).collect();
+    if kept.len() < text.len() {
+        kept.push_str("...");
+    }
+    kept
+}
+
+fn said(statements: &[Statement], named: &Value) -> String {
+    let line = |at: usize| named["promptLines"][at].as_u64();
+    let held: Vec<&str> = statements
+        .iter()
+        .filter(|one| match (named.as_str(), line(0), line(1)) {
+            (Some(id), _, _) => one.id == id,
+            (None, Some(first), Some(last)) => {
+                u64::from(one.lines.0) <= last && first <= u64::from(one.lines.1)
+            }
+            _ => false,
+        })
+        .map(|one| one.text.as_str())
+        .collect();
+    if held.is_empty() {
+        plain(&named.to_string())
+    } else {
+        plain(&held.join(" "))
+    }
+}
+
+fn claimed(workspace: &Path, proposal: &Proposal) -> Result<Vec<String>> {
+    let statements = kinds::statements(&proposal.module_path, &proposal.base)?;
+    let now = proposal.current.as_deref().unwrap_or(&proposal.base);
+    let now = kinds::statements(&proposal.module_path, now)?;
+    let files = covered_files(workspace, &kinds::covers_of(&proposal.result)?)?;
+    let (standing, lost, cut) = reviewed_claims(proposal, &files)?;
+    let mut lines = vec!["claims only: the requirement text does not change".to_string()];
+    let mut last_said = None;
+    for claim in &standing {
+        let sentence = said(&statements, &claim["sentence"]);
+        if last_said.as_ref() != Some(&sentence) {
+            lines.push(format!("\"{sentence}\""));
+            if !now.iter().any(|one| plain(&one.text) == sentence) {
+                lines.push("the module no longer says this, so it will claim nothing".to_string());
+            }
+            last_said = Some(sentence);
+        }
+        let path = claim["path"].as_str().unwrap_or_default();
+        let code = files
+            .get(path)
+            .map(|bytes| String::from_utf8_lossy(bytes))
+            .unwrap_or_default();
+        let end = |at: usize| claim["lines"][at].as_u64().map(|line| line as usize);
+        let first = end(0).unwrap_or(1);
+        let last = end(1).unwrap_or_else(|| code.lines().count());
+        lines.push(format!("  {}:{first}-{last}", plain(path)));
+        lines.extend(
+            code.lines()
+                .enumerate()
+                .take(last)
+                .skip(first.saturating_sub(1))
+                .map(|(at, line)| {
+                    format!("    {} | {}", at + 1, plain(&line.replace('\t', "    ")))
+                }),
+        );
+    }
+    if lost > 0 {
+        lines.push(format!(
+            "{lost} claimed range(s) changed or repeat since and will not be claimed"
+        ));
+    }
+    if cut > 0 {
+        lines.push(format!(
+            "{cut} more claimed line(s) changed or repeat since and will not be claimed"
+        ));
+    }
+    Ok(lines)
+}
+
+/// What a proposal would change, one line each, and whether all of it could be
+/// read.
+pub(super) fn change_lines(workspace: &Path, proposal: &Proposal) -> (Vec<String>, bool) {
+    if claims_only(proposal) {
+        return match claimed(workspace, proposal) {
+            Ok(lines) => (lines, true),
+            Err(err) => (
+                vec![format!(
+                    "claims only, and the claimed lines could not be read: {}",
+                    plain(&err.detail)
+                )],
+                false,
+            ),
+        };
+    }
+    let diff = proposal.diff();
+    let removed = diff.removed.iter().map(|one| format!("- {}", plain(one)));
+    let added = diff.added.iter().map(|one| format!("+ {}", plain(one)));
+    (removed.chain(added).collect(), true)
+}
+
+/// The note an approval command carries. A proposal of claims alone adds and
+/// removes no sentence, so what it claims is said here.
+pub fn lens_note(workspace: &Path, proposal: &Proposal) -> Option<String> {
+    let reason = proposal.reason.as_deref().map(plain);
+    if !claims_only(proposal) {
+        return reason;
+    }
+    let mut lines: Vec<String> = reason.into_iter().collect();
+    lines.extend(change_lines(workspace, proposal).0);
+    lines.push("approving records these claims".to_string());
+    Some(lines.join("\n"))
+}
+
+pub(super) fn fingerprint(workspace: &Path, proposal: &Proposal) -> String {
     content_hash(
         &json!([
             proposal.object,
             proposal.current,
             proposal.state,
-            proposal.summary()
+            proposal.summary(),
+            change_lines(workspace, proposal).0
         ])
         .to_string(),
     )
 }
 
 pub fn shown_as(workspace: &Path, proposal: &Proposal) -> Option<String> {
-    waits(workspace, proposal, &principal(workspace).id).then(|| fingerprint(proposal))
+    waits(workspace, proposal, &principal(workspace).id).then(|| fingerprint(workspace, proposal))
 }
 
 pub fn legible(text: &str) -> String {
     plain(text)
 }
 
-fn described(workspace: &Path, proposal: &Proposal) -> String {
+fn described(workspace: &Path, proposal: &Proposal, change: Vec<String>) -> String {
+    let module = plain(&proposal.module);
+    let restates = claims_only(proposal);
     let mut lines = vec![
-        format!(
-            "napl: approve this amendment to the requirements of module {}?",
-            plain(&proposal.module)
-        ),
+        if restates {
+            format!("napl: record that these lines are what sentences of module {module} describe?")
+        } else {
+            format!("napl: approve this amendment to the requirements of module {module}?")
+        },
         format!("Why: {}", plain(&proposal.summary())),
     ];
     for event in proposals::linked_prompts(workspace, proposal) {
-        let text: String = plain(&event.prompt).chars().take(PROMPT_CHARS).collect();
-        lines.push(format!("Prompt: {text}"));
+        lines.push(format!("Prompt: {}", clipped(&event.prompt)));
     }
     if let Some(reason) = &proposal.reason {
         lines.push(format!(
@@ -89,22 +207,12 @@ fn described(workspace: &Path, proposal: &Proposal) -> String {
             plain(reason)
         ));
     }
-    let diff = proposal.diff();
-    lines.extend(
-        diff.removed
-            .iter()
-            .map(|sentence| format!("- {}", plain(sentence))),
-    );
-    lines.extend(
-        diff.added
-            .iter()
-            .map(|sentence| format!("+ {}", plain(sentence))),
-    );
+    lines.extend(change);
     lines.push(
-        if proposal.state == APPROVED {
-            "It is approved already. Choose approve to add your approval for the hosted copy, or later to leave it."
-        } else {
-            "Choose approve to write it, reject to close the proposal, or later to leave it waiting."
+        match (proposal.state == APPROVED, restates) {
+            (true, _) => "It is approved already. Choose approve to add your approval for the hosted copy, or later to leave it.",
+            (false, true) => "Choose approve to record the claims, reject to close the proposal, or later to leave it waiting.",
+            (false, false) => "Choose approve to write it, reject to close the proposal, or later to leave it waiting.",
         }
         .to_string(),
     );
@@ -116,8 +224,9 @@ pub fn offer(workspace: &Path, id: &str) -> Result<Option<Offer>> {
     if !waits(workspace, &proposal, &principal(workspace).id) {
         return Ok(None);
     }
-    let message = described(workspace, &proposal);
-    if message.chars().count() > MAX_SHOWN_CHARS {
+    let (change, whole) = change_lines(workspace, &proposal);
+    let message = described(workspace, &proposal, change);
+    if !whole || message.chars().count() > MAX_SHOWN_CHARS {
         return Err(refused(
             "too-long-to-show",
             "the amendment is too long to show whole in a prompt",
@@ -125,7 +234,7 @@ pub fn offer(workspace: &Path, id: &str) -> Result<Option<Offer>> {
     }
     Ok(Some(Offer {
         message,
-        shown: fingerprint(&proposal),
+        shown: fingerprint(workspace, &proposal),
     }))
 }
 
@@ -169,7 +278,7 @@ pub fn decide_shown(
             ),
         ));
     }
-    if shown.is_some_and(|shown| shown != fingerprint(&proposal)) {
+    if shown.is_some_and(|shown| shown != fingerprint(workspace, &proposal)) {
         return Err(refused(
             "proposal-changed",
             "the proposal or its module changed since it was shown; ask again",

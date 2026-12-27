@@ -1,0 +1,71 @@
+---
+module: reconcile
+deps: [napl, kinds, reanchor, napl_store]
+targets: [rust]
+---
+# reconcile: is a changed line explained
+
+This module owns `src/reconcile.rs`. It is the one place that decides whether
+a changed line of covered code is explained, so the agent's answer, the commit
+gate, the pull request and the review page say the same. It stores nothing,
+calls no model, spawns no process and reads no clock.
+
+Use the public API of the napl module, of the `kinds` and `reanchor` modules
+and of the napl-store crate: the committed state of a module, the observation
+of its claims and changed lines, the kept line maps and their alignment; and
+from the proposals module the claims of a proposal moved to the files as they
+stand. Do not reimplement their types or logic.
+
+## Registration
+
+The registry projection `src/lib.rs` declares `reconcile`. The module adds no
+command.
+
+## The comparison
+
+The caller gives the store, its head, the proposals that count, and for each
+anchored module its source, its prompt text and the bytes of its covered
+files. The bytes are the working tree's for an agent's answer and may be the
+index's for a commit: the comparison itself reads no covered file and no
+prompt from the disk. `working_tree` reads every anchored module of a
+workspace for a caller that means the disk.
+
+The answer is a list of changes, `{module, path, lines, sentences, deleted?,
+proposal?}`, in the order of the modules given, then by path and lines. With
+no open proposal its lines are the lines of the `uncovered-change` findings
+`napl drift` reports for the same bytes. Where such a finding names no lines,
+because no landing recorded the file, the change holds the file's first to
+last line, and an empty file gives none. A generated or spec module gives no
+change, nor does an anchored module that never landed; the caller is told
+which that is, and can ask for every line of its files instead.
+
+- `lines` is one run of changed lines, first and last, as the file stands.
+- `proposal` is the id of an open proposal on the module, one that is
+  `proposed`, `approved-unrealized` or in `conflict`, whose claims hold the
+  lines once they are moved to the file as it stands. A run held in part is
+  split there, and the first of several proposals by id is named.
+- `sentences` are the sentences of the module whose claims reach the lines. A
+  claim reaches them when it holds one of them where it stands now, or when
+  one of its landed lines is among those the changed run replaced, which is
+  how a claim on a line that was rewritten is still found. When no claim
+  reaches them, the sentences are those whose claims end or begin on the line
+  next to the run. A sentence the prompt no longer says is never listed.
+- `deleted` counts removed lines and is absent when there are none. `lines` is
+  then the line before the gap twice, or line 1. A claim reaches such a change,
+  and an open proposal holds it, when its lines hold that line or the next one;
+  a claim that held one of the removed lines where they landed reaches it too.
+
+A store object, a policy or a prompt that cannot be read is an error with its
+reason. The caller reports it and never reads it as nothing to explain.
+
+## Proposals that hold claims alone
+
+A proposal whose `ops` are empty, whose base and result text are equal and
+whose `attribution` is not empty says that sentences still describe changed
+lines. It is told apart by that shape alone.
+
+::: test
+name: the changes are the uncovered changes of the drift report
+given: { edit: last_line_of_a_claimed_range, proposals: [none, claims_the_line] }
+expect: { none: { lines: same_as_drift, sentences: [claiming_sentence] }, claims_the_line: { proposal: named } }
+:::

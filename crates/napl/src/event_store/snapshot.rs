@@ -13,6 +13,7 @@ use super::layout::{create_private_file, make_dirs};
 use super::{clock, record, ulid, writer};
 use crate::ignore_rules::{Ignores, IGNORE_FILE};
 use crate::paths::join_root;
+use crate::source::SOURCE_EXTENSION;
 
 pub const SNAPSHOTS: &str = "snapshots";
 pub const FILE_CAP: usize = 20_000;
@@ -103,6 +104,13 @@ struct Dir {
 struct Found {
     files: Vec<(String, Seen)>,
     dirs: Vec<Dir>,
+    prompts: Vec<String>,
+}
+
+fn is_prompt(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension == SOURCE_EXTENSION)
 }
 
 struct Walk<'a> {
@@ -142,7 +150,13 @@ fn scan(walk: &Walk, dir: &Dir, found: &mut Found) -> io::Result<()> {
                 let ignores = Arc::clone(&ignores);
                 found.dirs.push(Dir { path, ignores });
             }
-        } else if kind.is_file() && name != ".git" && !ignores.ignored(&path, false) {
+        } else if kind.is_file() && name != ".git" {
+            if is_prompt(&name) {
+                found.prompts.push(path.clone());
+            }
+            if ignores.ignored(&path, false) {
+                continue;
+            }
             let Ok(meta) = entry.metadata() else {
                 continue;
             };
@@ -190,6 +204,10 @@ fn scan_level(walk: &Walk, level: &[Dir], threads: usize) -> Vec<io::Result<Foun
 }
 
 pub fn walk(root: &Path, data: &Path) -> io::Result<Option<Tree>> {
+    walk_listing(root, data, &mut Vec::new())
+}
+
+fn walk_listing(root: &Path, data: &Path, prompts: &mut Vec<String>) -> io::Result<Option<Tree>> {
     let ignores = Ignores::at_root(root).map_err(|error| io::Error::other(error.detail))?;
     let walk = Walk {
         root,
@@ -211,6 +229,7 @@ pub fn walk(root: &Path, data: &Path) -> io::Result<Option<Tree>> {
             let found = found?;
             files.extend(found.files);
             level.extend(found.dirs);
+            prompts.extend(found.prompts);
         }
         if walk.count.load(Ordering::Relaxed) > FILE_CAP {
             return Ok(None);
@@ -424,8 +443,12 @@ pub fn begin(
     root: &Path,
     session: &str,
     event: &str,
+    prompts: &mut Option<Vec<String>>,
 ) -> io::Result<()> {
-    let Some(mut tree) = walk(root, data)? else {
+    let mut listed = Vec::new();
+    let walked = walk_listing(root, data, &mut listed)?;
+    *prompts = Some(listed);
+    let Some(mut tree) = walked else {
         return too_large(segment, event);
     };
     let (stopped, running): (Vec<Held>, Vec<Held>) = of_session(data, session)

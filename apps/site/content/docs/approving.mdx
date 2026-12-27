@@ -4,7 +4,7 @@ description: Approval is a person's act, at a terminal or in the editor. What yo
 ---
 
 An agent can propose a change to the requirements. It cannot make one. A proposal stays a
-private draft on your machine until you approve it.
+private draft on your machine until you approve or [share](#sharing-a-waiting-proposal) it.
 
 ```bash
 napl proposal list
@@ -21,8 +21,62 @@ napl review
 
 `review` walks everything that is waiting: proposals, changes to the
 [policy](/docs/teams#the-policy-file), and [drift verdicts](/docs/drift#behavioural-drift).
-For each proposal it prints the module, the reason, the prompt behind it and the sentences
-that change, then asks. The layout is this, filled in here with the first proposal of the
+It first names any other live checkout of the repository that holds waiting drafts.
+
+### The page
+
+When two or more proposals wait, they come first, on numbered pages of at most ten, each
+shown in full. Here is one page, shortened:
+
+```text
+page 1/1: 2 proposals
+
+[1] proposal p-42ad986215680c1e claims code for pricing
+    why: a refactor
+    prompt 01MAV80350892PFDVTZKEYZKXH (claude-code): tidy the discount
+    claims only: the requirement text does not change
+    "A discount takes a percentage off an amount."
+      app/pricing.py:6-6
+        6 |     return amount * (1 - percent / 100)
+
+[2] proposal p-7e7731375d643d34 amends pricing
+    why: cents matter
+    prompt 01MAV803ANWSFPW2TA3Y47ATE9 (claude-code): amounts should show cents
+    + Shown amounts keep two decimals.
+
+1 more proposal(s) are asked about on their own next: in conflict, too long to show in full, or approved already
+
+approve (a 1 2, a all), reject (r 1), open one (its number) or leave the rest (enter)?
+```
+
+- `a` or `r` with numbers, or `all`, approves or rejects those. `a 1 r 2` does both.
+- A number alone opens that proposal on its own, where you can also edit or skip it.
+- Enter or `s` leaves the rest waiting.
+
+Read the page before you answer `a all`. An entry that changed after the page was printed is
+not decided, and the review says so.
+
+These are never part of an answer for several, and are asked one at a time: a proposal in
+conflict, one approved already, one too long to show in full, a policy change and every
+verdict. A single waiting proposal is asked on its own too.
+
+After the proposals, the page lists changed lines that no sentence explains, from prompts
+the agent answered without an amendment. Nothing is asked about them:
+
+```text
+changed lines no sentence explains, from prompts answered without an amendment (nothing is asked about them):
+  app/pricing.py:10-10
+    prompt 01MAV803GVJNBWRCEYM1K43F7F: name the rounding argument
+    answered no-spec-change: only a keyword
+```
+
+A proposal that **claims code** changes no sentence. It says that the sentence shown still
+describes those lines. Approve it only if the code shown does what the sentence says.
+
+### One at a time
+
+On its own, a proposal is shown with its module, reason, prompt and the sentences that
+change. The layout is this, filled in here with the first proposal of the
 [first session](/docs/first-session):
 
 ```text
@@ -35,7 +89,8 @@ approve (y), reject (n), edit (e) or skip (s)?
 
 - `y` approves it.
 - `n` rejects it. The rejection stays on your machine.
-- `e` lets you rewrite each proposed sentence, then asks again.
+- `e` lets you rewrite each proposed sentence, then asks again. A proposal of claims alone
+  has nothing to edit.
 - `s`, or anything else, leaves it waiting.
 
 ## In the editor
@@ -65,6 +120,10 @@ For a `generated` module, have the agent write the code and then run `napl add` 
 `napl commit`. The commit lands prose and code together. If the prompt no longer says
 exactly what was approved, the commit is refused as `proposal-mismatch`.
 
+A proposal of claims alone changes no prompt file. On approval its claims are added to the
+ones the sentences already have. If every line it claims was rewritten meanwhile, it ends
+`superseded` with the reason `claims-gone`, and nothing lands.
+
 After approving, commit the change, including `.napl/store`, to git.
 
 A proposal is in one of six states: `proposed`, `approved-unrealized`, `landed`, `rejected`,
@@ -73,6 +132,52 @@ A proposal is in one of six states: `proposed`, `approved-unrealized`, `landed`,
 ```bash
 napl proposal withdraw p-85586cab4d95f7a2
 ```
+
+## Sharing a waiting proposal
+
+The pull request check only sees what is in git. So the agent's rules tell it to share a
+waiting proposal before it commits the code:
+
+```bash
+napl proposal share p-85586cab4d95f7a2
+git add .napl/store
+```
+
+You can run the same two commands yourself. A commit that leaves a claiming proposal behind
+warns with `proposals-unshared` and names them.
+
+What goes into git history, and stays there for good: the proposed sentences, together with
+the text of that module's prompt file before and after, the changes, the claims (paths and
+line numbers), a hash of each file a claim names lines of, a short fingerprint of each claimed
+line, the ids of the prompts behind it, and the reason with secrets and personal data
+replaced. Never the code, and never other lines: no fingerprint of a line the proposal does
+not claim, committed or not. Set [`excerpts`](/docs/teams#the-policy-file) to `none` to keep
+the reason out.
+
+The pull request check finds a shared claim by those fingerprints. It may stop recognising one
+when the claimed lines change, even to text of the same length, when their text now stands
+more than once in the file, or when the file is renamed. Runs of claimed lines that still stand
+exactly once stay claimed. Your own machine keeps the draft and follows its claims as before.
+CI's napl must be as new as the developers': an older one refuses what a newer one shares, so
+upgrade them together.
+
+What never goes: the text of your prompt. Sharing sends nothing to a server, and the
+[sync client](/docs/data-flow#what-a-sync-would-send) does not send a proposal nobody
+approved. It never sends a fingerprint.
+
+## What blocks a merge
+
+Nothing blocks a merge until `napl spec sync` is a
+[required check](/docs/teams#what-blocks-a-merge-and-what-only-warns) on your forge. With it:
+
+| In the pull request                                                | Result |
+| ------------------------------------------------------------------ | ------ |
+| A shared proposal that changes sentences and is not approved       | blocks, by default |
+| Sentences added or removed that no approved proposal covers        | blocks |
+| A new hand-written spec file, not approved                         | blocks |
+| The same, in the pull request that first adopts napl               | warns  |
+| A proposal that only says the code still does what the spec says   | warns  |
+| Code that no sentence explains                                     | warns  |
 
 ## Why an agent cannot approve
 
@@ -83,7 +188,7 @@ own change to them, the check would be empty. So there is no tool that approves,
 | Reason in the refusal     | What it saw                                                                  |
 | ------------------------- | ---------------------------------------------------------------------------- |
 | `no-controlling-terminal` | Input is not a terminal, for example a pipe or `yes` on standard input.      |
-| `presence-unverifiable`   | The process environment could not be read.                                   |
+| `presence-unverifiable`   | The environment or a parent process could not be read.                       |
 | `harness-markers`         | An environment variable a harness sets, such as `CLAUDECODE`.                |
 | `harness-ancestor`        | A harness process among the parents of this one.                             |
 | `elicitation-hook`        | A project hook that could answer the question by itself.                     |
@@ -111,9 +216,13 @@ the store files directly. Where approval has to be enforced, enforce it on the
 
 ## Where approval works
 
-The checks read the environment and the process tree from `/proc`. macOS has no `/proc`, so
-there `napl review` and the editor both refuse with `presence-unverifiable`. Today, approval
-works on Linux only.
+Approval works on Linux and macOS. Linux reads the environment and the process tree from
+`/proc`; macOS asks the kernel for the same facts, and starts no process to do it. On macOS
+every parent process has to be readable, apart from the system programs between a terminal
+and its shell, such as `login` and `sshd`. Other systems refuse with `presence-unverifiable`.
+
+The approval tests run on Linux and on an Intel Mac. On Apple silicon napl builds, but approval
+has not been tried there yet.
 
 ## Who you are recorded as
 

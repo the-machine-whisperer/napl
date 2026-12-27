@@ -9,6 +9,7 @@ const PROPOSAL_DIR: &str = ".napl/store/proposals/";
 pub struct Touched {
     pub policy: bool,
     pub proposals: BTreeSet<String>,
+    pub paths: BTreeSet<String>,
 }
 
 fn named_path(header: &str) -> Option<String> {
@@ -22,20 +23,33 @@ fn named_path(header: &str) -> Option<String> {
         .then(|| path.to_string())
 }
 
+fn renamed_path(line: &str) -> Option<String> {
+    let to = line
+        .strip_prefix("rename to ")
+        .or_else(|| line.strip_prefix("copy to "))?;
+    match to.strip_prefix('"') {
+        Some(quoted) => unquote(quoted.strip_suffix('"')?),
+        None => Some(to.to_string()),
+    }
+}
+
 pub fn touched(diff: &str, prefix: &str) -> Touched {
     let policy = format!("{prefix}{POLICY_FILE}");
     let proposals = format!("{prefix}{PROPOSAL_DIR}");
     let mut found = Touched::default();
-    for path in diff
-        .lines()
-        .filter_map(|line| line.strip_prefix("diff --git "))
-        .filter_map(named_path)
-    {
+    for path in diff.lines().filter_map(|line| {
+        line.strip_prefix("diff --git ")
+            .and_then(named_path)
+            .or_else(|| renamed_path(line))
+    }) {
         if path == policy {
             found.policy = true;
         }
         if let Some(id) = path.strip_prefix(&proposals) {
             found.proposals.insert(id.to_string());
+        }
+        if let Some(inside) = path.strip_prefix(prefix) {
+            found.paths.insert(inside.to_string());
         }
     }
     found
@@ -51,6 +65,12 @@ mod tests {
         let found = touched(diff, "pkg a/");
         assert!(found.policy);
         assert_eq!(found.proposals.iter().collect::<Vec<_>>(), ["p-\u{e9}"]);
+        let renamed =
+            "diff --git a/app/x.py b/lib/x.py\nrename from app/x.py\nrename to lib/x.py\n";
+        assert_eq!(
+            touched(renamed, "").paths.iter().collect::<Vec<_>>(),
+            ["lib/x.py"]
+        );
         assert!(!touched("diff --git a/README.md b/README.md\n", "").policy);
     }
 }

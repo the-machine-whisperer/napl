@@ -2,7 +2,7 @@ mod common;
 
 #[cfg(target_os = "linux")]
 use common::terminal;
-use common::{display, napl, read, scratch, write, Scratch};
+use common::{capture_prompt, display, napl, napl_json, read, scratch, write, Scratch};
 use napl::cli::run_cli;
 use napl::proposals;
 use napl::review::{
@@ -109,12 +109,12 @@ fn piped(root: &Path, args: &[&str], input: &str) -> (i32, Value) {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    let written = child.stdin.take().unwrap().write_all(input.as_bytes());
+    let refused_unread = |err: &std::io::Error| err.kind() == std::io::ErrorKind::BrokenPipe;
+    assert!(
+        written.as_ref().err().is_none_or(refused_unread),
+        "{written:?}"
+    );
     let output = child.wait_with_output().unwrap();
     (
         output.status.code().unwrap(),
@@ -575,7 +575,9 @@ fn a_review_shows_the_sentences_and_records_one_timed_decision_per_answer() {
     assert_eq!(items.len(), 4);
     assert!(matches!(&items[3], Item::Policy(_)));
     let mut screen: Vec<u8> = Vec::new();
-    let body = conduct(&root, "me", &mut Cursor::new("y\nn\nmaybe\n"), &mut screen).unwrap();
+    let number = |id: &str| 1 + ids.iter().position(|one| one == id).unwrap();
+    let answer = format!("a {} r {}\n\nmaybe\n", number(&ids[0]), number(&ids[1]));
+    let body = conduct(&root, "me", &mut Cursor::new(answer), &mut screen).unwrap();
     assert_eq!(body["outcome"], "reviewed");
     let decided = body["decisions"].as_array().unwrap();
     assert_eq!(decided.len(), 2, "{body}");
@@ -589,7 +591,7 @@ fn a_review_shows_the_sentences_and_records_one_timed_decision_per_answer() {
     );
     assert_eq!(body["skipped"].as_array().unwrap().len(), 2);
     let screen = String::from_utf8(screen).unwrap();
-    assert!(screen.contains("  + Digits are refused."), "{screen}");
+    assert!(screen.contains("    + Digits are refused."), "{screen}");
     assert!(
         !screen.contains('\u{1b}'),
         "agent text never drives the terminal"
@@ -1130,4 +1132,398 @@ fn the_principal_is_the_configured_id_then_the_git_identity_then_unresolved() {
         owned("ann", "config")
     );
     assert_eq!(shown(), owned("ann", "config"));
+}
+
+const CODE_PATH: &str = "app/pricing.py";
+const CODE: &str = "def total(items):\n    return sum(price for _, price in items)\n\n\ndef discount(amount, percent):\n    return amount - amount * percent / 100\n\n\ndef shown(amount):\n    return round(amount, 2)\n";
+const PRICING_PATH: &str = "requirements/pricing.napl";
+const PRICING: &str = "---\nmodule: pricing\nkind: anchored\ncovers: [\"app/**\"]\n---\n# Pricing\n\n## Totals\n\nThe total of a cart is the sum of its item prices.\n\n## Discounts\n\nA discount takes a percentage off an amount.\n";
+const TOTAL: &str = "The total of a cart is the sum of its item prices.";
+const DISCOUNT: &str = "A discount takes a percentage off an amount.";
+const ADDED: &str = "Shown amounts keep two decimals.";
+const FACTORED: &str = "return amount * (1 - percent / 100)";
+
+fn sentence(root: &Path, text: &str) -> Value {
+    napl_json(root, &["status", "--module", "pricing"])["plan"]["sentences"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|sentence| sentence["text"] == text)
+        .unwrap()["id"]
+        .clone()
+}
+
+fn anchored(label: &str) -> (Scratch, PathBuf) {
+    let (dir, root) = workspace(label);
+    write(&root.join(CODE_PATH), CODE);
+    write(&root.join(PRICING_PATH), PRICING);
+    let claim = |text: &str, lines: [u32; 2]| json!({"sentence": sentence(&root, text), "path": CODE_PATH, "lines": lines});
+    let claims = dir.root.join("claims.json");
+    let listed = json!([
+        claim(TOTAL, [1, 2]),
+        claim(DISCOUNT, [5, 6]),
+        claim(DISCOUNT, [9, 10])
+    ]);
+    write(&claims, &listed.to_string());
+    let claims = display(&claims);
+    napl_json(
+        &root,
+        &["add", "--module", "pricing", "--attribution", &claims],
+    );
+    napl_json(&root, &["commit"]);
+    (dir, root)
+}
+
+fn shell(root: &Path, from: &str, to: &str) {
+    let path = root.join(CODE_PATH);
+    let text = read(&path);
+    assert!(text.contains(from), "no {from:?}");
+    write(&path, &text.replace(from, to));
+}
+
+fn propose(session: &mut napl::mcp::Session, arguments: &Value) -> Value {
+    let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "napl_propose", "arguments": arguments}});
+    napl::mcp::handle_line(session, &call.to_string()).unwrap()
+}
+
+fn answer(root: &Path, arguments: &Value) -> Value {
+    let mut session = napl::mcp::Session::new(Some(root.to_path_buf()));
+    propose(&mut session, arguments)["result"]["structuredContent"].clone()
+}
+
+fn restating(root: &Path) -> Value {
+    let event = capture_prompt(root, "tidy the discount");
+    shell(root, "return amount - amount * percent / 100", FACTORED);
+    json!({"promptEventIds": [event], "disposition": "no-spec-change", "reason": "a refactor",
+        "module": "pricing",
+        "attribution": [{"sentence": sentence(root, DISCOUNT), "path": CODE_PATH, "lines": [6, 6]}]})
+}
+
+fn claims_alone(root: &Path) -> String {
+    let drafted = answer(root, &restating(root));
+    drafted["proposalId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{drafted}"))
+        .to_string()
+}
+
+fn amendment(root: &Path, section: &str, text: &str) -> String {
+    let event = capture_prompt(root, "amounts should show cents");
+    let drafted = answer(
+        root,
+        &json!({"promptEventIds": [event], "disposition": "amended", "module": "pricing", "rationale": "cents matter",
+            "ops": [{"op": "add-sentence", "section": section, "text": text}]}),
+    );
+    drafted["proposalId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{drafted}"))
+        .to_string()
+}
+
+fn number(root: &Path, id: &str) -> usize {
+    1 + pending_items(root, "me")
+        .unwrap()
+        .iter()
+        .filter_map(|item| match item {
+            Item::Proposal(found) => Some(found),
+            _ => None,
+        })
+        .filter(|found| proposals::find(root, found).unwrap().state == "proposed")
+        .position(|found| found == id)
+        .unwrap()
+}
+
+fn reviewed(root: &Path, input: &str) -> (Value, String) {
+    let mut screen = Vec::new();
+    let body = conduct(root, "me", &mut Cursor::new(input), &mut screen).unwrap();
+    (body, String::from_utf8(screen).unwrap())
+}
+
+fn state(root: &Path, id: &str) -> &'static str {
+    proposals::find(root, id).unwrap().state
+}
+
+#[test]
+fn a_page_numbers_each_proposal_with_its_change_and_lists_the_unexplained_lines() {
+    let (_dir, root) = anchored("page-shows");
+    let claims = claims_alone(&root);
+    let amended = amendment(&root, "totals", ADDED);
+    let event = capture_prompt(&root, "name the rounding argument");
+    shell(&root, "round(amount, 2)", "round(amount, ndigits=2)");
+    answer(
+        &root,
+        &json!({"promptEventIds": [event], "disposition": "no-spec-change", "reason": "only a keyword"}),
+    );
+
+    let (body, screen) = reviewed(&root, "");
+
+    assert_eq!(body["decisions"], json!([]), "{body}");
+    for expected in [
+        "page 1/1: 2 proposals".to_string(),
+        format!(
+            "[{}] proposal {claims} claims code for pricing\n    why: a refactor",
+            number(&root, &claims)
+        ),
+        format!("(claude-code): tidy the discount\n    claims only: the requirement text does not change\n    \"{DISCOUNT}\"\n      {CODE_PATH}:6-6\n        6 |     {FACTORED}\n"),
+        format!(
+            "[{}] proposal {amended} amends pricing\n    why: cents matter",
+            number(&root, &amended)
+        ),
+        format!("(claude-code): amounts should show cents\n    + {ADDED}\n"),
+        format!("  {CODE_PATH}:10-10\n    prompt {event}: name the rounding argument\n    answered no-spec-change: only a keyword\n"),
+        "approve (a 1 2, a all), reject (r 1), open one (its number) or leave the rest (enter)?"
+            .to_string(),
+    ] {
+        assert!(screen.contains(&expected), "{expected:?} in\n{screen}");
+    }
+    assert!(
+        !screen.contains(&format!("{CODE_PATH}:6-6\n    prompt")),
+        "{screen}"
+    );
+}
+
+#[test]
+fn one_answer_decides_several_and_a_number_opens_the_single_view() {
+    let (_dir, root) = anchored("page-answers");
+    let claims = claims_alone(&root);
+    let first = amendment(&root, "totals", ADDED);
+    let second = amendment(&root, "discounts", "A discount is never negative.");
+    let open = format!(
+        "{}\ns\na {} r {}\n{}\ne\nNo discount is negative.\ny\n",
+        number(&root, &second),
+        number(&root, &claims),
+        number(&root, &first),
+        number(&root, &second),
+    );
+
+    let (body, screen) = reviewed(&root, &open);
+
+    let decided = body["decisions"].as_array().unwrap();
+    assert_eq!(decided.len(), 3, "{body}\n{screen}");
+    assert!(
+        screen.contains("approve (y), reject (n), edit (e) or skip (s)?"),
+        "{screen}"
+    );
+    assert_eq!(state(&root, &claims), "landed");
+    assert_eq!(state(&root, &first), "rejected");
+    assert_eq!(state(&root, &second), "landed");
+    assert!(read(&root.join(PRICING_PATH)).contains("No discount is negative."));
+    let approvals: Vec<&Value> = decided
+        .iter()
+        .filter(|one| one["outcome"] == "approved")
+        .collect();
+    assert_eq!(approvals.len(), 2, "{body}");
+    assert_ne!(approvals[0]["subject"], approvals[1]["subject"]);
+}
+
+#[test]
+fn one_answer_approves_a_page_of_at_most_ten() {
+    let (_dir, root) = workspace("page-ten");
+    for count in 1..=11 {
+        draft_proposal(&root, &format!("Rule number {count} holds."));
+    }
+
+    let (body, screen) = reviewed(&root, "a all\na all\n");
+
+    assert!(screen.contains("page 1/2: 10 proposals"), "{screen}");
+    assert!(screen.contains("page 2/2: 1 proposal\n"), "{screen}");
+    assert!(!screen.contains("[11]"), "{screen}");
+    assert_eq!(body["decisions"].as_array().unwrap().len(), 11, "{body}");
+    let text = read(&root.join(PROMPT));
+    assert!((1..=11).all(|count| text.contains(&format!("Rule number {count} holds."))));
+}
+
+#[test]
+fn conflicts_long_proposals_and_policy_keep_their_own_questions() {
+    let (_dir, root) = workspace("page-alone");
+    let conflicted = draft_ops(
+        &root,
+        json!([{"op": "modify-sentence", "sentence": greeting_sentence("It greets by name."), "text": "It greets by first name."}]),
+        "first names",
+    );
+    write(
+        &root.join(PROMPT),
+        &GREETING.replace("It greets by name.", "It greets by surname."),
+    );
+    let long = "word ".repeat(900) + "ends here.";
+    let long = draft_proposal(&root, &long);
+    let short = [
+        draft_proposal(&root, "Names keep their case."),
+        draft_proposal(&root, "Digits are refused."),
+    ];
+    write(&root.join(".napl/policy.json"), BASE_POLICY);
+
+    let (body, screen) = reviewed(&root, "a all\nn\nn\ns\n");
+
+    assert!(screen.contains("page 1/1: 2 proposals"), "{screen}");
+    assert!(
+        screen.contains("2 more proposal(s) are asked about on their own"),
+        "{screen}"
+    );
+    for id in &short {
+        assert_eq!(state(&root, id), "approved-unrealized");
+    }
+    assert_eq!(state(&root, &long), "rejected", "{screen}");
+    assert_eq!(state(&root, &conflicted), "rejected", "{screen}");
+    assert_eq!(body["skipped"][0]["kind"], "policy", "{body}");
+}
+
+fn greeting_sentence(text: &str) -> String {
+    napl::amend::outline(GREETING)
+        .sentences
+        .into_iter()
+        .find(|sentence| sentence.text == text)
+        .unwrap()
+        .id
+}
+
+struct Meddling<F: FnOnce()> {
+    screen: Vec<u8>,
+    at_question: Option<F>,
+}
+
+impl<F: FnOnce()> std::io::Write for Meddling<F> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.screen.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        if let Some(meddle) = self.at_question.take() {
+            meddle();
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn an_item_changed_since_the_page_was_printed_is_not_decided_and_is_reported() {
+    let (_dir, root) = anchored("page-stale");
+    let claims = claims_alone(&root);
+    let amended = amendment(&root, "totals", ADDED);
+    let printed_as = number(&root, &claims);
+    let mut screen = Meddling {
+        screen: Vec::new(),
+        at_question: Some(|| shell(&root, FACTORED, "raise ValueError(percent)")),
+    };
+
+    let body = conduct(&root, "me", &mut Cursor::new("a all\n\n"), &mut screen).unwrap();
+
+    let screen = String::from_utf8(screen.screen).unwrap();
+    let report = format!(
+        "{printed_as}: not decided, the proposal or its module changed since the page was printed"
+    );
+    assert!(screen.contains(&report), "{report:?} in\n{screen}");
+    assert_eq!(state(&root, &claims), "proposed");
+    assert_eq!(state(&root, &amended), "landed");
+    assert_eq!(body["decisions"].as_array().unwrap().len(), 1, "{body}");
+    assert_eq!(
+        body["skipped"],
+        json!([{"kind": "proposal", "id": claims, "reason": "changed-since-shown"}])
+    );
+}
+
+#[test]
+fn the_elicitation_and_the_lens_say_what_a_claims_only_proposal_claims() {
+    let (_dir, root) = anchored("page-offered");
+    let id = claims_alone(&root);
+    let claimed = format!("6 |     {FACTORED}");
+
+    let message = napl::review::surfaces::offer(&root, &id)
+        .unwrap()
+        .unwrap()
+        .message;
+    let lenses = napl::editor::proposal_lenses(&root, "pricing", "file:///pricing.napl");
+
+    let arguments = &lenses[0]["command"]["arguments"][0];
+    let note = arguments["note"].as_str().unwrap();
+    for shown in [message.as_str(), note] {
+        assert!(
+            shown.contains(DISCOUNT) && shown.contains(&claimed),
+            "{shown}"
+        );
+    }
+    assert_eq!(arguments["added"], json!([]));
+    shell(&root, FACTORED, "raise ValueError(percent)");
+    let after = napl::editor::proposal_lenses(&root, "pricing", "file:///pricing.napl");
+    assert_ne!(
+        after[0]["command"]["arguments"][0]["shown"],
+        arguments["shown"]
+    );
+}
+
+#[test]
+fn a_client_approval_after_the_claimed_code_changed_records_nothing_and_says_so() {
+    let (_dir, root) = anchored("page-client-changed");
+    let call = restating(&root);
+    let mut session = napl::mcp::Session::new(Some(root.clone())).with_presence(clear_probe());
+    napl::mcp::handle_line(
+        &mut session,
+        &json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"capabilities": {"elicitation": {}}}}).to_string(),
+    );
+    let asked = propose(&mut session, &call);
+    assert_eq!(asked["method"], "elicitation/create", "{asked}");
+    shell(&root, FACTORED, "raise ValueError(percent)");
+
+    let accepted = json!({"jsonrpc": "2.0", "id": asked["id"], "result": {"action": "accept", "content": {"decision": "approve"}}});
+    let replied = napl::mcp::handle_line(&mut session, &accepted.to_string()).unwrap();
+
+    let answered = &replied["result"]["structuredContent"];
+    let hint = answered["policy"]["approveHint"].as_str().unwrap();
+    assert!(hint.contains("changed since it was shown"), "{answered}");
+    let id = answered["proposalId"].as_str().unwrap();
+    assert_eq!(state(&root, id), "proposed");
+}
+
+#[test]
+fn a_claim_on_a_sentence_the_module_dropped_is_marked_and_lands_nothing() {
+    let (_dir, root) = anchored("page-gone");
+    let id = claims_alone(&root);
+    let removal = capture_prompt(&root, "drop discounts");
+    let removed = answer(
+        &root,
+        &json!({"promptEventIds": [removal], "disposition": "amended", "module": "pricing", "rationale": "gone",
+            "ops": [{"op": "modify-sentence", "sentence": sentence(&root, DISCOUNT), "text": "A voucher takes a fixed sum off."}]}),
+    );
+    let removed = removed["proposalId"].as_str().unwrap().to_string();
+    reviewed(&root, &format!("{}\ny\n\n", number(&root, &removed)));
+    assert_eq!(state(&root, &removed), "landed");
+
+    let (body, screen) = reviewed(&root, "y\n");
+
+    assert!(
+        screen.contains("the module no longer says this, so it will claim nothing"),
+        "{screen}"
+    );
+    assert_eq!(body["decisions"][0]["superseded"], "claims-gone", "{body}");
+    assert_eq!(state(&root, &id), "superseded");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_review_names_another_checkout_whose_drafts_wait() {
+    let (dir, root) = workspace("page-elsewhere");
+    let author = ["-c", "user.name=t", "-c", "user.email=t@example.org"];
+    git(&root, &["init", "-q"]);
+    write(&root.join(".napl/policy.json"), BASE_POLICY);
+    git(&root, &["add", "-A"]);
+    git(&root, &[&author[..], &["commit", "-qm", "base"]].concat());
+    let linked = dir.root.join("linked");
+    git(
+        &root,
+        &["worktree", "add", "-q", "-b", "other", &display(&linked)],
+    );
+    draft_proposal(&linked, "Names keep their case.");
+
+    let (body, screen) = reviewed(&root, "");
+
+    let linked = std::fs::canonicalize(&linked).unwrap();
+    assert!(
+        screen.contains(&format!(
+            "1 draft(s) wait in another checkout of this repository, {}: run napl review there",
+            display(&linked)
+        )),
+        "{screen}"
+    );
+    assert_eq!(body["pending"], 1, "{body}");
 }

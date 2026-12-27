@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read as _;
+use std::io::{self, Read as _};
 use std::path::Path;
 
 use napl_store::hash::content_hash;
@@ -10,6 +10,7 @@ use super::decisions::{judged_approved, policy_decisions, policy_subject, Judge}
 use super::policy::{failure_json, parse_policy, policy_read, POLICY_FILE};
 use super::queue::satisfied;
 use super::spec_gate::{self, Finding, Scope, Spec};
+use super::staged::{self, repository_prefix, Staged};
 use super::{emit, refusal_body, FINDINGS_EXIT};
 use crate::amend::sentence_diff;
 use crate::canon::is_object_name;
@@ -21,6 +22,7 @@ use crate::objects::{
 };
 use crate::porcelain::{causal_order, fsck_store};
 use crate::proposals::{self, Proposal, APPROVED, PROVENANCE_DIR};
+use crate::reconcile::claims_only;
 use crate::source::parse_source;
 use crate::store_view::{get_blob, get_json, has_object, ObjectSource as _};
 use crate::workspace::source_paths;
@@ -28,6 +30,8 @@ use crate::workspace::source_paths;
 const NOT_EVALUATED: [&str; 2] = ["transition-undecided", "fsck-failed"];
 const REMOVAL_KIND: &str = "module-removed";
 const SHOWN: usize = 5;
+const NOT_COMPARED: &str = "the base commit was not compared";
+const HELD: &str = "the base commit already holds this file unrecorded, so it warns until it is recorded with napl add and napl commit";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Since {
@@ -169,27 +173,44 @@ fn judge_of(effective: &Value) -> Judge {
     }
 }
 
+fn shared_proposals(workspace: &Path, effective: &Value) -> Result<Vec<Proposal>> {
+    Ok(
+        proposals::load_judged(workspace, &judge_of(effective), None)?
+            .into_iter()
+            .filter(|proposal| proposal.shared)
+            .collect(),
+    )
+}
+
 fn pending_findings(workspace: &Path, effective: &Value) -> Result<Vec<Value>> {
-    let shared: Vec<Proposal> = proposals::load_judged(workspace, &judge_of(effective), None)?
+    let (claims, shared): (Vec<Proposal>, Vec<Proposal>) = shared_proposals(workspace, effective)?
         .into_iter()
-        .filter(|proposal| proposal.shared)
-        .collect();
+        .partition(claims_only);
     let approved = shared
         .iter()
         .filter(|proposal| proposal.state == APPROVED)
         .count();
     Ok([
-        ("proposed", shared.len() - approved),
-        ("approvedUnrealized", approved),
+        (
+            "proposed",
+            shared.len() - approved,
+            level_of(effective, "proposed"),
+        ),
+        (
+            "approvedUnrealized",
+            approved,
+            level_of(effective, "approvedUnrealized"),
+        ),
+        ("claims-only", claims.len(), "warn".to_string()),
     ]
     .into_iter()
-    .filter(|(_, count)| *count > 0)
-    .map(|(state, count)| {
+    .filter(|(_, count, _)| *count > 0)
+    .map(|(state, count, level)| {
         json!({
             "code": "pending-proposals",
             "state": state,
             "count": count,
-            "level": level_of(effective, state),
+            "level": level,
         })
     })
     .collect())
@@ -509,7 +530,169 @@ fn spec_fix(finding: &Finding) -> String {
     )
 }
 
-fn spec_findings(workspace: &Path, effective: &Value) -> Result<Vec<Value>> {
+fn new_module_fix(finding: &Finding) -> String {
+    let path = finding.path.as_deref().unwrap_or("its prompt file");
+    let module = finding.module.as_deref().unwrap_or_default();
+    format!(
+        "{path} is a new module napl has no record of and no shared proposal holds its text; call napl_propose with module \"{module}\" and fromWorkingTree: true, run napl proposal share <id> and commit .napl so this check sees it, or land it with napl add and napl commit once a person approved it"
+    )
+}
+
+fn holds_new_module(finding: &Finding, shared: &[Proposal]) -> bool {
+    let wanted = spec_gate::settled(finding.text.as_deref().unwrap_or_default());
+    shared.iter().any(|proposal| {
+        proposal.is_open()
+            && !claims_only(proposal)
+            && (finding.module.as_deref() == Some(proposal.module.as_str())
+                || finding.path.as_deref() == Some(proposal.module_path.as_str()))
+            && spec_gate::settled(&proposal.result) == wanted
+    })
+}
+
+struct BaseTree {
+    git: Staged,
+    commit: Vec<u8>,
+    prefix: String,
+}
+
+enum Base {
+    Storeless,
+    Unnamed,
+    Stored(std::result::Result<BaseTree, String>),
+}
+
+fn object_id(hex: &[u8]) -> Option<Vec<u8>> {
+    let pairs = hex.chunks(2);
+    matches!(hex.len(), 40 | 64)
+        .then(|| {
+            pairs
+                .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+                .collect()
+        })
+        .flatten()
+}
+
+fn entry_in(tree: &[u8], wanted: &str, width: usize) -> Option<Vec<u8>> {
+    let mut rest = tree;
+    while !rest.is_empty() {
+        let space = rest.iter().position(|byte| *byte == b' ')?;
+        let end = rest.iter().position(|byte| *byte == 0)?;
+        let after = end + 1 + width;
+        let id = rest.get(end + 1..after)?;
+        if rest.get(space + 1..end)? == wanted.as_bytes() {
+            return Some(id.to_vec());
+        }
+        rest = &rest[after..];
+    }
+    None
+}
+
+impl BaseTree {
+    fn read(&self, id: &[u8]) -> io::Result<Vec<u8>> {
+        self.git.object(id, 0).map(|(_, payload)| payload)
+    }
+
+    fn file(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
+        let commit = self.read(&self.commit)?;
+        let mut id = commit
+            .strip_prefix(b"tree ")
+            .and_then(|rest| object_id(rest.get(..2 * self.commit.len())?))
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "the base commit names no tree")
+            })?;
+        for name in format!("{}{path}", self.prefix).split('/') {
+            let tree = self.read(&id)?;
+            let Some(found) = entry_in(&tree, name, id.len()) else {
+                return Ok(None);
+            };
+            id = found;
+        }
+        self.read(&id).map(Some)
+    }
+
+    fn holds(&self, finding: &Finding) -> io::Result<bool> {
+        let Some(path) = finding.path.as_deref() else {
+            return Ok(false);
+        };
+        let text = finding.text.as_deref().unwrap_or_default();
+        Ok(self.file(path)?.is_some_and(|held| {
+            spec_gate::settled(&String::from_utf8_lossy(&held)) == spec_gate::settled(text)
+        }))
+    }
+}
+
+fn base_tree(workspace: &Path, commit: Option<&str>) -> std::result::Result<BaseTree, String> {
+    let commit = commit.ok_or("no --base-commit was given")?;
+    let commit = object_id(commit.as_bytes()).ok_or("--base-commit is not a commit id")?;
+    let git = staged::open(workspace, None)
+        .map_err(|err| err.to_string())?
+        .ok_or("the workspace is not in a git repository")?;
+    Ok(BaseTree {
+        git,
+        commit,
+        prefix: repository_prefix(workspace),
+    })
+}
+
+fn base_of(workspace: &Path, since: Option<&Since>, commit: Option<&str>) -> Base {
+    match since {
+        Some(Since::Absent) => Base::Storeless,
+        Some(Since::Snapshot(_)) => Base::Stored(base_tree(workspace, commit)),
+        None => Base::Unnamed,
+    }
+}
+
+fn new_finding(base: &Base, finding: &Finding, shared: &[Proposal]) -> Value {
+    let (fails, note) = match base {
+        Base::Storeless => (false, None),
+        Base::Unnamed => (
+            false,
+            Some(format!("{NOT_COMPARED}: this run was given no base")),
+        ),
+        Base::Stored(tree) => {
+            let blocks = !holds_new_module(finding, shared);
+            let held = tree
+                .as_ref()
+                .map_err(String::clone)
+                .and_then(|tree| tree.holds(finding).map_err(|err| err.to_string()));
+            match held {
+                Ok(true) => (false, Some(HELD.to_string())),
+                Ok(false) => (blocks, None),
+                Err(why) => (blocks, Some(format!("{NOT_COMPARED}: {why}"))),
+            }
+        }
+    };
+    let detail: Vec<String> = fails
+        .then(|| new_module_fix(finding))
+        .into_iter()
+        .chain(note)
+        .collect();
+    spec_gate::finding_json(
+        finding,
+        spec_gate::NEW,
+        if fails { "fail" } else { "warn" },
+        (!detail.is_empty()).then(|| detail.join("; ")).as_deref(),
+    )
+}
+
+fn new_findings(
+    workspace: &Path,
+    effective: &Value,
+    new: &[Finding],
+    base: &Base,
+) -> Result<Vec<Value>> {
+    let shared = if matches!(base, Base::Stored(_)) && !new.is_empty() {
+        shared_proposals(workspace, effective)?
+    } else {
+        Vec::new()
+    };
+    Ok(new
+        .iter()
+        .map(|finding| new_finding(base, finding, &shared))
+        .collect())
+}
+
+fn spec_findings(workspace: &Path, effective: &Value, base: &Base) -> Result<Vec<Value>> {
     let store = disk::open(workspace);
     let recorded = spec_gate::recorded_in(&store, store.head()?.as_deref())?;
     let mut specs = Vec::new();
@@ -524,12 +707,8 @@ fn spec_findings(workspace: &Path, effective: &Value) -> Result<Vec<Value>> {
             text: Some(text),
         });
     }
-    let judge = judge_of(effective);
     let judged = spec_gate::judge(&recorded, &specs, &declared, Scope::Workspace, || {
-        Ok(proposals::load_judged(workspace, &judge, None)?
-            .into_iter()
-            .filter(|proposal| proposal.shared)
-            .collect())
+        shared_proposals(workspace, effective)
     })?;
     let unexplained = judged.unexplained.iter().map(|finding| {
         spec_gate::finding_json(
@@ -539,14 +718,16 @@ fn spec_findings(workspace: &Path, effective: &Value) -> Result<Vec<Value>> {
             Some(&spec_fix(finding)),
         )
     });
-    let new = judged
-        .new
-        .iter()
-        .map(|finding| spec_gate::finding_json(finding, spec_gate::NEW, "warn", None));
+    let new = new_findings(workspace, effective, &judged.new, base)?;
     Ok(unexplained.chain(new).collect())
 }
 
-pub fn spec_sync(workspace: &Path, base: &BasePolicy, since: Option<&Since>) -> Result<CliResult> {
+pub fn spec_sync(
+    workspace: &Path,
+    base: &BasePolicy,
+    since: Option<&Since>,
+    base_commit: Option<&str>,
+) -> Result<CliResult> {
     let governing = match govern(workspace, base) {
         Ok(governing) => governing,
         Err(refused) => return Ok(refused),
@@ -566,7 +747,8 @@ pub fn spec_sync(workspace: &Path, base: &BasePolicy, since: Option<&Since>) -> 
         }
         findings.extend(fsck_findings(workspace));
     }
-    match spec_findings(workspace, &governing.effective) {
+    let held = base_of(workspace, since, base_commit);
+    match spec_findings(workspace, &governing.effective, &held) {
         Ok(found) => findings.extend(found),
         Err(err) => findings.push(unreadable(spec_gate::UNEXPLAINED, err.detail)),
     }
@@ -587,5 +769,5 @@ pub fn run_spec_sync(cwd: &Path, args: &[String]) -> Result<CliResult> {
         PolicyInput::None | PolicyInput::Both => return Ok(policy_input_refusal()),
     };
     let workspace = resolve_workspace(cwd, args)?;
-    spec_sync(&workspace, &base, None)
+    spec_sync(&workspace, &base, None, None)
 }

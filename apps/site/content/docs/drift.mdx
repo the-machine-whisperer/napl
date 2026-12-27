@@ -30,10 +30,14 @@ from run to run while the finding does.
 | `byte`             | `d0`  | A covered or generated file differs from what was landed, or is gone.       | Expected after any edit. It goes when you land.     |
 | `stale-ref`        | `d1`  | The sentence stands, but none of the lines it claimed can be found.         | Claim the new lines, or remove the sentence.        |
 | `orphan-sentence`  | `d1`  | A sentence of an anchored module has no claimed code.                       | Claim it, write the code, or remove the sentence.   |
-| `uncovered-change` | `d1`  | Changed lines that no sentence claims, or in a generated module a changed file no changed prompt block owns. | Say what the change requires, or leave it as detail. |
+| `uncovered-change` | `d1`  | Changed or deleted lines that no sentence claims, or in a generated module a changed file no changed prompt block owns. | Say what the change requires, or which sentence still describes the lines. |
 | `satisfies-stale`  | `d1`  | A spec section this module satisfies has changed since the module landed.   | Check the code against the new text, then land.     |
 
 A claim follows its lines when they move. A renamed file is followed too.
+
+A deletion is a change like any other. Its finding carries `deleted`, the number of lines
+removed, and its `lines` name the line that remains before the gap, or line 1. A claim that
+reaches that place explains it.
 
 ## Healing it
 
@@ -45,7 +49,8 @@ napl commit
 napl drift
 ```
 
-After that the findings are gone. A claim that lost its sentence or its lines is listed under
+After that the findings your claims cover are gone. Lines no claim covers are still reported:
+a landing does not quiet them. A claim that lost its sentence or its lines is listed under
 `lostClaims` in the report, so nothing disappears silently. Undoing your edit also clears the
 findings, with nothing to land, because findings are computed when you ask.
 
@@ -58,6 +63,11 @@ napl blame pricing/cart.py
 
 The first lists every sentence with its id and the lines that answer to it now.
 
+Your agent can do this too. When a sentence still describes changed lines, it sends
+`no-spec-change` with `module` and `attribution`. That makes a proposal of claims with no
+change of text, which you [approve](/docs/approving) like any other. Approved, it adds those
+claims and leaves the prompt file as it is.
+
 For a generated module, `napl diff rust` renders the difference itself.
 
 ## Only what a branch touched
@@ -66,7 +76,7 @@ For a generated module, `napl diff rust` renders the difference itself.
 git diff --unified=0 main...HEAD | napl drift --hunks -
 ```
 
-This trims `uncovered-change` findings to the lines the diff added or changed. Other findings
+This trims `uncovered-change` findings to the lines the diff added, changed or deleted at. Other findings
 are left as they are. The exit code is 0 whatever is found.
 
 ## Behavioural drift

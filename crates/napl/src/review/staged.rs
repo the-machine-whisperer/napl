@@ -245,7 +245,7 @@ impl Staged {
         Ok(Some(payload))
     }
 
-    fn object(&self, id: &[u8], depth: usize) -> io::Result<(u8, Vec<u8>)> {
+    pub(super) fn object(&self, id: &[u8], depth: usize) -> io::Result<(u8, Vec<u8>)> {
         if depth > MAX_DEPTH {
             return Err(invalid("a delta chain too deep"));
         }

@@ -542,13 +542,14 @@ fn intent_schema() -> Value {
     };
     json!({
         "type": "object",
-        "required": ["sentencesAdded", "sentencesChanged", "sentencesRemoved", "uncoveredHunks", "promptRefs", "undispositioned", "pendingProposals", "policyChanged"],
+        "required": ["sentencesAdded", "sentencesChanged", "sentencesRemoved", "uncoveredHunks", "outsideCovers", "promptRefs", "undispositioned", "pendingProposals", "policyChanged"],
         "additionalProperties": false,
         "properties": {
             "sentencesAdded": row(&["module", "sentence"]),
             "sentencesChanged": row(&["module", "before", "after"]),
             "sentencesRemoved": row(&["module", "sentence"]),
-            "uncoveredHunks": {"type": ["array", "null"], "items": {"type": "object", "required": ["module", "path"], "additionalProperties": false, "properties": {"module": text, "path": text, "lines": {"type": "array", "items": {"type": "integer"}}}}},
+            "uncoveredHunks": {"type": ["array", "null"], "items": {"type": "object", "required": ["module", "path"], "additionalProperties": false, "properties": {"module": text, "path": text, "lines": {"type": "array", "items": {"type": "integer"}}, "deleted": {"type": "integer", "minimum": 1}, "proposal": text}}},
+            "outsideCovers": {"type": ["array", "null"], "items": text},
             "promptRefs": {"type": "array", "items": {"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": text, "hmac": text, "harness": text, "session": text, "turn": text, "parent": text}}},
             "undispositioned": {"type": "null"},
             "pendingProposals": row(&["id", "module", "state"]),
@@ -597,8 +598,19 @@ fn i13_the_binary_emits_an_intent_diff_of_that_shape() {
 fn telemetry_schema() -> Value {
     let count = json!({"type": "integer", "minimum": 0});
     let counts = json!({"type": "object", "additionalProperties": count});
-    let outcomes = ["captured", "amended", "no-spec-change", "transient", "deferred", "abandoned", "other"];
-    let members: serde_json::Map<String, Value> = outcomes.iter().map(|name| (name.to_string(), count.clone())).collect();
+    let outcomes = [
+        "captured",
+        "amended",
+        "no-spec-change",
+        "transient",
+        "deferred",
+        "abandoned",
+        "other",
+    ];
+    let members: serde_json::Map<String, Value> = outcomes
+        .iter()
+        .map(|name| (name.to_string(), count.clone()))
+        .collect();
     let per_harness = json!({"type": "object", "required": outcomes, "additionalProperties": false, "properties": members});
     let group = |member: &str, inner: Value| json!({"type": "object", "required": [member], "additionalProperties": false, "properties": {member: inner}});
     json!({

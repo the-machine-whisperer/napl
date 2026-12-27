@@ -17,6 +17,11 @@ the agent the prompt's id, and before the agent stops it reminds it once
 about a prompt it never recorded. It also notes which files changed while
 a prompt was being worked on, by their names, sizes and times and never
 their content. It never asks you anything and never reaches the network.
+
+What waits for you does not disappear quietly. If you remove a worktree or
+rename your checkout, the drafts you have not decided on follow you to the
+next session in the same repository, and napl tells you which prompts stayed
+behind. Before a draft or a prompt is old enough to be removed, napl says so.
 :::
 # hook: the capture verb and the local prompt event store
 
@@ -31,10 +36,12 @@ it declares `hook` and `event_store` and extends the registry from the
 `hook` table.
 
 This is the one corner of the binary that reads a clock and draws
-randomness, and it does so only to name its own local records. The
-event store is not a semantic path: nothing in the store, the
-attribution, the drift check or any derived projection ever reads a
-record's time or identifier. The module spawns no process, opens no
+randomness, and it does so only to name its own local records and
+checkouts and to age them; the digest module asks it for the time to say
+what is about to be removed. The event store is not a semantic path:
+nothing in the store, the attribution, the drift check or any derived
+projection ever reads a record's time or identifier. The module spawns no
+process, opens no
 socket of any family, performs no `connect`, and reads neither the model
 provider variables nor the network.
 
@@ -123,7 +130,9 @@ The events of a turn are the session's prompt events recorded since the
 session's previous `stop`, so a prompt queued or interrupted before a
 stop is still named. An event is pending when it has no disposition and no
 earlier reminder named it. Stop blocks at most once per turn, names at most
-the twenty newest pending ids, and records a `reminder` record before it
+the twenty newest pending ids, names the dispositions, those that take a
+reason and that an amendment changes or removes the sentence it replaces,
+and records a `reminder` record before it
 blocks; when that record cannot be written it allows. It allows whenever
 `stop_hook_active` is true, when `loop_count` is above zero, and for a
 Cursor stop whose status is not `completed`. So it never loops, whatever
@@ -159,6 +168,12 @@ snapshot records a digest only for a file whose size or times differ from
 recorded digest counts as changed when its size or times differ. The first
 snapshot of a workspace records none. A path that left the walk is changed
 only when the file is gone or its size or times differ.
+
+The walk of a `prompt` also lists the `.napl` files of the directories it
+reads, a `.gitignore` one included, and the hook hands that list to the
+digest module for the note on the prompt, so one prompt reads each
+directory of the workspace once. Past the cap the list holds what was found
+before the walk ended.
 
 `stop` compares every snapshot of its session with the files and appends a
 `changes` record for each: the prompt event id and the paths that were
@@ -250,8 +265,8 @@ itself when none does. The same project always maps to the same
 directory, and two checkouts of one repository map to two.
 
 The workspace directory holds `segments/`, `snapshots/`, the derived
-`index.json`, the indexer's `index.lock` and the workspace secret
-`workspace.key`. Every
+`index.json`, the indexer's `index.lock`, the `checkout.json` of a
+workspace in a git repository and the workspace secret `workspace.key`. Every
 directory the module creates, each missing parent included, has mode 0700,
 and every file has mode 0600, on unix. Files are created by exclusive
 create, so no writer ever opens another writer's file. The index is
@@ -267,6 +282,49 @@ nothing. A directory another process makes while the question is asked
 is looked at again and is no failure; only a symbolic link whose target
 is missing is a link to nothing. The hook, the commit gate of the review module and `napl doctor`
 ask it.
+
+## One repository, several checkouts
+
+`src/event_store/checkouts.rs` lets the checkouts of one repository find
+each other. The repository is named by a random id of 32 hex digits in the
+file `napl-repository` of its git common directory, which a main checkout
+and every linked worktree share and a clone does not. The file is written to
+a staged name and linked into place, so it is made once and no reader sees
+part of it. `checkout.json`, `{v, root, repository, at?}`, in the workspace
+directory holds the canonical workspace root, that id and, when the workspace
+is below the checkout's top, the path from the top to it. `session-start`
+writes both, and so does storing a draft, so work drafted in a checkout that
+saw no `session-start` is not lost with it. A checkout whose path is not
+UTF-8 is not registered.
+
+Checkouts of one repository that hold the workspace at the same `at` belong
+together. One of them is gone when its top directory no longer exists. A
+checkout whose workspace directory is missing while its top directory stands,
+as on another branch, is not gone, and neither is a directory the file system
+cannot answer for.
+
+At `session-start`, for each gone checkout, the present one takes the drafts
+that are not landed, rejected or superseded, their statuses and the local
+decisions, and records a `checkout-gone` capture gap naming the old root,
+the number of drafts taken over, of prompt events left open and of prompts
+set aside, with previews of the newest five open ones. The gaps of that kind
+the gone checkout had recorded itself are recorded again here, so a report
+about a checkout taken over twice is not lost with the second. A gone
+checkout with nothing waiting and no such report leaves no gap. The gap is
+written before anything moves, a draft the present checkout already holds is
+left where it is, and the old `checkout.json` is removed last, so an
+interrupted move is finished by the next session. The old checkout's index
+lock is held meanwhile, so two sessions do not both take one over. Prompt
+records stay in the old workspace directory, so a prompt left open there
+never blocks a commit here.
+
+`others` lists the checkouts that are not gone, with the number of their
+waiting drafts and of the prompt events with no disposition among their
+newest 2,000 segments, leaving out one with neither.
+
+Without git, or when the id can be neither read nor written, nothing is
+registered and nothing is taken over. The `prompt` and `stop` hooks do none
+of this.
 
 ## Records and the checksum
 
@@ -416,15 +474,33 @@ older than that and whose writer is gone. A merged file goes when its
 newest record is that old, so no record outlives 91 days. Snapshots not
 written for 90 days are removed with them.
 
+Nothing undecided goes without a trace. Before the sweep removes a segment
+holding a prompt event that has no disposition, or whose latest one is
+`deferred`, it records a `prompt-expired` capture gap naming the event id and
+never the prompt's text. The gaps of one sweep are written together, in one
+write and one sync, and when that write fails the sweep removes nothing.
+
 `session-start` and `session-end` run the sweep, then the compaction, then,
 inside a workspace, the proposals module's sweep of drafts untouched for 90
-days.
+days. `session-start` first takes over what gone checkouts left.
+
+## Set aside
+
+A prompt whose latest disposition is `deferred` is set aside. It is not
+undispositioned, so it blocks neither a stop nor the commit gate, and it
+stays listed until another disposition replaces that one. A list of them is
+`{promptEventId, disposition, reason, preview, at}`, `reason` null when none
+was given and `at` when the prompt arrived, at most the newest 50, oldest
+first. `open_and_aside` reads them with the undispositioned prompt events.
 
 ## Status
 
-`napl status` adds two top-level members, each omitted when empty:
-`undispositioned`, a list of `{promptEventId, preview, at}`, and
-`captureGaps`, the list above. A plain workspace's output is unchanged.
+`napl status` adds four top-level members, each omitted when empty:
+`undispositioned`, a list of `{promptEventId, preview, at}`, `setAside`, the
+list above, `captureGaps`, the list of gaps, and `otherCheckouts`, a list of
+`{root, drafts, prompts}` from `others`. A plain workspace's output is
+unchanged. `napl_state` carries the same `setAside`, counting what its 50
+leave out in `omitted`.
 
 ## Normalizing a payload
 
@@ -486,6 +562,30 @@ expect: { cursor: followup_message, copilot: decision_block, codex: decision_blo
 name: "a harness-generated prompt is disposed, injects nothing and never blocks a stop"
 given: { prompts: [task_notification, cross_session_message, agent_message, expanded_command, a_user_prompt_quoting_a_marker] }
 expect: { injected: only_the_user_prompt, stop_blocks: only_the_user_prompt }
+:::
+
+::: test
+name: "a removed worktree's drafts are taken over and its open prompts reported"
+given: { run: [session_start_in_a_linked_worktree, prompt, draft, remove_the_worktree, session_start_in_main] }
+expect: { proposal_list_in_main: the_draft, digest: [the_old_path, one_prompt_left_open], commit_blocked_by_it: false }
+:::
+
+::: test
+name: a renamed checkout keeps its work and a copy or clone takes nothing
+given: { run: [draft_in_before, session_start_in_a_clone_and_a_copy, rename_before, session_start_in_after] }
+expect: { clone_and_copy: nothing_taken, after: the_draft }
+:::
+
+::: test
+name: "a prompt or draft past 90 days leaves a gap when it goes"
+given: { ages_in_days: [80, 91], held: [an_open_prompt, a_draft, a_deferred_prompt] }
+expect: { at_80: digest_names_the_date, at_91: [prompt-expired, draft-expired], gap_holds_prompt_text: false }
+:::
+
+::: test
+name: a deferred prompt stays listed until another disposition replaces it
+given: { run: [prompt, propose_deferred, status, napl_state, session_start, propose_abandoned] }
+expect: { listed_before: true, stop_blocked: false, listed_after: false }
 :::
 
 ::: test

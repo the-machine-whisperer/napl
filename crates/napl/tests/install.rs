@@ -919,3 +919,55 @@ fn every_install_advice_points_to_building_from_source() {
         .contains("cargo install --locked --force --git https://github.com/conciv-dev/napl napl"));
     assert!(!report.to_string().contains("npm"), "{report}");
 }
+
+fn listed_names(rig: &Rig) -> Vec<String> {
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}});
+    let (code, out) = rig.run_with(&["mcp"], &format!("{request}\n"));
+    assert_eq!(code, 0, "{out}");
+    let reply: Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
+    let tools = reply["result"]["tools"].as_array().unwrap();
+    let mut names = Vec::new();
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        names.push(name.to_string());
+        if !["napl_state", "napl_propose"].contains(&name) {
+            continue;
+        }
+        let properties = tool["inputSchema"]["properties"].as_object().unwrap();
+        names.extend(properties.keys().cloned());
+        let dispositions = properties
+            .get("disposition")
+            .and_then(|schema| schema["enum"].as_array());
+        names.extend(
+            dispositions
+                .into_iter()
+                .flatten()
+                .map(|one| one.as_str().unwrap().to_string()),
+        );
+    }
+    names
+}
+
+#[test]
+fn every_harness_is_told_each_tool_argument_and_disposition_as_the_server_spells_them() {
+    let rig = Rig::new("instructions-names");
+    for harness in HARNESS_NAMES {
+        let (code, report) = rig.run(&["init", "--agent", harness]);
+        assert_eq!(code, 0, "{report}");
+    }
+    let names = listed_names(&rig);
+    assert!(names.len() > 20, "{names:?}");
+    for path in [
+        ".claude/rules/napl.md",
+        "AGENTS.md",
+        ".cursor/rules/napl.mdc",
+        ".github/instructions/napl.instructions.md",
+    ] {
+        let text = rig.file(path);
+        let missing: Vec<&String> = names
+            .iter()
+            .filter(|name| !text.contains(&format!("`{name}`")))
+            .collect();
+        assert!(missing.is_empty(), "{path} leaves out {missing:?}");
+    }
+}

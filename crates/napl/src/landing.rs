@@ -7,8 +7,10 @@ use napl_store::store_linemap::fingerprint::{LineMap, Syntax};
 use serde_json::{json, Map, Value};
 
 use crate::amend::{outline, rebase, Rebase, Sentence};
+use crate::claim_lines::{self, claimed_lines, Placed, Span};
 use crate::disk::{self, Store};
 use crate::error::{error, error_with, CompilerError, OutcomeCode, Result};
+use crate::event_store::links;
 use crate::interop::agents_block;
 use crate::kinds::{self, lines_json, ModuleKind, Statement};
 use crate::objects::{read_module_state, snapshot_states};
@@ -16,6 +18,7 @@ use crate::principal::principal;
 use crate::proposals::{self, Proposal, APPROVED, CONFLICT, LANDED, PROPOSED, SUPERSEDED};
 use crate::reanchor::{file_hash_hex, follow, Tracked};
 use crate::receipt::Receipt;
+use crate::reconcile::claims_only;
 use crate::review::{auto_refusal, decision_json, judge, proposal_subject};
 use crate::store_view::{get_blob, ObjectSource};
 use crate::workspace::{covered_files, covers_path};
@@ -23,6 +26,7 @@ use crate::workspace::{covered_files, covers_path};
 pub const MISMATCH: &str = "proposal-mismatch";
 const CLAIM_REFUSAL: &str = "claim-unanchored";
 pub const DROPPED_CLAIMS: &str = "droppedClaims";
+pub const CLAIMS_GONE: &str = "claims-gone";
 
 pub fn committed_prompt(store: &Store, module: &str) -> Result<Option<String>> {
     let Some(head) = store.head()? else {
@@ -94,7 +98,7 @@ pub fn link(
     };
     let approved: Vec<Proposal> = proposals::load(workspace, Some(module))?
         .into_iter()
-        .filter(|proposal| proposal.approved)
+        .filter(|proposal| proposal.approved && !claims_only(proposal))
         .collect();
     if approved.is_empty() {
         return Ok(Vec::new());
@@ -466,6 +470,9 @@ pub fn anchor_claims(workspace: &Path, draft: &mut Value) {
     }
     let mut anchors = Map::new();
     let mut files = Map::new();
+    let mut salts = Map::new();
+    let key = links::workspace_secret(workspace).ok();
+    let id = draft["id"].as_str().map(str::to_string);
     for claim in draft["attribution"].as_array().into_iter().flatten() {
         let Some(path) = claim["path"].as_str() else {
             continue;
@@ -475,13 +482,16 @@ pub fn anchor_claims(workspace: &Path, draft: &mut Value) {
         };
         let hash = file_hash_hex(&bytes);
         let prints = LineMap::from_bytes(&bytes, Syntax::of_path(path)).prints;
+        if claim["lines"].is_array() {
+            files.insert(path.to_string(), json!(hash));
+            if let (Some(key), Some(id)) = (&key, &id) {
+                salts.insert(path.to_string(), json!(claim_lines::salt(key, id, path)));
+            }
+        }
         anchors.insert(
             path.to_string(),
             json!({"fileHash": hash, "prints": prints}),
         );
-        if claim["lines"].is_array() {
-            files.insert(path.to_string(), json!(hash));
-        }
     }
     if !anchors.is_empty() {
         draft["anchors"] = Value::Object(anchors);
@@ -489,16 +499,9 @@ pub fn anchor_claims(workspace: &Path, draft: &mut Value) {
     if !files.is_empty() {
         draft["claimFiles"] = Value::Object(files);
     }
-}
-
-fn claimed_lines(claim: &Value) -> Option<(u32, u32)> {
-    let pair = claim["lines"].as_array()?;
-    let line = |at: usize| {
-        pair.get(at)?
-            .as_u64()
-            .and_then(|line| u32::try_from(line).ok())
-    };
-    Some((line(0)?, line(1)?))
+    if !salts.is_empty() {
+        draft["claimSalts"] = Value::Object(salts);
+    }
 }
 
 fn unanchored(claim: &Value, why: &str) -> CompilerError {
@@ -517,8 +520,6 @@ fn unanchored(claim: &Value, why: &str) -> CompilerError {
     )
 }
 
-type Span = (u32, u32);
-
 fn drafted_map(proposal: &Proposal, path: &str) -> Option<LineMap> {
     let prints = serde_json::from_value(proposal.draft["anchors"][path]["prints"].clone()).ok()?;
     Some(LineMap::from_prints(Syntax::of_path(path), prints))
@@ -528,7 +529,7 @@ fn placed_claims(
     proposal: &Proposal,
     current: &BTreeMap<String, Vec<u8>>,
     claims: &[Value],
-) -> Result<Vec<Option<Value>>> {
+) -> Result<Vec<Placed>> {
     let hashes: BTreeMap<String, String> = proposal.draft["anchors"]
         .as_object()
         .into_iter()
@@ -557,44 +558,62 @@ fn placed_claims(
         .zip(placed)
         .map(|((claim, was), place)| {
             if !hashes.contains_key(&was.path) {
-                return current
-                    .get(&was.path)
-                    .is_some_and(|bytes| {
-                        was.lines.is_none()
-                            || proposal.draft["claimFiles"][&was.path].as_str()
-                                == Some(&file_hash_hex(bytes))
-                    })
-                    .then(|| claim.clone());
+                return claim_lines::place(&proposal.draft, claim, current);
             }
-            let place = place?;
-            let mut moved = claim.clone();
-            moved["path"] = json!(place.path);
-            moved["lines"] = lines_json(place.lines);
-            Some(moved)
+            let moved = place.map(|place| {
+                let mut moved = claim.clone();
+                moved["path"] = json!(place.path);
+                moved["lines"] = lines_json(place.lines);
+                moved
+            });
+            Placed {
+                moved: moved.into_iter().collect(),
+                cut: Vec::new(),
+            }
         })
         .collect())
 }
 
-pub(crate) fn reanchored(
-    workspace: &Path,
+pub(crate) fn placed_lines(
     proposal: &Proposal,
-    text: &str,
-    claims: Vec<Value>,
-) -> Result<Vec<Value>> {
-    if claims.is_empty() {
-        return Ok(claims);
-    }
-    let current = covered_files(workspace, &kinds::covers_of(text)?)?;
-    let placed = placed_claims(proposal, &current, &claims)?;
-    claims
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<Vec<(String, Option<Span>)>> {
+    Ok(standing_claims(proposal, files)?
         .iter()
-        .zip(placed)
-        .map(|(claim, place)| {
-            place.ok_or_else(|| {
-                unanchored(claim, "the claimed lines are not in the file as it stands")
-            })
-        })
-        .collect()
+        .filter_map(|claim| Some((claim["path"].as_str()?.to_string(), claimed_lines(claim))))
+        .collect())
+}
+
+pub(crate) fn standing_claims(
+    proposal: &Proposal,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<Vec<Value>> {
+    let drafted: Vec<Value> = drafted_claims(proposal).cloned().collect();
+    if drafted.is_empty() {
+        return Ok(drafted);
+    }
+    Ok(placed_claims(proposal, files, &drafted)?
+        .into_iter()
+        .flat_map(|one| one.moved)
+        .collect())
+}
+
+/// The claims that stand, how many drafted ones are lost whole, and how many
+/// lines of the others no stretch of the file holds.
+pub(crate) fn reviewed_claims(
+    proposal: &Proposal,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<(Vec<Value>, usize, u32)> {
+    let drafted: Vec<Value> = drafted_claims(proposal).cloned().collect();
+    let placed = placed_claims(proposal, files, &drafted)?;
+    let lost = placed.iter().filter(|one| one.moved.is_empty()).count();
+    let cut = placed
+        .iter()
+        .flat_map(|one| &one.cut)
+        .map(|(first, last)| last - first + 1)
+        .sum();
+    let standing = placed.into_iter().flat_map(|one| one.moved).collect();
+    Ok((standing, lost, cut))
 }
 
 fn ranged(proposal: &Proposal, claim: &Value) -> bool {
@@ -613,11 +632,6 @@ fn ranged(proposal: &Proposal, claim: &Value) -> bool {
         }
         _ => false,
     }
-}
-
-struct Placed {
-    moved: Option<Value>,
-    cut: Vec<Span>,
 }
 
 fn single_lines(proposal: &Proposal, claim: &Value) -> Vec<Value> {
@@ -663,22 +677,22 @@ fn placed_in_part(
         .cloned()
         .collect();
     let mut answers = placed_claims(proposal, current, &asked)?.into_iter();
-    let whole: Vec<Option<Value>> = answers.by_ref().take(claims.len()).collect();
+    let whole: Vec<Placed> = answers.by_ref().take(claims.len()).collect();
     Ok(claims
         .iter()
         .zip(lines)
         .zip(whole)
-        .map(|((claim, lines), moved)| {
+        .map(|((claim, lines), mut placed)| {
             let stands: Vec<bool> = answers
                 .by_ref()
                 .take(lines.len())
-                .map(|one| one.is_some())
+                .map(|one| !one.moved.is_empty())
                 .collect();
-            let cut = match (&moved, claimed_lines(claim)) {
-                (Some(_), Some(span)) => cut_off(span, &stands),
-                _ => Vec::new(),
-            };
-            Placed { moved, cut }
+            let span = claimed_lines(claim).filter(|_| !stands.is_empty());
+            if let (false, Some(span)) = (placed.moved.is_empty(), span) {
+                placed.cut = cut_off(span, &stands);
+            }
+            placed
         })
         .collect())
 }
@@ -730,7 +744,7 @@ fn newer_claims(
             placed_claims(other, current, drafted).ok()
         })
         .flatten()
-        .flatten()
+        .flat_map(|one| one.moved)
         .collect())
 }
 
@@ -773,13 +787,13 @@ fn surviving_claims(
     let current = covered_files(workspace, &covers)?;
     let claims: Vec<Value> = spoken.iter().map(|(claim, _)| claim.clone()).collect();
     let placed = placed_in_part(proposal, &current, &claims)?;
-    let newer = if placed.iter().all(|one| one.moved.is_some()) {
+    let newer = if claims_only(proposal) || placed.iter().all(|one| !one.moved.is_empty()) {
         Vec::new()
     } else {
         newer_claims(workspace, proposal, &current)?
     };
     for ((claim, restated), place) in spoken.into_iter().zip(placed) {
-        let covered = place.moved.is_some()
+        let covered = !place.moved.is_empty()
             || claim["path"]
                 .as_str()
                 .is_some_and(|path| covers_path(workspace, &covers, path));
@@ -789,25 +803,31 @@ fn surviving_claims(
                 "it is not a line range of a file the module covers",
             ));
         }
-        let moved = place.moved.or_else(|| {
-            replacing_run(proposal, &current, &claim)
-                .and_then(|(run, stood)| followed(&claim, run, stood, &newer))
-        });
-        let Some(moved) = moved else {
+        let mut moved = place.moved;
+        if moved.is_empty() {
+            moved.extend(
+                replacing_run(proposal, &current, &claim)
+                    .and_then(|(run, stood)| followed(&claim, run, stood, &newer)),
+            );
+        }
+        if moved.is_empty() {
             unclaimed.push(not_claimed(&claim, claim["lines"].clone()));
             continue;
-        };
+        }
         unclaimed.extend(
             place
                 .cut
                 .iter()
                 .map(|span| not_claimed(&claim, lines_json(Some(*span)))),
         );
-        kept.extend(restated.into_iter().map(|mut one| {
-            one["path"] = moved["path"].clone();
-            one["lines"] = moved["lines"].clone();
-            one
-        }));
+        for stands in &moved {
+            kept.extend(restated.iter().map(|one| {
+                let mut one = one.clone();
+                one["path"] = stands["path"].clone();
+                one["lines"] = stands["lines"].clone();
+                one
+            }));
+        }
     }
     Ok((kept, unclaimed))
 }
@@ -818,14 +838,47 @@ fn is_claim_refusal(err: &CompilerError) -> bool {
     })
 }
 
-fn land_claimed(
+fn recorded_text(store: &Store, proposal: &Proposal, current: &str) -> Result<String> {
+    if committed_prompt(store, &proposal.module)?.as_deref() == Some(current) {
+        return Ok(current.to_string());
+    }
+    Err(error_with(
+        OutcomeCode::InvalidCandidate,
+        format!(
+            "{} is not the prompt napl recorded for it, and claims alone land no text; propose what the file changes with fromWorkingTree first",
+            proposal.module_path
+        ),
+        json!({"refusal": CLAIM_REFUSAL}),
+    ))
+}
+
+struct Planned {
+    text: String,
+    claims: Vec<Value>,
+    unclaimed: Vec<Value>,
+}
+
+fn planned(
     workspace: &Path,
+    store: &Store,
     proposal: &Proposal,
-    text: &str,
-) -> Result<(kinds::Landing, Vec<Value>)> {
-    let (claims, unclaimed) = surviving_claims(workspace, proposal, text)?;
-    let landed = kinds::land(workspace, &proposal.module, text, &claims)?;
-    Ok((landed, unclaimed))
+    current: &str,
+) -> Result<Option<Planned>> {
+    let restates = claims_only(proposal);
+    let text = if restates {
+        recorded_text(store, proposal, current)?
+    } else {
+        realized_text(store, workspace, proposal, current)?
+    };
+    let (claims, unclaimed) = surviving_claims(workspace, proposal, &text)?;
+    if restates && claims.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Planned {
+        text,
+        claims,
+        unclaimed,
+    }))
 }
 
 fn land_without_code(
@@ -834,8 +887,7 @@ fn land_without_code(
     proposal: &Proposal,
     current: &str,
 ) -> Result<Value> {
-    let text = realized_text(store, workspace, proposal, current)?;
-    let (landed, unclaimed) = land_claimed(workspace, proposal, &text).map_err(|err| {
+    let waits = |err: CompilerError| {
         if !is_claim_refusal(&err) {
             return err;
         }
@@ -843,9 +895,26 @@ fn land_without_code(
             Ok(()) => err,
             Err(settling) => settling,
         }
-    })?;
+    };
+    let Some(planned) = planned(workspace, store, proposal, current).map_err(waits)? else {
+        proposals::settle(
+            workspace,
+            proposal,
+            SUPERSEDED,
+            Some(CLAIMS_GONE),
+            json!({}),
+        )?;
+        return Ok(json!({"superseded": CLAIMS_GONE}));
+    };
+    let land = if claims_only(proposal) {
+        kinds::land_adding
+    } else {
+        kinds::land
+    };
+    let landed =
+        land(workspace, &proposal.module, &planned.text, &planned.claims).map_err(waits)?;
     let mut done = json!({"landed": landed.transition, "head": landed.head});
-    let unclaimed = (!unclaimed.is_empty()).then_some(Value::Array(unclaimed));
+    let unclaimed = (!planned.unclaimed.is_empty()).then_some(Value::Array(planned.unclaimed));
     if let Some(listed) = &unclaimed {
         done["unclaimed"] = listed.clone();
     }
@@ -866,8 +935,9 @@ fn land_without_code(
 pub fn enact(workspace: &Path, id: &str) -> Result<Value> {
     let (proposal, current) = required(workspace, id)?;
     let store = disk::init(workspace)?;
-    let already = committed_prompt(&store, &proposal.module)?
-        .is_some_and(|committed| committed == current && proposal.held_by(&committed));
+    let already = !claims_only(&proposal)
+        && committed_prompt(&store, &proposal.module)?
+            .is_some_and(|committed| committed == current && proposal.held_by(&committed));
     let mut done = if already {
         proposals::settle(
             workspace,
