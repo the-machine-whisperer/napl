@@ -1,18 +1,22 @@
 use napl_sync_api::auth::AuthMode;
 use napl_sync_api::db::Db;
+use napl_sync_api::maintenance::Switch;
 use napl_sync_api::query::{run_evaluator, run_viewer, QueryConfig};
 use napl_sync_api::s3::{ObjectStore, S3Config};
 use napl_sync_api::server::{router, App, Settings};
 use napl_sync_api::transport::Transport;
-use napl_sync_api::{device, maintenance};
+use napl_sync_api::{device, invitation, maintenance};
 use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-const USAGE: &str = "usage: napl-sync-api [serve] [--listen <addr>] [--auth open|token] [--public-url <url>] [--client-address-header <name>] [--q-timeout <seconds>] [--no-migrate]
+const USAGE: &str = "usage: napl-sync-api [serve] [--listen <addr>] [--auth open|token] [--public-url <url>] [--client-address-header <name>] [--q-timeout <seconds>] [--project-quota-bytes <n>] [--no-migrate]
        napl-sync-api migrate
-       napl-sync-api provision --project <id> --org <org> [--owner <principal>]
+       napl-sync-api provision --project <id> --org <org> [--owner <principal> [--public-url <url>]]
+       napl-sync-api freeze|thaw --project <id>|--all
+       napl-sync-api suspend|resume --project <id>
+       napl-sync-api quota --project <id> --bytes <n>
        napl-sync-api approve <userCode> --principal <id>
        napl-sync-api erase --principal <id>
        napl-sync-api gc [--older-than-days <n>]
@@ -78,6 +82,17 @@ fn auth_mode(args: &[String]) -> Result<AuthMode, String> {
     }
 }
 
+fn bytes(args: &[String], name: &str) -> Result<Option<i64>, String> {
+    flag(args, name)
+        .map(|text| {
+            text.parse::<i64>()
+                .ok()
+                .filter(|bytes| *bytes >= 0)
+                .ok_or_else(|| format!("{name} takes a number of bytes, 0 or more"))
+        })
+        .transpose()
+}
+
 fn query_config(args: &[String]) -> Result<QueryConfig, String> {
     let evaluator =
         std::env::current_exe().map_err(|error| format!("current executable: {error}"))?;
@@ -103,6 +118,7 @@ async fn serve(args: &[String]) -> Result<(), String> {
         client_address_header: flag(args, "--client-address-header"),
         query: query_config(args)?,
     };
+    let quota = bytes(args, "--project-quota-bytes")?;
     let transport = transport(args)?;
     let store = object_store(&transport)?;
     let db = if args.iter().any(|arg| arg == "--no-migrate") {
@@ -112,7 +128,11 @@ async fn serve(args: &[String]) -> Result<(), String> {
     } else {
         database(&transport).await?
     };
-    let app = Arc::new(App::new(db, store, settings));
+    let mut app = App::new(db, store, settings);
+    if let Some(quota) = quota {
+        app.project_quota_bytes = quota;
+    }
+    let app = Arc::new(app);
     let listener = tokio::net::TcpListener::bind(listen)
         .await
         .map_err(|error| format!("bind {listen}: {error}"))?;
@@ -130,12 +150,53 @@ async fn provision(args: &[String]) -> Result<(), String> {
     let project = required(args, "--project")?;
     let org = required(args, "--org")?;
     let owner = flag(args, "--owner");
+    let public_url = flag(args, "--public-url");
+    if public_url.is_some() && owner.is_none() {
+        return Err("--public-url invites the owner: name one with --owner".to_string());
+    }
     let transport = transport(args)?;
     let db = database(&transport).await?;
-    let token = maintenance::provision(&db, &org, &project, owner.as_deref())
+    match (owner, public_url) {
+        (Some(owner), Some(public_url)) => {
+            let (token, link) = maintenance::provision_inviting(&db, &org, &project, &owner)
+                .await
+                .map_err(|error| error.detail)?;
+            println!("{token}\n{}", invitation::url(&public_url, &link));
+        }
+        (owner, _) => {
+            let token = maintenance::provision(&db, &org, &project, owner.as_deref())
+                .await
+                .map_err(|error| error.detail)?;
+            println!("{token}");
+        }
+    }
+    Ok(())
+}
+
+async fn switch(args: &[String], switch: Switch) -> Result<(), String> {
+    let all = args.iter().any(|arg| arg == "--all");
+    let project = flag(args, "--project");
+    if all == project.is_some() {
+        return Err("name one project with --project, or every project with --all".to_string());
+    }
+    let transport = transport(args)?;
+    let db = database(&transport).await?;
+    let changed = maintenance::switch(&db, switch, project.as_deref())
         .await
         .map_err(|error| error.detail)?;
-    println!("{token}");
+    println!("{changed} projects changed");
+    Ok(())
+}
+
+async fn quota(args: &[String]) -> Result<(), String> {
+    let project = required(args, "--project")?;
+    let limit = bytes(args, "--bytes")?.ok_or("--bytes is required")?;
+    let transport = transport(args)?;
+    let db = database(&transport).await?;
+    let used = maintenance::set_quota(&db, &project, limit)
+        .await
+        .map_err(|error| error.detail)?;
+    println!("{project} holds {used} of {limit} bytes");
     Ok(())
 }
 
@@ -198,6 +259,11 @@ async fn run(args: Vec<String>) -> Result<(), String> {
         }
         Some("provision") => provision(rest).await,
         Some("approve") => approve(rest).await,
+        Some("freeze") => switch(rest, Switch::Freeze).await,
+        Some("thaw") => switch(rest, Switch::Thaw).await,
+        Some("suspend") => switch(rest, Switch::Suspend).await,
+        Some("resume") => switch(rest, Switch::Resume).await,
+        Some("quota") => quota(rest).await,
         Some("erase") => erase(rest).await,
         Some("gc") => gc(rest).await,
         Some("--help") | Some("-h") => {

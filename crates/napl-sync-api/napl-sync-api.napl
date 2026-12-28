@@ -12,7 +12,9 @@ A push moves a branch only forward. If another person pushed first, the hosted s
 
 You sign in with a short code from a second window. A project has owners, contributors, reviewers and CI tokens, and an owner can require that someone other than the author approve before a protected branch moves. An approval counts for the one change it was given for, and once: it cannot be used again for a later change. The hosted copy answers the same questions `napl q` answers on your machine, warns when a branch or an approved proposal would conflict with the main branch, and can erase a person from its records.
 
-The team can also read the hosted copy in a browser: the spec of each branch, what one branch says that another does not, drift and verdicts, decisions, approved proposals still waiting and predicted conflicts. `napl-sync web` prints a link that signs you in once. The pages only read, work without script and never show a draft.
+The team can also read the hosted copy in a browser: the spec of each branch, what one branch says that another does not, drift and verdicts, decisions, approved proposals still waiting and predicted conflicts. `napl-sync web` prints a link that signs you in once. The pages work without script, change no spec and never show a draft.
+
+An owner brings someone in with an invitation link that works once, for a week. They open it, type the code their terminal shows and are signed in as a member. Whoever runs the server can stop it: freeze a project so it takes no writes, or suspend it so it answers nothing, and each project holds at most a set amount of data.
 
 The service is separate from `napl` and no released `napl` binary contains it. The `deploy/` directory runs it with Postgres and an S3-compatible bucket.
 :::
@@ -27,7 +29,7 @@ Hosted state lives in two places. Object bytes live in an S3-compatible bucket u
 
 ## wire
 
-The vocabulary shared by every route. `SyncError` is the refusal body of I-09 section 4: `v`, `contractVersion` (the store contract of the linked `napl`), `status`, `outcome`, `detail`, and the outcome's own members at top level. One constructor per outcome pins the status and outcome pair. Besides the I-09 outcomes the service answers `policy-invalid` (422, with `field`), `last-owner` (409) and the C20 outcomes `authorization-pending`, `slow-down`, `expired-token` and `access-denied`. `is_hash` is 64 lowercase hex characters. `is_request_id` is 1 to 128 bytes of letters, digits and `. _ : -`. The limits are an object envelope of at most 16 MiB, at most 10,000 names in one presence query, at most 1,000 events per page, a feed wait of 0 to 30 seconds (default 25) and a `reason` of at most 200 characters.
+The vocabulary shared by every route. `SyncError` is the refusal body of I-09 section 4: `v`, `contractVersion` (the store contract of the linked `napl`), `status`, `outcome`, `detail`, and the outcome's own members at top level. One constructor per outcome pins the status and outcome pair. Besides the I-09 outcomes the service answers `policy-invalid` (422, with `field`), `last-owner` (409) and the C20 outcomes `authorization-pending`, `slow-down`, `expired-token` and `access-denied`. A held project and a full one have their own: `frozen` (503), `suspended` (403) and `quota-exceeded` (413), each with a `message` a client can show a person. `is_hash` is 64 lowercase hex characters. `is_request_id` is 1 to 128 bytes of letters, digits and `. _ : -`. The limits are an object envelope of at most 16 MiB, at most 10,000 names in one presence query, at most 1,000 events per page, a feed wait of 0 to 30 seconds (default 25) and a `reason` of at most 200 characters.
 
 ## refname
 
@@ -57,7 +59,7 @@ The service reaches Postgres and the bucket over TLS (rustls), verified against 
 
 `Db` owns a small pool of Postgres connections for the service role and can open an administrative connection for migrations and operator commands. The pool is at most 24 connections, with a 2 second wait for a free one and a 2 second connect timeout; every connection has a statement timeout of 2.5 seconds (`STATEMENT_TIMEOUT`), TCP keepalive (first probe after 10 seconds idle, then every 5, giving up after 3) and a TCP user timeout of 5 seconds. A connection is validated at checkout: a closed one is dropped, and one that does not answer an empty query within 250 ms is dropped with every other idle connection, so after a database restart or a silent peer the next request connects afresh.
 
-The schema is the versioned SQL files under `migrations/` (the fourth adds the records column of `refs`, the fifth the web sign-in links and web sessions), applied at start in order under a transaction advisory lock and recorded in `schema_migrations`, retrying for up to 30 seconds while the database comes up. Every table that holds tenant data (`orgs`, `projects`, `members`, `grants`, `objects`, `edges`, `closed`, `decisions`, `decision_uploads`, `prompt_refs`, `refs`, `events`, `move_decisions`, `policies`, `audit`, `spent_approvals`, `verified_landings`) has row-level security enabled and forced, and its one tenant policy compares `org` with the transaction setting `app.org`. Two narrow read policies let a lookup find a grant by the hash it presents (`app.token_hash`) and a member's own memberships (`app.principal`). The administrative role has its own permissive policy. The service role is never a superuser, never has `BYPASSRLS`, owns no table, is not a member of the owner, has no update, delete or truncate right on `audit` and cannot change `schema_migrations`; the service refuses to start if its role could bypass row-level security. A trigger refuses every update, delete and truncate of `audit` for every role, with one exception: an erasure may replace `actor`, `before` and `after` and nothing else.
+The schema is the versioned SQL files under `migrations/` (the fourth adds the records column of `refs`, the fifth the web sign-in links and web sessions, the sixth the hold switches of a project, the flag of a freeze of the whole server, the quota and byte count of each project and the invitations), applied at start in order under a transaction advisory lock and recorded in `schema_migrations`, retrying for up to 30 seconds while the database comes up. Every table that holds tenant data (`orgs`, `projects`, `members`, `grants`, `objects`, `edges`, `closed`, `decisions`, `decision_uploads`, `prompt_refs`, `refs`, `events`, `move_decisions`, `policies`, `audit`, `spent_approvals`, `verified_landings`, `project_usage`, `invitations`) has row-level security enabled and forced, and its one tenant policy compares `org` with the transaction setting `app.org`. Three narrow read policies let a lookup find a grant or an invitation by the hash it presents (`app.token_hash`) and a member's own memberships (`app.principal`). Triggers give every new project its `project_usage` row, keep `used_bytes` there the sum of the sizes of the project's object rows, whoever inserts or deletes them, and start a project provisioned during a freeze of the whole server as frozen. The administrative role has its own permissive policy. The service role is never a superuser, never has `BYPASSRLS`, owns no table, is not a member of the owner, has no update, delete or truncate right on `audit` and cannot change `schema_migrations`; the service refuses to start if its role could bypass row-level security. A trigger refuses every update, delete and truncate of `audit` for every role, with one exception: an erasure may replace `actor`, `before` and `after` and nothing else.
 
 With both URLs set the service logs in as the role named in the service URL, which migrate creates with that password. With only one URL, the one for development and the contention rig, the service switches each pooled connection to the restricted role `napl_sync_service` with `SET ROLE`. `check_migrated` only verifies that the schema is at the latest version and that the role is safe.
 
@@ -65,19 +67,21 @@ A database failure of any kind, including a statement that exceeds the timeout, 
 
 ## auth
 
-`caller` resolves who is calling a project route and with which role. In `open` mode, which exists for the contention rig and is never the default, every request is an owner of an org named `open`, the project is created on first use and the actor is `anonymous`. In `token` mode a bearer token is hashed with SHA-256 and looked up first as a project grant and then as a signed-in session. A grant names one project and one role, and its actor is `token:<first 8 hex of the hash>`. A session's role is the principal's membership of the project. A missing or unknown or expired token is `unauthenticated`. A grant for another project, and a session with no membership, are `project-absent`, never a refusal that would reveal the project exists. `member_caller` resolves a principal's membership of a project the same way, for a web session. Roles are `owner`, `contributor`, `reviewer` and `ci`: only an owner manages members, grants and policy; a reviewer reads and uploads decisions only and moves no ref. Principals are `[A-Za-z0-9._@-]` up to 128 characters.
+`caller` resolves who is calling a project route and with which role. In `open` mode, which exists for the contention rig and is never the default, every request is an owner of an org named `open`, the project is created on first use and the actor is `anonymous`. In `token` mode a bearer token is hashed with SHA-256 and looked up first as a project grant and then as a signed-in session. A grant names one project and one role, and its actor is `token:<first 8 hex of the hash>`. A session's role is the principal's membership of the project. A missing or unknown or expired token is `unauthenticated`. A grant for another project, and a session with no membership, are `project-absent`, never a refusal that would reveal the project exists. `member_caller` resolves a principal's membership of a project the same way, for a web session. `GET /v1/auth/me` takes either token: a session is answered with its principal and every membership, a live project grant with its actor as the principal and its one project and role; an expired or revoked grant is `unauthenticated`. Roles are `owner`, `contributor`, `reviewer` and `ci`: only an owner manages members, grants and policy; a reviewer reads and uploads decisions only and moves no ref. Principals are `[A-Za-z0-9._@-]` up to 128 characters.
 
 ## device
 
-The C20-v1 device flow. A device code is 32 random bytes and a user code is `XXXX-XXXX` over `BCDFGHJKLMNPQRSTVWXZ`; both live 600 seconds. A poll of `/v1/auth/token` answers `authorization-pending` until the code is approved, `slow-down` when it comes within 5 seconds of the previous one, `expired-token` for an unknown, used or expired code and `access-denied` if the approving principal no longer exists. An approved code is redeemed once for an access token (1 hour) and a refresh token (30 days) of one chain. A refresh issues a new pair and marks the old refresh token used; using it again is `unauthenticated` and revokes every token of the chain. Revoking ends the chain of the calling session, or the calling grant. A user code is approved only by a signed-in session or by the operator command. A session that fails 5 approvals within 10 minutes is refused with 429 `slow-down`, also when it tries them at once. An address that holds 20 live device codes, or a service that holds 10,000, answers a request for another with 429 `slow-down`; the address is the peer, or the last entry of the header `--client-address-header` names when a TLS edge sets it, an IPv6 address counts by its /64, and only its SHA-256 is kept, until the code is swept. Tokens are issued only while the principal exists, checked under a lock an erasure also takes. Only SHA-256 hashes of device codes, user codes, access tokens, refresh tokens and grants are stored.
+The C20-v1 device flow. A device code is 32 random bytes and a user code is `XXXX-XXXX` over `BCDFGHJKLMNPQRSTVWXZ`; both live 600 seconds. `verificationUri` is `<public-url>/app/approve`, a page a person opens in a browser. A poll of `/v1/auth/token` answers `authorization-pending` until the code is approved, `slow-down` when it comes within 5 seconds of the previous one, `expired-token` for an unknown, used or expired code and `access-denied` if the approving principal no longer exists. An approved code is redeemed once for an access token (1 hour) and a refresh token (30 days) of one chain. A refresh issues a new pair and marks the old refresh token used; using it again is `unauthenticated` and revokes every token of the chain. Revoking ends the chain of the calling session, or the calling grant. A user code is approved only by a signed-in session, by the approval page of a person with a web session, by accepting an invitation or by the operator command. A session that fails 5 approvals within 10 minutes is refused with 429 `slow-down`, also when it tries them at once. An address that holds 20 live device codes, or a service that holds 10,000, answers a request for another with 429 `slow-down`; the address is the peer, or the last entry of the header `--client-address-header` names when a TLS edge sets it, an IPv6 address counts by its /64, and only its SHA-256 is kept, until the code is swept. Tokens are issued only while the principal exists, checked under a lock an erasure also takes. Only SHA-256 hashes of device codes, user codes, access tokens, refresh tokens and grants are stored.
 
 ## tenancy
 
-`POST /v1/p/{project}/tokens` `{role, expiresIn?}` mints a project grant and returns it once. `GET members` lists them; `PUT members/{principal}` `{role}` adds a member or changes a role, `DELETE members/{principal}` removes one, and neither leaves a project without an owner who has not been erased (`last-owner`). Removing a member deletes every grant that member minted in the project and every grant those grants minted, and, when no membership is left in any project, every session, refresh token, device code, web link and web session of the principal; a member who still belongs to another project keeps the sign-in, which opens nothing here. An owner who loses the role loses the minted grants too. A route that changes tenancy checks again, under the project lock, that the caller is still an owner. `GET policy` returns `{policy, protectedRefs, retentionDays}`, the defaults when none is set. `PUT policy` replaces it (the audited `policy.set`): `policy` is the I-10 document, `protectedRefs` is a list of `branches/` patterns where a trailing `*` matches any suffix (default `branches/*`) and `retentionDays` is 1 to 3650. Every one of these changes writes an audit row in the same transaction.
+`POST /v1/p/{project}/tokens` `{role, expiresIn?}` mints a project grant and returns it once. `GET members` lists them; `PUT members/{principal}` `{role}` adds a member or changes a role, `DELETE members/{principal}` removes one, and neither leaves a project without an owner who has not been erased (`last-owner`). Removing a member ends the open invitations they made and any open invitation for them, also when they are not a member yet (audited `member.uninvite`), and an owner who loses the role loses the open invitations they made. Removing a member deletes every grant that member minted in the project and every grant those grants minted, and, when no membership is left in any project, every session, refresh token, device code, web link and web session of the principal; a member who still belongs to another project keeps the sign-in, which opens nothing here. An owner who loses the role loses the minted grants too. A route that changes tenancy checks again, under the project lock, that the caller is still an owner. `GET policy` returns `{policy, protectedRefs, retentionDays}`, the defaults when none is set. `PUT policy` replaces it (the audited `policy.set`): `policy` is the I-10 document, less the settings the section policy says are not offered, `protectedRefs` is a list of `branches/` patterns where a trailing `*` matches any suffix (default `branches/*`) and `retentionDays` is 1 to 3650. Every one of these changes writes an audit row in the same transaction.
 
 ## policy
 
 The I-10 parser refuses an unknown field, a wrong type or an out-of-range value and names the first offender. Hosted enforces `mode` and `approvers`: when `mode` is `review` and either `minApprovals` is above 1 or an approver other than `author` is listed, a ref that matches `protectedRefs` moves only through landings, as the next section says. Under the default `["author"]` nothing is enforced, because a presence check is no boundary. A reset of an enforced ref needs the owner role.
+
+Two settings of I-10 are not offered. `PUT policy` refuses `rawSync: true` and `review.viaPr: true` as `policy-invalid` naming the field, and the refusal of the second says that a pull request review does not count as an approval yet and that `review.approvers` names who must approve. A stored document that holds either reads as false, and neither changes what the service enforces.
 
 An approval is an `approved` decision about a proposal whose surface is not `auto-policy`. The counted principal is the authenticated uploader of the decision object, never the name inside it, and an upload marked `relayed=true` attests nothing: it only carries a decision another person made. An approval its maker uploaded counts whether or not the move lists it in `decisions[]`, so a second approver who never pushes the branch is heard: what binds an approval to one change is the hash of the proposal it names and its being spent on one landing, not the list a caller sends. `author` matches the authors of the landing, `role:<role>` and `principal:<id>` never do, and both of these need a current member. The authors are the caller and the first uploaders of the landing's snapshot, event and transition. An erased principal counts for nothing.
 
@@ -95,7 +99,7 @@ A refusal is `policy-unsatisfied`, 403. Its `policy` lists, besides `mode`, `min
 
 `cas` moves one ref in one transaction and is the heart of the service. A move of a branch may carry `records`, the record files of the branch's store, and then replaces the ref's records with them; a move without it keeps them, and removing a ref drops them. A request whose `next` is its `expected` and that carries `records` moves nothing: it replaces the records of the branch, writes one `records.set` audit row and takes no version and no event. It is refused like any move when `expected` is stale, and it needs no approval, because it changes no content. It first takes a row lock on the project, so the moves of a project are serialized and the project version counter is gap-free. It then evaluates, in this order and with the first failure winning: presence, promised rules, the kind of `next`, the draft rule, the stale check, the fast-forward rule, the policy, and last the write.
 
-Presence walks the objects reachable from `next` through required edges, stopping at any object already known to be complete (the `closed` table), and requires every object found and every hash in `closure[]` and `decisions[]` to be stored; otherwise `closure-missing` lists them. Every hash in `decisions[]` must be a decision object, else `decision-invalid`. A promised hash is refused as `promised-invalid` if it is `next` or if the walk reached it, and then, unless the project's policy sets `rawSync`, as `promised-uploaded` if it is stored. A branch must point at a snapshot and a proposal ref at a proposal, else `kind-mismatch`. A proposal reached by the walk, or named by a `proposals/*` move, must be named by an approved decision in the project's decision index, and a `proposals/*` move must also list such a decision in `decisions[]`, else `draft-not-syncable`. A move with no value to move to and none to move from is `usage`. An `expected` that is not the current value is `cas-conflict` with reason `stale-expected`. On `branches/*` without `reset`, `next` must strictly descend from `expected`: through snapshot `parents`, or for a compiled store through the event graph, where the event of `expected` must be a proper ancestor of the event of `next`; otherwise `cas-conflict` with reason `non-fast-forward`. Refusals change nothing. Every name `records` lists, apart from `absent` in the policy file, must be stored (`closure-missing`).
+Presence walks the objects reachable from `next` through required edges, stopping at any object already known to be complete (the `closed` table), and requires every object found and every hash in `closure[]` and `decisions[]` to be stored; otherwise `closure-missing` lists them. Every hash in `decisions[]` must be a decision object, else `decision-invalid`. A promised hash is refused as `promised-invalid` if it is `next` or if the walk reached it, and then as `promised-uploaded` if it is stored. A branch must point at a snapshot and a proposal ref at a proposal, else `kind-mismatch`. A proposal reached by the walk, or named by a `proposals/*` move, must be named by an approved decision in the project's decision index, and a `proposals/*` move must also list such a decision in `decisions[]`, else `draft-not-syncable`. A move with no value to move to and none to move from is `usage`. An `expected` that is not the current value is `cas-conflict` with reason `stale-expected`. On `branches/*` without `reset`, `next` must strictly descend from `expected`: through snapshot `parents`, or for a compiled store through the event graph, where the event of `expected` must be a proper ancestor of the event of `next`; otherwise `cas-conflict` with reason `non-fast-forward`. Refusals change nothing. Every name `records` lists, apart from `absent` in the policy file, must be stored (`closure-missing`).
 
 The write takes the next project version, sets the ref, appends one event and one audit row (`ref.cas`, or `ref.reset` for an audited reset), records the decisions the move relied on and marks the walked objects complete, all in the same transaction, so a failing audit insert rolls the whole move back.
 
@@ -103,11 +107,29 @@ The write takes the next project version, sets the ref, appends one event and on
 
 The record files of a branch are how its landings read: `provenance/<transition>`, `proposals/<id>`, `verdicts/<key>` and `questions/<id>`, each listing object names, and `policy`, the blob of the pushing checkout's policy file (or `absent`) and the decisions on it. `parse` accepts only those paths, so no record can name a file outside the store, at most 25,000 files and 100,000 names, `absent` only in `policy`. They are stored on the ref, returned by `GET refs/{ref}`, and their objects are roots of `gc`. A contributor can replace a branch's records, which changes what the hosted copy shows and nothing it enforces.
 
+## hold
+
+The operator holds a project with two switches. A frozen project refuses every route that writes its data, token and invitation minting and accepting an invitation included, with `frozen`, while reading, signing in and out and revoking tokens go on. A suspended project answers every one of its routes and pages, reads included, with `suspended`. Every route and page is listed once with what it does, `open`, `read` or `write`, in the tables of the sections server and web: a route exists only as a row of those tables, and `route_table` returns all of them.
+
+The switches are read from the database on every request, after the caller is known to have a place in the project, so a switch holds on the next request of every running instance without a restart, and nobody learns from a refusal that a project exists. A write reads them again inside its own transaction, so a request whose body was still arriving when the operator acted writes nothing. Operator commands work whatever the switches say.
+
+A project holds at most its quota of object bytes, its own when the operator set one and else the server's, 5 GiB unless `--project-quota-bytes` says otherwise. The count is what the project stores, so it falls when `gc` deletes objects, and an object already stored counts once. An upload that does not fit is `quota-exceeded`, judged before the bytes are written and again after the insert, which locks the project's usage row through the count, so two uploads at once cannot both take the last room; the bytes of the one refused are removed from the bucket. No compare-and-swap locks that row, so an upload does not wait for one. Objects the merge worker writes count and are not refused.
+
+## invitation
+
+`POST /v1/p/{project}/invitations` `{principal, role}` answers `{v: 1, url, expiresIn: 604800}`, a single-use link `<public-url>/app/approve?invitation=<token>`. The caller is an owner with a signed-in session, so a project grant is `forbidden`; `role` is `owner`, `contributor` or `reviewer`. A project holds one open link per principal, so inviting again ends the earlier one, and at most 100 open links. Only the hash of a link is stored, and making one writes the audit row `member.invite`. `provision --public-url` makes the owner's first link, in the operator's name.
+
+Accepting spends the link, approves the user code typed with it as the invitation's principal, makes that principal a member and writes `member.join`, in one transaction. A principal who is a member already keeps their role. A link is dead when it has expired, was used, was replaced, when its inviter is no longer an owner of the project, or when the inviter or the invited principal is removed or erased. A wrong code counts against the invited principal under the device flow's limit and spends nothing.
+
+A principal is one name across every project of the server, so a link alone signs a name in only when that opens nothing the inviter does not already control: nobody is signed in under it (it holds no live refresh token) and every project it belongs to is one the inviter owns. Otherwise the person first signs the browser in as that principal, and then the link also joins them without a code.
+
 ## server
 
-`router` is one fallback handler. It serves `GET /healthz` (the process is up), `GET /readyz` (the database and the bucket answer), `GET /openapi.json` (the document of section openapi), the routes under `/v1/auth`, the web pages under `/app` and everything under `/v1/p/{project}`. It reads or mints the request id (an `x-request-id` outside the allowed form is replaced by a minted `srv-<ulid>`), authenticates, routes and answers JSON with the request id echoed, or the object bytes for a pull. A body that is not a JSON object, has an unknown field, a bad hash or a bad query parameter is `usage`; a request `v` other than 1 is `unsupported-version`. On a compare-and-swap the role is judged first, then the body before the ref name, as I-09 section 5.2 orders it.
+`router` is one fallback handler. The routes below `/v1/p/{project}` and the global ones are two tables of method, path and, for a project route, what it does to the project. It serves `GET /healthz` (the process is up), `GET /readyz` (the database and the bucket answer), `GET /openapi.json` (the document of section openapi), the routes under `/v1/auth`, the web pages under `/app` and everything under `/v1/p/{project}`. It reads or mints the request id (an `x-request-id` outside the allowed form is replaced by a minted `srv-<ulid>`), authenticates, routes and answers JSON with the request id echoed, or the object bytes for a pull. A body that is not a JSON object, has an unknown field, a bad hash or a bad query parameter is `usage`; a request `v` other than 1 is `unsupported-version`. On a compare-and-swap the role is judged first, then the body before the ref name, as I-09 section 5.2 orders it.
 
 The wire routes are `POST objects:missing`, `PUT objects/{sha256}` (201 `created` or 200 `exists`), `GET objects/{sha256}` (404 `object-absent` for anything not indexed, which includes every promised object), `GET refs`, `GET refs/{ref}` (a never-set ref answers `value: null` at version 0), `POST refs/{ref}:cas` and `GET events`. A client move on `conflicts/*` is `ref-server-owned` and `reset` outside `branches/*` is `reset-not-allowed`. An object PUT of a proposal with no approved decision is `draft-not-syncable`, nothing is stored and the refusal is counted as an `ingress.refused` row. Every upload of a decision records its uploader and an audit `decision` row, unless it is marked `relayed=true`. Any other query on a PUT is `usage`. A reviewer may upload only decisions. `GET events` answers at once when an event newer than `after` exists, otherwise it polls every 100 milliseconds until `wait` seconds have passed.
+
+An object upload is judged in this order: its name and envelope, the reviewer's limit, the secret scan, the hold, whether it is stored already, the draft rule, the quota.
 
 Each request writes one JSON line to standard output with the time, request id, method, route template, project, status, outcome and duration. It never holds a body, a token, a principal or a ref value.
 
@@ -124,13 +146,17 @@ The web read surface (C-22) is in `src/web/`: server-rendered HTML under `/app` 
 - `proposals`: up to 25 approved proposals not landed, from the `proposals/*` refs, with their rationale, the sentences they add and remove and the decisions on them.
 - `conflicts`: up to 100 predicted conflicts, with the sentences on each side.
 
-A branch defaults to `branches/main`, else `branches/master`, else the first. A project the caller is not a member of reads as no project, and a name that is not one of the project's branches as no branch.
+A branch defaults to `branches/main`, else `branches/master`, else the first. A project the caller is not a member of reads as no project, and a name that is not one of the project's branches as no branch. A page of a suspended project says it is suspended and shows nothing of it.
+
+The pages that are served are one table of method, path template and what each does to a project; a method or path not in it is 405 or 404.
+
+`/app/approve` is the one page that acts, and it changes no spec. With `?invitation=` it says who will be signed in, to which project, with which role and by whom invited, before the button, and its form posts to `POST /app/join`; a GET spends nothing. Without it, a person with a web session types a user code to sign a terminal in as themselves (`POST /app/approve`), and anyone else is told how to get there. Both posts refuse a request another site made, and wrong codes count under the device flow's limit.
 
 No page holds a draft. Only proposals with an approval reach the server. A page also lists no proposal that the default branch's policy and decisions judge as anything but waiting to land, names among a branch's proposals only the approved and the landed, and drops the note of a decision about any other proposal. Every value from the store or the request is escaped. Spec prose is rendered by a small block renderer that emits no markup of the text's own and no link.
 
-Signing in takes a link. `POST /v1/auth/web-links` `{project?}`, with a device-flow session, which a project grant is not, answers `{v, url, expiresIn: 300}`, where `url` is `<public-url>/app/sign-in?token=`. The link is bound to that session's principal and token chain and, when named, to a project the principal belongs to (else `project-absent`). A principal holds at most 10 live links (`slow-down`). `GET /app/sign-in` names the principal, offers a button and spends nothing, so a prefetched link survives. `POST /app/sign-in` redeems the link once, refuses a request another site made, and sets the session cookie for one hour: `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` and named `__Host-napl_web`, unless the public URL is plain HTTP on loopback, where it is `napl_web` without `Secure`.
+Signing in takes a link. `POST /v1/auth/web-links` `{project?}`, with a device-flow session, which a project grant is not, answers `{v, url, expiresIn: 300}`, where `url` is `<public-url>/app/sign-in?token=`. The link is bound to that session's principal and token chain and, when named, to a project the principal belongs to (else `project-absent`). A principal holds at most 10 live links (`slow-down`). `GET /app/sign-in` names the principal, offers a button and spends nothing, so a prefetched link survives. `POST /app/sign-in` redeems the link once, refuses a request another site made, and sets the session cookie for eight hours: `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` and named `__Host-napl_web`, unless the public URL is plain HTTP on loopback, where it is `napl_web` without `Secure`.
 
-A web session only reads: the API takes bearer tokens only and no page writes. It ends with `POST /app/sign-out`, after an hour, or with its token chain, so `napl-sync logout`, a removed last membership, a reused refresh token and an erasure end it too. Only SHA-256 hashes of links and sessions are stored.
+The API takes bearer tokens only, and apart from the approval page a web session only reads. It ends with `POST /app/sign-out`, after eight hours, or with its token chain, so `napl-sync logout`, a removed last membership, a reused refresh token and an erasure end it too. Only SHA-256 hashes of links and sessions are stored.
 
 Every page is sent with the policy `default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`, `Referrer-Policy: no-referrer`, `nosniff`, `no-store` and same-origin opener and resource policies, and loads nothing from another host. The log holds the route template and never the query, so it holds no token. The public URL is the root of the service. A TLS edge that logs query strings logs links that work once and for five minutes.
 
@@ -138,7 +164,7 @@ The pages are built for WCAG 2.2 AA: a skip link, header, navigation, main and f
 
 ## openapi
 
-`document` is the OpenAPI 3.1 description of every API route: I-09, I-14, C20 with the web sign-in link, and tenancy, with the request, response and error bodies. It is built in code, holds no version that a release changes by itself, is served without authentication, and is pinned by the golden `tests/snapshots/openapi.json`; a test checks that every API route is described and nothing else is. The pages under `/app` are no part of it.
+`document` is the OpenAPI 3.1 description of every API route: I-09, I-14, C20 with the web sign-in link, and tenancy with invitations, with the request, response and error bodies, the outcomes of a held or full project among them. It is built in code, holds no version that a release changes by itself, is served without authentication, and is pinned by the golden `tests/snapshots/openapi.json`; a test checks that every API route is described and nothing else is. The pages under `/app` are no part of it.
 
 ## query
 
@@ -154,15 +180,15 @@ An in-process queue worker (C-21) previews after every client ref move, and neve
 
 ## maintenance
 
-The operator work (C-23). `provision` creates an org and a project, optionally makes a principal its owner, and prints an owner grant. `erase` replaces a principal in one transaction: in every member, upload, decision, ref, policy and audit row by `erased:<random id>` (a policy approver becomes `principal:erased-<id>`), deletes the grants it minted with every grant those minted, its prompt references, sessions, refresh tokens, device codes, web links, web sessions and principal row, and writes an `erase` audit row per affected project that names only the tombstone. Objects mirrored from git are not rewritten. `gc` marks objects that no ref, decision or move reaches, along every edge and keeping past snapshots whose event is reached and provenances whose transition is reached, clears the completeness mark of every unreachable object, deletes objects unreachable for more than 30 days (`--older-than-days`) from the bucket and the index, sweeps expired sessions, refresh tokens, device codes, grants, web links, web sessions and old approval failures, and deletes prompt references older than the project's retention (default 90 days).
+The operator work (C-23). `provision` creates an org and a project, optionally makes a principal its owner, and prints an owner grant; with `--public-url` it also prints the owner's invitation link on a second line, so that no further operator command is needed to sign the first person in. `freeze` and `thaw` take `--project` or `--all`, `suspend` and `resume` take `--project`; each is idempotent and writes one audit row (`project.freeze`, `project.thaw`, `project.suspend`, `project.resume`) for every project it changes. A freeze of all also starts projects provisioned later as frozen, until a thaw of all. `quota --project <id> --bytes <n>` sets one project's quota, audited as `quota.set`, and prints what it holds. `erase` replaces a principal in one transaction: in every member, upload, decision, ref, policy and audit row by `erased:<random id>` (a policy approver becomes `principal:erased-<id>`), deletes the grants it minted with every grant those minted, the invitations for it and by it, its prompt references, sessions, refresh tokens, device codes, web links, web sessions and principal row, and writes an `erase` audit row per affected project that names only the tombstone. Objects mirrored from git are not rewritten. `gc` marks objects that no ref, decision or move reaches, along every edge and keeping past snapshots whose event is reached and provenances whose transition is reached, clears the completeness mark of every unreachable object, deletes objects unreachable for more than 30 days (`--older-than-days`) from the bucket and the index, sweeps expired sessions, refresh tokens, device codes, grants, web links, web sessions, invitations and old approval failures, and deletes prompt references older than the project's retention (default 90 days).
 
 ## main
 
 The binary `napl-sync-api`. It reads `SYNC_CAS_DATABASE_URL` (the service login), `SYNC_CAS_ADMIN_DATABASE_URL` (the database owner, optional) and `SYNC_CAS_S3_ENDPOINT`, `SYNC_CAS_S3_BUCKET`, `SYNC_CAS_S3_ACCESS_KEY` and `SYNC_CAS_S3_SECRET_KEY`, and `SYNC_CAS_CA_FILE` (optional). Every command takes `--allow-plaintext`. Exit code 2 is a usage or configuration error: it prints the reason, then the usage lines, to standard error.
 
-- `serve [--listen <addr>] [--auth open|token] [--public-url <url>] [--client-address-header <name>] [--q-timeout <seconds>] [--no-migrate]` migrates the schema, unless `--no-migrate`, and serves until interrupted. The defaults are `127.0.0.1:8787` and `token`.
+- `serve [--listen <addr>] [--auth open|token] [--public-url <url>] [--client-address-header <name>] [--q-timeout <seconds>] [--project-quota-bytes <n>] [--no-migrate]` migrates the schema, unless `--no-migrate`, and serves until interrupted. The defaults are `127.0.0.1:8787` and `token`.
 - `migrate` applies the migrations and creates the service role.
-- `provision --project <id> --org <org> [--owner <principal>]`, `approve <userCode> --principal <id>`, `erase --principal <id>` and `gc [--older-than-days <n>]` are the operator commands.
+- `provision --project <id> --org <org> [--owner <principal> [--public-url <url>]]`, `approve <userCode> --principal <id>`, `erase --principal <id>`, `gc [--older-than-days <n>]`, `freeze`, `thaw`, `suspend`, `resume` and `quota` are the operator commands.
 
 ## deploy
 
@@ -170,7 +196,7 @@ The binary `napl-sync-api`. It reads `SYNC_CAS_DATABASE_URL` (the service login)
 
 ## Not built
 
-TLS towards clients (an edge terminates it), decision index rows of withdrawn or superseded decisions, a CI-recorded `pr-review` decision counting for someone other than its uploader, audit export, any HTTP read route for the audit log, GitHub sign-in for the web (Q-29) and any write from the web surface (NG-05).
+TLS towards clients (an edge terminates it), decision index rows of withdrawn or superseded decisions, a CI-recorded `pr-review` decision counting for someone other than its uploader, audit export, any HTTP read route for the audit log, GitHub sign-in for the web (Q-29), any change of a spec from the web surface (NG-05), a route that lists open invitations (`DELETE members/{principal}` withdraws one) and verification that a principal's name belongs to the person who holds it.
 
 ## Tests
 
@@ -394,4 +420,94 @@ expect: { conflict_refs: 2, branches_moved_by_worker: 0 }
 name: erasure leaves no trace of the principal outside tombstones and gc drops unreachable objects
 given: { principal: erased, gc: [default-grace, zero-grace] }
 expect: { principal_in_any_column: false, deleted: [0, unreachable] }
+:::
+
+::: test
+name: a freeze stops every write on every running instance until the thaw and reading and signing in go on
+given: { instances: 2, switches: [freeze-project, thaw-project, freeze-all, provision-later, thaw-all] }
+expect: { writes: 503-frozen, reads: ok, sign_in_out_revoke: ok, audit_rows: one_per_changed_project }
+:::
+
+::: test
+name: a suspended project answers nothing but the operator until it is resumed
+given: { instances: 2, switches: [suspend, resume], operator: [gc, erase] }
+expect: { api: 403-suspended, pages: 403, outsider: project-absent, operator: ok }
+:::
+
+::: test
+name: an upload still arriving when the project is frozen is not stored
+given: { upload: half-sent, then: freeze }
+expect: { status: 503, outcome: frozen, objects: 0 }
+:::
+
+::: test
+name: a project holds at most its quota and gc gives the room back
+given: { quota: [default, per-project, server-flag], then: [repeat-upload, gc] }
+expect: { over: 413-quota-exceeded, counted_once: true, after_gc: room }
+:::
+
+::: test
+name: two uploads at once cannot both take the last room
+given: { uploads: 2, room: 1 }
+expect: { statuses: [201, 413], bucket_objects: 1 }
+:::
+
+::: test
+name: an invitation takes a new team to working sessions with no operator command after provision
+given: { flow: [provision-with-public-url, owner-accepts, owner-invites, member-accepts] }
+expect: { sessions: 2, get_spends: nothing, cross_site: 403, second_use: refused, stored: hashes-only }
+:::
+
+::: test
+name: only a signed-in owner invites and the invitation dies with its owner or its name or its week
+given: { callers: [grant, contributor, outsider], ends: [expiry, replacement, removal, demotion, withdrawal, erasure] }
+expect: { callers: [forbidden, forbidden, project-absent], ended_links: refused }
+:::
+
+::: test
+name: inviting a member keeps their role and wrong codes are limited
+given: { member_invited_as: owner, wrong_codes: 5 }
+expect: { role: unchanged, sixth: 429, link: unspent }
+:::
+
+::: test
+name: a link alone never signs in a name that reaches further than its inviter
+given: { principal: [member-of-another-org, signed-in, removed] }
+expect: { link_alone: [refused, refused, accepted], own_web_session: accepted }
+:::
+
+::: test
+name: a person with a web session approves a code for themselves
+given: { page: /app/approve, caller: [nobody, cross-site, signed-in], wrong_codes: 5 }
+expect: { nobody: 401, cross_site: 403, signed_in: approved, sixth: 429 }
+:::
+
+::: test
+name: a web session lasts eight hours
+given: { sign_in: web-link }
+expect: { max_age: 28800 }
+:::
+
+::: test
+name: raw sync is refused and a stored one reads false and skips no check
+given: { policy: rawSync, then: promised-object-that-is-stored }
+expect: { put: policy-invalid, read: false, cas: promised-uploaded }
+:::
+
+::: test
+name: a pull request review is refused as an approval with the way that works and a stored one reads false
+given: { policy: review.viaPr }
+expect: { put: policy-invalid, detail_names: approvers, read: false }
+:::
+
+::: test
+name: every route answers a frozen and a suspended project as decided
+given: { routes: all, states: [neither, frozen, suspended] }
+expect: { write: [503, 403], read: [usual, 403], open: [usual, usual], unlisted: fails_the_test }
+:::
+
+::: test
+name: a project token reads who it is until it expires or is revoked
+given: { token: [grant, expired-grant, revoked-grant, session] }
+expect: { grant: actor-and-one-project, expired: unauthenticated, revoked: unauthenticated, session: unchanged }
 :::

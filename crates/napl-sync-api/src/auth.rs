@@ -73,6 +73,14 @@ pub struct Caller {
     pub role: Role,
 }
 
+impl Caller {
+    /// A signed-in principal, not a project grant or the anonymous caller of
+    /// open mode.
+    pub fn is_person(&self) -> bool {
+        !self.actor.starts_with("token:") && !(self.org == OPEN_ORG && self.actor == ANONYMOUS)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     pub principal: String,
@@ -212,30 +220,54 @@ pub async fn member_caller(db: &Db, principal: &str, project: &str) -> Result<Ca
     found.ok_or_else(project_absent)
 }
 
-async fn token_caller(db: &Db, headers: &HeaderMap, project: &str) -> Result<Caller, SyncError> {
-    let hash = token_hash(bearer(headers).ok_or_else(unauthenticated)?);
-    let mut conn = db.conn().await?;
-    let tx = scoped(&mut conn, "").await?;
-    set(&tx, "app.token_hash", &hash).await?;
-    let grant = tx
+/// A live project grant: its org and project, and who it calls as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Grant {
+    pub project: String,
+    pub caller: Caller,
+}
+
+async fn grant_of(tx: &Transaction<'_>, hash: &str) -> Result<Option<Grant>, SyncError> {
+    set(tx, "app.token_hash", hash).await?;
+    let row = tx
         .query_opt(
             "select project, org, role from grants where hash = $1 and (expires_at is null or expires_at > now())",
             &[&hash],
         )
         .await
         .map_err(db_err)?;
-    if let Some(row) = grant {
+    row.map(|row| {
+        Ok(Grant {
+            project: row.get(0),
+            caller: Caller {
+                org: row.get(1),
+                actor: format!("token:{}", &hash[..8]),
+                role: Role::parse(row.get(2)).ok_or_else(unauthenticated)?,
+            },
+        })
+    })
+    .transpose()
+}
+
+pub async fn grant(db: &Db, headers: &HeaderMap) -> Result<Option<Grant>, SyncError> {
+    let hash = token_hash(bearer(headers).ok_or_else(unauthenticated)?);
+    let mut conn = db.conn().await?;
+    let tx = scoped(&mut conn, "").await?;
+    let found = grant_of(&tx, &hash).await?;
+    tx.commit().await.map_err(db_err)?;
+    Ok(found)
+}
+
+async fn token_caller(db: &Db, headers: &HeaderMap, project: &str) -> Result<Caller, SyncError> {
+    let hash = token_hash(bearer(headers).ok_or_else(unauthenticated)?);
+    let mut conn = db.conn().await?;
+    let tx = scoped(&mut conn, "").await?;
+    if let Some(grant) = grant_of(&tx, &hash).await? {
         tx.commit().await.map_err(db_err)?;
-        let owned: String = row.get(0);
-        let role = Role::parse(row.get(2)).ok_or_else(unauthenticated)?;
-        if owned != project {
+        if grant.project != project {
             return Err(project_absent());
         }
-        return Ok(Caller {
-            org: row.get(1),
-            actor: format!("token:{}", &hash[..8]),
-            role,
-        });
+        return Ok(grant.caller);
     }
     let session = session_of(&tx, &hash).await?.ok_or_else(unauthenticated)?;
     set(&tx, "app.principal", &session.principal).await?;

@@ -207,6 +207,7 @@ summary {
   margin: 0 0 1rem;
 }
 select,
+input,
 button {
   min-height: 2.25rem;
   padding: 0.3rem 0.8rem;
@@ -219,5 +220,10 @@ button {
 button {
   cursor: pointer;
   background: var(--soft);
+}
+.error {
+  border-left: 4px solid var(--line);
+  padding-left: 1rem;
+  font-weight: 700;
 }
 "#;

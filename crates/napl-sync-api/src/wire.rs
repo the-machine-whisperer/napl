@@ -169,6 +169,32 @@ pub fn unavailable(detail: impl Into<String>) -> SyncError {
     SyncError::new(503, "unavailable", detail).with("retryAfterSeconds", json!(1))
 }
 
+pub fn frozen() -> SyncError {
+    SyncError::new(503, "frozen", "the project is frozen").with(
+        "message",
+        json!("This project takes no changes for now: the operator of this server has frozen it. Reading and signing in go on."),
+    )
+}
+
+pub fn suspended() -> SyncError {
+    SyncError::new(403, "suspended", "the project is suspended").with(
+        "message",
+        json!("The operator of this server has suspended this project. Nothing in it can be read or changed until they resume it."),
+    )
+}
+
+pub fn quota_exceeded(used: i64, limit: i64, size: usize) -> SyncError {
+    SyncError::new(
+        413,
+        "quota-exceeded",
+        format!("{size} more bytes do not fit: the project holds {used} of {limit} bytes"),
+    )
+    .with(
+        "message",
+        json!("This project is at its storage quota. Ask the operator of this server to raise it."),
+    )
+}
+
 pub fn forbidden(detail: impl Into<String>) -> SyncError {
     SyncError::new(403, "forbidden", detail)
 }

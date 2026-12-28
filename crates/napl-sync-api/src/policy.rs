@@ -7,6 +7,21 @@ const KINDS: [&str; 3] = ["spec", "anchored", "generated"];
 const STATES: [&str; 2] = ["warn", "fail"];
 pub const DEFAULT_PROTECTED: &str = "branches/*";
 
+/// Settings of I-10 the hosted service does not offer: where each stands, its
+/// name and why. `PUT policy` refuses one that is true, a stored one reads false.
+const NOT_OFFERED: [(&str, &str, &str); 2] = [
+    (
+        "/rawSync",
+        "rawSync",
+        "rawSync is not offered by the hosted service: leave it out or set it to false",
+    ),
+    (
+        "/review/viaPr",
+        "review.viaPr",
+        "a pull request review does not count as an approval yet: name who must approve in review.approvers",
+    ),
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invalid {
     pub field: String,
@@ -26,7 +41,6 @@ pub struct Policy {
     pub min_approvals: usize,
     pub approvers: Vec<Approver>,
     pub approver_names: Vec<String>,
-    pub raw_sync: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +57,6 @@ impl Default for Policy {
             min_approvals: 1,
             approvers: vec![Approver::Author],
             approver_names: vec!["author".to_string()],
-            raw_sync: false,
         }
     }
 }
@@ -269,10 +282,28 @@ pub fn parse(value: &Value) -> Result<Policy, Invalid> {
         "excerpts",
         &["none", "rationale", "prompt"],
     )?;
-    if let Some(raw) = flag(map, "rawSync", "rawSync")? {
-        policy.raw_sync = raw;
+    flag(map, "rawSync", "rawSync")?;
+    Ok(policy)
+}
+
+/// Judges a policy an owner is setting: I-10, less what is not offered.
+pub fn accept(value: &Value) -> Result<Policy, Invalid> {
+    let policy = parse(value)?;
+    for (pointer, field, why) in NOT_OFFERED {
+        if value.pointer(pointer) == Some(&Value::Bool(true)) {
+            return Err(invalid(field, why));
+        }
     }
     Ok(policy)
+}
+
+/// Makes a stored document say what the service does with it.
+pub fn effective(document: &mut Value) {
+    for (pointer, _, _) in NOT_OFFERED {
+        if let Some(setting) = document.pointer_mut(pointer) {
+            *setting = Value::Bool(false);
+        }
+    }
 }
 
 const STATES_DRIFT: [&str; 2] = ["warn", "block"];

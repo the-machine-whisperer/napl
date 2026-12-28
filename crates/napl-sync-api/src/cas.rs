@@ -1,5 +1,6 @@
 use crate::auth::Role;
 use crate::db::{db_err, scoped, Db, RefState};
+use crate::hold::{self, Access};
 use crate::landing::{self, Audited};
 use crate::policy::{self, Policy};
 use crate::records::{self, Records};
@@ -167,7 +168,6 @@ async fn check_promised(
     ctx: &CasContext,
     request: &CasRequest,
     walk: Option<&Walk>,
-    raw_sync: bool,
 ) -> Result<(), SyncError> {
     let promised = dedupe(request.promised.iter().cloned());
     if promised.is_empty() {
@@ -183,9 +183,6 @@ async fn check_promised(
         .collect();
     if !reached.is_empty() {
         return Err(promised_invalid(&reached));
-    }
-    if raw_sync {
-        return Ok(());
     }
     let stored: Vec<String> = kinds_of(tx, &ctx.project, &promised)
         .await?
@@ -509,6 +506,7 @@ async fn set_records(
     let mut conn = db.conn().await?;
     let tx = scoped(&mut conn, &ctx.org).await?;
     lock_project(&tx, &ctx.project).await?;
+    hold::require(&tx, &ctx.project, Access::Write).await?;
     let current = current_ref(&tx, &ctx.project, ref_name).await?;
     if current.value != request.expected {
         return Err(cas_conflict(
@@ -595,9 +593,10 @@ pub async fn cas(
     let mut conn = db.conn().await?;
     let tx = scoped(&mut conn, &ctx.org).await?;
     lock_project(&tx, &ctx.project).await?;
+    hold::require(&tx, &ctx.project, Access::Write).await?;
     let walk = check_presence(&tx, ctx, request).await?;
     let rules = stored_policy(&tx, &ctx.project).await?;
-    check_promised(&tx, ctx, request, walk.as_ref(), rules.0.raw_sync).await?;
+    check_promised(&tx, ctx, request, walk.as_ref()).await?;
     if let (Some(next), Some(walk)) = (&request.next, &walk) {
         check_kind(kind, next, walk)?;
         check_drafts(&tx, ctx, kind, request, walk).await?;
