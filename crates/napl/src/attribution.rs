@@ -357,6 +357,18 @@ pub fn whole_map(module: &str, target: &str, files: &BTreeMap<String, Vec<u8>>) 
     }
 }
 
+/// One claim as an answer lists it when it leaves a record.
+pub(crate) fn dropped_claim(index: usize, entry: &Entry) -> Value {
+    let recorded = entry.as_json();
+    json!({
+        "file": recorded["file"],
+        "index": index as u64,
+        "lines": recorded["lines"],
+        "note": recorded["note"],
+        "promptLines": recorded["promptLines"],
+    })
+}
+
 /// How a reference reads right now: fresh, or stale with both endpoints named.
 ///
 /// Staleness is a fact about the pair, so a drifted end stales the reference at
@@ -392,7 +404,11 @@ pub fn reference_status(
     let stale = record_stale || prompt_drifted || code_drifted;
     ReferenceStatus {
         stale,
-        endpoints: if stale { ENDPOINTS.to_vec() } else { Vec::new() },
+        endpoints: if stale {
+            ENDPOINTS.to_vec()
+        } else {
+            Vec::new()
+        },
     }
 }
 
@@ -417,7 +433,11 @@ pub fn entry_reference_status(
         let fresh = entry.hashes_match(code_bytes, pending_body);
         return ReferenceStatus {
             stale: !fresh,
-            endpoints: if fresh { Vec::new() } else { ENDPOINTS.to_vec() },
+            endpoints: if fresh {
+                Vec::new()
+            } else {
+                ENDPOINTS.to_vec()
+            },
         };
     }
     reference_status(record_stale, prompt_drifted, code_drifted)
@@ -459,7 +479,7 @@ pub fn map_contract() -> Value {
             Direction::CodeToPrompt.as_str(),
             Direction::PromptToCode.as_str(),
         ],
-        "claims": "as soon as one entry has `claim`, every entry of the file edits the recorded claims: `claim: <index>`, the index listedClaims gives, replaces that claim; `claim: <index>` with `drop: true` and no other member removes it; an entry without `claim` is added. Every listed claim is named exactly once, a recorded claim that is not listed may be named too, and every other recorded claim is carried. A file in which no entry has `claim` holds one entry per listed claim, in the order listed, or the complete map",
+        "claims": "as soon as one entry has `claim`, or the file has a top-level `edits: true`, every entry of the file edits the recorded claims: `claim: <index>`, the index listedClaims gives, replaces that claim; `claim: <index>` with `drop: true` and no other member removes it; an entry without `claim` is added. Every listed claim is named exactly once, a recorded claim that is not listed may be named too, and every other recorded claim is carried. A file in which no entry has `claim` holds one entry per listed claim, in the order listed, or the complete map",
         "claimsExample": "module: \"example\"\ntarget: \"rust\"\nstale: false\nentries:\n  - claim: 0\n  - claim: 2\n    drop: true\n  - claim: 3\n    promptLines:\n      - 4\n      - 9\n    file: \"crates/example/src/greet.rs\"\n    lines:\n      - 12\n      - 18\n    note: \"replaces the claim at index 3\"\n  - promptLines: whole\n    file: \"crates/example/src/new.rs\"\n    lines: whole\n    note: \"has no claim member, so it is added\"\n",
         "example": "module: \"example\"\ntarget: \"rust\"\nstale: false\nentries:\n  - promptLines:\n      - 4\n      - 9\n    file: \"crates/example/src/greet.rs\"\n    lines:\n      - 12\n      - 18\n    note: \"the greeting the second paragraph asks for\"\n  - promptLines: whole\n    file: \"crates/example/src/all.rs\"\n    lines: whole\n    note: \"claimed whole, so no line count is ever transcribed\"\n  - promptLines:\n      - 1\n      - 3\n    law: true\n    note: \"a law: contract prose governing the module rather than any one path\"\n",
         "fields": [
@@ -482,6 +502,11 @@ pub fn map_contract() -> Value {
                 "meaning": "the sequence of claims; each item is one reference entry",
                 "name": "entries",
                 "required": true,
+            },
+            {
+                "meaning": "true to read the whole file as edits of the recorded claims even where no entry has claim, so entries are added and every recorded claim is carried; never recorded",
+                "name": "edits",
+                "required": false,
             },
             {
                 "meaning": "entry: the index of the recorded claim this entry replaces, as listedClaims gives it; never recorded",
@@ -619,8 +644,8 @@ pub enum ClaimEdit {
 pub enum SuppliedMap {
     /// No entry names a claim: the entries are the map.
     Entries(Attribution),
-    /// At least one entry names a claim, so every entry is an edit of the
-    /// recorded claims.
+    /// The file says `edits: true`, or at least one entry names a claim, so
+    /// every entry is an edit of the recorded claims.
     Claims {
         module: String,
         target: String,
@@ -628,11 +653,11 @@ pub enum SuppliedMap {
     },
 }
 
-/// Parse a supplied `--attribution` map. `claim` and `drop` are read here and
-/// nowhere else, so neither is ever part of a record.
+/// Parse a supplied `--attribution` map. `edits`, `claim` and `drop` are read
+/// here and nowhere else, so none is ever part of a record.
 pub fn parse_supplied(text: &str) -> std::result::Result<SuppliedMap, MapParseError> {
     let read = read_map(text)?;
-    if !read.items.iter().any(|item| item.claim.is_some()) {
+    if !read.edits && !read.items.iter().any(|item| item.claim.is_some()) {
         return every_entry(read).map(SuppliedMap::Entries);
     }
     let mut edits = Vec::new();
@@ -687,6 +712,7 @@ struct ReadMap {
     module: String,
     target: String,
     stale: bool,
+    edits: bool,
     items: Vec<MapItem>,
 }
 
@@ -704,6 +730,7 @@ fn read_map(text: &str) -> std::result::Result<ReadMap, MapParseError> {
     let mut module: Option<String> = None;
     let mut target: Option<String> = None;
     let mut stale = false;
+    let mut edits = false;
     let mut entries: Vec<MapItem> = Vec::new();
     let mut in_entries = false;
     let mut entries_line = 0u32;
@@ -734,6 +761,7 @@ fn read_map(text: &str) -> std::result::Result<ReadMap, MapParseError> {
                 "module" => module = Some(unquote(value.trim())),
                 "target" => target = Some(unquote(value.trim())),
                 "stale" => stale = value.trim() == "true",
+                "edits" => edits = value.trim() == "true",
                 "entries" => {
                     in_entries = true;
                     entries_line = line;
@@ -810,6 +838,7 @@ fn read_map(text: &str) -> std::result::Result<ReadMap, MapParseError> {
         module,
         target: target.unwrap_or_default(),
         stale,
+        edits,
         items: entries,
     })
 }
@@ -1064,15 +1093,11 @@ fn build_entry(fields: &[(String, Vec<String>)]) -> Option<Entry> {
             "model" => provenance.model = values.first().cloned(),
             "timestamp" => provenance.timestamp = values.first().cloned(),
             "toolVersion" => provenance.tool_version = values.first().cloned(),
-            "usage" => {
-                provenance.usage = values.first().cloned().map(UsageRef::Envelope)
-            }
+            "usage" => provenance.usage = values.first().cloned().map(UsageRef::Envelope),
             "usageMediaType" => window_media_type = values.first().cloned(),
             "usageLogPath" => window_log_path = values.first().cloned(),
             "usageSession" => window_session = values.first().cloned(),
-            "usageLineStart" => {
-                window_line_start = values.first().and_then(|v| v.parse().ok())
-            }
+            "usageLineStart" => window_line_start = values.first().and_then(|v| v.parse().ok()),
             "usageLineEnd" => window_line_end = values.first().and_then(|v| v.parse().ok()),
             _ => {}
         }
@@ -1224,7 +1249,10 @@ pub fn to_yaml(attribution: &Attribution) -> Vec<u8> {
             }
             None => out.push_str("    law: true\n"),
         }
-        out.push_str(&format!("    note: {}\n", quoted(&sanitize_note(&entry.note))));
+        out.push_str(&format!(
+            "    note: {}\n",
+            quoted(&sanitize_note(&entry.note))
+        ));
         if let Some(code_hash) = &entry.code_hash {
             out.push_str(&format!("    codeHash: {}\n", quoted(code_hash)));
         }
@@ -1287,7 +1315,10 @@ pub fn record_hash(attribution: &Attribution) -> String {
 /// segment encoding rather than into the path raw. A name already drawn from the
 /// safe subset keeps its on-disk spelling.
 pub fn view_path(module: &str) -> String {
-    format!(".napl/attribution/{}.yaml", crate::paths::encode_name(module))
+    format!(
+        ".napl/attribution/{}.yaml",
+        crate::paths::encode_name(module)
+    )
 }
 
 /// Re-root every entry's file prefix from `old_root` to `dest`, leaving line

@@ -28,7 +28,7 @@ const WORKSPACE_ONLY: &[FlagSpec] = &[WORKSPACE_FLAG];
 const ADD_FLAGS: &[FlagSpec] = &[
     value(
         "--attribution",
-        "path to a map affirming the claims the transport listed; entries may spell an endpoint `whole`, and entries naming `claim: <index>` replace, `drop: true` or add claim by claim. An anchored module takes a JSON array of claims {sentence, path, lines} instead",
+        "path to a map affirming the claims the transport listed; entries may spell an endpoint `whole`, and entries naming `claim: <index>` replace, `drop: true` or add claim by claim, and `edits: true` at the top reads it that way with no claim named. An anchored module takes a JSON array of claims {sentence, path, lines} instead",
     ),
     switch(
         "--check",
@@ -36,6 +36,10 @@ const ADD_FLAGS: &[FlagSpec] = &[
     ),
     value("--module", "the module the candidate is output for"),
     switch("--no-verify", "stage without the acceptance verification pass"),
+    switch(
+        "--take",
+        "take the named files, or a candidate directory's files, from the modules that hold them, in the same landing; needs --module",
+    ),
     value("--target", "the target to stage for, default rust"),
     value("--usage", "path to the usage envelope recorded as provenance"),
     WORKSPACE_FLAG,
@@ -45,6 +49,10 @@ const COMMIT_FLAGS: &[FlagSpec] = &[
     value(
         "--staged",
         "path to one staged record `napl add` reported; without it every staged record installs in wave order",
+    ),
+    switch(
+        "--drop",
+        "discard the record --staged names instead of installing it",
     ),
     WORKSPACE_FLAG,
 ];
@@ -154,7 +162,7 @@ pub fn commands() -> &'static [CommandSpec] {
             name: "add",
             example: "napl add --module leaf",
             summary: "stage working-tree files, a module's whole owned tree, or an explicit candidate directory",
-            usage: "napl add <path>... | napl add <path>... --module <name> | napl add --module <name> | napl add <candidate-dir> --module <name> [--check] [--target <name>] [--attribution <path>] [--usage <path>] [--no-verify]",
+            usage: "napl add <path>... | napl add <path>... --module <name> | napl add --module <name> | napl add <candidate-dir> --module <name> [--check] [--target <name>] [--attribution <path>] [--usage <path>] [--no-verify] [--take]",
             flags: ADD_FLAGS,
             passthrough: false,
             run: run_add,
@@ -181,7 +189,7 @@ pub fn commands() -> &'static [CommandSpec] {
             name: "commit",
             example: "napl commit",
             summary: "install every staged record in wave order, or one named record, through the one guarded transaction",
-            usage: "napl commit [--staged <record>]",
+            usage: "napl commit [--staged <record> [--drop]]",
             flags: COMMIT_FLAGS,
             passthrough: false,
             run: run_commit,
@@ -375,6 +383,7 @@ fn run_add(cwd: &Path, args: &[String]) -> Result<CliResult> {
     let usage_path = usage_path.as_deref().map(Path::new);
     let no_verify = has_switch(args, "--no-verify");
     let check = has_switch(args, "--check");
+    let take = has_switch(args, "--take");
 
     let Some(module) = module else {
         if operands.is_empty() {
@@ -392,6 +401,7 @@ fn run_add(cwd: &Path, args: &[String]) -> Result<CliResult> {
             usage_path,
             no_verify,
             check,
+            take,
         )?);
     };
     let candidate_dir = match operands.as_slice() {
@@ -409,6 +419,7 @@ fn run_add(cwd: &Path, args: &[String]) -> Result<CliResult> {
             usage_path,
             no_verify,
             check,
+            take,
         )?);
     }
     let source = match operands.as_slice() {
@@ -425,6 +436,11 @@ fn run_add(cwd: &Path, args: &[String]) -> Result<CliResult> {
         usage_path,
         no_verify,
         check,
+        &if take {
+            crate::staging::Take::Asked
+        } else {
+            crate::staging::Take::No
+        },
     )?;
     ok(&crate::staging::staged_payload(&target, vec![record]))
 }
@@ -442,8 +458,15 @@ fn resolve_operand(cwd: &Path, workspace: &Path, given: &str) -> std::path::Path
 /// `napl commit`: every staged record in wave order, or one named by `--staged`.
 fn run_commit(cwd: &Path, args: &[String]) -> Result<CliResult> {
     let workspace = resolve_workspace(cwd, args)?;
+    let drop = has_switch(args, "--drop");
     let Some(record) = flag(args, "--staged")? else {
-        let (payload, exit_code) = crate::staging::commit_all(&workspace)?;
+        if drop {
+            return Err(usage(
+                "--drop discards one staged record, so name it with --staged <record>",
+            ));
+        }
+        let named = flag(args, "--workspace")?;
+        let (payload, exit_code) = crate::staging::commit_all(&workspace, named.as_deref())?;
         return Ok(CliResult {
             stdout: canonical_bytes(&payload),
             exit_code,
@@ -454,6 +477,9 @@ fn run_commit(cwd: &Path, args: &[String]) -> Result<CliResult> {
     } else {
         workspace.join(&record)
     };
+    if drop {
+        return ok(&crate::staging::drop_staged(&workspace, &record_path)?);
+    }
     let report = crate::staging::commit_staged(&workspace, &record_path);
     Ok(CliResult {
         stdout: canonical_bytes(&report.payload),

@@ -135,8 +135,26 @@ entries:
 
 As soon as one entry has `claim`, every listed claim must be named exactly once, and a
 recorded claim that was not listed may be named too. The other claims are carried. The
-answer lists removed claims under `droppedClaims`. A map with no `claim` holds one entry
-per listed claim, in order, or the complete map.
+answer lists removed claims under `droppedClaims`.
+
+To only add claims, say `edits: true` at the top level of the file. It reads the map the
+same way although no entry has `claim`: the entries are added and every recorded claim is
+carried. It is never recorded.
+
+```yaml
+module: greeting
+target: rust
+stale: false
+edits: true
+entries:
+  - promptLines: [7, 7]
+    file: "src/greeting.rs"
+    lines: [11, 14]
+    note: "the farewell"
+```
+
+A map with neither `claim` nor `edits: true` holds one entry per listed claim, in order,
+or the complete map.
 
 `promptLines` counts the lines of the prompt body, without frontmatter or `::: docs`
 fences. `napl check <prompt-path> --lines` prints them beside their line in the file.

@@ -120,7 +120,7 @@ fn a_file_has_one_owner_and_the_named_hand_over_keeps_its_bytes() {
         "{detail}"
     );
     assert!(
-        detail.contains("`napl add c/src/shared.rs --module a` and `napl commit`"),
+        detail.contains("`napl add c/src/shared.rs --module b --take`, then `napl commit`"),
         "{detail}"
     );
     assert_eq!(head(&ws), before, "a refusal publishes nothing");
@@ -147,7 +147,10 @@ fn a_file_has_one_owner_and_the_named_hand_over_keeps_its_bytes() {
     assert_eq!(report["outcomes"][0]["outcome"], json!("success"));
     assert_eq!(report["outcomes"][1]["outcome"], json!("invalid-candidate"));
     let detail = report["outcomes"][1]["report"]["detail"].as_str().unwrap();
-    assert!(detail.contains("run `napl remove x`"), "{detail}");
+    assert!(
+        detail.contains("`napl add c/src/late.rs --module y --take`"),
+        "{detail}"
+    );
     assert_eq!(
         report["outcomes"][1]["report"]["blobsPublished"],
         json!(false)

@@ -20,6 +20,42 @@ renders drift between committed outputs and the working tree. Drift is a legal s
 the diagnostics mark, never an error. `watch` re-derives the compile output whenever a
 prompt's content changes, so the inner loop is save, read, decide.
 
+## Moving code
+
+A file has one owner. To give it to another module, ask for it by name:
+
+```bash
+napl add src/greeting.rs --module farewell --take
+napl commit
+```
+
+That is one landing. The file is not written, the module that held it keeps its claims on its
+other files and drops the ones on this file, and the answer lists them under `handedOver`.
+It works when the old module held only this file and others depend on it: it stays recorded
+and holds nothing. Write the new module's claims on the file with `--attribution` and
+`edits: true`.
+
+`--take` needs `--module` and either named files or a candidate directory. If a file on disk
+no longer holds what its owner committed, nothing is taken: record the edit with the owner
+first, supply the edited bytes in a candidate directory, or run `napl restore`.
+
+To move a module to another crate, move its prompt and then run:
+
+```bash
+napl mv greeting crates/hello
+```
+
+The old crate's `lib.rs` keeps every line of yours. The ones that still name the moved module,
+such as a `pub use` or a `pub(crate) mod` line, are listed under `leftReferences` with their
+line numbers, for you to edit.
+
+A record that `napl add` staged before the store moved cannot land. `napl commit` says which,
+and gives the command that drops that one record under `dropCommand`:
+
+```bash
+napl commit --staged .napl/staging/<record> --drop
+```
+
 ## Usage capture
 
 Usage capture runs through the `agent` verb, which the released `napl` leaves out: the
