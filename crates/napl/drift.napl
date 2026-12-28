@@ -18,8 +18,10 @@ git diff --unified=0 main...HEAD | napl drift --hunks -
 
 A finding is a warning. It never says which side is wrong, because only you know.
 In a generated module, a change no sentence explains stays listed however often
-the module is recorded again. Moving a file is not a change, and the map `napl
-add` writes by itself explains none.
+the module is recorded again, and so does a file the module gives up without a
+word. Each such finding names the recording that opened it, which `napl show`
+prints. Moving a file is not a change, and the map `napl add` writes by itself
+closes nothing on a file that recording left alone.
 :::
 
 # drift: the deterministic drift levels
@@ -31,9 +33,10 @@ tree when it is asked for. It calls no model, spawns no process and runs no git.
 ## The report
 
 `report(workspace)` returns `{head, findings}` (I-08), and `napl drift` prints it.
-A finding is `{id, level, type, module}` with `sentence`, `path`, `lines` and
-`deleted` where they apply. The `id` is 16 hex digits of the finding's own
-content, so the same finding keeps its id across runs. Findings are ordered by module, then type, path
+A finding is `{id, level, type, module}` with `sentence`, `path`, `lines`,
+`deleted` and `openedBy` where they apply. The `id` is 16 hex digits of the
+finding's own content, `openedBy` left out, so the same finding keeps its id
+across runs and wherever it came from. Findings are ordered by module, then type, path
 and lines. A workspace with no head has no findings. `napl status` carries the
 same findings as `driftFindings`, omitted when there are none.
 
@@ -42,7 +45,7 @@ same findings as `driftFindings`, omitted when there are none.
 | d0 | `byte` | a covered file is not the one the last landing saw, or is gone | an owned file differs from its committed bytes |
 | d1 | `stale-ref` | a claim's sentence stands and no fingerprint carried its lines | a recorded range no fingerprint carried from the committed bytes |
 | d1 | `orphan-sentence` | a sentence with no live claim | never |
-| d1 | `uncovered-change` | changed lines no landing supplied a claim for, one finding per run | a file a landing changed that no changed prompt block owned, from `store_diff`'s unowned list, until one of the four ways below |
+| d1 | `uncovered-change` | changed lines no landing supplied a claim for, one finding per run | a file a landing changed or gave up that no changed prompt block owned, from `store_diff`'s unowned list, until it is answered as below |
 | d1 | `satisfies-stale` | a satisfied section is not the one this module landed against | the same |
 
 The baseline is the module's last landing, never a branch point. A covered file
@@ -86,24 +89,41 @@ A generated reference a capture verb recorded with content hashes is judged by
 ## A generated module's unexplained change
 
 A landing whose states both record an attribution opens a finding on each file it
-changed that no changed prompt block owns. A prompt block whose text differs only
-in blank lines before or after it is not a changed block here: the store's differ
-aligns blocks named by their text without those lines, and every other reader of
-it is unchanged. The finding keeps the same `id` over any number of later
-landings, until one of these:
+changed, added or gave up that no changed prompt block owns. A prompt block whose
+text differs only in blank lines before or after it is not a changed block here:
+the store's differ aligns blocks named by their text without those lines, and
+every other reader of it is unchanged. The finding keeps the same `id` over any
+number of later landings, until one of these:
 
 - a landing whose changed prompt block owns the file, on either side, as the
-  unowned list is read, also when that landing left the file alone;
-- the file's bytes are again the ones it had before the unexplained change;
-- the module no longer holds the file. A file given up with no block owning it is
-  reported until the module lands again, a file that came and went unexplained is
-  not, and a removed module closes all;
+  unowned list is read, also when that landing left the file alone. There the map
+  `napl add` writes by itself owns nothing: it closes a finding only on a file
+  the landing changed;
+- the file's bytes are again the ones it had before the unexplained change, a
+  file that came and went unexplained included;
+- the module is removed;
 - a landing that leaves the file's bytes alone records on it a claim the record
   before it did not hold. A claim is compared by the words of its prompt range,
   its code range and its note: a claim that only moved because the prompt grew
   above it is the same claim. The map `napl add` writes by itself, both ends
   whole under its own note, is no claim here. One a person or an agent wrote is,
   whatever its size.
+
+A file given up with no changed block owning it keeps its finding over later
+landings, also the finding it already had. It ends when the file is back as it
+was before the change the finding stands for, when another recorded module holds
+the path (the finding stays ended when that module lets the path go), when the
+module is removed, or when a landing of the module records a claim its record did
+not hold, a law included and the automatic map excluded, whose note contains the
+full path. That claim counts in the landing that gives the file up too. A file
+held again with other bytes is a change like any other. So putting back a file
+that already held an unexplained change leaves that change reported.
+
+Each finding carries `openedBy`, the transition of the landing that opened it,
+which `napl show` accepts. Where two branches each opened it, the one nearer the
+root of history is named, and of two equally near the one whose name sorts first,
+so every clone answers alike. It is absent where history cannot say: a landing
+that changed the file and could not be judged came first.
 
 Where one landing removes a file and adds one with the same bytes, as `napl mv`
 does, the file only moved: neither path opens a finding, and one open on the old
@@ -112,9 +132,20 @@ it there anew closes it as above. Where several removed or added files hold the
 same bytes they are paired in path order, and one without a partner is a change
 as any other.
 
+Where one head move takes a file from one module and gives it to another, as
+`napl add --take` records it (a `handed-over` transition of the giving module
+whose read set names the taking one), the file did not change by that: neither
+module opens a finding for the same bytes. A finding open on it in the giving
+module goes on in the taking module, with the `id` it has there and the landing
+that opened it, also when the giving module is later removed. A claim the taking
+module records on it in the same act closes it. The automatic map closes nothing
+there, because the bytes stand. Bytes the act changes are a change of the taking
+module, from the bytes it was given, judged like any other. A first landing that
+takes a file still adopts everything else it holds.
+
 A claim affirmed in the landing that changed the file closes nothing, and so does
 recording the same bytes and claims again. A state that records no attribution
-opens nothing.
+opens nothing, and takes no open finding away.
 
 The finding is read from history alone, so every clone answers alike. After a
 merge a finding open on either side stays open, unless the other side alone closed
@@ -122,10 +153,13 @@ it for the bytes it stands for. A landing whose objects cannot be read leaves wh
 stood before it and adds nothing, though a finding still follows a file the trees
 show it moved. A finding that moved is closed at its old path, so a merge with a
 side that did not move the file reports it once. All of this holds for landings
-already in history. The history is read in three passes: the trees each landing
-moved, then, newest first, only the changes that can still be open at the head,
-asking about a moved file under each of its paths, then a replay. `status`, the
-digest counts, `ci drift` and `ci intent-diff` read this same report.
+already in history. The history is read in passes: the trees each landing moved,
+then, newest first, only the changes that can still be open at the head, asking
+about a moved file under each of its paths, then a replay that also follows which
+module holds each given-up path. For the files left standing the changes are then
+judged back to the last one a block owned, so the landing that opened each is the
+one named. `status`, the digest counts, `ci drift` and `ci intent-diff` read this
+same report.
 
 ## Narrowing
 
@@ -161,9 +195,45 @@ expect: { uncovered_change: same_id }
 :::
 
 ::: test
-name: four ways close a generated module's unexplained change
-given: { ways: [owned_by_a_changed_block, bytes_put_back, file_given_up, new_claim_on_unchanged_bytes] }
+name: a change is answered by a block that owns it or its bytes back or a new claim
+given: { ways: [owned_by_a_changed_block, bytes_put_back, new_claim_on_unchanged_bytes, module_removed] }
 expect: { uncovered_change: gone, other_files: still_reported }
+:::
+
+::: test
+name: the automatic map closes nothing on a file a landing left alone
+given: { open_finding: true, maps: automatic, landing: [prompt_block_edited, another_file_changed, the_file_renamed] }
+expect: { untouched: same_id, the_changed_file: explained }
+:::
+
+::: test
+name: an unexplained removal stays until something answers it
+given: { removed: unexplained, later: [docs, unrelated_claims, other_bytes] }
+expect: { uncovered_change: same_id }
+:::
+
+::: test
+name: an unexplained removal ends with its bytes or a new holder or its module or a claim naming it
+given: { ways: [bytes_back, another_module_holds_it, module_removed, law_note_with_the_path] }
+expect: { uncovered_change: gone, after_the_holder_is_removed: gone }
+:::
+
+::: test
+name: putting back a changed file leaves its change reported
+given: { landings: [changed_unexplained, given_up, back_as_given_up, back_as_it_began] }
+expect: { uncovered_change: [same_id, same_id, same_id, gone] }
+:::
+
+::: test
+name: a finding names the landing that opened it and keeps its id
+given: { landings: [opens, changes_again, closes, opens_again, moves_the_file], readers: [drift, status, ci] }
+expect: { openedBy: [first, first, absent, later, later], id: without_openedBy }
+:::
+
+::: test
+name: two branches name one opening landing
+given: { opened_on: [one_side_after_closing, both_sides], merge: both_directions }
+expect: { openedBy: same_on_both, nearer_the_root: wins }
 :::
 
 ::: test
@@ -179,6 +249,12 @@ expect: { after_default_add: same_id, after_claims: gone }
 :::
 
 ::: test
+name: a hand over is no change and takes the open finding along
+given: { take: [a_clean_file, a_file_with_a_finding], maps: [none, a_claim_in_the_act, automatic], bytes: [same, changed] }
+expect: { giver: nothing, taker: the_finding_it_had, after_its_claim: none, changed_bytes: reported_on_the_taker }
+:::
+
+::: test
 name: blank lines around a prompt block do not change it
 given: { open_finding: true, prompt_edit: [paragraph_appended, blank_line_after_a_block], file_edit: with_the_second }
 expect: { uncovered_change: still_reported, the_edited_file: opened }
@@ -187,7 +263,7 @@ expect: { uncovered_change: still_reported, the_edited_file: opened }
 ::: test
 name: a merge and a missing object keep what stood
 given: { closed_on_one_side: same_bytes, opened_on_one_side: true, missing: a_landing_record }
-expect: { after_merge: [closed, open], after_missing: unchanged }
+expect: { after_merge: [closed, open], after_missing: unchanged, openedBy_of_an_unjudged_file: absent }
 :::
 
 ::: test

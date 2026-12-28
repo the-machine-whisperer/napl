@@ -541,7 +541,7 @@ pub fn observe(
         .iter()
         .map(|(path, (hash, _))| (path.clone(), hash.clone()))
         .collect();
-    let followed = follow(
+    let mut followed = follow(
         &hashes,
         &|path| line_map_of(store, recorded, path),
         current,
@@ -551,7 +551,10 @@ pub fn observe(
         claims[at].place = place;
     }
     let covers = covers_of(text)?;
-    let found = unexplained::observed(store, recorded, current, &covers, &claims, &followed.moved)?;
+    let carried =
+        unexplained::carried_over(recorded, current, &covers, &claims, &mut followed.moved);
+    let found =
+        unexplained::observed(store, recorded, current, &covers, &carried, &followed.moved)?;
     Ok(Observed {
         statements: working,
         claims,

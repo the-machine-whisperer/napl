@@ -1,11 +1,11 @@
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use napl_store::store_hash::{verify_object, ObjectKind};
 use napl_store::store_linemap::align::{Alignment, Change};
 use napl_store::store_linemap::fingerprint::{LineMap, Syntax};
 use napl_store::store_linemap::object;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use super::{line_map_of, line_pair, lines_json, JoinedClaim, LiveClaim, ModuleKind, Recorded};
 use crate::disk::Store;
@@ -292,6 +292,37 @@ fn decoded(store: &Store, name: &str) -> Option<LineMap> {
 
 const TEXT_LIMIT: usize = 8;
 
+/// The path a file of `next` had in `base`, when a landing between them only
+/// moved it: the recorded files of the same bytes that left and came, paired in
+/// path order.
+fn moved_from(store: &Store, base: &str, next: &str, path: &str) -> Option<String> {
+    let coverage = |state: &str| {
+        let body = get_json(store, state, ObjectKind::ModuleState).ok()?;
+        body["coverage"].as_object().cloned()
+    };
+    let (was, is) = (coverage(base)?, coverage(next)?);
+    let hash = is.get(path)?.get("fileHash")?;
+    if was.contains_key(path) || hash.as_str()? == file_hash_hex(b"") {
+        return None;
+    }
+    let only_in = |one: &Map<String, Value>, other: &Map<String, Value>| {
+        let mut paths: Vec<String> = one
+            .iter()
+            .filter(|(name, entry)| {
+                !other.contains_key(*name) && entry.get("fileHash") == Some(hash)
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        paths.sort_unstable();
+        paths
+    };
+    let at = only_in(&is, &was).iter().position(|name| name == path)?;
+    only_in(&was, &is).get(at).cloned()
+}
+
+/// One file of one state.
+type At = (String, String);
+
 fn explained_text(
     store: &Store,
     history: &[Step],
@@ -299,31 +330,35 @@ fn explained_text(
     path: &str,
     syntax: Syntax,
 ) -> Option<LineMap> {
-    let mut entries: BTreeMap<String, Option<Entry>> = BTreeMap::new();
-    let mut steps: Vec<Step> = Vec::new();
-    let mut found: Vec<(String, LineMap)> = Vec::new();
-    let mut open = vec![state.to_string()];
-    while let Some(name) = open.pop() {
-        if entries.contains_key(&name) {
+    let mut entries: BTreeMap<At, Option<Entry>> = BTreeMap::new();
+    let mut steps: Vec<(At, At)> = Vec::new();
+    let mut found: Vec<(At, LineMap)> = Vec::new();
+    let wanted = (state.to_string(), path.to_string());
+    let mut open = vec![wanted.clone()];
+    while let Some(at) = open.pop() {
+        if entries.contains_key(&at) {
             continue;
         }
-        let entry = entry_of(store, &name, path)?;
+        let entry = entry_of(store, &at.0, &at.1)?;
         match &entry {
-            None => found.push((name.clone(), LineMap::from_prints(syntax, Vec::new()))),
+            None => found.push((at.clone(), LineMap::from_prints(syntax, Vec::new()))),
             Some(entry) if entry.marks.is_empty() => {
-                found.push((name.clone(), decoded(store, &entry.line_map)?));
+                found.push((at.clone(), decoded(store, &entry.line_map)?));
             }
             Some(entry) => {
-                let earlier = led_to(store, history, &name, path, entry)?;
-                open.extend(earlier.iter().map(|step| step.base.clone()));
-                steps.extend(earlier);
+                for step in led_to(store, history, &at.0, &at.1, entry)? {
+                    let moved = moved_from(store, &step.base, &at.0, &at.1);
+                    let before = (step.base, moved.unwrap_or_else(|| at.1.clone()));
+                    open.push(before.clone());
+                    steps.push((before, at.clone()));
+                }
             }
         }
-        entries.insert(name, entry);
+        entries.insert(at, entry);
     }
-    let mut texts: BTreeMap<String, Vec<LineMap>> = BTreeMap::new();
-    while let Some((name, text)) = found.pop() {
-        let held = texts.entry(name.clone()).or_default();
+    let mut texts: BTreeMap<At, Vec<LineMap>> = BTreeMap::new();
+    while let Some((at, text)) = found.pop() {
+        let held = texts.entry(at.clone()).or_default();
         if held.contains(&text) {
             continue;
         }
@@ -331,19 +366,19 @@ fn explained_text(
             return None;
         }
         held.push(text.clone());
-        for step in steps.iter().filter(|step| step.base == name) {
-            let Some(entry) = &entries[&step.next] else {
+        for (_, next) in steps.iter().filter(|(before, _)| *before == at) {
+            let Some(entry) = &entries[next] else {
                 continue;
             };
-            let next = if entries[&name].as_ref() == Some(entry) {
+            let reached = if entries[&at].as_ref() == Some(entry) {
                 text.clone()
             } else {
                 explained(&text, &decoded(store, &entry.line_map)?, &entry.marks)
             };
-            found.push((step.next.clone(), next));
+            found.push((next.clone(), reached));
         }
     }
-    let mut reached = texts.remove(state)?;
+    let mut reached = texts.remove(&wanted)?;
     (reached.len() == 1).then(|| reached.remove(0))
 }
 
@@ -394,12 +429,12 @@ fn gone<'a>(
     recorded: &'a Recorded,
     current: &BTreeMap<String, Vec<u8>>,
     covers: &'a [String],
-    renamed: &'a BTreeMap<&str, &str>,
+    renamed: &'a BTreeMap<String, String>,
 ) -> impl Iterator<Item = &'a String> + 'a {
     let carried: BTreeSet<&str> = current
         .keys()
         .filter(|path| !recorded.coverage.contains_key(*path))
-        .filter_map(|path| renamed.get(path.as_str()).copied())
+        .filter_map(|path| renamed.get(path).map(String::as_str))
         .collect();
     let absent: Vec<&String> = recorded
         .coverage
@@ -411,35 +446,68 @@ fn gone<'a>(
     })
 }
 
+/// Where each file that changed its name came from: the ones a claim followed,
+/// and the covered files that moved with the same bytes and took no claim along,
+/// paired in path order. A file moved whole is no new file.
+pub(super) fn carried_over(
+    recorded: &Recorded,
+    current: &BTreeMap<String, Vec<u8>>,
+    covers: &[String],
+    claims: &[LiveClaim],
+    moved: &mut BTreeMap<String, Moved>,
+) -> BTreeMap<String, String> {
+    let mut out: BTreeMap<String, String> = claims
+        .iter()
+        .filter_map(|claim| {
+            let place = claim.place.as_ref()?;
+            (place.path != claim.recorded.path)
+                .then(|| (place.path.clone(), claim.recorded.path.clone()))
+        })
+        .collect();
+    let taken: BTreeSet<&String> = out.values().collect();
+    let mut left: BTreeMap<&str, VecDeque<&String>> = BTreeMap::new();
+    for (path, (hash, _)) in &recorded.coverage {
+        if !current.contains_key(path)
+            && !taken.contains(path)
+            && covers.iter().any(|glob| glob_matches(glob, path))
+        {
+            left.entry(hash).or_default().push_back(path);
+        }
+    }
+    let arrived: Vec<(String, String)> = current
+        .iter()
+        .filter(|(path, bytes)| moved.get(*path) == Some(&Moved::New) && !bytes.is_empty())
+        .filter_map(|(path, bytes)| {
+            let from = left.get_mut(file_hash_hex(bytes).as_str())?.pop_front()?;
+            Some((path.clone(), from.clone()))
+        })
+        .collect();
+    for (path, _) in &arrived {
+        moved.insert(path.clone(), Moved::Lines(Vec::new()));
+    }
+    out.extend(arrived);
+    out
+}
+
 pub(super) fn observed(
     store: &Store,
     recorded: &Recorded,
     current: &BTreeMap<String, Vec<u8>>,
     covers: &[String],
-    claims: &[LiveClaim],
+    renamed: &BTreeMap<String, String>,
     moved: &BTreeMap<String, Moved>,
 ) -> Result<Found> {
-    let renamed: BTreeMap<&str, &str> = claims
-        .iter()
-        .filter_map(|claim| {
-            let place = claim.place.as_ref()?;
-            (place.path != claim.recorded.path)
-                .then_some((place.path.as_str(), claim.recorded.path.as_str()))
-        })
-        .collect();
     let history = OnceCell::new();
     let mut out = Found::default();
     let nothing = Vec::new();
-    let absent = gone(recorded, current, covers, &renamed).map(|path| (path, &nothing));
+    let absent = gone(recorded, current, covers, renamed).map(|path| (path, &nothing));
     for (path, bytes) in current.iter().chain(absent) {
         let source = match moved.get(path) {
             Some(Moved::New) => {
                 out.unexplained.insert(path.clone(), vec![None]);
                 continue;
             }
-            Some(_) if !recorded.coverage.contains_key(path) => {
-                renamed.get(path.as_str()).copied().unwrap_or(path)
-            }
+            Some(_) if !recorded.coverage.contains_key(path) => renamed.get(path).unwrap_or(path),
             _ => path,
         };
         let marks = Marks {

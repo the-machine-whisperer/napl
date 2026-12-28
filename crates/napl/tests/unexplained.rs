@@ -62,9 +62,18 @@ fn say(ws: &Path, sentence: &str) {
 }
 
 fn repository(label: &str) -> (Scratch, PathBuf) {
+    repository_holding(label, &[])
+}
+
+/// The repository with these files present at its first landing, which claims
+/// nothing in them.
+fn repository_holding(label: &str, files: &[(&str, &str)]) -> (Scratch, PathBuf) {
     let scratch = scratch(label);
     let ws = scratch.root.join("ws");
     code(&ws, CODE);
+    for (path, text) in files {
+        write(&ws.join(path), text);
+    }
     ok(&ws, &["init"]);
     write(&ws.join("requirements/refunds.napl"), SPEC);
     land(
@@ -697,6 +706,10 @@ fn a_renamed_away_file_no_claim_followed_is_in_the_pull_request_findings() {
     let base = common::head(&ws).unwrap();
     std::fs::rename(ws.join("lib/notes.py"), ws.join("lib/memo.py")).unwrap();
     let diff = "diff --git a/lib/notes.py b/lib/memo.py\nsimilarity index 100%\nrename from lib/notes.py\nrename to lib/memo.py\n";
+    let moved = intent_hunks(&ws, &base, diff);
+    assert_eq!(moved, json!([]), "a file moved whole is no change");
+
+    write(&ws.join("lib/memo.py"), "OTHER = 3\n");
     let hunks = intent_hunks(&ws, &base, diff);
     assert!(
         hunks
@@ -962,5 +975,108 @@ fn a_claim_on_a_deleted_file_leaves_the_sentence_its_other_claims() {
         "{claims}"
     );
     assert!(state(&ws)["coverage"].get("app/mail.py").is_none());
+    healthy(&ws);
+}
+
+const LEDGER: &str =
+    "def book(order):\n    return order.id\n\n\ndef close(order):\n    order.open = False\n    return True\n";
+
+const EDITED: &str =
+    "def book(order):\n    return order.id\n\n\ndef close(order):\n    return False\n";
+
+fn rename(ws: &Path, from: &str, to: &str) {
+    std::fs::rename(ws.join(from), ws.join(to)).unwrap();
+}
+
+fn reported(ws: &Path) -> Vec<Value> {
+    changes(ws)
+        .iter()
+        .map(|finding| json!([finding["path"], finding["lines"], finding["deleted"]]))
+        .collect()
+}
+
+fn landed_again(ws: &Path, sentence: &str) {
+    say(ws, sentence);
+    land(ws, &json!([]));
+}
+
+#[test]
+fn a_moved_file_is_no_change_for_an_anchored_module() {
+    let files = [
+        ("app/ledger.py", LEDGER),
+        ("app/a.py", "A = 1\n"),
+        ("app/b.py", "A = 1\n"),
+    ];
+    let (_scratch, ws) = repository_holding("moved-anchored", &files);
+    for (from, to) in [
+        ("app/ledger.py", "app/books.py"),
+        ("app/a.py", "app/c.py"),
+        ("app/b.py", "app/d.py"),
+        ("app/refunds.py", "app/returns.py"),
+    ] {
+        rename(&ws, from, to);
+    }
+    assert_eq!(reported(&ws), Vec::<Value>::new(), "before the landing");
+    landed_again(&ws, "A refund is written down.");
+    assert_eq!(reported(&ws), Vec::<Value>::new(), "and after it");
+    healthy(&ws);
+
+    rename(&ws, "app/books.py", "app/journal.py");
+    write(&ws.join("app/journal.py"), EDITED);
+    assert_eq!(
+        reported(&ws).len(),
+        2,
+        "a file renamed and rewritten is one gone and one new"
+    );
+}
+
+#[test]
+fn marks_go_with_a_moved_file_and_end_when_the_text_is_back() {
+    let (_scratch, ws) = repository_holding("moved-marked", &[("app/ledger.py", LEDGER)]);
+    write(&ws.join("app/ledger.py"), EDITED);
+    code(&ws, &CODE.replace("LIMIT = 50", "LIMIT = 60"));
+    landed_again(&ws, "A refund is written down.");
+    let marked = json!([
+        ["app/ledger.py", [6, 6], null],
+        ["app/refunds.py", [3, 3], null],
+    ]);
+    assert_eq!(json!(reported(&ws)), marked);
+
+    rename(&ws, "app/ledger.py", "app/books.py");
+    rename(&ws, "app/refunds.py", "app/returns.py");
+    let moved = json!([
+        ["app/books.py", [6, 6], null],
+        ["app/returns.py", [3, 3], null],
+    ]);
+    assert_eq!(json!(reported(&ws)), moved, "before the landing");
+    landed_again(&ws, "A refund is counted.");
+    assert_eq!(json!(reported(&ws)), moved, "and after it");
+    landed_again(&ws, "A refund is dated.");
+    assert_eq!(json!(reported(&ws)), moved);
+
+    write(&ws.join("app/books.py"), LEDGER);
+    write(&ws.join("app/returns.py"), CODE);
+    assert_eq!(reported(&ws), Vec::<Value>::new(), "the text is back");
+    landed_again(&ws, "A refund is signed.");
+    assert_eq!(reported(&ws), Vec::<Value>::new());
+    healthy(&ws);
+}
+
+#[test]
+fn removed_lines_go_with_a_moved_file() {
+    let (_scratch, ws) = repository_holding("moved-removed", &[("app/ledger.py", LEDGER)]);
+    write(
+        &ws.join("app/ledger.py"),
+        &LEDGER.replace("    order.open = False\n", ""),
+    );
+    landed_again(&ws, "A refund is written down.");
+    assert_eq!(json!(reported(&ws)), json!([["app/ledger.py", [5, 5], 1]]));
+    rename(&ws, "app/ledger.py", "app/books.py");
+    let moved = json!([["app/books.py", [5, 5], 1]]);
+    assert_eq!(json!(reported(&ws)), moved);
+    landed_again(&ws, "A refund is counted.");
+    assert_eq!(json!(reported(&ws)), moved);
+    write(&ws.join("app/books.py"), LEDGER);
+    assert_eq!(reported(&ws), Vec::<Value>::new());
     healthy(&ws);
 }
