@@ -116,9 +116,9 @@ Redaction is idempotent: redacting the clean text again changes nothing and repo
 What a preview shows of a text, without reading all of a long one. `PREVIEW_WINDOW` is 8,192 bytes. `redact_head(text, config)` returns a `Head`, a `text` and a flag `whole`. A text of at most `PREVIEW_WINDOW` bytes is redacted whole, as `redact` does, and `whole` is true. Of a longer one only the window, its first `PREVIEW_WINDOW` bytes up to a character boundary, is read, `whole` is false, and the answered text is a start of what `redact` gives for the whole text: every character shown is one that redaction of the whole text shows at that place. The redaction of the window is cut at the earliest of these places, and where that cannot be told, less is shown:
 
 - 1,024 bytes before the end of the window, or four times the bytes of the longest deny word, home or user name when that is more.
-- The later of the last line break of the window and the eighth run of white space counted from its end, both outside what the window's redaction removes. No rule but the private key block matches across a line break, a config word that holds one is shorter than the margin above, and no match that the next two points leave reaches over eight words. With neither, nothing is shown.
-- A private key header with no end line in the window, or `-----BEGIN ` followed to the end of the window by nothing but upper-case letters, digits, spaces and hyphens. The cut is the header when white space or a line break stands before it, so the key is hidden from its start, and else the start of its line, because a rule may then cover what stands before it. When the cut is a header the rules found, `[redacted:private-key]` follows, as the whole redaction shows there.
-- When the cut falls on the last line of the window, a quote that opens a value after `:` or `=` and is not closed in the window: the cut is just after that quote.
+- The later of the last line break of the window and the eighth run of white space counted from its end. A line break or a run of white space counts only outside what the window's redaction removes, and only when it stands further from the end of the window than any deny word, home or user name reaches. Nearer the end it may belong to a word that runs past the window, which the whole redaction removes, so that the text before and after it is then one line. A word reaches three times its bytes, the most that one byte takes in a text when case is ignored. A word that holds white space reaches 64 bytes more, for a find that starts right against it and so makes it a whole token, as a Telegram bot token of at most 46 bytes does. No rule but the private key block matches across a line break, and no match that the next two points leave reaches over eight words. With neither, nothing is shown.
+- A private key header with no end line in the window, or `-----BEGIN ` followed to the end of the window by nothing but upper-case letters, digits, spaces and hyphens. The cut is the header when white space or a line break stands before it, so the key is hidden from its start, and else the start of its line, because a rule may then cover what stands before it. That line starts after the last line break before the header that counts, so never inside an earlier key block. When the cut is a header the rules found, `[redacted:private-key]` follows, as the whole redaction shows there.
+- When the cut falls on the last line of the window, which starts after the last line break that counts and, with an open key, stands before its header: a quote that opens a value after `:` or `=` and is not surely closed in the window: the cut is just after the first such quote. A quote is closed by the next mark of its kind that stands where a line break would count, outside what the window's redaction removes, further from the end than the words reach and before the header of an open key, and only when no quote between the two is itself left open: the value of that one may run past the window and hold the mark, which then closes nothing.
 - A find of the window that the cut would split: the cut is its start.
 
 ## wire
@@ -194,6 +194,12 @@ expect: { classes: [secret], text: "[redacted:secret]" }
 name: a preview of a long text is a start of the redaction of the whole text
 given: { texts: "longer than the window, with a made-up key of every rule at, before and across each edge of it" }
 expect: { preview: a prefix of the whole redaction, parts_of_a_key_of_8_characters: none }
+:::
+
+::: test
+name: "a preview trusts no line break, white space or closing quote inside what the whole redaction hides"
+given: { texts: "longer than the window, where a second private key, a denied word that runs past its end or a quoted value left open holds the last line break, the last white space or the only closing quote" }
+expect: { preview: a prefix of the whole redaction, lines_before_the_hidden_text: shown }
 :::
 
 ::: test

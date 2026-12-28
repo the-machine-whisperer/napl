@@ -652,3 +652,139 @@ fn a_preview_reads_no_further_than_the_window() {
     assert!(shown.text.len() >= CUT_EDGE - 4, "{}", shown.text.len());
     assert!(redact_head("short", &config).whole);
 }
+
+const PLAIN_LINE: &str = "The store reads.\n";
+const LOW_ENTROPY: &str = "correct.horse.battery.staple.";
+const MIXED: &str = "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF";
+
+fn lines(bytes: usize) -> String {
+    PLAIN_LINE.repeat(bytes / PLAIN_LINE.len())
+}
+
+fn cycled(piece: &str, bytes: usize) -> String {
+    piece.chars().cycle().take(bytes).collect()
+}
+
+fn short_block(bytes: usize) -> String {
+    let body = vec![cycled(MIXED, 64); bytes / 64].join("\n");
+    format!("-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----")
+}
+
+fn reaching(lead: String, piece: &str, until: usize) -> String {
+    let filler = cycled(piece, until - lead.len());
+    lead + &filler
+}
+
+struct Sunk {
+    what: &'static str,
+    deny: String,
+    before: String,
+    text: String,
+    secret: String,
+}
+
+fn sunk_url(what: &'static str, deny: String, until: usize, tail: &str) -> Sunk {
+    let before = lines(6900);
+    let url = reaching(format!("{before}postgres://app:"), LOW_ENTROPY, until);
+    let secret = url[before.len()..].replace("postgres://app:", "");
+    Sunk {
+        what,
+        deny,
+        before,
+        text: format!("{url}{tail} and more\n{}", lines(500)),
+        secret,
+    }
+}
+
+fn sunk() -> Vec<Sunk> {
+    let named = "username=\"mallory,";
+    let blocks = format!("{},{}", short_block(1700), short_block(3200));
+    let token = reaching(
+        format!("{}{named}glpat-", lines(6900)),
+        MIXED,
+        PREVIEW_WINDOW - 8,
+    );
+    let kelvin = format!("@\n{}", "\u{212a}".repeat(100));
+    let phrase = " one two three four five six seven eight nine ten eleven";
+    let glued = format!("@\nnest12345678:AA{}", cycled(MIXED, 33));
+    let words = "correct horse battery ".repeat(200);
+    let key = cycled(MIXED, 40);
+    vec![
+        Sunk {
+            what: "a closing quote inside a find of the window",
+            deny: String::new(),
+            before: lines(5000),
+            text: format!(
+                "{}{named}aws_secret_access_key : \"{key} {words}\"\nend\n",
+                lines(5000)
+            ),
+            secret: "\"mallory,".to_string(),
+        },
+        Sunk {
+            what: "a closing quote inside a value left open at the window's end",
+            deny: String::new(),
+            before: lines(5000),
+            text: format!("{}{named}password='horse \" {words}'\"\nend\n", lines(5000)),
+            secret: "\"mallory,".to_string(),
+        },
+        Sunk {
+            what: "a second key block that ends beyond the window",
+            deny: String::new(),
+            before: lines(5000),
+            text: format!("{}{named}{blocks}\"\nend\n", lines(5000)),
+            secret: "\"mallory,".to_string(),
+        },
+        Sunk {
+            what: "a denied phrase over a line break at the window's end",
+            deny: "falcon\nnest".to_string(),
+            before: lines(6900),
+            text: format!("{token},falcon\nnest\"\n{}", lines(500)),
+            secret: "\"mallory,".to_string(),
+        },
+        sunk_url(
+            "a denied word that starts with the line break",
+            "\nnest".to_string(),
+            PREVIEW_WINDOW - 3,
+            "@\nnest",
+        ),
+        sunk_url(
+            "a denied word that takes three times its bytes in the text",
+            format!("\n{}", "k".repeat(100)),
+            PREVIEW_WINDOW - 200,
+            &kelvin,
+        ),
+        sunk_url(
+            "a denied phrase of many gaps over the window's end",
+            phrase.to_string(),
+            PREVIEW_WINDOW - 50,
+            &format!("@{phrase}"),
+        ),
+        sunk_url(
+            "a denied word made whole by a token beyond the window",
+            "\nnest".to_string(),
+            PREVIEW_WINDOW - 36,
+            &glued,
+        ),
+    ]
+}
+
+#[test]
+fn a_preview_trusts_no_line_break_gap_or_quote_inside_what_the_whole_redaction_hides() {
+    let mut held = Held::default();
+    for case in sunk() {
+        let config = RedactConfig {
+            deny: Some(case.deny)
+                .filter(|word| !word.is_empty())
+                .into_iter()
+                .collect(),
+            home: Some("/srv/alice".to_string()),
+            user: Some("alice".to_string()),
+            ..RedactConfig::default()
+        };
+        let shown = held.hold(case.what, &case.text, &config);
+        held.hides(case.what, &shown, &case.secret);
+        let kept = case.before.trim_end();
+        assert!(shown.preview.starts_with(kept), "{}", case.what);
+    }
+    held.done();
+}
