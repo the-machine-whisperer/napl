@@ -1,0 +1,45 @@
+---
+title: The weekly export
+description: napl stats counts one week of napl activity on your machine. Every field it writes is listed here.
+---
+
+```bash
+napl stats
+```
+
+prints the counts for the current ISO week, Monday to Monday in UTC. To write one week to a
+file you can read in full:
+
+```bash
+napl stats --export 2026-W53
+```
+
+This writes `napl-stats-2026-W53.json` in the current directory, readable by your user only,
+replacing an earlier export of that week, and answers with its path. Nothing is sent
+anywhere. A week that does not exist is refused as `usage`.
+
+The file holds counts, plus four labels: `v`, `project`, `week` and `napl`. It holds no
+principal, session id, event id, module name, path or text, and nothing is broken down by
+person. `project` is the project name in `.napl/remote.json`, or `unlinked`, so read it
+before you hand the file over. Every count map lists all its keys, zeros included.
+
+## Fields
+
+| Field                             | Contents                                                                                           |
+| --------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `v`                               | `1`, the version of this layout.                                                                   |
+| `project`                         | The linked project name, or `unlinked`.                                                            |
+| `week`                            | The ISO week, such as `2026-W53`.                                                                  |
+| `napl`                            | The version of the `napl` that counted.                                                            |
+| `proposals.byOutcome`             | Proposal attempts of the week: `invalid`, `proposed`, `landed`, `conflict`.                        |
+| `proposals.byAttempt`             | Which attempt first passed validation: `1`, `2`, `3+`, or `never`.                                 |
+| `dispositions.byHarness`          | For each of `claude-code`, `codex`, `cursor`, `copilot`, `generic`: the prompts you wrote, as `captured`, and how many of them are `amended`, `no-spec-change`, `transient`, `deferred`, `abandoned` or `other`. |
+| `captureGaps.byType`              | Gaps by reason: `torn-tail`, `corrupt-record`, `empty-segment`, `hook-incomplete`, `unreadable-segment`, `no-hook-events`, `version-skew`, `payload-too-large`, `malformed-payload`, `hook-response-failed`, `unattributed-change`, `snapshot-too-large`, `snapshot-failed`, `gate-bypassed`, `draft-expired`, `prompt-expired`, `checkout-gone`, `other`. See [capture gaps](/docs/troubleshooting#capture-gaps). |
+| `decisions.byOutcome`             | `approved`, `rejected`, `edited`, `update-spec`, `update-code`, `accept-divergence`, `resolved`, `answered`, `other`. |
+| `decisions.durationMsHistogram`   | A list of `{leMs, count}`: decisions that took at most `leMs` milliseconds, for 1000, 2000, 5000, 10000, 15000, 20000, 30000, 45000, 60000, 120000 and 300000, then `leMs: null` for all. |
+| `mcpSessions.byRevision`          | MCP sessions by protocol revision: `2026-07-28`, `2025-11-25`, `other`.                             |
+| `sessions`                        | Sessions whose prompts of the week all have a disposition.                                         |
+| `activePrincipals`                | How many distinct people made decisions, plus you if you prompted. Below 2 it is `"lt2"`.          |
+
+Prompts, proposal attempts, gaps and MCP sessions are those of this machine. Stored decisions
+reach across the team, because they are committed with the repository.

@@ -87,6 +87,8 @@ napl init --git-hooks
 - a prompt event has no disposition (with `commitGate` at `undispositioned`),
 - a staged `.napl` file holds text napl never recorded
   ([`spec-unexplained`](#spec-unexplained), whatever `commitGate` says),
+- a line it adds to a prompt holds a secret, private key or denied word
+  ([data flow](/docs/data-flow#what-goes-into-git)),
 - or the commit references store objects that are not staged.
 
 `git commit --no-verify` still works, and napl records a
@@ -151,6 +153,9 @@ hosted service:
 | `update-branch`     | Repairs open pull requests whose spec head conflicts after the base branch moved.                          |
 | `land`              | Verifies the merged store on the base branch.                                                              |
 
+The drift summary says whether a judge ran; `action/README.md` has an optional step for your
+own agent.
+
 There is no napl release to download, so build it in the job and leave the action's
 `napl-version` and `napl-sha256` inputs empty. Pin both to one commit you have read:
 
@@ -214,6 +219,10 @@ A hand-edited requirement shows up like this:
   it ([`spec-unexplained`](#spec-unexplained));
 - a new hand-written `.napl` file (`spec-new`), until it is approved;
 - a changed policy file without its decision, or a store that fails `napl fsck`.
+
+Text merged before you required the check: a person runs `napl adopt` in their own terminal,
+accepts the listed texts once and commits `.napl`. See
+[turning checks on late](/docs/admin-install#turning-checks-on-late).
 
 It only warns on:
 

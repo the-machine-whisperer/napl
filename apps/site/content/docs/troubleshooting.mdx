@@ -37,7 +37,7 @@ napl doctor --bundle napl-report.json
 
 A gap is napl saying it missed something, or that a gate was passed. `napl status` lists them
 under `captureGaps`, `napl doctor` counts them. Nothing clears one by hand; it ages out with
-the 90 day retention of the event log.
+the retention of the event log, set by `localRetentionDays`, 90 days by default.
 
 ### Hooks missing or untrusted
 
@@ -107,20 +107,23 @@ directory.
 napl could not save or read what it compares the working tree against, so files changed in that
 turn by anything but an edit tool may not be listed. The prompt is recorded. Make sure the
 workspace and napl's data directory are readable and writable and the disk is not full, see
-[What stays on your machine](/docs/data-flow#what-stays-on-your-machine). The next prompt
-compares again.
+[What stays on your machine](/docs/data-flow#what-stays-on-your-machine). On Windows the data
+directory is `%LOCALAPPDATA%\napl` when `XDG_DATA_HOME` is unset. The next prompt compares
+again.
 
 ### draft-expired
 
-A proposal nobody decided on was not touched for 90 days, and napl removed it. The gap names
+A proposal nobody decided on was not touched for `localRetentionDays`, 90 by default, and
+napl removed it. The gap names
 its id and module, never its text. If you still want the change, ask your agent to propose it
 again. The session digest announces removals 14 days ahead. Decide on a draft, or
 [share](/docs/approving#sharing-a-waiting-proposal) it, before then.
 
 ### prompt-expired
 
-A prompt that was never recorded, or was set aside as `deferred`, became 90 days old and was
-removed. The gap names its id, never its text. If the request still matters, ask for it
+A prompt that was never recorded, or was set aside as `deferred`, outlived the retention and
+was removed. That is `localRetentionDays`, 90 by default, and waiting prompts are kept at
+least 90 days. The gap names its id, never its text. If the request still matters, ask for it
 again. To avoid this, record open prompts: see
 [undispositioned prompts](#the-stop-reminder-and-undispositioned-prompts).
 

@@ -1,0 +1,121 @@
+---
+title: A change, from request to landing
+description: One requirement of a generated module, from the prompt to your agent, through your approval, to the code.
+---
+
+With a `generated` module the `.napl` file is the source, and your agent writes the code from
+it. This page follows one change all the way. The [Quickstart](/docs/quickstart) covers the
+first landing in more words, [setting up your agent](/docs/agents) covers what `init` writes,
+and [approving](/docs/approving) covers the review.
+
+## Land the first version
+
+In a new project directory, under git:
+
+```bash
+git init
+napl init
+napl init --agent claude-code
+mkdir -p src
+```
+
+The prompt:
+
+```napl title="pricing.napl"
+---
+module: pricing
+deps: []
+roots: [pricing]
+targets: [rust]
+---
+# Discounts
+
+Expose a public function discount that takes an amount and a percent and returns the amount less that percentage, both as integers.
+```
+
+The code:
+
+```rust title="src/pricing.rs"
+pub fn discount(amount: u64, percent: u64) -> u64 {
+    amount - amount * percent / 100
+}
+```
+
+Land both and commit:
+
+```bash
+napl check pricing.napl
+napl add --module pricing
+napl commit
+git add -A
+git commit -m "pricing"
+```
+
+## Ask for a change
+
+Say to your agent: "A discount must never be more than 50 percent." The agent does not edit
+the requirement. It drafts a proposal with one call of the `napl_propose` tool, shaped like
+this:
+
+```json
+{
+  "promptEventIds": ["<the id in the note on your prompt>"],
+  "disposition": "amended",
+  "module": "pricing",
+  "ops": [{"op": "add-sentence", "section": "discounts", "text": "A percent above 50 counts as 50."}],
+  "rationale": "A discount is never more than 50 percent."
+}
+```
+
+napl answers with `"outcome": "proposed"` and a proposal id, and `pricing.napl` is unchanged.
+Look at what waits:
+
+```bash
+napl proposal list
+napl proposal show p-f9f88d4360e04e8c
+```
+
+Use the id from your own list. `list` shows the proposal as `proposed`, and `show` names the
+sentence it would add:
+
+```json
+"sentences": {"added": ["A percent above 50 counts as 50."], "removed": []}
+```
+
+## Approve it
+
+In your own terminal, not in the agent's session:
+
+```bash
+napl review
+```
+
+It shows the sentence and asks. [Approving a proposal](/docs/approving) shows the screen and
+says why an agent cannot answer it.
+
+For a `generated` module, approval writes the sentence into `pricing.napl` and the proposal
+waits as `approved-unrealized` for the code.
+
+## Write the code and land it
+
+Have the agent write the code for the new sentence:
+
+```rust title="src/pricing.rs"
+pub fn discount(amount: u64, percent: u64) -> u64 {
+    amount - amount * percent.min(50) / 100
+}
+```
+
+```bash
+napl add --module pricing
+napl commit
+git add -A
+git commit -m "cap the discount"
+```
+
+The landing takes the prose and the code together, and the proposal is `landed`. If the
+prompt no longer says exactly what you approved, the commit is refused as `proposal-mismatch`.
+
+On a team, the pull request check has to see the approval. Read
+[sharing a waiting proposal](/docs/approving#sharing-a-waiting-proposal) and
+[the CI checks](/docs/teams#ci-checks).
