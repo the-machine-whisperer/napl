@@ -6,18 +6,19 @@ use serde_json::{json, Map, Value};
 
 use super::links::{self, PromptEvent};
 use super::reader::{self, Bound};
-use super::{layout, shell};
+use super::{layout, powershell, shell};
 use crate::review::{load_policy_file, undispositioned_refusal, POLICY_FILE};
 use crate::workspace::find_workspace_root;
 
 const SHELL_TOOLS: [&str; 6] = [
     "bash",
     "shell",
-    "powershell",
+    POWERSHELL,
     "local_shell",
     "shell_command",
     "exec_command",
 ];
+const POWERSHELL: &str = "powershell";
 const NAMES_ITS_SHELL: [&str; 2] = ["claude-code", "codex"];
 const UNNEEDED_LINES: [&str; 3] = [
     r#""kind":"started""#,
@@ -28,6 +29,8 @@ const UNNEEDED_LINES: [&str; 3] = [
 const NEWEST_SEGMENTS: usize = 4096;
 const READ_NANOS: u128 = 30_000_000;
 const ALWAYS_READ_BYTES: usize = 64 * 1024;
+
+type Read = fn(&str, &Path, Option<&Path>) -> Vec<PathBuf>;
 
 pub struct Call<'a> {
     pub harness: &'a str,
@@ -64,11 +67,15 @@ fn input_of(payload: &Map<String, Value>) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-fn shell_call(payload: &Map<String, Value>) -> Option<(String, Option<String>)> {
+fn shell_call(payload: &Map<String, Value>) -> Option<(String, Option<String>, Read)> {
     let name = ["tool_name", "toolName"]
         .iter()
-        .find_map(|key| payload.get(*key).and_then(Value::as_str));
-    if name.is_some_and(|name| !SHELL_TOOLS.contains(&name.to_ascii_lowercase().as_str())) {
+        .find_map(|key| payload.get(*key).and_then(Value::as_str))
+        .map(str::to_ascii_lowercase);
+    if name
+        .as_deref()
+        .is_some_and(|name| !SHELL_TOOLS.contains(&name))
+    {
         return None;
     }
     let input = input_of(payload);
@@ -81,7 +88,12 @@ fn shell_call(payload: &Map<String, Value>) -> Option<(String, Option<String>)> 
         .find_map(|key| input.get(*key).and_then(Value::as_str))
         .filter(|dir| !dir.is_empty())
         .map(str::to_string);
-    Some((script_of(command)?, dir))
+    let read: Read = if name.as_deref() == Some(POWERSHELL) && command.is_string() {
+        powershell::gated_directories
+    } else {
+        shell::gated_directories
+    };
+    Some((script_of(command)?, dir, read))
 }
 
 fn gate_policy(root: &Path) -> io::Result<Option<Value>> {
@@ -115,14 +127,14 @@ fn due_prompts(root: &Path, call: &Call, bound: &Bound) -> io::Result<Vec<Prompt
 }
 
 pub fn refusal(call: &Call) -> io::Result<Option<String>> {
-    let Some((script, dir)) = shell_call(call.payload) else {
+    let Some((script, dir, read)) = shell_call(call.payload) else {
         return Ok(None);
     };
     let start = dir.map_or_else(
         || PathBuf::from(call.cwd),
         |dir| Path::new(call.cwd).join(dir),
     );
-    let roots: BTreeSet<PathBuf> = shell::gated_directories(&script, &start, call.home)
+    let roots: BTreeSet<PathBuf> = read(&script, &start, call.home)
         .iter()
         .filter_map(|dir| std::fs::canonicalize(dir).ok())
         .filter_map(|dir| find_workspace_root(&dir))
