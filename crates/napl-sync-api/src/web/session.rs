@@ -1,6 +1,6 @@
 use crate::auth::{member_of, mint_token, project_name_ok, token_hash, Session};
-use crate::db::{db_err, set, Db};
-use crate::device::hold_principal;
+use crate::db::{db_err, Db};
+use crate::device::{chain_live, hold_principal};
 use crate::wire::{project_absent, slow_down, SyncError};
 use axum::http::{HeaderMap, Uri};
 use std::ops::DerefMut;
@@ -23,17 +23,6 @@ pub struct Redeemed {
     pub project: Option<String>,
 }
 
-async fn chain_live(tx: &Transaction<'_>, chain: &str) -> Result<bool, SyncError> {
-    let found = tx
-        .query_opt(
-            "select 1 from refresh_tokens where chain = $1 and not used and expires_at > now() limit 1",
-            &[&chain],
-        )
-        .await
-        .map_err(db_err)?;
-    Ok(found.is_some())
-}
-
 pub async fn mint(db: &Db, session: &Session, project: Option<&str>) -> Result<String, SyncError> {
     let token = mint_token()?;
     let mut conn = db.conn().await?;
@@ -48,15 +37,15 @@ pub async fn mint(db: &Db, session: &Session, project: Option<&str>) -> Result<S
         if !project_name_ok(project) {
             return Err(project_absent());
         }
-        set(&tx, "app.principal", &session.principal).await?;
-        member_of(&tx, &session.principal, project)
+        member_of(&tx, session, project)
             .await?
             .ok_or_else(project_absent)?;
     }
     let live: i64 = tx
         .query_one(
-            "select count(*) from web_links where principal = $1 and expires_at > now()",
-            &[&session.principal],
+            "select count(*) from web_links where principal = $1 \
+             and limited_to is not distinct from $2 and expires_at > now()",
+            &[&session.principal, &session.limited_to],
         )
         .await
         .map_err(db_err)?
@@ -65,13 +54,14 @@ pub async fn mint(db: &Db, session: &Session, project: Option<&str>) -> Result<S
         return Err(slow_down(429));
     }
     tx.execute(
-        "insert into web_links (hash, principal, chain, project, expires_at) \
-         values ($1, $2, $3, $4, now() + make_interval(secs => $5::float8))",
+        "insert into web_links (hash, principal, chain, project, limited_to, expires_at) \
+         values ($1, $2, $3, $4, $5, now() + make_interval(secs => $6::float8))",
         &[
             &token_hash(&token),
             &session.principal,
             &session.chain,
             &project,
+            &session.limited_to,
             &(LINK_SECONDS as f64),
         ],
     )
@@ -114,7 +104,7 @@ async fn redeem_in(tx: &Transaction<'_>, hash: &str) -> Result<Option<Redeemed>,
     let known = hold_principal(tx, &principal).await?;
     let row = tx
         .query_opt(
-            "delete from web_links where hash = $1 and expires_at > now() returning chain, project",
+            "delete from web_links where hash = $1 and expires_at > now() returning chain, project, limited_to",
             &[&hash],
         )
         .await
@@ -123,17 +113,19 @@ async fn redeem_in(tx: &Transaction<'_>, hash: &str) -> Result<Option<Redeemed>,
         return Ok(None);
     };
     let chain: String = row.get(0);
+    let limited_to: Option<String> = row.get(2);
     if !known || !chain_live(tx, &chain).await? {
         return Ok(None);
     }
     let token = mint_token()?;
     tx.execute(
-        "insert into web_sessions (hash, principal, chain, expires_at) \
-         values ($1, $2, $3, now() + make_interval(secs => $4::float8))",
+        "insert into web_sessions (hash, principal, chain, limited_to, expires_at) \
+         values ($1, $2, $3, $4, now() + make_interval(secs => $5::float8))",
         &[
             &token_hash(&token),
             &principal,
             &chain,
+            &limited_to,
             &(SESSION_SECONDS as f64),
         ],
     )
@@ -158,7 +150,7 @@ pub async fn current(db: &Db, token: &str) -> Result<Option<Session>, SyncError>
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
     let row = tx
         .query_opt(
-            "select principal, chain from web_sessions where hash = $1 and expires_at > now()",
+            "select principal, chain, limited_to from web_sessions where hash = $1 and expires_at > now()",
             &[&token_hash(token)],
         )
         .await
@@ -169,6 +161,7 @@ pub async fn current(db: &Db, token: &str) -> Result<Option<Session>, SyncError>
     let session = Session {
         principal: row.get(0),
         chain: row.get(1),
+        limited_to: row.get(2),
     };
     let live = chain_live(&tx, &session.chain).await?;
     tx.commit().await.map_err(db_err)?;

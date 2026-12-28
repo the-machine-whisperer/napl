@@ -198,7 +198,7 @@ fn tenancy_paths() -> Value {
                     operation("invite", answers(&[("200", "a single-use sign-in and membership link, shown once", Some(json_body("Invitation")))], &["400", "401", "403", "404", "429", "503"])),
                     "requestBody", request("InvitationRequest"),
                 ),
-                "description", json!("The caller is a signed-in owner; a project grant is `forbidden`. A principal holds one open link per project: inviting again ends the earlier one. A principal who is a member already keeps their role."),
+                "description", json!("The caller is a signed-in owner; a project grant is `forbidden`. A principal holds one open link per project: inviting again ends the earlier one. A principal who is a member already keeps their role. The link alone signs in only a name with no place in the caller's org, and a sign-in made through it reaches the projects of that org only."),
             ),
         },
         "/v1/p/{project}/members": {
@@ -369,7 +369,7 @@ pub fn document() -> Value {
         "info": {
             "title": "napl sync",
             "version": "2.0.0",
-            "description": "The hosted sync service: the wire protocol I-09 v2, the read query I-14 and the sign-in seam C20-v1. A ref name holds slashes and is sent as it is, not percent-encoded. The operator of the server can freeze a project, after which every route that writes its data answers 503 with outcome frozen, or suspend it, after which every project route answers 403 with outcome suspended; reads and sign-in go on while frozen, and token revocation in either state. An object upload past the project's storage quota answers 413 with outcome quota-exceeded. A web session lasts eight hours.",
+            "description": "The hosted sync service: the wire protocol I-09 v2, the read query I-14 and the sign-in seam C20-v1. A ref name holds slashes and is sent as it is, not percent-encoded. The operator of the server can freeze a project, after which every route that writes its data answers 503 with outcome frozen, or suspend it, after which every project route answers 403 with outcome suspended; reads, sign-in and removing a member go on while frozen, and token revocation in either state. An object upload past the project's storage quota answers 413 with outcome quota-exceeded. A web session lasts eight hours.",
             "license": {"name": ""},
         },
         "security": [{"bearer": []}],

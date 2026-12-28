@@ -28,7 +28,7 @@ const POLICY: &str =
     "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 const HEADERS: [(&str, &str); 7] = [
     ("content-security-policy", POLICY),
-    ("referrer-policy", "no-referrer"),
+    ("referrer-policy", "strict-origin"),
     ("x-content-type-options", "nosniff"),
     ("x-frame-options", "DENY"),
     ("cross-origin-opener-policy", "same-origin"),
@@ -207,11 +207,20 @@ fn cross_site() -> Served {
     served
 }
 
+/// As a browser writes it: lower case, and without the port the scheme implies.
 fn origin_of(url: &str) -> Option<String> {
     let uri: Uri = url.parse().ok()?;
-    Some(format!("{}://{}", uri.scheme_str()?, uri.authority()?))
+    let scheme = uri.scheme_str()?.to_ascii_lowercase();
+    let authority = uri.authority()?.as_str().to_ascii_lowercase();
+    let implied = if scheme == "https" { ":443" } else { ":80" };
+    let host = authority.strip_suffix(implied).unwrap_or(&authority);
+    Some(format!("{scheme}://{host}"))
 }
 
+/// Whether one of the site's own pages made the request. A browser that sends no
+/// `Sec-Fetch-Site` is judged by its `Origin`. The pages are served with a
+/// referrer policy that gives their own forms a real one, so `null` is never
+/// theirs.
 fn same_origin(parts: &Parts, public_url: &str) -> bool {
     let header = |name: &str| {
         parts
@@ -222,7 +231,7 @@ fn same_origin(parts: &Parts, public_url: &str) -> bool {
     match header("sec-fetch-site") {
         Some(site) => matches!(site, "same-origin" | "none"),
         None => match header("origin") {
-            None | Some("null") => true,
+            None => true,
             Some(origin) => origin_of(public_url).is_some_and(|expected| expected == origin),
         },
     }
@@ -442,12 +451,12 @@ async fn predicted(reader: &Reader<'_>, refs: &Refs) -> Result<String, SyncError
 
 async fn project_body(
     app: &App,
-    principal: &str,
+    session: &Session,
     project: &str,
     tab: &str,
     params: &[(String, String)],
 ) -> Result<String, SyncError> {
-    let who = member_caller(&app.db, principal, project).await?;
+    let who = member_caller(&app.db, session, project).await?;
     hold::gate(&app.db, &who.org, project, Access::Read).await?;
     let reader = Reader { app, who, project };
     let refs = reader.refs().await?;
@@ -488,7 +497,7 @@ async fn member_page(
         .map_or("Overview", |(_, title)| title);
     let params = parameters(&parts.uri);
     Ok(
-        match project_body(app, principal, project, tab, &params).await {
+        match project_body(app, &session, project, tab, &params).await {
             Ok(body) => {
                 let chrome = Chrome {
                     title: if tab == "spec" {
@@ -601,4 +610,22 @@ pub async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> S
     page.route = route;
     page.project = project;
     page
+}
+
+#[cfg(test)]
+mod tests {
+    use super::origin_of;
+
+    #[test]
+    fn an_origin_reads_as_a_browser_writes_it() {
+        for (url, origin) in [
+            ("https://Sync.Example.org:443/", "https://sync.example.org"),
+            ("http://127.0.0.1:8787", "http://127.0.0.1:8787"),
+            ("http://host:80", "http://host"),
+            ("https://host:80", "https://host:80"),
+        ] {
+            assert_eq!(origin_of(url).as_deref(), Some(origin), "{url}");
+        }
+        assert_eq!(origin_of("null"), None);
+    }
 }

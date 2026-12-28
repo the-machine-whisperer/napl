@@ -156,7 +156,7 @@ fn a_sign_in_link_is_single_use_expires_and_opens_only_the_members_projects() {
     assert!(confirm
         .header("content-security-policy")
         .starts_with("default-src 'none'"));
-    assert_eq!(confirm.header("referrer-policy"), "no-referrer");
+    assert_eq!(confirm.header("referrer-policy"), "strict-origin");
     assert_eq!(confirm.header("cache-control"), "no-store");
     let token = Browser::token_of(&url).to_string();
     browser
