@@ -37,7 +37,7 @@ Send the owner the link `provision` printed. They run `napl-sync login --server 
 
 A link works once, for seven days, and holds no password: whoever opens it first gets in, so send it where only that person reads. A project holds one open link per person, and `DELETE /v1/p/{project}/members/{principal}` withdraws it.
 
-A name is one principal across every project of the server, and the service does not verify who holds it. A link alone therefore signs a name in only when nobody is signed in under it and it belongs to no project that the inviter does not own. Otherwise the person first signs their browser in with `napl-sync web` and then opens the link. A person with a web session can also approve a new terminal's code for themselves at `<PUBLIC_URL>/app/approve`.
+A name is one principal across every project of the server, and the service does not verify who holds it. An owner's link therefore signs in new people only, and that sign-in opens only the projects of the owner's org. Someone who is or was a member in that org first signs their browser in with `napl-sync web` and then opens the link. If they have no sign-in left, run `approve` with the code their terminal shows: that sign-in, like one from the link `provision` prints, opens every project they belong to. `provision --owner` ends the sign-ins that owners' links in the same org gave that name before. A person with a web session can also approve a new terminal's code for themselves at `<PUBLIC_URL>/app/approve`.
 
 ## Stop it
 
@@ -48,7 +48,7 @@ docker compose -f deploy/compose.yaml run --rm operator suspend --project app
 docker compose -f deploy/compose.yaml run --rm operator resume --project app
 ```
 
-A switch holds on the next request of every running server, with no restart. A frozen project (`--project` or `--all`) takes no writes: clients get 503 `frozen`, and reading, signing in and out and revoking tokens go on. `freeze --all` also freezes projects provisioned afterwards, until `thaw --all`. A suspended project answers 403 `suspended` to everything, reads and pages included. The server's own merge previews write nothing to a frozen or suspended project either: a waiting preview runs after the thaw or resume. One still waiting when the server restarts is dropped, and the project's next push previews it again. `erase` and `gc` work in either state. Each change of a project is one audit row.
+A switch holds on the next request of every running server, with no restart. A frozen project (`--project` or `--all`) takes no writes: clients get 503 `frozen`, and reading, signing in and out, revoking tokens and removing members go on. `freeze --all` also freezes projects provisioned afterwards, until `thaw --all`. A suspended project answers 403 `suspended` to everything, reads and pages included. The server's own merge previews write nothing to a frozen or suspended project either: a waiting preview runs after the thaw or resume. One still waiting when the server restarts is dropped, and the project's next push previews it again. `erase` and `gc` work in either state. Each change of a project is one audit row.
 
 ## Storage quota
 
