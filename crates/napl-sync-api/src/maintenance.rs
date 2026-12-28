@@ -8,7 +8,7 @@ use std::future::Future;
 use std::time::{Duration, Instant};
 use tokio_postgres::error::SqlState;
 use tokio_postgres::types::ToSql;
-use tokio_postgres::{Error, Transaction};
+use tokio_postgres::{Client, Error, Transaction};
 
 pub const DEFAULT_GRACE_DAYS: i32 = 30;
 const DEFAULT_RETENTION_DAYS: i32 = 90;
@@ -18,6 +18,10 @@ const PROJECT_ROW: &str = "select 1 from projects where id = $1 for update";
 const TRIES: usize = 10;
 const PAUSE: Duration = Duration::from_millis(200);
 const SWEEP_ROWS: i64 = 5000;
+const UNSTANDING: &str = "(t.expires_at <= now() or (t.standing is not null \
+     and not exists (select 1 from standings s where s.id = t.standing)))";
+const UNCHAINED: &str =
+    "(t.expires_at <= now() or not exists (select 1 from chains c where c.chain = t.chain))";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Erased {
@@ -33,8 +37,9 @@ pub struct Collected {
     pub orphaned: u64,
 }
 
-/// What ends one try of an operator's command: something it needs was held too
-/// long, named in words for the operator, or a failure.
+/// What ends one try of an operator's command: something that will be over, such
+/// as a lock somebody held too long, told in words for the operator, or a
+/// failure.
 enum Stop {
     Held(String),
     Failed(SyncError),
@@ -69,7 +74,9 @@ impl<'a> Try<'a> {
         let left = self.until.saturating_duration_since(Instant::now());
         self.wait_at_most(left.as_millis().max(1)).await?;
         waiting.await.map_err(|error| match error.code() {
-            Some(&SqlState::LOCK_NOT_AVAILABLE) => Stop::Held(what.to_string()),
+            Some(&SqlState::LOCK_NOT_AVAILABLE) => {
+                Stop::Held(format!("{what} was held by something else"))
+            }
             _ => Stop::Failed(db_err(error)),
         })
     }
@@ -94,7 +101,7 @@ impl<'a> Try<'a> {
 
 fn gave_up(command: &str, held: &str) -> SyncError {
     unavailable(format!(
-        "{command} gave up after {TRIES} tries and changed nothing: {held} was held by something else"
+        "{command} gave up after {TRIES} tries and changed nothing: {held}"
     ))
 }
 
@@ -147,7 +154,7 @@ async fn provision_in(
         return Err(usage(format!("project {project} belongs to another org")));
     }
     if let Some(owner) = owner {
-        crate::device::end_sign_ins(tx, owner, Some(org)).await?;
+        crate::device::end_sign_ins(tx, owner, org).await?;
         tx.execute(
             "insert into members (org, project, principal, role) values ($1, $2, $3, $4) \
              on conflict (project, principal) do update set role = excluded.role",
@@ -174,15 +181,19 @@ async fn provision_in(
             .map_err(db_err)?;
         }
     }
+    let root = format!("{OPERATOR}:{project}");
+    let standing = crate::tenancy::stand_grants(tx, org, project, &root).await?;
     tx.execute(
-        "insert into grants (hash, org, project, role, created_by, root) values ($1, $2, $3, $4, $5, $6)",
+        "insert into grants (hash, org, project, role, created_by, root, standing) \
+         values ($1, $2, $3, $4, $5, $6, $7)",
         &[
             &token_hash(token),
             &org,
             &project,
             &Role::Owner.as_str(),
             &OPERATOR,
-            &format!("{OPERATOR}:{project}"),
+            &root,
+            &standing,
         ],
     )
     .await
@@ -213,6 +224,34 @@ pub async fn provision_inviting(
     Ok((token, invitation))
 }
 
+async fn provision_once(
+    client: &mut Client,
+    org: &str,
+    project: &str,
+    owner: Option<&str>,
+    token: &str,
+    invitation: Option<&str>,
+) -> Result<(), Stop> {
+    let tx = client.transaction().await.map_err(db_err)?;
+    locked_for_provision(&tx, org, project, owner).await?;
+    provision_in(&tx, org, project, owner, token, invitation).await?;
+    Ok(tx.commit().await.map_err(db_err)?)
+}
+
+/// Whether an earlier try was committed although its answer was lost.
+async fn provisioned_already(client: &Client, token: &str) -> Result<bool, SyncError> {
+    let made = client
+        .query_opt(
+            "select 1 from grants where hash = $1",
+            &[&token_hash(token)],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(made.is_some())
+}
+
+/// Tries until every lock was free and the time of a try was enough. When that
+/// time is over the database closes the connection, so the next try opens one.
 async fn provisioned(
     db: &Db,
     org: &str,
@@ -232,17 +271,31 @@ async fn provisioned(
     let mut client = db.admin().await.map_err(db_err)?;
     let mut last = String::new();
     for _ in 0..TRIES {
-        let tx = client.transaction().await.map_err(db_err)?;
-        match locked_for_provision(&tx, org, project, owner).await {
-            Ok(()) => {
-                provision_in(&tx, org, project, owner, &token, invitation).await?;
-                tx.commit().await.map_err(db_err)?;
+        if client.is_closed() {
+            match db.admin().await {
+                Ok(next) => client = next,
+                Err(error) => {
+                    last = format!("the database did not take a connection: {error}");
+                    continue;
+                }
+            }
+            if provisioned_already(&client, &token).await? {
                 return Ok(token);
             }
-            Err(Stop::Held(held)) => last = held,
-            Err(Stop::Failed(error)) => return Err(error),
         }
-        tx.rollback().await.map_err(db_err)?;
+        match provision_once(&mut client, org, project, owner, &token, invitation).await {
+            Ok(()) => return Ok(token),
+            Err(Stop::Held(held)) => last = held,
+            Err(Stop::Failed(error)) => {
+                if client.simple_query("").await.is_ok() {
+                    return Err(error);
+                }
+                last = format!(
+                    "the database closed the connection, as it does with a try that takes over {} milliseconds",
+                    HOLD_LIMIT.as_millis()
+                );
+            }
+        }
         tokio::time::sleep(PAUSE).await;
     }
     Err(gave_up("provision", &last))
@@ -285,7 +338,7 @@ async fn tombstone_rows(
     let replacement = format!("\"{tombstone}\"");
     let approver = format!("principal:{principal}\"");
     let alias = format!("principal:{alias}\"");
-    crate::tenancy::revoke_grants(tx, principal, None).await?;
+    crate::tenancy::forget_grants(tx, principal).await?;
     tx.execute(
         "delete from invitations where principal = $1 or invited_by = $1",
         &[&principal],
@@ -328,7 +381,7 @@ async fn tombstone_rows(
     )
     .await
     .map_err(db_err)?;
-    crate::device::end_sign_ins(tx, principal, None).await?;
+    crate::device::forget_sign_ins(tx, principal).await?;
     for statement in [
         "delete from prompt_refs where principal = $1",
         "delete from approval_failures where principal = $1",
@@ -364,7 +417,7 @@ async fn locked_for_erasure(
     let now = affected(tx, principal).await?;
     match now.iter().find(|entry| !known.contains(entry)) {
         Some((_, project)) => Err(Stop::Held(format!(
-            "the project {project}, which just came to name them,"
+            "the project {project} just came to name them"
         ))),
         None => Ok(now),
     }
@@ -604,7 +657,8 @@ async fn collect_orphans(
     }
 }
 
-/// Deletes what has expired, a few thousand rows at a time, and leaves a row
+/// Deletes what has expired and what was ended, whose support is gone and never
+/// comes back, a few thousand rows at a time, and leaves a row
 /// that another transaction holds to the next `gc`: it waits for nobody, so it
 /// may take rows in any order.
 async fn sweep(db: &Db) -> Result<u64, SyncError> {
@@ -615,12 +669,16 @@ async fn sweep(db: &Db) -> Result<u64, SyncError> {
     );
     let mut expired = 0;
     for (table, due) in [
-        ("sessions", "expires_at <= now()"),
-        ("refresh_tokens", "expires_at <= now()"),
-        ("device_codes", "expires_at <= now()"),
-        ("grants", "expires_at <= now()"),
-        ("web_links", "expires_at <= now()"),
-        ("web_sessions", "expires_at <= now()"),
+        ("chains", UNSTANDING),
+        ("sessions", UNCHAINED),
+        ("refresh_tokens", UNCHAINED),
+        ("web_links", UNCHAINED),
+        ("web_sessions", UNCHAINED),
+        ("device_codes", UNSTANDING),
+        (
+            "grants",
+            "(t.expires_at <= now() or not exists (select 1 from grant_standings s where s.id = t.standing))",
+        ),
         ("invitations", "expires_at <= now()"),
         ("approval_failures", "at <= now() - interval '1 day'"),
         ("prompt_refs", refs_due.as_str()),

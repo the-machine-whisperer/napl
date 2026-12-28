@@ -1,5 +1,5 @@
 use crate::db::{db_err, set};
-use crate::wire::{unavailable, SyncError};
+use crate::wire::SyncError;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -10,7 +10,6 @@ use tokio_postgres::{Error, Transaction};
 /// database ends a longer one as a whole, whatever it is doing or waiting for,
 /// within the second the holder of an ended name may cost.
 pub const HOLD_LIMIT: Duration = Duration::from_millis(900);
-const ROUNDS: usize = 8;
 const ENDING_TRIES: usize = 3;
 const ENDING_TIME: Duration = Duration::from_secs(2);
 
@@ -23,6 +22,7 @@ pub(crate) enum Space {
     Names = 3,
     WrongCodes = 4,
     WebLinks = 5,
+    InviterCodes = 6,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,8 +167,8 @@ pub(crate) async fn name_row(tx: &Transaction<'_>, name: &str, mode: Mode) -> Re
 
 /// Takes a principal's name, known or not, and says whether there is such a
 /// principal. Ending a sign-in owns the name that making or using one shares,
-/// so what was in flight is either there to be deleted or finds nothing to go
-/// on from.
+/// so what was in flight either came before the ending and is ended by it, or
+/// finds nothing to go on from.
 pub(crate) async fn name(tx: &Transaction<'_>, name: &str, mode: Mode) -> Result<bool, SyncError> {
     take_briefly(tx, Space::Names, number(name), mode).await?;
     name_row(tx, name, mode).await.map_err(db_err)
@@ -189,10 +189,9 @@ async fn share(tx: &Transaction<'_>, name: &str) -> Result<(), SyncError> {
 }
 
 /// Shares the name of whoever acts and owns the name the write is about. It
-/// waits for one of them at a time and holds neither while it does: when the
-/// second is not free at once it lets go of the first and waits for the second.
-/// So whoever the names belong to, no two transactions deadlock over them, and
-/// waiting costs nothing of the time that is left.
+/// waits for both in the order of their numbers, so whoever the names belong to
+/// no two transactions deadlock over them. The time that is left starts with the
+/// first one and covers waiting for the second.
 pub(crate) async fn names(
     tx: &Transaction<'_>,
     acting: Option<&str>,
@@ -207,23 +206,12 @@ pub(crate) async fn names(
 }
 
 async fn two_names(tx: &Transaction<'_>, acting: &str, about: &str) -> Result<(), SyncError> {
-    let both = [(number(about), Mode::Own), (number(acting), Mode::Share)];
-    if both[0].0 == both[1].0 {
-        take_briefly(tx, Space::Names, both[0].0, Mode::Own).await?;
-        return two_rows(tx, acting, about).await;
+    let mut both = BTreeMap::from([(number(acting), Mode::Share)]);
+    both.insert(number(about), Mode::Own);
+    for (number, mode) in both {
+        take_briefly(tx, Space::Names, number, mode).await?;
     }
-    for round in 0..ROUNDS {
-        let (first, second) = (both[round % 2], both[(round + 1) % 2]);
-        tx.batch_execute("savepoint names").await.map_err(db_err)?;
-        take_briefly(tx, Space::Names, first.0, first.1).await?;
-        if free(tx, second.0, second.1).await? {
-            return two_rows(tx, acting, about).await;
-        }
-        tx.batch_execute("rollback to savepoint names")
-            .await
-            .map_err(db_err)?;
-    }
-    Err(unavailable("somebody else is changing these people"))
+    two_rows(tx, acting, about).await
 }
 
 async fn two_rows(tx: &Transaction<'_>, acting: &str, about: &str) -> Result<(), SyncError> {
@@ -231,17 +219,4 @@ async fn two_rows(tx: &Transaction<'_>, acting: &str, about: &str) -> Result<(),
         name_row(tx, name, mode).await.map_err(db_err)?;
     }
     Ok(())
-}
-
-/// Takes the lock of a name if nobody is in the way.
-async fn free(tx: &Transaction<'_>, number: i32, mode: Mode) -> Result<bool, SyncError> {
-    let sql = match mode {
-        Mode::Share => "select pg_try_advisory_xact_lock_shared($1, $2)",
-        Mode::Own => "select pg_try_advisory_xact_lock($1, $2)",
-    };
-    let row = tx
-        .query_one(sql, &[&(Space::Names as i32), &number])
-        .await
-        .map_err(db_err)?;
-    Ok(row.get(0))
 }

@@ -628,7 +628,7 @@ fn a_gc_leaves_an_expired_row_that_somebody_holds_to_the_next_one() {
         &service,
         "insert into sessions (hash, principal, chain, expires_at) select 's' || n, 'bob', 'c', now() - interval '1 hour' from generate_series(1, 12000) n; \
          insert into orgs values ('org-1'); insert into projects (id, org) values ('p-a', 'org-1'); \
-         insert into grants (hash, org, project, role, created_by, root, expires_at) select 'g' || n, 'org-1', 'p-a', 'ci', 'bob', 'bob', now() - interval '1 hour' from generate_series(1, 3) n",
+         insert into grants (hash, org, project, role, created_by, root, standing, expires_at) select 'g' || n, 'org-1', 'p-a', 'ci', 'bob', 'bob', 0, now() - interval '1 hour' from generate_series(1, 3) n",
     );
     let left = "select (select count(*) from sessions) + (select count(*) from grants)";
     std::thread::scope(|scope| {

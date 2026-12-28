@@ -1,6 +1,6 @@
 use crate::auth::{mint_token, principal_ok, signed_in_still, token_hash, Caller, Role, Session};
 use crate::db::{db_err, scoped, set, Db};
-use crate::device::{approve_in, Typed};
+use crate::device::{approve_in, refuse_code, would_approve, Typed};
 use crate::hold::{self, Access};
 use crate::locks::{self, Mode};
 use crate::server::App;
@@ -201,19 +201,12 @@ pub async fn invite(
     ))
 }
 
-async fn find(
-    tx: &Transaction<'_>,
-    hash: &str,
-    lock: bool,
-) -> Result<Option<Invitation>, SyncError> {
+async fn find(tx: &Transaction<'_>, hash: &str) -> Result<Option<Invitation>, SyncError> {
     set(tx, "app.token_hash", hash).await?;
-    let lock = if lock { " for update" } else { "" };
     let row = tx
         .query_opt(
-            &format!(
-                "select org, project, principal, role, invited_by from invitations \
-                 where hash = $1 and expires_at > now(){lock}"
-            ),
+            "select org, project, principal, role, invited_by from invitations \
+             where hash = $1 and expires_at > now()",
             &[&hash],
         )
         .await
@@ -263,8 +256,8 @@ async fn inviter_still_owns(
 async fn link_suffices(tx: &Transaction<'_>, invitation: &Invitation) -> Result<bool, SyncError> {
     let known = if invitation.invited_by.is_none() {
         tx.query_one(
-            "select exists (select 1 from refresh_tokens where principal = $1 and limited_to is null \
-             and not used and expires_at > now())",
+            "select exists (select 1 from standings s join chains c on c.standing = s.id \
+             where s.principal = $1 and s.limited_to is null and c.expires_at > now())",
             &[&invitation.principal],
         )
         .await
@@ -320,7 +313,7 @@ pub async fn preview(
 ) -> Result<Option<Shown>, SyncError> {
     let mut conn = db.conn().await?;
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
-    let Some(found) = find(&tx, &token_hash(token), false).await? else {
+    let Some(found) = find(&tx, &token_hash(token)).await? else {
         return Ok(None);
     };
     set(&tx, "app.org", &found.org).await?;
@@ -343,10 +336,20 @@ pub async fn preview(
     }))
 }
 
+/// The answer to somebody who has not shown enough to spend the link.
+fn unproven(proof: Proof, terminal: bool) -> Option<Accepted> {
+    match proof {
+        Proof::SignInFirst => Some(Accepted::SignInFirst),
+        Proof::Link if !terminal => Some(Accepted::NoCode),
+        Proof::Link | Proof::SignedIn => None,
+    }
+}
+
 /// Spends the link: approves the code as its principal, makes the principal a
 /// member and writes the audit row, or changes nothing but the counts of wrong
-/// codes. It owns the name, so whoever ends the name's sign-ins
-/// at that moment finds this one.
+/// codes. It looks first and takes the name only when the link is about to be
+/// spent, so opening links keeps nobody waiting. Then it owns the name and asks
+/// again, so whoever ends the name's sign-ins at that moment finds this one.
 pub async fn accept(
     db: &Db,
     token: &str,
@@ -357,35 +360,38 @@ pub async fn accept(
     let hash = token_hash(token);
     let mut conn = db.conn().await?;
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
-    let Some(found) = find(&tx, &hash, false).await? else {
+    let Some(found) = find(&tx, &hash).await? else {
         return Ok(Accepted::Gone);
     };
     set(&tx, "app.org", &found.org).await?;
     locks::project_briefly(&tx, &found.project).await?;
     hold::require(&tx, &found.project, Access::Write).await?;
-    locks::name(&tx, &found.principal, Mode::Own).await?;
-    let Some(found) = find(&tx, &hash, true).await? else {
+    let Some(found) = find(&tx, &hash).await? else {
         return Ok(Accepted::Gone);
     };
     if !inviter_still_owns(&tx, &found).await? {
         return Ok(Accepted::Gone);
     }
-    let proven = match proof(&tx, &found, signed_in).await? {
-        Proof::SignedIn => true,
-        Proof::Link => false,
-        Proof::SignInFirst => return Ok(Accepted::SignInFirst),
-    };
     let terminal = !code.trim().is_empty();
-    if !terminal && !proven {
-        return Ok(Accepted::NoCode);
+    if let Some(refused) = unproven(proof(&tx, &found, signed_in).await?, terminal) {
+        return Ok(refused);
+    }
+    let typed = Typed {
+        code,
+        principal: &found.principal,
+        limited_to: found.limit(),
+        inviter: found.invited_by.as_deref(),
+    };
+    if terminal && !would_approve(&tx, &typed).await? {
+        let refused = refuse_code(&tx, &typed).await?;
+        tx.commit().await.map_err(db_err)?;
+        return Ok(Accepted::Code(refused));
+    }
+    locks::name(&tx, &found.principal, Mode::Own).await?;
+    if let Some(refused) = unproven(proof(&tx, &found, signed_in).await?, terminal) {
+        return Ok(refused);
     }
     if terminal {
-        let typed = Typed {
-            code,
-            principal: &found.principal,
-            limited_to: found.limit(),
-            inviter: found.invited_by.as_deref(),
-        };
         if let Err(refused) = approve_in(&tx, &typed).await? {
             tx.commit().await.map_err(db_err)?;
             return Ok(Accepted::Code(refused));

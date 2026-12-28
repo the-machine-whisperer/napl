@@ -110,6 +110,14 @@ pub fn too_many_edges(count: usize) -> SyncError {
     )
 }
 
+pub fn too_many_tokens(most: i64) -> SyncError {
+    SyncError::new(
+        413,
+        "resource-limit",
+        format!("the project has {most} live tokens, the most it may have: let one expire or revoke one"),
+    )
+}
+
 pub fn body_timeout() -> SyncError {
     SyncError::new(
         408,

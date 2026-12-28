@@ -801,6 +801,7 @@ fn a_member_from_before_the_upgrade_is_not_a_new_person_after_it() {
     let service = Service::on(infra);
     let alice = service.token(ALICE);
     remove(&service, &alice, "p-a", BOB).expect(204);
+    operate(&service, &["gc"]);
     let grants = service.admin_rows("select root from grants");
     assert_eq!(grants.len(), 1);
     assert_eq!(grants[0].get::<_, String>(0), "operator:p-a");
@@ -1174,34 +1175,61 @@ fn a_write_whose_body_comes_after_the_membership_ended_writes_nothing() {
     assert_eq!(content(&service), before);
 }
 
+/// Holds the row of `p-a` until it is told to let go.
+struct HeldProject {
+    client: tokio_postgres::Client,
+}
+
+impl HeldProject {
+    fn hold(service: &Service) -> HeldProject {
+        service.runtime.block_on(async {
+            let (client, connection) =
+                tokio_postgres::connect(&service.infra.admin_url(), tokio_postgres::NoTls)
+                    .await
+                    .expect("admin");
+            tokio::spawn(async move {
+                let _ = connection.await;
+            });
+            client
+                .batch_execute("begin; select 1 from projects where id = 'p-a' for update")
+                .await
+                .expect("held");
+            HeldProject { client }
+        })
+    }
+
+    /// Returns once so many requests wait for the row, as the database shows.
+    fn awaited_by(&self, service: &Service, requests: i64) {
+        let sql = "select count(*) from pg_stat_activity where wait_event_type = 'Lock' and query like '%from projects%for update%'";
+        let until = Instant::now() + Duration::from_secs(2);
+        while service.admin_rows(sql)[0].get::<_, i64>(0) < requests {
+            assert!(Instant::now() < until, "nobody waited for the project");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn let_go(self, service: &Service) {
+        service
+            .runtime
+            .block_on(self.client.batch_execute("commit"))
+            .expect("let go");
+    }
+}
+
 /// A11, inside the transaction: a removal that waits for the project while its
 /// caller signs out removes nobody.
 #[test]
 fn a_write_that_waits_for_the_project_asks_again_when_it_gets_it() {
     let (service, alice, _) = two_orgs();
     put_member(&service, &alice, "p-a", BOB, "reviewer").expect(200);
-    let grant = text(
-        &service
-            .post("/v1/p/p-a/tokens", Some(&alice), json!({"role": "owner"}))
-            .expect(200)
-            .json(),
-        "token",
-    );
+    let grant = grant_of(&service, &alice, "p-a", "owner");
     for token in [&service.token(ALICE), &grant] {
         let removed = std::thread::scope(|scope| {
-            let holding = scope.spawn(|| {
-                execute(
-                    &service,
-                    "begin; select 1 from projects where id = 'p-a' for update; select pg_sleep(1.6); commit",
-                );
-            });
-            std::thread::sleep(Duration::from_millis(400));
+            let project = HeldProject::hold(&service);
             let waiting = scope.spawn(|| remove(&service, token, "p-a", BOB));
-            std::thread::sleep(Duration::from_millis(500));
-            service
-                .post("/v1/auth/revoke", Some(token), json!({}))
-                .expect(204);
-            holding.join().expect("the project's row");
+            project.awaited_by(&service, 1);
+            assert_eq!(sign_out(&service, token), 204);
+            project.let_go(&service);
             waiting.join().expect("the removal")
         });
         removed.refused(401, "unauthenticated");
@@ -1614,10 +1642,11 @@ fn a_long_chain_of_tokens_does_not_keep_its_maker_in() {
         execute(
             &service,
             &format!(
-                "insert into grants (hash, org, project, role, root, created_by) \
-                 select lpad(to_hex(n), 8, '0') || repeat('c', 56), 'org-1', 'p-a', 'owner', '{BOB}', \
-                 case n when 1 then '{BOB}' else 'token:' || lpad(to_hex(n - 1), 8, '0') end \
-                 from generate_series(1, 3000) n; analyze grants"
+                "insert into grant_standings (org, project, root) values ('org-1', 'p-a', '{BOB}'); \
+                 insert into grants (hash, org, project, role, root, standing, created_by) \
+                 select left(md5(s.id || ' ' || n), 8) || repeat('c', 56), 'org-1', 'p-a', 'owner', '{BOB}', s.id, \
+                 case n when 1 then '{BOB}' else 'token:' || left(md5(s.id || ' ' || (n - 1)), 8) end \
+                 from generate_series(1, 3000) n, grant_standings s where s.root = '{BOB}'; analyze grants"
             ),
         );
         if role == "contributor" {
@@ -1625,7 +1654,7 @@ fn a_long_chain_of_tokens_does_not_keep_its_maker_in() {
         } else {
             remove(&service, &alice, "p-a", BOB).expect(204);
         }
-        let left = "select 1 from grants where created_by <> 'operator'";
+        let left = "select 1 from grants join grant_standings s on s.id = standing where created_by <> 'operator'";
         assert_eq!(service.admin_rows(left).len(), 0);
     }
 }
@@ -1751,4 +1780,587 @@ fn two_names_that_share_a_number_never_deadlock() {
         }
     });
     assert_eq!(deadlocks(&service), 0);
+}
+
+/// Copies one row of a table so many times, under keys of their own and without
+/// the checks of its triggers, which would take minutes.
+fn copies(service: &Service, table: &str, keys: &[&str], which: &str, rows: usize) {
+    let columns: Vec<String> = service
+        .admin_rows(&format!(
+            "select column_name::text from information_schema.columns where table_name = '{table}' and is_generated = 'NEVER'"
+        ))
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    let values: Vec<String> = columns
+        .iter()
+        .map(|column| match keys.contains(&column.as_str()) {
+            true => format!("left(one.{column}, 8) || lpad(n::text, 56, '0')"),
+            false => format!("one.{column}"),
+        })
+        .collect();
+    execute(
+        service,
+        &format!(
+            "alter table {table} set unlogged; set session_replication_role = replica; insert into {table} ({}) select {} from (select * from {table} where {which} limit 1) one, generate_series(1, {rows}) n; analyze {table}",
+            columns.join(", "),
+            values.join(", ")
+        ),
+    );
+}
+
+/// What one person holds in `p-a`, by every way there is to act.
+struct Holder {
+    name: String,
+    tokens: Value,
+    used: Value,
+    cookie: String,
+    link: String,
+    device: String,
+    grant: String,
+}
+
+impl Holder {
+    fn of(service: &Service, alice: &str, name: &str) -> Holder {
+        let used = joined(service, &owners_link(service, alice, "p-a", name, "owner"));
+        let tokens = refresh(service, &used).expect(200).json();
+        let token = access(&tokens);
+        let (device, user) = service.device_code();
+        service
+            .post(
+                "/v1/auth/device/approve",
+                Some(&token),
+                json!({"userCode": user}),
+            )
+            .expect(204);
+        Holder {
+            name: name.to_string(),
+            cookie: web_cookie(service, &token),
+            link: web_token(service, &token),
+            grant: grant_of(service, &token, "p-a", "owner"),
+            used,
+            tokens,
+            device,
+        }
+    }
+
+    /// Makes as many rows of these kinds as nobody makes in good faith.
+    fn made_much(&self, service: &Service, tables: &[&str]) {
+        let theirs = format!("principal = '{}'", self.name);
+        let one_chain =
+            format!("{theirs} and chain = (select chain from web_sessions where {theirs} limit 1)");
+        let kinds = [
+            (
+                "refresh_tokens",
+                vec!["hash"],
+                format!("{one_chain} and used"),
+            ),
+            ("sessions", vec!["hash"], one_chain),
+            ("web_links", vec!["hash"], theirs.clone()),
+            ("web_sessions", vec!["hash"], theirs.clone()),
+            (
+                "device_codes",
+                vec!["device_hash", "user_hash"],
+                format!("{theirs} and not consumed"),
+            ),
+            ("grants", vec!["hash"], format!("root = '{}'", self.name)),
+        ];
+        std::thread::scope(|scope| {
+            for (table, keys, which) in kinds.iter().filter(|kind| tables.contains(&kind.0)) {
+                scope.spawn(move || copies(service, table, keys, which, 600_000));
+            }
+        });
+    }
+
+    /// Tries one way to act and says whether it still does something.
+    fn acts(&self, service: &Service, way: &str) -> bool {
+        match way {
+            "session" => refs(service, &access(&self.tokens), "p-a") == 200,
+            "me" => {
+                service
+                    .get("/v1/auth/me", Some(&access(&self.tokens)))
+                    .status
+                    == 200
+            }
+            "write" => {
+                let token = access(&self.tokens);
+                put_member(service, &token, "p-a", CAROL, "reviewer").status == 200
+            }
+            "refresh" => refresh(service, &self.tokens).status == 200,
+            "web session" => page(service, "/app", Some(&self.cookie)).status == 200,
+            "web link" => {
+                let form = format!("token={}", self.link);
+                browse(service, "/app/sign-in", &[], None, Some(&form)).status == 303
+            }
+            "device code" => service.poll(&self.device).status == 200,
+            "grant" => refs(service, &self.grant, "p-a") == 200,
+            "grant write" => {
+                put_member(service, &self.grant, "p-a", CAROL, "reviewer").status == 200
+            }
+            other => panic!("no such way: {other}"),
+        }
+    }
+}
+
+const SIGN_INS: [&str; 5] = [
+    "refresh_tokens",
+    "sessions",
+    "web_links",
+    "web_sessions",
+    "device_codes",
+];
+
+const WAYS: [&str; 9] = [
+    "session",
+    "me",
+    "write",
+    "web session",
+    "grant",
+    "grant write",
+    "web link",
+    "device code",
+    "refresh",
+];
+
+/// Does an ending and asks that its first try was enough, by its time.
+#[track_caller]
+fn at_once(what: &str, status: u16, ending: impl FnOnce() -> u16) {
+    let started = Instant::now();
+    let answered = ending();
+    let took = started.elapsed();
+    println!("{what}: {answered} after {took:?}");
+    assert_eq!(answered, status, "{what} after {took:?}");
+    assert!(took < Duration::from_millis(900), "{what} took {took:?}");
+}
+
+#[track_caller]
+fn all_over(service: &Service, holder: &Holder, ways: &[&str]) {
+    for way in ways {
+        assert!(!holder.acts(service, way), "{way} still acts");
+    }
+}
+
+/// A18, for what ends in a project.
+#[test]
+fn a_member_who_made_much_is_revoked_demoted_and_removed_at_once() {
+    let (service, alice, _) = two_orgs();
+    let bob = Holder::of(&service, &alice, BOB);
+    let other = grant_of(&service, &access(&bob.tokens), "p-a", "owner");
+    bob.made_much(&service, &[&SIGN_INS[..], &["grants"]].concat());
+    at_once("revocation", 204, || sign_out(&service, &other));
+    assert_eq!(refs(&service, &other, "p-a"), 401);
+    assert!(bob.acts(&service, "grant") && bob.acts(&service, "session"));
+    at_once("demotion", 200, || {
+        put_member(&service, &alice, "p-a", BOB, "reviewer").status
+    });
+    all_over(&service, &bob, &["grant", "grant write", "write"]);
+    assert!(bob.acts(&service, "session"));
+    at_once("removal", 204, || {
+        remove(&service, &alice, "p-a", BOB).status
+    });
+    all_over(&service, &bob, &WAYS);
+    put_member(&service, &alice, "p-a", BOB, "owner").expect(200);
+    all_over(&service, &bob, &WAYS);
+}
+
+/// A18, for the chain itself.
+#[test]
+fn a_chain_with_many_tokens_ends_at_once() {
+    let (service, alice, _) = two_orgs();
+    for (name, ending, made) in [
+        (BOB, "sign-out", &SIGN_INS[..4]),
+        (LEAD, "reuse", &SIGN_INS[..2]),
+    ] {
+        let holder = Holder::of(&service, &alice, name);
+        holder.made_much(&service, made);
+        if ending == "sign-out" {
+            at_once("the end of a web session", 200, || {
+                browse(
+                    &service,
+                    "/app/sign-out",
+                    &[],
+                    Some(&holder.cookie),
+                    Some(""),
+                )
+                .status
+            });
+            assert!(!holder.acts(&service, "web session") && holder.acts(&service, "session"));
+            at_once(ending, 204, || sign_out(&service, &access(&holder.tokens)));
+        } else {
+            at_once(ending, 401, || refresh(&service, &holder.used).status);
+        }
+        all_over(
+            &service,
+            &holder,
+            &[
+                "session",
+                "me",
+                "write",
+                "web session",
+                "web link",
+                "refresh",
+            ],
+        );
+    }
+}
+
+/// A18, for the operator.
+#[test]
+fn the_operator_names_an_owner_at_once_whatever_a_claimant_made() {
+    let (service, alice, _) = two_orgs();
+    let claimant = Holder::of(&service, &alice, LEAD);
+    claimant.made_much(&service, &SIGN_INS);
+    let timed = |project: &str, owner: &str| {
+        let started = Instant::now();
+        service.provision("org-1", project, owner);
+        started.elapsed()
+    };
+    let (plain, laden) = (timed("p-e", CAROL), timed("p-d", LEAD));
+    println!("provision: {plain:?} for nobody known, {laden:?} for the claimant");
+    assert!(laden < plain + Duration::from_millis(900), "a second try");
+    all_over(
+        &service,
+        &claimant,
+        &[
+            "session",
+            "me",
+            "write",
+            "web session",
+            "web link",
+            "device code",
+            "refresh",
+        ],
+    );
+}
+
+/// A18 and A13: every ending against every way to act, before and after a `gc`
+/// and after the person is a member again.
+#[test]
+fn every_ending_ends_what_it_ends_for_good_and_nothing_else() {
+    let (service, alice, _) = two_orgs();
+    let chain = [
+        "session",
+        "me",
+        "write",
+        "web session",
+        "web link",
+        "refresh",
+    ];
+    let sign_ins = [&chain[..], &["device code"]].concat();
+    let everything = WAYS.to_vec();
+    let owning = vec!["write", "grant", "grant write"];
+    for (turn, (ending, ended)) in [
+        ("sign-out", chain.to_vec()),
+        ("reuse", chain.to_vec()),
+        ("browser sign-out", vec!["web session"]),
+        ("revocation", vec!["grant", "grant write"]),
+        ("demotion", owning),
+        ("removal", everything.clone()),
+        ("provision", sign_ins),
+        ("erase", everything),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        execute(&service, "delete from device_codes");
+        let name = format!("person-{turn}@example.org");
+        let theirs = Holder::of(&service, &alice, &name);
+        let approved = service.sign_in(&name);
+        let vouched = web_cookie(&service, &access(&approved));
+        let end = || match ending {
+            "sign-out" => sign_out(&service, &access(&theirs.tokens)),
+            "reuse" => refresh(&service, &theirs.used).status,
+            "browser sign-out" => {
+                browse(
+                    &service,
+                    "/app/sign-out",
+                    &[],
+                    Some(&theirs.cookie),
+                    Some(""),
+                )
+                .status
+            }
+            "revocation" => sign_out(&service, &theirs.grant),
+            "demotion" => put_member(&service, &alice, "p-a", &name, "reviewer").status,
+            "removal" => remove(&service, &alice, "p-a", &name).status,
+            "provision" => u16::from(service.provision("org-1", "p-a", &name).is_empty()),
+            _ => u16::from(!operator(&service.infra, &["erase", "--principal", &name]).0),
+        };
+        let write = |token: &str| {
+            let path = format!("late-{turn}@example.org");
+            put_member(&service, token, "p-a", &path, "reviewer").status
+        };
+        let (session, grant) = (access(&theirs.tokens), theirs.grant.clone());
+        let late = match ending {
+            "sign-out" | "reuse" => Some((true, vec![&session])),
+            "revocation" => Some((true, vec![&grant])),
+            "demotion" | "removal" => Some((false, vec![&session, &grant])),
+            _ => None,
+        };
+        let answered = match late {
+            None => end(),
+            Some((write_first, tokens)) => std::thread::scope(|scope| {
+                let project = HeldProject::hold(&service);
+                let start = || {
+                    tokens
+                        .iter()
+                        .map(|token| scope.spawn(|| write(token)))
+                        .collect::<Vec<_>>()
+                };
+                let waiting = tokens.len() as i64;
+                let (writes, answered) = if write_first {
+                    let writes = start();
+                    project.awaited_by(&service, waiting);
+                    let answered = end();
+                    project.let_go(&service);
+                    (writes, answered)
+                } else {
+                    let going = scope.spawn(end);
+                    project.awaited_by(&service, 1);
+                    let writes = start();
+                    project.awaited_by(&service, 1 + waiting);
+                    project.let_go(&service);
+                    (writes, going.join().expect("the ending"))
+                };
+                for write in writes {
+                    assert_eq!(write.join().expect("a write"), 401, "{ending}");
+                }
+                answered
+            }),
+        };
+        assert!(
+            [0, 200, 204, 303, 401].contains(&answered),
+            "{ending}: {answered}"
+        );
+        for way in WAYS {
+            assert_eq!(
+                theirs.acts(&service, way),
+                !ended.contains(&way),
+                "{ending}: {way}"
+            );
+        }
+        let lives = ending != "erase";
+        let stays = |when: &str| {
+            let me = service.get("/v1/auth/me", Some(&access(&approved))).status;
+            assert_eq!(
+                me == 200,
+                lives,
+                "{ending}, {when}: what the operator approved"
+            );
+            let home = page(&service, "/app", Some(&vouched)).status;
+            assert_eq!(home == 200, lives, "{ending}, {when}: its browser");
+        };
+        stays("at once");
+        for again in [false, true] {
+            if again {
+                put_member(&service, &alice, "p-a", &name, "owner").expect(200);
+            } else {
+                operate(&service, &["gc"]);
+            }
+            for way in &ended {
+                if !(again && ending == "demotion" && *way == "write") {
+                    assert!(
+                        !theirs.acts(&service, way),
+                        "{ending}, again {again}: {way}"
+                    );
+                }
+            }
+            for way in ["session", "web session", "grant"] {
+                if !ended.contains(&way) {
+                    assert!(
+                        theirs.acts(&service, way),
+                        "{ending}, again {again}: {way} is gone"
+                    );
+                }
+            }
+            stays("later");
+        }
+        if lives {
+            assert_eq!(refresh(&service, &approved).status, 200, "{ending}");
+            let anew = service.token(&name);
+            assert_eq!(projects(&service, &anew), ["p-a"], "{ending}");
+        }
+    }
+    operate(&service, &["gc"]);
+    let kept = service.admin_rows(
+        "select (select count(*) from sessions t where not exists (select 1 from chains c where c.chain = t.chain)) \
+         + (select count(*) from chains t where not exists (select 1 from standings s where s.id = t.standing)) \
+         + (select count(*) from grants t where not exists (select 1 from grant_standings s where s.id = t.standing))",
+    );
+    assert_eq!(kept[0].get::<_, i64>(0), 0);
+}
+
+/// A19, for refresh tokens.
+#[test]
+fn a_chain_knows_its_last_hundred_used_tokens() {
+    let service = Service::start();
+    service.provision("org-1", "p-a", ALICE);
+    let mut all = vec![service.sign_in(ALICE)];
+    for _ in 0..101 {
+        let next = refresh(&service, all.last().expect("one"))
+            .expect(200)
+            .json();
+        all.push(next);
+    }
+    let used = service.admin_rows("select count(*) from refresh_tokens where used");
+    assert_eq!(used[0].get::<_, i64>(0), 100);
+    let newest = all.last().expect("the newest");
+    refresh(&service, &all[0]).refused(401, "unauthenticated");
+    assert_eq!(refs(&service, &access(newest), "p-a"), 200);
+    refresh(&service, &all[1]).refused(401, "unauthenticated");
+    assert_eq!(refs(&service, &access(newest), "p-a"), 401);
+    refresh(&service, newest).refused(401, "unauthenticated");
+}
+
+/// A19, for project tokens.
+#[test]
+fn a_project_holds_a_thousand_live_tokens() {
+    let (service, alice, _) = two_orgs();
+    let mint = |project: &str| {
+        let path = format!("/v1/p/{project}/tokens");
+        service.post(&path, Some(&alice), json!({"role": "ci"}))
+    };
+    let first = grant_of(&service, &alice, "p-a", "ci");
+    let which = format!("hash = '{}'", sha256_hex(first.as_bytes()));
+    copies(&service, "grants", &["hash"], &which, 1500);
+    execute(
+        &service,
+        &format!(
+            "update grants set expires_at = now() - interval '1 minute' where ctid = any (array( \
+             select ctid from grants where project = 'p-a' and created_by <> 'operator' and not ({which}) limit 503))"
+        ),
+    );
+    mint("p-a").expect(200);
+    let refused = mint("p-a").refused(413, "resource-limit");
+    assert!(refused["detail"]
+        .as_str()
+        .expect("detail")
+        .contains("1000 live tokens"));
+    mint("p-c").expect(200);
+    service.provision("org-1", "p-a", BOB);
+    assert_eq!(sign_out(&service, &first), 204);
+    mint("p-a").refused(413, "resource-limit");
+    execute(
+        &service,
+        "update grants set expires_at = now() where project = 'p-a' and created_by <> 'operator'",
+    );
+    mint("p-a").expect(200);
+}
+
+/// A20: what does not spend a link does not take the name it carries.
+#[test]
+fn opening_a_link_does_not_wait_for_the_name_it_carries() {
+    let (service, alice, dave) = two_orgs();
+    let new = owners_link(&service, &dave, "p-b", ALICE, "reviewer");
+    put_member(&service, &alice, "p-c", BOB, "reviewer").expect(200);
+    let known = owners_link(&service, &alice, "p-a", BOB, "reviewer");
+    let mut names = String::from("begin; ");
+    for name in [ALICE, BOB] {
+        let number = u32::from_str_radix(&sha256_hex(name.as_bytes())[..8], 16).expect("a number");
+        names += &format!("select pg_advisory_xact_lock(3, {}); ", number as i32);
+    }
+    let (device, user) = service.device_code();
+    std::thread::scope(|scope| {
+        let holding =
+            scope.spawn(|| execute(&service, &format!("{names} select pg_sleep(6); commit")));
+        std::thread::sleep(Duration::from_millis(600));
+        accept(&service, &new, "", None).expect(400);
+        accept(&service, &known, &user, None).expect(403);
+        for _ in 0..5 {
+            accept(&service, &new, WRONG, None).expect(400);
+        }
+        accept(&service, &new, WRONG, None).expect(429);
+        assert!(!holding.is_finished(), "they waited for the name");
+    });
+    service.poll(&device).refused(400, "authorization-pending");
+}
+
+/// A20, as the verifier's T1 has it: the member keeps their own name busy, and a
+/// friend elsewhere opens links that carry the name of the owner.
+#[test]
+fn two_busy_names_do_not_hold_off_an_ending() {
+    let (service, alice, dave) = two_orgs();
+    let service = &service;
+    let links: Vec<String> = (0..6)
+        .map(|turn| {
+            let project = format!("p-x{turn}");
+            service.provision("org-2", &project, DAVE);
+            owners_link(service, &dave, &project, ALICE, "reviewer")
+        })
+        .collect();
+    put_member(service, &alice, "p-a", BOB, "contributor").expect(200);
+    let bob = service.token(BOB);
+    let known: Vec<Obj> = (0..6).map(|turn| blob(&format!("known {turn}"))).collect();
+    service.upload("p-a", &bob, &known);
+    let stop = AtomicBool::new(false);
+    let answers = std::thread::scope(|scope| {
+        for lane in 0..8 {
+            let (bob, known, stop) = (&bob, &known, &stop);
+            scope.spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    service.put_object("p-a", bob, &known[lane % 6]);
+                }
+            });
+        }
+        for lane in 0..14 {
+            let (links, stop) = (&links, &stop);
+            scope.spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    accept(service, &links[lane % 6], "", None);
+                }
+            });
+        }
+        let _stops = Stops(&stop);
+        std::thread::sleep(Duration::from_secs(2));
+        let mut answers: Vec<u16> = (0..20)
+            .map(|turn| {
+                let role = ["reviewer", "contributor"][turn % 2];
+                put_member(service, &alice, "p-a", BOB, role).status
+            })
+            .collect();
+        answers.push(remove(service, &alice, "p-a", BOB).status);
+        answers
+    });
+    assert_eq!(answers, [vec![200; 20], vec![204]].concat());
+    assert_eq!(deadlocks(service), 0);
+}
+
+/// A21.
+#[test]
+fn provision_tries_again_when_its_own_time_runs_out() {
+    let (service, _, _) = two_orgs();
+    let slow = |times: &str| {
+        execute(
+            &service,
+            &format!(
+                "drop trigger if exists slow on audit; drop sequence if exists slowed; create sequence slowed; \
+                 create or replace function slow() returns trigger as $$ begin \
+                 if nextval('slowed') <= {times} then perform pg_sleep(1.3); end if; return new; end; $$ language plpgsql; \
+                 create trigger slow before insert on audit for each row execute function slow();"
+            ),
+        );
+    };
+    let command = [
+        "provision",
+        "--org",
+        "org-1",
+        "--project",
+        "p-d",
+        "--owner",
+        BOB,
+    ];
+    let made = "select concat_ws(' ', (select count(*) from projects where id = 'p-d'), \
+        (select count(*) from members where project = 'p-d'), (select count(*) from grants where project = 'p-d'), \
+        (select count(*) from audit where project = 'p-d'))";
+    let made = || -> String { service.admin_rows(made)[0].get(0) };
+    slow("1000");
+    let (ok, said) = operator(&service.infra, &command);
+    assert!(
+        !ok && said.contains("gave up after 10 tries") && said.contains("900 milliseconds"),
+        "{said}"
+    );
+    assert_eq!(made(), "0 0 0 0");
+    slow("2");
+    operate(&service, &command);
+    assert_eq!(made(), "1 1 1 1");
 }

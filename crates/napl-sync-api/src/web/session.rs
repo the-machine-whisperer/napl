@@ -1,6 +1,5 @@
-use crate::auth::{member_of, mint_token, project_name_ok, token_hash, Session};
+use crate::auth::{member_of, mint_token, project_name_ok, token_hash, Session, STANDS};
 use crate::db::{db_err, Db};
-use crate::device::chain_live;
 use crate::locks::{self, Mode, Space};
 use crate::wire::{project_absent, slow_down, SyncError};
 use axum::http::{HeaderMap, Uri};
@@ -37,8 +36,10 @@ pub async fn mint(db: &Db, session: &Session, project: Option<&str>) -> Result<S
     }
     let live: i64 = tx
         .query_one(
-            "select count(*) from web_links where principal = $1 \
-             and limited_to is not distinct from $2 and expires_at > now()",
+            &format!(
+                "select count(*) from web_links t where principal = $1 \
+                 and limited_to is not distinct from $2 and expires_at > now() and {STANDS}"
+            ),
             &[&session.principal, &session.limited_to],
         )
         .await
@@ -70,19 +71,18 @@ pub async fn invitation(db: &Db, token: &str) -> Result<Option<Invitation>, Sync
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
     let row = tx
         .query_opt(
-            "select principal, chain, project from web_links where hash = $1 and expires_at > now()",
+            &format!(
+                "select principal, project from web_links t \
+                 where hash = $1 and expires_at > now() and {STANDS}"
+            ),
             &[&token_hash(token)],
         )
         .await
         .map_err(db_err)?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    let live = chain_live(&tx, row.get(1)).await?;
     tx.commit().await.map_err(db_err)?;
-    Ok(live.then(|| Invitation {
+    Ok(row.map(|row| Invitation {
         principal: row.get(0),
-        project: row.get(2),
+        project: row.get(1),
     }))
 }
 
@@ -98,7 +98,10 @@ async fn redeem_in(tx: &Transaction<'_>, hash: &str) -> Result<Option<Redeemed>,
     let known = locks::name(tx, &principal, Mode::Share).await?;
     let row = tx
         .query_opt(
-            "delete from web_links where hash = $1 and expires_at > now() returning chain, project, limited_to",
+            &format!(
+                "delete from web_links t where hash = $1 and expires_at > now() and {STANDS} \
+                 returning chain, project, limited_to"
+            ),
             &[&hash],
         )
         .await
@@ -108,7 +111,7 @@ async fn redeem_in(tx: &Transaction<'_>, hash: &str) -> Result<Option<Redeemed>,
     };
     let chain: String = row.get(0);
     let limited_to: Option<String> = row.get(2);
-    if !known || !chain_live(tx, &chain).await? {
+    if !known {
         return Ok(None);
     }
     let token = mint_token()?;
@@ -145,23 +148,21 @@ pub async fn current(db: &Db, token: &str) -> Result<Option<Session>, SyncError>
     let hash = token_hash(token);
     let row = tx
         .query_opt(
-            "select principal, chain, limited_to from web_sessions where hash = $1 and expires_at > now()",
+            &format!(
+                "select principal, chain, limited_to from web_sessions t \
+                 where hash = $1 and expires_at > now() and {STANDS}"
+            ),
             &[&hash],
         )
         .await
         .map_err(db_err)?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    let session = Session {
+    tx.commit().await.map_err(db_err)?;
+    Ok(row.map(|row| Session {
         hash,
         principal: row.get(0),
         chain: row.get(1),
         limited_to: row.get(2),
-    };
-    let live = chain_live(&tx, &session.chain).await?;
-    tx.commit().await.map_err(db_err)?;
-    Ok(live.then_some(session))
+    }))
 }
 
 /// Signs the browser out, under the lock that ending any sign-in takes, so that

@@ -1,5 +1,5 @@
 use crate::auth::{
-    ask, bearer, mint_token, principal_ok, still, token_hash, Caller, Credential, Role,
+    ask, bearer, mint_token, principal_ok, still, token_hash, Caller, Credential, Role, GRANTS,
 };
 use crate::cas::lock_project;
 use crate::db::{db_err, scoped, set, Db};
@@ -8,7 +8,9 @@ use crate::invitation;
 use crate::locks::{self, Mode};
 use crate::policy::{self, DEFAULT_PROTECTED, MAX_POLICY_BYTES};
 use crate::server::App;
-use crate::wire::{forbidden, last_owner, policy_invalid, unauthenticated, usage, SyncError};
+use crate::wire::{
+    forbidden, last_owner, policy_invalid, too_many_tokens, unauthenticated, usage, SyncError,
+};
 use axum::http::HeaderMap;
 use serde_json::{json, Map, Value};
 use std::ops::DerefMut;
@@ -16,6 +18,7 @@ use tokio_postgres::Transaction;
 
 const MAX_GRANT_SECONDS: u64 = 366 * 24 * 3600;
 const MAX_PROTECTED: usize = 32;
+const LIVE_TOKENS: i64 = 1000;
 
 pub(crate) fn owner(who: &Caller) -> Result<(), SyncError> {
     match who.role {
@@ -38,19 +41,72 @@ pub(crate) async fn still_owner(
     Ok(())
 }
 
-/// Ends the grants that go back to a principal: those they minted, and those
-/// minted with one of them. The caller owns the principal's name.
-pub async fn revoke_grants(
+/// The number of what the grants of a project that go back to one root stand
+/// on. It is made when there is none, and the number of one that was ended never
+/// comes back.
+pub(crate) async fn stand_grants(
+    tx: &Transaction<'_>,
+    org: &str,
+    project: &str,
+    root: &str,
+) -> Result<i64, SyncError> {
+    let row = tx
+        .query_one(
+            "insert into grant_standings (org, project, root) values ($1, $2, $3) \
+             on conflict (project, root) do update set root = excluded.root returning id",
+            &[&org, &project, &root],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(row.get(0))
+}
+
+/// Ends the grants of a project that go back to a principal, those they minted
+/// and those minted with one of them, by the one row they all stand on. The
+/// caller owns the principal's name.
+async fn revoke_grants(
     tx: &Transaction<'_>,
     principal: &str,
-    project: Option<&str>,
+    project: &str,
 ) -> Result<(), SyncError> {
     tx.execute(
-        "delete from grants where root = $1 and ($2::text is null or project = $2)",
-        &[&principal, &project],
+        "delete from grant_standings where project = $1 and root = $2",
+        &[&project, &principal],
     )
     .await
     .map_err(db_err)?;
+    Ok(())
+}
+
+/// Ends every grant that goes back to a principal and deletes whatever names
+/// them. The caller owns the principal's name.
+pub(crate) async fn forget_grants(tx: &Transaction<'_>, principal: &str) -> Result<(), SyncError> {
+    for statement in [
+        "delete from grant_standings where root = $1",
+        "delete from grants where root = $1",
+    ] {
+        tx.execute(statement, &[&principal]).await.map_err(db_err)?;
+    }
+    Ok(())
+}
+
+/// Refuses one more grant than a project may hold. The caller holds the
+/// project's row.
+async fn room_for_a_grant(tx: &Transaction<'_>, project: &str) -> Result<(), SyncError> {
+    let live: i64 = tx
+        .query_one(
+            &format!(
+                "select (select count(*) from {GRANTS} where s.project = $1 and g.expires_at is null) \
+                 + (select count(*) from {GRANTS} where s.project = $1 and g.expires_at > now())"
+            ),
+            &[&project],
+        )
+        .await
+        .map_err(db_err)?
+        .get(0);
+    if live >= LIVE_TOKENS {
+        return Err(too_many_tokens(LIVE_TOKENS));
+    }
     Ok(())
 }
 
@@ -63,7 +119,7 @@ async fn end_member(
     project: &str,
     principal: &str,
 ) -> Result<(), SyncError> {
-    revoke_grants(tx, principal, Some(project)).await?;
+    revoke_grants(tx, principal, project).await?;
     let left = tx
         .query_opt(
             "select 1 from members where principal = $1 and org = $2 limit 1",
@@ -73,7 +129,7 @@ async fn end_member(
         .map_err(db_err)?;
     match left {
         Some(_) => Ok(()),
-        None => crate::device::end_sign_ins(tx, principal, Some(org)).await,
+        None => crate::device::end_sign_ins(tx, principal, org).await,
     }
 }
 
@@ -164,9 +220,11 @@ pub async fn mint(
     let tx = scoped(&mut conn, &who.org).await?;
     still_owner(&tx, who, project, None).await?;
     hold::require(&tx, project, Access::Write).await?;
+    room_for_a_grant(&tx, project).await?;
+    let standing = stand_grants(&tx, &who.org, project, root).await?;
     tx.execute(
-        "insert into grants (hash, org, project, role, created_by, root, expires_at) \
-         values ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7::float8))",
+        "insert into grants (hash, org, project, role, created_by, root, standing, expires_at) \
+         values ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8::float8))",
         &[
             &token_hash(&token),
             &who.org,
@@ -174,6 +232,7 @@ pub async fn mint(
             &role.as_str(),
             &who.actor,
             &root,
+            &standing,
             &lifetime,
         ],
     )
@@ -276,7 +335,7 @@ pub async fn put_member(
     let previous = role_in(&tx, project, principal).await?;
     if previous == Some(Role::Owner) && role != Role::Owner {
         keeps_an_owner(&tx, project, principal).await?;
-        revoke_grants(&tx, principal, Some(project)).await?;
+        revoke_grants(&tx, principal, project).await?;
         invitation::withdraw_made_by(&tx, project, principal).await?;
     }
     tx.execute(
@@ -529,7 +588,10 @@ pub async fn revoke(db: &Db, headers: &HeaderMap) -> Result<(), SyncError> {
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
     set(&tx, "app.token_hash", &hash).await?;
     let grant = tx
-        .query_opt("select org, root from grants where hash = $1", &[&hash])
+        .query_opt(
+            &format!("select g.org, g.root from {GRANTS} where g.hash = $1"),
+            &[&hash],
+        )
         .await
         .map_err(db_err)?;
     if let Some(row) = grant {

@@ -154,10 +154,21 @@ pub fn bearer(headers: &HeaderMap) -> Option<&str> {
     (scheme.eq_ignore_ascii_case("bearer") && !token.trim().is_empty()).then(|| token.trim())
 }
 
+/// Whether what a row `t` was made from still stands: its chain has a live
+/// refresh token and nobody ended it, nor the standing it was made on. An ending
+/// deletes one of the two rows and neither ever comes back, so it reaches
+/// whatever hangs on them without touching it.
+pub(crate) const STANDS: &str =
+    "exists (select 1 from chains c join standings s on s.id = c.standing \
+     where c.chain = t.chain and c.expires_at > now())";
+
 async fn session_of(tx: &Transaction<'_>, hash: &str) -> Result<Option<Session>, SyncError> {
     let row = tx
         .query_opt(
-            "select principal, chain, limited_to from sessions where hash = $1 and expires_at > now()",
+            &format!(
+                "select principal, chain, limited_to from sessions t \
+                 where hash = $1 and expires_at > now() and {STANDS}"
+            ),
             &[&hash],
         )
         .await
@@ -215,12 +226,13 @@ async fn open_caller(db: &Db, known: &OpenProjects, project: &str) -> Result<Cal
     })
 }
 
-/// Every live sign-in, a client's or a browser's. A browser's lives as long as
-/// the chain it was made from.
-const SIGN_INS: &str =
-    "(select hash, principal, limited_to from sessions where expires_at > now() \
-     union all select w.hash, w.principal, w.limited_to from web_sessions w where w.expires_at > now() \
-     and exists (select 1 from refresh_tokens r where r.chain = w.chain and not r.used and r.expires_at > now()))";
+/// Every live sign-in, a client's or a browser's.
+fn sign_ins() -> String {
+    format!(
+        "(select hash, principal, limited_to from sessions t where expires_at > now() and {STANDS} \
+         union all select hash, principal, limited_to from web_sessions t where expires_at > now() and {STANDS})"
+    )
+}
 
 pub(crate) async fn signed_in_still(
     tx: &Transaction<'_>,
@@ -228,7 +240,7 @@ pub(crate) async fn signed_in_still(
 ) -> Result<bool, SyncError> {
     let found = tx
         .query_opt(
-            &format!("select 1 from {SIGN_INS} s where s.hash = $1"),
+            &format!("select 1 from {} s where s.hash = $1", sign_ins()),
             &[&session.hash],
         )
         .await
@@ -247,8 +259,9 @@ async fn standing(
     let row = tx
         .query_opt(
             &format!(
-                "select m.org, m.role from {SIGN_INS} s left join members m on m.principal = s.principal \
-                 and m.project = $2 and (s.limited_to is null or s.limited_to = m.org) where s.hash = $1"
+                "select m.org, m.role from {} s left join members m on m.principal = s.principal \
+                 and m.project = $2 and (s.limited_to is null or s.limited_to = m.org) where s.hash = $1",
+                sign_ins()
             ),
             &[&hash, &project],
         )
@@ -287,8 +300,9 @@ pub(crate) async fn places(
     let rows = tx
         .query(
             &format!(
-                "select m.project, m.role from {SIGN_INS} s left join members m on m.principal = s.principal \
-                 and (s.limited_to is null or s.limited_to = m.org) where s.hash = $1 order by m.project"
+                "select m.project, m.role from {} s left join members m on m.principal = s.principal \
+                 and (s.limited_to is null or s.limited_to = m.org) where s.hash = $1 order by m.project",
+                sign_ins()
             ),
             &[&session.hash],
         )
@@ -303,6 +317,9 @@ pub(crate) async fn places(
         .collect())
 }
 
+/// The grants nobody ended: an ending deletes the standing they were minted on.
+pub(crate) const GRANTS: &str = "grants g join grant_standings s on s.id = g.standing";
+
 async fn grant_role(
     tx: &Transaction<'_>,
     hash: &str,
@@ -310,8 +327,10 @@ async fn grant_role(
 ) -> Result<Option<Role>, SyncError> {
     let row = tx
         .query_opt(
-            "select role from grants where hash = $1 and project = $2 \
-             and (expires_at is null or expires_at > now())",
+            &format!(
+                "select g.role from {GRANTS} where g.hash = $1 and g.project = $2 \
+                 and (g.expires_at is null or g.expires_at > now())"
+            ),
             &[&hash, &project],
         )
         .await
@@ -382,7 +401,10 @@ async fn grant_of(tx: &Transaction<'_>, hash: &str) -> Result<Option<Grant>, Syn
     set(tx, "app.token_hash", hash).await?;
     let row = tx
         .query_opt(
-            "select project, org, role, root from grants where hash = $1 and (expires_at is null or expires_at > now())",
+            &format!(
+                "select g.project, g.org, g.role, g.root from {GRANTS} \
+                 where g.hash = $1 and (g.expires_at is null or g.expires_at > now())"
+            ),
             &[&hash],
         )
         .await

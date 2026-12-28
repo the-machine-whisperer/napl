@@ -187,7 +187,7 @@ fn tenancy_paths() -> Value {
         "/v1/p/{project}/tokens": {
             "parameters": [path_parameter("project")],
             "post": with(
-                operation("tokenMint", answers(&[("200", "the grant, shown once", Some(json_body("Grant")))], &["400", "401", "403", "404", "408", "503"])),
+                operation("tokenMint", answers(&[("200", "the grant, shown once", Some(json_body("Grant")))], &["400", "401", "403", "404", "408", "413", "503"])),
                 "requestBody", request("GrantRequest"),
             ),
         },
