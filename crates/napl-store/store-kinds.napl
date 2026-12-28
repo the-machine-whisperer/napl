@@ -30,8 +30,8 @@ must hold no member the rule does not name. A null member counts as absent.
   runs, and `runs`, a list of `[first, [fingerprint, ...]]`
   where `first` is a 1-based line and the fingerprints are 32-bit numbers, one per line from there. The runs ascend and
   neither overlap nor touch, and none is empty. The list itself may be empty.
-- `decision`: `v` 1, `subject` holding `kind` (`proposal`, `verdict`, `conflict`, `question` or `policy`) and a non-empty
-  `id`, `outcome` and `surface` from their closed lists, `principal` a name or an object, `at`, and optionally
+- `decision`: `v` 1, `subject` holding `kind` (`proposal`, `verdict`, `conflict`, `question`, `policy` or `spec-text`) and a
+  non-empty `id`, `outcome` and `surface` from their closed lists, `principal` a name or an object, `at`, and optionally
   `durationMs` and `note`.
 - `provenance`: `v` 1, `transition` a transition name, `principal` holding `local` and optionally `hosted`, `agent`
   holding at most `harness` and `model`, `promptRefs`, and optionally `decision`, `decisions` and `proposals` as names.
