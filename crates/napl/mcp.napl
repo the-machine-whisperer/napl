@@ -467,7 +467,8 @@ record every open prompt event with `napl_propose`, listing the newest 20
 and, as data, the standing verdicts whose direction a person chose as
 `update-spec` or `update-code`. Every prompt preview the server answers, in
 `napl_state`, in the digest resource, in this list and in a refusal that
-names open prompt events, is the one the digest module describes.
+names open prompt events, is the one the digest module describes, and so is
+the `reason` of a `setAside` entry.
 
 ## Approval by elicitation
 

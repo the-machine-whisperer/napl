@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 
 const MIN_SCRUB_USER: usize = 2;
 const DENY_RANK: u8 = 1;
+const MARKER_START: &str = "[redacted:";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleHit {
@@ -73,6 +74,9 @@ fn marker() -> &'static Regex {
 }
 
 fn markers(text: &str) -> Vec<(usize, usize)> {
+    if !text.contains(MARKER_START) {
+        return Vec::new();
+    }
     marker()
         .find_iter(text)
         .map(|found| (found.start(), found.end()))
@@ -190,8 +194,8 @@ fn detect(text: &str, tokens: &[Token], home: Option<&str>) -> Vec<Span> {
     spans
 }
 
-fn replacement(span: &Span) -> String {
-    format!("[redacted:{}]", span.class)
+pub(crate) fn marker_for(class: &str) -> String {
+    format!("[redacted:{class}]")
 }
 
 fn render(text: &str, spans: &[Span]) -> (String, Vec<(usize, usize)>) {
@@ -201,7 +205,7 @@ fn render(text: &str, spans: &[Span]) -> (String, Vec<(usize, usize)>) {
     for span in spans {
         out.push_str(&text[copied..span.start]);
         let start = out.len();
-        out.push_str(&replacement(span));
+        out.push_str(&marker_for(span.class));
         placed.push((start, out.len()));
         copied = span.end;
     }

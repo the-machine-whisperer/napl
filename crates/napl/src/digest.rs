@@ -87,10 +87,10 @@ struct Catalog {
     unreadable: Vec<Unreadable>,
 }
 
-pub fn inline(text: &str, limit: usize) -> String {
+fn clipped_line(text: &str, limit: usize, more: bool) -> String {
     let collapsed = text.split_whitespace().collect::<Vec<&str>>().join(" ");
     let clipped: String = collapsed.chars().take(limit).collect();
-    let marker = if clipped.len() < collapsed.len() {
+    let marker = if more || clipped.len() < collapsed.len() {
         "..."
     } else {
         ""
@@ -98,10 +98,14 @@ pub fn inline(text: &str, limit: usize) -> String {
     format!("{clipped}{marker}").replace('<', "&lt;")
 }
 
-pub fn preview(root: &Path, prompt: &str, limit: usize) -> String {
-    scrub::preview(root, prompt).map_or_else(
+pub fn inline(text: &str, limit: usize) -> String {
+    clipped_line(text, limit, false)
+}
+
+pub fn preview(root: &Path, text: &str, limit: usize) -> String {
+    scrub::preview(root, text).map_or_else(
         || scrub::PREVIEW_WITHHELD.to_string(),
-        |clean| inline(&clean, limit),
+        |head| clipped_line(&head.text, limit, !head.whole),
     )
 }
 
@@ -132,7 +136,7 @@ pub fn aside_view(root: &Path, aside: &Aside, preview_chars: usize) -> Value {
     json!({
         "promptEventId": aside.event.id,
         "disposition": aside.disposition,
-        "reason": aside.reason.as_deref().map(|reason| inline(reason, LINE_CHARS)),
+        "reason": aside.reason.as_deref().map(|reason| preview(root, reason, LINE_CHARS)),
         "preview": preview(root, &aside.event.prompt, preview_chars),
         "at": aside.event.at,
     })
@@ -151,7 +155,7 @@ fn aside_lines(root: &Path, aside: &[Aside]) -> Vec<String> {
             .reason
             .as_deref()
             .map_or("none given".to_string(), |reason| {
-                inline(reason, EXCERPT_CHARS)
+                preview(root, reason, EXCERPT_CHARS)
             });
         format!(
             "- {} \"{}\" reason: {reason}",

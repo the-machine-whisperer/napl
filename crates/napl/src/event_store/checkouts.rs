@@ -196,8 +196,8 @@ pub fn shown(workspace: &Path, mut gap: Value) -> Value {
         .then(|| gap["detail"].as_str()?.split_once(OPEN_LIST))
         .flatten();
     if let Some((head, list)) = quoting {
-        let list =
-            scrub::preview(workspace, list).unwrap_or_else(|| scrub::PREVIEW_WITHHELD.to_string());
+        let list = scrub::preview(workspace, list)
+            .map_or_else(|| scrub::PREVIEW_WITHHELD.to_string(), |head| head.text);
         gap["detail"] = Value::String(format!("{head}{OPEN_LIST}{list}"));
     }
     gap

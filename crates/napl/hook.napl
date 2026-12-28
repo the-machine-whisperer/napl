@@ -612,7 +612,7 @@ first. `open_and_aside` reads them with the undispositioned prompt events.
 `napl status` adds four top-level members, each omitted when empty:
 `undispositioned`, a list of `{promptEventId, preview, at}`, `setAside`, the
 list above, `captureGaps`, the list of gaps, and `otherCheckouts`, a list of
-`{root, drafts, prompts}` from `others`. Each `preview` is the one the digest
+`{root, drafts, prompts}` from `others`. Each `preview` and `reason` is the one the digest
 module describes, and each gap is as `shown` gives it. A plain workspace's output is
 unchanged. `napl_state` carries the same `setAside`, counting what its 50
 leave out in `omitted`.

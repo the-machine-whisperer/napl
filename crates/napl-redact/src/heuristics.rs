@@ -1,6 +1,7 @@
 use crate::check::{ascending_run, placeholder_like, shannon_entropy};
-use crate::engine::{spec, Edge, Spec};
+use crate::engine::{spec, Edge, Needs, Spec};
 use crate::hit::Tier;
+use crate::seen;
 
 const MIN_VALUE: usize = 8;
 const MIN_RUN: usize = 32;
@@ -37,6 +38,7 @@ fn secret_looking_run(text: &str, start: usize, end: usize) -> bool {
 pub const SPECS: &[Spec] = &[
     Spec {
         groups: &[1, 2, 3],
+        needs: Needs::Check(seen::credential_assignment),
         accept: plausible_secret_value,
         ..spec(
             "credential-assignment",
@@ -47,6 +49,7 @@ pub const SPECS: &[Spec] = &[
         )
     },
     Spec {
+        needs: Needs::Check(seen::mixed_run),
         accept: secret_looking_run,
         ..spec(
             "high-entropy-string",

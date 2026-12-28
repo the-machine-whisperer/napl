@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use napl_redact::{deny_matches, load_config, redact, scan, RedactConfig, RuleHit};
+use napl_redact::{
+    deny_matches, load_config, redact, redact_head, scan, Head, RedactConfig, RuleHit,
+};
 use napl_store::hash::content_hash;
 use serde_json::{json, Value};
 
@@ -41,7 +43,7 @@ pub fn scrub(workspace: &Path, text: &str) -> Result<(String, Vec<String>)> {
     Ok((redaction.text, rules.into_iter().collect()))
 }
 
-pub fn preview(workspace: &Path, text: &str) -> Option<String> {
+fn as_previewed<T>(workspace: &Path, read: impl FnOnce(&RedactConfig) -> T) -> Option<T> {
     let mut configs = PREVIEW_CONFIGS
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
@@ -49,7 +51,15 @@ pub fn preview(workspace: &Path, text: &str) -> Option<String> {
         .entry(workspace.to_path_buf())
         .or_insert_with(|| personal_config(workspace).ok())
         .as_ref()
-        .map(|config| redact(text, config).text)
+        .map(read)
+}
+
+pub fn preview(workspace: &Path, text: &str) -> Option<Head> {
+    as_previewed(workspace, |config| redact_head(text, config))
+}
+
+pub fn preview_whole(workspace: &Path, text: &str) -> Option<String> {
+    as_previewed(workspace, |config| redact(text, config).text)
 }
 
 pub const SECRET_IN_SPEC: &str = "secret-in-spec";
