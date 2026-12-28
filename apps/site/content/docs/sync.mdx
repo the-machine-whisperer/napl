@@ -47,6 +47,9 @@ A secret filter reads everything first. A hit on a secret, a private key or a wo
 you allowed with `allowInSpec` too: that list lets napl's own checks pass the text, and the
 sync filter does not read it.
 
+A server that is briefly busy answers 503, and `napl-sync` waits and tries again, up to 4 times
+and for less than a minute in all, before it ends as `unavailable`.
+
 To keep pushing and pulling, `napl-sync run` repeats both every 60 seconds. `service print`
 prints a systemd unit or a launchd plist that runs it, and installs nothing:
 

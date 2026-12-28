@@ -5,7 +5,7 @@ use hyper::Method;
 use serde_json::{json, Value};
 
 use crate::credentials::{Credential, CredentialStore};
-use crate::http::{json_payload, Answer, Http, Payload};
+use crate::http::{json_payload, Answer, Http, Payload, Tried};
 use crate::outcome::{
     unauthenticated, unavailable, Failure, Result, EXIT_REFUSED, EXIT_UNAUTHENTICATED,
 };
@@ -84,14 +84,18 @@ fn credential_from(body: &Value) -> Result<Credential> {
     })
 }
 
-fn post(http: &Http, server: &str, path: &str, body: &Value) -> Result<Answer> {
+fn post_once(http: &Http, server: &str, path: &str, body: &Value) -> Result<Tried<Answer>> {
     let payload = json_payload(body.to_string().into_bytes());
-    http.send(
+    http.send_once(
         Method::POST,
         &format!("{server}{path}"),
         None,
         Some(&payload),
     )
+}
+
+fn post(http: &Http, server: &str, path: &str, body: &Value) -> Result<Answer> {
+    http.retrying(|_| post_once(http, server, path, body))
 }
 
 fn denied(outcome: &str) -> Failure {
@@ -138,10 +142,18 @@ pub fn login(
         .max(1);
     let expires = device["expiresIn"].as_u64().unwrap_or(DEFAULT_EXPIRES);
     let mut waited = 0;
+    let mut polls = 0;
+    let mut busy = false;
     while waited < expires {
         std::thread::sleep(Duration::from_secs(interval));
         waited += interval;
-        let answer = post(http, server, "/v1/auth/token", &json!({"deviceCode": code}))?;
+        polls += 1;
+        let poll = post_once(http, server, "/v1/auth/token", &json!({"deviceCode": code}))?;
+        let Tried::Done(answer) = poll else {
+            busy = true;
+            continue;
+        };
+        busy = false;
         if answer.status == 200 {
             let credential = credential_from(&parsed(&answer)?)?;
             let _guard = store.lock()?;
@@ -153,6 +165,11 @@ pub fn login(
             "slow-down" => interval += SLOW_DOWN_STEP,
             other => return Err(denied(other)),
         }
+    }
+    if busy {
+        return Err(unavailable(format!(
+            "the server answered 503 to the last of {polls} tries to sign in"
+        )));
     }
     Err(denied("expired-token"))
 }
@@ -194,22 +211,46 @@ impl Session<'_> {
     }
 
     pub fn send(&self, method: Method, path: &str, payload: Option<&Payload>) -> Result<Answer> {
+        self.http
+            .retrying(|_| self.send_once(method.clone(), path, payload))
+    }
+
+    pub fn send_unrepeated(
+        &self,
+        method: Method,
+        path: &str,
+        payload: Option<&Payload>,
+    ) -> Result<Answer> {
+        match self.send_once(method, path, payload)? {
+            Tried::Done(answer) => Ok(answer),
+            Tried::Busy(_) => Err(unavailable(
+                "the server answered 503 and may have made what was asked for, so it was not asked again",
+            )),
+        }
+    }
+
+    pub fn send_once(
+        &self,
+        method: Method,
+        path: &str,
+        payload: Option<&Payload>,
+    ) -> Result<Tried<Answer>> {
         let url = format!("{}{path}", self.server);
         let token = self.credential.borrow().access.clone();
-        let answer = self
+        let tried = self
             .http
-            .send(method.clone(), &url, Some(&token), payload)?;
-        if answer.status != 401 {
-            return Ok(answer);
+            .send_once(method.clone(), &url, Some(&token), payload)?;
+        if !matches!(&tried, Tried::Done(answer) if answer.status == 401) {
+            return Ok(tried);
         }
         self.refresh(&token)?;
         let token = self.credential.borrow().access.clone();
-        let answer = self.http.send(method, &url, Some(&token), payload)?;
-        if answer.status == 401 {
+        let tried = self.http.send_once(method, &url, Some(&token), payload)?;
+        if matches!(&tried, Tried::Done(answer) if answer.status == 401) {
             return Err(unauthenticated(
                 "the server refused a freshly refreshed token",
             ));
         }
-        Ok(answer)
+        Ok(tried)
     }
 }
