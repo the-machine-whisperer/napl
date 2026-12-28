@@ -1213,6 +1213,12 @@ whole map it already is.
 uses, counted in the semantic body without frontmatter or docs fences,
 and `fileLine` is the line in the file.
 
+`napl check` and `napl add` warn `secret-in-spec`, with path, line and
+rule and never the text, when the prompt holds a secret, a private key
+or a denied word; their exit codes are unchanged. A match of the secret
+or private-key rules that is not a secret is allowed by its
+`allowInSpec` entry in `.napl/redact.json`.
+
 ::: test
 name: "one map keeps, replaces, drops and adds claims in one add"
 given: { workspace: fixture_two_modules, working_tree_edit: rewrite_attributed_region, add: module_form_with_claim_map }
