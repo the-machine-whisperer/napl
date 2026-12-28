@@ -2012,8 +2012,8 @@ reports. `napl gc` without `--apply` only reads and takes no lock.
 `napl gc` never deletes anything reachable from a named head, an attached
 note or a commit marker, the line maps an anchored state names
 included, from the hosted head `napl-sync` recorded in
-`.napl/sync-state.json`, or from a proposal ref, a provenance file or the
-policy record. A snapshot the head's history does not hold is a tip: a
+`.napl/sync-state.json`, or from a proposal ref, a provenance file, the
+policy record or an adoption record. A snapshot the head's history does not hold is a tip: a
 branch git brought in, one `napl-sync` pulled ahead of its merge, or a
 commit that never finished. gc keeps every tip with all it reaches, lists
 the newest of them under `unmergedTips` with `unmergedTipsKept`, and
@@ -2039,7 +2039,7 @@ two of them from rewriting the layout at once. The publication lock
 keeps them off a writer whose objects nothing names yet: every writer
 that moves HEAD or writes a note index (commit, docs commit, remove, an
 anchored or spec landing, `merge --repair-head`, `notes add`), and every
-writer of a proposal ref, a provenance file or the policy record, holds it
+writer of a proposal ref, a provenance file, the policy record or an adoption record, holds it
 from its first published object until that name is in place, and recovery
 holds it while it reads and installs commit markers. A thread that holds it
 may take it again without waiting on itself. A writer that finds it held waits for it,
