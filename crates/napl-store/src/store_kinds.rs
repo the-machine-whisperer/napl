@@ -27,7 +27,14 @@ const OPS: [&str; 6] = [
     "remove-section",
 ];
 
-const SUBJECTS: [&str; 5] = ["proposal", "verdict", "conflict", "question", "policy"];
+const SUBJECTS: [&str; 6] = [
+    "proposal",
+    "verdict",
+    "conflict",
+    "question",
+    "policy",
+    "spec-text",
+];
 
 const OUTCOMES: [&str; 8] = [
     "approved",
