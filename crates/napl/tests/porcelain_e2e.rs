@@ -625,13 +625,14 @@ fn the_binaries_spawn_no_process_and_name_no_provider() {
             );
         } else if env_by_contract {
             assert_eq!(
-                reads, 2,
-                "{} reads the environment more than the two data-home lookups the hook contract allows",
+                reads, 3,
+                "{} reads the environment more than the three data-home lookups the hook contract allows",
                 path.display()
             );
             assert!(
                 text.contains("std::env::var_os(\"XDG_DATA_HOME\")")
-                    && text.contains("std::env::var_os(\"HOME\")"),
+                    && text.contains("std::env::var_os(\"HOME\")")
+                    && text.contains("std::env::var_os(\"LOCALAPPDATA\")"),
                 "{} reads an environment variable other than the data home",
                 path.display()
             );
