@@ -23,6 +23,7 @@ use crate::event_store::links::{self, EventLookup, PromptEvent};
 use crate::event_store::{checkouts, layout};
 use crate::review::{judge, judged_approved, Judge};
 use crate::store_view::{get_blob, get_json, get_object, ObjectSource};
+use crate::workspace::{discover_sources_by, read_listed};
 
 pub const REF_DIR: &str = "proposals";
 pub const PROVENANCE_DIR: &str = "provenance";
@@ -657,21 +658,54 @@ fn draft_from_store(store: &Store, id: &str, object: &str) -> Result<Value> {
     Ok(draft)
 }
 
-fn module_text(workspace: &Path, module: &str, path: &str) -> (String, Option<String>) {
-    let direct = std::fs::read_to_string(workspace.join(path))
+#[derive(Default)]
+struct Listing {
+    readings: Readings,
+    prompts: PromptTexts,
+    declared: Option<BTreeMap<String, String>>,
+}
+
+type PromptTexts = BTreeMap<String, Result<Option<String>>>;
+
+fn prompt_text(workspace: &Path, prompts: &mut PromptTexts, path: &str) -> Result<Option<String>> {
+    prompts
+        .entry(path.to_string())
+        .or_insert_with(|| read_listed(&workspace.join(path)))
+        .clone()
+}
+
+fn declared_paths(workspace: &Path, prompts: &mut PromptTexts) -> BTreeMap<String, String> {
+    let sources = discover_sources_by(workspace, |path| prompt_text(workspace, prompts, path));
+    let mut declared = BTreeMap::new();
+    for source in sources.unwrap_or_default() {
+        declared.entry(source.module).or_insert(source.path);
+    }
+    declared
+}
+
+fn module_text(
+    workspace: &Path,
+    listing: &mut Listing,
+    module: &str,
+    path: &str,
+) -> (String, Option<String>) {
+    let prompts = &mut listing.prompts;
+    let direct = prompt_text(workspace, prompts, path)
         .ok()
+        .flatten()
         .filter(|text| {
             crate::source::parse_source(path, text).map_or(true, |parsed| parsed.module == module)
         });
     if direct.is_some() {
         return (path.to_string(), direct);
     }
-    crate::workspace::discover_sources(workspace)
-        .ok()
-        .and_then(|sources| sources.into_iter().find(|source| source.module == module))
-        .map_or((path.to_string(), None), |source| {
-            let text = std::fs::read_to_string(workspace.join(&source.path)).ok();
-            (source.path, text)
+    listing
+        .declared
+        .get_or_insert_with(|| declared_paths(workspace, prompts))
+        .get(module)
+        .map_or((path.to_string(), None), |found| {
+            let text = prompt_text(workspace, prompts, found).ok().flatten();
+            (found.clone(), text)
         })
 }
 
@@ -765,7 +799,7 @@ fn settled_state(status: &Value) -> Option<&'static str> {
 fn assemble(
     workspace: &Path,
     judge: &Judge,
-    readings: &mut Readings,
+    listing: &mut Listing,
     id: String,
     known: Known,
     status: Option<&Value>,
@@ -773,8 +807,12 @@ fn assemble(
     let module = known.draft["module"].as_str()?.to_string();
     let base = known.draft["baseText"].as_str()?.to_string();
     let result = known.draft["result"]["text"].as_str()?.to_string();
-    let (module_path, current) =
-        module_text(workspace, &module, known.draft["modulePath"].as_str()?);
+    let (module_path, current) = module_text(
+        workspace,
+        listing,
+        &module,
+        known.draft["modulePath"].as_str()?,
+    );
     let settled = status
         .filter(|status| !known.shared && status["object"].as_str() == Some(known.object.as_str()))
         .and_then(|status| {
@@ -784,7 +822,7 @@ fn assemble(
             ))
         });
     let rebased = match &current {
-        Some(current) => rebase_with(readings, &module_path, &base, current, &result),
+        Some(current) => rebase_with(&mut listing.readings, &module_path, &base, current, &result),
         None => Rebase::Conflict(vec![Overlap {
             level: "module",
             base: format!("module {module:?} has no prompt file in the workspace"),
@@ -832,12 +870,12 @@ fn assemble(
 
 fn judged(workspace: &Path, judge: &Judge, found: BTreeMap<String, Known>) -> Vec<Proposal> {
     let statuses = read_local(workspace, STATUSES);
-    let mut readings = Readings::default();
+    let mut listing = Listing::default();
     found
         .into_iter()
         .filter_map(|(id, known)| {
             let status = statuses.get(&id);
-            assemble(workspace, judge, &mut readings, id, known, status)
+            assemble(workspace, judge, &mut listing, id, known, status)
         })
         .collect()
 }
@@ -899,7 +937,7 @@ pub fn pending_in(workspace: &Path, modules: &BTreeSet<&str>) -> Result<Vec<Pend
             .is_some_and(|module| modules.contains(module))
     };
     let mut pending = Vec::new();
-    let mut readings = Readings::default();
+    let mut listing = Listing::default();
     for id in ids {
         let local = drafts.remove(&id);
         let Some((object, names)) = refs
@@ -938,7 +976,7 @@ pub fn pending_in(workspace: &Path, modules: &BTreeSet<&str>) -> Result<Vec<Pend
                 shared: true,
                 decisions,
             };
-            assemble(workspace, &judge, &mut readings, id, known, None)
+            assemble(workspace, &judge, &mut listing, id, known, None)
                 .is_some_and(|proposal| [PROPOSED, CONFLICT].contains(&proposal.state))
         };
         pending.extend(one.filter(|_| waits));
@@ -1526,5 +1564,19 @@ mod tests {
         );
         key[0] ^= 1;
         assert_ne!(prompt_ref(&key, &event)["hmac"], reference["hmac"]);
+    }
+
+    #[test]
+    fn one_listing_reads_a_moved_prompt_and_walks_for_it_once() {
+        let root =
+            std::env::temp_dir().join(format!("napl-unit-{}-moved-prompt", std::process::id()));
+        std::fs::create_dir_all(root.join("new")).unwrap();
+        let text = "---\nmodule: m\ndeps: []\ntargets: [rust]\n---\n# M\n";
+        std::fs::write(root.join("new/m.napl"), text).unwrap();
+        let mut listing = Listing::default();
+        let first = module_text(&root, &mut listing, "m", "old/m.napl");
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(first, ("new/m.napl".to_string(), Some(text.to_string())));
+        assert_eq!(module_text(&root, &mut listing, "m", "old/m.napl"), first);
     }
 }

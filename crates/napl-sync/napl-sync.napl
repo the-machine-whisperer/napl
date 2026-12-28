@@ -12,36 +12,58 @@ You log in once, link the project, and push. A push sends the prompts, the decis
 
 `napl-sync web` prints a link that opens the hosted copy in your browser, signed in as you. The link works once and for five minutes, and the pages only read.
 
+Your login is kept in the keychain of your system when it answers, and otherwise, as on a server or over SSH, in a file only you can read. A machine with no person at it, such as a CI job, signs in with a project token in the environment variable `NAPL_SYNC_TOKEN` and keeps nothing. An owner makes one with `napl-sync token`, and invites a teammate with `napl-sync invite`, which prints a link to send them.
+
+After a push or a pull, `napl-sync` tells you when the hosted copy expects your branch to conflict with the main branch. It only warns: nothing fails.
+
 Before anything leaves your machine a secret filter reads it. If it finds a secret, the push stops and says which object and which rule, and nothing is sent. Proposals you have not approved never leave your machine. If you reject one after a push sent it, your next push removes its reference on the server.
 :::
 
 # napl_sync: the C-13 sync client
 
-This module is the binary `napl-sync` and its library `napl_sync`, in the crate `crates/napl-sync`. It is the client of the sync wire protocol I-09 and of the device-flow seam C20-v1. It is a workspace member that nothing links into `napl`, and it is the one place a napl workspace talks to a hosted service (K-02). It reads objects with `napl-store`'s public API and reads the store's own types and kinds to frame, check and follow every object; it uses `napl` for the contract version and the place of this machine's private data, and `napl-redact` for the filter. It uses those public APIs and does not reimplement their types, their framing or their hashing. The one exception is the loader of `closure`, which keeps the pack indexes and pack bytes of one command in memory, following the documented pack layout, so a walk over thousands of objects does not parse an index per object. The library root `src/lib.rs` is the derived sorted list of `pub mod` lines plus the `Filter` re-export. The crate has no code comments.
+This module is the binary `napl-sync` and its library `napl_sync`, in the crate `crates/napl-sync`. It is the client of the sync wire protocol I-09 and of the device-flow seam C20-v1. It is a workspace member that nothing links into `napl`, and it is the one place a napl workspace talks to a hosted service (K-02). It reads objects with `napl-store`'s public API and reads the store's own types and kinds to frame, check and follow every object; it uses `napl` for the contract version and the place of this machine's private data, and `napl-redact` for the filter. It uses those public APIs and does not reimplement their types, their framing or their hashing. The one exception is the loader of `closure`, which keeps the pack indexes and pack bytes of one command in memory, following the documented pack layout, so a walk over thousands of objects does not parse an index per object. The library root `src/lib.rs` is the derived sorted list of `pub mod` lines plus the `Filter` re-export. The crate has no code comments. It runs one kind of other program, the keychain tools, and only `src/keychain.rs` does: the spawn rule of `crates/napl/tests/p1_boundary.rs` names that one file, and every other P1 scan covers the whole crate. It is never linked into `napl`.
 
 ## commands
 
 Every command prints one JSON object, canonical, with `v` 1 and `outcome`, on standard output; a `usage` error goes to standard error, as `napl` does. `--workspace <dir>` names the workspace directory; without it the nearest directory at or above the current one that holds `.napl` is used.
 
-- `napl-sync login --server <url>` runs the device flow of C20-v1: it prints the address and the user code to standard error, polls every `interval` seconds (adding 5 on `slow-down`) until approval, refusal or `expiresIn`, and stores the tokens. Outcome `logged-in`.
+- `napl-sync login --server <url>` runs the device flow of C20-v1: it prints the address and the user code to standard error, polls every `interval` seconds (adding 5 on `slow-down`) until approval, refusal or `expiresIn`, and stores the tokens. Outcome `logged-in`, with `storedIn`, `keychain` or `file`. When the keychain already holds the login for this server, it is tried before the address is printed, by writing and removing a throwaway entry, so nobody approves a code whose token cannot be kept.
 - `napl-sync logout [--server <url>]` revokes the token and removes it locally, also when the server is unreachable, in which case the outcome is `unavailable` with `removed: true`. Outcome `logged-out`.
 - `napl-sync whoami [--server <url>]` answers the principal and project roles of `GET /v1/auth/me`.
 - `napl-sync link --project <id> [--server <url>]` writes the committed file `.napl/remote.json`, `{"v":1,"server","project"}`, which holds no secret, and adds `sync-state.json` to `.napl/.gitignore`. Outcome `linked`.
 - `napl-sync push [--dry-run]`, `napl-sync pull` and `napl-sync run [--interval <seconds>]` are described below.
 - `napl-sync web [--server <url>] [--project <id>]` asks `POST /v1/auth/web-links` for a single-use sign-in link to the web read surface, naming the project given, else the project this workspace is linked to on that server, else none. It prints the address to standard error and answers `url`, `expiresIn`, `server` and `project` when one was named, with the outcome `web-link`. It opens nothing.
+- `napl-sync invite --principal <id> --role <role>` asks `POST /v1/p/{project}/invitations` with `{principal, role}` for the linked project and answers `url`, `expiresIn`, `principal`, `role`, `server` and `project`, with the outcome `invited`. The service decides which roles and which callers are allowed.
+- `napl-sync token --role <role> [--expires-in <seconds>]` mints a project token with `POST /v1/p/{project}/tokens` and answers `token`, `role`, `server` and `project`, with the outcome `token-minted`. This answer is the only place the token appears: it is neither stored nor printed anywhere else.
 - `napl-sync service print [--interval <seconds>] [--format systemd|launchd]` answers the text of a systemd user unit or a launchd plist that runs `napl-sync run` in the workspace, and the path to install it at, in `content` and `installPath`. It installs nothing.
 
-The server is `--server`, else the server of `.napl/remote.json`, else the only logged-in one. A server URL is `https`, or plain `http` for a loopback host only, and carries no user, query or fragment. TLS is rustls with the web public roots, as `napl-usage-proxy` uses it. Redirects are never followed.
+The server is `--server`, else the server of `.napl/remote.json`, else the only logged-in one (a project token has its own rule below). A word that is not understood is repeated in a `usage` error only up to its first `=`, so a secret typed as a flag value is not echoed. A server URL is `https`, or plain `http` for a loopback host only, and carries no user, query or fragment. TLS is rustls with the web public roots, as `napl-usage-proxy` uses it. Redirects are never followed.
 
 A request has 10 seconds to open its TCP connection and 60 seconds in all, the body of the answer included, and reads at most 32 MiB of answer; a connection that does not open in time, an answer that does not arrive in time and a longer answer all end as `unavailable`.
 
 ## outcomes
 
-Exit codes are stable: 0 success; 2 `usage` and `prerequisite` (no workspace, link, git branch or committed snapshot); 12 `behind`, `diverged` or `conflict`; 23 `resource-limit`; 24 `unsupported-version`; 25 `store-integrity`; 26 `io-error`; 30 `unauthenticated`; 31 `filter-absent`; 32 `secret-detected`; 33 `refused`, which carries the server's own outcome as `serverOutcome`; and 34 `unavailable`, the one code for an unreachable, failing or unreadable server. A command that ends in 34 has written nothing that describes the server.
+Exit codes are stable: 0 success; 2 `usage` and `prerequisite` (no workspace, link, git branch or committed snapshot); 12 `behind`, `diverged` or `conflict`; 23 `resource-limit`; 24 `unsupported-version`; 25 `store-integrity`; 26 `io-error` and `keychain-error`; 30 `unauthenticated`; 31 `filter-absent`; 32 `secret-detected`; 33 `refused`, which carries the server's own outcome as `serverOutcome`; and 34 `unavailable`, the one code for an unreachable, failing or unreadable server. A command that ends in 34 has written nothing that describes the server.
+
+A refusal's `detail` is the `message` of the server's body, else its `detail`, and a `message` is also answered as `message`. A hosted project that takes no writes answers 503 with the outcome `frozen`, the one answer of 500 and above that is not `unavailable`; a suspended one answers 403 `suspended`; an upload over the quota gets 413 `quota-exceeded`. All three are `refused` with that `serverOutcome`. Every other 413 is `resource-limit`.
 
 ## credentials
 
-Tokens live behind the `CredentialStore` trait so that a keychain backend can follow. The file backend writes `credentials.json` in `$XDG_CONFIG_HOME/napl`, else `~/.config/napl` (`~/Library/Application Support/napl` on macOS, `%APPDATA%\napl` on Windows), mode 0600 inside a 0700 directory, by rename, keyed by server URL, so a committed `remote.json` can only ever reach a server the user logged in to. A 401 refreshes once and repeats the request. A refresh holds a lock file and first rereads the store, because a refresh token works once: a second process that lost the race adopts the new token and does not replay the old one.
+Login tokens live behind the `CredentialStore` trait. There are two backends, and `detect` picks one for each command.
+
+The keychain is used where there is one, and a keychain is there only when it answers. On macOS it is reached through `/usr/bin/security`. On Linux it is the Secret Service, reached through `secret-tool`, when that is an executable in an absolute directory of `PATH`, a session bus answers and a Secret Service answers on that bus. A session bus answers when a `unix:path=` or `unix:abstract=` address of `DBUS_SESSION_BUS_ADDRESS`, or `$XDG_RUNTIME_DIR/bus` when that variable is unset, accepts a connection. `NAPL_SYNC_CREDENTIALS=file` turns the keychain off. An entry is named by the server URL under the service `napl-sync:<hash of the config directory>`, so two config directories never share a login or race each other's refresh. Its secret is the hexadecimal form of the canonical JSON of the tokens and the principal, and it reaches the tool on standard input only: `secret-tool store` reads it there, and `security` is run as `security -i` with the whole `add-generic-password` command on standard input. No secret is ever an argument. Every write is read back. A tool has 60 seconds to answer, and its message is left out of an error when it holds a long run of hexadecimal digits, which may be the secret repeated.
+
+The file backend writes `credentials.json` in `$XDG_CONFIG_HOME/napl`, else `~/.config/napl` (`~/Library/Application Support/napl` on macOS, `%APPDATA%\napl` on Windows), mode 0600 inside a 0700 directory, by rename, keyed by server URL, so a committed `remote.json` can only ever reach a server the user logged in to. The same file is the index of the keychain: an entry whose tokens moved there holds only `{"keychain": "macos" | "secret-service"}`. A login found in the file with its tokens is used as it is, and the next save moves it to the keychain and leaves no token in the file.
+
+The index decides what a failing keychain means. A save of a login the keychain does not hold, a new one or one still in the file, goes to the file when the keychain does not take it: no Secret Service answers, the keyring is locked with nobody to unlock it, or macOS cannot ask a person, as over SSH. `login` then answers `storedIn` `file`, an existing file login goes on in the file through every refresh, and each later save tries the keychain again. A login the keychain already holds never moves to the file. When that keychain is locked, fails or does not answer at all, the command ends in `keychain-error` with `keychain` naming it, and the file is left as it is.
+
+`secret-tool` answers a locked entry and a missing one alike, with status 1 and no message, so after that answer `secret-tool search` is asked whether the entry exists, and one that exists is locked. A keychain that answers and no longer holds the login is `unauthenticated` with `keychain`, and `logout` then removes the entry from the file and answers `keychainItem` `absent`. With `NAPL_SYNC_CREDENTIALS=file` a login the keychain holds is `unauthenticated` with `keychain`, and a new login in the file replaces it.
+
+A 401 refreshes once and repeats the request. A refresh holds a lock file and first rereads the store, because a refresh token works once: a second process that lost the race adopts the new token and does not replay the old one. Before it spends the refresh token it saves the tokens it holds, so a store that cannot take the successor is reported while the token is still good.
+
+## project token
+
+`NAPL_SYNC_TOKEN` holds a project token for a machine with no person at it. No other name and no flag carries one. While it is set, `push`, `pull`, `run` and `whoami` send it to the server of `--server` (`whoami` only) or of `.napl/remote.json` and to no other: with neither, the command is refused and nothing is sent. They read and write no credential, never refresh, and end a 401 in `unauthenticated`. `login`, `logout`, `web`, `invite` and `token` are `usage` while it is set, because they need a person's login. A token that is empty, is not text, or holds whitespace or control characters is `usage`, and its text is in no output.
 
 ## filter
 
@@ -73,6 +95,10 @@ Approved proposals that have not landed go to `proposals/<id>`; drafts never lea
 
 `--dry-run` sends no body and writes nothing: it reads the hosted refs, walks and scans, and answers what a push would move.
 
+## predicted conflicts
+
+The service reports the conflicts it predicts for a ref in the blob at `conflicts/<first 32 hex digits of the SHA-256 of the ref name>`. After a push or a pull that succeeds, the client reads the one of `branches/<branch>`, and when its `source` is that ref and its `sourceValue` is the hosted value of the branch, the answer carries `predictedConflicts`: `[{"ref", "target", "conflicts"}]`, each conflict without its `base`, `ours` and `theirs` texts. A report about another value is out of date and left out. The field is absent when there is nothing to say, and nothing about it, an unreadable report included, fails the command. The service writes a report some time after a ref moves, so the push that moved it usually does not name its conflict yet; the next pull does.
+
 ## pull
 
 `pull` fetches the closure of the hosted branch into the local store, checking every object against its name and publishing children before parents, so an interrupted pull leaves no object pointing at nothing. It takes the store's publication lock (`napl_store::store_io::PUBLISH_LOCK`, stolen from a dead holder by pid) after the download and holds it while it writes the objects the store lacks, the ones it already held during the walk included, and records the hosted head, so no `napl` sweep or repack falls between; `napl` keeps the recorded head as a root until it is merged. A push that fetches, because the hosted branch moved, does the same. It never moves `HEAD` and never touches the working tree. Code blobs are not fetched, because the service does not hold them; git brings them when the branch is merged.
@@ -81,7 +107,7 @@ Approved proposals that have not landed go to `proposals/<id>`; drafts never lea
 
 ## run
 
-`run` pushes and pulls every `--interval` seconds (default 60), printing a line to standard error when the result changes. A moved branch is a normal result. After a failure the wait doubles up to 300 seconds, and a push stopped by the filter or refused by the server does not stop pulls. A missing filter, a missing link, an older store contract or a dead login end the loop with that outcome. `SIGTERM` or `SIGINT` ends it after the current cycle with outcome `stopped`, the number of cycles and the last report.
+`run` pushes and pulls every `--interval` seconds (default 60), printing a line to standard error when the result changes, a predicted conflict that appears or goes included. A moved branch is a normal result. After a failure the wait doubles up to 300 seconds, and a push stopped by the filter or refused by the server does not stop pulls, so a frozen project is pushed to again once it is thawed. A keychain that holds the login and fails during the loop is retried like any other failure. A missing filter, a missing link, an older store contract or a dead login end the loop with that outcome. `SIGTERM` or `SIGINT` ends it after the current cycle with outcome `stopped`, the number of cycles and the last report.
 
 ## Tests
 
@@ -179,4 +205,82 @@ expect: { refreshed: true, offline_exit: 34, sync_state: unchanged }
 name: the loop pushes and pulls until SIGTERM and then stops cleanly
 given: { command: run, signal: SIGTERM }
 expect: { exit: 0, outcome: stopped }
+:::
+
+::: test
+name: a project token pushes and pulls and stores nothing
+given: { env: NAPL_SYNC_TOKEN, commands: [push, pull, run, whoami] }
+expect: { exit: 0, credentials_written: 0, refreshes: 0 }
+:::
+
+::: test
+name: a refused project token is unauthenticated and nothing is refreshed
+given: { env: NAPL_SYNC_TOKEN, server_answers: 401, login: stored }
+expect: { exit: 30, outcome: unauthenticated, refreshes: 0 }
+:::
+
+::: test
+name: a project token goes only to a named server
+given: { env: NAPL_SYNC_TOKEN, workspace: unlinked, command: whoami }
+expect: { exit: 2, requests: 0 }
+:::
+
+::: test
+name: a command that needs a person refuses a project token
+given: { env: NAPL_SYNC_TOKEN, commands: [login, logout, web, invite, token] }
+expect: { exit: 2, outcome: usage, requests: 0 }
+:::
+
+::: test
+name: a broken project token is usage and is never shown
+given: { env: [empty, spaced, control, not-text] }
+expect: { exit: 2, outcome: usage, token_in_output: false }
+:::
+
+::: test
+name: the keychain gets the token on standard input and the file loses it
+given: { keychain: [secret-service, macos], command: login }
+expect: { storedIn: keychain, secret_in_arguments: false, token_in_file: false }
+:::
+
+::: test
+name: an existing file login is refreshed in the file where no keychain can take it
+given: { keychain: [no-secret-service, locked-unattended], login: in-file, access_token: expired }
+expect: { exit: 0, refreshes: 1, token_in_file: true }
+:::
+
+::: test
+name: a new login stays in the file where no keychain can take it
+given: { keychain: [no-secret-service, locked-unattended, failing], command: login }
+expect: { exit: 0, storedIn: file }
+:::
+
+::: test
+name: a login the keychain holds is named when it fails and never moves to the file
+given: { keychain: [locked, no-secret-service, no-session-bus], login: in-keychain }
+expect: { exit: 26, outcome: keychain-error, file: unchanged }
+:::
+
+::: test
+name: a refresh token is not spent when the keychain that holds it cannot take the next
+given: { keychain: read-only, login: in-keychain, access_token: expired }
+expect: { outcome: keychain-error, refreshes: 0 }
+:::
+
+::: test
+name: invite answers with the link and token prints the new token once
+given: { commands: [invite, token] }
+expect: { outcomes: [invited, token-minted], token_printed: 1 }
+:::
+
+::: test
+name: a predicted conflict of the branch is named after a push and a pull
+given: { conflicts: [this-branch, out-of-date, unreadable, another-branch] }
+expect: { named: this-branch, exit: 0 }
+:::
+
+::: test
+name: a frozen or suspended or full project is refused with the server outcome
+given: { server: [frozen, suspended, quota-exceeded] }
+expect: { exit: 33, outcome: refused, run_on_frozen: keeps-going }
 :::

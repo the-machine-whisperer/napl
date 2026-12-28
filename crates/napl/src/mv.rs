@@ -1,24 +1,29 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::authoring::draft_receipt;
 use crate::commit::{commit_judged, recover, AttributionMode, CommitReport};
 use crate::compile::{base_output_files, head_states};
 use crate::disk::{self, Store};
 use crate::error::{error, error_payload, error_with, CompilerError, OutcomeCode, Result};
+use crate::paths::join_root;
 use crate::porcelain::committed_state;
 use crate::store_view::{get_blob, ObjectSource};
-use crate::target::{builtin_target, placement_root, TargetDef};
+use crate::target::{
+    builtin_target, lines_naming, placement_root, projection_owned_paths, TargetDef,
+};
 use crate::transaction::{
-    held_by_others, owner_label, taken_json, taken_paths, target_flag, Taken,
+    held_by_others, owner_label, taken_json, taken_paths, target_flag, HandOver, Taken,
 };
 use crate::workspace::{discover_sources, write_file};
 
 /// Relocate a module's installed files to a new placement through the guarded
 /// commit path, re-verifying at the destination. Nothing installs unless the
-/// commit succeeds, and no edit or file on disk is lost to it.
+/// commit succeeds, and no edit or file on disk is lost to it. The answer names
+/// the lines of the old crate's entry file that still point at the module, and
+/// none of them is edited.
 pub fn relocate_module(
     workspace: &Path,
     target_name: &str,
@@ -26,19 +31,29 @@ pub fn relocate_module(
     dest: &str,
 ) -> CommitReport {
     match prepare(workspace, target_name, module, dest) {
-        Ok(plan) => commit_judged(
-            workspace,
-            &plan.receipt_path,
-            &plan.staging,
-            plan.attribution_path.as_deref(),
-            if plan.no_verify {
-                AttributionMode::Escape
-            } else {
-                AttributionMode::Prove
-            },
-            None,
-            Some(&|store, states| judge_disk(workspace, store, states, &plan.judged)),
-        ),
+        Ok(plan) => {
+            let mut report = commit_judged(
+                workspace,
+                &plan.receipt_path,
+                &plan.staging,
+                plan.attribution_path.as_deref(),
+                if plan.no_verify {
+                    AttributionMode::Escape
+                } else {
+                    AttributionMode::Prove
+                },
+                None,
+                &HandOver::default(),
+                Some(&|store, states| judge_disk(workspace, store, states, &plan.judged)),
+            );
+            if report.outcome == OutcomeCode::Success {
+                let left = left_references(workspace, &plan.old_root, &plan.judged);
+                if !left.is_empty() {
+                    report.payload["leftReferences"] = json!(left);
+                }
+            }
+            report
+        }
         Err(err) => CommitReport {
             outcome: err.code,
             payload: error_payload(&err, false, false),
@@ -53,6 +68,7 @@ struct RelocationPlan {
     receipt_path: std::path::PathBuf,
     attribution_path: Option<std::path::PathBuf>,
     no_verify: bool,
+    old_root: String,
     judged: Judged,
 }
 
@@ -185,8 +201,52 @@ fn prepare(
         receipt_path,
         attribution_path,
         no_verify,
+        old_root,
         judged,
     })
+}
+
+/// The lines of the old crate's entry file that still name what the move took
+/// out of it: each module path whose source is gone, and each file.
+fn left_references(workspace: &Path, old_root: &str, judged: &Judged) -> Vec<Value> {
+    let Ok(target) = builtin_target(&judged.target) else {
+        return Vec::new();
+    };
+    let Some(entry) = projection_owned_paths(&target, old_root).into_iter().next() else {
+        return Vec::new();
+    };
+    let Ok(text) = std::fs::read_to_string(workspace.join(&entry)) else {
+        return Vec::new();
+    };
+    let source_dir = join_root(old_root, &target.source_dir);
+    let extension = format!(".{}", target.source_extension);
+    let there = |path: &str| workspace.join(&source_dir).join(path).is_file();
+    let mut modules: BTreeSet<String> = BTreeSet::new();
+    let mut files: BTreeSet<String> = BTreeSet::new();
+    for gone in &judged.moves {
+        let Some(file) = gone.from.strip_prefix(&format!("{source_dir}/")) else {
+            continue;
+        };
+        let Some(stem) = file.strip_suffix(&extension) else {
+            continue;
+        };
+        if matches!(stem, "lib" | "main") || there(file) {
+            continue;
+        }
+        files.insert(file.to_string());
+        let stem = stem.strip_suffix("/mod").unwrap_or(stem);
+        let parts: Vec<&str> = stem.split('/').collect();
+        for taken in 1..=parts.len() {
+            let path = parts[..taken].join("/");
+            if !there(&format!("{path}{extension}")) && !there(&format!("{path}/mod{extension}")) {
+                modules.insert(parts[..taken].join("::"));
+            }
+        }
+    }
+    lines_naming(&text, &modules, &files)
+        .into_iter()
+        .map(|(line, text)| json!({ "line": line, "path": entry, "text": text }))
+        .collect()
 }
 
 /// Refuse a move that would discard an edit or write over a file.

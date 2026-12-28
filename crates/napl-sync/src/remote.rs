@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use crate::auth::Session;
 use crate::http::{json_payload, Answer, Payload};
-use crate::objects::Object;
+use crate::objects::{parse, sha256_hex, Object};
 use crate::outcome::{unavailable, Failure, Result, EXIT_REFUSED, EXIT_RESOURCE_LIMIT};
 use crate::records::Records;
 
@@ -62,10 +62,11 @@ fn json_of(answer: &Answer) -> Result<Value> {
 pub fn refused_by_server(answer: &Answer) -> Failure {
     let body = json_of(answer).unwrap_or(Value::Null);
     let server_outcome = body["outcome"].as_str().unwrap_or("unknown");
-    let detail = body["detail"]
+    let detail = body["message"]
         .as_str()
+        .or_else(|| body["detail"].as_str())
         .unwrap_or("the server refused the request");
-    let (outcome, exit_code) = if answer.status == 413 {
+    let (outcome, exit_code) = if answer.status == 413 && server_outcome != "quota-exceeded" {
         ("resource-limit", EXIT_RESOURCE_LIMIT)
     } else {
         ("refused", EXIT_REFUSED)
@@ -73,7 +74,7 @@ pub fn refused_by_server(answer: &Answer) -> Failure {
     let mut failure = Failure::new(outcome, exit_code, detail)
         .with("serverOutcome", json!(server_outcome))
         .with("status", json!(answer.status));
-    for key in ["names", "missing", "policy"] {
+    for key in ["names", "missing", "policy", "message"] {
         if let Some(value) = body.get(key) {
             failure = failure.with(key, value.clone());
         }
@@ -117,6 +118,33 @@ impl Remote<'_> {
                 .map_err(|_| unavailable("the ref's records are not readable"))?,
         };
         Ok((text_of(&body, "value"), records))
+    }
+
+    pub fn predicted_conflicts(&self, branch: &str, hosted: &str) -> Option<Value> {
+        let source = format!("branches/{branch}");
+        let name = format!("conflicts/{}", &sha256_hex(source.as_bytes())[..32]);
+        let value = self.ref_state(&name).ok()?.0?;
+        let report = parse(&value, self.fetch(&value).ok()??)
+            .ok()?
+            .value()
+            .ok()?;
+        if report["source"] != source.as_str() || report["sourceValue"] != hosted {
+            return None;
+        }
+        let conflicts: Vec<Value> = report["conflicts"]
+            .as_array()?
+            .iter()
+            .filter_map(Value::as_object)
+            .map(|entry| {
+                let mut entry = entry.clone();
+                for side in ["base", "ours", "theirs"] {
+                    entry.remove(side);
+                }
+                Value::Object(entry)
+            })
+            .collect();
+        (!conflicts.is_empty())
+            .then(|| json!([{"ref": name, "target": report["target"], "conflicts": conflicts}]))
     }
 
     pub fn missing(&self, names: &[String]) -> Result<BTreeSet<String>> {

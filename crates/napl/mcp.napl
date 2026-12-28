@@ -532,6 +532,10 @@ and returns an amendment whose base and result are that text, with no
 canonical ops. It validates the claims as `amend` does and refuses an empty
 list with `usage`.
 
+`src/amend/mod.rs` gives the rest of the crate the engine's public names,
+among them `rebase_with` from the rebase the proposals module owns: the same
+rebase as `rebase`, over a `Readings` cache the caller keeps across calls.
+
 ## Sections, sentences and ids
 
 The outline segments the prompt with `segment`. Atoms that start at or
@@ -560,6 +564,8 @@ anchors or slugs of the enclosing headings and its own slug joined by
 it does for a top-level heading, the anchor is `section-<n>` instead, so
 an explicit anchor is never shared with a slug at any level; the
 headings below it join that `section-<n>` in their paths.
+`section_anchors` in `src/amend/outline.rs` answers the anchors of a text's
+heading sections alone, without `_preamble`, for the rebase to compare.
 
 Every sentence sub-span is a sentence. Its id is
 `<parentAtomIndex>.<subIndex>:<first 16 hex digits of its content

@@ -17,9 +17,10 @@ release_tag_glob='v*'
 non_publishing_jobs='build attest'
 write_scopes_by_job='attest:id-token,attestations publish-npm:id-token github-release:contents'
 unguarded_write_job_actions='attest:actions/download-artifact,actions/attest-build-provenance'
-cargo_build_command="cargo build --release --locked -p napl --target \${{ matrix.target }}"
-cross_build_command="cross build --release --locked -p napl --target \${{ matrix.target }}"
-local_build_command="cargo build --release --locked -p napl --target ${host_triple}"
+shipped_binaries='napl napl-sync'
+cargo_build_command="cargo build --release --locked -p napl -p napl-sync --target \${{ matrix.target }}"
+cross_build_command="cross build --release --locked -p napl -p napl-sync --target \${{ matrix.target }}"
+local_build_command="cargo build --release --locked -p napl -p napl-sync --target ${host_triple}"
 provider_pattern='api\.anthropic\.com|api\.openai\.com|(ANTHROPIC|OPENAI|GEMINI)_'
 proxy_name='napl-usage-proxy'
 skipped_line='skipped: no Apple credentials'
@@ -41,12 +42,13 @@ usage() {
     '       release-dryrun.sh --scan <path>...' \
     '       release-dryrun.sh --pin-workspace-deps <package-dir>' \
     '' \
-    '--self-test  static guard on .github/workflows/release.yml, mutation tests that prove the guard can fail,' \
-    '             and planted-literal tests of the byte scan, the proxy-name check, the help check and the' \
-    '             workspace-protocol pin.' \
-    '--local      Linux x86-64 only: the release build of napl, the release content check, the workspace-protocol' \
-    '             pin and npm pack --dry-run for every package under npm/, install.sh from the local asset,' \
-    '             napl --version, napl init.' \
+    '--self-test  static guard on .github/workflows/release.yml and npm/, mutation tests that prove the guard can' \
+    '             fail, and planted-literal tests of the byte scan, the proxy-name check, the help check and the' \
+    '             workspace-protocol pin. It runs the staging, signing and package-placing steps of release.yml' \
+    '             in a sandbox with stand-in tools.' \
+    '--local      Linux x86-64 only: the release build of napl and napl-sync, the release content check, the' \
+    '             workspace-protocol pin and npm pack --dry-run for every package under npm/, both npm commands' \
+    '             started from packed tarballs, install.sh from the local assets, napl --version, napl init.' \
     '--dispatch   with --plan, at approval time: resolves <ref> in <owner/name> to a commit SHA, checks the static' \
     '             guard of release.yml read at that SHA, prints the SHA and the exact approved command, and' \
     '             dispatches nothing. With --sha, the approved command: requires <ref> to still resolve to that' \
@@ -805,6 +807,215 @@ check_publish_pins() {
   facts_check pin "$1"
 }
 
+step_lines() {
+  awk -v step="$2" '
+    /^[[:space:]]*$/ { if (found) print; next }
+    { match($0, /^ */); ind = RLENGTH }
+    found && ind <= base { exit }
+    found { print; next }
+    { line = $0; sub(/^ */, "", line) }
+    line == "- name: " step { found = 1; base = ind; print }
+  ' "$1"
+}
+
+step_run() {
+  step_lines "$1" "$2" | awk '
+    /^[[:space:]]*$/ { if (block) print ""; next }
+    { match($0, /^ */); ind = RLENGTH; line = substr($0, ind + 1) }
+    block && ind <= key { block = 0 }
+    block { if (body < 0) body = ind; print substr($0, body + 1); next }
+    line ~ /^run:[[:space:]]*[|]/ { block = 1; key = ind; body = -1; next }
+    line ~ /^run:[[:space:]]/ { sub(/^run:[[:space:]]*/, "", line); print line }
+  '
+}
+
+step_has_line() {
+  step_lines "$1" "$2" | sed -e 's/^ *//' | grep -qxF -- "$3"
+}
+
+step_unconditional() {
+  [ -n "$(step_lines "$1" "$2")" ] && ! step_lines "$1" "$2" | grep -qE '^ +(- )?(if|continue-on-error):'
+}
+
+step_at() {
+  grep -nxE " +- name: $2" "$1" | head -1 | cut -d: -f1
+}
+
+binary_ext() {
+  case "$1" in *windows*) printf '.exe' ;; esac
+}
+
+package_suffix() {
+  case "$1" in
+    aarch64-apple-darwin) printf 'darwin-arm64' ;;
+    x86_64-apple-darwin) printf 'darwin-x64' ;;
+    x86_64-unknown-linux-gnu) printf 'linux-x64-gnu' ;;
+    aarch64-unknown-linux-gnu) printf 'linux-arm64-gnu' ;;
+    x86_64-pc-windows-msvc) printf 'win32-x64' ;;
+  esac
+}
+
+expand_matrix() {
+  sed -e "s/\${{ matrix\.target }}/$1/g" -e "s/\${{ matrix\.ext }}/$2/g"
+}
+
+run_step() {
+  step_script="$(step_run "$1" "$2" | expand_matrix "$4" "$5")"
+  box="$3"
+  shift 5
+  [ -n "${step_script}" ] || return 1
+  (cd "${box}" && env -i PATH="${box}/stubs:/usr/bin:/bin" HOME="${box}" GITHUB_WORKSPACE="${box}" RUNNER_TEMP="${box}" "$@" \
+    bash --noprofile --norc -eo pipefail -c "${step_script}") >>"${box}/step.log" 2>&1
+}
+
+stub() {
+  mkdir -p "$1/stubs"
+  printf '#!/bin/sh\n%s\n' "$3" >"$1/stubs/$2"
+  chmod +x "$1/stubs/$2"
+}
+
+check_stages_both() {
+  step_unconditional "$1" 'Stage binaries' || return 1
+  guard_box="$(mktemp -d "${scratch}/stage.XXXXXX")"
+  for target in ${all_targets}; do
+    ext="$(binary_ext "${target}")"
+    case_box="${guard_box}/${target}"
+    mkdir -p "${case_box}/target/${target}/release"
+    for name in ${shipped_binaries}; do
+      printf '%s %s\n' "${name}" "${target}" >"${case_box}/target/${target}/release/${name}${ext}"
+    done
+    run_step "$1" 'Stage binaries' "${case_box}" "${target}" "${ext}" || return 1
+    for name in ${shipped_binaries}; do
+      cmp -s "${case_box}/target/${target}/release/${name}${ext}" "${case_box}/dist/${name}-${target}${ext}" || return 1
+    done
+  done
+}
+
+check_signs_both() {
+  sign_step='Notarize macOS binaries'
+  step_has_line "$1" "${sign_step}" "if: runner.os == 'macOS'" || return 1
+  guard_box="$(mktemp -d "${scratch}/sign.XXXXXX")"
+  for target in aarch64-apple-darwin x86_64-apple-darwin; do
+    case_box="${guard_box}/${target}"
+    mkdir -p "${case_box}/dist"
+    stub "${case_box}" security 'exit 0'
+    stub "${case_box}" openssl 'echo password'
+    stub "${case_box}" codesign 'printf "%s\n" "$*" >>"$HOME/codesign.log"'
+    stub "${case_box}" ditto 'printf "%s\n" "$4" >"$5"'
+    stub "${case_box}" xcrun 'cat "$3" >>"$HOME/notarized.log"'
+    step_env="$(step_lines "$1" "${sign_step}" | sed -n 's/^ *\([A-Z_][A-Z0-9_]*\): \(dist\/.*\)$/\1=\2/p' | expand_matrix "${target}" '')"
+    run_step "$1" "${sign_step}" "${case_box}" "${target}" '' \
+      APPLE_CERTIFICATE_P12_BASE64=aGk= APPLE_CERTIFICATE_PASSWORD=p APPLE_SIGNING_IDENTITY=i \
+      APPLE_ID=a APPLE_TEAM_ID=t APPLE_APP_PASSWORD=w ${step_env} || return 1
+    for name in ${shipped_binaries}; do
+      grep -qE -- "--sign .* dist/${name}-${target}\$" "${case_box}/codesign.log" 2>/dev/null || return 1
+      grep -qxF "dist/${name}-${target}" "${case_box}/notarized.log" 2>/dev/null || return 1
+    done
+  done
+}
+
+check_uploads_both() {
+  for name in ${shipped_binaries}; do
+    upload_step="Upload ${name} artifact"
+    step_unconditional "$1" "${upload_step}" || return 1
+    step_has_line "$1" "${upload_step}" "name: ${name}-\${{ matrix.target }}" || return 1
+    step_has_line "$1" "${upload_step}" "path: dist/${name}-\${{ matrix.target }}\${{ matrix.ext }}" || return 1
+    step_has_line "$1" "${upload_step}" 'if-no-files-found: error' || return 1
+  done
+}
+
+check_scans_both() {
+  step_unconditional "$1" 'Release content check' || return 1
+  [ "$(step_run "$1" 'Release content check')" = 'bash scripts/verify/release-dryrun.sh --scan dist' ] || return 1
+  staged_at="$(step_at "$1" 'Stage binaries')"
+  scanned_at="$(step_at "$1" 'Release content check')"
+  uploaded_at="$(step_at "$1" 'Upload napl artifact')"
+  [ -n "${staged_at}" ] && [ -n "${uploaded_at}" ] && [ "${staged_at}" -lt "${scanned_at}" ] && [ "${scanned_at}" -lt "${uploaded_at}" ]
+}
+
+check_assets_both() {
+  [ "$(grep -cE '^ +pattern: napl-\*$' "$1")" = '3' ] &&
+    grep -qE '^ +subject-path: artifacts/napl-\*$' "$1" &&
+    grep -qE '^ +run: gh release create "\$\{TAG\}" release-assets/\* ' "$1"
+}
+
+check_places_both() {
+  place_step='Place binaries into platform packages'
+  step_unconditional "$1" "${place_step}" || return 1
+  guard_box="$(mktemp -d "${scratch}/place.XXXXXX")"
+  mkdir -p "${guard_box}/artifacts"
+  for target in ${all_targets}; do
+    ext="$(binary_ext "${target}")"
+    mkdir -p "${guard_box}/npm/binary-$(package_suffix "${target}")"
+    for name in ${shipped_binaries}; do
+      printf '%s %s\n' "${name}" "${target}" >"${guard_box}/artifacts/${name}-${target}${ext}"
+    done
+  done
+  run_step "$1" "${place_step}" "${guard_box}" '' '' || return 1
+  for target in ${all_targets}; do
+    ext="$(binary_ext "${target}")"
+    for name in ${shipped_binaries}; do
+      placed="${guard_box}/npm/binary-$(package_suffix "${target}")/${name}${ext}"
+      cmp -s "${guard_box}/artifacts/${name}-${target}${ext}" "${placed}" || return 1
+      [ -n "${ext}" ] || [ -x "${placed}" ] || return 1
+    done
+  done
+}
+
+check_packages_both() {
+  guard_box="$(mktemp -d "${scratch}/packages.XXXXXX")"
+  node -e '
+    const fs = require("fs")
+    const path = require("path")
+    const { spawnSync } = require("child_process")
+    const [npm, box] = process.argv.slice(1)
+    const commands = ["napl", "napl-sync"]
+    const read = (dir) => JSON.parse(fs.readFileSync(path.join(npm, dir, "package.json"), "utf8"))
+    const refuse = (message) => {
+      process.stderr.write(message + "\n")
+      process.exit(1)
+    }
+    const suffixes = ["darwin-arm64", "darwin-x64", "linux-arm64-gnu", "linux-x64-gnu", "win32-x64"]
+    for (const suffix of suffixes) {
+      const files = read("binary-" + suffix).files || []
+      const ext = suffix.startsWith("win32") ? ".exe" : ""
+      for (const command of commands) {
+        if (!files.includes(command + ext)) refuse("binary-" + suffix + " does not ship " + command + ext)
+      }
+      if (files.some((file) => file.includes("napl-usage-proxy"))) refuse("binary-" + suffix + " ships the proxy")
+    }
+    const main = read("napl-lang")
+    const installed = path.join(box, "node_modules", "napl-lang")
+    for (const file of ["package.json", ...main.files]) {
+      fs.mkdirSync(path.dirname(path.join(installed, file)), { recursive: true })
+      fs.copyFileSync(path.join(npm, "napl-lang", file), path.join(installed, file))
+    }
+    const host = process.platform + "-" + process.arch + (process.platform === "linux" ? "-gnu" : "")
+    const platform = path.join(box, "node_modules", "@napl-lang", "binary-" + host)
+    fs.mkdirSync(platform, { recursive: true })
+    for (const file of read("binary-" + host).files) {
+      if (!commands.includes(file)) continue
+      fs.writeFileSync(path.join(platform, file), "#!/bin/sh\necho " + file + " \"$@\"\n", { mode: 0o755 })
+    }
+    for (const command of commands) {
+      const shim = (main.bin || {})[command]
+      if (shim === undefined) refuse("napl-lang offers no " + command + " command")
+      const run = spawnSync(process.execPath, [path.join(installed, shim), "probe"], { encoding: "utf8" })
+      if (run.status !== 0 || run.stdout !== command + " probe\n") refuse(command + " started " + run.stdout + run.stderr)
+    }
+  ' "$1" "${guard_box}"
+}
+
+edit_package() {
+  node -e '
+    const fs = require("fs")
+    const file = process.argv[1]
+    const pkg = JSON.parse(fs.readFileSync(file, "utf8"))
+    new Function("pkg", process.argv[2])(pkg)
+    fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + "\n")
+  ' "$1" "$2"
+}
+
 version_line_ok() {
   "$1" --version >"$2" 2>"$3"
   version_exit=$?
@@ -813,8 +1024,27 @@ version_line_ok() {
   grep -qE '^napl [0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$' "$2"
 }
 
+packed_commands() {
+  rm -rf "${out}/tarballs" "${out}/npm-prefix"
+  mkdir -p "${out}/tarballs" "${out}/npm-prefix"
+  for package in napl-lang binary-linux-x64-gnu; do
+    (cd "${out}/npm/${package}" && npm_config_cache="${out}/npm-cache" npm pack --pack-destination "${out}/tarballs") \
+      >"${out}/logs/npm-tarball-${package}.log" 2>&1
+  done
+  npm_config_cache="${out}/npm-cache" npm install --prefix "${out}/npm-prefix" --offline --no-audit --no-fund "${out}/tarballs/"*.tgz \
+    >"${out}/logs/npm-install.log" 2>&1
+  check npm-install-from-tarballs $? "see ${out}/logs/npm-install.log"
+  version_line_ok "${out}/npm-prefix/node_modules/.bin/napl" "${out}/logs/npm-napl.out" "${out}/logs/npm-napl.err"
+  check npm-napl-command-starts-napl $? "see ${out}/logs/npm-napl.out"
+  "${out}/npm-prefix/node_modules/.bin/napl-sync" --help >"${out}/logs/npm-napl-sync.out" 2>"${out}/logs/npm-napl-sync.err"
+  verdict=$?
+  grep -qF 'napl-sync login' "${out}/logs/npm-napl-sync.out" || verdict=1
+  check npm-napl-sync-command-starts-napl-sync "${verdict}" "see ${out}/logs/npm-napl-sync.out"
+}
+
 smoke_binary() {
   asset="$1"
+  sync_asset="$(dirname "${asset}")/napl-sync-${host_triple}"
   "${asset}" --help >"${out}/logs/help.json" 2>"${out}/logs/help.err"
   help_exit=$?
   help_has_no_agent <"${out}/logs/help.json"
@@ -827,8 +1057,30 @@ smoke_binary() {
   install_exit=$?
   installed="${out}/install/bin/napl"
   verdict=1
-  if [ "${install_exit}" -eq 0 ] && [ -x "${installed}" ] && cmp -s "${asset}" "${installed}"; then verdict=0; fi
+  if [ "${install_exit}" -eq 0 ] && [ -x "${installed}" ] && cmp -s "${asset}" "${installed}" &&
+    [ -x "${installed}-sync" ] && cmp -s "${sync_asset}" "${installed}-sync"; then
+    verdict=0
+  fi
   check install-from-local-asset "${verdict}" "install.sh exit ${install_exit}, see ${out}/logs/install.log"
+
+  rm -rf "${out}/lone"
+  mkdir -p "${out}/lone"
+  cp "${asset}" "${out}/lone/napl-${host_triple}"
+  printf 'older napl\n' >"${installed}"
+  NAPL_LOCAL_ASSET="${out}/lone/napl-${host_triple}" NAPL_INSTALL="${out}/install/bin" sh "${root}/install.sh" >"${out}/logs/install-lone.log" 2>&1
+  lone_exit=$?
+  verdict=1
+  if [ "${lone_exit}" -ne 0 ] && [ "$(cat "${installed}")" = 'older napl' ] && cmp -s "${sync_asset}" "${installed}-sync"; then
+    verdict=0
+  fi
+  check install-without-napl-sync-changes-nothing "${verdict}" "install.sh exit ${lone_exit}, see ${out}/logs/install-lone.log"
+  cp "${asset}" "${installed}"
+  chmod +x "${installed}"
+
+  "${installed}-sync" --help >"${out}/logs/sync-help.json" 2>"${out}/logs/sync-help.err"
+  verdict=$?
+  grep -qF 'napl-sync login' "${out}/logs/sync-help.json" || verdict=1
+  check napl-sync-help "${verdict}" "see ${out}/logs/sync-help.json"
 
   version_line_ok "${installed}" "${out}/logs/version.out" "${out}/logs/version.err"
   verdict=$?
@@ -871,6 +1123,20 @@ run_self_test() {
   check actions-sha-pinned $?
   check_publish_pins "${workflow_dir}/release.yml"
   check publish-pins-workspace-deps $? "see the line above"
+  check_stages_both "${workflow_dir}/release.yml"
+  check release-stages-both-binaries $?
+  check_signs_both "${workflow_dir}/release.yml"
+  check release-signs-both-binaries $?
+  check_uploads_both "${workflow_dir}/release.yml"
+  check release-uploads-both-binaries $?
+  check_scans_both "${workflow_dir}/release.yml"
+  check release-scans-both-binaries $?
+  check_assets_both "${workflow_dir}/release.yml"
+  check release-attests-and-releases-both-binaries $?
+  check_places_both "${workflow_dir}/release.yml"
+  check release-places-both-binaries-in-packages $?
+  check_packages_both "${root}/npm"
+  check npm-packages-hold-and-offer-both $?
 
   mutations=0
   mutate() {
@@ -892,10 +1158,43 @@ run_self_test() {
       pins) check_pins "${dir}" 2>/dev/null ;;
       legacy) check_legacy "${dir}" 2>/dev/null ;;
       pin) check_publish_pins "${dir}/release.yml" 2>/dev/null ;;
+      stage) check_stages_both "${dir}/release.yml" 2>/dev/null ;;
+      sign) check_signs_both "${dir}/release.yml" 2>/dev/null ;;
+      upload) check_uploads_both "${dir}/release.yml" 2>/dev/null ;;
+      scan) check_scans_both "${dir}/release.yml" 2>/dev/null ;;
+      assets) check_assets_both "${dir}/release.yml" 2>/dev/null ;;
+      place) check_places_both "${dir}/release.yml" 2>/dev/null ;;
     esac
     caught=$?
     mutations=$((mutations + 1))
     if [ "${caught}" -ne 0 ]; then record "mutation-${name}" pass; else record "mutation-${name}" fail "the ${expect} check accepted a mutated workflow"; fi
+  }
+  mutate_packages() {
+    name="$1"
+    dir="${scratch}/mutation-${name}"
+    rm -rf "${dir}"
+    cp -R "${root}/npm" "${dir}"
+    shift
+    "$@" "${dir}"
+    if diff -r -q "${root}/npm" "${dir}" >/dev/null 2>&1; then
+      record "mutation-${name}" fail "the mutation left npm/ unchanged, so it tests nothing"
+      return
+    fi
+    mutations=$((mutations + 1))
+    if check_packages_both "${dir}" 2>/dev/null; then
+      record "mutation-${name}" fail "the packages check accepted mutated packages"
+    else
+      record "mutation-${name}" pass
+    fi
+  }
+  in_package() {
+    edit_package "$3/$1/package.json" "$2"
+  }
+  wrong_launcher() {
+    sed -e "s/launch('napl-sync')/launch('napl')/" "${root}/npm/napl-lang/bin/napl-sync.js" >"$1/napl-lang/bin/napl-sync.js"
+  }
+  drop_line() {
+    grep -vF -- "$1" "$2"
   }
   drop_if_after_step() {
     awk -v step="$1" '
@@ -948,10 +1247,22 @@ run_self_test() {
   mutate token-in-unguarded-step guard "$(insert_after 'merge-multiple: true' "        env: {NODE_AUTH_TOKEN: \"\${{ secrets.NPM_TOKEN }}\"}" "${workflow}")"
   mutate dispatch-default-false default "$(replace_first 'default: true' 'default: false' "${workflow}")"
   mutate dispatch-type-string default "$(replace_first 'type: boolean' 'type: string' "${workflow}")"
-  mutate build-workspace build "$(replace_first '-p napl --target' '--workspace --target' "${workflow}")"
-  mutate build-agent-feature build "$(replace_first '-p napl --target' '-p napl --features agent --target' "${workflow}")"
+  mutate build-workspace build "$(replace_first '-p napl -p napl-sync --target' '--workspace --target' "${workflow}")"
+  mutate build-agent-feature build "$(replace_first '-p napl -p napl-sync --target' '-p napl -p napl-sync --features agent --target' "${workflow}")"
+  mutate build-drops-napl-sync build "$(replace_first 'cargo build --release --locked -p napl -p napl-sync' 'cargo build --release --locked -p napl' "${workflow}")"
+  mutate cross-build-drops-napl-sync build "$(replace_first 'cross build --release --locked -p napl -p napl-sync' 'cross build --release --locked -p napl' "${workflow}")"
+  mutate stage-drops-napl-sync stage "$(replace_first 'for name in napl napl-sync; do' 'for name in napl; do' "${workflow}")"
+  mutate sign-drops-napl-sync sign "$(replace_first 'for binary in "${BINARY}" "${SYNC_BINARY}"; do' 'for binary in "${BINARY}"; do' "${workflow}")"
+  mutate sign-points-twice-at-napl sign "$(replace_first 'SYNC_BINARY: dist/napl-sync-' 'SYNC_BINARY: dist/napl-' "${workflow}")"
+  mutate upload-drops-napl-sync upload "$(drop_line 'path: dist/napl-sync-' "${workflow}")"
+  mutate scan-narrowed-to-napl scan "$(replace_first '--scan dist' '--scan "dist/napl-${{ matrix.target }}${{ matrix.ext }}"' "${workflow}")"
+  mutate scan-conditional scan "$(insert_after '- name: Release content check' '        if: false' "${workflow}")"
+  mutate attest-narrowed-to-napl assets "$(replace_first 'subject-path: artifacts/napl-*' 'subject-path: artifacts/napl-[!s]*' "${workflow}")"
+  mutate release-narrowed-to-napl assets "$(replace_first 'release-assets/* ' 'release-assets/napl-[!s]* ' "${workflow}")"
+  mutate place-drops-napl-sync place "$(replace_first 'cp "artifacts/${name}-${triple}" "npm/binary-${suffix}/${name}"' 'cp "artifacts/napl-${triple}" "npm/binary-${suffix}/napl"' "${workflow}")"
+  mutate place-drops-windows-napl-sync place "$(replace_first 'cp "artifacts/${name}-x86_64-pc-windows-msvc.exe" "npm/binary-win32-x64/${name}.exe"' 'cp "artifacts/napl-x86_64-pc-windows-msvc.exe" "npm/binary-win32-x64/napl.exe"' "${workflow}")"
   mutate unpinned-action pins "$(replace_first 'actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0' 'actions/checkout@v4' "${workflow}")"
-  mutate legacy-crate legacy "$(replace_first '-p napl --target' '-p napl-cli --target' "${workflow}")"
+  mutate legacy-crate legacy "$(replace_first '-p napl -p napl-sync --target' '-p napl-cli --target' "${workflow}")"
   mutate job-without-guard guard "$(append_lines $'\n  extra:\n    needs: build\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hello' "${workflow}")"
   mutate reusable-workflow-secrets-inherit guard "$(append_lines $'\n  extra:\n    needs: build\n    uses: some-org/release-workflows/.github/workflows/npm.yml@'"${sha_literal}"$'\n    secrets: inherit' "${workflow}")"
   mutate yaml-anchor guard "$(replace_first 'NPM_CONFIG_PROVENANCE: "true"' 'NPM_CONFIG_PROVENANCE: &provenance "true"' "${workflow}")"
@@ -993,6 +1304,11 @@ run_self_test() {
   mutate concurrency-cancel-in-progress structure "$(replace_first 'cancel-in-progress: false' 'cancel-in-progress: true' "${workflow}")"
   mutate concurrency-group-unkeyed structure "$(replace_first "-\${{ (github.event_name == 'push' || format('{0}', inputs.dry_run) == 'false') && 'release' || 'dry-run' }}" '' "${workflow}")"
   mutate gh-repo-env-dropped structure "$(replace_first 'GH_REPO:' 'GITHUB_REPOSITORY:' "${workflow}")"
+  mutate_packages platform-package-drops-napl-sync in_package binary-linux-arm64-gnu 'pkg.files = pkg.files.filter((file) => file !== "napl-sync")'
+  mutate_packages windows-package-drops-napl-sync in_package binary-win32-x64 'pkg.files = pkg.files.filter((file) => file !== "napl-sync.exe")'
+  mutate_packages main-package-drops-napl-sync-command in_package napl-lang 'delete pkg.bin["napl-sync"]'
+  mutate_packages main-package-drops-the-launcher in_package napl-lang 'pkg.files = pkg.files.filter((file) => file !== "bin/launch.js")'
+  mutate_packages napl-sync-command-starts-napl wrong_launcher
   measure mutations "${mutations}"
 
   plant() {
@@ -1233,7 +1549,7 @@ run_self_test() {
   if [ "${dispatch_exit}" -ne 0 ] && [ "$(gh_calls unpinned workflow run)" = '0' ] && dispatch_reason unpinned sha-publish-pins-workspace-deps; then verdict=0; fi
   check dispatch-refuses-unpinned-workflow-at-sha "${verdict}" "exit ${dispatch_exit}, see ${fake_root}/unpinned"
 
-  finish '"publish-steps-guarded":"every step and job that publishes carries the exact dry_run guard","dispatch-default":"true","mutations-caught":"all","planted-literals-found":5,"control-hits":0,"version-line":"napl <semver>","napl_lang_workspace_specifiers_pinned_copy":0,"dispatch-path":"driven against a fake gh"'
+  finish '"publish-steps-guarded":"every step and job that publishes carries the exact dry_run guard","dispatch-default":"true","mutations-caught":"all","binaries-shipped":"napl napl-sync","planted-literals-found":5,"control-hits":0,"version-line":"napl <semver>","napl_lang_workspace_specifiers_pinned_copy":0,"dispatch-path":"driven against a fake gh"'
 }
 
 run_local() {
@@ -1252,13 +1568,13 @@ run_local() {
   (cd "${root}" && ${local_build_command}) >"${out}/logs/build.log" 2>&1
   build_exit=$?
   check release-build "${build_exit}" "see ${out}/logs/build.log"
-  built="${target_dir}/${host_triple}/release/napl"
-  if [ "${build_exit}" -ne 0 ] || [ ! -f "${built}" ]; then
+  built_dir="${target_dir}/${host_triple}/release"
+  if [ "${build_exit}" -ne 0 ] || [ ! -f "${built_dir}/napl" ] || [ ! -f "${built_dir}/napl-sync" ]; then
     finish ''
   fi
 
-  (cd "${root}" && cargo tree --locked -p napl -e features -i napl --target "${host_triple}") >"${out}/logs/features-default.txt" 2>&1
-  (cd "${root}" && cargo tree --locked -p napl -e features -i napl --target "${host_triple}" --features agent) >"${out}/logs/features-control.txt" 2>&1
+  (cd "${root}" && cargo tree --locked -p napl -p napl-sync -e features -i napl --target "${host_triple}") >"${out}/logs/features-default.txt" 2>&1
+  (cd "${root}" && cargo tree --locked -p napl -p napl-sync -e features -i napl --target "${host_triple}" --features napl/agent) >"${out}/logs/features-control.txt" 2>&1
   verdict=1
   if grep -q 'napl feature "default"' "${out}/logs/features-default.txt" &&
     ! grep -q 'feature "agent"' "${out}/logs/features-default.txt" &&
@@ -1269,9 +1585,11 @@ run_local() {
 
   rm -rf "${out}/dist"
   mkdir -p "${out}/dist"
+  for name in ${shipped_binaries}; do
+    cp "${built_dir}/${name}" "${out}/dist/${name}-${host_triple}"
+    chmod +x "${out}/dist/${name}-${host_triple}"
+  done
   staged="${out}/dist/napl-${host_triple}"
-  cp "${built}" "${staged}"
-  chmod +x "${staged}"
   sut_bin="${staged}"
 
   scan_paths "${out}/dist"
@@ -1291,8 +1609,10 @@ run_local() {
       cp -p "${root}/npm/${package}/${file}" "${out}/npm/${package}/${file}"
     done
   done
-  cp "${staged}" "${out}/npm/binary-linux-x64-gnu/napl"
-  chmod +x "${out}/npm/binary-linux-x64-gnu/napl"
+  for name in ${shipped_binaries}; do
+    cp "${out}/dist/${name}-${host_triple}" "${out}/npm/binary-linux-x64-gnu/${name}"
+    chmod +x "${out}/npm/binary-linux-x64-gnu/${name}"
+  done
   manifest="${out}/npm/napl-lang/package.json"
   pinned="$(pin_workspace_deps "${out}/npm/napl-lang" 2>"${out}/logs/pin-workspace-deps.err")"
   pin_exit=$?
@@ -1318,10 +1638,12 @@ run_local() {
       pack_bad=$((pack_bad + 1))
     fi
   done
-  if ! grep -q '"path": "napl"' "${out}/logs/npm-pack-binary-linux-x64-gnu.json"; then
-    note 'binary-linux-x64-gnu would not ship the napl binary'
-    pack_bad=$((pack_bad + 1))
-  fi
+  for name in ${shipped_binaries}; do
+    if ! grep -q "\"path\": \"${name}\"" "${out}/logs/npm-pack-binary-linux-x64-gnu.json"; then
+      note "binary-linux-x64-gnu would not ship the ${name} binary"
+      pack_bad=$((pack_bad + 1))
+    fi
+  done
   measure npm_packages_packed "${packed}"
   verdict=1
   if [ "${packed}" -eq 6 ] && [ "${pack_bad}" -eq 0 ]; then verdict=0; fi
@@ -1331,6 +1653,7 @@ run_local() {
   if [ -n "${packed_size}" ] && [ "${packed_size}" = "$(wc -c <"${manifest}" | tr -d '[:space:]')" ]; then verdict=0; fi
   check napl-lang-packs-pinned-manifest "${verdict}" "npm pack lists package.json at ${packed_size:-no} bytes, the pinned copy has $(wc -c <"${manifest}" | tr -d '[:space:]')"
 
+  packed_commands
   smoke_binary "${staged}"
 
   finish '"packages":6,"workspace_specifiers_packed":0,"provider_hits":0,"usage_proxy_files":0,"version_exit":0,"init_exit":0'
@@ -1497,14 +1820,15 @@ run_dispatch() {
   check download-assets $? "see ${out}/logs/download.log"
   present=0
   for triple in ${all_targets}; do
-    name="napl-${triple}"
-    case "${triple}" in *windows*) name="${name}.exe" ;; esac
-    if [ -n "$(find "${out}/artifacts" -type f -name "${name}" | head -1)" ]; then present=$((present + 1)); fi
+    for name in ${shipped_binaries}; do
+      asset_name="${name}-${triple}$(binary_ext "${triple}")"
+      if [ -n "$(find "${out}/artifacts" -type f -name "${asset_name}" | head -1)" ]; then present=$((present + 1)); fi
+    done
   done
   measure assets_present "${present}"
   verdict=1
-  [ "${present}" -eq 5 ] && verdict=0
-  check five-assets-present "${verdict}"
+  [ "${present}" -eq 10 ] && verdict=0
+  check ten-assets-present "${verdict}"
 
   scan_paths "${out}/artifacts"
   measure asset_files "${scanned}"
@@ -1514,31 +1838,35 @@ run_dispatch() {
 
   attested=0
   for triple in ${all_targets}; do
-    asset="$(find "${out}/artifacts" -type f -name "napl-${triple}*" | head -1)"
-    [ -n "${asset}" ] || continue
-    gh attestation verify "${asset}" --repo "${repo}" >"${out}/logs/attestation-${triple}.log" 2>&1
-    verify_exit=$?
-    case " ${linux_targets} " in
-      *" ${triple} "*) check "attestation-verify-${triple}" "${verify_exit}" "see ${out}/logs/attestation-${triple}.log" ;;
-      *) measure "attestation_exit_${triple}" "${verify_exit}" ;;
-    esac
-    [ "${verify_exit}" -eq 0 ] && attested=$((attested + 1))
+    for name in ${shipped_binaries}; do
+      asset="$(find "${out}/artifacts" -type f -name "${name}-${triple}$(binary_ext "${triple}")" | head -1)"
+      [ -n "${asset}" ] || continue
+      gh attestation verify "${asset}" --repo "${repo}" >"${out}/logs/attestation-${name}-${triple}.log" 2>&1
+      verify_exit=$?
+      case " ${linux_targets} " in
+        *" ${triple} "*) check "attestation-verify-${name}-${triple}" "${verify_exit}" "see ${out}/logs/attestation-${name}-${triple}.log" ;;
+        *) measure "attestation_exit_${name}-${triple}" "${verify_exit}" ;;
+      esac
+      [ "${verify_exit}" -eq 0 ] && attested=$((attested + 1))
+    done
   done
   measure attestations_verified "${attested}"
 
   linux_asset="$(find "${out}/artifacts" -type f -name "napl-${host_triple}" | head -1)"
-  if [ "$(uname -s)" != 'Linux' ] || [ "$(uname -m)" != 'x86_64' ] || [ -z "${linux_asset}" ]; then
-    record smoke-on-host fail "the Linux x86-64 smoke needs a Linux x86-64 host and the asset"
+  linux_sync_asset="$(find "${out}/artifacts" -type f -name "napl-sync-${host_triple}" | head -1)"
+  if [ "$(uname -s)" != 'Linux' ] || [ "$(uname -m)" != 'x86_64' ] || [ -z "${linux_asset}" ] || [ -z "${linux_sync_asset}" ]; then
+    record smoke-on-host fail "the Linux x86-64 smoke needs a Linux x86-64 host and both assets"
     finish ''
   fi
   rm -rf "${out}/dist"
   mkdir -p "${out}/dist"
   cp "${linux_asset}" "${out}/dist/napl-${host_triple}"
-  chmod +x "${out}/dist/napl-${host_triple}"
+  cp "${linux_sync_asset}" "${out}/dist/napl-sync-${host_triple}"
+  chmod +x "${out}/dist/napl-${host_triple}" "${out}/dist/napl-sync-${host_triple}"
   sut_bin="${out}/dist/napl-${host_triple}"
   smoke_binary "${sut_bin}"
 
-  finish '"targets_green":5,"linux_attestations":2,"publish_jobs":"skipped","provider_hits":0,"usage_proxy_files":0'
+  finish '"targets_green":5,"linux_attestations":4,"publish_jobs":"skipped","provider_hits":0,"usage_proxy_files":0'
 }
 
 run_scan() {

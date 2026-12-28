@@ -3,6 +3,8 @@ use crate::auth::{
 };
 use crate::cas::lock_project;
 use crate::db::{db_err, scoped, set, Db};
+use crate::hold::{self, Access};
+use crate::invitation;
 use crate::policy::{self, DEFAULT_PROTECTED, MAX_POLICY_BYTES};
 use crate::server::App;
 use crate::wire::{forbidden, last_owner, policy_invalid, unauthenticated, usage, SyncError};
@@ -14,14 +16,18 @@ use tokio_postgres::Transaction;
 const MAX_GRANT_SECONDS: u64 = 366 * 24 * 3600;
 const MAX_PROTECTED: usize = 32;
 
-fn owner(who: &Caller) -> Result<(), SyncError> {
+pub(crate) fn owner(who: &Caller) -> Result<(), SyncError> {
     match who.role {
         Role::Owner => Ok(()),
         _ => Err(forbidden("this route needs the owner role")),
     }
 }
 
-async fn still_owner(tx: &Transaction<'_>, who: &Caller, project: &str) -> Result<(), SyncError> {
+pub(crate) async fn still_owner(
+    tx: &Transaction<'_>,
+    who: &Caller,
+    project: &str,
+) -> Result<(), SyncError> {
     if who.org == OPEN_ORG && who.actor == ANONYMOUS {
         return Ok(());
     }
@@ -77,16 +83,20 @@ async fn end_member(tx: &Transaction<'_>, project: &str, principal: &str) -> Res
     Ok(())
 }
 
-struct Audit<'a> {
-    project: &'a str,
-    action: &'a str,
-    target: &'a str,
-    before: Option<String>,
-    after: Option<String>,
-    request_id: &'a str,
+pub(crate) struct Audit<'a> {
+    pub project: &'a str,
+    pub action: &'a str,
+    pub target: &'a str,
+    pub before: Option<String>,
+    pub after: Option<String>,
+    pub request_id: &'a str,
 }
 
-async fn record(tx: &Transaction<'_>, who: &Caller, entry: Audit<'_>) -> Result<(), SyncError> {
+pub(crate) async fn record(
+    tx: &Transaction<'_>,
+    who: &Caller,
+    entry: Audit<'_>,
+) -> Result<(), SyncError> {
     tx.execute(
         "insert into audit (org, project, actor, action, target, before, after, request_id) \
          values ($1, $2, $3, $4, $5, $6, $7, $8)",
@@ -113,7 +123,7 @@ fn role_of(body: &Map<String, Value>) -> Result<Role, SyncError> {
         .ok_or_else(|| usage("`role` is owner, contributor, reviewer or ci"))
 }
 
-fn allow(body: &Map<String, Value>, fields: &[&str]) -> Result<(), SyncError> {
+pub(crate) fn allow(body: &Map<String, Value>, fields: &[&str]) -> Result<(), SyncError> {
     match body
         .keys()
         .find(|key| *key != "v" && !fields.contains(&key.as_str()))
@@ -147,6 +157,7 @@ pub async fn mint(
     let tx = scoped(&mut conn, &who.org).await?;
     lock_project(&tx, project).await?;
     still_owner(&tx, who, project).await?;
+    hold::require(&tx, project, Access::Write).await?;
     tx.execute(
         "insert into grants (hash, org, project, role, created_by, expires_at) \
          values ($1, $2, $3, $4, $5, now() + make_interval(secs => $6::float8))",
@@ -233,7 +244,7 @@ async fn keeps_an_owner(
     }
 }
 
-fn member_json(principal: &str, role: Role) -> String {
+pub(crate) fn member_json(principal: &str, role: Role) -> String {
     json!({"principal": principal, "role": role.as_str()}).to_string()
 }
 
@@ -255,10 +266,12 @@ pub async fn put_member(
     let tx = scoped(&mut conn, &who.org).await?;
     lock_project(&tx, project).await?;
     still_owner(&tx, who, project).await?;
+    hold::require(&tx, project, Access::Write).await?;
     let previous = role_in(&tx, project, principal).await?;
     if previous == Some(Role::Owner) && role != Role::Owner {
         keeps_an_owner(&tx, project, principal).await?;
         revoke_grants(&tx, principal, Some(project)).await?;
+        invitation::withdraw_made_by(&tx, project, principal).await?;
     }
     tx.execute(
         "insert into members (org, project, principal, role) values ($1, $2, $3, $4) \
@@ -303,8 +316,26 @@ pub async fn remove_member(
     let tx = scoped(&mut conn, &who.org).await?;
     lock_project(&tx, project).await?;
     still_owner(&tx, who, project).await?;
+    hold::require(&tx, project, Access::Write).await?;
+    let withdrawn = invitation::withdraw_for(&tx, project, principal).await?;
+    invitation::withdraw_made_by(&tx, project, principal).await?;
     let Some(previous) = role_in(&tx, project, principal).await? else {
-        return Ok(());
+        if withdrawn {
+            record(
+                &tx,
+                who,
+                Audit {
+                    project,
+                    action: "member.uninvite",
+                    target: "member",
+                    before: Some(json!({"principal": principal}).to_string()),
+                    after: None,
+                    request_id,
+                },
+            )
+            .await?;
+        }
+        return tx.commit().await.map_err(db_err);
     };
     if previous == Role::Owner {
         keeps_an_owner(&tx, project, principal).await?;
@@ -338,6 +369,12 @@ struct Stored {
     retention_days: Option<i32>,
 }
 
+fn read_document(text: &str) -> Value {
+    let mut document = serde_json::from_str(text).unwrap_or(Value::Null);
+    policy::effective(&mut document);
+    document
+}
+
 async fn stored(tx: &Transaction<'_>, project: &str) -> Result<Stored, SyncError> {
     let row = tx
         .query_opt(
@@ -348,7 +385,7 @@ async fn stored(tx: &Transaction<'_>, project: &str) -> Result<Stored, SyncError
         .map_err(db_err)?;
     Ok(match row {
         Some(row) => Stored {
-            document: serde_json::from_str(row.get(0)).unwrap_or(Value::Null),
+            document: read_document(row.get(0)),
             protected: row.get(1),
             retention_days: row.get(2),
         },
@@ -419,7 +456,7 @@ pub async fn set_policy(
     if text.len() > MAX_POLICY_BYTES {
         return Err(policy_invalid("policy", "a policy is at most 64 KiB"));
     }
-    let parsed = policy::parse(document)
+    let parsed = policy::accept(document)
         .map_err(|invalid| policy_invalid(&invalid.field, invalid.detail))?;
     let protected = protected_of(&body)?;
     let retention = match body.get("retentionDays") {
@@ -436,6 +473,7 @@ pub async fn set_policy(
     let tx = scoped(&mut conn, &who.org).await?;
     lock_project(&tx, project).await?;
     still_owner(&tx, who, project).await?;
+    hold::require(&tx, project, Access::Write).await?;
     let before = stored(&tx, project).await?;
     tx.execute(
         "insert into policies (org, project, document, protected_refs, retention_days, updated_by) \

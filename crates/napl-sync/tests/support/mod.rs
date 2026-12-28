@@ -1,10 +1,13 @@
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::io::{Read as _, Write as _};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use napl_store::store_hash::{canonical_json, ObjectKind};
 use napl_store::store_io::publish_object;
@@ -63,6 +66,13 @@ pub struct State {
     pub serial: u64,
     pub polls: u64,
     pub race: Option<(String, String)>,
+    pub grants: BTreeSet<String>,
+    pub invitations: Vec<Value>,
+    pub minted: Vec<Value>,
+    pub not_owner: bool,
+    pub frozen: bool,
+    pub suspended: bool,
+    pub over_quota: bool,
 }
 
 pub struct Fake {
@@ -217,6 +227,9 @@ fn auth_route(
         "/v1/auth/refresh" if given["refreshToken"] == state.refresh.as_str() => issue(state),
         "/v1/auth/refresh" => error(401, "unauthenticated"),
         "/v1/auth/revoke" if bearer == state.access => (204, Vec::new()),
+        "/v1/auth/me" if state.grants.contains(bearer) => {
+            ok(json!({"principal": "grant", "projects": [{"project": "demo", "role": "ci"}]}))
+        }
         "/v1/auth/me" if bearer == state.access => {
             ok(json!({"principal": "p-1", "projects": [{"project": "demo", "role": "owner"}]}))
         }
@@ -396,6 +409,38 @@ fn put(state: &mut State, name: &str, bytes: &[u8]) -> (u16, Vec<u8>) {
     ok(json!({"v": 1, "name": name, "kind": kind, "stored": stored}))
 }
 
+fn stopped(status: u16, outcome: &str) -> (u16, Vec<u8>) {
+    (
+        status,
+        json!({"v": 1, "status": status, "outcome": outcome, "message": format!("the project demo is {outcome}")})
+            .to_string()
+            .into_bytes(),
+    )
+}
+
+fn owner_route(
+    state: &mut State,
+    base: &str,
+    rest: &str,
+    bearer: &str,
+    body: &[u8],
+) -> (u16, Vec<u8>) {
+    if state.not_owner || state.grants.contains(bearer) {
+        return error(403, "forbidden");
+    }
+    let request: Value = serde_json::from_slice(body).expect("owner body");
+    if rest == "invitations" {
+        state.invitations.push(request);
+        return ok(
+            json!({"v": 1, "url": format!("{base}/invite/single-use"), "expiresIn": 604800}),
+        );
+    }
+    state.minted.push(request);
+    let token = format!("minted-{}-{}", state.minted.len(), "c0ffee".repeat(6));
+    state.grants.insert(token.clone());
+    ok(json!({"v": 1, "token": token}))
+}
+
 fn route(
     state: &mut State,
     base: &str,
@@ -407,12 +452,24 @@ fn route(
     if path.starts_with("/v1/auth/") {
         return auth_route(state, base, path, bearer, body);
     }
-    if bearer != state.access {
+    if bearer != state.access && !state.grants.contains(bearer) {
         return error(401, "unauthenticated");
     }
     let Some(rest) = path.strip_prefix("/v1/p/demo/") else {
         return error(404, "project-absent");
     };
+    if state.suspended {
+        return stopped(403, "suspended");
+    }
+    if state.frozen && method != "GET" && rest != "objects:missing" {
+        return stopped(503, "frozen");
+    }
+    if state.over_quota && method == "PUT" {
+        return stopped(413, "quota-exceeded");
+    }
+    if rest == "invitations" || rest == "tokens" {
+        return owner_route(state, base, rest, bearer, body);
+    }
     if rest == "objects:missing" {
         let request: Value = serde_json::from_slice(body).expect("missing body");
         let missing: Vec<String> = hashes(&request["names"])
@@ -568,6 +625,7 @@ impl Repo {
             "XDG_DATA_HOME".to_string(),
             self.path().join("data").display().to_string(),
         );
+        vars.insert("NAPL_SYNC_CREDENTIALS".to_string(), "file".to_string());
         Env {
             cwd: self.path().to_path_buf(),
             vars,
@@ -616,4 +674,199 @@ fn copy_tree(from: &Path, to: &Path) {
             std::fs::copy(entry.path(), target).expect("copy");
         }
     }
+}
+
+pub struct Ran {
+    pub code: i32,
+    pub body: Value,
+    pub out: String,
+    pub err: String,
+}
+
+impl Ran {
+    pub fn shows(&self, needle: &str) -> bool {
+        self.out.contains(needle) || self.err.contains(needle)
+    }
+}
+
+pub fn command(repo: &Repo, args: &[&str], vars: &[(&str, &str)]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_napl-sync"));
+    command
+        .args(args)
+        .current_dir(repo.path())
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", repo.path().join("home"))
+        .env("XDG_CONFIG_HOME", &repo.config)
+        .env("XDG_DATA_HOME", repo.path().join("data"))
+        .env("NAPL_SYNC_CREDENTIALS", "file")
+        .envs(vars.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+pub fn ran(mut command: Command) -> Ran {
+    let output = command.output().expect("napl-sync runs");
+    let out = String::from_utf8_lossy(&output.stdout).into_owned();
+    let err = String::from_utf8_lossy(&output.stderr).into_owned();
+    let answer = if out.is_empty() { &err } else { &out };
+    Ran {
+        code: output.status.code().expect("exit code"),
+        body: serde_json::from_str(answer).unwrap_or(Value::Null),
+        out,
+        err,
+    }
+}
+
+pub fn napl_sync(repo: &Repo, args: &[&str], vars: &[(&str, &str)]) -> Ran {
+    ran(command(repo, args, vars))
+}
+
+pub fn files_under(dir: &Path) -> String {
+    let mut held = String::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.path().is_dir() {
+            held.push_str(&files_under(&entry.path()));
+        } else {
+            let bytes = std::fs::read(entry.path()).unwrap_or_default();
+            held.push_str(&String::from_utf8_lossy(&bytes));
+        }
+    }
+    held
+}
+
+pub struct Loop {
+    child: Child,
+    lines: Receiver<String>,
+}
+
+impl Loop {
+    pub fn start(repo: &Repo, vars: &[(&str, &str)]) -> Loop {
+        let mut child = command(repo, &["run", "--interval", "1"], vars)
+            .spawn()
+            .expect("napl-sync run starts");
+        let stderr = BufReader::new(child.stderr.take().expect("stderr"));
+        let (send, lines) = channel();
+        std::thread::spawn(move || {
+            for line in stderr.lines().map_while(std::result::Result::ok) {
+                if send.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        Loop { child, lines }
+    }
+
+    pub fn line(&self) -> Value {
+        let text = self
+            .lines
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the loop reports");
+        serde_json::from_str(&text).expect("a report is JSON")
+    }
+
+    #[cfg(unix)]
+    pub fn stop(mut self) -> Ran {
+        let pid = i32::try_from(self.child.id()).expect("pid");
+        unsafe {
+            libc::kill(pid, libc::SIGTERM);
+        }
+        let status = self.child.wait().expect("the loop ends");
+        let mut out = String::new();
+        self.child
+            .stdout
+            .take()
+            .expect("stdout")
+            .read_to_string(&mut out)
+            .expect("read");
+        let err: Vec<String> = self.lines.iter().collect();
+        Ran {
+            code: status.code().expect("exit code"),
+            body: serde_json::from_str(&out).unwrap_or(Value::Null),
+            out,
+            err: err.join("\n"),
+        }
+    }
+}
+
+impl Drop for Loop {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+pub fn until(what: &str, mut holds: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !holds() {
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(unix)]
+pub struct Standin {
+    pub dir: tempfile::TempDir,
+}
+
+#[cfg(unix)]
+impl Standin {
+    pub fn new() -> Standin {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/keychain-standin.sh");
+        for tool in ["security", "secret-tool"] {
+            std::os::unix::fs::symlink(&script, dir.path().join(tool)).expect("link");
+        }
+        Standin { dir }
+    }
+
+    pub fn tool(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    pub fn mode(&self, mode: &str) {
+        std::fs::write(self.dir.path().join("mode"), mode).expect("mode");
+    }
+
+    fn read(&self, name: &str) -> String {
+        std::fs::read_to_string(self.dir.path().join(name)).unwrap_or_default()
+    }
+
+    pub fn arguments(&self) -> String {
+        self.read("arguments")
+    }
+
+    pub fn input(&self) -> String {
+        self.read("input")
+    }
+
+    pub fn held(&self) -> Vec<Value> {
+        std::fs::read_dir(self.dir.path().join("items"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| {
+                let text = std::fs::read_to_string(entry.path()).expect("item");
+                serde_json::from_slice(&unhex(text.trim())).expect("a stored credential")
+            })
+            .collect()
+    }
+
+    pub fn forget(&self) {
+        std::fs::remove_dir_all(self.dir.path().join("items")).expect("forget");
+    }
+}
+
+pub fn unhex(text: &str) -> Vec<u8> {
+    text.as_bytes()
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).expect("ascii"), 16).expect("hex"))
+        .collect()
+}
+
+pub fn to_hex(text: &str) -> String {
+    text.bytes().map(|byte| format!("{byte:02x}")).collect()
 }

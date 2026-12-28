@@ -138,7 +138,7 @@ fn run_import(cwd: &Path, args: &[String]) -> Result<CliResult> {
     ok(&report)
 }
 
-fn read_input(cwd: &Path, source: &str) -> Result<String> {
+pub(crate) fn read_input(cwd: &Path, source: &str) -> Result<String> {
     let reader: Box<dyn std::io::Read> = if source == "-" {
         Box::new(std::io::stdin().lock())
     } else {

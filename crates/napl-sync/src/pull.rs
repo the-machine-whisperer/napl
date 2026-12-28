@@ -121,6 +121,9 @@ pub fn pull(
         _ => None,
     };
     let arrived = records::download(remote, &store, &listed)?;
+    let predicted = hosted
+        .as_deref()
+        .and_then(|value| remote.predicted_conflicts(&branch, value));
     let _publication = hold_publication(&store)?;
     let fetched = match &downloaded {
         Some(downloaded) => publish(&store, downloaded)?,
@@ -137,12 +140,15 @@ pub fn pull(
         hosted.as_deref(),
         relation.as_str(),
     )?;
-    let body = object(json!({
+    let mut body = object(json!({
         "branch": branch,
         "local": local,
         "remote": hosted,
         "relation": relation.as_str(),
         "fetched": fetched,
     }));
+    if let Some(predicted) = predicted {
+        body.insert("predictedConflicts".to_string(), predicted);
+    }
     Ok((if fetched > 0 { "pulled" } else { "up-to-date" }, body))
 }

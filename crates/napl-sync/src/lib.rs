@@ -6,6 +6,7 @@ pub mod contract;
 pub mod credentials;
 pub mod filter;
 pub mod http;
+pub mod keychain;
 pub mod landings;
 pub mod objects;
 pub mod outcome;

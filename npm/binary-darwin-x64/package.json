@@ -2,7 +2,7 @@
   "name": "@napl-lang/binary-darwin-x64",
   "version": "0.1.0",
   "private": true,
-  "description": "napl binary for macOS x64 (x86_64-apple-darwin).",
+  "description": "napl and napl-sync binaries for macOS x64 (x86_64-apple-darwin).",
   "homepage": "https://github.com/conciv-dev/napl",
   "license": "MIT",
   "repository": {
@@ -12,6 +12,7 @@
   },
   "files": [
     "napl",
+    "napl-sync",
     "README.md"
   ],
   "os": [

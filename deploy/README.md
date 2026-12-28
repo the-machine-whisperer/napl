@@ -1,6 +1,6 @@
 # napl sync API
 
-The hosted sync service: auth, tenancy, the I-09 wire protocol, the read query, the read-only web pages, merge previews and erasure. It runs against Postgres and an S3-compatible bucket. Nothing here needs a cloud account and nothing is published.
+The hosted sync service: auth, tenancy and invitations, the I-09 wire protocol, the read query, the web pages, merge previews, the operator's stop switches, storage quotas and erasure. It runs against Postgres and an S3-compatible bucket. Nothing here needs a cloud account and nothing is published.
 
 ## Run it
 
@@ -21,13 +21,42 @@ This file is for one machine. Postgres and MinIO run beside the service without 
 ## Operate it
 
 ```sh
-docker compose -f deploy/compose.yaml run --rm operator provision --org acme --project app --owner alice@example.org
+docker compose -f deploy/compose.yaml run --rm operator provision --org acme --project app --owner alice@example.org --public-url "${PUBLIC_URL:-http://127.0.0.1:8787}"
 docker compose -f deploy/compose.yaml run --rm operator approve BCDF-GHJK --principal alice@example.org
 docker compose -f deploy/compose.yaml run --rm operator erase --principal alice@example.org
 docker compose -f deploy/compose.yaml run --rm operator gc
 ```
 
-`provision` prints an owner token once. `approve` signs a principal in: run it with the code a client shows. `gc` deletes objects that have been unreachable for 30 days and sweeps expired credentials and prompt references, so run it daily.
+`provision` prints an owner token once and, with `--public-url`, the owner's invitation link on a second line. `approve` signs a principal in without a link: run it with the code a client shows. `gc` deletes objects that have been unreachable for 30 days and sweeps expired credentials, invitations and prompt references, so run it daily.
+
+## Bring people in
+
+Send the owner the link `provision` printed. They run `napl-sync login --server <PUBLIC_URL>`, open the link, type the code their terminal shows and are signed in: no further operator command is needed. An owner then invites the others with `POST /v1/p/{project}/invitations` `{"principal": "bob@example.org", "role": "contributor"}` and sends each their link.
+
+A link works once, for seven days, and holds no password: whoever opens it first gets in, so send it where only that person reads. A project holds one open link per person, and `DELETE /v1/p/{project}/members/{principal}` withdraws it.
+
+A name is one principal across every project of the server, and the service does not verify who holds it. A link alone therefore signs a name in only when nobody is signed in under it and it belongs to no project that the inviter does not own. Otherwise the person first signs their browser in with `napl-sync web` and then opens the link. A person with a web session can also approve a new terminal's code for themselves at `<PUBLIC_URL>/app/approve`.
+
+## Stop it
+
+```sh
+docker compose -f deploy/compose.yaml run --rm operator freeze --all
+docker compose -f deploy/compose.yaml run --rm operator thaw --all
+docker compose -f deploy/compose.yaml run --rm operator suspend --project app
+docker compose -f deploy/compose.yaml run --rm operator resume --project app
+```
+
+A switch holds on the next request of every running server, with no restart. A frozen project (`--project` or `--all`) takes no writes: clients get 503 `frozen`, and reading, signing in and out and revoking tokens go on. `freeze --all` also freezes projects provisioned afterwards, until `thaw --all`. A suspended project answers 403 `suspended` to everything, reads and pages included. `erase` and `gc` work in either state. Each change of a project is one audit row.
+
+## Storage quota
+
+A project may hold 5 GiB of objects. `serve --project-quota-bytes <n>` changes that for every project without a quota of its own, and one project gets its own with:
+
+```sh
+docker compose -f deploy/compose.yaml run --rm operator quota --project app --bytes 10737418240
+```
+
+The command prints what the project holds. An upload that does not fit is refused with 413 `quota-exceeded`. `gc` is what frees room; `erase` removes a person, not objects.
 
 ## Configuration
 
@@ -38,13 +67,13 @@ docker compose -f deploy/compose.yaml run --rm operator gc
 | `SYNC_CAS_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY`, `_SECRET_KEY` | serve, gc | the bucket |
 | `SYNC_CAS_CA_FILE` | all | PEM authorities to trust for Postgres and the bucket, besides the web roots; optional |
 
-`serve` also takes `--auth open|token` (default `token`; `open` is for the contention rig only and lets anyone read and write the `open` org), `--public-url`, `--q-timeout` and `--client-address-header <name>`. An address may hold 20 unused sign-in codes, so behind a TLS edge name the header in which the edge puts the client address, for example `x-forwarded-for`; without it every client counts as the edge.
+`serve` also takes `--auth open|token` (default `token`; `open` is for the contention rig only and lets anyone read and write the `open` org), `--public-url`, `--q-timeout`, `--project-quota-bytes <n>` and `--client-address-header <name>`. An address may hold 20 unused sign-in codes, so behind a TLS edge name the header in which the edge puts the client address, for example `x-forwarded-for`; without it every client counts as the edge.
 
 ## Read it in a browser
 
-The service also serves read-only pages under `/app`: the spec of a branch, the difference between two branches, drift, decisions, approved proposals still waiting and predicted conflicts. There is no password and no sign-up. In a linked checkout, `napl-sync web` prints a link that signs you in once, for five minutes, and the session lasts an hour.
+The service also serves pages under `/app`: the spec of a branch, the difference between two branches, drift, decisions, approved proposals still waiting and predicted conflicts, which only read, and the page at `/app/approve` that signs a terminal in. There is no password and no sign-up. In a linked checkout, `napl-sync web` prints a link that signs you in once, for five minutes, and the session lasts eight hours.
 
-`PUBLIC_URL` must be the root of the service, because the pages link from `/`. Over anything but loopback the session cookie is `Secure`, so sign-in needs the TLS edge. An edge that logs query strings logs the sign-in links, which are dead after one use or five minutes.
+`PUBLIC_URL` must be the root of the service, because the pages link from `/`. Over anything but loopback the session cookie is `Secure`, so sign-in needs the TLS edge. An edge that logs query strings logs the sign-in links, which are dead after one use or five minutes, and the invitation links, which live until used or for seven days: do not log query strings.
 
 ## What it does not do
 

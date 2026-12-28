@@ -118,6 +118,7 @@
             "type": "string"
           },
           "verificationUri": {
+            "description": "a page a person opens in a browser to approve the user code",
             "format": "uri",
             "type": "string"
           }
@@ -246,7 +247,7 @@
         "additionalProperties": false,
         "properties": {
           "policy": {
-            "description": "the I-10 policy document",
+            "description": "the I-10 policy document. The hosted service refuses rawSync and review.viaPr set to true with policy-invalid, a pull request review does not count as an approval yet and review.approvers names who must approve; a stored true reads as false",
             "type": "object"
           },
           "protectedRefs": {
@@ -267,6 +268,40 @@
           }
         },
         "required": ["v", "policy", "protectedRefs", "retentionDays"],
+        "type": "object"
+      },
+      "Invitation": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresIn": {
+            "const": 604800
+          },
+          "url": {
+            "description": "a page a person opens in a browser",
+            "format": "uri",
+            "type": "string"
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["v", "url", "expiresIn"],
+        "type": "object"
+      },
+      "InvitationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "principal": {
+            "type": "string"
+          },
+          "role": {
+            "enum": ["owner", "contributor", "reviewer"]
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["principal", "role"],
         "type": "object"
       },
       "Me": {
@@ -397,7 +432,7 @@
         "additionalProperties": false,
         "properties": {
           "policy": {
-            "description": "the I-10 policy document",
+            "description": "the I-10 policy document. The hosted service refuses rawSync and review.viaPr set to true with policy-invalid, a pull request review does not count as an approval yet and review.approvers names who must approve; a stored true reads as false",
             "type": "object"
           },
           "protectedRefs": {
@@ -518,6 +553,10 @@
             "type": "string"
           },
           "kind": {
+            "type": "string"
+          },
+          "message": {
+            "description": "for frozen, suspended and quota-exceeded: what a person should be told",
             "type": "string"
           },
           "missing": {
@@ -677,7 +716,7 @@
     }
   },
   "info": {
-    "description": "The hosted sync service: the wire protocol I-09 v2, the read query I-14 and the sign-in seam C20-v1. A ref name holds slashes and is sent as it is, not percent-encoded.",
+    "description": "The hosted sync service: the wire protocol I-09 v2, the read query I-14 and the sign-in seam C20-v1. A ref name holds slashes and is sent as it is, not percent-encoded. The operator of the server can freeze a project, after which every route that writes its data answers 503 with outcome frozen, or suspend it, after which every project route answers 403 with outcome suspended; reads and sign-in go on while frozen, and token revocation in either state. An object upload past the project's storage quota answers 413 with outcome quota-exceeded. A web session lasts eight hours.",
     "license": {
       "name": ""
     },
@@ -824,7 +863,7 @@
                 }
               }
             },
-            "description": "the principal and its projects"
+            "description": "the principal and its projects; a project grant is answered as its actor, token:<8 hex>, with its one project"
           },
           "401": {
             "$ref": "#/components/responses/Error"
@@ -1018,6 +1057,9 @@
           "401": {
             "$ref": "#/components/responses/Error"
           },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
           "404": {
             "$ref": "#/components/responses/Error"
           },
@@ -1036,6 +1078,62 @@
           }
         }
       ]
+    },
+    "/v1/p/{project}/invitations": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "project",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "description": "The caller is a signed-in owner; a project grant is `forbidden`. A principal holds one open link per project: inviting again ends the earlier one. A principal who is a member already keeps their role.",
+        "operationId": "invite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvitationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invitation"
+                }
+              }
+            },
+            "description": "a single-use sign-in and membership link, shown once"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
     },
     "/v1/p/{project}/members": {
       "get": {
@@ -1183,6 +1281,9 @@
           "401": {
             "$ref": "#/components/responses/Error"
           },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
           "404": {
             "$ref": "#/components/responses/Error"
           },
@@ -1319,6 +1420,9 @@
           "401": {
             "$ref": "#/components/responses/Error"
           },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
           "404": {
             "$ref": "#/components/responses/Error"
           },
@@ -1343,6 +1447,9 @@
             "description": "the hosted policy"
           },
           "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
             "$ref": "#/components/responses/Error"
           },
           "404": {
@@ -1445,6 +1552,9 @@
           "401": {
             "$ref": "#/components/responses/Error"
           },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
           "404": {
             "$ref": "#/components/responses/Error"
           },
@@ -1487,6 +1597,9 @@
           "401": {
             "$ref": "#/components/responses/Error"
           },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
           "404": {
             "$ref": "#/components/responses/Error"
           },
@@ -1524,6 +1637,9 @@
             "$ref": "#/components/responses/Error"
           },
           "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
             "$ref": "#/components/responses/Error"
           },
           "404": {

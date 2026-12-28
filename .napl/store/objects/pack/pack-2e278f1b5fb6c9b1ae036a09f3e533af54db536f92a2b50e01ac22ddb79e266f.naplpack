@@ -1,0 +1,322 @@
+napl-store pack v1 10
+napl-store snapshot v1 3865
+{"contractVersion":5,"event":"ff47ad019229d255cc58db1422ef62d1118508646698db94bcb0c5ed8741dfc7","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["b1b5f01dd386bf5389ddd2c3b4a0255ab5b628ddcb74170ecc2067fe91ea0e04"],"states":[{"module":"agent","state":"70a6554c5dabf417b0c7c21859621e450c0442c2adce1654bc8ccaf43c03ec29","target":"rust"},{"module":"ci","state":"f864d7a88a21869014654ea95b997751d356524a709bada9873c8d27c0553a42","target":"rust"},{"module":"commands","state":"a80db9748bb327cde088968f3718a0510195dd9db8027886d699b7523994cbfa","target":"rust"},{"module":"digest","state":"1e5d80e7349f7e8aa5ba28158b2253d49d491d80125f895d15f2d9194cb62142","target":"rust"},{"module":"doctor","state":"66ede5e3ace9c128dbe0301b0deab9db8dcea2e8d518b5493d1031687f1d3be5","target":"rust"},{"module":"drift","state":"533aee770dccf016ec9e9d80f4ec1bfcf251c4d70b2cee0d64cf310261e9b7d6","target":"rust"},{"module":"hook","state":"1672226aed3c9ba58e47c41f7419dde31bf1874c23526aed9d4e323fdcbbafb0","target":"rust"},{"module":"installers","state":"a1b912044c3ee331a3fdf1b82c4d7a9548b6dbfbbb3aae56a773265ebdd927d9","target":"rust"},{"module":"interop","state":"f106da8ffb4891f24fb4f98a051828c71395b4f165a34863c15ab73f661c49e3","target":"rust"},{"module":"kinds","state":"a2385a2972e7a61fad2f39980ff9047a2669b471c511e239821e71e98b40bd9b","target":"rust"},{"module":"mcp","state":"58a905a86e6ab338f628c54108f525654dfc75fa6344346b097f62824f4a8d69","target":"rust"},{"module":"merge","state":"0452a56748615d77755046d627bb8bb8ed18a327156bfdb5f6d8dfa7cdb197f0","target":"rust"},{"module":"migrate","state":"f00f340af9720f06c63e5ae972df4ef7027874ddfc1c5ae5e4f86c0478a8b986","target":"rust"},{"module":"napl","state":"5bb3ac8c1320c9e9740fa1a141593d0c60bbe865194754e57192a7ea561f09d4","target":"rust"},{"module":"napl_redact","state":"65286dae97e43751c0883796fc7b24396c6900eab7c25e81c39ea1b669b93bd3","target":"rust"},{"module":"napl_store","state":"70f5fa3e368032e16197abc167efb99433591c68e250247821afb0e255e0f66d","target":"rust"},{"module":"napl_sync","state":"1fc76e18f889b5c823ba950e32bee6aa65ec8649c7e7db38d4e1c5e71c4e4f11","target":"rust"},{"module":"napl_sync_api","state":"f3012736264b167c36c93832404123c0d2c7575cee043dc8879bfb30b55cd677","target":"rust"},{"module":"proposals","state":"6eda6ef797368ed8a01b5ef5c1678f750d0db97154f56edcd4b7b3308a9d44d9","target":"rust"},{"module":"query","state":"14ab1299951bad0afbd9d16f2e4526d1df596686940981b3edf486564a76a539","target":"rust"},{"module":"reanchor","state":"b8dd4c6e845a684fde629219af5e8816b083dde800ad519a44e62ab69b384fb6","target":"rust"},{"module":"reconcile","state":"e3d769b8e38bffd740a6e29cc9d7a2c995cab2006284dd0ae7a78463b4c41b93","target":"rust"},{"module":"review","state":"33dfb15eb4fe7411a58e39652cb493782563f91c99aa7a6a71872e8aab5ea99a","target":"rust"},{"module":"scrub","state":"69cd601e84ce80dbac91d1f82594800b2675c04dee71d726c7392d1269e572f0","target":"rust"},{"module":"serve","state":"5f24f4c813dcafc89d71b882f3a1a2c700a1c6c56fc6dd6be5b27b3aa5749eed","target":"rust"},{"module":"stats","state":"6074fad82ef0d770dc1fdc04a0b3fde0403050d889dc08a1dd88d16feb296308","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"ab4f2872aa88cef8f2048712f185227b5495181c94cda630387d36e80159565b","target":"rust"}]}
+napl-store blob v1 8948
+---
+module: ci
+deps: [napl, drift, proposals, review, reconcile, kinds]
+targets: [rust]
+---
+:::docs
+# Napl in a pull request
+
+`napl ci` is what the GitHub Action under `action/` runs. It reads the spec
+history of the checkout and the diff you pipe in, and it never runs git itself:
+
+```sh
+base="$(git merge-base origin/main HEAD)"
+git diff --unified=0 "$base" HEAD |
+  napl ci intent-diff --base "$(git show "$base:.napl/store/HEAD")" --hunks - --markdown
+napl ci spec-sync --base "$(git show "$base:.napl/store/HEAD")" \
+  --base-commit "$base" --base-policy-absent
+```
+
+See `action/README.md` for the checks a repository gets.
+:::
+# ci: the pull request and landing checks (C-14, I-13)
+
+This module owns the directory `src/ci/`, the `napl ci` provider of the
+napl crate. It spawns no process, runs no git, calls no model and makes no
+network call: whatever comes from git arrives as a flag, a file or standard
+input. It reads the store and writes nothing.
+
+Use the public API of the napl module, of the drift module, of the proposals
+module, of the reconcile module, of the kinds module and of the review
+module: the spec sync check, the base policy input and its evaluation, the
+transitions new since a base snapshot, the sentence changes between two
+snapshots, the files outside every module, the comparison of changed lines
+with claims, the sentences of a prompt, the drift report and its cut to a
+diff, the proposal records, states and claims, and the store's integrity
+check. Do not reimplement their types or logic.
+
+## Grammar
+
+`napl ci <intent-diff|spec-sync|drift|land>` takes exactly one of those
+words. The flags are `--base <hash>` or `--base-absent`, the spec snapshot
+at the merge base of the pull request; `--base-commit <sha>`, that commit
+itself, which `spec-sync` takes and may do without; `--base-policy <file|->`
+or `--base-policy-absent`, the policy of the base commit; `--hunks -`, a
+`git diff --unified=0` of the pull request on standard input; `--markdown`
+and `--workspace`. A flag a verb does not use, a snapshot hash that is not 64
+lowercase hex, a commit id that is not 40 or 64, neither or both of the base
+flags where they are required, and two flags reading standard input are usage
+errors, exit 2.
+A missing or doubled policy input is `policy-input-absent`, exit 2, and a
+policy that does not parse is the review module's failure.
+
+## intent-diff
+
+It needs a base snapshot. It takes an optional base policy and an optional
+diff, and prints I-13's object and nothing else: `sentencesAdded` and
+`sentencesRemoved` as `{module, sentence}`, `sentencesChanged` as
+`{module, before, after}`, `uncoveredHunks` as
+`{module, path, lines, deleted?, proposal?}`, `outsideCovers` as a list of paths,
+`promptRefs`, `undispositioned`, `pendingProposals` as
+`{id, module, state}` and `policyChanged`, and, only when it is not empty,
+`unexplainedSpecs` and `newSpecs` as `{module, path}`.
+
+The sentence changes are those between the base snapshot and HEAD, read by
+the review module. A removed and an added sentence of one module whose
+words overlap by half or more are reported as one change. `uncoveredHunks`
+are the changes the reconcile module finds in the checked-out files, cut to
+the diff, with the drift report's `uncovered-change` findings of generated
+modules, the lines a landing left marked included, and are null without a
+diff. A file that is gone or empty is a change that counts every line explained
+for it, and it stays when the diff deletes the file or renames it away.
+`deleted` counts the lines a hunk removed, where the change says so, and
+is absent otherwise; a claim that holds the line before the gap or the one
+after it reaches such a hunk. A shared proposal that is still open and claims a
+hunk is named as its `proposal`, and a hunk it claims only in part is split.
+Its claims are followed to the checked-out files as the proposals module
+describes. Where this checkout holds no draft of it, that is from the
+`claim-lines` records it names: it still explains its lines after an edit
+elsewhere in the file, and it no longer explains a line that was rewritten,
+even to the same length or inside a claim, or whose text now stands twice.
+Landing a module inside the pull request therefore removes only the hunks its
+claims cover.
+`outsideCovers` are the files the diff changes or renames, not deleted, that
+the review module finds outside every module, and are null without a diff. A
+prompt that does not parse ends the command with its error. `promptRefs` are the references the new transitions'
+provenance and the listed proposals carry, one per event, never prompt
+text. `undispositioned` is always null, because prompt events stay on the
+developer's machine. `pendingProposals` are the shared proposals still open,
+judged by the base policy or the defaults and never by the head's file, and
+with a diff only those whose ref file the diff touches. `policyChanged` is
+whether the diff touches the policy file; without a diff it is whether the
+head's file differs from the base policy, and null without either. A base
+snapshot the store does not hold is `reference-unresolvable`.
+
+`unexplainedSpecs` names the modules whose prompt file in the checked-out
+head differs from every text that a landing or a shared open proposal
+explains, a recorded module whose file is gone included. It is the
+comparison of the review module's `spec-unexplained`, not a second one. It
+changes no exit code: `spec-sync` is the check that fails. Where the files
+cannot be compared, because there is no store, the store or a proposal does
+not read or a prompt does not parse, the member is absent. `newSpecs` names,
+under the same rules, the modules that comparison calls `spec-new`: a prompt
+file whose module no landing and no shared open proposal knows. With `--hunks` a
+prompt that does not parse still ends the command with its error.
+
+With `--markdown` it prints a pull request comment instead. It starts with
+`<!-- napl:intent-diff -->`, holds no timestamp, so the same inputs give the
+same bytes, and is cut at 60000 characters. Every string that came from the
+pull request sits in one inline code span, with control and direction
+characters removed, so nothing in it mentions, links or renders.
+
+Below its heading the comment counts the spec sentences added, changed and
+removed. It says that no sentence of the spec changed only when the prompt
+files were compared and none is in `unexplainedSpecs` or `newSpecs`. For each
+module in `unexplainedSpecs` it says that the module's prompt file was
+changed or deleted without a proposal or a landing, and for each in `newSpecs` that it
+is new and was added without one, naming the module and the file, and where
+the files could not be compared it says so.
+
+The comment lists the uncovered code apart, each in its own section:
+unexplained code, which no proposal claims; code said to change no
+requirement, which a claims-only proposal claims, with the sentences it
+names; code a waiting proposal claims, which is one that changes sentences;
+and code outside every `covers`.
+
+## spec-sync
+
+It needs a base snapshot and exactly one base policy input, and prints what
+the review module's spec sync prints with the new transitions and the store
+checked, the head commit's spec files compared with its store among them,
+exit 1 when a failing finding stands. A shared claims-only proposal warns.
+Against a base snapshot a module nothing recorded fails until a shared
+proposal holds its text, unless the commit `--base-commit` names already holds
+that file with the same text, and with `--base-absent` it warns.
+
+## drift
+
+It needs exactly one base policy input and takes an optional diff. It prints
+`{v, outcome, conclusion, policy, findings, verdicts}`: the drift findings,
+cut to the diff when one is given and marked lines included, and the verdicts awaiting a person's
+direction. `conclusion` is `success` when nothing but byte drift was found,
+`warning` otherwise, and `failure`, exit 1, only when the base policy's
+`drift.ci` is `block`. Byte drift never blocks.
+
+## land
+
+`napl ci land` checks the merged store as `napl fsck` does and prints
+`{v, outcome, head, findings}`, exit 1 when it is unhealthy. It writes and
+pushes nothing; the action calls `napl-sync push` itself.
+
+## The action
+
+`action/` holds a composite action and its scripts, which are what run git:
+they fetch the merge base's spec head and the base commit's policy, pipe the
+diff in, keep one comment up to date, repair pull request branches whose
+spec head conflicts, and verify the landed head. A job that holds a push
+credential never runs code from a pull request and never hands the
+credential to napl or to `gh`. It downloads `napl`, and `napl-sync` too when
+`sync` is true, from one release, each checked against a sha256 the caller
+gives. A project token given as `sync-token` reaches the environment of
+`napl-sync push` as `NAPL_SYNC_TOKEN` and that of no other process, and is
+never printed.
+napl-store receipt v1 1157
+{"baseStateKey":"ad74c0bc486e5a4d708fbd185b23e6180c9596da786efb43d419781994b7cc63","baseStoreSnapshot":"b1b5f01dd386bf5389ddd2c3b4a0255ab5b628ddcb74170ecc2067fe91ea0e04","baseWorkspaceHash":"8db54995a7e655b9a07903975ccabe7c25ed6a638af4e2c7881a68b50b82cf90","candidateTreeHash":"2a6812326e26a4a501fbe3781018d7fa8269124c9252f99b15dc6c7123f09b1e","contractVersion":5,"inputKey":"456711e6eb0ba59e113d9952ffc891a357c79f70f04504960ee6a16099c8809b","module":"ci","outputManifest":[{"hash":"caa1bd29fe9dc2422b631c0d584ee8f64fffc79e9a93bc5c3fb175671fa91748","path":"crates/napl/src/ci/checks.rs"},{"hash":"ac77342862e8eb7811b6a0e42f26d9e85c3178548091b16e3df83c48da32c31f","path":"crates/napl/src/ci/diff.rs"},{"hash":"79d53fce555562474a50966f57e303d350dee7f36e7f8acf27c7d4ec4969d046","path":"crates/napl/src/ci/intent.rs"},{"hash":"1ab1bcc797a5dd56ff2640039ff49d1a64a72d66729dc9609dcee691b840000e","path":"crates/napl/src/ci/markdown.rs"},{"hash":"9133e12dffa5366daf5e3faa7b5922ec59aa9e7f06bf9e7f09e7a646c11f5e65","path":"crates/napl/src/ci/mod.rs"}],"receiptVersion":1,"sliceHash":"2fa0544181c14a4d94e99cd3837d3c5ccf639b755d041cb5a4981cdb87fff504","target":"rust"}
+napl-store transition v1 962
+{"baseStateKey":"ad74c0bc486e5a4d708fbd185b23e6180c9596da786efb43d419781994b7cc63","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"456711e6eb0ba59e113d9952ffc891a357c79f70f04504960ee6a16099c8809b","installPaths":["crates/napl/src/ci/checks.rs","crates/napl/src/ci/diff.rs","crates/napl/src/ci/intent.rs","crates/napl/src/ci/markdown.rs","crates/napl/src/ci/mod.rs"],"module":"ci","newState":"f864d7a88a21869014654ea95b997751d356524a709bada9873c8d27c0553a42","readSet":["base-state:ad74c0bc486e5a4d708fbd185b23e6180c9596da786efb43d419781994b7cc63","input-key:456711e6eb0ba59e113d9952ffc891a357c79f70f04504960ee6a16099c8809b","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"191e7fbcc0e9f98330c38502ab5197cce83b141016328e5f920f0235c868e400","surface":"b52604d606f62912a08c107a456530ec93177e2755e0a436718042b732822700","target":"rust","writeSet":["owned:crates/napl","module-state:rust/ci"]}
+napl-store receipt v1 1286
+{"baseStateKey":"ad74c0bc486e5a4d708fbd185b23e6180c9596da786efb43d419781994b7cc63","baseStoreSnapshot":"81fff8949d1c7ffbb2b20dfa5b69de578dec1b032d3a88b22c3c81fbae8e4485","baseWorkspaceHash":"8db54995a7e655b9a07903975ccabe7c25ed6a638af4e2c7881a68b50b82cf90","candidateTreeHash":"2a6812326e26a4a501fbe3781018d7fa8269124c9252f99b15dc6c7123f09b1e","contractVersion":5,"inputKey":"e5ffd9114b13f2346b4723e9f6d7da9988092f7682a589ba376a513f4efc3c0c","module":"ci","outputManifest":[{"hash":"caa1bd29fe9dc2422b631c0d584ee8f64fffc79e9a93bc5c3fb175671fa91748","path":"crates/napl/src/ci/checks.rs"},{"hash":"ac77342862e8eb7811b6a0e42f26d9e85c3178548091b16e3df83c48da32c31f","path":"crates/napl/src/ci/diff.rs"},{"hash":"79d53fce555562474a50966f57e303d350dee7f36e7f8acf27c7d4ec4969d046","path":"crates/napl/src/ci/intent.rs"},{"hash":"1ab1bcc797a5dd56ff2640039ff49d1a64a72d66729dc9609dcee691b840000e","path":"crates/napl/src/ci/markdown.rs"},{"hash":"9133e12dffa5366daf5e3faa7b5922ec59aa9e7f06bf9e7f09e7a646c11f5e65","path":"crates/napl/src/ci/mod.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"9466877b6dcfe27f33d136aa0c9f026b8cb68cd6e192589bd0c8ab35d655c8b2","target":"rust"}
+napl-store receipt v1 1157
+{"baseStateKey":"ad74c0bc486e5a4d708fbd185b23e6180c9596da786efb43d419781994b7cc63","baseStoreSnapshot":"81fff8949d1c7ffbb2b20dfa5b69de578dec1b032d3a88b22c3c81fbae8e4485","baseWorkspaceHash":"8db54995a7e655b9a07903975ccabe7c25ed6a638af4e2c7881a68b50b82cf90","candidateTreeHash":"2a6812326e26a4a501fbe3781018d7fa8269124c9252f99b15dc6c7123f09b1e","contractVersion":5,"inputKey":"e5ffd9114b13f2346b4723e9f6d7da9988092f7682a589ba376a513f4efc3c0c","module":"ci","outputManifest":[{"hash":"caa1bd29fe9dc2422b631c0d584ee8f64fffc79e9a93bc5c3fb175671fa91748","path":"crates/napl/src/ci/checks.rs"},{"hash":"ac77342862e8eb7811b6a0e42f26d9e85c3178548091b16e3df83c48da32c31f","path":"crates/napl/src/ci/diff.rs"},{"hash":"79d53fce555562474a50966f57e303d350dee7f36e7f8acf27c7d4ec4969d046","path":"crates/napl/src/ci/intent.rs"},{"hash":"1ab1bcc797a5dd56ff2640039ff49d1a64a72d66729dc9609dcee691b840000e","path":"crates/napl/src/ci/markdown.rs"},{"hash":"9133e12dffa5366daf5e3faa7b5922ec59aa9e7f06bf9e7f09e7a646c11f5e65","path":"crates/napl/src/ci/mod.rs"}],"receiptVersion":1,"sliceHash":"9466877b6dcfe27f33d136aa0c9f026b8cb68cd6e192589bd0c8ab35d655c8b2","target":"rust"}
+napl-store receipt v1 1286
+{"baseStateKey":"ad74c0bc486e5a4d708fbd185b23e6180c9596da786efb43d419781994b7cc63","baseStoreSnapshot":"b1b5f01dd386bf5389ddd2c3b4a0255ab5b628ddcb74170ecc2067fe91ea0e04","baseWorkspaceHash":"8db54995a7e655b9a07903975ccabe7c25ed6a638af4e2c7881a68b50b82cf90","candidateTreeHash":"2a6812326e26a4a501fbe3781018d7fa8269124c9252f99b15dc6c7123f09b1e","contractVersion":5,"inputKey":"456711e6eb0ba59e113d9952ffc891a357c79f70f04504960ee6a16099c8809b","module":"ci","outputManifest":[{"hash":"caa1bd29fe9dc2422b631c0d584ee8f64fffc79e9a93bc5c3fb175671fa91748","path":"crates/napl/src/ci/checks.rs"},{"hash":"ac77342862e8eb7811b6a0e42f26d9e85c3178548091b16e3df83c48da32c31f","path":"crates/napl/src/ci/diff.rs"},{"hash":"79d53fce555562474a50966f57e303d350dee7f36e7f8acf27c7d4ec4969d046","path":"crates/napl/src/ci/intent.rs"},{"hash":"1ab1bcc797a5dd56ff2640039ff49d1a64a72d66729dc9609dcee691b840000e","path":"crates/napl/src/ci/markdown.rs"},{"hash":"9133e12dffa5366daf5e3faa7b5922ec59aa9e7f06bf9e7f09e7a646c11f5e65","path":"crates/napl/src/ci/mod.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"2fa0544181c14a4d94e99cd3837d3c5ccf639b755d041cb5a4981cdb87fff504","target":"rust"}
+napl-store blob v1 8315
+# ci: the pull request and landing checks (C-14, I-13)
+
+This module owns the directory `src/ci/`, the `napl ci` provider of the
+napl crate. It spawns no process, runs no git, calls no model and makes no
+network call: whatever comes from git arrives as a flag, a file or standard
+input. It reads the store and writes nothing.
+
+Use the public API of the napl module, of the drift module, of the proposals
+module, of the reconcile module, of the kinds module and of the review
+module: the spec sync check, the base policy input and its evaluation, the
+transitions new since a base snapshot, the sentence changes between two
+snapshots, the files outside every module, the comparison of changed lines
+with claims, the sentences of a prompt, the drift report and its cut to a
+diff, the proposal records, states and claims, and the store's integrity
+check. Do not reimplement their types or logic.
+
+## Grammar
+
+`napl ci <intent-diff|spec-sync|drift|land>` takes exactly one of those
+words. The flags are `--base <hash>` or `--base-absent`, the spec snapshot
+at the merge base of the pull request; `--base-commit <sha>`, that commit
+itself, which `spec-sync` takes and may do without; `--base-policy <file|->`
+or `--base-policy-absent`, the policy of the base commit; `--hunks -`, a
+`git diff --unified=0` of the pull request on standard input; `--markdown`
+and `--workspace`. A flag a verb does not use, a snapshot hash that is not 64
+lowercase hex, a commit id that is not 40 or 64, neither or both of the base
+flags where they are required, and two flags reading standard input are usage
+errors, exit 2.
+A missing or doubled policy input is `policy-input-absent`, exit 2, and a
+policy that does not parse is the review module's failure.
+
+## intent-diff
+
+It needs a base snapshot. It takes an optional base policy and an optional
+diff, and prints I-13's object and nothing else: `sentencesAdded` and
+`sentencesRemoved` as `{module, sentence}`, `sentencesChanged` as
+`{module, before, after}`, `uncoveredHunks` as
+`{module, path, lines, deleted?, proposal?}`, `outsideCovers` as a list of paths,
+`promptRefs`, `undispositioned`, `pendingProposals` as
+`{id, module, state}` and `policyChanged`, and, only when it is not empty,
+`unexplainedSpecs` and `newSpecs` as `{module, path}`.
+
+The sentence changes are those between the base snapshot and HEAD, read by
+the review module. A removed and an added sentence of one module whose
+words overlap by half or more are reported as one change. `uncoveredHunks`
+are the changes the reconcile module finds in the checked-out files, cut to
+the diff, with the drift report's `uncovered-change` findings of generated
+modules, the lines a landing left marked included, and are null without a
+diff. A file that is gone or empty is a change that counts every line explained
+for it, and it stays when the diff deletes the file or renames it away.
+`deleted` counts the lines a hunk removed, where the change says so, and
+is absent otherwise; a claim that holds the line before the gap or the one
+after it reaches such a hunk. A shared proposal that is still open and claims a
+hunk is named as its `proposal`, and a hunk it claims only in part is split.
+Its claims are followed to the checked-out files as the proposals module
+describes. Where this checkout holds no draft of it, that is from the
+`claim-lines` records it names: it still explains its lines after an edit
+elsewhere in the file, and it no longer explains a line that was rewritten,
+even to the same length or inside a claim, or whose text now stands twice.
+Landing a module inside the pull request therefore removes only the hunks its
+claims cover.
+`outsideCovers` are the files the diff changes or renames, not deleted, that
+the review module finds outside every module, and are null without a diff. A
+prompt that does not parse ends the command with its error. `promptRefs` are the references the new transitions'
+provenance and the listed proposals carry, one per event, never prompt
+text. `undispositioned` is always null, because prompt events stay on the
+developer's machine. `pendingProposals` are the shared proposals still open,
+judged by the base policy or the defaults and never by the head's file, and
+with a diff only those whose ref file the diff touches. `policyChanged` is
+whether the diff touches the policy file; without a diff it is whether the
+head's file differs from the base policy, and null without either. A base
+snapshot the store does not hold is `reference-unresolvable`.
+
+`unexplainedSpecs` names the modules whose prompt file in the checked-out
+head differs from every text that a landing or a shared open proposal
+explains, a recorded module whose file is gone included. It is the
+comparison of the review module's `spec-unexplained`, not a second one. It
+changes no exit code: `spec-sync` is the check that fails. Where the files
+cannot be compared, because there is no store, the store or a proposal does
+not read or a prompt does not parse, the member is absent. `newSpecs` names,
+under the same rules, the modules that comparison calls `spec-new`: a prompt
+file whose module no landing and no shared open proposal knows. With `--hunks` a
+prompt that does not parse still ends the command with its error.
+
+With `--markdown` it prints a pull request comment instead. It starts with
+`<!-- napl:intent-diff -->`, holds no timestamp, so the same inputs give the
+same bytes, and is cut at 60000 characters. Every string that came from the
+pull request sits in one inline code span, with control and direction
+characters removed, so nothing in it mentions, links or renders.
+
+Below its heading the comment counts the spec sentences added, changed and
+removed. It says that no sentence of the spec changed only when the prompt
+files were compared and none is in `unexplainedSpecs` or `newSpecs`. For each
+module in `unexplainedSpecs` it says that the module's prompt file was
+changed or deleted without a proposal or a landing, and for each in `newSpecs` that it
+is new and was added without one, naming the module and the file, and where
+the files could not be compared it says so.
+
+The comment lists the uncovered code apart, each in its own section:
+unexplained code, which no proposal claims; code said to change no
+requirement, which a claims-only proposal claims, with the sentences it
+names; code a waiting proposal claims, which is one that changes sentences;
+and code outside every `covers`.
+
+## spec-sync
+
+It needs a base snapshot and exactly one base policy input, and prints what
+the review module's spec sync prints with the new transitions and the store
+checked, the head commit's spec files compared with its store among them,
+exit 1 when a failing finding stands. A shared claims-only proposal warns.
+Against a base snapshot a module nothing recorded fails until a shared
+proposal holds its text, unless the commit `--base-commit` names already holds
+that file with the same text, and with `--base-absent` it warns.
+
+## drift
+
+It needs exactly one base policy input and takes an optional diff. It prints
+`{v, outcome, conclusion, policy, findings, verdicts}`: the drift findings,
+cut to the diff when one is given and marked lines included, and the verdicts awaiting a person's
+direction. `conclusion` is `success` when nothing but byte drift was found,
+`warning` otherwise, and `failure`, exit 1, only when the base policy's
+`drift.ci` is `block`. Byte drift never blocks.
+
+## land
+
+`napl ci land` checks the merged store as `napl fsck` does and prints
+`{v, outcome, head, findings}`, exit 1 when it is unhealthy. It writes and
+pushes nothing; the action calls `napl-sync push` itself.
+
+## The action
+
+`action/` holds a composite action and its scripts, which are what run git:
+they fetch the merge base's spec head and the base commit's policy, pipe the
+diff in, keep one comment up to date, repair pull request branches whose
+spec head conflicts, and verify the landed head. A job that holds a push
+credential never runs code from a pull request and never hands the
+credential to napl or to `gh`. It downloads `napl`, and `napl-sync` too when
+`sync` is true, from one release, each checked against a sha256 the caller
+gives. A project token given as `sync-token` reaches the environment of
+`napl-sync push` as `NAPL_SYNC_TOKEN` and that of no other process, and is
+never printed.
+napl-store module-state v1 667
+{"attribution":{"promptHash":"ca16eda40db58e778561030c1d6efd9b83ae980d407853d9dbc4b99f861bf26d","record":"04e318329cbb28ce24b9c40168a307c9cd79905229300e048ab3e14e3b0d42a8","stale":false},"contractVersion":5,"inputKey":"456711e6eb0ba59e113d9952ffc891a357c79f70f04504960ee6a16099c8809b","module":"ci","outputTree":"2a6812326e26a4a501fbe3781018d7fa8269124c9252f99b15dc6c7123f09b1e","prompt":"1642a085e92c66f7c15f575e4e319acc6c48790394b3c87322e9670c0210fbd1","promptPath":"crates/napl/ci.napl","sliceHash":"2fa0544181c14a4d94e99cd3837d3c5ccf639b755d041cb5a4981cdb87fff504","surfaceHash":"b52604d606f62912a08c107a456530ec93177e2755e0a436718042b732822700","target":"rust"}
+napl-store event v1 158
+{"content":"1da75e9256fc82783901a39ed450ecc5aba59fb7eb710f9ae986ef916b7e4b3e","parents":["a3cf2f63e861e1a0d0460e9334ce34ab0de22138776092f861e65b242fb2b502"]}

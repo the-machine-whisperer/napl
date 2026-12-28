@@ -360,6 +360,9 @@ millisecond. Randomness comes from `/dev/urandom` and, if that cannot be
 read, from a SHA-256 expansion of the process id, the clock and a counter.
 A string is a valid ULID when it has 26 characters from the alphabet and
 its first character is at most 7.
+The time of an id reads back from its first ten characters, and that time is
+the age retention and compaction go by: a segment's from its name, a record's
+from its id.
 
 `src/event_store/clock.rs` reads the system clock in milliseconds and
 renders a time as an RFC 3339 UTC string with millisecond precision,

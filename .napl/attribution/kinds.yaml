@@ -8,7 +8,7 @@ entries:
     file: "crates/napl/src/kinds/unexplained.rs"
     lines:
       - 37
-      - 358
+      - 393
     note: "a landing marks the changed lines no supplied claim covers, and the marks move with their lines until a claim covers them"
   - promptLines:
       - 10
@@ -39,38 +39,102 @@ entries:
       - 72
     file: "crates/napl/src/kinds.rs"
     lines:
-      - 624
-      - 815
+      - 627
+      - 818
     note: "a claim is validated against its covered file and refused naming the claim and the contract"
   - promptLines:
       - 74
-      - 173
+      - 180
     file: "crates/napl/src/kinds.rs"
     lines:
-      - 1379
-      - 1565
+      - 1382
+      - 1568
     note: "a landing records the prompt, the claims and one line map per covered file, never the code, and reports the claims it lost"
   - promptLines:
-      - 175
-      - 189
+      - 182
+      - 196
     file: "crates/napl/src/kinds.rs"
     lines:
-      - 1165
-      - 1342
+      - 1168
+      - 1345
     note: "two landings of one module are joined by their claims and coverage"
   - promptLines:
-      - 191
-      - 211
+      - 198
+      - 218
     file: "crates/napl/src/kinds.rs"
     lines:
       - 501
-      - 602
+      - 605
     note: "a committed state is read against the working tree by following its claims"
   - promptLines:
-      - 213
-      - 219
+      - 220
+      - 226
     file: "crates/napl/src/kinds.rs"
     lines:
-      - 2118
-      - 2228
+      - 2121
+      - 2231
     note: "napl init --seed writes a starter anchored prompt for a directory"
+  - promptLines:
+      - 132
+      - 134
+    file: "crates/napl/src/kinds/unexplained.rs"
+    lines:
+      - 503
+      - 512
+    note: "a moved covered file is judged under its old path, so it is no change and its marks go along"
+  - promptLines:
+      - 133
+      - 134
+    file: "crates/napl/src/kinds/unexplained.rs"
+    lines:
+      - 348
+      - 354
+    note: "the explained text is followed back under the old name, so putting the recorded text back settles the marks"
+  - promptLines:
+      - 135
+      - 135
+    file: "crates/napl/src/kinds/unexplained.rs"
+    lines:
+      - 459
+      - 467
+    note: "a claim follows its file as it follows its lines"
+  - promptLines:
+      - 135
+      - 136
+    file: "crates/napl/src/kinds/unexplained.rs"
+    lines:
+      - 467
+      - 489
+    note: "a file no claim followed is paired by bytes with a gone one, several in path order"
+  - promptLines:
+      - 139
+      - 141
+    file: "crates/napl/src/kinds/unexplained.rs"
+    lines:
+      - 257
+      - 285
+    note: "the transitions that lead to a state, or for a merged one those that first recorded its bytes"
+  - promptLines:
+      - 139
+      - 141
+    file: "crates/napl/src/kinds/unexplained.rs"
+    lines:
+      - 295
+      - 324
+    note: "the name a file had before a landing that only moved it"
+  - promptLines:
+      - 236
+      - 237
+    file: "crates/napl/src/kinds/unexplained.rs"
+    lines:
+      - 505
+      - 509
+    note: "a file new with no claim to follow it is marked whole"
+  - promptLines:
+      - 238
+      - 239
+    file: "crates/napl/src/kinds/unexplained.rs"
+    lines:
+      - 350
+      - 351
+    note: "history is followed to an old name only through a move of the same bytes"

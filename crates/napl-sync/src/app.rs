@@ -4,14 +4,15 @@ use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
-use crate::auth::{login, open_session, Session};
+use crate::auth::{login, open_session, token_session, Session};
 use crate::config::{config_dir, data_dir, normalize_server};
-use crate::credentials::{file_store, CredentialStore, FileStore};
+use crate::credentials::{file_store, keychain_store, CredentialStore};
 use crate::filter::Filter;
-use crate::http::{json_payload, new_http};
+use crate::http::{json_payload, new_http, Answer, Http};
+use crate::keychain::{detect, forced_file};
 use crate::outcome::{
-    failed, filter_absent, object, success, unauthenticated, usage, Failure, Reply, Result,
-    EXIT_MOVED, EXIT_REFUSED,
+    failed, filter_absent, object, success, unauthenticated, unavailable, usage, Failure, Reply,
+    Result, EXIT_MOVED, EXIT_REFUSED,
 };
 use crate::remote::{refused_by_server, Remote};
 use crate::runner::run_loop;
@@ -19,7 +20,9 @@ use crate::service::{native, unit, Format};
 use crate::workspace::{find_workspace, valid_project, Link, Workspace};
 
 const DEFAULT_INTERVAL: u64 = 60;
-const USAGE: [&str; 9] = [
+const TOKEN_VAR: &str = "NAPL_SYNC_TOKEN";
+const NEEDS_A_PERSON: [&str; 5] = ["login", "logout", "web", "invite", "token"];
+const USAGE: [&str; 11] = [
     "napl-sync login --server <url>",
     "napl-sync logout [--server <url>]",
     "napl-sync whoami [--server <url>]",
@@ -28,6 +31,8 @@ const USAGE: [&str; 9] = [
     "napl-sync pull",
     "napl-sync run [--interval <seconds>]",
     "napl-sync web [--server <url>] [--project <id>]",
+    "napl-sync invite --principal <id> --role <role>",
+    "napl-sync token --role <role> [--expires-in <seconds>]",
     "napl-sync service print [--interval <seconds>] [--format systemd|launchd]",
 ];
 const SWITCHES: [&str; 1] = ["dry-run"];
@@ -45,11 +50,28 @@ impl Env {
             cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             vars: std::env::vars_os()
                 .filter_map(|(key, value)| {
-                    Some((key.into_string().ok()?, value.into_string().ok()?))
+                    let key = key.into_string().ok()?;
+                    match value.into_string() {
+                        Ok(value) => Some((key, value)),
+                        Err(raw) => {
+                            (key == TOKEN_VAR).then(|| (key, raw.to_string_lossy().into_owned()))
+                        }
+                    }
                 })
                 .collect(),
             exe: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("napl-sync")),
         }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Host {
+    pub security: Option<PathBuf>,
+}
+
+pub fn native_host() -> Host {
+    Host {
+        security: cfg!(target_os = "macos").then(|| PathBuf::from("/usr/bin/security")),
     }
 }
 
@@ -61,6 +83,12 @@ struct Args {
 impl Args {
     fn get(&self, name: &str) -> Option<&str> {
         self.flags.get(name).map(String::as_str)
+    }
+
+    fn required(&self, name: &str) -> Result<&str> {
+        self.get(name)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| usage(format!("`{}` takes --{name}", self.command)))
     }
 
     fn interval(&self) -> Result<u64> {
@@ -79,12 +107,18 @@ fn allowed(command: &str) -> Option<&'static [&'static str]> {
     Some(match command {
         "login" | "logout" | "whoami" => &["server"],
         "link" | "web" => &["project", "server"],
+        "invite" => &["principal", "role"],
+        "token" => &["expires-in", "role"],
         "push" => &["dry-run"],
         "pull" => &[],
         "run" => &["interval"],
         "service print" => &["interval", "format"],
         _ => return None,
     })
+}
+
+fn flag_of(word: &str) -> &str {
+    word.split_once('=').map_or(word, |(flag, _)| flag)
 }
 
 fn parse(argv: &[String]) -> Result<Args> {
@@ -97,14 +131,14 @@ fn parse(argv: &[String]) -> Result<Args> {
         let sub = words.next().ok_or_else(|| usage("service takes `print`"))?;
         command = format!("service {sub}");
     }
-    let accepted =
-        allowed(&command).ok_or_else(|| usage(format!("unknown command `{command}`")))?;
+    let accepted = allowed(&command)
+        .ok_or_else(|| usage(format!("unknown command `{}`", flag_of(&command))))?;
     let mut flags = BTreeMap::new();
     while let Some(word) = words.next() {
         let name = word
             .strip_prefix("--")
             .filter(|name| *name == "workspace" || accepted.contains(name))
-            .ok_or_else(|| usage(format!("`{command}` does not take `{word}`")))?;
+            .ok_or_else(|| usage(format!("`{command}` does not take `{}`", flag_of(word))))?;
         let value = if SWITCHES.contains(&name) {
             String::new()
         } else {
@@ -125,8 +159,66 @@ fn workspace(args: &Args, env: &Env) -> Result<Workspace> {
     Ok(Workspace { data, ..found })
 }
 
-fn store(env: &Env) -> Result<FileStore> {
-    Ok(file_store(config_dir(&env.vars)?))
+fn store(env: &Env, host: &Host) -> Result<Box<dyn CredentialStore>> {
+    let dir = config_dir(&env.vars)?;
+    if forced_file(&env.vars) {
+        return Ok(Box::new(file_store(dir)));
+    }
+    let keychain = detect(&env.vars, host.security.as_deref(), &dir);
+    Ok(Box::new(keychain_store(file_store(dir), keychain)))
+}
+
+fn project_token(env: &Env) -> Result<Option<&str>> {
+    let Some(token) = env.vars.get(TOKEN_VAR) else {
+        return Ok(None);
+    };
+    let broken = token.is_empty()
+        || token.chars().any(|character| {
+            character.is_whitespace()
+                || character.is_control()
+                || character == char::REPLACEMENT_CHARACTER
+        });
+    if broken {
+        return Err(usage(format!(
+            "{TOKEN_VAR} is empty or holds whitespace or control characters"
+        )));
+    }
+    Ok(Some(token))
+}
+
+fn with_session<T>(
+    env: &Env,
+    host: &Host,
+    http: &Http,
+    server: &str,
+    act: impl FnOnce(&Session<'_>) -> Result<T>,
+) -> Result<T> {
+    if let Some(token) = project_token(env)? {
+        return act(&token_session(http, server, token));
+    }
+    let credentials = store(env, host)?;
+    act(&open_session(http, credentials.as_ref(), server)?)
+}
+
+fn answered(answer: &Answer) -> Result<Value> {
+    if answer.status != 200 {
+        return Err(refused_by_server(answer));
+    }
+    serde_json::from_slice(&answer.body)
+        .map_err(|_| unavailable("the server answered something that is not JSON"))
+}
+
+fn text_of<'a>(body: &'a Value, key: &str) -> Result<&'a str> {
+    body[key]
+        .as_str()
+        .ok_or_else(|| unavailable(format!("the answer has no `{key}`")))
+}
+
+fn named_server(args: &Args, env: &Env) -> Result<String> {
+    match args.get("server") {
+        Some(given) => normalize_server(given),
+        None => Ok(workspace(args, env)?.link()?.server),
+    }
 }
 
 fn server(args: &Args, env: &Env, credentials: &dyn CredentialStore) -> Result<String> {
@@ -151,16 +243,21 @@ fn say(line: &str) {
     eprintln!("{line}");
 }
 
-fn log_in(args: &Args, env: &Env) -> Result<Reply> {
+fn log_in(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
     let given = args
         .get("server")
         .ok_or_else(|| usage("login takes --server <url>"))?;
     let server = normalize_server(given)?;
     let http = new_http()?;
-    let credentials = store(env)?;
-    let credential = login(&http, &credentials, &server, &mut say)?;
+    let credentials = store(env, host)?;
+    credentials.probe(&server)?;
+    let credential = login(&http, credentials.as_ref(), &server, &mut say)?;
     Ok(success(
-        object(json!({"server": server, "principal": credential.principal})),
+        object(json!({
+            "server": server,
+            "principal": credential.principal,
+            "storedIn": credentials.stored_in(&server)?,
+        })),
         "logged-in",
     ))
 }
@@ -170,17 +267,23 @@ fn revoke(session: &Session<'_>) -> Result<bool> {
     Ok(answer.status == 204 || answer.status == 200)
 }
 
-fn log_out(args: &Args, env: &Env) -> Result<Reply> {
-    let credentials = store(env)?;
-    let server = server(args, env, &credentials)?;
-    if credentials.load(&server)?.is_none() {
-        return Ok(success(
-            object(json!({"server": server, "removed": false})),
-            "logged-out",
-        ));
-    }
+fn log_out(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
+    let credentials = store(env, host)?;
+    let server = server(args, env, credentials.as_ref())?;
+    let lost = match credentials.load(&server) {
+        Ok(None) => {
+            return Ok(success(
+                object(json!({"server": server, "removed": false})),
+                "logged-out",
+            ))
+        }
+        Ok(Some(_)) => None,
+        Err(failure) if failure.extra.contains_key("keychainItem") => Some(failure.extra),
+        Err(failure) => return Err(failure),
+    };
     let http = new_http()?;
-    let revoked = open_session(&http, &credentials, &server).and_then(|session| revoke(&session));
+    let revoked =
+        open_session(&http, credentials.as_ref(), &server).and_then(|session| revoke(&session));
     {
         let _guard = credentials.lock()?;
         credentials.remove(&server)?;
@@ -190,20 +293,26 @@ fn log_out(args: &Args, env: &Env) -> Result<Reply> {
             object(json!({"server": server, "removed": true, "revoked": revoked})),
             "logged-out",
         )),
-        Err(failure) if failure.outcome == "unauthenticated" => Ok(success(
-            object(json!({"server": server, "removed": true, "revoked": false})),
-            "logged-out",
-        )),
+        Err(failure) if failure.outcome == "unauthenticated" => {
+            let mut body = lost.unwrap_or_default();
+            body.extend(object(
+                json!({"server": server, "removed": true, "revoked": false}),
+            ));
+            Ok(success(body, "logged-out"))
+        }
         Err(failure) => Err(failure.with("removed", json!(true))),
     }
 }
 
-fn who_am_i(args: &Args, env: &Env) -> Result<Reply> {
-    let credentials = store(env)?;
-    let server = server(args, env, &credentials)?;
+fn who_am_i(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
+    let server = match project_token(env)? {
+        Some(_) => named_server(args, env)?,
+        None => server(args, env, store(env, host)?.as_ref())?,
+    };
     let http = new_http()?;
-    let session = open_session(&http, &credentials, &server)?;
-    let answer = session.send(hyper::Method::GET, "/v1/auth/me", None)?;
+    let answer = with_session(env, host, &http, &server, |session| {
+        session.send(hyper::Method::GET, "/v1/auth/me", None)
+    })?;
     if answer.status != 200 {
         return Err(Failure::new(
             "refused",
@@ -211,18 +320,17 @@ fn who_am_i(args: &Args, env: &Env) -> Result<Reply> {
             format!("the server answered {} to whoami", answer.status),
         ));
     }
-    let me: Value = serde_json::from_slice(&answer.body).map_err(|_| {
-        crate::outcome::unavailable("the server answered something that is not JSON")
-    })?;
+    let me: Value = serde_json::from_slice(&answer.body)
+        .map_err(|_| unavailable("the server answered something that is not JSON"))?;
     Ok(success(
         object(json!({"server": server, "principal": me["principal"], "projects": me["projects"]})),
         "success",
     ))
 }
 
-fn web_link(args: &Args, env: &Env) -> Result<Reply> {
-    let credentials = store(env)?;
-    let server = server(args, env, &credentials)?;
+fn web_link(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
+    let credentials = store(env, host)?;
+    let server = server(args, env, credentials.as_ref())?;
     let linked = workspace(args, env)
         .and_then(|found| found.link())
         .ok()
@@ -238,7 +346,7 @@ fn web_link(args: &Args, env: &Env) -> Result<Reply> {
         ));
     }
     let http = new_http()?;
-    let session = open_session(&http, &credentials, &server)?;
+    let session = open_session(&http, credentials.as_ref(), &server)?;
     let body = match &project {
         Some(project) => json!({"v": 1, "project": project}),
         None => json!({"v": 1}),
@@ -248,15 +356,8 @@ fn web_link(args: &Args, env: &Env) -> Result<Reply> {
         "/v1/auth/web-links",
         Some(&json_payload(body.to_string().into_bytes())),
     )?;
-    if answer.status != 200 {
-        return Err(refused_by_server(&answer));
-    }
-    let made: Value = serde_json::from_slice(&answer.body).map_err(|_| {
-        crate::outcome::unavailable("the server answered something that is not JSON")
-    })?;
-    let url = made["url"]
-        .as_str()
-        .ok_or_else(|| crate::outcome::unavailable("the answer has no `url`"))?;
+    let made = answered(&answer)?;
+    let url = text_of(&made, "url")?;
     say(&format!(
         "Open {url} within five minutes to sign in. The link works once."
     ));
@@ -267,7 +368,67 @@ fn web_link(args: &Args, env: &Env) -> Result<Reply> {
     Ok(success(reply, "web-link"))
 }
 
-fn link(args: &Args, env: &Env) -> Result<Reply> {
+fn ask_as_owner(
+    args: &Args,
+    env: &Env,
+    host: &Host,
+    route: &str,
+    body: &Value,
+) -> Result<(Link, Value)> {
+    let link = workspace(args, env)?.link()?;
+    let http = new_http()?;
+    let credentials = store(env, host)?;
+    let session = open_session(&http, credentials.as_ref(), &link.server)?;
+    let answer = session.send(
+        hyper::Method::POST,
+        &format!("/v1/p/{}/{route}", link.project),
+        Some(&json_payload(body.to_string().into_bytes())),
+    )?;
+    Ok((link, answered(&answer)?))
+}
+
+fn invite(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
+    let principal = args.required("principal")?;
+    let role = args.required("role")?;
+    let body = json!({"principal": principal, "role": role});
+    let (link, made) = ask_as_owner(args, env, host, "invitations", &body)?;
+    Ok(success(
+        object(json!({
+            "server": link.server,
+            "project": link.project,
+            "principal": principal,
+            "role": role,
+            "url": text_of(&made, "url")?,
+            "expiresIn": made["expiresIn"],
+        })),
+        "invited",
+    ))
+}
+
+fn mint(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
+    let role = args.required("role")?;
+    let mut body = json!({"role": role});
+    if let Some(given) = args.get("expires-in") {
+        let seconds = given
+            .parse::<u64>()
+            .ok()
+            .filter(|seconds| *seconds > 0)
+            .ok_or_else(|| usage("--expires-in takes whole seconds, 1 or more"))?;
+        body["expiresIn"] = json!(seconds);
+    }
+    let (link, made) = ask_as_owner(args, env, host, "tokens", &body)?;
+    Ok(success(
+        object(json!({
+            "server": link.server,
+            "project": link.project,
+            "role": role,
+            "token": text_of(&made, "token")?,
+        })),
+        "token-minted",
+    ))
+}
+
+fn link(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
     let project = args
         .get("project")
         .ok_or_else(|| usage("link takes --project <id>"))?;
@@ -277,9 +438,9 @@ fn link(args: &Args, env: &Env) -> Result<Reply> {
         ));
     }
     let found = workspace(args, env)?;
-    let credentials = store(env)?;
+    let credentials = store(env, host)?;
     let link = Link {
-        server: server(args, env, &credentials)?,
+        server: server(args, env, credentials.as_ref())?,
         project: project.to_string(),
     };
     found.write_link(&link)?;
@@ -294,34 +455,35 @@ fn link(args: &Args, env: &Env) -> Result<Reply> {
 fn with_remote<T>(
     args: &Args,
     env: &Env,
+    host: &Host,
     act: impl FnOnce(&Workspace, &Remote<'_>) -> Result<T>,
 ) -> Result<T> {
     let found = workspace(args, env)?;
     let link = found.link()?;
     let http = new_http()?;
-    let credentials = store(env)?;
-    let session = open_session(&http, &credentials, &link.server)?;
-    act(
-        &found,
-        &Remote {
-            session: &session,
-            project: link.project,
-        },
-    )
+    with_session(env, host, &http, &link.server, |session| {
+        act(
+            &found,
+            &Remote {
+                session,
+                project: link.project,
+            },
+        )
+    })
 }
 
 fn replied((outcome, body): (&'static str, Map<String, Value>)) -> Reply {
     success(body, outcome)
 }
 
-fn push(args: &Args, env: &Env, filter: &Filter) -> Result<Reply> {
-    with_remote(args, env, |found, remote| {
+fn push(args: &Args, env: &Env, host: &Host, filter: &Filter) -> Result<Reply> {
+    with_remote(args, env, host, |found, remote| {
         crate::push::push(found, remote, filter, args.get("dry-run").is_some()).map(replied)
     })
 }
 
-fn pull(args: &Args, env: &Env) -> Result<Reply> {
-    with_remote(args, env, |found, remote| {
+fn pull(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
+    with_remote(args, env, host, |found, remote| {
         crate::pull::pull(found, remote).map(replied)
     })
 }
@@ -351,9 +513,9 @@ fn cycle(found: &Workspace, remote: &Remote<'_>, filter: &Filter) -> Result<Valu
     }
 }
 
-fn run_forever(args: &Args, env: &Env, filter: &Filter) -> Result<Reply> {
+fn run_forever(args: &Args, env: &Env, host: &Host, filter: &Filter) -> Result<Reply> {
     let interval = Duration::from_secs(args.interval()?);
-    with_remote(args, env, |found, remote| {
+    with_remote(args, env, host, |found, remote| {
         let body = run_loop(
             remote.session.http,
             interval,
@@ -387,22 +549,34 @@ fn require(filter: Option<&Filter>) -> Result<&Filter> {
     filter.ok_or_else(filter_absent)
 }
 
-fn dispatch(args: &Args, env: &Env, filter: Option<&Filter>) -> Result<Reply> {
+fn dispatch(args: &Args, env: &Env, host: &Host, filter: Option<&Filter>) -> Result<Reply> {
+    if NEEDS_A_PERSON.contains(&args.command.as_str()) && env.vars.contains_key(TOKEN_VAR) {
+        return Err(usage(format!(
+            "`{}` needs a person's login and not a project token; unset {TOKEN_VAR}",
+            args.command
+        )));
+    }
     match args.command.as_str() {
-        "login" => log_in(args, env),
-        "logout" => log_out(args, env),
-        "whoami" => who_am_i(args, env),
-        "link" => link(args, env),
-        "push" => push(args, env, require(filter)?),
-        "pull" => pull(args, env),
-        "run" => run_forever(args, env, require(filter)?),
-        "web" => web_link(args, env),
+        "login" => log_in(args, env, host),
+        "logout" => log_out(args, env, host),
+        "whoami" => who_am_i(args, env, host),
+        "link" => link(args, env, host),
+        "push" => push(args, env, host, require(filter)?),
+        "pull" => pull(args, env, host),
+        "run" => run_forever(args, env, host, require(filter)?),
+        "web" => web_link(args, env, host),
+        "invite" => invite(args, env, host),
+        "token" => mint(args, env, host),
         "service print" => print_service(args, env),
         other => Err(usage(format!("unknown command `{other}`"))),
     }
 }
 
 pub fn run(argv: &[String], env: &Env, filter: Option<&Filter>) -> Reply {
+    run_on(&native_host(), argv, env, filter)
+}
+
+pub fn run_on(host: &Host, argv: &[String], env: &Env, filter: Option<&Filter>) -> Reply {
     if matches!(
         argv.first().map(String::as_str),
         Some("help" | "--help" | "-h")
@@ -410,7 +584,7 @@ pub fn run(argv: &[String], env: &Env, filter: Option<&Filter>) -> Reply {
         return success(object(json!({"usage": USAGE})), "success");
     }
     let result: std::result::Result<Reply, Failure> = parse(argv)
-        .and_then(|args| dispatch(&args, env, filter))
+        .and_then(|args| dispatch(&args, env, host, filter))
         .map_err(|failure| {
             if failure.outcome == "usage" {
                 failure.with("usage", json!(USAGE))

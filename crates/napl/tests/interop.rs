@@ -153,6 +153,19 @@ fn an_import_cut_inside_a_character_is_still_over_the_limit() {
 }
 
 #[test]
+fn an_agents_md_over_the_limit_is_refused_and_drafts_nothing() {
+    let (scratch, root) = workspace("interop-agents-md-limit");
+    std::fs::File::create(root.join("AGENTS.md"))
+        .unwrap()
+        .set_len(32 * 1024 * 1024 + 1)
+        .unwrap();
+    let output = run(&scratch, &root, &["import", "agents-md"], None);
+    let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(answer["outcome"], "resource-limit", "{answer}");
+    assert!(!root.join("agents.napl").exists());
+}
+
+#[test]
 fn an_agents_md_seed_drafts_a_spec_module_only_when_absent() {
     let (scratch, root) = workspace("interop-agents-md");
     write(&root.join("AGENTS.md"), &fixture("agents.md"));

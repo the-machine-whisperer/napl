@@ -3,6 +3,8 @@ pub mod cas;
 pub mod db;
 pub mod device;
 pub mod envelope;
+pub mod hold;
+pub mod invitation;
 pub mod landing;
 pub mod maintenance;
 pub mod merge;

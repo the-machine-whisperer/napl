@@ -20,12 +20,13 @@ const MIGRATE_ATTEMPTS: u32 = 60;
 const MIGRATE_LOCK: i64 = 7_351_001;
 pub const FALLBACK_SERVICE_ROLE: &str = "napl_sync_service";
 const ADMIN_STATEMENT_TIMEOUT: &str = "0";
-const MIGRATIONS: [(i32, &str); 5] = [
+const MIGRATIONS: [(i32, &str); 6] = [
     (1, include_str!("../migrations/0001_schema.sql")),
     (2, include_str!("../migrations/0002_row_level_security.sql")),
     (3, include_str!("../migrations/0003_landings.sql")),
     (4, include_str!("../migrations/0004_records.sql")),
     (5, include_str!("../migrations/0005_web.sql")),
+    (6, include_str!("../migrations/0006_hosted_controls.sql")),
 ];
 
 struct PoolInner {

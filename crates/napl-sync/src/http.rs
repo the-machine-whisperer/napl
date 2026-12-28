@@ -39,6 +39,12 @@ pub fn json_payload(bytes: Vec<u8>) -> Payload {
     }
 }
 
+fn says_frozen(answer: &Answer) -> bool {
+    answer.status == 503
+        && serde_json::from_slice::<serde_json::Value>(&answer.body)
+            .is_ok_and(|body| body["outcome"] == "frozen")
+}
+
 pub fn new_http() -> Result<Http> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -98,7 +104,7 @@ impl Http {
             .runtime
             .block_on(async { tokio::time::timeout(REQUEST_TIMEOUT, exchange).await })
             .map_err(|_| unavailable("the server did not answer in time"))??;
-        if answer.status >= 500 {
+        if answer.status >= 500 && !says_frozen(&answer) {
             return Err(unavailable(format!(
                 "the server answered {}",
                 answer.status

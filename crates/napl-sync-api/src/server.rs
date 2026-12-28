@@ -2,6 +2,7 @@ use crate::auth::{caller, project_name_ok, AuthMode, Caller, OpenProjects, Role}
 use crate::cas::{cas, CasContext, CasRequest};
 use crate::db::{db_err, scoped, set, Db, EventRow};
 use crate::envelope::{inspect, Inspected};
+use crate::hold::{self, Access, Hold, DEFAULT_QUOTA_BYTES};
 use crate::merge::MergeQueue;
 use crate::query::QueryConfig;
 use crate::refname::{parse_ref, RefKind};
@@ -13,7 +14,7 @@ use crate::wire::{
     unauthenticated, unsupported_version, usage, SyncError, EVENT_LIMIT_MAX, MAX_NAMES,
     MAX_OBJECT_BYTES, REASON_MAX, WAIT_DEFAULT_SECONDS, WAIT_MAX_SECONDS,
 };
-use crate::{device, query, records, tenancy, web};
+use crate::{device, invitation, query, records, tenancy, web};
 use axum::body::{to_bytes, Body};
 use axum::extract::{ConnectInfo, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, Response, StatusCode, Uri};
@@ -56,6 +57,8 @@ pub struct App {
     pub settings: Settings,
     pub merges: MergeQueue,
     pub query_slots: Semaphore,
+    /// The object bytes a project may hold when the operator set none for it.
+    pub project_quota_bytes: i64,
     open_projects: OpenProjects,
     minted: AtomicU64,
 }
@@ -69,6 +72,7 @@ impl App {
             settings,
             merges,
             query_slots: Semaphore::new(QUERY_SLOTS),
+            project_quota_bytes: DEFAULT_QUOTA_BYTES,
             open_projects: OpenProjects::default(),
             minted: AtomicU64::new(0),
         }
@@ -121,6 +125,7 @@ pub enum Route {
     Policy,
     PolicySet,
     MemberRemove(String),
+    Invitations,
     Query,
 }
 
@@ -147,29 +152,99 @@ impl Route {
             Route::Members => "/v1/p/{project}/members",
             Route::Member(_) | Route::MemberRemove(_) => "/v1/p/{project}/members/{principal}",
             Route::Policy | Route::PolicySet => "/v1/p/{project}/policy",
+            Route::Invitations => "/v1/p/{project}/invitations",
             Route::Query => "/v1/p/{project}/q",
         }
     }
 }
 
+const GLOBAL_ROUTES: [(&str, &str, Route); 10] = [
+    ("GET", "/healthz", Route::Health),
+    ("GET", "/readyz", Route::Ready),
+    ("GET", "/openapi.json", Route::OpenApi),
+    ("POST", "/v1/auth/device", Route::Device),
+    ("POST", "/v1/auth/token", Route::DeviceToken),
+    ("POST", "/v1/auth/refresh", Route::Refresh),
+    ("POST", "/v1/auth/revoke", Route::Revoke),
+    ("POST", "/v1/auth/device/approve", Route::Approve),
+    ("GET", "/v1/auth/me", Route::Me),
+    ("POST", "/v1/auth/web-links", Route::WebLink),
+];
+
 fn parse_global_route(method: &Method, path: &str) -> Option<Route> {
-    let route = match (method, path) {
-        (&Method::GET, "/healthz") => Route::Health,
-        (&Method::GET, "/readyz") => Route::Ready,
-        (&Method::GET, "/openapi.json") => Route::OpenApi,
-        (&Method::POST, "/v1/auth/device") => Route::Device,
-        (&Method::POST, "/v1/auth/token") => Route::DeviceToken,
-        (&Method::POST, "/v1/auth/refresh") => Route::Refresh,
-        (&Method::POST, "/v1/auth/revoke") => Route::Revoke,
-        (&Method::POST, "/v1/auth/device/approve") => Route::Approve,
-        (&Method::GET, "/v1/auth/me") => Route::Me,
-        (&Method::POST, "/v1/auth/web-links") => Route::WebLink,
-        _ => return None,
-    };
-    Some(route)
+    GLOBAL_ROUTES
+        .iter()
+        .find(|(name, known, _)| *name == method.as_str() && *known == path)
+        .map(|(_, _, route)| route.clone())
 }
 
-fn percent_decode(text: &str) -> String {
+#[derive(Clone, Copy)]
+struct ProjectRoute {
+    method: &'static str,
+    pattern: &'static str,
+    access: Access,
+    build: fn(&str) -> Route,
+}
+
+const fn project_route(
+    method: &'static str,
+    pattern: &'static str,
+    access: Access,
+    build: fn(&str) -> Route,
+) -> ProjectRoute {
+    ProjectRoute {
+        method,
+        pattern,
+        access,
+        build,
+    }
+}
+
+/// The routes below `/v1/p/{project}`. A route exists only as a row here, and a
+/// row says how it answers while the operator holds the project.
+const PROJECT_ROUTES: [ProjectRoute; 15] = [
+    project_route("POST", "objects:missing", Access::Read, |_| Route::Missing),
+    project_route("PUT", "objects/*", Access::Write, |name| {
+        Route::ObjectPut(name.to_string())
+    }),
+    project_route("GET", "objects/*", Access::Read, |name| {
+        Route::ObjectGet(name.to_string())
+    }),
+    project_route("GET", "refs", Access::Read, |_| Route::Refs),
+    project_route("POST", "refs/*:cas", Access::Write, |name| {
+        Route::RefCas(name.to_string())
+    }),
+    project_route("GET", "refs/*", Access::Read, |name| {
+        Route::RefGet(name.to_string())
+    }),
+    project_route("GET", "events", Access::Read, |_| Route::Events),
+    project_route("POST", "tokens", Access::Write, |_| Route::Tokens),
+    project_route("GET", "members", Access::Read, |_| Route::Members),
+    project_route("PUT", "members/*", Access::Write, |name| {
+        Route::Member(percent_decode(name))
+    }),
+    project_route("DELETE", "members/*", Access::Write, |name| {
+        Route::MemberRemove(percent_decode(name))
+    }),
+    project_route("POST", "invitations", Access::Write, |_| Route::Invitations),
+    project_route("GET", "policy", Access::Read, |_| Route::Policy),
+    project_route("PUT", "policy", Access::Write, |_| Route::PolicySet),
+    project_route("GET", "q", Access::Read, |_| Route::Query),
+];
+
+/// Every route there is, pages included, by method and template.
+pub fn route_table() -> Vec<(&'static str, &'static str, Access)> {
+    let global = GLOBAL_ROUTES
+        .iter()
+        .map(|(method, path, _)| (*method, *path, Access::Open));
+    let project = PROJECT_ROUTES.iter().map(|route| {
+        let template = (route.build)("").template();
+        (route.method, template, route.access)
+    });
+    global.chain(project).chain(web::PAGES).collect()
+}
+
+pub(crate) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -193,42 +268,28 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+fn captured<'a>(pattern: &str, rest: &'a str) -> Option<&'a str> {
+    match pattern.split_once('*') {
+        None => (pattern == rest).then_some(""),
+        Some((head, tail)) => rest.strip_prefix(head)?.strip_suffix(tail),
+    }
+}
+
+/// The first pattern that fits the path decides which rows the method picks
+/// from, so `refs/x:cas` is never read as a ref of that name.
+fn matched<'a>(method: &Method, rest: &'a str) -> Option<(ProjectRoute, &'a str)> {
+    let (pattern, name) = PROJECT_ROUTES
+        .iter()
+        .find_map(|route| captured(route.pattern, rest).map(|name| (route.pattern, name)))?;
+    PROJECT_ROUTES
+        .iter()
+        .find(|route| route.pattern == pattern && route.method == method.as_str())
+        .map(|route| (*route, name))
+}
+
+#[cfg(test)]
 fn parse_route(method: &Method, rest: &str) -> Option<Route> {
-    if rest == "objects:missing" {
-        return (method == Method::POST).then_some(Route::Missing);
-    }
-    if let Some(name) = rest.strip_prefix("objects/") {
-        return match *method {
-            Method::PUT => Some(Route::ObjectPut(name.to_string())),
-            Method::GET => Some(Route::ObjectGet(name.to_string())),
-            _ => None,
-        };
-    }
-    if rest == "refs" {
-        return (method == Method::GET).then_some(Route::Refs);
-    }
-    if let Some(name) = rest.strip_prefix("refs/") {
-        if let Some(base) = name.strip_suffix(":cas") {
-            return (method == Method::POST).then(|| Route::RefCas(base.to_string()));
-        }
-        return (method == Method::GET).then(|| Route::RefGet(name.to_string()));
-    }
-    if let Some(principal) = rest.strip_prefix("members/") {
-        return match *method {
-            Method::PUT => Some(Route::Member(percent_decode(principal))),
-            Method::DELETE => Some(Route::MemberRemove(percent_decode(principal))),
-            _ => None,
-        };
-    }
-    match (method, rest) {
-        (&Method::GET, "events") => Some(Route::Events),
-        (&Method::POST, "tokens") => Some(Route::Tokens),
-        (&Method::GET, "members") => Some(Route::Members),
-        (&Method::GET, "policy") => Some(Route::Policy),
-        (&Method::PUT, "policy") => Some(Route::PolicySet),
-        (&Method::GET, "q") => Some(Route::Query),
-        _ => None,
-    }
+    matched(method, rest).map(|(route, name)| (route.build)(name))
 }
 
 fn json_response(status: u16, body: &Value, request_id: &str) -> Response<Body> {
@@ -498,9 +559,16 @@ async fn record_decision(
     Ok(())
 }
 
-async fn existing_object(app: &App, who: &Caller, upload: &Upload<'_>) -> Result<bool, SyncError> {
+/// Answers nothing when the object is stored already, else the project as it
+/// stands, to judge the new bytes by.
+async fn existing_object(
+    app: &App,
+    who: &Caller,
+    upload: &Upload<'_>,
+) -> Result<Option<Hold>, SyncError> {
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
+    let held = hold::require(&tx, upload.project, Access::Write).await?;
     let found = tx
         .execute(
             "update objects set unreachable_since = null where project = $1 and hash = $2",
@@ -512,7 +580,7 @@ async fn existing_object(app: &App, who: &Caller, upload: &Upload<'_>) -> Result
         record_decision(&tx, who, upload).await?;
     }
     tx.commit().await.map_err(db_err)?;
-    Ok(found == 1)
+    Ok((found != 1).then_some(held))
 }
 
 async fn proposal_approved(
@@ -535,7 +603,16 @@ async fn proposal_approved(
     Ok(row.is_some())
 }
 
-async fn index_object(app: &App, who: &Caller, upload: &Upload<'_>) -> Result<bool, SyncError> {
+/// The insert locks the project's usage row through the byte count, so two
+/// uploads are judged one after the other and cannot both take the last room.
+/// A compare-and-swap never locks that row, so uploads do not wait for one.
+async fn index_object(
+    app: &App,
+    who: &Caller,
+    upload: &Upload<'_>,
+    stored: Stored,
+    bytes: Vec<u8>,
+) -> Result<bool, SyncError> {
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
     let size = i32::try_from(upload.size).unwrap_or(i32::MAX);
@@ -596,8 +673,50 @@ async fn index_object(app: &App, who: &Caller, upload: &Upload<'_>) -> Result<bo
         .map_err(db_err)?;
     }
     record_decision(&tx, who, upload).await?;
+    if created {
+        judge_stored(app, &tx, upload, stored, bytes).await?;
+    } else {
+        hold::require(&tx, upload.project, Access::Write).await?;
+    }
     tx.commit().await.map_err(db_err)?;
     Ok(created)
+}
+
+/// Refusing drops the transaction, and the bytes this upload put in the bucket
+/// go while the row lock still holds back anyone indexing the same name. An
+/// upload that found the bytes there puts them again, since a refused one may
+/// have just removed them.
+async fn judge_stored(
+    app: &App,
+    tx: &tokio_postgres::Transaction<'_>,
+    upload: &Upload<'_>,
+    stored: Stored,
+    bytes: Vec<u8>,
+) -> Result<(), SyncError> {
+    let held = hold::read(tx, upload.project).await?;
+    let before = Hold {
+        used_bytes: held.used_bytes - i64::try_from(upload.size).unwrap_or(i64::MAX),
+        ..held
+    };
+    let judged = held
+        .allow(Access::Write)
+        .and_then(|()| before.room_for(upload.size, app.project_quota_bytes));
+    match judged {
+        Ok(()) if stored == Stored::Exists => app
+            .store
+            .put_if_absent(upload.project, upload.name, bytes)
+            .await
+            .map(|_| ()),
+        Ok(()) => Ok(()),
+        Err(refused) => {
+            if stored == Stored::Created {
+                if let Err(error) = app.store.delete(upload.project, upload.name).await {
+                    eprintln!("a refused upload stays in the bucket: {}", error.outcome);
+                }
+            }
+            Err(refused)
+        }
+    }
 }
 
 fn relayed(query: Option<&str>) -> Result<bool, SyncError> {
@@ -646,19 +765,23 @@ async fn object_put(
         request_id,
         relayed,
     };
-    if existing_object(app, who, &upload).await? {
+    let Some(held) = existing_object(app, who, &upload).await? else {
         return Ok((
             200,
             json!({"v": 1, "name": name, "kind": kind, "stored": "exists"}),
         ));
-    }
+    };
     if kind == "proposal" && !proposal_approved(app, who, project, name).await? {
         let names = [name.to_string()];
         record_ingress(app, who, project, "draft-not-syncable", &names, request_id).await?;
         return Err(draft_not_syncable(&names));
     }
-    let stored = app.store.put_if_absent(project, name, bytes).await?;
-    let created = index_object(app, who, &upload).await?;
+    held.room_for(upload.size, app.project_quota_bytes)?;
+    let stored = app
+        .store
+        .put_if_absent(project, name, bytes.clone())
+        .await?;
+    let created = index_object(app, who, &upload, stored, bytes).await?;
     let outcome = if created || stored == Stored::Created {
         "created"
     } else {
@@ -997,10 +1120,7 @@ async fn global(
             device::approve(&app.db, &session, &code).await?;
             Ok(Reply::Empty)
         }
-        Route::Me => {
-            let session = crate::auth::session(&app.db, headers).await?;
-            Ok(Reply::Json(200, device::me(&app.db, &session).await?))
-        }
+        Route::Me => Ok(Reply::Json(200, device::whoami(&app.db, headers).await?)),
         Route::WebLink => {
             let session = crate::auth::session(&app.db, headers).await?;
             let object = body_object(body).await?;
@@ -1072,6 +1192,11 @@ async fn in_project(
             .await
             .map(json_reply),
         Route::Members => tenancy::members(app, who, project).await.map(json_reply),
+        Route::Invitations => {
+            invitation::invite(app, who, project, body_object(body).await?, request_id)
+                .await
+                .map(json_reply)
+        }
         Route::Member(principal) => tenancy::put_member(
             app,
             who,
@@ -1137,7 +1262,7 @@ async fn answer(
 ) -> Result<Reply, SyncError> {
     let path = parts.uri.path();
     if web::owns(path) {
-        let served = web::handle(app, parts, body).await;
+        let served = web::handle(app, parts, body, request_id).await;
         trace.route = served.route;
         trace.project = served.project.clone();
         return Ok(Reply::Page(served));
@@ -1151,7 +1276,9 @@ async fn answer(
         return Err(project_absent());
     }
     trace.project = Some(project.to_string());
-    let route = parse_route(&parts.method, rest);
+    let found = matched(&parts.method, rest);
+    let access = found.map_or(Access::Read, |(route, _)| route.access);
+    let route = found.map(|(route, name)| (route.build)(name));
     if let Some(route) = &route {
         trace.route = route.template();
     }
@@ -1166,6 +1293,7 @@ async fn answer(
         project,
     )
     .await?;
+    hold::gate(&app.db, &who.org, project, access).await?;
     let route = route.ok_or_else(|| usage(format!("no route for {} {rest}", parts.method)))?;
     let request = ProjectRequest {
         project,
@@ -1383,6 +1511,56 @@ mod tests {
         );
     }
 
+    /// A new route fails here until someone says what it does while the operator
+    /// holds its project; `tests/routes.rs` then asks a held server.
+    #[test]
+    fn every_route_has_a_decision_for_a_held_project() {
+        use Access::{Open, Read, Write};
+        let decided = [
+            ("GET", "/healthz", Open),
+            ("GET", "/readyz", Open),
+            ("GET", "/openapi.json", Open),
+            ("POST", "/v1/auth/device", Open),
+            ("POST", "/v1/auth/token", Open),
+            ("POST", "/v1/auth/refresh", Open),
+            ("POST", "/v1/auth/revoke", Open),
+            ("POST", "/v1/auth/device/approve", Open),
+            ("GET", "/v1/auth/me", Open),
+            ("POST", "/v1/auth/web-links", Open),
+            ("POST", "/v1/p/{project}/objects:missing", Read),
+            ("PUT", "/v1/p/{project}/objects/{sha256}", Write),
+            ("GET", "/v1/p/{project}/objects/{sha256}", Read),
+            ("GET", "/v1/p/{project}/refs", Read),
+            ("POST", "/v1/p/{project}/refs/{ref}:cas", Write),
+            ("GET", "/v1/p/{project}/refs/{ref}", Read),
+            ("GET", "/v1/p/{project}/events", Read),
+            ("POST", "/v1/p/{project}/tokens", Write),
+            ("GET", "/v1/p/{project}/members", Read),
+            ("PUT", "/v1/p/{project}/members/{principal}", Write),
+            ("DELETE", "/v1/p/{project}/members/{principal}", Write),
+            ("POST", "/v1/p/{project}/invitations", Write),
+            ("GET", "/v1/p/{project}/policy", Read),
+            ("PUT", "/v1/p/{project}/policy", Write),
+            ("GET", "/v1/p/{project}/q", Read),
+            ("GET", "/app", Open),
+            ("GET", "/app/style.css", Open),
+            ("GET", "/app/sign-in", Open),
+            ("POST", "/app/sign-in", Open),
+            ("POST", "/app/sign-out", Open),
+            ("GET", "/app/approve", Read),
+            ("POST", "/app/approve", Open),
+            ("POST", "/app/join", Write),
+            ("GET", "/app/p/{project}", Read),
+            ("GET", "/app/p/{project}/spec", Read),
+            ("GET", "/app/p/{project}/diff", Read),
+            ("GET", "/app/p/{project}/drift", Read),
+            ("GET", "/app/p/{project}/decisions", Read),
+            ("GET", "/app/p/{project}/proposals", Read),
+            ("GET", "/app/p/{project}/conflicts", Read),
+        ];
+        assert_eq!(route_table(), decided);
+    }
+
     #[test]
     fn member_routes_decode_the_principal_and_logs_use_templates() {
         let route = parse_route(&Method::PUT, "members/lead%40example.org").expect("member");
@@ -1493,6 +1671,7 @@ mod tests {
             ("GET", "members".to_string()),
             ("PUT", "members/a".to_string()),
             ("DELETE", "members/a".to_string()),
+            ("POST", "invitations".to_string()),
             ("GET", "policy".to_string()),
             ("PUT", "policy".to_string()),
             ("GET", "q".to_string()),

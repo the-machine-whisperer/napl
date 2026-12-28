@@ -23,6 +23,8 @@ fn push(repo: &Repo) -> Value {
         .current_dir(repo.path())
         .env("XDG_CONFIG_HOME", &repo.config)
         .env("XDG_DATA_HOME", repo.path().join("data"))
+        .env("NAPL_SYNC_CREDENTIALS", "file")
+        .env_remove("NAPL_SYNC_TOKEN")
         .stdin(Stdio::null())
         .output()
         .expect("napl-sync runs");

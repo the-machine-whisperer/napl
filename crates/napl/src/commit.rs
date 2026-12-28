@@ -24,8 +24,9 @@ use crate::source::SourceModule;
 use crate::store_view::{get_blob, ObjectSource};
 use crate::target::{builtin_target, placement_root, TargetDef};
 use crate::transaction::{
-    accept, check_candidate_shape, check_one_owner, derive_commit, intervening_write_set,
-    success_payload, BuiltAttribution, DerivedCommit, PendingObject,
+    accept, check_candidate_shape, check_hand_over, check_one_owner, derive_commit,
+    derive_releases, intervening_write_set, success_payload, BuiltAttribution, DerivedCommit,
+    HandOver, PendingObject, Release,
 };
 use napl_store::store_txn_core::CommitMarker;
 use serde_json::Value;
@@ -114,6 +115,7 @@ pub fn commit_with_mode(
         attribution_path,
         mode,
         staged_prompt,
+        &HandOver::default(),
         None,
     )
 }
@@ -122,7 +124,9 @@ pub fn commit_with_mode(
 /// then holds, before the head moves.
 pub(crate) type Judge<'a> = dyn Fn(&Store, &BTreeMap<(String, String), String>) -> Result<()> + 'a;
 
-/// [`commit_with_mode`] with one more refusal of the caller's own.
+/// [`commit_with_mode`] with the files the record takes from other modules and
+/// one more refusal of the caller's own.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn commit_judged(
     workspace: &Path,
     receipt_path: &Path,
@@ -130,6 +134,7 @@ pub(crate) fn commit_judged(
     attribution_path: Option<&Path>,
     mode: AttributionMode,
     staged_prompt: Option<&Path>,
+    hand_over: &HandOver,
     judge: Option<&Judge>,
 ) -> CommitReport {
     let mut published = Published::default();
@@ -140,6 +145,7 @@ pub(crate) fn commit_judged(
         attribution_path,
         mode,
         staged_prompt,
+        hand_over,
         judge,
         &mut published,
     ) {
@@ -166,6 +172,7 @@ fn run(
     attribution_path: Option<&Path>,
     mode: AttributionMode,
     staged_prompt: Option<&Path>,
+    hand_over: &HandOver,
     judge: Option<&Judge>,
     published: &mut Published,
 ) -> Result<Value> {
@@ -183,13 +190,17 @@ fn run(
 
     crate::transaction::verify_receipt(&store, &sources, &receipt, &candidate)?;
     let found = head_states(&store, store.head()?.as_deref())?;
+    let own = (target.name.clone(), receipt.module.clone());
+    let releases = derive_releases(&store, &found, &own, &root, hand_over)?;
     check_one_owner(
         &store,
         &found,
         &target.name,
         &receipt.module,
         candidate.manifest.keys(),
+        &releases,
     )?;
+    check_hand_over(workspace, &store, &found, &own, &candidate.files, hand_over)?;
 
     let built = build_attribution(
         &sources,
@@ -257,6 +268,9 @@ fn run(
 
     let publication = disk::hold_publication(&store)?;
     publish_all(&store, &derived.objects, &derived.transition_id)?;
+    for release in &releases {
+        publish_all(&store, &release.objects, &derived.transition_id)?;
+    }
     if let Some(src) = sources.iter().find(|s| s.module == receipt.module) {
         disk::publish(
             &store,
@@ -276,14 +290,25 @@ fn run(
     published.blobs = true;
     published.provenance = true;
 
+    let taking = Taking {
+        hand_over,
+        releases: &releases,
+    };
     let mut payload = install(
-        &store, workspace, &target, &root, &receipt, &sources, &candidate, &derived, judge,
+        &store, workspace, &target, &root, &receipt, &sources, &candidate, &derived, &taking, judge,
     )?;
     drop(publication);
 
     landing::land(&store, workspace, &linked, &mut payload);
     crate::porcelain::repack_if_loose(&store)?.record(&mut payload);
     Ok(payload)
+}
+
+/// The hand-over a commit carries: what was asked, and what it derived outside
+/// the lock.
+struct Taking<'a> {
+    hand_over: &'a HandOver,
+    releases: &'a [Release],
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -296,11 +321,12 @@ fn install(
     sources: &[SourceModule],
     candidate: &Candidate,
     derived: &DerivedCommit,
+    taking: &Taking,
     judge: Option<&Judge>,
 ) -> Result<Value> {
     under_locks(store, &target.name, &receipt.module, || {
         locked_install(
-            store, workspace, target, root, receipt, sources, candidate, derived, judge,
+            store, workspace, target, root, receipt, sources, candidate, derived, taking, judge,
         )
     })
 }
@@ -315,6 +341,7 @@ fn locked_install(
     sources: &[SourceModule],
     candidate: &Candidate,
     derived: &DerivedCommit,
+    taking: &Taking,
     judge: Option<&Judge>,
 ) -> Result<Value> {
     let head = store.head()?;
@@ -327,12 +354,33 @@ fn locked_install(
         head.as_deref(),
     )?;
     let states = head_states(store, head.as_deref())?;
+    for release in taking.releases {
+        if states.get(&release.owner) != Some(&release.base_state_key) {
+            return Err(error(
+                OutcomeCode::WriteConflict,
+                format!(
+                    "module {:?} moved under this hand-over; commit the staged record again",
+                    release.owner.1
+                ),
+            ));
+        }
+    }
     check_one_owner(
         store,
         &states,
         &target.name,
         &receipt.module,
         candidate.manifest.keys(),
+        taking.releases,
+    )?;
+    let own = (target.name.clone(), receipt.module.clone());
+    check_hand_over(
+        workspace,
+        store,
+        &states,
+        &own,
+        &candidate.files,
+        taking.hand_over,
     )?;
     let head_state_key = state_of(store, &states, target, &receipt.module)?.1;
     let arriving = Arriving {
@@ -373,6 +421,7 @@ fn locked_install(
         derived,
         head.as_deref(),
         receipt.base_store_snapshot.as_deref(),
+        taking.releases,
     )?;
     publish_all(store, &accepted.objects, &derived.transition_id)?;
 

@@ -1,0 +1,2415 @@
+napl-store pack v1 11
+napl-store receipt v1 3615
+{"baseStateKey":"8cc00a88afd94a9d6452f7803385d988c65c58fd154977673b7827ba6c638ac7","baseStoreSnapshot":"b0b48787b749d9d90f1a4af61b12a98645707ca37d1f08c03dcbdf00caef774b","baseWorkspaceHash":"8db54995a7e655b9a07903975ccabe7c25ed6a638af4e2c7881a68b50b82cf90","candidateTreeHash":"4e59eda000ff6432caa5be776573d14cc6fd9d2abed0a8f656ed08b58441ac92","contractVersion":5,"inputKey":"c85262de50c902a3755d3e29014314c68adb22eeb127a1c9ea088f2ab5c2dda5","module":"mcp","outputManifest":[{"hash":"5565f1c849c269a56d39bab606ff0c23a7a325bf0b406d215c32ca5ad3603e10","path":"crates/napl/src/amend/claims.rs"},{"hash":"9514aefa610a69ab8fd31328044df0bd690252affce02a14d1e6e36e0fc82862","path":"crates/napl/src/amend/engine.rs"},{"hash":"78ddacea904105bb4bf92b655ee2639ba3d78fbd8b35dff3df623ec894589ce5","path":"crates/napl/src/amend/mod.rs"},{"hash":"a7fdab8b550b12180fd00a6312b5ee788ec9955b1259fda728e716d4d176f52b","path":"crates/napl/src/amend/ops.rs"},{"hash":"a783396270c2dbbc88e4ccb500a60ec1b8e8c61cf94f00918ed592763560a63c","path":"crates/napl/src/amend/outline.rs"},{"hash":"5f23cf7e500ee8cb66bee2176df7fa10a9e0c39c303aa594e953176e2026183b","path":"crates/napl/src/amend/pins.rs"},{"hash":"9c98c6a439e31277be8e498080fd64545705c34a75c3f1389aae939068625d37","path":"crates/napl/src/amend/refusal.rs"},{"hash":"b78199b30753b9ead813c4f155d65d83a8044319d6a80730a27fecfc984bd9c5","path":"crates/napl/src/amend/worktree.rs"},{"hash":"3d3f3dd6877c44aff5dacc8b5a168d93c2c720969cc7089cdf81932ac3239e04","path":"crates/napl/src/mcp/approval.rs"},{"hash":"e6313eaac77beffe17bfab4dcaccb6630e5c3c0004e437221dd6dac98ec665c2","path":"crates/napl/src/mcp/bundle.rs"},{"hash":"fdb34a9fbe3c1482bce6dec5442f2005838e1103b532f57a3c7a8c05e39009ca","path":"crates/napl/src/mcp/check.rs"},{"hash":"53e7d0021faabed744bf147539f513740160e98c77eb19921e46dd7144447d77","path":"crates/napl/src/mcp/common.rs"},{"hash":"990e5844b5a1a75ba09c4308e208061dca3f9e68723de83cfbdbb7dfc0e5dfb4","path":"crates/napl/src/mcp/context.rs"},{"hash":"882d1ce12232f080025b57b4b8ed1ef46aa9d772a055da12089dd5c90e5d4624","path":"crates/napl/src/mcp/drafts.rs"},{"hash":"50909be132435da3a77cb6c90e3ec7745a55557f7c5cdbe213ff6f2d18bf8cf5","path":"crates/napl/src/mcp/existing.rs"},{"hash":"f7904e1bc584908e68bbc81bdbf175094a2167b6ad02ecc46fd90bda0f0168b5","path":"crates/napl/src/mcp/mod.rs"},{"hash":"27275d6ea2582894c8ddb1702db65c42982ca251a8429da25c5930045bd04c50","path":"crates/napl/src/mcp/note.rs"},{"hash":"fd38c00d95885fd79f83000fc8d17ed64c46d69e1b63607a05be604b424eaae8","path":"crates/napl/src/mcp/prompts.rs"},{"hash":"58c65500b88a229852a127a4d23b328275b353e7f2bc14aca8b1524506be54e7","path":"crates/napl/src/mcp/propose.rs"},{"hash":"8755debda9aecdf65dbeadd6697a1a7154535f753b427010b52179999daddb61","path":"crates/napl/src/mcp/protocol.rs"},{"hash":"87b6ffddcb1cc575ef1dc5ce262e718225d76b60ba0f490e2c8ee76105bfaa99","path":"crates/napl/src/mcp/resources.rs"},{"hash":"5f9c46ca696cb68e8154651956a78bf928f1b2acd3a2734356a38ada309a4d25","path":"crates/napl/src/mcp/silence.rs"},{"hash":"5285eacaead17fd379c577f4ff74f8f3ac43e1e872fdd3a847677b2c1f0a9c9a","path":"crates/napl/src/mcp/state.rs"},{"hash":"4baa9ab0b040a6a0245ed51683fcfd919d5063bd28e603c6809d8f4eecc62202","path":"crates/napl/src/mcp/tools.rs"},{"hash":"39761864568ce1ecbe13544397e7b8f950df9cf3b8679204f70d084ecbd224bf","path":"crates/napl/src/mcp/unclaimed.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"9b8803d85f9f5d18c131682698b760d3a8a3352eb024f0eb36a7616dbec7b603","target":"rust"}
+napl-store snapshot v1 3865
+{"contractVersion":5,"event":"bc01d5add15b8299da2b76db784375cb664a6abe2cf304319c17e12b83b9384e","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["b0b48787b749d9d90f1a4af61b12a98645707ca37d1f08c03dcbdf00caef774b"],"states":[{"module":"agent","state":"70a6554c5dabf417b0c7c21859621e450c0442c2adce1654bc8ccaf43c03ec29","target":"rust"},{"module":"ci","state":"ad74c0bc486e5a4d708fbd185b23e6180c9596da786efb43d419781994b7cc63","target":"rust"},{"module":"commands","state":"a80db9748bb327cde088968f3718a0510195dd9db8027886d699b7523994cbfa","target":"rust"},{"module":"digest","state":"1e5d80e7349f7e8aa5ba28158b2253d49d491d80125f895d15f2d9194cb62142","target":"rust"},{"module":"doctor","state":"e017362108dc52660e8cb890f6420b797c62f93c4a48cdaceae18f732e4449ee","target":"rust"},{"module":"drift","state":"533aee770dccf016ec9e9d80f4ec1bfcf251c4d70b2cee0d64cf310261e9b7d6","target":"rust"},{"module":"hook","state":"1672226aed3c9ba58e47c41f7419dde31bf1874c23526aed9d4e323fdcbbafb0","target":"rust"},{"module":"installers","state":"1e503b739b3fb828a80070fa2f41a88ba19b09413d4a3953f0c94684bb1016b6","target":"rust"},{"module":"interop","state":"f106da8ffb4891f24fb4f98a051828c71395b4f165a34863c15ab73f661c49e3","target":"rust"},{"module":"kinds","state":"a2385a2972e7a61fad2f39980ff9047a2669b471c511e239821e71e98b40bd9b","target":"rust"},{"module":"mcp","state":"58a905a86e6ab338f628c54108f525654dfc75fa6344346b097f62824f4a8d69","target":"rust"},{"module":"merge","state":"0452a56748615d77755046d627bb8bb8ed18a327156bfdb5f6d8dfa7cdb197f0","target":"rust"},{"module":"migrate","state":"2c1abe3dcd52cd0b9164a172248f37ade57864437bb3e0b4795085672bf9e7ec","target":"rust"},{"module":"napl","state":"5bb3ac8c1320c9e9740fa1a141593d0c60bbe865194754e57192a7ea561f09d4","target":"rust"},{"module":"napl_redact","state":"65286dae97e43751c0883796fc7b24396c6900eab7c25e81c39ea1b669b93bd3","target":"rust"},{"module":"napl_store","state":"70f5fa3e368032e16197abc167efb99433591c68e250247821afb0e255e0f66d","target":"rust"},{"module":"napl_sync","state":"1fc76e18f889b5c823ba950e32bee6aa65ec8649c7e7db38d4e1c5e71c4e4f11","target":"rust"},{"module":"napl_sync_api","state":"f3012736264b167c36c93832404123c0d2c7575cee043dc8879bfb30b55cd677","target":"rust"},{"module":"proposals","state":"08c42659aa8499194697d826dd0dcfda4ed2aa8dec871047030b45a04a58d6f4","target":"rust"},{"module":"query","state":"14ab1299951bad0afbd9d16f2e4526d1df596686940981b3edf486564a76a539","target":"rust"},{"module":"reanchor","state":"b8dd4c6e845a684fde629219af5e8816b083dde800ad519a44e62ab69b384fb6","target":"rust"},{"module":"reconcile","state":"e3d769b8e38bffd740a6e29cc9d7a2c995cab2006284dd0ae7a78463b4c41b93","target":"rust"},{"module":"review","state":"520357820cfada0c27d64327f0acd3a460c6288a12f8822e46f4513764078353","target":"rust"},{"module":"scrub","state":"69cd601e84ce80dbac91d1f82594800b2675c04dee71d726c7392d1269e572f0","target":"rust"},{"module":"serve","state":"5f24f4c813dcafc89d71b882f3a1a2c700a1c6c56fc6dd6be5b27b3aa5749eed","target":"rust"},{"module":"stats","state":"c45d923f91c84e595a2b90f70e618b788b42d9aa675f2e1853148fbaa88c7693","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"ab4f2872aa88cef8f2048712f185227b5495181c94cda630387d36e80159565b","target":"rust"}]}
+napl-store module-state v1 669
+{"attribution":{"promptHash":"899e92dc66af3ee8fb1524114a2724295170638d70f4a3a800c73101b645b9d7","record":"8c7f4112a4d4774d363fa7e9bb6e4e61c6082ea64e1f7b5bd7f82e6a285c99e9","stale":false},"contractVersion":5,"inputKey":"c85262de50c902a3755d3e29014314c68adb22eeb127a1c9ea088f2ab5c2dda5","module":"mcp","outputTree":"4e59eda000ff6432caa5be776573d14cc6fd9d2abed0a8f656ed08b58441ac92","prompt":"6c01b68fe17ca713ae9aa715bdb84ced0954fe6317ad3eef757a1f71e9691d31","promptPath":"crates/napl/mcp.napl","sliceHash":"9b8803d85f9f5d18c131682698b760d3a8a3352eb024f0eb36a7616dbec7b603","surfaceHash":"4a033a38fd86c36181cb0a69fd5a1221de6a4b6ae4abf7a54d12479176589af3","target":"rust"}
+napl-store blob v1 39623
+---
+module: mcp
+deps: [napl, drift, digest, kinds, interop, verdicts, reconcile]
+targets: [rust]
+---
+# mcp: the MCP server and amendment engine
+
+This module owns two directories of the napl crate: `src/mcp/`, the
+`napl mcp` server (C-06), and `src/amend/`, the amendment engine (C-04)
+that turns amendment ops into canonical atom and sentence ops with the
+store's `store_blocks` and `store_diff` and validates them against the
+module as it stands. The server exposes the I-01 tools `napl_state`,
+`napl_context`, `napl_propose`, `napl_check`, `napl_drift_bundle`,
+`napl_drift_verdict` and `napl_note_decision`, the I-02 resources and the
+`napl-reconcile` prompt. No tool approves, rejects, chooses a drift
+direction or resolves a conflict: a person does, in `napl review` or,
+where the client supports it and no presence check refuses, through an
+elicitation the server raises. The server calls no model, spawns no
+process and never syncs or captures prompts.
+
+Use the public API of the napl module and of the napl-store crate: the
+workspace discovery, the prompt reader `parse_source`, the canonical
+JSON writer, the command table types, `store_blocks::segment`,
+`store_diff::diff_prompt` and `hash::content_hash`, and of the modules
+that own the event store's links, the proposals, the review surfaces and
+decisions, the drift report, the comparison of changed lines with claims, the module kinds, the digest, the AGENTS.md
+state block, the verdicts and `scrub`. Do not reimplement their types
+or logic.
+
+## Registration
+
+The registry projection `src/lib.rs` declares `amend` and `mcp` and
+extends the registry from `mcp`'s command table, which holds the one
+`mcp` command.
+
+## The stdio protocol
+
+`napl mcp [--workspace <path>]` resolves the workspace from the flag,
+or else from the nearest ancestor of the current directory holding a
+`.napl` directory, and serves until standard input ends, then exits 0.
+When it served at least one tool call and no hook event arrived while it
+ran, counting the ten minutes before it started so that a restarted or
+per-call server invents nothing, it records a `no-hook-events` capture
+gap before it exits: hooks that are missing or untrusted are otherwise
+silent.
+The first time a session negotiates a protocol revision, at `initialize` or
+at the first `2026-07-28` request, the server records one `mcp-session`
+record naming it, so `napl stats` can count sessions per revision.
+A missing workspace does not stop the server: every tool call then
+answers with an `io-error` refusal. It reads one JSON-RPC 2.0 message
+per line and writes each reply as one line of canonical JSON on
+standard output, flushing after each, and writes nothing else there.
+
+The server speaks two revisions, `2026-07-28` and `2025-11-25`, and picks
+per request. A request whose `_meta` names a protocol version other than
+`2025-11-25` under `io.modelcontextprotocol/protocolVersion` is stateless
+`2026-07-28`: any version but `2026-07-28` answers -32022 with the
+supported and requested versions, and a request without
+`io.modelcontextprotocol/clientCapabilities` answers -32602. Its methods
+are `server/discover`, `tools/list`, `tools/call`, `resources/list`,
+`resources/templates/list`, `resources/read`, `prompts/list` and
+`prompts/get`; each result carries `resultType` `complete`, or
+`input_required` for an approval, and the server identity in `_meta`,
+and the discovery, list and read results carry `ttlMs` and `cacheScope`,
+zero for what changes with the workspace. Every other request follows the
+`2025-11-25` rules below, and `server/discover` without `_meta` answers
+-32602.
+
+- `initialize` answers `2025-11-25`, the only handshake revision,
+  declaring the tools, resources and prompts capabilities without
+  list-change notifications or subscriptions, naming the server and
+  carrying short instructions for the agent: the rules the installed
+  instructions give, under 2,048 characters. It remembers whether the
+  client declared form elicitation.
+- `notifications/initialized` marks the session initialized and
+  `notifications/cancelled` drops an approval waiting on that call; no
+  notification is ever answered.
+- `ping` answers an empty object; `tools/list` answers the seven tool
+  definitions; `tools/call` runs a tool; the resource and prompt methods
+  serve what is described below.
+- A line that is not JSON, or not valid UTF-8, answers error -32700 with
+  a null id and the session goes on with the next line. A batch, a
+  message without `"jsonrpc": "2.0"` and a message that is neither a
+  request nor a notification (no string method) and not a client reply
+  (no result and no error) answers -32600, with the message's id or a
+  null one. An unknown method answers -32601, and an unknown tool or a
+  missing tool name or non-object arguments -32602. A client reply, a
+  message with a result or an error and no method, answers an approval the
+  server asked for and is otherwise ignored.
+
+## The tools and their schemas
+
+Each tool definition carries a name, a title, a description, an
+`inputSchema` and an `outputSchema`, both JSON objects of type object.
+A tool result carries `structuredContent`, a single text content block
+holding the same value as canonical JSON, and `isError`, true exactly
+when the tool refused. The refusal object is `{code, where, hint}` and
+its code schema enumerates the closed refusal vocabulary below. Every
+output schema but `napl_propose`'s admits either the answer or
+`{refusal}`, and every tool refuses a key it does not take with `usage`.
+The `ops` of `napl_propose`'s input schema are one alternative per op
+kind, each naming that op's own fields and which are required, so an
+agent is told that a sentence is named by `sentence` and not by `id`.
+
+## napl_state
+
+It takes `{scope?: {modules?, paths?}, depth?: 'digest' | 'full'}` and
+refuses any other key with `usage`. It lists every discovered module,
+or only the named ones (an unknown name refuses with
+`reference-unresolvable`), or only those whose cover holds one of the
+given paths, the cover of an anchored module being what its `covers`
+globs match and that of any other module being its prompt's directory. Each module carries its name, its kind (`generated`,
+`anchored` or `spec`), its prompt path, `base` (the SHA-256 of
+the prompt file's bytes) and its sections in document order, each with
+anchor, title, heading level and sentence count. With depth `full` every
+section also lists its sentences, each with its id, its durable
+reference `module#anchor/<16 hex>` (with `~n` when that hash repeats in
+the section), its whitespace-collapsed text and its first and last line.
+
+The state also carries `head` (the store's HEAD file, or null),
+`branch` (read from `.git/HEAD` as a file, or null) and
+`openProposals`. They come from the proposals module, those `proposed`,
+`approved-unrealized` or in `conflict`, with id, module, summary, status
+and prompt event ids. When the policy file cannot be judged, the list is
+empty and `proposalsRefused` says why.
+
+`undispositioned` lists the newest 50 prompt events with no disposition,
+as `{promptEventId, preview, at, editedPaths}`, where `editedPaths` holds
+the paths editing tools named and those seen changed in the working tree
+since the prompt arrived, as the hook module records; `captureGaps` lists the
+newest 50 capture gaps. `setAside` lists the prompt events whose latest
+disposition is `deferred`, newest 50, each `{promptEventId, disposition,
+reason, preview, at}` with `reason` null when none was given, as the hook
+module describes them, and is absent when there are none; it counts for no
+gate and no reminder. `omitted` counts what was left out, under
+`undispositioned`, `captureGaps` and, when set-aside entries were left out,
+`setAside`, and is present only then. `drift` counts the findings of the drift report at levels `d0`
+and `d1`, null when the report cannot be made, and `d2Open`, the number
+of standing verdicts awaiting a direction, null when they cannot be read.
+A prompt that does not parse refuses with `prompt-invalid`; an unreadable
+workspace or event store with `io-error`.
+
+A state longer than 40,000 bytes of canonical JSON drops every sentence
+list, keeps the counts, names a `resourceLink`, the module when only one
+lost its sentences and `napl://state/digest` otherwise, and adds a
+`resource_link` content block for up to 20 of the modules.
+
+## napl_propose
+
+It takes the I-01 draft input `{promptEventIds, disposition, reason?,
+module?, ops?, fromWorkingTree?, attribution?, rationale?, resolves?,
+supersedes?}` and answers `{outcome, proposalId?, refusal?, policy,
+redacted?, existing?, existingHint?, unclaimed?, unexplained?,
+unexplainedRefused?, unexplainedSpecs?, hint?, attribution?, superseded?,
+overlapping?}`. `policy.mode` is
+`auto` only under an approved auto policy, else `review`. The outcome and
+`needsApproval` of a drafted proposal are read from the state the
+proposals module computes after drafting: a `proposed` one answers
+`proposed` and needs a person, whose hint tells the agent to stop; one the
+policy approved answers `proposed` with `needsApproval` false and a hint to
+write the code and land it; one the policy landed, as it does an anchored
+or spec module, answers `landed`; one in conflict answers `conflict`. One
+that is closed answers `proposed` with `needsApproval` false, and its hint
+says that nothing waits because the committed module already says it, a
+person rejected it or none of its claims still holds, and that
+`napl proposal list` gives the reason. When
+a policy landing could not refresh the AGENTS.md block or record its
+provenance, the answer carries `agentsBlockRefused` or `provenanceRefused`
+with the reason. Every answer that reports a landing, by policy, by a
+person in the client or for a proposal that had landed already, carries the
+`unclaimed` list of that landing as the proposals module describes it, each
+`{sentence, path, lines}`, absent when it is empty.
+
+- A key outside that list, a `promptEventIds` that is missing or not a
+  list of non-empty strings, or a disposition outside `amended`,
+  `no-spec-change`, `transient`, `deferred` and `abandoned` refuses with
+  `usage`.
+- Every id must be a captured prompt event of the workspace. An unknown id,
+  or an empty list while prompt events exist, refuses with
+  `reference-unresolvable` naming the newest open events so the agent can
+  retry. Where no prompt event was ever captured, because no hooks are
+  installed, an empty list is accepted and records a `no-hook-events`
+  capture gap; any id is unknown there.
+- Any disposition but `amended` must carry none of `ops`, `resolves`,
+  `fromWorkingTree` and `supersedes`, else `usage`. `no-spec-change` may
+  carry `module` and `attribution` together, never one alone, and the other
+  three carry neither. It writes one disposition per id to the event store,
+  the only record of it, and answers `recorded`.
+- `transient`, `deferred` and `abandoned` need a `reason` that is not blank,
+  else `usage` naming `reason`.
+- `amended` needs `module` and either `ops` or `fromWorkingTree: true`,
+  and never both, else `usage`. `fromWorkingTree` is a boolean. An
+  unknown module, or a `resolves` naming no drafted proposal, refuses
+  with `reference-unresolvable`.
+- When the module's file differs from its recorded prompt, and the
+  difference is not the prose of approved proposals, an
+  `op-not-applicable` or `sentence-not-found` refusal of the ops also
+  names `fromWorkingTree: true` in its hint: ops written against a file
+  that already holds the edit cannot state it.
+- A call whose `module` and `ops` match a proposal that already landed or
+  is approved, naming every prompt event that proposal answers, drafts
+  nothing: it records the disposition and answers for that proposal, with
+  the `unclaimed` list its landing left when it landed, so a retry after
+  approval cannot add the sentences twice.
+- Every `amended` call, refused or not, records one `attempt` record with
+  the well-formed event ids it named, its module, the outcome it answered
+  and the proposal id, because an invalid draft is stored nowhere else and
+  `napl stats` counts it. A record that cannot be written is reported on
+  standard error and changes no answer.
+- Otherwise the engine amends the module's prompt file as it stands, or
+  derives the amendment from the file as the next section says. A
+  refusal answers `invalid` and writes nothing. The `rationale` passes
+  through `scrub::scrub` before anything is hashed or stored, and
+  `redacted` names the rules that hit, never the text they removed; a
+  redaction config that does not read refuses with `io-error` and stores
+  nothing. A success writes the
+  proposal to the draft area, lets an approved auto policy land it, records
+  a disposition naming it in the event store for every id, and answers with
+  the proposal id. The server itself edits no module file.
+
+## Drafting from the working tree
+
+With `fromWorkingTree: true` the amendment runs from the prompt the store
+head records for the module to the file on disk. The base of the draft is
+the recorded prompt and its result is the file, byte for byte. A module
+with no recorded prompt has its frontmatter alone as its base, so the
+whole body is new. The server still edits no module file.
+
+The ops are derived sentence by sentence, over the sentences a claim can
+hold. Sections are matched by anchor, and a section whose anchor changed
+with its sentences untouched is a `rename-section`. Within a section,
+equal sentences are kept; a sentence replaced by one sharing enough words
+is a `modify-sentence` of the recorded id; the others are
+`remove-sentence` and `add-sentence`, with `after` naming the recorded
+sentence of the same paragraph it follows. A new section is an
+`add-section` and a section gone with all it holds a `remove-section`.
+
+Claims work as for ops: a recorded sentence id or `{promptLines}` of the
+file. An id of a sentence as the file now has it, which is what
+`napl_state` lists, is accepted too and restated as the recorded id, or as
+its lines when the sentence is new. `rationale` and `resolves` work as for
+ops, and so do `existing` and `unclaimed`.
+
+Ops cannot say every edit: frontmatter, a code fence, a docs fence, a test
+block or a heading level. Such a draft still carries the whole file, its
+removed and added sentences show the difference, and no auto policy lands
+it, so a person reads it. The same holds when replaying the ops does not
+give the same sentences in the same sections, or, where a claim names
+lines, on the same lines.
+
+The call refuses with `op-not-applicable`, saying why, when the file is the
+recorded prompt byte for byte, and when its whole difference is the prose
+of approved proposals that wait for their code.
+
+## Drafts a newer one replaces
+
+After a draft that is not in conflict is stored, every older open proposal
+on the same module whose changes the new one all changes too is settled
+`superseded`, with the new proposal's id as the reason, and `superseded`
+lists it. The changes of a draft are the recorded sentences and headings it
+rewrites or removes and the sentences it adds, word for word, so a newer
+draft on the same sentence replaces the older one, and one that rewrites an
+added sentence differently does not. `supersedes` names proposals the new
+draft replaces whatever they change.
+
+An approved proposal, one a person has decided on (approved, rejected or
+edited, even where the policy still wants more), and, unless `supersedes`
+names it, a shared one, is never settled this way. A proposal on the module
+that changes some of the same sentences and is not settled is named in
+`overlapping`. An id in `supersedes` that no proposal has refuses with
+`reference-unresolvable`, one that is approved or decided with
+`op-not-applicable`, and one already closed is passed over, so a repeated
+call still works.
+
+## What already stands beside an added sentence
+
+A request that reverses an earlier requirement must not leave both
+sentences standing, and only the agent can tell that two sentences
+disagree. So a drafted proposal that is not in conflict and carries an
+`add-sentence` answers `existing`, one `{section, sentences, omitted?}`
+per section named, in the order the ops name them: the sentences the
+section held before the call that a claim could hold (so no docs fence,
+code fence or test block), less those the call itself modifies or removes,
+each `{id, ref, text, lines}` as `napl_state` gives them, naming
+the module file as it stands after the call, so a sentence that landed by
+policy moves still has the id a follow-up op needs. At most 60 sentences
+are listed per section and `omitted` counts the rest. `existingHint` says
+what to do when one contradicts or repeats an added sentence: withdraw a
+waiting proposal with `napl proposal withdraw` and send one call that
+modifies or removes the old sentence, or send one more call once it is
+approved or has landed. While the proposal waits, the `approveHint` asks
+the agent to check before it stops. napl judges no meaning: the list is
+the fact the agent needs, and an empty one is left out.
+
+## Claims the call left out
+
+When a proposal on an anchored module waits for a person and it adds or
+changes a sentence, `unclaimed` lists the changed line ranges that no claim
+names, as `{path, lines}`, at most 20. Only files a covered glob matches and
+that are among the `editedPaths` of a named prompt event, so a file a shell
+command changed counts as one an editing tool named, are looked at. The
+lines are the changes the `reconcile` module finds that no open proposal
+claims, this one included (every line of a module that never landed). `hint`
+says to send the same call again with claims, naming `fromWorkingTree: true`
+instead of `ops` for a draft made that way, `attribution` is a skeleton
+ready to send, naming the first added or changed sentence for every range,
+by id for a sentence a `modify-sentence` changes and by `promptLines` of the
+amended prompt otherwise, and `hint` lists the others when there are
+several. A range of a file that is gone or empty is claimed as `file` in the
+skeleton, and a file that a shell command removed is looked at. The
+`approveHint` asks the agent to read the hint before it stops.
+It stays a hint: the proposal is drafted either way.
+
+A repeat of the call with the same module, ops (or, from the working tree,
+the same file) and prompt events, and now with claims, drafts a different
+proposal, and the proposals module removes the one it restates, so one draft
+remains.
+
+## Changed lines behind another disposition
+
+An answer to any disposition but `amended` names the changed lines the prompt
+left without an explanation. `unexplained` lists the changes the `reconcile`
+module finds in the working tree, every open proposal counted, that no
+proposal claims and whose file is among the `editedPaths` of a named prompt
+event, each `{module, path, lines, sentences}` with the sentences as ids. At
+most 100 are listed and `hint` counts the rest. `attribution` is a skeleton
+ready to send back with `no-spec-change`, `module` and the same event ids: one
+claim for each listed change of one module and each of its sentences, `file`
+where the change's file is gone or empty, the module being the first with such
+a change. A change no sentence claims is
+listed and is not in the skeleton, because naming a sentence for it is the
+agent's judgement. `hint` says to amend when the product behaves differently,
+names the module and quotes the sentences of the skeleton, says what to do
+with lines no sentence claims, and says that the next answer asks about
+another module. Each of the three is absent when it would be empty. The
+disposition is recorded either way, and the same call gives the same answer.
+
+When the store, the policy or a prompt does not read, the disposition is
+recorded and `unexplainedRefused` holds the reason instead. When no file is
+among the `editedPaths`, nothing is compared.
+
+An answer to any of these dispositions also names a prompt edited by hand.
+While a `.napl` file differs from every text that a landing or an open
+proposal of this machine explains, compared as the review module's
+`spec-unexplained` is, the answer carries `unexplainedSpecs` as
+`{module, path}`, and `hint`, after anything it already says, names the way
+out: send that module with disposition `amended` and `fromWorkingTree: true`,
+or restore the file. The call is recorded either way. The member is absent
+when no file differs, and when the files cannot be compared: there is no
+store, the store, the policy or a proposal does not read, or a prompt does
+not parse.
+
+::: test
+name: an answer that amends nothing names a prompt file edited by hand
+given: { prompt_file: edited_by_hand, disposition: [no_spec_change, transient, deferred, abandoned] }
+expect: { outcome: recorded, unexplained_specs: [edited_module], hint_names: [fromWorkingTree, restore] }
+:::
+
+## An existing sentence still holds
+
+`no-spec-change` with `module` and `attribution` drafts a proposal that holds
+claims and no ops: its base and its result are the module's text as it stands,
+its `ops` and `canonical` are empty, its `disposition` member reads `amended`
+as in every proposal object, and its rationale is the call's `rationale` or
+else its `reason`. The disposition recorded for the prompt stays
+`no-spec-change` and names the proposal. The policy judges it like any other,
+so it waits for a person or lands at once, and the answer has the outcome,
+the proposal id and the policy of a drafted proposal. It also carries
+`unexplained` for the lines still open, and its `attribution` then repeats the
+claims of the waiting proposal this prompt already has, because the next call
+replaces that proposal.
+
+Every claim must be one the amendment engine accepts, naming a sentence that
+exists and lines of a covered file, and there must be at least one, else the
+call is refused and records nothing. The module must be anchored, and its file
+must be the prompt the store records, else `op-not-applicable`: claims alone
+would otherwise record text nobody approved. The skeleton leaves out such a
+module and the hint asks for its text first, with `fromWorkingTree`. A repeat
+of a call whose proposal landed or is approved drafts nothing and answers for
+that proposal, unless a line it claims has changed again since.
+
+::: test
+name: no-spec-change is answered with the lines that changed and lands the claims sent back
+given: { edit: claimed_line, by: [edit_tool, shell], then: [no_spec_change, skeleton, approve] }
+expect: { unexplained: [changed_line], proposals: 1, drift_after: none, prompt_changed: false, other_claims_kept: true }
+:::
+
+::: test
+name: a disposition that sets a prompt aside needs a reason
+given: { disposition: [transient, deferred, abandoned], reason: [absent, blank] }
+expect: { refusal: usage, where: reason }
+:::
+
+The proposal object holds `v: 1`, `base`, `module`, `modulePath`, the
+ops as sent, `canonical` (the changed blocks), the validated
+attribution, `disposition: amended`, `promptRefs` (one `{id}` per prompt
+event id), rationale, resolves, and `result` with the amended prompt
+text and its hash. Its id is `p-` and the first 16 hex digits of the
+SHA-256 of the canonical JSON of that object, so an identical request
+drafts the identical proposal.
+
+## napl_context
+
+It takes `{refs}`, 1 to 20 references, each a module name, `module#anchor`,
+`module#anchor/<16 hex>` with its `~n`, or `path:lines`, and answers
+`{blocks: [{ref, text, source: {module, kind}}]}`, one block per distinct
+reference. A module's text is its prompt without frontmatter, a section's
+its heading and everything under it, a sentence's its words; `path:lines`
+answers each sentence claiming any of those lines of a covered file. Every
+text is wrapped in `napl-data` tags with every `<` escaped, so it reads
+as data. Texts are cut at 40,000 characters together. An unknown module or
+section, or a path no module covers, refuses with
+`reference-unresolvable`, and an unknown sentence with
+`sentence-not-found`.
+
+## napl_check
+
+It takes `{scope?, levels?}`, levels among `d0` and `d1`, and answers the
+I-08 report `{head, findings}` narrowed to the scope, with `verdicts`, the
+standing verdicts that are not `consistent`, each `{sentence, module,
+verdict, judge, direction}` with a null direction while it waits.
+
+## napl_drift_bundle and napl_drift_verdict
+
+`napl_drift_bundle` takes `{findingIds?, scope?}` and answers `{bundleId,
+items: [{sentenceRef, sentenceText, codeRanges: [{path, lines, text}]}],
+omitted?}`, the code read from the working tree and returned to the local
+client only. With no finding ids it holds every sentence some code
+claims; with them, the sentences the findings name. A bundle holds at most
+40 items and 60,000 characters, each range at most 4,000, and `omitted`
+counts the rest. The id is a hash of the sentences and code it holds, and
+the server keeps each item's hashes, never its text, in the local data
+directory. An unknown finding id refuses with `reference-unresolvable`.
+
+`napl_drift_verdict` takes `{bundleId, verdicts: [{sentenceRef, verdict,
+evidence}], judge: {harness, model?}}` and answers `{recorded,
+awaitingDirection}`. A bundle or sentence it does not know refuses with
+`reference-unresolvable`, a sentence or code that changed since the
+bundle with `op-not-applicable`, and a bad verdict, an empty or
+over-long evidence, a sentence judged twice or a bad judge with `usage`,
+all before anything is written. The evidence and the judge's names pass
+redaction, and the `verdicts` module records each verdict. The server
+judges nothing.
+
+## napl_note_decision
+
+It takes `{kind: "question", question, answerPromptEventId, summary}` and
+answers `{decisionId}`. The prompt event must be one this workspace
+captured. It records a `decision` with subject `{kind: "question", id}`,
+outcome `answered`, surface `tty`, where the person answered, and the
+redacted question and summary as its note; the same question and event
+answer the same id. Any other kind refuses with `usage`, so it can record
+neither an approval nor a drift direction.
+
+## Resources and the reconcile prompt
+
+The resources are `napl://state/digest` (the session digest),
+`napl://drift/latest` (the `napl_check` answer for everything),
+`napl://agents-block`, `napl://module/{name}` for each module (sections,
+sentences and ids) and `napl://proposal/{id}` for each open proposal,
+whose template any proposal id answers. Spec text in them is wrapped in
+`napl-data` tags as above. A URI naming nothing answers -32002 on
+`2025-11-25` and -32602 on `2026-07-28`, with the URI in `data`.
+
+The prompt `napl-reconcile` takes no argument and asks the agent to
+record every open prompt event with `napl_propose`, listing the newest 20
+and, as data, the standing verdicts whose direction a person chose as
+`update-spec` or `update-code`.
+
+## Approval by elicitation
+
+When `napl_propose` leaves a proposal waiting for a person, the client
+declared form elicitation and every presence check of the `elicitation`
+surface of the `review` module passes, the server asks the person:
+`mode: form`, the message `surfaces::offer` builds, and none for a
+proposal too long to show whole or one this principal already approved,
+and a required
+`decision` among `later`, `reject` and `approve`, in that order so an
+automatic first choice approves nothing. On `2025-11-25` it sends
+`elicitation/create` and answers the tool call when the reply arrives; on
+`2026-07-28` it answers `input_required` with the request under the key
+`approval` and an opaque `requestState` naming the call it holds, and the
+retried call, with the same name and arguments, carries the answer. A
+state that is unknown, used or for other arguments answers -32602.
+
+Only an accepted `approve` approves and only an accepted `reject` rejects,
+both through `review::surfaces`, which checks the presence bars again and
+refuses a proposal changed since it was shown; anything else leaves it
+waiting. An answer whose approval landed the proposal drops the `unclaimed`,
+`hint` and `attribution` it carried while waiting and lists what the landing
+could not claim. An approval of claims none of which still holds records
+nothing: the hint says that, never that the module already says it, and the
+waiting `unclaimed`, `hint` and `attribution` are dropped too. When a check refuses, the hint says which and that a person
+approves in `napl review`. A harness that runs the server marks its
+environment and is its ancestor, so inside Claude Code or Codex elicitation
+is never offered; that is the specified outcome.
+
+## The local draft area
+
+Drafts live in the workspace's local data directory, never in the
+repository: one canonical JSON file per proposal in `proposals/<id>.json`,
+written to a temporary name and renamed into place.
+`src/mcp/drafts.rs` is the door to that area, which the proposals
+module describes. A module whose file changed while its amendment was
+drafted refuses with `op-not-applicable`, and a draft area that cannot be
+created or written refuses with `io-error`. A draft whose ops cannot say
+the whole amendment is stored without being offered to the policy.
+
+## The amendment engine
+
+`amend` takes the workspace, the module's prompt path, the prompt text
+(the base), the ops and the optional claims, and either returns the
+amendment or one refusal. It parses the ops, outlines the base,
+resolves every op to a byte edit against that same base, applies the
+edits, and then validates. Because every id and anchor resolves against
+the base before any edit applies, ops never see each other's effects.
+
+- Two edits whose byte ranges overlap refuse with `op-not-applicable`
+  naming both ops. Insertions at one point apply in op order.
+- An op that names a section or a sentence another op of the same
+  proposal removes refuses with `op-not-applicable`.
+- An amended text equal to the base refuses with `op-not-applicable`.
+- The amended text must parse with `parse_source` under the module's
+  path, else `prompt-invalid` with the reader's detail as the hint.
+- The canonical ops are `diff_prompt` over the `segment` of the base and
+  of the result, serialized as the store serializes changed blocks.
+- The amendment carries the base hash, the result hash, the result text,
+  the canonical ops and the normalized claims.
+
+`restate` takes the workspace, the prompt path, the prompt text and claims,
+and returns an amendment whose base and result are that text, with no
+canonical ops. It validates the claims as `amend` does and refuses an empty
+list with `usage`.
+
+`src/amend/mod.rs` gives the rest of the crate the engine's public names,
+among them `rebase_with` from the rebase the proposals module owns: the same
+rebase as `rebase`, over a `Readings` cache the caller keeps across calls.
+
+## Sections, sentences and ids
+
+The outline segments the prompt with `segment`. Atoms that start at or
+after the end of the frontmatter and whose first byte is `#` are
+headings, except those inside a docs-family fence (`docs`, `example`,
+`note`, `warning` or an `x-` name, as `split_docs` finds them), which
+belong to the section around the fence. A heading's level is the count
+of leading `#`. A section is its heading atom plus every atom up to the
+next heading of equal or higher level, so a section holds its child
+sections; the text it owns directly runs only to the next heading of any
+level. The atoms before the first heading that hold text form the
+`_preamble` section, level 0 and listed first; it has no heading and
+cannot be renamed or removed. Frontmatter belongs to no section.
+
+A heading ending in `{#id}`, with a non-empty id, has the explicit anchor
+`id`; the frontmatter fences may end their lines in carriage returns.
+Otherwise its
+slug is its title lowercased, with each run of characters other than
+`a-z`, `0-9` and `_` turned into one `-` and the ends trimmed. A title
+with an empty slug has the slug `section-<n>`, where `<n>` is the
+heading's 1-based position among all section headings. The anchor is the
+slug, unless another section heading has the same slug (or an explicit
+anchor equal to it), in which case the anchor is the heading path: the
+anchors or slugs of the enclosing headings and its own slug joined by
+`.`. When that path still equals another heading's explicit anchor, as
+it does for a top-level heading, the anchor is `section-<n>` instead, so
+an explicit anchor is never shared with a slug at any level; the
+headings below it join that `section-<n>` in their paths.
+`section_anchors` in `src/amend/outline.rs` answers the anchors of a text's
+heading sections alone, without `_preamble`, for the rebase to compare.
+
+Every sentence sub-span is a sentence. Its id is
+`<parentAtomIndex>.<subIndex>:<first 16 hex digits of its content
+hash>`, the positional occurrence identity of I-06 against the pinned
+base. Its text ends at its last non-whitespace byte; its trailing
+whitespace is kept with it but is not part of the content hash, so a
+section appended after the sentence changes neither its id nor its
+durable reference. It belongs to the section whose own text
+holds its first byte, or to none before the body starts.
+
+## Ops
+
+Ops are the six I-06 kinds, each an object with an `op` field and only
+its own keys, else `usage`. An empty op list is `usage`.
+
+- `add-sentence {section, after?, text}`: with `after`, the text goes
+  after that sentence's text, separated by one space, and `after` must
+  be a sentence of that section, else `op-not-applicable`. Without it
+  the text becomes a new paragraph at the end of the section's own
+  text, before its first child section.
+- `modify-sentence {sentence, text}` replaces the sentence's text and
+  keeps its trailing whitespace. The same text is `op-not-applicable`.
+- `remove-sentence {sentence}`: removals in one paragraph are grouped.
+  Removing every sentence of a paragraph removes the paragraph. A run of
+  removed sentences that ends the paragraph is cut from the end of the
+  kept sentence before it to the end of the run's text; any other run
+  is cut up to the next kept sentence. Removing one sentence twice is
+  `op-not-applicable`.
+- `add-section {after?, title, anchor?, level, sentences}` writes the
+  heading, with ` {#anchor}` when an anchor is given, and its sentences
+  joined by one space as one paragraph, after the last descendant of the
+  named section or at the end of the module. Level runs from 1 through
+  6, else `usage`. The new anchor, explicit or slug, must not equal an
+  existing anchor, `_preamble` or another new section's, else
+  `anchor-collision`. A title with no letters or digits needs an
+  explicit anchor, and a title containing `{#` is refused, both with
+  `op-not-applicable`. A level lower in number than the heading that
+  follows the insertion point would take that heading and its
+  followers in as children, so it is refused with `op-not-applicable`.
+- `rename-section {section, title}` rewrites the heading line. When the
+  section's anchor would change, it is pinned as an explicit
+  ` {#anchor}`, so a rename never moves an anchor. The same title, a
+  title containing `{#`, or `_preamble` is `op-not-applicable`.
+- `remove-section {section}` removes the heading, its atoms and every
+  child section. Another op that names the section, a child section or
+  a sentence in them refuses with `op-not-applicable`, and a claim that
+  names one of its sentences with `reference-unresolvable`.
+
+No accepted amendment moves the anchor of a section it keeps. After the
+ops apply, every section the ops do not remove is looked up in the
+result by where its heading now starts, and its anchor is compared with
+its anchor in the base. A section whose anchor would change, because an
+added section shares its slug, because an add or a removal shifts its
+`section-<n>`, because a rename or a removal ends a slug share, or
+because a pinned parent changes its path, gets its old anchor written as
+` {#old}` on its heading in the result, and the check repeats until no
+kept anchor moves. The pins are part of the proposal: the result is
+parsed and diffed after them. When a moved section's heading already
+sets an anchor, or the pins keep moving anchors, the amendment is
+`anchor-collision`; when the ops would turn the heading of a kept
+section into body text, it is `op-not-applicable`.
+
+A new paragraph or section is separated from the text before it by one
+blank line and from any heading after it by one blank line. A removal
+that reaches the end of the file also drops the blank lines that would
+be left dangling, so the file still ends with one newline.
+
+Sentence text is trimmed and must be non-empty, one line, and must not
+start with `#` or a code fence, else `op-not-applicable`; a title must
+be one non-empty line. A sentence id that is not `<n>.<n>:<16 to 64 hex
+digits>` is `usage`. An id whose position or hash does not match the
+base is `sentence-not-found`; when some sentence of the base has that
+hash, the hint names its current id so the agent can retry. An anchor
+that names no section, or more than one, is `reference-unresolvable`.
+
+## Attribution claims
+
+A claim is `{sentence, path, lines, direction?}` and nothing else, else
+`usage`. Direction, when present, is `prompt_to_code`. The sentence is
+either a base sentence id, which must resolve and must not be one the
+proposal removes (`reference-unresolvable`), or `{promptLines: [first,
+last]}` naming lines of the amended prompt, which must lie inside it
+(`reference-unresolvable`). The path must be canonical and relative and lie in the module's cover,
+else `attribution-out-of-cover`. The cover of a generated module is every
+file under the directory holding its prompt, free of hidden segments, not
+a `.napl` file, and an existing regular file. The cover of an anchored
+module is every file its `covers` globs match, as the kinds module reads
+them, wherever the prompt sits, and a file the last landing saw that the kinds
+module reads as gone; its claims must also name a sentence a
+landing can hold, so a heading or a test block is
+`reference-unresolvable`. A spec module takes no claims and refuses one
+as `attribution-out-of-cover`. Lines are `file` or a 1-based inclusive
+pair inside the file, else `reference-unresolvable`; a pair on a gone or
+empty file of an anchored module is refused with a hint that names `file`.
+
+## The refusal vocabulary
+
+A refusal is `{code, where, hint}`: `where` names the argument path the
+refusal is about, and `hint` says how to repair the call. The closed
+vocabulary is, in order: `usage`, `reference-unresolvable`,
+`sentence-not-found`, `op-not-applicable`, `anchor-collision`,
+`attribution-out-of-cover`, `prompt-invalid`, `io-error` and
+`unsupported-version`. Five come from napl's outcome vocabulary (`usage`,
+`reference-unresolvable`, `prompt-invalid`, `io-error`,
+`unsupported-version`, which `napl_propose` answers on a store that has
+not been migrated) and four are new codes of the amendment
+protocol (`sentence-not-found`, `op-not-applicable`, `anchor-collision`,
+`attribution-out-of-cover`). The fifth new code, `proposal-mismatch`,
+belongs to landing, which is `napl commit`'s job and not this server's,
+so this server never produces it.
+
+::: test
+name: a whole drift round waits for a person and expires when either side changes
+given: { verdict: code-deviates, then: [napl_review_update_spec, edit_code, edit_sentence] }
+expect: { d2_open: [1, 0, 0], tool_that_chose: none }
+:::
+
+::: test
+name: "a person approves through the client, and a harness is never asked"
+given: { client: elicitation, environment: [clean, "CLAUDECODE=1"] }
+expect: { clean: landed, marked: waits_with_reason }
+:::
+napl-store transition v1 1632
+{"baseStateKey":"8cc00a88afd94a9d6452f7803385d988c65c58fd154977673b7827ba6c638ac7","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"c85262de50c902a3755d3e29014314c68adb22eeb127a1c9ea088f2ab5c2dda5","installPaths":["crates/napl/src/amend/claims.rs","crates/napl/src/amend/engine.rs","crates/napl/src/amend/mod.rs","crates/napl/src/amend/ops.rs","crates/napl/src/amend/outline.rs","crates/napl/src/amend/pins.rs","crates/napl/src/amend/refusal.rs","crates/napl/src/amend/worktree.rs","crates/napl/src/mcp/approval.rs","crates/napl/src/mcp/bundle.rs","crates/napl/src/mcp/check.rs","crates/napl/src/mcp/common.rs","crates/napl/src/mcp/context.rs","crates/napl/src/mcp/drafts.rs","crates/napl/src/mcp/existing.rs","crates/napl/src/mcp/mod.rs","crates/napl/src/mcp/note.rs","crates/napl/src/mcp/prompts.rs","crates/napl/src/mcp/propose.rs","crates/napl/src/mcp/protocol.rs","crates/napl/src/mcp/resources.rs","crates/napl/src/mcp/silence.rs","crates/napl/src/mcp/state.rs","crates/napl/src/mcp/tools.rs","crates/napl/src/mcp/unclaimed.rs"],"module":"mcp","newState":"58a905a86e6ab338f628c54108f525654dfc75fa6344346b097f62824f4a8d69","readSet":["base-state:8cc00a88afd94a9d6452f7803385d988c65c58fd154977673b7827ba6c638ac7","input-key:c85262de50c902a3755d3e29014314c68adb22eeb127a1c9ea088f2ab5c2dda5","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"c5193c66220a56de23ac7648839dee41db93f6fdc826bd3d7724533cf21aa9ad","surface":"4a033a38fd86c36181cb0a69fd5a1221de6a4b6ae4abf7a54d12479176589af3","target":"rust","writeSet":["owned:crates/napl","module-state:rust/mcp"]}
+napl-store blob v1 39522
+# mcp: the MCP server and amendment engine
+
+This module owns two directories of the napl crate: `src/mcp/`, the
+`napl mcp` server (C-06), and `src/amend/`, the amendment engine (C-04)
+that turns amendment ops into canonical atom and sentence ops with the
+store's `store_blocks` and `store_diff` and validates them against the
+module as it stands. The server exposes the I-01 tools `napl_state`,
+`napl_context`, `napl_propose`, `napl_check`, `napl_drift_bundle`,
+`napl_drift_verdict` and `napl_note_decision`, the I-02 resources and the
+`napl-reconcile` prompt. No tool approves, rejects, chooses a drift
+direction or resolves a conflict: a person does, in `napl review` or,
+where the client supports it and no presence check refuses, through an
+elicitation the server raises. The server calls no model, spawns no
+process and never syncs or captures prompts.
+
+Use the public API of the napl module and of the napl-store crate: the
+workspace discovery, the prompt reader `parse_source`, the canonical
+JSON writer, the command table types, `store_blocks::segment`,
+`store_diff::diff_prompt` and `hash::content_hash`, and of the modules
+that own the event store's links, the proposals, the review surfaces and
+decisions, the drift report, the comparison of changed lines with claims, the module kinds, the digest, the AGENTS.md
+state block, the verdicts and `scrub`. Do not reimplement their types
+or logic.
+
+## Registration
+
+The registry projection `src/lib.rs` declares `amend` and `mcp` and
+extends the registry from `mcp`'s command table, which holds the one
+`mcp` command.
+
+## The stdio protocol
+
+`napl mcp [--workspace <path>]` resolves the workspace from the flag,
+or else from the nearest ancestor of the current directory holding a
+`.napl` directory, and serves until standard input ends, then exits 0.
+When it served at least one tool call and no hook event arrived while it
+ran, counting the ten minutes before it started so that a restarted or
+per-call server invents nothing, it records a `no-hook-events` capture
+gap before it exits: hooks that are missing or untrusted are otherwise
+silent.
+The first time a session negotiates a protocol revision, at `initialize` or
+at the first `2026-07-28` request, the server records one `mcp-session`
+record naming it, so `napl stats` can count sessions per revision.
+A missing workspace does not stop the server: every tool call then
+answers with an `io-error` refusal. It reads one JSON-RPC 2.0 message
+per line and writes each reply as one line of canonical JSON on
+standard output, flushing after each, and writes nothing else there.
+
+The server speaks two revisions, `2026-07-28` and `2025-11-25`, and picks
+per request. A request whose `_meta` names a protocol version other than
+`2025-11-25` under `io.modelcontextprotocol/protocolVersion` is stateless
+`2026-07-28`: any version but `2026-07-28` answers -32022 with the
+supported and requested versions, and a request without
+`io.modelcontextprotocol/clientCapabilities` answers -32602. Its methods
+are `server/discover`, `tools/list`, `tools/call`, `resources/list`,
+`resources/templates/list`, `resources/read`, `prompts/list` and
+`prompts/get`; each result carries `resultType` `complete`, or
+`input_required` for an approval, and the server identity in `_meta`,
+and the discovery, list and read results carry `ttlMs` and `cacheScope`,
+zero for what changes with the workspace. Every other request follows the
+`2025-11-25` rules below, and `server/discover` without `_meta` answers
+-32602.
+
+- `initialize` answers `2025-11-25`, the only handshake revision,
+  declaring the tools, resources and prompts capabilities without
+  list-change notifications or subscriptions, naming the server and
+  carrying short instructions for the agent: the rules the installed
+  instructions give, under 2,048 characters. It remembers whether the
+  client declared form elicitation.
+- `notifications/initialized` marks the session initialized and
+  `notifications/cancelled` drops an approval waiting on that call; no
+  notification is ever answered.
+- `ping` answers an empty object; `tools/list` answers the seven tool
+  definitions; `tools/call` runs a tool; the resource and prompt methods
+  serve what is described below.
+- A line that is not JSON, or not valid UTF-8, answers error -32700 with
+  a null id and the session goes on with the next line. A batch, a
+  message without `"jsonrpc": "2.0"` and a message that is neither a
+  request nor a notification (no string method) and not a client reply
+  (no result and no error) answers -32600, with the message's id or a
+  null one. An unknown method answers -32601, and an unknown tool or a
+  missing tool name or non-object arguments -32602. A client reply, a
+  message with a result or an error and no method, answers an approval the
+  server asked for and is otherwise ignored.
+
+## The tools and their schemas
+
+Each tool definition carries a name, a title, a description, an
+`inputSchema` and an `outputSchema`, both JSON objects of type object.
+A tool result carries `structuredContent`, a single text content block
+holding the same value as canonical JSON, and `isError`, true exactly
+when the tool refused. The refusal object is `{code, where, hint}` and
+its code schema enumerates the closed refusal vocabulary below. Every
+output schema but `napl_propose`'s admits either the answer or
+`{refusal}`, and every tool refuses a key it does not take with `usage`.
+The `ops` of `napl_propose`'s input schema are one alternative per op
+kind, each naming that op's own fields and which are required, so an
+agent is told that a sentence is named by `sentence` and not by `id`.
+
+## napl_state
+
+It takes `{scope?: {modules?, paths?}, depth?: 'digest' | 'full'}` and
+refuses any other key with `usage`. It lists every discovered module,
+or only the named ones (an unknown name refuses with
+`reference-unresolvable`), or only those whose cover holds one of the
+given paths, the cover of an anchored module being what its `covers`
+globs match and that of any other module being its prompt's directory. Each module carries its name, its kind (`generated`,
+`anchored` or `spec`), its prompt path, `base` (the SHA-256 of
+the prompt file's bytes) and its sections in document order, each with
+anchor, title, heading level and sentence count. With depth `full` every
+section also lists its sentences, each with its id, its durable
+reference `module#anchor/<16 hex>` (with `~n` when that hash repeats in
+the section), its whitespace-collapsed text and its first and last line.
+
+The state also carries `head` (the store's HEAD file, or null),
+`branch` (read from `.git/HEAD` as a file, or null) and
+`openProposals`. They come from the proposals module, those `proposed`,
+`approved-unrealized` or in `conflict`, with id, module, summary, status
+and prompt event ids. When the policy file cannot be judged, the list is
+empty and `proposalsRefused` says why.
+
+`undispositioned` lists the newest 50 prompt events with no disposition,
+as `{promptEventId, preview, at, editedPaths}`, where `editedPaths` holds
+the paths editing tools named and those seen changed in the working tree
+since the prompt arrived, as the hook module records; `captureGaps` lists the
+newest 50 capture gaps. `setAside` lists the prompt events whose latest
+disposition is `deferred`, newest 50, each `{promptEventId, disposition,
+reason, preview, at}` with `reason` null when none was given, as the hook
+module describes them, and is absent when there are none; it counts for no
+gate and no reminder. `omitted` counts what was left out, under
+`undispositioned`, `captureGaps` and, when set-aside entries were left out,
+`setAside`, and is present only then. `drift` counts the findings of the drift report at levels `d0`
+and `d1`, null when the report cannot be made, and `d2Open`, the number
+of standing verdicts awaiting a direction, null when they cannot be read.
+A prompt that does not parse refuses with `prompt-invalid`; an unreadable
+workspace or event store with `io-error`.
+
+A state longer than 40,000 bytes of canonical JSON drops every sentence
+list, keeps the counts, names a `resourceLink`, the module when only one
+lost its sentences and `napl://state/digest` otherwise, and adds a
+`resource_link` content block for up to 20 of the modules.
+
+## napl_propose
+
+It takes the I-01 draft input `{promptEventIds, disposition, reason?,
+module?, ops?, fromWorkingTree?, attribution?, rationale?, resolves?,
+supersedes?}` and answers `{outcome, proposalId?, refusal?, policy,
+redacted?, existing?, existingHint?, unclaimed?, unexplained?,
+unexplainedRefused?, unexplainedSpecs?, hint?, attribution?, superseded?,
+overlapping?}`. `policy.mode` is
+`auto` only under an approved auto policy, else `review`. The outcome and
+`needsApproval` of a drafted proposal are read from the state the
+proposals module computes after drafting: a `proposed` one answers
+`proposed` and needs a person, whose hint tells the agent to stop; one the
+policy approved answers `proposed` with `needsApproval` false and a hint to
+write the code and land it; one the policy landed, as it does an anchored
+or spec module, answers `landed`; one in conflict answers `conflict`. One
+that is closed answers `proposed` with `needsApproval` false, and its hint
+says that nothing waits because the committed module already says it, a
+person rejected it or none of its claims still holds, and that
+`napl proposal list` gives the reason. When
+a policy landing could not refresh the AGENTS.md block or record its
+provenance, the answer carries `agentsBlockRefused` or `provenanceRefused`
+with the reason. Every answer that reports a landing, by policy, by a
+person in the client or for a proposal that had landed already, carries the
+`unclaimed` list of that landing as the proposals module describes it, each
+`{sentence, path, lines}`, absent when it is empty.
+
+- A key outside that list, a `promptEventIds` that is missing or not a
+  list of non-empty strings, or a disposition outside `amended`,
+  `no-spec-change`, `transient`, `deferred` and `abandoned` refuses with
+  `usage`.
+- Every id must be a captured prompt event of the workspace. An unknown id,
+  or an empty list while prompt events exist, refuses with
+  `reference-unresolvable` naming the newest open events so the agent can
+  retry. Where no prompt event was ever captured, because no hooks are
+  installed, an empty list is accepted and records a `no-hook-events`
+  capture gap; any id is unknown there.
+- Any disposition but `amended` must carry none of `ops`, `resolves`,
+  `fromWorkingTree` and `supersedes`, else `usage`. `no-spec-change` may
+  carry `module` and `attribution` together, never one alone, and the other
+  three carry neither. It writes one disposition per id to the event store,
+  the only record of it, and answers `recorded`.
+- `transient`, `deferred` and `abandoned` need a `reason` that is not blank,
+  else `usage` naming `reason`.
+- `amended` needs `module` and either `ops` or `fromWorkingTree: true`,
+  and never both, else `usage`. `fromWorkingTree` is a boolean. An
+  unknown module, or a `resolves` naming no drafted proposal, refuses
+  with `reference-unresolvable`.
+- When the module's file differs from its recorded prompt, and the
+  difference is not the prose of approved proposals, an
+  `op-not-applicable` or `sentence-not-found` refusal of the ops also
+  names `fromWorkingTree: true` in its hint: ops written against a file
+  that already holds the edit cannot state it.
+- A call whose `module` and `ops` match a proposal that already landed or
+  is approved, naming every prompt event that proposal answers, drafts
+  nothing: it records the disposition and answers for that proposal, with
+  the `unclaimed` list its landing left when it landed, so a retry after
+  approval cannot add the sentences twice.
+- Every `amended` call, refused or not, records one `attempt` record with
+  the well-formed event ids it named, its module, the outcome it answered
+  and the proposal id, because an invalid draft is stored nowhere else and
+  `napl stats` counts it. A record that cannot be written is reported on
+  standard error and changes no answer.
+- Otherwise the engine amends the module's prompt file as it stands, or
+  derives the amendment from the file as the next section says. A
+  refusal answers `invalid` and writes nothing. The `rationale` passes
+  through `scrub::scrub` before anything is hashed or stored, and
+  `redacted` names the rules that hit, never the text they removed; a
+  redaction config that does not read refuses with `io-error` and stores
+  nothing. A success writes the
+  proposal to the draft area, lets an approved auto policy land it, records
+  a disposition naming it in the event store for every id, and answers with
+  the proposal id. The server itself edits no module file.
+
+## Drafting from the working tree
+
+With `fromWorkingTree: true` the amendment runs from the prompt the store
+head records for the module to the file on disk. The base of the draft is
+the recorded prompt and its result is the file, byte for byte. A module
+with no recorded prompt has its frontmatter alone as its base, so the
+whole body is new. The server still edits no module file.
+
+The ops are derived sentence by sentence, over the sentences a claim can
+hold. Sections are matched by anchor, and a section whose anchor changed
+with its sentences untouched is a `rename-section`. Within a section,
+equal sentences are kept; a sentence replaced by one sharing enough words
+is a `modify-sentence` of the recorded id; the others are
+`remove-sentence` and `add-sentence`, with `after` naming the recorded
+sentence of the same paragraph it follows. A new section is an
+`add-section` and a section gone with all it holds a `remove-section`.
+
+Claims work as for ops: a recorded sentence id or `{promptLines}` of the
+file. An id of a sentence as the file now has it, which is what
+`napl_state` lists, is accepted too and restated as the recorded id, or as
+its lines when the sentence is new. `rationale` and `resolves` work as for
+ops, and so do `existing` and `unclaimed`.
+
+Ops cannot say every edit: frontmatter, a code fence, a docs fence, a test
+block or a heading level. Such a draft still carries the whole file, its
+removed and added sentences show the difference, and no auto policy lands
+it, so a person reads it. The same holds when replaying the ops does not
+give the same sentences in the same sections, or, where a claim names
+lines, on the same lines.
+
+The call refuses with `op-not-applicable`, saying why, when the file is the
+recorded prompt byte for byte, and when its whole difference is the prose
+of approved proposals that wait for their code.
+
+## Drafts a newer one replaces
+
+After a draft that is not in conflict is stored, every older open proposal
+on the same module whose changes the new one all changes too is settled
+`superseded`, with the new proposal's id as the reason, and `superseded`
+lists it. The changes of a draft are the recorded sentences and headings it
+rewrites or removes and the sentences it adds, word for word, so a newer
+draft on the same sentence replaces the older one, and one that rewrites an
+added sentence differently does not. `supersedes` names proposals the new
+draft replaces whatever they change.
+
+An approved proposal, one a person has decided on (approved, rejected or
+edited, even where the policy still wants more), and, unless `supersedes`
+names it, a shared one, is never settled this way. A proposal on the module
+that changes some of the same sentences and is not settled is named in
+`overlapping`. An id in `supersedes` that no proposal has refuses with
+`reference-unresolvable`, one that is approved or decided with
+`op-not-applicable`, and one already closed is passed over, so a repeated
+call still works.
+
+## What already stands beside an added sentence
+
+A request that reverses an earlier requirement must not leave both
+sentences standing, and only the agent can tell that two sentences
+disagree. So a drafted proposal that is not in conflict and carries an
+`add-sentence` answers `existing`, one `{section, sentences, omitted?}`
+per section named, in the order the ops name them: the sentences the
+section held before the call that a claim could hold (so no docs fence,
+code fence or test block), less those the call itself modifies or removes,
+each `{id, ref, text, lines}` as `napl_state` gives them, naming
+the module file as it stands after the call, so a sentence that landed by
+policy moves still has the id a follow-up op needs. At most 60 sentences
+are listed per section and `omitted` counts the rest. `existingHint` says
+what to do when one contradicts or repeats an added sentence: withdraw a
+waiting proposal with `napl proposal withdraw` and send one call that
+modifies or removes the old sentence, or send one more call once it is
+approved or has landed. While the proposal waits, the `approveHint` asks
+the agent to check before it stops. napl judges no meaning: the list is
+the fact the agent needs, and an empty one is left out.
+
+## Claims the call left out
+
+When a proposal on an anchored module waits for a person and it adds or
+changes a sentence, `unclaimed` lists the changed line ranges that no claim
+names, as `{path, lines}`, at most 20. Only files a covered glob matches and
+that are among the `editedPaths` of a named prompt event, so a file a shell
+command changed counts as one an editing tool named, are looked at. The
+lines are the changes the `reconcile` module finds that no open proposal
+claims, this one included (every line of a module that never landed). `hint`
+says to send the same call again with claims, naming `fromWorkingTree: true`
+instead of `ops` for a draft made that way, `attribution` is a skeleton
+ready to send, naming the first added or changed sentence for every range,
+by id for a sentence a `modify-sentence` changes and by `promptLines` of the
+amended prompt otherwise, and `hint` lists the others when there are
+several. A range of a file that is gone or empty is claimed as `file` in the
+skeleton, and a file that a shell command removed is looked at. The
+`approveHint` asks the agent to read the hint before it stops.
+It stays a hint: the proposal is drafted either way.
+
+A repeat of the call with the same module, ops (or, from the working tree,
+the same file) and prompt events, and now with claims, drafts a different
+proposal, and the proposals module removes the one it restates, so one draft
+remains.
+
+## Changed lines behind another disposition
+
+An answer to any disposition but `amended` names the changed lines the prompt
+left without an explanation. `unexplained` lists the changes the `reconcile`
+module finds in the working tree, every open proposal counted, that no
+proposal claims and whose file is among the `editedPaths` of a named prompt
+event, each `{module, path, lines, sentences}` with the sentences as ids. At
+most 100 are listed and `hint` counts the rest. `attribution` is a skeleton
+ready to send back with `no-spec-change`, `module` and the same event ids: one
+claim for each listed change of one module and each of its sentences, `file`
+where the change's file is gone or empty, the module being the first with such
+a change. A change no sentence claims is
+listed and is not in the skeleton, because naming a sentence for it is the
+agent's judgement. `hint` says to amend when the product behaves differently,
+names the module and quotes the sentences of the skeleton, says what to do
+with lines no sentence claims, and says that the next answer asks about
+another module. Each of the three is absent when it would be empty. The
+disposition is recorded either way, and the same call gives the same answer.
+
+When the store, the policy or a prompt does not read, the disposition is
+recorded and `unexplainedRefused` holds the reason instead. When no file is
+among the `editedPaths`, nothing is compared.
+
+An answer to any of these dispositions also names a prompt edited by hand.
+While a `.napl` file differs from every text that a landing or an open
+proposal of this machine explains, compared as the review module's
+`spec-unexplained` is, the answer carries `unexplainedSpecs` as
+`{module, path}`, and `hint`, after anything it already says, names the way
+out: send that module with disposition `amended` and `fromWorkingTree: true`,
+or restore the file. The call is recorded either way. The member is absent
+when no file differs, and when the files cannot be compared: there is no
+store, the store, the policy or a proposal does not read, or a prompt does
+not parse.
+
+::: test
+name: an answer that amends nothing names a prompt file edited by hand
+given: { prompt_file: edited_by_hand, disposition: [no_spec_change, transient, deferred, abandoned] }
+expect: { outcome: recorded, unexplained_specs: [edited_module], hint_names: [fromWorkingTree, restore] }
+:::
+
+## An existing sentence still holds
+
+`no-spec-change` with `module` and `attribution` drafts a proposal that holds
+claims and no ops: its base and its result are the module's text as it stands,
+its `ops` and `canonical` are empty, its `disposition` member reads `amended`
+as in every proposal object, and its rationale is the call's `rationale` or
+else its `reason`. The disposition recorded for the prompt stays
+`no-spec-change` and names the proposal. The policy judges it like any other,
+so it waits for a person or lands at once, and the answer has the outcome,
+the proposal id and the policy of a drafted proposal. It also carries
+`unexplained` for the lines still open, and its `attribution` then repeats the
+claims of the waiting proposal this prompt already has, because the next call
+replaces that proposal.
+
+Every claim must be one the amendment engine accepts, naming a sentence that
+exists and lines of a covered file, and there must be at least one, else the
+call is refused and records nothing. The module must be anchored, and its file
+must be the prompt the store records, else `op-not-applicable`: claims alone
+would otherwise record text nobody approved. The skeleton leaves out such a
+module and the hint asks for its text first, with `fromWorkingTree`. A repeat
+of a call whose proposal landed or is approved drafts nothing and answers for
+that proposal, unless a line it claims has changed again since.
+
+::: test
+name: no-spec-change is answered with the lines that changed and lands the claims sent back
+given: { edit: claimed_line, by: [edit_tool, shell], then: [no_spec_change, skeleton, approve] }
+expect: { unexplained: [changed_line], proposals: 1, drift_after: none, prompt_changed: false, other_claims_kept: true }
+:::
+
+::: test
+name: a disposition that sets a prompt aside needs a reason
+given: { disposition: [transient, deferred, abandoned], reason: [absent, blank] }
+expect: { refusal: usage, where: reason }
+:::
+
+The proposal object holds `v: 1`, `base`, `module`, `modulePath`, the
+ops as sent, `canonical` (the changed blocks), the validated
+attribution, `disposition: amended`, `promptRefs` (one `{id}` per prompt
+event id), rationale, resolves, and `result` with the amended prompt
+text and its hash. Its id is `p-` and the first 16 hex digits of the
+SHA-256 of the canonical JSON of that object, so an identical request
+drafts the identical proposal.
+
+## napl_context
+
+It takes `{refs}`, 1 to 20 references, each a module name, `module#anchor`,
+`module#anchor/<16 hex>` with its `~n`, or `path:lines`, and answers
+`{blocks: [{ref, text, source: {module, kind}}]}`, one block per distinct
+reference. A module's text is its prompt without frontmatter, a section's
+its heading and everything under it, a sentence's its words; `path:lines`
+answers each sentence claiming any of those lines of a covered file. Every
+text is wrapped in `napl-data` tags with every `<` escaped, so it reads
+as data. Texts are cut at 40,000 characters together. An unknown module or
+section, or a path no module covers, refuses with
+`reference-unresolvable`, and an unknown sentence with
+`sentence-not-found`.
+
+## napl_check
+
+It takes `{scope?, levels?}`, levels among `d0` and `d1`, and answers the
+I-08 report `{head, findings}` narrowed to the scope, with `verdicts`, the
+standing verdicts that are not `consistent`, each `{sentence, module,
+verdict, judge, direction}` with a null direction while it waits.
+
+## napl_drift_bundle and napl_drift_verdict
+
+`napl_drift_bundle` takes `{findingIds?, scope?}` and answers `{bundleId,
+items: [{sentenceRef, sentenceText, codeRanges: [{path, lines, text}]}],
+omitted?}`, the code read from the working tree and returned to the local
+client only. With no finding ids it holds every sentence some code
+claims; with them, the sentences the findings name. A bundle holds at most
+40 items and 60,000 characters, each range at most 4,000, and `omitted`
+counts the rest. The id is a hash of the sentences and code it holds, and
+the server keeps each item's hashes, never its text, in the local data
+directory. An unknown finding id refuses with `reference-unresolvable`.
+
+`napl_drift_verdict` takes `{bundleId, verdicts: [{sentenceRef, verdict,
+evidence}], judge: {harness, model?}}` and answers `{recorded,
+awaitingDirection}`. A bundle or sentence it does not know refuses with
+`reference-unresolvable`, a sentence or code that changed since the
+bundle with `op-not-applicable`, and a bad verdict, an empty or
+over-long evidence, a sentence judged twice or a bad judge with `usage`,
+all before anything is written. The evidence and the judge's names pass
+redaction, and the `verdicts` module records each verdict. The server
+judges nothing.
+
+## napl_note_decision
+
+It takes `{kind: "question", question, answerPromptEventId, summary}` and
+answers `{decisionId}`. The prompt event must be one this workspace
+captured. It records a `decision` with subject `{kind: "question", id}`,
+outcome `answered`, surface `tty`, where the person answered, and the
+redacted question and summary as its note; the same question and event
+answer the same id. Any other kind refuses with `usage`, so it can record
+neither an approval nor a drift direction.
+
+## Resources and the reconcile prompt
+
+The resources are `napl://state/digest` (the session digest),
+`napl://drift/latest` (the `napl_check` answer for everything),
+`napl://agents-block`, `napl://module/{name}` for each module (sections,
+sentences and ids) and `napl://proposal/{id}` for each open proposal,
+whose template any proposal id answers. Spec text in them is wrapped in
+`napl-data` tags as above. A URI naming nothing answers -32002 on
+`2025-11-25` and -32602 on `2026-07-28`, with the URI in `data`.
+
+The prompt `napl-reconcile` takes no argument and asks the agent to
+record every open prompt event with `napl_propose`, listing the newest 20
+and, as data, the standing verdicts whose direction a person chose as
+`update-spec` or `update-code`.
+
+## Approval by elicitation
+
+When `napl_propose` leaves a proposal waiting for a person, the client
+declared form elicitation and every presence check of the `elicitation`
+surface of the `review` module passes, the server asks the person:
+`mode: form`, the message `surfaces::offer` builds, and none for a
+proposal too long to show whole or one this principal already approved,
+and a required
+`decision` among `later`, `reject` and `approve`, in that order so an
+automatic first choice approves nothing. On `2025-11-25` it sends
+`elicitation/create` and answers the tool call when the reply arrives; on
+`2026-07-28` it answers `input_required` with the request under the key
+`approval` and an opaque `requestState` naming the call it holds, and the
+retried call, with the same name and arguments, carries the answer. A
+state that is unknown, used or for other arguments answers -32602.
+
+Only an accepted `approve` approves and only an accepted `reject` rejects,
+both through `review::surfaces`, which checks the presence bars again and
+refuses a proposal changed since it was shown; anything else leaves it
+waiting. An answer whose approval landed the proposal drops the `unclaimed`,
+`hint` and `attribution` it carried while waiting and lists what the landing
+could not claim. An approval of claims none of which still holds records
+nothing: the hint says that, never that the module already says it, and the
+waiting `unclaimed`, `hint` and `attribution` are dropped too. When a check refuses, the hint says which and that a person
+approves in `napl review`. A harness that runs the server marks its
+environment and is its ancestor, so inside Claude Code or Codex elicitation
+is never offered; that is the specified outcome.
+
+## The local draft area
+
+Drafts live in the workspace's local data directory, never in the
+repository: one canonical JSON file per proposal in `proposals/<id>.json`,
+written to a temporary name and renamed into place.
+`src/mcp/drafts.rs` is the door to that area, which the proposals
+module describes. A module whose file changed while its amendment was
+drafted refuses with `op-not-applicable`, and a draft area that cannot be
+created or written refuses with `io-error`. A draft whose ops cannot say
+the whole amendment is stored without being offered to the policy.
+
+## The amendment engine
+
+`amend` takes the workspace, the module's prompt path, the prompt text
+(the base), the ops and the optional claims, and either returns the
+amendment or one refusal. It parses the ops, outlines the base,
+resolves every op to a byte edit against that same base, applies the
+edits, and then validates. Because every id and anchor resolves against
+the base before any edit applies, ops never see each other's effects.
+
+- Two edits whose byte ranges overlap refuse with `op-not-applicable`
+  naming both ops. Insertions at one point apply in op order.
+- An op that names a section or a sentence another op of the same
+  proposal removes refuses with `op-not-applicable`.
+- An amended text equal to the base refuses with `op-not-applicable`.
+- The amended text must parse with `parse_source` under the module's
+  path, else `prompt-invalid` with the reader's detail as the hint.
+- The canonical ops are `diff_prompt` over the `segment` of the base and
+  of the result, serialized as the store serializes changed blocks.
+- The amendment carries the base hash, the result hash, the result text,
+  the canonical ops and the normalized claims.
+
+`restate` takes the workspace, the prompt path, the prompt text and claims,
+and returns an amendment whose base and result are that text, with no
+canonical ops. It validates the claims as `amend` does and refuses an empty
+list with `usage`.
+
+`src/amend/mod.rs` gives the rest of the crate the engine's public names,
+among them `rebase_with` from the rebase the proposals module owns: the same
+rebase as `rebase`, over a `Readings` cache the caller keeps across calls.
+
+## Sections, sentences and ids
+
+The outline segments the prompt with `segment`. Atoms that start at or
+after the end of the frontmatter and whose first byte is `#` are
+headings, except those inside a docs-family fence (`docs`, `example`,
+`note`, `warning` or an `x-` name, as `split_docs` finds them), which
+belong to the section around the fence. A heading's level is the count
+of leading `#`. A section is its heading atom plus every atom up to the
+next heading of equal or higher level, so a section holds its child
+sections; the text it owns directly runs only to the next heading of any
+level. The atoms before the first heading that hold text form the
+`_preamble` section, level 0 and listed first; it has no heading and
+cannot be renamed or removed. Frontmatter belongs to no section.
+
+A heading ending in `{#id}`, with a non-empty id, has the explicit anchor
+`id`; the frontmatter fences may end their lines in carriage returns.
+Otherwise its
+slug is its title lowercased, with each run of characters other than
+`a-z`, `0-9` and `_` turned into one `-` and the ends trimmed. A title
+with an empty slug has the slug `section-<n>`, where `<n>` is the
+heading's 1-based position among all section headings. The anchor is the
+slug, unless another section heading has the same slug (or an explicit
+anchor equal to it), in which case the anchor is the heading path: the
+anchors or slugs of the enclosing headings and its own slug joined by
+`.`. When that path still equals another heading's explicit anchor, as
+it does for a top-level heading, the anchor is `section-<n>` instead, so
+an explicit anchor is never shared with a slug at any level; the
+headings below it join that `section-<n>` in their paths.
+`section_anchors` in `src/amend/outline.rs` answers the anchors of a text's
+heading sections alone, without `_preamble`, for the rebase to compare.
+
+Every sentence sub-span is a sentence. Its id is
+`<parentAtomIndex>.<subIndex>:<first 16 hex digits of its content
+hash>`, the positional occurrence identity of I-06 against the pinned
+base. Its text ends at its last non-whitespace byte; its trailing
+whitespace is kept with it but is not part of the content hash, so a
+section appended after the sentence changes neither its id nor its
+durable reference. It belongs to the section whose own text
+holds its first byte, or to none before the body starts.
+
+## Ops
+
+Ops are the six I-06 kinds, each an object with an `op` field and only
+its own keys, else `usage`. An empty op list is `usage`.
+
+- `add-sentence {section, after?, text}`: with `after`, the text goes
+  after that sentence's text, separated by one space, and `after` must
+  be a sentence of that section, else `op-not-applicable`. Without it
+  the text becomes a new paragraph at the end of the section's own
+  text, before its first child section.
+- `modify-sentence {sentence, text}` replaces the sentence's text and
+  keeps its trailing whitespace. The same text is `op-not-applicable`.
+- `remove-sentence {sentence}`: removals in one paragraph are grouped.
+  Removing every sentence of a paragraph removes the paragraph. A run of
+  removed sentences that ends the paragraph is cut from the end of the
+  kept sentence before it to the end of the run's text; any other run
+  is cut up to the next kept sentence. Removing one sentence twice is
+  `op-not-applicable`.
+- `add-section {after?, title, anchor?, level, sentences}` writes the
+  heading, with ` {#anchor}` when an anchor is given, and its sentences
+  joined by one space as one paragraph, after the last descendant of the
+  named section or at the end of the module. Level runs from 1 through
+  6, else `usage`. The new anchor, explicit or slug, must not equal an
+  existing anchor, `_preamble` or another new section's, else
+  `anchor-collision`. A title with no letters or digits needs an
+  explicit anchor, and a title containing `{#` is refused, both with
+  `op-not-applicable`. A level lower in number than the heading that
+  follows the insertion point would take that heading and its
+  followers in as children, so it is refused with `op-not-applicable`.
+- `rename-section {section, title}` rewrites the heading line. When the
+  section's anchor would change, it is pinned as an explicit
+  ` {#anchor}`, so a rename never moves an anchor. The same title, a
+  title containing `{#`, or `_preamble` is `op-not-applicable`.
+- `remove-section {section}` removes the heading, its atoms and every
+  child section. Another op that names the section, a child section or
+  a sentence in them refuses with `op-not-applicable`, and a claim that
+  names one of its sentences with `reference-unresolvable`.
+
+No accepted amendment moves the anchor of a section it keeps. After the
+ops apply, every section the ops do not remove is looked up in the
+result by where its heading now starts, and its anchor is compared with
+its anchor in the base. A section whose anchor would change, because an
+added section shares its slug, because an add or a removal shifts its
+`section-<n>`, because a rename or a removal ends a slug share, or
+because a pinned parent changes its path, gets its old anchor written as
+` {#old}` on its heading in the result, and the check repeats until no
+kept anchor moves. The pins are part of the proposal: the result is
+parsed and diffed after them. When a moved section's heading already
+sets an anchor, or the pins keep moving anchors, the amendment is
+`anchor-collision`; when the ops would turn the heading of a kept
+section into body text, it is `op-not-applicable`.
+
+A new paragraph or section is separated from the text before it by one
+blank line and from any heading after it by one blank line. A removal
+that reaches the end of the file also drops the blank lines that would
+be left dangling, so the file still ends with one newline.
+
+Sentence text is trimmed and must be non-empty, one line, and must not
+start with `#` or a code fence, else `op-not-applicable`; a title must
+be one non-empty line. A sentence id that is not `<n>.<n>:<16 to 64 hex
+digits>` is `usage`. An id whose position or hash does not match the
+base is `sentence-not-found`; when some sentence of the base has that
+hash, the hint names its current id so the agent can retry. An anchor
+that names no section, or more than one, is `reference-unresolvable`.
+
+## Attribution claims
+
+A claim is `{sentence, path, lines, direction?}` and nothing else, else
+`usage`. Direction, when present, is `prompt_to_code`. The sentence is
+either a base sentence id, which must resolve and must not be one the
+proposal removes (`reference-unresolvable`), or `{promptLines: [first,
+last]}` naming lines of the amended prompt, which must lie inside it
+(`reference-unresolvable`). The path must be canonical and relative and lie in the module's cover,
+else `attribution-out-of-cover`. The cover of a generated module is every
+file under the directory holding its prompt, free of hidden segments, not
+a `.napl` file, and an existing regular file. The cover of an anchored
+module is every file its `covers` globs match, as the kinds module reads
+them, wherever the prompt sits, and a file the last landing saw that the kinds
+module reads as gone; its claims must also name a sentence a
+landing can hold, so a heading or a test block is
+`reference-unresolvable`. A spec module takes no claims and refuses one
+as `attribution-out-of-cover`. Lines are `file` or a 1-based inclusive
+pair inside the file, else `reference-unresolvable`; a pair on a gone or
+empty file of an anchored module is refused with a hint that names `file`.
+
+## The refusal vocabulary
+
+A refusal is `{code, where, hint}`: `where` names the argument path the
+refusal is about, and `hint` says how to repair the call. The closed
+vocabulary is, in order: `usage`, `reference-unresolvable`,
+`sentence-not-found`, `op-not-applicable`, `anchor-collision`,
+`attribution-out-of-cover`, `prompt-invalid`, `io-error` and
+`unsupported-version`. Five come from napl's outcome vocabulary (`usage`,
+`reference-unresolvable`, `prompt-invalid`, `io-error`,
+`unsupported-version`, which `napl_propose` answers on a store that has
+not been migrated) and four are new codes of the amendment
+protocol (`sentence-not-found`, `op-not-applicable`, `anchor-collision`,
+`attribution-out-of-cover`). The fifth new code, `proposal-mismatch`,
+belongs to landing, which is `napl commit`'s job and not this server's,
+so this server never produces it.
+
+::: test
+name: a whole drift round waits for a person and expires when either side changes
+given: { verdict: code-deviates, then: [napl_review_update_spec, edit_code, edit_sentence] }
+expect: { d2_open: [1, 0, 0], tool_that_chose: none }
+:::
+
+::: test
+name: "a person approves through the client, and a harness is never asked"
+given: { client: elicitation, environment: [clean, "CLAUDECODE=1"] }
+expect: { clean: landed, marked: waits_with_reason }
+:::
+napl-store blob v1 26582
+module: "mcp"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 23
+    file: "crates/napl/src/mcp/mod.rs"
+    lines:
+      - 1
+      - 31
+    note: "the module owns the mcp server and the amendment engine directories"
+  - promptLines:
+      - 25
+      - 29
+    file: "crates/napl/src/mcp/mod.rs"
+    lines:
+      - 33
+      - 95
+    note: "the registry takes the mcp command"
+  - promptLines:
+      - 31
+      - 84
+    file: "crates/napl/src/mcp/protocol.rs"
+    lines:
+      - 94
+      - 201
+    note: "the stdio protocol takes one message per line, negotiates the protocol version and answers requests and notifications"
+  - promptLines:
+      - 36
+      - 46
+    file: "crates/napl/src/mcp/silence.rs"
+    lines:
+      - 11
+      - 30
+    note: "a server that hears no prompt event records that its session was silent"
+  - promptLines:
+      - 86
+      - 98
+    file: "crates/napl/src/mcp/tools.rs"
+    lines:
+      - 19
+      - 100
+    note: "a tool result carries structured content and a text block holding the same value"
+  - promptLines:
+      - 100
+      - 141
+    file: "crates/napl/src/mcp/state.rs"
+    lines:
+      - 26
+      - 77
+    note: "napl_state answers the modules, sentences and waiting proposals in scope"
+  - promptLines:
+      - 143
+      - 214
+    file: "crates/napl/src/mcp/propose.rs"
+    lines:
+      - 87
+      - 312
+    note: "napl_propose parses a request, records a verdict on the change and drafts the proposal"
+  - promptLines:
+      - 216
+      - 248
+    file: "crates/napl/src/amend/worktree.rs"
+    lines:
+      - 19
+      - 437
+    note: "ops are drafted from the prompt as edited in the working tree"
+  - promptLines:
+      - 250
+      - 268
+    file: "crates/napl/src/mcp/propose.rs"
+    lines:
+      - 527
+      - 578
+    note: "a newer draft replaces the older one it names, recorded as superseded"
+  - promptLines:
+      - 270
+      - 288
+    file: "crates/napl/src/mcp/existing.rs"
+    lines:
+      - 9
+      - 111
+    note: "the answer shows what already stands beside an added sentence"
+  - promptLines:
+      - 290
+      - 312
+    file: "crates/napl/src/mcp/unclaimed.rs"
+    lines:
+      - 35
+      - 155
+    note: "the answer names changed lines the call left unclaimed"
+  - promptLines:
+      - 314
+      - 352
+    file: "crates/napl/src/mcp/unclaimed.rs"
+    lines:
+      - 157
+      - 336
+    note: "changed lines behind another disposition are named with the question to ask"
+  - promptLines:
+      - 354
+      - 395
+    file: "crates/napl/src/amend/engine.rs"
+    lines:
+      - 90
+      - 128
+    note: "an existing sentence that still holds is restated as a claims-only proposal"
+  - promptLines:
+      - 397
+      - 409
+    file: "crates/napl/src/mcp/context.rs"
+    lines:
+      - 204
+      - 225
+    note: "napl_context takes one to twenty references and answers the text of each"
+  - promptLines:
+      - 411
+      - 416
+    file: "crates/napl/src/mcp/check.rs"
+    lines:
+      - 64
+      - 88
+    note: "napl_check answers the drift report narrowed to the scope with the standing verdicts"
+  - promptLines:
+      - 418
+      - 438
+    file: "crates/napl/src/mcp/bundle.rs"
+    lines:
+      - 161
+      - 360
+    note: "the drift bundle hands a judge the sentences and code, and a verdict is recorded against it"
+  - promptLines:
+      - 440
+      - 448
+    file: "crates/napl/src/mcp/note.rs"
+    lines:
+      - 18
+      - 70
+    note: "napl_note_decision records a note as a proposal reference"
+  - promptLines:
+      - 450
+      - 463
+    file: "crates/napl/src/mcp/resources.rs"
+    lines:
+      - 29
+      - 216
+    note: "the resources list the digest, drift, agents block, modules and proposals"
+  - promptLines:
+      - 450
+      - 463
+    file: "crates/napl/src/mcp/prompts.rs"
+    lines:
+      - 14
+      - 88
+    note: "the reconcile prompt lists the events and tasks that are open"
+  - promptLines:
+      - 465
+      - 491
+    file: "crates/napl/src/mcp/approval.rs"
+    lines:
+      - 10
+      - 191
+    note: "an approval is asked by elicitation and only a person answers it"
+  - promptLines:
+      - 493
+      - 502
+    file: "crates/napl/src/mcp/drafts.rs"
+    lines:
+      - 11
+      - 55
+    note: "drafts are written to the local draft area that the proposals module reads"
+  - promptLines:
+      - 639
+      - 657
+    file: "crates/napl/src/amend/claims.rs"
+    lines:
+      - 13
+      - 309
+    note: "a claim holds a sentence, a path, lines and a direction, and a bad one is refused"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl/src/mcp/mod.rs"
+    lines:
+      - 31
+      - 31
+    note: "the single flag of the mcp command is the workspace flag"
+  - promptLines:
+      - 33
+      - 35
+    file: "crates/napl/src/mcp/mod.rs"
+    lines:
+      - 45
+      - 49
+    note: "the workspace is the flag value when given, otherwise the nearest ancestor of the current directory holding a .napl directory"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl/src/mcp/mod.rs"
+    lines:
+      - 56
+      - 63
+    note: "the server reads a line at a time and stops when standard input ends"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl/src/mcp/mod.rs"
+    lines:
+      - 90
+      - 95
+    note: "the command exits 0 with no standard output of its own once input has ended"
+  - promptLines:
+      - 45
+      - 46
+    file: "crates/napl/src/mcp/protocol.rs"
+    lines:
+      - 94
+      - 97
+    note: "a line of input is decoded as UTF-8 and handed on, and a blank line produces no reply"
+  - promptLines:
+      - 88
+      - 89
+    file: "crates/napl/src/mcp/tools.rs"
+    lines:
+      - 121
+      - 163
+    note: "the output schemas describe sentences, modules and nullable counts as JSON objects"
+  - promptLines:
+      - 102
+      - 102
+    file: "crates/napl/src/mcp/state.rs"
+    lines:
+      - 20
+      - 24
+    note: "the napl_state arguments are an optional scope with modules and paths, and a depth of digest or full"
+  - promptLines:
+      - 103
+      - 103
+    file: "crates/napl/src/mcp/state.rs"
+    lines:
+      - 121
+      - 123
+    note: "a malformed argument is refused with usage"
+  - promptLines:
+      - 115
+      - 115
+    file: "crates/napl/src/mcp/state.rs"
+    lines:
+      - 294
+      - 300
+    note: "head is the store's HEAD file contents, or null"
+  - promptLines:
+      - 188
+      - 189
+    file: "crates/napl/src/mcp/propose.rs"
+    lines:
+      - 774
+      - 782
+    note: "a resolves naming no drafted proposal is refused with reference-unresolvable"
+  - promptLines:
+      - 661
+      - 662
+    file: "crates/napl/src/amend/refusal.rs"
+    lines:
+      - 15
+      - 20
+    note: "a refusal holds a code, the argument path it is about and a hint"
+  - promptLines:
+      - 661
+      - 662
+    file: "crates/napl/src/amend/refusal.rs"
+    lines:
+      - 22
+      - 29
+    note: "a refusal is built from a code, a location and a hint"
+  - promptLines:
+      - 661
+      - 661
+    file: "crates/napl/src/amend/refusal.rs"
+    lines:
+      - 31
+      - 34
+    note: "a refusal serializes as an object with code, where and hint"
+  - promptLines:
+      - 663
+      - 663
+    file: "crates/napl/src/amend/refusal.rs"
+    lines:
+      - 36
+      - 38
+    note: "a usage refusal is the refusal with code usage"
+  - promptLines:
+      - 506
+      - 507
+    file: "crates/napl/src/amend/engine.rs"
+    lines:
+      - 19
+      - 25
+    note: "amend takes the workspace, the module's prompt path, the prompt text as the base, the ops and the optional claims"
+  - promptLines:
+      - 522
+      - 523
+    file: "crates/napl/src/amend/engine.rs"
+    lines:
+      - 27
+      - 34
+    note: "the amendment carries the base hash, the result hash, the result text, the canonical ops and the normalized claims"
+  - promptLines:
+      - 508
+      - 510
+    file: "crates/napl/src/amend/engine.rs"
+    lines:
+      - 36
+      - 42
+    note: "amend parses the ops, outlines the base, resolves every op to a byte edit against that same base and applies the edits"
+  - promptLines:
+      - 522
+      - 523
+    file: "crates/napl/src/amend/engine.rs"
+    lines:
+      - 81
+      - 88
+    note: "the amendment is returned with the base hash, the result hash, the result text, the canonical ops and the claims"
+  - promptLines:
+      - 515
+      - 516
+    file: "crates/napl/src/amend/engine.rs"
+    lines:
+      - 146
+      - 150
+    note: "the sections and sentences that ops of the proposal remove are collected so that other ops naming them can be refused"
+  - promptLines:
+      - 515
+      - 516
+    file: "crates/napl/src/amend/engine.rs"
+    lines:
+      - 184
+      - 190
+    note: "the collected removals are returned for the checks on the other ops"
+  - promptLines:
+      - 515
+      - 516
+    file: "crates/napl/src/amend/engine.rs"
+    lines:
+      - 244
+      - 246
+    note: "an op that touches a removed section or sentence refuses with op-not-applicable at its own index"
+  - promptLines:
+      - 509
+      - 511
+    file: "crates/napl/src/amend/engine.rs"
+    lines:
+      - 247
+      - 255
+    note: "each op resolves to at most one byte edit against the base, and the removal edits are added after the others"
+  - promptLines:
+      - 509
+      - 510
+    file: "crates/napl/src/amend/engine.rs"
+    lines:
+      - 306
+      - 321
+    note: "an op resolves to an edit that records its start, end, inserted text and the index of the op"
+  - promptLines:
+      - 509
+      - 510
+    file: "crates/napl/src/amend/engine.rs"
+    lines:
+      - 353
+      - 365
+    note: "modify-sentence resolves to one replacement edit over the sentence's bytes, and remove-sentence is left to the removal edits"
+  - promptLines:
+      - 509
+      - 510
+    file: "crates/napl/src/amend/engine.rs"
+    lines:
+      - 424
+      - 442
+    note: "rename-section resolves to one replacement edit over the heading line"
+  - promptLines:
+      - 509
+      - 510
+    file: "crates/napl/src/amend/engine.rs"
+    lines:
+      - 443
+      - 449
+    note: "remove-section resolves to one cut edit over the section's bytes"
+  - promptLines:
+      - 536
+      - 539
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 4
+      - 8
+    note: "the outline imports the store's segmenter and sub-span record, the docs-fence splitter and the body normalizer"
+  - promptLines:
+      - 544
+      - 546
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 10
+      - 10
+    note: "the text before the first heading is the section _preamble"
+  - promptLines:
+      - 566
+      - 567
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 12
+      - 12
+    note: "a sentence id carries the first 16 hex digits of its content hash"
+  - promptLines:
+      - 541
+      - 543
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 29
+      - 40
+    note: "a section holds its anchor, title, level, byte ranges and parent, and runs to the next heading of equal or higher level"
+  - promptLines:
+      - 548
+      - 549
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 42
+      - 48
+    note: "a heading holds its start, level, title and optional explicit anchor"
+  - promptLines:
+      - 536
+      - 537
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 50
+      - 56
+    note: "the outline holds the sections, the sentences and the atoms of the segmented prompt"
+  - promptLines:
+      - 554
+      - 556
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 58
+      - 66
+    note: "sections are looked up by anchor"
+  - promptLines:
+      - 541
+      - 543
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 75
+      - 81
+    note: "the sentences within a section are all those that start inside its range, including its child sections"
+  - promptLines:
+      - 541
+      - 543
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 83
+      - 88
+    note: "a section contains another when the other starts inside its range"
+  - promptLines:
+      - 541
+      - 543
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 90
+      - 94
+    note: "the first heading at or after a byte position is found by start"
+  - promptLines:
+      - 565
+      - 567
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 96
+      - 98
+    note: "the sentences of one atom are its sub-spans"
+  - promptLines:
+      - 536
+      - 537
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 100
+      - 103
+    note: "an atom's byte range is read from the segmentation"
+  - promptLines:
+      - 565
+      - 567
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 105
+      - 107
+    note: "a sentence id is the parent atom index, a dot, the sub index, a colon and the first 16 hex digits of the content hash"
+  - promptLines:
+      - 551
+      - 553
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 109
+      - 119
+    note: "a slug is the title lowercased with each run of characters other than a-z, 0-9 and underscore turned into one hyphen and the ends trimmed"
+  - promptLines:
+      - 540
+      - 541
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 121
+      - 122
+    note: "a heading's level is the count of leading hash characters"
+  - promptLines:
+      - 548
+      - 549
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 123
+      - 131
+    note: "a heading ending in {#id} with a non-empty id has the explicit anchor id, and the title is the text before it"
+  - promptLines:
+      - 536
+      - 537
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 133
+      - 140
+    note: "the outline segments the prompt with segment and takes the atoms that start at or after the end of the frontmatter"
+  - promptLines:
+      - 544
+      - 545
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 141
+      - 147
+    note: "the atoms before the first heading that hold text form the _preamble section, level 0 and listed first"
+  - promptLines:
+      - 565
+      - 566
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 148
+      - 159
+    note: "every sentence sub-span of the segmentation is a sentence with its id"
+  - promptLines:
+      - 544
+      - 546
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 177
+      - 193
+    note: "the _preamble section is present when atoms with text precede the first heading, has level 0 and no heading"
+  - promptLines:
+      - 537
+      - 537
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 195
+      - 211
+    note: "the body starts after the closing fence of the frontmatter, or at the start when there is none"
+  - promptLines:
+      - 538
+      - 540
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 213
+      - 218
+    note: "the lines inside docs-family fences are found with split_docs"
+  - promptLines:
+      - 538
+      - 540
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 220
+      - 222
+    note: "a byte offset is turned into a body line number to compare it with the fences"
+  - promptLines:
+      - 537
+      - 540
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 224
+      - 246
+    note: "atoms that start at or after the frontmatter with a first byte # are headings, except those inside a docs-family fence"
+  - promptLines:
+      - 541
+      - 544
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 248
+      - 272
+    note: "a section is its heading plus every atom up to the next heading of equal or higher level, and the text it owns directly runs only to the next heading of any level"
+  - promptLines:
+      - 552
+      - 554
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 274
+      - 276
+    note: "a title with an empty slug gets the slug section-n from its 1-based heading position"
+  - promptLines:
+      - 552
+      - 554
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 278
+      - 295
+    note: "an empty slug is replaced by section-n and an explicit anchor stands as the heading's own base"
+  - promptLines:
+      - 554
+      - 560
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 296
+      - 320
+    note: "the anchor is the slug unless another heading shares it or an explicit anchor equals it, then it is the heading path, and when that path equals an explicit anchor it is section-n"
+  - promptLines:
+      - 556
+      - 558
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 322
+      - 331
+    note: "the heading path is the anchors or slugs of the enclosing headings and the heading's own slug joined by a dot"
+  - promptLines:
+      - 576
+      - 576
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 9
+      - 10
+    note: "the ops are the six I-06 kinds"
+  - promptLines:
+      - 579
+      - 579
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 11
+      - 15
+    note: "add-sentence carries a section, an optional after and a text"
+  - promptLines:
+      - 584
+      - 584
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 16
+      - 19
+    note: "modify-sentence carries a sentence and a text"
+  - promptLines:
+      - 586
+      - 586
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 20
+      - 22
+    note: "remove-sentence carries a sentence"
+  - promptLines:
+      - 592
+      - 592
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 23
+      - 29
+    note: "add-section carries an optional after, a title, an optional anchor, a level and sentences"
+  - promptLines:
+      - 603
+      - 603
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 30
+      - 33
+    note: "rename-section carries a section and a title"
+  - promptLines:
+      - 607
+      - 607
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 34
+      - 37
+    note: "remove-section carries a section"
+  - promptLines:
+      - 576
+      - 577
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 47
+      - 66
+    note: "an op field is a string, and a missing or non-string field is refused with usage"
+  - promptLines:
+      - 595
+      - 596
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 68
+      - 76
+    note: "the level runs from 1 through 6, else usage"
+  - promptLines:
+      - 592
+      - 594
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 78
+      - 90
+    note: "the sentences of an add-section are an array of strings"
+  - promptLines:
+      - 576
+      - 577
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 92
+      - 101
+    note: "an op object with a key outside its own keys is refused with usage"
+  - promptLines:
+      - 576
+      - 577
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 103
+      - 111
+    note: "ops is an array, and an empty op list is refused with usage"
+  - promptLines:
+      - 576
+      - 577
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 113
+      - 120
+    note: "each op is an object with an op field"
+  - promptLines:
+      - 579
+      - 579
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 121
+      - 128
+    note: "add-sentence takes only op, section, after and text"
+  - promptLines:
+      - 584
+      - 584
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 129
+      - 135
+    note: "modify-sentence takes only op, sentence and text"
+  - promptLines:
+      - 586
+      - 586
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 136
+      - 141
+    note: "remove-sentence takes only op and sentence"
+  - promptLines:
+      - 592
+      - 592
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 142
+      - 151
+    note: "add-section takes only op, after, title, anchor, level and sentences"
+  - promptLines:
+      - 603
+      - 603
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 152
+      - 158
+    note: "rename-section takes only op, section and title"
+  - promptLines:
+      - 607
+      - 607
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 159
+      - 164
+    note: "remove-section takes only op and section"
+  - promptLines:
+      - 576
+      - 577
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 165
+      - 172
+    note: "an op name outside the six kinds is refused with usage naming them"
+  - promptLines:
+      - 633
+      - 634
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 174
+      - 192
+    note: "a sentence id that is not atom.sub:16-to-64-hex-digits is refused with usage"
+  - promptLines:
+      - 634
+      - 636
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 194
+      - 214
+    note: "an id whose position or hash does not match the base is sentence-not-found, and the hint names the current id when some sentence has that hash"
+  - promptLines:
+      - 636
+      - 637
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 216
+      - 234
+    note: "an anchor that names no section, or more than one, is reference-unresolvable"
+  - promptLines:
+      - 631
+      - 633
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 236
+      - 252
+    note: "sentence text is trimmed and must be non-empty, one line, and must not start with # or a code fence, else op-not-applicable"
+  - promptLines:
+      - 632
+      - 633
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 254
+      - 262
+    note: "a section title must be one non-empty line"
+  - promptLines:
+      - 598
+      - 600
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 263
+      - 271
+    note: "a title containing {# is refused with op-not-applicable"
+  - promptLines:
+      - 605
+      - 606
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 273
+      - 283
+    note: "naming _preamble where a heading is needed is op-not-applicable"
+  - promptLines:
+      - 626
+      - 628
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 296
+      - 307
+    note: "a new paragraph or section is separated from the text before it by one blank line and from any heading after it by one blank line"
+  - promptLines:
+      - 627
+      - 629
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 309
+      - 317
+    note: "a removal that reaches the end of the file also drops the blank lines that would be left dangling"
+  - promptLines:
+      - 598
+      - 599
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 319
+      - 330
+    note: "a title with no letters or digits needs an explicit anchor, else op-not-applicable"
+  - promptLines:
+      - 596
+      - 598
+    file: "crates/napl/src/amend/ops.rs"
+    lines:
+      - 331
+      - 346
+    note: "the new anchor, explicit or slug, must not equal an existing anchor or _preamble, else anchor-collision"
+  - promptLines:
+      - 612
+      - 614
+    file: "crates/napl/src/amend/pins.rs"
+    lines:
+      - 1
+      - 3
+    note: "the pins module imports the edit helpers, the outline and the refusal type"
+  - promptLines:
+      - 613
+      - 614
+    file: "crates/napl/src/amend/pins.rs"
+    lines:
+      - 5
+      - 8
+    note: "a kept section is tracked by the byte where its heading starts"
+  - promptLines:
+      - 613
+      - 614
+    file: "crates/napl/src/amend/pins.rs"
+    lines:
+      - 10
+      - 19
+    note: "every section the ops do not remove is tracked, with its heading start moved by the edits"
+  - promptLines:
+      - 619
+      - 620
+    file: "crates/napl/src/amend/pins.rs"
+    lines:
+      - 21
+      - 29
+    note: "the anchor check repeats on the pinned text until no kept anchor moves"
+  - promptLines:
+      - 618
+      - 619
+    file: "crates/napl/src/amend/pins.rs"
+    lines:
+      - 30
+      - 33
+    note: "a section whose anchor would change gets its old anchor written as {#old} on its heading"
+  - promptLines:
+      - 613
+      - 614
+    file: "crates/napl/src/amend/pins.rs"
+    lines:
+      - 34
+      - 44
+    note: "the tracked heading starts are moved by the pins before the next check"
+  - promptLines:
+      - 622
+      - 623
+    file: "crates/napl/src/amend/pins.rs"
+    lines:
+      - 45
+      - 50
+    note: "anchors that keep moving while pinned are an anchor-collision"
+  - promptLines:
+      - 613
+      - 614
+    file: "crates/napl/src/amend/pins.rs"
+    lines:
+      - 52
+      - 63
+    note: "each kept section is looked up in the result by the level-positive heading that starts where it now starts"
+  - promptLines:
+      - 623
+      - 624
+    file: "crates/napl/src/amend/pins.rs"
+    lines:
+      - 64
+      - 73
+    note: "when the ops would turn the heading of a kept section into body text the amendment is op-not-applicable"
+  - promptLines:
+      - 614
+      - 615
+    file: "crates/napl/src/amend/pins.rs"
+    lines:
+      - 74
+      - 74
+    note: "the anchor of a kept section in the result is compared with its anchor in the base"
+  - promptLines:
+      - 621
+      - 623
+    file: "crates/napl/src/amend/pins.rs"
+    lines:
+      - 75
+      - 84
+    note: "when a moved section's heading already sets an anchor the amendment is anchor-collision"
+  - promptLines:
+      - 615
+      - 619
+    file: "crates/napl/src/amend/pins.rs"
+    lines:
+      - 85
+      - 89
+    note: "a section whose anchor would change is collected to have its old anchor pinned"
+  - promptLines:
+      - 618
+      - 619
+    file: "crates/napl/src/amend/pins.rs"
+    lines:
+      - 91
+      - 99
+    note: "the pin is an insertion of {#old} at the end of the heading line"
+  - promptLines:
+      - 613
+      - 614
+    file: "crates/napl/src/amend/pins.rs"
+    lines:
+      - 101
+      - 113
+    note: "a heading's start in the result is its start in the base moved by the edits, and an edit cutting into the heading removes it"
+  - promptLines:
+      - 641
+      - 642
+    file: "crates/napl/src/amend/claims.rs"
+    lines:
+      - 2
+      - 8
+    note: "the claims module imports the JSON types, the outline, the sentence resolver and the refusal helpers"
+  - promptLines:
+      - 641
+      - 642
+    file: "crates/napl/src/amend/claims.rs"
+    lines:
+      - 24
+      - 24
+    note: "a claim has only the keys sentence, path, lines and direction"
+  - promptLines:
+      - 644
+      - 645
+    file: "crates/napl/src/amend/claims.rs"
+    lines:
+      - 146
+      - 152
+    note: "a sentence may instead be an object carrying promptLines, and anything else is usage"
+  - promptLines:
+      - 530
+      - 532
+    file: "crates/napl/src/amend/mod.rs"
+    lines:
+      - 14
+      - 16
+    note: "the public names of the rebase, rebase_with and Readings among them"
+  - promptLines:
+      - 562
+      - 563
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 161
+      - 175
+    note: "section_anchors answers the anchors of heading sections alone"
+napl-store receipt v1 3615
+{"baseStateKey":"8cc00a88afd94a9d6452f7803385d988c65c58fd154977673b7827ba6c638ac7","baseStoreSnapshot":"81fff8949d1c7ffbb2b20dfa5b69de578dec1b032d3a88b22c3c81fbae8e4485","baseWorkspaceHash":"8db54995a7e655b9a07903975ccabe7c25ed6a638af4e2c7881a68b50b82cf90","candidateTreeHash":"4e59eda000ff6432caa5be776573d14cc6fd9d2abed0a8f656ed08b58441ac92","contractVersion":5,"inputKey":"6d223f49bdbdf69599d36ebcaf539ef14d40a17c08b9064fadbf079238be84af","module":"mcp","outputManifest":[{"hash":"5565f1c849c269a56d39bab606ff0c23a7a325bf0b406d215c32ca5ad3603e10","path":"crates/napl/src/amend/claims.rs"},{"hash":"9514aefa610a69ab8fd31328044df0bd690252affce02a14d1e6e36e0fc82862","path":"crates/napl/src/amend/engine.rs"},{"hash":"78ddacea904105bb4bf92b655ee2639ba3d78fbd8b35dff3df623ec894589ce5","path":"crates/napl/src/amend/mod.rs"},{"hash":"a7fdab8b550b12180fd00a6312b5ee788ec9955b1259fda728e716d4d176f52b","path":"crates/napl/src/amend/ops.rs"},{"hash":"a783396270c2dbbc88e4ccb500a60ec1b8e8c61cf94f00918ed592763560a63c","path":"crates/napl/src/amend/outline.rs"},{"hash":"5f23cf7e500ee8cb66bee2176df7fa10a9e0c39c303aa594e953176e2026183b","path":"crates/napl/src/amend/pins.rs"},{"hash":"9c98c6a439e31277be8e498080fd64545705c34a75c3f1389aae939068625d37","path":"crates/napl/src/amend/refusal.rs"},{"hash":"b78199b30753b9ead813c4f155d65d83a8044319d6a80730a27fecfc984bd9c5","path":"crates/napl/src/amend/worktree.rs"},{"hash":"3d3f3dd6877c44aff5dacc8b5a168d93c2c720969cc7089cdf81932ac3239e04","path":"crates/napl/src/mcp/approval.rs"},{"hash":"e6313eaac77beffe17bfab4dcaccb6630e5c3c0004e437221dd6dac98ec665c2","path":"crates/napl/src/mcp/bundle.rs"},{"hash":"fdb34a9fbe3c1482bce6dec5442f2005838e1103b532f57a3c7a8c05e39009ca","path":"crates/napl/src/mcp/check.rs"},{"hash":"53e7d0021faabed744bf147539f513740160e98c77eb19921e46dd7144447d77","path":"crates/napl/src/mcp/common.rs"},{"hash":"990e5844b5a1a75ba09c4308e208061dca3f9e68723de83cfbdbb7dfc0e5dfb4","path":"crates/napl/src/mcp/context.rs"},{"hash":"882d1ce12232f080025b57b4b8ed1ef46aa9d772a055da12089dd5c90e5d4624","path":"crates/napl/src/mcp/drafts.rs"},{"hash":"50909be132435da3a77cb6c90e3ec7745a55557f7c5cdbe213ff6f2d18bf8cf5","path":"crates/napl/src/mcp/existing.rs"},{"hash":"f7904e1bc584908e68bbc81bdbf175094a2167b6ad02ecc46fd90bda0f0168b5","path":"crates/napl/src/mcp/mod.rs"},{"hash":"27275d6ea2582894c8ddb1702db65c42982ca251a8429da25c5930045bd04c50","path":"crates/napl/src/mcp/note.rs"},{"hash":"fd38c00d95885fd79f83000fc8d17ed64c46d69e1b63607a05be604b424eaae8","path":"crates/napl/src/mcp/prompts.rs"},{"hash":"58c65500b88a229852a127a4d23b328275b353e7f2bc14aca8b1524506be54e7","path":"crates/napl/src/mcp/propose.rs"},{"hash":"8755debda9aecdf65dbeadd6697a1a7154535f753b427010b52179999daddb61","path":"crates/napl/src/mcp/protocol.rs"},{"hash":"87b6ffddcb1cc575ef1dc5ce262e718225d76b60ba0f490e2c8ee76105bfaa99","path":"crates/napl/src/mcp/resources.rs"},{"hash":"5f9c46ca696cb68e8154651956a78bf928f1b2acd3a2734356a38ada309a4d25","path":"crates/napl/src/mcp/silence.rs"},{"hash":"5285eacaead17fd379c577f4ff74f8f3ac43e1e872fdd3a847677b2c1f0a9c9a","path":"crates/napl/src/mcp/state.rs"},{"hash":"4baa9ab0b040a6a0245ed51683fcfd919d5063bd28e603c6809d8f4eecc62202","path":"crates/napl/src/mcp/tools.rs"},{"hash":"39761864568ce1ecbe13544397e7b8f950df9cf3b8679204f70d084ecbd224bf","path":"crates/napl/src/mcp/unclaimed.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"1b598075a2379d2b7c88afc6b45ef3b657f8d323306a3cc4c93c0db2d1636075","target":"rust"}
+napl-store receipt v1 3486
+{"baseStateKey":"8cc00a88afd94a9d6452f7803385d988c65c58fd154977673b7827ba6c638ac7","baseStoreSnapshot":"81fff8949d1c7ffbb2b20dfa5b69de578dec1b032d3a88b22c3c81fbae8e4485","baseWorkspaceHash":"8db54995a7e655b9a07903975ccabe7c25ed6a638af4e2c7881a68b50b82cf90","candidateTreeHash":"4e59eda000ff6432caa5be776573d14cc6fd9d2abed0a8f656ed08b58441ac92","contractVersion":5,"inputKey":"6d223f49bdbdf69599d36ebcaf539ef14d40a17c08b9064fadbf079238be84af","module":"mcp","outputManifest":[{"hash":"5565f1c849c269a56d39bab606ff0c23a7a325bf0b406d215c32ca5ad3603e10","path":"crates/napl/src/amend/claims.rs"},{"hash":"9514aefa610a69ab8fd31328044df0bd690252affce02a14d1e6e36e0fc82862","path":"crates/napl/src/amend/engine.rs"},{"hash":"78ddacea904105bb4bf92b655ee2639ba3d78fbd8b35dff3df623ec894589ce5","path":"crates/napl/src/amend/mod.rs"},{"hash":"a7fdab8b550b12180fd00a6312b5ee788ec9955b1259fda728e716d4d176f52b","path":"crates/napl/src/amend/ops.rs"},{"hash":"a783396270c2dbbc88e4ccb500a60ec1b8e8c61cf94f00918ed592763560a63c","path":"crates/napl/src/amend/outline.rs"},{"hash":"5f23cf7e500ee8cb66bee2176df7fa10a9e0c39c303aa594e953176e2026183b","path":"crates/napl/src/amend/pins.rs"},{"hash":"9c98c6a439e31277be8e498080fd64545705c34a75c3f1389aae939068625d37","path":"crates/napl/src/amend/refusal.rs"},{"hash":"b78199b30753b9ead813c4f155d65d83a8044319d6a80730a27fecfc984bd9c5","path":"crates/napl/src/amend/worktree.rs"},{"hash":"3d3f3dd6877c44aff5dacc8b5a168d93c2c720969cc7089cdf81932ac3239e04","path":"crates/napl/src/mcp/approval.rs"},{"hash":"e6313eaac77beffe17bfab4dcaccb6630e5c3c0004e437221dd6dac98ec665c2","path":"crates/napl/src/mcp/bundle.rs"},{"hash":"fdb34a9fbe3c1482bce6dec5442f2005838e1103b532f57a3c7a8c05e39009ca","path":"crates/napl/src/mcp/check.rs"},{"hash":"53e7d0021faabed744bf147539f513740160e98c77eb19921e46dd7144447d77","path":"crates/napl/src/mcp/common.rs"},{"hash":"990e5844b5a1a75ba09c4308e208061dca3f9e68723de83cfbdbb7dfc0e5dfb4","path":"crates/napl/src/mcp/context.rs"},{"hash":"882d1ce12232f080025b57b4b8ed1ef46aa9d772a055da12089dd5c90e5d4624","path":"crates/napl/src/mcp/drafts.rs"},{"hash":"50909be132435da3a77cb6c90e3ec7745a55557f7c5cdbe213ff6f2d18bf8cf5","path":"crates/napl/src/mcp/existing.rs"},{"hash":"f7904e1bc584908e68bbc81bdbf175094a2167b6ad02ecc46fd90bda0f0168b5","path":"crates/napl/src/mcp/mod.rs"},{"hash":"27275d6ea2582894c8ddb1702db65c42982ca251a8429da25c5930045bd04c50","path":"crates/napl/src/mcp/note.rs"},{"hash":"fd38c00d95885fd79f83000fc8d17ed64c46d69e1b63607a05be604b424eaae8","path":"crates/napl/src/mcp/prompts.rs"},{"hash":"58c65500b88a229852a127a4d23b328275b353e7f2bc14aca8b1524506be54e7","path":"crates/napl/src/mcp/propose.rs"},{"hash":"8755debda9aecdf65dbeadd6697a1a7154535f753b427010b52179999daddb61","path":"crates/napl/src/mcp/protocol.rs"},{"hash":"87b6ffddcb1cc575ef1dc5ce262e718225d76b60ba0f490e2c8ee76105bfaa99","path":"crates/napl/src/mcp/resources.rs"},{"hash":"5f9c46ca696cb68e8154651956a78bf928f1b2acd3a2734356a38ada309a4d25","path":"crates/napl/src/mcp/silence.rs"},{"hash":"5285eacaead17fd379c577f4ff74f8f3ac43e1e872fdd3a847677b2c1f0a9c9a","path":"crates/napl/src/mcp/state.rs"},{"hash":"4baa9ab0b040a6a0245ed51683fcfd919d5063bd28e603c6809d8f4eecc62202","path":"crates/napl/src/mcp/tools.rs"},{"hash":"39761864568ce1ecbe13544397e7b8f950df9cf3b8679204f70d084ecbd224bf","path":"crates/napl/src/mcp/unclaimed.rs"}],"receiptVersion":1,"sliceHash":"1b598075a2379d2b7c88afc6b45ef3b657f8d323306a3cc4c93c0db2d1636075","target":"rust"}
+napl-store event v1 158
+{"content":"831e48712a9bfb42b0c05c135f4b708c5dc39560b141c49b567fcca8329b7a11","parents":["889f16b8736a10c52b9e6cac3d218631fcd8ed313efc64fb49d364bb7c39064f"]}
+napl-store receipt v1 3486
+{"baseStateKey":"8cc00a88afd94a9d6452f7803385d988c65c58fd154977673b7827ba6c638ac7","baseStoreSnapshot":"b0b48787b749d9d90f1a4af61b12a98645707ca37d1f08c03dcbdf00caef774b","baseWorkspaceHash":"8db54995a7e655b9a07903975ccabe7c25ed6a638af4e2c7881a68b50b82cf90","candidateTreeHash":"4e59eda000ff6432caa5be776573d14cc6fd9d2abed0a8f656ed08b58441ac92","contractVersion":5,"inputKey":"c85262de50c902a3755d3e29014314c68adb22eeb127a1c9ea088f2ab5c2dda5","module":"mcp","outputManifest":[{"hash":"5565f1c849c269a56d39bab606ff0c23a7a325bf0b406d215c32ca5ad3603e10","path":"crates/napl/src/amend/claims.rs"},{"hash":"9514aefa610a69ab8fd31328044df0bd690252affce02a14d1e6e36e0fc82862","path":"crates/napl/src/amend/engine.rs"},{"hash":"78ddacea904105bb4bf92b655ee2639ba3d78fbd8b35dff3df623ec894589ce5","path":"crates/napl/src/amend/mod.rs"},{"hash":"a7fdab8b550b12180fd00a6312b5ee788ec9955b1259fda728e716d4d176f52b","path":"crates/napl/src/amend/ops.rs"},{"hash":"a783396270c2dbbc88e4ccb500a60ec1b8e8c61cf94f00918ed592763560a63c","path":"crates/napl/src/amend/outline.rs"},{"hash":"5f23cf7e500ee8cb66bee2176df7fa10a9e0c39c303aa594e953176e2026183b","path":"crates/napl/src/amend/pins.rs"},{"hash":"9c98c6a439e31277be8e498080fd64545705c34a75c3f1389aae939068625d37","path":"crates/napl/src/amend/refusal.rs"},{"hash":"b78199b30753b9ead813c4f155d65d83a8044319d6a80730a27fecfc984bd9c5","path":"crates/napl/src/amend/worktree.rs"},{"hash":"3d3f3dd6877c44aff5dacc8b5a168d93c2c720969cc7089cdf81932ac3239e04","path":"crates/napl/src/mcp/approval.rs"},{"hash":"e6313eaac77beffe17bfab4dcaccb6630e5c3c0004e437221dd6dac98ec665c2","path":"crates/napl/src/mcp/bundle.rs"},{"hash":"fdb34a9fbe3c1482bce6dec5442f2005838e1103b532f57a3c7a8c05e39009ca","path":"crates/napl/src/mcp/check.rs"},{"hash":"53e7d0021faabed744bf147539f513740160e98c77eb19921e46dd7144447d77","path":"crates/napl/src/mcp/common.rs"},{"hash":"990e5844b5a1a75ba09c4308e208061dca3f9e68723de83cfbdbb7dfc0e5dfb4","path":"crates/napl/src/mcp/context.rs"},{"hash":"882d1ce12232f080025b57b4b8ed1ef46aa9d772a055da12089dd5c90e5d4624","path":"crates/napl/src/mcp/drafts.rs"},{"hash":"50909be132435da3a77cb6c90e3ec7745a55557f7c5cdbe213ff6f2d18bf8cf5","path":"crates/napl/src/mcp/existing.rs"},{"hash":"f7904e1bc584908e68bbc81bdbf175094a2167b6ad02ecc46fd90bda0f0168b5","path":"crates/napl/src/mcp/mod.rs"},{"hash":"27275d6ea2582894c8ddb1702db65c42982ca251a8429da25c5930045bd04c50","path":"crates/napl/src/mcp/note.rs"},{"hash":"fd38c00d95885fd79f83000fc8d17ed64c46d69e1b63607a05be604b424eaae8","path":"crates/napl/src/mcp/prompts.rs"},{"hash":"58c65500b88a229852a127a4d23b328275b353e7f2bc14aca8b1524506be54e7","path":"crates/napl/src/mcp/propose.rs"},{"hash":"8755debda9aecdf65dbeadd6697a1a7154535f753b427010b52179999daddb61","path":"crates/napl/src/mcp/protocol.rs"},{"hash":"87b6ffddcb1cc575ef1dc5ce262e718225d76b60ba0f490e2c8ee76105bfaa99","path":"crates/napl/src/mcp/resources.rs"},{"hash":"5f9c46ca696cb68e8154651956a78bf928f1b2acd3a2734356a38ada309a4d25","path":"crates/napl/src/mcp/silence.rs"},{"hash":"5285eacaead17fd379c577f4ff74f8f3ac43e1e872fdd3a847677b2c1f0a9c9a","path":"crates/napl/src/mcp/state.rs"},{"hash":"4baa9ab0b040a6a0245ed51683fcfd919d5063bd28e603c6809d8f4eecc62202","path":"crates/napl/src/mcp/tools.rs"},{"hash":"39761864568ce1ecbe13544397e7b8f950df9cf3b8679204f70d084ecbd224bf","path":"crates/napl/src/mcp/unclaimed.rs"}],"receiptVersion":1,"sliceHash":"9b8803d85f9f5d18c131682698b760d3a8a3352eb024f0eb36a7616dbec7b603","target":"rust"}
