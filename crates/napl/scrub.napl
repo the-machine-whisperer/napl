@@ -13,9 +13,12 @@ answer names the rules that fired, never the text they removed.
 
 A project can list its own words to remove in `.napl/redact.json`.
 
-Where napl shows you one of your prompts again, in a status, a summary for
-your agent or a review, the same rules hide what they match first. When
-`redact.json` does not read, napl shows no prompt text there and says so.
+Where napl shows you one of your prompts again, or the reason an agent gave
+for setting one aside, in a status, a summary for your agent or a review, the
+same rules hide what they match first. Of a very long prompt only the start
+is read for such a preview, and a secret that runs past what was read is
+hidden from where it starts. When `redact.json` does not read, napl shows no
+prompt text there and says so.
 
 The sentences of your prompts are never rewritten. napl warns instead when a
 prompt holds a secret, a private key or one of your words, naming the line and
@@ -52,11 +55,17 @@ would change the requirement.
 The event store keeps a prompt as it arrived, and `hmac` and matching work
 on that text. Text of a captured prompt that is printed or handed out
 anywhere else passes `preview(workspace, text)` first and is clipped
-afterwards, so a cut never hides a match. `preview` removes what `scrub`
-removes. It reads the workspace's config at most once in a process, and only
-when there is a prompt to show. A config that does not read answers nothing,
-and the caller shows the one sentence `prompt text withheld:
-.napl/redact.json does not read` in place of the prompt and carries on.
+afterwards, so a cut never hides a match. So does the reason of a
+disposition, which is agent text and may repeat a prompt; what is stored does
+not change. `preview` answers the `Head` that `redact_head` of napl_redact
+gives: of a long text it reads the preview window only, and what it answers
+is a start of what `scrub` would make of the whole text.
+`preview_whole(workspace, text)` removes the same from all of a text, for the
+one view that shows a prompt in full. Both read the workspace's config at
+most once in a process, and only when there is something to show. A config
+that does not read answers nothing, and the caller shows the one sentence
+`prompt text withheld: .napl/redact.json does not read` in place of the text
+and carries on.
 
 ## Spec text
 

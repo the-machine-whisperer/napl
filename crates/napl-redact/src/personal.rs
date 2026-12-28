@@ -1,6 +1,7 @@
 use crate::check::{iban_valid, luhn_valid, IBAN_LENGTHS};
-use crate::engine::{spec, Edge, Spec};
+use crate::engine::{needing, spec, Edge, Needs, Spec};
 use crate::hit::{Hit, Tier};
+use crate::seen;
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -72,6 +73,7 @@ fn real_looking_name(text: &str, start: usize, end: usize) -> bool {
 
 pub const SPECS: &[Spec] = &[
     Spec {
+        needs: Needs::Check(seen::address),
         accept: not_a_code_host_login,
         ..spec(
             "email",
@@ -82,6 +84,7 @@ pub const SPECS: &[Spec] = &[
         )
     },
     Spec {
+        needs: Needs::Check(seen::plus_digits),
         accept: phone_digit_count_fits,
         ..spec(
             "phone-international",
@@ -91,14 +94,18 @@ pub const SPECS: &[Spec] = &[
             Edge::Word,
         )
     },
-    spec(
-        "phone-us",
-        Tier::Pii,
-        r"\(?[0-9]{3}\)[ .-]?[0-9]{3}[ .-][0-9]{4}|[0-9]{3}-[0-9]{3}-[0-9]{4}",
-        Edge::Url,
-        Edge::Url,
+    needing(
+        Needs::Check(seen::grouped_phone),
+        spec(
+            "phone-us",
+            Tier::Pii,
+            r"\(?[0-9]{3}\)[ .-]?[0-9]{3}[ .-][0-9]{4}|[0-9]{3}-[0-9]{3}-[0-9]{4}",
+            Edge::Url,
+            Edge::Url,
+        ),
     ),
     Spec {
+        needs: Needs::Check(seen::card_digits),
         accept: card_number_holds,
         ..spec(
             "payment-card",
@@ -108,15 +115,19 @@ pub const SPECS: &[Spec] = &[
             Edge::Url,
         )
     },
-    spec(
-        "home-path",
-        Tier::Pii,
-        r"(?:/home|/Users)/[A-Za-z0-9._-]+|[A-Za-z]:\\Users\\[A-Za-z0-9._-]+",
-        Edge::Url,
-        Edge::Open,
+    needing(
+        Needs::AnyOf(&["/home/", "/Users/", ":\\Users\\"]),
+        spec(
+            "home-path",
+            Tier::Pii,
+            r"(?:/home|/Users)/[A-Za-z0-9._-]+|[A-Za-z]:\\Users\\[A-Za-z0-9._-]+",
+            Edge::Url,
+            Edge::Open,
+        ),
     ),
     Spec {
         groups: &[1, 2, 3],
+        needs: Needs::Check(seen::username_assignment),
         accept: real_looking_name,
         ..spec(
             "username-field",

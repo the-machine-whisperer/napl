@@ -142,15 +142,15 @@ entries:
     note: "napl prompt reads typed refs and materializes prose and code from committed blobs at the refs snapshot, with law closure"
   - promptLines:
       - 565
-      - 731
+      - 736
     file: "crates/napl/src/check.rs"
     lines:
       - 1
-      - 335
+      - 373
     note: "napl check dry validation of an on-disk prompt through the same reader add uses, teaching while it refuses: the missing-fence finding embeds a complete minimal valid prompt that itself passes check, and a file whose name lacks the .napl extension is told discovery will never find it whatever else is valid about its content"
   - promptLines:
       - 565
-      - 731
+      - 736
     file: "crates/napl/src/document.rs"
     lines:
       - 664
@@ -158,7 +158,7 @@ entries:
     note: "the working-tree document enumerates sections from the on-disk prompt body so a heading and its cases are served the moment they are typed, marked workingTree and carrying no invented head"
   - promptLines:
       - 565
-      - 731
+      - 736
     file: "crates/napl/src/promptbuild.rs"
     lines:
       - 247
@@ -166,7 +166,7 @@ entries:
     note: "a working-tree ref resolves against the on-disk prompt body rather than a committed blob"
   - promptLines:
       - 565
-      - 731
+      - 736
     file: "crates/napl/src/promptbuild.rs"
     lines:
       - 431
@@ -174,7 +174,7 @@ entries:
     note: "ref parsing separates a committed head from a working-tree ref and refuses a ref carrying both, naming the input line"
   - promptLines:
       - 565
-      - 731
+      - 736
     file: "crates/napl/src/query.rs"
     lines:
       - 31
@@ -201,16 +201,16 @@ entries:
       - 641
     file: "crates/napl/src/check.rs"
     lines:
-      - 77
-      - 79
+      - 104
+      - 106
     note: "lines is answered only under --lines and only for a prompt that parses"
   - promptLines:
       - 639
       - 641
     file: "crates/napl/src/check.rs"
     lines:
-      - 86
-      - 93
+      - 113
+      - 131
     note: "each semantic body line with its promptLines number and its file line"
   - promptLines:
       - 639
@@ -228,3 +228,19 @@ entries:
       - 86
       - 100
     note: "committed docs are read from the prompt the state of the module names, whatever the kind of the module"
+  - promptLines:
+      - 641
+      - 646
+    file: "crates/napl/src/check.rs"
+    lines:
+      - 76
+      - 90
+    note: "check veils the reason of a finding that would quote a match, decides valid and the exit code, and only then adds a secret-in-spec warning for each match allowInSpec does not allow"
+  - promptLines:
+      - 644
+      - 646
+    file: "crates/napl/src/check.rs"
+    lines:
+      - 121
+      - 127
+    note: "--lines shows a line a match touches, allowed or not, as its marker"

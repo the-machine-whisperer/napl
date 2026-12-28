@@ -24,43 +24,43 @@ entries:
     file: "crates/napl/src/interop/agents_block.rs"
     lines:
       - 38
-      - 139
+      - 176
     note: "export agents-block reports, writes and renders the delimited state block"
   - promptLines:
-      - 42
-      - 51
+      - 46
+      - 55
     file: "crates/napl/src/interop/agents_block.rs"
     lines:
-      - 141
-      - 260
+      - 178
+      - 297
     note: "the block stays within two kilobytes, states that it is data and lists one line per module with its section titles"
   - promptLines:
-      - 55
-      - 63
+      - 59
+      - 67
     file: "crates/napl/src/interop/git_ai.rs"
     lines:
       - 12
       - 149
     note: "import git-ai reads one authorship log and turns its line ranges into references"
   - promptLines:
-      - 67
-      - 73
+      - 71
+      - 77
     file: "crates/napl/src/interop/agent_trace.rs"
     lines:
       - 19
       - 118
     note: "import agent-trace reads one record, an array or a stream, requires its members and records references"
   - promptLines:
-      - 75
-      - 87
+      - 79
+      - 91
     file: "crates/napl/src/interop/agent_trace.rs"
     lines:
       - 120
       - 247
     note: "export agent-trace prints one record per landed transition since the one given"
   - promptLines:
-      - 91
-      - 96
+      - 95
+      - 100
     file: "crates/napl/src/interop/agents_md.rs"
     lines:
       - 11
@@ -90,3 +90,19 @@ entries:
       - 36
       - 36
     note: "import agents-md reads AGENTS.md through the same limited reader"
+  - promptLines:
+      - 42
+      - 43
+    file: "crates/napl/src/interop/agents_block.rs"
+    lines:
+      - 76
+      - 84
+    note: "appending the block puts one blank line between what the file holds and the block"
+  - promptLines:
+      - 43
+      - 44
+    file: "crates/napl/src/interop/agents_block.rs"
+    lines:
+      - 86
+      - 110
+    note: "the block is cut out by its markers together with the blank line put before it"

@@ -16,7 +16,7 @@ entries:
     file: "crates/napl-sync/src/app.rs"
     lines:
       - 22
-      - 596
+      - 633
     note: "the login, logout, whoami, link, push, pull, run, web, invite, token and service commands"
   - promptLines:
       - 7
@@ -52,115 +52,115 @@ entries:
     note: "the exit codes are stable and each failure has its outcome"
   - promptLines:
       - 29
-      - 45
+      - 49
     file: "crates/napl-sync/src/credentials.rs"
     lines:
       - 13
-      - 221
+      - 220
     note: "login tokens live behind the credential store trait, in the keychain or in a file only its owner reads"
   - promptLines:
-      - 47
-      - 49
+      - 51
+      - 53
     file: "crates/napl-sync/src/filter.rs"
     lines:
       - 7
       - 58
     note: "the filter names the rules that block text from leaving the machine"
   - promptLines:
-      - 51
-      - 53
+      - 55
+      - 57
     file: "crates/napl-sync/src/workspace.rs"
     lines:
       - 29
       - 86
     note: "the branch is read from the git head file, following a linked worktree"
   - promptLines:
-      - 55
-      - 55
+      - 59
+      - 59
     file: "crates/napl-sync/src/remote.rs"
     lines:
       - 12
       - 226
     note: "the hosted branch value is read and compared before anything is uploaded"
   - promptLines:
-      - 55
-      - 55
+      - 59
+      - 59
     file: "crates/napl-sync/src/closure.rs"
     lines:
       - 11
       - 275
     note: "the closure of a head is walked and the two heads are related"
   - promptLines:
-      - 57
-      - 57
+      - 61
+      - 61
     file: "crates/napl-sync/src/contract.rs"
     lines:
       - 7
       - 29
     note: "a head written at an older contract stops push, pull and run"
   - promptLines:
-      - 59
-      - 59
+      - 63
+      - 63
     file: "crates/napl-sync/src/objects.rs"
     lines:
       - 11
       - 251
     note: "a compiled snapshot names its objects, and each kind has its edges"
   - promptLines:
-      - 61
-      - 63
+      - 65
+      - 67
     file: "crates/napl-sync/src/landings.rs"
     lines:
       - 12
       - 89
     note: "a landing goes with its evidence, and an upload of a decision is the uploaders own approval"
   - promptLines:
-      - 51
-      - 63
+      - 55
+      - 67
     file: "crates/napl-sync/src/push.rs"
     lines:
       - 20
       - 655
     note: "push sends the objects the hosted branch lacks, after the filter, and moves the ref"
   - promptLines:
-      - 65
-      - 71
+      - 69
+      - 75
     file: "crates/napl-sync/src/records.rs"
     lines:
       - 17
       - 352
     note: "the record files of the store go with the branch and are unioned with the local ones"
   - promptLines:
-      - 73
-      - 75
+      - 77
+      - 79
     file: "crates/napl-sync/src/proposals.rs"
     lines:
       - 15
       - 203
     note: "approved proposals that have not landed go to proposals refs, and drafts never leave the machine"
   - promptLines:
-      - 83
-      - 83
+      - 87
+      - 87
     file: "crates/napl-sync/src/pull.rs"
     lines:
       - 18
       - 154
     note: "pull fetches the closure of the hosted branch into the store, checking every object and publishing children first"
   - promptLines:
-      - 85
-      - 85
+      - 89
+      - 89
     file: "crates/napl-sync/src/workspace.rs"
     lines:
       - 14
       - 239
     note: "push and pull record what they saw in the sync state file"
   - promptLines:
-      - 87
-      - 89
+      - 91
+      - 93
     file: "crates/napl-sync/src/runner.rs"
     lines:
       - 8
-      - 111
+      - 112
     note: "run pushes and pulls every interval, backing off on failure and stopping on a signal"
   - promptLines:
       - 17
@@ -199,32 +199,32 @@ entries:
       - 9
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 246
-      - 263
+      - 280
+      - 297
     note: "login probes the store before the address is printed and answers storedIn"
   - promptLines:
       - 9
       - 9
     file: "crates/napl-sync/src/credentials.rs"
     lines:
-      - 303
-      - 312
+      - 302
+      - 311
     note: "the probe tries the keychain only when it already holds the login"
   - promptLines:
       - 15
       - 15
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 390
-      - 406
+      - 424
+      - 440
     note: "invite asks the invitations route and answers the url with the outcome invited"
   - promptLines:
       - 16
       - 16
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 408
-      - 429
+      - 442
+      - 463
     note: "token mints a project token and prints it only in this answer"
   - promptLines:
       - 19
@@ -271,16 +271,16 @@ entries:
       - 35
     file: "crates/napl-sync/src/credentials.rs"
     lines:
-      - 256
-      - 272
+      - 255
+      - 271
     note: "a saved login leaves only the keychain name in the file"
   - promptLines:
       - 37
       - 37
     file: "crates/napl-sync/src/credentials.rs"
     lines:
-      - 256
-      - 272
+      - 255
+      - 271
     note: "a new login falls back to the file when the keychain does not take it, and a held one never does"
   - promptLines:
       - 39
@@ -295,16 +295,16 @@ entries:
       - 39
     file: "crates/napl-sync/src/credentials.rs"
     lines:
-      - 233
-      - 254
+      - 232
+      - 253
     note: "a keychain that no longer holds the login is unauthenticated with keychain"
   - promptLines:
       - 39
       - 39
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 270
-      - 305
+      - 304
+      - 339
     note: "logout removes the entry and answers keychainItem absent"
   - promptLines:
       - 41
@@ -316,15 +316,15 @@ entries:
     note: "refresh saves the held tokens before it spends the refresh token"
   - promptLines:
       - 45
-      - 45
+      - 49
     file: "crates/napl-sync/src/app.rs"
     lines:
       - 171
-      - 201
+      - 235
     note: "a project token is judged and used with no credential store"
   - promptLines:
       - 45
-      - 45
+      - 49
     file: "crates/napl-sync/src/auth.rs"
     lines:
       - 166
@@ -332,31 +332,31 @@ entries:
     note: "a project token never refreshes"
   - promptLines:
       - 45
-      - 45
+      - 49
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 553
-      - 558
+      - 590
+      - 595
     note: "commands that need a person are usage while the token variable is set"
   - promptLines:
-      - 79
-      - 79
+      - 83
+      - 83
     file: "crates/napl-sync/src/remote.rs"
     lines:
       - 123
       - 150
     note: "the report is read, checked against the hosted value and stripped of the three texts"
   - promptLines:
-      - 79
-      - 79
+      - 83
+      - 83
     file: "crates/napl-sync/src/push.rs"
     lines:
       - 651
       - 653
     note: "a push adds predictedConflicts when there is something to say"
   - promptLines:
-      - 79
-      - 79
+      - 83
+      - 83
     file: "crates/napl-sync/src/pull.rs"
     lines:
       - 124
@@ -378,3 +378,51 @@ entries:
       - 107
       - 112
     note: "the frozen answer is the one of 500 and above that does not end as unavailable"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 189
+      - 197
+    note: "both addresses are folded to one comparable form: host case and the port the scheme implies"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 199
+      - 213
+    note: "the token goes only to the server NAPL_SYNC_SERVER names, else usage with the token replaced in the message"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 215
+      - 220
+    note: "the link is read again and judged before a round of run"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 556
+      - 559
+    note: "run judges the link before every round"
+  - promptLines:
+      - 67
+      - 67
+    file: "crates/napl-sync/src/config.rs"
+    lines:
+      - 33
+      - 38
+    note: "the private data directory of the workspace"
+  - promptLines:
+      - 93
+      - 93
+    file: "crates/napl-sync/src/runner.rs"
+    lines:
+      - 38
+      - 47
+    note: "run listens for SIGTERM and SIGINT, either of which ends the loop"

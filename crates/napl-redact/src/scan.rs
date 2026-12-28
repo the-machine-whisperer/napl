@@ -1,8 +1,9 @@
-use crate::engine::{compile, find, Pattern};
+use crate::engine::{compile, find_in, Pattern};
 use crate::heuristics;
 use crate::hit::{settle, Hit};
 use crate::personal::{self, iban_hits};
 use crate::secrets;
+use crate::seen::Seen;
 use std::sync::OnceLock;
 
 pub const RULES_VERSION: u32 = 1;
@@ -20,10 +21,20 @@ fn patterns() -> &'static [Pattern] {
     })
 }
 
+pub(crate) fn matches_of(rule: &str, text: &str) -> Vec<Hit> {
+    let seen = Seen::new(text);
+    patterns()
+        .iter()
+        .filter(|pattern| pattern.rule() == rule)
+        .flat_map(|pattern| find_in(pattern, &seen))
+        .collect()
+}
+
 pub fn scan(text: &str) -> Vec<Hit> {
+    let seen = Seen::new(text);
     let mut hits: Vec<Hit> = patterns()
         .iter()
-        .flat_map(|pattern| find(pattern, text))
+        .flat_map(|pattern| find_in(pattern, &seen))
         .collect();
     hits.extend(iban_hits(text));
     settle(hits)

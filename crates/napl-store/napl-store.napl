@@ -21,6 +21,8 @@ crates and adopted as this prompt's committed output; the sections below
 are the ported prompts, merged. Section names preserve the legacy module
 boundaries, which survive as source modules inside the crate.
 
+The crate declares no cargo features, so all of it is in the default build.
+
 ## store_hash
 # Store object hashing: the typed envelope and the read verifier
 

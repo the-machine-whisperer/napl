@@ -1,0 +1,574 @@
+napl-store pack v1 17
+napl-store event v1 158
+{"content":"eba405f43cb96867ab14979ce62dac8e2a2b6f203a7d8d6c0f7b8c2550b15db5","parents":["12f14128b9217464d54af9c7f9d33b73f3cbd890d0039920039934542d83378b"]}
+napl-store blob v1 4023
+# scrub: the redaction door for store text
+
+This module owns `src/scrub.rs`. Every free text written into a store
+object passes `scrub(workspace, text)` before it is stored, and `scrub`
+answers the clean text and the names of the rules that hit, sorted and each
+once. The rules are those of `napl_redact`: use its `load_config` and
+`redact`, do not reimplement them.
+
+The config is the workspace's `.napl/redact.json` with the home directory
+and the user name added, so the person's own paths and name are removed too.
+Both come from the `HOME` the installers module reads; the user name is the
+last part of that path. A config that does not read is an error and nothing
+is stored, because a deny list that cannot be read cannot be honoured.
+
+These pass through it before anything is hashed or stored: the amendment
+rationale, the question and the answer summary of a decision note, the
+evidence and the judge's names of a drift verdict, and the text of `napl
+notes add`. A surface that writes a new free text passes it through here
+first. Spec text (the sentences of an op) is not rewritten: changing it
+would change the requirement.
+
+## Previews of captured prompts
+
+The event store keeps a prompt as it arrived, and `hmac` and matching work
+on that text. Text of a captured prompt that is printed or handed out
+anywhere else passes `preview(workspace, text)` first and is clipped
+afterwards, so a cut never hides a match. So does the reason of a
+disposition, which is agent text and may repeat a prompt; what is stored does
+not change. `preview` answers the `Head` that `redact_head` of napl_redact
+gives: of a long text it reads the preview window only, and what it answers
+is a start of what `scrub` would make of the whole text.
+`preview_whole(workspace, text)` removes the same from all of a text, for the
+one view that shows a prompt in full. Both read the workspace's config at
+most once in a process, and only when there is something to show. A config
+that does not read answers nothing, and the caller shows the one sentence
+`prompt text withheld: .napl/redact.json does not read` in place of the text
+and carries on.
+
+## Spec text
+
+Spec text is read, not rewritten. `spec_hits` scans a prompt, its line
+endings made `\n`, with the same config, without the home directory and user
+name, and keeps the matches of the classes `secret`, `private-key` and
+`deny`. A finding is `{code: "secret-in-spec", level, path, line, rule,
+detail}`; neither it nor any message holds the matched text or a part of it,
+and a reason that would quote eight characters of it in a row (all of it,
+when shorter) is withheld. A config that does not read leaves the built-in
+rules and adds the warning `redact-config-unreadable`.
+
+An entry of the config's `allow_in_spec`, `{path, rule, sha256}`, takes away
+the finding for exactly the text whose SHA-256 it holds, matched by that
+rule in that prompt file, the path being the one the finding names. It covers
+the classes `secret` and `private-key` only; a `deny` match is allowed by
+editing `deny`, and a denied word inside an allowed match is still a finding.
+`unallowed_hits` is `spec_hits` less these, and `allowance` is the entry that
+would allow a hit, none for a `deny` one. It works only in `napl check`,
+`napl add` and `napl precommit`: `scrub`, the sync filter and the server
+scan never read it. A reason that would quote an allowed match, and the
+marker `--lines` shows for its line, are as for any other match.
+
+`napl check` adds these findings, with `level: warn` and the `file` of its
+other findings, after it has decided `valid` and the exit code from the
+rest, and `--lines` shows a matched line as its marker. `napl add` adds them
+to what it prints. `napl precommit` refuses or warns as the review module
+says.
+
+`sources` is the reading of every prompt for `napl add`, `napl status` and
+`napl lint`: what `discover_sources` answers, except that a prompt's parse
+error that would quote a match is replaced by the file's path and the
+statement that the reason is withheld.
+napl-store blob v1 5323
+---
+module: scrub
+deps: [napl, napl_redact]
+targets: [rust]
+---
+:::docs
+# Keeping secrets out of the record
+
+Text your agent writes about a change, such as the reason for an amendment,
+is checked for secrets and personal data before napl keeps it. What the
+rules find is replaced by a marker such as `[redacted:secret]`, and the
+answer names the rules that fired, never the text they removed.
+
+A project can list its own words to remove in `.napl/redact.json`.
+
+Where napl shows you one of your prompts again, or the reason an agent gave
+for setting one aside, in a status, a summary for your agent or a review, the
+same rules hide what they match first. Of a very long prompt only the start
+is read for such a preview, and a secret that runs past what was read is
+hidden from where it starts. When `redact.json` does not read, napl shows no
+prompt text there and says so.
+
+The sentences of your prompts are never rewritten. napl warns instead when a
+prompt holds a secret, a private key or one of your words, naming the line and
+the rule, and a commit that adds such a line is refused.
+
+A match that is not a secret, such as a sample id, can be allowed for that
+exact text in that one prompt, in the `allowInSpec` list of
+`.napl/redact.json`. No message of napl quotes a match, allowed or not.
+:::
+
+# scrub: the redaction door for store text
+
+This module owns `src/scrub.rs`. Every free text written into a store
+object passes `scrub(workspace, text)` before it is stored, and `scrub`
+answers the clean text and the names of the rules that hit, sorted and each
+once. The rules are those of `napl_redact`: use its `load_config` and
+`redact`, do not reimplement them.
+
+The config is the workspace's `.napl/redact.json` with the home directory
+and the user name added, so the person's own paths and name are removed too.
+Both come from the `HOME` the installers module reads; the user name is the
+last part of that path. A config that does not read is an error and nothing
+is stored, because a deny list that cannot be read cannot be honoured.
+
+These pass through it before anything is hashed or stored: the amendment
+rationale, the question and the answer summary of a decision note, the
+evidence and the judge's names of a drift verdict, and the text of `napl
+notes add`. A surface that writes a new free text passes it through here
+first. Spec text (the sentences of an op) is not rewritten: changing it
+would change the requirement.
+
+## Previews of captured prompts
+
+The event store keeps a prompt as it arrived, and `hmac` and matching work
+on that text. Text of a captured prompt that is printed or handed out
+anywhere else passes `preview(workspace, text)` first and is clipped
+afterwards, so a cut never hides a match. So does the reason of a
+disposition, which is agent text and may repeat a prompt; what is stored does
+not change. `preview` answers the `Head` that `redact_head` of napl_redact
+gives: of a long text it reads the preview window only, and what it answers
+is a start of what `scrub` would make of the whole text.
+`preview_whole(workspace, text)` removes the same from all of a text, for the
+one view that shows a prompt in full. Both read the workspace's config at
+most once in a process, and only when there is something to show. A config
+that does not read answers nothing, and the caller shows the one sentence
+`prompt text withheld: .napl/redact.json does not read` in place of the text
+and carries on.
+
+## Spec text
+
+Spec text is read, not rewritten. `spec_hits` scans a prompt, its line
+endings made `\n`, with the same config, without the home directory and user
+name, and keeps the matches of the classes `secret`, `private-key` and
+`deny`. A finding is `{code: "secret-in-spec", level, path, line, rule,
+detail}`; neither it nor any message holds the matched text or a part of it,
+and a reason that would quote eight characters of it in a row (all of it,
+when shorter) is withheld. A config that does not read leaves the built-in
+rules and adds the warning `redact-config-unreadable`.
+
+An entry of the config's `allow_in_spec`, `{path, rule, sha256}`, takes away
+the finding for exactly the text whose SHA-256 it holds, matched by that
+rule in that prompt file, the path being the one the finding names. It covers
+the classes `secret` and `private-key` only; a `deny` match is allowed by
+editing `deny`, and a denied word inside an allowed match is still a finding.
+`unallowed_hits` is `spec_hits` less these, and `allowance` is the entry that
+would allow a hit, none for a `deny` one. It works only in `napl check`,
+`napl add` and `napl precommit`: `scrub`, the sync filter and the server
+scan never read it. A reason that would quote an allowed match, and the
+marker `--lines` shows for its line, are as for any other match.
+
+`napl check` adds these findings, with `level: warn` and the `file` of its
+other findings, after it has decided `valid` and the exit code from the
+rest, and `--lines` shows a matched line as its marker. `napl add` adds them
+to what it prints. `napl precommit` refuses or warns as the review module
+says.
+
+`sources` is the reading of every prompt for `napl add`, `napl status` and
+`napl lint`: what `discover_sources` answers, except that a prompt's parse
+error that would quote a match is replaced by the file's path and the
+statement that the reason is withheld.
+napl-store snapshot v1 3975
+{"contractVersion":5,"event":"101646b2218253ceda0130ab7a04727aa491cfefc16fb39171ae591cd74dff84","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["35ee58b9ae19a8b3a32d1db2094d3a2b76bca656eecb9006684ff6318a1ef6fd"],"states":[{"module":"adopt","state":"a4e2f22ab6a17df8670619572e04e163f3368f2b73f142d8269260b163e3bf44","target":"rust"},{"module":"agent","state":"d11d731bc696fbaca36fe181901358196e1771bc4b5161192dedabfe906d6c02","target":"rust"},{"module":"ci","state":"019d13d935469091a287e2f5247a68a45442aff8414171504a99c9802492196b","target":"rust"},{"module":"commands","state":"bfaef66b3e8c619540b07db5bfe3b902636de99bd92c22f51491a5645baba4fa","target":"rust"},{"module":"digest","state":"1e5d80e7349f7e8aa5ba28158b2253d49d491d80125f895d15f2d9194cb62142","target":"rust"},{"module":"doctor","state":"8cb7cdd5a9d30f11ba96757b3e928dac12c2f1a72b4597860cdd293ea2e2138b","target":"rust"},{"module":"drift","state":"2c274fa213b0eb473af9314d4ece3de1922dcd6e5cc816ca09fe6f5b3f5e33ff","target":"rust"},{"module":"hook","state":"2e08eb5be7482fd93afab275c3df12e7e34732b31057c2e03336d13c0cea9650","target":"rust"},{"module":"installers","state":"3d52b8eda888f28cce87d63cb5a72284ed34225e1c1f6f58e7d17756c5272546","target":"rust"},{"module":"interop","state":"efd102e78540564730677bc2fc38b9895ebc72a70799aa76920d0552a252499e","target":"rust"},{"module":"kinds","state":"7d3c730d3ec47259ec9b64e3786f09441c9bf6b6046a8f7c990de3cf0ac5ab35","target":"rust"},{"module":"mcp","state":"58a905a86e6ab338f628c54108f525654dfc75fa6344346b097f62824f4a8d69","target":"rust"},{"module":"merge","state":"3ede91bb12f09fc4afbcf8a91ccfdd5003331692cdc062900f4ea53672b5b3c1","target":"rust"},{"module":"migrate","state":"302112050044f7cd406349441a19c32564fe2ef16a9aa8519ce3657220e0d5de","target":"rust"},{"module":"napl","state":"6fc17b002fa05dd7858528a7c9c950e8b6dc3570c302535e9dd75946ebb6648b","target":"rust"},{"module":"napl_redact","state":"ac7992866e5e6b5f70a64a8647cfa4eaa18ab0b74b0cc876e6abd353b6106519","target":"rust"},{"module":"napl_store","state":"d784b4e89066859d6506ebc83ca08c35b014931d17eea905561327ea32fbc678","target":"rust"},{"module":"napl_sync","state":"a9296da8fa33ccb9c8255b2941d7d9951b6eeb10c2b8b1f82e8ed96ed4b28521","target":"rust"},{"module":"napl_sync_api","state":"43dd3aed424aea5f90ec0d63300ff11b412a78804309a0969152d88d6ecfdb9f","target":"rust"},{"module":"proposals","state":"31ebe99ebc8ce5bed0c32c84d67731ae6b7fb3d06c629e06f8ea6b599aa6ae71","target":"rust"},{"module":"query","state":"a44cc290d0161feca6112975abe67ae3dd03d9bbd212b7ad196b07db3d281540","target":"rust"},{"module":"reanchor","state":"889e646a892f3c68b40025068b7975b414ec153e7a19e848744dae3a75c936a0","target":"rust"},{"module":"reconcile","state":"49851addb524044076df3ea1e2c7a22c9fe7fd20cb9a47681577750a9f225050","target":"rust"},{"module":"review","state":"558009123cebf27895253f52c56061bd61af008c4e77114176bffe3752b2435c","target":"rust"},{"module":"scrub","state":"d1048ace9cc463a0a380ef6d59545d5a0807406aba8620a8f9e1c06ac4baa0eb","target":"rust"},{"module":"serve","state":"ea5c0ef797bf6a27416cf3b245d1cd7bbe2c734d5c9ebe9cced3c5a3a768ab77","target":"rust"},{"module":"stats","state":"3f57794a468ee83379d06fb36d5f9069d7d66a44cf280f85b718e26bed76e627","target":"rust"},{"module":"store_kinds","state":"4db8155098c60def7ddafaee711ec1b0f6c988c80bf178686a4c65e01ba2984d","target":"rust"},{"module":"store_linemap","state":"9bac8792b0eb6b98660cbf0c97c52ce4183b3c638d2b7319d584ab8337044984","target":"rust"},{"module":"store_merge","state":"b37dc5dd0c5d8a3b854887b5c74b1ab9c1d7413f95dfa3ba57fbdf088e1f55c4","target":"rust"},{"module":"store_pack","state":"4c4edf03a71ffec91d4bdf79c790c401715f9da1d9aa607c63aa16eadf51385f","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"ced87f09389c8a8a54c575c29a1387b17b496f5f8c4931c838ade138d3cec0b8","target":"rust"}]}
+napl-store receipt v1 703
+{"baseStateKey":"69cd601e84ce80dbac91d1f82594800b2675c04dee71d726c7392d1269e572f0","baseStoreSnapshot":"74795084ed9cd8eaf8e016a520a6b137eb0909ac53b05c68d54f1c8fe302b884","baseWorkspaceHash":"45dacb2cd2ff7463f0e3d5b32f4483d209c68c1dca0c1488759855fee08a2188","candidateTreeHash":"faf080323cafa160b792110ed4ba825c8ea293e1bb1e7ea3bfbee50e336bc3d1","contractVersion":5,"inputKey":"3402a814ff4e7f281f50b28ff244fcdf43be6da6e91a9df42c5a5c5dcb86bc3a","module":"scrub","outputManifest":[{"hash":"95b95e9e2d6101e722c0b433c5a4a6854be3ac5195279a172428c0e85ba8c8cc","path":"crates/napl/src/scrub.rs"}],"receiptVersion":1,"sliceHash":"2d4fbcc58cb2b19e98d430b6dd46f0705cad8376d182bf914627656301ce9129","target":"rust"}
+napl-store receipt v1 703
+{"baseStateKey":"69cd601e84ce80dbac91d1f82594800b2675c04dee71d726c7392d1269e572f0","baseStoreSnapshot":"35ee58b9ae19a8b3a32d1db2094d3a2b76bca656eecb9006684ff6318a1ef6fd","baseWorkspaceHash":"45dacb2cd2ff7463f0e3d5b32f4483d209c68c1dca0c1488759855fee08a2188","candidateTreeHash":"faf080323cafa160b792110ed4ba825c8ea293e1bb1e7ea3bfbee50e336bc3d1","contractVersion":5,"inputKey":"3402a814ff4e7f281f50b28ff244fcdf43be6da6e91a9df42c5a5c5dcb86bc3a","module":"scrub","outputManifest":[{"hash":"95b95e9e2d6101e722c0b433c5a4a6854be3ac5195279a172428c0e85ba8c8cc","path":"crates/napl/src/scrub.rs"}],"receiptVersion":1,"sliceHash":"2d4fbcc58cb2b19e98d430b6dd46f0705cad8376d182bf914627656301ce9129","target":"rust"}
+napl-store blob v1 7266
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+use napl_redact::{
+    deny_matches, load_config, redact, redact_head, scan, Head, RedactConfig, RuleHit,
+};
+use napl_store::hash::content_hash;
+use serde_json::{json, Value};
+
+use crate::error::{error, CompilerError, OutcomeCode, Result};
+use crate::installers::env;
+use crate::source::SourceModule;
+use crate::workspace::{discover_sources_by, read_listed};
+
+pub const PREVIEW_WITHHELD: &str = "prompt text withheld: .napl/redact.json does not read";
+
+static PREVIEW_CONFIGS: Mutex<BTreeMap<PathBuf, Option<RedactConfig>>> =
+    Mutex::new(BTreeMap::new());
+
+fn personal_config(workspace: &Path) -> std::result::Result<RedactConfig, String> {
+    let mut config = load_config(workspace)?;
+    let home = env::read().home_dir();
+    config.home = home
+        .as_deref()
+        .map(|home| home.to_string_lossy().into_owned());
+    config.user = home.as_deref().and_then(|home| {
+        home.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    });
+    Ok(config)
+}
+
+pub fn scrub(workspace: &Path, text: &str) -> Result<(String, Vec<String>)> {
+    let config = personal_config(workspace).map_err(|reason| {
+        error(
+            OutcomeCode::IoError,
+            format!("the redaction config does not read, so nothing is stored: {reason}"),
+        )
+    })?;
+    let redaction = redact(text, &config);
+    let rules: BTreeSet<String> = redaction.hits.into_iter().map(|hit| hit.rule).collect();
+    Ok((redaction.text, rules.into_iter().collect()))
+}
+
+fn as_previewed<T>(workspace: &Path, read: impl FnOnce(&RedactConfig) -> T) -> Option<T> {
+    let mut configs = PREVIEW_CONFIGS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    configs
+        .entry(workspace.to_path_buf())
+        .or_insert_with(|| personal_config(workspace).ok())
+        .as_ref()
+        .map(read)
+}
+
+pub fn preview(workspace: &Path, text: &str) -> Option<Head> {
+    as_previewed(workspace, |config| redact_head(text, config))
+}
+
+pub fn preview_whole(workspace: &Path, text: &str) -> Option<String> {
+    as_previewed(workspace, |config| redact(text, config).text)
+}
+
+pub const SECRET_IN_SPEC: &str = "secret-in-spec";
+pub const CONFIG_UNREAD: &str = "redact-config-unreadable";
+const SPEC_CLASSES: [&str; 3] = ["secret", "private-key", "deny"];
+const ALLOWABLE: [&str; 2] = ["secret", "private-key"];
+const TELLING: usize = 8;
+
+pub struct SpecHit {
+    pub line: usize,
+    pub last_line: usize,
+    pub rule: String,
+    pub class: String,
+    start: usize,
+    end: usize,
+    value: String,
+}
+
+pub fn spec_config(workspace: &Path) -> (RedactConfig, bool) {
+    load_config(workspace).map_or_else(
+        |_| (RedactConfig::default(), true),
+        |config| (config, false),
+    )
+}
+
+pub fn unix_text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+}
+
+fn spec_hit(text: &str, hit: RuleHit) -> SpecHit {
+    let value = text[hit.start..hit.end].to_string();
+    let line = text[..hit.start].matches('\n').count() + 1;
+    SpecHit {
+        line,
+        last_line: line + value.trim_end().matches('\n').count(),
+        rule: hit.rule,
+        class: hit.class,
+        start: hit.start,
+        end: hit.end,
+        value,
+    }
+}
+
+pub fn spec_hits(text: &str, config: &RedactConfig) -> Vec<SpecHit> {
+    scan(text, config)
+        .into_iter()
+        .filter(|hit| SPEC_CLASSES.contains(&hit.class.as_str()))
+        .map(|hit| spec_hit(text, hit))
+        .collect()
+}
+
+pub fn allowance(path: &str, hit: &SpecHit) -> Option<Value> {
+    ALLOWABLE
+        .contains(&hit.class.as_str())
+        .then(|| json!({"path": path, "rule": hit.rule, "sha256": content_hash(&hit.value)}))
+}
+
+fn allowed(path: &str, hit: &SpecHit, config: &RedactConfig) -> bool {
+    ALLOWABLE.contains(&hit.class.as_str())
+        && config.allow_in_spec.iter().any(|entry| {
+            entry.path == path && entry.rule == hit.rule && entry.sha256 == content_hash(&hit.value)
+        })
+}
+
+pub fn unallowed_hits(path: &str, text: &str, config: &RedactConfig) -> Vec<SpecHit> {
+    let denied = deny_matches(text, config);
+    spec_hits(text, config)
+        .into_iter()
+        .flat_map(|hit| {
+            if !allowed(path, &hit, config) {
+                return vec![hit];
+            }
+            denied
+                .iter()
+                .filter(|word| word.start < hit.end && word.end > hit.start)
+                .map(|word| spec_hit(text, word.clone()))
+                .collect()
+        })
+        .collect()
+}
+
+pub fn spec_finding(path: &str, hit: &SpecHit, level: &str) -> Value {
+    json!({
+        "code": SECRET_IN_SPEC,
+        "level": level,
+        "path": path,
+        "line": hit.line,
+        "rule": hit.rule,
+        "detail": "the redaction rules match this line, and git keeps what is committed for good: remove it before you commit",
+    })
+}
+
+pub fn unread_finding() -> Value {
+    json!({
+        "code": CONFIG_UNREAD,
+        "level": "warn",
+        "path": ".napl/redact.json",
+        "detail": ".napl/redact.json does not read, so its deny list was not applied to the prompt text",
+    })
+}
+
+fn quotes(detail: &str, value: &str) -> bool {
+    let value: Vec<char> = value.to_lowercase().chars().collect();
+    let width = value.len().min(TELLING);
+    width > 0
+        && value
+            .windows(width)
+            .any(|window| detail.contains(&window.iter().collect::<String>()))
+}
+
+pub fn veiled(detail: String, hits: &[SpecHit]) -> String {
+    let lowered = detail.to_lowercase();
+    if hits.iter().any(|hit| quotes(&lowered, &hit.value)) {
+        return "the reason is withheld because it would quote text the redaction rules match: take that text out of the prompt to read it".to_string();
+    }
+    detail
+}
+
+fn veiled_error(workspace: &Path, path: &str, mut failure: CompilerError) -> CompilerError {
+    let Ok(bytes) = std::fs::read(workspace.join(path)) else {
+        return failure;
+    };
+    let (config, _) = spec_config(workspace);
+    let hits = spec_hits(&unix_text(&bytes), &config);
+    let shown = veiled(failure.detail.clone(), &hits);
+    if shown != failure.detail {
+        failure.detail = format!("{path}: {shown}");
+    }
+    failure
+}
+
+pub fn sources(workspace: &Path) -> Result<Vec<SourceModule>> {
+    let mut reading = String::new();
+    discover_sources_by(workspace, |path| {
+        reading = path.to_string();
+        read_listed(&workspace.join(path))
+    })
+    .map_err(|failure| veiled_error(workspace, &reading, failure))
+}
+
+pub fn warn_spec(workspace: &Path, path: &str, record: &mut Value) {
+    let Ok(bytes) = std::fs::read(workspace.join(path)) else {
+        return;
+    };
+    let (config, unread) = spec_config(workspace);
+    let mut found: Vec<Value> = unallowed_hits(path, &unix_text(&bytes), &config)
+        .iter()
+        .map(|hit| spec_finding(path, hit, "warn"))
+        .collect();
+    if unread {
+        found.push(unread_finding());
+    }
+    if found.is_empty() {
+        return;
+    }
+    match record["findings"].as_array_mut() {
+        Some(listed) => listed.extend(found),
+        None => record["findings"] = Value::Array(found),
+    }
+}
+napl-store blob v1 3583
+module: "scrub"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 7
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 1
+      - 44
+    note: "every free text written into a store passes this redaction door"
+  - promptLines:
+      - 9
+      - 13
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 21
+      - 44
+    note: "the redaction config is the workspace redact file with the home directory"
+  - promptLines:
+      - 15
+      - 20
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 34
+      - 44
+    note: "the listed texts pass through scrub before anything is hashed or stored"
+  - promptLines:
+      - 24
+      - 31
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 57
+      - 59
+    note: "preview answers the Head redact_head gives, so the text passes redaction before anything clips it"
+  - promptLines:
+      - 32
+      - 33
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 61
+      - 63
+    note: "preview_whole removes the same from all of a text"
+  - promptLines:
+      - 33
+      - 37
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 46
+      - 55
+    note: "the config is read at most once in a process, when first asked for, and one that does not read answers nothing"
+  - promptLines:
+      - 35
+      - 36
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 16
+      - 16
+    note: "the sentence shown in place of the text"
+  - promptLines:
+      - 41
+      - 43
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 88
+      - 92
+    note: "the text with its line endings made a newline"
+  - promptLines:
+      - 41
+      - 44
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 108
+      - 114
+    note: "spec_hits scans the text and keeps the matches of the classes secret, private-key and deny"
+  - promptLines:
+      - 44
+      - 45
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 146
+      - 155
+    note: "the finding holds code, level, path, line, rule and detail and no matched text"
+  - promptLines:
+      - 46
+      - 47
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 166
+      - 181
+    note: "a reason that would quote eight characters of a match, or all of a shorter one, is withheld"
+  - promptLines:
+      - 47
+      - 48
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 81
+      - 86
+    note: "a config that does not read leaves the built-in rules"
+  - promptLines:
+      - 47
+      - 48
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 157
+      - 164
+    note: "the warning redact-config-unreadable"
+  - promptLines:
+      - 50
+      - 54
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 122
+      - 144
+    note: "an allowance takes away the finding of exactly that text, rule and path, for secret and private-key only, and a denied word inside it stays a finding"
+  - promptLines:
+      - 55
+      - 56
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 116
+      - 120
+    note: "allowance is the entry that would allow a hit, none for a deny one"
+  - promptLines:
+      - 55
+      - 56
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 129
+      - 133
+    note: "unallowed_hits starts from spec_hits"
+  - promptLines:
+      - 63
+      - 64
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 205
+      - 224
+    note: "the findings added to what napl add prints, at level warn"
+  - promptLines:
+      - 67
+      - 70
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 183
+      - 203
+    note: "sources reads every prompt and replaces a parse error that would quote a match by the path and the withheld statement"
+napl-store surface v1 2528
+{"contractVersion":4,"items":[{"kind":"const","path":"scrub::CONFIG_UNREAD","signature":"pub const CONFIG_UNREAD : & str = \" redact-config-unreadable \" ;"},{"kind":"const","path":"scrub::PREVIEW_WITHHELD","signature":"pub const PREVIEW_WITHHELD : & str = \" prompt text withheld: .napl/redact.json does not read \" ;"},{"kind":"const","path":"scrub::SECRET_IN_SPEC","signature":"pub const SECRET_IN_SPEC : & str = \" secret-in-spec \" ;"},{"kind":"struct","path":"scrub::SpecHit","signature":"pub struct SpecHit"},{"kind":"field","path":"scrub::SpecHit.class","signature":"pub class : String"},{"kind":"field","path":"scrub::SpecHit.last_line","signature":"pub last_line : usize"},{"kind":"field","path":"scrub::SpecHit.line","signature":"pub line : usize"},{"kind":"field","path":"scrub::SpecHit.rule","signature":"pub rule : String"},{"kind":"fn","path":"scrub::allowance","signature":"pub fn allowance ( path : & str , hit : & SpecHit ) -> Option < Value >"},{"kind":"fn","path":"scrub::preview","signature":"pub fn preview ( workspace : & Path , text : & str ) -> Option < Head >"},{"kind":"fn","path":"scrub::preview_whole","signature":"pub fn preview_whole ( workspace : & Path , text : & str ) -> Option < String >"},{"kind":"fn","path":"scrub::scrub","signature":"pub fn scrub ( workspace : & Path , text : & str ) -> Result < ( String , Vec < String > ) >"},{"kind":"fn","path":"scrub::sources","signature":"pub fn sources ( workspace : & Path ) -> Result < Vec < SourceModule > >"},{"kind":"fn","path":"scrub::spec_config","signature":"pub fn spec_config ( workspace : & Path ) -> ( RedactConfig , bool )"},{"kind":"fn","path":"scrub::spec_finding","signature":"pub fn spec_finding ( path : & str , hit : & SpecHit , level : & str ) -> Value"},{"kind":"fn","path":"scrub::spec_hits","signature":"pub fn spec_hits ( text : & str , config : & RedactConfig ) -> Vec < SpecHit >"},{"kind":"fn","path":"scrub::unallowed_hits","signature":"pub fn unallowed_hits ( path : & str , text : & str , config : & RedactConfig ) -> Vec < SpecHit >"},{"kind":"fn","path":"scrub::unix_text","signature":"pub fn unix_text ( bytes : & [ u8 ] ) -> String"},{"kind":"fn","path":"scrub::unread_finding","signature":"pub fn unread_finding ( ) -> Value"},{"kind":"fn","path":"scrub::veiled","signature":"pub fn veiled ( detail : String , hits : & [ SpecHit ] ) -> String"},{"kind":"fn","path":"scrub::warn_spec","signature":"pub fn warn_spec ( workspace : & Path , path : & str , record : & mut Value )"}],"module":"scrub","target":"rust"}
+napl-store receipt v1 832
+{"baseStateKey":"69cd601e84ce80dbac91d1f82594800b2675c04dee71d726c7392d1269e572f0","baseStoreSnapshot":"74795084ed9cd8eaf8e016a520a6b137eb0909ac53b05c68d54f1c8fe302b884","baseWorkspaceHash":"45dacb2cd2ff7463f0e3d5b32f4483d209c68c1dca0c1488759855fee08a2188","candidateTreeHash":"faf080323cafa160b792110ed4ba825c8ea293e1bb1e7ea3bfbee50e336bc3d1","contractVersion":5,"inputKey":"3402a814ff4e7f281f50b28ff244fcdf43be6da6e91a9df42c5a5c5dcb86bc3a","module":"scrub","outputManifest":[{"hash":"95b95e9e2d6101e722c0b433c5a4a6854be3ac5195279a172428c0e85ba8c8cc","path":"crates/napl/src/scrub.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"2d4fbcc58cb2b19e98d430b6dd46f0705cad8376d182bf914627656301ce9129","target":"rust"}
+napl-store tree v1 135
+{"entries":[{"hash":"95b95e9e2d6101e722c0b433c5a4a6854be3ac5195279a172428c0e85ba8c8cc","kind":"file","mode":33188,"name":"scrub.rs"}]}
+napl-store tree v1 130
+{"entries":[{"hash":"e756f0bb97228e7b5a81d38680beb822e2fe4f927c4c2f44d3924570927d138c","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store module-state v1 673
+{"attribution":{"promptHash":"3ea23c3f3b825255c4a8c686963a3575150667ebe7fb0227db00292c8c0a9567","record":"a15dbed10da9f3001e0c83efc25edf24783c814e42e814dc7ce6c4bf5c7fc218","stale":false},"contractVersion":5,"inputKey":"3402a814ff4e7f281f50b28ff244fcdf43be6da6e91a9df42c5a5c5dcb86bc3a","module":"scrub","outputTree":"faf080323cafa160b792110ed4ba825c8ea293e1bb1e7ea3bfbee50e336bc3d1","prompt":"4b1f21c1f968917a4f20f93e44d493ec28bd8569864182dc45775d7e2d7af2de","promptPath":"crates/napl/scrub.napl","sliceHash":"2d4fbcc58cb2b19e98d430b6dd46f0705cad8376d182bf914627656301ce9129","surfaceHash":"aaf0f8b67b1ef3c8184e92806c8973a39631b47146a0f1dd15496f560d4eb581","target":"rust"}
+napl-store receipt v1 832
+{"baseStateKey":"69cd601e84ce80dbac91d1f82594800b2675c04dee71d726c7392d1269e572f0","baseStoreSnapshot":"35ee58b9ae19a8b3a32d1db2094d3a2b76bca656eecb9006684ff6318a1ef6fd","baseWorkspaceHash":"45dacb2cd2ff7463f0e3d5b32f4483d209c68c1dca0c1488759855fee08a2188","candidateTreeHash":"faf080323cafa160b792110ed4ba825c8ea293e1bb1e7ea3bfbee50e336bc3d1","contractVersion":5,"inputKey":"3402a814ff4e7f281f50b28ff244fcdf43be6da6e91a9df42c5a5c5dcb86bc3a","module":"scrub","outputManifest":[{"hash":"95b95e9e2d6101e722c0b433c5a4a6854be3ac5195279a172428c0e85ba8c8cc","path":"crates/napl/src/scrub.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"2d4fbcc58cb2b19e98d430b6dd46f0705cad8376d182bf914627656301ce9129","target":"rust"}
+napl-store tree v1 129
+{"entries":[{"hash":"c1227d6e2a6782f7f822f18fd0ae8dd7411497966382e172f65156037b121696","kind":"dir","mode":16384,"name":"src"}]}
+napl-store transition v1 843
+{"baseStateKey":"69cd601e84ce80dbac91d1f82594800b2675c04dee71d726c7392d1269e572f0","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"3402a814ff4e7f281f50b28ff244fcdf43be6da6e91a9df42c5a5c5dcb86bc3a","installPaths":["crates/napl/src/scrub.rs"],"module":"scrub","newState":"d1048ace9cc463a0a380ef6d59545d5a0807406aba8620a8f9e1c06ac4baa0eb","readSet":["base-state:69cd601e84ce80dbac91d1f82594800b2675c04dee71d726c7392d1269e572f0","input-key:3402a814ff4e7f281f50b28ff244fcdf43be6da6e91a9df42c5a5c5dcb86bc3a","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"91027c39be1c7a709b7b96c00e7f08805e6f47553f14aed5fd13e1f2bc75841e","surface":"aaf0f8b67b1ef3c8184e92806c8973a39631b47146a0f1dd15496f560d4eb581","target":"rust","writeSet":["owned:crates/napl","module-state:rust/scrub"]}
+napl-store tree v1 132
+{"entries":[{"hash":"c530779bcc6debe2b48cecb29a0241ffaabab5e02aaa8e9e15c16354a33eebd8","kind":"dir","mode":16384,"name":"crates"}]}

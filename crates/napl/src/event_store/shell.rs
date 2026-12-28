@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-const DEPTH_LIMIT: usize = 32;
+pub(super) const DEPTH_LIMIT: usize = 32;
 const RESERVED: [&str; 12] = [
     "if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "fi", "done",
 ];
@@ -32,12 +32,12 @@ const COMMIT_VALUES: [&str; 11] = [
 ];
 const PUSH_VALUES: [&str; 2] = ["-o", "--push-option"];
 
-type Dir = Option<PathBuf>;
+pub(super) type Dir = Option<PathBuf>;
 
 #[derive(Debug, Clone)]
-struct Word {
-    text: String,
-    known: bool,
+pub(super) struct Word {
+    pub(super) text: String,
+    pub(super) known: bool,
 }
 
 struct Heredoc {
@@ -374,7 +374,7 @@ fn program(word: &Word) -> &str {
     word.text.rsplit('/').next().unwrap_or_default()
 }
 
-fn joined(dir: &Dir, to: &Word) -> Dir {
+pub(super) fn joined(dir: &Dir, to: &Word) -> Dir {
     if !to.known {
         return None;
     }
@@ -475,23 +475,19 @@ fn run(reader: &mut Reader, words: &[Word], dir: &mut Dir, persists: bool) -> Op
                 nested(&script.text, reader, local)?;
             }
         }
-        "git" => git(reader, args, local),
+        "git" => reader.found.extend(git(args, local)),
         _ => {}
     }
     Some(())
 }
 
-fn git(reader: &mut Reader, args: &[Word], mut dir: Dir) {
+pub(super) fn git(args: &[Word], mut dir: Dir) -> Dir {
     let mut rest = args;
     loop {
-        let Some((first, after)) = rest.split_first() else {
-            return;
-        };
+        let (first, after) = rest.split_first()?;
         match first.text.as_str() {
             "-C" => {
-                let Some((path, after)) = after.split_first() else {
-                    return;
-                };
+                let (path, after) = after.split_first()?;
                 dir = joined(&dir, path);
                 rest = after;
             }
@@ -500,12 +496,9 @@ fn git(reader: &mut Reader, args: &[Word], mut dir: Dir) {
                 rest = after;
             }
             "commit" | "push" if first.known => {
-                if !rehearsal(&first.text, after) {
-                    reader.found.extend(dir.filter(|dir| dir.is_dir()));
-                }
-                return;
+                return dir.filter(|dir| !rehearsal(&first.text, after) && dir.is_dir());
             }
-            _ => return,
+            _ => return None,
         }
     }
 }

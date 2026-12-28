@@ -7,70 +7,78 @@ entries:
       - 10
     file: "crates/napl-store/src/store_kinds.rs"
     lines:
-      - 56
-      - 79
+      - 63
+      - 86
     note: "validate_payload judges a payload against the shape its record kind must hold"
   - promptLines:
       - 12
       - 16
     file: "crates/napl-store/src/store_kinds.rs"
     lines:
-      - 201
-      - 246
+      - 208
+      - 253
     note: "the required members of a proposal"
   - promptLines:
       - 17
       - 20
     file: "crates/napl-store/src/store_kinds.rs"
     lines:
-      - 343
-      - 384
+      - 350
+      - 391
     note: "claim-lines holds a file hash, a salt and sorted line fingerprints"
   - promptLines:
       - 21
       - 23
     file: "crates/napl-store/src/store_kinds.rs"
     lines:
-      - 248
-      - 272
+      - 255
+      - 279
     note: "the required members of a decision"
   - promptLines:
       - 24
       - 25
     file: "crates/napl-store/src/store_kinds.rs"
     lines:
-      - 274
-      - 299
+      - 281
+      - 306
     note: "the required members of a provenance record"
   - promptLines:
       - 26
       - 27
     file: "crates/napl-store/src/store_kinds.rs"
     lines:
-      - 301
-      - 316
+      - 308
+      - 323
     note: "the required members of a verdict"
   - promptLines:
       - 28
       - 28
     file: "crates/napl-store/src/store_kinds.rs"
     lines:
-      - 318
-      - 323
+      - 325
+      - 330
     note: "the required members of a verdict detail"
   - promptLines:
       - 29
       - 30
     file: "crates/napl-store/src/store_kinds.rs"
     lines:
-      - 325
-      - 341
+      - 332
+      - 348
     note: "the required members of a migration from contract four to five"
   - promptLines:
       - 32
       - 34
     file: "crates/napl-store/src/store_kinds.rs"
     lines:
-      - 386
-      - 400
+      - 393
+      - 407
     note: "only a snapshot of contract five or later is judged, and what it names"
+  - promptLines:
+      - 21
+      - 21
+    file: "crates/napl-store/src/store_kinds.rs"
+    lines:
+      - 30
+      - 37
+    note: "the closed list of decision subject kinds, spec-text among them"
