@@ -569,7 +569,7 @@ fn add_capture_state(workspace: &Path, report: &mut Value) {
             .map(|event| {
                 json!({
                     "promptEventId": event.id,
-                    "preview": crate::digest::inline(&event.prompt, STATUS_PREVIEW_CHARS),
+                    "preview": crate::digest::preview(workspace, &event.prompt, STATUS_PREVIEW_CHARS),
                     "at": event.at,
                 })
             })
@@ -578,12 +578,15 @@ fn add_capture_state(workspace: &Path, report: &mut Value) {
     if !left.aside.is_empty() {
         report["setAside"] = crate::digest::newest_aside(&left.aside)
             .iter()
-            .map(|aside| crate::digest::aside_view(aside, STATUS_PREVIEW_CHARS))
+            .map(|aside| crate::digest::aside_view(workspace, aside, STATUS_PREVIEW_CHARS))
             .collect();
     }
     let gaps = crate::event_store::links::capture_gaps(workspace).unwrap_or_default();
     if !gaps.is_empty() {
-        report["captureGaps"] = Value::Array(gaps);
+        report["captureGaps"] = gaps
+            .into_iter()
+            .map(|gap| crate::event_store::checkouts::shown(workspace, gap))
+            .collect();
     }
     let others = crate::event_store::checkouts::others(workspace);
     if !others.is_empty() {

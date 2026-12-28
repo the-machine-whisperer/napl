@@ -8,12 +8,13 @@ use super::layout::{make_dirs, segments_dir, workspaces_dir, write_private_atomi
 use super::links::{self, PromptEvent};
 use super::{indexer, reader, ulid};
 use crate::canon::canonical_bytes;
-use crate::digest::inline;
-use crate::{git, proposals};
+use crate::digest::preview;
+use crate::{git, proposals, scrub};
 
 pub const IDENTITY: &str = "napl-repository";
 pub const RECORD: &str = "checkout.json";
 pub const GONE_GAP: &str = "checkout-gone";
+const OPEN_LIST: &str = "; open: ";
 const IDENTITY_BYTES: usize = 16;
 const PREVIEWS: usize = 5;
 const PREVIEW_CHARS: usize = 80;
@@ -158,7 +159,7 @@ fn adopt(workspace: &Path, own: &Path, dir: &Path) -> io::Result<()> {
         .filter_map(|gap| Some((GONE_GAP, gap["detail"].as_str()?.to_string())))
         .collect();
     if drafts + left.open.len() + left.aside.len() > 0 {
-        let what = describe(&gone.root, drafts, &left.open, left.aside.len());
+        let what = describe(workspace, &gone.root, drafts, &left.open, left.aside.len());
         reports.push((GONE_GAP, what));
     }
     links::record_gaps(workspace, &reports)?;
@@ -166,7 +167,13 @@ fn adopt(workspace: &Path, own: &Path, dir: &Path) -> io::Result<()> {
     fs::remove_file(dir.join(RECORD))
 }
 
-fn describe(root: &str, drafts: usize, open: &[PromptEvent], aside: usize) -> String {
+fn describe(
+    workspace: &Path,
+    root: &str,
+    drafts: usize,
+    open: &[PromptEvent],
+    aside: usize,
+) -> String {
     let mut what = format!(
         "the checkout {root} is gone: {drafts} waiting draft(s) taken over, {} prompt(s) left open, {aside} set aside",
         open.len()
@@ -175,13 +182,25 @@ fn describe(root: &str, drafts: usize, open: &[PromptEvent], aside: usize) -> St
         .iter()
         .rev()
         .take(PREVIEWS)
-        .map(|event| format!("\"{}\"", inline(&event.prompt, PREVIEW_CHARS)))
+        .map(|event| format!("\"{}\"", preview(workspace, &event.prompt, PREVIEW_CHARS)))
         .collect();
     if !previews.is_empty() {
-        what.push_str("; open: ");
+        what.push_str(OPEN_LIST);
         what.push_str(&previews.join(", "));
     }
     what
+}
+
+pub fn shown(workspace: &Path, mut gap: Value) -> Value {
+    let quoting = (gap["reason"] == GONE_GAP)
+        .then(|| gap["detail"].as_str()?.split_once(OPEN_LIST))
+        .flatten();
+    if let Some((head, list)) = quoting {
+        let list =
+            scrub::preview(workspace, list).unwrap_or_else(|| scrub::PREVIEW_WITHHELD.to_string());
+        gap["detail"] = Value::String(format!("{head}{OPEN_LIST}{list}"));
+    }
+    gap
 }
 
 pub fn others(workspace: &Path) -> Vec<Other> {

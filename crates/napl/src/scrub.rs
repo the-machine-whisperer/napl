@@ -1,5 +1,6 @@
-use std::collections::BTreeSet;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use napl_redact::{deny_matches, load_config, redact, scan, RedactConfig, RuleHit};
 use napl_store::hash::content_hash;
@@ -10,13 +11,13 @@ use crate::installers::env;
 use crate::source::SourceModule;
 use crate::workspace::{discover_sources_by, read_listed};
 
-pub fn scrub(workspace: &Path, text: &str) -> Result<(String, Vec<String>)> {
-    let mut config = load_config(workspace).map_err(|reason| {
-        error(
-            OutcomeCode::IoError,
-            format!("the redaction config does not read, so nothing is stored: {reason}"),
-        )
-    })?;
+pub const PREVIEW_WITHHELD: &str = "prompt text withheld: .napl/redact.json does not read";
+
+static PREVIEW_CONFIGS: Mutex<BTreeMap<PathBuf, Option<RedactConfig>>> =
+    Mutex::new(BTreeMap::new());
+
+fn personal_config(workspace: &Path) -> std::result::Result<RedactConfig, String> {
+    let mut config = load_config(workspace)?;
     let home = env::read().home_dir();
     config.home = home
         .as_deref()
@@ -25,9 +26,30 @@ pub fn scrub(workspace: &Path, text: &str) -> Result<(String, Vec<String>)> {
         home.file_name()
             .map(|name| name.to_string_lossy().into_owned())
     });
+    Ok(config)
+}
+
+pub fn scrub(workspace: &Path, text: &str) -> Result<(String, Vec<String>)> {
+    let config = personal_config(workspace).map_err(|reason| {
+        error(
+            OutcomeCode::IoError,
+            format!("the redaction config does not read, so nothing is stored: {reason}"),
+        )
+    })?;
     let redaction = redact(text, &config);
     let rules: BTreeSet<String> = redaction.hits.into_iter().map(|hit| hit.rule).collect();
     Ok((redaction.text, rules.into_iter().collect()))
+}
+
+pub fn preview(workspace: &Path, text: &str) -> Option<String> {
+    let mut configs = PREVIEW_CONFIGS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    configs
+        .entry(workspace.to_path_buf())
+        .or_insert_with(|| personal_config(workspace).ok())
+        .as_ref()
+        .map(|config| redact(text, config).text)
 }
 
 pub const SECRET_IN_SPEC: &str = "secret-in-spec";
