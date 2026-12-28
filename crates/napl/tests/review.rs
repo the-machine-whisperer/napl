@@ -233,11 +233,11 @@ fn the_i10_valid_bodies_parse_with_every_default_filled() {
     assert_eq!(minimal["rawSync"], false);
     assert_eq!(parse_policy(BASE_POLICY.as_bytes()).unwrap(), minimal);
     let team = parse_policy(
-        br#"{"v": 1, "review": {"minApprovals": 2, "approvers": ["role:reviewer", "principal:lead@example.org"], "viaPr": true}, "ci": {"pendingProposals": {"proposed": "fail", "approvedUnrealized": "fail"}}}"#,
+        br#"{"v": 1, "review": {"minApprovals": 2, "approvers": ["role:reviewer", "principal:lead@example.org"]}, "ci": {"pendingProposals": {"proposed": "fail", "approvedUnrealized": "fail"}}}"#,
     )
     .unwrap();
     assert_eq!(team["review"]["minApprovals"], 2);
-    assert_eq!(team["review"]["viaPr"], true);
+    assert_eq!(team["review"]["viaPr"], false);
     assert_eq!(team["ci"]["pendingProposals"]["approvedUnrealized"], "fail");
     assert_eq!(team["mode"], "review");
 }

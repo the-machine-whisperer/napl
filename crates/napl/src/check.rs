@@ -20,6 +20,10 @@
 //!
 //! `--lines` prints the lines claims count by: each semantic body line with the
 //! number `promptLines` uses and the line it sits on in the file.
+//!
+//! A line the redaction rules take for a secret, a private key or a denied word
+//! is a `secret-in-spec` warning, which changes neither `valid` nor the exit
+//! code, and no output quotes it.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -31,6 +35,9 @@ use crate::cli::{has_switch, positional, resolve_workspace, CliResult};
 use crate::error::Result;
 use crate::kinds::ModuleKind;
 use crate::lines::BodyLines;
+use crate::scrub::{
+    spec_config, spec_finding, spec_hits, unix_text, unread_finding, veiled, SpecHit,
+};
 use crate::source::{parse_source, MINIMAL_PROMPT, SOURCE_EXTENSION};
 
 /// The findings schema version. Bumped only when the shape changes.
@@ -63,19 +70,36 @@ pub(crate) fn run_check(cwd: &Path, args: &[String]) -> Result<CliResult> {
     if let Some(naming) = extension_finding(&file, &absolute) {
         findings.push(naming);
     }
-    let exit_code = if findings.is_empty() { 0 } else { 1 };
+    let workspace = resolve_workspace(cwd, args).unwrap_or_else(|_| cwd.to_path_buf());
+    let (config, unread) = spec_config(&workspace);
+    let hits = spec_hits(&unix_text(text.as_bytes()), &config);
+    for found in &mut findings {
+        if let Some(detail) = found["detail"].as_str() {
+            found["detail"] = json!(veiled(detail.to_string(), &hits));
+        }
+    }
+    let valid = findings.is_empty();
+    let exit_code = if valid { 0 } else { 1 };
+    findings.extend(hits.iter().map(|hit| {
+        let mut warning = spec_finding(&file, hit, "warn");
+        warning["file"] = json!(file);
+        warning
+    }));
+    if unread {
+        findings.push(unread_finding());
+    }
     let mut payload = json!({
         "checkVersion": CHECK_VERSION,
         "contractVersion": crate::version::CONTRACT_VERSION,
         "file": file,
         "findings": findings,
-        "valid": findings.is_empty(),
+        "valid": valid,
     });
     if let Ok(kind @ (ModuleKind::Anchored | ModuleKind::Spec)) = kind {
         payload["kind"] = json!(kind.as_str());
     }
     if let (true, Ok(source)) = (has_switch(args, "--lines"), &parsed) {
-        payload["lines"] = claim_lines(&text, &source.normalized_body);
+        payload["lines"] = claim_lines(&text, &source.normalized_body, &hits);
     }
     Ok(CliResult {
         stdout: canonical_bytes(&payload),
@@ -84,11 +108,22 @@ pub(crate) fn run_check(cwd: &Path, args: &[String]) -> Result<CliResult> {
 }
 
 /// The semantic body as attribution counts it, each line beside its file line.
-fn claim_lines(text: &str, body: &str) -> Value {
+fn claim_lines(text: &str, body: &str, hits: &[SpecHit]) -> Value {
     let map = BodyLines::of(text);
     body.lines()
         .zip(1u32..)
-        .map(|(text, line)| json!({"fileLine": map.file_line(line), "line": line, "text": text}))
+        .map(|(text, line)| {
+            let file_line = map.file_line(line);
+            let at = file_line as usize;
+            let shown = hits
+                .iter()
+                .find(|hit| (hit.line..=hit.last_line).contains(&at))
+                .map_or_else(
+                    || text.to_string(),
+                    |hit| format!("[redacted:{}]", hit.class),
+                );
+            json!({"fileLine": file_line, "line": line, "text": shown})
+        })
         .collect()
 }
 

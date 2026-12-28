@@ -30,7 +30,9 @@ someone who does not want to follow the rules.
   "drift": {"ci": "warn"},
   "ci": {"pendingProposals": {"proposed": "fail", "approvedUnrealized": "warn"}},
   "excerpts": "rationale",
-  "rawSync": false
+  "rawSync": false,
+  "preToolGate": "off",
+  "localRetentionDays": 90
 }
 ```
 
@@ -54,10 +56,15 @@ Write only the fields you change. To require two named people:
 | `commitGate`          | `undispositioned` makes the git pre-commit hook refuse while a prompt is unrecorded, or `off`. `off` does not switch off [`spec-unexplained`](#spec-unexplained). |
 | `drift.ci`            | `warn` or `block`.                                                                                       |
 | `ci.pendingProposals` | `warn` or `fail`, for proposals in the branch still `proposed` or `approvedUnrealized`. A proposal of claims alone always warns. |
-| `excerpts`            | `none` keeps the reason for a change out of the committed proposal.                                      |
+| `excerpts`            | `none` keeps the reason for a change out of the committed proposal, `rationale` puts it in.              |
+| `preToolGate`         | `off`, or `commit`: an agent's `git commit` or `git push` is blocked while a prompt is unrecorded, where the harness can block. |
+| `localRetentionDays`  | 1 to 3650: how many days this machine keeps prompt events and local proposal drafts.                     |
 
-`review.viaPr` and `rawSync` are accepted and change nothing on your machine. An unknown
-field is an error, exit code 36, never ignored.
+Three values are refused, because nothing would act on them: `review.viaPr: true` (a pull
+request review does not count as an approval, so name who must approve in `review.approvers`),
+`rawSync: true` (raw prompts never sync) and `excerpts: "prompt"` (use `rationale` or `none`).
+A committed policy that holds one is invalid for every command that reads it. A refused value,
+like an unknown field, is exit code 36, never ignored.
 
 A change to the policy is itself decided by the policy it replaces, in `napl review`. Writing
 `mode: auto` into the file changes nothing until that decision is recorded.

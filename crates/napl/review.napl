@@ -60,8 +60,19 @@ digits, dot, underscore, at sign and hyphen, at most 128), `review.viaPr`
 `generated`), `autoGuards.forbidRemove` (boolean), `commitGate`
 (`undispositioned` or `off`), `drift.ci` (`warn` or `block`),
 `ci.pendingProposals.proposed` and `ci.pendingProposals.approvedUnrealized`
-(`warn` or `fail`), `excerpts` (`none`, `rationale` or `prompt`) and
-`rawSync` (boolean).
+(`warn` or `fail`), `excerpts` (`none` or `rationale`), `rawSync`
+(boolean), `preToolGate` (`off`, the default, or `commit`) and
+`localRetentionDays` (integer 1 to 3650, default 90).
+
+Three values napl would accept and then ignore are `policy-invalid`, each
+with what works instead: `review.viaPr: true` (name who must approve in
+`review.approvers`), `rawSync: true` (raw prompts never sync) and
+`excerpts: "prompt"` (use `rationale` or `none`). Every reader parses the
+policy the same way, so a committed policy that holds one is reported by
+each of them. The one exception is the policy in force, the approved text a
+change to the policy is judged by: there a refused value reads as its
+default and every other field still binds, so an approval it asks for is
+never lost.
 
 A policy read is `{v, source, policyHash, effective, headPolicyChanged}`:
 the source (`working-tree`, `base-commit` or `base-absent`), the SHA-256
@@ -415,7 +426,7 @@ included, and judges what the commit would hold, which is the git index,
 the one `GIT_INDEX_FILE` names while git commits, and never an unstaged
 edit. It reads that index and the loose and packed objects it names
 itself, spawning nothing. Outside a git repository the working files
-stand for the index. It runs five gates in order. The first that refuses
+stand for the index. It runs six gates in order. The first that refuses
 prints its body and exits 1. A policy that does not parse stops it with
 that failure.
 
@@ -426,6 +437,20 @@ staged one only in its line endings is read in its place.
 
 - `policy-changed-undecided`: the list names `.napl/policy.json` and the
   staged file, or its absence, is not the policy in force.
+- `secret-in-spec`: a listed `.napl` file holds, in a line this commit adds,
+  what the `scrub` module's spec rules match. The findings name path, line
+  and rule, never the text, and the refusal says how to go on: remove it,
+  or, for a denied word, take it off `deny` in `.napl/redact.json`. A line
+  is added when the committed file of that path holds it fewer times than
+  the staged one, counting also the lines of listed prompts the commit
+  removes, so a renamed prompt adds nothing. The committed files are those
+  of HEAD, of the merged heads while a merge is being committed, and of the
+  parents of HEAD for `postcommit`; what cannot be read holds nothing. A
+  match git already holds is a warning, a finding and a line on standard
+  error. A `.napl/redact.json` that does not read refuses a commit that
+  holds a prompt, as `redact-config-unreadable`, because its deny list
+  cannot be applied. This gate comes before the next ones so that no fix
+  they ask for copies the secret into the store.
 - `store-unusable`: `commitGate` is `undispositioned` and
   `event_store::usable::check` fails, so a prompt could be lost unseen.
 - `prompts-undispositioned`: `commitGate` is `undispositioned` and a
@@ -456,16 +481,18 @@ staged one only in its line endings is read in its place.
   `missing`. What git tracks is read from its index file, versions 2 to 4;
   an index that cannot be read passes this gate.
 
-It prints `{v, outcome: success, checked}` when all five pass, with the
-findings below and `spec-new` under `findings` when there are any.
+It prints `{v, outcome: success, checked}` when all six pass, with the
+`secret-in-spec` warnings, the findings below and `spec-new` under
+`findings` when there are any.
 
 ### Warnings about the staged code
 
-When the five gates pass, it says what the staged code leaves unexplained.
+When the six gates pass, it says what the staged code leaves unexplained.
 These are findings of `level: warn` and never change the exit code. Each is
 also a line on standard error, one line for each file or proposal. Standard
 error gets at most ten lines for each finding name and then one with the
-count of the rest; the JSON holds them all.
+count of the rest; the JSON holds them all. A reason that would quote text
+the spec rules match is withheld.
 
 - `code-unexplained` `{module, path, lines}`: a staged file under an
   anchored module's `covers` holds changed lines nothing explains, one
