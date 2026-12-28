@@ -381,7 +381,11 @@ At `session-start`, for each gone checkout, the present one takes the drafts
 that are not landed, rejected or superseded, their statuses and the local
 decisions, and records a `checkout-gone` capture gap naming the old root,
 the number of drafts taken over, of prompt events left open and of prompts
-set aside, with previews of the newest five open ones. The gaps of that kind
+set aside, with previews of the newest five open ones, each through
+`preview` of the scrub module before it is clipped, so the record holds no
+match. `shown` takes a gap about to be printed or handed out and passes the
+previews of a `checkout-gone` detail through `preview` again, so a config
+that has since changed or does not read applies to them too. The gaps of that kind
 the gone checkout had recorded itself are recorded again here, so a report
 about a checkout taken over twice is not lost with the second. A gone
 checkout with nothing waiting and no such report leaves no gap. The gap is
@@ -586,7 +590,8 @@ first. `open_and_aside` reads them with the undispositioned prompt events.
 `napl status` adds four top-level members, each omitted when empty:
 `undispositioned`, a list of `{promptEventId, preview, at}`, `setAside`, the
 list above, `captureGaps`, the list of gaps, and `otherCheckouts`, a list of
-`{root, drafts, prompts}` from `others`. A plain workspace's output is
+`{root, drafts, prompts}` from `others`. Each `preview` is the one the digest
+module describes, and each gap is as `shown` gives it. A plain workspace's output is
 unchanged. `napl_state` carries the same `setAside`, counting what its 50
 leave out in `omitted`.
 

@@ -320,7 +320,11 @@ another approval.
 `surfaces::offer(workspace, id)` builds what a person is shown: the
 module, the rationale, the linked prompts and the sentences removed and
 added, with control and text-reordering characters replaced, and a
-fingerprint of the proposal as shown. For a proposal of claims alone it
+fingerprint of the proposal as shown. A page, a single view and an
+approval prompt show each linked prompt as `preview` of the scrub module
+answers it, invisible format characters removed first, and clip it
+afterwards; when it answers nothing, its one sentence stands in place of
+the prompt. For a proposal of claims alone it
 asks whether the lines are what the sentences describe and shows the
 sentences, the claimed lines and their text, never an empty change. A
 decision made against an offer whose proposal, rationale, claimed lines or

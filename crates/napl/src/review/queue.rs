@@ -11,8 +11,8 @@ use super::decisions::{
 use super::policy::{failure_json, load_policy_file, policy_read, POLICY_FILE};
 use super::presence::{probe, refusal};
 use super::surfaces::{
-    approve_proposal, change_lines, claim_lines, claims_of, clipped, fingerprint, reject_proposal,
-    waits, Claim, Claims, MAX_SHOWN_CHARS,
+    approve_proposal, change_lines, claim_lines, claims_of, clipped, fingerprint, prompt_text,
+    reject_proposal, waits, Claim, Claims, MAX_SHOWN_CHARS,
 };
 use super::{emit, refusal_body, REFUSED_EXIT};
 use crate::amend::{amend, AmendInput};
@@ -288,11 +288,8 @@ fn counted(proposals: usize) -> String {
 fn told(workspace: &Path, proposal: &Proposal, clip: bool) -> Vec<String> {
     let mut lines = vec![format!("why: {}", plain(&proposal.summary()))];
     for event in proposals::linked_prompts(workspace, proposal) {
-        let prompt = if clip {
-            clipped(&event.prompt)
-        } else {
-            plain(&event.prompt)
-        };
+        let said = prompt_text(workspace, &event.prompt);
+        let prompt = if clip { clipped(&said) } else { said };
         lines.push(format!(
             "prompt {} ({}): {prompt}",
             plain(&event.id),
@@ -430,7 +427,7 @@ fn unexplained_lines(workspace: &Path) -> Result<Vec<String>> {
         lines.push(format!(
             "    prompt {}: {}",
             plain(&event.id),
-            clipped(&event.prompt)
+            clipped(&prompt_text(workspace, &event.prompt))
         ));
         lines.push(format!(
             "    answered {}: {}",
@@ -541,10 +538,14 @@ pub fn satisfied(effective: &Value, decisions: &[Value], kind: &str, id: &str) -
     u64::try_from(counted).is_ok_and(|have| have >= needed)
 }
 
+pub(super) fn unseen(ch: char) -> bool {
+    matches!(ch, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}')
+}
+
 pub(super) fn plain(text: &str) -> String {
     text.chars()
         .map(|ch| if ch.is_control() { ' ' } else { ch })
-        .filter(|ch| !matches!(ch, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}'))
+        .filter(|ch| !unseen(*ch))
         .collect()
 }
 

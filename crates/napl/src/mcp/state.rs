@@ -5,8 +5,9 @@ use serde_json::{json, Map, Value};
 
 use super::tools::no_workspace;
 use crate::amend::{outline, Outline, Refusal, Sentence};
-use crate::digest::{aside_view, drift_counts, inline, newest_aside, open_proposals};
+use crate::digest::{aside_view, drift_counts, newest_aside, open_proposals, preview};
 use crate::error::OutcomeCode;
+use crate::event_store::checkouts;
 use crate::event_store::links::{self, PromptEvent};
 use crate::kinds::ModuleKind;
 use crate::proposals::ProposalView;
@@ -48,13 +49,13 @@ pub fn napl_state(workspace: Option<&Path>, arguments: &Value) -> Result<Value, 
         "branch": read_branch(workspace),
         "modules": modules,
         "openProposals": proposals.iter().map(proposal_json).collect::<Vec<Value>>(),
-        "undispositioned": events.iter().skip(omitted_events).map(event_json).collect::<Vec<Value>>(),
+        "undispositioned": events.iter().skip(omitted_events).map(|event| event_json(workspace, event)).collect::<Vec<Value>>(),
         "drift": {
             "d0": drift.map(|(d0, _)| d0),
             "d1": drift.map(|(_, d1)| d1),
             "d2Open": verdicts::awaiting_direction(workspace).ok().map(|waiting| waiting.len()),
         },
-        "captureGaps": gaps.into_iter().skip(omitted_gaps).collect::<Vec<Value>>(),
+        "captureGaps": gaps.into_iter().skip(omitted_gaps).map(|gap| checkouts::shown(workspace, gap)).collect::<Vec<Value>>(),
     });
     if let Some(detail) = refused {
         state["proposalsRefused"] = Value::String(detail);
@@ -63,7 +64,7 @@ pub fn napl_state(workspace: Option<&Path>, arguments: &Value) -> Result<Value, 
     if !shown.is_empty() {
         state["setAside"] = shown
             .iter()
-            .map(|aside| aside_view(aside, PREVIEW_CHARS))
+            .map(|aside| aside_view(workspace, aside, PREVIEW_CHARS))
             .collect();
     }
     let omitted_aside = left.aside.len() - shown.len();
@@ -84,10 +85,10 @@ fn store_refusal(err: &std::io::Error) -> Refusal {
     )
 }
 
-fn event_json(event: &PromptEvent) -> Value {
+fn event_json(workspace: &Path, event: &PromptEvent) -> Value {
     json!({
         "promptEventId": event.id,
-        "preview": inline(&event.prompt, PREVIEW_CHARS),
+        "preview": preview(workspace, &event.prompt, PREVIEW_CHARS),
         "at": event.at,
         "editedPaths": event.edited_paths,
     })
