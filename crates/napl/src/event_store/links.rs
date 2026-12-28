@@ -367,6 +367,78 @@ pub fn undecided(records: &[Record]) -> Undecided {
     split(journal.events, journal.disposed)
 }
 
+struct Turn {
+    first: String,
+    turn: Option<String>,
+    over: bool,
+}
+
+fn typed_and_latest(records: &[Record], session: &str) -> (Option<Turn>, Option<Turn>) {
+    let (mut typed, mut any): (Option<Turn>, Option<Turn>) = (None, None);
+    for found in records {
+        let value = &found.value;
+        match record::kind_of(value) {
+            Some("event") if value["event"]["session"] == session => {
+                let event = &value["event"];
+                match event["event"].as_str() {
+                    Some(PROMPT_EVENT)
+                        if !event["prompt"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .starts_with(REMINDER_MARKER) =>
+                    {
+                        let turn = || Turn {
+                            first: found.id.clone(),
+                            turn: event["turn"].as_str().map(str::to_string),
+                            over: false,
+                        };
+                        if event["origin"] != HARNESS_ORIGIN {
+                            typed = Some(turn());
+                        }
+                        any = Some(turn());
+                    }
+                    Some(STOP_EVENT | SESSION_END_EVENT) => {
+                        for turn in [&mut typed, &mut any].into_iter().flatten() {
+                            turn.over = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Some("reminder") if value["session"] == session => {
+                for turn in [&mut typed, &mut any].into_iter().flatten() {
+                    turn.over = false;
+                }
+            }
+            _ => {}
+        }
+    }
+    (typed, any)
+}
+
+pub fn holds_typed_prompt(records: &[Record], session: &str) -> bool {
+    typed_and_latest(records, session).0.is_some()
+}
+
+pub fn outside_running_turn(
+    records: &[Record],
+    mut open: Vec<PromptEvent>,
+    session: &str,
+) -> Vec<PromptEvent> {
+    let (typed, any) = typed_and_latest(records, session);
+    let running = typed
+        .filter(|turn| !turn.over)
+        .or_else(|| any.filter(|turn| !turn.over));
+    if let Some(running) = running {
+        open.retain(|event| {
+            event.session != session
+                || !(event.id >= running.first
+                    || (running.turn.is_some() && event.turn == running.turn))
+        });
+    }
+    open
+}
+
 fn waiting(workspace: &Path, newest: Option<usize>) -> io::Result<Undecided> {
     let mut journal = journal(&scanned(workspace, newest)?.records, &canonical(workspace));
     if newest.is_none() {

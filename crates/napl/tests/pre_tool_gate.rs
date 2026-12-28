@@ -213,6 +213,74 @@ mod gate {
         );
     }
 
+    fn newer_segments(ws: &Path, after: &str, count: usize, records_each: usize) {
+        let dir = local_area(ws).join("segments");
+        let made = ulid::millis_of(after).unwrap();
+        for segment in 0..count {
+            let millis = made + 1 + segment as u64;
+            let mut bytes = Vec::new();
+            for serial in 0..records_each {
+                let stop = json!({"v": 1, "harness": "claude-code", "event": "stop", "session": "filler",
+                    "note": "x".repeat(200)});
+                bytes.extend(record::frame(&record::event(
+                    &ulid::encode(millis, serial as u128),
+                    stop,
+                )));
+            }
+            let name = format!("{}-2147483646.jsonl", ulid::encode(millis, 0));
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+    }
+
+    fn gated_store(root: &Path) -> (PathBuf, String) {
+        let ws = workspace(root, "");
+        policy(&ws, r#"{"v":1,"preToolGate":"commit"}"#);
+        let reply = hook(&ws, "prompt", json!({"session_id": "old", "prompt": OLDER})).unwrap();
+        let open = injected_event_id(
+            reply["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap(),
+        );
+        (ws, open)
+    }
+
+    #[test]
+    fn h4_the_gate_finds_the_newest_prompt_of_many_segments_and_judges_no_older_than_it_reads() {
+        let scratch = scratch("gate-many");
+        let (ws, open) = gated_store(&scratch.root.join("main"));
+        let dir = local_area(&ws).join("segments");
+        let made = ulid::millis_of(&open).unwrap();
+        for segment in 0..5000 {
+            let millis = made - 60_000 + segment;
+            let id = ulid::encode(millis, 0);
+            let stop =
+                json!({"v": 1, "harness": "claude-code", "event": "stop", "session": "filler"});
+            std::fs::write(
+                dir.join(format!("{id}-2147483646.jsonl")),
+                record::frame(&record::event(&id, stop)),
+            )
+            .unwrap();
+        }
+        let reason = denial(shell(&ws, "git commit -m x"));
+        assert!(reason.contains("prompt(s)"), "{reason}");
+
+        newer_segments(&ws, &open, 4096, 1);
+        assert_eq!(shell(&ws, "git commit -m x"), None);
+        assert!(gaps(&ws, "hook-response-failed").is_empty());
+        assert!(precommit_reason(&ws).contains("prompt(s)"));
+    }
+
+    #[test]
+    fn h4_a_store_too_large_to_read_in_the_time_allows_the_commit() {
+        let scratch = scratch("gate-large");
+        let (ws, open) = gated_store(&scratch.root.join("main"));
+        assert!(shell(&ws, "git commit -m x").is_some(), "small: blocked");
+        newer_segments(&ws, &open, 8, 12_000);
+        assert_eq!(shell(&ws, "git commit -m x"), None);
+        assert!(gaps(&ws, "hook-response-failed").is_empty());
+        assert!(precommit_reason(&ws).contains("prompt(s)"));
+    }
+
     fn files_in(dir: &Path) -> Vec<PathBuf> {
         let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
             .into_iter()
