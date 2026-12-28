@@ -110,7 +110,7 @@ entries:
     file: "crates/napl-sync-api/src/policy.rs"
     lines:
       - 4
-      - 348
+      - 352
     note: "the policy of a project"
   - promptLines:
       - 67
@@ -392,3 +392,11 @@ entries:
       - 252
       - 277
     note: "the operator commands the binary dispatches"
+  - promptLines:
+      - 61
+      - 61
+    file: "crates/napl-sync-api/src/policy.rs"
+    lines:
+      - 224
+      - 291
+    note: "the parser refuses an unknown field, a wrong type or an out-of-range value, preToolGate and localRetentionDays included"

@@ -6,6 +6,7 @@
     "quickstart",
     "agents",
     "first-session",
+    "spec-as-source",
     "[Tutorial](/tutorial)",
     "---Guides---",
     "writing-prompts",
@@ -13,13 +14,18 @@
     "approving",
     "drift",
     "teams",
+    "admin-install",
+    "sync",
+    "headless",
     "running",
     "---Help---",
     "troubleshooting",
+    "limits",
     "migrating",
     "data-flow",
     "---Reference---",
     "file-formats",
+    "weekly-export",
     "reference"
   ]
 }

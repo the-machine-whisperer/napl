@@ -305,6 +305,9 @@ pub fn intent_diff(
             .collect::<Vec<Value>>(),
         "policyChanged": policy_changed,
     });
+    if let Some(governing) = governing.filter(|governing| !governing.warnings.is_empty()) {
+        body["warnings"] = json!(governing.warnings);
+    }
     let hand_edited = hand_edits(workspace, || Ok(shared.clone()));
     let compared = hand_edited.is_some();
     if let Some(found) = hand_edited {

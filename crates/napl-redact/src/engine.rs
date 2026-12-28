@@ -1,5 +1,7 @@
 use crate::hit::{Hit, Tier};
+use crate::seen::Seen;
 use regex::Regex;
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
@@ -11,6 +13,13 @@ pub enum Edge {
 pub type Accept = fn(&str, usize, usize) -> bool;
 
 #[derive(Clone, Copy)]
+pub enum Needs {
+    Anything,
+    AnyOf(&'static [&'static str]),
+    Check(fn(&Seen) -> bool),
+}
+
+#[derive(Clone, Copy)]
 pub struct Spec {
     pub rule: &'static str,
     pub tier: Tier,
@@ -18,12 +27,26 @@ pub struct Spec {
     pub groups: &'static [usize],
     pub left: Edge,
     pub right: Edge,
+    pub needs: Needs,
     pub accept: Accept,
 }
 
 pub struct Pattern {
     spec: Spec,
-    regex: Regex,
+    regex: OnceLock<Regex>,
+}
+
+impl Pattern {
+    pub fn rule(&self) -> &'static str {
+        self.spec.rule
+    }
+
+    pub fn regex(&self) -> &Regex {
+        self.regex.get_or_init(|| {
+            Regex::new(self.spec.pattern)
+                .unwrap_or_else(|error| panic!("rule {} does not compile: {error}", self.spec.rule))
+        })
+    }
 }
 
 pub fn always(_text: &str, _start: usize, _end: usize) -> bool {
@@ -44,8 +67,13 @@ pub const fn spec(
         groups: &[],
         left,
         right,
+        needs: Needs::Anything,
         accept: always,
     }
+}
+
+pub const fn needing(needs: Needs, spec: Spec) -> Spec {
+    Spec { needs, ..spec }
 }
 
 pub fn compile(specs: &[Spec]) -> Vec<Pattern> {
@@ -53,10 +81,17 @@ pub fn compile(specs: &[Spec]) -> Vec<Pattern> {
         .iter()
         .map(|spec| Pattern {
             spec: *spec,
-            regex: Regex::new(spec.pattern)
-                .unwrap_or_else(|error| panic!("rule {} does not compile: {error}", spec.rule)),
+            regex: OnceLock::new(),
         })
         .collect()
+}
+
+fn may_match(needs: Needs, seen: &Seen) -> bool {
+    match needs {
+        Needs::Anything => true,
+        Needs::AnyOf(literals) => literals.iter().any(|literal| seen.text().contains(literal)),
+        Needs::Check(check) => check(seen),
+    }
 }
 
 fn edge_ok(edge: Edge, neighbour: Option<char>) -> bool {
@@ -71,9 +106,17 @@ fn edge_ok(edge: Edge, neighbour: Option<char>) -> bool {
 }
 
 pub fn find(pattern: &Pattern, text: &str) -> Vec<Hit> {
+    find_in(pattern, &Seen::new(text))
+}
+
+pub fn find_in(pattern: &Pattern, seen: &Seen) -> Vec<Hit> {
     let spec = &pattern.spec;
+    let text = seen.text();
+    if !may_match(spec.needs, seen) {
+        return Vec::new();
+    }
     pattern
-        .regex
+        .regex()
         .captures_iter(text)
         .filter_map(|captures| {
             let span = spec
@@ -94,7 +137,6 @@ pub fn find(pattern: &Pattern, text: &str) -> Vec<Hit> {
         })
         .collect()
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

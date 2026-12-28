@@ -1,0 +1,1969 @@
+napl-store pack v1 9
+napl-store blob v1 36197
+# query: the canonical document, napl q, and napl prompt
+
+The language answers every question through one query surface and builds
+agent context through one prompt builder. This module owns both commands
+and the document they share. Everything here is a pure read: no store
+writes, no locks held, no clock, no randomness, no network (P1). Reads
+serve committed records, with two stated exceptions: reference staleness
+is computed at read time from the working tree as well as the committed
+bytes, so a hand edit to either end of a reference reads stale without
+anything being stored; and the working-tree read mode below serves the
+pending prompt when asked to explicitly. The same committed state plus
+the same working tree produces the same bytes. This module owns `src/query.rs` (taken over
+from the commands module), plus the document builder and prompt builder
+sources it introduces. It holds `src/records.rs`, which adds to the document's
+`state` the proposals, decisions, prompt references, verdicts awaiting a
+direction and capture gap counts that the reader, local or over a socket, may
+see.
+
+## The canonical document
+
+One JSON value, `docVersion 1`, built at query time from committed state:
+the store head, module states, attribution records, staged-evidence usage
+inside receipts, recorded surfaces, and the committed prompt bytes. Top
+level: `docVersion`, `head` (the snapshot hash), `modules`, `history`,
+`state`.
+
+Each module carries `name`, `kind`, `promptPath`, `deps`, `targets`,
+`surfaceHash`, `pending`, `attribution` (an object whose `status` is
+`fresh`, `stale`, or `absent`), `sections`, `frontmatterCases` (cases
+declared in frontmatter `tests:`, which have no body position),
+`covers` on an anchored module, `satisfies` where declared, and
+`files` (owned output paths, or the covered paths of an anchored
+module's last landing), and `outline`: the prompt body's
+headings in order, each `{text, level, line}` with the line
+body-normalized and 1-based, so "which body line is this heading on"
+is a query, never a raw file read. Sections are the module's attribution
+entries, and every section is a SELF-CONTAINED REF: it carries `head`,
+`module`, `promptPath`, `lines` (body-normalized, 1-based, inclusive),
+`note`, `law` (true exactly when the entry owns no file), `files` (each
+`{path, lines, head}`), `direction` (`prompt_to_code` or
+`code_to_prompt`, per the reference contract in the napl module; entries
+recorded before directions read `prompt_to_code`), `provenance` (an
+object with `model`, `timestamp`, `toolVersion`, and `usage`, each
+absent field served as `unavailable`, never invented), `referenceStatus`
+(`fresh` or `stale`), `staleEndpoints` (empty when fresh, `code` and
+`prompt` when stale), and `cases` — the `::: test` directive cases
+whose block range intersects the section's range, each
+`{name, given, expect, lines}` with values in canonical JSON. A directive
+case intersecting no entry lands in a synthetic section with empty
+`files`. When a module's attribution is stale, sections still carry
+their cases (cases derive from prompt bytes, not from attribution) but
+each section carries `associationStale: true` and the module's status
+says `stale`: the section-to-file pairing cannot be trusted, the case
+data can.
+
+Each file ref inside a section carries `claim`, `whole` when the entry
+owns the file with no line range and `range` when it names one, so a
+consumer never guesses whether `lines` bounds the claim or merely
+samples it.
+
+Docs fences from the napl module's directive law surface here per
+section: `sections[].docs` is the ordered list of docs payloads whose
+fence sits inside the section's line range, each
+`{directive, attrs, lines, body}` with inner fences verbatim in the
+body. The module preamble fence, when present, is served at
+`modules[].docs` beside the sections. Docs `lines` are physical prompt
+coordinates, the one place physical coordinates appear in the
+document, because docs fences are excluded from the semantic body that
+every other coordinate speaks in; the document states both coordinate
+systems explicitly. A module with no docs fences serves empty docs
+lists, never null.
+
+The committed document's docs are read from the committed prompt
+object, the whole prompt file the module's state names, never from
+the working tree, for the same reason the committed document's
+sections, files, and attribution ignore the working tree: the
+document is what the store recorded, and a docs edit that has not
+passed through the docs record does not exist to it. A renderer
+serving the committed document therefore shows exactly the prose a
+`docs-only` or module transition installed, byte for byte, and
+hovering that prose can only ever reveal code the store attributes.
+Reading docs out of committed bytes is the fence split alone, never
+the example validation that guards the door at commit time: those
+bytes already passed the gate when they were recorded, and re-judging
+them against a grammar that has since moved would let a flag rename
+silently erase served prose. A state recorded before prompt objects
+existed, or one whose prompt object cannot be read, serves its docs
+lists empty rather than guessing from the working tree, and the
+module's next commit records the baseline. Under `--working-tree`
+docs come from the working-tree prompt files as before, which is the
+read the LSP and the editing loop want.
+
+The document's freshness verdicts and the language server's are one
+analysis: a section the LSP would squiggle as reference-stale reads
+`referenceStatus: stale` here with the same endpoints, never a
+hardcoded fresh.
+
+History entries carry the transition hash, module, target, outcome, and
+`usage` — `{model, input, output, cacheRead}` from the staged record's
+validated usage evidence, or null when none was supplied; absent
+telemetry is null, never zero.
+
+A history entry carries the transition's kind: an ordinary install
+says `installed`, and a docs-only transition says `docs-only` as both
+its `kind` and its `outcome`, so any reader of the document tells
+prose history from semantic history without dereferencing the
+transition object.
+
+`state` is the status report plus the records the workspace holds beside
+its code. `proposals` lists each proposal as `{id, module, state, shared,
+object, summary, promptRefs, decisions}`, `decisions` each recorded
+decision as `{id, subject, outcome, principal, surface, at, durationMs,
+note}`, and `promptRefs` each referenced prompt once, as `{id, hmac,
+harness, session, turn, parent, proposals, transitions}`: a name for a
+prompt, never its text. `driftFindings` is the drift report's findings,
+`awaitingDirection` the verdicts waiting for a person to choose a side,
+and `captureGaps` `{total, byReason}`, counts and nothing else. `sync`
+is `.napl/sync-state.json` as `{branch, local, remote, relation}`, present
+when that file is. Both are this machine's, so the shareable reading has no
+`sync` and counts no capture gap. Proposals come from the local drafts, the shared and
+approved records of the store and the provenance of what has landed;
+prompt references and decisions come from the same places.
+
+`--shareable` reads the document for the network, which is what `napl
+serve` does: only published proposals, those a ref names or a provenance
+record lists, with the summary and references of the stored object, and
+no decision on a local draft. A landed proposal no ref names reads from its
+provenance record, as any clone reads it, not from the draft of the machine
+that wrote it. Without it, on a standard input and output
+surface, drafts are served too. Every member copied into these records is
+named by the builder, so a field a record gains later stays off the wire
+until it is listed.
+
+Canonical serialization throughout: sorted keys, total ordering for every
+array (modules by name; sections by start then end line; files and cases
+by path and name; history by transition sequence, transition hash as
+tiebreaker), no absolute paths anywhere (`promptPath` and file paths are
+workspace-relative), one trailing newline. The same committed state
+produces the same document bytes on any machine.
+
+::: test
+name: q with no arguments emits the canonical document byte-stably
+given: { workspace: fixture_two_modules, runs: 2 }
+expect: { bytes_equal: true, top_level_keys: [docVersion, head, history, modules, state] }
+:::
+
+::: test
+name: the document contains no absolute paths
+given: { workspace: fixture_two_modules }
+expect: { absolute_paths: 0 }
+:::
+
+::: test
+name: directive cases appear inside their owning section
+given: { workspace: fixture_with_directive_case, attribution: fresh }
+expect: { section_cases: 1, case_fields: [expect, given, lines, name] }
+:::
+
+::: test
+name: stale attribution keeps cases and marks the association stale
+given: { workspace: fixture_with_directive_case, attribution: stale }
+expect: { section_cases: 1, association_stale: true, module_status: stale }
+:::
+
+::: test
+name: section refs are self-contained
+given: { workspace: fixture_two_modules }
+expect: { section_fields_present: [direction, head, lines, module, promptPath, provenance, referenceStatus, staleEndpoints] }
+:::
+
+::: test
+name: usage from staged evidence appears in history entries
+given: { workspace: fixture_two_modules, commit_with_usage: true }
+expect: { history_usage_fields: [cacheRead, input, model, output], absent_usage: null }
+:::
+
+::: test
+name: a docs-only transition is told apart in history without dereferencing the transition
+given: { workspace: fixture_two_modules, then: [docs_edit, add_prompt_path, commit] }
+expect: { last_history_kind: docs-only, last_history_outcome: docs-only, ordinary_entries_say: installed }
+:::
+
+::: test
+name: a section's docs payloads arrive in order with their bodies verbatim
+given: { workspace: fixture_with_docs_fences }
+expect: { docs_fields: [attrs, body, directive, lines], order_preserved: true }
+:::
+
+::: test
+name: "the committed document serves the docs the store recorded, not the working tree"
+given: { workspace: fixture_with_docs_fences, then: [edit_docs_fence_without_recording] }
+expect: { committed_docs_unchanged: true, working_tree_docs_show_edit: true }
+:::
+
+::: test
+name: a docs-only commit moves the committed document's docs and nothing else in the module
+given: { workspace: fixture_with_docs_fences, then: [docs_edit, add_prompt_path, commit] }
+expect: { committed_docs_show_edit: true, sections_unmoved: true, input_key_changed: false }
+:::
+
+::: test
+name: a state without a prompt baseline serves empty docs rather than guessing
+given: { workspace: fixture_committed_before_prompt_objects }
+expect: { module_docs: [], section_docs_empty: true, working_tree_mode_still_serves_docs: true }
+:::
+
+::: test
+name: a module preamble fence serves title and description in module docs
+given: { workspace: fixture_with_module_preamble }
+expect: { module_docs_attrs: [description, title] }
+:::
+
+::: test
+name: a module with no docs fences serves empty docs lists
+given: { workspace: fixture_two_modules }
+expect: { module_docs: [], section_docs_empty: true, nulls: 0 }
+:::
+
+::: test
+name: file refs carry the claim discriminator
+given: { workspace: fixture_two_modules }
+expect: { file_claims_subset_of: [range, whole] }
+:::
+
+::: test
+name: reference staleness in the document matches the language server verdict
+given: { workspace: fixture_with_stale_reference }
+expect: { reference_status: stale, lsp_parity: true, hardcoded_fresh: false }
+:::
+
+## napl q
+
+`napl q` is shaped exactly like jq and IS jq: expressions are evaluated
+by an embedded jq engine (the jaq crate, version pinned by the lockfile,
+upgraded only through a normal committed change). Impure builtins are
+rejected at expression compile time (`env`, `$ENV`, `now`, `input`,
+`inputs`, `debug`, `stderr`, `input_line_number`, and anything else doing
+I/O or randomness), so an expression is a pure function of its input.
+`import` and `include`, of a module or a data file, are refused the same
+way, with exit 3: no file is ever read for an expression.
+
+Argv grammar, exactly three forms; more than one input is a usage
+error; `--` is accepted before a path starting with a dash; the
+expression is always required and there is deliberately no shorthand
+for identity anywhere, because the primary caller is a language model
+session and a bare invocation that dumps the whole document is a
+context bomb, not a convenience; the usage error for a missing
+expression teaches `.` as the explicit spelling and jq demands its
+filter the same way:
+
+    napl q <expr>           expression over the canonical document
+    napl q <expr> -         expression over stdin
+    napl q <expr> <file>    expression over a JSON file
+
+`--shareable` and `--working-tree` change which document the first form
+reads and nothing else.
+
+Input may be a single JSON value or a stream of values (JSONL); the
+expression applies per value exactly as jq does. Each result value is
+canonically serialized, one per line; `-r`/`--raw-output` emits string
+results as their raw contents exactly as jq does, one result per
+output line with exactly one newline between results and one at the
+end, never doubled when the string itself ends in one, so shell
+pipelines never need a dequoting round trip and a raw result diffs
+clean against the file it came from. An empty result stream is exit 0
+with no output. Because canonical serialization is already one compact
+value per line, jq's `-c`/`--compact-output` is accepted as a
+harmless synonym of the default: it changes nothing and never errors,
+so the jq reflex costs no usage round trip; `-c` composes with `-r`
+exactly as it does in jq, where raw string output ignores it. Errors are canonical JSON on stderr with pinned exit
+codes: 2 usage, 3 expression parse or refused builtin, 4 input parse, 5
+runtime or type error. Evaluation carries a compiled-in output ceiling of
+64 MiB, enforced functionally and surfaced as `resource-limit` with its
+existing exit code; recursion depth is bounded by the embedded engine's
+own evaluation stack rather than a compiled-in constant, and an
+expression exceeding it aborts rather than returning wrong data. Piping any napl command's
+canonical JSON back through an expression works by construction:
+`napl status | napl q '.pending' -`.
+
+::: test
+name: q evaluates a jq expression over the document
+given: { workspace: fixture_two_modules, expr: ".modules[].name" }
+expect: { output_lines: [consumer, leaf] }
+:::
+
+::: test
+name: q accepts the compact flag as a synonym of the default output
+given: { workspace: fixture_two_modules, invocations: ["q .pending", "q -c .pending", "q --compact-output .pending"] }
+expect: { outputs_byte_identical: true, exit_codes: [0, 0, 0] }
+:::
+
+::: test
+name: q without an expression is a usage error teaching the explicit dot
+given: { workspace: fixture_two_modules, invocations: ["q", "q -c", "q -r"] }
+expect: { exit_codes: [2, 2, 2], error_teaches_dot: true, document_dumped: false }
+:::
+
+::: test
+name: q compact composes with raw output changing nothing
+given: { stdin: "{\"a\":\"x\"}", expr: ".a", input: "-", flags: ["-r", "-c -r"] }
+expect: { outputs_byte_identical: true, raw_string_unquoted: true }
+:::
+
+::: test
+name: q evaluates an expression over stdin when the input is a dash
+given: { stdin: "{\"pending\":[\"m\"]}", expr: ".pending", input: "-" }
+expect: { output: "[\"m\"]" }
+:::
+
+::: test
+name: q rejects an invalid expression without touching the store
+given: { workspace: fixture_two_modules, expr: ".[unclosed" }
+expect: { exit_code: 3, store_bytes_unchanged: true }
+:::
+
+::: test
+name: q refuses impure builtins
+given: { workspace: fixture_two_modules, expr: "now" }
+expect: { exit_code: 3, error_names_builtin: true }
+:::
+
+::: test
+name: q raw output emits string contents without quotes exactly as jq dash r
+given: { workspace: fixture_two_modules, expr: ".modules[0].name", flags: [-r] }
+expect: { output: leaf_unquoted, trailing_newline: true }
+:::
+
+::: test
+name: the document serves a heading outline with body line numbers
+given: { workspace: fixture_two_modules }
+expect: { outline_present: true, outline_entry_fields: [level, line, text], lines_body_normalized: true }
+:::
+
+## The docs envelope: napl q --output=markdown
+
+`napl q --output=markdown` renders the canonical document's docs as
+markdown, packaged in one JSON envelope, because every docs consumer
+(a site, a README generator, an editor) wants the same three things at
+once: prose as markdown, sections with stable identities, and the code
+each section attributes. Assembling those client-side from the raw
+document means re-deriving serialization the language already owns,
+and every past attempt to regex prose into markdown outside the
+toolchain produced escaping defects the emitter cannot, because the
+emitter walks recorded structure, the fence split and the outline,
+never text.
+
+The flag composes with the document form only; with `-` or a file
+input it is exit 2, usage, teaching that markdown rendering is a
+reading of the store, not a jq transformation. The expression stays
+required and selects modules: it is evaluated against the canonical
+document first, and its result must be the document itself, one module
+value, or an array of module values; any other result is exit 2 naming
+the three accepted shapes. `napl q . --output=markdown` renders every
+module.
+
+The envelope is `{docsVersion: 1, head, modules}` under the same
+canonical serialization law as the document: sorted keys, total array
+orderings, no absolute paths, one trailing newline, byte-stable across
+machines. Each envelope module carries `name`, `promptPath`, `title`
+(the text of the first heading inside the module's preamble docs
+fence), `description` (the first paragraph after that heading), both
+served empty when the preamble or its parts are absent, `markdown`
+(the preamble fence rendered), and `sections`.
+
+Envelope sections regroup the document's one-section-per-file-ref
+shape into prose shape: entries sharing an identical line range merge
+into one envelope section whose `files` concatenate deduplicated by
+path and lines, whose `referenceStatus` is stale when any constituent
+is stale, and whose provenance keeps every constituent record. A
+case-only group, one with empty files, whose range sits strictly
+inside exactly one surviving section joins that section, and the join
+carries everything the group owned: cases append, files and staleness
+merge, nothing is dropped on the floor because a guarantee that
+arrives without its provenance reads fresher than the store knows it
+to be. Each envelope section carries `id`, the string
+`<module>-<start>-<end>` from its body-normalized line range, stable
+across heading renames because no heading text participates; `lines`;
+`markdown`, the section's docs fences rendered in order; `cases`
+verbatim from the document; and `files`, where each file ref carries
+the document's fields plus `excerpt`, the claimed span's bytes read
+from the committed blob at the ref's recorded head, the whole file
+when the claim is `whole`, verbatim to the byte.
+
+Each envelope section also serves its docs fence by fence, because a
+hover that answers every paragraph with the whole section's claims is
+answering a question nobody asked. `fences` is the ordered list of
+the section's rendered docs-family fences, each `{lines, markdown,
+sources}`, where `sources` resolves the fence's own position against
+EVERY attribution entry whose range contains it, not just the
+section it sits in, ordered by span length ascending, then path,
+then start line, so the narrowest claim about the prose under the
+cursor always speaks first. Each source carries the entry's files
+with their excerpts, exactly as section files do. The section's
+`markdown` remains the fences rendered in order, so a consumer that
+wants the page renders `markdown` and a consumer that wants
+granularity walks `fences`; the two are the same bytes in the same
+order by construction.
+
+Rendered markdown is CommonMark plus GFM, nothing else: no JSX, no
+raw HTML, no directive syntax survives into it. A docs fence body
+passes through as the prose it already is. A note or warning directive
+renders as a GFM alert blockquote, `> [!NOTE]` or `> [!WARNING]`. An
+example directive renders as a fenced code block whose info string is
+the example's lang plus `title="<name>"`, and the fence run is one
+backtick longer than the longest backtick run inside the body, so an
+example that itself contains fences nests without truncation.
+Guarantees stay data: the envelope serves cases, never a rendered
+table, because tables want anchors and interaction and those belong to
+whatever renders the envelope, not to the language.
+
+::: test
+name: the docs envelope is byte-stable and canonically shaped
+given: { workspace: fixture_two_modules, invocation: "q . --output=markdown", runs: 2 }
+expect: { bytes_equal: true, top_level_keys: [docsVersion, head, modules], docs_version: 1 }
+:::
+
+::: test
+name: the expression selects which modules the envelope renders
+given: { workspace: fixture_two_modules, invocations: ["q '.modules[0]' --output=markdown", "q '.modules' --output=markdown"] }
+expect: { module_counts: [1, 2], exit_codes: [0, 0] }
+:::
+
+::: test
+name: a scalar expression result refuses markdown output naming the accepted shapes
+given: { workspace: fixture_two_modules, expr: ".head", flags: ["--output=markdown"] }
+expect: { exit_code: 2, error_names_shapes: [document, module, module_array] }
+:::
+
+::: test
+name: markdown output refuses stdin and file inputs
+given: { stdin: "{}", invocations: ["q . --output=markdown -", "q . --output=markdown some.json"] }
+expect: { exit_codes: [2, 2] }
+:::
+
+::: test
+name: envelope sections merge same-range entries and keep every provenance record
+given: { workspace: fixture_overlapping_attribution }
+expect: { same_range_entries_merged: true, files_deduped_by_path_and_lines: true, stale_when_any_constituent_stale: true, provenance_records_kept: all }
+:::
+
+::: test
+name: a contained case-only group joins its section carrying files and staleness
+given: { workspace: fixture_with_directive_case }
+expect: { case_only_group_joined: true, joined_cases_appended: true, joined_files_merged: true, joined_staleness_merged: true }
+:::
+
+::: test
+name: rendered markdown carries no jsx html or directive syntax
+given: { workspace: fixture_two_modules, invocation: "q . --output=markdown" }
+expect: { markdown_contains_jsx: false, markdown_contains_raw_html: false, markdown_contains_directive_fences: false }
+:::
+
+::: test
+name: an example containing fences renders inside a longer fence run
+given: { docs_body_with: "an example whose body holds a three-backtick fence" }
+expect: { outer_fence_run: 4, body_verbatim: true }
+:::
+
+::: test
+name: a file ref excerpt is the committed span byte for byte
+given: { workspace: fixture_two_modules }
+expect: { excerpt_equals_committed_blob_span: true, whole_claim_serves_whole_file: true }
+:::
+
+::: test
+name: a fence resolves every containing entry narrowest first
+given: { workspace: fixture_overlapping_attribution }
+expect: { fence_sources_ordered_by: [span_asc, path, start], narrowest_first: true, includes_entries_beyond_owning_section: true }
+:::
+
+::: test
+name: fence markdown concatenated in order equals the section markdown
+given: { workspace: fixture_two_modules }
+expect: { fences_concat_equals_section_markdown: true }
+:::
+
+::: test
+name: an example fence info string carries its lang before its title
+given: { workspace: fixture_two_modules }
+expect: { info_string_format: "<lang> title=\"<name>\"", lang_present_when_declared: true }
+:::
+
+## napl prompt
+
+`napl prompt` (alias `napl p`) is the prompt builder: it reads refs from
+stdin — the objects a `napl q` stage selected — and emits markdown built
+from committed state at the refs' snapshot, never current head, and
+never the working tree except under the explicit `--working-tree` mode
+defined in the working-tree reads section. Stdin is typed-ref JSONL: one JSON object per line
+carrying `head`, `lines`, and exactly one of `path` or `promptPath`;
+unknown extra fields are ignored. A line that is not an object, carries
+both path kinds or neither, or has a non-integer, zero, reversed, or
+out-of-range line range is an error naming the input line number, never a
+silent skip. Empty stdin is an error saying nothing was selected. Refs
+naming more than one head in a single invocation error. Duplicate refs
+(same head, path, range) emit once; input order is otherwise preserved.
+
+Materialization reads the snapshot's content-addressed blobs; committed
+prompts and committed module outputs are the only eligible paths. A
+`{path, lines}` ref resolves to its owning module through the snapshot's
+output manifests — owned globs are disjoint by commit invariant, so
+ownership is unique, and a discovered overlap is a store-integrity
+failure, not a guess. A prompt ref yields specification prose; a file ref
+yields code: one resolver, both directions. Every chunk gets a provenance
+header naming `path:start-end` plus the module and note when known.
+Cases render after their section's prose as canonical JSON code blocks
+inside dynamically sized fences, immune to backticks in values.
+
+Law closure by default: the `law: true` sections of every module a ref
+touched are appended once, deduplicated, ordered by module then range,
+under one trailing header; `--no-laws` opts out. Refs into a module whose
+attribution is stale refuse by default with that module's fix directive;
+`--allow-stale` proceeds and stamps `stale` into the affected provenance
+headers. Unresolvable refs (absent path, unavailable snapshot) error
+naming the ref's input line.
+
+::: test
+name: prompt materializes a prompt ref with a provenance header
+given: { workspace: fixture_two_modules, stdin: section_ref_for_leaf }
+expect: { output_contains_prose: true, header_format: "path:start-end" }
+:::
+
+::: test
+name: prompt materializes a generated-file ref symmetrically
+given: { workspace: fixture_two_modules, stdin: file_ref_for_leaf_output }
+expect: { output_contains_code: true }
+:::
+
+::: test
+name: prompt appends law sections by default and omits them under no-laws
+given: { workspace: fixture_with_law_section, stdin: section_ref_non_law }
+expect: { laws_appended_default: true, laws_with_flag: false }
+:::
+
+::: test
+name: prompt refuses refs into a stale module by default
+given: { workspace: fixture_with_directive_case, attribution: stale, stdin: section_ref }
+expect: { exit_nonzero: true, directive_present: true, allow_stale_overrides: true }
+:::
+
+::: test
+name: prompt errors on a malformed stdin line naming its line number
+given: { stdin_lines: [valid_ref, "not json"] }
+expect: { exit_nonzero: true, error_names_line: 2 }
+:::
+
+::: test
+name: prompt errors on empty stdin
+given: { stdin: "" }
+expect: { exit_nonzero: true, error: nothing_selected }
+:::
+
+::: test
+name: prompt deduplicates identical refs and preserves input order
+given: { stdin_lines: [ref_a, ref_b, ref_a] }
+expect: { chunks: 2, order: [ref_a, ref_b] }
+:::
+
+::: test
+name: "prompt resolves refs against their snapshot, not current head"
+given: { workspace: fixture_two_modules, ref_head: previous_snapshot, edits_after: leaf_recommitted }
+expect: { materialized_bytes: previous_snapshot_bytes }
+:::
+
+## Working-tree reads, byte-exact retrieval, and pre-add validation
+
+Three reads exist so that a tool amending a prompt can read exactly what
+it is amending, retrieve the exact bytes it is about to splice, and
+validate the result before anything stages, without a single raw file
+read. All three are pure reads: no store writes, no locks, no clock, no
+staging. Each is a pure function of the committed state plus the on-disk
+prompt bytes it explicitly names, and byte-stable across runs over the
+same inputs.
+
+`napl q --working-tree` builds the canonical document with every
+prompt-derived fact enumerated from the on-disk prompt files instead of
+the committed blobs: frontmatter, sections, `::: test` directive cases,
+and body line ranges all reflect the pending working-tree prompt,
+including sections and cases that exist only in the working tree.
+Store-derived facts are unchanged and still committed: `head`, module
+states, history, receipts. The top level carries `workingTree: true`,
+and each section carries `workingTree: true` in place of a committed
+`head` value, so a working-tree ref can never be mistaken for a
+committed one and no hash is ever invented for uncommitted bytes.
+Section file associations are the committed map's claims transported
+through the prompt's committed-to-pending diff, the same deterministic
+transport `add` uses: an association whose prompt range transports
+cleanly is served intact, and a section whose range lands in a
+rewritten or ambiguous region serves `files: []` with
+`associationUnproven: true`. The view never re-associates files by
+range arithmetic over the re-anchored body; an overlap that happens to
+exist in the pending text is not a claim, and serving it as one would
+be inventing a mapping nobody made.
+Section-to-file association under a stale attribution behaves exactly as
+today: sections carry their cases, `associationStale: true` marks the
+pairing untrustworthy, and nothing pretends freshness. Reference
+staleness fields serve exactly as in the committed document.
+
+`napl prompt --working-tree` resolves `promptPath` refs against the
+on-disk prompt file instead of a committed blob. A working-tree ref
+carries `workingTree: true` and no `head`; a ref carrying both, or a mix
+of working-tree and committed refs in one invocation, is a usage error
+naming the input line. Everything else about materialization holds:
+provenance headers, law closure from committed state, case rendering,
+error shapes.
+
+`napl prompt --bytes` is byte-exact retrieval, the inverse of the edit a
+tool is about to make: the ref's line range materializes as the exact
+source bytes of that range, no reflow, no case rendering, no law
+closure, no provenance header, one trailing newline. It accepts exactly
+one ref; more than one is a usage error. It composes with
+`--working-tree` so a splice can be computed against the pending file.
+The bytes returned are byte-identical to the named lines of the source,
+so retrieve-then-splice is deterministic by construction.
+
+`napl check <promptPath>` is dry validation of an on-disk prompt file
+before `add`: frontmatter shape and module-name rules per the napl
+contract, body normalization, directive grammar for every `::: test`
+block including canonical JSON in `given` and `expect`, and case-name
+uniqueness. The module-name rules are enforced as name grammar, not
+merely as YAML: a frontmatter value that parses as a string but can
+never be a legal module name (path-metacharacters, a bare `[`, empty
+after trimming) is a finding at check time, never a surprise later.
+Findings are canonical JSON on stdout, each naming the file,
+the line, and what failed; every reported line is the physical
+1-based line in the file as an editor counts it, frontmatter and docs
+fences included, never a body-normalized offset. A refusal that names a
+body line names the physical one for the same reason. Exit codes are pinned: 0 for a valid prompt,
+1 when findings exist, 2 for usage including an unreadable path. The
+store is never touched and nothing stages. `check` passing means the
+prompt parses under the same reader `add` uses; it does not predict
+`add` outcomes that depend on candidates, attribution, or placement, and
+its wording never implies otherwise. `check` teaches while it refuses:
+the finding for a missing opening frontmatter fence carries one
+complete minimal valid prompt inline, so the first error a cold user
+sees contains the whole grammar they were missing; and a checked file
+whose name lacks the `.napl` extension gets a finding saying discovery
+will never find it, naming the extension, whatever else is valid about
+its content. With `--lines` a prompt that parses also answers `lines`, each
+line of the semantic body with the number `promptLines` uses and its line
+in the file; a prompt that does not parse carries no `lines`. `napl check`
+warns `secret-in-spec` for each match of the redaction rules for a secret, a
+private key or a denied word that `allowInSpec` does not allow, changing
+neither `valid` nor the exit code, and veils every such match, allowed or
+not, in what it prints: a finding that would quote one has its reason
+withheld and `--lines` shows its line as a marker.
+
+::: test
+name: q working-tree enumerates a section that exists only in the working tree
+given: { workspace: fixture_two_modules, working_tree_edit: leaf_prompt_gains_section, flags: [--working-tree] }
+expect: { new_section_enumerated: true, top_level_working_tree: true, committed_document_unchanged: true }
+:::
+
+::: test
+name: working-tree sections carry no committed head and mark themselves
+given: { workspace: fixture_two_modules, working_tree_edit: leaf_prompt_gains_section, flags: [--working-tree] }
+expect: { section_working_tree: true, section_head_absent: true }
+:::
+
+::: test
+name: the working-tree document is byte-stable across runs
+given: { workspace: fixture_two_modules, working_tree_edit: leaf_prompt_gains_section, runs: 2 }
+expect: { bytes_equal: true }
+:::
+
+::: test
+name: a transported section keeps its files and a rewritten one serves none unproven
+given: { workspace: fixture_two_modules, working_tree_edit: shift_one_section_rewrite_another, flags: [--working-tree] }
+expect: { shifted_section_files_intact: true, rewritten_section_files: [], rewritten_section_association_unproven: true, overlap_reassociation: 0 }
+:::
+
+::: test
+name: prompt bytes round-trips the exact source bytes of a range
+given: { workspace: fixture_two_modules, stdin: section_ref_for_leaf, flags: [--bytes] }
+expect: { bytes_equal_raw_slice: true, reflow: false, headers: false }
+:::
+
+::: test
+name: prompt bytes refuses more than one ref as a usage error
+given: { stdin_lines: [ref_a, ref_b], flags: [--bytes] }
+expect: { exit_code: 2, error_names_line: 2 }
+:::
+
+::: test
+name: a ref carrying both a head and working-tree is a usage error naming its line
+given: { stdin_lines: [ref_with_head_and_working_tree], flags: [--working-tree] }
+expect: { exit_nonzero: true, error_names_line: 1 }
+:::
+
+::: test
+name: check passes a valid prompt with exit zero and no findings
+given: { workspace: fixture_two_modules, prompt: leaf_prompt_valid }
+expect: { exit_code: 0, findings: 0, store_bytes_unchanged: true }
+:::
+
+::: test
+name: check reports a malformed directive with a finding naming its line
+given: { workspace: fixture_two_modules, prompt: leaf_prompt_broken_directive }
+expect: { exit_code: 1, finding_names_line: true, store_bytes_unchanged: true }
+:::
+
+::: test
+name: the missing-fence finding carries a complete minimal prompt that itself passes check
+given: { workspace: fixture_two_modules, prompt: file_without_frontmatter }
+expect: { exit_code: 1, finding_example_passes_check: true }
+:::
+
+::: test
+name: a checked file without the napl extension is told discovery will never find it
+given: { workspace: fixture_two_modules, prompt: valid_content_named_greeting_md }
+expect: { exit_code: 1, finding_names_extension: ".napl", store_bytes_unchanged: true }
+:::
+
+::: test
+name: a module name that yaml accepts but the grammar forbids is a finding
+given: { workspace: fixture_two_modules, prompt: frontmatter_module_bare_bracket }
+expect: { exit_code: 1, finding_names_module_grammar: true }
+:::
+
+::: test
+name: findings report physical file lines as an editor counts them
+given: { workspace: fixture_two_modules, prompt: empty_module_value_on_file_line_2 }
+expect: { finding_line: 2, line_kind: physical_one_based }
+:::
+
+::: test
+name: a finding after a docs fence names the file line
+given: { workspace: fixture_two_modules, prompt: docs_fence_then_broken_case }
+expect: { finding_line: broken_case_file_line, body_line: physical }
+:::
+
+::: test
+name: the document serves proposals and counts capture gaps and serves the sync state
+given: { workspace: fixture_anchored, records: [shared_and_unshared_proposals, capture_gap, sync_state] }
+expect: { local_proposals: 2, shareable_proposals: 1, capture_gap_total: 1, sync_relation: behind, shareable_capture_gap_total: 0 }
+:::
+napl-store snapshot v1 3975
+{"contractVersion":5,"event":"9027599e76d71335a150b298b9b3807dc7a1c089030bd2c79dbed24d36b5dd34","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["f578fbfb26c3d038739a5784931ff89ad6452fb4e430cb19a60c36f0cc92677e"],"states":[{"module":"adopt","state":"a4e2f22ab6a17df8670619572e04e163f3368f2b73f142d8269260b163e3bf44","target":"rust"},{"module":"agent","state":"d11d731bc696fbaca36fe181901358196e1771bc4b5161192dedabfe906d6c02","target":"rust"},{"module":"ci","state":"019d13d935469091a287e2f5247a68a45442aff8414171504a99c9802492196b","target":"rust"},{"module":"commands","state":"bfaef66b3e8c619540b07db5bfe3b902636de99bd92c22f51491a5645baba4fa","target":"rust"},{"module":"digest","state":"4a47ff840f000b69238612b90ec5d3163106a093e22774e9c930d00aa0a1ab18","target":"rust"},{"module":"doctor","state":"8cb7cdd5a9d30f11ba96757b3e928dac12c2f1a72b4597860cdd293ea2e2138b","target":"rust"},{"module":"drift","state":"2c274fa213b0eb473af9314d4ece3de1922dcd6e5cc816ca09fe6f5b3f5e33ff","target":"rust"},{"module":"hook","state":"2e08eb5be7482fd93afab275c3df12e7e34732b31057c2e03336d13c0cea9650","target":"rust"},{"module":"installers","state":"3d52b8eda888f28cce87d63cb5a72284ed34225e1c1f6f58e7d17756c5272546","target":"rust"},{"module":"interop","state":"efd102e78540564730677bc2fc38b9895ebc72a70799aa76920d0552a252499e","target":"rust"},{"module":"kinds","state":"7d3c730d3ec47259ec9b64e3786f09441c9bf6b6046a8f7c990de3cf0ac5ab35","target":"rust"},{"module":"mcp","state":"9295ad1ba79cf0281320c6c90a34818fae628623e26061a4e2c1e4f2c71ca9a9","target":"rust"},{"module":"merge","state":"3ede91bb12f09fc4afbcf8a91ccfdd5003331692cdc062900f4ea53672b5b3c1","target":"rust"},{"module":"migrate","state":"302112050044f7cd406349441a19c32564fe2ef16a9aa8519ce3657220e0d5de","target":"rust"},{"module":"napl","state":"6fc17b002fa05dd7858528a7c9c950e8b6dc3570c302535e9dd75946ebb6648b","target":"rust"},{"module":"napl_redact","state":"ac7992866e5e6b5f70a64a8647cfa4eaa18ab0b74b0cc876e6abd353b6106519","target":"rust"},{"module":"napl_store","state":"d784b4e89066859d6506ebc83ca08c35b014931d17eea905561327ea32fbc678","target":"rust"},{"module":"napl_sync","state":"a9296da8fa33ccb9c8255b2941d7d9951b6eeb10c2b8b1f82e8ed96ed4b28521","target":"rust"},{"module":"napl_sync_api","state":"43dd3aed424aea5f90ec0d63300ff11b412a78804309a0969152d88d6ecfdb9f","target":"rust"},{"module":"proposals","state":"31ebe99ebc8ce5bed0c32c84d67731ae6b7fb3d06c629e06f8ea6b599aa6ae71","target":"rust"},{"module":"query","state":"bd38ce080a10f22aa4cad5ab67168562c1f27cb4ba74e2008707aa19b19314d4","target":"rust"},{"module":"reanchor","state":"889e646a892f3c68b40025068b7975b414ec153e7a19e848744dae3a75c936a0","target":"rust"},{"module":"reconcile","state":"49851addb524044076df3ea1e2c7a22c9fe7fd20cb9a47681577750a9f225050","target":"rust"},{"module":"review","state":"4a2b06108538af35689faa2d6efad1a3b08031fe9d6f23a76b7ef7410e0e8daf","target":"rust"},{"module":"scrub","state":"d1048ace9cc463a0a380ef6d59545d5a0807406aba8620a8f9e1c06ac4baa0eb","target":"rust"},{"module":"serve","state":"ea5c0ef797bf6a27416cf3b245d1cd7bbe2c734d5c9ebe9cced3c5a3a768ab77","target":"rust"},{"module":"stats","state":"3f57794a468ee83379d06fb36d5f9069d7d66a44cf280f85b718e26bed76e627","target":"rust"},{"module":"store_kinds","state":"4db8155098c60def7ddafaee711ec1b0f6c988c80bf178686a4c65e01ba2984d","target":"rust"},{"module":"store_linemap","state":"9bac8792b0eb6b98660cbf0c97c52ce4183b3c638d2b7319d584ab8337044984","target":"rust"},{"module":"store_merge","state":"b37dc5dd0c5d8a3b854887b5c74b1ab9c1d7413f95dfa3ba57fbdf088e1f55c4","target":"rust"},{"module":"store_pack","state":"4c4edf03a71ffec91d4bdf79c790c401715f9da1d9aa607c63aa16eadf51385f","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"ced87f09389c8a8a54c575c29a1387b17b496f5f8c4931c838ade138d3cec0b8","target":"rust"}]}
+napl-store event v1 158
+{"content":"c489cf8e65be01102451978bc9831bb4b78460aec1d6990e62c28342687606b1","parents":["9f536494c92de3b8799882d025d99e1dda41e3c30634344872bbc7a27d18049c"]}
+napl-store blob v1 9122
+module: "query"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 1
+      - 18
+    file: "crates/napl/src/query.rs"
+    lines: whole
+    note: "the query module owns napl q and napl prompt and the canonical document they share"
+  - promptLines:
+      - 19
+      - 230
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 1
+      - 900
+    note: "the canonical document docVersion 1 built purely from committed records and the working tree, totally ordered, no absolute paths"
+  - promptLines:
+      - 19
+      - 230
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 276
+      - 300
+    note: "the prompt body heading outline served with body-normalized one-based lines so a heading position is a query"
+  - promptLines:
+      - 57
+      - 59
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 527
+      - 546
+    note: "every file ref carries the claim discriminator so a consumer never guesses whether lines bounds the claim or samples it"
+  - promptLines:
+      - 61
+      - 71
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 505
+      - 525
+    note: "docs payloads are served per section in physical prompt coordinates, the one place the document speaks them, because docs fences are excluded from the semantic body every other coordinate speaks in"
+  - promptLines:
+      - 73
+      - 91
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 349
+      - 404
+    note: "the committed document reads its docs from the module state's prompt object by splitting fences alone, never re-running the example validation the commit door applies, so a grammar that has moved since those bytes were recorded can never erase served prose; a state with no readable prompt baseline serves empty lists rather than guessing from the working tree"
+  - promptLines:
+      - 93
+      - 96
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 437
+      - 503
+    note: "the document's freshness verdicts and the language server's are one analysis, never a hardcoded fresh"
+  - promptLines:
+      - 231
+      - 333
+    file: "crates/napl/src/query.rs"
+    lines: whole
+    note: "napl q shaped exactly like jq via the embedded jaq engine, impure builtins refused, 64 MiB output ceiling, and the expression always required so a bare invocation is a usage error teaching the explicit dot rather than a document dump"
+  - promptLines:
+      - 231
+      - 333
+    file: "crates/napl/src/query.rs"
+    lines:
+      - 363
+      - 390
+    note: "raw output emits string results as their contents exactly as jq does, one newline between results and one at the end, never doubled when the string itself ends in one, so a raw result diffs clean against the file it came from"
+  - promptLines:
+      - 334
+      - 482
+    file: "crates/napl/src/docs.rs"
+    lines: whole
+    note: "the docs envelope section governs the envelope module as a whole, its pinned cases included"
+  - promptLines:
+      - 334
+      - 345
+    file: "crates/napl/src/docs.rs"
+    lines:
+      - 1
+      - 30
+    note: "the docs envelope exists because every docs consumer wants prose, stable section identities, and the attributed code at once, and because an emitter that walks recorded structure cannot produce the escaping defects regexing prose outside the toolchain produced"
+  - promptLines:
+      - 347
+      - 354
+    file: "crates/napl/src/query.rs"
+    lines:
+      - 77
+      - 95
+    note: "the rendering is declared as one flag value on napl q, so the closed flag table names it and an unknown rendering is refused before anything is read"
+  - promptLines:
+      - 347
+      - 354
+    file: "crates/napl/src/query.rs"
+    lines:
+      - 172
+      - 273
+    note: "the flag composes with the document form alone, so an input operand is a usage refusal teaching that markdown rendering is a reading of the store rather than a jq transformation, and the required expression is evaluated against the document before anything is rendered"
+  - promptLines:
+      - 347
+      - 354
+    file: "crates/napl/src/docs.rs"
+    lines:
+      - 27
+      - 55
+    note: "the three shapes an expression result may take, the document itself, one module value, or an array of module values, with every other result refused by a message that names all three"
+  - promptLines:
+      - 356
+      - 363
+    file: "crates/napl/src/docs.rs"
+    lines:
+      - 57
+      - 225
+    note: "the envelope under the document's own canonical serialization law, each module carrying its prompt path, the title and description read out of its preamble docs fence, and that preamble rendered"
+  - promptLines:
+      - 365
+      - 397
+    file: "crates/napl/src/docs.rs"
+    lines:
+      - 227
+      - 501
+    note: "the regroup from one section per file ref into prose shape: identical ranges merge with files deduplicated by path and lines and every constituent provenance record kept, a file-less group strictly inside exactly one surviving section joins it carrying its cases, files, and staleness, each served file ref gains the committed span it claims, and the section is served fence by fence with every fence resolving its own semantic position against every attribution entry of the module that contains it, narrowest span first then path then start, each source carrying that entry's files with their excerpts"
+  - promptLines:
+      - 399
+      - 409
+    file: "crates/napl/src/docs.rs"
+    lines:
+      - 503
+      - 592
+    note: "rendering walks the recorded fence split into CommonMark plus GFM and nothing else: a docs body passes through, a note or warning becomes an alert blockquote, and an example becomes a fenced block whose run outgrows the longest run inside its body"
+  - promptLines:
+      - 483
+      - 564
+    file: "crates/napl/src/promptbuild.rs"
+    lines:
+      - 1
+      - 569
+    note: "napl prompt reads typed refs and materializes prose and code from committed blobs at the refs snapshot, with law closure"
+  - promptLines:
+      - 565
+      - 736
+    file: "crates/napl/src/check.rs"
+    lines:
+      - 1
+      - 373
+    note: "napl check dry validation of an on-disk prompt through the same reader add uses, teaching while it refuses: the missing-fence finding embeds a complete minimal valid prompt that itself passes check, and a file whose name lacks the .napl extension is told discovery will never find it whatever else is valid about its content"
+  - promptLines:
+      - 565
+      - 736
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 664
+      - 777
+    note: "the working-tree document enumerates sections from the on-disk prompt body so a heading and its cases are served the moment they are typed, marked workingTree and carrying no invented head"
+  - promptLines:
+      - 565
+      - 736
+    file: "crates/napl/src/promptbuild.rs"
+    lines:
+      - 247
+      - 257
+    note: "a working-tree ref resolves against the on-disk prompt body rather than a committed blob"
+  - promptLines:
+      - 565
+      - 736
+    file: "crates/napl/src/promptbuild.rs"
+    lines:
+      - 431
+      - 503
+    note: "ref parsing separates a committed head from a working-tree ref and refuses a ref carrying both, naming the input line"
+  - promptLines:
+      - 565
+      - 736
+    file: "crates/napl/src/query.rs"
+    lines:
+      - 31
+      - 34
+    note: "the working-tree switch is argv grammar rather than an operand so the three q forms and the one-input rule hold"
+  - promptLines:
+      - 109
+      - 130
+    file: "crates/napl/src/records.rs"
+    lines:
+      - 27
+      - 490
+    note: "the proposals, decisions, prompt references, verdicts and capture gaps the document holds, and what the network reading copies"
+  - promptLines:
+      - 14
+      - 17
+    file: "crates/napl/src/records.rs"
+    lines:
+      - 388
+      - 490
+    note: "records are added to the document state for the audience that reads it"
+  - promptLines:
+      - 639
+      - 641
+    file: "crates/napl/src/check.rs"
+    lines:
+      - 104
+      - 106
+    note: "lines is answered only under --lines and only for a prompt that parses"
+  - promptLines:
+      - 639
+      - 641
+    file: "crates/napl/src/check.rs"
+    lines:
+      - 113
+      - 131
+    note: "each semantic body line with its promptLines number and its file line"
+  - promptLines:
+      - 639
+      - 641
+    file: "crates/napl/src/query.rs"
+    lines:
+      - 112
+      - 118
+    note: "the --lines flag the check command takes"
+  - promptLines:
+      - 73
+      - 75
+    file: "crates/napl/src/docs.rs"
+    lines:
+      - 86
+      - 100
+    note: "committed docs are read from the prompt the state of the module names, whatever the kind of the module"
+  - promptLines:
+      - 641
+      - 646
+    file: "crates/napl/src/check.rs"
+    lines:
+      - 76
+      - 90
+    note: "check veils the reason of a finding that would quote a match, decides valid and the exit code, and only then adds a secret-in-spec warning for each match allowInSpec does not allow"
+  - promptLines:
+      - 644
+      - 646
+    file: "crates/napl/src/check.rs"
+    lines:
+      - 121
+      - 127
+    note: "--lines shows a line a match touches, allowed or not, as its marker"
+napl-store module-state v1 673
+{"attribution":{"promptHash":"01d67187c0ebd4c350c52f2b6e6cfd07c4d2e2993786190f8f53be1abd350298","record":"b169809f4db84962b910eb15e29743dc17d179db06c14c7fc2dd2a9afdce08d4","stale":false},"contractVersion":5,"inputKey":"d33dc15a04b3cfd4bca45a037a24b155ca096350f8b6107012230dd2b96bd84c","module":"query","outputTree":"802f38bbc001228795b576b2d12c3e86a21eb146242a531284168dcdd93d3769","prompt":"e3e010b3d90a9a2b4cd21f100a04456f84715cb57a3e70a277fff8a5e1442cfe","promptPath":"crates/napl/query.napl","sliceHash":"c7f64b7952b072524bbd9c007c710fd134528f4265c09e9b2498e7bec9ff2c85","surfaceHash":"e10f878853e35cf2169c813761a95d21cf2be65759f7ed483467cc637b0ca102","target":"rust"}
+napl-store transition v1 988
+{"baseStateKey":"a44cc290d0161feca6112975abe67ae3dd03d9bbd212b7ad196b07db3d281540","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"d33dc15a04b3cfd4bca45a037a24b155ca096350f8b6107012230dd2b96bd84c","installPaths":["crates/napl/src/check.rs","crates/napl/src/docs.rs","crates/napl/src/document.rs","crates/napl/src/promptbuild.rs","crates/napl/src/query.rs","crates/napl/src/records.rs"],"module":"query","newState":"bd38ce080a10f22aa4cad5ab67168562c1f27cb4ba74e2008707aa19b19314d4","readSet":["base-state:a44cc290d0161feca6112975abe67ae3dd03d9bbd212b7ad196b07db3d281540","input-key:d33dc15a04b3cfd4bca45a037a24b155ca096350f8b6107012230dd2b96bd84c","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"fd7e1b4497555dc364079673bb1cce03174c5a1787c05be1804d2205c1ad1095","surface":"e10f878853e35cf2169c813761a95d21cf2be65759f7ed483467cc637b0ca102","target":"rust","writeSet":["owned:crates/napl","module-state:rust/query"]}
+napl-store receipt v1 1392
+{"baseStateKey":"a44cc290d0161feca6112975abe67ae3dd03d9bbd212b7ad196b07db3d281540","baseStoreSnapshot":"f578fbfb26c3d038739a5784931ff89ad6452fb4e430cb19a60c36f0cc92677e","baseWorkspaceHash":"7c59aa83966c691e6c14fd26bf48caaf65cf5da5d83f2c9b1b24fa0eb08def4c","candidateTreeHash":"802f38bbc001228795b576b2d12c3e86a21eb146242a531284168dcdd93d3769","contractVersion":5,"inputKey":"d33dc15a04b3cfd4bca45a037a24b155ca096350f8b6107012230dd2b96bd84c","module":"query","outputManifest":[{"hash":"9b13e4cb52d99056c94744beaa5ad8f29be7210db7f967841a66e37abb28ff56","path":"crates/napl/src/check.rs"},{"hash":"a118347f5c766ad092df59d2fb0368fd9bc946549167bf453cc0e7f7d40944bb","path":"crates/napl/src/docs.rs"},{"hash":"d3567d0ff5a59247f829eccd7940abb4d09d3b154c46404990feb8c002acc8f8","path":"crates/napl/src/document.rs"},{"hash":"fdee126a2018179eb7f440dee55894b9d76bd6b9038d4051453ff80f2befcaf6","path":"crates/napl/src/promptbuild.rs"},{"hash":"6ccda9f019f8e32f7cc459d829fad1a407f55bcb215d6cd18272fb1e4701103a","path":"crates/napl/src/query.rs"},{"hash":"0bf1f2ef05068ed7d48a863a66cea54cee71f5d9e926ac24a50c53c54f2354e1","path":"crates/napl/src/records.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"c7f64b7952b072524bbd9c007c710fd134528f4265c09e9b2498e7bec9ff2c85","target":"rust"}
+napl-store blob v1 43440
+---
+module: query
+deps: [napl]
+targets: [rust]
+---
+:::docs
+# Querying the store
+
+Read everything napl knows with one verb.
+
+Everything napl knows lives in one canonical JSON document: modules,
+sections, owned files, attribution, test cases, history. `napl q`
+evaluates a jq expression against that document, and `napl prompt`
+builds agent context from the same tree. There is no other read
+surface to learn.
+
+If you know jq, you already know `napl q`. The only new thing to
+learn is the document's shape, and the document will tell you that
+about itself:
+
+:::
+
+:::example{lang="cli" name="see the document's top level"}
+napl q 'keys'
+:::
+
+:::example{lang="cli" name="one module's whole entry"}
+napl q '.modules[] | select(.name == "query")'
+:::
+
+# query: the canonical document, napl q, and napl prompt
+
+The language answers every question through one query surface and builds
+agent context through one prompt builder. This module owns both commands
+and the document they share. Everything here is a pure read: no store
+writes, no locks held, no clock, no randomness, no network (P1). Reads
+serve committed records, with two stated exceptions: reference staleness
+is computed at read time from the working tree as well as the committed
+bytes, so a hand edit to either end of a reference reads stale without
+anything being stored; and the working-tree read mode below serves the
+pending prompt when asked to explicitly. The same committed state plus
+the same working tree produces the same bytes. This module owns `src/query.rs` (taken over
+from the commands module), plus the document builder and prompt builder
+sources it introduces. It holds `src/records.rs`, which adds to the document's
+`state` the proposals, decisions, prompt references, verdicts awaiting a
+direction and capture gap counts that the reader, local or over a socket, may
+see.
+
+## The canonical document
+
+One JSON value, `docVersion 1`, built at query time from committed state:
+the store head, module states, attribution records, staged-evidence usage
+inside receipts, recorded surfaces, and the committed prompt bytes. Top
+level: `docVersion`, `head` (the snapshot hash), `modules`, `history`,
+`state`.
+
+Each module carries `name`, `kind`, `promptPath`, `deps`, `targets`,
+`surfaceHash`, `pending`, `attribution` (an object whose `status` is
+`fresh`, `stale`, or `absent`), `sections`, `frontmatterCases` (cases
+declared in frontmatter `tests:`, which have no body position),
+`covers` on an anchored module, `satisfies` where declared, and
+`files` (owned output paths, or the covered paths of an anchored
+module's last landing), and `outline`: the prompt body's
+headings in order, each `{text, level, line}` with the line
+body-normalized and 1-based, so "which body line is this heading on"
+is a query, never a raw file read. Sections are the module's attribution
+entries, and every section is a SELF-CONTAINED REF: it carries `head`,
+`module`, `promptPath`, `lines` (body-normalized, 1-based, inclusive),
+`note`, `law` (true exactly when the entry owns no file), `files` (each
+`{path, lines, head}`), `direction` (`prompt_to_code` or
+`code_to_prompt`, per the reference contract in the napl module; entries
+recorded before directions read `prompt_to_code`), `provenance` (an
+object with `model`, `timestamp`, `toolVersion`, and `usage`, each
+absent field served as `unavailable`, never invented), `referenceStatus`
+(`fresh` or `stale`), `staleEndpoints` (empty when fresh, `code` and
+`prompt` when stale), and `cases` — the `::: test` directive cases
+whose block range intersects the section's range, each
+`{name, given, expect, lines}` with values in canonical JSON. A directive
+case intersecting no entry lands in a synthetic section with empty
+`files`. When a module's attribution is stale, sections still carry
+their cases (cases derive from prompt bytes, not from attribution) but
+each section carries `associationStale: true` and the module's status
+says `stale`: the section-to-file pairing cannot be trusted, the case
+data can.
+
+Each file ref inside a section carries `claim`, `whole` when the entry
+owns the file with no line range and `range` when it names one, so a
+consumer never guesses whether `lines` bounds the claim or merely
+samples it.
+
+Docs fences from the napl module's directive law surface here per
+section: `sections[].docs` is the ordered list of docs payloads whose
+fence sits inside the section's line range, each
+`{directive, attrs, lines, body}` with inner fences verbatim in the
+body. The module preamble fence, when present, is served at
+`modules[].docs` beside the sections. Docs `lines` are physical prompt
+coordinates, the one place physical coordinates appear in the
+document, because docs fences are excluded from the semantic body that
+every other coordinate speaks in; the document states both coordinate
+systems explicitly. A module with no docs fences serves empty docs
+lists, never null.
+
+The committed document's docs are read from the committed prompt
+object, the whole prompt file the module's state names, never from
+the working tree, for the same reason the committed document's
+sections, files, and attribution ignore the working tree: the
+document is what the store recorded, and a docs edit that has not
+passed through the docs record does not exist to it. A renderer
+serving the committed document therefore shows exactly the prose a
+`docs-only` or module transition installed, byte for byte, and
+hovering that prose can only ever reveal code the store attributes.
+Reading docs out of committed bytes is the fence split alone, never
+the example validation that guards the door at commit time: those
+bytes already passed the gate when they were recorded, and re-judging
+them against a grammar that has since moved would let a flag rename
+silently erase served prose. A state recorded before prompt objects
+existed, or one whose prompt object cannot be read, serves its docs
+lists empty rather than guessing from the working tree, and the
+module's next commit records the baseline. Under `--working-tree`
+docs come from the working-tree prompt files as before, which is the
+read the LSP and the editing loop want.
+
+The document's freshness verdicts and the language server's are one
+analysis: a section the LSP would squiggle as reference-stale reads
+`referenceStatus: stale` here with the same endpoints, never a
+hardcoded fresh.
+
+History entries carry the transition hash, module, target, outcome, and
+`usage` — `{model, input, output, cacheRead}` from the staged record's
+validated usage evidence, or null when none was supplied; absent
+telemetry is null, never zero.
+
+A history entry carries the transition's kind: an ordinary install
+says `installed`, and a docs-only transition says `docs-only` as both
+its `kind` and its `outcome`, so any reader of the document tells
+prose history from semantic history without dereferencing the
+transition object.
+
+`state` is the status report plus the records the workspace holds beside
+its code. `proposals` lists each proposal as `{id, module, state, shared,
+object, summary, promptRefs, decisions}`, `decisions` each recorded
+decision as `{id, subject, outcome, principal, surface, at, durationMs,
+note}`, and `promptRefs` each referenced prompt once, as `{id, hmac,
+harness, session, turn, parent, proposals, transitions}`: a name for a
+prompt, never its text. `driftFindings` is the drift report's findings,
+`awaitingDirection` the verdicts waiting for a person to choose a side,
+and `captureGaps` `{total, byReason}`, counts and nothing else. `sync`
+is `.napl/sync-state.json` as `{branch, local, remote, relation}`, present
+when that file is. Both are this machine's, so the shareable reading has no
+`sync` and counts no capture gap. Proposals come from the local drafts, the shared and
+approved records of the store and the provenance of what has landed;
+prompt references and decisions come from the same places.
+
+`--shareable` reads the document for the network, which is what `napl
+serve` does: only published proposals, those a ref names or a provenance
+record lists, with the summary and references of the stored object, and
+no decision on a local draft. A landed proposal no ref names reads from its
+provenance record, as any clone reads it, not from the draft of the machine
+that wrote it. Without it, on a standard input and output
+surface, drafts are served too. Every member copied into these records is
+named by the builder, so a field a record gains later stays off the wire
+until it is listed.
+
+Canonical serialization throughout: sorted keys, total ordering for every
+array (modules by name; sections by start then end line; files and cases
+by path and name; history by transition sequence, transition hash as
+tiebreaker), no absolute paths anywhere (`promptPath` and file paths are
+workspace-relative), one trailing newline. The same committed state
+produces the same document bytes on any machine.
+
+:::docs
+## One document, everything
+
+napl never asks you to learn a second read command. Every fact the
+store holds is a path into one JSON document, and the same four top
+level keys hold all of it: `head` is the snapshot you are reading,
+`modules` is where nearly everything lives, `history` is every
+transition ever committed, `state` is the workspace's bookkeeping.
+
+:::
+
+:::example{lang="cli" name="every module and what it owns"}
+napl q '.modules[] | {name, files: .targets}'
+:::
+
+:::example{lang="cli" name="what is waiting to be committed"}
+napl q '.pending'
+:::
+
+:::docs
+
+Each module entry carries its sections, and a section is the unit
+this whole language runs on: a range of prompt lines, the code files
+that range claims, the test cases that pin it, and the provenance of
+whoever recorded it. Sections are SELF-CONTAINED REFS: one section
+value carries everything needed to retrieve its exact bytes later,
+which is what `napl prompt` consumes.
+
+:::
+
+:::example{lang="cli" name="one module's sections with their claims"}
+napl q '.modules[] | select(.name == "query") | .sections[] | {lines, files: [.files[].path], note}'
+:::
+
+:::note
+Attribution freshness is never invented. A section whose prompt or
+code moved reads `referenceStatus: "stale"` here with the exact
+endpoints, the same verdict the editor squiggle shows. If the
+document says fresh, the pairing was proven, not assumed.
+:::
+
+:::docs
+
+## Reading history and what it cost
+
+Every committed transition is a history entry, and entries recorded
+with usage evidence carry what the work cost in tokens: `usage` holds
+`model`, `input`, `output`, and `cacheRead`, or null when nothing was
+recorded, never a fake zero.
+
+:::
+
+:::example{lang="cli" name="the last five transitions"}
+napl q '.history[-5:] | map({module, outcome})'
+:::
+
+:::example{lang="cli" name="total recorded output tokens, whole store"}
+napl q '[.history[].usage.output // 0] | add'
+:::
+
+::: test
+name: q with no arguments emits the canonical document byte-stably
+given: { workspace: fixture_two_modules, runs: 2 }
+expect: { bytes_equal: true, top_level_keys: [docVersion, head, history, modules, state] }
+:::
+
+::: test
+name: the document contains no absolute paths
+given: { workspace: fixture_two_modules }
+expect: { absolute_paths: 0 }
+:::
+
+::: test
+name: directive cases appear inside their owning section
+given: { workspace: fixture_with_directive_case, attribution: fresh }
+expect: { section_cases: 1, case_fields: [expect, given, lines, name] }
+:::
+
+::: test
+name: stale attribution keeps cases and marks the association stale
+given: { workspace: fixture_with_directive_case, attribution: stale }
+expect: { section_cases: 1, association_stale: true, module_status: stale }
+:::
+
+::: test
+name: section refs are self-contained
+given: { workspace: fixture_two_modules }
+expect: { section_fields_present: [direction, head, lines, module, promptPath, provenance, referenceStatus, staleEndpoints] }
+:::
+
+::: test
+name: usage from staged evidence appears in history entries
+given: { workspace: fixture_two_modules, commit_with_usage: true }
+expect: { history_usage_fields: [cacheRead, input, model, output], absent_usage: null }
+:::
+
+::: test
+name: a docs-only transition is told apart in history without dereferencing the transition
+given: { workspace: fixture_two_modules, then: [docs_edit, add_prompt_path, commit] }
+expect: { last_history_kind: docs-only, last_history_outcome: docs-only, ordinary_entries_say: installed }
+:::
+
+::: test
+name: a section's docs payloads arrive in order with their bodies verbatim
+given: { workspace: fixture_with_docs_fences }
+expect: { docs_fields: [attrs, body, directive, lines], order_preserved: true }
+:::
+
+::: test
+name: "the committed document serves the docs the store recorded, not the working tree"
+given: { workspace: fixture_with_docs_fences, then: [edit_docs_fence_without_recording] }
+expect: { committed_docs_unchanged: true, working_tree_docs_show_edit: true }
+:::
+
+::: test
+name: a docs-only commit moves the committed document's docs and nothing else in the module
+given: { workspace: fixture_with_docs_fences, then: [docs_edit, add_prompt_path, commit] }
+expect: { committed_docs_show_edit: true, sections_unmoved: true, input_key_changed: false }
+:::
+
+::: test
+name: a state without a prompt baseline serves empty docs rather than guessing
+given: { workspace: fixture_committed_before_prompt_objects }
+expect: { module_docs: [], section_docs_empty: true, working_tree_mode_still_serves_docs: true }
+:::
+
+::: test
+name: a module preamble fence serves title and description in module docs
+given: { workspace: fixture_with_module_preamble }
+expect: { module_docs_attrs: [description, title] }
+:::
+
+::: test
+name: a module with no docs fences serves empty docs lists
+given: { workspace: fixture_two_modules }
+expect: { module_docs: [], section_docs_empty: true, nulls: 0 }
+:::
+
+::: test
+name: file refs carry the claim discriminator
+given: { workspace: fixture_two_modules }
+expect: { file_claims_subset_of: [range, whole] }
+:::
+
+::: test
+name: reference staleness in the document matches the language server verdict
+given: { workspace: fixture_with_stale_reference }
+expect: { reference_status: stale, lsp_parity: true, hardcoded_fresh: false }
+:::
+
+## napl q
+
+`napl q` is shaped exactly like jq and IS jq: expressions are evaluated
+by an embedded jq engine (the jaq crate, version pinned by the lockfile,
+upgraded only through a normal committed change). Impure builtins are
+rejected at expression compile time (`env`, `$ENV`, `now`, `input`,
+`inputs`, `debug`, `stderr`, `input_line_number`, and anything else doing
+I/O or randomness), so an expression is a pure function of its input.
+`import` and `include`, of a module or a data file, are refused the same
+way, with exit 3: no file is ever read for an expression.
+
+Argv grammar, exactly three forms; more than one input is a usage
+error; `--` is accepted before a path starting with a dash; the
+expression is always required and there is deliberately no shorthand
+for identity anywhere, because the primary caller is a language model
+session and a bare invocation that dumps the whole document is a
+context bomb, not a convenience; the usage error for a missing
+expression teaches `.` as the explicit spelling and jq demands its
+filter the same way:
+
+    napl q <expr>           expression over the canonical document
+    napl q <expr> -         expression over stdin
+    napl q <expr> <file>    expression over a JSON file
+
+`--shareable` and `--working-tree` change which document the first form
+reads and nothing else.
+
+Input may be a single JSON value or a stream of values (JSONL); the
+expression applies per value exactly as jq does. Each result value is
+canonically serialized, one per line; `-r`/`--raw-output` emits string
+results as their raw contents exactly as jq does, one result per
+output line with exactly one newline between results and one at the
+end, never doubled when the string itself ends in one, so shell
+pipelines never need a dequoting round trip and a raw result diffs
+clean against the file it came from. An empty result stream is exit 0
+with no output. Because canonical serialization is already one compact
+value per line, jq's `-c`/`--compact-output` is accepted as a
+harmless synonym of the default: it changes nothing and never errors,
+so the jq reflex costs no usage round trip; `-c` composes with `-r`
+exactly as it does in jq, where raw string output ignores it. Errors are canonical JSON on stderr with pinned exit
+codes: 2 usage, 3 expression parse or refused builtin, 4 input parse, 5
+runtime or type error. Evaluation carries a compiled-in output ceiling of
+64 MiB, enforced functionally and surfaced as `resource-limit` with its
+existing exit code; recursion depth is bounded by the embedded engine's
+own evaluation stack rather than a compiled-in constant, and an
+expression exceeding it aborts rather than returning wrong data. Piping any napl command's
+canonical JSON back through an expression works by construction:
+`napl status | napl q '.pending' -`.
+
+:::docs
+## The verb
+
+`napl q` is jq over the store: same expression language, same flags,
+same reflexes. The expression is required; `.` spells the whole
+document explicitly, because a bare command that dumps everything is
+a context bomb, not a convenience.
+
+:::
+
+:::example{lang="cli" name="read the head"}
+napl q '.head'
+:::
+
+:::example{lang="cli" name="list every module"}
+napl q '.modules[].name'
+:::
+
+:::docs
+
+## Flags a jq hand expects
+
+`-r` emits raw string contents without quotes, so a result diffs
+clean against the file it came from and shell pipelines never need a
+dequoting round trip. `-c` is accepted as a harmless synonym of the
+default, because output is already one compact value per line.
+
+:::
+
+:::example{lang="cli" name="a module name, unquoted, script-ready"}
+napl q -r '.modules[0].name'
+:::
+
+:::docs
+
+Errors are canonical JSON on stderr with pinned exit codes: 2 for
+usage, 3 for a broken or impure expression, 4 for unparseable input,
+5 for a runtime error. Impure builtins (`now`, `env`, `input`,
+anything doing I/O or randomness), `import` and `include` are refused at
+compile time, so an expression is a pure function of its input, every
+time.
+
+## Piping
+
+Any napl command's JSON output feeds back through an expression: `-`
+reads stdin, a path reads a JSON file, and streams apply the
+expression per value exactly as jq does.
+
+:::
+
+:::example{lang="cli" name="filter another command's output"}
+napl status | napl q '.pending' -
+:::
+
+::: test
+name: q evaluates a jq expression over the document
+given: { workspace: fixture_two_modules, expr: ".modules[].name" }
+expect: { output_lines: [consumer, leaf] }
+:::
+
+::: test
+name: q accepts the compact flag as a synonym of the default output
+given: { workspace: fixture_two_modules, invocations: ["q .pending", "q -c .pending", "q --compact-output .pending"] }
+expect: { outputs_byte_identical: true, exit_codes: [0, 0, 0] }
+:::
+
+::: test
+name: q without an expression is a usage error teaching the explicit dot
+given: { workspace: fixture_two_modules, invocations: ["q", "q -c", "q -r"] }
+expect: { exit_codes: [2, 2, 2], error_teaches_dot: true, document_dumped: false }
+:::
+
+::: test
+name: q compact composes with raw output changing nothing
+given: { stdin: "{\"a\":\"x\"}", expr: ".a", input: "-", flags: ["-r", "-c -r"] }
+expect: { outputs_byte_identical: true, raw_string_unquoted: true }
+:::
+
+::: test
+name: q evaluates an expression over stdin when the input is a dash
+given: { stdin: "{\"pending\":[\"m\"]}", expr: ".pending", input: "-" }
+expect: { output: "[\"m\"]" }
+:::
+
+::: test
+name: q rejects an invalid expression without touching the store
+given: { workspace: fixture_two_modules, expr: ".[unclosed" }
+expect: { exit_code: 3, store_bytes_unchanged: true }
+:::
+
+::: test
+name: q refuses impure builtins
+given: { workspace: fixture_two_modules, expr: "now" }
+expect: { exit_code: 3, error_names_builtin: true }
+:::
+
+::: test
+name: q raw output emits string contents without quotes exactly as jq dash r
+given: { workspace: fixture_two_modules, expr: ".modules[0].name", flags: [-r] }
+expect: { output: leaf_unquoted, trailing_newline: true }
+:::
+
+::: test
+name: the document serves a heading outline with body line numbers
+given: { workspace: fixture_two_modules }
+expect: { outline_present: true, outline_entry_fields: [level, line, text], lines_body_normalized: true }
+:::
+
+## The docs envelope: napl q --output=markdown
+
+`napl q --output=markdown` renders the canonical document's docs as
+markdown, packaged in one JSON envelope, because every docs consumer
+(a site, a README generator, an editor) wants the same three things at
+once: prose as markdown, sections with stable identities, and the code
+each section attributes. Assembling those client-side from the raw
+document means re-deriving serialization the language already owns,
+and every past attempt to regex prose into markdown outside the
+toolchain produced escaping defects the emitter cannot, because the
+emitter walks recorded structure, the fence split and the outline,
+never text.
+
+The flag composes with the document form only; with `-` or a file
+input it is exit 2, usage, teaching that markdown rendering is a
+reading of the store, not a jq transformation. The expression stays
+required and selects modules: it is evaluated against the canonical
+document first, and its result must be the document itself, one module
+value, or an array of module values; any other result is exit 2 naming
+the three accepted shapes. `napl q . --output=markdown` renders every
+module.
+
+The envelope is `{docsVersion: 1, head, modules}` under the same
+canonical serialization law as the document: sorted keys, total array
+orderings, no absolute paths, one trailing newline, byte-stable across
+machines. Each envelope module carries `name`, `promptPath`, `title`
+(the text of the first heading inside the module's preamble docs
+fence), `description` (the first paragraph after that heading), both
+served empty when the preamble or its parts are absent, `markdown`
+(the preamble fence rendered), and `sections`.
+
+Envelope sections regroup the document's one-section-per-file-ref
+shape into prose shape: entries sharing an identical line range merge
+into one envelope section whose `files` concatenate deduplicated by
+path and lines, whose `referenceStatus` is stale when any constituent
+is stale, and whose provenance keeps every constituent record. A
+case-only group, one with empty files, whose range sits strictly
+inside exactly one surviving section joins that section, and the join
+carries everything the group owned: cases append, files and staleness
+merge, nothing is dropped on the floor because a guarantee that
+arrives without its provenance reads fresher than the store knows it
+to be. Each envelope section carries `id`, the string
+`<module>-<start>-<end>` from its body-normalized line range, stable
+across heading renames because no heading text participates; `lines`;
+`markdown`, the section's docs fences rendered in order; `cases`
+verbatim from the document; and `files`, where each file ref carries
+the document's fields plus `excerpt`, the claimed span's bytes read
+from the committed blob at the ref's recorded head, the whole file
+when the claim is `whole`, verbatim to the byte.
+
+Each envelope section also serves its docs fence by fence, because a
+hover that answers every paragraph with the whole section's claims is
+answering a question nobody asked. `fences` is the ordered list of
+the section's rendered docs-family fences, each `{lines, markdown,
+sources}`, where `sources` resolves the fence's own position against
+EVERY attribution entry whose range contains it, not just the
+section it sits in, ordered by span length ascending, then path,
+then start line, so the narrowest claim about the prose under the
+cursor always speaks first. Each source carries the entry's files
+with their excerpts, exactly as section files do. The section's
+`markdown` remains the fences rendered in order, so a consumer that
+wants the page renders `markdown` and a consumer that wants
+granularity walks `fences`; the two are the same bytes in the same
+order by construction.
+
+Rendered markdown is CommonMark plus GFM, nothing else: no JSX, no
+raw HTML, no directive syntax survives into it. A docs fence body
+passes through as the prose it already is. A note or warning directive
+renders as a GFM alert blockquote, `> [!NOTE]` or `> [!WARNING]`. An
+example directive renders as a fenced code block whose info string is
+the example's lang plus `title="<name>"`, and the fence run is one
+backtick longer than the longest backtick run inside the body, so an
+example that itself contains fences nests without truncation.
+Guarantees stay data: the envelope serves cases, never a rendered
+table, because tables want anchors and interaction and those belong to
+whatever renders the envelope, not to the language.
+
+:::docs
+## Docs as data
+
+Everything on this page, the prose you are reading right now, came
+out of `napl q --output=markdown`. The envelope serializes every
+module's docs fences as CommonMark, each section with a stable id,
+its pinned test cases, and the exact code spans its attribution
+claims, which is what makes hovering any paragraph here reveal the
+source it describes.
+
+:::
+
+:::example{lang="cli" name="the whole envelope"}
+napl q '.' --output=markdown
+:::
+
+:::example{lang="cli" name="one module's docs, selected like anything else"}
+napl q '.modules[] | select(.name == "query")' --output=markdown
+:::
+
+:::note
+The markdown inside the envelope is pure CommonMark plus GFM. No
+HTML, no components, no directive syntax survives serialization: a
+renderer owns presentation, the language owns prose.
+:::
+
+::: test
+name: the docs envelope is byte-stable and canonically shaped
+given: { workspace: fixture_two_modules, invocation: "q . --output=markdown", runs: 2 }
+expect: { bytes_equal: true, top_level_keys: [docsVersion, head, modules], docs_version: 1 }
+:::
+
+::: test
+name: the expression selects which modules the envelope renders
+given: { workspace: fixture_two_modules, invocations: ["q '.modules[0]' --output=markdown", "q '.modules' --output=markdown"] }
+expect: { module_counts: [1, 2], exit_codes: [0, 0] }
+:::
+
+::: test
+name: a scalar expression result refuses markdown output naming the accepted shapes
+given: { workspace: fixture_two_modules, expr: ".head", flags: ["--output=markdown"] }
+expect: { exit_code: 2, error_names_shapes: [document, module, module_array] }
+:::
+
+::: test
+name: markdown output refuses stdin and file inputs
+given: { stdin: "{}", invocations: ["q . --output=markdown -", "q . --output=markdown some.json"] }
+expect: { exit_codes: [2, 2] }
+:::
+
+::: test
+name: envelope sections merge same-range entries and keep every provenance record
+given: { workspace: fixture_overlapping_attribution }
+expect: { same_range_entries_merged: true, files_deduped_by_path_and_lines: true, stale_when_any_constituent_stale: true, provenance_records_kept: all }
+:::
+
+::: test
+name: a contained case-only group joins its section carrying files and staleness
+given: { workspace: fixture_with_directive_case }
+expect: { case_only_group_joined: true, joined_cases_appended: true, joined_files_merged: true, joined_staleness_merged: true }
+:::
+
+::: test
+name: rendered markdown carries no jsx html or directive syntax
+given: { workspace: fixture_two_modules, invocation: "q . --output=markdown" }
+expect: { markdown_contains_jsx: false, markdown_contains_raw_html: false, markdown_contains_directive_fences: false }
+:::
+
+::: test
+name: an example containing fences renders inside a longer fence run
+given: { docs_body_with: "an example whose body holds a three-backtick fence" }
+expect: { outer_fence_run: 4, body_verbatim: true }
+:::
+
+::: test
+name: a file ref excerpt is the committed span byte for byte
+given: { workspace: fixture_two_modules }
+expect: { excerpt_equals_committed_blob_span: true, whole_claim_serves_whole_file: true }
+:::
+
+::: test
+name: a fence resolves every containing entry narrowest first
+given: { workspace: fixture_overlapping_attribution }
+expect: { fence_sources_ordered_by: [span_asc, path, start], narrowest_first: true, includes_entries_beyond_owning_section: true }
+:::
+
+::: test
+name: fence markdown concatenated in order equals the section markdown
+given: { workspace: fixture_two_modules }
+expect: { fences_concat_equals_section_markdown: true }
+:::
+
+::: test
+name: an example fence info string carries its lang before its title
+given: { workspace: fixture_two_modules }
+expect: { info_string_format: "<lang> title=\"<name>\"", lang_present_when_declared: true }
+:::
+
+## napl prompt
+
+`napl prompt` (alias `napl p`) is the prompt builder: it reads refs from
+stdin — the objects a `napl q` stage selected — and emits markdown built
+from committed state at the refs' snapshot, never current head, and
+never the working tree except under the explicit `--working-tree` mode
+defined in the working-tree reads section. Stdin is typed-ref JSONL: one JSON object per line
+carrying `head`, `lines`, and exactly one of `path` or `promptPath`;
+unknown extra fields are ignored. A line that is not an object, carries
+both path kinds or neither, or has a non-integer, zero, reversed, or
+out-of-range line range is an error naming the input line number, never a
+silent skip. Empty stdin is an error saying nothing was selected. Refs
+naming more than one head in a single invocation error. Duplicate refs
+(same head, path, range) emit once; input order is otherwise preserved.
+
+Materialization reads the snapshot's content-addressed blobs; committed
+prompts and committed module outputs are the only eligible paths. A
+`{path, lines}` ref resolves to its owning module through the snapshot's
+output manifests — owned globs are disjoint by commit invariant, so
+ownership is unique, and a discovered overlap is a store-integrity
+failure, not a guess. A prompt ref yields specification prose; a file ref
+yields code: one resolver, both directions. Every chunk gets a provenance
+header naming `path:start-end` plus the module and note when known.
+Cases render after their section's prose as canonical JSON code blocks
+inside dynamically sized fences, immune to backticks in values.
+
+Law closure by default: the `law: true` sections of every module a ref
+touched are appended once, deduplicated, ordered by module then range,
+under one trailing header; `--no-laws` opts out. Refs into a module whose
+attribution is stale refuse by default with that module's fix directive;
+`--allow-stale` proceeds and stamps `stale` into the affected provenance
+headers. Unresolvable refs (absent path, unavailable snapshot) error
+naming the ref's input line.
+
+:::docs
+## Building agent context
+
+`napl prompt` turns refs into context. You select sections or code
+spans with a `napl q` stage, pipe the refs in, and get back markdown
+with provenance headers, ready to paste into an agent session. The
+two verbs compose because sections are self-contained refs: what `q`
+selects, `prompt` can materialize, byte-exact, from the snapshot the
+ref names rather than whatever the tree looks like today.
+
+:::
+
+:::example{lang="cli" name="everything recorded about one topic"}
+napl q '.modules[] | select(.name == "query") | .sections[2]' | napl prompt
+:::
+
+:::docs
+
+Prompt refs yield specification prose; file refs yield code; one
+resolver serves both directions. Every chunk carries a provenance
+header naming `path:start-end`, its module, and the recorded note, so
+an agent reading the context knows where each line came from and a
+human auditing the session can follow it back.
+
+:::
+
+:::warning
+Refs into a module whose attribution is stale refuse by default:
+context built on an untrusted prompt-to-code pairing is worse than no
+context. `--allow-stale` proceeds and stamps `stale` into the
+affected headers, so the doubt travels with the text.
+:::
+
+:::docs
+
+The `law: true` sections of every touched module are appended once at
+the end by default, because agents that receive a spec without its
+laws re-derive them wrong; `--no-laws` opts out when the caller knows
+better.
+:::
+
+::: test
+name: prompt materializes a prompt ref with a provenance header
+given: { workspace: fixture_two_modules, stdin: section_ref_for_leaf }
+expect: { output_contains_prose: true, header_format: "path:start-end" }
+:::
+
+::: test
+name: prompt materializes a generated-file ref symmetrically
+given: { workspace: fixture_two_modules, stdin: file_ref_for_leaf_output }
+expect: { output_contains_code: true }
+:::
+
+::: test
+name: prompt appends law sections by default and omits them under no-laws
+given: { workspace: fixture_with_law_section, stdin: section_ref_non_law }
+expect: { laws_appended_default: true, laws_with_flag: false }
+:::
+
+::: test
+name: prompt refuses refs into a stale module by default
+given: { workspace: fixture_with_directive_case, attribution: stale, stdin: section_ref }
+expect: { exit_nonzero: true, directive_present: true, allow_stale_overrides: true }
+:::
+
+::: test
+name: prompt errors on a malformed stdin line naming its line number
+given: { stdin_lines: [valid_ref, "not json"] }
+expect: { exit_nonzero: true, error_names_line: 2 }
+:::
+
+::: test
+name: prompt errors on empty stdin
+given: { stdin: "" }
+expect: { exit_nonzero: true, error: nothing_selected }
+:::
+
+::: test
+name: prompt deduplicates identical refs and preserves input order
+given: { stdin_lines: [ref_a, ref_b, ref_a] }
+expect: { chunks: 2, order: [ref_a, ref_b] }
+:::
+
+::: test
+name: "prompt resolves refs against their snapshot, not current head"
+given: { workspace: fixture_two_modules, ref_head: previous_snapshot, edits_after: leaf_recommitted }
+expect: { materialized_bytes: previous_snapshot_bytes }
+:::
+
+## Working-tree reads, byte-exact retrieval, and pre-add validation
+
+Three reads exist so that a tool amending a prompt can read exactly what
+it is amending, retrieve the exact bytes it is about to splice, and
+validate the result before anything stages, without a single raw file
+read. All three are pure reads: no store writes, no locks, no clock, no
+staging. Each is a pure function of the committed state plus the on-disk
+prompt bytes it explicitly names, and byte-stable across runs over the
+same inputs.
+
+`napl q --working-tree` builds the canonical document with every
+prompt-derived fact enumerated from the on-disk prompt files instead of
+the committed blobs: frontmatter, sections, `::: test` directive cases,
+and body line ranges all reflect the pending working-tree prompt,
+including sections and cases that exist only in the working tree.
+Store-derived facts are unchanged and still committed: `head`, module
+states, history, receipts. The top level carries `workingTree: true`,
+and each section carries `workingTree: true` in place of a committed
+`head` value, so a working-tree ref can never be mistaken for a
+committed one and no hash is ever invented for uncommitted bytes.
+Section file associations are the committed map's claims transported
+through the prompt's committed-to-pending diff, the same deterministic
+transport `add` uses: an association whose prompt range transports
+cleanly is served intact, and a section whose range lands in a
+rewritten or ambiguous region serves `files: []` with
+`associationUnproven: true`. The view never re-associates files by
+range arithmetic over the re-anchored body; an overlap that happens to
+exist in the pending text is not a claim, and serving it as one would
+be inventing a mapping nobody made.
+Section-to-file association under a stale attribution behaves exactly as
+today: sections carry their cases, `associationStale: true` marks the
+pairing untrustworthy, and nothing pretends freshness. Reference
+staleness fields serve exactly as in the committed document.
+
+:::docs
+## The editing loop's reads
+
+Editors and tools that amend prompts get the same document with one
+flag: `--working-tree` rebuilds every prompt-derived fact from the
+files on disk instead of the committed blobs, which is the reading
+the language server and the save-edit-check loop want. Store facts
+stay committed; nothing invents a hash for bytes nobody committed,
+and every working-tree section says so explicitly instead of
+impersonating a committed ref.
+
+:::
+
+:::example{lang="cli" name="the pending shape of a prompt mid-edit"}
+napl q --working-tree '.modules[] | select(.name == "query") | .outline'
+:::
+
+:::note
+Honesty over convenience: a section whose range lands in a rewritten
+region serves `files: []` with `associationUnproven: true` rather
+than guessing a mapping from line arithmetic. An overlap that happens
+to exist in pending text is not a claim anyone made.
+:::
+
+`napl prompt --working-tree` resolves `promptPath` refs against the
+on-disk prompt file instead of a committed blob. A working-tree ref
+carries `workingTree: true` and no `head`; a ref carrying both, or a mix
+of working-tree and committed refs in one invocation, is a usage error
+naming the input line. Everything else about materialization holds:
+provenance headers, law closure from committed state, case rendering,
+error shapes.
+
+`napl prompt --bytes` is byte-exact retrieval, the inverse of the edit a
+tool is about to make: the ref's line range materializes as the exact
+source bytes of that range, no reflow, no case rendering, no law
+closure, no provenance header, one trailing newline. It accepts exactly
+one ref; more than one is a usage error. It composes with
+`--working-tree` so a splice can be computed against the pending file.
+The bytes returned are byte-identical to the named lines of the source,
+so retrieve-then-splice is deterministic by construction.
+
+`napl check <promptPath>` is dry validation of an on-disk prompt file
+before `add`: frontmatter shape and module-name rules per the napl
+contract, body normalization, directive grammar for every `::: test`
+block including canonical JSON in `given` and `expect`, and case-name
+uniqueness. The module-name rules are enforced as name grammar, not
+merely as YAML: a frontmatter value that parses as a string but can
+never be a legal module name (path-metacharacters, a bare `[`, empty
+after trimming) is a finding at check time, never a surprise later.
+Findings are canonical JSON on stdout, each naming the file,
+the line, and what failed; every reported line is the physical
+1-based line in the file as an editor counts it, frontmatter and docs
+fences included, never a body-normalized offset. A refusal that names a
+body line names the physical one for the same reason. Exit codes are pinned: 0 for a valid prompt,
+1 when findings exist, 2 for usage including an unreadable path. The
+store is never touched and nothing stages. `check` passing means the
+prompt parses under the same reader `add` uses; it does not predict
+`add` outcomes that depend on candidates, attribution, or placement, and
+its wording never implies otherwise. `check` teaches while it refuses:
+the finding for a missing opening frontmatter fence carries one
+complete minimal valid prompt inline, so the first error a cold user
+sees contains the whole grammar they were missing; and a checked file
+whose name lacks the `.napl` extension gets a finding saying discovery
+will never find it, naming the extension, whatever else is valid about
+its content. With `--lines` a prompt that parses also answers `lines`, each
+line of the semantic body with the number `promptLines` uses and its line
+in the file; a prompt that does not parse carries no `lines`. `napl check`
+warns `secret-in-spec` for each match of the redaction rules for a secret, a
+private key or a denied word that `allowInSpec` does not allow, changing
+neither `valid` nor the exit code, and veils every such match, allowed or
+not, in what it prints: a finding that would quote one has its reason
+withheld and `--lines` shows its line as a marker.
+
+::: test
+name: q working-tree enumerates a section that exists only in the working tree
+given: { workspace: fixture_two_modules, working_tree_edit: leaf_prompt_gains_section, flags: [--working-tree] }
+expect: { new_section_enumerated: true, top_level_working_tree: true, committed_document_unchanged: true }
+:::
+
+::: test
+name: working-tree sections carry no committed head and mark themselves
+given: { workspace: fixture_two_modules, working_tree_edit: leaf_prompt_gains_section, flags: [--working-tree] }
+expect: { section_working_tree: true, section_head_absent: true }
+:::
+
+::: test
+name: the working-tree document is byte-stable across runs
+given: { workspace: fixture_two_modules, working_tree_edit: leaf_prompt_gains_section, runs: 2 }
+expect: { bytes_equal: true }
+:::
+
+::: test
+name: a transported section keeps its files and a rewritten one serves none unproven
+given: { workspace: fixture_two_modules, working_tree_edit: shift_one_section_rewrite_another, flags: [--working-tree] }
+expect: { shifted_section_files_intact: true, rewritten_section_files: [], rewritten_section_association_unproven: true, overlap_reassociation: 0 }
+:::
+
+::: test
+name: prompt bytes round-trips the exact source bytes of a range
+given: { workspace: fixture_two_modules, stdin: section_ref_for_leaf, flags: [--bytes] }
+expect: { bytes_equal_raw_slice: true, reflow: false, headers: false }
+:::
+
+::: test
+name: prompt bytes refuses more than one ref as a usage error
+given: { stdin_lines: [ref_a, ref_b], flags: [--bytes] }
+expect: { exit_code: 2, error_names_line: 2 }
+:::
+
+::: test
+name: a ref carrying both a head and working-tree is a usage error naming its line
+given: { stdin_lines: [ref_with_head_and_working_tree], flags: [--working-tree] }
+expect: { exit_nonzero: true, error_names_line: 1 }
+:::
+
+::: test
+name: check passes a valid prompt with exit zero and no findings
+given: { workspace: fixture_two_modules, prompt: leaf_prompt_valid }
+expect: { exit_code: 0, findings: 0, store_bytes_unchanged: true }
+:::
+
+::: test
+name: check reports a malformed directive with a finding naming its line
+given: { workspace: fixture_two_modules, prompt: leaf_prompt_broken_directive }
+expect: { exit_code: 1, finding_names_line: true, store_bytes_unchanged: true }
+:::
+
+::: test
+name: the missing-fence finding carries a complete minimal prompt that itself passes check
+given: { workspace: fixture_two_modules, prompt: file_without_frontmatter }
+expect: { exit_code: 1, finding_example_passes_check: true }
+:::
+
+::: test
+name: a checked file without the napl extension is told discovery will never find it
+given: { workspace: fixture_two_modules, prompt: valid_content_named_greeting_md }
+expect: { exit_code: 1, finding_names_extension: ".napl", store_bytes_unchanged: true }
+:::
+
+::: test
+name: a module name that yaml accepts but the grammar forbids is a finding
+given: { workspace: fixture_two_modules, prompt: frontmatter_module_bare_bracket }
+expect: { exit_code: 1, finding_names_module_grammar: true }
+:::
+
+::: test
+name: findings report physical file lines as an editor counts them
+given: { workspace: fixture_two_modules, prompt: empty_module_value_on_file_line_2 }
+expect: { finding_line: 2, line_kind: physical_one_based }
+:::
+
+::: test
+name: a finding after a docs fence names the file line
+given: { workspace: fixture_two_modules, prompt: docs_fence_then_broken_case }
+expect: { finding_line: broken_case_file_line, body_line: physical }
+:::
+
+::: test
+name: the document serves proposals and counts capture gaps and serves the sync state
+given: { workspace: fixture_anchored, records: [shared_and_unshared_proposals, capture_gap, sync_state] }
+expect: { local_proposals: 2, shareable_proposals: 1, capture_gap_total: 1, sync_relation: behind, shareable_capture_gap_total: 0 }
+:::
+napl-store receipt v1 1263
+{"baseStateKey":"a44cc290d0161feca6112975abe67ae3dd03d9bbd212b7ad196b07db3d281540","baseStoreSnapshot":"f578fbfb26c3d038739a5784931ff89ad6452fb4e430cb19a60c36f0cc92677e","baseWorkspaceHash":"7c59aa83966c691e6c14fd26bf48caaf65cf5da5d83f2c9b1b24fa0eb08def4c","candidateTreeHash":"802f38bbc001228795b576b2d12c3e86a21eb146242a531284168dcdd93d3769","contractVersion":5,"inputKey":"d33dc15a04b3cfd4bca45a037a24b155ca096350f8b6107012230dd2b96bd84c","module":"query","outputManifest":[{"hash":"9b13e4cb52d99056c94744beaa5ad8f29be7210db7f967841a66e37abb28ff56","path":"crates/napl/src/check.rs"},{"hash":"a118347f5c766ad092df59d2fb0368fd9bc946549167bf453cc0e7f7d40944bb","path":"crates/napl/src/docs.rs"},{"hash":"d3567d0ff5a59247f829eccd7940abb4d09d3b154c46404990feb8c002acc8f8","path":"crates/napl/src/document.rs"},{"hash":"fdee126a2018179eb7f440dee55894b9d76bd6b9038d4051453ff80f2befcaf6","path":"crates/napl/src/promptbuild.rs"},{"hash":"6ccda9f019f8e32f7cc459d829fad1a407f55bcb215d6cd18272fb1e4701103a","path":"crates/napl/src/query.rs"},{"hash":"0bf1f2ef05068ed7d48a863a66cea54cee71f5d9e926ac24a50c53c54f2354e1","path":"crates/napl/src/records.rs"}],"receiptVersion":1,"sliceHash":"c7f64b7952b072524bbd9c007c710fd134528f4265c09e9b2498e7bec9ff2c85","target":"rust"}

@@ -1,0 +1,2250 @@
+napl-store pack v1 17
+napl-store blob v1 10035
+use std::any::Any;
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+
+use napl_store::store_hash::canonical_json;
+use serde_json::{json, Map, Value};
+
+use crate::keychain::Keychain;
+use crate::outcome::{integrity, io_error, unauthenticated, Failure, Result, EXIT_IO};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Credential {
+    pub access: String,
+    pub refresh: String,
+    pub principal: Value,
+}
+
+pub trait CredentialStore {
+    fn load(&self, server: &str) -> Result<Option<Credential>>;
+    fn save(&self, server: &str, credential: &Credential) -> Result<()>;
+    fn remove(&self, server: &str) -> Result<()>;
+    fn servers(&self) -> Result<Vec<String>>;
+    fn lock(&self) -> Result<Box<dyn Any>>;
+
+    fn stored_in(&self, _server: &str) -> Result<&'static str> {
+        Ok("file")
+    }
+
+    fn probe(&self, _server: &str) -> Result<()> {
+        Ok(())
+    }
+}
+
+enum Entry {
+    Here(Credential),
+    InKeychain(String),
+}
+
+pub struct FileStore {
+    dir: PathBuf,
+}
+
+const FILE: &str = "credentials.json";
+const LOCK_FILE: &str = "credentials.lock";
+
+pub fn file_store(dir: PathBuf) -> FileStore {
+    FileStore { dir }
+}
+
+pub struct KeychainStore {
+    file: FileStore,
+    keychain: Option<Keychain>,
+}
+
+pub fn keychain_store(file: FileStore, keychain: Option<Keychain>) -> KeychainStore {
+    KeychainStore { file, keychain }
+}
+
+fn unanswered(server: &str, keychain: &str) -> Failure {
+    Failure::new(
+        "keychain-error",
+        EXIT_IO,
+        format!(
+            "the login for {server} is in the keychain and no keychain answers here; let it answer, or set NAPL_SYNC_CREDENTIALS=file and log in again"
+        ),
+    )
+    .with("keychain", json!(keychain))
+}
+
+fn credential(entry: &Value) -> Option<Credential> {
+    Some(Credential {
+        access: entry["accessToken"].as_str()?.to_string(),
+        refresh: entry["refreshToken"].as_str()?.to_string(),
+        principal: entry["principal"].clone(),
+    })
+}
+
+fn entry_of(credential: &Credential) -> Value {
+    json!({
+        "accessToken": credential.access,
+        "refreshToken": credential.refresh,
+        "principal": credential.principal,
+    })
+}
+
+fn sealed(credential: &Credential) -> String {
+    canonical_json(&entry_of(credential))
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn opened(secret: &str) -> Option<Credential> {
+    let bytes: Option<Vec<u8>> = secret
+        .as_bytes()
+        .chunks(2)
+        .map(|pair| {
+            let digits = std::str::from_utf8(pair).ok()?;
+            u8::from_str_radix(digits, 16).ok()
+        })
+        .collect();
+    credential(&serde_json::from_slice(&bytes?).ok()?)
+}
+
+fn private_dir(dir: &Path) -> Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir).map_err(|error| io_error(dir, &error))
+}
+
+fn private_options() -> fs::OpenOptions {
+    let mut options = fs::OpenOptions::new();
+    options.write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+}
+
+impl FileStore {
+    fn read(&self) -> Result<BTreeMap<String, Entry>> {
+        let path = self.dir.join(FILE);
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(BTreeMap::new())
+            }
+            Err(error) => return Err(io_error(&path, &error)),
+        };
+        let value: Value = serde_json::from_slice(&bytes)
+            .map_err(|error| integrity(format!("{} is not JSON: {error}", path.display())))?;
+        let entries = value["servers"].as_object().cloned().unwrap_or_default();
+        Ok(entries
+            .into_iter()
+            .filter_map(|(server, entry)| {
+                let held = match entry["keychain"].as_str() {
+                    Some(keychain) => Entry::InKeychain(keychain.to_string()),
+                    None => Entry::Here(credential(&entry)?),
+                };
+                Some((server, held))
+            })
+            .collect())
+    }
+
+    fn put(&self, server: &str, entry: Entry) -> Result<()> {
+        let mut entries = self.read()?;
+        entries.insert(server.to_string(), entry);
+        self.write(&entries)
+    }
+
+    fn write(&self, entries: &BTreeMap<String, Entry>) -> Result<()> {
+        private_dir(&self.dir)?;
+        let servers: Map<String, Value> = entries
+            .iter()
+            .map(|(server, held)| {
+                let entry = match held {
+                    Entry::Here(credential) => entry_of(credential),
+                    Entry::InKeychain(keychain) => json!({"keychain": keychain}),
+                };
+                (server.clone(), entry)
+            })
+            .collect();
+        let bytes = canonical_json(&json!({"v": 1, "servers": servers}));
+        let staging = self.dir.join(format!("{FILE}.{}.tmp", std::process::id()));
+        let _ = fs::remove_file(&staging);
+        let mut file = private_options()
+            .create_new(true)
+            .open(&staging)
+            .map_err(|error| io_error(&staging, &error))?;
+        file.write_all(&bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|error| io_error(&staging, &error))?;
+        let target = self.dir.join(FILE);
+        fs::rename(&staging, &target).map_err(|error| io_error(&target, &error))
+    }
+}
+
+impl CredentialStore for FileStore {
+    fn load(&self, server: &str) -> Result<Option<Credential>> {
+        match self.read()?.remove(server) {
+            Some(Entry::Here(credential)) => Ok(Some(credential)),
+            Some(Entry::InKeychain(keychain)) => Err(unauthenticated(format!(
+                "the login for {server} is in the keychain, which this run does not use because NAPL_SYNC_CREDENTIALS is `file` or no keychain answers here; let it answer, or run napl-sync login --server {server}"
+            ))
+            .with("keychain", json!(keychain))),
+            None => Ok(None),
+        }
+    }
+
+    fn save(&self, server: &str, credential: &Credential) -> Result<()> {
+        self.put(server, Entry::Here(credential.clone()))
+    }
+
+    fn remove(&self, server: &str) -> Result<()> {
+        let mut entries = self.read()?;
+        if entries.remove(server).is_some() {
+            self.write(&entries)?;
+        }
+        Ok(())
+    }
+
+    fn servers(&self) -> Result<Vec<String>> {
+        Ok(self.read()?.into_keys().collect())
+    }
+
+    fn lock(&self) -> Result<Box<dyn Any>> {
+        private_dir(&self.dir)?;
+        let path = self.dir.join(LOCK_FILE);
+        let file = private_options()
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|error| io_error(&path, &error))?;
+        file.lock().map_err(|error| io_error(&path, &error))?;
+        Ok(Box::new(file))
+    }
+}
+
+impl KeychainStore {
+    fn holds(&self, server: &str) -> Result<Option<String>> {
+        Ok(match self.file.read()?.remove(server) {
+            Some(Entry::InKeychain(keychain)) => Some(keychain),
+            _ => None,
+        })
+    }
+}
+
+impl CredentialStore for KeychainStore {
+    fn load(&self, server: &str) -> Result<Option<Credential>> {
+        let held = match self.file.read()?.remove(server) {
+            Some(Entry::Here(credential)) => return Ok(Some(credential)),
+            Some(Entry::InKeychain(keychain)) => keychain,
+            None => return Ok(None),
+        };
+        let Some(keychain) = &self.keychain else {
+            return Err(unanswered(server, &held));
+        };
+        keychain
+            .read(server)?
+            .as_deref()
+            .and_then(opened)
+            .map(Some)
+            .ok_or_else(|| {
+                unauthenticated(format!(
+                    "the keychain gave no token for {server}: it is locked or the item is gone; run napl-sync login --server {server}"
+                ))
+                .with("keychain", json!(keychain.kind.name()))
+                .with("keychainItem", json!("absent"))
+            })
+    }
+
+    fn save(&self, server: &str, credential: &Credential) -> Result<()> {
+        let held = self.holds(server)?;
+        let Some(keychain) = &self.keychain else {
+            return match held {
+                Some(name) => Err(unanswered(server, &name)),
+                None => self.file.save(server, credential),
+            };
+        };
+        match keychain.write(server, &sealed(credential)) {
+            Ok(()) => {
+                let name = keychain.kind.name().to_string();
+                self.file.put(server, Entry::InKeychain(name))
+            }
+            Err(failure) if held.is_some() => Err(failure),
+            Err(_) => self.file.save(server, credential),
+        }
+    }
+
+    fn remove(&self, server: &str) -> Result<()> {
+        let held = self.holds(server)?;
+        match &self.keychain {
+            Some(keychain) => match keychain.delete(server) {
+                Err(failure) if held.is_some() => Err(failure),
+                _ => self.file.remove(server),
+            },
+            None => match held {
+                Some(name) => Err(unanswered(server, &name)),
+                None => self.file.remove(server),
+            },
+        }
+    }
+
+    fn servers(&self) -> Result<Vec<String>> {
+        self.file.servers()
+    }
+
+    fn lock(&self) -> Result<Box<dyn Any>> {
+        self.file.lock()
+    }
+
+    fn stored_in(&self, server: &str) -> Result<&'static str> {
+        Ok(match self.holds(server)? {
+            Some(_) => "keychain",
+            None => "file",
+        })
+    }
+
+    fn probe(&self, server: &str) -> Result<()> {
+        let _guard = self.file.lock()?;
+        let Some(held) = self.holds(server)? else {
+            return Ok(());
+        };
+        match &self.keychain {
+            Some(keychain) => keychain.probe(server),
+            None => Err(unanswered(server, &held)),
+        }
+    }
+}
+napl-store blob v1 22038
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use serde_json::{json, Map, Value};
+
+use crate::auth::{login, open_session, token_session, Session};
+use crate::config::{config_dir, data_dir, normalize_server};
+use crate::credentials::{file_store, keychain_store, CredentialStore};
+use crate::filter::Filter;
+use crate::http::{json_payload, new_http, Answer, Http};
+use crate::keychain::{detect, forced_file};
+use crate::outcome::{
+    failed, filter_absent, object, success, unauthenticated, unavailable, usage, Failure, Reply,
+    Result, EXIT_MOVED, EXIT_REFUSED,
+};
+use crate::remote::{refused_by_server, Remote};
+use crate::runner::run_loop;
+use crate::service::{native, unit, Format};
+use crate::workspace::{find_workspace, valid_project, Link, Workspace};
+
+const DEFAULT_INTERVAL: u64 = 60;
+const TOKEN_VAR: &str = "NAPL_SYNC_TOKEN";
+const SERVER_VAR: &str = "NAPL_SYNC_SERVER";
+const NEEDS_A_PERSON: [&str; 5] = ["login", "logout", "web", "invite", "token"];
+const USAGE: [&str; 11] = [
+    "napl-sync login --server <url>",
+    "napl-sync logout [--server <url>]",
+    "napl-sync whoami [--server <url>]",
+    "napl-sync link --project <id> [--server <url>]",
+    "napl-sync push [--dry-run]",
+    "napl-sync pull",
+    "napl-sync run [--interval <seconds>]",
+    "napl-sync web [--server <url>] [--project <id>]",
+    "napl-sync invite --principal <id> --role <role>",
+    "napl-sync token --role <role> [--expires-in <seconds>]",
+    "napl-sync service print [--interval <seconds>] [--format systemd|launchd]",
+];
+const SWITCHES: [&str; 1] = ["dry-run"];
+
+#[derive(Debug, Clone)]
+pub struct Env {
+    pub cwd: PathBuf,
+    pub vars: BTreeMap<String, String>,
+    pub exe: PathBuf,
+}
+
+impl Env {
+    pub fn from_process() -> Env {
+        Env {
+            cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            vars: std::env::vars_os()
+                .filter_map(|(key, value)| {
+                    let key = key.into_string().ok()?;
+                    match value.into_string() {
+                        Ok(value) => Some((key, value)),
+                        Err(raw) => (key == TOKEN_VAR || key == SERVER_VAR)
+                            .then(|| (key, raw.to_string_lossy().into_owned())),
+                    }
+                })
+                .collect(),
+            exe: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("napl-sync")),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Host {
+    pub security: Option<PathBuf>,
+}
+
+pub fn native_host() -> Host {
+    Host {
+        security: cfg!(target_os = "macos").then(|| PathBuf::from("/usr/bin/security")),
+    }
+}
+
+struct Args {
+    command: String,
+    flags: BTreeMap<String, String>,
+}
+
+impl Args {
+    fn get(&self, name: &str) -> Option<&str> {
+        self.flags.get(name).map(String::as_str)
+    }
+
+    fn required(&self, name: &str) -> Result<&str> {
+        self.get(name)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| usage(format!("`{}` takes --{name}", self.command)))
+    }
+
+    fn interval(&self) -> Result<u64> {
+        match self.get("interval") {
+            None => Ok(DEFAULT_INTERVAL),
+            Some(text) => text
+                .parse()
+                .ok()
+                .filter(|seconds| (1..=86_400).contains(seconds))
+                .ok_or_else(|| usage("--interval takes whole seconds from 1 to 86400")),
+        }
+    }
+}
+
+fn allowed(command: &str) -> Option<&'static [&'static str]> {
+    Some(match command {
+        "login" | "logout" | "whoami" => &["server"],
+        "link" | "web" => &["project", "server"],
+        "invite" => &["principal", "role"],
+        "token" => &["expires-in", "role"],
+        "push" => &["dry-run"],
+        "pull" => &[],
+        "run" => &["interval"],
+        "service print" => &["interval", "format"],
+        _ => return None,
+    })
+}
+
+fn flag_of(word: &str) -> &str {
+    word.split_once('=').map_or(word, |(flag, _)| flag)
+}
+
+fn parse(argv: &[String]) -> Result<Args> {
+    let mut words = argv.iter().peekable();
+    let mut command = words
+        .next()
+        .cloned()
+        .ok_or_else(|| usage("name a command"))?;
+    if command == "service" {
+        let sub = words.next().ok_or_else(|| usage("service takes `print`"))?;
+        command = format!("service {sub}");
+    }
+    let accepted = allowed(&command)
+        .ok_or_else(|| usage(format!("unknown command `{}`", flag_of(&command))))?;
+    let mut flags = BTreeMap::new();
+    while let Some(word) = words.next() {
+        let name = word
+            .strip_prefix("--")
+            .filter(|name| *name == "workspace" || accepted.contains(name))
+            .ok_or_else(|| usage(format!("`{command}` does not take `{}`", flag_of(word))))?;
+        let value = if SWITCHES.contains(&name) {
+            String::new()
+        } else {
+            words
+                .next()
+                .filter(|value| !value.starts_with("--"))
+                .cloned()
+                .ok_or_else(|| usage(format!("--{name} takes a value")))?
+        };
+        flags.insert(name.to_string(), value);
+    }
+    Ok(Args { command, flags })
+}
+
+fn workspace(args: &Args, env: &Env) -> Result<Workspace> {
+    let found = find_workspace(&env.cwd, args.get("workspace"))?;
+    let data = data_dir(&env.vars, &found.root);
+    Ok(Workspace { data, ..found })
+}
+
+fn store(env: &Env, host: &Host) -> Result<Box<dyn CredentialStore>> {
+    let dir = config_dir(&env.vars)?;
+    if forced_file(&env.vars) {
+        return Ok(Box::new(file_store(dir)));
+    }
+    let keychain = detect(&env.vars, host.security.as_deref(), &dir);
+    Ok(Box::new(keychain_store(file_store(dir), keychain)))
+}
+
+fn project_token(env: &Env) -> Result<Option<&str>> {
+    let Some(token) = env.vars.get(TOKEN_VAR) else {
+        return Ok(None);
+    };
+    let broken = token.is_empty()
+        || token.chars().any(|character| {
+            character.is_whitespace()
+                || character.is_control()
+                || character == char::REPLACEMENT_CHARACTER
+        });
+    if broken {
+        return Err(usage(format!(
+            "{TOKEN_VAR} is empty or holds whitespace or control characters"
+        )));
+    }
+    Ok(Some(token))
+}
+
+fn comparable(server: &str) -> Option<String> {
+    let normal = normalize_server(server).ok()?;
+    let uri: hyper::Uri = normal.parse().ok()?;
+    let scheme = uri.scheme_str()?;
+    let authority = uri.authority()?.as_str().to_ascii_lowercase();
+    let implied = if scheme == "https" { ":443" } else { ":80" };
+    let authority = authority.strip_suffix(implied).unwrap_or(&authority);
+    Some(format!("{scheme}://{authority}{}", uri.path()))
+}
+
+fn token_may_go_to(env: &Env, token: &str, server: &str) -> Result<()> {
+    let named = env.vars.get(SERVER_VAR).filter(|value| !value.is_empty());
+    let problem = match named {
+        None => format!("{SERVER_VAR} is not set"),
+        Some(value) => match comparable(value) {
+            None => format!("{SERVER_VAR} does not hold a server URL"),
+            Some(form) if comparable(server).as_ref() == Some(&form) => return Ok(()),
+            Some(_) => format!("{SERVER_VAR} names {value}"),
+        },
+    };
+    let message = format!(
+        "{problem}, and this command would send {TOKEN_VAR} to {server}; set {SERVER_VAR} to the server the token is for"
+    );
+    Err(usage(message.replace(token, "[token]")))
+}
+
+fn link_still_allowed(env: &Env, found: &Workspace) -> Result<()> {
+    match project_token(env)? {
+        Some(token) => token_may_go_to(env, token, &found.link()?.server),
+        None => Ok(()),
+    }
+}
+
+fn with_session<T>(
+    env: &Env,
+    host: &Host,
+    http: &Http,
+    server: &str,
+    act: impl FnOnce(&Session<'_>) -> Result<T>,
+) -> Result<T> {
+    if let Some(token) = project_token(env)? {
+        token_may_go_to(env, token, server)?;
+        return act(&token_session(http, server, token));
+    }
+    let credentials = store(env, host)?;
+    act(&open_session(http, credentials.as_ref(), server)?)
+}
+
+fn answered(answer: &Answer) -> Result<Value> {
+    if answer.status != 200 {
+        return Err(refused_by_server(answer));
+    }
+    serde_json::from_slice(&answer.body)
+        .map_err(|_| unavailable("the server answered something that is not JSON"))
+}
+
+fn text_of<'a>(body: &'a Value, key: &str) -> Result<&'a str> {
+    body[key]
+        .as_str()
+        .ok_or_else(|| unavailable(format!("the answer has no `{key}`")))
+}
+
+fn named_server(args: &Args, env: &Env) -> Result<String> {
+    match args.get("server") {
+        Some(given) => normalize_server(given),
+        None => Ok(workspace(args, env)?.link()?.server),
+    }
+}
+
+fn server(args: &Args, env: &Env, credentials: &dyn CredentialStore) -> Result<String> {
+    if let Some(given) = args.get("server") {
+        return normalize_server(given);
+    }
+    if let Ok(link) = workspace(args, env).and_then(|found| found.link()) {
+        return Ok(link.server);
+    }
+    match credentials.servers()?.as_slice() {
+        [only] => Ok(only.clone()),
+        [] => Err(unauthenticated(
+            "not logged in; run napl-sync login --server <url>",
+        )),
+        _ => Err(usage(
+            "more than one server is logged in; name one with --server",
+        )),
+    }
+}
+
+fn say(line: &str) {
+    eprintln!("{line}");
+}
+
+fn log_in(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
+    let given = args
+        .get("server")
+        .ok_or_else(|| usage("login takes --server <url>"))?;
+    let server = normalize_server(given)?;
+    let http = new_http()?;
+    let credentials = store(env, host)?;
+    credentials.probe(&server)?;
+    let credential = login(&http, credentials.as_ref(), &server, &mut say)?;
+    Ok(success(
+        object(json!({
+            "server": server,
+            "principal": credential.principal,
+            "storedIn": credentials.stored_in(&server)?,
+        })),
+        "logged-in",
+    ))
+}
+
+fn revoke(session: &Session<'_>) -> Result<bool> {
+    let answer = session.send(hyper::Method::POST, "/v1/auth/revoke", None)?;
+    Ok(answer.status == 204 || answer.status == 200)
+}
+
+fn log_out(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
+    let credentials = store(env, host)?;
+    let server = server(args, env, credentials.as_ref())?;
+    let lost = match credentials.load(&server) {
+        Ok(None) => {
+            return Ok(success(
+                object(json!({"server": server, "removed": false})),
+                "logged-out",
+            ))
+        }
+        Ok(Some(_)) => None,
+        Err(failure) if failure.extra.contains_key("keychainItem") => Some(failure.extra),
+        Err(failure) => return Err(failure),
+    };
+    let http = new_http()?;
+    let revoked =
+        open_session(&http, credentials.as_ref(), &server).and_then(|session| revoke(&session));
+    {
+        let _guard = credentials.lock()?;
+        credentials.remove(&server)?;
+    }
+    match revoked {
+        Ok(revoked) => Ok(success(
+            object(json!({"server": server, "removed": true, "revoked": revoked})),
+            "logged-out",
+        )),
+        Err(failure) if failure.outcome == "unauthenticated" => {
+            let mut body = lost.unwrap_or_default();
+            body.extend(object(
+                json!({"server": server, "removed": true, "revoked": false}),
+            ));
+            Ok(success(body, "logged-out"))
+        }
+        Err(failure) => Err(failure.with("removed", json!(true))),
+    }
+}
+
+fn who_am_i(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
+    let server = match project_token(env)? {
+        Some(_) => named_server(args, env)?,
+        None => server(args, env, store(env, host)?.as_ref())?,
+    };
+    let http = new_http()?;
+    let answer = with_session(env, host, &http, &server, |session| {
+        session.send(hyper::Method::GET, "/v1/auth/me", None)
+    })?;
+    if answer.status != 200 {
+        return Err(Failure::new(
+            "refused",
+            EXIT_REFUSED,
+            format!("the server answered {} to whoami", answer.status),
+        ));
+    }
+    let me: Value = serde_json::from_slice(&answer.body)
+        .map_err(|_| unavailable("the server answered something that is not JSON"))?;
+    Ok(success(
+        object(json!({"server": server, "principal": me["principal"], "projects": me["projects"]})),
+        "success",
+    ))
+}
+
+fn web_link(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
+    let credentials = store(env, host)?;
+    let server = server(args, env, credentials.as_ref())?;
+    let linked = workspace(args, env)
+        .and_then(|found| found.link())
+        .ok()
+        .filter(|link| link.server == server)
+        .map(|link| link.project);
+    let project = args.get("project").map(str::to_string).or(linked);
+    if project
+        .as_deref()
+        .is_some_and(|project| !valid_project(project))
+    {
+        return Err(usage(
+            "a project id is letters, digits, dot, underscore or hyphen",
+        ));
+    }
+    let http = new_http()?;
+    let session = open_session(&http, credentials.as_ref(), &server)?;
+    let body = match &project {
+        Some(project) => json!({"v": 1, "project": project}),
+        None => json!({"v": 1}),
+    };
+    let answer = session.send(
+        hyper::Method::POST,
+        "/v1/auth/web-links",
+        Some(&json_payload(body.to_string().into_bytes())),
+    )?;
+    let made = answered(&answer)?;
+    let url = text_of(&made, "url")?;
+    say(&format!(
+        "Open {url} within five minutes to sign in. The link works once."
+    ));
+    let mut reply = object(json!({"server": server, "url": url, "expiresIn": made["expiresIn"]}));
+    if let Some(project) = project {
+        reply.insert("project".to_string(), json!(project));
+    }
+    Ok(success(reply, "web-link"))
+}
+
+fn ask_as_owner(
+    args: &Args,
+    env: &Env,
+    host: &Host,
+    route: &str,
+    body: &Value,
+) -> Result<(Link, Value)> {
+    let link = workspace(args, env)?.link()?;
+    let http = new_http()?;
+    let credentials = store(env, host)?;
+    let session = open_session(&http, credentials.as_ref(), &link.server)?;
+    let answer = session.send(
+        hyper::Method::POST,
+        &format!("/v1/p/{}/{route}", link.project),
+        Some(&json_payload(body.to_string().into_bytes())),
+    )?;
+    Ok((link, answered(&answer)?))
+}
+
+fn invite(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
+    let principal = args.required("principal")?;
+    let role = args.required("role")?;
+    let body = json!({"principal": principal, "role": role});
+    let (link, made) = ask_as_owner(args, env, host, "invitations", &body)?;
+    Ok(success(
+        object(json!({
+            "server": link.server,
+            "project": link.project,
+            "principal": principal,
+            "role": role,
+            "url": text_of(&made, "url")?,
+            "expiresIn": made["expiresIn"],
+        })),
+        "invited",
+    ))
+}
+
+fn mint(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
+    let role = args.required("role")?;
+    let mut body = json!({"role": role});
+    if let Some(given) = args.get("expires-in") {
+        let seconds = given
+            .parse::<u64>()
+            .ok()
+            .filter(|seconds| *seconds > 0)
+            .ok_or_else(|| usage("--expires-in takes whole seconds, 1 or more"))?;
+        body["expiresIn"] = json!(seconds);
+    }
+    let (link, made) = ask_as_owner(args, env, host, "tokens", &body)?;
+    Ok(success(
+        object(json!({
+            "server": link.server,
+            "project": link.project,
+            "role": role,
+            "token": text_of(&made, "token")?,
+        })),
+        "token-minted",
+    ))
+}
+
+fn link(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
+    let project = args
+        .get("project")
+        .ok_or_else(|| usage("link takes --project <id>"))?;
+    if !valid_project(project) {
+        return Err(usage(
+            "a project id is letters, digits, dot, underscore or hyphen",
+        ));
+    }
+    let found = workspace(args, env)?;
+    let credentials = store(env, host)?;
+    let link = Link {
+        server: server(args, env, credentials.as_ref())?,
+        project: project.to_string(),
+    };
+    found.write_link(&link)?;
+    Ok(success(
+        object(
+            json!({"server": link.server, "project": link.project, "path": ".napl/remote.json"}),
+        ),
+        "linked",
+    ))
+}
+
+fn with_remote<T>(
+    args: &Args,
+    env: &Env,
+    host: &Host,
+    act: impl FnOnce(&Workspace, &Remote<'_>) -> Result<T>,
+) -> Result<T> {
+    let found = workspace(args, env)?;
+    let link = found.link()?;
+    let http = new_http()?;
+    with_session(env, host, &http, &link.server, |session| {
+        act(
+            &found,
+            &Remote {
+                session,
+                project: link.project,
+            },
+        )
+    })
+}
+
+fn replied((outcome, body): (&'static str, Map<String, Value>)) -> Reply {
+    success(body, outcome)
+}
+
+fn push(args: &Args, env: &Env, host: &Host, filter: &Filter) -> Result<Reply> {
+    with_remote(args, env, host, |found, remote| {
+        crate::push::push(found, remote, filter, args.get("dry-run").is_some()).map(replied)
+    })
+}
+
+fn pull(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
+    with_remote(args, env, host, |found, remote| {
+        crate::pull::pull(found, remote).map(replied)
+    })
+}
+
+fn cycle(found: &Workspace, remote: &Remote<'_>, filter: &Filter) -> Result<Value> {
+    let pushed = crate::push::push(found, remote, filter, false).map(replied);
+    let pulled = || {
+        crate::pull::pull(found, remote)
+            .map(replied)
+            .map(|reply| reply.body)
+    };
+    match pushed {
+        Ok(reply) => Ok(json!({"push": reply.body, "pull": pulled()?})),
+        Err(failure) if failure.exit_code == EXIT_MOVED => {
+            Ok(json!({"push": failed(failure).body, "pull": pulled()?}))
+        }
+        Err(failure)
+            if matches!(
+                failure.outcome,
+                "secret-detected" | "refused" | "resource-limit"
+            ) =>
+        {
+            let pulled = pulled()?;
+            Err(failure.with("pull", pulled))
+        }
+        Err(failure) => Err(failure),
+    }
+}
+
+fn run_forever(args: &Args, env: &Env, host: &Host, filter: &Filter) -> Result<Reply> {
+    let interval = Duration::from_secs(args.interval()?);
+    with_remote(args, env, host, |found, remote| {
+        let body = run_loop(
+            remote.session.http,
+            interval,
+            &mut || {
+                link_still_allowed(env, found)?;
+                cycle(found, remote, filter)
+            },
+            &mut |report| say(&report.to_string()),
+        )?;
+        Ok(success(body, "stopped"))
+    })
+}
+
+fn print_service(args: &Args, env: &Env) -> Result<Reply> {
+    let format = match args.get("format") {
+        None => native(),
+        Some("systemd") => Format::Systemd,
+        Some("launchd") => Format::Launchd,
+        Some(other) => return Err(usage(format!("unknown service format `{other}`"))),
+    };
+    let found = workspace(args, env)?;
+    let printed = unit(format, &env.exe, &found.root, args.interval()?);
+    Ok(success(
+        object(json!({
+            "format": if format == Format::Systemd { "systemd" } else { "launchd" },
+            "installPath": printed.install_path,
+            "content": printed.content,
+        })),
+        "success",
+    ))
+}
+
+fn require(filter: Option<&Filter>) -> Result<&Filter> {
+    filter.ok_or_else(filter_absent)
+}
+
+fn dispatch(args: &Args, env: &Env, host: &Host, filter: Option<&Filter>) -> Result<Reply> {
+    if NEEDS_A_PERSON.contains(&args.command.as_str()) && env.vars.contains_key(TOKEN_VAR) {
+        return Err(usage(format!(
+            "`{}` needs a person's login and not a project token; unset {TOKEN_VAR}",
+            args.command
+        )));
+    }
+    match args.command.as_str() {
+        "login" => log_in(args, env, host),
+        "logout" => log_out(args, env, host),
+        "whoami" => who_am_i(args, env, host),
+        "link" => link(args, env, host),
+        "push" => push(args, env, host, require(filter)?),
+        "pull" => pull(args, env, host),
+        "run" => run_forever(args, env, host, require(filter)?),
+        "web" => web_link(args, env, host),
+        "invite" => invite(args, env, host),
+        "token" => mint(args, env, host),
+        "service print" => print_service(args, env),
+        other => Err(usage(format!("unknown command `{other}`"))),
+    }
+}
+
+pub fn run(argv: &[String], env: &Env, filter: Option<&Filter>) -> Reply {
+    run_on(&native_host(), argv, env, filter)
+}
+
+pub fn run_on(host: &Host, argv: &[String], env: &Env, filter: Option<&Filter>) -> Reply {
+    if matches!(
+        argv.first().map(String::as_str),
+        Some("help" | "--help" | "-h")
+    ) {
+        return success(object(json!({"usage": USAGE})), "success");
+    }
+    let result: std::result::Result<Reply, Failure> = parse(argv)
+        .and_then(|args| dispatch(&args, env, host, filter))
+        .map_err(|failure| {
+            if failure.outcome == "usage" {
+                failure.with("usage", json!(USAGE))
+            } else {
+                failure
+            }
+        });
+    result.unwrap_or_else(failed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_case_of_the_host_and_the_implied_port_are_folded() {
+        for (one, other) in [
+            ("https://Sync.Example.org/", "https://sync.example.org:443"),
+            ("http://localhost:80", "http://LOCALHOST"),
+            ("https://[::1]:443/a/", "https://[::1]/a"),
+        ] {
+            assert_eq!(comparable(one), comparable(other), "{one} {other}");
+        }
+        for (one, other) in [
+            ("https://h:80", "https://h"),
+            ("http://localhost:443", "http://localhost"),
+            ("https://h/a", "https://h/A"),
+            ("https://h", "https://h."),
+        ] {
+            assert_ne!(comparable(one), comparable(other), "{one} {other}");
+        }
+    }
+}
+napl-store transition v1 1536
+{"baseStateKey":"d41f689baefb6e582cceac3b59437940e9a64009c57d5af5d30be9071a5eb34a","contractVersion":5,"derivedProjections":["crates/napl-sync/src/lib.rs"],"inputKey":"323ea7d6bbcf7395771a97e106eb49d7827ce437140ba55de0bed211de7e1ff9","installPaths":["crates/napl-sync/src/app.rs","crates/napl-sync/src/auth.rs","crates/napl-sync/src/closure.rs","crates/napl-sync/src/config.rs","crates/napl-sync/src/contract.rs","crates/napl-sync/src/credentials.rs","crates/napl-sync/src/filter.rs","crates/napl-sync/src/http.rs","crates/napl-sync/src/keychain.rs","crates/napl-sync/src/landings.rs","crates/napl-sync/src/main.rs","crates/napl-sync/src/objects.rs","crates/napl-sync/src/outcome.rs","crates/napl-sync/src/proposals.rs","crates/napl-sync/src/pull.rs","crates/napl-sync/src/push.rs","crates/napl-sync/src/records.rs","crates/napl-sync/src/remote.rs","crates/napl-sync/src/runner.rs","crates/napl-sync/src/service.rs","crates/napl-sync/src/workspace.rs"],"module":"napl_sync","newState":"cf28bb243efc9ef22a22a02fbe8f40ccffe4f39f7c93f8cf6d1ce425f0348532","readSet":["base-state:d41f689baefb6e582cceac3b59437940e9a64009c57d5af5d30be9071a5eb34a","input-key:323ea7d6bbcf7395771a97e106eb49d7827ce437140ba55de0bed211de7e1ff9","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"375fbbf62b3edbd1fd5e01ca0cb779cb2218b6495058349a1153b5e25976b201","surface":"5df28f6038775c92538d14b06ccffce774437be519b2c80f270c41ccb91af946","target":"rust","writeSet":["owned:crates/napl-sync","module-state:rust/napl_sync"]}
+napl-store receipt v1 3042
+{"baseStateKey":"d41f689baefb6e582cceac3b59437940e9a64009c57d5af5d30be9071a5eb34a","baseStoreSnapshot":"fcf7a0704708fe401ae887b679b928530198bc981a04413ba72dfb513e800d8b","baseWorkspaceHash":"a07ba96147eec89e5b97efb85dd7a9560d6b597d3a9d2c162eccdbd4b7138847","candidateTreeHash":"f5c5fac7effa30973c377d935bddf7d6af113cfa408ac8c159e4660297815e30","contractVersion":5,"inputKey":"323ea7d6bbcf7395771a97e106eb49d7827ce437140ba55de0bed211de7e1ff9","module":"napl_sync","outputManifest":[{"hash":"1ecee17c46668609a27a3f45b7b7a719b69fd6e9c71186af698992b13da0d31c","path":"crates/napl-sync/src/app.rs"},{"hash":"7b76abda1d3fb8c451da596d0a83f320867eb13d2e9fbeb1c8429974b55e53f9","path":"crates/napl-sync/src/auth.rs"},{"hash":"537a606ee95ea5b4dff518e841fa8a294c83c3c90cf354e4507c23037ce19e1e","path":"crates/napl-sync/src/closure.rs"},{"hash":"c871c5a6eb63657e07113b1bd6f29605a758a5bd110d8e9ee655d8662e272a01","path":"crates/napl-sync/src/config.rs"},{"hash":"d89cecf6422f5e4de802dff6faf37b75774455d140feaa234303b10c7499cabd","path":"crates/napl-sync/src/contract.rs"},{"hash":"0b3fe2f1fc47843c519c58911296e4a3d0aacfa5fdb436b943f5a2c11311e67c","path":"crates/napl-sync/src/credentials.rs"},{"hash":"437494e5e10f5a8bcf060cdae7b9a9f3091794ba2876646f4d481f9b7f38c432","path":"crates/napl-sync/src/filter.rs"},{"hash":"751a029e28ecfbf93b1fbc86d70bb4d8ebf51366091ff8ac87ce498edc0dc995","path":"crates/napl-sync/src/http.rs"},{"hash":"663afc40d33324fa1dd1dd4b9d278ae35bffe8a35e25e43104b5d7388b7f5f12","path":"crates/napl-sync/src/keychain.rs"},{"hash":"a6dd79d7afa1b67ee31ef9d70e788b1e11e52c5e3a6c2ac9dc2d19f698a67cd6","path":"crates/napl-sync/src/landings.rs"},{"hash":"470f4e10e509e0e628f0c86e5552457a82049dfd224e4d75a7e5374a485c6524","path":"crates/napl-sync/src/main.rs"},{"hash":"210ea475919f6763cbf30f48d33863f7a016b7c3ba00c877a3e48c1b4a430728","path":"crates/napl-sync/src/objects.rs"},{"hash":"e11714eda5ba4904e8854c7b520c542a6739c749c5e5ff347b317009cd72c76a","path":"crates/napl-sync/src/outcome.rs"},{"hash":"f08392f5f2f19b0cebdb7284efde6b5d4eb3a700c60a3b1b0eac87e7c3a29647","path":"crates/napl-sync/src/proposals.rs"},{"hash":"4fd5227df1b3119f4ffaaca739c03c58e4aedde0e8c4c3c2be38b188ae23d46c","path":"crates/napl-sync/src/pull.rs"},{"hash":"80c4d6d70b8391190862be12bcbaa5a03d92c537c238e5e7f7b9ee1e74f32335","path":"crates/napl-sync/src/push.rs"},{"hash":"c5bcff7ec23641b87d7aa813a20573f5c249c6af4512844367daec6255ca3521","path":"crates/napl-sync/src/records.rs"},{"hash":"39ae560df1bb43077370e7d640978e988d77c41cf4d8651568a1d734b88a29e7","path":"crates/napl-sync/src/remote.rs"},{"hash":"73fb7803126530404851d3450b636e691bdd2641b410bf948d507e6a9dc43d3b","path":"crates/napl-sync/src/runner.rs"},{"hash":"29275e304a89ba5749d05b61b5ef49c127b1589cf5ac0de80b7409e2edd2f680","path":"crates/napl-sync/src/service.rs"},{"hash":"fcff43aae313058656c01051e1b4353ad1e11874264d2bf7e63dee4423754e84","path":"crates/napl-sync/src/workspace.rs"}],"receiptVersion":1,"sliceHash":"61686f0236399535f11a7b5df181e33dc2819e5d8cfe9fb61800139a5da7fa11","target":"rust"}
+napl-store blob v1 29630
+# napl_sync: the C-13 sync client
+
+This module is the binary `napl-sync` and its library `napl_sync`, in the crate `crates/napl-sync`. It is the client of the sync wire protocol I-09 and of the device-flow seam C20-v1. It is a workspace member that nothing links into `napl`, and it is the one place a napl workspace talks to a hosted service (K-02). It reads objects with `napl-store`'s public API and reads the store's own types and kinds to frame, check and follow every object; it uses `napl` for the contract version and the place of this machine's private data, and `napl-redact` for the filter. It uses those public APIs and does not reimplement their types, their framing or their hashing. The one exception is the loader of `closure`, which keeps the pack indexes and pack bytes of one command in memory, following the documented pack layout, so a walk over thousands of objects does not parse an index per object. The library root `src/lib.rs` is the derived sorted list of `pub mod` lines plus the `Filter` re-export. The crate has no code comments. It runs one kind of other program, the keychain tools, and only `src/keychain.rs` does: the spawn rule of `crates/napl/tests/p1_boundary.rs` names that one file, and every other P1 scan covers the whole crate. It is never linked into `napl`.
+
+## commands
+
+Every command prints one JSON object, canonical, with `v` 1 and `outcome`, on standard output; a `usage` error goes to standard error, as `napl` does. `--workspace <dir>` names the workspace directory; without it the nearest directory at or above the current one that holds `.napl` is used.
+
+- `napl-sync login --server <url>` runs the device flow of C20-v1: it prints the address and the user code to standard error, polls every `interval` seconds (adding 5 on `slow-down`) until approval, refusal or `expiresIn`, and stores the tokens. Outcome `logged-in`, with `storedIn`, `keychain` or `file`. When the keychain already holds the login for this server, it is tried before the address is printed, by writing and removing a throwaway entry, so nobody approves a code whose token cannot be kept.
+- `napl-sync logout [--server <url>]` revokes the token and removes it locally, also when the server is unreachable, in which case the outcome is `unavailable` with `removed: true`. Outcome `logged-out`.
+- `napl-sync whoami [--server <url>]` answers the principal and project roles of `GET /v1/auth/me`.
+- `napl-sync link --project <id> [--server <url>]` writes the committed file `.napl/remote.json`, `{"v":1,"server","project"}`, which holds no secret, and adds `sync-state.json` to `.napl/.gitignore`. Outcome `linked`.
+- `napl-sync push [--dry-run]`, `napl-sync pull` and `napl-sync run [--interval <seconds>]` are described below.
+- `napl-sync web [--server <url>] [--project <id>]` asks `POST /v1/auth/web-links` for a single-use sign-in link to the web read surface, naming the project given, else the project this workspace is linked to on that server, else none. It prints the address to standard error and answers `url`, `expiresIn`, `server` and `project` when one was named, with the outcome `web-link`. It opens nothing.
+- `napl-sync invite --principal <id> --role <role>` asks `POST /v1/p/{project}/invitations` with `{principal, role}` for the linked project and answers `url`, `expiresIn`, `principal`, `role`, `server` and `project`, with the outcome `invited`. The service decides which roles and which callers are allowed.
+- `napl-sync token --role <role> [--expires-in <seconds>]` mints a project token with `POST /v1/p/{project}/tokens` and answers `token`, `role`, `server` and `project`, with the outcome `token-minted`. This answer is the only place the token appears: it is neither stored nor printed anywhere else.
+- `napl-sync service print [--interval <seconds>] [--format systemd|launchd]` answers the text of a systemd user unit or a launchd plist that runs `napl-sync run` in the workspace, and the path to install it at, in `content` and `installPath`. It installs nothing.
+
+The server is `--server`, else the server of `.napl/remote.json`, else the only logged-in one (a project token has its own rule below). A word that is not understood is repeated in a `usage` error only up to its first `=`, so a secret typed as a flag value is not echoed. A server URL is `https`, or plain `http` for a loopback host only, and carries no user, query or fragment. TLS is rustls with the web public roots, as `napl-usage-proxy` uses it. Redirects are never followed.
+
+A request has 10 seconds to open its TCP connection and 60 seconds in all, the body of the answer included, and reads at most 32 MiB of answer; a connection that does not open in time, an answer that does not arrive in time and a longer answer all end as `unavailable`.
+
+## outcomes
+
+Exit codes are stable: 0 success; 2 `usage` and `prerequisite` (no workspace, link, git branch or committed snapshot); 12 `behind`, `diverged` or `conflict`; 23 `resource-limit`; 24 `unsupported-version`; 25 `store-integrity`; 26 `io-error` and `keychain-error`; 30 `unauthenticated`; 31 `filter-absent`; 32 `secret-detected`; 33 `refused`, which carries the server's own outcome as `serverOutcome`; and 34 `unavailable`, the one code for an unreachable, failing or unreadable server. A command that ends in 34 has written nothing that describes the server.
+
+A refusal's `detail` is the `message` of the server's body, else its `detail`, and a `message` is also answered as `message`. A hosted project that takes no writes answers 503 with the outcome `frozen`, the one answer of 500 and above that is not `unavailable`; a suspended one answers 403 `suspended`; an upload over the quota gets 413 `quota-exceeded`. All three are `refused` with that `serverOutcome`. Every other 413 is `resource-limit`.
+
+## credentials
+
+Login tokens live behind the `CredentialStore` trait. There are two backends, and `detect` picks one for each command.
+
+The keychain is used where there is one, and a keychain is there only when it answers. On macOS it is reached through `/usr/bin/security`. On Linux it is the Secret Service, reached through `secret-tool`, when that is an executable in an absolute directory of `PATH`, a session bus answers and a Secret Service answers on that bus. A session bus answers when a `unix:path=` or `unix:abstract=` address of `DBUS_SESSION_BUS_ADDRESS`, or `$XDG_RUNTIME_DIR/bus` when that variable is unset, accepts a connection. `NAPL_SYNC_CREDENTIALS=file` turns the keychain off. An entry is named by the server URL under the service `napl-sync:<hash of the config directory>`, so two config directories never share a login or race each other's refresh. Its secret is the hexadecimal form of the canonical JSON of the tokens and the principal, and it reaches the tool on standard input only: `secret-tool store` reads it there, and `security` is run as `security -i` with the whole `add-generic-password` command on standard input. No secret is ever an argument. Every write is read back. A tool has 60 seconds to answer, and its message is left out of an error when it holds a long run of hexadecimal digits, which may be the secret repeated.
+
+The file backend writes `credentials.json` in `$XDG_CONFIG_HOME/napl`, else `~/.config/napl` (`~/Library/Application Support/napl` on macOS, `%APPDATA%\napl` on Windows), mode 0600 inside a 0700 directory, by rename, keyed by server URL, so a committed `remote.json` can only ever reach a server the user logged in to. The same file is the index of the keychain: an entry whose tokens moved there holds only `{"keychain": "macos" | "secret-service"}`. A login found in the file with its tokens is used as it is, and the next save moves it to the keychain and leaves no token in the file.
+
+The index decides what a failing keychain means. A save of a login the keychain does not hold, a new one or one still in the file, goes to the file when the keychain does not take it: no Secret Service answers, the keyring is locked with nobody to unlock it, or macOS cannot ask a person, as over SSH. `login` then answers `storedIn` `file`, an existing file login goes on in the file through every refresh, and each later save tries the keychain again. A login the keychain already holds never moves to the file. When that keychain is locked, fails or does not answer at all, the command ends in `keychain-error` with `keychain` naming it, and the file is left as it is.
+
+`secret-tool` answers a locked entry and a missing one alike, with status 1 and no message, so after that answer `secret-tool search` is asked whether the entry exists, and one that exists is locked. A keychain that answers and no longer holds the login is `unauthenticated` with `keychain`, and `logout` then removes the entry from the file and answers `keychainItem` `absent`. With `NAPL_SYNC_CREDENTIALS=file` a login the keychain holds is `unauthenticated` with `keychain`, and a new login in the file replaces it.
+
+A 401 refreshes once and repeats the request. A refresh holds a lock file and first rereads the store, because a refresh token works once: a second process that lost the race adopts the new token and does not replay the old one. Before it spends the refresh token it saves the tokens it holds, so a store that cannot take the successor is reported while the token is still good.
+
+## project token
+
+`NAPL_SYNC_TOKEN` holds a project token for a machine with no person at it. No other name and no flag carries one. While it is set, `push`, `pull`, `run` and `whoami` send it to the server of `--server` (`whoami` only) or of `.napl/remote.json` and to no other: with neither, the command is refused and nothing is sent.
+
+`.napl/remote.json` is committed, so a pull request can change where the token would go. While `NAPL_SYNC_TOKEN` is set, `NAPL_SYNC_SERVER` must name that server too. Both addresses are put in the normal form `link` stores (no trailing slash, no user, query or fragment, plain `http` for loopback only), and then the letter case of the host and the port its scheme implies (443 for `https`, 80 for `http`) are folded; the scheme, any other port and the path must be equal. A variable that is unset, is not a server URL or names another server is `usage` before any connection is opened. The message names the variable to set and both servers (only the command's own when the variable holds no server URL, whose text is then in no output), and the token is replaced wherever it would appear in it. With a token, `run` reads `.napl/remote.json` again before every round, and a link that now names another server ends the loop with that `usage` before the round connects. Without `NAPL_SYNC_TOKEN` the variable has no effect.
+
+They read and write no credential, never refresh, and end a 401 in `unauthenticated`. `login`, `logout`, `web`, `invite` and `token` are `usage` while it is set, because they need a person's login. A token that is empty, is not text, or holds whitespace or control characters is `usage`, and its text is in no output.
+
+## filter
+
+`Filter` is `dyn Fn(&str) -> Vec<String>`: it answers the names of the rules that block the text, and an empty answer passes. The shipped `main` passes `for_invocation`, which scans with `napl-redact` under the configuration in the workspace's `.napl/redact.json` and blocks on hits of the classes `secret`, `private-key` and `deny`; the other classes do not block, because request bodies are mostly hashes. A redaction configuration that does not load blocks every body with the rule `redact-config-invalid`. A caller of the library that passes no filter gets `filter-absent` from `push` and `run` before they read the workspace or reach the network. Every body is scanned as raw text, and a JSON body also as its decoded strings, so escaping hides nothing. A hit stops the push with outcome `secret-detected`, whose `findings` name each object, its kind, the rules and, for a module's prompt, the module. Every object of the push that no hosted branch is known to hold, records included, is scanned before the first request with a body; an object the server turns out to lack is scanned before anything is uploaded.
+
+## push
+
+The branch is read from `.git/HEAD` as a file (following a `gitdir:` file in a linked worktree); a detached head or a name I-09 cannot carry is refused. The local head is `.napl/store/HEAD`, and a file there that does not name one snapshot is `store-integrity`.
+
+If the hosted value of `branches/<branch>` is not the local head and not one of its ancestors, the client fetches the hosted closure into the local store and answers `behind` or `diverged` without uploading anything. Ancestry follows snapshot `parents` and the parents of their events. Otherwise the client walks the spec closure of the head, asks `objects:missing`, uploads what is missing and compare-and-swaps the branch from the hosted value to the head, fast-forward only. Code blobs, `surface`, `line-map`, `verdict-detail` and receipt objects are declared in `promised[]`, never read for upload and never uploaded; only hashes the server does not already hold are declared. The `claim-lines` records a proposal names are neither uploaded nor declared: no object the client walks leads to them. An attribution record, and the blob of the prompt body it was proven against (`promptHash`, which the hosted copy reads a module's committed sentences from), is uploaded when the store holds it and it is a syncable kind, and promised otherwise. The `closure[]` hint and `promised[]` are each held to 25,000 names, which keeps the request within the service's body limit. A 409 whose current value is the local head counts as applied; any other 409 on a branch pulls the hosted objects, records the divergence and answers `behind` or `diverged`, and is never retried. An object over 16 MiB is `resource-limit` before anything is uploaded.
+
+A head written at an older contract than the one the client was built for stops `push`, `pull` and `run` before any request, with outcome `unsupported-version`, `storeContract`, `requiredContract` and the `hint` `napl migrate`. Older snapshots below a migrated head are walked as history.
+
+A compiled snapshot (`states`, `event`) refers to its module states, its event, its `parents` and its `migrations`; a module state to its output tree, prompt and attribution record; an event to its transition and parents; a transition to its new state and prompt. The other family of bodies is read with `napl-store`'s own types. Tree file entries are code, and tree directory entries are walked.
+
+A landing goes with its evidence. For every transition the push adds to its branch, whether or not another hosted branch holds it, the provenance objects that `.napl/store/provenance/<transition>` names are uploaded with their proposals, the prompts those name and their decisions, and the decisions are listed in `decisions[]` of the branch's compare-and-swap, so the service can judge a protected branch.
+
+The service counts an upload of a decision as the uploader's own approval, so the client says which decisions are. A decision is uploaded plainly only when this machine made it: `napl` keeps a file named after it in its private data directory for the workspace, under `decisions/`, which no commit can carry. Every other decision, a teammate's that came with git, is uploaded with `relayed=true` and approves nothing in the name of whoever pushes it. Decisions are uploaded first, before the branch and whether or not their proposal is approved, so a reviewer who may upload nothing else still records an approval; a proposal such a caller may not upload is reported `decision-only`. The decisions attested to a server are kept in `sync-state.json` and are not sent again. `napl` keeps that private file for an approval, a rejection, an edit, a drift direction or a policy decision a person made through `napl review`, the editor or an elicitation, and never for an auto-policy, imported, pulled or CI one.
+
+## records
+
+The record files of the store go with the branch, so the hosted copy answers like the local one. `records` builds them: `provenance/<transition>` with its provenance, their proposals, prompts and decisions; `proposals/<id>` of each approved proposal that has not landed, with its decisions; `verdicts/<key>` of each sentence whose latest verdict stands, as `napl`'s own standing rule judges it against the working tree, without its `verdict-detail`; `questions/<id>` with its decision; and `policy`, a blob of the policy file as it stands (which `napl q` judges proposals by) and the decisions of the store's policy record. A draft or an unapproved proposal is never listed.
+
+A push reads the branch's records from the service, unions them with the local ones and sends the result only when it differs: provenance and questions are the union, a verdict file keeps the service's older names before the local ones and is dropped when the local file has no verdict that stands, and proposals and policy are the local ones. The objects the service lacks are scanned and uploaded first, decisions before proposals, and the records travel with the branch's compare-and-swap, or, when the branch does not move, in a swap whose `next` is its `expected`. The answer's `records` is whether the hosted records changed: false when they already matched, and when the caller may not upload or move, such as a reviewer, who sends its decisions and leaves the records as they are. Records too large for one request body (over 25,000 files or about 3 MiB) are not sent, and the branch moves without them.
+
+`pull` fetches the objects the provenance, verdict and question records name, then writes those record files into the store, keeping what is already there: a union, except that a verdict file takes the service's order with local-only names last. It writes no proposal ref and no policy record, so it never changes what a local gate judges by.
+
+Approved proposals that have not landed go to `proposals/<id>`; drafts never leave the machine. A proposal is read from its ref file `.napl/store/proposals/<id>`, whose lines name the `proposal` object and its `decision` objects, and whether it is approved or rejected is what `napl` itself says (`napl::review::judge` and `napl::proposals::load_judged`, the reading behind `napl proposal list`), so the policy and an approval withdrawn because the module changed text the approver saw count here as they count there. One reading is narrower: an `auto-policy` approval never counts here, in any mode, and is not uploaded, because no person agreed that the proposal may leave the machine. A policy file that does not load lists every published proposal in `skipped` as `policy-invalid`, a store `napl` cannot read them from as `proposals-unreadable`, and a proposal that is not approved is not sent. The proposal, its two prompts and its decisions are uploaded as the store holds them, decisions first, so a decision keeps naming the proposal it was written about. A proposal's `base` is the store head it was drafted on, and its closure is uploaded with the push even when the branch has moved past it; a proposal with no base, or whose base is not stored, is listed in `skipped`. A lost compare-and-swap on a proposal ref is retried once and then reported `abandoned`. A proposal named by a `.napl/store/provenance` record has landed, and its hosted ref is deleted. A proposal that `napl` calls rejected on this machine also loses its hosted ref on the next push, with the same compare-and-swap and so the same right as after a landing; it is reported `removed`, and `forbidden` when the caller may not move refs, such as a reviewer, which fails nothing and leaves the ref. It has no ref file here, so it is not uploaded again. A proposal with no decision here, or one this machine does not know, is never removed. A rejection is this machine's alone: a ref file that git brings back makes the proposal published again.
+
+`--dry-run` sends no body and writes nothing: it reads the hosted refs, walks and scans, and answers what a push would move.
+
+## predicted conflicts
+
+The service reports the conflicts it predicts for a ref in the blob at `conflicts/<first 32 hex digits of the SHA-256 of the ref name>`. After a push or a pull that succeeds, the client reads the one of `branches/<branch>`, and when its `source` is that ref and its `sourceValue` is the hosted value of the branch, the answer carries `predictedConflicts`: `[{"ref", "target", "conflicts"}]`, each conflict without its `base`, `ours` and `theirs` texts. A report about another value is out of date and left out. The field is absent when there is nothing to say, and nothing about it, an unreadable report included, fails the command. The service writes a report some time after a ref moves, so the push that moved it usually does not name its conflict yet; the next pull does.
+
+## pull
+
+`pull` fetches the closure of the hosted branch into the local store, checking every object against its name and publishing children before parents, so an interrupted pull leaves no object pointing at nothing. It takes the store's publication lock (`napl_store::store_io::PUBLISH_LOCK`, stolen from a dead holder by pid) after the download and holds it while it writes the objects the store lacks, the ones it already held during the walk included, and records the hosted head, so no `napl` sweep or repack falls between; `napl` keeps the recorded head as a root until it is merged. A push that fetches, because the hosted branch moved, does the same. It never moves `HEAD` and never touches the working tree. Code blobs are not fetched, because the service does not hold them; git brings them when the branch is merged.
+
+`push` and `pull` record what they saw in `.napl/sync-state.json`, `{"v":1,"branch","local","remote","relation":"same|ahead|behind|diverged","attested"?}`, which is local and git-ignored, for `napl status` to read.
+
+## run
+
+`run` pushes and pulls every `--interval` seconds (default 60), printing a line to standard error when the result changes, a predicted conflict that appears or goes included. A moved branch is a normal result. After a failure the wait doubles up to 300 seconds, and a push stopped by the filter or refused by the server does not stop pulls, so a frozen project is pushed to again once it is thawed. A keychain that holds the login and fails during the loop is retried like any other failure. A missing filter, a missing link, an older store contract or a dead login end the loop with that outcome. `SIGTERM` or `SIGINT` ends it after the current cycle with outcome `stopped`, the number of cycles and the last report.
+
+## Tests
+
+::: test
+name: web mints a sign-in link for the linked project and opens nothing
+given: { command: web, workspace: linked }
+expect: { outcome: web-link, project: linked }
+:::
+
+::: test
+name: a push without a filter is refused before anything reaches the network
+given: { command: push, filter: none }
+expect: { exit: 31, outcome: filter-absent, requests: 0 }
+:::
+
+::: test
+name: a first push uploads the spec closure and only promises code
+given: { hosted: empty, store: one-module }
+expect: { outcome: pushed, code_uploaded: false, promised: [code-blob] }
+:::
+
+::: test
+name: a surface is promised and never uploaded
+given: { store: compiled, kinds: [code-blob, surface, receipt] }
+expect: { uploaded: 0, promised: 3 }
+:::
+
+::: test
+name: a store of an older contract stops with the migrate hint before any request
+given: { store_contract: older, commands: [push, pull, run] }
+expect: { exit: 24, outcome: unsupported-version, hint: napl migrate, requests: 0 }
+:::
+
+::: test
+name: "a second push with new records and no new commit swaps the branch to itself"
+given: { hosted: head, records: changed }
+expect: { outcome: pushed, branch_moved: false }
+:::
+
+::: test
+name: a landing goes with its proposal and only a decision made here is attested
+given: { decisions: [made-here, came-with-git] }
+expect: { relayed: [false, true], listed_in_the_swap: 2 }
+:::
+
+::: test
+name: a second push with nothing new sends no body
+given: { hosted: head }
+expect: { outcome: up-to-date, writes: 0 }
+:::
+
+::: test
+name: a checkout behind the hosted branch pulls without moving head or touching the working tree
+given: { hosted: ahead-of-local }
+expect: { push_exit: 12, push_outcome: behind, pull_relation: behind, head: unchanged }
+:::
+
+::: test
+name: a compare-and-swap that loses a race is reported as diverged and never retried
+given: { ref: branches/main, moved: between-read-and-swap }
+expect: { exit: 12, outcome: diverged, swaps: 1 }
+:::
+
+::: test
+name: a filter hit names the object and the rule and sends nothing
+given: { prompt: holds-a-secret }
+expect: { exit: 32, outcome: secret-detected, writes: 0 }
+:::
+
+::: test
+name: an approved proposal gets its ref and loses it once landed while a draft and a rejected one never leave
+given: { proposals: [approved, draft, rejected] }
+expect: { refs: [proposals/p-approved], draft_bytes_sent: false }
+:::
+
+::: test
+name: a proposal rejected after its approval loses its hosted ref on the next push and no other ref does
+given: { proposals: [approved-then-rejected], hosted: [proposals/p-turned, proposals/p-elsewhere] }
+expect: { first_push: removed, refs: [proposals/p-elsewhere], next_push: up-to-date }
+:::
+
+::: test
+name: a proposal only the policy approved never leaves the machine
+given: { mode: auto, proposals: [approved-by-auto-policy] }
+expect: { refs: [], after_a_person_approves: pushed }
+:::
+
+::: test
+name: a dead access token is refreshed once and an unreachable server changes nothing
+given: { fault: [expired-token, server-down] }
+expect: { refreshed: true, offline_exit: 34, sync_state: unchanged }
+:::
+
+::: test
+name: the loop pushes and pulls until SIGTERM and then stops cleanly
+given: { command: run, signal: SIGTERM }
+expect: { exit: 0, outcome: stopped }
+:::
+
+::: test
+name: a project token pushes and pulls and stores nothing
+given: { env: NAPL_SYNC_TOKEN, commands: [push, pull, run, whoami] }
+expect: { exit: 0, credentials_written: 0, refreshes: 0 }
+:::
+
+::: test
+name: a refused project token is unauthenticated and nothing is refreshed
+given: { env: NAPL_SYNC_TOKEN, server_answers: 401, login: stored }
+expect: { exit: 30, outcome: unauthenticated, refreshes: 0 }
+:::
+
+::: test
+name: a project token goes only to a named server
+given: { env: NAPL_SYNC_TOKEN, workspace: unlinked, command: whoami }
+expect: { exit: 2, requests: 0 }
+:::
+
+::: test
+name: a changed remote.json gets no connection and no token
+given: { env: [NAPL_SYNC_TOKEN, NAPL_SYNC_SERVER], remote_json: another-server, commands: [push, pull, run, whoami] }
+expect: { exit: 2, outcome: usage, connections: 0, token_in_output: false }
+:::
+
+::: test
+name: a project token needs its server named in the environment
+given: { env: NAPL_SYNC_TOKEN, server_variable: [unset, empty, not-a-url], commands: [push, pull, run, whoami] }
+expect: { exit: 2, outcome: usage, connections: 0 }
+:::
+
+::: test
+name: whoami with a server flag is held to the server variable
+given: { env: [NAPL_SYNC_TOKEN, NAPL_SYNC_SERVER], flag: another-server }
+expect: { exit: 2, outcome: usage, connections: 0 }
+:::
+
+::: test
+name: the same server written differently is accepted
+given: { differs_in: [trailing-slash, host-letter-case, default-port] }
+expect: { refused: false }
+:::
+
+::: test
+name: run checks the link again between rounds
+given: { command: run, remote_json: changed-to-another-server }
+expect: { exit: 2, outcome: usage, connections: 0 }
+:::
+
+::: test
+name: a command that needs a person refuses a project token
+given: { env: NAPL_SYNC_TOKEN, commands: [login, logout, web, invite, token] }
+expect: { exit: 2, outcome: usage, requests: 0 }
+:::
+
+::: test
+name: a broken project token is usage and is never shown
+given: { env: [empty, spaced, control, not-text] }
+expect: { exit: 2, outcome: usage, token_in_output: false }
+:::
+
+::: test
+name: the keychain gets the token on standard input and the file loses it
+given: { keychain: [secret-service, macos], command: login }
+expect: { storedIn: keychain, secret_in_arguments: false, token_in_file: false }
+:::
+
+::: test
+name: an existing file login is refreshed in the file where no keychain can take it
+given: { keychain: [no-secret-service, locked-unattended], login: in-file, access_token: expired }
+expect: { exit: 0, refreshes: 1, token_in_file: true }
+:::
+
+::: test
+name: a new login stays in the file where no keychain can take it
+given: { keychain: [no-secret-service, locked-unattended, failing], command: login }
+expect: { exit: 0, storedIn: file }
+:::
+
+::: test
+name: a login the keychain holds is named when it fails and never moves to the file
+given: { keychain: [locked, no-secret-service, no-session-bus], login: in-keychain }
+expect: { exit: 26, outcome: keychain-error, file: unchanged }
+:::
+
+::: test
+name: a refresh token is not spent when the keychain that holds it cannot take the next
+given: { keychain: read-only, login: in-keychain, access_token: expired }
+expect: { outcome: keychain-error, refreshes: 0 }
+:::
+
+::: test
+name: invite answers with the link and token prints the new token once
+given: { commands: [invite, token] }
+expect: { outcomes: [invited, token-minted], token_printed: 1 }
+:::
+
+::: test
+name: a predicted conflict of the branch is named after a push and a pull
+given: { conflicts: [this-branch, out-of-date, unreadable, another-branch] }
+expect: { named: this-branch, exit: 0 }
+:::
+
+::: test
+name: a frozen or suspended or full project is refused with the server outcome
+given: { server: [frozen, suspended, quota-exceeded] }
+expect: { exit: 33, outcome: refused, run_on_frozen: keeps-going }
+:::
+napl-store blob v1 31744
+---
+module: napl_sync
+deps: [napl, napl_redact, napl_store]
+targets: [rust]
+---
+:::docs
+# Sharing a project's history with a team
+
+`napl-sync` is a separate program from `napl`. It is the only part that talks to a server: `napl` itself never opens a network connection.
+
+You log in once, link the project, and push. A push sends the prompts, the decisions, the attribution and the records of the branch you have checked out: what landed each change, the drift verdicts that still stand and the questions you answered. A pull brings those records back. Your code is not sent, and neither are the signatures and constants napl reads from it: the hosted copy records their hashes and nothing else. A push only ever moves a branch forward. If someone else moved it first, `napl-sync` tells you, fetches what they pushed and leaves your files and your branch alone, and you merge in git as usual.
+
+`napl-sync web` prints a link that opens the hosted copy in your browser, signed in as you. The link works once and for five minutes, and the pages only read.
+
+Your login is kept in the keychain of your system when it answers, and otherwise, as on a server or over SSH, in a file only you can read. A machine with no person at it, such as a CI job, signs in with a project token in the environment variable `NAPL_SYNC_TOKEN` and keeps nothing. It also names the server the token is for in `NAPL_SYNC_SERVER`: `.napl/remote.json` is committed, so a pull request can change it, and the token goes nowhere you did not name yourself. An owner makes one with `napl-sync token`, and invites a teammate with `napl-sync invite`, which prints a link to send them.
+
+After a push or a pull, `napl-sync` tells you when the hosted copy expects your branch to conflict with the main branch. It only warns: nothing fails.
+
+Before anything leaves your machine a secret filter reads it. If it finds a secret, the push stops and says which object and which rule, and nothing is sent. Proposals you have not approved never leave your machine. If you reject one after a push sent it, your next push removes its reference on the server.
+:::
+
+# napl_sync: the C-13 sync client
+
+This module is the binary `napl-sync` and its library `napl_sync`, in the crate `crates/napl-sync`. It is the client of the sync wire protocol I-09 and of the device-flow seam C20-v1. It is a workspace member that nothing links into `napl`, and it is the one place a napl workspace talks to a hosted service (K-02). It reads objects with `napl-store`'s public API and reads the store's own types and kinds to frame, check and follow every object; it uses `napl` for the contract version and the place of this machine's private data, and `napl-redact` for the filter. It uses those public APIs and does not reimplement their types, their framing or their hashing. The one exception is the loader of `closure`, which keeps the pack indexes and pack bytes of one command in memory, following the documented pack layout, so a walk over thousands of objects does not parse an index per object. The library root `src/lib.rs` is the derived sorted list of `pub mod` lines plus the `Filter` re-export. The crate has no code comments. It runs one kind of other program, the keychain tools, and only `src/keychain.rs` does: the spawn rule of `crates/napl/tests/p1_boundary.rs` names that one file, and every other P1 scan covers the whole crate. It is never linked into `napl`.
+
+## commands
+
+Every command prints one JSON object, canonical, with `v` 1 and `outcome`, on standard output; a `usage` error goes to standard error, as `napl` does. `--workspace <dir>` names the workspace directory; without it the nearest directory at or above the current one that holds `.napl` is used.
+
+- `napl-sync login --server <url>` runs the device flow of C20-v1: it prints the address and the user code to standard error, polls every `interval` seconds (adding 5 on `slow-down`) until approval, refusal or `expiresIn`, and stores the tokens. Outcome `logged-in`, with `storedIn`, `keychain` or `file`. When the keychain already holds the login for this server, it is tried before the address is printed, by writing and removing a throwaway entry, so nobody approves a code whose token cannot be kept.
+- `napl-sync logout [--server <url>]` revokes the token and removes it locally, also when the server is unreachable, in which case the outcome is `unavailable` with `removed: true`. Outcome `logged-out`.
+- `napl-sync whoami [--server <url>]` answers the principal and project roles of `GET /v1/auth/me`.
+- `napl-sync link --project <id> [--server <url>]` writes the committed file `.napl/remote.json`, `{"v":1,"server","project"}`, which holds no secret, and adds `sync-state.json` to `.napl/.gitignore`. Outcome `linked`.
+- `napl-sync push [--dry-run]`, `napl-sync pull` and `napl-sync run [--interval <seconds>]` are described below.
+- `napl-sync web [--server <url>] [--project <id>]` asks `POST /v1/auth/web-links` for a single-use sign-in link to the web read surface, naming the project given, else the project this workspace is linked to on that server, else none. It prints the address to standard error and answers `url`, `expiresIn`, `server` and `project` when one was named, with the outcome `web-link`. It opens nothing.
+- `napl-sync invite --principal <id> --role <role>` asks `POST /v1/p/{project}/invitations` with `{principal, role}` for the linked project and answers `url`, `expiresIn`, `principal`, `role`, `server` and `project`, with the outcome `invited`. The service decides which roles and which callers are allowed.
+- `napl-sync token --role <role> [--expires-in <seconds>]` mints a project token with `POST /v1/p/{project}/tokens` and answers `token`, `role`, `server` and `project`, with the outcome `token-minted`. This answer is the only place the token appears: it is neither stored nor printed anywhere else.
+- `napl-sync service print [--interval <seconds>] [--format systemd|launchd]` answers the text of a systemd user unit or a launchd plist that runs `napl-sync run` in the workspace, and the path to install it at, in `content` and `installPath`. It installs nothing.
+
+The server is `--server`, else the server of `.napl/remote.json`, else the only logged-in one (a project token has its own rule below). A word that is not understood is repeated in a `usage` error only up to its first `=`, so a secret typed as a flag value is not echoed. A server URL is `https`, or plain `http` for a loopback host only, and carries no user, query or fragment. TLS is rustls with the web public roots, as `napl-usage-proxy` uses it. Redirects are never followed.
+
+A request has 10 seconds to open its TCP connection and 60 seconds in all, the body of the answer included, and reads at most 32 MiB of answer; a connection that does not open in time, an answer that does not arrive in time and a longer answer all end as `unavailable`.
+
+## outcomes
+
+Exit codes are stable: 0 success; 2 `usage` and `prerequisite` (no workspace, link, git branch or committed snapshot); 12 `behind`, `diverged` or `conflict`; 23 `resource-limit`; 24 `unsupported-version`; 25 `store-integrity`; 26 `io-error` and `keychain-error`; 30 `unauthenticated`; 31 `filter-absent`; 32 `secret-detected`; 33 `refused`, which carries the server's own outcome as `serverOutcome`; and 34 `unavailable`, the one code for an unreachable, failing or unreadable server. A command that ends in 34 has written nothing that describes the server.
+
+A refusal's `detail` is the `message` of the server's body, else its `detail`, and a `message` is also answered as `message`. A hosted project that takes no writes answers 503 with the outcome `frozen`, the one answer of 500 and above that is not `unavailable`; a suspended one answers 403 `suspended`; an upload over the quota gets 413 `quota-exceeded`. All three are `refused` with that `serverOutcome`. Every other 413 is `resource-limit`.
+
+## credentials
+
+Login tokens live behind the `CredentialStore` trait. There are two backends, and `detect` picks one for each command.
+
+The keychain is used where there is one, and a keychain is there only when it answers. On macOS it is reached through `/usr/bin/security`. On Linux it is the Secret Service, reached through `secret-tool`, when that is an executable in an absolute directory of `PATH`, a session bus answers and a Secret Service answers on that bus. A session bus answers when a `unix:path=` or `unix:abstract=` address of `DBUS_SESSION_BUS_ADDRESS`, or `$XDG_RUNTIME_DIR/bus` when that variable is unset, accepts a connection. `NAPL_SYNC_CREDENTIALS=file` turns the keychain off. An entry is named by the server URL under the service `napl-sync:<hash of the config directory>`, so two config directories never share a login or race each other's refresh. Its secret is the hexadecimal form of the canonical JSON of the tokens and the principal, and it reaches the tool on standard input only: `secret-tool store` reads it there, and `security` is run as `security -i` with the whole `add-generic-password` command on standard input. No secret is ever an argument. Every write is read back. A tool has 60 seconds to answer, and its message is left out of an error when it holds a long run of hexadecimal digits, which may be the secret repeated.
+
+The file backend writes `credentials.json` in `$XDG_CONFIG_HOME/napl`, else `~/.config/napl` (`~/Library/Application Support/napl` on macOS, `%APPDATA%\napl` on Windows), mode 0600 inside a 0700 directory, by rename, keyed by server URL, so a committed `remote.json` can only ever reach a server the user logged in to. The same file is the index of the keychain: an entry whose tokens moved there holds only `{"keychain": "macos" | "secret-service"}`. A login found in the file with its tokens is used as it is, and the next save moves it to the keychain and leaves no token in the file.
+
+The index decides what a failing keychain means. A save of a login the keychain does not hold, a new one or one still in the file, goes to the file when the keychain does not take it: no Secret Service answers, the keyring is locked with nobody to unlock it, or macOS cannot ask a person, as over SSH. `login` then answers `storedIn` `file`, an existing file login goes on in the file through every refresh, and each later save tries the keychain again. A login the keychain already holds never moves to the file. When that keychain is locked, fails or does not answer at all, the command ends in `keychain-error` with `keychain` naming it, and the file is left as it is.
+
+`secret-tool` answers a locked entry and a missing one alike, with status 1 and no message, so after that answer `secret-tool search` is asked whether the entry exists, and one that exists is locked. A keychain that answers and no longer holds the login is `unauthenticated` with `keychain`, and `logout` then removes the entry from the file and answers `keychainItem` `absent`. With `NAPL_SYNC_CREDENTIALS=file` a login the keychain holds is `unauthenticated` with `keychain`, and a new login in the file replaces it.
+
+A 401 refreshes once and repeats the request. A refresh holds a lock file and first rereads the store, because a refresh token works once: a second process that lost the race adopts the new token and does not replay the old one. Before it spends the refresh token it saves the tokens it holds, so a store that cannot take the successor is reported while the token is still good.
+
+## project token
+
+`NAPL_SYNC_TOKEN` holds a project token for a machine with no person at it. No other name and no flag carries one. While it is set, `push`, `pull`, `run` and `whoami` send it to the server of `--server` (`whoami` only) or of `.napl/remote.json` and to no other: with neither, the command is refused and nothing is sent.
+
+`.napl/remote.json` is committed, so a pull request can change where the token would go. While `NAPL_SYNC_TOKEN` is set, `NAPL_SYNC_SERVER` must name that server too. Both addresses are put in the normal form `link` stores (no trailing slash, no user, query or fragment, plain `http` for loopback only), and then the letter case of the host and the port its scheme implies (443 for `https`, 80 for `http`) are folded; the scheme, any other port and the path must be equal. A variable that is unset, is not a server URL or names another server is `usage` before any connection is opened. The message names the variable to set and both servers (only the command's own when the variable holds no server URL, whose text is then in no output), and the token is replaced wherever it would appear in it. With a token, `run` reads `.napl/remote.json` again before every round, and a link that now names another server ends the loop with that `usage` before the round connects. Without `NAPL_SYNC_TOKEN` the variable has no effect.
+
+They read and write no credential, never refresh, and end a 401 in `unauthenticated`. `login`, `logout`, `web`, `invite` and `token` are `usage` while it is set, because they need a person's login. A token that is empty, is not text, or holds whitespace or control characters is `usage`, and its text is in no output.
+
+## filter
+
+`Filter` is `dyn Fn(&str) -> Vec<String>`: it answers the names of the rules that block the text, and an empty answer passes. The shipped `main` passes `for_invocation`, which scans with `napl-redact` under the configuration in the workspace's `.napl/redact.json` and blocks on hits of the classes `secret`, `private-key` and `deny`; the other classes do not block, because request bodies are mostly hashes. A redaction configuration that does not load blocks every body with the rule `redact-config-invalid`. A caller of the library that passes no filter gets `filter-absent` from `push` and `run` before they read the workspace or reach the network. Every body is scanned as raw text, and a JSON body also as its decoded strings, so escaping hides nothing. A hit stops the push with outcome `secret-detected`, whose `findings` name each object, its kind, the rules and, for a module's prompt, the module. Every object of the push that no hosted branch is known to hold, records included, is scanned before the first request with a body; an object the server turns out to lack is scanned before anything is uploaded.
+
+## push
+
+The branch is read from `.git/HEAD` as a file (following a `gitdir:` file in a linked worktree); a detached head or a name I-09 cannot carry is refused. The local head is `.napl/store/HEAD`, and a file there that does not name one snapshot is `store-integrity`.
+
+If the hosted value of `branches/<branch>` is not the local head and not one of its ancestors, the client fetches the hosted closure into the local store and answers `behind` or `diverged` without uploading anything. Ancestry follows snapshot `parents` and the parents of their events. Otherwise the client walks the spec closure of the head, asks `objects:missing`, uploads what is missing and compare-and-swaps the branch from the hosted value to the head, fast-forward only. Code blobs, `surface`, `line-map`, `verdict-detail` and receipt objects are declared in `promised[]`, never read for upload and never uploaded; only hashes the server does not already hold are declared. The `claim-lines` records a proposal names are neither uploaded nor declared: no object the client walks leads to them. An attribution record, and the blob of the prompt body it was proven against (`promptHash`, which the hosted copy reads a module's committed sentences from), is uploaded when the store holds it and it is a syncable kind, and promised otherwise. The `closure[]` hint and `promised[]` are each held to 25,000 names, which keeps the request within the service's body limit. A 409 whose current value is the local head counts as applied; any other 409 on a branch pulls the hosted objects, records the divergence and answers `behind` or `diverged`, and is never retried. An object over 16 MiB is `resource-limit` before anything is uploaded.
+
+A head written at an older contract than the one the client was built for stops `push`, `pull` and `run` before any request, with outcome `unsupported-version`, `storeContract`, `requiredContract` and the `hint` `napl migrate`. Older snapshots below a migrated head are walked as history.
+
+A compiled snapshot (`states`, `event`) refers to its module states, its event, its `parents` and its `migrations`; a module state to its output tree, prompt and attribution record; an event to its transition and parents; a transition to its new state and prompt. The other family of bodies is read with `napl-store`'s own types. Tree file entries are code, and tree directory entries are walked.
+
+A landing goes with its evidence. For every transition the push adds to its branch, whether or not another hosted branch holds it, the provenance objects that `.napl/store/provenance/<transition>` names are uploaded with their proposals, the prompts those name and their decisions, and the decisions are listed in `decisions[]` of the branch's compare-and-swap, so the service can judge a protected branch.
+
+The service counts an upload of a decision as the uploader's own approval, so the client says which decisions are. A decision is uploaded plainly only when this machine made it: `napl` keeps a file named after it in its private data directory for the workspace, under `decisions/`, which no commit can carry. Every other decision, a teammate's that came with git, is uploaded with `relayed=true` and approves nothing in the name of whoever pushes it. Decisions are uploaded first, before the branch and whether or not their proposal is approved, so a reviewer who may upload nothing else still records an approval; a proposal such a caller may not upload is reported `decision-only`. The decisions attested to a server are kept in `sync-state.json` and are not sent again. `napl` keeps that private file for an approval, a rejection, an edit, a drift direction or a policy decision a person made through `napl review`, the editor or an elicitation, and never for an auto-policy, imported, pulled or CI one.
+
+## records
+
+The record files of the store go with the branch, so the hosted copy answers like the local one. `records` builds them: `provenance/<transition>` with its provenance, their proposals, prompts and decisions; `proposals/<id>` of each approved proposal that has not landed, with its decisions; `verdicts/<key>` of each sentence whose latest verdict stands, as `napl`'s own standing rule judges it against the working tree, without its `verdict-detail`; `questions/<id>` with its decision; and `policy`, a blob of the policy file as it stands (which `napl q` judges proposals by) and the decisions of the store's policy record. A draft or an unapproved proposal is never listed.
+
+A push reads the branch's records from the service, unions them with the local ones and sends the result only when it differs: provenance and questions are the union, a verdict file keeps the service's older names before the local ones and is dropped when the local file has no verdict that stands, and proposals and policy are the local ones. The objects the service lacks are scanned and uploaded first, decisions before proposals, and the records travel with the branch's compare-and-swap, or, when the branch does not move, in a swap whose `next` is its `expected`. The answer's `records` is whether the hosted records changed: false when they already matched, and when the caller may not upload or move, such as a reviewer, who sends its decisions and leaves the records as they are. Records too large for one request body (over 25,000 files or about 3 MiB) are not sent, and the branch moves without them.
+
+`pull` fetches the objects the provenance, verdict and question records name, then writes those record files into the store, keeping what is already there: a union, except that a verdict file takes the service's order with local-only names last. It writes no proposal ref and no policy record, so it never changes what a local gate judges by.
+
+Approved proposals that have not landed go to `proposals/<id>`; drafts never leave the machine. A proposal is read from its ref file `.napl/store/proposals/<id>`, whose lines name the `proposal` object and its `decision` objects, and whether it is approved or rejected is what `napl` itself says (`napl::review::judge` and `napl::proposals::load_judged`, the reading behind `napl proposal list`), so the policy and an approval withdrawn because the module changed text the approver saw count here as they count there. One reading is narrower: an `auto-policy` approval never counts here, in any mode, and is not uploaded, because no person agreed that the proposal may leave the machine. A policy file that does not load lists every published proposal in `skipped` as `policy-invalid`, a store `napl` cannot read them from as `proposals-unreadable`, and a proposal that is not approved is not sent. The proposal, its two prompts and its decisions are uploaded as the store holds them, decisions first, so a decision keeps naming the proposal it was written about. A proposal's `base` is the store head it was drafted on, and its closure is uploaded with the push even when the branch has moved past it; a proposal with no base, or whose base is not stored, is listed in `skipped`. A lost compare-and-swap on a proposal ref is retried once and then reported `abandoned`. A proposal named by a `.napl/store/provenance` record has landed, and its hosted ref is deleted. A proposal that `napl` calls rejected on this machine also loses its hosted ref on the next push, with the same compare-and-swap and so the same right as after a landing; it is reported `removed`, and `forbidden` when the caller may not move refs, such as a reviewer, which fails nothing and leaves the ref. It has no ref file here, so it is not uploaded again. A proposal with no decision here, or one this machine does not know, is never removed. A rejection is this machine's alone: a ref file that git brings back makes the proposal published again.
+
+`--dry-run` sends no body and writes nothing: it reads the hosted refs, walks and scans, and answers what a push would move.
+
+## predicted conflicts
+
+The service reports the conflicts it predicts for a ref in the blob at `conflicts/<first 32 hex digits of the SHA-256 of the ref name>`. After a push or a pull that succeeds, the client reads the one of `branches/<branch>`, and when its `source` is that ref and its `sourceValue` is the hosted value of the branch, the answer carries `predictedConflicts`: `[{"ref", "target", "conflicts"}]`, each conflict without its `base`, `ours` and `theirs` texts. A report about another value is out of date and left out. The field is absent when there is nothing to say, and nothing about it, an unreadable report included, fails the command. The service writes a report some time after a ref moves, so the push that moved it usually does not name its conflict yet; the next pull does.
+
+## pull
+
+`pull` fetches the closure of the hosted branch into the local store, checking every object against its name and publishing children before parents, so an interrupted pull leaves no object pointing at nothing. It takes the store's publication lock (`napl_store::store_io::PUBLISH_LOCK`, stolen from a dead holder by pid) after the download and holds it while it writes the objects the store lacks, the ones it already held during the walk included, and records the hosted head, so no `napl` sweep or repack falls between; `napl` keeps the recorded head as a root until it is merged. A push that fetches, because the hosted branch moved, does the same. It never moves `HEAD` and never touches the working tree. Code blobs are not fetched, because the service does not hold them; git brings them when the branch is merged.
+
+`push` and `pull` record what they saw in `.napl/sync-state.json`, `{"v":1,"branch","local","remote","relation":"same|ahead|behind|diverged","attested"?}`, which is local and git-ignored, for `napl status` to read.
+
+## run
+
+`run` pushes and pulls every `--interval` seconds (default 60), printing a line to standard error when the result changes, a predicted conflict that appears or goes included. A moved branch is a normal result. After a failure the wait doubles up to 300 seconds, and a push stopped by the filter or refused by the server does not stop pulls, so a frozen project is pushed to again once it is thawed. A keychain that holds the login and fails during the loop is retried like any other failure. A missing filter, a missing link, an older store contract or a dead login end the loop with that outcome. `SIGTERM` or `SIGINT` ends it after the current cycle with outcome `stopped`, the number of cycles and the last report.
+
+## Tests
+
+::: test
+name: web mints a sign-in link for the linked project and opens nothing
+given: { command: web, workspace: linked }
+expect: { outcome: web-link, project: linked }
+:::
+
+::: test
+name: a push without a filter is refused before anything reaches the network
+given: { command: push, filter: none }
+expect: { exit: 31, outcome: filter-absent, requests: 0 }
+:::
+
+::: test
+name: a first push uploads the spec closure and only promises code
+given: { hosted: empty, store: one-module }
+expect: { outcome: pushed, code_uploaded: false, promised: [code-blob] }
+:::
+
+::: test
+name: a surface is promised and never uploaded
+given: { store: compiled, kinds: [code-blob, surface, receipt] }
+expect: { uploaded: 0, promised: 3 }
+:::
+
+::: test
+name: a store of an older contract stops with the migrate hint before any request
+given: { store_contract: older, commands: [push, pull, run] }
+expect: { exit: 24, outcome: unsupported-version, hint: napl migrate, requests: 0 }
+:::
+
+::: test
+name: "a second push with new records and no new commit swaps the branch to itself"
+given: { hosted: head, records: changed }
+expect: { outcome: pushed, branch_moved: false }
+:::
+
+::: test
+name: a landing goes with its proposal and only a decision made here is attested
+given: { decisions: [made-here, came-with-git] }
+expect: { relayed: [false, true], listed_in_the_swap: 2 }
+:::
+
+::: test
+name: a second push with nothing new sends no body
+given: { hosted: head }
+expect: { outcome: up-to-date, writes: 0 }
+:::
+
+::: test
+name: a checkout behind the hosted branch pulls without moving head or touching the working tree
+given: { hosted: ahead-of-local }
+expect: { push_exit: 12, push_outcome: behind, pull_relation: behind, head: unchanged }
+:::
+
+::: test
+name: a compare-and-swap that loses a race is reported as diverged and never retried
+given: { ref: branches/main, moved: between-read-and-swap }
+expect: { exit: 12, outcome: diverged, swaps: 1 }
+:::
+
+::: test
+name: a filter hit names the object and the rule and sends nothing
+given: { prompt: holds-a-secret }
+expect: { exit: 32, outcome: secret-detected, writes: 0 }
+:::
+
+::: test
+name: an approved proposal gets its ref and loses it once landed while a draft and a rejected one never leave
+given: { proposals: [approved, draft, rejected] }
+expect: { refs: [proposals/p-approved], draft_bytes_sent: false }
+:::
+
+::: test
+name: a proposal rejected after its approval loses its hosted ref on the next push and no other ref does
+given: { proposals: [approved-then-rejected], hosted: [proposals/p-turned, proposals/p-elsewhere] }
+expect: { first_push: removed, refs: [proposals/p-elsewhere], next_push: up-to-date }
+:::
+
+::: test
+name: a proposal only the policy approved never leaves the machine
+given: { mode: auto, proposals: [approved-by-auto-policy] }
+expect: { refs: [], after_a_person_approves: pushed }
+:::
+
+::: test
+name: a dead access token is refreshed once and an unreachable server changes nothing
+given: { fault: [expired-token, server-down] }
+expect: { refreshed: true, offline_exit: 34, sync_state: unchanged }
+:::
+
+::: test
+name: the loop pushes and pulls until SIGTERM and then stops cleanly
+given: { command: run, signal: SIGTERM }
+expect: { exit: 0, outcome: stopped }
+:::
+
+::: test
+name: a project token pushes and pulls and stores nothing
+given: { env: NAPL_SYNC_TOKEN, commands: [push, pull, run, whoami] }
+expect: { exit: 0, credentials_written: 0, refreshes: 0 }
+:::
+
+::: test
+name: a refused project token is unauthenticated and nothing is refreshed
+given: { env: NAPL_SYNC_TOKEN, server_answers: 401, login: stored }
+expect: { exit: 30, outcome: unauthenticated, refreshes: 0 }
+:::
+
+::: test
+name: a project token goes only to a named server
+given: { env: NAPL_SYNC_TOKEN, workspace: unlinked, command: whoami }
+expect: { exit: 2, requests: 0 }
+:::
+
+::: test
+name: a changed remote.json gets no connection and no token
+given: { env: [NAPL_SYNC_TOKEN, NAPL_SYNC_SERVER], remote_json: another-server, commands: [push, pull, run, whoami] }
+expect: { exit: 2, outcome: usage, connections: 0, token_in_output: false }
+:::
+
+::: test
+name: a project token needs its server named in the environment
+given: { env: NAPL_SYNC_TOKEN, server_variable: [unset, empty, not-a-url], commands: [push, pull, run, whoami] }
+expect: { exit: 2, outcome: usage, connections: 0 }
+:::
+
+::: test
+name: whoami with a server flag is held to the server variable
+given: { env: [NAPL_SYNC_TOKEN, NAPL_SYNC_SERVER], flag: another-server }
+expect: { exit: 2, outcome: usage, connections: 0 }
+:::
+
+::: test
+name: the same server written differently is accepted
+given: { differs_in: [trailing-slash, host-letter-case, default-port] }
+expect: { refused: false }
+:::
+
+::: test
+name: run checks the link again between rounds
+given: { command: run, remote_json: changed-to-another-server }
+expect: { exit: 2, outcome: usage, connections: 0 }
+:::
+
+::: test
+name: a command that needs a person refuses a project token
+given: { env: NAPL_SYNC_TOKEN, commands: [login, logout, web, invite, token] }
+expect: { exit: 2, outcome: usage, requests: 0 }
+:::
+
+::: test
+name: a broken project token is usage and is never shown
+given: { env: [empty, spaced, control, not-text] }
+expect: { exit: 2, outcome: usage, token_in_output: false }
+:::
+
+::: test
+name: the keychain gets the token on standard input and the file loses it
+given: { keychain: [secret-service, macos], command: login }
+expect: { storedIn: keychain, secret_in_arguments: false, token_in_file: false }
+:::
+
+::: test
+name: an existing file login is refreshed in the file where no keychain can take it
+given: { keychain: [no-secret-service, locked-unattended], login: in-file, access_token: expired }
+expect: { exit: 0, refreshes: 1, token_in_file: true }
+:::
+
+::: test
+name: a new login stays in the file where no keychain can take it
+given: { keychain: [no-secret-service, locked-unattended, failing], command: login }
+expect: { exit: 0, storedIn: file }
+:::
+
+::: test
+name: a login the keychain holds is named when it fails and never moves to the file
+given: { keychain: [locked, no-secret-service, no-session-bus], login: in-keychain }
+expect: { exit: 26, outcome: keychain-error, file: unchanged }
+:::
+
+::: test
+name: a refresh token is not spent when the keychain that holds it cannot take the next
+given: { keychain: read-only, login: in-keychain, access_token: expired }
+expect: { outcome: keychain-error, refreshes: 0 }
+:::
+
+::: test
+name: invite answers with the link and token prints the new token once
+given: { commands: [invite, token] }
+expect: { outcomes: [invited, token-minted], token_printed: 1 }
+:::
+
+::: test
+name: a predicted conflict of the branch is named after a push and a pull
+given: { conflicts: [this-branch, out-of-date, unreadable, another-branch] }
+expect: { named: this-branch, exit: 0 }
+:::
+
+::: test
+name: a frozen or suspended or full project is refused with the server outcome
+given: { server: [frozen, suspended, quota-exceeded] }
+expect: { exit: 33, outcome: refused, run_on_frozen: keeps-going }
+:::
+napl-store blob v1 10373
+module: "napl_sync"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-sync/src/main.rs"
+    lines:
+      - 6
+      - 18
+    note: "the module is the napl-sync binary and library, the client of the sync protocol"
+  - promptLines:
+      - 5
+      - 17
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 22
+      - 633
+    note: "the login, logout, whoami, link, push, pull, run, web, invite, token and service commands"
+  - promptLines:
+      - 7
+      - 7
+    file: "crates/napl-sync/src/main.rs"
+    lines:
+      - 6
+      - 18
+    note: "every command prints one canonical json object and exits with its code"
+  - promptLines:
+      - 9
+      - 11
+    file: "crates/napl-sync/src/auth.rs"
+    lines:
+      - 13
+      - 215
+    note: "login runs the device flow, logout revokes and removes the token, whoami answers the principal"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-sync/src/config.rs"
+    lines:
+      - 9
+      - 65
+    note: "the server is the flag, else the remote file, else the only logged-in server, and only https or loopback"
+  - promptLines:
+      - 23
+      - 27
+    file: "crates/napl-sync/src/outcome.rs"
+    lines:
+      - 4
+      - 110
+    note: "the exit codes are stable and each failure has its outcome"
+  - promptLines:
+      - 29
+      - 49
+    file: "crates/napl-sync/src/credentials.rs"
+    lines:
+      - 13
+      - 220
+    note: "login tokens live behind the credential store trait, in the keychain or in a file only its owner reads"
+  - promptLines:
+      - 51
+      - 53
+    file: "crates/napl-sync/src/filter.rs"
+    lines:
+      - 7
+      - 58
+    note: "the filter names the rules that block text from leaving the machine"
+  - promptLines:
+      - 55
+      - 57
+    file: "crates/napl-sync/src/workspace.rs"
+    lines:
+      - 29
+      - 86
+    note: "the branch is read from the git head file, following a linked worktree"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-sync/src/remote.rs"
+    lines:
+      - 12
+      - 226
+    note: "the hosted branch value is read and compared before anything is uploaded"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-sync/src/closure.rs"
+    lines:
+      - 11
+      - 275
+    note: "the closure of a head is walked and the two heads are related"
+  - promptLines:
+      - 61
+      - 61
+    file: "crates/napl-sync/src/contract.rs"
+    lines:
+      - 7
+      - 29
+    note: "a head written at an older contract stops push, pull and run"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-sync/src/objects.rs"
+    lines:
+      - 11
+      - 251
+    note: "a compiled snapshot names its objects, and each kind has its edges"
+  - promptLines:
+      - 65
+      - 67
+    file: "crates/napl-sync/src/landings.rs"
+    lines:
+      - 12
+      - 89
+    note: "a landing goes with its evidence, and an upload of a decision is the uploaders own approval"
+  - promptLines:
+      - 55
+      - 67
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 20
+      - 655
+    note: "push sends the objects the hosted branch lacks, after the filter, and moves the ref"
+  - promptLines:
+      - 69
+      - 75
+    file: "crates/napl-sync/src/records.rs"
+    lines:
+      - 17
+      - 352
+    note: "the record files of the store go with the branch and are unioned with the local ones"
+  - promptLines:
+      - 77
+      - 79
+    file: "crates/napl-sync/src/proposals.rs"
+    lines:
+      - 15
+      - 203
+    note: "approved proposals that have not landed go to proposals refs, and drafts never leave the machine"
+  - promptLines:
+      - 87
+      - 87
+    file: "crates/napl-sync/src/pull.rs"
+    lines:
+      - 18
+      - 154
+    note: "pull fetches the closure of the hosted branch into the store, checking every object and publishing children first"
+  - promptLines:
+      - 89
+      - 89
+    file: "crates/napl-sync/src/workspace.rs"
+    lines:
+      - 14
+      - 239
+    note: "push and pull record what they saw in the sync state file"
+  - promptLines:
+      - 91
+      - 93
+    file: "crates/napl-sync/src/runner.rs"
+    lines:
+      - 8
+      - 112
+    note: "run pushes and pulls every interval, backing off on failure and stopping on a signal"
+  - promptLines:
+      - 17
+      - 17
+    file: "crates/napl-sync/src/service.rs"
+    lines:
+      - 5
+      - 80
+    note: "service print answers the unit of systemd or launchd"
+  - promptLines:
+      - 21
+      - 21
+    file: "crates/napl-sync/src/http.rs"
+    lines:
+      - 14
+      - 16
+    note: "the connect and request timeouts and the answer limit"
+  - promptLines:
+      - 21
+      - 21
+    file: "crates/napl-sync/src/http.rs"
+    lines:
+      - 88
+      - 106
+    note: "the request timeout covers the whole exchange with the body, and a longer or late answer ends as unavailable"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-sync/src/keychain.rs"
+    lines:
+      - 158
+      - 196
+    note: "the keychain tools are the one kind of program the crate runs"
+  - promptLines:
+      - 9
+      - 9
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 280
+      - 297
+    note: "login probes the store before the address is printed and answers storedIn"
+  - promptLines:
+      - 9
+      - 9
+    file: "crates/napl-sync/src/credentials.rs"
+    lines:
+      - 302
+      - 311
+    note: "the probe tries the keychain only when it already holds the login"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 424
+      - 440
+    note: "invite asks the invitations route and answers the url with the outcome invited"
+  - promptLines:
+      - 16
+      - 16
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 442
+      - 463
+    note: "token mints a project token and prints it only in this answer"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 120
+      - 122
+    note: "a word not understood is repeated only up to its first ="
+  - promptLines:
+      - 27
+      - 27
+    file: "crates/napl-sync/src/remote.rs"
+    lines:
+      - 62
+      - 85
+    note: "the detail is the message else the detail, and a quota 413 is a refusal"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-sync/src/keychain.rs"
+    lines:
+      - 54
+      - 121
+    note: "the file choice, the tool per system, the bus that has to answer and the service named by the config directory"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-sync/src/keychain.rs"
+    lines:
+      - 249
+      - 282
+    note: "the secret reaches either tool on standard input and every write is read back"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-sync/src/keychain.rs"
+    lines:
+      - 123
+      - 156
+    note: "a message holding a long run of hexadecimal digits is left out of an error"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl-sync/src/credentials.rs"
+    lines:
+      - 255
+      - 271
+    note: "a saved login leaves only the keychain name in the file"
+  - promptLines:
+      - 37
+      - 37
+    file: "crates/napl-sync/src/credentials.rs"
+    lines:
+      - 255
+      - 271
+    note: "a new login falls back to the file when the keychain does not take it, and a held one never does"
+  - promptLines:
+      - 39
+      - 39
+    file: "crates/napl-sync/src/keychain.rs"
+    lines:
+      - 222
+      - 240
+    note: "after a silent status 1 secret-tool search tells a locked entry from a missing one"
+  - promptLines:
+      - 39
+      - 39
+    file: "crates/napl-sync/src/credentials.rs"
+    lines:
+      - 232
+      - 253
+    note: "a keychain that no longer holds the login is unauthenticated with keychain"
+  - promptLines:
+      - 39
+      - 39
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 304
+      - 339
+    note: "logout removes the entry and answers keychainItem absent"
+  - promptLines:
+      - 41
+      - 41
+    file: "crates/napl-sync/src/auth.rs"
+    lines:
+      - 166
+      - 195
+    note: "refresh saves the held tokens before it spends the refresh token"
+  - promptLines:
+      - 45
+      - 49
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 171
+      - 235
+    note: "a project token is judged and used with no credential store"
+  - promptLines:
+      - 45
+      - 49
+    file: "crates/napl-sync/src/auth.rs"
+    lines:
+      - 166
+      - 170
+    note: "a project token never refreshes"
+  - promptLines:
+      - 45
+      - 49
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 590
+      - 595
+    note: "commands that need a person are usage while the token variable is set"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-sync/src/remote.rs"
+    lines:
+      - 123
+      - 150
+    note: "the report is read, checked against the hosted value and stripped of the three texts"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 651
+      - 653
+    note: "a push adds predictedConflicts when there is something to say"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-sync/src/pull.rs"
+    lines:
+      - 124
+      - 127
+    note: "a pull reads the report for the hosted value"
+  - promptLines:
+      - 27
+      - 27
+    file: "crates/napl-sync/src/http.rs"
+    lines:
+      - 42
+      - 46
+    note: "a 503 whose body says frozen is told apart from an unavailable server"
+  - promptLines:
+      - 27
+      - 27
+    file: "crates/napl-sync/src/http.rs"
+    lines:
+      - 107
+      - 112
+    note: "the frozen answer is the one of 500 and above that does not end as unavailable"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 190
+      - 198
+    note: "both addresses are folded to one comparable form: host case and the port the scheme implies"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 200
+      - 214
+    note: "the token goes only to the server NAPL_SYNC_SERVER names, else usage with the token replaced in the message"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 216
+      - 221
+    note: "the link is read again and judged before a round of run"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 557
+      - 560
+    note: "run judges the link before every round"
+napl-store blob v1 3489
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use crate::http::Http;
+use crate::outcome::{failed, object, Failure, Result};
+
+const MAX_BACKOFF: Duration = Duration::from_secs(300);
+const MAX_DOUBLINGS: u32 = 6;
+
+fn fatal(failure: &Failure) -> bool {
+    match failure.outcome {
+        "unauthenticated" | "filter-absent" | "unsupported-version" | "usage" => true,
+        "prerequisite" => failure
+            .extra
+            .get("missing")
+            .is_some_and(|missing| missing == "link"),
+        _ => false,
+    }
+}
+
+pub fn backoff(interval: Duration, failures: u32) -> Duration {
+    if failures == 0 {
+        return interval;
+    }
+    interval
+        .saturating_mul(1 << failures.min(MAX_DOUBLINGS))
+        .min(MAX_BACKOFF.max(interval))
+}
+
+#[cfg(unix)]
+struct Stop {
+    terminate: tokio::signal::unix::Signal,
+    interrupt: tokio::signal::unix::Signal,
+}
+
+#[cfg(unix)]
+fn listen(http: &Http) -> Result<Stop> {
+    use crate::outcome::unavailable;
+    use tokio::signal::unix::{signal, SignalKind};
+    let _context = http.runtime.enter();
+    let failed = |error: std::io::Error| unavailable(format!("cannot listen for signals: {error}"));
+    Ok(Stop {
+        terminate: signal(SignalKind::terminate()).map_err(failed)?,
+        interrupt: signal(SignalKind::interrupt()).map_err(failed)?,
+    })
+}
+
+#[cfg(unix)]
+fn wait(http: &Http, stop: &mut Stop, delay: Duration) -> bool {
+    http.runtime.block_on(async {
+        tokio::select! {
+            biased;
+            _ = stop.terminate.recv() => true,
+            _ = stop.interrupt.recv() => true,
+            () = tokio::time::sleep(delay) => false,
+        }
+    })
+}
+
+#[cfg(not(unix))]
+struct Stop;
+
+#[cfg(not(unix))]
+fn listen(_http: &Http) -> Result<Stop> {
+    Ok(Stop)
+}
+
+#[cfg(not(unix))]
+fn wait(http: &Http, _stop: &mut Stop, delay: Duration) -> bool {
+    http.runtime.block_on(async {
+        tokio::select! {
+            biased;
+            _ = tokio::signal::ctrl_c() => true,
+            () = tokio::time::sleep(delay) => false,
+        }
+    })
+}
+
+pub fn run_loop(
+    http: &Http,
+    interval: Duration,
+    cycle: &mut dyn FnMut() -> Result<Value>,
+    note: &mut dyn FnMut(&Value),
+) -> Result<serde_json::Map<String, Value>> {
+    let mut stop = listen(http)?;
+    let mut cycles: u64 = 0;
+    let mut failures: u32 = 0;
+    let mut last = Value::Null;
+    loop {
+        let result = cycle();
+        cycles += 1;
+        let report = match result {
+            Ok(report) => {
+                failures = 0;
+                report
+            }
+            Err(failure) if fatal(&failure) => return Err(failure),
+            Err(failure) => {
+                failures += 1;
+                failed(failure).body
+            }
+        };
+        if report != last {
+            note(&report);
+            last = report;
+        }
+        if wait(http, &mut stop, backoff(interval, failures)) {
+            return Ok(object(json!({"cycles": cycles, "last": last})));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backoff_doubles_and_is_capped() {
+        let second = Duration::from_secs(1);
+        assert_eq!(backoff(second, 0), second);
+        assert_eq!(backoff(second, 1), second * 2);
+        assert_eq!(backoff(second, 30), second * 64);
+        assert_eq!(backoff(Duration::from_secs(60), 30), MAX_BACKOFF);
+        assert_eq!(
+            backoff(Duration::from_secs(900), 3),
+            Duration::from_secs(900)
+        );
+    }
+}
+napl-store event v1 158
+{"content":"358c532cf9428b04b250d8ee481d4ce73c5011506b2b2b3da6647b4b195e49e2","parents":["5cb42f5c99e6132f1e8456a5e7c10eed16523012eaf59fa9c70c663230b86c76"]}
+napl-store receipt v1 3171
+{"baseStateKey":"d41f689baefb6e582cceac3b59437940e9a64009c57d5af5d30be9071a5eb34a","baseStoreSnapshot":"fcf7a0704708fe401ae887b679b928530198bc981a04413ba72dfb513e800d8b","baseWorkspaceHash":"a07ba96147eec89e5b97efb85dd7a9560d6b597d3a9d2c162eccdbd4b7138847","candidateTreeHash":"f5c5fac7effa30973c377d935bddf7d6af113cfa408ac8c159e4660297815e30","contractVersion":5,"inputKey":"323ea7d6bbcf7395771a97e106eb49d7827ce437140ba55de0bed211de7e1ff9","module":"napl_sync","outputManifest":[{"hash":"1ecee17c46668609a27a3f45b7b7a719b69fd6e9c71186af698992b13da0d31c","path":"crates/napl-sync/src/app.rs"},{"hash":"7b76abda1d3fb8c451da596d0a83f320867eb13d2e9fbeb1c8429974b55e53f9","path":"crates/napl-sync/src/auth.rs"},{"hash":"537a606ee95ea5b4dff518e841fa8a294c83c3c90cf354e4507c23037ce19e1e","path":"crates/napl-sync/src/closure.rs"},{"hash":"c871c5a6eb63657e07113b1bd6f29605a758a5bd110d8e9ee655d8662e272a01","path":"crates/napl-sync/src/config.rs"},{"hash":"d89cecf6422f5e4de802dff6faf37b75774455d140feaa234303b10c7499cabd","path":"crates/napl-sync/src/contract.rs"},{"hash":"0b3fe2f1fc47843c519c58911296e4a3d0aacfa5fdb436b943f5a2c11311e67c","path":"crates/napl-sync/src/credentials.rs"},{"hash":"437494e5e10f5a8bcf060cdae7b9a9f3091794ba2876646f4d481f9b7f38c432","path":"crates/napl-sync/src/filter.rs"},{"hash":"751a029e28ecfbf93b1fbc86d70bb4d8ebf51366091ff8ac87ce498edc0dc995","path":"crates/napl-sync/src/http.rs"},{"hash":"663afc40d33324fa1dd1dd4b9d278ae35bffe8a35e25e43104b5d7388b7f5f12","path":"crates/napl-sync/src/keychain.rs"},{"hash":"a6dd79d7afa1b67ee31ef9d70e788b1e11e52c5e3a6c2ac9dc2d19f698a67cd6","path":"crates/napl-sync/src/landings.rs"},{"hash":"470f4e10e509e0e628f0c86e5552457a82049dfd224e4d75a7e5374a485c6524","path":"crates/napl-sync/src/main.rs"},{"hash":"210ea475919f6763cbf30f48d33863f7a016b7c3ba00c877a3e48c1b4a430728","path":"crates/napl-sync/src/objects.rs"},{"hash":"e11714eda5ba4904e8854c7b520c542a6739c749c5e5ff347b317009cd72c76a","path":"crates/napl-sync/src/outcome.rs"},{"hash":"f08392f5f2f19b0cebdb7284efde6b5d4eb3a700c60a3b1b0eac87e7c3a29647","path":"crates/napl-sync/src/proposals.rs"},{"hash":"4fd5227df1b3119f4ffaaca739c03c58e4aedde0e8c4c3c2be38b188ae23d46c","path":"crates/napl-sync/src/pull.rs"},{"hash":"80c4d6d70b8391190862be12bcbaa5a03d92c537c238e5e7f7b9ee1e74f32335","path":"crates/napl-sync/src/push.rs"},{"hash":"c5bcff7ec23641b87d7aa813a20573f5c249c6af4512844367daec6255ca3521","path":"crates/napl-sync/src/records.rs"},{"hash":"39ae560df1bb43077370e7d640978e988d77c41cf4d8651568a1d734b88a29e7","path":"crates/napl-sync/src/remote.rs"},{"hash":"73fb7803126530404851d3450b636e691bdd2641b410bf948d507e6a9dc43d3b","path":"crates/napl-sync/src/runner.rs"},{"hash":"29275e304a89ba5749d05b61b5ef49c127b1589cf5ac0de80b7409e2edd2f680","path":"crates/napl-sync/src/service.rs"},{"hash":"fcff43aae313058656c01051e1b4353ad1e11874264d2bf7e63dee4423754e84","path":"crates/napl-sync/src/workspace.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"61686f0236399535f11a7b5df181e33dc2819e5d8cfe9fb61800139a5da7fa11","target":"rust"}
+napl-store snapshot v1 3865
+{"contractVersion":5,"event":"8514da322b5c8339085b9860bb4f6225b0726e03bdb0f84bbf4708bdb7dd8a0c","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["fcf7a0704708fe401ae887b679b928530198bc981a04413ba72dfb513e800d8b"],"states":[{"module":"agent","state":"d11d731bc696fbaca36fe181901358196e1771bc4b5161192dedabfe906d6c02","target":"rust"},{"module":"ci","state":"f864d7a88a21869014654ea95b997751d356524a709bada9873c8d27c0553a42","target":"rust"},{"module":"commands","state":"a80db9748bb327cde088968f3718a0510195dd9db8027886d699b7523994cbfa","target":"rust"},{"module":"digest","state":"1e5d80e7349f7e8aa5ba28158b2253d49d491d80125f895d15f2d9194cb62142","target":"rust"},{"module":"doctor","state":"66ede5e3ace9c128dbe0301b0deab9db8dcea2e8d518b5493d1031687f1d3be5","target":"rust"},{"module":"drift","state":"c5ba815d4f0ccbc33bb9c09434ca6c12161e6e73d7eafe21e96ae7bd2ec75957","target":"rust"},{"module":"hook","state":"191bfcdb33ec7ef163832586cdf0e730dddfbbe14c0011656601f4abc4f76ea2","target":"rust"},{"module":"installers","state":"a1b912044c3ee331a3fdf1b82c4d7a9548b6dbfbbb3aae56a773265ebdd927d9","target":"rust"},{"module":"interop","state":"efd102e78540564730677bc2fc38b9895ebc72a70799aa76920d0552a252499e","target":"rust"},{"module":"kinds","state":"d9503f84215cc68bf1d95dcd9208f46660d13242ba7379b58284c0b4826f8a5d","target":"rust"},{"module":"mcp","state":"58a905a86e6ab338f628c54108f525654dfc75fa6344346b097f62824f4a8d69","target":"rust"},{"module":"merge","state":"621ebe46fe91e094969146cecb868bd9ddf1e7a64c89e1d3a90cb18e6907ba97","target":"rust"},{"module":"migrate","state":"e08e93c6ba10fc24e84f13a0c77e0e6e5b6313965be586ae03a79c95abc9e107","target":"rust"},{"module":"napl","state":"6fc17b002fa05dd7858528a7c9c950e8b6dc3570c302535e9dd75946ebb6648b","target":"rust"},{"module":"napl_redact","state":"65286dae97e43751c0883796fc7b24396c6900eab7c25e81c39ea1b669b93bd3","target":"rust"},{"module":"napl_store","state":"d784b4e89066859d6506ebc83ca08c35b014931d17eea905561327ea32fbc678","target":"rust"},{"module":"napl_sync","state":"cf28bb243efc9ef22a22a02fbe8f40ccffe4f39f7c93f8cf6d1ce425f0348532","target":"rust"},{"module":"napl_sync_api","state":"f3012736264b167c36c93832404123c0d2c7575cee043dc8879bfb30b55cd677","target":"rust"},{"module":"proposals","state":"6eda6ef797368ed8a01b5ef5c1678f750d0db97154f56edcd4b7b3308a9d44d9","target":"rust"},{"module":"query","state":"a44cc290d0161feca6112975abe67ae3dd03d9bbd212b7ad196b07db3d281540","target":"rust"},{"module":"reanchor","state":"889e646a892f3c68b40025068b7975b414ec153e7a19e848744dae3a75c936a0","target":"rust"},{"module":"reconcile","state":"eb425f205ec237737a0e1f97df14852d17efc8a9a64819bf45145136d9343fda","target":"rust"},{"module":"review","state":"33dfb15eb4fe7411a58e39652cb493782563f91c99aa7a6a71872e8aab5ea99a","target":"rust"},{"module":"scrub","state":"69cd601e84ce80dbac91d1f82594800b2675c04dee71d726c7392d1269e572f0","target":"rust"},{"module":"serve","state":"e6a9ae4026cfd771b2b7918bf8e336cc8844a796f15f53015be77101257aaaf3","target":"rust"},{"module":"stats","state":"6074fad82ef0d770dc1fdc04a0b3fde0403050d889dc08a1dd88d16feb296308","target":"rust"},{"module":"store_kinds","state":"4db8155098c60def7ddafaee711ec1b0f6c988c80bf178686a4c65e01ba2984d","target":"rust"},{"module":"store_linemap","state":"9bac8792b0eb6b98660cbf0c97c52ce4183b3c638d2b7319d584ab8337044984","target":"rust"},{"module":"store_merge","state":"b37dc5dd0c5d8a3b854887b5c74b1ab9c1d7413f95dfa3ba57fbdf088e1f55c4","target":"rust"},{"module":"store_pack","state":"4c4edf03a71ffec91d4bdf79c790c401715f9da1d9aa607c63aa16eadf51385f","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"45f37da466c324074797072a75300ce59d0bce6b62229fdaa96301ded7ad3ada","target":"rust"}]}
+napl-store blob v1 3074
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use napl::event_store::layout;
+
+use crate::outcome::{prerequisite, usage, Result};
+
+pub fn config_dir(vars: &BTreeMap<String, String>) -> Result<PathBuf> {
+    let set = |name: &str| {
+        vars.get(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    if let Some(base) = set("XDG_CONFIG_HOME").filter(|path| path.is_absolute()) {
+        return Ok(base.join("napl"));
+    }
+    let fallback = if cfg!(target_os = "windows") {
+        set("APPDATA")
+    } else if cfg!(target_os = "macos") {
+        set("HOME").map(|home| home.join("Library").join("Application Support"))
+    } else {
+        set("HOME").map(|home| home.join(".config"))
+    };
+    fallback.map(|base| base.join("napl")).ok_or_else(|| {
+        prerequisite(
+            "config-home",
+            "no config directory: set XDG_CONFIG_HOME or HOME",
+        )
+    })
+}
+
+pub fn data_dir(vars: &BTreeMap<String, String>, root: &Path) -> Option<PathBuf> {
+    let set = |name: &str| vars.get(name).map(OsString::from);
+    let home = layout::data_home(set("XDG_DATA_HOME"), set(layout::BASE_VARIABLE))?;
+    let root = std::fs::canonicalize(root).ok()?;
+    Some(layout::workspace_dir(&home, &layout::workspace_id(&root)))
+}
+
+fn loopback(host: &str) -> bool {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    bare.eq_ignore_ascii_case("localhost")
+        || bare
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
+pub fn normalize_server(raw: &str) -> Result<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let uri: hyper::Uri = trimmed
+        .parse()
+        .map_err(|_| usage(format!("`{raw}` is not a server URL")))?;
+    let (Some(scheme), Some(authority)) = (uri.scheme_str(), uri.authority()) else {
+        return Err(usage(format!("`{raw}` needs a scheme and a host")));
+    };
+    if authority.as_str().contains('@') || uri.query().is_some() || trimmed.contains('#') {
+        return Err(usage("a server URL carries no user, query or fragment"));
+    }
+    match scheme {
+        "https" => Ok(trimmed.to_string()),
+        "http" if loopback(authority.host()) => Ok(trimmed.to_string()),
+        "http" => Err(usage("plain http is allowed for loopback only; use https")),
+        _ => Err(usage("the server URL is http or https")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_http_is_refused_off_loopback() {
+        for good in [
+            "https://sync.example.org/",
+            "http://127.0.0.1:8787",
+            "http://[::1]:1",
+            "http://localhost",
+        ] {
+            assert!(normalize_server(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "http://sync.example.org",
+            "http://10.0.0.1",
+            "ftp://x",
+            "https://u:p@h",
+            "https://h?a=1",
+            "h",
+        ] {
+            assert!(normalize_server(bad).is_err(), "{bad}");
+        }
+    }
+}
+napl-store module-state v1 686
+{"attribution":{"promptHash":"418b177a991d465d86b989a33356ebf9fa2400f6cc2c0a59a3a8850dc4c06e4f","record":"5d18840489282b21fb7c22cc9ae0689cbbb3d3dec4a47e399b9e715f2571311d","stale":false},"contractVersion":5,"inputKey":"323ea7d6bbcf7395771a97e106eb49d7827ce437140ba55de0bed211de7e1ff9","module":"napl_sync","outputTree":"f5c5fac7effa30973c377d935bddf7d6af113cfa408ac8c159e4660297815e30","prompt":"44d4b11fc91adf3e8c4eb3c1d207c4978dba19866a16bd4966adb89b1dab82dd","promptPath":"crates/napl-sync/napl-sync.napl","sliceHash":"61686f0236399535f11a7b5df181e33dc2819e5d8cfe9fb61800139a5da7fa11","surfaceHash":"5df28f6038775c92538d14b06ccffce774437be519b2c80f270c41ccb91af946","target":"rust"}
+napl-store tree v1 135
+{"entries":[{"hash":"f5e2f98891f77a810eda029816a33f28162bcc86c97bc80a90425459a81bd705","kind":"dir","mode":16384,"name":"napl-sync"}]}
+napl-store tree v1 132
+{"entries":[{"hash":"ec4e57d68cb1ef89d045111373639667e3dca5dec5b39528536bdb8674652de4","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store tree v1 129
+{"entries":[{"hash":"fa1ab51de75bef728d69bb234eab0a5e33957cc889a7fe01845617f5fa0c26d4","kind":"dir","mode":16384,"name":"src"}]}
+napl-store tree v1 2585
+{"entries":[{"hash":"1ecee17c46668609a27a3f45b7b7a719b69fd6e9c71186af698992b13da0d31c","kind":"file","mode":33188,"name":"app.rs"},{"hash":"7b76abda1d3fb8c451da596d0a83f320867eb13d2e9fbeb1c8429974b55e53f9","kind":"file","mode":33188,"name":"auth.rs"},{"hash":"537a606ee95ea5b4dff518e841fa8a294c83c3c90cf354e4507c23037ce19e1e","kind":"file","mode":33188,"name":"closure.rs"},{"hash":"c871c5a6eb63657e07113b1bd6f29605a758a5bd110d8e9ee655d8662e272a01","kind":"file","mode":33188,"name":"config.rs"},{"hash":"d89cecf6422f5e4de802dff6faf37b75774455d140feaa234303b10c7499cabd","kind":"file","mode":33188,"name":"contract.rs"},{"hash":"0b3fe2f1fc47843c519c58911296e4a3d0aacfa5fdb436b943f5a2c11311e67c","kind":"file","mode":33188,"name":"credentials.rs"},{"hash":"437494e5e10f5a8bcf060cdae7b9a9f3091794ba2876646f4d481f9b7f38c432","kind":"file","mode":33188,"name":"filter.rs"},{"hash":"751a029e28ecfbf93b1fbc86d70bb4d8ebf51366091ff8ac87ce498edc0dc995","kind":"file","mode":33188,"name":"http.rs"},{"hash":"663afc40d33324fa1dd1dd4b9d278ae35bffe8a35e25e43104b5d7388b7f5f12","kind":"file","mode":33188,"name":"keychain.rs"},{"hash":"a6dd79d7afa1b67ee31ef9d70e788b1e11e52c5e3a6c2ac9dc2d19f698a67cd6","kind":"file","mode":33188,"name":"landings.rs"},{"hash":"470f4e10e509e0e628f0c86e5552457a82049dfd224e4d75a7e5374a485c6524","kind":"file","mode":33188,"name":"main.rs"},{"hash":"210ea475919f6763cbf30f48d33863f7a016b7c3ba00c877a3e48c1b4a430728","kind":"file","mode":33188,"name":"objects.rs"},{"hash":"e11714eda5ba4904e8854c7b520c542a6739c749c5e5ff347b317009cd72c76a","kind":"file","mode":33188,"name":"outcome.rs"},{"hash":"f08392f5f2f19b0cebdb7284efde6b5d4eb3a700c60a3b1b0eac87e7c3a29647","kind":"file","mode":33188,"name":"proposals.rs"},{"hash":"4fd5227df1b3119f4ffaaca739c03c58e4aedde0e8c4c3c2be38b188ae23d46c","kind":"file","mode":33188,"name":"pull.rs"},{"hash":"80c4d6d70b8391190862be12bcbaa5a03d92c537c238e5e7f7b9ee1e74f32335","kind":"file","mode":33188,"name":"push.rs"},{"hash":"c5bcff7ec23641b87d7aa813a20573f5c249c6af4512844367daec6255ca3521","kind":"file","mode":33188,"name":"records.rs"},{"hash":"39ae560df1bb43077370e7d640978e988d77c41cf4d8651568a1d734b88a29e7","kind":"file","mode":33188,"name":"remote.rs"},{"hash":"73fb7803126530404851d3450b636e691bdd2641b410bf948d507e6a9dc43d3b","kind":"file","mode":33188,"name":"runner.rs"},{"hash":"29275e304a89ba5749d05b61b5ef49c127b1589cf5ac0de80b7409e2edd2f680","kind":"file","mode":33188,"name":"service.rs"},{"hash":"fcff43aae313058656c01051e1b4353ad1e11874264d2bf7e63dee4423754e84","kind":"file","mode":33188,"name":"workspace.rs"}]}

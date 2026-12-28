@@ -32,7 +32,7 @@ pub fn config_dir(vars: &BTreeMap<String, String>) -> Result<PathBuf> {
 
 pub fn data_dir(vars: &BTreeMap<String, String>, root: &Path) -> Option<PathBuf> {
     let set = |name: &str| vars.get(name).map(OsString::from);
-    let home = layout::data_home(set("XDG_DATA_HOME"), set("HOME"))?;
+    let home = layout::data_home(set("XDG_DATA_HOME"), set(layout::BASE_VARIABLE))?;
     let root = std::fs::canonicalize(root).ok()?;
     Some(layout::workspace_dir(&home, &layout::workspace_id(&root)))
 }

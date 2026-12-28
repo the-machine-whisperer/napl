@@ -38,7 +38,7 @@ use napl_store::store_hash::ObjectKind;
 use serde_json::{json, Value};
 
 use crate::disk::{self, Store};
-use crate::workspace::{discover_sources, read_working_text, vanished};
+use crate::workspace::{read_working_text, vanished};
 
 /// A snapshot-consistent status report for one target: observation, zero
 /// mutation.
@@ -49,7 +49,7 @@ pub fn status(workspace: &Path, target: &str) -> Result<Value> {
         Some(snapshot) => snapshot_states(&store, snapshot)?,
         None => BTreeMap::new(),
     };
-    let sources = discover_sources(workspace)?;
+    let sources = crate::scrub::sources(workspace)?;
     let artifact = compile(&store, &sources, target, None)?;
     let pending: Vec<String> = artifact
         .slices
@@ -272,14 +272,14 @@ pub fn module_plan(workspace: &Path, target_name: &str, module: &str) -> Result<
             workspace,
             &disk::open(workspace),
             &builtin_target(target_name)?,
-            &discover_sources(workspace)?,
+            &crate::scrub::sources(workspace)?,
         )?,
     );
     Ok(report)
 }
 
 fn planned(workspace: &Path, target_name: &str, module: &str) -> Result<Value> {
-    let sources = discover_sources(workspace)?;
+    let sources = crate::scrub::sources(workspace)?;
     let target = builtin_target(target_name)?;
     let source = sources.iter().find(|s| s.module == module).ok_or_else(|| {
         error(
@@ -1010,7 +1010,7 @@ pub fn blame_path(workspace: &Path, path: &str) -> Result<Value> {
 pub fn source_syntax_scan(workspace: &Path, target_name: &str) -> Result<Value> {
     let store = disk::open(workspace);
     let target = builtin_target(target_name)?;
-    let sources = discover_sources(workspace)?;
+    let sources = crate::scrub::sources(workspace)?;
     let roots: BTreeSet<String> = sources
         .iter()
         .filter(|source| source.targets.iter().any(|t| t == target_name))
@@ -1058,7 +1058,7 @@ pub fn source_syntax_scan(workspace: &Path, target_name: &str) -> Result<Value> 
 /// Diagnose a workspace.
 pub fn lint_workspace(workspace: &Path, target: &str) -> Result<(Graph, LintReport, Value)> {
     let store = disk::open(workspace);
-    let sources = discover_sources(workspace)?;
+    let sources = crate::scrub::sources(workspace)?;
     let artifact = compile(&store, &sources, target, None)?;
     let graph = crate::compile::graph_for(&sources, target)?;
     let definition = builtin_target(target)?;

@@ -11,12 +11,12 @@ use super::layout::{
 use super::reader::{
     list_segments, order_digest, process_alive, scan, scan_named, segment_writer, Scan,
 };
-use super::record::{kind_of, parse_line};
+use super::record::{frame, kind_of, parse_line};
+use super::retention;
 use super::ulid::{encode, fresh_random, millis_of, LENGTH};
 use super::writer::sync_directory;
 use super::{links, writer};
 
-pub const RETENTION_MILLIS: u64 = 90 * 24 * 60 * 60 * 1000;
 pub const WARNING_MILLIS: u64 = 14 * 24 * 60 * 60 * 1000;
 pub const PROMPT_EXPIRED_GAP: &str = "prompt-expired";
 const SWEEP_LIMIT: usize = 4096;
@@ -113,13 +113,67 @@ fn expired(segments_dir: &Path, name: &str, cutoff: u64) -> bool {
             .all(|record| millis_of(&record.id).is_some_and(|made| made < cutoff))
 }
 
-fn report_removals(segments_dir: &Path, doomed: &[String]) -> io::Result<()> {
-    let going: BTreeSet<String> = scan_named(segments_dir, doomed)
-        .records
-        .into_iter()
-        .map(|record| record.id)
+struct Removal {
+    ids: BTreeSet<String>,
+    rewrites: Vec<(String, Vec<u8>)>,
+}
+
+fn target_of(record: &Value) -> Option<&str> {
+    matches!(kind_of(record), Some("changes" | "disposition"))
+        .then(|| record["event"].as_str())
+        .flatten()
+}
+
+fn plan_removal(all: &Scan, doomed: &[String], floor: u64) -> Removal {
+    let left = links::undecided(&all.records);
+    let waiting: BTreeSet<&str> = left
+        .open
+        .iter()
+        .chain(left.aside.iter().map(|aside| &aside.event))
+        .map(|event| event.id.as_str())
+        .filter(|id| millis_of(id).is_some_and(|made| made >= floor))
         .collect();
-    let left = links::undecided(&scan(segments_dir)?.records);
+    let doomed_names: BTreeSet<&str> = doomed.iter().map(String::as_str).collect();
+    let (going, staying): (Vec<_>, Vec<_>) = all
+        .records
+        .iter()
+        .partition(|record| doomed_names.contains(record.segment.as_str()));
+    let elsewhere: BTreeSet<&str> = staying.iter().map(|record| record.id.as_str()).collect();
+    let kept = |id: &str, value: &Value| match target_of(value) {
+        Some(target) => waiting.contains(target) || elsewhere.contains(target),
+        None => kind_of(value) == Some("event") && waiting.contains(id),
+    };
+    let mut ids = BTreeSet::new();
+    let mut held: BTreeSet<&str> = BTreeSet::new();
+    for record in going {
+        if kept(&record.id, &record.value) {
+            held.insert(record.segment.as_str());
+        } else {
+            ids.insert(record.id.clone());
+        }
+    }
+    let rewrites = held
+        .into_iter()
+        .map(|name| {
+            let lines = all
+                .records
+                .iter()
+                .filter(|record| record.segment == name && kept(&record.id, &record.value))
+                .flat_map(|record| frame(&record.value))
+                .collect();
+            (name.to_string(), lines)
+        })
+        .collect();
+    Removal { ids, rewrites }
+}
+
+fn report_removals(
+    segments_dir: &Path,
+    all: &Scan,
+    going: &BTreeSet<String>,
+    days: u64,
+) -> io::Result<()> {
+    let left = links::undecided(&all.records);
     let open = left.open.iter().map(|event| {
         (
             &event.id,
@@ -134,7 +188,7 @@ fn report_removals(segments_dir: &Path, doomed: &[String]) -> io::Result<()> {
         .chain(aside)
         .filter(|(id, _)| going.contains(*id))
         .map(|(_, what)| {
-            let detail = format!("{what} and its record is removed after 90 days");
+            let detail = format!("{what} and its record is removed after {days} days");
             (PROMPT_EXPIRED_GAP, detail)
         })
         .collect();
@@ -145,8 +199,10 @@ fn report_removals(segments_dir: &Path, doomed: &[String]) -> io::Result<()> {
     links::append_gaps(&mut segment, &gaps)
 }
 
-pub fn sweep(segments_dir: &Path, now_millis: u64) -> usize {
-    let cutoff = now_millis.saturating_sub(RETENTION_MILLIS);
+pub fn sweep(segments_dir: &Path, now_millis: u64, retention_days: u64) -> usize {
+    let cutoff = now_millis.saturating_sub(retention::millis(retention_days));
+    let waiting_days = retention::waiting_days(retention_days);
+    let floor = now_millis.saturating_sub(retention::millis(waiting_days));
     let Ok(names) = list_segments(segments_dir) else {
         return 0;
     };
@@ -160,11 +216,30 @@ pub fn sweep(segments_dir: &Path, now_millis: u64) -> usize {
         .take(SWEEP_LIMIT)
         .filter(|name| expired(segments_dir, name, cutoff))
         .collect();
-    if doomed.is_empty() || report_removals(segments_dir, &doomed).is_err() {
+    if doomed.is_empty() {
         return 0;
+    }
+    let Ok(all) = scan(segments_dir) else {
+        return 0;
+    };
+    let removal = plan_removal(&all, &doomed, floor);
+    if report_removals(segments_dir, &all, &removal.ids, waiting_days).is_err() {
+        return 0;
+    }
+    let held: BTreeSet<&str> = removal
+        .rewrites
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    for (name, lines) in &removal.rewrites {
+        let path = segments_dir.join(name);
+        if fs::read(&path).is_ok_and(|bytes| bytes != *lines) {
+            let _ = write_private_atomic(&path, lines);
+        }
     }
     doomed
         .iter()
+        .filter(|name| !held.contains(name.as_str()))
         .filter(|name| fs::remove_file(segments_dir.join(name)).is_ok())
         .count()
 }
@@ -283,7 +358,7 @@ mod tests {
 
     use super::*;
     use crate::event_store::layout::SECRET;
-    use crate::event_store::record::{event, frame, started};
+    use crate::event_store::record::{event, started};
     use crate::event_store::test_support::scratch;
 
     const A: &str = "01J2KBENCH0000000000000001";
@@ -333,7 +408,7 @@ mod tests {
     fn a_sweep_removes_only_dead_segments_past_retention() {
         let workspace = seeded("indexer-sweep");
         let dir = segments_dir(&workspace);
-        let now = millis_of(A).unwrap() + 2 * RETENTION_MILLIS;
+        let now = millis_of(A).unwrap() + 2 * retention::millis(retention::DEFAULT_DAYS);
         let fresh = crate::event_store::ulid::encode(now, 1);
         let kept = format!("{fresh}-{DEAD}.jsonl");
         fs::write(
@@ -341,7 +416,7 @@ mod tests {
             frame(&started(&fresh, "codex", "prompt", "t", DEAD)),
         )
         .unwrap();
-        assert_eq!(sweep(&dir, now), 1);
+        assert_eq!(sweep(&dir, now, retention::DEFAULT_DAYS), 1);
         assert_eq!(list_segments(&dir).unwrap(), vec![kept]);
     }
 

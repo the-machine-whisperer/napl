@@ -85,7 +85,9 @@ starter anchored prompt covering that directory (the `kinds` module),
 error under the command line contract, and `--seed` with `--remove` is one
 too. With `--agent` or `--git-hooks` it sets up or takes down what the
 installers module describes, creating the empty records directory first
-when there is no workspace, and writes none of the scaffold below. The
+when there is no workspace, and writes none of the scaffold below. For a
+harness that reads `AGENTS.md` it also writes the state block there, and
+`--remove` takes it back. The
 payload also teaches the first mile: a `nextSteps` field carries one
 complete minimal prompt, frontmatter fences with `module`, `deps`, and
 `targets` plus one body line, the fact that discovery finds prompts by

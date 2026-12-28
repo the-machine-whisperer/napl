@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, BufRead as _};
 use std::path::Path;
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use super::clock;
 use super::record::{id_of, kind_of, parse_line, LineFault};
 use super::ulid::{is_valid, LENGTH};
 
@@ -77,14 +78,16 @@ pub fn process_alive(pid: u64) -> bool {
 
 fn split_lines(bytes: &[u8]) -> (Vec<&[u8]>, &[u8]) {
     let mut lines = Vec::new();
-    let mut start = 0;
-    for (index, byte) in bytes.iter().enumerate() {
-        if *byte == b'\n' {
-            lines.push(&bytes[start..index]);
-            start = index + 1;
-        }
+    let mut rest = bytes;
+    loop {
+        let mut after = rest;
+        let taken = after.skip_until(b'\n').unwrap_or(0);
+        let Some((b'\n', line)) = rest[..taken].split_last() else {
+            return (lines, rest);
+        };
+        lines.push(line);
+        rest = after;
     }
-    (lines, &bytes[start..])
 }
 
 fn fault_text(fault: LineFault) -> &'static str {
@@ -95,7 +98,7 @@ fn fault_text(fault: LineFault) -> &'static str {
     }
 }
 
-fn read_segment(dir: &Path, name: &str, writer: &str, scan: &mut Scan) {
+fn read_segment(dir: &Path, name: &str, writer: &str, skipped: &[&str], scan: &mut Scan) {
     let bytes = match fs::read(dir.join(name)) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -124,6 +127,9 @@ fn read_segment(dir: &Path, name: &str, writer: &str, scan: &mut Scan) {
     let mut started = false;
     let mut finished = false;
     for (number, line) in lines.iter().enumerate() {
+        if marked(line, skipped) {
+            continue;
+        }
         match parse_line(line) {
             Ok(value) => match id_of(&value).filter(|id| is_valid(id)) {
                 Some(id) => {
@@ -184,22 +190,70 @@ pub fn list_segments(segments_dir: &Path) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
-pub fn scan_named(segments_dir: &Path, names: &[String]) -> Scan {
-    let mut scanned = Scan::default();
-    for name in names {
-        if let Some(writer) = segment_writer(name) {
-            read_segment(segments_dir, name, writer, &mut scanned);
-        }
-    }
-    scanned.records.sort_by(|left, right| {
+fn marked(line: &[u8], skipped: &[&str]) -> bool {
+    !skipped.is_empty()
+        && std::str::from_utf8(line)
+            .is_ok_and(|text| skipped.iter().any(|marker| text.contains(marker)))
+}
+
+fn merge_by_id(records: &mut Vec<Record>) {
+    records.sort_by(|left, right| {
         left.id
             .cmp(&right.id)
             .then_with(|| left.segment.cmp(&right.segment))
     });
+    records.dedup_by(|later, first| later.id == first.id && later.value == first.value);
+}
+
+pub fn scan_named(segments_dir: &Path, names: &[String]) -> Scan {
+    let mut scanned = Scan::default();
+    for name in names {
+        if let Some(writer) = segment_writer(name) {
+            read_segment(segments_dir, name, writer, &[], &mut scanned);
+        }
+    }
+    merge_by_id(&mut scanned.records);
     scanned
-        .records
-        .dedup_by(|later, first| later.id == first.id && later.value == first.value);
-    scanned
+}
+
+pub struct Bound {
+    pub segments: usize,
+    pub nanos: u128,
+    pub always_bytes: usize,
+}
+
+pub fn scan_recent(
+    segments_dir: &Path,
+    bound: &Bound,
+    skipped: &[&str],
+) -> io::Result<(Scan, bool)> {
+    let mut attempts = 1;
+    loop {
+        let names = list_segments(segments_dir)?;
+        let until = clock::now_nanos().saturating_add(bound.nanos);
+        let mut scanned = Scan::default();
+        let mut unread = names.len();
+        let mut bytes = 0;
+        for name in names.iter().rev().take(bound.segments) {
+            if let Some(writer) = segment_writer(name) {
+                read_segment(segments_dir, name, writer, skipped, &mut scanned);
+            }
+            unread -= 1;
+            bytes += scanned.segments.last().map_or(0, |read| read.bytes);
+            let spent = bytes >= bound.always_bytes && clock::now_nanos() >= until;
+            if scanned.vanished || spent {
+                break;
+            }
+        }
+        if !scanned.vanished {
+            merge_by_id(&mut scanned.records);
+            return Ok((scanned, unread > 0));
+        }
+        if attempts >= READ_ATTEMPTS {
+            return Ok((Scan::default(), true));
+        }
+        attempts += 1;
+    }
 }
 
 pub fn scan_newest(segments_dir: &Path, newest: Option<usize>) -> io::Result<Scan> {
@@ -387,6 +441,43 @@ mod tests {
         let scanned = scan_named(&dir, &names[1..]);
         assert_eq!(scanned.records.len(), 1);
         assert_eq!(scanned.records[0].id, B);
+    }
+
+    #[test]
+    fn a_bounded_scan_reads_the_newest_segments_and_says_what_it_left() {
+        let dir = scratch("reader-recent").join("segments");
+        for id in [A, B, C] {
+            put(
+                &dir,
+                &format!("{id}-{DEAD}.jsonl"),
+                &frame(&event(id, serde_json::json!({}))),
+            );
+        }
+        let read = |segments: usize, nanos: u128, always_bytes: usize| {
+            let bound = Bound {
+                segments,
+                nanos,
+                always_bytes,
+            };
+            let (scanned, partial) = scan_recent(&dir, &bound, &[]).unwrap();
+            let ids: Vec<String> = scanned.records.into_iter().map(|found| found.id).collect();
+            (ids, partial)
+        };
+        let minute = 60_000_000_000;
+        let each = frame(&event(A, serde_json::json!({}))).len();
+        assert_eq!(
+            read(2, minute, 0),
+            (vec![B.to_string(), C.to_string()], true)
+        );
+        assert_eq!(read(3, 0, 0), (vec![C.to_string()], true));
+        assert_eq!(
+            read(3, 0, each + 1),
+            (vec![B.to_string(), C.to_string()], true)
+        );
+        assert_eq!(
+            read(3, minute, 0),
+            (vec![A.to_string(), B.to_string(), C.to_string()], false)
+        );
     }
 
     #[test]

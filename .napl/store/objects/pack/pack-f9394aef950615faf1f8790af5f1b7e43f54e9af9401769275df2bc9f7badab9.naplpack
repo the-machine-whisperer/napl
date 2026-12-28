@@ -1,0 +1,2346 @@
+napl-store pack v1 18
+napl-store blob v1 17236
+---
+module: installers
+deps: [napl, hook, mcp, interop]
+targets: [rust]
+---
+:::docs
+# Setting up your agent
+
+`napl init --agent claude-code` writes the hooks, the MCP server entry and
+the instructions your agent needs, into files you commit. Run it once per
+harness. `--remove` takes back exactly what it added.
+:::
+# installers: harness setup, git hooks and the version pin
+
+This module owns the directory `src/installers/` (the harness setup of
+C-07) and the file `src/requires.rs` (the version pin of C-25, I-18).
+The `init` command of the commands module drives the setup; the dispatch
+loop asks the pin guard before it runs a command.
+
+Use the public API of the napl module and of the napl-store crate: the
+workspace discovery, the canonical JSON writer, the error outcomes, the
+git directory reader, `hash::content_hash` and the event store of the
+hook module. Do not reimplement their types or logic. Nothing here spawns
+a process or reaches the network.
+
+`src/installers/env.rs` is the one place these modules read the
+environment, and it reads exactly `HOME`, `XDG_CONFIG_HOME`,
+`XDG_DATA_HOME` and `PATH`. Setup and diagnostics are host work, not
+semantic paths.
+
+## The harnesses
+
+`--agent` takes `claude-code`, `codex`, `cursor` or `copilot` and may
+repeat. Each gets three things, plus the two shared files below.
+
+| harness | hooks | MCP server | instructions |
+|---|---|---|---|
+| claude-code | `.claude/settings.json` | `.mcp.json` | `.claude/rules/napl.md` |
+| codex | `.codex/hooks.json` | `.codex/config.toml` | a marked block in `AGENTS.md` |
+| cursor | `.cursor/hooks.json` | `.cursor/mcp.json` | `.cursor/rules/napl.mdc` |
+| copilot | `.github/hooks/napl.json` | `.github/mcp.json` | `.github/instructions/napl.instructions.md` |
+
+Every harness registers the eight events `session-start`, `prompt`,
+`pre-tool`, `post-tool`, `subagent-start`, `subagent-stop`, `stop` and
+`session-end` under the name the harness gives each, running
+`napl hook <harness> <event>` with a timeout of 10 seconds, or 3 for the
+Codex `session-end`. The tool events match only the tools that matter:
+shell commands before a tool and file edits after one. Claude Code runs
+shell commands with its `Bash` tool and its `PowerShell` tool, so its
+pre-tool matcher is `Bash|PowerShell`, which it reads as a list of two
+exact tool names. The hook file of the Claude Code plugin in `plugins/`
+holds the same hooks. Copilot denies a
+tool call when its `preToolUse` hook fails, so that one hook first checks
+that napl is on `PATH` and otherwise exits 0.
+
+Every installed command exits 0 whatever `napl` exits with, so an older or
+missing napl never blocks a prompt, a tool call or a stop; a block travels
+in the JSON napl prints when it exits 0. The command ends with `; exit 0`,
+which both `sh` and PowerShell read, except for Codex, which runs hooks
+through `cmd.exe` on Windows and gets `|| exit 0`. Setting a harness up
+again rewrites an entry that still holds exactly the bare command an
+earlier napl wrote, in place, and leaves every other command alone.
+
+An earlier napl wrote the Claude Code pre-tool matcher as `Bash`. Setting
+Claude Code up again changes that matcher to `Bash|PowerShell`, in place,
+where the install record says napl added the hook and every handler of the
+group is napl's command. Only the matcher changes. A matcher with any
+other value, a group that also holds a command that is not napl's, a hook
+napl has no record of adding and the order of the file stay as they are.
+
+The MCP entry runs `napl mcp`. The instructions apply to every request,
+questions and commits included, and tell the agent:
+
+- to read with `napl_state` once before it changes behaviour;
+- to call `napl_propose` once before it ends a turn, with the prompt event
+  ids it was given and one disposition: `amended` for lasting behaviour,
+  `no-spec-change` for a question, a commit, a refactor or a fix that
+  restores stated behaviour, and `transient`, `deferred` or `abandoned`
+  with a `reason` for anything else;
+- to change or remove a sentence a request replaces, never only add one,
+  and to withdraw or supersede a waiting proposal it makes obsolete;
+- to claim the lines it changed, with one worked example of a claim;
+- to send a call again when the answer lists `unclaimed` lines, to do what
+  the `hint` says when it lists `unexplained` lines, and to repair a
+  refused call;
+- before it commits code whose proposal is waiting, to run
+  `napl proposal share <id>` and `git add .napl/store`, which puts the
+  proposed sentences, the redacted reason, the claims and a short fingerprint
+  of each claimed line into git history for good, never the code and never
+  other lines; that CI may stop recognising a claim when the claimed lines
+  change or repeat; and that CI's napl must be as new as the developers';
+- to leave approval to a person and never edit `.napl/` by hand.
+
+The text is the same for every harness, is short and plain, and names every
+tool, the arguments of `napl_state` and `napl_propose` and every
+disposition as the server spells them. It never asks the agent to approve.
+
+The shared files are written whichever harness is set up: inside a git
+repository, the `.gitattributes` lines init writes, adding only those that
+are missing and among them `.napl/store/proposals/** -text`; and
+`.napl/requires.json`, written only when there is none, holding
+`{v: 1, napl: "^<this version>", contract: <the store's contract>}`, which
+is CONTRACT_VERSION in a new workspace, so setting up a harness never
+raises an older store's pin.
+
+## The state block in AGENTS.md
+
+Codex, Cursor and Copilot read `AGENTS.md`; Claude Code is set up through
+its rules file and gets nothing there. Setting up a harness that reads
+`AGENTS.md` appends the state block of the interop module, inside its own
+two markers, after whatever the file holds, one blank line apart, creating
+the file when there is none. A block that is already there is left to the
+next landing, so a second run changes no byte. A file napl left alone for
+the instructions block is left alone here too, and a block that cannot be
+rendered is named under `skipped`. A project that removes the block by hand
+keeps it removed: a landing only rewrites a block that is there.
+
+The install record keeps what was appended under the shared files. The
+block goes when the last harness that reads `AGENTS.md` is removed, found
+by its markers, so a block a landing rewrote goes too, with the blank line
+napl put before it. A block that was there before setup stays. A file napl
+created that is empty afterwards is deleted.
+
+## What each harness can do
+
+One table in `src/installers/harness.rs` states, for `claude-code`, `codex`,
+`cursor`, `copilot` and the `generic` hook, whether it captures prompts,
+gets the state digest at session start, gets a note on each prompt, gets
+the digest for subagents, is reminded before a turn ends, can block a tool
+call before it runs, and can approve a proposal from inside. All five
+capture. Claude Code and Codex do everything but approve. Cursor gets
+neither the note nor the subagent digest, Copilot no note. The `generic`
+hook gets no context, no reminder and cannot block. None approves.
+`preToolGate` is a fact about the harness's event, not the policy. The
+table on the agents page of the docs says the same, and a test holds the
+two together.
+
+`napl status` without `--module` carries `harnesses`, one row for each
+harness set up in the project, in the order above: `{name, installed,
+captures, digest, promptNote, subagentDigest, stopReminder, preToolGate,
+approval}`. A harness is set up when the install record names it or its
+hook file runs one of napl's hook commands for it, and `installed` says
+that the hook file runs all eight. `generic` is never set up. With none set
+up the member is absent. `napl status --human` prints the rows first, as a
+table with one column a harness and one line a field, then the rest of the
+report as canonical JSON; with no rows it prints the report alone.
+
+## Merging into a file the user owns
+
+A file is merged by splicing text, never by rewriting it, so existing
+keys keep their order and their bytes. A JSON file gains a member or an
+array element after its last one, in the file's own indentation and line
+ending, or on the same line when the container was written on one. A TOML
+file and `AGENTS.md` gain a block at their end. Missing containers are
+created. A hook whose event already runs the same command is not added
+again, a setting that already holds another value is left and reported,
+and an owned file that already exists with other bytes is left and
+reported, unless it still holds exactly what an earlier napl wrote there,
+in which case the new text replaces it. The block in `AGENTS.md` follows
+the same rule: a block that differs from the current one and is the one the
+install record says napl appended, line endings aside, is replaced in
+place, every byte outside its two marker lines stays, and the record takes
+the new text. A block that differs from both, such as one edited by hand or
+one with no end marker, stays and is named under `kept` with how to get the
+current text.
+
+A file napl cannot read is left alone and named under `skipped`: invalid
+UTF-8, JSON that is not strict, a value of the wrong shape where napl
+needs an object or an array, a TOML file that does not parse or cannot
+take `[mcp_servers.napl]`, and a file the system refuses to write. The
+other files are still set up, the outcome is `incomplete` and the exit
+code is 1. A second run that finds everything present changes no byte and
+reports `unchanged`.
+
+## The install record and removal
+
+`.napl/install.json` is the committed record of what napl added: for each
+harness and the shared files, which files it created, which JSON
+containers, members and hooks it added, which empty containers it filled
+and with what inner text, which text blocks it appended, the hash of each
+file it wrote whole, and the directories it made. A record is kept only
+for a write that happened.
+
+`napl init --agent <harness> --remove` undoes exactly that. Removing an
+element takes its preceding separator, the inverse of appending it, so an
+untouched file returns to its original bytes and a file napl created is
+deleted with the directories it created. What someone added later stays.
+A hook napl added to a group that now holds others is removed alone. A
+member or a whole file that changed since napl wrote it is left and
+reported. The shared files go when the last harness does. When the run
+that set up the harness also created the workspace and nothing but empty
+directories is left in `.napl/`, the directory is removed too.
+
+## Git hooks
+
+`napl init --git-hooks` is opt-in (ADR-22). It writes `pre-commit` and
+`post-commit` into the directory git runs hooks from: `core.hooksPath`
+when any git config file sets it (includes followed, `~/` and a path
+relative to the repository root resolved) and it lies inside the
+repository, else the hooks directory of the repository, shared by its
+linked worktrees. It never overwrites a file that is there: it reports
+the line to add instead. `pre-commit` pipes the staged paths, the old name
+of a renamed file among them, and the tracked store paths into
+`napl precommit`; `post-commit` pipes the
+committed paths into `napl postcommit`. When the workspace is below the
+repository root both name it with `--workspace` and pass paths relative to
+it. With napl missing from `PATH` a hook says so and lets git go on.
+
+A hook manager means napl writes no hook and prints the snippet for it:
+`.husky/`, then a lefthook file, then `.pre-commit-config.yaml` or
+`prek.toml`. A `core.hooksPath` outside the repository also writes nothing
+and prints the lines for that directory. When a hook manager owns the hooks
+or `core.hooksPath` is set, and git does not reach napl from both hooks
+after the run, the outcome is `incomplete` and the exit code is 1; once git
+reaches it the run reports `unchanged` and exits 0.
+
+A hook git would run reaches napl when the file in that directory calls
+`napl precommit` or `napl postcommit` on a line that is not a comment, or
+when it is the launcher of the detected manager (husky's `.husky/_`, a
+lefthook or pre-commit script) and the manager's file names that call.
+`--remove` deletes only hooks that are byte for byte what napl writes,
+from the repository hooks directory and from a `core.hooksPath` inside the
+repository. Without a git repository the command refuses before it writes
+anything.
+
+## The version pin
+
+`requires::check(workspace)` answers `Absent`, `Ok`, `Behind`, `Mismatch`
+or `Invalid`. The pin is I-18: `{v: 1, napl: <range>, contract: 4 | 5}`. The
+range reads `^`, `~`, `>=`, `>`, `<=`, `<`, `=`, `x` wildcards, spaces or
+commas for "and" and `||` for "or", comparing the three version numbers.
+Inside the range, a pin of contract 4 is `Behind`, and so is a contract 4
+store with no pin.
+
+Outside the pin, a command that writes the store is refused with
+`unsupported-version`, exit 24, naming the range, the installed version and
+the build from source, `cargo install --locked --force --git
+https://github.com/conciv-dev/napl napl`: `add` without `--check`, `commit`,
+`gc --apply`, `lint --fix`, `merge --repair-head` without `--dry-run`,
+`migrate` without `--plan`, `mv`, `notes`, `precommit`, `proposal share` and `withdraw`, `recover`,
+`remove`, `review`, and `edit` or `write` with `--ref`. Reading stays open.
+`napl status` adds `pin` with its state, and omits it otherwise. `napl
+mcp` still speaks the protocol, answers every tool call with the refusal
+and exits 24. `napl hook` never refuses: it captures as usual and records
+a `version-skew` gap.
+
+Behind, the same commands are refused the same way, naming `napl migrate`,
+except `migrate` itself and `precommit`, which writes nothing. `napl mcp`
+serves its reads, and `napl_propose` answers with an `unsupported-version`
+refusal. `napl status` says `behind`. A command the pin allows then asks
+the migrate module's `before_a_write`, which converts a branch whose raised
+pin is ahead of its store; `merge` and `review` do that at their own write.
+
+::: test
+name: "status carries one row for each harness that is set up, and none without one"
+given: { project: bare, then: [status, init_all_harnesses, status, empty_cursor_hooks, status] }
+expect: { first: no_harnesses_member, rows_match_what_each_hook_answers: true, cursor_installed: false }
+:::
+
+::: test
+name: "the state block is written for a harness that reads AGENTS.md and removal restores every byte"
+given: { harness: [codex, cursor, copilot], agents_md: [lf, crlf, no_final_newline, absent] }
+expect: { one_block: true, second_run: unchanged, after_remove: original_bytes }
+:::
+
+::: test
+name: a landing keeps the block current and never brings back one removed by hand
+given: { then: [init_codex, land, remove_block_by_hand, land] }
+expect: { after_first_landing: current, after_second_landing: no_block }
+:::
+
+::: test
+name: "init merges into existing files, is a no-op the second time and removes to the original bytes"
+given: { project: with_settings_mcp_and_gitattributes, then: [init_agent, init_agent, init_agent_remove] }
+expect: { second_run: unchanged, after_remove: original_bytes }
+:::
+
+::: test
+name: "the instructions name the tools, arguments and dispositions the server lists"
+given: { harness: [claude-code, codex, cursor, copilot], server: tools_list }
+expect: { every_name_in_the_text: true }
+:::
+
+::: test
+name: a file that cannot be parsed is left alone and named
+given: { mcp_json: with_comment, settings_hooks: an_array }
+expect: { exit_code: 1, outcome: incomplete, both_files_unchanged: true }
+:::
+
+::: test
+name: a hook manager gets a snippet and is incomplete until its hooks reach napl
+given: { repository: [husky, lefthook, pre_commit], then: [init, add_snippet, install_manager_hooks, init] }
+expect: { hooks_written: none, snippet_runs: napl precommit, first: incomplete, exit_code: 1, last: unchanged }
+:::
+
+::: test
+name: a core.hooksPath inside the repository gets the hooks and any other says they are not installed
+given: { hooks_path: [inside, outside, inside_with_own_hook] }
+expect: { inside: installed, otherwise: incomplete, exit_code: 1, snippet_runs: napl precommit }
+:::
+
+::: test
+name: "an installed hook exits 0 when napl exits 2 and a second init upgrades old entries"
+given: { napl_on_path: exits_2, then: [init_all_harnesses, write_bare_commands, doctor, init_all_harnesses] }
+expect: { hook_exit: 0, doctor_hooks: warn, after_upgrade: current_bytes }
+:::
+
+::: test
+name: a Claude Code PowerShell call is captured and gated as a Bash call is
+given: { preToolGate: commit, call: [PowerShell, Bash], command: git commit }
+expect: { captured: true, decision: deny }
+:::
+
+::: test
+name: a second init renews the old Claude Code matcher and nothing else
+given: { held: [Bash, "Bash|Read", shared_group, unrecorded_hook], then: [init, remove] }
+expect: { Bash: "Bash|PowerShell", others: unchanged, after_remove: original_bytes }
+:::
+
+::: test
+name: "outside the pin store writes are refused, hooks record a gap and status says so"
+given: { pin: ">=9.0.0" }
+expect: { commit_exit: 24, mcp_tool_call: refused, hook_exit: 0, gap: version-skew, status_pin: mismatch }
+:::
+napl-store blob v1 16420
+use super::json_doc::{object, text, Node};
+
+pub const EVENTS: [&str; 8] = [
+    "session-start",
+    "prompt",
+    "pre-tool",
+    "post-tool",
+    "subagent-start",
+    "subagent-stop",
+    "stop",
+    "session-end",
+];
+
+pub const BLOCK_BEGIN: &str = "<!-- napl:instructions:begin -->";
+pub const BLOCK_END: &str = "<!-- napl:instructions:end -->";
+
+pub const INSTRUCTIONS: &str = "\
+## napl keeps this project's requirements
+
+The requirements of this workspace live in `.napl` prompt files. The `napl` MCP server reads and amends them. These rules apply to every request, questions, commits and one word follow-ups included.
+
+Before you change behaviour, call `napl_state` once and read the sentences of the modules you touch. Ask for `depth` `full` to get the sentence ids, and narrow it with `scope`.
+
+Before you end a turn, call `napl_propose` once, whatever the turn did, with `promptEventIds` and one `disposition`. Send the ids napl gave you for the turn. If it gave none, `napl_state` lists the open ones under `undispositioned`; send `[]` only where it lists none.
+
+- `amended` when the request sets or reverses lasting behaviour, however casually it is put. Send the `module`, the `ops` that state the change, a one line `rationale` and, for code you changed, `attribution` claims.
+- `no-spec-change` for a question, a commit, a refactor, or a fix that restores stated behaviour.
+- `transient`, `deferred` or `abandoned`, each with a `reason`, for anything else.
+
+When a request reverses or replaces a requirement, change or remove the old sentence (`modify-sentence`, `remove-sentence`); never only add a new one. If that makes a waiting proposal obsolete, name its id in `supersedes`, or run `napl proposal withdraw <id>`. `resolves` names the conflicting draft a new one replaces. If you edited a `.napl` file by hand, send `amended` with `module`, `fromWorkingTree` set to `true` and no `ops`.
+
+A claim says which lines implement which sentence. Say you add the sentence \"A discount never takes the amount below zero.\" to `pricing.napl`, where it becomes line 15, and change line 6 of `pricing/cart.py`. Send `\"attribution\": [{\"sentence\": {\"promptLines\": [15, 15]}, \"path\": \"pricing/cart.py\", \"lines\": [6, 6]}]`. Name a sentence that already exists by its id.
+
+Read the answer:
+
+- `unclaimed` lists changed lines your amendment claims nothing for. Send the call again with claims for the lines your sentences implement; it replaces the draft. Leave out a line that implements no sentence.
+- `unexplained` lists changed lines that another disposition left without an explanation. Do what `hint` says. If the product now behaves differently, send `amended`. If the sentences still hold, send `no-spec-change` again with `module` and the `attribution` the answer gave, keeping only the claims that are true. For a line no sentence claims, name the sentence it serves, or amend.
+- A refusal names a code, a place and a hint. Repair the call and send it again.
+
+Before you commit code whose proposal is still waiting, run `napl proposal share <id>`, then `git add .napl/store`, and commit both together. This puts the proposed sentences, the redacted reason, the claims and a short fingerprint of each claimed line into git history for good, never the code and never other lines. CI may stop recognising a claim when the claimed lines change or repeat, and CI's napl must be as new as the developers'.
+
+Never approve a proposal and never edit `.napl/` by hand. A person approves with `napl review`; say that the proposal is waiting.
+
+The other tools: `napl_context` reads requirement text by reference, `napl_check` reports drift, `napl_drift_bundle` and `napl_drift_verdict` judge whether code still matches its sentences, and `napl_note_decision` records a question you asked and its answer.
+";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Harness {
+    ClaudeCode,
+    Codex,
+    Cursor,
+    Copilot,
+}
+
+pub const HARNESSES: [Harness; 4] = [
+    Harness::ClaudeCode,
+    Harness::Codex,
+    Harness::Cursor,
+    Harness::Copilot,
+];
+
+/// What a harness can do. napl's hooks and the agents page of the docs are held
+/// to this table by tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capabilities {
+    pub name: &'static str,
+    pub captures: bool,
+    pub digest: bool,
+    pub prompt_note: bool,
+    pub subagent_digest: bool,
+    pub stop_reminder: bool,
+    pub pre_tool_gate: bool,
+    pub approval: bool,
+}
+
+const HOOKED: Capabilities = Capabilities {
+    name: "",
+    captures: true,
+    digest: true,
+    prompt_note: true,
+    subagent_digest: true,
+    stop_reminder: true,
+    pre_tool_gate: true,
+    approval: false,
+};
+
+pub const CAPABILITIES: [Capabilities; 5] = [
+    Capabilities {
+        name: "claude-code",
+        ..HOOKED
+    },
+    Capabilities {
+        name: "codex",
+        ..HOOKED
+    },
+    Capabilities {
+        name: "cursor",
+        prompt_note: false,
+        subagent_digest: false,
+        ..HOOKED
+    },
+    Capabilities {
+        name: "copilot",
+        prompt_note: false,
+        ..HOOKED
+    },
+    Capabilities {
+        name: "generic",
+        digest: false,
+        prompt_note: false,
+        subagent_digest: false,
+        stop_reminder: false,
+        pre_tool_gate: false,
+        ..HOOKED
+    },
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hook {
+    pub event: &'static str,
+    pub native: &'static str,
+    pub matcher: Option<&'static str>,
+    pub timeout: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Setting {
+    pub parent: Vec<&'static str>,
+    pub key: &'static str,
+    pub value: Node,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HookEntry {
+    pub native: &'static str,
+    pub command: String,
+    pub upgrades: Vec<(String, String)>,
+    pub renews: Vec<(&'static str, &'static str)>,
+    pub node: Node,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Artifact {
+    Json {
+        path: &'static str,
+        settings: Vec<Setting>,
+        hooks: Vec<HookEntry>,
+    },
+    Toml {
+        path: &'static str,
+        block: &'static str,
+    },
+    Block {
+        path: &'static str,
+    },
+    Owned {
+        path: &'static str,
+        content: String,
+    },
+}
+
+pub const CODEX_MCP_BLOCK: &str = "[mcp_servers.napl]\ncommand = \"napl\"\nargs = [\"mcp\"]\n";
+
+impl Harness {
+    pub fn name(self) -> &'static str {
+        match self {
+            Harness::ClaudeCode => "claude-code",
+            Harness::Codex => "codex",
+            Harness::Cursor => "cursor",
+            Harness::Copilot => "copilot",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Harness> {
+        HARNESSES.into_iter().find(|harness| harness.name() == name)
+    }
+
+    pub fn hook_file(self) -> &'static str {
+        match self {
+            Harness::ClaudeCode => ".claude/settings.json",
+            Harness::Codex => ".codex/hooks.json",
+            Harness::Cursor => ".cursor/hooks.json",
+            Harness::Copilot => ".github/hooks/napl.json",
+        }
+    }
+
+    pub fn mcp_file(self) -> &'static str {
+        match self {
+            Harness::ClaudeCode => ".mcp.json",
+            Harness::Codex => ".codex/config.toml",
+            Harness::Cursor => ".cursor/mcp.json",
+            Harness::Copilot => ".github/mcp.json",
+        }
+    }
+
+    pub fn reads_agents_md(self) -> bool {
+        match self {
+            Harness::ClaudeCode => false,
+            Harness::Codex | Harness::Cursor | Harness::Copilot => true,
+        }
+    }
+
+    pub fn instruction_file(self) -> &'static str {
+        match self {
+            Harness::ClaudeCode => ".claude/rules/napl.md",
+            Harness::Codex => "AGENTS.md",
+            Harness::Cursor => ".cursor/rules/napl.mdc",
+            Harness::Copilot => ".github/instructions/napl.instructions.md",
+        }
+    }
+
+    pub fn next_step(self) -> &'static str {
+        match self {
+            Harness::ClaudeCode => "start Claude Code here and approve the napl MCP server when it asks",
+            Harness::Codex => "trust this project in Codex and run /hooks to trust the napl hooks; Codex asks again whenever a hook changes",
+            Harness::Cursor => "reload Cursor so it reads .cursor/hooks.json and .cursor/mcp.json",
+            Harness::Copilot => "trust this folder in Copilot so it loads .github/mcp.json and the hooks",
+        }
+    }
+}
+
+const fn hook(
+    event: &'static str,
+    native: &'static str,
+    matcher: Option<&'static str>,
+    timeout: u64,
+) -> Hook {
+    Hook {
+        event,
+        native,
+        matcher,
+        timeout,
+    }
+}
+
+pub fn hooks(harness: Harness) -> [Hook; 8] {
+    match harness {
+        Harness::ClaudeCode => [
+            hook("session-start", "SessionStart", None, 10),
+            hook("prompt", "UserPromptSubmit", None, 10),
+            hook("pre-tool", "PreToolUse", Some("Bash|PowerShell"), 10),
+            hook(
+                "post-tool",
+                "PostToolUse",
+                Some("Edit|Write|MultiEdit|NotebookEdit"),
+                10,
+            ),
+            hook("subagent-start", "SubagentStart", None, 10),
+            hook("subagent-stop", "SubagentStop", None, 10),
+            hook("stop", "Stop", None, 10),
+            hook("session-end", "SessionEnd", None, 10),
+        ],
+        Harness::Codex => [
+            hook("session-start", "SessionStart", None, 10),
+            hook("prompt", "UserPromptSubmit", None, 10),
+            hook("pre-tool", "PreToolUse", Some("Bash"), 10),
+            hook(
+                "post-tool",
+                "PostToolUse",
+                Some("apply_patch|Edit|Write"),
+                10,
+            ),
+            hook("subagent-start", "SubagentStart", None, 10),
+            hook("subagent-stop", "SubagentStop", None, 10),
+            hook("stop", "Stop", None, 10),
+            hook("session-end", "SessionEnd", None, 3),
+        ],
+        Harness::Cursor => [
+            hook("session-start", "sessionStart", None, 10),
+            hook("prompt", "beforeSubmitPrompt", None, 10),
+            hook("pre-tool", "preToolUse", Some("Shell"), 10),
+            hook("post-tool", "postToolUse", Some("Write"), 10),
+            hook("subagent-start", "subagentStart", None, 10),
+            hook("subagent-stop", "subagentStop", None, 10),
+            hook("stop", "stop", None, 10),
+            hook("session-end", "sessionEnd", None, 10),
+        ],
+        Harness::Copilot => [
+            hook("session-start", "sessionStart", None, 10),
+            hook("prompt", "userPromptSubmitted", None, 10),
+            hook("pre-tool", "preToolUse", Some("bash|powershell"), 10),
+            hook(
+                "post-tool",
+                "postToolUse",
+                Some("edit|create|apply_patch"),
+                10,
+            ),
+            hook("subagent-start", "subagentStart", None, 10),
+            hook("subagent-stop", "subagentStop", None, 10),
+            hook("stop", "agentStop", None, 10),
+            hook("session-end", "sessionEnd", None, 10),
+        ],
+    }
+}
+
+pub fn command_line(harness: Harness, event: &str) -> String {
+    format!("napl hook {} {event}", harness.name())
+}
+
+pub fn fail_open(harness: Harness, command: &str) -> String {
+    match harness {
+        Harness::Codex => format!("{command} || exit 0"),
+        Harness::ClaudeCode | Harness::Cursor | Harness::Copilot => format!("{command}; exit 0"),
+    }
+}
+
+fn shells(harness: Harness, hook: &Hook) -> Vec<(&'static str, String)> {
+    let command = command_line(harness, hook.event);
+    if harness == Harness::Copilot && hook.event == "pre-tool" {
+        vec![
+            (
+                "bash",
+                format!("command -v napl >/dev/null 2>&1 || exit 0; {command}"),
+            ),
+            (
+                "powershell",
+                format!("if (Get-Command napl -ErrorAction SilentlyContinue) {{ {command} }}"),
+            ),
+        ]
+    } else {
+        vec![("command", command)]
+    }
+}
+
+pub fn upgrades(harness: Harness, hook: &Hook) -> Vec<(String, String)> {
+    shells(harness, hook)
+        .into_iter()
+        .map(|(_, old)| {
+            let new = fail_open(harness, &old);
+            (old, new)
+        })
+        .collect()
+}
+
+fn renews(harness: Harness, hook: &Hook) -> Vec<(&'static str, &'static str)> {
+    match (harness, hook.matcher) {
+        (Harness::ClaudeCode, Some(current)) if hook.event == "pre-tool" => {
+            vec![("Bash", current)]
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn matcher_member(matcher: Option<&'static str>) -> Vec<(&'static str, Node)> {
+    matcher
+        .map(|value| ("matcher", text(value)))
+        .into_iter()
+        .collect()
+}
+
+pub fn entry(harness: Harness, hook: &Hook) -> Node {
+    let command = fail_open(harness, &command_line(harness, hook.event));
+    match harness {
+        Harness::ClaudeCode | Harness::Codex => {
+            let mut group = matcher_member(hook.matcher);
+            group.push((
+                "hooks",
+                Node::Arr(vec![object(vec![
+                    ("type", text("command")),
+                    ("command", text(&command)),
+                    ("timeout", Node::Num(hook.timeout)),
+                ])]),
+            ));
+            object(group)
+        }
+        Harness::Cursor => {
+            let mut members = vec![("command", text(&command))];
+            members.extend(matcher_member(hook.matcher));
+            members.push(("timeout", Node::Num(hook.timeout)));
+            object(members)
+        }
+        Harness::Copilot => {
+            let mut members = vec![("type", text("command"))];
+            members.extend(matcher_member(hook.matcher));
+            for (shell, line) in shells(harness, hook) {
+                members.push((shell, text(&fail_open(harness, &line))));
+            }
+            members.push(("timeoutSec", Node::Num(hook.timeout)));
+            object(members)
+        }
+    }
+}
+
+fn hook_entries(harness: Harness) -> Vec<HookEntry> {
+    hooks(harness)
+        .iter()
+        .map(|hook| HookEntry {
+            native: hook.native,
+            command: command_line(harness, hook.event),
+            upgrades: upgrades(harness, hook),
+            renews: renews(harness, hook),
+            node: entry(harness, hook),
+        })
+        .collect()
+}
+
+fn mcp_server(harness: Harness) -> Node {
+    let args = ("args", Node::Arr(vec![text("mcp")]));
+    match harness {
+        Harness::Copilot => object(vec![
+            ("type", text("local")),
+            ("command", text("napl")),
+            args,
+            ("tools", Node::Arr(vec![text("*")])),
+        ]),
+        _ => object(vec![
+            ("type", text("stdio")),
+            ("command", text("napl")),
+            args,
+        ]),
+    }
+}
+
+pub fn instructions(harness: Harness) -> String {
+    let front = match harness {
+        Harness::Cursor => "---\ndescription: Keep the project requirements current with the napl tools.\nalwaysApply: true\n---\n\n",
+        Harness::Copilot => "---\napplyTo: \"**\"\n---\n\n",
+        Harness::ClaudeCode | Harness::Codex => "",
+    };
+    format!("{front}{INSTRUCTIONS}")
+}
+
+fn versioned(harness: Harness) -> Vec<Setting> {
+    match harness {
+        Harness::Cursor | Harness::Copilot => vec![Setting {
+            parent: Vec::new(),
+            key: "version",
+            value: Node::Num(1),
+        }],
+        Harness::ClaudeCode | Harness::Codex => Vec::new(),
+    }
+}
+
+pub fn artifacts(harness: Harness) -> Vec<Artifact> {
+    let hooks = Artifact::Json {
+        path: harness.hook_file(),
+        settings: versioned(harness),
+        hooks: hook_entries(harness),
+    };
+    let mcp = match harness {
+        Harness::Codex => Artifact::Toml {
+            path: harness.mcp_file(),
+            block: CODEX_MCP_BLOCK,
+        },
+        _ => Artifact::Json {
+            path: harness.mcp_file(),
+            settings: vec![Setting {
+                parent: vec!["mcpServers"],
+                key: "napl",
+                value: mcp_server(harness),
+            }],
+            hooks: Vec::new(),
+        },
+    };
+    let instruction = match harness {
+        Harness::Codex => Artifact::Block {
+            path: harness.instruction_file(),
+        },
+        _ => Artifact::Owned {
+            path: harness.instruction_file(),
+            content: instructions(harness),
+        },
+    };
+    vec![hooks, mcp, instruction]
+}
+napl-store receipt v1 1811
+{"baseStateKey":"a1b912044c3ee331a3fdf1b82c4d7a9548b6dbfbbb3aae56a773265ebdd927d9","baseStoreSnapshot":"9bf08bf15c74fe2fcecb79c94658bcf6d8177df63412718839c63e2a7eabbd1f","baseWorkspaceHash":"a07ba96147eec89e5b97efb85dd7a9560d6b597d3a9d2c162eccdbd4b7138847","candidateTreeHash":"6ded2718c15488151198370f588137bbfabcdad20f7bffc33e77dd1c9fa006c6","contractVersion":5,"inputKey":"ed1c9aba5dceec90a4391c43988ec605dce03169a28fe1ee819bfa497f9b2ebb","module":"installers","outputManifest":[{"hash":"72d165f13e5783443aa7981348ffb8b56ed01ba08eeae8add6168e79e8291879","path":"crates/napl/src/installers/apply.rs"},{"hash":"94081f188e554a4d36f99c5f9677584a1c311abe8e8ca793d13aa2dd997f9ac5","path":"crates/napl/src/installers/env.rs"},{"hash":"7b2018296a3fd7859d0c1d62f683bba81d3a9403ce9991e38f43707048e0463a","path":"crates/napl/src/installers/files.rs"},{"hash":"a9ed2cb528b25a89411706219f9abe139c0b1a7bf737f0ad5da0d8e3f4d3c4d1","path":"crates/napl/src/installers/git_hooks.rs"},{"hash":"15e27de4a8aba35a75e8e49690de5ddb2c9f2ed7e7580d363c86a00a4c3e8bc9","path":"crates/napl/src/installers/harness.rs"},{"hash":"3a99485a9284d3b03a346da7aea357a8d904a91977e1c8a745b965510b4a3a1e","path":"crates/napl/src/installers/json_doc.rs"},{"hash":"46c3e8d6d2f6f04fb26de2eefd9a17caee8308be92a9cb1cdb9fff7a727aa313","path":"crates/napl/src/installers/merge_json.rs"},{"hash":"0240012af0b5b023ab56f4808884649ca9c8e7a2ec8052b717f9d611b6429c68","path":"crates/napl/src/installers/mod.rs"},{"hash":"f1f197763ab1da95c0e49d644e5b9744da91619f73bed9a2386401fb81d35ae7","path":"crates/napl/src/installers/record.rs"},{"hash":"e300e2f02064055157b1730af503e50b9fba46d735f8eb334359df2c545b7b57","path":"crates/napl/src/requires.rs"}],"receiptVersion":1,"sliceHash":"22f80f6e7f6ac9923a3f7d652bedecb0977e1e5d3caadd8bacfe0761c9c6e97f","target":"rust"}
+napl-store receipt v1 1940
+{"baseStateKey":"a1b912044c3ee331a3fdf1b82c4d7a9548b6dbfbbb3aae56a773265ebdd927d9","baseStoreSnapshot":"9bf08bf15c74fe2fcecb79c94658bcf6d8177df63412718839c63e2a7eabbd1f","baseWorkspaceHash":"a07ba96147eec89e5b97efb85dd7a9560d6b597d3a9d2c162eccdbd4b7138847","candidateTreeHash":"6ded2718c15488151198370f588137bbfabcdad20f7bffc33e77dd1c9fa006c6","contractVersion":5,"inputKey":"ed1c9aba5dceec90a4391c43988ec605dce03169a28fe1ee819bfa497f9b2ebb","module":"installers","outputManifest":[{"hash":"72d165f13e5783443aa7981348ffb8b56ed01ba08eeae8add6168e79e8291879","path":"crates/napl/src/installers/apply.rs"},{"hash":"94081f188e554a4d36f99c5f9677584a1c311abe8e8ca793d13aa2dd997f9ac5","path":"crates/napl/src/installers/env.rs"},{"hash":"7b2018296a3fd7859d0c1d62f683bba81d3a9403ce9991e38f43707048e0463a","path":"crates/napl/src/installers/files.rs"},{"hash":"a9ed2cb528b25a89411706219f9abe139c0b1a7bf737f0ad5da0d8e3f4d3c4d1","path":"crates/napl/src/installers/git_hooks.rs"},{"hash":"15e27de4a8aba35a75e8e49690de5ddb2c9f2ed7e7580d363c86a00a4c3e8bc9","path":"crates/napl/src/installers/harness.rs"},{"hash":"3a99485a9284d3b03a346da7aea357a8d904a91977e1c8a745b965510b4a3a1e","path":"crates/napl/src/installers/json_doc.rs"},{"hash":"46c3e8d6d2f6f04fb26de2eefd9a17caee8308be92a9cb1cdb9fff7a727aa313","path":"crates/napl/src/installers/merge_json.rs"},{"hash":"0240012af0b5b023ab56f4808884649ca9c8e7a2ec8052b717f9d611b6429c68","path":"crates/napl/src/installers/mod.rs"},{"hash":"f1f197763ab1da95c0e49d644e5b9744da91619f73bed9a2386401fb81d35ae7","path":"crates/napl/src/installers/record.rs"},{"hash":"e300e2f02064055157b1730af503e50b9fba46d735f8eb334359df2c545b7b57","path":"crates/napl/src/requires.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"22f80f6e7f6ac9923a3f7d652bedecb0977e1e5d3caadd8bacfe0761c9c6e97f","target":"rust"}
+napl-store tree v1 260
+{"entries":[{"hash":"8a2b9a3c5818b1f30384b4043d19d029afc1d03c9621967665a08fa28ed025ce","kind":"dir","mode":16384,"name":"installers"},{"hash":"e300e2f02064055157b1730af503e50b9fba46d735f8eb334359df2c545b7b57","kind":"file","mode":33188,"name":"requires.rs"}]}
+napl-store blob v1 11636
+use serde_json::Value;
+
+use super::harness::{HookEntry, Setting};
+use super::json_doc::{
+    append_element, append_member, inner, is_empty, lookup, member, member_index, parse,
+    remove_entry, replace_inner, replace_string, value_of, Body, Node, Tree,
+};
+use super::record::Record;
+
+const HOOKS_KEY: &str = "hooks";
+
+type Edit<T> = std::result::Result<T, String>;
+
+fn keys(path: &[&str]) -> Vec<String> {
+    path.iter().map(|key| key.to_string()).collect()
+}
+
+fn parent_of(path: &[String]) -> (&[String], &str) {
+    let split = path.len().saturating_sub(1);
+    (&path[..split], path.get(split).map_or("", String::as_str))
+}
+
+fn found(document: &str, path: &[String]) -> Edit<Option<Tree>> {
+    let tree = parse(document)?;
+    Ok(lookup(&tree, path).cloned())
+}
+
+pub fn runs(text: &str, command: &str) -> bool {
+    let boundary = |c: Option<char>| {
+        c.is_none_or(|c| c.is_whitespace() || matches!(c, ';' | '{' | '}' | '"' | '\'' | '/'))
+    };
+    text.match_indices(command).any(|(at, _)| {
+        boundary(text[..at].chars().next_back())
+            && boundary(text[at + command.len()..].chars().next())
+    })
+}
+
+pub fn mentions(value: &Value, command: &str) -> bool {
+    match value {
+        Value::String(text) => runs(text, command),
+        Value::Array(items) => items.iter().any(|item| mentions(item, command)),
+        Value::Object(members) => members.values().any(|item| mentions(item, command)),
+        _ => false,
+    }
+}
+
+pub fn carries(value: &Value, command: &str) -> bool {
+    match value {
+        Value::String(text) => text == command,
+        Value::Array(items) => items.iter().any(|item| carries(item, command)),
+        Value::Object(members) => members.values().any(|item| carries(item, command)),
+        _ => false,
+    }
+}
+
+fn outdated<'a>(
+    document: &str,
+    tree: &Tree,
+    upgrades: &'a [(String, String)],
+) -> Option<(Tree, &'a str)> {
+    match &tree.body {
+        Body::Array(items) => items
+            .iter()
+            .find_map(|item| outdated(document, item, upgrades)),
+        Body::Object(members) => members
+            .iter()
+            .find_map(|member| outdated(document, &member.value, upgrades)),
+        Body::Scalar => {
+            let held = value_of(document, tree);
+            upgrades
+                .iter()
+                .find(|(old, _)| held.as_str() == Some(old.as_str()))
+                .map(|(_, new)| (tree.clone(), new.as_str()))
+        }
+    }
+}
+
+fn upgrade(mut document: String, at: &[String], upgrades: &[(String, String)]) -> Edit<String> {
+    while let Some(tree) = found(&document, at)? {
+        let Some((stale, new)) = outdated(&document, &tree, upgrades) else {
+            break;
+        };
+        document = replace_string(&document, &stale, new);
+    }
+    Ok(document)
+}
+
+fn renew(document: String, at: &[String], hook: &HookEntry) -> Edit<String> {
+    let Some(Tree {
+        body: Body::Array(groups),
+        ..
+    }) = found(&document, at)?
+    else {
+        return Ok(document);
+    };
+    let Some(group) = groups
+        .iter()
+        .rfind(|group| mentions(&value_of(&document, group), &hook.command))
+    else {
+        return Ok(document);
+    };
+    let held = value_of(&document, group);
+    let only_napl = held[HOOKS_KEY].as_array().is_some_and(|handlers| {
+        handlers.iter().all(|handler| {
+            hook.upgrades
+                .iter()
+                .any(|(_, line)| handler["command"].as_str() == Some(line.as_str()))
+        })
+    });
+    let renewed = hook.renews.iter().find(|(old, _)| held["matcher"] == *old);
+    match (member(group, "matcher"), renewed) {
+        (Some(tree), Some((_, new))) if only_napl => Ok(replace_string(&document, tree, new)),
+        _ => Ok(document),
+    }
+}
+
+fn shaped(document: &str, path: &[String], last_is_array: bool) -> Edit<()> {
+    let tree = parse(document)?;
+    let mut node = &tree;
+    for (index, key) in path.iter().enumerate() {
+        if !matches!(node.body, Body::Object(_)) {
+            return Err(format!("{} is not an object", path[..index].join(".")));
+        }
+        match member(node, key) {
+            Some(next) => node = next,
+            None => return Ok(()),
+        }
+    }
+    let fits = if last_is_array {
+        matches!(node.body, Body::Array(_))
+    } else {
+        matches!(node.body, Body::Object(_))
+    };
+    let name = if path.is_empty() {
+        "the document".to_string()
+    } else {
+        path.join(".")
+    };
+    let wanted = if last_is_array {
+        "an array"
+    } else {
+        "an object"
+    };
+    fits.then_some(()).ok_or(format!("{name} is not {wanted}"))
+}
+
+fn note_emptied(document: &str, path: &[String], record: &mut Record) -> Edit<()> {
+    let known = record.containers.iter().any(|made| made == path)
+        || record.emptied.iter().any(|(held, _)| held == path);
+    if known {
+        return Ok(());
+    }
+    if let Some(tree) = found(document, path)? {
+        if is_empty(&tree) {
+            record.emptied.push((path.to_vec(), inner(document, &tree)));
+        }
+    }
+    Ok(())
+}
+
+fn ensure(
+    mut document: String,
+    path: &[String],
+    last_is_array: bool,
+    record: &mut Record,
+) -> Edit<String> {
+    for length in 1..=path.len() {
+        let prefix = &path[..length];
+        if found(&document, prefix)?.is_some() {
+            continue;
+        }
+        let (parent, key) = parent_of(prefix);
+        note_emptied(&document, parent, record)?;
+        let empty = if length == path.len() && last_is_array {
+            Node::Arr(Vec::new())
+        } else {
+            Node::Obj(Vec::new())
+        };
+        document = append_member(&document, parent, key, &empty)?;
+        if !record.containers.iter().any(|made| made == prefix) {
+            record.containers.push(prefix.to_vec());
+        }
+    }
+    Ok(document)
+}
+
+fn remember<T: PartialEq>(list: &mut Vec<T>, entry: T) {
+    if !list.contains(&entry) {
+        list.push(entry);
+    }
+}
+
+pub fn add(
+    original: &str,
+    settings: &[Setting],
+    hooks: &[HookEntry],
+    record: &mut Record,
+) -> Edit<(String, Vec<String>)> {
+    let mut document = original.to_string();
+    let mut differs = Vec::new();
+    shaped(&document, &[], false)?;
+    for setting in settings {
+        let parent = keys(&setting.parent);
+        shaped(&document, &parent, false)?;
+    }
+    for hook in hooks {
+        shaped(&document, &keys(&[HOOKS_KEY, hook.native]), true)?;
+    }
+    for setting in settings {
+        let parent = keys(&setting.parent);
+        let mut at = parent.clone();
+        at.push(setting.key.to_string());
+        if let Some(tree) = found(&document, &at)? {
+            if value_of(&document, &tree) != setting.value.to_value() {
+                differs.push(at.join("."));
+            }
+            continue;
+        }
+        document = ensure(document, &parent, false, record)?;
+        note_emptied(&document, &parent, record)?;
+        document = append_member(&document, &parent, setting.key, &setting.value)?;
+        remember(
+            &mut record.members,
+            (parent, setting.key.to_string(), setting.value.to_value()),
+        );
+    }
+    for hook in hooks {
+        let at = keys(&[HOOKS_KEY, hook.native]);
+        document = upgrade(document, &at, &hook.upgrades)?;
+        let added_by_napl = record
+            .hooks
+            .iter()
+            .any(|(held, command)| *held == at && *command == hook.command);
+        if added_by_napl {
+            document = renew(document, &at, hook)?;
+        }
+        if let Some(tree) = found(&document, &at)? {
+            if mentions(&value_of(&document, &tree), &hook.command) {
+                continue;
+            }
+        }
+        document = ensure(document, &at, true, record)?;
+        note_emptied(&document, &at, record)?;
+        document = append_element(&document, &at, &hook.node)?;
+        remember(&mut record.hooks, (at, hook.command.clone()));
+    }
+    Ok((document, differs))
+}
+
+fn emptied_inner<'a>(record: &'a Record, path: &[String]) -> &'a str {
+    record
+        .emptied
+        .iter()
+        .find(|(held, _)| held == path)
+        .map_or("", |(_, inner)| inner.as_str())
+}
+
+fn handler_index(document: &str, group: &[String], command: &str) -> Edit<Option<(usize, usize)>> {
+    let mut at = group.to_vec();
+    at.push(HOOKS_KEY.to_string());
+    let Some(Tree {
+        body: Body::Array(handlers),
+        ..
+    }) = found(document, &at)?
+    else {
+        return Ok(None);
+    };
+    Ok(handlers
+        .iter()
+        .position(|handler| mentions(&value_of(document, handler), command))
+        .map(|index| (index, handlers.len())))
+}
+
+fn remove_hook(document: String, record: &Record, at: &[String], command: &str) -> Edit<String> {
+    let Some(Tree {
+        body: Body::Array(entries),
+        ..
+    }) = found(&document, at)?
+    else {
+        return Ok(document);
+    };
+    let Some(index) = entries
+        .iter()
+        .rposition(|entry| mentions(&value_of(&document, entry), command))
+    else {
+        return Ok(document);
+    };
+    let mut group = at.to_vec();
+    group.push(index.to_string());
+    match handler_index(&document, &group, command)? {
+        Some((handler, count)) if count > 1 => {
+            group.push(HOOKS_KEY.to_string());
+            remove_entry(&document, &group, handler, "")
+        }
+        _ => remove_entry(&document, at, index, emptied_inner(record, at)),
+    }
+}
+
+fn remove_member(document: String, record: &Record, parent: &[String], key: &str) -> Edit<String> {
+    match member_index(&document, parent, key) {
+        Some(index) => remove_entry(&document, parent, index, emptied_inner(record, parent)),
+        None => Ok(document),
+    }
+}
+
+fn untouched(document: &str, parent: &[String], key: &str, written: &Value) -> Edit<bool> {
+    let mut at = parent.to_vec();
+    at.push(key.to_string());
+    Ok(found(document, &at)?.is_some_and(|tree| value_of(document, &tree) == *written))
+}
+
+pub fn take_back(original: &str, record: &Record) -> Edit<(String, Vec<String>)> {
+    let mut document = original.to_string();
+    let mut changed = Vec::new();
+    parse(&document)?;
+    for (at, command) in record.hooks.iter().rev() {
+        document = remove_hook(document, record, at, command)?;
+    }
+    for (parent, key, value) in record.members.iter().rev() {
+        if parent.is_empty() {
+            continue;
+        }
+        if untouched(&document, parent, key, value)? {
+            document = remove_member(document, record, parent, key)?;
+        } else if member_index(&document, parent, key).is_some() {
+            changed.push(format!("{}.{key}", parent.join(".")));
+        }
+    }
+    let mut containers = record.containers.clone();
+    containers.sort_by_key(|path| std::cmp::Reverse(path.len()));
+    for path in containers {
+        if found(&document, &path)?.is_some_and(|tree| is_empty(&tree)) {
+            let (parent, key) = parent_of(&path);
+            document = remove_member(document, record, parent, key)?;
+        }
+    }
+    let hooks_left = found(&document, &[HOOKS_KEY.to_string()])?.is_some();
+    for (parent, key, value) in record.members.iter().rev() {
+        if parent.is_empty() && !hooks_left && untouched(&document, parent, key, value)? {
+            document = remove_member(document, record, parent, key)?;
+        }
+    }
+    for (path, held) in &record.emptied {
+        if found(&document, path)?.is_some_and(|tree| is_empty(&tree)) {
+            document = replace_inner(&document, path, held)?;
+        }
+    }
+    Ok((document, changed))
+}
+
+pub fn is_bare(document: &str) -> bool {
+    parse(document).is_ok_and(|tree| is_empty(&tree))
+}
+napl-store tree v1 132
+{"entries":[{"hash":"ad9446547a2bcfcb98d7932eb622f5629096af0f6f0d37846d5769cbf4c3fd7a","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store transition v1 1209
+{"baseStateKey":"a1b912044c3ee331a3fdf1b82c4d7a9548b6dbfbbb3aae56a773265ebdd927d9","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"ed1c9aba5dceec90a4391c43988ec605dce03169a28fe1ee819bfa497f9b2ebb","installPaths":["crates/napl/src/installers/apply.rs","crates/napl/src/installers/env.rs","crates/napl/src/installers/files.rs","crates/napl/src/installers/git_hooks.rs","crates/napl/src/installers/harness.rs","crates/napl/src/installers/json_doc.rs","crates/napl/src/installers/merge_json.rs","crates/napl/src/installers/mod.rs","crates/napl/src/installers/record.rs","crates/napl/src/requires.rs"],"module":"installers","newState":"bd35fba85a3b811687c63a76ac7d1d9aefdda7008b09ed1f6411b2bab1079413","readSet":["base-state:a1b912044c3ee331a3fdf1b82c4d7a9548b6dbfbbb3aae56a773265ebdd927d9","input-key:ed1c9aba5dceec90a4391c43988ec605dce03169a28fe1ee819bfa497f9b2ebb","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"20b72cdc255cbe5ad7f33c493285139229365e26e27cd6191ba685cd2a7ced6a","surface":"b25ade54d9cacf7709b5209e863ff3cfac8f157c9c6649fa21d078ee23dfd6bf","target":"rust","writeSet":["owned:crates/napl","module-state:rust/installers"]}
+napl-store blob v1 22752
+use std::ops::Range;
+use std::path::Path;
+
+use napl_store::hash::content_hash;
+use serde_json::{json, Value};
+
+use super::files;
+use super::harness::{
+    artifacts, command_line, hooks, Artifact, Harness, BLOCK_BEGIN, BLOCK_END, CAPABILITIES,
+    CODEX_MCP_BLOCK, HARNESSES, INSTRUCTIONS,
+};
+use super::merge_json;
+use super::record::{load, save, Files, Kind, Manifest, Record, MANIFEST_FILE};
+use crate::error::Result;
+use crate::interop::agents_block::{self, FILE as AGENTS_FILE};
+use crate::requires::{default_pin, PIN_FILE};
+
+pub const ATTRIBUTES_FILE: &str = ".gitattributes";
+
+#[derive(Debug, Default)]
+pub struct Outcome {
+    pub changed: Vec<String>,
+    pub kept: Vec<Value>,
+    pub skipped: Vec<Value>,
+}
+
+impl Outcome {
+    fn keep(&mut self, path: &str, reason: impl Into<String>) {
+        self.kept
+            .push(json!({"path": path, "reason": reason.into()}));
+    }
+
+    fn skip(&mut self, path: &str, reason: impl Into<String>) {
+        self.skipped
+            .push(json!({"path": path, "reason": reason.into()}));
+    }
+
+    fn note(&mut self, path: &str) {
+        if !self.changed.iter().any(|held| held == path) {
+            self.changed.push(path.to_string());
+        }
+    }
+}
+
+fn text_of(bytes: &[u8]) -> Option<String> {
+    String::from_utf8(bytes.to_vec()).ok()
+}
+
+fn put(
+    root: &Path,
+    path: &str,
+    after: &[u8],
+    manifest: &mut Manifest,
+    out: &mut Outcome,
+) -> Result<()> {
+    let mut missing = Vec::new();
+    let mut here = Path::new(path).parent();
+    while let Some(dir) = here.filter(|dir| !dir.as_os_str().is_empty()) {
+        if !root.join(dir).exists() {
+            missing.push(dir.to_string_lossy().replace('\\', "/"));
+        }
+        here = dir.parent();
+    }
+    files::write(&root.join(path), after)?;
+    manifest.dirs.extend(missing);
+    out.note(path);
+    Ok(())
+}
+
+fn separator(existing: &str) -> &'static str {
+    if existing.is_empty() || existing.ends_with("\n\n") {
+        ""
+    } else if existing.ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    }
+}
+
+struct Target<'a> {
+    root: &'a Path,
+    path: &'a str,
+    existing: Option<String>,
+}
+
+const OUTSIDE: &str = "it leads outside the workspace, so napl leaves it alone";
+
+fn open<'a>(root: &'a Path, path: &'a str, out: &mut Outcome) -> Option<Target<'a>> {
+    if !files::contained(root, path) {
+        out.skip(path, OUTSIDE);
+        return None;
+    }
+    let existing = match files::read(&root.join(path)) {
+        Ok(None) => None,
+        Ok(Some(bytes)) => match text_of(&bytes) {
+            Some(text) => Some(text),
+            None => {
+                out.skip(path, "not UTF-8 text");
+                return None;
+            }
+        },
+        Err(cause) => {
+            out.skip(path, cause.detail);
+            return None;
+        }
+    };
+    Some(Target {
+        root,
+        path,
+        existing,
+    })
+}
+
+fn apply_json(
+    target: Target,
+    artifact: &Artifact,
+    record: &mut Record,
+    manifest: &mut Manifest,
+    out: &mut Outcome,
+) -> Result<()> {
+    let Artifact::Json {
+        settings, hooks, ..
+    } = artifact
+    else {
+        return Ok(());
+    };
+    let original = target
+        .existing
+        .clone()
+        .unwrap_or_else(|| "{}\n".to_string());
+    let mut next = record.clone();
+    match merge_json::add(&original, settings, hooks, &mut next) {
+        Ok((document, differs)) => {
+            for member in differs {
+                out.keep(target.path, format!("{member} already holds another value"));
+            }
+            if document != original {
+                next.created |= target.existing.is_none();
+                put(target.root, target.path, document.as_bytes(), manifest, out)?;
+                *record = next;
+            }
+        }
+        Err(reason) => out.skip(target.path, reason),
+    }
+    Ok(())
+}
+
+fn codex_server(document: &str) -> std::result::Result<bool, String> {
+    let parsed: toml_edit::DocumentMut = document
+        .parse()
+        .map_err(|cause: toml_edit::TomlError| cause.message().to_string())?;
+    match parsed.get("mcp_servers") {
+        None => Ok(false),
+        Some(servers) => servers
+            .as_table_like()
+            .map(|table| table.get("napl").is_some())
+            .ok_or_else(|| "mcp_servers is not a table".to_string()),
+    }
+}
+
+fn apply_toml(
+    target: Target,
+    block: &str,
+    record: &mut Record,
+    manifest: &mut Manifest,
+    out: &mut Outcome,
+) -> Result<()> {
+    let existing = target.existing.clone().unwrap_or_default();
+    match codex_server(&existing) {
+        Ok(true) => return Ok(()),
+        Ok(false) => {}
+        Err(reason) => {
+            out.skip(target.path, reason);
+            return Ok(());
+        }
+    }
+    let segment = format!("{}{block}", separator(&existing));
+    let after = format!("{existing}{segment}");
+    if codex_server(&after) != Ok(true) {
+        out.skip(
+            target.path,
+            "napl cannot add [mcp_servers.napl] to this file",
+        );
+        return Ok(());
+    }
+    record.created |= target.existing.is_none();
+    record.text.push(segment);
+    put(target.root, target.path, after.as_bytes(), manifest, out)
+}
+
+const EDITED_BLOCK: &str = "its napl block holds text napl has no record of writing, such as a hand edit, so it stays; to get the current text, delete the block, from <!-- napl:instructions:begin --> through <!-- napl:instructions:end -->, and run napl init --agent codex again";
+
+fn block_span(document: &str) -> Option<Range<usize>> {
+    let start = document.find(BLOCK_BEGIN)?;
+    let end = start + document[start..].find(BLOCK_END)? + BLOCK_END.len();
+    Some(start..end)
+}
+
+fn replace_block(
+    target: Target,
+    existing: &str,
+    record: &mut Record,
+    manifest: &mut Manifest,
+    out: &mut Outcome,
+) -> Result<()> {
+    let current = format!("{BLOCK_BEGIN}\n{INSTRUCTIONS}{BLOCK_END}");
+    let Some(span) = block_span(existing) else {
+        out.keep(target.path, EDITED_BLOCK);
+        return Ok(());
+    };
+    let held = existing[span.clone()].replace("\r\n", "\n");
+    if held == current {
+        return Ok(());
+    }
+    let Some(segment) = record
+        .text
+        .iter_mut()
+        .find(|segment| block_span(segment).is_some_and(|at| segment[at] == held))
+    else {
+        out.keep(target.path, EDITED_BLOCK);
+        return Ok(());
+    };
+    let newline = if existing[span.clone()].contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let after = format!(
+        "{}{}{}",
+        &existing[..span.start],
+        current.replace('\n', newline),
+        &existing[span.end..]
+    );
+    *segment = segment.replacen(&held, &current, 1);
+    put(target.root, target.path, after.as_bytes(), manifest, out)
+}
+
+fn apply_block(
+    target: Target,
+    record: &mut Record,
+    manifest: &mut Manifest,
+    out: &mut Outcome,
+) -> Result<()> {
+    let existing = target.existing.clone().unwrap_or_default();
+    if existing.contains(BLOCK_BEGIN) {
+        return replace_block(target, &existing, record, manifest, out);
+    }
+    let segment = format!(
+        "{}{BLOCK_BEGIN}\n{INSTRUCTIONS}{BLOCK_END}\n",
+        separator(&existing)
+    );
+    let after = format!("{existing}{segment}");
+    record.created |= target.existing.is_none();
+    record.text.push(segment);
+    put(target.root, target.path, after.as_bytes(), manifest, out)
+}
+
+fn apply_lines(
+    target: Target,
+    lines: &[&str],
+    record: &mut Record,
+    manifest: &mut Manifest,
+    out: &mut Outcome,
+) -> Result<()> {
+    let existing = target.existing.clone().unwrap_or_default();
+    let missing: Vec<&str> = lines
+        .iter()
+        .filter(|line| !existing.lines().any(|held| held.trim() == **line))
+        .copied()
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let newline = if existing.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let lead = if existing.is_empty() || existing.ends_with('\n') {
+        ""
+    } else {
+        newline
+    };
+    let segment = format!("{lead}{}{newline}", missing.join(newline));
+    let after = format!("{existing}{segment}");
+    record.created |= target.existing.is_none();
+    record.text.push(segment);
+    put(target.root, target.path, after.as_bytes(), manifest, out)
+}
+
+fn apply_owned(
+    target: Target,
+    content: &[u8],
+    record: &mut Record,
+    manifest: &mut Manifest,
+    out: &mut Outcome,
+) -> Result<()> {
+    match &target.existing {
+        None => {
+            record.created = true;
+            record.hash = Some(content_hash(&String::from_utf8_lossy(content)));
+            put(target.root, target.path, content, manifest, out)
+        }
+        Some(held) if held.as_bytes() == content => Ok(()),
+        Some(held) if record.hash.as_deref() == Some(content_hash(held).as_str()) => {
+            record.hash = Some(content_hash(&String::from_utf8_lossy(content)));
+            put(target.root, target.path, content, manifest, out)
+        }
+        Some(_) => {
+            out.keep(
+                target.path,
+                "it holds other text than napl writes, so it stays",
+            );
+            Ok(())
+        }
+    }
+}
+
+fn kind_of(artifact: &Artifact) -> (&'static str, Kind) {
+    match artifact {
+        Artifact::Json { path, .. } => (path, Kind::Json),
+        Artifact::Toml { path, .. } => (path, Kind::Toml),
+        Artifact::Block { path } => (path, Kind::Block),
+        Artifact::Owned { path, .. } => (path, Kind::Owned),
+    }
+}
+
+fn apply_artifact(
+    root: &Path,
+    artifact: &Artifact,
+    held: &mut Files,
+    manifest: &mut Manifest,
+    out: &mut Outcome,
+) {
+    let (path, kind) = kind_of(artifact);
+    let Some(target) = open(root, path, out) else {
+        return;
+    };
+    let mut record = held.get(path).cloned().unwrap_or_else(|| Record::of(kind));
+    let applied = match artifact {
+        Artifact::Json { .. } => apply_json(target, artifact, &mut record, manifest, out),
+        Artifact::Toml { block, .. } => apply_toml(target, block, &mut record, manifest, out),
+        Artifact::Block { .. } => apply_block(target, &mut record, manifest, out),
+        Artifact::Owned { content, .. } => {
+            apply_owned(target, content.as_bytes(), &mut record, manifest, out)
+        }
+    };
+    keep(path, record, applied, held, out);
+}
+
+fn keep(path: &str, record: Record, applied: Result<()>, held: &mut Files, out: &mut Outcome) {
+    match applied {
+        Err(cause) => out.skip(path, cause.detail),
+        Ok(()) if !record.holds_nothing() => {
+            held.insert(path.to_string(), record);
+        }
+        Ok(()) => {}
+    }
+}
+
+fn apply_shared(root: &Path, lines: Option<&[&str]>, manifest: &mut Manifest, out: &mut Outcome) {
+    let mut shared = std::mem::take(&mut manifest.shared);
+    if let Some(lines) = lines {
+        if let Some(target) = open(root, ATTRIBUTES_FILE, out) {
+            let mut record = shared
+                .get(ATTRIBUTES_FILE)
+                .cloned()
+                .unwrap_or_else(|| Record::of(Kind::Lines));
+            let applied = apply_lines(target, lines, &mut record, manifest, out);
+            keep(ATTRIBUTES_FILE, record, applied, &mut shared, out);
+        }
+    }
+    if !root.join(PIN_FILE).exists() {
+        if let Some(target) = open(root, PIN_FILE, out) {
+            let mut record = Record::of(Kind::Owned);
+            let applied = apply_owned(target, &default_pin(root), &mut record, manifest, out);
+            keep(PIN_FILE, record, applied, &mut shared, out);
+        }
+    }
+    manifest.shared = shared;
+}
+
+fn apply_state(root: &Path, existed: bool, manifest: &mut Manifest, out: &mut Outcome) {
+    if out.skipped.iter().any(|held| held["path"] == AGENTS_FILE) {
+        return;
+    }
+    let Some(target) = open(root, AGENTS_FILE, out) else {
+        return;
+    };
+    let existing = target.existing.unwrap_or_default();
+    let made = |files: &Files| files.get(AGENTS_FILE).is_some_and(|held| held.created);
+    let created = !existed || made(&manifest.shared) || manifest.harnesses.values().any(made);
+    let added = agents_block::appended(root, &existing).and_then(|added| {
+        let Some(added) = added else {
+            return Ok(None);
+        };
+        let after = format!("{existing}{added}");
+        put(root, AGENTS_FILE, after.as_bytes(), manifest, out)?;
+        Ok(Some(added))
+    });
+    match added {
+        Ok(Some(added)) => {
+            let record = Record {
+                created,
+                text: vec![added],
+                ..Record::of(Kind::Block)
+            };
+            manifest.shared.insert(AGENTS_FILE.to_string(), record);
+        }
+        Ok(None) => {}
+        Err(cause) => out.skip(AGENTS_FILE, cause.detail),
+    }
+}
+
+fn cut_state(root: &Path, record: &Record, out: &mut Outcome) -> Result<bool> {
+    let Some(target) = open(root, AGENTS_FILE, out) else {
+        return Ok(false);
+    };
+    let Some(current) = target.existing else {
+        return Ok(true);
+    };
+    let added = record.text.first().map_or("", String::as_str);
+    let left = agents_block::cut(&current, added)?;
+    if record.created && left.trim().is_empty() {
+        files::delete(&root.join(AGENTS_FILE))?;
+    } else if left != current {
+        files::write(&root.join(AGENTS_FILE), left.as_bytes())?;
+    } else {
+        return Ok(true);
+    }
+    out.note(AGENTS_FILE);
+    Ok(true)
+}
+
+fn remove_state(root: &Path, manifest: &mut Manifest, out: &mut Outcome) {
+    let read_on = manifest
+        .harnesses
+        .keys()
+        .any(|name| Harness::parse(name).is_some_and(Harness::reads_agents_md));
+    if read_on {
+        return;
+    }
+    let Some(record) = manifest.shared.remove(AGENTS_FILE) else {
+        return;
+    };
+    let cut = cut_state(root, &record, out).unwrap_or_else(|cause| {
+        out.skip(AGENTS_FILE, cause.detail);
+        false
+    });
+    if !cut {
+        manifest.shared.insert(AGENTS_FILE.to_string(), record);
+    }
+}
+
+fn runs(root: &Path, harness: Harness) -> Vec<bool> {
+    let mut files = vec![harness.hook_file()];
+    if harness == Harness::ClaudeCode {
+        files.push(".claude/settings.local.json");
+    }
+    let documents: Vec<Value> = files
+        .iter()
+        .filter_map(|file| std::fs::read(root.join(file)).ok())
+        .filter_map(|bytes| serde_json::from_slice(&bytes).ok())
+        .collect();
+    hooks(harness)
+        .iter()
+        .map(|hook| {
+            let command = command_line(harness, hook.event);
+            documents
+                .iter()
+                .filter_map(|document| document.get("hooks")?.get(hook.native))
+                .any(|entry| entry.to_string().contains(&command))
+        })
+        .collect()
+}
+
+/// One row of the capability table for each harness set up in the project: the
+/// install record names it, or its hook file runs one of napl's commands for it.
+pub fn set_up(root: &Path) -> Vec<Value> {
+    let manifest = load(root).unwrap_or_default();
+    HARNESSES
+        .into_iter()
+        .filter_map(|harness| {
+            let runs = runs(root, harness);
+            let known = manifest.harnesses.contains_key(harness.name()) || runs.contains(&true);
+            let can = CAPABILITIES
+                .iter()
+                .find(|can| can.name == harness.name())
+                .filter(|_| known)?;
+            Some(json!({
+                "name": can.name,
+                "installed": runs.iter().all(|held| *held),
+                "captures": can.captures,
+                "digest": can.digest,
+                "promptNote": can.prompt_note,
+                "subagentDigest": can.subagent_digest,
+                "stopReminder": can.stop_reminder,
+                "preToolGate": can.pre_tool_gate,
+                "approval": can.approval,
+            }))
+        })
+        .collect()
+}
+
+pub fn install(
+    root: &Path,
+    harnesses: &[Harness],
+    attributes: Option<&[&str]>,
+    workspace_created: bool,
+) -> Result<Outcome> {
+    let mut manifest = load(root)?;
+    let before = manifest.clone();
+    let mut out = Outcome::default();
+    manifest.workspace_created |= workspace_created;
+    let had_agents = root.join(AGENTS_FILE).exists();
+    for harness in harnesses {
+        let mut held = manifest
+            .harnesses
+            .get(harness.name())
+            .cloned()
+            .unwrap_or_default();
+        for artifact in artifacts(*harness) {
+            apply_artifact(root, &artifact, &mut held, &mut manifest, &mut out);
+        }
+        manifest.harnesses.insert(harness.name().to_string(), held);
+    }
+    apply_shared(root, attributes, &mut manifest, &mut out);
+    if harnesses.iter().any(|harness| harness.reads_agents_md()) {
+        apply_state(root, had_agents, &mut manifest, &mut out);
+    }
+    if manifest != before {
+        save(root, &manifest)?;
+        out.note(MANIFEST_FILE);
+    }
+    Ok(out)
+}
+
+fn strip_block(document: &str) -> Option<String> {
+    let Range { start, end } = block_span(document)?;
+    let after = document[end..]
+        .strip_prefix('\n')
+        .unwrap_or(&document[end..]);
+    Some(format!("{}{after}", &document[..start]))
+}
+
+fn strip_table(document: &str) -> String {
+    let header = CODEX_MCP_BLOCK.lines().next().unwrap_or_default();
+    let mut inside = false;
+    document
+        .split_inclusive('\n')
+        .filter(|line| {
+            let trimmed = line.trim();
+            if trimmed == header {
+                inside = true;
+            } else if trimmed.starts_with('[') {
+                inside = false;
+            }
+            !inside
+        })
+        .collect()
+}
+
+fn strip_segments(document: &str, record: &Record) -> String {
+    let mut out = document.to_string();
+    for segment in record.text.iter().rev() {
+        if let Some(at) = out.rfind(segment.as_str()) {
+            out.replace_range(at..at + segment.len(), "");
+            continue;
+        }
+        match record.kind {
+            Kind::Block => out = strip_block(&out).unwrap_or(out),
+            Kind::Toml => out = strip_table(&out),
+            _ => {
+                let added: Vec<&str> = segment.lines().filter(|line| !line.is_empty()).collect();
+                out = out
+                    .split_inclusive('\n')
+                    .filter(|line| !added.contains(&line.trim()))
+                    .collect();
+            }
+        }
+    }
+    out
+}
+
+fn residue(
+    current: &str,
+    record: &Record,
+    path: &str,
+    out: &mut Outcome,
+) -> Option<Option<String>> {
+    match record.kind {
+        Kind::Owned => {
+            if record.hash.as_deref() == Some(content_hash(current).as_str()) {
+                Some(None)
+            } else {
+                out.keep(path, "changed since napl wrote it, so it stays");
+                Some(Some(current.to_string()))
+            }
+        }
+        Kind::Json => match merge_json::take_back(current, record) {
+            Ok((document, changed)) => {
+                for member in changed {
+                    out.keep(
+                        path,
+                        format!("{member} changed since napl wrote it, so it stays"),
+                    );
+                }
+                if record.created && merge_json::is_bare(&document) {
+                    Some(None)
+                } else {
+                    Some(Some(document))
+                }
+            }
+            Err(reason) => {
+                out.skip(path, reason);
+                None
+            }
+        },
+        Kind::Toml | Kind::Block | Kind::Lines => {
+            let left = strip_segments(current, record);
+            if record.created && left.trim().is_empty() {
+                Some(None)
+            } else {
+                Some(Some(left))
+            }
+        }
+    }
+}
+
+fn undo_one(root: &Path, path: &str, record: &Record, out: &mut Outcome) -> Result<bool> {
+    if !files::contained(root, path) {
+        out.skip(path, OUTSIDE);
+        return Ok(false);
+    }
+    let full = root.join(path);
+    let Some(bytes) = files::read(&full)? else {
+        return Ok(true);
+    };
+    let Some(current) = text_of(&bytes) else {
+        out.skip(path, "not UTF-8 text");
+        return Ok(false);
+    };
+    match residue(&current, record, path, out) {
+        None => return Ok(false),
+        Some(None) => files::delete(&full)?,
+        Some(Some(next)) if next != current => files::write(&full, next.as_bytes())?,
+        Some(Some(_)) => return Ok(true),
+    }
+    out.note(path);
+    Ok(true)
+}
+
+fn undo(root: &Path, held: Files, out: &mut Outcome) -> Files {
+    let mut left = Files::new();
+    for (path, record) in held {
+        let undone = undo_one(root, &path, &record, out).unwrap_or_else(|cause| {
+            out.skip(&path, cause.detail);
+            false
+        });
+        if !undone {
+            left.insert(path, record);
+        }
+    }
+    left
+}
+
+fn holds_no_file(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries
+        .flatten()
+        .all(|entry| entry.path().is_dir() && holds_no_file(&entry.path()))
+}
+
+fn prune(root: &Path, manifest: &mut Manifest) {
+    let mut dirs: Vec<String> = manifest.dirs.iter().cloned().collect();
+    dirs.sort_by_key(|dir| std::cmp::Reverse(dir.len()));
+    for dir in dirs {
+        if files::contained(root, &dir) && std::fs::remove_dir(root.join(&dir)).is_ok() {
+            manifest.dirs.remove(&dir);
+        }
+    }
+}
+
+pub fn remove(root: &Path, harnesses: &[Harness]) -> Result<Outcome> {
+    let mut manifest = load(root)?;
+    let before = manifest.clone();
+    let mut out = Outcome::default();
+    for harness in harnesses {
+        let Some(held) = manifest.harnesses.remove(harness.name()) else {
+            out.keep(harness.name(), "napl did not install this harness here");
+            continue;
+        };
+        let left = undo(root, held, &mut out);
+        if !left.is_empty() {
+            manifest.harnesses.insert(harness.name().to_string(), left);
+        }
+    }
+    if manifest != before {
+        remove_state(root, &mut manifest, &mut out);
+    }
+    if manifest.harnesses.is_empty() && manifest != before {
+        let shared = std::mem::take(&mut manifest.shared);
+        manifest.shared = undo(root, shared, &mut out);
+    }
+    if manifest == before {
+        return Ok(out);
+    }
+    prune(root, &mut manifest);
+    if manifest.harnesses.is_empty() {
+        manifest.dirs.clear();
+    }
+    save(root, &manifest)?;
+    out.note(MANIFEST_FILE);
+    let records = root.join(".napl");
+    if manifest.is_empty() && manifest.workspace_created && holds_no_file(&records) {
+        std::fs::remove_dir_all(&records).map_err(|cause| crate::disk::io(&records, &cause))?;
+    }
+    Ok(out)
+}
+napl-store tree v1 1114
+{"entries":[{"hash":"72d165f13e5783443aa7981348ffb8b56ed01ba08eeae8add6168e79e8291879","kind":"file","mode":33188,"name":"apply.rs"},{"hash":"94081f188e554a4d36f99c5f9677584a1c311abe8e8ca793d13aa2dd997f9ac5","kind":"file","mode":33188,"name":"env.rs"},{"hash":"7b2018296a3fd7859d0c1d62f683bba81d3a9403ce9991e38f43707048e0463a","kind":"file","mode":33188,"name":"files.rs"},{"hash":"a9ed2cb528b25a89411706219f9abe139c0b1a7bf737f0ad5da0d8e3f4d3c4d1","kind":"file","mode":33188,"name":"git_hooks.rs"},{"hash":"15e27de4a8aba35a75e8e49690de5ddb2c9f2ed7e7580d363c86a00a4c3e8bc9","kind":"file","mode":33188,"name":"harness.rs"},{"hash":"3a99485a9284d3b03a346da7aea357a8d904a91977e1c8a745b965510b4a3a1e","kind":"file","mode":33188,"name":"json_doc.rs"},{"hash":"46c3e8d6d2f6f04fb26de2eefd9a17caee8308be92a9cb1cdb9fff7a727aa313","kind":"file","mode":33188,"name":"merge_json.rs"},{"hash":"0240012af0b5b023ab56f4808884649ca9c8e7a2ec8052b717f9d611b6429c68","kind":"file","mode":33188,"name":"mod.rs"},{"hash":"f1f197763ab1da95c0e49d644e5b9744da91619f73bed9a2386401fb81d35ae7","kind":"file","mode":33188,"name":"record.rs"}]}
+napl-store event v1 158
+{"content":"71ade6c04f3a74a89f3f336b2b1ec00ddb0fe0ecb72b6a1e8f4b691f93fe7115","parents":["cf6745885a14a8c54129dcbfabf6517afca0f77499a5ccca53901aa7a9a11d65"]}
+napl-store snapshot v1 3865
+{"contractVersion":5,"event":"9508cd9919a27b647a5d249cf73280dc48d0110f0ff1e06b18f9b8b5856dd4cf","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["9bf08bf15c74fe2fcecb79c94658bcf6d8177df63412718839c63e2a7eabbd1f"],"states":[{"module":"agent","state":"d11d731bc696fbaca36fe181901358196e1771bc4b5161192dedabfe906d6c02","target":"rust"},{"module":"ci","state":"f864d7a88a21869014654ea95b997751d356524a709bada9873c8d27c0553a42","target":"rust"},{"module":"commands","state":"a80db9748bb327cde088968f3718a0510195dd9db8027886d699b7523994cbfa","target":"rust"},{"module":"digest","state":"1e5d80e7349f7e8aa5ba28158b2253d49d491d80125f895d15f2d9194cb62142","target":"rust"},{"module":"doctor","state":"66ede5e3ace9c128dbe0301b0deab9db8dcea2e8d518b5493d1031687f1d3be5","target":"rust"},{"module":"drift","state":"2c274fa213b0eb473af9314d4ece3de1922dcd6e5cc816ca09fe6f5b3f5e33ff","target":"rust"},{"module":"hook","state":"191bfcdb33ec7ef163832586cdf0e730dddfbbe14c0011656601f4abc4f76ea2","target":"rust"},{"module":"installers","state":"bd35fba85a3b811687c63a76ac7d1d9aefdda7008b09ed1f6411b2bab1079413","target":"rust"},{"module":"interop","state":"efd102e78540564730677bc2fc38b9895ebc72a70799aa76920d0552a252499e","target":"rust"},{"module":"kinds","state":"7d3c730d3ec47259ec9b64e3786f09441c9bf6b6046a8f7c990de3cf0ac5ab35","target":"rust"},{"module":"mcp","state":"58a905a86e6ab338f628c54108f525654dfc75fa6344346b097f62824f4a8d69","target":"rust"},{"module":"merge","state":"621ebe46fe91e094969146cecb868bd9ddf1e7a64c89e1d3a90cb18e6907ba97","target":"rust"},{"module":"migrate","state":"e08e93c6ba10fc24e84f13a0c77e0e6e5b6313965be586ae03a79c95abc9e107","target":"rust"},{"module":"napl","state":"6fc17b002fa05dd7858528a7c9c950e8b6dc3570c302535e9dd75946ebb6648b","target":"rust"},{"module":"napl_redact","state":"65286dae97e43751c0883796fc7b24396c6900eab7c25e81c39ea1b669b93bd3","target":"rust"},{"module":"napl_store","state":"d784b4e89066859d6506ebc83ca08c35b014931d17eea905561327ea32fbc678","target":"rust"},{"module":"napl_sync","state":"4e6d955b68667b7016fc297e2c0adf565c09452e93711c935365a3648e9390dc","target":"rust"},{"module":"napl_sync_api","state":"8c843408f516f06a486aabaf84d6e1cbd0f8dbb433b23cc9e5715136111930c3","target":"rust"},{"module":"proposals","state":"6eda6ef797368ed8a01b5ef5c1678f750d0db97154f56edcd4b7b3308a9d44d9","target":"rust"},{"module":"query","state":"a44cc290d0161feca6112975abe67ae3dd03d9bbd212b7ad196b07db3d281540","target":"rust"},{"module":"reanchor","state":"889e646a892f3c68b40025068b7975b414ec153e7a19e848744dae3a75c936a0","target":"rust"},{"module":"reconcile","state":"49851addb524044076df3ea1e2c7a22c9fe7fd20cb9a47681577750a9f225050","target":"rust"},{"module":"review","state":"33dfb15eb4fe7411a58e39652cb493782563f91c99aa7a6a71872e8aab5ea99a","target":"rust"},{"module":"scrub","state":"69cd601e84ce80dbac91d1f82594800b2675c04dee71d726c7392d1269e572f0","target":"rust"},{"module":"serve","state":"e6a9ae4026cfd771b2b7918bf8e336cc8844a796f15f53015be77101257aaaf3","target":"rust"},{"module":"stats","state":"6074fad82ef0d770dc1fdc04a0b3fde0403050d889dc08a1dd88d16feb296308","target":"rust"},{"module":"store_kinds","state":"4db8155098c60def7ddafaee711ec1b0f6c988c80bf178686a4c65e01ba2984d","target":"rust"},{"module":"store_linemap","state":"9bac8792b0eb6b98660cbf0c97c52ce4183b3c638d2b7319d584ab8337044984","target":"rust"},{"module":"store_merge","state":"b37dc5dd0c5d8a3b854887b5c74b1ab9c1d7413f95dfa3ba57fbdf088e1f55c4","target":"rust"},{"module":"store_pack","state":"4c4edf03a71ffec91d4bdf79c790c401715f9da1d9aa607c63aa16eadf51385f","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"ced87f09389c8a8a54c575c29a1387b17b496f5f8c4931c838ade138d3cec0b8","target":"rust"}]}
+napl-store tree v1 130
+{"entries":[{"hash":"ee81ef256241f34a0fbff7b0d93f3e654cf62d52448be02a22f4588e9447b8aa","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store surface v1 24695
+{"contractVersion":4,"items":[{"kind":"mod","path":"installers::apply","signature":"pub mod apply"},{"kind":"const","path":"installers::apply::ATTRIBUTES_FILE","signature":"pub const ATTRIBUTES_FILE : & str = \" .gitattributes \" ;"},{"kind":"struct","path":"installers::apply::Outcome","signature":"pub struct Outcome"},{"kind":"field","path":"installers::apply::Outcome.changed","signature":"pub changed : Vec < String >"},{"kind":"field","path":"installers::apply::Outcome.kept","signature":"pub kept : Vec < Value >"},{"kind":"field","path":"installers::apply::Outcome.skipped","signature":"pub skipped : Vec < Value >"},{"kind":"fn","path":"installers::apply::install","signature":"pub fn install ( root : & Path , harnesses : & [ Harness ] , attributes : Option < & [ & str ] > , workspace_created : bool ) -> Result < Outcome >"},{"kind":"fn","path":"installers::apply::remove","signature":"pub fn remove ( root : & Path , harnesses : & [ Harness ] ) -> Result < Outcome >"},{"kind":"fn","path":"installers::apply::set_up","signature":"pub fn set_up ( root : & Path ) -> Vec < Value >"},{"kind":"mod","path":"installers::env","signature":"pub mod env"},{"kind":"struct","path":"installers::env::Environment","signature":"pub struct Environment"},{"kind":"field","path":"installers::env::Environment.home","signature":"pub home : Option < OsString >"},{"kind":"field","path":"installers::env::Environment.path","signature":"pub path : Option < OsString >"},{"kind":"field","path":"installers::env::Environment.xdg_config","signature":"pub xdg_config : Option < OsString >"},{"kind":"field","path":"installers::env::Environment.xdg_data","signature":"pub xdg_data : Option < OsString >"},{"kind":"method","path":"installers::env::Environment::git_config_dir","signature":"pub fn git_config_dir ( & self ) -> Option < PathBuf >"},{"kind":"method","path":"installers::env::Environment::home_dir","signature":"pub fn home_dir ( & self ) -> Option < PathBuf >"},{"kind":"fn","path":"installers::env::read","signature":"pub fn read ( ) -> Environment"},{"kind":"mod","path":"installers::git_hooks","signature":"pub mod git_hooks"},{"kind":"const","path":"installers::git_hooks::HOOK_NAMES","signature":"pub const HOOK_NAMES : [ & str ; 2 ] = [ \" pre-commit \" , \" post-commit \" ] ;"},{"kind":"struct","path":"installers::git_hooks::Hooks","signature":"pub struct Hooks"},{"kind":"field","path":"installers::git_hooks::Hooks.configured","signature":"pub configured : Option < String >"},{"kind":"field","path":"installers::git_hooks::Hooks.dir","signature":"pub dir : PathBuf"},{"kind":"field","path":"installers::git_hooks::Hooks.inside","signature":"pub inside : bool"},{"kind":"enum","path":"installers::git_hooks::Manager","signature":"pub enum Manager { HooksPath ( String ) , Husky , Lefthook ( & ' static str ) , PreCommit ( & ' static str ) }"},{"kind":"method","path":"installers::git_hooks::Manager::name","signature":"pub fn name ( & self ) -> String"},{"kind":"method","path":"installers::git_hooks::Manager::names_napl","signature":"pub fn names_napl ( & self , places : & [ & Path ] ) -> bool"},{"kind":"struct","path":"installers::git_hooks::Repository","signature":"pub struct Repository"},{"kind":"field","path":"installers::git_hooks::Repository.common","signature":"pub common : PathBuf"},{"kind":"field","path":"installers::git_hooks::Repository.root","signature":"pub root : PathBuf"},{"kind":"field","path":"installers::git_hooks::Repository.workspace","signature":"pub workspace : String"},{"kind":"enum","path":"installers::git_hooks::State","signature":"pub enum State { Runs , NotExecutable , Absent }"},{"kind":"fn","path":"installers::git_hooks::command","signature":"pub fn command ( hook : & str , workspace : & str ) -> String"},{"kind":"fn","path":"installers::git_hooks::config_files","signature":"pub fn config_files ( repository : Option < & Repository > , environment : & Environment ) -> Vec < PathBuf >"},{"kind":"fn","path":"installers::git_hooks::holds_own","signature":"pub fn holds_own ( repository : & Repository , dir : & Path ) -> bool"},{"kind":"fn","path":"installers::git_hooks::hooks_of","signature":"pub fn hooks_of ( repository : & Repository , environment : & Environment ) -> Hooks"},{"kind":"fn","path":"installers::git_hooks::install","signature":"pub fn install ( workspace : & Path , environment : & Environment ) -> Result < Value >"},{"kind":"fn","path":"installers::git_hooks::is_executable","signature":"pub fn is_executable ( path : & Path ) -> bool"},{"kind":"fn","path":"installers::git_hooks::manager","signature":"pub fn manager ( repository : & Repository , workspace : & Path ) -> Option < Manager >"},{"kind":"fn","path":"installers::git_hooks::remove","signature":"pub fn remove ( workspace : & Path , environment : & Environment ) -> Result < Value >"},{"kind":"fn","path":"installers::git_hooks::repository_of","signature":"pub fn repository_of ( workspace : & Path ) -> Option < Repository >"},{"kind":"fn","path":"installers::git_hooks::script","signature":"pub fn script ( hook : & str , workspace : & str ) -> String"},{"kind":"fn","path":"installers::git_hooks::setting","signature":"pub fn setting ( held : & [ ( String , String , String ) ] , section : & str , key : & str ) -> Option < String >"},{"kind":"fn","path":"installers::git_hooks::settings","signature":"pub fn settings ( repository : Option < & Repository > , environment : & Environment ) -> Vec < ( String , String , String ) >"},{"kind":"fn","path":"installers::git_hooks::snippet","signature":"pub fn snippet ( manager : & Manager , workspace : & str ) -> String"},{"kind":"fn","path":"installers::git_hooks::state","signature":"pub fn state ( repository : & Repository , workspace : & Path , hooks : & Hooks , hook : & str ) -> State"},{"kind":"mod","path":"installers::harness","signature":"pub mod harness"},{"kind":"enum","path":"installers::harness::Artifact","signature":"pub enum Artifact { Json { path : & ' static str , settings : Vec < Setting > , hooks : Vec < HookEntry > } , Toml { path : & ' static str , block : & ' static str } , Block { path : & ' static str } , Owned { path : & ' static str , content : String } }"},{"kind":"const","path":"installers::harness::BLOCK_BEGIN","signature":"pub const BLOCK_BEGIN : & str = \" <!-- napl:instructions:begin --> \" ;"},{"kind":"const","path":"installers::harness::BLOCK_END","signature":"pub const BLOCK_END : & str = \" <!-- napl:instructions:end --> \" ;"},{"kind":"const","path":"installers::harness::CAPABILITIES","signature":"pub const CAPABILITIES : [ Capabilities ; 5 ] = [ Capabilities { name : \" claude-code \" , .. HOOKED } , Capabilities { name : \" codex \" , .. HOOKED } , Capabilities { name : \" cursor \" , prompt_note : false , subagent_digest : false , .. HOOKED } , Capabilities { name : \" copilot \" , prompt_note : false , .. HOOKED } , Capabilities { name : \" generic \" , digest : false , prompt_note : false , subagent_digest : false , stop_reminder : false , pre_tool_gate : false , .. HOOKED } ] ;"},{"kind":"const","path":"installers::harness::CODEX_MCP_BLOCK","signature":"pub const CODEX_MCP_BLOCK : & str = \" [mcp_servers.napl] \\n command = \\\" napl \\\" \\n args = [ \\\" mcp \\\" ] \\n \" ;"},{"kind":"struct","path":"installers::harness::Capabilities","signature":"pub struct Capabilities"},{"kind":"field","path":"installers::harness::Capabilities.approval","signature":"pub approval : bool"},{"kind":"field","path":"installers::harness::Capabilities.captures","signature":"pub captures : bool"},{"kind":"field","path":"installers::harness::Capabilities.digest","signature":"pub digest : bool"},{"kind":"field","path":"installers::harness::Capabilities.name","signature":"pub name : & ' static str"},{"kind":"field","path":"installers::harness::Capabilities.pre_tool_gate","signature":"pub pre_tool_gate : bool"},{"kind":"field","path":"installers::harness::Capabilities.prompt_note","signature":"pub prompt_note : bool"},{"kind":"field","path":"installers::harness::Capabilities.stop_reminder","signature":"pub stop_reminder : bool"},{"kind":"field","path":"installers::harness::Capabilities.subagent_digest","signature":"pub subagent_digest : bool"},{"kind":"const","path":"installers::harness::EVENTS","signature":"pub const EVENTS : [ & str ; 8 ] = [ \" session-start \" , \" prompt \" , \" pre-tool \" , \" post-tool \" , \" subagent-start \" , \" subagent-stop \" , \" stop \" , \" session-end \" ] ;"},{"kind":"const","path":"installers::harness::HARNESSES","signature":"pub const HARNESSES : [ Harness ; 4 ] = [ Harness :: ClaudeCode , Harness :: Codex , Harness :: Cursor , Harness :: Copilot ] ;"},{"kind":"enum","path":"installers::harness::Harness","signature":"pub enum Harness { ClaudeCode , Codex , Cursor , Copilot }"},{"kind":"method","path":"installers::harness::Harness::hook_file","signature":"pub fn hook_file ( self ) -> & ' static str"},{"kind":"method","path":"installers::harness::Harness::instruction_file","signature":"pub fn instruction_file ( self ) -> & ' static str"},{"kind":"method","path":"installers::harness::Harness::mcp_file","signature":"pub fn mcp_file ( self ) -> & ' static str"},{"kind":"method","path":"installers::harness::Harness::name","signature":"pub fn name ( self ) -> & ' static str"},{"kind":"method","path":"installers::harness::Harness::next_step","signature":"pub fn next_step ( self ) -> & ' static str"},{"kind":"method","path":"installers::harness::Harness::parse","signature":"pub fn parse ( name : & str ) -> Option < Harness >"},{"kind":"method","path":"installers::harness::Harness::reads_agents_md","signature":"pub fn reads_agents_md ( self ) -> bool"},{"kind":"struct","path":"installers::harness::Hook","signature":"pub struct Hook"},{"kind":"field","path":"installers::harness::Hook.event","signature":"pub event : & ' static str"},{"kind":"field","path":"installers::harness::Hook.matcher","signature":"pub matcher : Option < & ' static str >"},{"kind":"field","path":"installers::harness::Hook.native","signature":"pub native : & ' static str"},{"kind":"field","path":"installers::harness::Hook.timeout","signature":"pub timeout : u64"},{"kind":"struct","path":"installers::harness::HookEntry","signature":"pub struct HookEntry"},{"kind":"field","path":"installers::harness::HookEntry.command","signature":"pub command : String"},{"kind":"field","path":"installers::harness::HookEntry.native","signature":"pub native : & ' static str"},{"kind":"field","path":"installers::harness::HookEntry.node","signature":"pub node : Node"},{"kind":"field","path":"installers::harness::HookEntry.renews","signature":"pub renews : Vec < ( & ' static str , & ' static str ) >"},{"kind":"field","path":"installers::harness::HookEntry.upgrades","signature":"pub upgrades : Vec < ( String , String ) >"},{"kind":"const","path":"installers::harness::INSTRUCTIONS","signature":"pub const INSTRUCTIONS : & str = \" \\ ## napl keeps this project's requirements\n\nThe requirements of this workspace live in `.napl` prompt files. The `napl` MCP server reads and amends them. These rules apply to every request, questions, commits and one word follow-ups included.\n\nBefore you change behaviour, call `napl_state` once and read the sentences of the modules you touch. Ask for `depth` `full` to get the sentence ids, and narrow it with `scope`.\n\nBefore you end a turn, call `napl_propose` once, whatever the turn did, with `promptEventIds` and one `disposition`. Send the ids napl gave you for the turn. If it gave none, `napl_state` lists the open ones under `undispositioned`; send `[]` only where it lists none.\n\n- `amended` when the request sets or reverses lasting behaviour, however casually it is put. Send the `module`, the `ops` that state the change, a one line `rationale` and, for code you changed, `attribution` claims.\n- `no-spec-change` for a question, a commit, a refactor, or a fix that restores stated behaviour.\n- `transient`, `deferred` or `abandoned`, each with a `reason`, for anything else.\n\nWhen a request reverses or replaces a requirement, change or remove the old sentence (`modify-sentence`, `remove-sentence`); never only add a new one. If that makes a waiting proposal obsolete, name its id in `supersedes`, or run `napl proposal withdraw <id>`. `resolves` names the conflicting draft a new one replaces. If you edited a `.napl` file by hand, send `amended` with `module`, `fromWorkingTree` set to `true` and no `ops`.\n\nA claim says which lines implement which sentence. Say you add the sentence \\\" A discount never takes the amount below zero. \\\" to `pricing.napl`, where it becomes line 15, and change line 6 of `pricing/cart.py`. Send ` \\\" attribution \\\" : [{ \\\" sentence \\\" : { \\\" promptLines \\\" : [15, 15]}, \\\" path \\\" : \\\" pricing/cart.py \\\" , \\\" lines \\\" : [6, 6]}]`. Name a sentence that already exists by its id.\n\nRead the answer:\n\n- `unclaimed` lists changed lines your amendment claims nothing for. Send the call again with claims for the lines your sentences implement; it replaces the draft. Leave out a line that implements no sentence.\n- `unexplained` lists changed lines that another disposition left without an explanation. Do what `hint` says. If the product now behaves differently, send `amended`. If the sentences still hold, send `no-spec-change` again with `module` and the `attribution` the answer gave, keeping only the claims that are true. For a line no sentence claims, name the sentence it serves, or amend.\n- A refusal names a code, a place and a hint. Repair the call and send it again.\n\nBefore you commit code whose proposal is still waiting, run `napl proposal share <id>`, then `git add .napl/store`, and commit both together. This puts the proposed sentences, the redacted reason, the claims and a short fingerprint of each claimed line into git history for good, never the code and never other lines. CI may stop recognising a claim when the claimed lines change or repeat, and CI's napl must be as new as the developers'.\n\nNever approve a proposal and never edit `.napl/` by hand. A person approves with `napl review`; say that the proposal is waiting.\n\nThe other tools: `napl_context` reads requirement text by reference, `napl_check` reports drift, `napl_drift_bundle` and `napl_drift_verdict` judge whether code still matches its sentences, and `napl_note_decision` records a question you asked and its answer. \" ;"},{"kind":"struct","path":"installers::harness::Setting","signature":"pub struct Setting"},{"kind":"field","path":"installers::harness::Setting.key","signature":"pub key : & ' static str"},{"kind":"field","path":"installers::harness::Setting.parent","signature":"pub parent : Vec < & ' static str >"},{"kind":"field","path":"installers::harness::Setting.value","signature":"pub value : Node"},{"kind":"fn","path":"installers::harness::artifacts","signature":"pub fn artifacts ( harness : Harness ) -> Vec < Artifact >"},{"kind":"fn","path":"installers::harness::command_line","signature":"pub fn command_line ( harness : Harness , event : & str ) -> String"},{"kind":"fn","path":"installers::harness::entry","signature":"pub fn entry ( harness : Harness , hook : & Hook ) -> Node"},{"kind":"fn","path":"installers::harness::fail_open","signature":"pub fn fail_open ( harness : Harness , command : & str ) -> String"},{"kind":"fn","path":"installers::harness::hooks","signature":"pub fn hooks ( harness : Harness ) -> [ Hook ; 8 ]"},{"kind":"fn","path":"installers::harness::instructions","signature":"pub fn instructions ( harness : Harness ) -> String"},{"kind":"fn","path":"installers::harness::upgrades","signature":"pub fn upgrades ( harness : Harness , hook : & Hook ) -> Vec < ( String , String ) >"},{"kind":"mod","path":"installers::json_doc","signature":"pub mod json_doc"},{"kind":"enum","path":"installers::json_doc::Body","signature":"pub enum Body { Object ( Vec < Member > ) , Array ( Vec < Tree > ) , Scalar }"},{"kind":"struct","path":"installers::json_doc::Member","signature":"pub struct Member"},{"kind":"field","path":"installers::json_doc::Member.key","signature":"pub key : String"},{"kind":"field","path":"installers::json_doc::Member.key_start","signature":"pub key_start : usize"},{"kind":"field","path":"installers::json_doc::Member.value","signature":"pub value : Tree"},{"kind":"enum","path":"installers::json_doc::Node","signature":"pub enum Node { Str ( String ) , Num ( u64 ) , Arr ( Vec < Node > ) , Obj ( Vec < ( String , Node ) > ) }"},{"kind":"method","path":"installers::json_doc::Node::to_value","signature":"pub fn to_value ( & self ) -> Value"},{"kind":"struct","path":"installers::json_doc::Tree","signature":"pub struct Tree"},{"kind":"field","path":"installers::json_doc::Tree.body","signature":"pub body : Body"},{"kind":"field","path":"installers::json_doc::Tree.end","signature":"pub end : usize"},{"kind":"field","path":"installers::json_doc::Tree.start","signature":"pub start : usize"},{"kind":"fn","path":"installers::json_doc::append_element","signature":"pub fn append_element ( document : & str , path : & [ String ] , node : & Node ) -> Result < String , String >"},{"kind":"fn","path":"installers::json_doc::append_member","signature":"pub fn append_member ( document : & str , path : & [ String ] , key : & str , node : & Node ) -> Result < String , String >"},{"kind":"fn","path":"installers::json_doc::inner","signature":"pub fn inner ( document : & str , tree : & Tree ) -> String"},{"kind":"fn","path":"installers::json_doc::is_empty","signature":"pub fn is_empty ( tree : & Tree ) -> bool"},{"kind":"fn","path":"installers::json_doc::lookup","signature":"pub fn lookup < ' a > ( tree : & ' a Tree , path : & [ String ] ) -> Option < & ' a Tree >"},{"kind":"fn","path":"installers::json_doc::member","signature":"pub fn member < ' a > ( tree : & ' a Tree , key : & str ) -> Option < & ' a Tree >"},{"kind":"fn","path":"installers::json_doc::member_index","signature":"pub fn member_index ( document : & str , path : & [ String ] , key : & str ) -> Option < usize >"},{"kind":"fn","path":"installers::json_doc::object","signature":"pub fn object ( members : Vec < ( & str , Node ) > ) -> Node"},{"kind":"fn","path":"installers::json_doc::parse","signature":"pub fn parse ( document : & str ) -> Result < Tree , String >"},{"kind":"fn","path":"installers::json_doc::remove_entry","signature":"pub fn remove_entry ( document : & str , path : & [ String ] , index : usize , emptied : & str ) -> Result < String , String >"},{"kind":"fn","path":"installers::json_doc::replace_inner","signature":"pub fn replace_inner ( document : & str , path : & [ String ] , replacement : & str ) -> Result < String , String >"},{"kind":"fn","path":"installers::json_doc::replace_string","signature":"pub fn replace_string ( document : & str , tree : & Tree , value : & str ) -> String"},{"kind":"fn","path":"installers::json_doc::text","signature":"pub fn text ( value : & str ) -> Node"},{"kind":"fn","path":"installers::json_doc::value_of","signature":"pub fn value_of ( document : & str , tree : & Tree ) -> Value"},{"kind":"mod","path":"installers::merge_json","signature":"pub mod merge_json"},{"kind":"fn","path":"installers::merge_json::add","signature":"pub fn add ( original : & str , settings : & [ Setting ] , hooks : & [ HookEntry ] , record : & mut Record ) -> Edit < ( String , Vec < String > ) >"},{"kind":"fn","path":"installers::merge_json::carries","signature":"pub fn carries ( value : & Value , command : & str ) -> bool"},{"kind":"fn","path":"installers::merge_json::is_bare","signature":"pub fn is_bare ( document : & str ) -> bool"},{"kind":"fn","path":"installers::merge_json::mentions","signature":"pub fn mentions ( value : & Value , command : & str ) -> bool"},{"kind":"fn","path":"installers::merge_json::runs","signature":"pub fn runs ( text : & str , command : & str ) -> bool"},{"kind":"fn","path":"installers::merge_json::take_back","signature":"pub fn take_back ( original : & str , record : & Record ) -> Edit < ( String , Vec < String > ) >"},{"kind":"mod","path":"installers::record","signature":"pub mod record"},{"kind":"type","path":"installers::record::Added","signature":"pub type Added = ( Vec < String > , String , Value ) ;"},{"kind":"type","path":"installers::record::Files","signature":"pub type Files = BTreeMap < String , Record > ;"},{"kind":"type","path":"installers::record::Keyed","signature":"pub type Keyed = ( Vec < String > , String ) ;"},{"kind":"enum","path":"installers::record::Kind","signature":"pub enum Kind { # [ default ] Json , Toml , Block , Lines , Owned }"},{"kind":"const","path":"installers::record::MANIFEST_FILE","signature":"pub const MANIFEST_FILE : & str = \" .napl/install.json \" ;"},{"kind":"struct","path":"installers::record::Manifest","signature":"pub struct Manifest"},{"kind":"field","path":"installers::record::Manifest.dirs","signature":"pub dirs : BTreeSet < String >"},{"kind":"field","path":"installers::record::Manifest.harnesses","signature":"pub harnesses : BTreeMap < String , Files >"},{"kind":"field","path":"installers::record::Manifest.shared","signature":"pub shared : Files"},{"kind":"field","path":"installers::record::Manifest.workspace_created","signature":"pub workspace_created : bool"},{"kind":"method","path":"installers::record::Manifest::is_empty","signature":"pub fn is_empty ( & self ) -> bool"},{"kind":"struct","path":"installers::record::Record","signature":"pub struct Record"},{"kind":"field","path":"installers::record::Record.containers","signature":"pub containers : Vec < Vec < String > >"},{"kind":"field","path":"installers::record::Record.created","signature":"pub created : bool"},{"kind":"field","path":"installers::record::Record.emptied","signature":"pub emptied : Vec < Keyed >"},{"kind":"field","path":"installers::record::Record.hash","signature":"pub hash : Option < String >"},{"kind":"field","path":"installers::record::Record.hooks","signature":"pub hooks : Vec < Keyed >"},{"kind":"field","path":"installers::record::Record.kind","signature":"pub kind : Kind"},{"kind":"field","path":"installers::record::Record.members","signature":"pub members : Vec < Added >"},{"kind":"field","path":"installers::record::Record.text","signature":"pub text : Vec < String >"},{"kind":"method","path":"installers::record::Record::holds_nothing","signature":"pub fn holds_nothing ( & self ) -> bool"},{"kind":"method","path":"installers::record::Record::of","signature":"pub fn of ( kind : Kind ) -> Record"},{"kind":"fn","path":"installers::record::load","signature":"pub fn load ( root : & Path ) -> Result < Manifest >"},{"kind":"fn","path":"installers::record::save","signature":"pub fn save ( root : & Path , manifest : & Manifest ) -> Result < ( ) >"},{"kind":"const","path":"requires::BUILD_COMMAND","signature":"pub const BUILD_COMMAND : & str = \" cargo install --locked --force --git https://github.com/conciv-dev/napl napl \" ;"},{"kind":"const","path":"requires::INSTALLED","signature":"pub const INSTALLED : & str = env ! ( \" CARGO_PKG_VERSION \" ) ;"},{"kind":"const","path":"requires::PIN_FILE","signature":"pub const PIN_FILE : & str = \" .napl/requires.json \" ;"},{"kind":"enum","path":"requires::Pin","signature":"pub enum Pin { Absent , Ok , Behind { pinned : bool } , Mismatch { range : String , installed : String } , Invalid ( String ) }"},{"kind":"const","path":"requires::SKEW_REASON","signature":"pub const SKEW_REASON : & str = \" version-skew \" ;"},{"kind":"fn","path":"requires::check","signature":"pub fn check ( workspace : & Path ) -> Pin"},{"kind":"fn","path":"requires::default_pin","signature":"pub fn default_pin ( workspace : & Path ) -> Vec < u8 >"},{"kind":"fn","path":"requires::install_command","signature":"pub fn install_command ( pin : & Pin ) -> String"},{"kind":"fn","path":"requires::pinned_contract","signature":"pub fn pinned_contract ( workspace : & Path ) -> Option < u64 >"},{"kind":"fn","path":"requires::raise","signature":"pub fn raise ( workspace : & Path ) -> crate :: error :: Result < bool >"},{"kind":"fn","path":"requires::refusal","signature":"pub fn refusal ( pin : & Pin ) -> CompilerError"},{"kind":"fn","path":"requires::refusal_detail","signature":"pub fn refusal_detail ( pin : & Pin ) -> Option < String >"},{"kind":"fn","path":"requires::satisfies","signature":"pub fn satisfies ( version : & str , range : & str ) -> Result < bool , String >"},{"kind":"fn","path":"requires::status_member","signature":"pub fn status_member ( workspace : & Path ) -> Option < Value >"},{"kind":"fn","path":"requires::tool_refusal","signature":"pub fn tool_refusal ( workspace : & Path ) -> Option < String >"}],"module":"installers","target":"rust"}
+napl-store module-state v1 683
+{"attribution":{"promptHash":"ec632e1fd64cc388f77975d45022134f35ac288e51970ccbacb9d568cf1c77bc","record":"f83ea6db3d83566c3729614a41b70d2e22b475c45a0d47d8764a6f1606231533","stale":false},"contractVersion":5,"inputKey":"ed1c9aba5dceec90a4391c43988ec605dce03169a28fe1ee819bfa497f9b2ebb","module":"installers","outputTree":"6ded2718c15488151198370f588137bbfabcdad20f7bffc33e77dd1c9fa006c6","prompt":"104aae2a99b0dbd12e7aacf2ea9e3e8ec95f3307114eb8b33a850b43bd2785d5","promptPath":"crates/napl/installers.napl","sliceHash":"22f80f6e7f6ac9923a3f7d652bedecb0977e1e5d3caadd8bacfe0761c9c6e97f","surfaceHash":"b25ade54d9cacf7709b5209e863ff3cfac8f157c9c6649fa21d078ee23dfd6bf","target":"rust"}
+napl-store blob v1 16920
+# installers: harness setup, git hooks and the version pin
+
+This module owns the directory `src/installers/` (the harness setup of
+C-07) and the file `src/requires.rs` (the version pin of C-25, I-18).
+The `init` command of the commands module drives the setup; the dispatch
+loop asks the pin guard before it runs a command.
+
+Use the public API of the napl module and of the napl-store crate: the
+workspace discovery, the canonical JSON writer, the error outcomes, the
+git directory reader, `hash::content_hash` and the event store of the
+hook module. Do not reimplement their types or logic. Nothing here spawns
+a process or reaches the network.
+
+`src/installers/env.rs` is the one place these modules read the
+environment, and it reads exactly `HOME`, `XDG_CONFIG_HOME`,
+`XDG_DATA_HOME` and `PATH`. Setup and diagnostics are host work, not
+semantic paths.
+
+## The harnesses
+
+`--agent` takes `claude-code`, `codex`, `cursor` or `copilot` and may
+repeat. Each gets three things, plus the two shared files below.
+
+| harness | hooks | MCP server | instructions |
+|---|---|---|---|
+| claude-code | `.claude/settings.json` | `.mcp.json` | `.claude/rules/napl.md` |
+| codex | `.codex/hooks.json` | `.codex/config.toml` | a marked block in `AGENTS.md` |
+| cursor | `.cursor/hooks.json` | `.cursor/mcp.json` | `.cursor/rules/napl.mdc` |
+| copilot | `.github/hooks/napl.json` | `.github/mcp.json` | `.github/instructions/napl.instructions.md` |
+
+Every harness registers the eight events `session-start`, `prompt`,
+`pre-tool`, `post-tool`, `subagent-start`, `subagent-stop`, `stop` and
+`session-end` under the name the harness gives each, running
+`napl hook <harness> <event>` with a timeout of 10 seconds, or 3 for the
+Codex `session-end`. The tool events match only the tools that matter:
+shell commands before a tool and file edits after one. Claude Code runs
+shell commands with its `Bash` tool and its `PowerShell` tool, so its
+pre-tool matcher is `Bash|PowerShell`, which it reads as a list of two
+exact tool names. The hook file of the Claude Code plugin in `plugins/`
+holds the same hooks. Copilot denies a
+tool call when its `preToolUse` hook fails, so that one hook first checks
+that napl is on `PATH` and otherwise exits 0.
+
+Every installed command exits 0 whatever `napl` exits with, so an older or
+missing napl never blocks a prompt, a tool call or a stop; a block travels
+in the JSON napl prints when it exits 0. The command ends with `; exit 0`,
+which both `sh` and PowerShell read, except for Codex, which runs hooks
+through `cmd.exe` on Windows and gets `|| exit 0`. Setting a harness up
+again rewrites an entry that still holds exactly the bare command an
+earlier napl wrote, in place, and leaves every other command alone.
+
+An earlier napl wrote the Claude Code pre-tool matcher as `Bash`. Setting
+Claude Code up again changes that matcher to `Bash|PowerShell`, in place,
+where the install record says napl added the hook and every handler of the
+group is napl's command. Only the matcher changes. A matcher with any
+other value, a group that also holds a command that is not napl's, a hook
+napl has no record of adding and the order of the file stay as they are.
+
+The MCP entry runs `napl mcp`. The instructions apply to every request,
+questions and commits included, and tell the agent:
+
+- to read with `napl_state` once before it changes behaviour;
+- to call `napl_propose` once before it ends a turn, with the prompt event
+  ids it was given and one disposition: `amended` for lasting behaviour,
+  `no-spec-change` for a question, a commit, a refactor or a fix that
+  restores stated behaviour, and `transient`, `deferred` or `abandoned`
+  with a `reason` for anything else;
+- to change or remove a sentence a request replaces, never only add one,
+  and to withdraw or supersede a waiting proposal it makes obsolete;
+- to claim the lines it changed, with one worked example of a claim;
+- to send a call again when the answer lists `unclaimed` lines, to do what
+  the `hint` says when it lists `unexplained` lines, and to repair a
+  refused call;
+- before it commits code whose proposal is waiting, to run
+  `napl proposal share <id>` and `git add .napl/store`, which puts the
+  proposed sentences, the redacted reason, the claims and a short fingerprint
+  of each claimed line into git history for good, never the code and never
+  other lines; that CI may stop recognising a claim when the claimed lines
+  change or repeat; and that CI's napl must be as new as the developers';
+- to leave approval to a person and never edit `.napl/` by hand.
+
+The text is the same for every harness, is short and plain, and names every
+tool, the arguments of `napl_state` and `napl_propose` and every
+disposition as the server spells them. It never asks the agent to approve.
+
+The shared files are written whichever harness is set up: inside a git
+repository, the `.gitattributes` lines init writes, adding only those that
+are missing and among them `.napl/store/proposals/** -text`; and
+`.napl/requires.json`, written only when there is none, holding
+`{v: 1, napl: "^<this version>", contract: <the store's contract>}`, which
+is CONTRACT_VERSION in a new workspace, so setting up a harness never
+raises an older store's pin.
+
+## The state block in AGENTS.md
+
+Codex, Cursor and Copilot read `AGENTS.md`; Claude Code is set up through
+its rules file and gets nothing there. Setting up a harness that reads
+`AGENTS.md` appends the state block of the interop module, inside its own
+two markers, after whatever the file holds, one blank line apart, creating
+the file when there is none. A block that is already there is left to the
+next landing, so a second run changes no byte. A file napl left alone for
+the instructions block is left alone here too, and a block that cannot be
+rendered is named under `skipped`. A project that removes the block by hand
+keeps it removed: a landing only rewrites a block that is there.
+
+The install record keeps what was appended under the shared files. The
+block goes when the last harness that reads `AGENTS.md` is removed, found
+by its markers, so a block a landing rewrote goes too, with the blank line
+napl put before it. A block that was there before setup stays. A file napl
+created that is empty afterwards is deleted.
+
+## What each harness can do
+
+One table in `src/installers/harness.rs` states, for `claude-code`, `codex`,
+`cursor`, `copilot` and the `generic` hook, whether it captures prompts,
+gets the state digest at session start, gets a note on each prompt, gets
+the digest for subagents, is reminded before a turn ends, can block a tool
+call before it runs, and can approve a proposal from inside. All five
+capture. Claude Code and Codex do everything but approve. Cursor gets
+neither the note nor the subagent digest, Copilot no note. The `generic`
+hook gets no context, no reminder and cannot block. None approves.
+`preToolGate` is a fact about the harness's event, not the policy. The
+table on the agents page of the docs says the same, and a test holds the
+two together.
+
+`napl status` without `--module` carries `harnesses`, one row for each
+harness set up in the project, in the order above: `{name, installed,
+captures, digest, promptNote, subagentDigest, stopReminder, preToolGate,
+approval}`. A harness is set up when the install record names it or its
+hook file runs one of napl's hook commands for it, and `installed` says
+that the hook file runs all eight. `generic` is never set up. With none set
+up the member is absent. `napl status --human` prints the rows first, as a
+table with one column a harness and one line a field, then the rest of the
+report as canonical JSON; with no rows it prints the report alone.
+
+## Merging into a file the user owns
+
+A file is merged by splicing text, never by rewriting it, so existing
+keys keep their order and their bytes. A JSON file gains a member or an
+array element after its last one, in the file's own indentation and line
+ending, or on the same line when the container was written on one. A TOML
+file and `AGENTS.md` gain a block at their end. Missing containers are
+created. A hook whose event already runs the same command is not added
+again, a setting that already holds another value is left and reported,
+and an owned file that already exists with other bytes is left and
+reported, unless it still holds exactly what an earlier napl wrote there,
+in which case the new text replaces it. The block in `AGENTS.md` follows
+the same rule: a block that differs from the current one and is the one the
+install record says napl appended, line endings aside, is replaced in
+place, every byte outside its two marker lines stays, and the record takes
+the new text. A block that differs from both, such as one edited by hand or
+one with no end marker, stays and is named under `kept` with how to get the
+current text.
+
+A file napl cannot read is left alone and named under `skipped`: invalid
+UTF-8, JSON that is not strict, a value of the wrong shape where napl
+needs an object or an array, a TOML file that does not parse or cannot
+take `[mcp_servers.napl]`, and a file the system refuses to write. The
+other files are still set up, the outcome is `incomplete` and the exit
+code is 1. A second run that finds everything present changes no byte and
+reports `unchanged`.
+
+## The install record and removal
+
+`.napl/install.json` is the committed record of what napl added: for each
+harness and the shared files, which files it created, which JSON
+containers, members and hooks it added, which empty containers it filled
+and with what inner text, which text blocks it appended, the hash of each
+file it wrote whole, and the directories it made. A record is kept only
+for a write that happened.
+
+`napl init --agent <harness> --remove` undoes exactly that. Removing an
+element takes its preceding separator, the inverse of appending it, so an
+untouched file returns to its original bytes and a file napl created is
+deleted with the directories it created. What someone added later stays.
+A hook napl added to a group that now holds others is removed alone. A
+member or a whole file that changed since napl wrote it is left and
+reported. The shared files go when the last harness does. When the run
+that set up the harness also created the workspace and nothing but empty
+directories is left in `.napl/`, the directory is removed too.
+
+## Git hooks
+
+`napl init --git-hooks` is opt-in (ADR-22). It writes `pre-commit` and
+`post-commit` into the directory git runs hooks from: `core.hooksPath`
+when any git config file sets it (includes followed, `~/` and a path
+relative to the repository root resolved) and it lies inside the
+repository, else the hooks directory of the repository, shared by its
+linked worktrees. It never overwrites a file that is there: it reports
+the line to add instead. `pre-commit` pipes the staged paths, the old name
+of a renamed file among them, and the tracked store paths into
+`napl precommit`; `post-commit` pipes the
+committed paths into `napl postcommit`. When the workspace is below the
+repository root both name it with `--workspace` and pass paths relative to
+it. With napl missing from `PATH` a hook says so and lets git go on.
+
+A hook manager means napl writes no hook and prints the snippet for it:
+`.husky/`, then a lefthook file, then `.pre-commit-config.yaml` or
+`prek.toml`. A `core.hooksPath` outside the repository also writes nothing
+and prints the lines for that directory. When a hook manager owns the hooks
+or `core.hooksPath` is set, and git does not reach napl from both hooks
+after the run, the outcome is `incomplete` and the exit code is 1; once git
+reaches it the run reports `unchanged` and exits 0.
+
+A hook git would run reaches napl when the file in that directory calls
+`napl precommit` or `napl postcommit` on a line that is not a comment, or
+when it is the launcher of the detected manager (husky's `.husky/_`, a
+lefthook or pre-commit script) and the manager's file names that call.
+`--remove` deletes only hooks that are byte for byte what napl writes,
+from the repository hooks directory and from a `core.hooksPath` inside the
+repository. Without a git repository the command refuses before it writes
+anything.
+
+## The version pin
+
+`requires::check(workspace)` answers `Absent`, `Ok`, `Behind`, `Mismatch`
+or `Invalid`. The pin is I-18: `{v: 1, napl: <range>, contract: 4 | 5}`. The
+range reads `^`, `~`, `>=`, `>`, `<=`, `<`, `=`, `x` wildcards, spaces or
+commas for "and" and `||` for "or", comparing the three version numbers.
+Inside the range, a pin of contract 4 is `Behind`, and so is a contract 4
+store with no pin.
+
+Outside the pin, a command that writes the store is refused with
+`unsupported-version`, exit 24, naming the range, the installed version and
+the build from source, `cargo install --locked --force --git
+https://github.com/conciv-dev/napl napl`: `add` without `--check`, `commit`,
+`gc --apply`, `lint --fix`, `merge --repair-head` without `--dry-run`,
+`migrate` without `--plan`, `mv`, `notes`, `precommit`, `proposal share` and `withdraw`, `recover`,
+`remove`, `review`, and `edit` or `write` with `--ref`. Reading stays open.
+`napl status` adds `pin` with its state, and omits it otherwise. `napl
+mcp` still speaks the protocol, answers every tool call with the refusal
+and exits 24. `napl hook` never refuses: it captures as usual and records
+a `version-skew` gap.
+
+Behind, the same commands are refused the same way, naming `napl migrate`,
+except `migrate` itself and `precommit`, which writes nothing. `napl mcp`
+serves its reads, and `napl_propose` answers with an `unsupported-version`
+refusal. `napl status` says `behind`. A command the pin allows then asks
+the migrate module's `before_a_write`, which converts a branch whose raised
+pin is ahead of its store; `merge` and `review` do that at their own write.
+
+::: test
+name: "status carries one row for each harness that is set up, and none without one"
+given: { project: bare, then: [status, init_all_harnesses, status, empty_cursor_hooks, status] }
+expect: { first: no_harnesses_member, rows_match_what_each_hook_answers: true, cursor_installed: false }
+:::
+
+::: test
+name: "the state block is written for a harness that reads AGENTS.md and removal restores every byte"
+given: { harness: [codex, cursor, copilot], agents_md: [lf, crlf, no_final_newline, absent] }
+expect: { one_block: true, second_run: unchanged, after_remove: original_bytes }
+:::
+
+::: test
+name: a landing keeps the block current and never brings back one removed by hand
+given: { then: [init_codex, land, remove_block_by_hand, land] }
+expect: { after_first_landing: current, after_second_landing: no_block }
+:::
+
+::: test
+name: "init merges into existing files, is a no-op the second time and removes to the original bytes"
+given: { project: with_settings_mcp_and_gitattributes, then: [init_agent, init_agent, init_agent_remove] }
+expect: { second_run: unchanged, after_remove: original_bytes }
+:::
+
+::: test
+name: "the instructions name the tools, arguments and dispositions the server lists"
+given: { harness: [claude-code, codex, cursor, copilot], server: tools_list }
+expect: { every_name_in_the_text: true }
+:::
+
+::: test
+name: a file that cannot be parsed is left alone and named
+given: { mcp_json: with_comment, settings_hooks: an_array }
+expect: { exit_code: 1, outcome: incomplete, both_files_unchanged: true }
+:::
+
+::: test
+name: a hook manager gets a snippet and is incomplete until its hooks reach napl
+given: { repository: [husky, lefthook, pre_commit], then: [init, add_snippet, install_manager_hooks, init] }
+expect: { hooks_written: none, snippet_runs: napl precommit, first: incomplete, exit_code: 1, last: unchanged }
+:::
+
+::: test
+name: a core.hooksPath inside the repository gets the hooks and any other says they are not installed
+given: { hooks_path: [inside, outside, inside_with_own_hook] }
+expect: { inside: installed, otherwise: incomplete, exit_code: 1, snippet_runs: napl precommit }
+:::
+
+::: test
+name: "an installed hook exits 0 when napl exits 2 and a second init upgrades old entries"
+given: { napl_on_path: exits_2, then: [init_all_harnesses, write_bare_commands, doctor, init_all_harnesses] }
+expect: { hook_exit: 0, doctor_hooks: warn, after_upgrade: current_bytes }
+:::
+
+::: test
+name: a Claude Code PowerShell call is captured and gated as a Bash call is
+given: { preToolGate: commit, call: [PowerShell, Bash], command: git commit }
+expect: { captured: true, decision: deny }
+:::
+
+::: test
+name: a second init renews the old Claude Code matcher and nothing else
+given: { held: [Bash, "Bash|Read", shared_group, unrecorded_hook], then: [init, remove] }
+expect: { Bash: "Bash|PowerShell", others: unchanged, after_remove: original_bytes }
+:::
+
+::: test
+name: "outside the pin store writes are refused, hooks record a gap and status says so"
+given: { pin: ">=9.0.0" }
+expect: { commit_exit: 24, mcp_tool_call: refused, hook_exit: 0, gap: version-skew, status_pin: mismatch }
+:::
+napl-store tree v1 129
+{"entries":[{"hash":"371787fd93edd9e4c7f5050b9751d44b4c4a0a656f8d0ba68c546bb6c94e484e","kind":"dir","mode":16384,"name":"src"}]}
+napl-store blob v1 3618
+module: "installers"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 1
+      - 17
+    file: "crates/napl/src/installers/mod.rs"
+    lines:
+      - 1
+      - 8
+    note: "the module owns the harness setup of C-07 and the version pin, and env reads the environment in one place"
+  - promptLines:
+      - 1
+      - 17
+    file: "crates/napl/src/installers/env.rs"
+    lines:
+      - 4
+      - 36
+    note: "env is the one place these modules read the environment"
+  - promptLines:
+      - 19
+      - 92
+    file: "crates/napl/src/installers/harness.rs"
+    lines:
+      - 3
+      - 465
+    note: "each harness gets its own events, instructions, hooks and server entry"
+  - promptLines:
+      - 136
+      - 161
+    file: "crates/napl/src/installers/merge_json.rs"
+    lines:
+      - 10
+      - 353
+    note: "a file the user owns is merged entry by entry and what was added can be taken back"
+  - promptLines:
+      - 136
+      - 161
+    file: "crates/napl/src/installers/json_doc.rs"
+    lines:
+      - 3
+      - 418
+    note: "the merge edits the user document in place and keeps its formatting"
+  - promptLines:
+      - 163
+      - 180
+    file: "crates/napl/src/installers/record.rs"
+    lines:
+      - 10
+      - 249
+    note: "the install record remembers what was written so removal takes back only that"
+  - promptLines:
+      - 163
+      - 180
+    file: "crates/napl/src/installers/apply.rs"
+    lines:
+      - 505
+      - 721
+    note: "installing and removing apply each artifact and prune what is left empty"
+  - promptLines:
+      - 182
+      - 212
+    file: "crates/napl/src/installers/git_hooks.rs"
+    lines:
+      - 9
+      - 521
+    note: "git hooks are written where git runs them, through a hook manager when one owns them"
+  - promptLines:
+      - 214
+      - 312
+    file: "crates/napl/src/requires.rs"
+    lines:
+      - 44
+      - 417
+    note: "the version pin says which napl may write this store and refuses the rest"
+  - promptLines:
+      - 36
+      - 39
+    file: "crates/napl/src/installers/harness.rs"
+    lines:
+      - 241
+      - 241
+    note: "the Claude Code pre-tool matcher names Bash and PowerShell"
+  - promptLines:
+      - 52
+      - 57
+    file: "crates/napl/src/installers/merge_json.rs"
+    lines:
+      - 88
+      - 115
+    note: "an old matcher of a hook napl added is renewed in place, the matcher alone"
+  - promptLines:
+      - 53
+      - 55
+    file: "crates/napl/src/installers/merge_json.rs"
+    lines:
+      - 230
+      - 236
+    note: "renewal happens only where the install record says napl added the hook"
+  - promptLines:
+      - 96
+      - 104
+    file: "crates/napl/src/installers/apply.rs"
+    lines:
+      - 383
+      - 413
+    note: "setting up a harness that reads AGENTS.md appends the state block, leaving alone a file already skipped"
+  - promptLines:
+      - 106
+      - 110
+    file: "crates/napl/src/installers/apply.rs"
+    lines:
+      - 415
+      - 453
+    note: "the appended block is cut out again and a file napl created that is empty is deleted"
+  - promptLines:
+      - 114
+      - 118
+    file: "crates/napl/src/installers/harness.rs"
+    lines:
+      - 60
+      - 74
+    note: "the capabilities one table states for each harness"
+  - promptLines:
+      - 118
+      - 122
+    file: "crates/napl/src/installers/harness.rs"
+    lines:
+      - 76
+      - 116
+    note: "what each harness does of them"
+  - promptLines:
+      - 126
+      - 132
+    file: "crates/napl/src/installers/apply.rs"
+    lines:
+      - 477
+      - 503
+    note: "the harnesses set up in the project, each row saying whether its hook file runs every command"

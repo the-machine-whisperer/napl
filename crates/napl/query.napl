@@ -873,7 +873,12 @@ whose name lacks the `.napl` extension gets a finding saying discovery
 will never find it, naming the extension, whatever else is valid about
 its content. With `--lines` a prompt that parses also answers `lines`, each
 line of the semantic body with the number `promptLines` uses and its line
-in the file; a prompt that does not parse carries no `lines`.
+in the file; a prompt that does not parse carries no `lines`. `napl check`
+warns `secret-in-spec` for each match of the redaction rules for a secret, a
+private key or a denied word that `allowInSpec` does not allow, changing
+neither `valid` nor the exit code, and veils every such match, allowed or
+not, in what it prints: a finding that would quote one has its reason
+withheld and `--lines` shows its line as a marker.
 
 ::: test
 name: q working-tree enumerates a section that exists only in the working tree

@@ -9,7 +9,8 @@ targets: [rust]
 `napl stats` counts one week of this project's napl activity on your
 machine: proposals, what became of your prompts, capture gaps, decisions
 and MCP sessions. `napl stats --export 2026-W52` writes the same counts to a
-file you can read in full. It holds numbers only, and nothing is ever sent.
+file you can read in full. It holds counts, plus the project name, the week
+and napl's version, and nothing is ever sent.
 :::
 # stats: the weekly telemetry export
 

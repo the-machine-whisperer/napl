@@ -209,6 +209,10 @@ pub fn render(body: &Value, unchanged: &Unchanged, compared: bool) -> String {
         lines.push(String::new());
         lines.push("**The policy file changes in this pull request.**".to_string());
     }
+    for warning in entries(body, "warnings") {
+        lines.push(String::new());
+        lines.push(format!("**Warning:** {}", text_of(&warning["detail"])));
+    }
     for (module, listed) in modules(body) {
         section(&mut lines, &code(&module), listed);
     }

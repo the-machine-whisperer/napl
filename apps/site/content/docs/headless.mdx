@@ -1,0 +1,55 @@
+---
+title: Capturing a headless run
+description: Record the prompts of a script or a job with napl hook generic, and give each one a disposition.
+---
+
+A harness that napl knows calls `napl hook` for you. For your own script or job, call
+`napl hook generic <event>` yourself. Each call reads one JSON object from standard input,
+records it and answers nothing. The exit code is always 0; what it could not record shows up
+as a [capture gap](/docs/troubleshooting#capture-gaps).
+
+## A wrapper script
+
+Send `session-start`, the `prompt`, then run your agent, then send `stop` and `session-end`.
+This one needs `jq`:
+
+```bash title="headless.sh"
+#!/bin/sh
+prompt="$1"
+shift
+session="headless-$$"
+
+send() {
+  jq -cn --arg session "$session" --arg cwd "$PWD" --arg prompt "$prompt" \
+    '{session_id: $session, cwd: $cwd, prompt: $prompt}' | napl hook generic "$1"
+}
+
+send session-start
+send prompt
+"$@"
+status=$?
+send stop
+send session-end
+exit "$status"
+```
+
+Everything after the prompt is your agent's command. Here a one-line command stands in for
+it, in a project that has a `napl init` workspace:
+
+```bash
+sh headless.sh "Print two instead of one." sh -c "printf 'print(2)\n' > app.py"
+napl status
+```
+
+The prompt is listed under `undispositioned`. napl finds the files it changed by comparing the
+working tree between the `prompt` and the `stop`, so you do not have to report them.
+
+## Recording what the prompt meant
+
+`generic` gets no note, no state digest, no reminder before the run ends and no gate before a
+commit. Nothing tells the agent to record the prompt. Give your agent the MCP server
+`napl mcp`: its `napl_state` tool lists the open prompts, and `napl_propose` records a
+disposition for one.
+
+A prompt left open stays listed, and `napl precommit`, the git hook, refuses a commit with it
+while `commitGate` is `undispositioned`. See [the policy file](/docs/teams#the-policy-file).

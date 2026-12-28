@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::io::{Read as _, Write as _};
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ use crate::error::Result;
 use crate::event_store::links::{self, REMINDER_MARKER};
 use crate::event_store::origin::HARNESS_ORIGIN;
 use crate::event_store::{
-    checkouts, clock, indexer, layout, normalize, record, snapshot, usable, writer,
+    checkouts, clock, gate, indexer, layout, normalize, record, retention, snapshot, usable, writer,
 };
 use crate::proposals;
 use crate::requires::{self, Pin};
@@ -25,6 +26,7 @@ const SESSION_START: &str = "session-start";
 const SUBAGENT_START: &str = links::DELEGATION_EVENT;
 const PROMPT: &str = links::PROMPT_EVENT;
 const STOP: &str = links::STOP_EVENT;
+const PRE_TOOL: &str = "pre-tool";
 const SESSION_END: &str = "session-end";
 const HARNESS_PROMPT_REASON: &str = "harness-generated prompt";
 const TRANSIENT: &str = "transient";
@@ -105,8 +107,20 @@ pub fn invocation(args: &[String]) -> (&'static str, String) {
     (harness, event)
 }
 
+fn home() -> Option<OsString> {
+    std::env::var_os("HOME")
+}
+
+pub(crate) fn data_base(home: Option<OsString>) -> Option<OsString> {
+    if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA")
+    } else {
+        home
+    }
+}
+
 pub(crate) fn data_home() -> Option<PathBuf> {
-    layout::data_home(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"))
+    layout::data_home(std::env::var_os("XDG_DATA_HOME"), data_base(home()))
 }
 
 fn segments_for(root: &Path) -> std::result::Result<PathBuf, String> {
@@ -235,8 +249,9 @@ fn maintain(store_root: &Path, workspace: Option<&Path>, event: &str) {
         }
     }
     let now = clock::now_millis();
-    indexer::sweep(&layout::segments_dir(&data), now);
-    snapshot::sweep(&data, now, indexer::RETENTION_MILLIS);
+    let days = workspace.map_or(retention::DEFAULT_DAYS, retention::days);
+    indexer::sweep(&layout::segments_dir(&data), now, days);
+    snapshot::sweep(&data, now, retention::millis(days));
     indexer::compact(&data, now);
     if let Some(root) = workspace {
         proposals::expire_drafts(root, now);
@@ -409,7 +424,8 @@ fn reply_to(
 ) -> std::result::Result<Reply, String> {
     let injects = can_inject(harness, event);
     let stops = event == STOP && can_block(harness);
-    if skewed(root, event)? || !(injects || stops) {
+    let gates = event == PRE_TOOL && can_block(harness);
+    if skewed(root, event)? || !(injects || stops || gates) {
         return Ok(Reply::Allow);
     }
     match event {
@@ -430,8 +446,22 @@ fn reply_to(
             )))
         }
         STOP => stop_reply(segment, root, harness, captured),
+        PRE_TOOL => gate_reply(harness, captured),
         _ => Ok(Reply::Allow),
     }
+}
+
+fn gate_reply(harness: &str, captured: &Captured) -> std::result::Result<Reply, String> {
+    let home = home().map(PathBuf::from);
+    let refusal = gate::refusal(&gate::Call {
+        harness,
+        session: text(&captured.event, "session"),
+        cwd: text(&captured.event, "cwd"),
+        payload: &captured.payload,
+        home: home.as_deref(),
+    })
+    .map_err(|error| format!("cannot check the commit gate: {error}"))?;
+    Ok(refusal.map_or(Reply::Allow, Reply::Block))
 }
 
 fn already_continued(harness: &str, payload: &Map<String, Value>) -> bool {
@@ -501,6 +531,19 @@ fn render(harness: &str, event: &str, reply: &Reply) -> Vec<u8> {
         }),
         (Reply::Inject(context), "cursor") => json!({"additional_context": context}),
         (Reply::Inject(context), _) => json!({"additionalContext": context}),
+        (Reply::Block(reason), "cursor") if event == PRE_TOOL => {
+            json!({"permission": "deny", "user_message": reason, "agent_message": reason})
+        }
+        (Reply::Block(reason), "copilot") if event == PRE_TOOL => {
+            json!({"permissionDecision": "deny", "permissionDecisionReason": reason})
+        }
+        (Reply::Block(reason), _) if event == PRE_TOOL => json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
+            }
+        }),
         (Reply::Block(reason), "cursor") => json!({"followup_message": reason}),
         (Reply::Block(reason), _) => json!({"decision": "block", "reason": reason}),
         (Reply::Warn(message), "claude-code" | "codex") if event == STOP => {
@@ -574,7 +617,7 @@ mod tests {
             let permitted = match reply {
                 Reply::Allow => true,
                 Reply::Inject(_) => can_inject(harness, event),
-                Reply::Block(_) => event == STOP && can_block(harness),
+                Reply::Block(_) => matches!(event, STOP | PRE_TOOL) && can_block(harness),
                 Reply::Warn(_) => false,
             };
             let expected = match &fixture["output"] {

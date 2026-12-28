@@ -1,0 +1,119 @@
+---
+module: adopt
+deps: [napl, napl_store, proposals, review]
+targets: [rust]
+---
+# adopt: a person accepts merged spec text as the starting point
+
+This module owns `src/review/adopt.rs`: `napl adopt`, by which a person
+accepts the spec text of the committed head that no approval explains, and
+the record of it that `napl spec-sync` and `napl precommit` read. It is for
+a team that turns the spec check on late, and for text that was merged
+before the check was required. It approves no proposal and lands nothing.
+
+Use the public API of the napl module, of the napl-store crate, of the
+proposals module and of the review module: the presence checks, the policy
+reader, the decision object, the rule that says when the approvers of a
+policy are satisfied, the spec comparison and the reader of git objects. Do
+not reimplement their types or logic.
+
+## Who may run it
+
+`napl adopt [--workspace <path>]` runs the presence checks of `napl review`
+first, in the same order, and the first that fails refuses with
+`{v, contractVersion, outcome: adopt-refused, reason, detail, exitCode}`
+and exit 37. No flag answers the question or skips a check, no MCP tool,
+hook or editor command reaches it, and it claims no more than those checks
+do. A policy that does not parse stops it with its failure.
+
+## What it lists
+
+It reads the prompts from the git objects of the commit `HEAD` names, loose
+or packed, spawning nothing, and never from the working files, so it can
+accept nothing that is not committed. A workspace with no readable commit
+refuses with `no-commit`, and one whose `.napl/store/HEAD` is not the one
+that commit holds refuses with `store-uncommitted`, both exit 37.
+
+Each module whose text the spec check cannot trace to an approval is
+listed, with its path, the size of its text in bytes and why:
+
+- `not-recorded`: the store has no record of the module.
+- `differs-from-record`: the text differs from what the store records and no
+  shared proposal explains it.
+- `landed-without-approval`: the store records the text, and a landing of
+  the module since its last adoption added or removed a sentence that no
+  proposal the policy finds approved adds or removes.
+
+Under `leftOut`, with a reason and a detail, go the files it does not ask
+about: `proposal-waits` for a text a shared proposal holds, which
+`napl review` decides, `file-gone` for a recorded module whose file is gone,
+which `napl remove` ends, and `unreadable-prompt`. A text already adopted is
+not listed, so a second run lists only what is new.
+
+## The question
+
+To standard error go the commit, the list, what is left out and what
+accepting means, with control and text-reordering characters replaced. It
+asks once, `accept these <count> text(s) as <principal> (y), or leave them
+(n)?`, for the whole list. `y` or `yes` accepts; anything else and the end
+of input accept nothing and write nothing.
+
+It prints `{v, outcome, commit, principal, modules, leftOut, policy}` and
+exits 0. The outcome is `nothing-to-adopt`, `declined`, `waiting` when this
+principal accepted the same texts already and the policy wants another
+approver, or `adopted`, which also carries `record`, the path of the record,
+`decision`, the name of the decision, and `satisfied`.
+
+## The record
+
+What was accepted is a blob, `{v: 1, kind: "spec-text", snapshot, texts}`:
+the store head at the time, and for each module its path, the blob of its
+text, the prompts the store recorded for it then, under `recorded`, and the
+adoptions of the module it takes the place of, under `replaces`. Who
+accepted it is one decision with the subject
+`{kind: "spec-text", id: <the name of that blob>}`, the outcome `approved`
+and the surface `tty`. The file `.napl/store/adopted/<the same name>` lists
+the blob, the texts and every decision on it. It is committed like any other
+record, `napl gc` keeps what it names, and `napl fsck` reports one that is missing as
+`missing-object` from that file. A second approver who is asked
+about the same texts adds a decision to the same record.
+
+The decision is not written to the private decisions directory, so
+`napl-sync` attests none, and it carries no adoption to the hosted service.
+The hosted service refuses a `spec-text` decision as `decision-invalid`, and
+a landing that was only adopted stays `no-proposal` there.
+
+## When an adoption counts
+
+An adoption counts when its decisions, those with the surface `tty`, satisfy
+`review.minApprovals` and `review.approvers` of the policy that judges it.
+For `napl spec-sync` that is the policy of the base commit, so a record a
+pull request brings is judged as an approval it brings is. The intent diff,
+the commit gate and the answers of the mcp module judge by the policy of the
+working tree. An adoption that a later one that counts names under
+`replaces` counts no more, and one whose blob or texts are missing never
+does.
+
+A counting adoption is the starting point of its module, in place of what
+the store records, for as long as the store records for that module what it
+recorded then. A file with the adopted text is explained, whatever the store
+records. A file with any other text, the recorded one included, needs a
+proposal, and one that starts from the adopted or from the recorded text
+explains it. An adopted module the store never recorded is checked like a
+recorded one, except that its file may be deleted.
+
+For the landings of a branch the adopted text stands in for the base when
+the store at the base records for the module what it recorded then, or when
+the base is in the history of the adoption's snapshot. Then only sentences
+added to or removed from the adopted text need an approved proposal. Once
+another text of the module landed after the adoption and is in the base, the
+adoption counts no more, and going back to the adopted text needs its
+approval.
+
+## Limits
+
+It shows the path and size of a text and not the text, which the person
+reads in the commit. A pull request that deletes a record makes the adoption
+it replaced count again, so it can return a module the store did not record
+since to a text that was accepted before. A repository whose refs are kept
+in the reftable format is refused with `no-commit`.

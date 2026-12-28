@@ -149,6 +149,7 @@ build registers exactly these:
 | `napl hook`        | append one harness event to the local prompt event store and always allow                          |
 | `napl mcp`         | serve the napl tools, resources and reconcile prompt over MCP on stdio                             |
 | `napl review`      | decide open proposals and policy changes at a terminal a person is using                           |
+| `napl adopt`       | accept the committed spec text no approval explains, at a terminal a person is using               |
 | `napl spec-sync`   | check a branch against the policy of its base commit, never its own                                |
 | `napl ci`          | report a pull request's spec changes, approval state and drift, for a CI job                       |
 | `napl watch`       | re-derive the compile output whenever a prompt's content changes                                   |

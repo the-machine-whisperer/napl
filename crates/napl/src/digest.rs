@@ -6,11 +6,13 @@ use serde_json::{json, Value};
 use crate::amend::{outline, Outline, Section};
 use crate::ci::paired;
 use crate::error::Result;
-use crate::event_store::indexer::{RETENTION_MILLIS, WARNING_MILLIS};
+use crate::event_store::indexer::WARNING_MILLIS;
 use crate::event_store::links::{self, Aside, PromptEvent, Undecided};
+use crate::event_store::retention;
 use crate::event_store::{checkouts, clock, ulid};
 use crate::proposals::{self, Pending, ProposalView};
 use crate::review::beyond;
+use crate::scrub;
 use crate::source::{parse_source, MAX_SOURCE_BYTES, SOURCE_EXTENSION};
 use crate::workspace::covers_path;
 use crate::{drift, kinds, verdicts};
@@ -85,15 +87,26 @@ struct Catalog {
     unreadable: Vec<Unreadable>,
 }
 
-pub fn inline(text: &str, limit: usize) -> String {
+fn clipped_line(text: &str, limit: usize, more: bool) -> String {
     let collapsed = text.split_whitespace().collect::<Vec<&str>>().join(" ");
     let clipped: String = collapsed.chars().take(limit).collect();
-    let marker = if clipped.len() < collapsed.len() {
+    let marker = if more || clipped.len() < collapsed.len() {
         "..."
     } else {
         ""
     };
     format!("{clipped}{marker}").replace('<', "&lt;")
+}
+
+pub fn inline(text: &str, limit: usize) -> String {
+    clipped_line(text, limit, false)
+}
+
+pub fn preview(root: &Path, text: &str, limit: usize) -> String {
+    scrub::preview(root, text).map_or_else(
+        || scrub::PREVIEW_WITHHELD.to_string(),
+        |head| clipped_line(&head.text, limit, !head.whole),
+    )
 }
 
 pub fn open_proposals(workspace: &Path) -> Result<Vec<ProposalView>> {
@@ -119,17 +132,17 @@ pub fn newest_aside(aside: &[Aside]) -> &[Aside] {
     &aside[aside.len().saturating_sub(SET_ASIDE_LIMIT)..]
 }
 
-pub fn aside_view(aside: &Aside, preview_chars: usize) -> Value {
+pub fn aside_view(root: &Path, aside: &Aside, preview_chars: usize) -> Value {
     json!({
         "promptEventId": aside.event.id,
         "disposition": aside.disposition,
-        "reason": aside.reason.as_deref().map(|reason| inline(reason, LINE_CHARS)),
-        "preview": inline(&aside.event.prompt, preview_chars),
+        "reason": aside.reason.as_deref().map(|reason| preview(root, reason, LINE_CHARS)),
+        "preview": preview(root, &aside.event.prompt, preview_chars),
         "at": aside.event.at,
     })
 }
 
-fn aside_lines(aside: &[Aside]) -> Vec<String> {
+fn aside_lines(root: &Path, aside: &[Aside]) -> Vec<String> {
     if aside.is_empty() {
         return Vec::new();
     }
@@ -142,12 +155,12 @@ fn aside_lines(aside: &[Aside]) -> Vec<String> {
             .reason
             .as_deref()
             .map_or("none given".to_string(), |reason| {
-                inline(reason, EXCERPT_CHARS)
+                preview(root, reason, EXCERPT_CHARS)
             });
         format!(
             "- {} \"{}\" reason: {reason}",
             one.event.id,
-            inline(&one.event.prompt, PREVIEW_CHARS)
+            preview(root, &one.event.prompt, PREVIEW_CHARS)
         )
     }));
     lines
@@ -175,7 +188,7 @@ fn checkout_lines(root: &Path) -> Vec<String> {
 
 fn expiry_lines(root: &Path, left: &Undecided, now: u64) -> Vec<String> {
     let horizon = now.saturating_add(WARNING_MILLIS);
-    let mut going: Vec<(u64, String)> = proposals::expiring(root, now)
+    let mut going: Vec<(u64, String, Option<&str>)> = proposals::expiring(root, now)
         .into_iter()
         .map(|draft| {
             let what = format!(
@@ -183,21 +196,18 @@ fn expiry_lines(root: &Path, left: &Undecided, now: u64) -> Vec<String> {
                 inline(&draft.id, PREVIEW_CHARS),
                 inline(&draft.module, PREVIEW_CHARS)
             );
-            (draft.gone_at_millis, what)
+            (draft.gone_at_millis, what, None)
         })
         .collect();
     let prompts = left
         .open
         .iter()
         .chain(left.aside.iter().map(|aside| &aside.event));
+    let kept = retention::millis(retention::waiting_days(retention::days(root)));
     going.extend(prompts.filter_map(|event| {
-        let gone_at = ulid::millis_of(&event.id)?.saturating_add(RETENTION_MILLIS);
-        let what = format!(
-            "prompt {} \"{}\"",
-            event.id,
-            inline(&event.prompt, PREVIEW_CHARS)
-        );
-        (gone_at <= horizon).then_some((gone_at, what))
+        let gone_at = ulid::millis_of(&event.id)?.saturating_add(kept);
+        let what = format!("prompt {}", event.id);
+        (gone_at <= horizon).then_some((gone_at, what, Some(event.prompt.as_str())))
     }));
     if going.is_empty() {
         return Vec::new();
@@ -207,14 +217,22 @@ fn expiry_lines(root: &Path, left: &Undecided, now: u64) -> Vec<String> {
         "removed within 14 days unless decided: {}",
         going.len()
     )];
-    lines.extend(going.iter().take(LISTED_LIMIT).map(|(gone_at, what)| {
-        let date: String = clock::rfc3339(*gone_at).chars().take(DATE_CHARS).collect();
-        format!("- {what}: goes after {date}")
-    }));
+    lines.extend(
+        going
+            .iter()
+            .take(LISTED_LIMIT)
+            .map(|(gone_at, what, prompt)| {
+                let date: String = clock::rfc3339(*gone_at).chars().take(DATE_CHARS).collect();
+                let said = prompt.map_or(String::new(), |prompt| {
+                    format!(" \"{}\"", preview(root, prompt, PREVIEW_CHARS))
+                });
+                format!("- {what}{said}: goes after {date}")
+            }),
+    );
     lines
 }
 
-fn gap_lines(gaps: &[Value], now: u64) -> Vec<String> {
+fn gap_lines(root: &Path, gaps: &[Value], now: u64) -> Vec<String> {
     let since = now.saturating_sub(RECENT_GAP_MILLIS);
     let recent: Vec<&Value> = gaps
         .iter()
@@ -248,9 +266,10 @@ fn gap_lines(gaps: &[Value], now: u64) -> Vec<String> {
             .filter(|gap| gap["reason"] == checkouts::GONE_GAP)
             .take(LISTED_LIMIT)
             .map(|gap| {
+                let shown = checkouts::shown(root, (*gap).clone());
                 format!(
                     "- {}",
-                    inline(gap["detail"].as_str().unwrap_or_default(), LINE_CHARS)
+                    inline(shown["detail"].as_str().unwrap_or_default(), LINE_CHARS)
                 )
             }),
     );
@@ -263,10 +282,10 @@ fn waiting_lines(root: &Path) -> Vec<String> {
     };
     let left = links::undecided(&scan.records);
     let now = clock::now_millis();
-    let mut lines = aside_lines(&left.aside);
+    let mut lines = aside_lines(root, &left.aside);
     lines.extend(checkout_lines(root));
     lines.extend(expiry_lines(root, &left, now));
-    lines.extend(gap_lines(&links::gaps_of(&scan), now));
+    lines.extend(gap_lines(root, &links::gaps_of(&scan), now));
     lines
 }
 
@@ -399,7 +418,7 @@ fn digest_lines(root: &Path, open: &[PromptEvent]) -> Vec<String> {
         format!(
             "- {} \"{}\"",
             event.id,
-            inline(&event.prompt, PREVIEW_CHARS)
+            preview(root, &event.prompt, PREVIEW_CHARS)
         )
     }));
     let (proposals, unavailable) = match open_proposals(root) {

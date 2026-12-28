@@ -13,7 +13,7 @@ use crate::amend::{
     amend, derive, restate, AmendInput, Amendment, Refusal, RestateInput, WorktreeInput,
 };
 use crate::canon::canonical_bytes;
-use crate::digest::inline;
+use crate::digest::{inline, preview};
 use crate::disk;
 use crate::event_store::links::{self, EventLookup, NO_HOOK_GAP};
 use crate::event_store::ulid;
@@ -329,7 +329,10 @@ fn open_events(workspace: &Path) -> String {
         .iter()
         .rev()
         .take(NAMED_EVENTS)
-        .map(|event| format!("{} \"{}\"", event.id, inline(&event.prompt, PREVIEW_CHARS)))
+        .map(|event| {
+            let said = preview(workspace, &event.prompt, PREVIEW_CHARS);
+            format!("{} \"{said}\"", event.id)
+        })
         .collect();
     if named.is_empty() {
         return String::from(

@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use super::layout::{
-    create_private_file, make_dirs, segments_dir, workspace_dir, workspace_id, SECRET,
+    create_private_file, make_dirs, segments_dir, workspace_dir, workspace_id, BASE_VARIABLE,
+    SECRET,
 };
 use super::origin::HARNESS_ORIGIN;
 use super::reader::{self, Record};
@@ -110,7 +111,7 @@ pub fn data_dir(workspace: &Path) -> io::Result<PathBuf> {
     let home = crate::hook::data_home().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
-            "neither XDG_DATA_HOME nor HOME names an absolute data home",
+            format!("neither XDG_DATA_HOME nor {BASE_VARIABLE} names an absolute data home"),
         )
     })?;
     Ok(workspace_dir(&home, &workspace_id(&canonical(workspace))))
@@ -364,6 +365,78 @@ fn split(events: Vec<Indexed>, mut disposed: BTreeMap<String, Disposed>) -> Unde
 pub fn undecided(records: &[Record]) -> Undecided {
     let journal = journal(records, Path::new(""));
     split(journal.events, journal.disposed)
+}
+
+struct Turn {
+    first: String,
+    turn: Option<String>,
+    over: bool,
+}
+
+fn typed_and_latest(records: &[Record], session: &str) -> (Option<Turn>, Option<Turn>) {
+    let (mut typed, mut any): (Option<Turn>, Option<Turn>) = (None, None);
+    for found in records {
+        let value = &found.value;
+        match record::kind_of(value) {
+            Some("event") if value["event"]["session"] == session => {
+                let event = &value["event"];
+                match event["event"].as_str() {
+                    Some(PROMPT_EVENT)
+                        if !event["prompt"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .starts_with(REMINDER_MARKER) =>
+                    {
+                        let turn = || Turn {
+                            first: found.id.clone(),
+                            turn: event["turn"].as_str().map(str::to_string),
+                            over: false,
+                        };
+                        if event["origin"] != HARNESS_ORIGIN {
+                            typed = Some(turn());
+                        }
+                        any = Some(turn());
+                    }
+                    Some(STOP_EVENT | SESSION_END_EVENT) => {
+                        for turn in [&mut typed, &mut any].into_iter().flatten() {
+                            turn.over = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Some("reminder") if value["session"] == session => {
+                for turn in [&mut typed, &mut any].into_iter().flatten() {
+                    turn.over = false;
+                }
+            }
+            _ => {}
+        }
+    }
+    (typed, any)
+}
+
+pub fn holds_typed_prompt(records: &[Record], session: &str) -> bool {
+    typed_and_latest(records, session).0.is_some()
+}
+
+pub fn outside_running_turn(
+    records: &[Record],
+    mut open: Vec<PromptEvent>,
+    session: &str,
+) -> Vec<PromptEvent> {
+    let (typed, any) = typed_and_latest(records, session);
+    let running = typed
+        .filter(|turn| !turn.over)
+        .or_else(|| any.filter(|turn| !turn.over));
+    if let Some(running) = running {
+        open.retain(|event| {
+            event.session != session
+                || !(event.id >= running.first
+                    || (running.turn.is_some() && event.turn == running.turn))
+        });
+    }
+    open
 }
 
 fn waiting(workspace: &Path, newest: Option<usize>) -> io::Result<Undecided> {

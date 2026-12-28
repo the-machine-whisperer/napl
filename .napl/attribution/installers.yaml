@@ -20,57 +20,121 @@ entries:
     note: "env is the one place these modules read the environment"
   - promptLines:
       - 19
-      - 81
+      - 92
     file: "crates/napl/src/installers/harness.rs"
     lines:
       - 3
-      - 391
+      - 465
     note: "each harness gets its own events, instructions, hooks and server entry"
   - promptLines:
-      - 83
-      - 108
+      - 136
+      - 161
     file: "crates/napl/src/installers/merge_json.rs"
     lines:
       - 10
-      - 317
+      - 353
     note: "a file the user owns is merged entry by entry and what was added can be taken back"
   - promptLines:
-      - 83
-      - 108
+      - 136
+      - 161
     file: "crates/napl/src/installers/json_doc.rs"
     lines:
       - 3
       - 418
     note: "the merge edits the user document in place and keeps its formatting"
   - promptLines:
-      - 110
-      - 127
+      - 163
+      - 180
     file: "crates/napl/src/installers/record.rs"
     lines:
       - 10
       - 249
     note: "the install record remembers what was written so removal takes back only that"
   - promptLines:
-      - 110
-      - 127
+      - 163
+      - 180
     file: "crates/napl/src/installers/apply.rs"
     lines:
-      - 381
-      - 590
+      - 505
+      - 721
     note: "installing and removing apply each artifact and prune what is left empty"
   - promptLines:
-      - 129
-      - 159
+      - 182
+      - 212
     file: "crates/napl/src/installers/git_hooks.rs"
     lines:
       - 9
       - 521
     note: "git hooks are written where git runs them, through a hook manager when one owns them"
   - promptLines:
-      - 161
-      - 229
+      - 214
+      - 312
     file: "crates/napl/src/requires.rs"
     lines:
       - 44
       - 417
     note: "the version pin says which napl may write this store and refuses the rest"
+  - promptLines:
+      - 36
+      - 39
+    file: "crates/napl/src/installers/harness.rs"
+    lines:
+      - 241
+      - 241
+    note: "the Claude Code pre-tool matcher names Bash and PowerShell"
+  - promptLines:
+      - 52
+      - 57
+    file: "crates/napl/src/installers/merge_json.rs"
+    lines:
+      - 88
+      - 115
+    note: "an old matcher of a hook napl added is renewed in place, the matcher alone"
+  - promptLines:
+      - 53
+      - 55
+    file: "crates/napl/src/installers/merge_json.rs"
+    lines:
+      - 230
+      - 236
+    note: "renewal happens only where the install record says napl added the hook"
+  - promptLines:
+      - 96
+      - 104
+    file: "crates/napl/src/installers/apply.rs"
+    lines:
+      - 383
+      - 413
+    note: "setting up a harness that reads AGENTS.md appends the state block, leaving alone a file already skipped"
+  - promptLines:
+      - 106
+      - 110
+    file: "crates/napl/src/installers/apply.rs"
+    lines:
+      - 415
+      - 453
+    note: "the appended block is cut out again and a file napl created that is empty is deleted"
+  - promptLines:
+      - 114
+      - 118
+    file: "crates/napl/src/installers/harness.rs"
+    lines:
+      - 60
+      - 74
+    note: "the capabilities one table states for each harness"
+  - promptLines:
+      - 118
+      - 122
+    file: "crates/napl/src/installers/harness.rs"
+    lines:
+      - 76
+      - 116
+    note: "what each harness does of them"
+  - promptLines:
+      - 126
+      - 132
+    file: "crates/napl/src/installers/apply.rs"
+    lines:
+      - 477
+      - 503
+    note: "the harnesses set up in the project, each row saying whether its hook file runs every command"

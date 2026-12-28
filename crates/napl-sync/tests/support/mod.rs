@@ -789,6 +789,36 @@ impl Loop {
             err: err.join("\n"),
         }
     }
+
+    pub fn ended(mut self) -> Ran {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let status = loop {
+            if let Some(status) = self.child.try_wait().expect("the loop is ours") {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "the loop went on");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let mut out = String::new();
+        self.child
+            .stdout
+            .take()
+            .expect("stdout")
+            .read_to_string(&mut out)
+            .expect("read");
+        let err: Vec<String> = self.lines.iter().collect();
+        let answer = if out.is_empty() {
+            err.last().cloned().unwrap_or_default()
+        } else {
+            out.clone()
+        };
+        Ran {
+            code: status.code().expect("exit code"),
+            body: serde_json::from_str(&answer).unwrap_or(Value::Null),
+            out,
+            err: err.join("\n"),
+        }
+    }
 }
 
 impl Drop for Loop {

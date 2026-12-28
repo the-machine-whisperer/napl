@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 
 const MIN_SCRUB_USER: usize = 2;
 const DENY_RANK: u8 = 1;
+const MARKER_START: &str = "[redacted:";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleHit {
@@ -73,6 +74,9 @@ fn marker() -> &'static Regex {
 }
 
 fn markers(text: &str) -> Vec<(usize, usize)> {
+    if !text.contains(MARKER_START) {
+        return Vec::new();
+    }
     marker()
         .find_iter(text)
         .map(|found| (found.start(), found.end()))
@@ -190,8 +194,8 @@ fn detect(text: &str, tokens: &[Token], home: Option<&str>) -> Vec<Span> {
     spans
 }
 
-fn replacement(span: &Span) -> String {
-    format!("[redacted:{}]", span.class)
+pub(crate) fn marker_for(class: &str) -> String {
+    format!("[redacted:{class}]")
 }
 
 fn render(text: &str, spans: &[Span]) -> (String, Vec<(usize, usize)>) {
@@ -201,7 +205,7 @@ fn render(text: &str, spans: &[Span]) -> (String, Vec<(usize, usize)>) {
     for span in spans {
         out.push_str(&text[copied..span.start]);
         let start = out.len();
-        out.push_str(&replacement(span));
+        out.push_str(&marker_for(span.class));
         placed.push((start, out.len()));
         copied = span.end;
     }
@@ -349,4 +353,18 @@ pub fn redact(text: &str, config: &RedactConfig) -> Redaction {
 
 pub fn scan(text: &str, config: &RedactConfig) -> Vec<RuleHit> {
     redact(text, config).hits
+}
+
+pub fn deny_matches(text: &str, config: &RedactConfig) -> Vec<RuleHit> {
+    tokens(config)
+        .iter()
+        .filter(|token| token.class == "deny")
+        .flat_map(|token| token_spans(text, token))
+        .map(|span| RuleHit {
+            rule: span.rule.to_string(),
+            class: span.class.to_string(),
+            start: span.start,
+            end: span.end,
+        })
+        .collect()
 }

@@ -1,0 +1,50 @@
+---
+title: Known limits
+description: What napl does not do, does not enforce or has not been tried on, in one place.
+---
+
+## Getting it and running it
+
+- Building from source is the only install. There is no release, package or marketplace entry.
+- No hosted service is offered yet.
+- Approval works on Linux and macOS, and has not been tried on Apple silicon. Windows has not
+  been tried at all. See [where approval works](/docs/approving#where-approval-works).
+- Only the Claude Code setup has been run against a live client. What each harness cannot do
+  is in [the table](/docs/agents#how-much-each-one-can-do).
+
+## What is not enforced
+
+- The default policy enforces nothing for a team, see [teams](/docs/teams).
+- Git hooks are installed per clone, and `git commit --no-verify` skips them.
+- The checks that stop an agent from approving raise the bar and are not a security boundary.
+- Only a required CI check holds against someone who does not want to follow the rules.
+- A name on a decision is what the machine claims. napl does not verify it, and a
+  `role:` approver matches nobody on your machine.
+- A verdict a pull request commits counts in the drift check like any other.
+- The hosted service does not count an [adoption](/docs/admin-install#turning-checks-on-late).
+
+## What capture misses
+
+- A hook the harness kills, after 10 seconds, can lose that prompt.
+- A hook payload over 8 MiB is not captured.
+- In a workspace with more than 10,000 files that git does not ignore, files changed by
+  anything but an edit tool are not listed.
+- A client with no hooks records nothing. A [headless script](/docs/headless) gets no note,
+  reminder or gate.
+
+## The gate before a commit
+
+`preToolGate` is a convenience. It reads a recent part of the store only, and allows what it
+cannot read: a command with variables or aliases, a script fed to a shell. `napl precommit`
+reads everything and is the gate that counts.
+
+## Claims, drift and secrets
+
+- napl compares bytes and claims and calls no model. Whether code still means what a sentence
+  says is a judgement it takes from your agent.
+- A claim can be lost when its lines change or repeat.
+- Secrets are found by patterns, which can miss one and can match an example. Requirement
+  sentences are stored as you wrote them.
+- Prompt events hold the full text of your prompts, unencrypted, on your machine.
+- Local data is kept per project path. After you rename or remove a checkout, the next
+  session in the same repository takes over its drafts, and prompts left open stay behind.

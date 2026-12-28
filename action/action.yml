@@ -22,6 +22,11 @@ inputs:
       project token for napl-sync push, used only by land with sync true. It reaches that process as NAPL_SYNC_TOKEN and
       no other. Without it napl-sync uses the login of an earlier step.
     default: ''
+  sync-server:
+    description: >-
+      address of the server the project token is for, required with sync-token. It reaches napl-sync push as
+      NAPL_SYNC_SERVER and no other process, and the token is not sent when .napl/remote.json names another server.
+    default: ''
   github-token:
     description: token used to list pull requests and write the napl comments
     default: ${{ github.token }}
@@ -110,4 +115,5 @@ runs:
         NAPL_WORKSPACE: ${{ inputs.workspace }}
         NAPL_SYNC: ${{ inputs.sync }}
         SYNC_TOKEN: ${{ inputs.sync-token }}
+        SYNC_SERVER: ${{ inputs.sync-server }}
       run: bash "$GITHUB_ACTION_PATH/scripts/land.sh"

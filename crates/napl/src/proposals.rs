@@ -18,8 +18,9 @@ use crate::cli::{
 };
 use crate::disk::{self, Store};
 use crate::error::{error, error_with, OutcomeCode, Result};
-use crate::event_store::indexer::{RETENTION_MILLIS, WARNING_MILLIS};
+use crate::event_store::indexer::WARNING_MILLIS;
 use crate::event_store::links::{self, EventLookup, PromptEvent};
+use crate::event_store::retention;
 use crate::event_store::{checkouts, layout};
 use crate::review::{judge, judged_approved, Judge};
 use crate::store_view::{get_blob, get_json, get_object, ObjectSource};
@@ -27,6 +28,7 @@ use crate::workspace::{discover_sources_by, read_listed};
 
 pub const REF_DIR: &str = "proposals";
 pub const PROVENANCE_DIR: &str = "provenance";
+pub const ADOPTED_DIR: &str = "adopted";
 const LOCK: &str = "proposals";
 const DRAFTS: &str = "proposals";
 const STATUSES: &str = "proposal-status";
@@ -466,13 +468,12 @@ pub fn expiring(workspace: &Path, now_millis: u64) -> Vec<Expiring> {
         return Vec::new();
     };
     let drafts = read_local(workspace, DRAFTS);
+    let kept = retention::millis(retention::days(workspace));
     waiting_in(&data)
         .into_iter()
         .filter(|id| !shared.contains(id))
         .filter_map(|id| {
-            let gone_at_millis = written
-                .get(&(DRAFTS, id.clone()))?
-                .saturating_add(RETENTION_MILLIS);
+            let gone_at_millis = written.get(&(DRAFTS, id.clone()))?.saturating_add(kept);
             (gone_at_millis <= now_millis.saturating_add(WARNING_MILLIS)).then(|| Expiring {
                 module: drafts
                     .get(&id)
@@ -486,12 +487,19 @@ pub fn expiring(workspace: &Path, now_millis: u64) -> Vec<Expiring> {
 }
 
 pub fn expire_drafts(workspace: &Path, now_millis: u64) -> usize {
-    let cutoff = now_millis.saturating_sub(RETENTION_MILLIS);
+    let days = retention::days(workspace);
+    let cutoff = |days| now_millis.saturating_sub(retention::millis(days));
+    let drafted = cutoff(days);
+    let decided = cutoff(retention::waiting_days(days));
     let shared = shared_ids(workspace);
     let due: Vec<(&str, String)> = last_written(workspace)
         .into_iter()
         .filter(|((group, name), modified)| {
-            *modified < cutoff && !(*group == DRAFTS && shared.contains(name))
+            if *group == DRAFTS {
+                *modified < drafted && !shared.contains(name)
+            } else {
+                *modified < decided
+            }
         })
         .map(|(key, _)| key)
         .collect();
@@ -509,7 +517,7 @@ pub fn expire_drafts(workspace: &Path, now_millis: u64) -> usize {
         })
         .map(|(_, name)| {
             let module = held.get(name).map_or(UNREADABLE_MODULE, module_of);
-            let detail = format!("proposal {name} of module {module} was never landed and its draft is removed after 90 days without a change");
+            let detail = format!("proposal {name} of module {module} was never landed and its draft is removed after {days} days without a change");
             (DRAFT_EXPIRED_GAP, detail)
         })
         .collect();
@@ -1359,23 +1367,35 @@ pub fn loose_recorded_objects(store: &Store, loose: &BTreeSet<String>) -> BTreeS
 }
 
 pub fn record_findings(store: &Store) -> Vec<Value> {
-    let mut findings: Vec<Value> = Vec::new();
-    for dir in [
+    let listed = [
         REF_DIR,
         PROVENANCE_DIR,
         crate::verdicts::VERDICT_DIR,
         crate::verdicts::ANSWER_DIR,
-    ] {
-        for (file, names) in record_files(&store.root.join(dir)) {
-            let missing = closure(store, names, &|_| true, false)
+        ADOPTED_DIR,
+    ]
+    .into_iter()
+    .flat_map(|dir| {
+        record_files(&store.root.join(dir))
+            .into_iter()
+            .map(move |(file, names)| (format!("{dir}/{file}"), names))
+    });
+    let policy = (
+        crate::review::POLICY_RECORD.to_string(),
+        crate::review::policy_record_objects(store),
+    );
+    listed
+        .chain([policy])
+        .flat_map(|(file, names)| {
+            closure(store, names, &|_| true, false)
                 .into_iter()
-                .filter(|name| !matches!(store.envelope(name), Ok(Some(_))));
-            findings.extend(missing.map(|name| {
-                json!({"from": format!("{}/{dir}/{file}", disk::STORE_DIR), "kind": "missing-object", "missing": name})
-            }));
-        }
-    }
-    findings
+                .filter(|name| !matches!(store.envelope(name), Ok(Some(_))))
+                .map(|name| {
+                    json!({"from": format!("{}/{file}", disk::STORE_DIR), "kind": "missing-object", "missing": name})
+                })
+                .collect::<Vec<Value>>()
+        })
+        .collect()
 }
 
 pub fn status_view(workspace: &Path) -> Option<(&'static str, Value)> {

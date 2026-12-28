@@ -7,576 +7,576 @@ entries:
       - 19
     file: "crates/napl/src/review/mod.rs"
     lines:
-      - 1
-      - 50
-    note: "the module owns the review directory, the local half of C-05, with its exit codes"
+      - 2
+      - 54
+    note: "the module owns the review directory, adopt.rs excepted, the local half of C-05, with its exit codes"
   - promptLines:
-      - 28
-      - 32
+      - 29
+      - 33
     file: "crates/napl/src/review/mod.rs"
     lines:
-      - 66
-      - 123
-    note: "the registry takes the review, precommit, spec-sync and postcommit commands"
+      - 70
+      - 146
+    note: "the registry takes the adopt, review, precommit, spec-sync and postcommit commands"
   - promptLines:
-      - 34
-      - 65
+      - 35
+      - 77
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 80
-      - 399
+      - 103
+      - 517
     note: "the policy file is read, checked and overlaid on the defaults, and the first failure in document order is reported"
   - promptLines:
-      - 67
-      - 113
+      - 79
+      - 125
     file: "crates/napl/src/review/presence.rs"
     lines:
       - 42
       - 230
     note: "the presence checks decide whether a person is at the terminal"
   - promptLines:
-      - 67
-      - 113
+      - 79
+      - 125
     file: "crates/napl/src/review/darwin.rs"
     lines:
       - 3
       - 123
     note: "the darwin facts of the ancestor walk that the presence checks read"
   - promptLines:
-      - 67
-      - 113
+      - 79
+      - 125
     file: "crates/napl/src/review/darwin_sys.rs"
     lines:
       - 7
       - 91
     note: "the darwin system calls behind the ancestor walk"
   - promptLines:
-      - 115
-      - 129
+      - 127
+      - 141
     file: "crates/napl/src/review/queue.rs"
     lines:
       - 31
       - 232
     note: "napl review lists the waiting items and takes the answer a person picks"
   - promptLines:
-      - 131
-      - 142
+      - 143
+      - 154
     file: "crates/napl/src/review/surfaces.rs"
     lines:
-      - 396
-      - 451
+      - 432
+      - 487
     note: "an approval or rejection writes the decision on the proposal"
   - promptLines:
-      - 144
-      - 197
+      - 156
+      - 209
     file: "crates/napl/src/review/queue.rs"
     lines:
       - 331
       - 370
     note: "the page shows each item with its sentences, claims and code lines"
   - promptLines:
-      - 199
       - 211
+      - 223
     file: "crates/napl/src/review/queue.rs"
     lines:
       - 394
-      - 479
+      - 481
     note: "lines nothing explains are listed apart on the page"
   - promptLines:
-      - 213
-      - 252
+      - 225
+      - 264
     file: "crates/napl/src/review/queue.rs"
     lines:
       - 234
       - 329
     note: "the questions a person is asked and what each answer is said to mean"
   - promptLines:
-      - 254
-      - 273
-    file: "crates/napl/src/review/decisions.rs"
-    lines:
-      - 22
-      - 276
-    note: "decisions are recorded per subject and the judging of an approval follows the policy"
-  - promptLines:
-      - 275
+      - 266
       - 285
     file: "crates/napl/src/review/decisions.rs"
     lines:
-      - 138
-      - 270
-    note: "the policy in force is the recorded one until its change is decided"
+      - 24
+      - 278
+    note: "decisions are recorded per subject and the judging of an approval follows the policy"
   - promptLines:
       - 287
-      - 321
+      - 297
+    file: "crates/napl/src/review/decisions.rs"
+    lines:
+      - 140
+      - 272
+    note: "the policy in force is the recorded one until its change is decided"
+  - promptLines:
+      - 299
+      - 338
     file: "crates/napl/src/review/surfaces.rs"
     lines:
-      - 31
-      - 367
+      - 33
+      - 403
     note: "the surfaces without a terminal share the bars a decision passes"
   - promptLines:
-      - 323
-      - 403
+      - 340
+      - 432
     file: "crates/napl/src/review/spec_sync.rs"
     lines:
-      - 35
-      - 756
+      - 40
+      - 888
     note: "spec-sync checks a branch against the policy of its base commit"
   - promptLines:
-      - 323
-      - 403
+      - 340
+      - 432
     file: "crates/napl/src/review/spec_gate.rs"
     lines:
-      - 52
-      - 246
+      - 56
+      - 288
     note: "spec files are compared with the text a landing or shared proposal explains"
   - promptLines:
-      - 405
-      - 455
+      - 434
+      - 507
     file: "crates/napl/src/review/precommit.rs"
     lines:
-      - 199
-      - 322
+      - 203
+      - 264
     note: "precommit refuses a commit with an unanswered prompt or an undecided policy change"
   - promptLines:
-      - 405
-      - 455
+      - 434
+      - 507
     file: "crates/napl/src/review/staged.rs"
     lines:
       - 19
       - 329
     note: "the staged files are read from the git index without a git process"
   - promptLines:
-      - 405
-      - 455
+      - 434
+      - 507
     file: "crates/napl/src/review/index.rs"
     lines:
       - 3
       - 111
     note: "the git index is parsed to tell what is staged"
   - promptLines:
-      - 405
-      - 455
+      - 434
+      - 507
     file: "crates/napl/src/review/inflate.rs"
     lines:
       - 3
       - 230
     note: "the git objects the staged check reads are inflated in the tree"
   - promptLines:
-      - 457
-      - 503
+      - 509
+      - 556
     file: "crates/napl/src/review/precommit.rs"
     lines:
-      - 547
-      - 775
+      - 759
+      - 996
     note: "warnings about the staged code are printed before the commit and never refuse it"
   - promptLines:
-      - 505
-      - 513
+      - 558
+      - 566
     file: "crates/napl/src/review/unattributed.rs"
     lines:
       - 9
       - 71
     note: "postcommit records a capture gap when a commit went past the gate"
   - promptLines:
-      - 505
-      - 513
+      - 558
+      - 566
     file: "crates/napl/src/review/precommit.rs"
     lines:
-      - 851
-      - 871
+      - 1094
+      - 1114
     note: "the postcommit command checks the commit that went through"
   - promptLines:
-      - 36
-      - 39
+      - 37
+      - 40
     file: "crates/napl/src/review/policy.rs"
     lines:
       - 4
       - 7
     note: "plumbing: the imports of the policy reader, the content hash, the JSON value types and the contract version"
   - promptLines:
-      - 36
-      - 36
+      - 37
+      - 37
     file: "crates/napl/src/review/policy.rs"
     lines:
       - 9
       - 9
     note: "the policy is the file .napl/policy.json"
   - promptLines:
-      - 41
       - 42
+      - 43
     file: "crates/napl/src/review/policy.rs"
     lines:
       - 10
       - 10
     note: "a policy-invalid refusal exits 36"
   - promptLines:
-      - 44
-      - 44
+      - 45
+      - 45
     file: "crates/napl/src/review/policy.rs"
     lines:
       - 11
       - 11
     note: "an unsupported-version refusal exits 24"
   - promptLines:
-      - 37
-      - 37
+      - 38
+      - 38
     file: "crates/napl/src/review/policy.rs"
     lines:
       - 12
       - 12
     note: "the policy is at most 64 KiB"
   - promptLines:
-      - 49
-      - 52
+      - 50
+      - 53
     file: "crates/napl/src/review/policy.rs"
     lines:
       - 13
       - 14
     note: "the approver list holds 1 to 32 entries and a principal id is at most 128 characters"
   - promptLines:
-      - 50
       - 51
+      - 52
     file: "crates/napl/src/review/policy.rs"
     lines:
       - 15
       - 15
     note: "the roles an approver entry may name are reviewer, owner and contributor"
   - promptLines:
-      - 48
-      - 59
+      - 49
+      - 71
     file: "crates/napl/src/review/policy.rs"
     lines:
       - 17
       - 24
     note: "plumbing: the kinds of check a field can carry (boolean, integer range, choice, approver list, kind list, nested group)"
   - promptLines:
-      - 49
-      - 52
+      - 50
+      - 53
     file: "crates/napl/src/review/policy.rs"
     lines:
       - 26
       - 30
     note: "the review group holds minApprovals as an integer 1 to 10, approvers, and viaPr as a boolean"
   - promptLines:
-      - 53
-      - 55
+      - 54
+      - 56
     file: "crates/napl/src/review/policy.rs"
     lines:
       - 32
       - 36
     note: "the autoGuards group holds maxChangedSentences as an integer 0 to 1000, forbidKinds and forbidRemove as a boolean"
   - promptLines:
-      - 56
-      - 56
+      - 57
+      - 57
     file: "crates/napl/src/review/policy.rs"
     lines:
       - 38
       - 38
     note: "drift.ci is warn or block"
   - promptLines:
-      - 57
       - 58
+      - 71
     file: "crates/napl/src/review/policy.rs"
     lines:
       - 40
       - 45
     note: "ci.pendingProposals holds proposed and approvedUnrealized, each warn or fail"
   - promptLines:
-      - 48
-      - 59
+      - 49
+      - 71
     file: "crates/napl/src/review/policy.rs"
     lines:
       - 47
-      - 56
-    note: "the top-level fields are mode, review, autoGuards, commitGate, drift, ci, excerpts and rawSync with their choices"
+      - 79
+    note: "the top-level fields are mode, review, autoGuards, commitGate, drift, ci, excerpts, rawSync, preToolGate and localRetentionDays with their choices and ranges"
   - promptLines:
-      - 54
       - 55
+      - 56
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 58
-      - 58
+      - 81
+      - 81
     note: "forbidKinds is a subset of spec, anchored and generated"
   - promptLines:
-      - 64
-      - 65
+      - 76
+      - 77
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 60
-      - 66
+      - 83
+      - 89
     note: "a policy failure carries an outcome, an exit code, a detail and the offending field"
   - promptLines:
-      - 42
       - 43
+      - 44
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 68
-      - 78
+      - 91
+      - 101
     note: "plumbing: a problem pairs the dotted path of a field with the detail naming it"
   - promptLines:
-      - 39
       - 40
+      - 41
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 94
-      - 108
+      - 119
+      - 133
     note: "the given fields overlay the defaults so the effective policy always has every field"
   - promptLines:
-      - 42
       - 43
+      - 44
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 110
-      - 116
+      - 135
+      - 141
     note: "a field is named as a dotted path"
   - promptLines:
-      - 41
-      - 43
+      - 42
+      - 44
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 118
-      - 124
+      - 143
+      - 149
     note: "plumbing: a list of field names is spelled for an error detail"
   - promptLines:
-      - 49
-      - 52
+      - 50
+      - 53
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 126
-      - 140
+      - 151
+      - 165
     note: "an approver entry is author, role:reviewer, role:owner, role:contributor or principal:<id> with the id made of letters, digits, dot, underscore, at sign and hyphen, at most 128"
   - promptLines:
-      - 42
       - 43
+      - 44
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 142
-      - 160
+      - 167
+      - 191
     note: "a list entry that is not allowed or that repeats an earlier one is a problem at its indexed path"
   - promptLines:
-      - 48
-      - 59
+      - 49
+      - 71
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 162
-      - 178
+      - 193
+      - 215
     note: "a boolean, an integer range or a choice field is checked against its rule"
   - promptLines:
-      - 49
-      - 52
+      - 50
+      - 53
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 179
-      - 186
+      - 216
+      - 232
     note: "the approver list needs 1 to 32 entries"
   - promptLines:
-      - 54
       - 55
+      - 56
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 187
-      - 189
+      - 233
+      - 241
     note: "the forbidKinds list is a unique subset of the three kinds"
   - promptLines:
-      - 48
-      - 59
+      - 49
+      - 71
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 190
-      - 192
+      - 242
+      - 244
     note: "a nested group is checked field by field"
   - promptLines:
-      - 40
       - 41
+      - 42
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 194
-      - 207
+      - 246
+      - 262
     note: "a group that is not an object, and a field that is not a policy field, are problems"
   - promptLines:
-      - 42
       - 43
+      - 44
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 209
-      - 293
+      - 264
+      - 347
     note: "the byte offset of every field in the document is scanned so problems can be ordered by document order"
   - promptLines:
-      - 42
       - 43
+      - 44
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 295
-      - 311
+      - 349
+      - 367
     note: "of all the problems the first in document order is the one reported"
   - promptLines:
-      - 41
       - 42
+      - 43
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 313
-      - 320
+      - 369
+      - 376
     note: "a field problem is a policy-invalid failure with exit 36"
   - promptLines:
-      - 37
-      - 37
-    file: "crates/napl/src/review/policy.rs"
-    lines:
-      - 322
-      - 328
-    note: "a policy over 64 KiB is invalid"
-  - promptLines:
-      - 37
+      - 38
       - 38
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 329
-      - 333
-    note: "the policy is one JSON object"
+      - 378
+      - 387
+    note: "a policy over 64 KiB is invalid"
   - promptLines:
-      - 43
-      - 46
+      - 38
+      - 39
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 334
-      - 349
+      - 388
+      - 392
+    note: "the policy is one JSON object"
+  - promptLines:
+      - 44
+      - 47
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 393
+      - 415
     note: "a v that is an integer other than 1 is unsupported-version, and a missing or non-integer v is policy-invalid on v"
   - promptLines:
-      - 40
+      - 41
+      - 42
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 416
+      - 424
+    note: "an unknown field, a wrong type or a value out of range is a problem"
+  - promptLines:
+      - 43
+      - 44
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 425
+      - 427
+    note: "the failure names the first offending field in document order"
+  - promptLines:
+      - 39
       - 41
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 350
-      - 358
-    note: "an unknown field, a wrong type or a value out of range is a problem"
-  - promptLines:
-      - 42
-      - 43
-    file: "crates/napl/src/review/policy.rs"
-    lines:
-      - 359
-      - 361
-    note: "the failure names the first offending field in document order"
-  - promptLines:
-      - 38
-      - 40
-    file: "crates/napl/src/review/policy.rs"
-    lines:
-      - 362
-      - 365
+      - 428
+      - 431
     note: "the effective policy is the defaults overlaid with the given fields"
   - promptLines:
-      - 62
-      - 63
+      - 74
+      - 75
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 367
-      - 373
+      - 466
+      - 479
     note: "an absent policy file gives the defaults and no hash"
   - promptLines:
-      - 36
       - 37
+      - 38
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 374
-      - 375
+      - 480
+      - 482
     note: "the policy file is parsed as the contract shapes it and its text must be UTF-8"
   - promptLines:
-      - 62
-      - 63
+      - 74
+      - 75
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 376
-      - 377
+      - 483
+      - 484
     note: "the hash of a policy is the SHA-256 of its input text"
   - promptLines:
-      - 61
-      - 64
+      - 73
+      - 76
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 379
-      - 387
+      - 486
+      - 505
     note: "a policy read holds v, source, policyHash, effective and headPolicyChanged, the last null when unknown"
   - promptLines:
-      - 64
-      - 65
+      - 76
+      - 77
     file: "crates/napl/src/review/policy.rs"
     lines:
-      - 389
-      - 399
+      - 507
+      - 517
     note: "a policy failure prints v, contractVersion, outcome, detail, exitCode, source and field"
   - promptLines:
-      - 69
-      - 70
+      - 81
+      - 82
     file: "crates/napl/src/review/presence.rs"
     lines:
       - 1
       - 4
     note: "plumbing: the imports of the presence checks, the terminal test, the path type and the JSON value type"
   - promptLines:
-      - 84
-      - 88
+      - 96
+      - 100
     file: "crates/napl/src/review/presence.rs"
     lines:
       - 6
       - 18
     note: "the harness markers are the eleven environment variable names the prompt lists"
   - promptLines:
-      - 103
-      - 106
+      - 115
+      - 118
     file: "crates/napl/src/review/presence.rs"
     lines:
       - 22
       - 23
     note: "the elicitation events are Elicitation and ElicitationResult, read from the two project settings files"
   - promptLines:
-      - 69
-      - 70
+      - 81
+      - 82
     file: "crates/napl/src/review/presence.rs"
     lines:
       - 26
       - 33
     note: "the result of the five checks: terminal, readable environment, markers, ancestors and elicitation hooks"
   - promptLines:
-      - 72
-      - 74
+      - 84
+      - 86
     file: "crates/napl/src/review/presence.rs"
     lines:
       - 145
       - 147
     note: "a terminal is present when standard input is a terminal and /dev/tty opens"
   - promptLines:
-      - 84
-      - 88
+      - 96
+      - 100
     file: "crates/napl/src/review/presence.rs"
     lines:
       - 211
       - 216
     note: "a set harness marker refuses with harness-markers"
   - promptLines:
-      - 103
-      - 106
+      - 115
+      - 118
     file: "crates/napl/src/review/presence.rs"
     lines:
       - 223
       - 228
     note: "a registered elicitation hook refuses with elicitation-hook"
   - promptLines:
-      - 69
-      - 70
+      - 81
+      - 82
     file: "crates/napl/src/review/presence.rs"
     lines:
       - 229
       - 230
     note: "no refusal is returned when none of the five checks fails"
   - promptLines:
-      - 326
-      - 326
+      - 343
+      - 343
     file: "crates/napl/src/review/spec_sync.rs"
     lines:
-      - 754
-      - 754
+      - 886
+      - 886
     note: "the workspace comes from --workspace"
   - promptLines:
       - 23
@@ -586,3 +586,115 @@ entries:
       - 8
       - 57
     note: "outside.rs names the changed files that lie outside every module, which precommit and the ci module report"
+  - promptLines:
+      - 59
+      - 61
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 56
+      - 57
+    note: "preToolGate is off or commit and localRetentionDays is a whole number from 1 to 3650"
+  - promptLines:
+      - 63
+      - 66
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 60
+      - 79
+    note: "the three values napl would ignore are refused, each with what works instead"
+  - promptLines:
+      - 68
+      - 71
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 448
+      - 464
+    note: "a held policy reads a refused value as its default so every other field still binds"
+  - promptLines:
+      - 348
+      - 354
+    file: "crates/napl/src/review/spec_sync.rs"
+    lines:
+      - 132
+      - 166
+    note: "a base policy holding a refused value is read as held and each value is a policy-value-refused warning"
+  - promptLines:
+      - 318
+      - 323
+    file: "crates/napl/src/review/surfaces.rs"
+    lines:
+      - 72
+      - 99
+    note: "a linked prompt is shown as the scrub preview answers it"
+  - promptLines:
+      - 387
+      - 389
+    file: "crates/napl/src/review/spec_sync.rs"
+    lines:
+      - 528
+      - 533
+    note: "an adoption that counts under the base policy stands in for the recorded prompt in the comparison with the base"
+  - promptLines:
+      - 387
+      - 388
+    file: "crates/napl/src/review/spec_gate.rs"
+    lines:
+      - 56
+      - 62
+    note: "the standing adoptions stand in for the recorded prompts"
+  - promptLines:
+      - 453
+      - 463
+    file: "crates/napl/src/review/precommit.rs"
+    lines:
+      - 535
+      - 618
+    note: "the secret gate refuses a listed prompt whose added line the spec rules match, with the entry that allows it, judged from the staged config"
+  - promptLines:
+      - 464
+      - 468
+    file: "crates/napl/src/review/precommit.rs"
+    lines:
+      - 463
+      - 469
+    note: "a line is added when the committed file holds it fewer times than the staged one"
+  - promptLines:
+      - 484
+      - 485
+    file: "crates/napl/src/review/precommit.rs"
+    lines:
+      - 227
+      - 239
+    note: "older prompts are those outside the running turn"
+  - promptLines:
+      - 68
+      - 71
+    file: "crates/napl/src/review/decisions.rs"
+    lines:
+      - 183
+      - 187
+    note: "the policy in force is read as held, a refused value at its default"
+  - promptLines:
+      - 318
+      - 323
+    file: "crates/napl/src/review/queue.rs"
+    lines:
+      - 290
+      - 295
+    note: "a linked prompt of a proposal is clipped after preview where it is clipped, and shown as preview_whole answers it where it is not"
+  - promptLines:
+      - 318
+      - 323
+    file: "crates/napl/src/review/queue.rs"
+    lines:
+      - 432
+      - 433
+    note: "a prompt of the page of unexplained lines is shown through preview and clipped"
+  - promptLines:
+      - 322
+      - 323
+    file: "crates/napl/src/review/queue.rs"
+    lines:
+      - 435
+      - 442
+    note: "the reason of an answer without an amendment is shown as a preview"

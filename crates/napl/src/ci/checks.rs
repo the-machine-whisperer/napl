@@ -19,6 +19,7 @@ pub fn drift(workspace: &Path, governing: &Governing, diff: Option<&str>) -> Res
     if let Some(diff) = diff {
         findings = cut_to_diff(workspace, findings, diff);
     }
+    let judge = super::judge::judge(workspace, &findings, diff)?;
     let verdicts = crate::verdicts::awaiting_direction(workspace)?;
     let warned = !verdicts.is_empty()
         || findings
@@ -39,6 +40,7 @@ pub fn drift(workspace: &Path, governing: &Governing, diff: Option<&str>) -> Res
             "policy": governing.read(),
             "findings": findings,
             "verdicts": verdicts,
+            "judge": judge,
         }),
         if failing { FINDINGS_EXIT } else { 0 },
     ))

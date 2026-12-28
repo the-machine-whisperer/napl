@@ -22,6 +22,13 @@ What waits for you does not disappear quietly. If you remove a worktree or
 rename your checkout, the drafts you have not decided on follow you to the
 next session in the same repository, and napl tells you which prompts stayed
 behind. Before a draft or a prompt is old enough to be removed, napl says so.
+
+Your project can ask for more. With `"preToolGate": "commit"` in
+`.napl/policy.json`, an agent's `git commit` or `git push` is stopped before
+it runs while an earlier prompt still waits for a disposition. So that it
+stays quick, this check looks at what was recorded lately; `napl precommit`
+looks at everything and is the check that counts. With
+`"localRetentionDays"` it says how long this machine keeps what was recorded.
 :::
 # hook: the capture verb and the local prompt event store
 
@@ -115,6 +122,7 @@ written needs no warning.
   dispose of it, with the matching spec sections. A harness-generated
   prompt gets nothing.
 - `stop` blocks when a prompt event of this turn has no disposition.
+- `pre-tool` blocks a `git commit` or `git push` under the commit gate.
 
 Each harness renders in its own documented shape. Claude Code and Codex
 inject `hookSpecificOutput.additionalContext` with the event's name and
@@ -122,7 +130,12 @@ block with `{"decision":"block","reason":...}`. Cursor injects
 `additional_context` at `session-start` only, and blocks with
 `followup_message`. Copilot injects `additionalContext` at `session-start`
 and `subagent-start` only, and blocks with the decision form. Neither can
-add context to a prompt. `generic` only ever allows.
+add context to a prompt. `generic` only ever allows. A `pre-tool` call is
+denied in another form than a stop is blocked: Claude Code and Codex get
+`hookSpecificOutput` with `permissionDecision` `deny` and
+`permissionDecisionReason`, Cursor `permission` `deny` with `user_message`
+and `agent_message`, and Copilot `permissionDecision` and
+`permissionDecisionReason` at the top level.
 
 ## The stop reminder
 
@@ -141,6 +154,88 @@ the harness sends.
 A block reason becomes a prompt in some harnesses. A `prompt` whose text
 starts with `napl stop reminder:` is that continuation: it gets no note and
 is not a prompt event.
+
+## The commit gate
+
+`src/event_store/gate.rs` is the commit gate of the review module moved
+earlier. It is off unless the policy of the workspace says
+`preToolGate` `commit`. Then a `pre-tool` event of a shell tool whose
+command runs `git commit` or `git push` is denied when `napl precommit`
+would refuse for prompts without a disposition, with that refusal's reason,
+which `undispositioned_refusal` writes. `commitGate` `off` therefore turns
+it off too. It never records anything about the command.
+
+The workspace judged is the one that holds the directory git runs in, which
+need not be the one the session is in; a directory in no workspace is not
+judged. As at a commit, the turn that is running does not count against
+itself under Claude Code and Codex, whose shells name their session to
+`napl precommit`; under another harness a turn's own prompt counts.
+
+The policy is read as `load_policy_file` reads it, and a member it does not
+hold has its default. A policy that is refused as invalid does not turn a
+gate off: its `preToolGate` and `commitGate` are read from the file as
+written. A file that is not a JSON object leaves nothing to read, so the
+command is allowed and a `hook-response-failed` gap says why, as for every
+internal error of the gate.
+
+The shell tools are `Bash`, `Shell`, `PowerShell`, `local_shell`,
+`shell_command` and `exec_command`, and a payload that names no tool but
+holds a `command`. The command is that text, or a list of words, taken from
+`tool_input`, `toolArgs` (an object or its JSON text) or the payload, and it
+starts in the call's `workdir` or `working_directory`, else the event's
+`cwd`.
+
+The command of every tool but `PowerShell` is read by
+`src/event_store/shell.rs` with the shell's word rules: quotes and
+backslashes, the operators between commands, comments, redirections,
+here-documents, subshells and command substitutions, `sh -c` and its like,
+assignments before a command and `env`, `command`, `exec`, `nohup`,
+`nice`, `time` and `timeout` around it, `cd` and `pushd` as far as they
+reach, and git's `-C` and `-c`. A rehearsal (`--dry-run`, `--help`, `-h`,
+`git push -n`, and `git commit` with `--short`, `--porcelain` or `--long`)
+is not judged; `git commit -n`, which skips git's own hooks, is. It errs
+towards allowing: a command it cannot read to the end, a directory named by
+a variable, a substitution or a pattern, `--git-dir`, `--work-tree`,
+`GIT_DIR`, another git option it does not know, an alias, a script fed to a
+shell and a `case` statement are not judged. The hook reads `HOME` only to
+resolve `~` and `cd` with no argument.
+
+The command of a tool named `PowerShell`, in any letter case and on any
+harness, is read by `src/event_store/powershell.rs` with PowerShell's word
+rules, as about_Parsing, about_Quoting_Rules and about_Operators give them: a
+backslash is a plain character and the backtick escapes, single, double and
+typographic quotes with a doubled quote inside, here-strings, `#` and `<# #>`
+comments, `;`, `&&`, `||`, `|`, `&` and newlines, the call operator `&` and
+dot sourcing, grouping parentheses, redirections, assignment to a variable,
+`--%`, and the statement blocks of `if`, `try`, `do`, `while`, `for` and
+`foreach`. It follows `cd`, `chdir`, `sl`, `Set-Location`, `pushd` and
+`Push-Location` with their path parameters, passing over `-PassThru` and
+`-ErrorAction`, and reads `\` in a path as the separator. git's words are those of the shell reader. A
+command given as a list of words is read by the shell reader whatever the tool.
+
+It errs towards allowing as well. A command it cannot read to the end is not
+judged, nor is one that assigns `$env:GIT_DIR` or `$env:GIT_WORK_TREE`. A
+variable, a subexpression `$( )` or `@( )`, a script block, the body of a
+function or a `switch`, `Invoke-Expression`, an alias of git, and a program or
+subcommand named after `--%` are not judged. A directory is unknown after
+`cd` with no path, `cd -`, `popd`, a drive letter or a path it cannot read,
+and what commits there is not judged.
+
+The gate reads only for a command that commits or pushes in a workspace that
+turned it on, and every other call costs what it did before. It reads a
+bounded part of the store: segments newest first, at most 4,096 of them, and
+none after the one during which 30 ms of reading have passed, so that the
+whole gate stays within 50 ms. It reads the newest 64 KiB of segments however
+long that takes, so a loaded machine does not hide the newest prompt. What it
+did not read it does not judge: a prompt further back does not stop the
+command, and `napl precommit` reads everything and stays the gate that counts.
+A disposition is written after its prompt, so a prompt that is read is read with
+its disposition. When the read stopped early and holds no prompt a person
+typed in the calling session, the running turn may have begun further back, so
+that session's events are not judged. A segment that vanishes under the read
+starts the read again, and when one still does at the third attempt the gate
+allows. It passes over the `started` records and the tool events, which say
+nothing about a prompt's disposition, without parsing them.
 
 ## Changed files
 
@@ -248,9 +343,10 @@ it.
 
 `src/event_store/layout.rs` fixes the location. The data home is
 `XDG_DATA_HOME` when it is set to an absolute path, otherwise `.local/share`
-under `HOME` on Linux and `Library/Application Support` under `HOME` on
-macOS, and a relative or absent value never counts. With no data home the
-hook captures nothing and reports it.
+under `HOME` on Linux, `Library/Application Support` under `HOME` on macOS
+and `%LOCALAPPDATA%` itself on Windows, so the data directory there is
+`%LOCALAPPDATA%\napl`; a relative or absent value never counts. With no data
+home the hook captures nothing and reports it.
 
 The workspace directory is `napl/workspaces/<workspace-id>` under the data
 home. The workspace id is the first 16 lowercase hex digits of the SHA-256
@@ -307,7 +403,11 @@ At `session-start`, for each gone checkout, the present one takes the drafts
 that are not landed, rejected or superseded, their statuses and the local
 decisions, and records a `checkout-gone` capture gap naming the old root,
 the number of drafts taken over, of prompt events left open and of prompts
-set aside, with previews of the newest five open ones. The gaps of that kind
+set aside, with previews of the newest five open ones, each through
+`preview` of the scrub module before it is clipped, so the record holds no
+match. `shown` takes a gap about to be printed or handed out and passes the
+previews of a `checkout-gone` detail through `preview` again, so a config
+that has since changed or does not read applies to them too. The gaps of that kind
 the gone checkout had recorded itself are recorded again here, so a report
 about a checkout taken over twice is not lost with the second. A gone
 checkout with nothing waiting and no such report leaves no gap. The gap is
@@ -471,21 +571,32 @@ reader sees a partial key. `data_dir` is the workspace directory above.
 
 ## Retention
 
-Prompt events are kept for 90 days. The indexer's `sweep` removes, oldest
-first and at most 4,096 per call, segments whose name and every record are
-older than that and whose writer is gone. A merged file goes when its
-newest record is that old, so no record outlives 91 days. Snapshots not
-written for 90 days are removed with them.
+`src/event_store/retention.rs` answers how long a workspace keeps what is
+local: the policy's `localRetentionDays`, a whole number from 1 to 3650,
+read when the sweep runs, and 90 when the policy holds none or does not
+read. The indexer's `sweep` removes, oldest first and at most 4,096 per
+call, segments whose name and every record are older than that and whose
+writer is gone. A merged file goes when its newest record is that old, so no
+record outlives the retention by more than a day. Snapshots not written for
+that long are removed with them.
 
-Nothing undecided goes without a trace. Before the sweep removes a segment
-holding a prompt event that has no disposition, or whose latest one is
-`deferred`, it records a `prompt-expired` capture gap naming the event id and
-never the prompt's text. The gaps of one sweep are written together, in one
-write and one sync, and when that write fails the sweep removes nothing.
+A prompt that waits for a disposition, or whose latest one is `deferred`,
+is never removed before it is 90 days old, however short the retention, and
+not before the retention when that is longer. When such a prompt is in a
+segment that is due, the sweep rewrites the segment under its name, keeping
+that prompt's event, the paths seen changed for it and its `deferred`
+disposition. A sweep never removes the disposition or the changes of an event
+it leaves in place, so no decided prompt becomes undecided again.
+
+Nothing undecided goes without a trace. Before the sweep removes a prompt
+event that has no disposition, or whose latest one is `deferred`, it records
+a `prompt-expired` capture gap naming the event id and never the prompt's
+text. The gaps of one sweep are written together, in one write and one sync,
+and when that write fails the sweep removes nothing.
 
 `session-start` and `session-end` run the sweep, then the compaction, then,
-inside a workspace, the proposals module's sweep of drafts untouched for 90
-days. `session-start` first takes over what gone checkouts left.
+inside a workspace, the proposals module's sweep of old drafts.
+`session-start` first takes over what gone checkouts left.
 
 ## Set aside
 
@@ -501,7 +612,8 @@ first. `open_and_aside` reads them with the undispositioned prompt events.
 `napl status` adds four top-level members, each omitted when empty:
 `undispositioned`, a list of `{promptEventId, preview, at}`, `setAside`, the
 list above, `captureGaps`, the list of gaps, and `otherCheckouts`, a list of
-`{root, drafts, prompts}` from `others`. A plain workspace's output is
+`{root, drafts, prompts}` from `others`. Each `preview` and `reason` is the one the digest
+module describes, and each gap is as `shown` gives it. A plain workspace's output is
 unchanged. `napl_state` carries the same `setAside`, counting what its 50
 leave out in `omitted`.
 
@@ -661,4 +773,22 @@ expect: { hook_exit_codes: all_zero, records_appended: 32, indexer_outcome: lock
 name: every directory is 0700 and every file 0600
 given: { run: [hook, indexer_rebuild], umask: "022" }
 expect: { dir_modes: ["700"], file_modes: ["600"] }
+:::
+
+::: test
+name: the commit gate denies a commit that precommit would refuse and allows what it cannot read
+given: { policy: { preToolGate: commit }, open_prompts_of_an_earlier_turn: 1, commands: ["cd sub && git -C .. commit -m x", "echo git commit", "git commit -m 'unterminated"] }
+expect: { replies: [deny, allow, allow] }
+:::
+
+::: test
+name: the commit gate reads the newest segments only and allows what it did not read
+given: { policy: { preToolGate: commit }, open_prompt: newest_of_5000_segments, then: [4096_newer_segments] }
+expect: { replies: [deny, allow], precommit: refused }
+:::
+
+::: test
+name: a short retention keeps a waiting prompt for ninety days and removes a decided one
+given: { policy: { localRetentionDays: 7 }, prompts: [waiting, decided], age_days: 8, run: [session_start] }
+expect: { stored: [waiting], gaps: [] }
 :::

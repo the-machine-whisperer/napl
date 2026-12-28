@@ -1,0 +1,827 @@
+napl-store pack v1 12
+napl-store tree v1 2811
+{"entries":[{"hash":"8b42d07a8476e7771c2bd6a8d884eeffebfe9b64333c51ffa8d8c3e6a3d69aec","kind":"file","mode":33188,"name":"auth.rs"},{"hash":"15293a875bba8d4a49d51e822662a42d38f6220bfd39b8f448b5a6d6f5431d90","kind":"file","mode":33188,"name":"cas.rs"},{"hash":"95aa8a1e8ed1708314a466af693794d18b9e76a537760bd36b7eacac27544446","kind":"file","mode":33188,"name":"db.rs"},{"hash":"21130c2ba26ad8b1f0cd382c9f4bcc904350496e900c3a23788dda1e1ca2e786","kind":"file","mode":33188,"name":"device.rs"},{"hash":"02e9306d9a0aa0b9339bf382109ebfc5ca726c383df0a538b608ac79b8329d41","kind":"file","mode":33188,"name":"envelope.rs"},{"hash":"0e992d669583d6574f378b56b277c250b3043483a22f8c089f897bc744686fda","kind":"file","mode":33188,"name":"hold.rs"},{"hash":"c88459ce488b83ea73db1ffdb9de798ffccb70216242ba87a0e348cb04fc55f8","kind":"file","mode":33188,"name":"invitation.rs"},{"hash":"899e85ecc0065c6d64b5bac24902ee5f589bd7e45d78eb13d9f7233a82fa9e57","kind":"file","mode":33188,"name":"landing.rs"},{"hash":"4cc3e8f78f2f667228057d61718bdc708013dd41f0641ef9e597214a0476bd76","kind":"file","mode":33188,"name":"main.rs"},{"hash":"a884af30aa4b349d281bacc7488fb18d06b5166f5dc745ca604f4189d6fef35c","kind":"file","mode":33188,"name":"maintenance.rs"},{"hash":"c559a6d76d68b1d7678b492383a9bb14d2c90b6f2a56f891a5fc47c6d678861c","kind":"file","mode":33188,"name":"merge.rs"},{"hash":"b1b2ed5586015d0bf7375bb1fe6bfac1e930fedd16590cebd4ceb23a67c28d7e","kind":"file","mode":33188,"name":"openapi.rs"},{"hash":"960fad6049afaa8bb9216b2aebacaa5624679c38191457175338e386f390dbc8","kind":"file","mode":33188,"name":"policy.rs"},{"hash":"5bd9d3b977716a3e5a8d29cd7a1e0188667fbe43b1c3eafe0f4473c2066e5a94","kind":"file","mode":33188,"name":"query.rs"},{"hash":"14c528a18e4d9ca58c7f2a00744169e7a1538bd9ecb09d47c18908afce3cd9c0","kind":"file","mode":33188,"name":"records.rs"},{"hash":"a17aeb468169378b3486a190960ae28d6b09b951d0d06da5985c5fabb65a10b2","kind":"file","mode":33188,"name":"refname.rs"},{"hash":"6ebb2b64aaae9192b6b19a5d8491653d34fe1d6449df74ee10df3b9a3a323d26","kind":"file","mode":33188,"name":"rescan.rs"},{"hash":"ed70c192ef112982cf031abf3bad67d75c870ae8e902ce8d42fad7583688c7f1","kind":"file","mode":33188,"name":"s3.rs"},{"hash":"a2ed22ca354a2b6440012632d2ad16ef1ee430a214d167ba502fc47aa264e0cb","kind":"file","mode":33188,"name":"server.rs"},{"hash":"ceee4667557a1460bf20059ae3183f0ac6ef5901771ddc7dbba3ea8d543c9f8b","kind":"file","mode":33188,"name":"tenancy.rs"},{"hash":"1466ec33c029c742366e8d615c6b741c92d41ba168cc939cf99b88b446c4f904","kind":"file","mode":33188,"name":"transport.rs"},{"hash":"4293d3d3fc9f7e579f9b2f2cdf3eac11b6cc527c9f97065e2f26609675b452ca","kind":"dir","mode":16384,"name":"web"},{"hash":"7de641818c432a8b0d8e71c24e705d4d84418cf5be34dd63a8ccda5ff2a2aa32","kind":"file","mode":33188,"name":"wire.rs"}]}
+napl-store tree v1 132
+{"entries":[{"hash":"665e5ee1d8b7040e1d1c889c12f92f48b60151596ba412032546d4294589f09b","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store tree v1 129
+{"entries":[{"hash":"21510e8e7ed89b08664db7ab391f64f426ff22f3d2b55e396675063d343d72dd","kind":"dir","mode":16384,"name":"src"}]}
+napl-store tree v1 139
+{"entries":[{"hash":"440fc66ce1c74b960677dba0addd13ff46b733fc2257e0547e98d4869f9077c5","kind":"dir","mode":16384,"name":"napl-sync-api"}]}
+napl-store receipt v1 4224
+{"baseStateKey":"f3012736264b167c36c93832404123c0d2c7575cee043dc8879bfb30b55cd677","baseStoreSnapshot":"b337bd899250ad8537d34f955c2a48aba249148300b1f8f62f5c301162423033","baseWorkspaceHash":"a07ba96147eec89e5b97efb85dd7a9560d6b597d3a9d2c162eccdbd4b7138847","candidateTreeHash":"26ce9a60cb799c62801affdcdccfbc97958c8fe76145215fe6b1eefdc4329ee7","contractVersion":5,"inputKey":"7a04ed5c04517d880053bcf5e2cf25ff20d9aac418634397529420d1ee0f20c7","module":"napl_sync_api","outputManifest":[{"hash":"8b42d07a8476e7771c2bd6a8d884eeffebfe9b64333c51ffa8d8c3e6a3d69aec","path":"crates/napl-sync-api/src/auth.rs"},{"hash":"15293a875bba8d4a49d51e822662a42d38f6220bfd39b8f448b5a6d6f5431d90","path":"crates/napl-sync-api/src/cas.rs"},{"hash":"95aa8a1e8ed1708314a466af693794d18b9e76a537760bd36b7eacac27544446","path":"crates/napl-sync-api/src/db.rs"},{"hash":"21130c2ba26ad8b1f0cd382c9f4bcc904350496e900c3a23788dda1e1ca2e786","path":"crates/napl-sync-api/src/device.rs"},{"hash":"02e9306d9a0aa0b9339bf382109ebfc5ca726c383df0a538b608ac79b8329d41","path":"crates/napl-sync-api/src/envelope.rs"},{"hash":"0e992d669583d6574f378b56b277c250b3043483a22f8c089f897bc744686fda","path":"crates/napl-sync-api/src/hold.rs"},{"hash":"c88459ce488b83ea73db1ffdb9de798ffccb70216242ba87a0e348cb04fc55f8","path":"crates/napl-sync-api/src/invitation.rs"},{"hash":"899e85ecc0065c6d64b5bac24902ee5f589bd7e45d78eb13d9f7233a82fa9e57","path":"crates/napl-sync-api/src/landing.rs"},{"hash":"4cc3e8f78f2f667228057d61718bdc708013dd41f0641ef9e597214a0476bd76","path":"crates/napl-sync-api/src/main.rs"},{"hash":"a884af30aa4b349d281bacc7488fb18d06b5166f5dc745ca604f4189d6fef35c","path":"crates/napl-sync-api/src/maintenance.rs"},{"hash":"c559a6d76d68b1d7678b492383a9bb14d2c90b6f2a56f891a5fc47c6d678861c","path":"crates/napl-sync-api/src/merge.rs"},{"hash":"b1b2ed5586015d0bf7375bb1fe6bfac1e930fedd16590cebd4ceb23a67c28d7e","path":"crates/napl-sync-api/src/openapi.rs"},{"hash":"960fad6049afaa8bb9216b2aebacaa5624679c38191457175338e386f390dbc8","path":"crates/napl-sync-api/src/policy.rs"},{"hash":"5bd9d3b977716a3e5a8d29cd7a1e0188667fbe43b1c3eafe0f4473c2066e5a94","path":"crates/napl-sync-api/src/query.rs"},{"hash":"14c528a18e4d9ca58c7f2a00744169e7a1538bd9ecb09d47c18908afce3cd9c0","path":"crates/napl-sync-api/src/records.rs"},{"hash":"a17aeb468169378b3486a190960ae28d6b09b951d0d06da5985c5fabb65a10b2","path":"crates/napl-sync-api/src/refname.rs"},{"hash":"6ebb2b64aaae9192b6b19a5d8491653d34fe1d6449df74ee10df3b9a3a323d26","path":"crates/napl-sync-api/src/rescan.rs"},{"hash":"ed70c192ef112982cf031abf3bad67d75c870ae8e902ce8d42fad7583688c7f1","path":"crates/napl-sync-api/src/s3.rs"},{"hash":"a2ed22ca354a2b6440012632d2ad16ef1ee430a214d167ba502fc47aa264e0cb","path":"crates/napl-sync-api/src/server.rs"},{"hash":"ceee4667557a1460bf20059ae3183f0ac6ef5901771ddc7dbba3ea8d543c9f8b","path":"crates/napl-sync-api/src/tenancy.rs"},{"hash":"1466ec33c029c742366e8d615c6b741c92d41ba168cc939cf99b88b446c4f904","path":"crates/napl-sync-api/src/transport.rs"},{"hash":"b1d944007715f259782bc25f2528ac230238305b784696505e7c7a4df15603e5","path":"crates/napl-sync-api/src/web/approve.rs"},{"hash":"fddf664bdbad635ac7637481192d1e0c2dd2e0b706d1b7cc47df1da1a173ebc4","path":"crates/napl-sync-api/src/web/blocks.rs"},{"hash":"9c7020d1be2077ed2e69d103e751aca190780580124588ed700d07df1d6da6cf","path":"crates/napl-sync-api/src/web/html.rs"},{"hash":"5a1aa0db31d9473bb745dbd4036a93a671c922b55ce89fc77735e294271ad60d","path":"crates/napl-sync-api/src/web/mod.rs"},{"hash":"b2980d7626e8a0b4892c93943ea8c82fdb618a29f6f48668999b115282ef05a5","path":"crates/napl-sync-api/src/web/pages.rs"},{"hash":"e5fdbe8e5656741b1fdff975a18c6975004f4409cb9e080102a71e828b13ed37","path":"crates/napl-sync-api/src/web/session.rs"},{"hash":"98e979c97b0e59f76e577d94c8996734646b037ae441256d50be2cf53f7d4435","path":"crates/napl-sync-api/src/web/style.rs"},{"hash":"04c632b871ab78833baeba846c35612ecee1151c911665f033c1c88b37906372","path":"crates/napl-sync-api/src/web/view.rs"},{"hash":"7de641818c432a8b0d8e71c24e705d4d84418cf5be34dd63a8ccda5ff2a2aa32","path":"crates/napl-sync-api/src/wire.rs"}],"receiptVersion":1,"sliceHash":"b920d9eb33d96252b24518379b0089078063243c8f3522699d6e85b055f51f48","target":"rust"}
+napl-store snapshot v1 3865
+{"contractVersion":5,"event":"eafb59de68b3e7ed5d826587b39edf4d1608205be93b30e521326b8303813b43","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["ba6bde4a76c588e464d485a3d73ba7c115bc5ba249fd12a3f0c998d38b033fe7"],"states":[{"module":"agent","state":"d11d731bc696fbaca36fe181901358196e1771bc4b5161192dedabfe906d6c02","target":"rust"},{"module":"ci","state":"f864d7a88a21869014654ea95b997751d356524a709bada9873c8d27c0553a42","target":"rust"},{"module":"commands","state":"a80db9748bb327cde088968f3718a0510195dd9db8027886d699b7523994cbfa","target":"rust"},{"module":"digest","state":"1e5d80e7349f7e8aa5ba28158b2253d49d491d80125f895d15f2d9194cb62142","target":"rust"},{"module":"doctor","state":"66ede5e3ace9c128dbe0301b0deab9db8dcea2e8d518b5493d1031687f1d3be5","target":"rust"},{"module":"drift","state":"c5ba815d4f0ccbc33bb9c09434ca6c12161e6e73d7eafe21e96ae7bd2ec75957","target":"rust"},{"module":"hook","state":"191bfcdb33ec7ef163832586cdf0e730dddfbbe14c0011656601f4abc4f76ea2","target":"rust"},{"module":"installers","state":"a1b912044c3ee331a3fdf1b82c4d7a9548b6dbfbbb3aae56a773265ebdd927d9","target":"rust"},{"module":"interop","state":"efd102e78540564730677bc2fc38b9895ebc72a70799aa76920d0552a252499e","target":"rust"},{"module":"kinds","state":"d9503f84215cc68bf1d95dcd9208f46660d13242ba7379b58284c0b4826f8a5d","target":"rust"},{"module":"mcp","state":"58a905a86e6ab338f628c54108f525654dfc75fa6344346b097f62824f4a8d69","target":"rust"},{"module":"merge","state":"621ebe46fe91e094969146cecb868bd9ddf1e7a64c89e1d3a90cb18e6907ba97","target":"rust"},{"module":"migrate","state":"e08e93c6ba10fc24e84f13a0c77e0e6e5b6313965be586ae03a79c95abc9e107","target":"rust"},{"module":"napl","state":"6fc17b002fa05dd7858528a7c9c950e8b6dc3570c302535e9dd75946ebb6648b","target":"rust"},{"module":"napl_redact","state":"65286dae97e43751c0883796fc7b24396c6900eab7c25e81c39ea1b669b93bd3","target":"rust"},{"module":"napl_store","state":"d784b4e89066859d6506ebc83ca08c35b014931d17eea905561327ea32fbc678","target":"rust"},{"module":"napl_sync","state":"4e6d955b68667b7016fc297e2c0adf565c09452e93711c935365a3648e9390dc","target":"rust"},{"module":"napl_sync_api","state":"8c843408f516f06a486aabaf84d6e1cbd0f8dbb433b23cc9e5715136111930c3","target":"rust"},{"module":"proposals","state":"6eda6ef797368ed8a01b5ef5c1678f750d0db97154f56edcd4b7b3308a9d44d9","target":"rust"},{"module":"query","state":"a44cc290d0161feca6112975abe67ae3dd03d9bbd212b7ad196b07db3d281540","target":"rust"},{"module":"reanchor","state":"889e646a892f3c68b40025068b7975b414ec153e7a19e848744dae3a75c936a0","target":"rust"},{"module":"reconcile","state":"eb425f205ec237737a0e1f97df14852d17efc8a9a64819bf45145136d9343fda","target":"rust"},{"module":"review","state":"33dfb15eb4fe7411a58e39652cb493782563f91c99aa7a6a71872e8aab5ea99a","target":"rust"},{"module":"scrub","state":"69cd601e84ce80dbac91d1f82594800b2675c04dee71d726c7392d1269e572f0","target":"rust"},{"module":"serve","state":"e6a9ae4026cfd771b2b7918bf8e336cc8844a796f15f53015be77101257aaaf3","target":"rust"},{"module":"stats","state":"6074fad82ef0d770dc1fdc04a0b3fde0403050d889dc08a1dd88d16feb296308","target":"rust"},{"module":"store_kinds","state":"4db8155098c60def7ddafaee711ec1b0f6c988c80bf178686a4c65e01ba2984d","target":"rust"},{"module":"store_linemap","state":"9bac8792b0eb6b98660cbf0c97c52ce4183b3c638d2b7319d584ab8337044984","target":"rust"},{"module":"store_merge","state":"b37dc5dd0c5d8a3b854887b5c74b1ab9c1d7413f95dfa3ba57fbdf088e1f55c4","target":"rust"},{"module":"store_pack","state":"4c4edf03a71ffec91d4bdf79c790c401715f9da1d9aa607c63aa16eadf51385f","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"45f37da466c324074797072a75300ce59d0bce6b62229fdaa96301ded7ad3ada","target":"rust"}]}
+napl-store module-state v1 698
+{"attribution":{"promptHash":"71dd6ec234cade7e01f0ab27954e4c51f20c9afc419bcbf486254e02b8a21563","record":"f16f02ba1d46698a065a906e0b122d1dabb4261517650c1022883080e9634603","stale":false},"contractVersion":5,"inputKey":"7a04ed5c04517d880053bcf5e2cf25ff20d9aac418634397529420d1ee0f20c7","module":"napl_sync_api","outputTree":"26ce9a60cb799c62801affdcdccfbc97958c8fe76145215fe6b1eefdc4329ee7","prompt":"9a572b904beeeff25433985ad34be8b834eb3a0c95f9637ea82456a45ad38b84","promptPath":"crates/napl-sync-api/napl-sync-api.napl","sliceHash":"b920d9eb33d96252b24518379b0089078063243c8f3522699d6e85b055f51f48","surfaceHash":"0749c1fa6494f3a3b9ab13ed8c233abca927072a1c1011fd9a3c23d5be218e49","target":"rust"}
+napl-store blob v1 12362
+use crate::auth::{principal_ok, Role};
+use serde_json::{Map, Value};
+
+pub const MAX_POLICY_BYTES: usize = 64 * 1024;
+const MAX_APPROVERS: usize = 32;
+const KINDS: [&str; 3] = ["spec", "anchored", "generated"];
+const STATES: [&str; 2] = ["warn", "fail"];
+pub const DEFAULT_PROTECTED: &str = "branches/*";
+
+/// Settings of I-10 the hosted service does not offer: where each stands, its
+/// name and why. `PUT policy` refuses one that is true, a stored one reads false.
+const NOT_OFFERED: [(&str, &str, &str); 2] = [
+    (
+        "/rawSync",
+        "rawSync",
+        "rawSync is not offered by the hosted service: leave it out or set it to false",
+    ),
+    (
+        "/review/viaPr",
+        "review.viaPr",
+        "a pull request review does not count as an approval yet: name who must approve in review.approvers",
+    ),
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invalid {
+    pub field: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Approver {
+    Author,
+    Role(Role),
+    Principal(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Policy {
+    pub mode: String,
+    pub min_approvals: usize,
+    pub approvers: Vec<Approver>,
+    pub approver_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub principal: String,
+    pub role: Option<Role>,
+    pub is_author: bool,
+}
+
+impl Default for Policy {
+    fn default() -> Policy {
+        Policy {
+            mode: "review".to_string(),
+            min_approvals: 1,
+            approvers: vec![Approver::Author],
+            approver_names: vec!["author".to_string()],
+        }
+    }
+}
+
+fn invalid(field: &str, detail: impl Into<String>) -> Invalid {
+    Invalid {
+        field: field.to_string(),
+        detail: detail.into(),
+    }
+}
+
+fn object<'a>(
+    value: &'a Value,
+    field: &str,
+    allowed: &[&str],
+) -> Result<&'a Map<String, Value>, Invalid> {
+    let map = value
+        .as_object()
+        .ok_or_else(|| invalid(field, format!("{field} is an object")))?;
+    match map.keys().find(|key| !allowed.contains(&key.as_str())) {
+        Some(key) => {
+            let path = if field.is_empty() {
+                key.clone()
+            } else {
+                format!("{field}.{key}")
+            };
+            Err(invalid(&path, format!("unknown field `{path}`")))
+        }
+        None => Ok(map),
+    }
+}
+
+fn text<'a>(
+    map: &'a Map<String, Value>,
+    key: &str,
+    path: &str,
+    allowed: &[&str],
+) -> Result<Option<&'a str>, Invalid> {
+    match map.get(key) {
+        None => Ok(None),
+        Some(value) => value
+            .as_str()
+            .filter(|text| allowed.contains(text))
+            .map(Some)
+            .ok_or_else(|| invalid(path, format!("{path} is one of {}", allowed.join(", ")))),
+    }
+}
+
+fn flag(map: &Map<String, Value>, key: &str, path: &str) -> Result<Option<bool>, Invalid> {
+    match map.get(key) {
+        None => Ok(None),
+        Some(value) => value
+            .as_bool()
+            .map(Some)
+            .ok_or_else(|| invalid(path, format!("{path} is a boolean"))),
+    }
+}
+
+fn integer(
+    map: &Map<String, Value>,
+    key: &str,
+    path: &str,
+    min: u64,
+    max: u64,
+) -> Result<Option<u64>, Invalid> {
+    match map.get(key) {
+        None => Ok(None),
+        Some(value) => value
+            .as_u64()
+            .filter(|number| (min..=max).contains(number))
+            .map(Some)
+            .ok_or_else(|| invalid(path, format!("{path} is an integer {min}..{max}"))),
+    }
+}
+
+fn parse_approver(entry: &Value) -> Result<(Approver, String), Invalid> {
+    let bad = || {
+        invalid(
+            "review.approvers",
+            "an approver is author, role:<role> or principal:<id>",
+        )
+    };
+    let name = entry.as_str().ok_or_else(bad)?;
+    let approver = if name == "author" {
+        Approver::Author
+    } else if let Some(role) = name.strip_prefix("role:") {
+        match Role::parse(role) {
+            Some(role) if role != Role::Ci => Approver::Role(role),
+            _ => return Err(bad()),
+        }
+    } else if let Some(id) = name
+        .strip_prefix("principal:")
+        .filter(|id| principal_ok(id))
+    {
+        Approver::Principal(id.to_string())
+    } else {
+        return Err(bad());
+    };
+    Ok((approver, name.to_string()))
+}
+
+fn parse_review(value: &Value, policy: &mut Policy) -> Result<(), Invalid> {
+    let map = object(value, "review", &["minApprovals", "approvers", "viaPr"])?;
+    if let Some(count) = integer(map, "minApprovals", "review.minApprovals", 1, 10)? {
+        policy.min_approvals = count as usize;
+    }
+    if let Some(value) = map.get("approvers") {
+        let entries = value
+            .as_array()
+            .filter(|entries| (1..=MAX_APPROVERS).contains(&entries.len()))
+            .ok_or_else(|| invalid("review.approvers", "review.approvers holds 1 to 32 entries"))?;
+        let parsed = entries
+            .iter()
+            .map(parse_approver)
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut names: Vec<String> = parsed.iter().map(|(_, name)| name.clone()).collect();
+        names.sort();
+        names.dedup();
+        if names.len() != parsed.len() {
+            return Err(invalid(
+                "review.approvers",
+                "review.approvers entries are unique",
+            ));
+        }
+        policy.approvers = parsed
+            .iter()
+            .map(|(approver, _)| approver.clone())
+            .collect();
+        policy.approver_names = parsed.into_iter().map(|(_, name)| name).collect();
+    }
+    flag(map, "viaPr", "review.viaPr")?;
+    Ok(())
+}
+
+fn parse_guards(value: &Value) -> Result<(), Invalid> {
+    let map = object(
+        value,
+        "autoGuards",
+        &["maxChangedSentences", "forbidKinds", "forbidRemove"],
+    )?;
+    integer(
+        map,
+        "maxChangedSentences",
+        "autoGuards.maxChangedSentences",
+        0,
+        1000,
+    )?;
+    flag(map, "forbidRemove", "autoGuards.forbidRemove")?;
+    if let Some(value) = map.get("forbidKinds") {
+        let kinds = value.as_array().filter(|kinds| {
+            kinds
+                .iter()
+                .all(|kind| kind.as_str().is_some_and(|kind| KINDS.contains(&kind)))
+        });
+        if kinds.is_none() {
+            return Err(invalid(
+                "autoGuards.forbidKinds",
+                "forbidKinds holds spec, anchored or generated",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn parse(value: &Value) -> Result<Policy, Invalid> {
+    let map = object(
+        value,
+        "",
+        &[
+            "v",
+            "mode",
+            "review",
+            "autoGuards",
+            "commitGate",
+            "drift",
+            "ci",
+            "excerpts",
+            "rawSync",
+            "preToolGate",
+            "localRetentionDays",
+        ],
+    )?;
+    if map.get("v") != Some(&Value::from(1)) {
+        return Err(invalid("v", "v is 1"));
+    }
+    let mut policy = Policy::default();
+    if let Some(mode) = text(map, "mode", "mode", &["review", "auto"])? {
+        policy.mode = mode.to_string();
+    }
+    if let Some(review) = map.get("review") {
+        parse_review(review, &mut policy)?;
+    }
+    if let Some(guards) = map.get("autoGuards") {
+        parse_guards(guards)?;
+    }
+    text(map, "commitGate", "commitGate", &["undispositioned", "off"])?;
+    if let Some(drift) = map.get("drift") {
+        text(
+            object(drift, "drift", &["ci"])?,
+            "ci",
+            "drift.ci",
+            &STATES_DRIFT,
+        )?;
+    }
+    if let Some(ci) = map.get("ci") {
+        let ci = object(ci, "ci", &["pendingProposals"])?;
+        if let Some(pending) = ci.get("pendingProposals") {
+            let pending = object(
+                pending,
+                "ci.pendingProposals",
+                &["proposed", "approvedUnrealized"],
+            )?;
+            text(pending, "proposed", "ci.pendingProposals.proposed", &STATES)?;
+            text(
+                pending,
+                "approvedUnrealized",
+                "ci.pendingProposals.approvedUnrealized",
+                &STATES,
+            )?;
+        }
+    }
+    text(
+        map,
+        "excerpts",
+        "excerpts",
+        &["none", "rationale", "prompt"],
+    )?;
+    flag(map, "rawSync", "rawSync")?;
+    text(map, "preToolGate", "preToolGate", &["off", "commit"])?;
+    integer(map, "localRetentionDays", "localRetentionDays", 1, 3650)?;
+    Ok(policy)
+}
+
+/// Judges a policy an owner is setting: I-10, less what is not offered.
+pub fn accept(value: &Value) -> Result<Policy, Invalid> {
+    let policy = parse(value)?;
+    for (pointer, field, why) in NOT_OFFERED {
+        if value.pointer(pointer) == Some(&Value::Bool(true)) {
+            return Err(invalid(field, why));
+        }
+    }
+    Ok(policy)
+}
+
+/// Makes a stored document say what the service does with it.
+pub fn effective(document: &mut Value) {
+    for (pointer, _, _) in NOT_OFFERED {
+        if let Some(setting) = document.pointer_mut(pointer) {
+            *setting = Value::Bool(false);
+        }
+    }
+}
+
+const STATES_DRIFT: [&str; 2] = ["warn", "block"];
+
+pub fn ref_matches(pattern: &str, name: &str) -> bool {
+    match pattern.strip_suffix('*') {
+        Some(prefix) => name.starts_with(prefix),
+        None => pattern == name,
+    }
+}
+
+impl Policy {
+    pub fn requires_independent_approval(&self) -> bool {
+        self.mode == "review"
+            && (self.min_approvals > 1
+                || self
+                    .approvers
+                    .iter()
+                    .any(|approver| *approver != Approver::Author))
+    }
+
+    fn matches(&self, candidate: &Candidate) -> bool {
+        self.approvers.iter().any(|approver| match approver {
+            Approver::Author => candidate.is_author,
+            Approver::Role(role) => !candidate.is_author && candidate.role == Some(*role),
+            Approver::Principal(id) => {
+                !candidate.is_author && candidate.role.is_some() && &candidate.principal == id
+            }
+        })
+    }
+
+    pub fn satisfied_by(&self, candidates: &[Candidate]) -> Vec<String> {
+        let mut principals: Vec<String> = candidates
+            .iter()
+            .filter(|candidate| self.matches(candidate))
+            .map(|candidate| candidate.principal.clone())
+            .collect();
+        principals.sort();
+        principals.dedup();
+        principals
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_i10_valid_examples_parse_and_the_invalid_ones_are_refused() {
+        assert_eq!(
+            parse(&json!({"v": 1})).expect("defaults"),
+            Policy::default()
+        );
+        let strict = json!({"v": 1, "review": {"minApprovals": 2, "approvers": ["role:reviewer", "principal:lead@example.org"], "viaPr": true}, "ci": {"pendingProposals": {"proposed": "fail", "approvedUnrealized": "fail"}}});
+        assert!(parse(&strict)
+            .expect("strict")
+            .requires_independent_approval());
+        for (bad, field) in [
+            (
+                json!({"v": 1, "ci": {"pendingProposals": "fail"}}),
+                "ci.pendingProposals",
+            ),
+            (
+                json!({"v": 1, "review": {"approvers": ["author", "admins"]}}),
+                "review.approvers",
+            ),
+            (json!({"v": 2}), "v"),
+            (
+                json!({"v": 1, "mode": "review", "autoMerge": true}),
+                "autoMerge",
+            ),
+        ] {
+            assert_eq!(parse(&bad).expect_err("invalid").field, field, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_reviewer_role_approval_satisfies_but_the_author_alone_does_not() {
+        let policy =
+            parse(&json!({"v": 1, "review": {"approvers": ["role:reviewer"]}})).expect("policy");
+        let author = Candidate {
+            principal: "a".into(),
+            role: Some(Role::Contributor),
+            is_author: true,
+        };
+        let reviewer = Candidate {
+            principal: "r".into(),
+            role: Some(Role::Reviewer),
+            is_author: false,
+        };
+        assert!(policy
+            .satisfied_by(std::slice::from_ref(&author))
+            .is_empty());
+        assert_eq!(
+            policy.satisfied_by(&[author, reviewer]),
+            vec!["r".to_string()]
+        );
+    }
+}
+napl-store transition v1 1983
+{"baseStateKey":"f3012736264b167c36c93832404123c0d2c7575cee043dc8879bfb30b55cd677","contractVersion":5,"derivedProjections":["crates/napl-sync-api/src/lib.rs"],"inputKey":"7a04ed5c04517d880053bcf5e2cf25ff20d9aac418634397529420d1ee0f20c7","installPaths":["crates/napl-sync-api/src/auth.rs","crates/napl-sync-api/src/cas.rs","crates/napl-sync-api/src/db.rs","crates/napl-sync-api/src/device.rs","crates/napl-sync-api/src/envelope.rs","crates/napl-sync-api/src/hold.rs","crates/napl-sync-api/src/invitation.rs","crates/napl-sync-api/src/landing.rs","crates/napl-sync-api/src/main.rs","crates/napl-sync-api/src/maintenance.rs","crates/napl-sync-api/src/merge.rs","crates/napl-sync-api/src/openapi.rs","crates/napl-sync-api/src/policy.rs","crates/napl-sync-api/src/query.rs","crates/napl-sync-api/src/records.rs","crates/napl-sync-api/src/refname.rs","crates/napl-sync-api/src/rescan.rs","crates/napl-sync-api/src/s3.rs","crates/napl-sync-api/src/server.rs","crates/napl-sync-api/src/tenancy.rs","crates/napl-sync-api/src/transport.rs","crates/napl-sync-api/src/web/approve.rs","crates/napl-sync-api/src/web/blocks.rs","crates/napl-sync-api/src/web/html.rs","crates/napl-sync-api/src/web/mod.rs","crates/napl-sync-api/src/web/pages.rs","crates/napl-sync-api/src/web/session.rs","crates/napl-sync-api/src/web/style.rs","crates/napl-sync-api/src/web/view.rs","crates/napl-sync-api/src/wire.rs"],"module":"napl_sync_api","newState":"8c843408f516f06a486aabaf84d6e1cbd0f8dbb433b23cc9e5715136111930c3","readSet":["base-state:f3012736264b167c36c93832404123c0d2c7575cee043dc8879bfb30b55cd677","input-key:7a04ed5c04517d880053bcf5e2cf25ff20d9aac418634397529420d1ee0f20c7","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"75e99239711c033aef9c6468aa124f64f82b02bffb0d45e130b4ed66e87912e7","surface":"0749c1fa6494f3a3b9ab13ed8c233abca927072a1c1011fd9a3c23d5be218e49","target":"rust","writeSet":["owned:crates/napl-sync-api","module-state:rust/napl_sync_api"]}
+napl-store event v1 158
+{"content":"a81d6ee71f27cb7670d732e378d1eeb33cd6b856ed9555f8702254627a9c459f","parents":["c2e355e3e1486a6de76b3eb90491ef955e3ce4363bd7900b944de31f4997a280"]}
+napl-store blob v1 10063
+module: "napl_sync_api"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 49
+      - 49
+    file: "crates/napl-sync-api/src/auth.rs"
+    lines:
+      - 1
+      - 326
+    note: "open and token auth modes, SHA-256 bearer lookup, project-absent for another project's token, mint_token and token_hash"
+  - promptLines:
+      - 77
+      - 84
+    file: "crates/napl-sync-api/src/cas.rs"
+    lines:
+      - 1
+      - 629
+    note: "cas moves one ref in one transaction: project row lock, evaluation order, presence walk and closed, promised rules, draft rule, stale and fast-forward checks, the single-transaction write"
+  - promptLines:
+      - 39
+      - 45
+    file: "crates/napl-sync-api/src/db.rs"
+    lines: whole
+    note: "Db pool limits and timeouts, the versioned schema files applied at start under an advisory lock, the service role and database failures reported as unavailable"
+  - promptLines:
+      - 19
+      - 23
+    file: "crates/napl-sync-api/src/envelope.rs"
+    lines:
+      - 1
+      - 763
+    note: "inspect judges an uploaded object in order, the kind allowlist, per-kind body parse, edges with roles and promisable flags, the I-07 decision shape"
+  - promptLines:
+      - 166
+      - 170
+    file: "crates/napl-sync-api/src/main.rs"
+    lines:
+      - 1
+      - 300
+    note: "the napl-sync-api binary: serve and provision, the SYNC_CAS environment variables, exit code 2 for usage or configuration errors"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-sync-api/src/refname.rs"
+    lines:
+      - 1
+      - 78
+    note: "parse_ref classifies a ref name: the branches, proposals and conflicts families and their character sets and length limits"
+  - promptLines:
+      - 27
+      - 27
+    file: "crates/napl-sync-api/src/s3.rs"
+    lines:
+      - 1
+      - 134
+    note: "ObjectStore bucket client: object_key layout, put_if_absent with If-None-Match star and precondition answers as Exists, get, unavailable otherwise"
+  - promptLines:
+      - 107
+      - 114
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 1
+      - 1718
+    note: "the router and the routes: path parsing, request-id handling, body parsing, error answers, the object and ref and events routes with the long-poll feed"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-sync-api/src/wire.rs"
+    lines:
+      - 1
+      - 297
+    note: "SyncError and the status and outcome pairs, the request limits, is_hash and is_request_id"
+  - promptLines:
+      - 29
+      - 31
+    file: "crates/napl-sync-api/src/rescan.rs"
+    lines:
+      - 7
+      - 65
+    note: "the server-side rescan for secrets"
+  - promptLines:
+      - 33
+      - 35
+    file: "crates/napl-sync-api/src/transport.rs"
+    lines:
+      - 13
+      - 192
+    note: "postgres and the bucket are reached over verified tls"
+  - promptLines:
+      - 51
+      - 53
+    file: "crates/napl-sync-api/src/device.rs"
+    lines:
+      - 12
+      - 393
+    note: "the device flow that signs a person in"
+  - promptLines:
+      - 55
+      - 57
+    file: "crates/napl-sync-api/src/tenancy.rs"
+    lines:
+      - 16
+      - 536
+    note: "orgs, projects, members and grants"
+  - promptLines:
+      - 59
+      - 65
+    file: "crates/napl-sync-api/src/policy.rs"
+    lines:
+      - 4
+      - 352
+    note: "the policy of a project"
+  - promptLines:
+      - 67
+      - 75
+    file: "crates/napl-sync-api/src/landing.rs"
+    lines:
+      - 15
+      - 1027
+    note: "how a landing is judged when a branch moves"
+  - promptLines:
+      - 85
+      - 87
+    file: "crates/napl-sync-api/src/records.rs"
+    lines:
+      - 7
+      - 145
+    note: "the record files of a branch"
+  - promptLines:
+      - 115
+      - 142
+    file: "crates/napl-sync-api/src/web/mod.rs"
+    lines:
+      - 2
+      - 604
+    note: "the web read surface under app, server rendered and working without script"
+  - promptLines:
+      - 115
+      - 142
+    file: "crates/napl-sync-api/src/web/pages.rs"
+    lines:
+      - 10
+      - 673
+    note: "the pages of the web read surface"
+  - promptLines:
+      - 115
+      - 142
+    file: "crates/napl-sync-api/src/web/session.rs"
+    lines:
+      - 9
+      - 240
+    note: "the web sign-in links and sessions"
+  - promptLines:
+      - 115
+      - 142
+    file: "crates/napl-sync-api/src/web/html.rs"
+    lines:
+      - 1
+      - 164
+    note: "the html the web pages are written with"
+  - promptLines:
+      - 115
+      - 142
+    file: "crates/napl-sync-api/src/web/view.rs"
+    lines:
+      - 10
+      - 147
+    note: "what the web surface reads of a branch"
+  - promptLines:
+      - 115
+      - 142
+    file: "crates/napl-sync-api/src/web/blocks.rs"
+    lines:
+      - 3
+      - 137
+    note: "the blocks a prompt is shown as"
+  - promptLines:
+      - 115
+      - 142
+    file: "crates/napl-sync-api/src/web/style.rs"
+    lines:
+      - 1
+      - 9
+    note: "the style of the web pages"
+  - promptLines:
+      - 144
+      - 146
+    file: "crates/napl-sync-api/src/openapi.rs"
+    lines:
+      - 3
+      - 383
+    note: "the openapi document of the service"
+  - promptLines:
+      - 148
+      - 154
+    file: "crates/napl-sync-api/src/query.rs"
+    lines:
+      - 19
+      - 1130
+    note: "the hosted query document"
+  - promptLines:
+      - 156
+      - 158
+    file: "crates/napl-sync-api/src/merge.rs"
+    lines:
+      - 18
+      - 422
+    note: "the merge preview"
+  - promptLines:
+      - 160
+      - 162
+    file: "crates/napl-sync-api/src/maintenance.rs"
+    lines:
+      - 8
+      - 425
+    note: "the operator commands: provision, approve, erase, gc, the freeze and suspend switches and the quota"
+  - promptLines:
+      - 5
+      - 5
+    file: "crates/napl-sync-api/src/refname.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no proto feature, so the file is under no feature gate"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-sync-api/src/device.rs"
+    lines:
+      - 92
+      - 92
+    note: "the verification address is the approval page"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-sync-api/src/tenancy.rs"
+    lines:
+      - 269
+      - 275
+    note: "losing ownership ends the invitations the member made"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-sync-api/src/tenancy.rs"
+    lines:
+      - 319
+      - 321
+    note: "removing a member ends the open invitations for them and by them"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-sync-api/src/policy.rs"
+    lines:
+      - 10
+      - 24
+    note: "rawSync and review.viaPr are the two settings not offered, each with its reason"
+  - promptLines:
+      - 91
+      - 91
+    file: "crates/napl-sync-api/src/hold.rs"
+    lines:
+      - 28
+      - 35
+    note: "a suspended project refuses every route that is not open and a frozen one refuses writes"
+  - promptLines:
+      - 93
+      - 93
+    file: "crates/napl-sync-api/src/hold.rs"
+    lines:
+      - 48
+      - 86
+    note: "the switches are read from the database on every request and inside a writing transaction"
+  - promptLines:
+      - 93
+      - 93
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 1290
+      - 1296
+    note: "the hold is asked after the caller is known to have a place in the project"
+  - promptLines:
+      - 95
+      - 95
+    file: "crates/napl-sync-api/src/hold.rs"
+    lines:
+      - 37
+      - 45
+    note: "an upload past the own or default quota is quota-exceeded"
+  - promptLines:
+      - 95
+      - 95
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 696
+      - 705
+    note: "the quota is judged again after the insert"
+  - promptLines:
+      - 99
+      - 99
+    file: "crates/napl-sync-api/src/invitation.rs"
+    lines:
+      - 123
+      - 192
+    note: "an owner in person invites, one open link per principal and at most 100"
+  - promptLines:
+      - 101
+      - 101
+    file: "crates/napl-sync-api/src/invitation.rs"
+    lines:
+      - 333
+      - 438
+    note: "accepting spends the link, approves the code and joins the principal in one transaction"
+  - promptLines:
+      - 103
+      - 103
+    file: "crates/napl-sync-api/src/invitation.rs"
+    lines:
+      - 262
+      - 285
+    note: "a link alone signs a name in only when it opens nothing the inviter does not control"
+  - promptLines:
+      - 107
+      - 107
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 189
+      - 232
+    note: "project routes are one table of method, path and what each does to the project"
+  - promptLines:
+      - 111
+      - 111
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 690
+      - 712
+    note: "the hold is judged before whether the object is stored and before the quota"
+  - promptLines:
+      - 130
+      - 130
+    file: "crates/napl-sync-api/src/web/mod.rs"
+    lines:
+      - 42
+      - 57
+    note: "the pages are one table of method, path and access"
+  - promptLines:
+      - 132
+      - 132
+    file: "crates/napl-sync-api/src/web/approve.rs"
+    lines:
+      - 202
+      - 284
+    note: "the approval page posts a typed code for the signed-in person or joins by invitation"
+  - promptLines:
+      - 162
+      - 162
+    file: "crates/napl-sync-api/src/maintenance.rs"
+    lines:
+      - 101
+      - 122
+    note: "provision can also make the owner invitation in the same step"
+  - promptLines:
+      - 162
+      - 162
+    file: "crates/napl-sync-api/src/maintenance.rs"
+    lines:
+      - 472
+      - 503
+    note: "the switches are idempotent, take one project or all and write an audit row"
+  - promptLines:
+      - 168
+      - 168
+    file: "crates/napl-sync-api/src/main.rs"
+    lines:
+      - 109
+      - 148
+    note: "serve reads the project quota flag among its options"
+  - promptLines:
+      - 170
+      - 170
+    file: "crates/napl-sync-api/src/main.rs"
+    lines:
+      - 176
+      - 202
+    note: "freeze, thaw, suspend, resume and quota are operator commands"
+  - promptLines:
+      - 170
+      - 170
+    file: "crates/napl-sync-api/src/main.rs"
+    lines:
+      - 252
+      - 277
+    note: "the operator commands the binary dispatches"
+napl-store receipt v1 4353
+{"baseStateKey":"f3012736264b167c36c93832404123c0d2c7575cee043dc8879bfb30b55cd677","baseStoreSnapshot":"b337bd899250ad8537d34f955c2a48aba249148300b1f8f62f5c301162423033","baseWorkspaceHash":"a07ba96147eec89e5b97efb85dd7a9560d6b597d3a9d2c162eccdbd4b7138847","candidateTreeHash":"26ce9a60cb799c62801affdcdccfbc97958c8fe76145215fe6b1eefdc4329ee7","contractVersion":5,"inputKey":"7a04ed5c04517d880053bcf5e2cf25ff20d9aac418634397529420d1ee0f20c7","module":"napl_sync_api","outputManifest":[{"hash":"8b42d07a8476e7771c2bd6a8d884eeffebfe9b64333c51ffa8d8c3e6a3d69aec","path":"crates/napl-sync-api/src/auth.rs"},{"hash":"15293a875bba8d4a49d51e822662a42d38f6220bfd39b8f448b5a6d6f5431d90","path":"crates/napl-sync-api/src/cas.rs"},{"hash":"95aa8a1e8ed1708314a466af693794d18b9e76a537760bd36b7eacac27544446","path":"crates/napl-sync-api/src/db.rs"},{"hash":"21130c2ba26ad8b1f0cd382c9f4bcc904350496e900c3a23788dda1e1ca2e786","path":"crates/napl-sync-api/src/device.rs"},{"hash":"02e9306d9a0aa0b9339bf382109ebfc5ca726c383df0a538b608ac79b8329d41","path":"crates/napl-sync-api/src/envelope.rs"},{"hash":"0e992d669583d6574f378b56b277c250b3043483a22f8c089f897bc744686fda","path":"crates/napl-sync-api/src/hold.rs"},{"hash":"c88459ce488b83ea73db1ffdb9de798ffccb70216242ba87a0e348cb04fc55f8","path":"crates/napl-sync-api/src/invitation.rs"},{"hash":"899e85ecc0065c6d64b5bac24902ee5f589bd7e45d78eb13d9f7233a82fa9e57","path":"crates/napl-sync-api/src/landing.rs"},{"hash":"4cc3e8f78f2f667228057d61718bdc708013dd41f0641ef9e597214a0476bd76","path":"crates/napl-sync-api/src/main.rs"},{"hash":"a884af30aa4b349d281bacc7488fb18d06b5166f5dc745ca604f4189d6fef35c","path":"crates/napl-sync-api/src/maintenance.rs"},{"hash":"c559a6d76d68b1d7678b492383a9bb14d2c90b6f2a56f891a5fc47c6d678861c","path":"crates/napl-sync-api/src/merge.rs"},{"hash":"b1b2ed5586015d0bf7375bb1fe6bfac1e930fedd16590cebd4ceb23a67c28d7e","path":"crates/napl-sync-api/src/openapi.rs"},{"hash":"960fad6049afaa8bb9216b2aebacaa5624679c38191457175338e386f390dbc8","path":"crates/napl-sync-api/src/policy.rs"},{"hash":"5bd9d3b977716a3e5a8d29cd7a1e0188667fbe43b1c3eafe0f4473c2066e5a94","path":"crates/napl-sync-api/src/query.rs"},{"hash":"14c528a18e4d9ca58c7f2a00744169e7a1538bd9ecb09d47c18908afce3cd9c0","path":"crates/napl-sync-api/src/records.rs"},{"hash":"a17aeb468169378b3486a190960ae28d6b09b951d0d06da5985c5fabb65a10b2","path":"crates/napl-sync-api/src/refname.rs"},{"hash":"6ebb2b64aaae9192b6b19a5d8491653d34fe1d6449df74ee10df3b9a3a323d26","path":"crates/napl-sync-api/src/rescan.rs"},{"hash":"ed70c192ef112982cf031abf3bad67d75c870ae8e902ce8d42fad7583688c7f1","path":"crates/napl-sync-api/src/s3.rs"},{"hash":"a2ed22ca354a2b6440012632d2ad16ef1ee430a214d167ba502fc47aa264e0cb","path":"crates/napl-sync-api/src/server.rs"},{"hash":"ceee4667557a1460bf20059ae3183f0ac6ef5901771ddc7dbba3ea8d543c9f8b","path":"crates/napl-sync-api/src/tenancy.rs"},{"hash":"1466ec33c029c742366e8d615c6b741c92d41ba168cc939cf99b88b446c4f904","path":"crates/napl-sync-api/src/transport.rs"},{"hash":"b1d944007715f259782bc25f2528ac230238305b784696505e7c7a4df15603e5","path":"crates/napl-sync-api/src/web/approve.rs"},{"hash":"fddf664bdbad635ac7637481192d1e0c2dd2e0b706d1b7cc47df1da1a173ebc4","path":"crates/napl-sync-api/src/web/blocks.rs"},{"hash":"9c7020d1be2077ed2e69d103e751aca190780580124588ed700d07df1d6da6cf","path":"crates/napl-sync-api/src/web/html.rs"},{"hash":"5a1aa0db31d9473bb745dbd4036a93a671c922b55ce89fc77735e294271ad60d","path":"crates/napl-sync-api/src/web/mod.rs"},{"hash":"b2980d7626e8a0b4892c93943ea8c82fdb618a29f6f48668999b115282ef05a5","path":"crates/napl-sync-api/src/web/pages.rs"},{"hash":"e5fdbe8e5656741b1fdff975a18c6975004f4409cb9e080102a71e828b13ed37","path":"crates/napl-sync-api/src/web/session.rs"},{"hash":"98e979c97b0e59f76e577d94c8996734646b037ae441256d50be2cf53f7d4435","path":"crates/napl-sync-api/src/web/style.rs"},{"hash":"04c632b871ab78833baeba846c35612ecee1151c911665f033c1c88b37906372","path":"crates/napl-sync-api/src/web/view.rs"},{"hash":"7de641818c432a8b0d8e71c24e705d4d84418cf5be34dd63a8ccda5ff2a2aa32","path":"crates/napl-sync-api/src/wire.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"b920d9eb33d96252b24518379b0089078063243c8f3522699d6e85b055f51f48","target":"rust"}

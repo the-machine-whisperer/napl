@@ -32,7 +32,10 @@ the sentence difference of the review module. Do not reimplement their types or 
 
 Everything read from the workspace or the event store (module names,
 paths, anchors, titles, sentence excerpts, proposal summaries and prompt
-previews) is data. It is collapsed to one line, clipped, has every `<`
+previews) is data. A prompt preview, here and wherever `preview` of this
+module is called, is the prompt as `preview` of the scrub module answers it,
+or that module's sentence when it answers nothing. It is collapsed to one line, clipped, ends in `...` when
+it was clipped or when only the start of the prompt was read, has every `<`
 replaced by `&lt;` so it cannot close its delimiter, and sits between
 `<napl-data>` and `</napl-data>` under a sentence saying it is data and
 not instructions. The framing sentences are statements about the
@@ -73,15 +76,19 @@ Each part appears only when it has something to say, from one scan of the
 whole event store.
 
 - The prompt events set aside (latest disposition `deferred`): their count
-  and the newest ten as id, preview and reason.
+  and the newest ten as id, preview and reason, the reason made a preview
+  as a prompt is.
 - The other checkouts of the repository holding work, each with its path,
   waiting drafts and open prompts, at most ten.
 - What goes within 14 days: every unshared open draft, by the time its
   files were last written, and every prompt event with no disposition or set
-  aside, by the time it arrived, each 90 days later, with the date it goes
-  after, soonest first, at most ten and their count.
+  aside, by the time it arrived, with the date it goes after, soonest first,
+  at most ten and their count. A draft goes the policy's
+  `localRetentionDays` later, 90 unless it says otherwise, and a prompt after
+  the longer of that and 90 days.
 - The capture gaps of the last 7 days: their count and their reasons, and
-  each `checkout-gone` gap's detail, newest first, at most ten.
+  each `checkout-gone` gap's detail as `shown` of the event store gives it,
+  newest first, at most ten.
 
 A scan that fails says the parts are unavailable.
 

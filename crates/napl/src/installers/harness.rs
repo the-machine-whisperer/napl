@@ -59,6 +59,62 @@ pub const HARNESSES: [Harness; 4] = [
     Harness::Copilot,
 ];
 
+/// What a harness can do. napl's hooks and the agents page of the docs are held
+/// to this table by tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capabilities {
+    pub name: &'static str,
+    pub captures: bool,
+    pub digest: bool,
+    pub prompt_note: bool,
+    pub subagent_digest: bool,
+    pub stop_reminder: bool,
+    pub pre_tool_gate: bool,
+    pub approval: bool,
+}
+
+const HOOKED: Capabilities = Capabilities {
+    name: "",
+    captures: true,
+    digest: true,
+    prompt_note: true,
+    subagent_digest: true,
+    stop_reminder: true,
+    pre_tool_gate: true,
+    approval: false,
+};
+
+pub const CAPABILITIES: [Capabilities; 5] = [
+    Capabilities {
+        name: "claude-code",
+        ..HOOKED
+    },
+    Capabilities {
+        name: "codex",
+        ..HOOKED
+    },
+    Capabilities {
+        name: "cursor",
+        prompt_note: false,
+        subagent_digest: false,
+        ..HOOKED
+    },
+    Capabilities {
+        name: "copilot",
+        prompt_note: false,
+        ..HOOKED
+    },
+    Capabilities {
+        name: "generic",
+        digest: false,
+        prompt_note: false,
+        subagent_digest: false,
+        stop_reminder: false,
+        pre_tool_gate: false,
+        ..HOOKED
+    },
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hook {
     pub event: &'static str,
@@ -79,6 +135,7 @@ pub struct HookEntry {
     pub native: &'static str,
     pub command: String,
     pub upgrades: Vec<(String, String)>,
+    pub renews: Vec<(&'static str, &'static str)>,
     pub node: Node,
 }
 
@@ -136,6 +193,13 @@ impl Harness {
         }
     }
 
+    pub fn reads_agents_md(self) -> bool {
+        match self {
+            Harness::ClaudeCode => false,
+            Harness::Codex | Harness::Cursor | Harness::Copilot => true,
+        }
+    }
+
     pub fn instruction_file(self) -> &'static str {
         match self {
             Harness::ClaudeCode => ".claude/rules/napl.md",
@@ -174,7 +238,7 @@ pub fn hooks(harness: Harness) -> [Hook; 8] {
         Harness::ClaudeCode => [
             hook("session-start", "SessionStart", None, 10),
             hook("prompt", "UserPromptSubmit", None, 10),
-            hook("pre-tool", "PreToolUse", Some("Bash"), 10),
+            hook("pre-tool", "PreToolUse", Some("Bash|PowerShell"), 10),
             hook(
                 "post-tool",
                 "PostToolUse",
@@ -268,6 +332,15 @@ pub fn upgrades(harness: Harness, hook: &Hook) -> Vec<(String, String)> {
         .collect()
 }
 
+fn renews(harness: Harness, hook: &Hook) -> Vec<(&'static str, &'static str)> {
+    match (harness, hook.matcher) {
+        (Harness::ClaudeCode, Some(current)) if hook.event == "pre-tool" => {
+            vec![("Bash", current)]
+        }
+        _ => Vec::new(),
+    }
+}
+
 fn matcher_member(matcher: Option<&'static str>) -> Vec<(&'static str, Node)> {
     matcher
         .map(|value| ("matcher", text(value)))
@@ -315,6 +388,7 @@ fn hook_entries(harness: Harness) -> Vec<HookEntry> {
             native: hook.native,
             command: command_line(harness, hook.event),
             upgrades: upgrades(harness, hook),
+            renews: renews(harness, hook),
             node: entry(harness, hook),
         })
         .collect()

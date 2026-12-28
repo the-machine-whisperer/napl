@@ -1,0 +1,107 @@
+---
+title: Setting napl up for a team
+description: What an administrator puts on each machine and in the repository, from hooks and CI to policy, adoption and retention.
+---
+
+napl has no central service and no admin console. Setting it up for a team means a binary on
+each machine, files committed to the repository, and settings on your forge.
+
+## The binary
+
+Every machine builds it, see [Install from source](/docs/install). The hooks call `napl` by
+name, so it must be on the `PATH` the agent sees. `napl init` writes `.napl/requires.json`,
+which says which versions the project accepts.
+
+## Harness hooks
+
+In the root of the project:
+
+```bash
+napl init
+napl init --agent claude-code --agent codex
+```
+
+Commit what it wrote. A teammate who clones the repository has the same setup, and takes one
+step in the harness, listed in [setting up your agent](/docs/agents).
+
+## Managed settings
+
+For Codex, the napl checkout holds `plugins/codex/requirements.toml`. Merge it into your
+fleet's managed `requirements.toml`; hooks declared there are trusted by policy. They call
+`/usr/local/bin/napl`, so change the path if you install it elsewhere. This has not been run
+against a live Codex.
+
+There is no managed settings file for Claude Code, Cursor or Copilot. Use the committed
+project files. For Claude Code there is also a plugin directory, see
+[Claude Code](/docs/agents#claude-code).
+
+## Git hooks
+
+Git hooks are local to a clone, so each developer runs this once:
+
+```bash
+napl init --git-hooks
+```
+
+See [git hooks](/docs/teams#git-hooks) for what the commit gate refuses and for hook managers.
+`git commit --no-verify` skips it.
+
+## CI
+
+The only thing that holds against someone who does not want to follow the rules is a required
+check on your forge. Follow [the CI checks](/docs/teams#ci-checks) and make
+`napl spec sync` required.
+
+## Policy
+
+`.napl/policy.json` is committed with the project. For example, to block an agent's commit
+while a prompt is unrecorded and keep local events for 30 days:
+
+```json title=".napl/policy.json"
+{
+  "v": 1,
+  "preToolGate": "commit",
+  "localRetentionDays": 30
+}
+```
+
+Adding or changing the file needs a decision, which a person records in their own terminal:
+
+```bash
+napl review
+```
+
+Until then the commit gate refuses the commit with `policy-changed-undecided`. All fields are
+in [the policy file](/docs/teams#the-policy-file).
+
+## Turning checks on late
+
+Spec text merged before the spec check was required has no approval behind it. A person
+accepts it as the starting point, once:
+
+```bash
+napl adopt
+```
+
+It runs from a terminal like `napl review`, and an agent cannot run it. It lists the modules
+of the committed head that no approval explains, with each path and size, asks once, and
+records who accepted what. Commit `.napl`. After that the spec sync check passes for exactly
+those texts, and a later change needs approval like any other. It shows the path and size of
+a text and not the text itself, so read the files in the commit before you answer.
+
+## Retention
+
+Each machine keeps its own prompt events, which hold the full text of prompts, in a data
+directory outside the repository, see [what stays on your machine](/docs/data-flow#what-stays-on-your-machine).
+`localRetentionDays` sets how long, 90 by default. A prompt still waiting for a disposition is
+kept at least 90 days. Nobody can collect the events centrally. The weekly
+[export of counts](/docs/weekly-export) is something each developer runs and hands over.
+
+## Check a clone
+
+```bash
+napl doctor
+napl status --human
+```
+
+`doctor` names a fix for every check that fails.
