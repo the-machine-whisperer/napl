@@ -1,8 +1,11 @@
-use crate::auth::{bearer, mint_token, principal_ok, still, token_hash, Caller, Role};
+use crate::auth::{
+    ask, bearer, mint_token, principal_ok, still, token_hash, Caller, Credential, Role,
+};
 use crate::cas::lock_project;
 use crate::db::{db_err, scoped, set, Db};
 use crate::hold::{self, Access};
 use crate::invitation;
+use crate::locks::{self, Mode};
 use crate::policy::{self, DEFAULT_PROTECTED, MAX_POLICY_BYTES};
 use crate::server::App;
 use crate::wire::{forbidden, last_owner, policy_invalid, unauthenticated, usage, SyncError};
@@ -35,17 +38,15 @@ pub(crate) async fn still_owner(
     Ok(())
 }
 
+/// Ends the grants that go back to a principal: those they minted, and those
+/// minted with one of them. The caller owns the principal's name.
 pub async fn revoke_grants(
     tx: &Transaction<'_>,
     principal: &str,
     project: Option<&str>,
 ) -> Result<(), SyncError> {
     tx.execute(
-        "with recursive doomed (hash, project) as ( \
-         select hash, project from grants where created_by = $1 and ($2::text is null or project = $2) \
-         union select g.hash, g.project from doomed d \
-         join grants g on g.project = d.project and g.created_by = 'token:' || left(d.hash, 8)) \
-         delete from grants g using doomed d where g.hash = d.hash",
+        "delete from grants where root = $1 and ($2::text is null or project = $2)",
         &[&principal, &project],
     )
     .await
@@ -54,8 +55,8 @@ pub async fn revoke_grants(
 }
 
 /// Leaving the last project of an org ends the sign-ins limited to it. One
-/// without a limit is the operator's to give and stays. The caller holds the
-/// principal's lock.
+/// without a limit is the operator's to give and stays. The caller owns the
+/// principal's name.
 async fn end_member(
     tx: &Transaction<'_>,
     org: &str,
@@ -154,20 +155,25 @@ pub async fn mint(
                 .ok_or_else(|| usage("`expiresIn` is 1 to 31622400 seconds"))? as f64,
         ),
     };
+    let root = match &who.credential {
+        Credential::Grant { root, .. } => root,
+        _ => &who.actor,
+    };
     let token = mint_token()?;
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
     still_owner(&tx, who, project, None).await?;
     hold::require(&tx, project, Access::Write).await?;
     tx.execute(
-        "insert into grants (hash, org, project, role, created_by, expires_at) \
-         values ($1, $2, $3, $4, $5, now() + make_interval(secs => $6::float8))",
+        "insert into grants (hash, org, project, role, created_by, root, expires_at) \
+         values ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7::float8))",
         &[
             &token_hash(&token),
             &who.org,
             &project,
             &role.as_str(),
             &who.actor,
+            &root,
             &lifetime,
         ],
     )
@@ -472,7 +478,9 @@ pub async fn set_policy(
     };
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
-    still_owner(&tx, who, project, None).await?;
+    let is_owner = |role| role == Role::Owner;
+    locks::project_in_turn(&tx, project).await?;
+    ask(&tx, who, project, is_owner).await?;
     hold::require(&tx, project, Access::Write).await?;
     let before = stored(&tx, project).await?;
     tx.execute(
@@ -510,6 +518,7 @@ pub async fn set_policy(
         },
     )
     .await?;
+    still(&tx, who, project, None, is_owner).await?;
     tx.commit().await.map_err(db_err)?;
     Ok((200, policy_body(&after)))
 }
@@ -520,11 +529,12 @@ pub async fn revoke(db: &Db, headers: &HeaderMap) -> Result<(), SyncError> {
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
     set(&tx, "app.token_hash", &hash).await?;
     let grant = tx
-        .query_opt("select org from grants where hash = $1", &[&hash])
+        .query_opt("select org, root from grants where hash = $1", &[&hash])
         .await
         .map_err(db_err)?;
     if let Some(row) = grant {
         set(&tx, "app.org", row.get(0)).await?;
+        locks::name(&tx, row.get(1), Mode::Own).await?;
         tx.execute("delete from grants where hash = $1", &[&hash])
             .await
             .map_err(db_err)?;

@@ -1,5 +1,6 @@
 use crate::auth::{mint_token, principal_ok, random_bytes, signed_in_still, token_hash, Session};
 use crate::db::{db_err, Db};
+use crate::locks::{self, Mode, Space};
 use crate::wire::{
     access_denied, authorization_pending, expired_token, slow_down, unauthenticated, usage,
     SyncError,
@@ -51,19 +52,12 @@ pub fn normalize_user_code(text: &str) -> Option<String> {
         .then_some(code)
 }
 
-pub(crate) async fn serialize(tx: &Transaction<'_>, key: &str) -> Result<(), SyncError> {
-    tx.execute("select pg_advisory_xact_lock(hashtext($1))", &[&key])
-        .await
-        .map_err(db_err)?;
-    Ok(())
-}
-
 pub async fn start(db: &Db, public_url: &str, source: &str) -> Result<Value, SyncError> {
     let device_code = mint_token()?;
     let user_code = new_user_code()?;
     let mut conn = db.conn().await?;
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
-    serialize(&tx, DEVICE_LOCK).await?;
+    locks::own(&tx, Space::Service, DEVICE_LOCK).await?;
     let live = tx
         .query_one(
             "select count(*), count(*) filter (where source = $1) from device_codes where expires_at > now()",
@@ -94,58 +88,6 @@ pub async fn start(db: &Db, public_url: &str, source: &str) -> Result<Value, Syn
         "interval": POLL_SECONDS,
         "expiresIn": DEVICE_SECONDS,
     }))
-}
-
-pub async fn hold_principal(tx: &Transaction<'_>, principal: &str) -> Result<bool, SyncError> {
-    let held = tx
-        .query_opt(
-            "select 1 from principals where id = $1 for key share",
-            &[&principal],
-        )
-        .await
-        .map_err(db_err)?;
-    Ok(held.is_some())
-}
-
-/// Ending a sign-in takes the lock that making one shares, so what was in
-/// flight is either there to be deleted or finds nothing to go on from.
-pub(crate) async fn lock_principal(
-    tx: &Transaction<'_>,
-    principal: &str,
-) -> Result<bool, SyncError> {
-    let locked = tx
-        .query_opt(
-            "select 1 from principals where id = $1 for update",
-            &[&principal],
-        )
-        .await
-        .map_err(db_err)?;
-    Ok(locked.is_some())
-}
-
-/// Takes the rows of whoever acts, to share, and of whoever the write is about,
-/// for itself, in the order of their names, so that two people who change each
-/// other in two projects wait and never deadlock.
-pub(crate) async fn lock_names(
-    tx: &Transaction<'_>,
-    acting: Option<&str>,
-    about: Option<&str>,
-) -> Result<(), SyncError> {
-    let mut names: Vec<(&str, bool)> = acting
-        .filter(|name| about != Some(*name))
-        .map(|name| (name, false))
-        .into_iter()
-        .chain(about.map(|name| (name, true)))
-        .collect();
-    names.sort_unstable();
-    for (name, own) in names {
-        if own {
-            lock_principal(tx, name).await?;
-        } else {
-            hold_principal(tx, name).await?;
-        }
-    }
-    Ok(())
 }
 
 pub(crate) async fn chain_live(tx: &Transaction<'_>, chain: &str) -> Result<bool, SyncError> {
@@ -221,7 +163,7 @@ async fn poll_in(
         .map_err(db_err)?
         .and_then(|row| row.get(0));
     let known = match &approver {
-        Some(principal) => hold_principal(tx, principal).await?,
+        Some(principal) => locks::name(tx, principal, Mode::Share).await?,
         None => false,
     };
     let row = tx
@@ -301,7 +243,7 @@ async fn refresh_in(
     let Some(principal) = owner else {
         return Ok(Err(unauthenticated()));
     };
-    let known = lock_principal(tx, &principal).await?;
+    let known = locks::name(tx, &principal, Mode::Own).await?;
     let row = tx
         .query_opt(
             "select chain, used, expires_at <= now(), limited_to from refresh_tokens where hash = $1 for update",
@@ -342,7 +284,7 @@ pub async fn refresh(db: &Db, refresh_token: &str) -> Result<Value, SyncError> {
 }
 
 /// Ends the sign-ins of a principal that are limited to one org, or with no
-/// org every one of them. The caller holds the principal's lock.
+/// org every one of them. The caller owns the principal's name.
 pub(crate) async fn end_sign_ins(
     tx: &Transaction<'_>,
     principal: &str,
@@ -365,7 +307,7 @@ pub(crate) async fn end_sign_ins(
 pub async fn revoke(db: &Db, session: &Session) -> Result<(), SyncError> {
     let mut conn = db.conn().await?;
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
-    lock_principal(&tx, &session.principal).await?;
+    locks::name(&tx, &session.principal, Mode::Own).await?;
     revoke_chain(&tx, &session.chain).await?;
     tx.commit().await.map_err(db_err)
 }
@@ -398,14 +340,14 @@ pub(crate) struct Typed<'a> {
     pub inviter: Option<&'a str>,
 }
 
-/// The caller holds the advisory lock on the principal's name.
+/// The caller owns the principal's name.
 pub(crate) async fn approve_in(
     tx: &Transaction<'_>,
     typed: &Typed<'_>,
 ) -> Result<Result<(), SyncError>, SyncError> {
     if let Some(inviter) = typed.inviter {
         let org = typed.limited_to.unwrap_or_default();
-        serialize(tx, &format!("wrong-codes:{org}:{inviter}")).await?;
+        locks::own(tx, Space::WrongCodes, &format!("{org}:{inviter}")).await?;
     }
     let recent = tx
         .query_one(
@@ -442,8 +384,8 @@ pub(crate) async fn approve_in(
 pub async fn approve(db: &Db, approver: &Session, user_code: &str) -> Result<(), SyncError> {
     let mut conn = db.conn().await?;
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
-    serialize(&tx, &approver.principal).await?;
-    if !hold_principal(&tx, &approver.principal).await? || !signed_in_still(&tx, approver).await? {
+    let known = locks::name(&tx, &approver.principal, Mode::Own).await?;
+    if !known || !signed_in_still(&tx, approver).await? {
         return Err(unauthenticated());
     }
     let typed = Typed {

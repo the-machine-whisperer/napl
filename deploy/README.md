@@ -12,7 +12,7 @@ export S3_SECRET_KEY=$(openssl rand -hex 24)
 docker compose -f deploy/compose.yaml up --build
 ```
 
-`migrate` runs once as the database owner, creates the `napl_sync_service` login with the password above and applies the SQL migrations. `sync-api` then runs with the service login only. That login is not a superuser, owns no table and has no `BYPASSRLS`, so row-level security per org binds it. The server refuses to start if its role could bypass it.
+`migrate` runs once as the database owner, creates the `napl_sync_service` login with the password above and applies the SQL migrations. `sync-api` then runs with the service login only. That login is not a superuser, owns no table and has no `BYPASSRLS`, so row-level security per org binds it. The server refuses to start if its role could bypass it. The database is PostgreSQL 17 or newer; `migrate` and the server refuse an older one, which cannot end a transaction that takes too long.
 
 Keep the two passwords: a later run needs the same ones.
 
@@ -28,6 +28,8 @@ docker compose -f deploy/compose.yaml run --rm operator gc
 ```
 
 `provision` prints an owner token once and, with `--public-url`, the owner's invitation link on a second line. `approve` signs a principal in without a link: run it with the code a client shows. `gc` deletes objects that have been unreachable for 30 days, deletes bytes in the bucket that no row names once they are a day old, and sweeps expired credentials, invitations and prompt references, so run it daily. It prints how many of each, the second kind as `orphaned`. An upload cut off by a crash of the server, or a `gc` that stopped half way, is what leaves such bytes. The bucket key needs to list the bucket as well as read, write and delete in it.
+
+`erase` and `provision` never keep a project waiting for long. If something else holds the project or the name they need, they let go, try again ten times within about ten seconds, and then end with exit code 2 and a line that says what was held. Nothing has changed then: run the command again.
 
 A command word or flag the binary does not know ends with exit code 2 and starts nothing. `--help` prints the commands. The server is `serve`, as in `compose.yaml`; with no command word it serves too.
 

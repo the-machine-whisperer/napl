@@ -40,3 +40,15 @@ end;
 $$ language plpgsql;
 create trigger principals_forgotten after delete on principals
     for each row execute function forget_principal();
+alter table grants add column root text null;
+with recursive made (hash, project, root) as (
+    select hash, project, case created_by when 'operator' then 'operator:' || project else created_by end
+        from grants where created_by not like 'token:%'
+    union
+    select g.hash, g.project, m.root from made m
+        join grants g on g.project = m.project and g.created_by = 'token:' || left(m.hash, 8)
+)
+update grants g set root = m.root from made m where m.hash = g.hash;
+update grants set root = created_by where root is null;
+alter table grants alter column root set not null;
+create index grants_by_root on grants (root, project);

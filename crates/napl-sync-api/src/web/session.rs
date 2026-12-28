@@ -1,6 +1,7 @@
 use crate::auth::{member_of, mint_token, project_name_ok, token_hash, Session};
 use crate::db::{db_err, Db};
-use crate::device::{chain_live, hold_principal, lock_principal};
+use crate::device::chain_live;
+use crate::locks::{self, Mode, Space};
 use crate::wire::{project_absent, slow_down, SyncError};
 use axum::http::{HeaderMap, Uri};
 use std::ops::DerefMut;
@@ -27,12 +28,7 @@ pub async fn mint(db: &Db, session: &Session, project: Option<&str>) -> Result<S
     let token = mint_token()?;
     let mut conn = db.conn().await?;
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
-    tx.execute(
-        "select pg_advisory_xact_lock(hashtext($1))",
-        &[&format!("web-link:{}", session.principal)],
-    )
-    .await
-    .map_err(db_err)?;
+    locks::own(&tx, Space::WebLinks, &session.principal).await?;
     if let Some(project) = project {
         if !project_name_ok(project) {
             return Err(project_absent());
@@ -99,7 +95,7 @@ async fn redeem_in(tx: &Transaction<'_>, hash: &str) -> Result<Option<Redeemed>,
     let Some(principal) = owner else {
         return Ok(None);
     };
-    let known = hold_principal(tx, &principal).await?;
+    let known = locks::name(tx, &principal, Mode::Share).await?;
     let row = tx
         .query_opt(
             "delete from web_links where hash = $1 and expires_at > now() returning chain, project, limited_to",
@@ -182,7 +178,7 @@ pub async fn end(db: &Db, token: &str) -> Result<(), SyncError> {
         .await
         .map_err(db_err)?;
     if let Some(row) = owner {
-        lock_principal(&tx, row.get(0)).await?;
+        locks::name(&tx, row.get(0), Mode::Own).await?;
     }
     tx.execute("delete from web_sessions where hash = $1", &[&hash])
         .await

@@ -523,3 +523,127 @@ fn a_body_that_does_not_arrive_is_given_up_after_a_minute() {
     assert!(answer.starts_with("HTTP/1.1 408 "), "{answer}");
     assert!(answer.contains("body-timeout"), "{answer}");
 }
+
+fn run(service: &Service, sql: &str) {
+    service.runtime.block_on(async {
+        let (client, connection) =
+            tokio_postgres::connect(&service.infra.admin_url(), tokio_postgres::NoTls)
+                .await
+                .expect("admin");
+        tokio::spawn(connection);
+        client.batch_execute(sql).await.expect("runs");
+    });
+}
+
+/// An event that names `edges` other objects.
+fn wide(edges: usize) -> Obj {
+    let parents: Vec<String> = (0..edges).map(|i| format!("{i:064x}")).collect();
+    let parents: Vec<&str> = parents.iter().map(String::as_str).collect();
+    event("wide", &parents)
+}
+
+/// A14: what one object may name, and that a refusal says why. The size limit
+/// of an object is what it was.
+#[test]
+fn an_object_that_names_too_many_others_is_refused_with_the_reason() {
+    let service = Service::start();
+    let (_, bob) = owner_and_contributor(&service);
+    let most = wide(10_000);
+    let accepted = (0..5).any(|_| service.put_object("p-a", &bob, &most).status == 201);
+    assert!(accepted, "the largest object there may be, on a busy host");
+    let edges = "select count(*) from edges where project = 'p-a'";
+    assert_eq!(count(&service, edges), 10_000);
+
+    let over = wide(10_001);
+    let refusal = service
+        .put_object("p-a", &bob, &over)
+        .refused(413, "resource-limit");
+    let why = refusal["detail"].as_str().expect("a reason");
+    assert!(why.contains("10001") && why.contains("10000"), "{why}");
+    let refs: Vec<_> = (0..10_000)
+        .map(|i| json!({"id": format!("r{i}")}))
+        .collect();
+    let proposal = frame(
+        ObjectKind::Proposal,
+        &json!({"v": 1, "base": "a".repeat(64), "module": "m", "ops": [], "attribution": [], "disposition": "amended", "promptRefs": refs, "rationale": "r"}),
+    );
+    service
+        .put_object("p-a", &bob, &proposal)
+        .refused(413, "resource-limit");
+    for refused in [&over, &proposal] {
+        assert!(!has_row(&service, "p-a", &refused.0));
+        assert!(!in_bucket(&service, "p-a", &refused.0));
+    }
+
+    let most_bytes = 16 * 1024 * 1024;
+    let framing = blob(&"x".repeat(most_bytes - 100)).1.len() - (most_bytes - 100);
+    let large = blob(&"x".repeat(most_bytes - framing));
+    assert_eq!(large.1.len(), most_bytes);
+    service.put_object("p-a", &bob, &large).expect(201);
+    assert_eq!(used(&service, "p-a"), size(&most) + size(&large));
+}
+
+/// A14: a transaction that holds somebody's name gives up after a second, also
+/// when each of its statements is short, and B1 holds for what it leaves.
+#[test]
+fn a_write_that_holds_a_name_too_long_gives_up_as_a_whole() {
+    let service = Service::start();
+    let (alice, bob) = owner_and_contributor(&service);
+    run(
+        &service,
+        "create function slow() returns trigger as $$ begin perform pg_sleep(0.6); return new; end; $$ language plpgsql; \
+         create trigger slow before insert on decision_uploads for each row execute function slow(); \
+         create trigger slow before insert on grants for each row execute function slow(); \
+         create trigger slow before insert on audit for each row when (new.action in ('decision', 'member.token')) execute function slow();",
+    );
+    let named = decision(&"b".repeat(64), "approved", "bob");
+    let owner = json!({"role": "ci"});
+    let grants = "select count(*) from grants where created_by <> 'operator'";
+    service
+        .put_object("p-a", &bob, &named)
+        .refused(503, "unavailable");
+    service
+        .post("/v1/p/p-a/tokens", Some(&alice), owner.clone())
+        .refused(503, "unavailable");
+    assert!(!has_row(&service, "p-a", &named.0));
+    assert!(!in_bucket(&service, "p-a", &named.0), "bytes with no row");
+    assert_eq!(used(&service, "p-a"), 0);
+    assert_eq!(count(&service, grants), 0);
+
+    run(
+        &service,
+        "drop trigger slow on decision_uploads; drop trigger slow on audit; drop trigger slow on grants",
+    );
+    service.put_object("p-a", &bob, &named).expect(201);
+    service
+        .post("/v1/p/p-a/tokens", Some(&alice), owner)
+        .expect(200);
+}
+
+/// A17.
+#[test]
+fn a_gc_leaves_an_expired_row_that_somebody_holds_to_the_next_one() {
+    let service = Service::start();
+    run(
+        &service,
+        "insert into sessions (hash, principal, chain, expires_at) select 's' || n, 'bob', 'c', now() - interval '1 hour' from generate_series(1, 12000) n; \
+         insert into orgs values ('org-1'); insert into projects (id, org) values ('p-a', 'org-1'); \
+         insert into grants (hash, org, project, role, created_by, root, expires_at) select 'g' || n, 'org-1', 'p-a', 'ci', 'bob', 'bob', now() - interval '1 hour' from generate_series(1, 3) n",
+    );
+    let left = "select (select count(*) from sessions) + (select count(*) from grants)";
+    std::thread::scope(|scope| {
+        let holding = scope.spawn(|| {
+            run(
+                &service,
+                "begin; select 1 from sessions where hash = 's7' for update; select 1 from grants where hash = 'g2' for update; \
+                 select pg_sleep(15); commit",
+            );
+        });
+        std::thread::sleep(Duration::from_millis(600));
+        operate(&service, &["gc"]);
+        assert!(!holding.is_finished(), "the gc waited");
+        assert_eq!(count(&service, left), 2);
+    });
+    operate(&service, &["gc"]);
+    assert_eq!(count(&service, left), 0);
+}

@@ -6,6 +6,7 @@ pub mod envelope;
 pub mod hold;
 pub mod invitation;
 pub mod landing;
+pub mod locks;
 pub mod maintenance;
 pub mod merge;
 pub mod openapi;

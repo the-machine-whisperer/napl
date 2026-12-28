@@ -1,14 +1,23 @@
 use crate::auth::{mint_token, principal_ok, project_name_ok, random_bytes, token_hash, Role};
 use crate::db::{db_err, Db};
+use crate::locks::{self, Mode, Space, HOLD_LIMIT};
 use crate::s3::{Listed, ObjectStore};
-use crate::wire::{usage, SyncError};
+use crate::wire::{unavailable, usage, SyncError};
 use std::collections::{BTreeSet, HashMap};
-use tokio_postgres::Transaction;
+use std::future::Future;
+use std::time::{Duration, Instant};
+use tokio_postgres::error::SqlState;
+use tokio_postgres::types::ToSql;
+use tokio_postgres::{Error, Transaction};
 
 pub const DEFAULT_GRACE_DAYS: i32 = 30;
 const DEFAULT_RETENTION_DAYS: i32 = 90;
 const OPERATOR: &str = "operator";
-const ERASURES: &str = "erasures:";
+const ERASURES: &str = "erasures";
+const PROJECT_ROW: &str = "select 1 from projects where id = $1 for update";
+const TRIES: usize = 10;
+const PAUSE: Duration = Duration::from_millis(200);
+const SWEEP_ROWS: i64 = 5000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Erased {
@@ -24,6 +33,103 @@ pub struct Collected {
     pub orphaned: u64,
 }
 
+/// What ends one try of an operator's command: something it needs was held too
+/// long, named in words for the operator, or a failure.
+enum Stop {
+    Held(String),
+    Failed(SyncError),
+}
+
+impl From<SyncError> for Stop {
+    fn from(error: SyncError) -> Stop {
+        Stop::Failed(error)
+    }
+}
+
+/// Takes the locks of one try of an operator's command, which waits for all of
+/// them together no longer than a caller may hold one.
+struct Try<'a> {
+    tx: &'a Transaction<'a>,
+    until: Instant,
+}
+
+impl<'a> Try<'a> {
+    fn new(tx: &'a Transaction<'a>) -> Try<'a> {
+        Try {
+            tx,
+            until: Instant::now() + HOLD_LIMIT,
+        }
+    }
+
+    async fn get<T>(
+        &self,
+        what: &str,
+        waiting: impl Future<Output = Result<T, Error>>,
+    ) -> Result<T, Stop> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        self.wait_at_most(left.as_millis().max(1)).await?;
+        waiting.await.map_err(|error| match error.code() {
+            Some(&SqlState::LOCK_NOT_AVAILABLE) => Stop::Held(what.to_string()),
+            _ => Stop::Failed(db_err(error)),
+        })
+    }
+
+    async fn run(
+        &self,
+        what: &str,
+        sql: &str,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<u64, Stop> {
+        self.get(what, self.tx.execute(sql, params)).await
+    }
+
+    async fn wait_at_most(&self, millis: u128) -> Result<(), SyncError> {
+        crate::db::set(self.tx, "lock_timeout", &millis.to_string()).await
+    }
+
+    async fn ready(self) -> Result<(), SyncError> {
+        self.wait_at_most(0).await
+    }
+}
+
+fn gave_up(command: &str, held: &str) -> SyncError {
+    unavailable(format!(
+        "{command} gave up after {TRIES} tries and changed nothing: {held} was held by something else"
+    ))
+}
+
+/// Takes the project and the name of its owner for this transaction.
+async fn locked_for_provision(
+    tx: &Transaction<'_>,
+    org: &str,
+    project: &str,
+    owner: Option<&str>,
+) -> Result<(), Stop> {
+    let trying = Try::new(tx);
+    let the_project = format!("the project {project}");
+    let new_org = "insert into orgs (org) values ($1) on conflict do nothing";
+    let new_project = "insert into projects (id, org) values ($1, $2) on conflict (id) do nothing";
+    let new_name = "insert into principals (id) values ($1) on conflict do nothing";
+    trying
+        .run(&format!("the org {org}"), new_org, &[&org])
+        .await?;
+    trying
+        .run(&the_project, new_project, &[&project, &org])
+        .await?;
+    if let Some(owner) = owner {
+        let the_name = format!("the name {owner}");
+        trying.run(&the_project, PROJECT_ROW, &[&project]).await?;
+        let name = locks::take(tx, Space::Names, locks::number(owner), Mode::Own);
+        trying.get(&the_name, name).await?;
+        locks::limit(tx).await?;
+        trying.run(&the_name, new_name, &[&owner]).await?;
+        let row = locks::name_row(tx, owner, Mode::Own);
+        trying.get(&the_name, row).await?;
+    }
+    Ok(trying.ready().await?)
+}
+
+/// The caller holds what `locked_for_provision` takes.
 async fn provision_in(
     tx: &Transaction<'_>,
     org: &str,
@@ -32,18 +138,6 @@ async fn provision_in(
     token: &str,
     invitation: Option<&str>,
 ) -> Result<(), SyncError> {
-    tx.execute(
-        "insert into orgs (org) values ($1) on conflict do nothing",
-        &[&org],
-    )
-    .await
-    .map_err(db_err)?;
-    tx.execute(
-        "insert into projects (id, org) values ($1, $2) on conflict (id) do nothing",
-        &[&project, &org],
-    )
-    .await
-    .map_err(db_err)?;
     let holder: String = tx
         .query_one("select org from projects where id = $1", &[&project])
         .await
@@ -53,15 +147,6 @@ async fn provision_in(
         return Err(usage(format!("project {project} belongs to another org")));
     }
     if let Some(owner) = owner {
-        crate::cas::lock_project(tx, project).await?;
-        crate::device::serialize(tx, owner).await?;
-        tx.execute(
-            "insert into principals (id) values ($1) on conflict do nothing",
-            &[&owner],
-        )
-        .await
-        .map_err(db_err)?;
-        crate::device::lock_principal(tx, owner).await?;
         crate::device::end_sign_ins(tx, owner, Some(org)).await?;
         tx.execute(
             "insert into members (org, project, principal, role) values ($1, $2, $3, $4) \
@@ -90,13 +175,14 @@ async fn provision_in(
         }
     }
     tx.execute(
-        "insert into grants (hash, org, project, role, created_by) values ($1, $2, $3, $4, $5)",
+        "insert into grants (hash, org, project, role, created_by, root) values ($1, $2, $3, $4, $5, $6)",
         &[
             &token_hash(token),
             &org,
             &project,
             &Role::Owner.as_str(),
             &OPERATOR,
+            &format!("{OPERATOR}:{project}"),
         ],
     )
     .await
@@ -144,10 +230,22 @@ async fn provisioned(
     }
     let token = mint_token()?;
     let mut client = db.admin().await.map_err(db_err)?;
-    let tx = client.transaction().await.map_err(db_err)?;
-    provision_in(&tx, org, project, owner, &token, invitation).await?;
-    tx.commit().await.map_err(db_err)?;
-    Ok(token)
+    let mut last = String::new();
+    for _ in 0..TRIES {
+        let tx = client.transaction().await.map_err(db_err)?;
+        match locked_for_provision(&tx, org, project, owner).await {
+            Ok(()) => {
+                provision_in(&tx, org, project, owner, &token, invitation).await?;
+                tx.commit().await.map_err(db_err)?;
+                return Ok(token);
+            }
+            Err(Stop::Held(held)) => last = held,
+            Err(Stop::Failed(error)) => return Err(error),
+        }
+        tx.rollback().await.map_err(db_err)?;
+        tokio::time::sleep(PAUSE).await;
+    }
+    Err(gave_up("provision", &last))
 }
 
 async fn affected(
@@ -159,7 +257,7 @@ async fn affected(
     let rows = tx
         .query(
             "select org, project from members where principal = $1 \
-             union select org, project from grants where created_by = $1 \
+             union select org, project from grants where root = $1 \
              union select org, project from objects where uploaded_by = $1 \
              union select org, project from decision_uploads where principal = $1 \
              union select org, project from decisions where declared_principal = $1 or declared_principal like $2 \
@@ -243,25 +341,33 @@ async fn tombstone_rows(
 
 /// Takes everything an erasure needs before it changes a row: every project
 /// that names the principal, then the name, in the order every write takes
-/// them. Answers nothing when another project came to name them meanwhile, for
-/// its row can no longer be taken in that order.
+/// them. Another project that came to name them meanwhile makes the try fail,
+/// for its row can no longer be taken in that order.
 async fn locked_for_erasure(
     tx: &Transaction<'_>,
     principal: &str,
-) -> Result<Option<Vec<(String, String)>>, SyncError> {
-    crate::device::serialize(tx, ERASURES).await?;
+) -> Result<Vec<(String, String)>, Stop> {
+    locks::own(tx, Space::Service, ERASURES).await?;
     let known = affected(tx, principal).await?;
-    let names: Vec<&String> = known.iter().map(|(_, project)| project).collect();
-    tx.execute(
-        "select 1 from projects where id = any($1) order by id for update",
-        &[&names],
-    )
-    .await
-    .map_err(db_err)?;
-    crate::device::serialize(tx, principal).await?;
-    crate::device::lock_principal(tx, principal).await?;
+    let projects: BTreeSet<&String> = known.iter().map(|(_, project)| project).collect();
+    let the_name = format!("the name {principal}");
+    let trying = Try::new(tx);
+    for project in &projects {
+        let what = format!("the project {project}");
+        trying.run(&what, PROJECT_ROW, &[project]).await?;
+    }
+    let name = locks::take(tx, Space::Names, locks::number(principal), Mode::Own);
+    trying.get(&the_name, name).await?;
+    let row = locks::name_row(tx, principal, Mode::Own);
+    trying.get(&the_name, row).await?;
+    trying.ready().await?;
     let now = affected(tx, principal).await?;
-    Ok(now.iter().all(|entry| known.contains(entry)).then_some(now))
+    match now.iter().find(|entry| !known.contains(entry)) {
+        Some((_, project)) => Err(Stop::Held(format!(
+            "the project {project}, which just came to name them,"
+        ))),
+        None => Ok(now),
+    }
 }
 
 pub async fn erase(db: &Db, principal: &str) -> Result<Erased, SyncError> {
@@ -274,17 +380,38 @@ pub async fn erase(db: &Db, principal: &str) -> Result<Erased, SyncError> {
         .collect();
     let (tombstone, alias) = (format!("erased:{unique}"), format!("erased-{unique}"));
     let mut client = db.admin().await.map_err(db_err)?;
-    let (tx, mut projects) = loop {
+    let mut last = String::new();
+    for _ in 0..TRIES {
         let tx = client.transaction().await.map_err(db_err)?;
-        match locked_for_erasure(&tx, principal).await? {
-            Some(projects) => break (tx, projects),
-            None => tx.rollback().await.map_err(db_err)?,
+        match locked_for_erasure(&tx, principal).await {
+            Ok(projects) => {
+                let projects = erase_in(&tx, principal, projects, &tombstone, &alias).await?;
+                tx.commit().await.map_err(db_err)?;
+                return Ok(Erased {
+                    tombstone,
+                    projects,
+                });
+            }
+            Err(Stop::Held(held)) => last = held,
+            Err(Stop::Failed(error)) => return Err(error),
         }
-    };
-    tx.execute("select set_config('napl.erasing', 'on', true)", &[])
-        .await
-        .map_err(db_err)?;
-    tombstone_rows(&tx, principal, &tombstone, &alias).await?;
+        tx.rollback().await.map_err(db_err)?;
+        tokio::time::sleep(PAUSE).await;
+    }
+    Err(gave_up("erase", &last))
+}
+
+/// The caller holds what `locked_for_erasure` takes. Answers how many projects
+/// named the principal.
+async fn erase_in(
+    tx: &Transaction<'_>,
+    principal: &str,
+    mut projects: Vec<(String, String)>,
+    tombstone: &str,
+    alias: &str,
+) -> Result<usize, SyncError> {
+    crate::db::set(tx, "napl.erasing", "on").await?;
+    tombstone_rows(tx, principal, tombstone, alias).await?;
     let count = projects.len();
     if projects.is_empty() {
         projects.push(("-".to_string(), "-".to_string()));
@@ -298,11 +425,7 @@ pub async fn erase(db: &Db, principal: &str) -> Result<Erased, SyncError> {
         .await
         .map_err(db_err)?;
     }
-    tx.commit().await.map_err(db_err)?;
-    Ok(Erased {
-        tombstone,
-        projects: count,
-    })
+    Ok(count)
 }
 
 async fn reachable(tx: &Transaction<'_>, project: &str) -> Result<Vec<String>, SyncError> {
@@ -365,6 +488,7 @@ async fn collect_project(
 ) -> Result<(), SyncError> {
     let mut client = db.admin().await.map_err(db_err)?;
     let tx = client.transaction().await.map_err(db_err)?;
+    locks::turn(&tx, project).await?;
     crate::cas::lock_project(&tx, project).await?;
     let keep = reachable(&tx, project).await?;
     totals.unreachable += tx
@@ -480,29 +604,42 @@ async fn collect_orphans(
     }
 }
 
+/// Deletes what has expired, a few thousand rows at a time, and leaves a row
+/// that another transaction holds to the next `gc`: it waits for nobody, so it
+/// may take rows in any order.
 async fn sweep(db: &Db) -> Result<u64, SyncError> {
     let client = db.admin().await.map_err(db_err)?;
+    let refs_due = format!(
+        "created_at <= now() - make_interval(days => coalesce( \
+         (select p.retention_days from policies p where p.project = t.project), {DEFAULT_RETENTION_DAYS}))"
+    );
     let mut expired = 0;
-    for statement in [
-        "delete from sessions where expires_at <= now()",
-        "delete from refresh_tokens where expires_at <= now()",
-        "delete from device_codes where expires_at <= now()",
-        "delete from grants where expires_at <= now()",
-        "delete from web_links where expires_at <= now()",
-        "delete from web_sessions where expires_at <= now()",
-        "delete from invitations where expires_at <= now()",
-        "delete from approval_failures where at <= now() - interval '1 day'",
+    for (table, due) in [
+        ("sessions", "expires_at <= now()"),
+        ("refresh_tokens", "expires_at <= now()"),
+        ("device_codes", "expires_at <= now()"),
+        ("grants", "expires_at <= now()"),
+        ("web_links", "expires_at <= now()"),
+        ("web_sessions", "expires_at <= now()"),
+        ("invitations", "expires_at <= now()"),
+        ("approval_failures", "at <= now() - interval '1 day'"),
+        ("prompt_refs", refs_due.as_str()),
     ] {
-        expired += client.execute(statement, &[]).await.map_err(db_err)?;
+        let statement = format!(
+            "delete from {table} where ctid = any (array( \
+             select t.ctid from {table} t where {due} limit $1 for update of t skip locked))"
+        );
+        loop {
+            let gone = client
+                .execute(&statement, &[&SWEEP_ROWS])
+                .await
+                .map_err(db_err)?;
+            expired += gone;
+            if gone == 0 {
+                break;
+            }
+        }
     }
-    expired += client
-        .execute(
-            "delete from prompt_refs r where r.created_at <= now() - make_interval(days => coalesce( \
-             (select p.retention_days from policies p where p.project = r.project), $1))",
-            &[&DEFAULT_RETENTION_DAYS],
-        )
-        .await
-        .map_err(db_err)?;
     Ok(expired)
 }
 

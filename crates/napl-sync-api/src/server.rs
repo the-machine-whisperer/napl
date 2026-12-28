@@ -1,8 +1,9 @@
-use crate::auth::{caller, project_name_ok, still, AuthMode, Caller, OpenProjects, Role};
+use crate::auth::{ask, caller, project_name_ok, still, AuthMode, Caller, OpenProjects, Role};
 use crate::cas::{cas, CasContext, CasRequest};
 use crate::db::{db_err, scoped, set, Db, EventRow};
 use crate::envelope::{inspect, Inspected};
 use crate::hold::{self, Access, Hold, DEFAULT_QUOTA_BYTES};
+use crate::locks;
 use crate::maintenance::remove_unindexed;
 use crate::merge::MergeQueue;
 use crate::query::QueryConfig;
@@ -622,37 +623,28 @@ async fn proposal_approved(
     Ok(row.is_some())
 }
 
-/// The insert locks the project's usage row through the byte count, so two
-/// uploads are judged one after the other and cannot both take the last room.
-/// A compare-and-swap never locks that row, so uploads do not wait for one.
-/// `made` turns true when the bytes are put here.
-async fn index_object(
-    sink: &Sink,
+/// Writes what an object names, each list in one statement.
+async fn write_index(
+    tx: &tokio_postgres::Transaction<'_>,
     who: &Caller,
     upload: &Upload,
-    stored: Stored,
-    bytes: Vec<u8>,
-    made: &mut bool,
-) -> Result<bool, SyncError> {
-    let mut conn = sink.db.conn().await?;
-    let tx = scoped(&mut conn, &who.org).await?;
-    still(&tx, who, &upload.project, None, |role| upload.open_to(role)).await?;
-    let size = i32::try_from(upload.size).unwrap_or(i32::MAX);
+) -> Result<(), SyncError> {
     let (project, name, inspected) = (&upload.project, &upload.name, &upload.inspected);
-    let created = tx
-        .execute(
-            "insert into objects (org, project, hash, kind, size, uploaded_by) values ($1, $2, $3, $4, $5, $6) \
-             on conflict do nothing",
-            &[&who.org, &project, &name, &inspected.kind.as_wire(), &size, &who.actor],
-        )
-        .await
-        .map_err(db_err)?
-        == 1;
-    for edge in &inspected.edges {
+    let edges = &inspected.edges;
+    if !edges.is_empty() {
         tx.execute(
-            "insert into edges (org, project, src, dst, role, promisable) values ($1, $2, $3, $4, $5, $6) \
+            "insert into edges (org, project, src, dst, role, promisable) \
+             select $1, $2, $3, e.dst, e.role, e.promisable \
+             from unnest($4::text[], $5::text[], $6::bool[]) as e (dst, role, promisable) \
              on conflict do nothing",
-            &[&who.org, &project, &name, &edge.dst, &edge.role, &edge.promisable],
+            &[
+                &who.org,
+                project,
+                name,
+                &edges.iter().map(|edge| &edge.dst).collect::<Vec<_>>(),
+                &edges.iter().map(|edge| &edge.role).collect::<Vec<_>>(),
+                &edges.iter().map(|edge| edge.promisable).collect::<Vec<_>>(),
+            ],
         )
         .await
         .map_err(db_err)?;
@@ -663,8 +655,8 @@ async fn index_object(
              values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict do nothing",
             &[
                 &who.org,
-                &project,
-                &name,
+                project,
+                name,
                 &decision.subject_kind,
                 &decision.subject_id,
                 &decision.outcome,
@@ -675,37 +667,75 @@ async fn index_object(
         .await
         .map_err(db_err)?;
     }
-    for reference in &inspected.prompt_refs {
+    let refs = &inspected.prompt_refs;
+    if !refs.is_empty() {
         tx.execute(
             "insert into prompt_refs (org, project, proposal, ref_id, hmac, harness, session, excerpt, principal) \
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict do nothing",
+             select $1, $2, $3, r.id, r.hmac, r.harness, r.session, r.excerpt, $4 \
+             from unnest($5::text[], $6::text[], $7::text[], $8::text[], $9::text[]) \
+             as r (id, hmac, harness, session, excerpt) on conflict do nothing",
             &[
                 &who.org,
-                &project,
-                &name,
-                &reference.id,
-                &reference.hmac,
-                &reference.harness,
-                &reference.session,
-                &reference.excerpt,
+                project,
+                name,
                 &who.actor,
+                &refs.iter().map(|r| &r.id).collect::<Vec<_>>(),
+                &refs.iter().map(|r| &r.hmac).collect::<Vec<_>>(),
+                &refs.iter().map(|r| &r.harness).collect::<Vec<_>>(),
+                &refs.iter().map(|r| &r.session).collect::<Vec<_>>(),
+                &refs.iter().map(|r| &r.excerpt).collect::<Vec<_>>(),
             ],
         )
         .await
         .map_err(db_err)?;
     }
-    record_decision(&tx, who, upload).await?;
+    Ok(())
+}
+
+/// The insert locks the project's usage row through the byte count, so two
+/// uploads are judged one after the other and cannot both take the last room.
+/// A compare-and-swap never locks that row, so uploads do not wait for one.
+/// `made` turns true when the bytes are put here. Everything that takes time,
+/// the queue for that row and the bucket among it, comes before the caller's
+/// name is held; the caller is asked for last.
+async fn index_object(
+    sink: &Sink,
+    who: &Caller,
+    upload: &Upload,
+    stored: Stored,
+    bytes: Vec<u8>,
+    made: &mut bool,
+) -> Result<bool, SyncError> {
+    let mut conn = sink.db.conn().await?;
+    let tx = scoped(&mut conn, &who.org).await?;
+    let open_to = |role| upload.open_to(role);
+    ask(&tx, who, &upload.project, open_to).await?;
+    let size = i32::try_from(upload.size).unwrap_or(i32::MAX);
+    let kind = upload.inspected.kind.as_wire();
+    let created = tx
+        .execute(
+            "insert into objects (org, project, hash, kind, size, uploaded_by) values ($1, $2, $3, $4, $5, $6) \
+             on conflict do nothing",
+            &[&who.org, &upload.project, &upload.name, &kind, &size, &who.actor],
+        )
+        .await
+        .map_err(db_err)?
+        == 1;
     if created {
         judge_stored(sink, &tx, upload, stored, bytes, made).await?;
+        write_index(&tx, who, upload).await?;
     } else {
         hold::require(&tx, &upload.project, Access::Write).await?;
     }
+    still(&tx, who, &upload.project, None, open_to).await?;
+    record_decision(&tx, who, upload).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(created)
 }
 
 /// An upload that found the bytes there puts them again, since a refused one
-/// may have just removed them.
+/// may have just removed them. The object's new row keeps others from removing
+/// them after that.
 async fn judge_stored(
     sink: &Sink,
     tx: &tokio_postgres::Transaction<'_>,
@@ -1163,7 +1193,7 @@ async fn global(
             Ok(Reply::Json(200, device::refresh(&app.db, &token).await?))
         }
         Route::Revoke => {
-            tenancy::revoke(&app.db, headers).await?;
+            locks::insist(|| tenancy::revoke(&app.db, headers)).await?;
             Ok(Reply::Empty)
         }
         Route::Approve => {
@@ -1250,18 +1280,14 @@ async fn in_project(
                 .await
                 .map(json_reply)
         }
-        Route::Member(principal) => tenancy::put_member(
-            app,
-            who,
-            project,
-            &principal,
-            body_object(body).await?,
-            request_id,
-        )
-        .await
-        .map(json_reply),
+        Route::Member(principal) => {
+            let sent = body_object(body).await?;
+            let change =
+                || tenancy::put_member(app, who, project, &principal, sent.clone(), request_id);
+            locks::insist(change).await.map(json_reply)
+        }
         Route::MemberRemove(principal) => {
-            tenancy::remove_member(app, who, project, &principal, request_id)
+            locks::insist(|| tenancy::remove_member(app, who, project, &principal, request_id))
                 .await
                 .map(|()| Reply::Empty)
         }

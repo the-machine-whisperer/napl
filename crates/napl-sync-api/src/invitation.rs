@@ -1,8 +1,8 @@
 use crate::auth::{mint_token, principal_ok, signed_in_still, token_hash, Caller, Role, Session};
-use crate::cas::lock_project;
 use crate::db::{db_err, scoped, set, Db};
-use crate::device::{approve_in, lock_principal, serialize, Typed};
+use crate::device::{approve_in, Typed};
 use crate::hold::{self, Access};
+use crate::locks::{self, Mode};
 use crate::server::App;
 use crate::tenancy::{allow, member_json, owner, record, record_as, still_owner, Audit};
 use crate::wire::{forbidden, slow_down, usage, SyncError};
@@ -345,7 +345,7 @@ pub async fn preview(
 
 /// Spends the link: approves the code as its principal, makes the principal a
 /// member and writes the audit row, or changes nothing but the counts of wrong
-/// codes. It holds the locks of the name, so whoever ends the name's sign-ins
+/// codes. It owns the name, so whoever ends the name's sign-ins
 /// at that moment finds this one.
 pub async fn accept(
     db: &Db,
@@ -361,10 +361,9 @@ pub async fn accept(
         return Ok(Accepted::Gone);
     };
     set(&tx, "app.org", &found.org).await?;
-    lock_project(&tx, &found.project).await?;
+    locks::project_briefly(&tx, &found.project).await?;
     hold::require(&tx, &found.project, Access::Write).await?;
-    serialize(&tx, &found.principal).await?;
-    lock_principal(&tx, &found.principal).await?;
+    locks::name(&tx, &found.principal, Mode::Own).await?;
     let Some(found) = find(&tx, &hash, true).await? else {
         return Ok(Accepted::Gone);
     };

@@ -16,6 +16,7 @@ const KEEPALIVE_IDLE: Duration = Duration::from_secs(10);
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
 const KEEPALIVE_RETRIES: u32 = 3;
 const TCP_USER_TIMEOUT: Duration = Duration::from_secs(5);
+const OLDEST_SERVER: i32 = 170_000;
 const MIGRATE_ATTEMPTS: u32 = 60;
 const MIGRATE_LOCK: i64 = 7_351_001;
 pub const FALLBACK_SERVICE_ROLE: &str = "napl_sync_service";
@@ -73,10 +74,20 @@ impl Drop for Conn {
     }
 }
 
-async fn answers(client: &Client) -> bool {
-    matches!(
-        tokio::time::timeout(PROBE_TIMEOUT, client.simple_query("")).await,
-        Ok(Ok(_))
+/// Whether a pooled connection still answers, or nothing when it says nothing.
+async fn answers(client: &Client) -> Option<bool> {
+    tokio::time::timeout(PROBE_TIMEOUT, client.simple_query(""))
+        .await
+        .ok()
+        .map(|reply| reply.is_ok())
+}
+
+/// Compiling a statement can take longer than a transaction may, so the
+/// database does not.
+fn session_options() -> String {
+    format!(
+        "-c jit=off -c statement_timeout={}",
+        STATEMENT_TIMEOUT.as_millis()
     )
 }
 
@@ -88,7 +99,7 @@ fn configure(
     let mut config: tokio_postgres::Config = url
         .parse()
         .map_err(|error| format!("database url: {error}"))?;
-    let mut timeout = format!("-c statement_timeout={}", STATEMENT_TIMEOUT.as_millis());
+    let mut timeout = session_options();
     if let Some(role) = role {
         timeout = format!("{timeout} -c role={role}");
     }
@@ -167,10 +178,11 @@ impl Pool {
 
     async fn take_live(&self) -> Option<Client> {
         while let Some(client) = self.take_idle() {
-            if answers(&client).await {
-                return Some(client);
+            match answers(&client).await {
+                Some(true) => return Some(client),
+                Some(false) => {}
+                None => self.discard_idle(),
             }
-            self.discard_idle();
         }
         None
     }
@@ -425,12 +437,17 @@ impl Db {
             .query_one(
                 "select current_user::text, r.rolsuper, r.rolbypassrls, \
                  (select count(*) from pg_tables t where t.schemaname = 'public' and t.tableowner = current_user), \
-                 pg_has_role(current_user, (select tableowner from pg_tables where schemaname = 'public' and tablename = 'audit'), 'member') \
+                 pg_has_role(current_user, (select tableowner from pg_tables where schemaname = 'public' and tablename = 'audit'), 'member'), \
+                 current_setting('server_version_num')::int \
                  from pg_roles r where r.rolname = current_user",
                 &[],
             )
             .await
             .map_err(|error| error.to_string())?;
+        let version: i32 = row.get(5);
+        if version < OLDEST_SERVER {
+            return Err("the database is older than PostgreSQL 17, which cannot end a transaction that takes too long".to_string());
+        }
         let user: String = row.get(0);
         let superuser: bool = row.get(1);
         let bypass: bool = row.get(2);
@@ -463,7 +480,10 @@ mod tests {
     fn a_pool_connection_carries_the_statement_timeout_and_the_keepalive_settings() {
         let config =
             configure("postgres://u:p@127.0.0.1:5432/d", None, &transport()).expect("a valid url");
-        let expected = format!("-c statement_timeout={}", STATEMENT_TIMEOUT.as_millis());
+        let expected = format!(
+            "-c jit=off -c statement_timeout={}",
+            STATEMENT_TIMEOUT.as_millis()
+        );
         assert_eq!(config.get_options(), Some(expected.as_str()));
         assert!(config.get_keepalives());
         assert_eq!(config.get_keepalives_idle(), KEEPALIVE_IDLE);
@@ -482,7 +502,7 @@ mod tests {
         )
         .expect("a valid url");
         let expected = format!(
-            "-c statement_timeout=600000 -c statement_timeout={}",
+            "-c statement_timeout=600000 -c jit=off -c statement_timeout={}",
             STATEMENT_TIMEOUT.as_millis()
         );
         assert_eq!(config.get_options(), Some(expected.as_str()));

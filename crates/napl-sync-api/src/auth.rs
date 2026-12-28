@@ -1,5 +1,6 @@
 use crate::db::{db_err, scoped, set, Db};
 use crate::envelope::sha256_hex;
+use crate::locks;
 use crate::wire::{project_absent, unauthenticated, SyncError};
 use axum::http::HeaderMap;
 use std::collections::HashSet;
@@ -71,7 +72,12 @@ impl OpenProjects {
 pub enum Credential {
     Anonymous,
     Session(String),
-    Grant(String),
+    /// Its root is the principal the grant goes back to, over however many
+    /// grants in between, or a name of the operator's for that project.
+    Grant {
+        hash: String,
+        root: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -305,7 +311,7 @@ async fn grant_role(
     let row = tx
         .query_opt(
             "select role from grants where hash = $1 and project = $2 \
-             and (expires_at is null or expires_at > now()) for key share",
+             and (expires_at is null or expires_at > now())",
             &[&hash, &project],
         )
         .await
@@ -313,12 +319,31 @@ async fn grant_role(
     Ok(row.and_then(|row| Role::parse(row.get(0))))
 }
 
-/// Asks again, inside the transaction of a write, whether what the caller came
-/// with still lives and still gives a role that is enough, and returns the role
-/// it gives now. It takes the locks that ending a sign-in or a grant takes, so
-/// an ending that has answered is seen and one in flight waits for the write.
-/// `about` is the principal the write changes. The caller holds the project's
-/// row already, if the write needs it, and nothing else.
+/// Asks, inside the transaction of a write, whether what the caller came with
+/// lives and gives a role that is enough, and returns the role it gives now. On
+/// its own it refuses early; `still` decides.
+pub(crate) async fn ask(
+    tx: &Transaction<'_>,
+    who: &Caller,
+    project: &str,
+    enough: impl Fn(Role) -> bool,
+) -> Result<Role, SyncError> {
+    let role = match &who.credential {
+        Credential::Anonymous => Some(who.role),
+        Credential::Session(hash) => standing(tx, hash, project).await?.map(|(_, role)| role),
+        Credential::Grant { hash, .. } => grant_role(tx, hash, project).await?,
+    };
+    role.filter(|role| enough(*role))
+        .ok_or_else(unauthenticated)
+}
+
+/// Asks again under the lock that ending a sign-in or a grant takes, so an
+/// ending that has answered is seen and one in flight waits for the write. That
+/// lock is the name of whoever calls; for a grant, the name of its root, so
+/// that ending a person ends the grants that go back to them in one step.
+/// `about` is the principal the write changes. A write that may take long asks
+/// here last, right before it commits, so that it holds nobody's name longer
+/// than the asking.
 pub(crate) async fn still(
     tx: &Transaction<'_>,
     who: &Caller,
@@ -326,15 +351,13 @@ pub(crate) async fn still(
     about: Option<&str>,
     enough: impl Fn(Role) -> bool,
 ) -> Result<Role, SyncError> {
-    let acting = matches!(who.credential, Credential::Session(_)).then_some(who.actor.as_str());
-    crate::device::lock_names(tx, acting, about).await?;
-    let role = match &who.credential {
-        Credential::Anonymous => Some(who.role),
-        Credential::Session(hash) => standing(tx, hash, project).await?.map(|(_, role)| role),
-        Credential::Grant(hash) => grant_role(tx, hash, project).await?,
+    let acting = match &who.credential {
+        Credential::Anonymous => None,
+        Credential::Session(_) => Some(who.actor.as_str()),
+        Credential::Grant { root, .. } => Some(root.as_str()),
     };
-    role.filter(|role| enough(*role))
-        .ok_or_else(unauthenticated)
+    locks::names(tx, acting, about).await?;
+    ask(tx, who, project, enough).await
 }
 
 pub async fn member_caller(db: &Db, session: &Session, project: &str) -> Result<Caller, SyncError> {
@@ -359,7 +382,7 @@ async fn grant_of(tx: &Transaction<'_>, hash: &str) -> Result<Option<Grant>, Syn
     set(tx, "app.token_hash", hash).await?;
     let row = tx
         .query_opt(
-            "select project, org, role from grants where hash = $1 and (expires_at is null or expires_at > now())",
+            "select project, org, role, root from grants where hash = $1 and (expires_at is null or expires_at > now())",
             &[&hash],
         )
         .await
@@ -371,7 +394,10 @@ async fn grant_of(tx: &Transaction<'_>, hash: &str) -> Result<Option<Grant>, Syn
                 org: row.get(1),
                 actor: format!("token:{}", &hash[..8]),
                 role: Role::parse(row.get(2)).ok_or_else(unauthenticated)?,
-                credential: Credential::Grant(hash.to_string()),
+                credential: Credential::Grant {
+                    hash: hash.to_string(),
+                    root: row.get(3),
+                },
             },
         })
     })

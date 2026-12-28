@@ -3,8 +3,11 @@
 mod common;
 
 use common::service::*;
+use napl_store::store_hash::ObjectKind;
+use napl_sync_api::envelope::sha256_hex;
 use reqwest::header::HeaderMap;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -474,17 +477,26 @@ fn a_link_being_accepted_does_not_outlast_the_operators_word() {
     let (device, user) = service.device_code();
     execute(
         &service,
-        "create function slow() returns trigger as $$ begin perform pg_sleep(1.2); return new; end; $$ language plpgsql; \
+        "create function slow() returns trigger as $$ begin perform pg_sleep(0.6); return new; end; $$ language plpgsql; \
          create trigger slow before insert on audit for each row when (new.action = 'member.join') execute function slow();",
     );
     let accepted = std::thread::scope(|scope| {
         let running = scope.spawn(|| accept(&service, &url, &user, None).status);
-        std::thread::sleep(Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(300));
         service.provision("org-1", "p-d", LEAD);
         running.join().expect("accepts")
     });
     assert_eq!(accepted, 200);
     service.poll(&device).refused(400, "expired-token");
+}
+
+/// Stops the lanes of a test also when what they run beside panics.
+struct Stops<'a>(&'a AtomicBool);
+
+impl Drop for Stops<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 fn beside<T: Send>(
@@ -534,7 +546,7 @@ fn a_sign_out_or_a_reused_token_ends_a_chain_that_is_refreshing_or_waiting() {
     }
     execute(
         &service,
-        "create function slow() returns trigger as $$ begin perform pg_sleep(0.8); return new; end; $$ language plpgsql; \
+        "create function slow() returns trigger as $$ begin perform pg_sleep(0.6); return new; end; $$ language plpgsql; \
          create trigger slow before insert on refresh_tokens for each row execute function slow();",
     );
     sign_out(&sign_in(), Duration::from_millis(300));
@@ -778,7 +790,10 @@ fn a_member_from_before_the_upgrade_is_not_a_new_person_after_it() {
                 "insert into orgs (org) values ('org-1'); insert into projects (id, org) values ('p-a', 'org-1'); \
                  insert into members (org, project, principal, role) values \
                  ('org-1', 'p-a', '{ALICE}', 'owner'), ('org-1', 'p-a', '{BOB}', 'contributor'), \
-                 ('org-1', 'p-a', '{CAROL}', 'contributor')"
+                 ('org-1', 'p-a', '{CAROL}', 'contributor'); \
+                 insert into grants (hash, org, project, role, created_by) values \
+                 ('11111111', 'org-1', 'p-a', 'owner', '{BOB}'), ('22222222', 'org-1', 'p-a', 'owner', 'token:11111111'), \
+                 ('33333333', 'org-1', 'p-a', 'ci', 'token:22222222'), ('44444444', 'org-1', 'p-a', 'owner', 'operator')"
             ))
             .await
             .expect("an earlier team");
@@ -786,6 +801,9 @@ fn a_member_from_before_the_upgrade_is_not_a_new_person_after_it() {
     let service = Service::on(infra);
     let alice = service.token(ALICE);
     remove(&service, &alice, "p-a", BOB).expect(204);
+    let grants = service.admin_rows("select root from grants");
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0].get::<_, String>(0), "operator:p-a");
     known_here(
         &service,
         &owners_link(&service, &alice, "p-a", BOB, "reviewer"),
@@ -939,7 +957,7 @@ fn writes(service: &Service, token: &str, label: &str, branch: &str, next: &str)
     let stored = blob("stored already");
     let named = decision(&"a".repeat(64), "approved", label);
     let draft = frame(
-        napl_store::store_hash::ObjectKind::Proposal,
+        ObjectKind::Proposal,
         &json!({"v": 1, "base": next, "module": "m", "ops": [], "attribution": [], "disposition": "amended", "promptRefs": [], "rationale": label}),
     );
     vec![
@@ -1216,10 +1234,10 @@ fn a_claimed_name_plants_no_owner_while_the_operator_names_its_own() {
                     }
                 });
             }
+            let _stops = Stops(&stop);
             std::thread::sleep(Duration::from_millis(300));
             service.provision("org-1", &project, &name);
             std::thread::sleep(Duration::from_millis(200));
-            stop.store(true, Ordering::Relaxed);
         });
         let sql = format!("select principal from members where project = '{project}'");
         let owners: Vec<String> = service
@@ -1259,7 +1277,7 @@ fn a_demotion_and_an_erasure_of_one_name_wait_for_each_other() {
     owners_link(&service, &bob, "p-a", CAROL, "reviewer");
     execute(
         &service,
-        "create function slow() returns trigger as $$ begin perform pg_sleep(0.8); return null; end; $$ language plpgsql; \
+        "create function slow() returns trigger as $$ begin perform pg_sleep(0.5); return null; end; $$ language plpgsql; \
          create trigger slow after delete on grants for each statement execute function slow();",
     );
     let (demoted, (erased, said)) = std::thread::scope(|scope| {
@@ -1397,4 +1415,340 @@ fn ending_and_using_one_name_side_by_side_never_deadlocks() {
     let failed = failed.into_inner().expect("the failures");
     assert_eq!(deadlocks(&service), 0, "{failed:?}");
     assert!(failed.is_empty(), "{failed:?}");
+}
+
+const MOST_EDGES: usize = 10_000;
+
+/// The server refuses a caller before it reads the body, and may close the
+/// connection while a long one is still being sent. So such uploads go over
+/// connections of their own, which nothing else uses.
+const HUNG_UP: u16 = 0;
+
+/// An event that names `edges` other objects.
+fn wide(label: &str, edges: usize) -> Obj {
+    let parents: Vec<String> = (1..edges).map(|i| format!("{i:064x}")).collect();
+    frame(
+        ObjectKind::Event,
+        &json!({"content": "0".repeat(64), "parents": parents, "label": label}),
+    )
+}
+
+/// A proposal nobody approved, whose refusal is an audit row and nothing else.
+fn draft(label: &str) -> Obj {
+    frame(
+        ObjectKind::Proposal,
+        &json!({"v": 1, "base": "a".repeat(64), "module": "m", "ops": [], "attribution": [], "disposition": "amended", "promptRefs": [], "rationale": label}),
+    )
+}
+
+/// Runs what ends somebody's access while others keep sending, each lane one
+/// request after the other without a pause, and answers both.
+fn ending_beside_senders(
+    lanes: &[&(dyn Fn(usize) -> u16 + Sync)],
+    ending: impl FnOnce() -> Vec<(&'static str, u16)>,
+) -> (Vec<(&'static str, u16)>, Vec<u16>) {
+    let stop = AtomicBool::new(false);
+    let sent = Mutex::new(Vec::new());
+    let ended = std::thread::scope(|scope| {
+        for (lane, send) in lanes.iter().enumerate() {
+            let (stop, sent) = (&stop, &sent);
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(lane as u64 * 60));
+                let mut turn = lane;
+                while !stop.load(Ordering::Relaxed) {
+                    turn += 100;
+                    let status = send(turn);
+                    sent.lock().expect("what was sent").push(status);
+                }
+            });
+        }
+        let started = Instant::now();
+        let answered = || sent.lock().expect("what was sent").len();
+        while answered() < 2 * lanes.len() && started.elapsed() < Duration::from_secs(15) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _stops = Stops(&stop);
+        ending()
+    });
+    (ended, sent.into_inner().expect("what was sent"))
+}
+
+fn grant_of(service: &Service, owner: &str, project: &str, role: &str) -> String {
+    let path = format!("/v1/p/{project}/tokens");
+    let minted = service.post(&path, Some(owner), json!({"role": role}));
+    text(&minted.expect(200).json(), "token")
+}
+
+fn sign_out(service: &Service, token: &str) -> u16 {
+    service
+        .post("/v1/auth/revoke", Some(token), json!({}))
+        .status
+}
+
+/// A14, on the largest objects there are: every ending works on its first try.
+#[test]
+fn a_sender_of_the_largest_uploads_is_cut_off_at_once() {
+    let (service, alice, dave) = two_orgs();
+    put_member(&service, &alice, "p-a", BOB, "contributor").expect(200);
+    put_member(&service, &dave, "p-b", BOB, "contributor").expect(200);
+    let (bob, other) = (service.token(BOB), service.token(BOB));
+    let ci = grant_of(&service, &alice, "p-a", "ci");
+    let own = reqwest::Client::builder()
+        .pool_max_idle_per_host(0)
+        .build()
+        .expect("a client");
+    let send = |project: &str, token: &str, turn: usize| {
+        let (name, bytes) = wide(&format!("{project} {token} {turn}"), MOST_EDGES);
+        let url = format!("{}/v1/p/{project}/objects/{name}", service.base);
+        let request = own.put(url).bearer_auth(token).body(bytes);
+        let reply = service.runtime.block_on(request.send());
+        reply.map_or(HUNG_UP, |reply| reply.status().as_u16())
+    };
+    let to_a = |turn: usize| send("p-a", &bob, turn);
+    let to_b = |turn: usize| send("p-b", &bob, turn);
+    let with_token = |turn: usize| send("p-a", &ci, turn);
+    let (ended, sent) = ending_beside_senders(
+        &[&to_a, &to_b, &with_token, &to_a, &to_b, &with_token],
+        || {
+            vec![
+                ("token", sign_out(&service, &ci)),
+                ("other terminal", sign_out(&service, &other)),
+                ("removal", remove(&service, &alice, "p-a", BOB).status),
+                (
+                    "demotion",
+                    put_member(&service, &dave, "p-b", BOB, "reviewer").status,
+                ),
+                ("sign-out", sign_out(&service, &bob)),
+            ]
+        },
+    );
+    let wanted = [
+        ("token", 204),
+        ("other terminal", 204),
+        ("removal", 204),
+        ("demotion", 200),
+        ("sign-out", 204),
+    ];
+    assert_eq!(ended, wanted, "{sent:?}");
+    assert!(sent.contains(&201), "{sent:?}");
+}
+
+/// A14: writes that overlap without a gap, each short, wait behind an ending
+/// that came before them.
+#[test]
+fn overlapping_writes_of_one_name_do_not_pass_an_ending_that_waits() {
+    let (service, alice, _) = two_orgs();
+    put_member(&service, &alice, "p-a", BOB, "contributor").expect(200);
+    let bob = service.token(BOB);
+    let ci = grant_of(&service, &alice, "p-a", "ci");
+    execute(
+        &service,
+        "create function slow() returns trigger as $$ begin perform pg_sleep(0.6); return new; end; $$ language plpgsql; \
+         create trigger slow before insert on audit for each row when (new.action = 'ingress.refused') execute function slow();",
+    );
+    let send = |token: &str, turn: usize| {
+        service
+            .put_object("p-a", token, &draft(&turn.to_string()))
+            .status
+    };
+    let person = |turn: usize| send(&bob, turn);
+    let token = |turn: usize| send(&ci, turn);
+    let (ended, sent) = ending_beside_senders(
+        &[
+            &person, &token, &person, &token, &person, &token, &person, &token, &person, &token,
+            &person, &token,
+        ],
+        || {
+            vec![
+                ("token", sign_out(&service, &ci)),
+                ("removal", remove(&service, &alice, "p-a", BOB).status),
+                ("sign-out", sign_out(&service, &bob)),
+            ]
+        },
+    );
+    let wanted = [("token", 204), ("removal", 204), ("sign-out", 204)];
+    assert_eq!(ended, wanted, "{sent:?}");
+    assert!(sent.contains(&422), "{sent:?}");
+}
+
+/// A14, for the row of a project, which a removal needs too: moves whose
+/// judging takes longer than they may hold it.
+#[test]
+fn moves_without_a_pause_do_not_hold_off_a_removal() {
+    let (service, alice, _) = two_orgs();
+    put_member(&service, &alice, "p-a", BOB, "contributor").expect(200);
+    let bob = service.token(BOB);
+    let root = "e".repeat(64);
+    execute(
+        &service,
+        &format!(
+            "alter table objects disable trigger objects_stored_bytes; \
+             insert into objects (org, project, hash, kind, size, uploaded_by) \
+             select 'org-1', 'p-a', case n when 0 then '{root}' else lpad(to_hex(n), 64, '0') end, 'event', 0, 'b' from generate_series(0, 400000) n; \
+             insert into edges (org, project, src, dst, role, promisable) \
+             select 'org-1', 'p-a', '{root}', lpad(to_hex(n), 64, '0'), 'event-parent', false from generate_series(1, 400000) n; \
+             alter table objects enable trigger objects_stored_bytes; analyze objects; analyze edges;"
+        ),
+    );
+    let moves: &(dyn Fn(usize) -> u16 + Sync) = &|turn| {
+        let body = json!({"expected": null, "next": root, "closure": [root]});
+        service
+            .cas("p-a", &bob, &format!("branches/{turn}"), body)
+            .status
+    };
+    let (ended, sent) = ending_beside_senders(&[moves; 8], || {
+        vec![
+            ("removal", remove(&service, &alice, "p-a", BOB).status),
+            ("sign-out", sign_out(&service, &bob)),
+        ]
+    });
+    assert_eq!(ended, [("removal", 204), ("sign-out", 204)], "{sent:?}");
+}
+
+/// A14: what somebody made before does not delay their end either.
+#[test]
+fn a_long_chain_of_tokens_does_not_keep_its_maker_in() {
+    let (service, alice, _) = two_orgs();
+    for role in ["contributor", "nothing"] {
+        put_member(&service, &alice, "p-a", BOB, "owner").expect(200);
+        execute(
+            &service,
+            &format!(
+                "insert into grants (hash, org, project, role, root, created_by) \
+                 select lpad(to_hex(n), 8, '0') || repeat('c', 56), 'org-1', 'p-a', 'owner', '{BOB}', \
+                 case n when 1 then '{BOB}' else 'token:' || lpad(to_hex(n - 1), 8, '0') end \
+                 from generate_series(1, 3000) n; analyze grants"
+            ),
+        );
+        if role == "contributor" {
+            put_member(&service, &alice, "p-a", BOB, role).expect(200);
+        } else {
+            remove(&service, &alice, "p-a", BOB).expect(204);
+        }
+        let left = "select 1 from grants where created_by <> 'operator'";
+        assert_eq!(service.admin_rows(left).len(), 0);
+    }
+}
+
+/// Holds a row somebody else needs, for as long as `seconds`.
+fn held_row<'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    service: &'scope Service,
+    row: &str,
+    seconds: u32,
+) -> std::thread::ScopedJoinHandle<'scope, ()> {
+    let sql = format!("begin; {row} for update; select pg_sleep({seconds}); commit");
+    let holding = scope.spawn(move || execute(service, &sql));
+    std::thread::sleep(Duration::from_millis(600));
+    holding
+}
+
+/// A15.
+#[test]
+fn the_operator_lets_go_of_a_project_while_a_name_is_held() {
+    let (service, alice, _) = two_orgs();
+    put_member(&service, &alice, "p-a", BOB, "contributor").expect(200);
+    let bobs = format!("select 1 from principals where id = '{BOB}'");
+    let commands = [
+        vec!["erase", "--principal", BOB],
+        vec![
+            "provision",
+            "--org",
+            "org-1",
+            "--project",
+            "p-a",
+            "--owner",
+            BOB,
+        ],
+    ];
+    for command in &commands {
+        std::thread::scope(|scope| {
+            let holding = held_row(scope, &service, &bobs, 18);
+            let working = scope.spawn(|| operator(&service.infra, command));
+            let mut answers = Vec::new();
+            while !working.is_finished() {
+                answers.push(put_member(&service, &alice, "p-a", CAROL, "reviewer").status);
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert!(!holding.is_finished(), "{command:?} waited for the name");
+            let (ok, said) = working.join().expect("the command");
+            assert!(!ok && said.contains(BOB), "{said}");
+            assert!(
+                answers.len() > 9 && answers.iter().all(|status| *status == 200),
+                "{answers:?}"
+            );
+        });
+        let bob = service.admin_rows(
+            "select role from members where project = 'p-a' and principal = 'bob@example.org'",
+        );
+        assert_eq!(bob[0].get::<_, String>(0), "contributor");
+    }
+    for command in commands.iter().rev() {
+        let (ok, said) = operator(&service.infra, command);
+        assert!(ok, "{said}");
+    }
+}
+
+/// A16. This name has the 32-bit `hashtext` of `erasures:`, the key an erasure
+/// took first and every other transaction would take after a project's row.
+#[test]
+fn a_name_made_to_equal_a_fixed_key_deadlocks_nobody() {
+    let (service, alice, _) = two_orgs();
+    let url = owners_link(&service, &alice, "p-a", "q1y14kjq", "reviewer");
+    let open: &(dyn Fn(usize) -> u16 + Sync) = &|_| accept(&service, &url, "", None).status;
+    let (erased, _) = ending_beside_senders(&[open; 12], || {
+        (0..8)
+            .map(|turn| {
+                let name = format!("leaver-{turn}@example.org");
+                put_member(&service, &alice, "p-a", &name, "reviewer").expect(200);
+                let (ok, _) = operator(&service.infra, &["erase", "--principal", &name]);
+                ("erased", u16::from(ok))
+            })
+            .collect()
+    });
+    assert_eq!(deadlocks(&service), 0, "{erased:?}");
+    assert_eq!(erased, [("erased", 1); 8]);
+}
+
+/// Two names whose locks have one number, found by trying.
+fn twins() -> (String, String) {
+    let mut seen = HashMap::new();
+    (0..)
+        .find_map(|turn: u32| {
+            let name = format!("n{turn}@example.org");
+            let number = sha256_hex(name.as_bytes())[..8].to_string();
+            seen.insert(number, name.clone()).map(|twin| (twin, name))
+        })
+        .expect("two of them")
+}
+
+/// A16, the other half: names that share a number wait for each other.
+#[test]
+fn two_names_that_share_a_number_never_deadlock() {
+    let (service, alice, _) = two_orgs();
+    let (first, second) = twins();
+    for (project, name) in [
+        ("p-a", &first),
+        ("p-a", &second),
+        ("p-c", &first),
+        ("p-c", &second),
+    ] {
+        put_member(&service, &alice, project, name, "owner").expect(200);
+    }
+    let until = Instant::now() + Duration::from_secs(8);
+    std::thread::scope(|scope| {
+        for (mine, theirs, project) in [(&first, &second, "p-a"), (&second, &first, "p-c")] {
+            let service = &service;
+            scope.spawn(move || {
+                let held = service.token(mine);
+                let grant = grant_of(service, &held, project, "owner");
+                while Instant::now() < until {
+                    for token in [&held, &grant] {
+                        put_member(service, token, project, theirs, "owner").expect(200);
+                    }
+                }
+            });
+        }
+    });
+    assert_eq!(deadlocks(&service), 0);
 }
