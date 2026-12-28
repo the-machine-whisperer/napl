@@ -158,9 +158,16 @@ and takes no claim from its sentence that stands elsewhere. A line claim on a
 gone or empty file is refused with a hint that names `"file"`. The text coming
 back settles the mark too.
 
+A covered file that moved with the same bytes, both paths covered, is no change,
+before a landing and after it: neither path is reported, and the marks of the old
+path go on at the new one, where putting the recorded text back settles them. A
+claim follows its file as it follows its lines. A file no claim followed is
+paired by its bytes with a gone one, several of the same bytes in path order.
+
 The recorded text is read off the line maps of the module's earlier landings,
-found from the state itself: the anchored transitions the store holds that lead
-to it, and for a state a merge made those that first recorded the same bytes.
+found from the state itself, under the name a file had then: the anchored
+transitions the store holds that lead to it, and for a state a merge made those
+that first recorded the same bytes.
 `observe` answers from its arguments alone and never asks the store which head
 the disk names, so a reader judging git's index or another branch is told about
 that state. Where a line map is missing, the landings that lead to the state
@@ -255,16 +262,19 @@ inside the workspace, and never writes over a prompt.
 - A `"file"` claim on a gone file is not recorded, so a sentence that claims
   nothing else reads as an orphan after it.
 - A file that a claim carried into a file of another name is reported at the new
-  path and not at the old one. A file renamed with no claim to follow it reads as
-  one gone and one new.
+  path and not at the old one. A file renamed and rewritten in one step, with no
+  claim to follow it, reads as one gone and one new.
+- Where a claim carried a rewritten file, putting the earlier text back under the
+  new name does not settle a mark, because that history holds the old name only.
 - A file that stops being covered, by narrowing `covers` or by removing its
   module or prompt, leaves the report without a finding.
 - A mark of removed lines above the first line and one after it both say line 1,
   so a claim on line 2 settles both.
 - Lines are told apart by their text alone. Where equal lines repeat, a mark left
   by a claim over part of its run may later read on an equal line beside it.
-- The marks of a file renamed with no claim to follow it are not carried: the new
-  path is marked whole, or adopted when the landing widened `covers` to reach it.
+- The marks of a file renamed and rewritten with no claim to follow it are not
+  carried: the new path is marked whole, or adopted when the landing widened
+  `covers` to reach it.
 - `napl merge` joins two landings of one anchored module claim by claim, but
   keeps the conflict when both changed one covered file, because the store holds
   fingerprints of the code and not its bytes. The hosted merge preview still
@@ -324,6 +334,12 @@ expect: { marked: ["app/mail.py", "app/refunds.py"], claimed_lines: unmarked, fs
 name: removed lines stay marked until the text is back or a supplied claim reaches the place
 given: { edit: lines_removed_inside_a_claimed_range, land: { sentence: unrelated }, then: [insert_above, restore, remove_again, claim_the_line_after] }
 expect: { mark: { lines: line_before_the_gap, deleted: 2 }, after_restore: none, after_claim: none, fsck: healthy }
+:::
+
+::: test
+name: a covered file moved with the same bytes is no change and takes its marks along
+given: { moved: [claimed, unclaimed, two_with_the_same_bytes], marks: [changed_lines, removed_lines], then: [land, restore] }
+expect: { new_paths: the_marks_they_had, old_paths: none, after_restore: none, fsck: healthy }
 :::
 
 ::: test
