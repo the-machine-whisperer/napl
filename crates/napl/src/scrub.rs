@@ -1,11 +1,14 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use napl_redact::{load_config, redact, scan, RedactConfig};
+use napl_redact::{deny_matches, load_config, redact, scan, RedactConfig, RuleHit};
+use napl_store::hash::content_hash;
 use serde_json::{json, Value};
 
-use crate::error::{error, OutcomeCode, Result};
+use crate::error::{error, CompilerError, OutcomeCode, Result};
 use crate::installers::env;
+use crate::source::SourceModule;
+use crate::workspace::{discover_sources_by, read_listed};
 
 pub fn scrub(workspace: &Path, text: &str) -> Result<(String, Vec<String>)> {
     let mut config = load_config(workspace).map_err(|reason| {
@@ -30,6 +33,7 @@ pub fn scrub(workspace: &Path, text: &str) -> Result<(String, Vec<String>)> {
 pub const SECRET_IN_SPEC: &str = "secret-in-spec";
 pub const CONFIG_UNREAD: &str = "redact-config-unreadable";
 const SPEC_CLASSES: [&str; 3] = ["secret", "private-key", "deny"];
+const ALLOWABLE: [&str; 2] = ["secret", "private-key"];
 const TELLING: usize = 8;
 
 pub struct SpecHit {
@@ -37,6 +41,8 @@ pub struct SpecHit {
     pub last_line: usize,
     pub rule: String,
     pub class: String,
+    start: usize,
+    end: usize,
     value: String,
 }
 
@@ -53,20 +59,54 @@ pub fn unix_text(bytes: &[u8]) -> String {
         .replace('\r', "\n")
 }
 
+fn spec_hit(text: &str, hit: RuleHit) -> SpecHit {
+    let value = text[hit.start..hit.end].to_string();
+    let line = text[..hit.start].matches('\n').count() + 1;
+    SpecHit {
+        line,
+        last_line: line + value.trim_end().matches('\n').count(),
+        rule: hit.rule,
+        class: hit.class,
+        start: hit.start,
+        end: hit.end,
+        value,
+    }
+}
+
 pub fn spec_hits(text: &str, config: &RedactConfig) -> Vec<SpecHit> {
     scan(text, config)
         .into_iter()
         .filter(|hit| SPEC_CLASSES.contains(&hit.class.as_str()))
-        .map(|hit| {
-            let value = text[hit.start..hit.end].to_string();
-            let line = text[..hit.start].matches('\n').count() + 1;
-            SpecHit {
-                line,
-                last_line: line + value.trim_end().matches('\n').count(),
-                rule: hit.rule,
-                class: hit.class,
-                value,
+        .map(|hit| spec_hit(text, hit))
+        .collect()
+}
+
+pub fn allowance(path: &str, hit: &SpecHit) -> Option<Value> {
+    ALLOWABLE
+        .contains(&hit.class.as_str())
+        .then(|| json!({"path": path, "rule": hit.rule, "sha256": content_hash(&hit.value)}))
+}
+
+fn allowed(path: &str, hit: &SpecHit, config: &RedactConfig) -> bool {
+    ALLOWABLE.contains(&hit.class.as_str())
+        && config.allow_in_spec.iter().any(|entry| {
+            entry.path == path && entry.rule == hit.rule && entry.sha256 == content_hash(&hit.value)
+        })
+}
+
+pub fn unallowed_hits(path: &str, text: &str, config: &RedactConfig) -> Vec<SpecHit> {
+    let denied = deny_matches(text, config);
+    spec_hits(text, config)
+        .into_iter()
+        .flat_map(|hit| {
+            if !allowed(path, &hit, config) {
+                return vec![hit];
             }
+            denied
+                .iter()
+                .filter(|word| word.start < hit.end && word.end > hit.start)
+                .map(|word| spec_hit(text, word.clone()))
+                .collect()
         })
         .collect()
 }
@@ -103,11 +143,31 @@ fn quotes(detail: &str, value: &str) -> bool {
 pub fn veiled(detail: String, hits: &[SpecHit]) -> String {
     let lowered = detail.to_lowercase();
     if hits.iter().any(|hit| quotes(&lowered, &hit.value)) {
-        return format!(
-            "the reason is withheld because it would quote text the redaction rules match: fix {SECRET_IN_SPEC} first"
-        );
+        return "the reason is withheld because it would quote text the redaction rules match: take that text out of the prompt to read it".to_string();
     }
     detail
+}
+
+fn veiled_error(workspace: &Path, path: &str, mut failure: CompilerError) -> CompilerError {
+    let Ok(bytes) = std::fs::read(workspace.join(path)) else {
+        return failure;
+    };
+    let (config, _) = spec_config(workspace);
+    let hits = spec_hits(&unix_text(&bytes), &config);
+    let shown = veiled(failure.detail.clone(), &hits);
+    if shown != failure.detail {
+        failure.detail = format!("{path}: {shown}");
+    }
+    failure
+}
+
+pub fn sources(workspace: &Path) -> Result<Vec<SourceModule>> {
+    let mut reading = String::new();
+    discover_sources_by(workspace, |path| {
+        reading = path.to_string();
+        read_listed(&workspace.join(path))
+    })
+    .map_err(|failure| veiled_error(workspace, &reading, failure))
 }
 
 pub fn warn_spec(workspace: &Path, path: &str, record: &mut Value) {
@@ -115,7 +175,7 @@ pub fn warn_spec(workspace: &Path, path: &str, record: &mut Value) {
         return;
     };
     let (config, unread) = spec_config(workspace);
-    let mut found: Vec<Value> = spec_hits(&unix_text(&bytes), &config)
+    let mut found: Vec<Value> = unallowed_hits(path, &unix_text(&bytes), &config)
         .iter()
         .map(|hit| spec_finding(path, hit, "warn"))
         .collect();

@@ -132,7 +132,7 @@ pub fn add(
     take: &Take,
 ) -> Result<Value> {
     let target = builtin_target(target_name)?;
-    let sources = discover_sources(workspace)?;
+    let sources = crate::scrub::sources(workspace)?;
     let prompt = sources.iter().find(|s| s.module == module).ok_or_else(|| {
         error(
             OutcomeCode::MappingIntegrity,
@@ -417,7 +417,7 @@ pub fn add_working_tree_paths(
         ));
     }
     let target = builtin_target(target_name)?;
-    let sources = discover_sources(workspace)?;
+    let sources = crate::scrub::sources(workspace)?;
     let store = disk::open(workspace);
     let ownership = committed_ownership(&store, target_name)?;
 

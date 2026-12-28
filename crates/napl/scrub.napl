@@ -16,6 +16,10 @@ A project can list its own words to remove in `.napl/redact.json`.
 The sentences of your prompts are never rewritten. napl warns instead when a
 prompt holds a secret, a private key or one of your words, naming the line and
 the rule, and a commit that adds such a line is refused.
+
+A match that is not a secret, such as a sample id, can be allowed for that
+exact text in that one prompt, in the `allowInSpec` list of
+`.napl/redact.json`. No message of napl quotes a match, allowed or not.
 :::
 
 # scrub: the redaction door for store text
@@ -50,7 +54,24 @@ and a reason that would quote eight characters of it in a row (all of it,
 when shorter) is withheld. A config that does not read leaves the built-in
 rules and adds the warning `redact-config-unreadable`.
 
+An entry of the config's `allow_in_spec`, `{path, rule, sha256}`, takes away
+the finding for exactly the text whose SHA-256 it holds, matched by that
+rule in that prompt file, the path being the one the finding names. It covers
+the classes `secret` and `private-key` only; a `deny` match is allowed by
+editing `deny`, and a denied word inside an allowed match is still a finding.
+`unallowed_hits` is `spec_hits` less these, and `allowance` is the entry that
+would allow a hit, none for a `deny` one. It works only in `napl check`,
+`napl add` and `napl precommit`: `scrub`, the sync filter and the server
+scan never read it. A reason that would quote an allowed match, and the
+marker `--lines` shows for its line, are as for any other match.
+
 `napl check` adds these findings, with `level: warn` and the `file` of its
 other findings, after it has decided `valid` and the exit code from the
-rest, and `--lines` shows a matched line as its marker. `napl precommit`
-refuses or warns as the review module says.
+rest, and `--lines` shows a matched line as its marker. `napl add` adds them
+to what it prints. `napl precommit` refuses or warns as the review module
+says.
+
+`sources` is the reading of every prompt for `napl add`, `napl status` and
+`napl lint`: what `discover_sources` answers, except that a prompt's parse
+error that would quote a match is replaced by the file's path and the
+statement that the reason is withheld.

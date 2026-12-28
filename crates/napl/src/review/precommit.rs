@@ -3,6 +3,7 @@ use std::ffi::OsString;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
+use napl_redact::{parse_config, SpecAllowance};
 use napl_store::store_io::{load_pack_index, loose_object_names, pack_names};
 use serde_json::{json, Value};
 
@@ -28,14 +29,15 @@ use crate::maintenance::pack_store_error;
 use crate::proposals::{self, Proposal, REF_DIR};
 use crate::reconcile::{self, Basis, Change, Module};
 use crate::scrub::{
-    spec_config, spec_finding, spec_hits, unix_text, unread_finding, veiled, SpecHit,
-    CONFIG_UNREAD, SECRET_IN_SPEC,
+    allowance, spec_config, spec_finding, spec_hits, unallowed_hits, unix_text, unread_finding,
+    veiled, SpecHit, CONFIG_UNREAD, SECRET_IN_SPEC,
 };
 use crate::source::{parse_source, SourceModule};
 use crate::store_view::ObjectSource as _;
 use crate::workspace::{covered_files, covers_path, is_source_path, source_paths};
 
 const NAMED: usize = 20;
+const REDACT_FILE: &str = ".napl/redact.json";
 const SAID_PER_NAME: usize = 10;
 const GAP: &str = "gate-bypassed";
 const STORE_UNUSABLE: &str = "store-unusable";
@@ -561,13 +563,38 @@ fn secret_refusal(findings: Vec<Value>) -> Value {
         SECRET_IN_SPEC,
         "secret-in-added-line",
         &format!(
-            "this commit adds lines to a prompt that the redaction rules take for a secret, a private key or a denied word: {}; remove it, then git add the file and commit again; a denied word can instead be allowed by taking it off deny in .napl/redact.json, and no setting allows a match of the secret and private-key rules",
+            "this commit adds lines to a prompt that the redaction rules take for a secret, a private key or a denied word: {}; remove it, then git add the file and commit again; a denied word can instead be allowed by taking it off deny in .napl/redact.json; a match of the secret or private-key rules that is not a secret, and only then, is allowed by adding the finding's allow entry, also printed on standard error, to the allowInSpec list of .napl/redact.json and running git add on that file",
             places.join(", ")
         ),
         FINDINGS_EXIT,
     );
     body["findings"] = Value::Array(findings);
     body
+}
+
+fn staged_allowances(staged: &Staged) -> Result<Vec<SpecAllowance>> {
+    Ok(staged
+        .read(REDACT_FILE)
+        .map_err(unreadable)?
+        .and_then(|bytes| parse_config(&String::from_utf8_lossy(&bytes)).ok())
+        .map(|config| config.allow_in_spec)
+        .unwrap_or_default())
+}
+
+fn allow_lines(body: &Value) -> Vec<String> {
+    let entries: BTreeSet<String> = body["findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|finding| finding.get("allow"))
+        .map(Value::to_string)
+        .collect();
+    entries
+        .into_iter()
+        .map(|entry| {
+            format!("napl precommit: only if this is not a secret, add to allowInSpec in {REDACT_FILE}: {entry}")
+        })
+        .collect()
 }
 
 fn secret_gate(
@@ -584,7 +611,7 @@ fn secret_gate(
     if present.is_empty() {
         return Ok(Secrets::default());
     }
-    let (config, unread) = spec_config(workspace);
+    let (mut config, unread) = spec_config(workspace);
     if unread {
         let mut body = refusal_body(
             CONFIG_UNREAD,
@@ -598,11 +625,14 @@ fn secret_gate(
             warnings: Vec::new(),
         });
     }
+    if let Some(staged) = staged {
+        config.allow_in_spec = staged_allowances(staged)?;
+    }
     let prompts: Vec<Prompt> = present
         .into_iter()
         .map(|(path, text)| Prompt {
             path: path.clone(),
-            hits: spec_hits(&text, &config),
+            hits: unallowed_hits(path, &text, &config),
             text,
         })
         .filter(|prompt| !prompt.hits.is_empty())
@@ -625,7 +655,11 @@ fn secret_gate(
         let added = added_lines(&prompt.text, &mut own, &mut moved);
         for hit in &prompt.hits {
             if added.range(hit.line..=hit.last_line).next().is_some() {
-                fails.push(spec_finding(&prompt.path, hit, "fail"));
+                let mut failed = spec_finding(&prompt.path, hit, "fail");
+                if let Some(entry) = allowance(&prompt.path, hit) {
+                    failed["allow"] = entry;
+                }
+                fails.push(failed);
             } else {
                 let mut warning = spec_finding(&prompt.path, hit, "warn");
                 warning["detail"] = json!(
@@ -1100,7 +1134,12 @@ pub fn run_precommit(cwd: &Path, args: &[String]) -> Result<CliResult> {
     }
     Ok(
         match first_refusal(&workspace, &paths, &hook_env(cwd), false)? {
-            Outcome::Refused(body, exit_code) => emit(&body, exit_code),
+            Outcome::Refused(body, exit_code) => {
+                for line in allow_lines(&body) {
+                    eprintln!("{line}");
+                }
+                emit(&body, exit_code)
+            }
             Outcome::Passed(mut findings, staged, effective) => {
                 findings.extend(code_findings(
                     &workspace,

@@ -409,7 +409,7 @@ pub fn parse_policy(bytes: &[u8]) -> Result<Value, PolicyFailure> {
         },
     }
     for (pointer, field, refused, why) in REFUSED {
-        if document.pointer(pointer).map(Value::to_string).as_deref() == Some(refused) {
+        if holds_refused(&document, pointer, refused) {
             problems.push(problem(field, why));
         }
     }
@@ -430,13 +430,28 @@ pub fn parse_policy(bytes: &[u8]) -> Result<Value, PolicyFailure> {
     Ok(effective)
 }
 
+fn holds_refused(document: &Value, pointer: &str, refused: &str) -> bool {
+    document.pointer(pointer).map(Value::to_string).as_deref() == Some(refused)
+}
+
+pub fn refused_values(bytes: &[u8]) -> Vec<(&'static str, &'static str)> {
+    let Ok(document) = serde_json::from_slice::<Value>(bytes) else {
+        return Vec::new();
+    };
+    REFUSED
+        .into_iter()
+        .filter(|(pointer, _, refused, _)| holds_refused(&document, pointer, refused))
+        .map(|(_, field, _, why)| (field, why))
+        .collect()
+}
+
 pub fn parse_held_policy(bytes: &[u8]) -> Result<Value, PolicyFailure> {
     let Ok(mut document) = serde_json::from_slice::<Value>(bytes) else {
         return parse_policy(bytes);
     };
     let defaults = default_policy();
     for (pointer, _, refused, _) in REFUSED {
-        if document.pointer(pointer).map(Value::to_string).as_deref() != Some(refused) {
+        if !holds_refused(&document, pointer, refused) {
             continue;
         }
         if let (Some(slot), Some(usual)) =

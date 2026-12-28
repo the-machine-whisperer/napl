@@ -144,16 +144,25 @@ fn y2_values_napl_ignores_are_refused_by_every_command_that_reads_them() {
         write(&ws.join(".napl/policy.json"), policy);
         commit_all(&dir.root, field);
         let base = common::display(&ws.join(".napl/policy.json"));
-        for output in [
-            run(&ws, NAPL, &["precommit"], &[], PROMPT),
-            run(&ws, NAPL, &["spec-sync", "--base-policy", &base], &[], ""),
-        ] {
-            let body = json_of(&output);
-            assert_eq!(output.status.code(), Some(36), "{body}");
-            assert_eq!(body["outcome"], "policy-invalid", "{body}");
-            assert_eq!(body["field"], field, "{body}");
-            assert!(body["detail"].as_str().unwrap().contains(instead), "{body}");
-        }
+        let output = run(&ws, NAPL, &["precommit"], &[], PROMPT);
+        let body = json_of(&output);
+        assert_eq!(output.status.code(), Some(36), "{body}");
+        assert_eq!(body["outcome"], "policy-invalid", "{body}");
+        assert_eq!(body["field"], field, "{body}");
+        assert!(body["detail"].as_str().unwrap().contains(instead), "{body}");
+        let judged = json_of(&run(
+            &ws,
+            NAPL,
+            &["spec-sync", "--base-policy", &base],
+            &[],
+            "",
+        ));
+        let warned = named(&judged, "policy-value-refused");
+        assert_eq!(warned[0]["field"], field, "{judged}");
+        assert!(
+            warned[0]["detail"].as_str().unwrap().contains(instead),
+            "{judged}"
+        );
     }
     write(
         &ws.join(".napl/policy.json"),

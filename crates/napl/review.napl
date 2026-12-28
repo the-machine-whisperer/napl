@@ -69,10 +69,10 @@ with what works instead: `review.viaPr: true` (name who must approve in
 `review.approvers`), `rawSync: true` (raw prompts never sync) and
 `excerpts: "prompt"` (use `rationale` or `none`). Every reader parses the
 policy the same way, so a committed policy that holds one is reported by
-each of them. The one exception is the policy in force, the approved text a
-change to the policy is judged by: there a refused value reads as its
-default and every other field still binds, so an approval it asks for is
-never lost.
+each of them. The two exceptions are the policies a change is judged by,
+the policy in force, the approved text, and the policy of a base commit:
+there a refused value reads as its default and every other field still
+binds, so an approval it asks for is never lost.
 
 A policy read is `{v, source, policyHash, effective, headPolicyChanged}`:
 the source (`working-tree`, `base-commit` or `base-absent`), the SHA-256
@@ -344,7 +344,16 @@ input is required; neither or both prints `policy-input-absent` and
 exits 2. The base input is the policy of the base commit, a file or
 standard input, parsed as above with source `base-commit`; with
 `--base-policy-absent` the defaults apply with source `base-absent`. A
-base policy that fails to parse stops with its failure, exit 36 or 24.
+base policy that fails to parse stops with its failure, exit 36 or 24,
+except for the three values napl refuses: a base that holds one is read as
+the policy in force is, that value at its default and every other field
+binding, so a repository that committed one is not locked. Each such value
+is a warning finding `policy-value-refused` with `path`, `field` and
+`detail`, and the same objects are the policy read's `warnings`, absent when
+there are none, which is how `napl ci drift` says it too. The pull request
+that repairs the policy is a policy change like any other and passes once the
+base policy's approval of it is recorded; one that adds such a value fails as
+any unapproved policy change does.
 A relative file is resolved from the current directory.
 
 The head policy, the working tree's `.napl/policy.json`, is never
@@ -439,8 +448,15 @@ staged one only in its line endings is read in its place.
   staged file, or its absence, is not the policy in force.
 - `secret-in-spec`: a listed `.napl` file holds, in a line this commit adds,
   what the `scrub` module's spec rules match. The findings name path, line
-  and rule, never the text, and the refusal says how to go on: remove it,
-  or, for a denied word, take it off `deny` in `.napl/redact.json`. A line
+  and rule, never the text, and the refusal says how to go on: remove it;
+  for a denied word, take it off `deny` in `.napl/redact.json`; and for a
+  match of the classes `secret` or `private-key` that is not a secret, add
+  the entry that allows it to `allowInSpec` there and `git add` the file. A
+  failing finding of those classes holds the entry as `allow`, `{path, rule,
+  sha256}`, and each entry is also printed once on standard error. The
+  entries are judged from the staged `.napl/redact.json`, so one commit holds
+  both the text and its entry, and an entry that is not staged counts for
+  nothing; the deny list is read from the working tree. A line
   is added when the committed file of that path holds it fewer times than
   the staged one, counting also the lines of listed prompts the commit
   removes, so a renamed prompt adds nothing. The committed files are those

@@ -64,7 +64,10 @@ Three values are refused, because nothing would act on them: `review.viaPr: true
 request review does not count as an approval, so name who must approve in `review.approvers`),
 `rawSync: true` (raw prompts never sync) and `excerpts: "prompt"` (use `rationale` or `none`).
 A committed policy that holds one is invalid for every command that reads it. A refused value,
-like an unknown field, is exit code 36, never ignored.
+like an unknown field, is exit code 36, never ignored. The one exception keeps a repository from
+locking: `spec-sync` and `ci drift`, which judge a pull request by the policy of the base commit,
+read a refused value there as its default, keep every other field and warn with the field's name.
+A pull request that repairs the policy then passes once its change is approved.
 
 A change to the policy is itself decided by the policy it replaces, in `napl review`. Writing
 `mode: auto` into the file changes nothing until that decision is recorded.
