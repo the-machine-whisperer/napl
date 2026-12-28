@@ -27,7 +27,9 @@ docker compose -f deploy/compose.yaml run --rm operator erase --principal alice@
 docker compose -f deploy/compose.yaml run --rm operator gc
 ```
 
-`provision` prints an owner token once and, with `--public-url`, the owner's invitation link on a second line. `approve` signs a principal in without a link: run it with the code a client shows. `gc` deletes objects that have been unreachable for 30 days and sweeps expired credentials, invitations and prompt references, so run it daily.
+`provision` prints an owner token once and, with `--public-url`, the owner's invitation link on a second line. `approve` signs a principal in without a link: run it with the code a client shows. `gc` deletes objects that have been unreachable for 30 days, deletes bytes in the bucket that no row names once they are a day old, and sweeps expired credentials, invitations and prompt references, so run it daily. It prints how many of each, the second kind as `orphaned`. An upload cut off by a crash of the server is what leaves such bytes. The bucket key needs to list the bucket as well as read, write and delete in it.
+
+A command word or flag the binary does not know ends with exit code 2 and starts nothing. `--help` prints the commands. The server is `serve`, as in `compose.yaml`; with no command word it serves too.
 
 ## Bring people in
 
@@ -46,7 +48,7 @@ docker compose -f deploy/compose.yaml run --rm operator suspend --project app
 docker compose -f deploy/compose.yaml run --rm operator resume --project app
 ```
 
-A switch holds on the next request of every running server, with no restart. A frozen project (`--project` or `--all`) takes no writes: clients get 503 `frozen`, and reading, signing in and out and revoking tokens go on. `freeze --all` also freezes projects provisioned afterwards, until `thaw --all`. A suspended project answers 403 `suspended` to everything, reads and pages included. `erase` and `gc` work in either state. Each change of a project is one audit row.
+A switch holds on the next request of every running server, with no restart. A frozen project (`--project` or `--all`) takes no writes: clients get 503 `frozen`, and reading, signing in and out and revoking tokens go on. `freeze --all` also freezes projects provisioned afterwards, until `thaw --all`. A suspended project answers 403 `suspended` to everything, reads and pages included. The server's own merge previews write nothing to a frozen or suspended project either: a waiting preview runs after the thaw or resume. One still waiting when the server restarts is dropped, and the project's next push previews it again. `erase` and `gc` work in either state. Each change of a project is one audit row.
 
 ## Storage quota
 

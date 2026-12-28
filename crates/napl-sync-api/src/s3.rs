@@ -1,5 +1,5 @@
 use crate::transport::Transport;
-use crate::wire::{unavailable, SyncError};
+use crate::wire::{is_hash, unavailable, SyncError};
 use rusty_s3::actions::{DeleteObject, GetObject, PutObject, S3Action};
 use rusty_s3::{Bucket, Credentials, UrlStyle};
 use std::time::Duration;
@@ -22,6 +22,20 @@ pub enum Stored {
     Exists,
 }
 
+/// An object as the bucket lists it: `written` is the bucket's own time stamp.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub name: String,
+    pub written: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Page {
+    pub objects: Vec<Listed>,
+    /// The key the next page starts after, when there is one.
+    pub next: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct ObjectStore {
     bucket: Bucket,
@@ -31,6 +45,39 @@ pub struct ObjectStore {
 
 pub fn object_key(project: &str, name: &str) -> String {
     format!("objects/{project}/{name}")
+}
+
+fn between<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
+    let (_, rest) = text.split_once(&format!("<{tag}>"))?;
+    rest.split_once(&format!("</{tag}>"))
+        .map(|(inside, _)| inside)
+}
+
+fn page(prefix: &str, listing: &str) -> Result<Page, SyncError> {
+    let mut objects = Vec::new();
+    let mut last = None;
+    for entry in listing.split("<Contents>").skip(1) {
+        let (Some(key), Some(written)) = (between(entry, "Key"), between(entry, "LastModified"))
+        else {
+            return Err(outage("the listing has an entry with no key or time"));
+        };
+        last = Some(key);
+        if let Some(name) = key.strip_prefix(prefix).filter(|name| is_hash(name)) {
+            objects.push(Listed {
+                name: name.to_string(),
+                written: written.to_string(),
+            });
+        }
+    }
+    let next = match between(listing, "IsTruncated") {
+        Some("false") => None,
+        Some("true") => Some(
+            last.ok_or_else(|| outage("the listing is cut short and empty"))?
+                .to_string(),
+        ),
+        _ => return Err(outage("the listing does not say whether it is complete")),
+    };
+    Ok(Page { objects, next })
 }
 
 fn outage(error: impl std::fmt::Display) -> SyncError {
@@ -93,6 +140,23 @@ impl ObjectStore {
             200 => Ok(Some(response.bytes().await.map_err(outage)?.to_vec())),
             404 => Ok(None),
             status => Err(outage(format!("GET answered {status}"))),
+        }
+    }
+
+    /// The objects of one project, a page at a time.
+    pub async fn list(&self, project: &str, after: Option<&str>) -> Result<Page, SyncError> {
+        let prefix = object_key(project, "");
+        let mut action = GetObject::new(&self.bucket, Some(&self.credentials), "");
+        action.query_mut().insert("list-type", "2");
+        action.query_mut().insert("prefix", prefix.clone());
+        if let Some(after) = after {
+            action.query_mut().insert("start-after", after);
+        }
+        let url = action.sign(Duration::from_secs(SIGN_SECONDS));
+        let response = self.http.get(url).send().await.map_err(outage)?;
+        match response.status().as_u16() {
+            200 => page(&prefix, &response.text().await.map_err(outage)?),
+            status => Err(outage(format!("LIST answered {status}"))),
         }
     }
 

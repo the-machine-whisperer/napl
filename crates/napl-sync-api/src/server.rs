@@ -3,6 +3,7 @@ use crate::cas::{cas, CasContext, CasRequest};
 use crate::db::{db_err, scoped, set, Db, EventRow};
 use crate::envelope::{inspect, Inspected};
 use crate::hold::{self, Access, Hold, DEFAULT_QUOTA_BYTES};
+use crate::maintenance::remove_unindexed;
 use crate::merge::MergeQueue;
 use crate::query::QueryConfig;
 use crate::refname::{parse_ref, RefKind};
@@ -11,8 +12,8 @@ use crate::s3::{ObjectStore, Stored};
 use crate::wire::{
     draft_not_syncable, forbidden, is_hash, is_request_id, object_absent, project_absent,
     ref_name_invalid, ref_server_owned, reset_not_allowed, resource_limit, secret_detected,
-    unauthenticated, unsupported_version, usage, SyncError, EVENT_LIMIT_MAX, MAX_NAMES,
-    MAX_OBJECT_BYTES, REASON_MAX, WAIT_DEFAULT_SECONDS, WAIT_MAX_SECONDS,
+    unauthenticated, unavailable, unsupported_version, usage, SyncError, EVENT_LIMIT_MAX,
+    MAX_NAMES, MAX_OBJECT_BYTES, REASON_MAX, WAIT_DEFAULT_SECONDS, WAIT_MAX_SECONDS,
 };
 use crate::{device, invitation, query, records, tenancy, web};
 use axum::body::{to_bytes, Body};
@@ -508,19 +509,26 @@ async fn record_ingress(
     tx.commit().await.map_err(db_err)
 }
 
-struct Upload<'a> {
-    project: &'a str,
-    name: &'a str,
-    inspected: &'a Inspected,
+struct Upload {
+    project: String,
+    name: String,
+    inspected: Inspected,
     size: usize,
-    request_id: &'a str,
+    request_id: String,
     relayed: bool,
+}
+
+/// What settling an upload needs, owned, so that its task outlives the request.
+struct Sink {
+    db: Db,
+    store: ObjectStore,
+    default_quota: i64,
 }
 
 async fn record_decision(
     tx: &tokio_postgres::Transaction<'_>,
     who: &Caller,
-    upload: &Upload<'_>,
+    upload: &Upload,
 ) -> Result<(), SyncError> {
     let Some(decision) = upload
         .inspected
@@ -564,11 +572,11 @@ async fn record_decision(
 async fn existing_object(
     app: &App,
     who: &Caller,
-    upload: &Upload<'_>,
+    upload: &Upload,
 ) -> Result<Option<Hold>, SyncError> {
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
-    let held = hold::require(&tx, upload.project, Access::Write).await?;
+    let held = hold::require(&tx, &upload.project, Access::Write).await?;
     let found = tx
         .execute(
             "update objects set unreachable_since = null where project = $1 and hash = $2",
@@ -606,17 +614,19 @@ async fn proposal_approved(
 /// The insert locks the project's usage row through the byte count, so two
 /// uploads are judged one after the other and cannot both take the last room.
 /// A compare-and-swap never locks that row, so uploads do not wait for one.
+/// `made` turns true when the bytes are put here.
 async fn index_object(
-    app: &App,
+    sink: &Sink,
     who: &Caller,
-    upload: &Upload<'_>,
+    upload: &Upload,
     stored: Stored,
     bytes: Vec<u8>,
+    made: &mut bool,
 ) -> Result<bool, SyncError> {
-    let mut conn = app.db.conn().await?;
+    let mut conn = sink.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
     let size = i32::try_from(upload.size).unwrap_or(i32::MAX);
-    let (project, name, inspected) = (upload.project, upload.name, upload.inspected);
+    let (project, name, inspected) = (&upload.project, &upload.name, &upload.inspected);
     let created = tx
         .execute(
             "insert into objects (org, project, hash, kind, size, uploaded_by) values ($1, $2, $3, $4, $5, $6) \
@@ -674,47 +684,74 @@ async fn index_object(
     }
     record_decision(&tx, who, upload).await?;
     if created {
-        judge_stored(app, &tx, upload, stored, bytes).await?;
+        judge_stored(sink, &tx, upload, stored, bytes, made).await?;
     } else {
-        hold::require(&tx, upload.project, Access::Write).await?;
+        hold::require(&tx, &upload.project, Access::Write).await?;
     }
     tx.commit().await.map_err(db_err)?;
     Ok(created)
 }
 
-/// Refusing drops the transaction, and the bytes this upload put in the bucket
-/// go while the row lock still holds back anyone indexing the same name. An
-/// upload that found the bytes there puts them again, since a refused one may
-/// have just removed them.
+/// An upload that found the bytes there puts them again, since a refused one
+/// may have just removed them.
 async fn judge_stored(
-    app: &App,
+    sink: &Sink,
     tx: &tokio_postgres::Transaction<'_>,
-    upload: &Upload<'_>,
+    upload: &Upload,
     stored: Stored,
     bytes: Vec<u8>,
+    made: &mut bool,
 ) -> Result<(), SyncError> {
-    let held = hold::read(tx, upload.project).await?;
+    let held = hold::read(tx, &upload.project).await?;
     let before = Hold {
         used_bytes: held.used_bytes - i64::try_from(upload.size).unwrap_or(i64::MAX),
         ..held
     };
-    let judged = held
-        .allow(Access::Write)
-        .and_then(|()| before.room_for(upload.size, app.project_quota_bytes));
-    match judged {
-        Ok(()) if stored == Stored::Exists => app
+    held.allow(Access::Write)?;
+    before.room_for(upload.size, sink.default_quota)?;
+    if stored == Stored::Exists {
+        let again = sink
             .store
-            .put_if_absent(upload.project, upload.name, bytes)
-            .await
-            .map(|_| ()),
-        Ok(()) => Ok(()),
-        Err(refused) => {
-            if stored == Stored::Created {
-                if let Err(error) = app.store.delete(upload.project, upload.name).await {
-                    eprintln!("a refused upload stays in the bucket: {}", error.outcome);
+            .put_if_absent(&upload.project, &upload.name, bytes)
+            .await?;
+        *made = again == Stored::Created;
+    }
+    Ok(())
+}
+
+async fn discard(sink: &Sink, who: &Caller, upload: &Upload) -> Result<(), SyncError> {
+    let mut conn = sink.db.conn().await?;
+    let tx = scoped(&mut conn, &who.org).await?;
+    remove_unindexed(tx, &sink.store, &who.org, &upload.project, &upload.name).await?;
+    Ok(())
+}
+
+/// Puts the bytes and indexes them. It runs on a task of its own, so a client
+/// that hangs up stops neither step, and bytes it put that end with no row are
+/// removed.
+async fn settle(
+    sink: Sink,
+    who: Caller,
+    upload: Upload,
+    bytes: Vec<u8>,
+) -> Result<bool, SyncError> {
+    let stored = sink
+        .store
+        .put_if_absent(&upload.project, &upload.name, bytes.clone())
+        .await?;
+    let mut made = stored == Stored::Created;
+    match index_object(&sink, &who, &upload, stored, bytes, &mut made).await {
+        Ok(created) => Ok(created || stored == Stored::Created),
+        Err(error) => {
+            if made {
+                if let Err(left) = discard(&sink, &who, &upload).await {
+                    eprintln!(
+                        "bytes without a row stay in the bucket until gc: {}",
+                        left.outcome
+                    );
                 }
             }
-            Err(refused)
+            Err(error)
         }
     }
 }
@@ -758,11 +795,11 @@ async fn object_put(
         }
     };
     let upload = Upload {
-        project,
-        name,
-        inspected: &inspected,
+        project: project.to_string(),
+        name: name.to_string(),
+        inspected,
         size: bytes.len(),
-        request_id,
+        request_id: request_id.to_string(),
         relayed,
     };
     let Some(held) = existing_object(app, who, &upload).await? else {
@@ -777,16 +814,15 @@ async fn object_put(
         return Err(draft_not_syncable(&names));
     }
     held.room_for(upload.size, app.project_quota_bytes)?;
-    let stored = app
-        .store
-        .put_if_absent(project, name, bytes.clone())
-        .await?;
-    let created = index_object(app, who, &upload, stored, bytes).await?;
-    let outcome = if created || stored == Stored::Created {
-        "created"
-    } else {
-        "exists"
+    let sink = Sink {
+        db: app.db.clone(),
+        store: app.store.clone(),
+        default_quota: app.project_quota_bytes,
     };
+    let created = tokio::spawn(settle(sink, who.clone(), upload, bytes))
+        .await
+        .map_err(|error| unavailable(format!("the upload task failed: {error}")))??;
+    let outcome = if created { "created" } else { "exists" };
     let status = if outcome == "created" { 201 } else { 200 };
     Ok((
         status,
