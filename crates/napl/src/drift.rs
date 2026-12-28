@@ -4,19 +4,24 @@
 //! Level d0 is bytes: a file is not the one the module's last landing saw. Level
 //! d1 is references: a claim whose lines no fingerprint carried, a sentence no
 //! code answers to, changed code no sentence claims, and a satisfied spec section
-//! whose text moved. Everything here is derived at read time and nothing is
-//! stored, so a finding appears and heals without a transition. A finding never
-//! says which side is wrong: that is a person's call.
+//! whose text moved. Everything here is derived at read time and nothing new is
+//! stored. A generated module's unexplained change is read from the whole history,
+//! so a later landing does not hide it. A finding never says which side is wrong:
+//! that is a person's call.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
 use std::path::Path;
+use std::rc::Rc;
 
 use napl_store::hash::content_hash;
-use napl_store::store_blocks::{segment, SEG_VERSION};
-use napl_store::store_diff::{self, build_bundle, diff_prompt, OwnershipEntry};
+use napl_store::store_blocks::{segment, BlockIndex, SEG_VERSION};
+use napl_store::store_diff::{
+    self, build_bundle, diff_prompt, Bundle, ChangedBlock, OwnershipEntry,
+};
 use napl_store::store_hash::ObjectKind;
 use napl_store::store_linemap::fingerprint::{LineMap, Syntax};
+use napl_store::store_tree::{diff_trees, Tree, TreeChange};
 use serde_json::{json, Map, Value};
 
 use crate::attribution::{self, code_drifted, Entry};
@@ -28,7 +33,7 @@ use crate::compile::head_states;
 use crate::disk::{self, Store};
 use crate::error::Result;
 use crate::kinds::{self, ModuleKind};
-use crate::objects::{event_transition, read_module_state, ModuleState};
+use crate::objects::{event_transition, read_module_state, snapshot_event, ModuleState};
 use crate::porcelain::causal_order;
 use crate::reanchor::{file_hash_hex, follow, Tracked};
 use crate::source::SourceModule;
@@ -188,7 +193,7 @@ pub fn report(workspace: &Path) -> Result<Value> {
     let states = head_states(&store, Some(&head))?;
     let sources = discover_sources(workspace)?;
     let mut findings: BTreeSet<Finding> = BTreeSet::new();
-    let history = generated_history(&store, &head, &sources)?;
+    let history = generated_history(&store, &head, &sources, &states)?;
     for source in &sources {
         if source.kind == ModuleKind::Generated {
             for target in &source.targets {
@@ -356,12 +361,18 @@ fn generated_findings(
     landed: Option<&Landed>,
     findings: &mut BTreeSet<Finding>,
 ) -> Result<()> {
-    if !has_object(store, &state.output_tree) {
-        return Ok(());
-    }
     let mut push = |kind: Kind, path: &str, lines: Option<(u32, u32)>, sentence: Option<String>| {
         findings.insert(finding_at(source, kind, path, lines, sentence));
     };
+    for path in landed
+        .into_iter()
+        .flat_map(|landed| landed.ledger.open.keys())
+    {
+        push(Kind::UncoveredChange, path, None, None);
+    }
+    if !has_object(store, &state.output_tree) {
+        return Ok(());
+    }
     let owned = flatten_tree(store, &state.output_tree)?;
     let mut hashes: BTreeMap<String, String> = BTreeMap::new();
     let mut current: BTreeMap<String, Vec<u8>> = BTreeMap::new();
@@ -412,9 +423,6 @@ fn generated_findings(
             }
         }
     }
-    for path in unowned_changes(store, state, landed)? {
-        push(Kind::UncoveredChange, &path, None, None);
-    }
     Ok(())
 }
 
@@ -458,163 +466,823 @@ fn claiming_sentence(
     })
 }
 
-/// What the last transition of one generated module landed on.
+/// What history says of one generated module.
 #[derive(Debug, Clone, Default)]
 struct Landed {
-    base_state: String,
     /// Each satisfied section's hash in the spec prompts committed by then.
     satisfied: BTreeMap<String, Option<String>>,
+    ledger: Rc<Ledger>,
 }
 
-/// The last transition of every generated module, read in one walk of the
-/// history. A generated state records no section hash, so what a module last
-/// landed against is the spec prompt history had reached at that transition.
+/// A module by target and name.
+type Key = (String, String);
+
+/// The bytes of one changed file before and after, as blob names, `None` where
+/// the module does not hold the file.
+type Moved = (Option<String>, Option<String>);
+
+/// The unexplained changes of one generated module as of one event, and the
+/// ones this line of history has closed.
+#[derive(Debug, Clone, Default)]
+struct Ledger {
+    open: BTreeMap<String, Unexplained>,
+    closed: BTreeSet<Closed>,
+}
+
+/// One file holding a change no sentence explains: its bytes before the change,
+/// its bytes now, and every value the finding has stood for.
+#[derive(Debug, Clone)]
+struct Unexplained {
+    before: Option<String>,
+    now: Option<String>,
+    seen: BTreeSet<Option<String>>,
+}
+
+/// One closing of a finding: the landing that did it and the bytes it closed.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Closed {
+    event: String,
+    path: String,
+    seen: BTreeSet<Option<String>>,
+}
+
+type Ledgers = BTreeMap<Key, Rc<Ledger>>;
+
+/// One event of the history, in causal order, with what it landed.
+struct Step {
+    event: String,
+    parents: Vec<usize>,
+    landing: Option<Landing>,
+}
+
+/// One landing of a generated module. `states` is `None` where it ends the
+/// module; a landing the store cannot read is no landing at all.
+struct Landing {
+    key: Key,
+    states: Option<(Rc<ModuleState>, Rc<ModuleState>)>,
+    changes: BTreeMap<String, Moved>,
+}
+
+/// What an event later on every line to the head already decides for an earlier
+/// one.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Later {
+    Landed(Key),
+    Retired(Key),
+    Decided(Key, String),
+}
+
+struct History {
+    steps: Vec<Step>,
+    head: Vec<usize>,
+    landed: BTreeMap<Key, Landed>,
+}
+
+/// The last landing of every generated module and what is still unexplained in
+/// it. A first pass reads the trees each landing moved, a second judges, newest
+/// first, the changes that can still be open at the head, and a third replays
+/// the history.
 fn generated_history(
     store: &Store,
     head: &str,
     sources: &[SourceModule],
-) -> Result<BTreeMap<(String, String), Landed>> {
-    let mut out: BTreeMap<(String, String), Landed> = BTreeMap::new();
+    states: &BTreeMap<Key, String>,
+) -> Result<BTreeMap<Key, Landed>> {
     let generated: BTreeMap<&str, &SourceModule> = sources
         .iter()
         .filter(|source| source.kind == ModuleKind::Generated)
         .map(|source| (source.module.as_str(), source))
         .collect();
     if generated.is_empty() {
-        return Ok(out);
+        return Ok(BTreeMap::new());
     }
+    let mut reader = Reader::over(store);
+    let history = read_history(&mut reader, head, &generated, states)?;
+    let opened = openings(&mut reader, &history, states);
+    let ledgers = replay(&mut reader, &history, &opened);
+    let mut landed = history.landed;
+    for (key, one) in &mut landed {
+        one.ledger = ledgers.get(key).cloned().unwrap_or_default();
+    }
+    Ok(landed)
+}
+
+/// Every event behind the head with what it landed. A generated state records no
+/// section hash, so what a module last landed against is the spec prompt history
+/// had reached at that transition.
+fn read_history(
+    reader: &mut Reader,
+    head: &str,
+    generated: &BTreeMap<&str, &SourceModule>,
+    states: &BTreeMap<Key, String>,
+) -> Result<History> {
+    let store = reader.store;
     let mut specs: BTreeMap<String, String> = BTreeMap::new();
+    let mut landed: BTreeMap<Key, Landed> = BTreeMap::new();
+    let mut steps: Vec<Step> = Vec::new();
+    let mut stands: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for event in causal_order(store, head)? {
+        let mut parents = Vec::new();
+        for parent in parents_of(store, &event)? {
+            parents.extend(standing_for(store, &mut stands, &parent)?);
+        }
         let transition = get_json(
             store,
             &event_transition(store, &event)?,
             ObjectKind::Transition,
-        )?;
+        )
+        .unwrap_or_default();
         let module = transition["module"].as_str().unwrap_or_default();
         let target = transition["target"].as_str().unwrap_or_default();
+        let mut landing = None;
         if target == ModuleKind::Spec.as_str() {
             match transition["prompt"].as_str() {
                 Some(prompt) => specs.insert(module.to_string(), prompt.to_string()),
                 None => specs.remove(module),
             };
-            continue;
+        } else if let Some(source) = generated.get(module) {
+            let mut satisfied: BTreeMap<String, Option<String>> = BTreeMap::new();
+            for reference in &source.satisfies {
+                let hash = match reference
+                    .split_once('#')
+                    .and_then(|(spec, anchor)| Some((specs.get(spec)?, anchor)))
+                {
+                    Some((prompt, anchor)) => {
+                        let text = crate::staging::committed_prompt(store, prompt, module)?;
+                        kinds::section_hash(&text, anchor).map(|(hash, _)| hash)
+                    }
+                    None => None,
+                };
+                satisfied.insert(reference.clone(), hash);
+            }
+            let key = (target.to_string(), module.to_string());
+            landed.entry(key.clone()).or_default().satisfied = satisfied;
+            if target != ModuleKind::Anchored.as_str() && states.contains_key(&key) {
+                landing = reader.landing(
+                    key,
+                    transition["baseStateKey"].as_str().unwrap_or_default(),
+                    transition["newState"].as_str().unwrap_or_default(),
+                );
+            }
         }
-        let Some(source) = generated.get(module) else {
-            continue;
-        };
-        let mut satisfied: BTreeMap<String, Option<String>> = BTreeMap::new();
-        for reference in &source.satisfies {
-            let hash = match reference
-                .split_once('#')
-                .and_then(|(spec, anchor)| Some((specs.get(spec)?, anchor)))
-            {
-                Some((prompt, anchor)) => {
-                    let text = crate::staging::committed_prompt(store, prompt, module)?;
-                    kinds::section_hash(&text, anchor).map(|(hash, _)| hash)
-                }
-                None => None,
-            };
-            satisfied.insert(reference.clone(), hash);
-        }
-        out.insert(
-            (target.to_string(), module.to_string()),
-            Landed {
-                base_state: transition["baseStateKey"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string(),
-                satisfied,
-            },
-        );
+        stands.insert(event.clone(), vec![steps.len()]);
+        steps.push(Step {
+            event,
+            parents,
+            landing,
+        });
     }
+    let head = standing_for(store, &mut stands, &snapshot_event(store, head)?)?;
+    Ok(History {
+        steps,
+        head,
+        landed,
+    })
+}
+
+fn parents_of(store: &Store, event: &str) -> Result<Vec<String>> {
+    Ok(get_json(store, event, ObjectKind::Event)?["parents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|parent| parent.as_str().map(str::to_string))
+        .collect())
+}
+
+/// The listed events an event stands for: itself, or its parents' where the
+/// causal order passes over it, as it does a migration.
+fn standing_for(
+    store: &Store,
+    stands: &mut BTreeMap<String, Vec<usize>>,
+    event: &str,
+) -> Result<Vec<usize>> {
+    if let Some(known) = stands.get(event) {
+        return Ok(known.clone());
+    }
+    let mut out = Vec::new();
+    for parent in parents_of(store, event)? {
+        out.extend(standing_for(store, stands, &parent)?);
+    }
+    stands.insert(event.to_string(), out.clone());
     Ok(out)
 }
 
-/// The files a generated module's last transition changed that no changed prompt
-/// block owns, read off the two stored trees by the store's own differ.
-fn unowned_changes(
-    store: &Store,
-    state: &ModuleState,
-    landed: Option<&Landed>,
-) -> Result<Vec<String>> {
-    let Some(base) = landed
-        .map(|landed| landed.base_state.as_str())
-        .filter(|base| has_object(store, base))
-    else {
-        return Ok(Vec::new());
-    };
-    let base = read_module_state(store, base)?;
-    if base.output_tree == state.output_tree || !has_object(store, &base.output_tree) {
-        return Ok(Vec::new());
+/// The changed files each landing leaves unexplained, read newest first and only
+/// for the files whose answer at the head is still open. A change a changed block
+/// owns decides everything before it. So does an unexplained one, unless the head
+/// holds bytes an earlier change replaced, which a later landing may have restored.
+fn openings(
+    reader: &mut Reader,
+    history: &History,
+    states: &BTreeMap<Key, String>,
+) -> Vec<BTreeSet<String>> {
+    let head = reader.head_files(states);
+    let mut replaced: BTreeMap<(&Key, &str), BTreeSet<&str>> = BTreeMap::new();
+    for landing in history
+        .steps
+        .iter()
+        .filter_map(|step| step.landing.as_ref())
+    {
+        for (path, (before, _)) in &landing.changes {
+            if let Some(before) = before {
+                replaced
+                    .entry((&landing.key, path.as_str()))
+                    .or_default()
+                    .insert(before);
+            }
+        }
     }
-    let (Some(old), Some(new)) = (owned_side(store, &base)?, owned_side(store, state)?) else {
-        return Ok(Vec::new());
-    };
-    let old_index = segment(&old.0, SEG_VERSION);
-    let new_index = segment(&new.0, SEG_VERSION);
-    let changes = diff_prompt(&old_index, &old.0, &new_index, &new.0);
-    let mut trees = BTreeMap::new();
-    load_tree_objects(store, &base.output_tree, &mut trees)?;
-    load_tree_objects(store, &state.output_tree, &mut trees)?;
-    let bundle = build_bundle(
-        &state.module,
-        &changes,
-        &old_index,
-        &old.1,
-        &new_index,
-        &new.1,
-        Some(&base.output_tree),
-        Some(&state.output_tree),
-        &trees,
-    );
-    Ok(bundle
-        .map(|bundle| {
-            bundle
-                .unowned
-                .into_iter()
-                .map(|change| change.path)
-                .collect()
-        })
-        .unwrap_or_default())
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); history.steps.len()];
+    for (at, step) in history.steps.iter().enumerate() {
+        for parent in &step.parents {
+            children[*parent].push(at);
+        }
+    }
+    let mut given: BTreeSet<(&Key, &str)> = BTreeSet::new();
+    let mut out: Vec<BTreeSet<String>> = vec![BTreeSet::new(); history.steps.len()];
+    let mut known: Vec<Rc<BTreeSet<Later>>> = vec![Rc::default(); history.steps.len()];
+    for (at, step) in history.steps.iter().enumerate().rev() {
+        let mut later = match children[at].split_first() {
+            None => Rc::default(),
+            Some((first, rest)) => rest.iter().fold(known[*first].clone(), |held, child| {
+                Rc::new(held.intersection(&known[*child]).cloned().collect())
+            }),
+        };
+        if let Some(landing) = &step.landing {
+            let key = &landing.key;
+            let files = head.get(key).and_then(Option::as_ref);
+            match &landing.states {
+                None => {
+                    Rc::make_mut(&mut later).insert(Later::Retired(key.clone()));
+                }
+                Some((base, new)) => {
+                    let last = !later.contains(&Later::Landed(key.clone()));
+                    let mut undecided: BTreeSet<String> = BTreeSet::new();
+                    for (path, (_, after)) in &landing.changes {
+                        if later.contains(&Later::Retired(key.clone()))
+                            || later.contains(&Later::Decided(key.clone(), path.clone()))
+                        {
+                            continue;
+                        }
+                        if after.is_none() && last {
+                            given.insert((key, path.as_str()));
+                        }
+                        let held = files.is_none_or(|files| files.contains_key(path));
+                        if held || given.contains(&(key, path.as_str())) {
+                            undecided.insert(path.clone());
+                        }
+                    }
+                    let judged = (!undecided.is_empty())
+                        .then(|| reader.judge(base, new, &undecided, &BTreeSet::new()))
+                        .flatten();
+                    if let Some(judged) = judged {
+                        let marks = Rc::make_mut(&mut later);
+                        for path in undecided {
+                            let explained = judged.explained.contains(&path);
+                            if !explained && judged.attributed {
+                                out[at].insert(path.clone());
+                            }
+                            let settled =
+                                files.and_then(|files| files.get(&path)).is_some_and(|now| {
+                                    !replaced
+                                        .get(&(key, path.as_str()))
+                                        .is_some_and(|befores| befores.contains(now.as_str()))
+                                });
+                            if explained || (judged.attributed && settled) {
+                                marks.insert(Later::Decided(key.clone(), path));
+                            }
+                        }
+                    }
+                    if reader.present(base) && reader.present(new) {
+                        Rc::make_mut(&mut later).insert(Later::Landed(key.clone()));
+                    }
+                }
+            }
+        }
+        known[at] = later;
+    }
+    out
 }
 
-/// One side of a transition as the store's differ reads it: the semantic body and
-/// the ownership recorded over it.
-fn owned_side(
-    store: &Store,
-    state: &ModuleState,
-) -> Result<Option<(String, store_diff::Attribution)>> {
-    let Some(recorded) = &state.attribution else {
-        return Ok(None);
-    };
-    if !has_object(store, &recorded.prompt_hash) {
-        return Ok(None);
+/// Carry every module's ledger through the history and answer what stands at the
+/// head.
+fn replay(reader: &mut Reader, history: &History, opened: &[BTreeSet<String>]) -> Rc<Ledgers> {
+    let mut after: Vec<Rc<Ledgers>> = Vec::with_capacity(history.steps.len());
+    for (at, step) in history.steps.iter().enumerate() {
+        let mut ledgers = joined_at(&after, &step.parents);
+        if let Some(landing) = &step.landing {
+            let standing = ledgers.get(&landing.key).cloned().unwrap_or_default();
+            if let Some(next) = reader.after_landing(&standing, &step.event, landing, &opened[at]) {
+                Rc::make_mut(&mut ledgers).insert(landing.key.clone(), Rc::new(next));
+            }
+        }
+        after.push(ledgers);
     }
-    let body = String::from_utf8_lossy(&get_blob(store, &recorded.prompt_hash)?).into_owned();
-    let last = body.lines().count().max(1) as u32;
-    let entries = attribution_entries(store, state)?
-        .into_iter()
+    joined_at(&after, &history.head)
+}
+
+fn joined_at(after: &[Rc<Ledgers>], steps: &[usize]) -> Rc<Ledgers> {
+    let mut sides = steps.iter().map(|at| &after[*at]);
+    let first = sides.next().cloned().unwrap_or_default();
+    sides.fold(first, |prior, side| joined_all(&prior, side))
+}
+
+fn joined_all(first: &Rc<Ledgers>, second: &Rc<Ledgers>) -> Rc<Ledgers> {
+    let mut out = (**first).clone();
+    for (key, ledger) in second.iter() {
+        let both = match out.get(key) {
+            Some(prior) if !Rc::ptr_eq(prior, ledger) => Rc::new(joined(prior, ledger)),
+            _ => ledger.clone(),
+        };
+        out.insert(key.clone(), both);
+    }
+    Rc::new(out)
+}
+
+/// Two lines of history merged: a finding open on either stays open unless the
+/// other line alone closed it for the bytes it stands for.
+fn joined(first: &Ledger, second: &Ledger) -> Ledger {
+    let mut out = Ledger {
+        open: BTreeMap::new(),
+        closed: first.closed.union(&second.closed).cloned().collect(),
+    };
+    for (side, other) in [(first, second), (second, first)] {
+        let elsewhere: Vec<&Closed> = other.closed.difference(&side.closed).collect();
+        for (path, open) in &side.open {
+            let closed = elsewhere
+                .iter()
+                .any(|closed| &closed.path == path && closed.seen.contains(&open.now));
+            if closed {
+                continue;
+            }
+            match out.open.get_mut(path) {
+                Some(kept) => {
+                    let mut seen = kept.seen.clone();
+                    seen.extend(open.seen.iter().cloned());
+                    if open.seen.len() > kept.seen.len() && open.seen.is_superset(&kept.seen) {
+                        *kept = open.clone();
+                    }
+                    kept.seen = seen;
+                }
+                None => {
+                    out.open.insert(path.clone(), open.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The store as the history passes read it, each object read once.
+struct Reader<'a> {
+    store: &'a Store,
+    states: BTreeMap<String, Option<Rc<ModuleState>>>,
+    trees: BTreeMap<String, Tree>,
+    bodies: BTreeMap<String, Option<Rc<str>>>,
+    records: BTreeMap<String, Option<Rc<Vec<Entry>>>>,
+    indexes: BTreeMap<String, Rc<BlockIndex>>,
+    blocks: BTreeMap<(String, String), Rc<Vec<ChangedBlock>>>,
+    names: Option<BTreeSet<String>>,
+}
+
+/// The attribution one state records, with the body it was proven against.
+struct Side {
+    record: String,
+    prompt: String,
+    body: Rc<str>,
+    entries: Rc<Vec<Entry>>,
+}
+
+/// A claim as a landing is compared with the one before it: the words of its
+/// prompt range rather than its line numbers, which move under an edit elsewhere,
+/// with the code range and the note.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Claim {
+    prompt: Option<String>,
+    code: Option<(u32, u32)>,
+    note: String,
+}
+
+/// What one landing says about some files of its module.
+#[derive(Default)]
+struct Judgement {
+    /// Both states record an attribution, so ownership can be told at all.
+    attributed: bool,
+    explained: BTreeSet<String>,
+    claimed: BTreeSet<String>,
+}
+
+impl<'a> Reader<'a> {
+    fn over(store: &'a Store) -> Self {
+        Reader {
+            store,
+            states: BTreeMap::new(),
+            trees: BTreeMap::new(),
+            bodies: BTreeMap::new(),
+            records: BTreeMap::new(),
+            indexes: BTreeMap::new(),
+            blocks: BTreeMap::new(),
+            names: None,
+        }
+    }
+
+    fn state(&mut self, name: &str) -> Option<Rc<ModuleState>> {
+        let store = self.store;
+        self.states
+            .entry(name.to_string())
+            .or_insert_with(|| read_module_state(store, name).ok().map(Rc::new))
+            .clone()
+    }
+
+    fn landing(&mut self, key: Key, base: &str, new: &str) -> Option<Landing> {
+        if new.is_empty() {
+            return Some(Landing {
+                key,
+                states: None,
+                changes: BTreeMap::new(),
+            });
+        }
+        let base = self.state(base)?;
+        let new = self.state(new)?;
+        let changes = self.changes(&base.output_tree, &new.output_tree)?;
+        Some(Landing {
+            key,
+            states: Some((base, new)),
+            changes,
+        })
+    }
+
+    fn load(&mut self, root: &str) -> Option<()> {
+        load_tree_objects(self.store, root, &mut self.trees).ok()
+    }
+
+    fn changes(&mut self, old: &str, new: &str) -> Option<BTreeMap<String, Moved>> {
+        if old == new {
+            return Some(BTreeMap::new());
+        }
+        self.load(old)?;
+        self.load(new)?;
+        let changes = diff_trees(Some(old), Some(new), &self.trees).ok()?;
+        Some(
+            changes
+                .into_iter()
+                .map(|change| match change {
+                    TreeChange::Added { path, hash, .. } => (path, (None, Some(hash))),
+                    TreeChange::Removed { path, hash, .. } => (path, (Some(hash), None)),
+                    TreeChange::Modified {
+                        path,
+                        old_hash,
+                        new_hash,
+                        ..
+                    } => (path, (Some(old_hash), Some(new_hash))),
+                })
+                .collect(),
+        )
+    }
+
+    /// The files each module holds at the head, `None` where its tree cannot be
+    /// read.
+    fn head_files(
+        &mut self,
+        states: &BTreeMap<Key, String>,
+    ) -> BTreeMap<Key, Option<BTreeMap<String, String>>> {
+        let mut out = BTreeMap::new();
+        for (key, name) in states {
+            let files = self.state(name).and_then(|state| {
+                self.load(&state.output_tree)?;
+                let held = diff_trees(None, Some(&state.output_tree), &self.trees).ok()?;
+                Some(
+                    held.into_iter()
+                        .filter_map(|change| match change {
+                            TreeChange::Added { path, hash, .. } => Some((path, hash)),
+                            _ => None,
+                        })
+                        .collect(),
+                )
+            });
+            out.insert(key.clone(), files);
+        }
+        out
+    }
+
+    /// The attribution of a state: `Some(None)` where it records none, `None`
+    /// where an object it names cannot be read.
+    fn side(&mut self, state: &ModuleState) -> Option<Option<Side>> {
+        let Some(recorded) = &state.attribution else {
+            return Some(None);
+        };
+        let store = self.store;
+        let text = |name: &str| {
+            get_blob(store, name)
+                .ok()
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        };
+        let body = self
+            .bodies
+            .entry(recorded.prompt_hash.clone())
+            .or_insert_with(|| text(&recorded.prompt_hash).map(Rc::from))
+            .clone()?;
+        let entries = self
+            .records
+            .entry(recorded.record.clone())
+            .or_insert_with(|| {
+                attribution::parse(&text(&recorded.record)?).map(|record| Rc::new(record.entries))
+            })
+            .clone()?;
+        Some(Some(Side {
+            record: recorded.record.clone(),
+            prompt: recorded.prompt_hash.clone(),
+            body,
+            entries,
+        }))
+    }
+
+    /// Whether the store holds what a state's attribution names.
+    fn present(&mut self, state: &ModuleState) -> bool {
+        let Some(recorded) = &state.attribution else {
+            return true;
+        };
+        let store = self.store;
+        let names = self
+            .names
+            .get_or_insert_with(|| store.names().unwrap_or_default().into_iter().collect());
+        names.contains(&recorded.record) && names.contains(&recorded.prompt_hash)
+    }
+
+    fn changed_blocks(&mut self, old: &Side, new: &Side) -> Rc<Vec<ChangedBlock>> {
+        let key = (old.prompt.clone(), new.prompt.clone());
+        if let Some(known) = self.blocks.get(&key) {
+            return known.clone();
+        }
+        let (old_index, new_index) = (self.index(old), self.index(new));
+        let blocks = Rc::new(diff_prompt(&old_index, &old.body, &new_index, &new.body));
+        self.blocks.insert(key, blocks.clone());
+        blocks
+    }
+
+    fn index(&mut self, side: &Side) -> Rc<BlockIndex> {
+        self.indexes
+            .entry(side.prompt.clone())
+            .or_insert_with(|| Rc::new(segment(&side.body, SEG_VERSION)))
+            .clone()
+    }
+
+    /// One landing applied to a module's ledger, or `None` where it moves
+    /// nothing: nothing to open or close, or a store that cannot say what it did.
+    fn after_landing(
+        &mut self,
+        standing: &Ledger,
+        event: &str,
+        landing: &Landing,
+        opened: &BTreeSet<String>,
+    ) -> Option<Ledger> {
+        let Some((base, new)) = &landing.states else {
+            return (!standing.open.is_empty()).then(|| retired(standing, event));
+        };
+        if standing.open.is_empty() && opened.is_empty() {
+            return None;
+        }
+        if !(self.present(base) && self.present(new)) {
+            return None;
+        }
+        let (mut changed, mut untouched) = (BTreeSet::new(), BTreeSet::new());
+        for (path, open) in &standing.open {
+            if landing.changes.contains_key(path) {
+                changed.insert(path.clone());
+            } else if open.now.is_some() {
+                untouched.insert(path.clone());
+            }
+        }
+        let judged = if changed.is_empty() && untouched.is_empty() {
+            Judgement::default()
+        } else {
+            self.judge(base, new, &changed, &untouched)?
+        };
+        Some(landed(standing, event, &landing.changes, &judged, opened))
+    }
+
+    /// Which of these files a changed prompt block owns, by the store's own
+    /// differ over the claims both states record, and which untouched ones the
+    /// new record holds a claim on that the one before it did not.
+    fn judge(
+        &mut self,
+        base: &ModuleState,
+        new: &ModuleState,
+        changed: &BTreeSet<String>,
+        untouched: &BTreeSet<String>,
+    ) -> Option<Judgement> {
+        if !(self.present(base) && self.present(new)) {
+            return None;
+        }
+        let recorded = base.attribution.as_ref().zip(new.attribution.as_ref());
+        let mut out = Judgement {
+            attributed: recorded.is_some(),
+            ..Judgement::default()
+        };
+        let body_stands = recorded.is_some_and(|(old, new)| old.prompt_hash == new.prompt_hash);
+        let claims_stand = recorded.is_some_and(|(old, new)| old.record == new.record);
+        if body_stands && (claims_stand || untouched.is_empty()) {
+            return Some(out);
+        }
+        let old = self.side(base)?;
+        let now = self.side(new)?;
+        if let (Some(old), Some(now)) = (&old, &now) {
+            let among = |side: &Side| {
+                ownership(side, &new.module, &new.target, |path| {
+                    changed.contains(path) || untouched.contains(path)
+                })
+            };
+            let (owned_before, owned_after) = (among(old), among(now));
+            if old.prompt != now.prompt
+                && !(owned_before.entries.is_empty() && owned_after.entries.is_empty())
+            {
+                let (old_index, new_index) = (self.index(old), self.index(now));
+                let blocks = self.changed_blocks(old, now);
+                if !blocks.is_empty() {
+                    self.load(&new.output_tree)?;
+                    if !changed.is_empty() {
+                        self.load(&base.output_tree)?;
+                    }
+                    for (root, wanted) in [
+                        (Some(base.output_tree.as_str()), changed),
+                        (None, untouched),
+                    ] {
+                        if wanted.is_empty() {
+                            continue;
+                        }
+                        let bundle = build_bundle(
+                            &new.module,
+                            &blocks,
+                            &old_index,
+                            &owned_before,
+                            &new_index,
+                            &owned_after,
+                            root,
+                            Some(&new.output_tree),
+                            &self.trees,
+                        )
+                        .ok()?;
+                        out.explained
+                            .extend(owned_files(&bundle).filter(|file| wanted.contains(file)));
+                    }
+                }
+            }
+        }
+        if let Some(now) = &now {
+            let same = old
+                .as_ref()
+                .is_some_and(|old| old.record == now.record && old.prompt == now.prompt);
+            if !same {
+                for path in untouched {
+                    let held = old
+                        .as_ref()
+                        .map(|old| claims(old, path))
+                        .unwrap_or_default();
+                    if !claims(now, path).is_subset(&held) {
+                        out.claimed.insert(path.clone());
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+}
+
+/// The ownership one side records over the wanted files, as the store's differ
+/// reads it.
+fn ownership(
+    side: &Side,
+    module: &str,
+    target: &str,
+    wanted: impl Fn(&str) -> bool,
+) -> store_diff::Attribution {
+    let last = side.body.lines().count().max(1) as u32;
+    let entries = side
+        .entries
+        .iter()
         .filter_map(|entry| {
+            let file = entry.file.as_ref().filter(|file| wanted(file))?;
             Some(OwnershipEntry {
                 prompt_lines: if entry.whole_prompt {
                     [1, last]
                 } else {
                     [entry.prompt_start, entry.prompt_end]
                 },
-                file: entry.file?,
+                file: file.clone(),
                 lines: [entry.line_start, entry.line_end],
-                note: entry.note,
+                note: entry.note.clone(),
             })
         })
         .collect();
-    Ok(Some((
-        body,
-        store_diff::Attribution {
-            module: state.module.clone(),
-            target: state.target.clone(),
-            entries,
-        },
-    )))
+    store_diff::Attribution {
+        module: module.to_string(),
+        target: target.to_string(),
+        entries,
+    }
+}
+
+fn claims(side: &Side, path: &str) -> BTreeSet<Claim> {
+    let lines: Vec<&str> = side.body.lines().collect();
+    side.entries
+        .iter()
+        .filter(|entry| entry.file.as_deref() == Some(path))
+        .map(|entry| {
+            let words = lines
+                .iter()
+                .take(entry.prompt_end as usize)
+                .skip((entry.prompt_start as usize).saturating_sub(1))
+                .flat_map(|line| line.split_whitespace())
+                .collect::<Vec<_>>()
+                .join(" ");
+            Claim {
+                prompt: (!entry.whole_prompt).then_some(words),
+                code: (!entry.whole_file).then_some((entry.line_start, entry.line_end)),
+                note: entry.note.clone(),
+            }
+        })
+        .collect()
+}
+
+fn owned_files(bundle: &Bundle) -> impl Iterator<Item = String> + '_ {
+    bundle
+        .owned_old
+        .iter()
+        .chain(&bundle.owned_new)
+        .map(|record| record.file.clone())
+}
+
+/// A module's end closes everything it held.
+fn retired(standing: &Ledger, event: &str) -> Ledger {
+    let mut closed = standing.closed.clone();
+    closed.extend(standing.open.iter().map(|(path, open)| Closed {
+        event: event.to_string(),
+        path: path.clone(),
+        seen: open.seen.clone(),
+    }));
+    Ledger {
+        open: BTreeMap::new(),
+        closed,
+    }
+}
+
+/// Close what the landing explains, takes back, gives up or claims anew, keep the
+/// rest open, and open what it changed and did not explain. A file it gives up
+/// without explaining stands until the module lands again.
+fn landed(
+    standing: &Ledger,
+    event: &str,
+    changes: &BTreeMap<String, Moved>,
+    judged: &Judgement,
+    opened: &BTreeSet<String>,
+) -> Ledger {
+    let mut next = standing.clone();
+    for (path, open) in &standing.open {
+        let change = changes.get(path);
+        let now = change.map_or_else(|| open.now.clone(), |(_, after)| after.clone());
+        let mut seen = open.seen.clone();
+        seen.insert(now.clone());
+        let gives_up_unexplained = judged.attributed
+            && change.is_some()
+            && now.is_none()
+            && !judged.explained.contains(path);
+        let closes = judged.explained.contains(path)
+            || judged.claimed.contains(path)
+            || now == open.before
+            || (now.is_none() && !gives_up_unexplained);
+        if closes {
+            next.open.remove(path);
+            next.closed.insert(Closed {
+                event: event.to_string(),
+                path: path.clone(),
+                seen,
+            });
+        } else {
+            next.open.insert(
+                path.clone(),
+                Unexplained {
+                    before: open.before.clone(),
+                    now,
+                    seen,
+                },
+            );
+        }
+    }
+    for path in opened {
+        if standing.open.contains_key(path) {
+            continue;
+        }
+        if let Some((before, now)) = changes.get(path) {
+            next.open.insert(
+                path.clone(),
+                Unexplained {
+                    before: before.clone(),
+                    now: now.clone(),
+                    seen: BTreeSet::from([now.clone()]),
+                },
+            );
+        }
+    }
+    next
 }
 
 /// One hunk of a diff: how many lines it removes, and the first line and count of
