@@ -50,6 +50,7 @@ fn every_c11_class_is_reported_and_config_scrubs_home_user_and_denied_tokens() {
         deny: vec!["Project Falcon".to_string(), "acme".to_string()],
         home: Some("/srv/people/jodoe/".to_string()),
         user: Some("jodoe".to_string()),
+        ..RedactConfig::default()
     };
     let text = format!(
         "{} then -----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY----- then aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF then jo@site.org then (415) 555-0132 then 4111 1111 1111 1111 then /srv/people/jodoe/x then JoDoe then PROJECT FALCON and acme-corp, not acmeville",

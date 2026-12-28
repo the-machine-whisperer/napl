@@ -96,7 +96,7 @@ and `napl fsck` verify the prompt/code connection in CI from an ordinary checkou
 | `requires.json`             | The napl versions and store contract this project accepts.                 |
 | `install.json`              | What `napl init --agent` added, so `--remove` can take it back.            |
 | `policy.json`               | Optional [review policy](/docs/teams#the-policy-file). Yours to write.     |
-| `redact.json`               | Optional words to [remove from stored free text](/docs/data-flow).         |
+| `redact.json`               | [Words to remove, prompt matches to allow](/docs/data-flow). Optional.     |
 
 `napl init` writes the `.gitattributes` lines that keep the store quiet in diffs. Store
 objects are never text: they carry `-text -diff`, because a text-normalizing clone on

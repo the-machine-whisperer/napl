@@ -23,7 +23,8 @@
 //!
 //! A line the redaction rules take for a secret, a private key or a denied word
 //! is a `secret-in-spec` warning, which changes neither `valid` nor the exit
-//! code, and no output quotes it.
+//! code, and no output quotes it. An entry of `allowInSpec` takes the warning
+//! away, not the veil.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -36,7 +37,8 @@ use crate::error::Result;
 use crate::kinds::ModuleKind;
 use crate::lines::BodyLines;
 use crate::scrub::{
-    spec_config, spec_finding, spec_hits, unix_text, unread_finding, veiled, SpecHit,
+    spec_config, spec_finding, spec_hits, unallowed_hits, unix_text, unread_finding, veiled,
+    SpecHit,
 };
 use crate::source::{parse_source, MINIMAL_PROMPT, SOURCE_EXTENSION};
 
@@ -72,7 +74,8 @@ pub(crate) fn run_check(cwd: &Path, args: &[String]) -> Result<CliResult> {
     }
     let workspace = resolve_workspace(cwd, args).unwrap_or_else(|_| cwd.to_path_buf());
     let (config, unread) = spec_config(&workspace);
-    let hits = spec_hits(&unix_text(text.as_bytes()), &config);
+    let unified = unix_text(text.as_bytes());
+    let hits = spec_hits(&unified, &config);
     for found in &mut findings {
         if let Some(detail) = found["detail"].as_str() {
             found["detail"] = json!(veiled(detail.to_string(), &hits));
@@ -80,7 +83,7 @@ pub(crate) fn run_check(cwd: &Path, args: &[String]) -> Result<CliResult> {
     }
     let valid = findings.is_empty();
     let exit_code = if valid { 0 } else { 1 };
-    findings.extend(hits.iter().map(|hit| {
+    findings.extend(unallowed_hits(&file, &unified, &config).iter().map(|hit| {
         let mut warning = spec_finding(&file, hit, "warn");
         warning["file"] = json!(file);
         warning

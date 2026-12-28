@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use super::adopt::{self, Accepted};
 use super::decisions::{judged_approved, policy_decisions, policy_subject, Judge};
-use super::policy::{failure_json, parse_policy, policy_read, POLICY_FILE};
+use super::policy::{failure_json, parse_held_policy, policy_read, refused_values, POLICY_FILE};
 use super::queue::satisfied;
 use super::spec_gate::{self, Finding};
 use super::staged::{self, repository_prefix, Staged};
@@ -30,6 +30,7 @@ use crate::workspace::is_source_path;
 
 const NOT_EVALUATED: [&str; 2] = ["transition-undecided", "fsck-failed"];
 const REMOVAL_KIND: &str = "module-removed";
+const VALUE_REFUSED: &str = "policy-value-refused";
 const SHOWN: usize = 5;
 const TREE_MODE: &str = "40000";
 const FILE_MODE: &str = "100";
@@ -61,16 +62,21 @@ pub struct Governing {
     pub effective: Value,
     pub hash: Option<String>,
     pub head_changed: bool,
+    pub warnings: Vec<Value>,
 }
 
 impl Governing {
     pub fn read(&self) -> Value {
-        policy_read(
+        let mut read = policy_read(
             self.source,
             self.hash.as_deref(),
             &self.effective,
             Some(self.head_changed),
-        )
+        );
+        if !self.warnings.is_empty() {
+            read["warnings"] = json!(self.warnings);
+        }
+        read
     }
 }
 
@@ -125,7 +131,7 @@ pub fn policy_input_refusal() -> CliResult {
 
 pub fn govern(workspace: &Path, base: &BasePolicy) -> std::result::Result<Governing, CliResult> {
     let text: &[u8] = base.bytes.as_deref().unwrap_or(br#"{"v":1}"#);
-    let effective = parse_policy(text)
+    let effective = parse_held_policy(text)
         .map_err(|failure| emit(&failure_json(&failure, base.source), failure.exit_code))?;
     let hash = base
         .bytes
@@ -138,7 +144,25 @@ pub fn govern(workspace: &Path, base: &BasePolicy) -> std::result::Result<Govern
         effective,
         hash,
         head_changed: head.as_deref() != base.bytes.as_deref(),
+        warnings: refused_warnings(text),
     })
+}
+
+fn refused_warnings(base: &[u8]) -> Vec<Value> {
+    refused_values(base)
+        .into_iter()
+        .map(|(field, why)| {
+            json!({
+                "code": VALUE_REFUSED,
+                "level": "warn",
+                "path": POLICY_FILE,
+                "field": field,
+                "detail": format!(
+                    "the base policy holds a value of {field} that napl refuses, read here as its default: {why}"
+                ),
+            })
+        })
+        .collect()
 }
 
 fn policy_findings(workspace: &Path, governing: &Governing) -> Vec<Value> {
@@ -823,6 +847,7 @@ pub fn spec_sync(
         Err(refused) => return Ok(refused),
     };
     let mut findings = policy_findings(workspace, &governing);
+    findings.extend(governing.warnings.iter().cloned());
     match pending_findings(workspace, &governing.effective) {
         Ok(found) => findings.extend(found),
         Err(err) if since.is_some() => {

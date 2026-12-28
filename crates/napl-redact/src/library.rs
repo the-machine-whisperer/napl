@@ -350,3 +350,17 @@ pub fn redact(text: &str, config: &RedactConfig) -> Redaction {
 pub fn scan(text: &str, config: &RedactConfig) -> Vec<RuleHit> {
     redact(text, config).hits
 }
+
+pub fn deny_matches(text: &str, config: &RedactConfig) -> Vec<RuleHit> {
+    tokens(config)
+        .iter()
+        .filter(|token| token.class == "deny")
+        .flat_map(|token| token_spans(text, token))
+        .map(|span| RuleHit {
+            rule: span.rule.to_string(),
+            class: span.class.to_string(),
+            start: span.start,
+            end: span.end,
+        })
+        .collect()
+}

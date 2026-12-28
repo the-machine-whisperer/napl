@@ -66,6 +66,22 @@ it replaces what looks like a secret or personal data with a marker. Add your ow
 ```
 
 This does not rewrite the requirement sentences themselves. Do not put a secret in one.
+`napl check`, `napl add` and the pre-commit hook warn about a secret, a private key or one of
+your words in a prompt, and the hook refuses a commit that adds such a line.
+
+The rules can take an example or a sample id for a secret. To allow a match of the secret or
+private key rules, add the entry the pre-commit hook prints to `allowInSpec`, then `git add` the
+file:
+
+```json
+{"v": 1, "deny": [], "allowInSpec": [
+  {"path": "crates/pricing/pricing.napl", "rule": "aws-access-key-id", "sha256": "<as printed>"}
+]}
+```
+
+An entry is for that exact text, that rule and that prompt file, and only for those three
+commands. The filter on stored text and the one that reads a push still treat it as a secret, so
+a push that holds it is refused. A word of yours is allowed by taking it off `deny`.
 
 ## What your agent sends
 

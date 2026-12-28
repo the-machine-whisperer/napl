@@ -15,11 +15,13 @@ A project can list its own words to remove, such as a customer or product name, 
 ```json
 { "v": 1, "deny": ["Project Falcon"] }
 ```
+
+The same file can list, in `allowInSpec`, matches in your prompts that are not secrets. That list changes what napl warns about and refuses in a prompt, and nothing about what it removes or blocks here.
 :::
 
 # napl_redact: the C-11 rule set and the server rescan
 
-This module is the redaction engine. It is a library, `napl_redact`, and one small binary, `napl-redact`, in the crate `crates/napl-redact`. The crate always builds: it has no cargo features, and it depends only on `regex` and `serde_json`. The scoring rig `napl-bench redaction` runs the binary as its rules command. Nothing here reads the clock or the environment or the network, starts a process, or uses randomness: the same text and config always give the same hits. The only file the library reads is the project config, in `load_config`. The binary reads standard input and writes standard output and nothing else. `src/lib.rs` is the sorted list of `pub mod` lines for the files below, followed by the re-export of the library API: `RedactConfig`, `load_config`, `redact`, `scan`, `Redaction` and `RuleHit`. The crate has no code comments.
+This module is the redaction engine. It is a library, `napl_redact`, and one small binary, `napl-redact`, in the crate `crates/napl-redact`. The crate always builds: it has no cargo features, and it depends only on `regex` and `serde_json`. The scoring rig `napl-bench redaction` runs the binary as its rules command. Nothing here reads the clock or the environment or the network, starts a process, or uses randomness: the same text and config always give the same hits. The only file the library reads is the project config, in `load_config`. The binary reads standard input and writes standard output and nothing else. `src/lib.rs` is the sorted list of `pub mod` lines for the files below, followed by the re-export of the library API: `RedactConfig`, `SpecAllowance`, `load_config`, `parse_config`, `redact`, `scan`, `deny_matches`, `Redaction` and `RuleHit`. The crate has no code comments.
 
 The rules are data plus a few checks. A hit is a half-open byte range of the scanned text, `start..end`, in UTF-8 bytes, with a tier and a rule name. A text with no hit is clean. Three tiers carry the meaning of C-11: `high` is a high-confidence secret, which blocks a push; `medium` is a key-name or entropy heuristic, which is redacted with a marker; `pii` is personal data, which is redacted.
 
@@ -83,11 +85,11 @@ The `pii` rules. `email`: a local part of letters, digits and `._%+-`, an `@`, a
 
 ## config
 
-`RedactConfig` holds `deny`, a list of strings, and `home` and `user`, both optional. Its default is empty. `load_config(workspace)` reads `.napl/redact.json` under the workspace. A missing file gives the default. The file is a JSON object with exactly the fields `v`, which must be 1, and `deny`, an array of strings, each not blank and at most 1024 bytes. Anything else, an unreadable file, another field, a missing field or a wrong type, is an error that names the file and the reason. `load_config` never sets `home` or `user`: the caller sets them, and the library reads no environment.
+`RedactConfig` holds `deny`, a list of strings, `allow_in_spec`, a list of `SpecAllowance`, and `home` and `user`, both optional. Its default is empty. `load_config(workspace)` reads `.napl/redact.json` under the workspace. A missing file gives the default. The file is a JSON object with the fields `v`, which must be 1, `deny`, an array of strings, each not blank and at most 1024 bytes, and optionally `allowInSpec`, an array of objects with exactly `path`, `rule` and `sha256`, all non-empty strings, the last 64 lower-case hex digits. `parse_config(text)` reads that text for a caller that holds it, such as the gate that reads the staged file. The library carries the allowances and never applies them: `redact`, `scan` and so every capture, sync filter and server scan report the same hits with or without them. Anything else, an unreadable file, another field, a missing field or a wrong type, is an error that names the file and the reason. `load_config` never sets `home` or `user`: the caller sets them, and the library reads no environment.
 
 ## library
 
-The API of C-11 for the rest of napl. `redact(text, config)` returns a `Redaction`: the clean text and the hits. `scan(text, config)` returns the same hits alone. A `RuleHit` is a rule name, a class and the half-open byte range `start..end` in the input. Hits are sorted and do not overlap, and each is replaced in the clean text by `[redacted:<class>]`. Neither function panics on any string.
+The API of C-11 for the rest of napl. `redact(text, config)` returns a `Redaction`: the clean text and the hits. `scan(text, config)` returns the same hits alone. `deny_matches(text, config)` returns the matches of the deny list alone, not merged with any rule's hit, so a caller that sets a hit aside still sees a denied word inside it. A `RuleHit` is a rule name, a class and the half-open byte range `start..end` in the input. Hits are sorted and do not overlap, and each is replaced in the clean text by `[redacted:<class>]`. Neither function panics on any string.
 
 The classes are `secret` (every `high` rule except the private key rules), `private-key`, `credential` (every `medium` rule except `high-entropy-string`), `high-entropy`, `email`, `phone`, `card`, `iban`, `home-path`, `username` and `deny`. So a hit whose class is `secret` or `private-key` is a high-confidence secret.
 
@@ -158,6 +160,12 @@ expect: { classes: [secret, email, home-path], second_pass_changes: nothing }
 name: "the deny list, home and user of the config are scrubbed as whole tokens"
 given: { config: { deny: [acme], home: "/srv/people/jodoe", user: jodoe }, text: "/srv/people/jodoe/x, JoDoe, acme-corp, acmeville" }
 expect: { classes: [home-path, username, deny], untouched: [acmeville] }
+:::
+
+::: test
+name: an allowance for a prompt changes nothing the library redacts
+given: { config: { v: 1, deny: [], allowInSpec: [{ path: a.napl, rule: aws-access-key-id, sha256: "<64 hex digits>" }] }, text: "an access key id" }
+expect: { classes: [secret], text: "[redacted:secret]" }
 :::
 
 ::: test
