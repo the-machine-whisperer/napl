@@ -185,7 +185,8 @@ holds a `command`. The command is that text, or a list of words, taken from
 starts in the call's `workdir` or `working_directory`, else the event's
 `cwd`.
 
-`src/event_store/shell.rs` reads it with the shell's word rules: quotes and
+The command of every tool but `PowerShell` is read by
+`src/event_store/shell.rs` with the shell's word rules: quotes and
 backslashes, the operators between commands, comments, redirections,
 here-documents, subshells and command substitutions, `sh -c` and its like,
 assignments before a command and `env`, `command`, `exec`, `nohup`,
@@ -198,6 +199,27 @@ a variable, a substitution or a pattern, `--git-dir`, `--work-tree`,
 `GIT_DIR`, another git option it does not know, an alias, a script fed to a
 shell and a `case` statement are not judged. The hook reads `HOME` only to
 resolve `~` and `cd` with no argument.
+
+The command of a tool named `PowerShell`, in any letter case and on any
+harness, is read by `src/event_store/powershell.rs` with PowerShell's word
+rules, as about_Parsing, about_Quoting_Rules and about_Operators give them: a
+backslash is a plain character and the backtick escapes, single, double and
+typographic quotes with a doubled quote inside, here-strings, `#` and `<# #>`
+comments, `;`, `&&`, `||`, `|`, `&` and newlines, the call operator `&` and
+dot sourcing, grouping parentheses, redirections, assignment to a variable,
+`--%`, and the statement blocks of `if`, `try`, `do`, `while`, `for` and
+`foreach`. It follows `cd`, `chdir`, `sl`, `Set-Location`, `pushd` and
+`Push-Location` with their path parameters, passing over `-PassThru` and
+`-ErrorAction`, and reads `\` in a path as the separator. git's words are those of the shell reader. A
+command given as a list of words is read by the shell reader whatever the tool.
+
+It errs towards allowing as well. A command it cannot read to the end is not
+judged, nor is one that assigns `$env:GIT_DIR` or `$env:GIT_WORK_TREE`. A
+variable, a subexpression `$( )` or `@( )`, a script block, the body of a
+function or a `switch`, `Invoke-Expression`, an alias of git, and a program or
+subcommand named after `--%` are not judged. A directory is unknown after
+`cd` with no path, `cd -`, `popd`, a drive letter or a path it cannot read,
+and what commits there is not judged.
 
 The gate reads only for a command that commits or pushes in a workspace that
 turned it on, and every other call costs what it did before. It reads a

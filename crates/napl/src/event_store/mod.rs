@@ -7,6 +7,7 @@ pub mod layout;
 pub mod links;
 pub mod normalize;
 pub mod origin;
+pub mod powershell;
 pub mod reader;
 pub mod record;
 pub mod retention;
