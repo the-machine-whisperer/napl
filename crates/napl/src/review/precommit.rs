@@ -18,11 +18,8 @@ use super::{emit, refusal_body, FINDINGS_EXIT};
 use crate::cli::{resolve_workspace, CliResult};
 use crate::disk::{self, Store, STORE_DIR};
 use crate::error::{error, OutcomeCode, Result};
-use crate::event_store::links::{
-    self, PromptEvent, PROMPT_EVENT, REMINDER_MARKER, SESSION_END_EVENT, STOP_EVENT,
-};
-use crate::event_store::origin::HARNESS_ORIGIN;
-use crate::event_store::{record, usable};
+use crate::event_store::links::{self, PromptEvent};
+use crate::event_store::usable;
 use crate::git::{common_git_dir, git_dir};
 use crate::kinds::ModuleKind;
 use crate::maintenance::pack_store_error;
@@ -227,58 +224,6 @@ fn gate_policy(
     Ok(parsed.map(|effective| (bytes, effective)).map_err(refused))
 }
 
-#[derive(Debug, Clone)]
-struct Turn {
-    first: String,
-    turn: Option<String>,
-    over: bool,
-}
-
-fn running_turn(records: &[crate::event_store::reader::Record], session: &str) -> Option<Turn> {
-    let (mut typed, mut any): (Option<Turn>, Option<Turn>) = (None, None);
-    for found in records {
-        let value = &found.value;
-        match record::kind_of(value) {
-            Some("event") if value["event"]["session"] == session => {
-                let event = &value["event"];
-                match event["event"].as_str() {
-                    Some(PROMPT_EVENT)
-                        if !event["prompt"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .starts_with(REMINDER_MARKER) =>
-                    {
-                        let turn = Turn {
-                            first: found.id.clone(),
-                            turn: event["turn"].as_str().map(str::to_string),
-                            over: false,
-                        };
-                        if event["origin"] != HARNESS_ORIGIN {
-                            typed = Some(turn.clone());
-                        }
-                        any = Some(turn);
-                    }
-                    Some(STOP_EVENT | SESSION_END_EVENT) => {
-                        for turn in [&mut typed, &mut any].into_iter().flatten() {
-                            turn.over = true;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            Some("reminder") if value["session"] == session => {
-                for turn in [&mut typed, &mut any].into_iter().flatten() {
-                    turn.over = false;
-                }
-            }
-            _ => {}
-        }
-    }
-    typed
-        .filter(|turn| !turn.over)
-        .or_else(|| any.filter(|turn| !turn.over))
-}
-
 fn older_prompts(
     workspace: &Path,
     waiting: Vec<PromptEvent>,
@@ -287,20 +232,10 @@ fn older_prompts(
     if waiting.is_empty() || sessions.is_empty() {
         return Ok(waiting);
     }
-    let mut records = links::history(workspace)?.records;
-    records.sort_by(|left, right| left.id.cmp(&right.id));
-    let running: BTreeMap<&str, Turn> = sessions
-        .iter()
-        .filter_map(|session| Some((session.as_str(), running_turn(&records, session)?)))
-        .collect();
-    Ok(waiting
-        .into_iter()
-        .filter(|event| {
-            !running.get(event.session.as_str()).is_some_and(|turn| {
-                event.id >= turn.first || (turn.turn.is_some() && event.turn == turn.turn)
-            })
-        })
-        .collect())
+    let records = links::history(workspace)?.records;
+    Ok(sessions.iter().fold(waiting, |open, session| {
+        links::outside_running_turn(&records, open, session)
+    }))
 }
 
 fn prompt_refusal(workspace: &Path, effective: &Value, env: &HookEnv) -> Result<Option<Value>> {

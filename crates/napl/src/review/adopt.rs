@@ -25,11 +25,10 @@ use crate::objects::{
     event_transition, read_module_state, snapshot_event, snapshot_states, walk_events,
 };
 use crate::principal::principal;
-use crate::proposals::write_record;
+use crate::proposals::{write_record, ADOPTED_DIR as RECORD_DIR};
 use crate::store_view::{get_blob, get_json, has_object, ObjectSource as _};
 
 pub const KIND: &str = "spec-text";
-const RECORD_DIR: &str = "adopted";
 const SURFACE: &str = "tty";
 const MAX_SYMBOLIC: usize = 5;
 const NOT_RECORDED: &str = "not-recorded";

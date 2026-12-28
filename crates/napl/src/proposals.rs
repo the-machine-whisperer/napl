@@ -28,6 +28,7 @@ use crate::workspace::{discover_sources_by, read_listed};
 
 pub const REF_DIR: &str = "proposals";
 pub const PROVENANCE_DIR: &str = "provenance";
+pub const ADOPTED_DIR: &str = "adopted";
 const LOCK: &str = "proposals";
 const DRAFTS: &str = "proposals";
 const STATUSES: &str = "proposal-status";
@@ -1366,23 +1367,35 @@ pub fn loose_recorded_objects(store: &Store, loose: &BTreeSet<String>) -> BTreeS
 }
 
 pub fn record_findings(store: &Store) -> Vec<Value> {
-    let mut findings: Vec<Value> = Vec::new();
-    for dir in [
+    let listed = [
         REF_DIR,
         PROVENANCE_DIR,
         crate::verdicts::VERDICT_DIR,
         crate::verdicts::ANSWER_DIR,
-    ] {
-        for (file, names) in record_files(&store.root.join(dir)) {
-            let missing = closure(store, names, &|_| true, false)
+        ADOPTED_DIR,
+    ]
+    .into_iter()
+    .flat_map(|dir| {
+        record_files(&store.root.join(dir))
+            .into_iter()
+            .map(move |(file, names)| (format!("{dir}/{file}"), names))
+    });
+    let policy = (
+        crate::review::POLICY_RECORD.to_string(),
+        crate::review::policy_record_objects(store),
+    );
+    listed
+        .chain([policy])
+        .flat_map(|(file, names)| {
+            closure(store, names, &|_| true, false)
                 .into_iter()
-                .filter(|name| !matches!(store.envelope(name), Ok(Some(_))));
-            findings.extend(missing.map(|name| {
-                json!({"from": format!("{}/{dir}/{file}", disk::STORE_DIR), "kind": "missing-object", "missing": name})
-            }));
-        }
-    }
-    findings
+                .filter(|name| !matches!(store.envelope(name), Ok(Some(_))))
+                .map(|name| {
+                    json!({"from": format!("{}/{file}", disk::STORE_DIR), "kind": "missing-object", "missing": name})
+                })
+                .collect::<Vec<Value>>()
+        })
+        .collect()
 }
 
 pub fn status_view(workspace: &Path) -> Option<(&'static str, Value)> {

@@ -21,6 +21,7 @@ jq -r --arg prefix "$(repo_prefix)" 'def data: gsub("%"; "%25") | gsub("\r"; "%0
   "$tmp/drift.json"
 jq -r 'def judge: if . == null then "" elif . == "off" then "\n\njudge: off, no verdict is about a sentence this pull request touches"
     else "\n\njudge: \(.stand) stand, \(.wait) of them waiting for a person, \(.missing) missing" end;
-  "## napl drift\n\nconclusion: \(.conclusion // "unknown"), findings: \(.findings // [] | length)\(.judge | judge)"' \
+  "## napl drift\n\nconclusion: \(.conclusion // "unknown"), findings: \(.findings // [] | length)\(.judge | judge)\(
+    [.policy.warnings[]? | "\n\nwarning: \(.detail)"] | add // "")"' \
   "$tmp/drift.json" | summary
 exit "$status"

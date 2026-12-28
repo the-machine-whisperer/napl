@@ -18,7 +18,7 @@ use crate::proposals::{write_record, Proposal};
 use crate::store_view::{get_blob, get_json};
 
 pub const ABSENT: &str = "absent";
-const POLICY_RECORD: &str = "policy";
+pub const POLICY_RECORD: &str = "policy";
 const REMOVALS: [&str; 2] = ["remove-sentence", "remove-section"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

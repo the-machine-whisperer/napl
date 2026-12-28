@@ -26,6 +26,7 @@ use crate::version::CONTRACT_VERSION;
 
 pub use adopt::adopt;
 pub use darwin::{darwin_facts, parse_arguments, walk_ancestors, Ancestor, Arguments, Chain};
+pub(crate) use decisions::POLICY_RECORD;
 pub use decisions::{
     approved_principals, auto_refusal, decision_json, judge, judged_approved, policy_subject,
     proposal_subject, record_policy_decision, undecided_policy, Judge, Subject,
@@ -114,6 +115,10 @@ pub fn commands() -> &'static [CommandSpec] {
             run: spec_sync::run_spec_sync,
         },
     ]
+}
+
+pub fn policy_record_objects(store: &Store) -> Vec<String> {
+    decisions::policy_objects(store)
 }
 
 pub fn policy_objects(store: &Store) -> Vec<String> {

@@ -557,6 +557,7 @@ fn intent_schema() -> Value {
             "policyChanged": {"type": ["boolean", "null"]},
             "unexplainedSpecs": files,
             "newSpecs": files,
+            "warnings": {"type": "array", "items": {"type": "object", "required": ["code", "level", "path", "field", "detail"], "additionalProperties": false, "properties": {"code": text, "level": {"enum": ["warn"]}, "path": text, "field": text, "detail": text}}},
         },
     })
 }
