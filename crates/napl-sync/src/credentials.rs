@@ -114,6 +114,7 @@ fn private_dir(dir: &Path) -> Result<()> {
 
 fn private_options() -> fs::OpenOptions {
     let mut options = fs::OpenOptions::new();
+    options.write(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options
@@ -166,7 +167,6 @@ impl FileStore {
         let staging = self.dir.join(format!("{FILE}.{}.tmp", std::process::id()));
         let _ = fs::remove_file(&staging);
         let mut file = private_options()
-            .write(true)
             .create_new(true)
             .open(&staging)
             .map_err(|error| io_error(&staging, &error))?;
@@ -210,7 +210,6 @@ impl CredentialStore for FileStore {
         private_dir(&self.dir)?;
         let path = self.dir.join(LOCK_FILE);
         let file = private_options()
-            .write(true)
             .create(true)
             .truncate(false)
             .open(&path)

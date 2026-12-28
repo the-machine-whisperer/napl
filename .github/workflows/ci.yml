@@ -122,7 +122,7 @@ jobs:
           targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
       - name: Windows compile check
-        run: cargo check --locked -p napl --target x86_64-pc-windows-msvc
+        run: cargo check --locked -p napl -p napl-sync --target x86_64-pc-windows-msvc
 
   macos-presence:
     name: macos-presence
@@ -154,6 +154,6 @@ jobs:
       - name: Presence tests on macOS
         run: cargo test -p napl --locked --test presence --test editor --test review
       - name: Clippy on macOS
-        run: cargo clippy -p napl --all-targets --locked -- -D warnings
+        run: cargo clippy -p napl -p napl-sync --all-targets --locked -- -D warnings
       - name: Check for Apple silicon
-        run: cargo check -p napl --locked --target aarch64-apple-darwin
+        run: cargo check -p napl -p napl-sync --locked --target aarch64-apple-darwin

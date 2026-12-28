@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::http::Http;
-use crate::outcome::{failed, object, unavailable, Failure, Result};
+use crate::outcome::{failed, object, Failure, Result};
 
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 const MAX_DOUBLINGS: u32 = 6;
@@ -36,6 +36,7 @@ struct Stop {
 
 #[cfg(unix)]
 fn listen(http: &Http) -> Result<Stop> {
+    use crate::outcome::unavailable;
     use tokio::signal::unix::{signal, SignalKind};
     let _context = http.runtime.enter();
     let failed = |error: std::io::Error| unavailable(format!("cannot listen for signals: {error}"));
