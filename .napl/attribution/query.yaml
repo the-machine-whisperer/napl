@@ -146,7 +146,7 @@ entries:
     file: "crates/napl/src/check.rs"
     lines:
       - 1
-      - 335
+      - 373
     note: "napl check dry validation of an on-disk prompt through the same reader add uses, teaching while it refuses: the missing-fence finding embeds a complete minimal valid prompt that itself passes check, and a file whose name lacks the .napl extension is told discovery will never find it whatever else is valid about its content"
   - promptLines:
       - 565
@@ -201,16 +201,16 @@ entries:
       - 641
     file: "crates/napl/src/check.rs"
     lines:
-      - 77
-      - 79
+      - 104
+      - 106
     note: "lines is answered only under --lines and only for a prompt that parses"
   - promptLines:
       - 639
       - 641
     file: "crates/napl/src/check.rs"
     lines:
-      - 86
-      - 93
+      - 113
+      - 131
     note: "each semantic body line with its promptLines number and its file line"
   - promptLines:
       - 639

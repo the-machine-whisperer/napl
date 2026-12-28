@@ -1,0 +1,1084 @@
+napl-store pack v1 16
+napl-store surface v1 66
+{"contractVersion":4,"items":[],"module":"adopt","target":"rust"}
+napl-store receipt v1 710
+{"baseStateKey":"b074ee9e6f94ab16fc20784da3d1a1a1ad451d00b5b956a70e9b48a775a8fa92","baseStoreSnapshot":"479466021847acc4155a809d85b8057e4406a968c0659aeb2e7a8017e57885b4","baseWorkspaceHash":"a07ba96147eec89e5b97efb85dd7a9560d6b597d3a9d2c162eccdbd4b7138847","candidateTreeHash":"2f40f1bf6a3218bce738c75eea896ee77e8bea267e2e30e3df2b8cbc3b49e38a","contractVersion":5,"inputKey":"d773e792c8658e1f9af5642b3022975b5ffc856006abb22b36f938bcda599c2d","module":"adopt","outputManifest":[{"hash":"7e3f142ee4bda722f08e7229901f50f6d47d0802de12141ccf5e109bbf454127","path":"crates/napl/src/review/adopt.rs"}],"receiptVersion":1,"sliceHash":"583916ad7437b794135b0f13fca966e0a5ba3cc998c0a0d9ed3f9f56c8396423","target":"rust"}
+napl-store tree v1 132
+{"entries":[{"hash":"ff719dacb2fac41e7e3f80aaa8eb08a810da7fb3eac733a2b6822d74c0d6b6fd","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store blob v1 6087
+# adopt: a person accepts merged spec text as the starting point
+
+This module owns `src/review/adopt.rs`: `napl adopt`, by which a person
+accepts the spec text of the committed head that no approval explains, and
+the record of it that `napl spec-sync` and `napl precommit` read. It is for
+a team that turns the spec check on late, and for text that was merged
+before the check was required. It approves no proposal and lands nothing.
+
+Use the public API of the napl module, of the napl-store crate, of the
+proposals module and of the review module: the presence checks, the policy
+reader, the decision object, the rule that says when the approvers of a
+policy are satisfied, the spec comparison and the reader of git objects. Do
+not reimplement their types or logic.
+
+## Who may run it
+
+`napl adopt [--workspace <path>]` runs the presence checks of `napl review`
+first, in the same order, and the first that fails refuses with
+`{v, contractVersion, outcome: adopt-refused, reason, detail, exitCode}`
+and exit 37. No flag answers the question or skips a check, no MCP tool,
+hook or editor command reaches it, and it claims no more than those checks
+do. A policy that does not parse stops it with its failure.
+
+## What it lists
+
+It reads the prompts from the git objects of the commit `HEAD` names, loose
+or packed, spawning nothing, and never from the working files, so it can
+accept nothing that is not committed. A workspace with no readable commit
+refuses with `no-commit`, and one whose `.napl/store/HEAD` is not the one
+that commit holds refuses with `store-uncommitted`, both exit 37.
+
+Each module whose text the spec check cannot trace to an approval is
+listed, with its path, the size of its text in bytes and why:
+
+- `not-recorded`: the store has no record of the module.
+- `differs-from-record`: the text differs from what the store records and no
+  shared proposal explains it.
+- `landed-without-approval`: the store records the text, and a landing of
+  the module since its last adoption added or removed a sentence that no
+  proposal the policy finds approved adds or removes.
+
+Under `leftOut`, with a reason and a detail, go the files it does not ask
+about: `proposal-waits` for a text a shared proposal holds, which
+`napl review` decides, `file-gone` for a recorded module whose file is gone,
+which `napl remove` ends, and `unreadable-prompt`. A text already adopted is
+not listed, so a second run lists only what is new.
+
+## The question
+
+To standard error go the commit, the list, what is left out and what
+accepting means, with control and text-reordering characters replaced. It
+asks once, `accept these <count> text(s) as <principal> (y), or leave them
+(n)?`, for the whole list. `y` or `yes` accepts; anything else and the end
+of input accept nothing and write nothing.
+
+It prints `{v, outcome, commit, principal, modules, leftOut, policy}` and
+exits 0. The outcome is `nothing-to-adopt`, `declined`, `waiting` when this
+principal accepted the same texts already and the policy wants another
+approver, or `adopted`, which also carries `record`, the path of the record,
+`decision`, the name of the decision, and `satisfied`.
+
+## The record
+
+What was accepted is a blob, `{v: 1, kind: "spec-text", snapshot, texts}`:
+the store head at the time, and for each module its path, the blob of its
+text, the prompts the store recorded for it then, under `recorded`, and the
+adoptions of the module it takes the place of, under `replaces`. Who
+accepted it is one decision with the subject
+`{kind: "spec-text", id: <the name of that blob>}`, the outcome `approved`
+and the surface `tty`. The file `.napl/store/adopted/<the same name>` lists
+the blob, the texts and every decision on it. It is committed like any other
+record, `napl gc` keeps what it names, and `napl fsck` reports one that is missing as
+`missing-object` from that file. A second approver who is asked
+about the same texts adds a decision to the same record.
+
+The decision is not written to the private decisions directory, so
+`napl-sync` attests none, and it carries no adoption to the hosted service.
+The hosted service refuses a `spec-text` decision as `decision-invalid`, and
+a landing that was only adopted stays `no-proposal` there.
+
+## When an adoption counts
+
+An adoption counts when its decisions, those with the surface `tty`, satisfy
+`review.minApprovals` and `review.approvers` of the policy that judges it.
+For `napl spec-sync` that is the policy of the base commit, so a record a
+pull request brings is judged as an approval it brings is. The intent diff,
+the commit gate and the answers of the mcp module judge by the policy of the
+working tree. An adoption that a later one that counts names under
+`replaces` counts no more, and one whose blob or texts are missing never
+does.
+
+A counting adoption is the starting point of its module, in place of what
+the store records, for as long as the store records for that module what it
+recorded then. A file with the adopted text is explained, whatever the store
+records. A file with any other text, the recorded one included, needs a
+proposal, and one that starts from the adopted or from the recorded text
+explains it. An adopted module the store never recorded is checked like a
+recorded one, except that its file may be deleted.
+
+For the landings of a branch the adopted text stands in for the base when
+the store at the base records for the module what it recorded then, or when
+the base is in the history of the adoption's snapshot. Then only sentences
+added to or removed from the adopted text need an approved proposal. Once
+another text of the module landed after the adoption and is in the base, the
+adoption counts no more, and going back to the adopted text needs its
+approval.
+
+## Limits
+
+It shows the path and size of a text and not the text, which the person
+reads in the commit. A pull request that deletes a record makes the adoption
+it replaced count again, so it can return a module the store did not record
+since to a text that was accepted before. A repository whose refs are kept
+in the reftable format is refused with `no-commit`.
+napl-store snapshot v1 3975
+{"contractVersion":5,"event":"e827fad5d552447b5d6835cf383335060b123d68fc32a9cb75a8cd0d053f157f","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["479466021847acc4155a809d85b8057e4406a968c0659aeb2e7a8017e57885b4"],"states":[{"module":"adopt","state":"a4e2f22ab6a17df8670619572e04e163f3368f2b73f142d8269260b163e3bf44","target":"rust"},{"module":"agent","state":"d11d731bc696fbaca36fe181901358196e1771bc4b5161192dedabfe906d6c02","target":"rust"},{"module":"ci","state":"edf998637ee628906297a4a3072c674db01c079916efb108e4e007047a9eff0a","target":"rust"},{"module":"commands","state":"a80db9748bb327cde088968f3718a0510195dd9db8027886d699b7523994cbfa","target":"rust"},{"module":"digest","state":"1e5d80e7349f7e8aa5ba28158b2253d49d491d80125f895d15f2d9194cb62142","target":"rust"},{"module":"doctor","state":"317d54e8c8a9ce71bfb9549dba50adcddb8218d9ed04fc18d838cf982b3815c6","target":"rust"},{"module":"drift","state":"2c274fa213b0eb473af9314d4ece3de1922dcd6e5cc816ca09fe6f5b3f5e33ff","target":"rust"},{"module":"hook","state":"191bfcdb33ec7ef163832586cdf0e730dddfbbe14c0011656601f4abc4f76ea2","target":"rust"},{"module":"installers","state":"bd35fba85a3b811687c63a76ac7d1d9aefdda7008b09ed1f6411b2bab1079413","target":"rust"},{"module":"interop","state":"efd102e78540564730677bc2fc38b9895ebc72a70799aa76920d0552a252499e","target":"rust"},{"module":"kinds","state":"7d3c730d3ec47259ec9b64e3786f09441c9bf6b6046a8f7c990de3cf0ac5ab35","target":"rust"},{"module":"mcp","state":"58a905a86e6ab338f628c54108f525654dfc75fa6344346b097f62824f4a8d69","target":"rust"},{"module":"merge","state":"3ede91bb12f09fc4afbcf8a91ccfdd5003331692cdc062900f4ea53672b5b3c1","target":"rust"},{"module":"migrate","state":"302112050044f7cd406349441a19c32564fe2ef16a9aa8519ce3657220e0d5de","target":"rust"},{"module":"napl","state":"6fc17b002fa05dd7858528a7c9c950e8b6dc3570c302535e9dd75946ebb6648b","target":"rust"},{"module":"napl_redact","state":"65286dae97e43751c0883796fc7b24396c6900eab7c25e81c39ea1b669b93bd3","target":"rust"},{"module":"napl_store","state":"d784b4e89066859d6506ebc83ca08c35b014931d17eea905561327ea32fbc678","target":"rust"},{"module":"napl_sync","state":"4e6d955b68667b7016fc297e2c0adf565c09452e93711c935365a3648e9390dc","target":"rust"},{"module":"napl_sync_api","state":"8c843408f516f06a486aabaf84d6e1cbd0f8dbb433b23cc9e5715136111930c3","target":"rust"},{"module":"proposals","state":"31ebe99ebc8ce5bed0c32c84d67731ae6b7fb3d06c629e06f8ea6b599aa6ae71","target":"rust"},{"module":"query","state":"a44cc290d0161feca6112975abe67ae3dd03d9bbd212b7ad196b07db3d281540","target":"rust"},{"module":"reanchor","state":"889e646a892f3c68b40025068b7975b414ec153e7a19e848744dae3a75c936a0","target":"rust"},{"module":"reconcile","state":"49851addb524044076df3ea1e2c7a22c9fe7fd20cb9a47681577750a9f225050","target":"rust"},{"module":"review","state":"0f6cba32ab049731c1e16f3f4e227a5aa2a19fd5e6f6db8a712b6386b1cd35c2","target":"rust"},{"module":"scrub","state":"69cd601e84ce80dbac91d1f82594800b2675c04dee71d726c7392d1269e572f0","target":"rust"},{"module":"serve","state":"ea5c0ef797bf6a27416cf3b245d1cd7bbe2c734d5c9ebe9cced3c5a3a768ab77","target":"rust"},{"module":"stats","state":"3f57794a468ee83379d06fb36d5f9069d7d66a44cf280f85b718e26bed76e627","target":"rust"},{"module":"store_kinds","state":"4db8155098c60def7ddafaee711ec1b0f6c988c80bf178686a4c65e01ba2984d","target":"rust"},{"module":"store_linemap","state":"9bac8792b0eb6b98660cbf0c97c52ce4183b3c638d2b7319d584ab8337044984","target":"rust"},{"module":"store_merge","state":"b37dc5dd0c5d8a3b854887b5c74b1ab9c1d7413f95dfa3ba57fbdf088e1f55c4","target":"rust"},{"module":"store_pack","state":"4c4edf03a71ffec91d4bdf79c790c401715f9da1d9aa607c63aa16eadf51385f","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"ced87f09389c8a8a54c575c29a1387b17b496f5f8c4931c838ade138d3cec0b8","target":"rust"}]}
+napl-store tree v1 129
+{"entries":[{"hash":"a5570511ce68d599b50d7918cd82e37dd7271ed6443a02bf605fd9241089701b","kind":"dir","mode":16384,"name":"src"}]}
+napl-store blob v1 23301
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+
+use napl_store::store_hash::{object_name, ObjectKind};
+use serde_json::{json, Value};
+
+use super::decisions::{approved_principals, decision_json, Subject};
+use super::policy::{failure_json, load_policy_file, policy_read};
+use super::presence::{probe, refusal};
+use super::queue::{plain, satisfied};
+use super::spec_gate::{self, Finding, Scope, Spec};
+use super::spec_sync::{
+    approved_changes, base_tree, holds_new_module, new_transitions, prompt_at, semantic_prompt,
+    sentences_in, shared_proposals, uncovered_by, Approved, BaseTree, Since,
+};
+use super::{emit, refusal_body, REFUSED_EXIT};
+use crate::canon::{canonical_bytes, is_object_name};
+use crate::cli::{resolve_workspace, CliResult};
+use crate::disk::{self, Store, STORE_DIR};
+use crate::error::{error, OutcomeCode, Result};
+use crate::event_store::clock;
+use crate::git::{common_git_dir, git_dir};
+use crate::objects::{
+    event_transition, read_module_state, snapshot_event, snapshot_states, walk_events,
+};
+use crate::principal::principal;
+use crate::proposals::{write_record, ADOPTED_DIR as RECORD_DIR};
+use crate::store_view::{get_blob, get_json, has_object, ObjectSource as _};
+
+pub const KIND: &str = "spec-text";
+const SURFACE: &str = "tty";
+const MAX_SYMBOLIC: usize = 5;
+const NOT_RECORDED: &str = "not-recorded";
+const DIFFERS: &str = "differs-from-record";
+const LANDED: &str = "landed-without-approval";
+
+pub type Marks = BTreeMap<String, BTreeSet<String>>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Accepted {
+    pub module: String,
+    pub path: String,
+    pub text: String,
+    statement: String,
+    snapshot: Option<String>,
+    recorded: BTreeSet<String>,
+    replaces: BTreeSet<String>,
+}
+
+impl Accepted {
+    pub fn follows(&self, marks: &Marks) -> bool {
+        marks.get(&self.module).cloned().unwrap_or_default() == self.recorded
+    }
+
+    pub fn follows_base(&self, store: &Store, base: Option<&str>, marks: &Marks) -> bool {
+        self.follows(marks)
+            || base
+                .and_then(|base| snapshot_event(store, base).ok())
+                .is_some_and(|event| self.events(store).contains(&event))
+    }
+
+    fn events(&self, store: &Store) -> BTreeSet<String> {
+        self.snapshot
+            .as_deref()
+            .filter(|snapshot| has_object(store, snapshot))
+            .and_then(|snapshot| snapshot_event(store, snapshot).ok())
+            .and_then(|event| walk_events(store, &event, None).ok())
+            .map(|events| events.into_iter().collect())
+            .unwrap_or_default()
+    }
+}
+
+struct Statement {
+    id: String,
+    texts: Vec<Accepted>,
+    decisions: Vec<Value>,
+}
+
+fn strings(value: &Value) -> Option<BTreeSet<String>> {
+    value
+        .as_array()?
+        .iter()
+        .map(|one| one.as_str().map(str::to_string))
+        .collect()
+}
+
+fn texts_of(store: &Store, id: &str) -> Option<Vec<Accepted>> {
+    let body: Value = serde_json::from_slice(&get_blob(store, id).ok()?).ok()?;
+    if body["v"].as_u64() != Some(1) || body["kind"].as_str() != Some(KIND) {
+        return None;
+    }
+    let snapshot = body["snapshot"].as_str().map(str::to_string);
+    body["texts"]
+        .as_array()?
+        .iter()
+        .map(|one| {
+            let text = get_blob(store, one["text"].as_str()?).ok()?;
+            Some(Accepted {
+                module: one["module"].as_str()?.to_string(),
+                path: one["path"].as_str()?.to_string(),
+                text: String::from_utf8_lossy(&text).into_owned(),
+                statement: id.to_string(),
+                snapshot: snapshot.clone(),
+                recorded: strings(&one["recorded"])?,
+                replaces: strings(&one["replaces"])?,
+            })
+        })
+        .collect()
+}
+
+fn record_files(store: &Store) -> Vec<(String, Vec<String>)> {
+    let Ok(entries) = std::fs::read_dir(store.root.join(RECORD_DIR)) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(String, Vec<String>)> = entries
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let id = entry.file_name().into_string().ok()?;
+            let names = String::from_utf8_lossy(&std::fs::read(entry.path()).ok()?)
+                .split_whitespace()
+                .filter(|word| is_object_name(word))
+                .map(str::to_string)
+                .collect();
+            is_object_name(&id).then_some((id, names))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+pub fn objects(store: &Store) -> Vec<String> {
+    record_files(store)
+        .into_iter()
+        .flat_map(|(_, names)| names)
+        .collect()
+}
+
+fn statements(store: &Store) -> Vec<Statement> {
+    record_files(store)
+        .into_iter()
+        .filter_map(|(id, names)| {
+            Some(Statement {
+                texts: texts_of(store, &id)?,
+                decisions: names
+                    .iter()
+                    .filter_map(|name| get_json(store, name, ObjectKind::Decision).ok())
+                    .filter(|decision| decision["surface"].as_str() == Some(SURFACE))
+                    .collect(),
+                id,
+            })
+        })
+        .collect()
+}
+
+pub fn standing(store: &Store, effective: &Value) -> Vec<Accepted> {
+    let held: Vec<Accepted> = statements(store)
+        .into_iter()
+        .filter(|one| satisfied(effective, &one.decisions, KIND, &one.id))
+        .flat_map(|one| one.texts)
+        .collect();
+    held.iter()
+        .filter(|one| {
+            !held
+                .iter()
+                .any(|later| later.module == one.module && later.replaces.contains(&one.statement))
+        })
+        .cloned()
+        .collect()
+}
+
+pub fn marks_in(store: &Store, snapshot: Option<&str>) -> Result<Marks> {
+    let mut marks = Marks::new();
+    let Some(snapshot) = snapshot else {
+        return Ok(marks);
+    };
+    for ((_, module), state) in snapshot_states(store, snapshot)? {
+        marks
+            .entry(module)
+            .or_default()
+            .extend(mark_of(store, &state)?);
+    }
+    Ok(marks)
+}
+
+fn mark_of(store: &Store, state: &str) -> Result<Option<String>> {
+    let state = read_module_state(store, state)?;
+    Ok(state
+        .prompt
+        .or(state.attribution.map(|held| held.prompt_hash)))
+}
+
+fn unreadable(err: &std::io::Error) -> crate::error::CompilerError {
+    error(
+        OutcomeCode::IoError,
+        format!("the committed head is unreadable: {err}"),
+    )
+}
+
+fn packed_ref(common: &Path, name: &str) -> Option<String> {
+    std::fs::read_to_string(common.join("packed-refs"))
+        .ok()?
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .find(|(_, held)| held.trim() == name)
+        .map(|(commit, _)| commit.to_string())
+}
+
+fn committed_head(workspace: &Path) -> Option<String> {
+    let (own, common) = (git_dir(workspace)?, common_git_dir(workspace)?);
+    let mut held = std::fs::read_to_string(own.join("HEAD")).ok()?;
+    for _ in 0..MAX_SYMBOLIC {
+        let Some(name) = held.trim().strip_prefix("ref:").map(str::trim) else {
+            return Some(held.trim().to_string());
+        };
+        held = std::fs::read_to_string(common.join(name))
+            .or_else(|_| std::fs::read_to_string(own.join(name)))
+            .ok()
+            .or_else(|| packed_ref(&common, name))?;
+    }
+    None
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Listed {
+    module: String,
+    path: String,
+    bytes: Vec<u8>,
+    why: &'static str,
+}
+
+impl Listed {
+    fn text(&self) -> String {
+        object_name(ObjectKind::Blob, &self.bytes)
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "module": self.module,
+            "path": self.path,
+            "bytes": self.bytes.len(),
+            "text": self.text(),
+            "why": self.why,
+        })
+    }
+}
+
+struct Listing {
+    commit: String,
+    snapshot: Option<String>,
+    listed: Vec<Listed>,
+    left_out: Vec<Value>,
+}
+
+type Refused = (&'static str, String);
+
+fn committed_tree(workspace: &Path) -> std::result::Result<(String, BaseTree), Refused> {
+    let commit = committed_head(workspace).ok_or_else(|| {
+        (
+            "no-commit",
+            "napl adopt accepts the spec text of the committed head, and this workspace has no commit napl can read"
+                .to_string(),
+        )
+    })?;
+    let tree = base_tree(workspace, Some(&commit)).map_err(|why| ("no-commit", why))?;
+    Ok((commit, tree))
+}
+
+fn left_out(module: Option<&str>, path: Option<&str>, reason: &str, detail: &str) -> Value {
+    json!({"module": module, "path": path, "reason": reason, "detail": detail})
+}
+
+fn waits(module: Option<&str>, path: &str) -> Value {
+    left_out(
+        module,
+        Some(path),
+        "proposal-waits",
+        "a shared proposal holds this text; decide it in napl review",
+    )
+}
+
+fn listing(
+    workspace: &Path,
+    store: &Store,
+    effective: &Value,
+) -> Result<std::result::Result<Listing, Refused>> {
+    let (commit, tree) = match committed_tree(workspace) {
+        Ok(found) => found,
+        Err(refused) => return Ok(Err(refused)),
+    };
+    let snapshot = store.head()?;
+    let committed = tree
+        .file(&format!("{STORE_DIR}/HEAD"))
+        .map_err(|err| unreadable(&err))?
+        .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string())
+        .filter(|head| !head.is_empty());
+    if committed != snapshot {
+        return Ok(Err((
+            "store-uncommitted",
+            format!("{STORE_DIR}/HEAD differs from the one the committed head holds; commit .napl, or restore it, and run napl adopt again"),
+        )));
+    }
+    let files: BTreeMap<String, Vec<u8>> = tree
+        .sources(workspace)
+        .map_err(|err| unreadable(&err))?
+        .into_iter()
+        .collect();
+    let mut out = Listing {
+        commit,
+        snapshot: snapshot.clone(),
+        listed: Vec::new(),
+        left_out: Vec::new(),
+    };
+    let (mut specs, mut declared) = (Vec::new(), BTreeSet::new());
+    for (path, bytes) in &files {
+        let text = String::from_utf8_lossy(bytes).into_owned();
+        match spec_gate::module_of(path, &text) {
+            Some(module) => {
+                declared.insert(module);
+                specs.push(Spec {
+                    path: path.clone(),
+                    text: Some(text),
+                });
+            }
+            None => out.left_out.push(left_out(
+                None,
+                Some(path),
+                "unreadable-prompt",
+                "napl cannot read this file as a prompt; run napl check on it",
+            )),
+        }
+    }
+    let accepted = standing(store, effective);
+    let recorded = spec_gate::recorded_beside(store, snapshot.as_deref(), &accepted)?;
+    let shared = shared_proposals(workspace, effective)?;
+    let judged = spec_gate::judge(&recorded, &specs, &declared, Scope::Workspace, || {
+        Ok(shared.clone())
+    })?;
+    let unapproved = unapproved_landings(store, effective, &accepted, snapshot.as_deref())?;
+    for finding in judged.unexplained.iter().filter(|one| one.deleted) {
+        let module = finding.module.as_deref().unwrap_or_default();
+        out.left_out.push(left_out(
+            Some(module),
+            finding.path.as_deref(),
+            "file-gone",
+            &format!("the store records it and its file is gone; run napl remove {module}"),
+        ));
+    }
+    for spec in &specs {
+        let text = spec.text.as_deref().unwrap_or_default();
+        let module = spec_gate::module_of(&spec.path, text).unwrap_or_default();
+        let among = |found: &[Finding]| {
+            found
+                .iter()
+                .any(|one| one.path.as_ref() == Some(&spec.path))
+        };
+        let new = judged
+            .new
+            .iter()
+            .find(|one| one.path.as_ref() == Some(&spec.path));
+        let why = match new {
+            Some(finding) if holds_new_module(finding, &shared) => None,
+            Some(_) => Some(NOT_RECORDED),
+            None if among(&judged.unexplained) => Some(DIFFERS),
+            None if !spec_gate::records(&recorded, &spec.path, text) => None,
+            None if unapproved.contains(&module) => Some(LANDED),
+            None => continue,
+        };
+        match why {
+            Some(why) => out.listed.push(Listed {
+                module,
+                path: spec.path.clone(),
+                bytes: files.get(&spec.path).cloned().unwrap_or_default(),
+                why,
+            }),
+            None => out.left_out.push(waits(Some(&module), &spec.path)),
+        }
+    }
+    Ok(Ok(out))
+}
+
+fn unapproved_landings(
+    store: &Store,
+    effective: &Value,
+    accepted: &[Accepted],
+    head: Option<&str>,
+) -> Result<BTreeSet<String>> {
+    let mut found = BTreeSet::new();
+    if head.is_none() {
+        return Ok(found);
+    }
+    let transitions = new_transitions(store, &Since::Absent)?;
+    let approved = approved_changes(store, effective, &transitions);
+    let none = Approved::default();
+    let mut before_adoption: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for one in accepted {
+        for event in one.events(store) {
+            before_adoption
+                .entry(one.module.as_str())
+                .or_default()
+                .insert(event_transition(store, &event)?);
+        }
+    }
+    let mut latest: BTreeMap<String, String> = BTreeMap::new();
+    for (id, body) in &transitions {
+        let Some(module) = body["module"].as_str() else {
+            continue;
+        };
+        let base = body["baseStateKey"].as_str().unwrap_or_default();
+        let was = prompt_at(store, base)?
+            .map(|text| semantic_prompt(module, &text))
+            .or_else(|| latest.get(module).cloned());
+        let Some(now) = prompt_at(store, body["newState"].as_str().unwrap_or_default())?
+            .map(|text| semantic_prompt(module, &text))
+        else {
+            latest.remove(module);
+            continue;
+        };
+        latest.insert(module.to_string(), now.clone());
+        if before_adoption
+            .get(module)
+            .is_some_and(|settled| settled.contains(id))
+        {
+            continue;
+        }
+        let grant = approved.get(module).unwrap_or(&none);
+        let covers = |start: &str| {
+            let (added, removed) = uncovered_by(grant, &sentences_in(start), &sentences_in(&now));
+            added.is_empty() && removed.is_empty()
+        };
+        let mark: BTreeSet<String> = if has_object(store, base) {
+            mark_of(store, base)?.into_iter().collect()
+        } else {
+            BTreeSet::new()
+        };
+        let adopted = accepted
+            .iter()
+            .filter(|one| one.module == module)
+            .filter(|one| mark.is_subset(&one.recorded))
+            .any(|one| covers(&semantic_prompt(module, &one.text)));
+        if !adopted && !covers(was.as_deref().unwrap_or_default()) {
+            found.insert(module.to_string());
+        }
+    }
+    Ok(found)
+}
+
+fn statement_body(store: &Store, listing: &Listing, accepted: &[Accepted]) -> Result<Value> {
+    let marks = marks_in(store, listing.snapshot.as_deref())?;
+    let texts: Vec<Value> = listing
+        .listed
+        .iter()
+        .map(|one| {
+            let replaced: BTreeSet<&String> = accepted
+                .iter()
+                .filter(|held| held.module == one.module)
+                .map(|held| &held.statement)
+                .collect();
+            json!({
+                "module": one.module,
+                "path": one.path,
+                "text": one.text(),
+                "recorded": marks.get(&one.module).cloned().unwrap_or_default(),
+                "replaces": replaced,
+            })
+        })
+        .collect();
+    Ok(json!({"v": 1, "kind": KIND, "snapshot": listing.snapshot, "texts": texts}))
+}
+
+fn begun(store: &Store, body: &Value) -> Option<Vec<u8>> {
+    record_files(store).into_iter().find_map(|(id, _)| {
+        let held = get_blob(store, &id).ok()?;
+        let begun: Value = serde_json::from_slice(&held).ok()?;
+        (begun["kind"] == body["kind"] && begun["texts"] == body["texts"]).then_some(held)
+    })
+}
+
+fn accepters(store: &Store, statement: &str) -> BTreeSet<String> {
+    let decisions: Vec<Value> = statements(store)
+        .into_iter()
+        .filter(|one| one.id == statement)
+        .flat_map(|one| one.decisions)
+        .collect();
+    approved_principals(&decisions, KIND, statement)
+}
+
+fn record(
+    workspace: &Path,
+    listed: &[Listed],
+    statement: &[u8],
+    decision: &Value,
+) -> Result<(String, String)> {
+    let store = disk::init(workspace)?;
+    let publication = disk::hold_publication(&store)?;
+    let guard = disk::take_lock(&store, RECORD_DIR)?;
+    let written = locked_record(&store, listed, statement, decision);
+    disk::release_lock(guard)?;
+    let written = written?;
+    drop(publication);
+    crate::porcelain::repack_if_loose(&store)?;
+    Ok(written)
+}
+
+fn locked_record(
+    store: &Store,
+    listed: &[Listed],
+    statement: &[u8],
+    decision: &Value,
+) -> Result<(String, String)> {
+    let id = disk::publish(store, ObjectKind::Blob, statement, RECORD_DIR)?;
+    let mut names = vec![id.clone()];
+    for one in listed {
+        names.push(disk::publish(
+            store,
+            ObjectKind::Blob,
+            &one.bytes,
+            RECORD_DIR,
+        )?);
+    }
+    let bytes = canonical_bytes(decision);
+    let name = disk::publish(store, ObjectKind::Decision, &bytes, RECORD_DIR)?;
+    let held = record_files(store)
+        .into_iter()
+        .find(|(file, _)| *file == id)
+        .map(|(_, names)| names)
+        .unwrap_or_default();
+    names.extend(held);
+    names.push(name.clone());
+    let kept: BTreeSet<String> = names.into_iter().collect();
+    let path: PathBuf = store.root.join(RECORD_DIR).join(&id);
+    write_record(store, &path, &kept.into_iter().collect::<Vec<String>>())?;
+    Ok((id, name))
+}
+
+fn say(screen: &mut dyn Write, line: &str) {
+    let _ = writeln!(screen, "{line}");
+}
+
+fn told(why: &str) -> &'static str {
+    match why {
+        NOT_RECORDED => "napl has no record of it",
+        DIFFERS => "differs from what napl records",
+        _ => "landed without an approval",
+    }
+}
+
+fn show(screen: &mut dyn Write, listing: &Listing) {
+    say(
+        screen,
+        &format!(
+            "commit {} holds the spec text of {} module(s) that no approval explains:",
+            listing.commit,
+            listing.listed.len()
+        ),
+    );
+    for one in &listing.listed {
+        say(
+            screen,
+            &format!(
+                "  {}  {}  {} bytes, {}",
+                plain(&one.module),
+                plain(&one.path),
+                one.bytes.len(),
+                told(one.why)
+            ),
+        );
+    }
+    show_left_out(screen, listing);
+    say(
+        screen,
+        "Accepting makes these texts the starting point: napl ci spec-sync stops asking who approved them, and any later change to them needs its own approval.",
+    );
+}
+
+fn show_left_out(screen: &mut dyn Write, listing: &Listing) {
+    for one in &listing.left_out {
+        let name = one["path"].as_str().or(one["module"].as_str());
+        say(
+            screen,
+            &format!(
+                "  left out: {}: {}",
+                plain(name.unwrap_or_default()),
+                plain(one["detail"].as_str().unwrap_or_default())
+            ),
+        );
+    }
+}
+
+fn accepts(input: &mut dyn BufRead, screen: &mut dyn Write, count: usize, principal: &str) -> bool {
+    let _ = write!(
+        screen,
+        "accept these {count} text(s) as {} (y), or leave them (n)? ",
+        plain(principal)
+    )
+    .and_then(|()| screen.flush());
+    let mut answer = String::new();
+    matches!(input.read_line(&mut answer), Ok(read) if read > 0)
+        && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
+pub fn adopt(
+    workspace: &Path,
+    principal: &str,
+    input: &mut dyn BufRead,
+    screen: &mut dyn Write,
+) -> Result<CliResult> {
+    let (effective, policy_hash) = match load_policy_file(workspace) {
+        Ok(read) => read,
+        Err(failure) => {
+            return Ok(emit(
+                &failure_json(&failure, "working-tree"),
+                failure.exit_code,
+            ))
+        }
+    };
+    let store = disk::open(workspace);
+    let listing = match listing(workspace, &store, &effective)? {
+        Ok(listing) => listing,
+        Err((reason, detail)) => return Ok(refused(reason, &detail)),
+    };
+    let mut body = json!({
+        "v": 1,
+        "commit": listing.commit,
+        "principal": principal,
+        "modules": listing.listed.iter().map(Listed::to_json).collect::<Vec<Value>>(),
+        "leftOut": listing.left_out,
+        "policy": policy_read("working-tree", policy_hash.as_deref(), &effective, None),
+    });
+    let mut done = |outcome: &str| {
+        body["outcome"] = json!(outcome);
+        emit(&body, 0)
+    };
+    if listing.listed.is_empty() {
+        show_left_out(screen, &listing);
+        return Ok(done("nothing-to-adopt"));
+    }
+    let accepted = standing(&store, &effective);
+    let fresh = statement_body(&store, &listing, &accepted)?;
+    let statement = begun(&store, &fresh).unwrap_or_else(|| canonical_bytes(&fresh));
+    let id = object_name(ObjectKind::Blob, &statement);
+    show(screen, &listing);
+    if accepters(&store, &id).contains(principal) {
+        say(
+            screen,
+            "you accepted these texts already; the policy waits for another approver",
+        );
+        return Ok(done("waiting"));
+    }
+    let shown = clock::now_millis();
+    if !accepts(input, screen, listing.listed.len(), principal) {
+        return Ok(done("declined"));
+    }
+    let subject = Subject {
+        kind: KIND,
+        id: id.clone(),
+    };
+    let taken = clock::now_millis().saturating_sub(shown);
+    let decision = decision_json(&subject, "approved", principal, SURFACE, Some(taken));
+    let (id, name) = record(workspace, &listing.listed, &statement, &decision)?;
+    let counts = statements(&store)
+        .iter()
+        .any(|one| one.id == id && satisfied(&effective, &one.decisions, KIND, &id));
+    say(
+        screen,
+        if counts {
+            "accepted; commit .napl so that every clone and the pull request check see it"
+        } else {
+            "recorded; the policy needs another approver, who commits and runs napl adopt as well"
+        },
+    );
+    body["record"] = json!(format!("{STORE_DIR}/{RECORD_DIR}/{id}"));
+    body["decision"] = json!(name);
+    body["satisfied"] = json!(counts);
+    body["outcome"] = json!("adopted");
+    Ok(emit(&body, 0))
+}
+
+fn refused(reason: &str, detail: &str) -> CliResult {
+    emit(
+        &refusal_body("adopt-refused", reason, detail, REFUSED_EXIT),
+        REFUSED_EXIT,
+    )
+}
+
+pub fn run_adopt(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let workspace = resolve_workspace(cwd, args)?;
+    if let Some((reason, detail)) = refusal(&probe(&workspace)) {
+        let detail = detail.replacen("napl review", "napl adopt", 1);
+        return Ok(refused(reason, &detail));
+    }
+    adopt(
+        &workspace,
+        &principal(&workspace).id,
+        &mut std::io::stdin().lock(),
+        &mut std::io::stderr(),
+    )
+}
+napl-store blob v1 6169
+---
+module: adopt
+deps: [napl, napl_store, proposals, review]
+targets: [rust]
+---
+# adopt: a person accepts merged spec text as the starting point
+
+This module owns `src/review/adopt.rs`: `napl adopt`, by which a person
+accepts the spec text of the committed head that no approval explains, and
+the record of it that `napl spec-sync` and `napl precommit` read. It is for
+a team that turns the spec check on late, and for text that was merged
+before the check was required. It approves no proposal and lands nothing.
+
+Use the public API of the napl module, of the napl-store crate, of the
+proposals module and of the review module: the presence checks, the policy
+reader, the decision object, the rule that says when the approvers of a
+policy are satisfied, the spec comparison and the reader of git objects. Do
+not reimplement their types or logic.
+
+## Who may run it
+
+`napl adopt [--workspace <path>]` runs the presence checks of `napl review`
+first, in the same order, and the first that fails refuses with
+`{v, contractVersion, outcome: adopt-refused, reason, detail, exitCode}`
+and exit 37. No flag answers the question or skips a check, no MCP tool,
+hook or editor command reaches it, and it claims no more than those checks
+do. A policy that does not parse stops it with its failure.
+
+## What it lists
+
+It reads the prompts from the git objects of the commit `HEAD` names, loose
+or packed, spawning nothing, and never from the working files, so it can
+accept nothing that is not committed. A workspace with no readable commit
+refuses with `no-commit`, and one whose `.napl/store/HEAD` is not the one
+that commit holds refuses with `store-uncommitted`, both exit 37.
+
+Each module whose text the spec check cannot trace to an approval is
+listed, with its path, the size of its text in bytes and why:
+
+- `not-recorded`: the store has no record of the module.
+- `differs-from-record`: the text differs from what the store records and no
+  shared proposal explains it.
+- `landed-without-approval`: the store records the text, and a landing of
+  the module since its last adoption added or removed a sentence that no
+  proposal the policy finds approved adds or removes.
+
+Under `leftOut`, with a reason and a detail, go the files it does not ask
+about: `proposal-waits` for a text a shared proposal holds, which
+`napl review` decides, `file-gone` for a recorded module whose file is gone,
+which `napl remove` ends, and `unreadable-prompt`. A text already adopted is
+not listed, so a second run lists only what is new.
+
+## The question
+
+To standard error go the commit, the list, what is left out and what
+accepting means, with control and text-reordering characters replaced. It
+asks once, `accept these <count> text(s) as <principal> (y), or leave them
+(n)?`, for the whole list. `y` or `yes` accepts; anything else and the end
+of input accept nothing and write nothing.
+
+It prints `{v, outcome, commit, principal, modules, leftOut, policy}` and
+exits 0. The outcome is `nothing-to-adopt`, `declined`, `waiting` when this
+principal accepted the same texts already and the policy wants another
+approver, or `adopted`, which also carries `record`, the path of the record,
+`decision`, the name of the decision, and `satisfied`.
+
+## The record
+
+What was accepted is a blob, `{v: 1, kind: "spec-text", snapshot, texts}`:
+the store head at the time, and for each module its path, the blob of its
+text, the prompts the store recorded for it then, under `recorded`, and the
+adoptions of the module it takes the place of, under `replaces`. Who
+accepted it is one decision with the subject
+`{kind: "spec-text", id: <the name of that blob>}`, the outcome `approved`
+and the surface `tty`. The file `.napl/store/adopted/<the same name>` lists
+the blob, the texts and every decision on it. It is committed like any other
+record, `napl gc` keeps what it names, and `napl fsck` reports one that is missing as
+`missing-object` from that file. A second approver who is asked
+about the same texts adds a decision to the same record.
+
+The decision is not written to the private decisions directory, so
+`napl-sync` attests none, and it carries no adoption to the hosted service.
+The hosted service refuses a `spec-text` decision as `decision-invalid`, and
+a landing that was only adopted stays `no-proposal` there.
+
+## When an adoption counts
+
+An adoption counts when its decisions, those with the surface `tty`, satisfy
+`review.minApprovals` and `review.approvers` of the policy that judges it.
+For `napl spec-sync` that is the policy of the base commit, so a record a
+pull request brings is judged as an approval it brings is. The intent diff,
+the commit gate and the answers of the mcp module judge by the policy of the
+working tree. An adoption that a later one that counts names under
+`replaces` counts no more, and one whose blob or texts are missing never
+does.
+
+A counting adoption is the starting point of its module, in place of what
+the store records, for as long as the store records for that module what it
+recorded then. A file with the adopted text is explained, whatever the store
+records. A file with any other text, the recorded one included, needs a
+proposal, and one that starts from the adopted or from the recorded text
+explains it. An adopted module the store never recorded is checked like a
+recorded one, except that its file may be deleted.
+
+For the landings of a branch the adopted text stands in for the base when
+the store at the base records for the module what it recorded then, or when
+the base is in the history of the adoption's snapshot. Then only sentences
+added to or removed from the adopted text need an approved proposal. Once
+another text of the module landed after the adoption and is in the base, the
+adoption counts no more, and going back to the adopted text needs its
+approval.
+
+## Limits
+
+It shows the path and size of a text and not the text, which the person
+reads in the commit. A pull request that deletes a record makes the adoption
+it replaced count again, so it can return a module the store did not record
+since to a text that was accepted before. A repository whose refs are kept
+in the reftable format is refused with `no-commit`.
+napl-store transition v1 850
+{"baseStateKey":"b074ee9e6f94ab16fc20784da3d1a1a1ad451d00b5b956a70e9b48a775a8fa92","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"d773e792c8658e1f9af5642b3022975b5ffc856006abb22b36f938bcda599c2d","installPaths":["crates/napl/src/review/adopt.rs"],"module":"adopt","newState":"a4e2f22ab6a17df8670619572e04e163f3368f2b73f142d8269260b163e3bf44","readSet":["base-state:b074ee9e6f94ab16fc20784da3d1a1a1ad451d00b5b956a70e9b48a775a8fa92","input-key:d773e792c8658e1f9af5642b3022975b5ffc856006abb22b36f938bcda599c2d","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"2806f020d9fd9cc8b57f25c987cde38abff17d2ed45544a67377049e98249fa4","surface":"1b2a8155667f761bf3050c043b003c96094d274e1b56e4fd5971afa2988beefb","target":"rust","writeSet":["owned:crates/napl","module-state:rust/adopt"]}
+napl-store receipt v1 839
+{"baseStateKey":"b074ee9e6f94ab16fc20784da3d1a1a1ad451d00b5b956a70e9b48a775a8fa92","baseStoreSnapshot":"479466021847acc4155a809d85b8057e4406a968c0659aeb2e7a8017e57885b4","baseWorkspaceHash":"a07ba96147eec89e5b97efb85dd7a9560d6b597d3a9d2c162eccdbd4b7138847","candidateTreeHash":"2f40f1bf6a3218bce738c75eea896ee77e8bea267e2e30e3df2b8cbc3b49e38a","contractVersion":5,"inputKey":"d773e792c8658e1f9af5642b3022975b5ffc856006abb22b36f938bcda599c2d","module":"adopt","outputManifest":[{"hash":"7e3f142ee4bda722f08e7229901f50f6d47d0802de12141ccf5e109bbf454127","path":"crates/napl/src/review/adopt.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"583916ad7437b794135b0f13fca966e0a5ba3cc998c0a0d9ed3f9f56c8396423","target":"rust"}
+napl-store module-state v1 673
+{"attribution":{"promptHash":"4eb973e814e0179a71e5b5786b4541326f836b0179a4335fe1265812b1b2dfad","record":"b15637301d92bf7a238f06eb0aad05a4b72f85e7514343d8ecd1b454ae39cfe0","stale":false},"contractVersion":5,"inputKey":"d773e792c8658e1f9af5642b3022975b5ffc856006abb22b36f938bcda599c2d","module":"adopt","outputTree":"2f40f1bf6a3218bce738c75eea896ee77e8bea267e2e30e3df2b8cbc3b49e38a","prompt":"8fa1fb87cd71ee9d2bb0ceb94d6abb10a63363f53c3a11247bb6344239715ca7","promptPath":"crates/napl/adopt.napl","sliceHash":"583916ad7437b794135b0f13fca966e0a5ba3cc998c0a0d9ed3f9f56c8396423","surfaceHash":"1b2a8155667f761bf3050c043b003c96094d274e1b56e4fd5971afa2988beefb","target":"rust"}
+napl-store tree v1 132
+{"entries":[{"hash":"f7123926094aebfeec592a13dab4016d57c20a58a989cf239dbdebfbd8bd0b8b","kind":"dir","mode":16384,"name":"review"}]}
+napl-store blob v1 3100
+module: "adopt"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 17
+      - 22
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 679
+      - 698
+    note: "the presence checks run first and refuse as adopt-refused with exit 37"
+  - promptLines:
+      - 22
+      - 22
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 602
+      - 614
+    note: "a policy that does not parse stops it with its own failure"
+  - promptLines:
+      - 26
+      - 30
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 282
+      - 303
+    note: "the listing reads the committed head and refuses a store head that differs from the committed one"
+  - promptLines:
+      - 26
+      - 27
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 257
+      - 267
+    note: "the tree of the commit HEAD names is what is read"
+  - promptLines:
+      - 32
+      - 40
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 326
+      - 380
+    note: "why each unexplained text is listed"
+  - promptLines:
+      - 38
+      - 40
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 382
+      - 446
+    note: "a landing since the last adoption that no approved proposal covers"
+  - promptLines:
+      - 42
+      - 45
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 273
+      - 280
+    note: "what is left out because a shared proposal holds it"
+  - promptLines:
+      - 50
+      - 54
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 590
+      - 600
+    note: "one question for the whole list, where only y or yes accepts"
+  - promptLines:
+      - 56
+      - 60
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 615
+      - 676
+    note: "the outcomes nothing-to-adopt, declined, waiting and adopted"
+  - promptLines:
+      - 64
+      - 67
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 448
+      - 469
+    note: "the accepted blob names the store head and for each module its path, text, recorded prompts and replaced adoptions"
+  - promptLines:
+      - 68
+      - 74
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 505
+      - 534
+    note: "the decision and the blobs are published under the record file named after the blob, which lists them"
+  - promptLines:
+      - 73
+      - 74
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 471
+      - 477
+    note: "a second approver asked about the same texts joins the same record"
+  - promptLines:
+      - 83
+      - 90
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 156
+      - 170
+    note: "an adoption counts when its decisions satisfy the policy, and one a later one replaces counts no more"
+  - promptLines:
+      - 92
+      - 94
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 52
+      - 55
+    note: "the adoption holds while the store records for the module what it recorded then"
+  - promptLines:
+      - 100
+      - 102
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 56
+      - 61
+    note: "on a branch it also stands in when the base is in the history of the snapshot"
+napl-store event v1 158
+{"content":"996efaa74fb80e7de2232b3e05eaf35de5a70c774b316a8fc8ea83f033ab4513","parents":["471be25d02a5c481efd9540508c9b4af1fe475184eb261f9d3c3ab8905153e62"]}
+napl-store tree v1 135
+{"entries":[{"hash":"7e3f142ee4bda722f08e7229901f50f6d47d0802de12141ccf5e109bbf454127","kind":"file","mode":33188,"name":"adopt.rs"}]}
+napl-store tree v1 130
+{"entries":[{"hash":"6fcf6984802e49168606ecbed3deb239db75e197c2a4c9c49535569cdc7328f5","kind":"dir","mode":16384,"name":"napl"}]}
