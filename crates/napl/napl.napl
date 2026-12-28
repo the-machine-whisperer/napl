@@ -252,9 +252,9 @@ human by default and machine on request: when stdout is a terminal or
 `--human` is passed, help renders readable text from the registry,
 usage line, summary, flag table with meanings, and one worked example
 per command; when stdout is piped or `--json` is passed, help emits
-the canonical JSON registry exactly as today, byte-stable. Help is
-the only command with a human rendering; every other command speaks
-canonical JSON everywhere, and the two help renderings derive from
+the canonical JSON registry exactly as today, byte-stable. Help,
+`napl doctor` and `napl status --human` render for people too; every other
+command speaks canonical JSON everywhere, and the two help renderings derive from
 the one registry so they can never disagree. Help is a pure
 read: no store access, no filesystem write, no state change of any kind,
 and this holds for every command including `init` and `watch`. Second,
