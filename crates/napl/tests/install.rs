@@ -1032,3 +1032,198 @@ fn init_replaces_an_earlier_napl_block_and_keeps_one_edited_by_hand() {
         "# Our rules\n\nMine, after the block.\r\n"
     );
 }
+
+#[cfg(unix)]
+struct Script {
+    scratch: Scratch,
+    bin: PathBuf,
+    prefix: PathBuf,
+}
+
+#[cfg(unix)]
+impl Script {
+    fn new(label: &str) -> Script {
+        let scratch = scratch(label);
+        let bin = scratch.root.join("bin");
+        let prefix = scratch.root.join("prefix");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&prefix).unwrap();
+        Script {
+            scratch,
+            bin,
+            prefix,
+        }
+    }
+
+    fn tool(&self, name: &str, body: &str) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = self.bin.join(name);
+        write(&path, &format!("#!/bin/sh\n{body}"));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn older(&self) {
+        write(&self.prefix.join("napl"), "older napl\n");
+        write(&self.prefix.join("napl-sync"), "older napl-sync\n");
+    }
+
+    fn installed(&self) -> BTreeMap<String, String> {
+        std::fs::read_dir(&self.prefix)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                (
+                    entry.file_name().to_string_lossy().into_owned(),
+                    std::fs::read_to_string(entry.path()).unwrap_or_default(),
+                )
+            })
+            .collect()
+    }
+
+    fn run(&self, path: &str, envs: &[(&str, &str)]) -> (bool, String) {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../install.sh");
+        let output = Command::new("/bin/sh")
+            .arg(script)
+            .env_remove("NAPL_LOCAL_ASSET")
+            .env_remove("NAPL_VERSION")
+            .env("PATH", path)
+            .env("NAPL_INSTALL", &self.prefix)
+            .env("FAKE_LOG", self.scratch.root.join("urls"))
+            .envs(envs.iter().copied())
+            .output()
+            .unwrap();
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    }
+
+    fn path(&self) -> String {
+        format!("{}:{}", self.bin.display(), std::env::var("PATH").unwrap())
+    }
+
+    fn urls(&self) -> Vec<String> {
+        std::fs::read_to_string(self.scratch.root.join("urls"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+#[cfg(unix)]
+fn pair(napl: &str, sync: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([
+        ("napl".to_owned(), napl.to_owned()),
+        ("napl-sync".to_owned(), sync.to_owned()),
+    ])
+}
+
+#[cfg(unix)]
+const CURL: &str = r#"out=''; url=''; ask=''
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out="$2"; shift ;; -w) ask=1; shift ;; https://*) url="$1" ;; esac
+  shift
+done
+if [ -n "$ask" ]; then printf 'https://github.com/conciv-dev/napl/releases/tag/v9.9.9'; exit 0; fi
+printf '%s\n' "$url" >>"$FAKE_LOG"
+case "$url" in */napl-sync-*) [ -z "${FAIL_SYNC:-}" ] || exit 22 ;; esac
+printf 'new %s' "${url##*/}" >"$out"
+"#;
+
+#[cfg(unix)]
+#[test]
+fn install_sh_installs_both_local_assets_or_leaves_the_install_as_it_was() {
+    let rig = Script::new("install-sh-local");
+    let assets = rig.scratch.root.join("assets");
+    let asset = assets.join("napl-x86_64-unknown-linux-gnu");
+    let sync = assets.join("napl-sync-x86_64-unknown-linux-gnu");
+    write(&asset, "new napl\n");
+    write(&sync, "new napl-sync\n");
+    let local = [("NAPL_LOCAL_ASSET", asset.to_str().unwrap())];
+
+    let (ok, log) = rig.run(&rig.path(), &local);
+    assert!(ok, "{log}");
+    assert_eq!(rig.installed(), pair("new napl\n", "new napl-sync\n"));
+
+    rig.older();
+    std::fs::remove_file(&sync).unwrap();
+    let (ok, log) = rig.run(&rig.path(), &local);
+    assert!(!ok && log.contains("nothing was installed"), "{log}");
+    assert_eq!(rig.installed(), pair("older napl\n", "older napl-sync\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn install_sh_takes_both_downloads_from_one_release_or_changes_nothing() {
+    let rig = Script::new("install-sh-download");
+    rig.tool("curl", CURL);
+    rig.older();
+
+    let (ok, log) = rig.run(&rig.path(), &[("FAIL_SYNC", "1")]);
+    assert!(!ok && log.contains("nothing was installed"), "{log}");
+    assert_eq!(rig.installed(), pair("older napl\n", "older napl-sync\n"));
+
+    rig.tool(
+        "mv",
+        "for last; do :; done\ncase \"$last\" in */napl-sync) exit 1 ;; esac\nexec /bin/mv \"$@\"\n",
+    );
+    let (ok, log) = rig.run(&rig.path(), &[]);
+    assert!(!ok && log.contains("napl was put back"), "{log}");
+    assert_eq!(rig.installed(), pair("older napl\n", "older napl-sync\n"));
+
+    std::fs::remove_file(rig.bin.join("mv")).unwrap();
+    let (ok, log) = rig.run(&rig.path(), &[]);
+    assert!(ok, "{log}");
+    let installed = rig.installed();
+    assert_eq!(installed.len(), 2, "{installed:?}");
+    assert!(installed["napl"].starts_with("new napl-"), "{installed:?}");
+    assert!(
+        installed["napl-sync"].starts_with("new napl-sync-"),
+        "{installed:?}"
+    );
+    assert!(
+        rig.urls()
+            .iter()
+            .all(|url| url.contains("/releases/download/v9.9.9/")),
+        "{:?}",
+        rig.urls()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn install_sh_finds_the_latest_release_with_wget_alone() {
+    let rig = Script::new("install-sh-wget");
+    for name in [
+        "basename", "chmod", "cp", "dirname", "grep", "mkdir", "mktemp", "mv", "rm", "tail", "tr",
+        "uname",
+    ] {
+        let found = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|dir| dir.join(name))
+            .find(|path| path.is_file())
+            .unwrap();
+        std::os::unix::fs::symlink(found, rig.bin.join(name)).unwrap();
+    }
+    rig.tool(
+        "wget",
+        r#"case "$*" in
+*--spider*) echo 'Adding URL: https://github.com/conciv-dev/napl/releases/tag/v9.9.9' >&2 ;;
+*) printf '%s\n' "$2" >>"$FAKE_LOG"; printf 'new %s' "${2##*/}" >"$4" ;;
+esac
+"#,
+    );
+
+    let (ok, log) = rig.run(&rig.bin.display().to_string(), &[]);
+    assert!(ok, "{log}");
+    assert_eq!(rig.installed().len(), 2);
+    assert!(
+        rig.urls().len() == 2
+            && rig
+                .urls()
+                .iter()
+                .all(|url| url.contains("/releases/download/v9.9.9/")),
+        "{:?}",
+        rig.urls()
+    );
+}

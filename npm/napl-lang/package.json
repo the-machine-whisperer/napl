@@ -2,7 +2,7 @@
   "name": "napl-lang",
   "version": "0.1.0",
   "private": true,
-  "description": "NAPL — prompts are the source of truth. Installs the napl toolchain binary for your platform.",
+  "description": "NAPL — prompts are the source of truth. Installs the napl and napl-sync binaries for your platform.",
   "keywords": [
     "agent",
     "cli",
@@ -19,9 +19,12 @@
     "directory": "npm/napl-lang"
   },
   "bin": {
-    "napl": "bin/napl.js"
+    "napl": "bin/napl.js",
+    "napl-sync": "bin/napl-sync.js"
   },
   "files": [
+    "bin/launch.js",
+    "bin/napl-sync.js",
     "bin/napl.js",
     "README.md"
   ],

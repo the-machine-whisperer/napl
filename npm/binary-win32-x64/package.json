@@ -2,7 +2,7 @@
   "name": "@napl-lang/binary-win32-x64",
   "version": "0.1.0",
   "private": true,
-  "description": "napl binary for Windows x64 (x86_64-pc-windows-msvc).",
+  "description": "napl and napl-sync binaries for Windows x64 (x86_64-pc-windows-msvc).",
   "homepage": "https://github.com/conciv-dev/napl",
   "license": "MIT",
   "repository": {
@@ -12,6 +12,7 @@
   },
   "files": [
     "napl.exe",
+    "napl-sync.exe",
     "README.md"
   ],
   "os": [
