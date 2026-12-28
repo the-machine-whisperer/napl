@@ -9,7 +9,7 @@
 //! so a later landing does not hide it. A finding never says which side is wrong:
 //! that is a person's call.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Read as _;
 use std::path::Path;
 use std::rc::Rc;
@@ -515,12 +515,17 @@ struct Step {
     landing: Option<Landing>,
 }
 
+/// The files a landing only moved, old path to new.
+type Moves = BTreeMap<String, String>;
+
 /// One landing of a generated module. `states` is `None` where it ends the
-/// module; a landing the store cannot read is no landing at all.
+/// module; a landing the store cannot read is no landing at all. A file it only
+/// moved is among `moves` and not among `changes`.
 struct Landing {
     key: Key,
     states: Option<(Rc<ModuleState>, Rc<ModuleState>)>,
     changes: BTreeMap<String, Moved>,
+    moves: Moves,
 }
 
 /// What an event later on every line to the head already decides for an earlier
@@ -671,18 +676,27 @@ fn standing_for(
 /// for the files whose answer at the head is still open. A change a changed block
 /// owns decides everything before it. So does an unexplained one, unless the head
 /// holds bytes an earlier change replaced, which a later landing may have restored.
+/// A moved file is asked about under every path a move ties to it.
 fn openings(
     reader: &mut Reader,
     history: &History,
     states: &BTreeMap<Key, String>,
 ) -> Vec<BTreeSet<String>> {
     let head = reader.head_files(states);
+    let mut tied: Tied = BTreeMap::new();
     let mut replaced: BTreeMap<(&Key, &str), BTreeSet<&str>> = BTreeMap::new();
     for landing in history
         .steps
         .iter()
         .filter_map(|step| step.landing.as_ref())
     {
+        for (from, to) in &landing.moves {
+            for (one, other) in [(from, to), (to, from)] {
+                tied.entry((&landing.key, one.as_str()))
+                    .or_default()
+                    .push(other);
+            }
+        }
         for (path, (before, _)) in &landing.changes {
             if let Some(before) = before {
                 replaced
@@ -727,13 +741,18 @@ fn openings(
                         if after.is_none() && last {
                             given.insert((key, path.as_str()));
                         }
-                        let held = files.is_none_or(|files| files.contains_key(path));
-                        if held || given.contains(&(key, path.as_str())) {
+                        if names(&tied, key, path).into_iter().any(|name| {
+                            files.is_none_or(|files| files.contains_key(name))
+                                || given.contains(&(key, name))
+                        }) {
                             undecided.insert(path.clone());
                         }
                     }
                     let judged = (!undecided.is_empty())
-                        .then(|| reader.judge(base, new, &undecided, &BTreeSet::new()))
+                        .then(|| {
+                            let moves = &landing.moves;
+                            reader.judge(base, new, moves, &undecided, &BTreeSet::new())
+                        })
                         .flatten();
                     if let Some(judged) = judged {
                         let marks = Rc::make_mut(&mut later);
@@ -742,12 +761,17 @@ fn openings(
                             if !explained && judged.attributed {
                                 out[at].insert(path.clone());
                             }
-                            let settled =
-                                files.and_then(|files| files.get(&path)).is_some_and(|now| {
-                                    !replaced
-                                        .get(&(key, path.as_str()))
-                                        .is_some_and(|befores| befores.contains(now.as_str()))
-                                });
+                            let settled = files.is_some_and(|files| {
+                                let names = names(&tied, key, &path);
+                                let held: Vec<&String> =
+                                    names.iter().filter_map(|name| files.get(*name)).collect();
+                                !held.is_empty()
+                                    && !names.iter().any(|name| {
+                                        replaced.get(&(key, *name)).is_some_and(|befores| {
+                                            held.iter().any(|now| befores.contains(now.as_str()))
+                                        })
+                                    })
+                            });
                             if explained || (judged.attributed && settled) {
                                 marks.insert(Later::Decided(key.clone(), path));
                             }
@@ -756,12 +780,54 @@ fn openings(
                     if reader.present(base) && reader.present(new) {
                         Rc::make_mut(&mut later).insert(Later::Landed(key.clone()));
                     }
+                    before_moves(&mut later, key, &landing.moves);
                 }
             }
         }
         known[at] = later;
     }
     out
+}
+
+/// The paths each path of a module is tied to by a move, either way.
+type Tied<'a> = BTreeMap<(&'a Key, &'a str), Vec<&'a str>>;
+
+/// Every path a chain of moves ties to `path`, itself among them.
+fn names<'a>(tied: &Tied<'a>, key: &'a Key, path: &'a str) -> BTreeSet<&'a str> {
+    let mut out = BTreeSet::from([path]);
+    let mut next = vec![path];
+    while let Some(at) = next.pop() {
+        for name in tied.get(&(key, at)).into_iter().flatten() {
+            if out.insert(*name) {
+                next.push(name);
+            }
+        }
+    }
+    out
+}
+
+/// Turn what is decided after a move into what is decided before it: an answer for
+/// a file's new path is one for its old path, and whatever was decided of either
+/// name is about another file than the one that held it until now.
+fn before_moves(later: &mut Rc<BTreeSet<Later>>, key: &Key, moves: &Moves) {
+    let mark = |path: &String| Later::Decided(key.clone(), path.clone());
+    if !moves
+        .iter()
+        .any(|(from, to)| later.contains(&mark(from)) || later.contains(&mark(to)))
+    {
+        return;
+    }
+    let carried: Vec<Later> = moves
+        .iter()
+        .filter(|(_, to)| later.contains(&mark(to)))
+        .map(|(from, _)| mark(from))
+        .collect();
+    let marks = Rc::make_mut(later);
+    for (from, to) in moves {
+        marks.remove(&mark(from));
+        marks.remove(&mark(to));
+    }
+    marks.extend(carried);
 }
 
 /// Carry every module's ledger through the history and answer what stands at the
@@ -900,15 +966,18 @@ impl<'a> Reader<'a> {
                 key,
                 states: None,
                 changes: BTreeMap::new(),
+                moves: Moves::new(),
             });
         }
         let base = self.state(base)?;
         let new = self.state(new)?;
-        let changes = self.changes(&base.output_tree, &new.output_tree)?;
+        let mut changes = self.changes(&base.output_tree, &new.output_tree)?;
+        let moves = take_moves(&mut changes);
         Some(Landing {
             key,
             states: Some((base, new)),
             changes,
+            moves,
         })
     }
 
@@ -1015,7 +1084,17 @@ impl<'a> Reader<'a> {
             return known.clone();
         }
         let (old_index, new_index) = (self.index(old), self.index(new));
-        let blocks = Rc::new(diff_prompt(&old_index, &old.body, &new_index, &new.body));
+        let blocks: Rc<Vec<ChangedBlock>> = Rc::new(
+            diff_prompt(&old_index, &old.body, &new_index, &new.body)
+                .into_iter()
+                .filter(|block| {
+                    [&block.old, &block.new]
+                        .into_iter()
+                        .flatten()
+                        .any(|occurrence| !occurrence.text.trim().is_empty())
+                })
+                .collect(),
+        );
         self.blocks.insert(key, blocks.clone());
         blocks
     }
@@ -1023,7 +1102,7 @@ impl<'a> Reader<'a> {
     fn index(&mut self, side: &Side) -> Rc<BlockIndex> {
         self.indexes
             .entry(side.prompt.clone())
-            .or_insert_with(|| Rc::new(segment(&side.body, SEG_VERSION)))
+            .or_insert_with(|| Rc::new(blank_blind_index(&side.body)))
             .clone()
     }
 
@@ -1042,8 +1121,10 @@ impl<'a> Reader<'a> {
         if standing.open.is_empty() && opened.is_empty() {
             return None;
         }
+        let followed = followed(standing, event, &landing.moves);
+        let standing = followed.as_ref().unwrap_or(standing);
         if !(self.present(base) && self.present(new)) {
-            return None;
+            return followed;
         }
         let (mut changed, mut untouched) = (BTreeSet::new(), BTreeSet::new());
         for (path, open) in &standing.open {
@@ -1056,18 +1137,23 @@ impl<'a> Reader<'a> {
         let judged = if changed.is_empty() && untouched.is_empty() {
             Judgement::default()
         } else {
-            self.judge(base, new, &changed, &untouched)?
+            match self.judge(base, new, &landing.moves, &changed, &untouched) {
+                Some(judged) => judged,
+                None => return followed,
+            }
         };
         Some(landed(standing, event, &landing.changes, &judged, opened))
     }
 
     /// Which of these files a changed prompt block owns, by the store's own
     /// differ over the claims both states record, and which untouched ones the
-    /// new record holds a claim on that the one before it did not.
+    /// new record holds a claim on that the one before it did not. The old
+    /// record is read under the names the landing's moves gave its files.
     fn judge(
         &mut self,
         base: &ModuleState,
         new: &ModuleState,
+        moves: &Moves,
         changed: &BTreeSet<String>,
         untouched: &BTreeSet<String>,
     ) -> Option<Judgement> {
@@ -1084,7 +1170,7 @@ impl<'a> Reader<'a> {
         if body_stands && (claims_stand || untouched.is_empty()) {
             return Some(out);
         }
-        let old = self.side(base)?;
+        let old = self.side(base)?.map(|side| renamed(side, moves));
         let now = self.side(new)?;
         if let (Some(old), Some(now)) = (&old, &now) {
             let among = |side: &Side| {
@@ -1181,11 +1267,13 @@ fn ownership(
     }
 }
 
+/// The claims one side records on a file, less the automatic map, which nobody
+/// made.
 fn claims(side: &Side, path: &str) -> BTreeSet<Claim> {
     let lines: Vec<&str> = side.body.lines().collect();
     side.entries
         .iter()
-        .filter(|entry| entry.file.as_deref() == Some(path))
+        .filter(|entry| entry.file.as_deref() == Some(path) && !attribution::is_automatic(entry))
         .map(|entry| {
             let words = lines
                 .iter()
@@ -1209,6 +1297,90 @@ fn owned_files(bundle: &Bundle) -> impl Iterator<Item = String> + '_ {
         .iter()
         .chain(&bundle.owned_new)
         .map(|record| record.file.clone())
+}
+
+/// Take out of a landing's changes the files it only moved: a path removed and a
+/// path added with the same bytes, paired in path order.
+fn take_moves(changes: &mut BTreeMap<String, Moved>) -> Moves {
+    let mut arrived: BTreeMap<&str, VecDeque<&str>> = BTreeMap::new();
+    for (path, change) in changes.iter() {
+        if let (None, Some(bytes)) = change {
+            arrived.entry(bytes).or_default().push_back(path);
+        }
+    }
+    let moves: Moves = changes
+        .iter()
+        .filter_map(|(path, change)| match change {
+            (Some(bytes), None) => {
+                let to = arrived.get_mut(bytes.as_str())?.pop_front()?;
+                Some((path.clone(), to.to_string()))
+            }
+            _ => None,
+        })
+        .collect();
+    for (from, to) in &moves {
+        changes.remove(from);
+        changes.remove(to);
+    }
+    moves
+}
+
+/// A side with its claims under the names a landing's moves gave their files.
+fn renamed(mut side: Side, moves: &Moves) -> Side {
+    if moves.is_empty() {
+        return side;
+    }
+    let mut entries = (*side.entries).clone();
+    for entry in &mut entries {
+        if let Some(to) = entry.file.as_ref().and_then(|file| moves.get(file)) {
+            entry.file = Some(to.clone());
+        }
+    }
+    side.entries = Rc::new(entries);
+    side
+}
+
+/// The block index of a body with each block named by its text less the blank
+/// lines before and after it, so the store's differ calls two blocks the same
+/// when those lines are all that tells them apart.
+fn blank_blind_index(body: &str) -> BlockIndex {
+    let mut index = segment(body, SEG_VERSION);
+    let name = |start: u32, end: u32| {
+        let lines: Vec<&str> = body[start as usize..end as usize].lines().collect();
+        let said = |line: &&str| !line.trim().is_empty();
+        match (lines.iter().position(said), lines.iter().rposition(said)) {
+            (Some(first), Some(last)) => content_hash(&lines[first..=last].join("\n")),
+            _ => content_hash(""),
+        }
+    };
+    for atom in &mut index.atoms {
+        atom.content_hash = name(atom.byte_start, atom.byte_end);
+    }
+    for sentence in &mut index.sub_spans {
+        sentence.content_hash = name(sentence.byte_start, sentence.byte_end);
+    }
+    index
+}
+
+/// The ledger once a landing's moves are made, or `None` where they move nothing
+/// open. A finding goes on at its file's new path and is closed at the old one,
+/// so a merge with a side that did not move the file keeps it once.
+fn followed(standing: &Ledger, event: &str, moves: &Moves) -> Option<Ledger> {
+    if !moves.keys().any(|from| standing.open.contains_key(from)) {
+        return None;
+    }
+    let mut next = standing.clone();
+    for (from, to) in moves {
+        if let Some(open) = next.open.remove(from) {
+            next.closed.insert(Closed {
+                event: event.to_string(),
+                path: from.clone(),
+                seen: open.seen.clone(),
+            });
+            next.open.insert(to.clone(), open);
+        }
+    }
+    Some(next)
 }
 
 /// A module's end closes everything it held.
@@ -1358,6 +1530,12 @@ fn parse_hunks(diff: &str, prefix: &str) -> Hunks {
                     removed: u32::MAX,
                     new: (0, 0),
                 });
+            }
+            continue;
+        }
+        if let Some(named) = line.strip_prefix("rename to ") {
+            if let Some(path) = inside(diffed_path(named, "")) {
+                out.entry(path).or_default();
             }
             continue;
         }

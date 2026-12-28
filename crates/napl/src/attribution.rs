@@ -315,6 +315,15 @@ pub fn resolve_whole(
     }
 }
 
+const WHOLE_MAP_NOTE: &str =
+    "the whole prompt body governs the whole file: the first map for this module, honestly coarse";
+
+/// Whether a reference is one of the map [`whole_map`] writes: both ends whole
+/// under its note, which nobody claimed.
+pub fn is_automatic(entry: &Entry) -> bool {
+    entry.whole_prompt && entry.whole_file && entry.note == WHOLE_MAP_NOTE
+}
+
 /// The trivial whole map a module's first add stages when no map is supplied and
 /// none is recorded to transport.
 ///
@@ -331,7 +340,7 @@ pub fn whole_map(module: &str, target: &str, files: &BTreeMap<String, Vec<u8>>) 
             file: Some(file.clone()),
             line_start: 1,
             line_end: 1,
-            note: "the whole prompt body governs the whole file: the first map for this module, honestly coarse".to_string(),
+            note: WHOLE_MAP_NOTE.to_string(),
             direction: Direction::PromptToCode,
             provenance: Provenance::default(),
             whole_prompt: true,

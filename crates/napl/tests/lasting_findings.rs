@@ -147,6 +147,12 @@ fn land_candidate(ws: &Path, files: &[(&str, &str)], claims: &[&Claimed]) {
 }
 
 fn workspace(label: &str) -> (Scratch, PathBuf) {
+    workspace_holding(label, &[(API, API_ONE), (EXTRA, EXTRA_ONE)])
+}
+
+/// A module whose first landing holds these files, with a claim on each of the
+/// two usual ones.
+fn workspace_holding(label: &str, files: &[(&str, &str)]) -> (Scratch, PathBuf) {
     let scratch = scratch(label);
     let ws = scratch.root.join("ws");
     std::fs::create_dir_all(&ws).unwrap();
@@ -156,12 +162,29 @@ fn workspace(label: &str) -> (Scratch, PathBuf) {
         &ws.join("crates/alpha/Cargo.toml"),
         "[package]\nname = \"alpha\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
     );
-    land_candidate(
-        &ws,
-        &[(API, API_ONE), (EXTRA, EXTRA_ONE)],
-        &[&ON_API, &ON_EXTRA],
-    );
+    land_candidate(&ws, files, &[&ON_API, &ON_EXTRA]);
     (scratch, ws)
+}
+
+/// The findings `napl drift --hunks -` keeps for a diff, as their paths.
+fn kept_by_hunks(ws: &Path, diff: &str) -> Vec<String> {
+    let mut child = Command::new(BIN)
+        .args(["drift", "--hunks", "-"])
+        .current_dir(ws)
+        .env("XDG_DATA_HOME", data_home())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the napl binary runs");
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), diff.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    serde_json::from_slice::<Value>(&out.stdout).unwrap()["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["type"] == "uncovered-change")
+        .map(|finding| finding["path"].as_str().unwrap().to_string())
+        .collect()
 }
 
 /// The `uncovered-change` findings as `(path, id)`.
@@ -470,4 +493,212 @@ fn a_landing_whose_objects_are_missing_leaves_what_stood_and_adds_nothing() {
     forget(&ws, state["attribution"]["record"].as_str().unwrap());
 
     assert_eq!(unexplained(&ws), first);
+}
+
+const GAMMA_PROMPT: &str = "crates/gamma/alpha.napl";
+const GAMMA_API: &str = "crates/gamma/src/api.rs";
+const GAMMA_EXTRA: &str = "crates/gamma/src/extra.rs";
+
+/// Move the prompt to another crate and let `napl mv` take the module along.
+fn move_to_gamma(ws: &Path) {
+    std::fs::create_dir_all(ws.join("crates/gamma")).unwrap();
+    std::fs::rename(ws.join(PROMPT), ws.join(GAMMA_PROMPT)).unwrap();
+    ok(ws, &["mv", "alpha", "crates/gamma"]);
+}
+
+#[test]
+fn a_move_by_napl_mv_is_not_a_change() {
+    let (_scratch, ws) = workspace("lasting-moved");
+    move_to_gamma(&ws);
+    assert_eq!(paths(&ws), Vec::<String>::new());
+    land(&ws);
+    assert_eq!(
+        paths(&ws),
+        Vec::<String>::new(),
+        "nor after the next landing"
+    );
+}
+
+#[test]
+fn an_open_finding_follows_its_file_through_napl_mv() {
+    let (_scratch, ws) = workspace("lasting-followed");
+    change_tail(&ws, API_TWO);
+    let before = unexplained(&ws);
+    assert_eq!(paths(&ws), [API]);
+
+    move_to_gamma(&ws);
+    let moved = unexplained(&ws);
+    assert_eq!(paths(&ws), [GAMMA_API]);
+    assert_ne!(moved[0].1, before[0].1, "the id follows the path");
+    let renamed = format!("similarity index 100%\nrename from {API}\nrename to {GAMMA_API}\n");
+    assert_eq!(
+        kept_by_hunks(&ws, &renamed),
+        [GAMMA_API],
+        "a pull request that renames the file names it"
+    );
+
+    write(&ws.join(GAMMA_EXTRA), EXTRA_TWO);
+    land(&ws);
+    assert_eq!(paths(&ws), [GAMMA_API, GAMMA_EXTRA]);
+    assert_eq!(unexplained(&ws)[0], moved[0], "the same finding lasts");
+
+    write(&ws.join(GAMMA_API), API_ONE);
+    land(&ws);
+    assert_eq!(
+        paths(&ws),
+        [GAMMA_EXTRA],
+        "the bytes it had before the change are back at the new path"
+    );
+}
+
+#[test]
+fn a_merge_keeps_one_finding_for_a_file_one_side_moved() {
+    let (scratch, ws) = workspace("lasting-moved-merge");
+    change_tail(&ws, API_TWO);
+    let theirs = scratch.root.join("theirs");
+    copy_tree(&ws, &theirs);
+    move_to_gamma(&theirs);
+    assert_eq!(paths(&theirs), [GAMMA_API]);
+
+    land_other(&ws, "beta");
+    std::fs::create_dir_all(ws.join("crates/gamma/src")).unwrap();
+    for path in [GAMMA_PROMPT, GAMMA_API, GAMMA_EXTRA] {
+        write(&ws.join(path), &read(&theirs.join(path)));
+    }
+    std::fs::remove_file(ws.join(PROMPT)).unwrap();
+    merge(&ws, &theirs);
+    assert_eq!(unexplained(&ws), unexplained(&theirs));
+}
+
+const RENAMED: &str = "crates/alpha/src/renamed.rs";
+const FRESH: &str = "pub fn fresh() -> u32 {\n    9\n}\n";
+
+#[test]
+fn a_finding_that_moved_outlasts_a_new_file_at_its_old_path() {
+    let (_scratch, ws) = workspace("lasting-reused");
+    change_tail(&ws, API_TWO);
+    land_candidate(&ws, &[(RENAMED, API_TWO), (EXTRA, EXTRA_ONE)], &[&ON_EXTRA]);
+    assert_eq!(paths(&ws), [RENAMED]);
+
+    write(
+        &ws.join(PROMPT),
+        &prompt(&BODY.replace("one function.", "one fresh function.")),
+    );
+    land_candidate(
+        &ws,
+        &[(API, FRESH), (RENAMED, API_TWO), (EXTRA, EXTRA_ONE)],
+        &[&ON_API, &ON_EXTRA],
+    );
+    assert_eq!(
+        paths(&ws),
+        [RENAMED],
+        "the sentence that owns the new file says nothing of the moved one"
+    );
+}
+
+#[test]
+fn files_with_the_same_bytes_pair_in_path_order() {
+    let [a, b, c] = ["a", "b", "c"].map(|name| format!("crates/alpha/src/{name}.rs"));
+    let [twin, grown] = ["pub fn twin() {}\n", "pub fn twin() -> u32 {\n    2\n}\n"];
+    let kept = [(API, API_ONE), (EXTRA, EXTRA_ONE)];
+    let (_scratch, ws) = workspace_holding(
+        "lasting-paired",
+        &[kept[0], kept[1], (&a, twin), (&b, twin)],
+    );
+    let claims = [&ON_API, &ON_EXTRA];
+    land_candidate(&ws, &[kept[0], kept[1], (&a, grown), (&b, grown)], &claims);
+    assert_eq!(paths(&ws), [a.clone(), b.clone()]);
+
+    land_candidate(&ws, &[kept[0], kept[1], (&c, grown)], &claims);
+    assert_eq!(
+        paths(&ws),
+        [b.clone(), c.clone()],
+        "a went on as c, and b, without a partner, is a file given up"
+    );
+
+    land_candidate(&ws, &[kept[0], kept[1], (&c, twin)], &claims);
+    assert_eq!(
+        paths(&ws),
+        Vec::<String>::new(),
+        "c holds what a held before the change"
+    );
+}
+
+/// Record the module with no claims at all.
+fn land_unclaimed(ws: &Path) {
+    let staged = ok(ws, &["add", "--module", "alpha", "--no-verify"]);
+    commit_record(ws, staged);
+}
+
+#[test]
+fn the_map_add_writes_by_itself_explains_nothing() {
+    let (_scratch, ws) = workspace("lasting-automatic");
+    change_tail(&ws, API_TWO);
+    let first = unexplained(&ws);
+    land_unclaimed(&ws);
+    land(&ws);
+    assert_eq!(unexplained(&ws), first, "nobody claimed anything");
+
+    let at = ws.parent().unwrap().join("claims.yaml");
+    let whole = |path: &str| {
+        format!("  - promptLines: whole\n    file: \"{path}\"\n    lines: whole\n    note: \"read all of it\"\n")
+    };
+    write(
+        &at,
+        &format!(
+            "module: \"alpha\"\ntarget: \"rust\"\nstale: false\nentries:\n{}{}",
+            whole(API),
+            whole(EXTRA)
+        ),
+    );
+    let staged = ok(
+        &ws,
+        &[
+            "add",
+            "--module",
+            "alpha",
+            "--attribution",
+            at.to_str().unwrap(),
+        ],
+    );
+    commit_record(&ws, staged);
+    assert_eq!(
+        paths(&ws),
+        Vec::<String>::new(),
+        "a claim a person wrote counts, whatever its size"
+    );
+}
+
+const SENTENCES: &str =
+    "# alpha\n\nAlpha exposes one function.\n\n## details\n\nMore prose about alpha. It stays small.\n";
+
+#[test]
+fn blank_lines_around_a_block_do_not_change_it() {
+    let (_scratch, ws) = workspace("lasting-blank");
+    write(&ws.join(PROMPT), &prompt(SENTENCES));
+    land_claiming(&ws, &[&ON_API, &ON_EXTRA]);
+    write(&ws.join(EXTRA), EXTRA_TWO);
+    land(&ws);
+    assert_eq!(paths(&ws), [EXTRA]);
+
+    let appended = format!("{SENTENCES}\nAlpha counts too.\n");
+    write(&ws.join(PROMPT), &prompt(&appended));
+    land(&ws);
+    assert_eq!(
+        paths(&ws),
+        [EXTRA],
+        "the sentence before the new paragraph only gained a blank line"
+    );
+
+    write(&ws.join(API), API_TWO);
+    write(
+        &ws.join(PROMPT),
+        &prompt(&appended.replace("one function.\n", "one function.\n\n")),
+    );
+    land(&ws);
+    assert_eq!(
+        paths(&ws),
+        [API, EXTRA],
+        "a blank line after a block explains no change either"
+    );
 }

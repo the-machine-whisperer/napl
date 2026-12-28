@@ -18,7 +18,8 @@ git diff --unified=0 main...HEAD | napl drift --hunks -
 
 A finding is a warning. It never says which side is wrong, because only you know.
 In a generated module, a change no sentence explains stays listed however often
-the module is recorded again.
+the module is recorded again. Moving a file is not a change, and the map `napl
+add` writes by itself explains none.
 :::
 
 # drift: the deterministic drift levels
@@ -85,8 +86,11 @@ A generated reference a capture verb recorded with content hashes is judged by
 ## A generated module's unexplained change
 
 A landing whose states both record an attribution opens a finding on each file it
-changed that no changed prompt block owns. The finding keeps the same `id` over
-any number of later landings, until one of these:
+changed that no changed prompt block owns. A prompt block whose text differs only
+in blank lines before or after it is not a changed block here: the store's differ
+aligns blocks named by their text without those lines, and every other reader of
+it is unchanged. The finding keeps the same `id` over any number of later
+landings, until one of these:
 
 - a landing whose changed prompt block owns the file, on either side, as the
   unowned list is read, also when that landing left the file alone;
@@ -97,7 +101,16 @@ any number of later landings, until one of these:
 - a landing that leaves the file's bytes alone records on it a claim the record
   before it did not hold. A claim is compared by the words of its prompt range,
   its code range and its note: a claim that only moved because the prompt grew
-  above it is the same claim.
+  above it is the same claim. The map `napl add` writes by itself, both ends
+  whole under its own note, is no claim here. One a person or an agent wrote is,
+  whatever its size.
+
+Where one landing removes a file and adds one with the same bytes, as `napl mv`
+does, the file only moved: neither path opens a finding, and one open on the old
+path goes on at the new one, with the `id` of its new path. A landing that claims
+it there anew closes it as above. Where several removed or added files hold the
+same bytes they are paired in path order, and one without a partner is a change
+as any other.
 
 A claim affirmed in the landing that changed the file closes nothing, and so does
 recording the same bytes and claims again. A state that records no attribution
@@ -106,10 +119,13 @@ opens nothing.
 The finding is read from history alone, so every clone answers alike. After a
 merge a finding open on either side stays open, unless the other side alone closed
 it for the bytes it stands for. A landing whose objects cannot be read leaves what
-stood before it and adds nothing. The history is read in three passes: the trees
-each landing moved, then, newest first, only the changes that can still be open at
-the head, then a replay. `status`, the digest counts, `ci drift` and `ci
-intent-diff` read this same report.
+stood before it and adds nothing, though a finding still follows a file the trees
+show it moved. A finding that moved is closed at its old path, so a merge with a
+side that did not move the file reports it once. All of this holds for landings
+already in history. The history is read in three passes: the trees each landing
+moved, then, newest first, only the changes that can still be open at the head,
+asking about a moved file under each of its paths, then a replay. `status`, the
+digest counts, `ci drift` and `ci intent-diff` read this same report.
 
 ## Narrowing
 
@@ -120,10 +136,11 @@ hunks added or changed, dropping it when they touched none. A finding with
 only deletes, and is dropped otherwise. The hunks of a file the diff deletes are
 read under its old name, and a file the diff renames away counts as removed
 whole. A finding with no lines stays when the
-diff names its file. Every other finding is untouched. Paths in the
-diff are read from the repository root, so a workspace below it matches. The exit
-code is 0 whatever was found. The same cut is public, so the ci module applies it
-to the findings it reports for a pull request.
+diff names its file, the new name of a rename included, so a finding that moved is
+listed on the pull request that renames the file. Every other finding is
+untouched. Paths in the diff are read from the repository root, so a workspace
+below it matches. The exit code is 0 whatever was found. The same cut is public,
+so the ci module applies it to the findings it reports for a pull request.
 
 ::: test
 name: an edited claim is stale and the changed lines no claim covers are reported
@@ -147,6 +164,24 @@ expect: { uncovered_change: same_id }
 name: four ways close a generated module's unexplained change
 given: { ways: [owned_by_a_changed_block, bytes_put_back, file_given_up, new_claim_on_unchanged_bytes] }
 expect: { uncovered_change: gone, other_files: still_reported }
+:::
+
+::: test
+name: a moved file is no change and takes its open finding along
+given: { moves: [napl_mv, a_rename_by_add], open_finding: true, same_bytes: [two_removed, one_added] }
+expect: { new_paths: the_finding_it_had, old_paths: none, without_a_partner: reported }
+:::
+
+::: test
+name: the automatic map explains nothing and a written claim does
+given: { open_finding: true, landings: [no_verify, default_add, whole_claims_by_hand] }
+expect: { after_default_add: same_id, after_claims: gone }
+:::
+
+::: test
+name: blank lines around a prompt block do not change it
+given: { open_finding: true, prompt_edit: [paragraph_appended, blank_line_after_a_block], file_edit: with_the_second }
+expect: { uncovered_change: still_reported, the_edited_file: opened }
 :::
 
 ::: test
