@@ -145,23 +145,24 @@ fn read_input(cwd: &Path, source: &str) -> Result<String> {
         let path = cwd.join(source);
         Box::new(std::fs::File::open(&path).map_err(|err| io_error(&path, &err))?)
     };
-    let mut text = String::new();
+    let unreadable = |err: &dyn std::fmt::Display| {
+        error(
+            OutcomeCode::IoError,
+            format!("{source} does not read: {err}"),
+        )
+    };
+    let mut bytes = Vec::new();
     reader
         .take(MAX_INPUT_BYTES + 1)
-        .read_to_string(&mut text)
-        .map_err(|err| {
-            error(
-                OutcomeCode::IoError,
-                format!("{source} does not read: {err}"),
-            )
-        })?;
-    if text.len() as u64 > MAX_INPUT_BYTES {
+        .read_to_end(&mut bytes)
+        .map_err(|err| unreadable(&err))?;
+    if bytes.len() as u64 > MAX_INPUT_BYTES {
         return Err(error(
             OutcomeCode::ResourceLimit,
             format!("{source} exceeds {MAX_INPUT_BYTES} bytes"),
         ));
     }
-    Ok(text)
+    String::from_utf8(bytes).map_err(|err| unreadable(&err))
 }
 
 pub(crate) fn io_error(path: &Path, err: &std::io::Error) -> crate::error::CompilerError {

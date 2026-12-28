@@ -33,6 +33,8 @@ Every command prints one JSON object, canonical, with `v` 1 and `outcome`, on st
 
 The server is `--server`, else the server of `.napl/remote.json`, else the only logged-in one. A server URL is `https`, or plain `http` for a loopback host only, and carries no user, query or fragment. TLS is rustls with the web public roots, as `napl-usage-proxy` uses it. Redirects are never followed.
 
+A request has 10 seconds to open its TCP connection and 60 seconds in all, the body of the answer included, and reads at most 32 MiB of answer; a connection that does not open in time, an answer that does not arrive in time and a longer answer all end as `unavailable`.
+
 ## outcomes
 
 Exit codes are stable: 0 success; 2 `usage` and `prerequisite` (no workspace, link, git branch or committed snapshot); 12 `behind`, `diverged` or `conflict`; 23 `resource-limit`; 24 `unsupported-version`; 25 `store-integrity`; 26 `io-error`; 30 `unauthenticated`; 31 `filter-absent`; 32 `secret-detected`; 33 `refused`, which carries the server's own outcome as `serverOutcome`; and 34 `unavailable`, the one code for an unreachable, failing or unreadable server. A command that ends in 34 has written nothing that describes the server.

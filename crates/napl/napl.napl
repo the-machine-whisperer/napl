@@ -118,16 +118,46 @@ therefore never includes the shared entry files, two modules can never
 claim the same path, and a commit that would write a projection-owned
 path is rejected as invalid-candidate.
 
+A file has one owner. `napl add` and `napl commit` refuse, as
+`invalid-candidate`, a candidate that holds a path another recorded module
+of any target holds, unless this module's committed state holds it
+already; a module's record under another target is another owner, and two
+spellings that differ only in case are one path. Commit judges it against
+the head it lands on, before it publishes anything and again inside the
+lock, so a record staged earlier is judged too. The refusal writes nothing,
+lists each path with its owners in `heldPaths`, and says how to hand a file
+over with its bytes kept: move it out of `src`, let each owner record
+without it (`napl add <path> --module <owner>` then `napl commit`, or
+`napl remove <owner>` where the moved files are all it holds), move it
+back, and add it to the new module. `napl mv` goes through the same guard;
+its refusal asks for the other module's file to take a new name, since a
+move writes its own bytes at the old one.
+
+No command deletes a file another recorded module holds. A store written
+before this rule, and a merge of two histories, can hold one path twice.
+There `remove`, and a commit or move that drops the path, leave the file
+and its `pub mod` line in place while another module holds it, and
+`restore` leaves the file while it holds what any of them recorded.
+`napl status` lists every path of the head that two or more recorded modules
+hold, of any target, as `heldTwice: [{path, heldBy: [{module, target}]}]`,
+sorted, two spellings that differ only in case being one path, and carries no
+such member when there is none.
+
 napl derives two things in a crate's `lib.rs`: the `pub mod <name>;` lines and
 the `registry()` function. Every command that writes the file, which is commit,
-remove and restore, writes them into the file that is on disk and keeps every
-other line, in its order; a merge and a landing write no entry file. Where the
-derived part does not change, the file does not change by a byte. A crate with no
-entry file yet gets the derived text alone. A new line goes after the last one
-that sorts before it, the lines already there are not reordered, and a module the
-file declares another way (`mod x;`, `pub(crate) mod x;`, an inline module or a
-`#[path]` attribute) gets no second line, nor does one declared by a line of a
-file that does not parse. The status plan shows the same file.
+remove, restore and `napl mv`, writes them into the file that is on disk and
+keeps every other line, in its order; a merge and a landing write no entry file.
+Where the derived part does not change, the file does not change by a byte. A
+crate with no entry file yet gets the derived text alone. A new line goes after
+the last one that sorts before it, the lines already there are not reordered, and
+a module the file declares another way (`mod x;`, `pub(crate) mod x;`, an inline
+module or a `#[path]` attribute) gets no second line, nor does one declared inside
+a macro call at the top level such as `cfg_if!`, or by a line of a file that does
+not parse. The status plan shows the same file.
+
+Only the rust target has an entry file. A TypeScript commit, remove, restore or
+move creates and changes no `lib.rs` and reports no derived projection, and the
+status plan of such a module names none.
 
 A `pub mod` line is written only when its source file, `src/<name>.rs` or
 `src/<name>/mod.rs`, is on disk or is part of the change being written, also
@@ -914,8 +944,11 @@ invocation moves the head so that a later one returns write-conflict
 or stale-input against it, bare commit re-derives that record against
 the new head, exactly what re-running add would produce, and retries
 it once, so modules sharing one crate land in one invocation instead
-of hand-ordered pairs. A retry that fails again returns its outcome
-honestly. A bare commit that finds nothing staged says so instead of
+of hand-ordered pairs. It retries only while the module's own committed
+state is the one the staged receipt names: where the module was recorded
+again since, it reports the first refusal with `retried: false` and keeps
+the staged record, so the newer code and claims stand. A retry that
+fails again returns its outcome honestly. A bare commit that finds nothing staged says so instead of
 dressing emptiness as success: the payload names that zero records
 were staged, and when any module carries working-tree drift it names
 each drifted module beside the exact `napl add` invocation that
@@ -958,10 +991,16 @@ working tree is the default one, exactly as in git:
   it, `src/<name>.rs` and `src/<name>/**`, so a new module of a shared
   crate needs no candidate directory. Where nothing is there to take,
   the refusal names the crate's unowned files and `napl add <path>
-  --module <name>`.
+  --module <name>`. A file it has not recorded before is taken only when
+  no module of any target holds it: hidden and ignored files, links under
+  `src/`, nested workspaces, manifests, the entry file of every target and
+  the code an anchored module covers are never taken, so a `.DS_Store` under
+  `src/` does not stop it. Where `src/` itself is reached through a link,
+  its files are taken and no ignore rule is read for them.
 - `napl add <candidate-dir> --module <name>` stages explicit candidate
   bytes, for the rare case where the bytes to stage are not the
-  working tree.
+  working tree. Every file in it is judged, a hidden one included, and a
+  hidden one is refused.
 
 For an anchored or spec module, `napl add --module <name>` and `napl add
 <prompt-path>` stage a landing record instead: the prompt, its claims and
@@ -1086,7 +1125,9 @@ and the prompt's committed body and its pending body, and transports
 every committed attribution claim through those diffs
 deterministically: a range the diff proves untouched survives
 verbatim, a range below an insertion or deletion shifts by its size,
-and a claim landing in a rewritten or ambiguous region does not
+a range whose only added or removed lines are blank is carried, running
+from its first to its last surviving line, while a removed attribute,
+comment or line of code still asks, and a claim landing in a rewritten or ambiguous region does not
 transport, because the transport never guesses; a range it cannot
 prove through the diff is asked for, never invented. When every claim
 transports, add stages with the transported map and no `--attribution`
@@ -1102,6 +1143,56 @@ rejected claim, so a wrong range never costs a manual count. Each
 listed claim also carries its index in the recorded map and its note
 verbatim, so an affirmation is written against named prose, never
 positional trust or a separate query join.
+
+One map can say everything about the recorded claims. In a file given to
+`--attribution`, an entry may carry `claim: <index>`, the index
+`listedClaims` gives. As soon as one entry has `claim`, every entry is an
+edit of the record: an entry with `claim` replaces that claim, `claim`
+with `drop: true` and no other member removes it, and an entry without
+`claim` is added. Every listed claim is named exactly once, and a
+recorded claim that is not listed may be named too. Claims nobody names
+are carried, replaced claims keep their place and added ones follow. A
+name used twice or out of range, or a listed claim left out, is refused
+as `invalid-candidate` with the indexes, as `claimsNamedTwice`,
+`claimsOutOfRange` and `claimsLeftOut`. The answer of `add`, with
+`--check` or without, lists each removed claim in `droppedClaims` with
+its index, note, prompt range, file and lines as they were recorded, and
+carries no such member when nothing was dropped. A file in which no entry
+has `claim` holds one entry per listed claim, in the order listed, or the
+complete map. `claim` and `drop` are never recorded. Under
+`--no-verify` a claim map still edits the record, and nothing is
+validated. When a commit is
+retried against a moved head, a staged record's own map is taken as the
+whole map it already is.
+
+`napl check <prompt-path> --lines` prints the lines claims count by, as
+`lines: [{line, fileLine, text}]`: `line` is the number `promptLines`
+uses, counted in the semantic body without frontmatter or docs fences,
+and `fileLine` is the line in the file.
+
+::: test
+name: "one map keeps, replaces, drops and adds claims in one add"
+given: { workspace: fixture_two_modules, working_tree_edit: rewrite_attributed_region, add: module_form_with_claim_map }
+expect: { add_outcome: staged, dropped_claims_listed: true, unnamed_claims_carried: true, claim_member_recorded: false }
+:::
+
+::: test
+name: a claim map that names claims wrongly is refused with the indexes
+given: { workspace: fixture_two_modules, attribution_file: claim_named_twice_or_left_out }
+expect: { outcome: invalid_candidate, indexes_named: true, staged_records: 0 }
+:::
+
+::: test
+name: blank lines added or removed inside a claimed range carry the claim
+given: { workspace: fixture_two_modules, working_tree_edit: blank_lines_inside_attributed_range, add: module_form_without_attribution }
+expect: { add_outcome: staged, attribution_flag_needed: false }
+:::
+
+::: test
+name: check lines prints the numbers promptLines uses
+given: { workspace: fixture_two_modules, prompt: with_docs_fence, flags: [--lines] }
+expect: { line_is_semantic_body_line: true, file_line_present: true }
+:::
 
 ::: test
 name: a transport refusal lists each claim with its map index and note
@@ -1260,7 +1351,8 @@ expect: { outcome_in: [installed_from_immutable_blobs, store_integrity], mixed_c
 `napl commit --staged <record>` is the one guarded
 transaction over what add staged. Pipeline: verify the staged record
 (recompute sliceHash, inputKey, baseStateKey at the recorded bases,
-reject mismatches, enforce evidence bounds); extract and record the
+reject mismatches, enforce evidence bounds); refuse a path that would gain
+a second owner; extract and record the
 surface; derive the complete transition (three-part footprint, member-set
 delta, shared projections recomputed from the merged head); publish all
 materialization under the publication lock and no other; then one bounded
@@ -2128,7 +2220,23 @@ as a semantic operation: moves a module's installed files to a new
 placement, recomputes every placement-derived fact (derived entry-file
 projections, attribution file paths) from the destination, passes
 through the guarded commit path, and re-verifies there; failed
-verification at the destination installs nothing; manifests are the
+verification at the destination installs nothing. The crate the module
+left keeps every line but the two derived for it, its bare `pub mod` line
+and its call in `registry()`; a crate left empty is treated as `napl
+remove` treats it, so its entry file goes and the answer names the crate
+under `readyToDelete`. A commit that finds a module's earlier files under
+another crate root does the same. A move never discards an edit: where an
+old file on disk differs from what the module committed, or is missing,
+`mv` refuses with `base-output-changed`, names the paths in `paths`,
+changes nothing and says to record or restore first. A file that stands at
+its destination with the committed bytes, the old one gone, was moved by
+hand and is no refusal, and an old file another module holds stays where it
+is, so it is not judged. A move never overwrites a file: where one stands
+at a destination path and its bytes are not the ones the move writes there,
+`mv` refuses with `invalid-candidate`, names the paths and changes nothing.
+The entry file is no such path, since only its derived lines are napl's.
+Both are judged before anything is staged and again inside the lock, before
+the head moves. Manifests are the
 user's to update, and status diagnoses a placement the workspace
 manifest no longer lists. A move made outside `napl mv` is drift like any other:
 the store still holds the committed bytes, `napl restore` re-materializes
@@ -2137,10 +2245,12 @@ a committed state exactly the plan may instead adopt the new placement
 through the commit path; anything ambiguous blocks. `napl remove
 <module>` ends a module's tenancy as a semantic operation through the
 same guarded door: it publishes a new snapshot without the module's
-state, deletes the installed files the module owned, re-derives every
+state, deletes the installed files the module owned and no other module
+holds, re-derives every
 projection that mentioned it (a crate's derived entry file stops
 naming the module the moment no committed state owns its files), and
-closes the module's attribution record. It refuses when another
+closes the module's attribution record. Without an entry file, a crate
+counts as emptied when no recorded module holds a file under its `src`. It refuses when another
 committed module depends on the one leaving, naming the dependents;
 it refuses an unknown module; and it refuses when the module's
 working tree diverges from its committed state, naming the drift,
@@ -2181,7 +2291,11 @@ owning prompt lines and note, definition jumps across the mapping in both
 directions, references enumerates every attributed span, code lens counts
 attributed files per prompt section. Every line the server speaks or
 reads is a file line, so a prompt's frontmatter and docs fences are
-counted, and attribution's semantic body lines are mapped both ways. On a
+counted, and attribution's semantic body lines are mapped both ways. This
+module holds `src/editor.rs`, which gives the server its drift and verdict
+marks, the claims and reasons behind a covered line and the proposal lenses
+and passes an approval to the decision surface, and `src/lines.rs`, which
+maps a semantic body line to its file line and back. On a
 covered line of an anchored module, hover, definition and references
 follow the claim to where its lines stand now: the hover names each
 sentence, its place in the prompt, and why the module says it, the

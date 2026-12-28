@@ -31,8 +31,12 @@ use crate::objects::{
     Transition,
 };
 use crate::store_view::{get_blob, has_object, ObjectSource};
-use crate::target::{builtin_target, is_manifest_path, projection_owned_paths, TargetDef};
-use crate::transaction::{crate_module_facts, project_entry, Change, PendingObject};
+use crate::target::{
+    builtin_target, crate_root_of, is_manifest_path, projection_owned_paths, TargetDef,
+};
+use crate::transaction::{
+    change_path, held_by_others, leave_crate, takes_held, Change, PendingObject,
+};
 use crate::workspace::{apply_step, discover_sources};
 
 /// The transition kind a removal records, so history never confuses the end of a
@@ -88,7 +92,11 @@ fn run(workspace: &Path, target_name: &str, module: &str) -> Result<Value> {
     }
 
     let state = read_module_state(&store, &state_key)?;
-    let owned: BTreeMap<String, String> = base_output_files(&store, &state)?.into_iter().collect();
+    let held = held_by_others(&store, &states, &key)?;
+    let mut owned: BTreeMap<String, String> =
+        base_output_files(&store, &state)?.into_iter().collect();
+    let leaving = crate_root(&owned, &target);
+    owned.retain(|path, _| !held.contains_key(path));
     let drifted = drifted_paths(workspace, &owned)?;
     if !drifted.is_empty() {
         return Err(error(
@@ -100,7 +108,6 @@ fn run(workspace: &Path, target_name: &str, module: &str) -> Result<Value> {
         ));
     }
 
-    let leaving = crate_root(&owned, &target);
     let plan = plan_changes(&target, &leaving, module, &state, &owned);
 
     let transition = Transition {
@@ -222,16 +229,15 @@ fn drifted_paths(workspace: &Path, owned: &BTreeMap<String, String>) -> Result<V
 /// The crate root the removed module's files sat under, read off the bytes
 /// themselves through the target's own source directory.
 fn crate_root(owned: &BTreeMap<String, String>, target: &TargetDef) -> String {
-    let marker = format!("/{}/", target.source_dir);
     owned
         .keys()
-        .filter_map(|path| path.split_once(&marker).map(|(root, _)| root.to_string()))
-        .next()
+        .find_map(|path| crate_root_of(path, &target.source_dir))
         .unwrap_or_default()
 }
 
 /// What the removal knows before any lock is taken: which of the module's own
-/// files leave, and which projection paths its crate owns.
+/// files leave, those another module holds staying, and which projection paths
+/// its crate owns.
 ///
 /// What those projections will *contain* is deliberately not here. Deriving an
 /// entry file from states read outside the lock is exactly the parity break the
@@ -289,15 +295,6 @@ fn plan_changes(
         changes,
         touched,
         projections,
-    }
-}
-
-/// The path a tree change names, regardless of its variant.
-fn change_path(change: &TreeChange) -> &str {
-    match change {
-        TreeChange::Added { path, .. } => path,
-        TreeChange::Removed { path, .. } => path,
-        TreeChange::Modified { path, .. } => path,
     }
 }
 
@@ -366,7 +363,13 @@ fn locked_remove(
         ),
     ];
 
-    let mut changes = plan.changes.clone();
+    let held = held_by_others(store, &states, &key)?;
+    let mut changes: Vec<TreeChange> = plan
+        .changes
+        .iter()
+        .filter(|change| !takes_held(change, &held))
+        .cloned()
+        .collect();
     let retired: Vec<String> = changes
         .iter()
         .filter_map(|change| match change {
@@ -374,23 +377,20 @@ fn locked_remove(
             _ => None,
         })
         .collect();
-    let (projection, bytes) = re_derive(workspace, store, target, leaving, &states, &retired)?;
-    let vacated = if bytes.iter().all(u8::is_ascii_whitespace) {
-        changes.push(TreeChange::Removed {
-            path: projection,
-            hash: String::new(),
-            mode: FILE_MODE,
-        });
-        Some(leaving.to_string())
-    } else {
-        objects.push(blob_pending(&bytes));
-        changes.push(TreeChange::Added {
-            path: projection,
-            hash: napl_store::store_hash::object_name(ObjectKind::Blob, &bytes),
-            mode: FILE_MODE,
-        });
-        None
-    };
+    let departed = leave_crate(
+        workspace,
+        store,
+        target,
+        &states,
+        leaving,
+        &Change {
+            written: &BTreeSet::new(),
+            retired: &retired,
+        },
+    )?;
+    changes.extend(departed.entry);
+    objects.extend(departed.object);
+    let vacated = departed.emptied.then(|| leaving.to_string());
     publish_all(store, &objects, transition_id)?;
 
     let steps = plan_install_steps(&changes);
@@ -456,30 +456,6 @@ fn ready_to_delete(workspace: &Path, module: &str, vacated: Option<String>) -> V
     })
 }
 
-/// Re-derive one crate's entry file from the states that survive the removal.
-///
-/// This is the whole of the projection law at work: what napl writes in the entry
-/// file is a function of the committed states and of the files that stay, so the
-/// module stops being named the moment its files leave, and every line napl did
-/// not derive stays. A crate the removal emptied of both comes to nothing but
-/// white space, which is how the caller knows the entry file should leave rather
-/// than be rewritten empty.
-fn re_derive(
-    workspace: &Path,
-    store: &Store,
-    target: &TargetDef,
-    root: &str,
-    states: &BTreeMap<(String, String), String>,
-    retired: &[String],
-) -> Result<(String, Vec<u8>)> {
-    let (files, providers) = crate_module_facts(store, target, states, root)?;
-    let change = Change {
-        written: &BTreeSet::new(),
-        retired,
-    };
-    project_entry(workspace, target, root, &files, &providers, &change)
-}
-
 fn publish_all(store: &Store, objects: &[PendingObject], owner: &str) -> Result<()> {
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     for object in objects {
@@ -497,13 +473,5 @@ fn json_pending(kind: ObjectKind, value: &Value) -> PendingObject {
         name,
         kind,
         payload,
-    }
-}
-
-fn blob_pending(bytes: &[u8]) -> PendingObject {
-    PendingObject {
-        name: napl_store::store_hash::object_name(ObjectKind::Blob, bytes),
-        kind: ObjectKind::Blob,
-        payload: bytes.to_vec(),
     }
 }

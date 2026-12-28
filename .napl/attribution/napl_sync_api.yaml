@@ -216,3 +216,11 @@ entries:
       - 8
       - 382
     note: "the operator commands: provision, approve, erase and gc"
+  - promptLines:
+      - 5
+      - 5
+    file: "crates/napl-sync-api/src/refname.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no proto feature, so the file is under no feature gate"

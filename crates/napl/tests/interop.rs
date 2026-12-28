@@ -138,6 +138,21 @@ fn agent_trace_records_import_from_a_file_and_from_standard_input() {
 }
 
 #[test]
+fn an_import_cut_inside_a_character_is_still_over_the_limit() {
+    let (scratch, root) = workspace("interop-limit");
+    let text = format!("{}\u{e9}", "a".repeat(32 * 1024 * 1024));
+    std::fs::write(root.join("trace.json"), text).unwrap();
+    let output = run(
+        &scratch,
+        &root,
+        &["import", "agent-trace", "trace.json"],
+        None,
+    );
+    let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(answer["outcome"], "resource-limit", "{answer}");
+}
+
+#[test]
 fn an_agents_md_seed_drafts_a_spec_module_only_when_absent() {
     let (scratch, root) = workspace("interop-agents-md");
     write(&root.join("AGENTS.md"), &fixture("agents.md"));

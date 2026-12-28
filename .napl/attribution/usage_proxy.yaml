@@ -123,3 +123,11 @@ entries:
       usageLogPath: ".napl/usage-proxy.jsonl"
       usageMediaType: "application/x-napl-usage-proxy-jsonl-v1"
       usageSession: "7cfe5ae0793ee8dfde9c9b624e0a2683"
+  - promptLines:
+      - 85
+      - 88
+    file: "crates/napl-usage-proxy/src/capture.rs"
+    lines:
+      - 77
+      - 111
+    note: "the streaming response is read line by line for the message_start and message_delta events and every other event is ignored"

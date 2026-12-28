@@ -14,7 +14,9 @@
 //! shifts it by the delta, and an untouched file leaves it exactly where it was.
 //! Anything else — a line that did not survive, a run broken apart by content
 //! inserted inside it, a region rewritten, a move that reads as a delete plus an
-//! add — does not transport. The refusal carries the observed bound next to the
+//! add — does not transport, with one exception: blank lines say nothing, so a
+//! range whose only added or removed lines are blank is carried from its first
+//! to its last surviving line. The refusal carries the observed bound next to the
 //! claim, so a reader never has to count lines by hand to find out what the
 //! content actually says now.
 //!
@@ -24,6 +26,7 @@
 //! section's files without re-associating them by range arithmetic.
 
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use serde_json::{json, Value};
 
@@ -38,14 +41,16 @@ use crate::textdiff::{diff_lines, lines, Edit};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineMap {
     moved: Vec<Option<usize>>,
-    new_len: usize,
+    old: Vec<String>,
+    new: Vec<String>,
+    solid: OnceLock<Vec<Option<usize>>>,
 }
 
 impl LineMap {
     /// The number of lines the new content has: the bound every claim against it
     /// is checked in.
     pub fn new_line_count(&self) -> u32 {
-        self.new_len as u32
+        self.new.len() as u32
     }
 
     /// The number of lines the old content had.
@@ -73,6 +78,34 @@ impl LineMap {
         }
         None
     }
+
+    /// The ancestry of the non-blank lines alone, indexed by old line, with
+    /// each image an index into the new lines. Blank lines never anchor it, so a
+    /// blank line that moved cannot cost a line of text its ancestry.
+    fn solid_moves(&self) -> &[Option<usize>] {
+        self.solid.get_or_init(|| {
+            let solid = |all: &[String]| -> (Vec<usize>, Vec<String>) {
+                all.iter()
+                    .enumerate()
+                    .filter(|(_, line)| !is_blank(line))
+                    .map(|(index, line)| (index, line.clone()))
+                    .unzip()
+            };
+            let (old_at, old_lines) = solid(&self.old);
+            let (new_at, new_lines) = solid(&self.new);
+            let mut moved = vec![None; self.old.len()];
+            for edit in diff_lines(&old_lines, &new_lines) {
+                if let Edit::Keep(old_index, new_index) = edit {
+                    moved[old_at[old_index]] = Some(new_at[new_index]);
+                }
+            }
+            moved
+        })
+    }
+}
+
+fn is_blank(line: &str) -> bool {
+    line.trim().is_empty()
 }
 
 /// Build the line ancestry between two texts.
@@ -87,7 +120,9 @@ pub fn line_map(old: &str, new: &str) -> LineMap {
     }
     LineMap {
         moved,
-        new_len: new_lines.len(),
+        old: old_lines,
+        new: new_lines,
+        solid: OnceLock::new(),
     }
 }
 
@@ -174,6 +209,60 @@ impl Transported {
 
 /// Carry one range across a diff, or refuse.
 pub fn transport_range(map: &LineMap, range: Range) -> Transported {
+    match transport_run(map, range) {
+        Transported::Unproven {
+            refusal,
+            surviving,
+            anchor,
+        } if refusal != Refusal::OutsideOldContent => across_blanks(map, range).map_or(
+            Transported::Unproven {
+                refusal,
+                surviving,
+                anchor,
+            },
+            Transported::Proven,
+        ),
+        verdict => verdict,
+    }
+}
+
+/// Where a range went when every line added or removed inside it is blank: every
+/// non-blank line survives, no non-blank line entered between them, and the range
+/// keeps as many of its own leading and trailing blank lines as still stand
+/// there.
+fn across_blanks(map: &LineMap, range: Range) -> Option<Range> {
+    let inside = range.start as usize - 1..range.end as usize;
+    let solid: Vec<usize> = inside
+        .clone()
+        .filter(|index| !is_blank(&map.old[*index]))
+        .collect();
+    let images: Vec<usize> = solid
+        .iter()
+        .map(|index| map.solid_moves()[*index])
+        .collect::<Option<_>>()?;
+    let unbroken = images.windows(2).all(|pair| {
+        map.new[pair[0] + 1..pair[1]]
+            .iter()
+            .all(|line| is_blank(line))
+    });
+    if !unbroken {
+        return None;
+    }
+    let (mut start, mut end) = (*images.first()?, *images.last()?);
+    for _ in inside.start..*solid.first()? {
+        if start > 0 && is_blank(&map.new[start - 1]) {
+            start -= 1;
+        }
+    }
+    for _ in *solid.last()? + 1..inside.end {
+        if map.new.get(end + 1).is_some_and(|line| is_blank(line)) {
+            end += 1;
+        }
+    }
+    Some(Range::new(start as u32 + 1, end as u32 + 1))
+}
+
+fn transport_run(map: &LineMap, range: Range) -> Transported {
     if range.start == 0 || range.start > range.end || range.end > map.old_line_count() {
         return Transported::Unproven {
             refusal: Refusal::OutsideOldContent,

@@ -19,6 +19,10 @@ causal order of the history, the attribution reader, the local data
 directory of the event store, the proposal list and the drift report. Do
 not reimplement their types or logic.
 
+`import git-ai` and `import agent-trace` read at most 32 MiB, from standard
+input or a file; a longer input is refused as `resource-limit` and nothing is
+stored.
+
 ## Registration
 
 The registry projection `src/lib.rs` declares `interop` and extends the

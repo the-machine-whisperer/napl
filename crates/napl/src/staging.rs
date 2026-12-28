@@ -25,21 +25,23 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::attribution::{self, Attribution};
+use crate::attribution::{self, Attribution, ClaimEdit, Entry, SuppliedMap};
 use crate::authoring::draft_receipt_for;
 use crate::candidate::{default_limits, ingest, Candidate, EntryKind, ScannedEntry};
 use crate::commit::{commit_with_mode, AttributionMode, CommitReport};
+use crate::compile::{head_states, state_of};
 use crate::disk::{self, Store};
 use crate::error::{error, error_payload, OutcomeCode, Result};
 use crate::kinds::ModuleKind;
 use crate::objects::{read_module_state, snapshot_states};
+use crate::receipt::parse_receipt;
 use crate::source::SourceModule;
 use crate::store_view::{flatten_tree, get_blob, has_object, ObjectSource};
 use crate::target::{
-    builtin_target, is_manifest_path, is_owned_path, owned_globs, placement_root,
+    builtin_target, entry_file_paths, is_manifest_path, is_owned_path, owned_globs, placement_root,
     projection_owned_paths, TargetDef,
 };
-use crate::transaction::check_candidate_shape;
+use crate::transaction::{check_candidate_shape, check_one_owner, held_by_others};
 use crate::transport::{
     refusal_detail, refusal_payload, transport_attribution, TransportInputs, TransportOutcome,
 };
@@ -113,6 +115,13 @@ pub fn add(
     let entries = scan_source(workspace, &store, &target, module, &sources, source)?;
     let candidate = ingest(&entries, default_limits())?;
     check_candidate_shape(&target, &root, &candidate)?;
+    check_one_owner(
+        &store,
+        &head_states(&store, store.head()?.as_deref())?,
+        target_name,
+        module,
+        candidate.manifest.keys(),
+    )?;
     if let Err(err) = crate::surface::parse_gate(&target, &root, &candidate.files) {
         let mut data = match err.data {
             Some(Value::Object(map)) => map,
@@ -133,7 +142,7 @@ pub fn add(
 
     let receipt = draft_receipt_for(workspace, target_name, module, &candidate, usage_path)?;
 
-    let attribution_bytes = resolve_attribution(
+    let resolved = resolve_attribution(
         workspace,
         &store,
         &target,
@@ -148,7 +157,7 @@ pub fn add(
     unowned.retain(|path| !candidate.files.contains_key(path));
 
     if check {
-        return Ok(json!({
+        return Ok(resolved.answered(json!({
             "checked": true,
             "contractVersion": crate::version::CONTRACT_VERSION,
             "module": module,
@@ -158,7 +167,7 @@ pub fn add(
             "target": target_name,
             "unownedFiles": unowned,
             "validations": validations_run(attribution_path.is_some()),
-        }));
+        })));
     }
 
     sweep_docs_records(workspace, module, target_name)?;
@@ -180,7 +189,7 @@ pub fn add(
         &record_dir.join(DOCS_PROMPT_FILE),
         &std::fs::read(&prompt_path).map_err(|e| disk::io(&prompt_path, &e))?,
     )?;
-    let attribution_present = match &attribution_bytes {
+    let attribution_present = match &resolved.record {
         Some(bytes) => {
             write_file(&record_dir.join("attribution.yaml"), bytes)?;
             true
@@ -200,14 +209,14 @@ pub fn add(
         },
     )?;
 
-    Ok(json!({
+    Ok(resolved.answered(json!({
         "contractVersion": crate::version::CONTRACT_VERSION,
         "module": module,
         "outcome": "staged",
         "record": display_path(workspace, &record_dir),
         "target": target_name,
         "unownedFiles": unowned,
-    }))
+    })))
 }
 
 /// `napl add` for a module that owns no output. There is no candidate, no usage
@@ -387,12 +396,6 @@ pub fn add_working_tree_paths(
             && crate::porcelain::committed_state(&store, target_name, &module)?.is_none();
         let source = if never_recorded {
             for path in &paths {
-                if let Some(other) = ownership.get(path) {
-                    return Err(error(
-                        OutcomeCode::InvalidCandidate,
-                        format!("{path:?} is owned by module {other:?}, and a new module takes only files no module owns"),
-                    ));
-                }
                 if let Some(refusal) = covered_path(workspace, &sources, path)? {
                     return Err(refusal);
                 }
@@ -787,7 +790,7 @@ pub fn staged_payload(target_name: &str, mut records: Vec<Value>) -> Value {
         if let Some(record) = records[0].get("record") {
             payload.insert("record".into(), record.clone());
         }
-        for key in ["validations", "notJudged"] {
+        for key in ["validations", "notJudged", "droppedClaims"] {
             if let Some(value) = records[0].get(key) {
                 payload.insert(key.into(), value.clone());
             }
@@ -1081,9 +1084,12 @@ fn nothing_stageable(
     ))
 }
 
-/// Working-tree files under a module's owned globs that no module has committed
-/// and no other module's globs also match, which this module owns by
+/// Working-tree files under a module's owned globs that no module of any target
+/// holds and no other module's globs also match, which this module owns by
 /// elimination, and, for a module never recorded, the unowned files named for it.
+/// Hidden and ignored files, manifests, entry files and the code an anchored
+/// module covers are never taken. A source directory reached through a link is
+/// walked too, where no ignore rule can be read for what lies behind it.
 pub fn unclaimed_working_paths(
     workspace: &Path,
     store: &Store,
@@ -1097,29 +1103,32 @@ pub fn unclaimed_working_paths(
     };
     let root = placement_root(source);
     let src_dir = crate::paths::join_root(&root, &target.source_dir);
-    let dir = workspace.join(&src_dir);
-    if !dir.is_dir() {
-        return Ok(Vec::new());
-    }
+    let states = head_states(store, store.head()?.as_deref())?;
+    let held = held_by_others(store, &states, &(target.name.clone(), module.to_string()))?;
+    let mut covered: BTreeSet<String> = BTreeSet::new();
+    hold_covered(workspace, sources, &mut covered)?;
+    let entry_files = entry_file_paths(&root);
+    let linked = Path::new(&src_dir)
+        .ancestors()
+        .any(|dir| !dir.as_os_str().is_empty() && workspace.join(dir).is_symlink());
     let mut out: Vec<String> = Vec::new();
-    for entry in scan_candidate(&dir)? {
-        if entry.kind != EntryKind::File {
-            continue;
-        }
-        let path = crate::paths::join_root(&src_dir, &entry.path);
-        if !is_owned_path(target, &root, &path) {
-            continue;
-        }
-        if sole_glob_owner(target, sources, &path, &ownership).as_deref() == Some(module) {
-            out.push(path);
-        }
-    }
+    files_below(workspace, &src_dir, &mut out)?;
+    out.retain(|path| {
+        is_owned_path(target, &root, path)
+            && !is_manifest_path(target, path)
+            && !entry_files.contains(path)
+            && !held.contains_key(path)
+            && !covered.contains(path)
+            && sole_glob_owner(target, sources, path, &ownership).as_deref() == Some(module)
+            && (linked || is_source(workspace, &src_dir, path))
+    });
+    out.sort();
     if crate::porcelain::committed_state(store, &target.name, module)?.is_none() {
         let file = format!("{src_dir}/{module}.{}", target.source_extension);
         let below = format!("{src_dir}/{module}/");
-        let held = recorded_or_covered(workspace, store, sources)?;
+        let recorded = recorded_or_covered(workspace, store, sources)?;
         out.extend(
-            unowned_in_crate(workspace, target, &root, &held)?
+            unowned_in_crate(workspace, target, &root, &recorded)?
                 .into_iter()
                 .filter(|path| *path == file || path.starts_with(&below)),
         );
@@ -1127,6 +1136,12 @@ pub fn unclaimed_working_paths(
         out.dedup();
     }
     Ok(out)
+}
+
+/// Whether a file under a source directory is anybody's source: hidden and
+/// ignored files, links and nested workspaces are not.
+fn is_source(workspace: &Path, source_dir: &str, path: &str) -> bool {
+    covers_path(workspace, &[format!("{source_dir}/**")], path)
 }
 
 /// The source files of the crates that hold recorded modules which no module
@@ -1249,13 +1264,12 @@ fn unowned_in_crate(
     files_below(workspace, &src_dir, &mut found)?;
     let entry_files = projection_owned_paths(target, root);
     let main = format!("{src_dir}/main.{}", target.source_extension);
-    let globs = [format!("{src_dir}/**")];
     found.retain(|path| {
         !held.contains(path)
             && !entry_files.contains(path)
             && *path != main
             && !is_manifest_path(target, path)
-            && covers_path(workspace, &globs, path)
+            && is_source(workspace, &src_dir, path)
     });
     found.sort();
     Ok(found)
@@ -1372,6 +1386,30 @@ pub fn relative_record(workspace: &Path, path: &Path) -> String {
     display_path(workspace, path)
 }
 
+/// What attribution resolution hands `add`: the record to stage, and the
+/// recorded claims a claim map removed.
+struct Resolved {
+    record: Option<Vec<u8>>,
+    dropped: Vec<Value>,
+}
+
+impl Resolved {
+    fn of(record: Option<Vec<u8>>) -> Resolved {
+        Resolved {
+            record,
+            dropped: Vec::new(),
+        }
+    }
+
+    /// The answer of `add`, saying what was dropped when anything was.
+    fn answered(&self, mut answer: Value) -> Value {
+        if !self.dropped.is_empty() {
+            answer["droppedClaims"] = json!(self.dropped);
+        }
+        answer
+    }
+}
+
 /// Resolve the attribution update that rides this stage.
 ///
 /// The order is transport first, affirmation second, refusal last. When the
@@ -1379,7 +1417,9 @@ pub fn relative_record(workspace: &Path, path: &Path) -> String {
 /// itself as a consequence of the diff already being content-addressed on both
 /// sides. When they do not, the listed claims are what `--attribution` affirms,
 /// and an explicit map that covers the whole record still wins whole, because an
-/// author reshaping a mapping is allowed to say so outright.
+/// author reshaping a mapping is allowed to say so outright. A map whose entries
+/// name claims edits the record claim by claim instead, and a staged record's own
+/// map is already the whole resolved map, so it is taken as it stands.
 #[allow(clippy::too_many_arguments)]
 fn resolve_attribution(
     workspace: &Path,
@@ -1391,54 +1431,177 @@ fn resolve_attribution(
     candidate: &Candidate,
     attribution_path: Option<&Path>,
     no_verify: bool,
-) -> Result<Option<Vec<u8>>> {
+) -> Result<Resolved> {
     let body_lines = prompt.normalized_body.lines().count() as u32;
-    let supplied = match attribution_path {
-        Some(path) => Some(std::fs::read(path).map_err(|e| disk::io(path, &e))?),
-        None => None,
-    };
-    if no_verify {
-        return Ok(supplied);
-    }
-
-    let transported = transport_for(workspace, store, target, module, prompt, candidate)?;
-
-    match (transported, supplied) {
-        (None, Some(bytes)) => {
-            let map = parse_map(&bytes)?;
-            attribution::validate(target, root, module, &candidate.files, body_lines, &map)?;
-            Ok(Some(bytes))
+    let transport = || transport_for(workspace, store, target, module, prompt, candidate);
+    let Some(path) = attribution_path else {
+        if no_verify {
+            return Ok(Resolved::of(None));
         }
-        (None, None) => {
+        let Some((_, outcome)) = transport()? else {
             let whole = attribution::whole_map(module, &target.name, &candidate.files);
             attribution::validate(target, root, module, &candidate.files, body_lines, &whole)?;
-            Ok(Some(attribution::to_yaml(&whole)))
+            return Ok(Resolved::of(Some(attribution::to_yaml(&whole))));
+        };
+        let (outcome, affirmed) = self_affirm(outcome, &candidate.files, &prompt.normalized_body);
+        if !outcome.complete() {
+            let mut payload = refusal_payload(module, &outcome.refusals);
+            if let Some(object) = payload.as_object_mut() {
+                object.insert("affirmedFromReferenceRecord".into(), json!(affirmed));
+            }
+            return Err(crate::error::error_with(
+                OutcomeCode::InvalidCandidate,
+                refusal_detail(module, &outcome.refusals),
+                payload,
+            ));
         }
-        (Some(outcome), Some(bytes)) => {
-            let map = parse_map(&bytes)?;
-            let layered = layer_affirmations(module, &outcome, &map)?;
+        let carried = outcome.record;
+        attribution::validate(target, root, module, &candidate.files, body_lines, &carried)?;
+        return Ok(Resolved::of(Some(attribution::to_yaml(&carried))));
+    };
+
+    let bytes = std::fs::read(path).map_err(|e| disk::io(path, &e))?;
+    let supplied = match parse_map(&bytes) {
+        Ok(supplied) => supplied,
+        Err(_) if no_verify => return Ok(Resolved::of(Some(bytes))),
+        Err(err) => return Err(err),
+    };
+    match supplied {
+        SuppliedMap::Entries(_) if no_verify => Ok(Resolved::of(Some(bytes))),
+        SuppliedMap::Entries(map) => {
+            let Some((_, outcome)) = transport()? else {
+                attribution::validate(target, root, module, &candidate.files, body_lines, &map)?;
+                return Ok(Resolved::of(Some(bytes)));
+            };
+            let layered = if path.starts_with(workspace.join(STAGING_DIR)) {
+                map
+            } else {
+                layer_affirmations(module, &outcome, &map)?
+            };
             attribution::validate(target, root, module, &candidate.files, body_lines, &layered)?;
-            Ok(Some(attribution::to_yaml(&layered)))
+            Ok(Resolved::of(Some(attribution::to_yaml(&layered))))
         }
-        (Some(outcome), None) => {
+        SuppliedMap::Claims {
+            module: named_module,
+            target: named_target,
+            edits,
+        } => {
+            let empty = || {
+                let record = Attribution {
+                    module: module.to_string(),
+                    target: target.name.clone(),
+                    stale: false,
+                    entries: Vec::new(),
+                };
+                let outcome = TransportOutcome {
+                    record: record.clone(),
+                    refusals: Vec::new(),
+                };
+                (record, outcome)
+            };
+            let (recorded, outcome) = transport()?.unwrap_or_else(empty);
             let (outcome, affirmed) =
                 self_affirm(outcome, &candidate.files, &prompt.normalized_body);
-            if !outcome.complete() {
-                let mut payload = refusal_payload(module, &outcome.refusals);
-                if let Some(object) = payload.as_object_mut() {
-                    object.insert("affirmedFromReferenceRecord".into(), json!(affirmed));
-                }
-                return Err(crate::error::error_with(
-                    OutcomeCode::InvalidCandidate,
-                    refusal_detail(module, &outcome.refusals),
-                    payload,
-                ));
+            let (entries, dropped) = layer_claims(module, &outcome, affirmed, edits)?;
+            let layered = Attribution {
+                module: named_module,
+                target: named_target,
+                stale: outcome.record.stale,
+                entries,
+            };
+            if !no_verify {
+                attribution::validate(
+                    target,
+                    root,
+                    module,
+                    &candidate.files,
+                    body_lines,
+                    &layered,
+                )?;
             }
-            let carried = outcome.record;
-            attribution::validate(target, root, module, &candidate.files, body_lines, &carried)?;
-            Ok(Some(attribution::to_yaml(&carried)))
+            Ok(Resolved {
+                record: Some(attribution::to_yaml(&layered)),
+                dropped: dropped
+                    .into_iter()
+                    .map(|index| dropped_claim(index, &recorded.entries[index]))
+                    .collect(),
+            })
         }
     }
+}
+
+/// One removed claim as it was recorded.
+fn dropped_claim(index: usize, entry: &Entry) -> Value {
+    let recorded = entry.as_json();
+    json!({
+        "file": recorded["file"],
+        "index": index as u64,
+        "lines": recorded["lines"],
+        "note": recorded["note"],
+        "promptLines": recorded["promptLines"],
+    })
+}
+
+/// Apply a claim map's edits to the transported record: replaced claims keep
+/// their place, dropped ones leave, added ones follow, and every claim nobody
+/// named is carried. Every listed claim has to be named, once.
+fn layer_claims(
+    module: &str,
+    outcome: &TransportOutcome,
+    affirmed: usize,
+    edits: Vec<ClaimEdit>,
+) -> Result<(Vec<Entry>, Vec<usize>)> {
+    let recorded = outcome.record.entries.len();
+    let mut named: BTreeMap<usize, Option<Entry>> = BTreeMap::new();
+    let mut added: Vec<Entry> = Vec::new();
+    let mut twice: BTreeSet<usize> = BTreeSet::new();
+    for edit in edits {
+        let (index, entry) = match edit {
+            ClaimEdit::Replace(index, entry) => (index, Some(entry)),
+            ClaimEdit::Drop(index) => (index, None),
+            ClaimEdit::Add(entry) => {
+                added.push(entry);
+                continue;
+            }
+        };
+        if named.insert(index, entry).is_some() {
+            twice.insert(index);
+        }
+    }
+    let out_of_range: Vec<usize> = named.keys().copied().filter(|i| *i >= recorded).collect();
+    let left_out: Vec<usize> = outcome
+        .refusals
+        .iter()
+        .map(|refusal| refusal.index)
+        .filter(|index| !named.contains_key(index))
+        .collect();
+    if !twice.is_empty() || !out_of_range.is_empty() || !left_out.is_empty() {
+        let twice: Vec<usize> = twice.into_iter().collect();
+        let mut payload = refusal_payload(module, &outcome.refusals);
+        payload["affirmedFromReferenceRecord"] = json!(affirmed);
+        payload["claimsLeftOut"] = json!(left_out);
+        payload["claimsNamedTwice"] = json!(twice);
+        payload["claimsOutOfRange"] = json!(out_of_range);
+        payload["recordedClaimCount"] = json!(recorded);
+        return Err(crate::error::error_with(
+            OutcomeCode::InvalidCandidate,
+            format!(
+                "the attribution update for module {module:?} names claims, so it must name every listed claim exactly once by an index below {recorded}: named twice {twice:?}, out of range {out_of_range:?}, listed and left out {left_out:?}"
+            ),
+            payload,
+        ));
+    }
+    let mut entries = Vec::new();
+    let mut dropped = Vec::new();
+    for (index, entry) in outcome.record.entries.iter().enumerate() {
+        match named.remove(&index) {
+            Some(Some(replacement)) => entries.push(replacement),
+            Some(None) => dropped.push(index),
+            None => entries.push(entry.clone()),
+        }
+    }
+    entries.extend(added);
+    Ok((entries, dropped))
 }
 
 /// Transport the module's recorded attribution onto the staged bytes and the
@@ -1450,7 +1613,7 @@ fn transport_for(
     module: &str,
     prompt: &SourceModule,
     candidate: &Candidate,
-) -> Result<Option<TransportOutcome>> {
+) -> Result<Option<(Attribution, TransportOutcome)>> {
     let Some(state) = crate::porcelain::committed_state(store, &target.name, module)? else {
         return Ok(None);
     };
@@ -1478,7 +1641,7 @@ fn transport_for(
         .map(|(path, bytes)| (path.clone(), String::from_utf8_lossy(bytes).into_owned()))
         .collect();
     let _ = workspace;
-    Ok(Some(transport_attribution(
+    let outcome = transport_attribution(
         &record,
         &TransportInputs {
             committed_body: &committed_body,
@@ -1486,7 +1649,8 @@ fn transport_for(
             committed_files: &committed_files,
             staged_files: &staged_files,
         },
-    )))
+    );
+    Ok(Some((record, outcome)))
 }
 
 /// Affirm refused claims from the evidence a capture verb recorded.
@@ -1608,7 +1772,7 @@ fn layer_affirmations(
 /// naming the exact line and the construct that stopped the reader, beside the
 /// full contract. A bare count of zero would describe the reader's outcome
 /// rather than the author's document.
-fn parse_map(bytes: &[u8]) -> Result<Attribution> {
+fn parse_map(bytes: &[u8]) -> Result<SuppliedMap> {
     let bad = |why: String, located: Option<&attribution::MapParseError>| {
         crate::error::error_with(
             OutcomeCode::InvalidCandidate,
@@ -1632,7 +1796,7 @@ fn parse_map(bytes: &[u8]) -> Result<Attribution> {
             None,
         )
     })?;
-    let parsed = attribution::parse_detailed(text).map_err(|err| {
+    let parsed = attribution::parse_supplied(text).map_err(|err| {
         bad(
             format!(
                 "the --attribution file stopped being readable at line {}, reading a {}: {}",
@@ -1641,7 +1805,11 @@ fn parse_map(bytes: &[u8]) -> Result<Attribution> {
             Some(&err),
         )
     })?;
-    if parsed.module.is_empty() || parsed.target.is_empty() {
+    let (module, target) = match &parsed {
+        SuppliedMap::Entries(map) => (&map.module, &map.target),
+        SuppliedMap::Claims { module, target, .. } => (module, target),
+    };
+    if module.is_empty() || target.is_empty() {
         return Err(bad(
             "the --attribution file names no module or no target".to_string(),
             None,
@@ -1920,7 +2088,9 @@ fn retryable_against_a_moved_head(outcome: OutcomeCode) -> bool {
     )
 }
 
-/// Re-derive a staged record against the current head, in place.
+/// Re-derive a staged record against the current head, in place, only while the
+/// module's own committed state is the one the staged receipt names: a newer
+/// recording of the module is never replaced by an older candidate.
 ///
 /// The record's ingested candidate bytes are the immutable truth of what was
 /// staged, whichever of the three sources produced them, so re-running the add
@@ -1930,7 +2100,25 @@ fn retryable_against_a_moved_head(outcome: OutcomeCode) -> bool {
 /// The record directory is keyed by the candidate tree hash, which the bytes did
 /// not change, so the record rewrites itself at the same path.
 fn rederive_against_head(workspace: &Path, record: &StagedRecord) -> Result<()> {
-    let (_, candidate_dir, attribution_path, mode) = resolve(&record.path)?;
+    let (receipt_path, candidate_dir, attribution_path, mode) = resolve(&record.path)?;
+    let read = || std::fs::read(&receipt_path).map_err(|e| disk::io(&receipt_path, &e));
+    let staged = read()?;
+    let named = parse_receipt(&staged)?.base_state_key;
+    let moved = || {
+        error(
+            OutcomeCode::BaseOutputChanged,
+            format!(
+                "module {:?} was recorded again after this record was staged",
+                record.module
+            ),
+        )
+    };
+    let store = disk::open(workspace);
+    let states = head_states(&store, store.head()?.as_deref())?;
+    let target = builtin_target(&record.target)?;
+    if state_of(&store, &states, &target, &record.module)?.1 != named {
+        return Err(moved());
+    }
     add(
         workspace,
         &record.target,
@@ -1941,6 +2129,10 @@ fn rederive_against_head(workspace: &Path, record: &StagedRecord) -> Result<()> 
         mode == AttributionMode::Escape,
         false,
     )?;
+    if parse_receipt(&read()?)?.base_state_key != named {
+        write_file(&receipt_path, &staged)?;
+        return Err(moved());
+    }
     Ok(())
 }
 

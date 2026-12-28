@@ -28,7 +28,7 @@ const WORKSPACE_ONLY: &[FlagSpec] = &[WORKSPACE_FLAG];
 const ADD_FLAGS: &[FlagSpec] = &[
     value(
         "--attribution",
-        "path to a map affirming the claims the transport listed; entries may spell an endpoint `whole`. An anchored module takes a JSON array of claims {sentence, path, lines} instead",
+        "path to a map affirming the claims the transport listed; entries may spell an endpoint `whole`, and entries naming `claim: <index>` replace, `drop: true` or add claim by claim. An anchored module takes a JSON array of claims {sentence, path, lines} instead",
     ),
     switch(
         "--check",

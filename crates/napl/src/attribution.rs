@@ -315,6 +315,15 @@ pub fn resolve_whole(
     }
 }
 
+const WHOLE_MAP_NOTE: &str =
+    "the whole prompt body governs the whole file: the first map for this module, honestly coarse";
+
+/// Whether a reference is one of the map [`whole_map`] writes: both ends whole
+/// under its note, which nobody claimed.
+pub fn is_automatic(entry: &Entry) -> bool {
+    entry.whole_prompt && entry.whole_file && entry.note == WHOLE_MAP_NOTE
+}
+
 /// The trivial whole map a module's first add stages when no map is supplied and
 /// none is recorded to transport.
 ///
@@ -331,7 +340,7 @@ pub fn whole_map(module: &str, target: &str, files: &BTreeMap<String, Vec<u8>>) 
             file: Some(file.clone()),
             line_start: 1,
             line_end: 1,
-            note: "the whole prompt body governs the whole file: the first map for this module, honestly coarse".to_string(),
+            note: WHOLE_MAP_NOTE.to_string(),
             direction: Direction::PromptToCode,
             provenance: Provenance::default(),
             whole_prompt: true,
@@ -450,6 +459,8 @@ pub fn map_contract() -> Value {
             Direction::CodeToPrompt.as_str(),
             Direction::PromptToCode.as_str(),
         ],
+        "claims": "as soon as one entry has `claim`, every entry of the file edits the recorded claims: `claim: <index>`, the index listedClaims gives, replaces that claim; `claim: <index>` with `drop: true` and no other member removes it; an entry without `claim` is added. Every listed claim is named exactly once, a recorded claim that is not listed may be named too, and every other recorded claim is carried. A file in which no entry has `claim` holds one entry per listed claim, in the order listed, or the complete map",
+        "claimsExample": "module: \"example\"\ntarget: \"rust\"\nstale: false\nentries:\n  - claim: 0\n  - claim: 2\n    drop: true\n  - claim: 3\n    promptLines:\n      - 4\n      - 9\n    file: \"crates/example/src/greet.rs\"\n    lines:\n      - 12\n      - 18\n    note: \"replaces the claim at index 3\"\n  - promptLines: whole\n    file: \"crates/example/src/new.rs\"\n    lines: whole\n    note: \"has no claim member, so it is added\"\n",
         "example": "module: \"example\"\ntarget: \"rust\"\nstale: false\nentries:\n  - promptLines:\n      - 4\n      - 9\n    file: \"crates/example/src/greet.rs\"\n    lines:\n      - 12\n      - 18\n    note: \"the greeting the second paragraph asks for\"\n  - promptLines: whole\n    file: \"crates/example/src/all.rs\"\n    lines: whole\n    note: \"claimed whole, so no line count is ever transcribed\"\n  - promptLines:\n      - 1\n      - 3\n    law: true\n    note: \"a law: contract prose governing the module rather than any one path\"\n",
         "fields": [
             {
@@ -471,6 +482,16 @@ pub fn map_contract() -> Value {
                 "meaning": "the sequence of claims; each item is one reference entry",
                 "name": "entries",
                 "required": true,
+            },
+            {
+                "meaning": "entry: the index of the recorded claim this entry replaces, as listedClaims gives it; never recorded",
+                "name": "entries[].claim",
+                "required": false,
+            },
+            {
+                "meaning": "entry: true beside claim, and nothing else, to remove that claim; never recorded",
+                "name": "entries[].drop",
+                "required": false,
             },
             {
                 "meaning": "entry: the prompt endpoint, either a two-item sequence of 1-based inclusive body line numbers or the token \"whole\" for the entire body",
@@ -569,11 +590,121 @@ pub fn parse(text: &str) -> Option<Attribution> {
 /// indented block. Two spellings of the same document can never disagree,
 /// because they reduce to the same values here.
 pub fn parse_detailed(text: &str) -> std::result::Result<Attribution, MapParseError> {
+    every_entry(read_map(text)?)
+}
+
+fn every_entry(read: ReadMap) -> std::result::Result<Attribution, MapParseError> {
+    let mut entries = Vec::new();
+    for item in read.items {
+        entries.push(item.entry.ok_or_else(|| unreadable_entry(item.line))?);
+    }
+    Ok(Attribution {
+        module: read.module,
+        target: read.target,
+        stale: read.stale,
+        entries,
+    })
+}
+
+/// What one entry of a supplied map does to the recorded claims.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClaimEdit {
+    Replace(usize, Entry),
+    Drop(usize),
+    Add(Entry),
+}
+
+/// A map handed to `--attribution`, read one of its two ways.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SuppliedMap {
+    /// No entry names a claim: the entries are the map.
+    Entries(Attribution),
+    /// At least one entry names a claim, so every entry is an edit of the
+    /// recorded claims.
+    Claims {
+        module: String,
+        target: String,
+        edits: Vec<ClaimEdit>,
+    },
+}
+
+/// Parse a supplied `--attribution` map. `claim` and `drop` are read here and
+/// nowhere else, so neither is ever part of a record.
+pub fn parse_supplied(text: &str) -> std::result::Result<SuppliedMap, MapParseError> {
+    let read = read_map(text)?;
+    if !read.items.iter().any(|item| item.claim.is_some()) {
+        return every_entry(read).map(SuppliedMap::Entries);
+    }
+    let mut edits = Vec::new();
+    for item in read.items {
+        edits.push(claim_edit(item)?);
+    }
+    Ok(SuppliedMap::Claims {
+        module: read.module,
+        target: read.target,
+        edits,
+    })
+}
+
+fn claim_edit(item: MapItem) -> std::result::Result<ClaimEdit, MapParseError> {
+    let refuse = |detail: &str| MapParseError::at(item.line, "claim entry", detail.to_string());
+    let index = match &item.claim {
+        Some(values) => Some(
+            values
+                .first()
+                .filter(|_| values.len() == 1)
+                .and_then(|value| value.parse::<usize>().ok())
+                .ok_or_else(|| refuse("`claim:` takes one index, as listedClaims gives it"))?,
+        ),
+        None => None,
+    };
+    let Some(drop) = item.drop else {
+        let entry = item.entry.ok_or_else(|| unreadable_entry(item.line))?;
+        return Ok(match index {
+            Some(index) => ClaimEdit::Replace(index, entry),
+            None => ClaimEdit::Add(entry),
+        });
+    };
+    match index {
+        Some(index) if drop == ["true"] && !item.other_members => Ok(ClaimEdit::Drop(index)),
+        _ => Err(refuse(
+            "`drop: true` removes the claim that `claim:` names, and takes no other member",
+        )),
+    }
+}
+
+/// One entry of a map as read, before anyone decides what `claim` and `drop`
+/// mean in it.
+struct MapItem {
+    line: u32,
+    claim: Option<Vec<String>>,
+    drop: Option<Vec<String>>,
+    other_members: bool,
+    entry: Option<Entry>,
+}
+
+struct ReadMap {
+    module: String,
+    target: String,
+    stale: bool,
+    items: Vec<MapItem>,
+}
+
+fn unreadable_entry(line: u32) -> MapParseError {
+    MapParseError::at(
+        line,
+        "entry",
+        "the entry names neither a readable file with lines nor a law with a prompt range"
+            .to_string(),
+    )
+}
+
+fn read_map(text: &str) -> std::result::Result<ReadMap, MapParseError> {
     let unified = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut module: Option<String> = None;
     let mut target: Option<String> = None;
     let mut stale = false;
-    let mut entries: Vec<Entry> = Vec::new();
+    let mut entries: Vec<MapItem> = Vec::new();
     let mut in_entries = false;
     let mut entries_line = 0u32;
     let mut entry_indent: Option<usize> = None;
@@ -675,35 +806,43 @@ pub fn parse_detailed(text: &str) -> std::result::Result<Attribution, MapParseEr
             "the `entries:` sequence yielded no readable entry".to_string(),
         ));
     }
-    Ok(Attribution {
+    Ok(ReadMap {
         module,
         target: target.unwrap_or_default(),
         stale,
-        entries,
+        items: entries,
     })
 }
 
-/// Turn the fields read so far into an entry, or say which entry refused.
+/// Turn the fields read so far into an item, or say which entry refused.
 fn flush_entry(
     current: &mut Vec<(String, Vec<String>)>,
     line: u32,
-    entries: &mut Vec<Entry>,
+    items: &mut Vec<MapItem>,
 ) -> std::result::Result<(), MapParseError> {
     if current.is_empty() {
-        current.clear();
         return Ok(());
     }
-    match build_entry(current) {
-        Some(entry) => entries.push(entry),
-        None => {
-            return Err(MapParseError::at(
-                line,
-                "entry",
-                "the entry names neither a readable file with lines nor a law with a prompt range"
-                    .to_string(),
-            ))
-        }
+    let member = |name: &str| {
+        current
+            .iter()
+            .rev()
+            .find(|(key, _)| key == name)
+            .map(|(_, values)| values.clone())
+    };
+    let item = MapItem {
+        line,
+        claim: member("claim"),
+        drop: member("drop"),
+        other_members: current
+            .iter()
+            .any(|(key, _)| key != "claim" && key != "drop"),
+        entry: build_entry(current),
+    };
+    if item.entry.is_none() && (item.claim.is_none() || item.drop.is_none()) {
+        return Err(unreadable_entry(line));
     }
+    items.push(item);
     current.clear();
     Ok(())
 }

@@ -59,6 +59,16 @@ a landing does not quiet them. A claim that lost its sentence or its lines is li
 `lostClaims` in the report, so nothing disappears silently. Undoing your edit also clears the
 findings, with nothing to land, because findings are computed when you ask.
 
+A generated module differs: its `uncovered-change` comes from the whole history, so landing the
+module again does not clear it. It goes when a landing changes the sentence that claims the file,
+puts the old bytes back, gives the file up, or records a new claim on the file without changing it.
+The map `napl add` writes on its own, the whole prompt over the whole file, is not such a claim.
+One you or your agent write is. Blank lines added or removed around a paragraph do not count as a
+change of its sentence.
+
+Moving a file is not a change. When one landing removes a file and adds one with the same bytes,
+as `napl mv` does, neither is reported, and a finding the old path had goes on at the new one.
+
 Two commands help you write the claims:
 
 ```bash

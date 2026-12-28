@@ -1,0 +1,150 @@
+napl-store pack v1 7
+napl-store receipt v1 2475
+{"baseStateKey":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","baseStoreSnapshot":"9d5713b60cf1b938dd7f0761ea5e4a33511e98bdc0b1b003233364602dac942e","baseWorkspaceHash":"d6f9253ff9d5522333d43806525c32acf540b285ed82986ab8bcaffcbe40cd85","candidateTreeHash":"39994a05a3b1f589b82d418e96008c064edb7f03048e715eb4ca0f9226914f72","contractVersion":5,"inputKey":"41996a9534771cf91c6760e148d8687f7da68797db1d567e8a9fd8dc91d2e211","module":"napl_store","outputManifest":[{"hash":"d9fe6d7d747bd80c3397dfd35c08576b2292a07c3b67df4db1cefcbbf4789131","path":"crates/napl-store/src/hash.rs"},{"hash":"4b2fe9210499da6b7cd566c3d2e587c1bebad47ef3f0d83aebe6c0358ef056cf","path":"crates/napl-store/src/store_blocks/mod.rs"},{"hash":"62258119745f0a50e2e85bf0c785de15c4debb337165d751bb1069f164f72f60","path":"crates/napl-store/src/store_blocks/tests.rs"},{"hash":"8260e1c905d4a8aeebad31997c947c730bc2e0ee5aca223106e8c9f624251ddd","path":"crates/napl-store/src/store_diff/mod.rs"},{"hash":"d4051a49eb5d78bb051b0d4f667186e5511bf0dd1da070c9de577e083d6572c5","path":"crates/napl-store/src/store_diff/tests.rs"},{"hash":"9a29a9a24bb0d30276e5db90e6887dab404134e0212719e2aae5ab020ba715db","path":"crates/napl-store/src/store_hash.rs"},{"hash":"e89c78c69b8033582c27a826e0ec25a161ba0d6cbc514d1f9feff2b2dc98c4f3","path":"crates/napl-store/src/store_io/mod.rs"},{"hash":"e0180d6045c253975ba005c824ec58d51ed469a1c0b4aee1052c2125da9cf491","path":"crates/napl-store/src/store_io/packs.rs"},{"hash":"79b7f597a03abae6c2d698e48bcff9949d6c19c4154c07d5ed076698c3e0affe","path":"crates/napl-store/src/store_io/tests.rs"},{"hash":"376e996d25a96d66e256e8fa6f34d236f0de2202fb99d0bcb3850bff5956a2eb","path":"crates/napl-store/src/store_objects/mod.rs"},{"hash":"0cfaca970d93a85ab4b2cdbd44c1000fc304a67e83cdf6693562e79b1ccbf6c5","path":"crates/napl-store/src/store_objects/tests.rs"},{"hash":"16022ce4ca0f16dbdca6546700a2348fe4f7e66448351a8a0e29dbe532eec294","path":"crates/napl-store/src/store_reduce/mod.rs"},{"hash":"302f88d8a2cb814f96c9eb6e8e9deb7ed6cbd62c458c1dd92fc096612d7f48af","path":"crates/napl-store/src/store_reduce/tests.rs"},{"hash":"e0666c9e544cbe45d3e5509292dedcfb88a651b85b381a9c5a2d5610c98cc8cb","path":"crates/napl-store/src/store_tree.rs"},{"hash":"bccb44c01b40d5acf0793369aa4a26079ad5999a6c6f2fd8776c99c10e58480b","path":"crates/napl-store/src/store_txn_core.rs"}],"receiptVersion":1,"sliceHash":"a0f02c69f4fe3a5415f4772286bbacf119befeed30ff88688f618dc66ea08882","target":"rust"}
+napl-store receipt v1 2604
+{"baseStateKey":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","baseStoreSnapshot":"9d5713b60cf1b938dd7f0761ea5e4a33511e98bdc0b1b003233364602dac942e","baseWorkspaceHash":"d6f9253ff9d5522333d43806525c32acf540b285ed82986ab8bcaffcbe40cd85","candidateTreeHash":"39994a05a3b1f589b82d418e96008c064edb7f03048e715eb4ca0f9226914f72","contractVersion":5,"inputKey":"41996a9534771cf91c6760e148d8687f7da68797db1d567e8a9fd8dc91d2e211","module":"napl_store","outputManifest":[{"hash":"d9fe6d7d747bd80c3397dfd35c08576b2292a07c3b67df4db1cefcbbf4789131","path":"crates/napl-store/src/hash.rs"},{"hash":"4b2fe9210499da6b7cd566c3d2e587c1bebad47ef3f0d83aebe6c0358ef056cf","path":"crates/napl-store/src/store_blocks/mod.rs"},{"hash":"62258119745f0a50e2e85bf0c785de15c4debb337165d751bb1069f164f72f60","path":"crates/napl-store/src/store_blocks/tests.rs"},{"hash":"8260e1c905d4a8aeebad31997c947c730bc2e0ee5aca223106e8c9f624251ddd","path":"crates/napl-store/src/store_diff/mod.rs"},{"hash":"d4051a49eb5d78bb051b0d4f667186e5511bf0dd1da070c9de577e083d6572c5","path":"crates/napl-store/src/store_diff/tests.rs"},{"hash":"9a29a9a24bb0d30276e5db90e6887dab404134e0212719e2aae5ab020ba715db","path":"crates/napl-store/src/store_hash.rs"},{"hash":"e89c78c69b8033582c27a826e0ec25a161ba0d6cbc514d1f9feff2b2dc98c4f3","path":"crates/napl-store/src/store_io/mod.rs"},{"hash":"e0180d6045c253975ba005c824ec58d51ed469a1c0b4aee1052c2125da9cf491","path":"crates/napl-store/src/store_io/packs.rs"},{"hash":"79b7f597a03abae6c2d698e48bcff9949d6c19c4154c07d5ed076698c3e0affe","path":"crates/napl-store/src/store_io/tests.rs"},{"hash":"376e996d25a96d66e256e8fa6f34d236f0de2202fb99d0bcb3850bff5956a2eb","path":"crates/napl-store/src/store_objects/mod.rs"},{"hash":"0cfaca970d93a85ab4b2cdbd44c1000fc304a67e83cdf6693562e79b1ccbf6c5","path":"crates/napl-store/src/store_objects/tests.rs"},{"hash":"16022ce4ca0f16dbdca6546700a2348fe4f7e66448351a8a0e29dbe532eec294","path":"crates/napl-store/src/store_reduce/mod.rs"},{"hash":"302f88d8a2cb814f96c9eb6e8e9deb7ed6cbd62c458c1dd92fc096612d7f48af","path":"crates/napl-store/src/store_reduce/tests.rs"},{"hash":"e0666c9e544cbe45d3e5509292dedcfb88a651b85b381a9c5a2d5610c98cc8cb","path":"crates/napl-store/src/store_tree.rs"},{"hash":"bccb44c01b40d5acf0793369aa4a26079ad5999a6c6f2fd8776c99c10e58480b","path":"crates/napl-store/src/store_txn_core.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"a0f02c69f4fe3a5415f4772286bbacf119befeed30ff88688f618dc66ea08882","target":"rust"}
+napl-store transition v1 1470
+{"baseStateKey":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","contractVersion":5,"derivedProjections":["crates/napl-store/src/lib.rs"],"inputKey":"41996a9534771cf91c6760e148d8687f7da68797db1d567e8a9fd8dc91d2e211","installPaths":["crates/napl-store/src/hash.rs","crates/napl-store/src/store_blocks/mod.rs","crates/napl-store/src/store_blocks/tests.rs","crates/napl-store/src/store_diff/mod.rs","crates/napl-store/src/store_diff/tests.rs","crates/napl-store/src/store_hash.rs","crates/napl-store/src/store_io/mod.rs","crates/napl-store/src/store_io/packs.rs","crates/napl-store/src/store_io/tests.rs","crates/napl-store/src/store_objects/mod.rs","crates/napl-store/src/store_objects/tests.rs","crates/napl-store/src/store_reduce/mod.rs","crates/napl-store/src/store_reduce/tests.rs","crates/napl-store/src/store_tree.rs","crates/napl-store/src/store_txn_core.rs"],"module":"napl_store","newState":"70f5fa3e368032e16197abc167efb99433591c68e250247821afb0e255e0f66d","readSet":["base-state:9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","input-key:41996a9534771cf91c6760e148d8687f7da68797db1d567e8a9fd8dc91d2e211","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"548cc6ef59e2d81811fe4e5d5377470aa3d81a5fa34c59b7294087ee9b89b5a9","surface":"39b1f340ab57fe496009182dea1217afc22ca150d2efe17f17e2a5ac9400f64e","target":"rust","writeSet":["owned:crates/napl-store","module-state:rust/napl_store"]}
+napl-store module-state v1 689
+{"attribution":{"promptHash":"3ddff97c4b935c8efb0b9de6b653fca3b5092fee7857d0bcc9c3c21aac9c2dd2","record":"a990edec5a6b224fd1c12996f2902a0ecb6547c4eaa96d72771abfe1672b032d","stale":false},"contractVersion":5,"inputKey":"41996a9534771cf91c6760e148d8687f7da68797db1d567e8a9fd8dc91d2e211","module":"napl_store","outputTree":"39994a05a3b1f589b82d418e96008c064edb7f03048e715eb4ca0f9226914f72","prompt":"6be883ca449579b856162b7242ff376842908537d40096d41a5b0c384191a9e8","promptPath":"crates/napl-store/napl-store.napl","sliceHash":"a0f02c69f4fe3a5415f4772286bbacf119befeed30ff88688f618dc66ea08882","surfaceHash":"39b1f340ab57fe496009182dea1217afc22ca150d2efe17f17e2a5ac9400f64e","target":"rust"}
+napl-store blob v1 4088
+module: "napl_store"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 10
+      - 428
+    file: "crates/napl-store/src/store_hash.rs"
+    lines:
+      - 1
+      - 796
+    note: "store_hash section, the typed versioned length-prefixed envelope, object naming, canonical JSON, and the read verifier with its inline tests"
+  - promptLines:
+      - 429
+      - 1568
+    file: "crates/napl-store/src/store_objects/mod.rs"
+    lines: whole
+    note: "store_objects section, strict serde types for module-state, event, and snapshot, the enums, provenance, price table, and validation"
+  - promptLines:
+      - 1569
+      - 2315
+    file: "crates/napl-store/src/store_objects/tests.rs"
+    lines: whole
+    note: "store_objects fixtures the tests pin and test and code discipline, the pinned envelopes and provenance case discipline"
+  - promptLines:
+      - 2316
+      - 3005
+    file: "crates/napl-store/src/store_blocks/mod.rs"
+    lines:
+      - 1
+      - 558
+    note: "store_blocks section, the block-index object, two-level segmentation into regions atoms and sub-spans, the sentence splitter, and reconstruction"
+  - promptLines:
+      - 2357
+      - 2359
+    file: "crates/napl-store/src/hash.rs"
+    lines:
+      - 5
+      - 10
+    note: "the hash module exposes content_hash, the bare lowercase hexadecimal SHA-256 content digest over the UTF-8 bytes"
+  - promptLines:
+      - 3006
+      - 3405
+    file: "crates/napl-store/src/store_blocks/tests.rs"
+    lines:
+      - 1
+      - 1173
+    note: "store_blocks fixtures the tests pin and test and code discipline"
+  - promptLines:
+      - 3406
+      - 4475
+    file: "crates/napl-store/src/store_tree.rs"
+    lines:
+      - 1
+      - 1471
+    note: "store_tree section, git-style Merkle directory trees, entry kinds and mode constants, tree building and diffing, with its inline tests"
+  - promptLines:
+      - 4476
+      - 5412
+    file: "crates/napl-store/src/store_reduce/mod.rs"
+    lines:
+      - 1
+      - 833
+    note: "store_reduce section, the typed query layer over the content-addressed store and the object provider"
+  - promptLines:
+      - 5413
+      - 5723
+    file: "crates/napl-store/src/store_reduce/tests.rs"
+    lines:
+      - 1
+      - 1111
+    note: "store_reduce fixtures the tests pin and test and code discipline"
+  - promptLines:
+      - 5724
+      - 6631
+    file: "crates/napl-store/src/store_txn_core.rs"
+    lines:
+      - 1
+      - 1130
+    note: "store_txn_core section, markers locks recovery and install planning as a pure decision core, with its inline tests"
+  - promptLines:
+      - 6632
+      - 7596
+    file: "crates/napl-store/src/store_io/mod.rs"
+    lines:
+      - 1
+      - 1513
+    note: "store_io section, the on-disk object store, publication, HEAD, markers, and recovery"
+  - promptLines:
+      - 7597
+      - 8057
+    file: "crates/napl-store/src/store_io/tests.rs"
+    lines:
+      - 1
+      - 1145
+    note: "store_io fixtures the tests pin and test and code discipline"
+  - promptLines:
+      - 8058
+      - 8616
+    file: "crates/napl-store/src/store_diff/mod.rs"
+    lines:
+      - 1
+      - 724
+    note: "store_diff section, hierarchical prompt alignment, attribution ownership resolution, and the LLM bundle assembly and rendering"
+  - promptLines:
+      - 8617
+      - 8982
+    file: "crates/napl-store/src/store_diff/tests.rs"
+    lines:
+      - 1
+      - 968
+    note: "store_diff fixtures the tests pin and test and code discipline"
+  - promptLines:
+      - 6845
+      - 6856
+    file: "crates/napl-store/src/store_io/packs.rs"
+    lines:
+      - 19
+      - 261
+    note: "loose objects are packed and named packs are rewritten into one"
+  - promptLines:
+      - 7142
+      - 7146
+    file: "crates/napl-store/src/store_io/tests.rs"
+    lines:
+      - 684
+      - 696
+    note: "the test of a dead janitor lock reaped so a stale lock can be stolen"
+  - promptLines:
+      - 1492
+      - 1496
+    file: "crates/napl-store/src/store_objects/tests.rs"
+    lines:
+      - 1253
+      - 1265
+    note: "the tests that a snapshot with no parent and one with two validate"
+napl-store snapshot v1 3865
+{"contractVersion":5,"event":"d2982425f016090a4d8310b8f6f50b181f90b26b4355ccdfa871e7934d32aed9","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["9bb00f411c7d1d7d3c159eee5348fa7e068c402170729258762354368e941b8c"],"states":[{"module":"agent","state":"ad1ab8ca8c2a97a62c2cc5e9ddd04d043de015ba7b94d586a24ae3893f786f69","target":"rust"},{"module":"ci","state":"ad74c0bc486e5a4d708fbd185b23e6180c9596da786efb43d419781994b7cc63","target":"rust"},{"module":"commands","state":"ee605f482ab2cfb3dd603d06d53f27bdd06bfb98ea6c408500f60f83169388f2","target":"rust"},{"module":"digest","state":"6e0cd66ec3f5f3af0060f718cea71a8a71c9fb038b89fbb7a283ca386bf88888","target":"rust"},{"module":"doctor","state":"e017362108dc52660e8cb890f6420b797c62f93c4a48cdaceae18f732e4449ee","target":"rust"},{"module":"drift","state":"232966bf4a4f912f0f02ce9e962a3093e4d29850f9a7c6f62d1b5d357ba67036","target":"rust"},{"module":"hook","state":"40f5de5ffb7f20d070ca8bf207c6bad3c4554e92981d90a1968a25e31ca0d7f5","target":"rust"},{"module":"installers","state":"1e503b739b3fb828a80070fa2f41a88ba19b09413d4a3953f0c94684bb1016b6","target":"rust"},{"module":"interop","state":"adfc29315f50a8ace8af0a86e04871eb49d723401ed6d3372502ca8f7e9d6199","target":"rust"},{"module":"kinds","state":"adafc582bb1e4ed923e09db308bdad7a212bd0e237abed943c7720e75f83b678","target":"rust"},{"module":"mcp","state":"8cc00a88afd94a9d6452f7803385d988c65c58fd154977673b7827ba6c638ac7","target":"rust"},{"module":"merge","state":"0452a56748615d77755046d627bb8bb8ed18a327156bfdb5f6d8dfa7cdb197f0","target":"rust"},{"module":"migrate","state":"2c1abe3dcd52cd0b9164a172248f37ade57864437bb3e0b4795085672bf9e7ec","target":"rust"},{"module":"napl","state":"42aca63f16fc01722772d188e1062cdf54c2909e8e129444d5be4ad301739e79","target":"rust"},{"module":"napl_redact","state":"65286dae97e43751c0883796fc7b24396c6900eab7c25e81c39ea1b669b93bd3","target":"rust"},{"module":"napl_store","state":"70f5fa3e368032e16197abc167efb99433591c68e250247821afb0e255e0f66d","target":"rust"},{"module":"napl_sync","state":"1dce7a48c941aa6696813580103163887b93072099540b45e416282e6358a5fd","target":"rust"},{"module":"napl_sync_api","state":"68ebcdb0e37a535ef4c131639ab4a627cbdfff138021ad045d0843fed78e97aa","target":"rust"},{"module":"proposals","state":"08c42659aa8499194697d826dd0dcfda4ed2aa8dec871047030b45a04a58d6f4","target":"rust"},{"module":"query","state":"9f762468774aa5dbc9d8aa28e731b3fa663c9e65b767b1906d61a975f73b372b","target":"rust"},{"module":"reanchor","state":"9e82e9df877f963d8bfd64f77d62b64dab5e8573f443d46196504f43f0b7c0c9","target":"rust"},{"module":"reconcile","state":"110f98f70c150138790392df03b251b4c2170a19b8e03c918fe29c2e12b3b4b2","target":"rust"},{"module":"review","state":"520357820cfada0c27d64327f0acd3a460c6288a12f8822e46f4513764078353","target":"rust"},{"module":"scrub","state":"3d5ce73add36d6f5420a9f66da90bd82dcf22980c8db86c24ad73a9c31d565be","target":"rust"},{"module":"serve","state":"a529e3b7d55d6c5fc2a7522734f7d560306a69f91de761b9b35057af412aac8e","target":"rust"},{"module":"stats","state":"c45d923f91c84e595a2b90f70e618b788b42d9aa675f2e1853148fbaa88c7693","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"e776cd1cfe6019f791e1ed86c46d4e188eea2a2bcb59d7ce637ab7d6976fb71c","target":"rust"},{"module":"verdicts","state":"e1f51423f1daa47e7f5f123019f0a0c9a394889d15bd794083f9b6c757255e0b","target":"rust"}]}
+napl-store event v1 158
+{"content":"5da48a16d2d4ba21cf7cd11a1c57f624d0721dc881108701ea0d58cecb598958","parents":["dcf58b2421f0cb2d66447cbc91cd2063f0db383313af0563c9e314d4f6fbea92"]}

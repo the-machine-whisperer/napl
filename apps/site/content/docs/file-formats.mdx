@@ -106,4 +106,39 @@ because reading them is those files' purpose.
 Build artifacts (`node_modules`, `dist`, lockfiles, Rust `target/`) are not records and
 never enter the store.
 
+## Attribution maps
+
+`napl add` carries the recorded claims through your edit on its own. Blank lines added or
+removed inside a claimed range move no claim. When an edit rewrites what a claim covers,
+`napl add` lists that claim with its `index`, and you answer with a map in
+`--attribution <path>`. `napl add --help` prints every field.
+
+Name claims to say everything in one map:
+
+```yaml
+module: greeting
+target: rust
+stale: false
+entries:
+  - claim: 0        # replaces claim 0
+    promptLines: [3, 5]
+    file: "src/greeting.rs"
+    lines: [1, 9]
+    note: "the greeting"
+  - claim: 2        # removes claim 2
+    drop: true
+  - promptLines: [7, 7]   # no claim member, so it is added
+    file: "src/greeting.rs"
+    lines: [11, 14]
+    note: "the farewell"
+```
+
+As soon as one entry has `claim`, every listed claim must be named exactly once, and a
+recorded claim that was not listed may be named too. The other claims are carried. The
+answer lists removed claims under `droppedClaims`. A map with no `claim` holds one entry
+per listed claim, in order, or the complete map.
+
+`promptLines` counts the lines of the prompt body, without frontmatter or `::: docs`
+fences. `napl check <prompt-path> --lines` prints them beside their line in the file.
+
 Next: [Running it for real](/docs/running) for what reads and writes these files.

@@ -22,21 +22,21 @@ use serde_json::{json, Value};
 use crate::candidate::Candidate;
 use crate::canon::{hash_json, is_object_name};
 use crate::compile::{base_output_files, head_states, read_surface_items, slice_at, state_of};
-use crate::error::{error, OutcomeCode, Result};
+use crate::error::{error, error_with, OutcomeCode, Result};
 use crate::evidence::{evidence_report, validate_all};
 use crate::objects::{
     event_hash, event_json, lineage_over, module_state_hash, module_state_json,
     ownership_write_key, read_module_state, snapshot_hash, snapshot_json, state_write_key,
     transition_hash, transition_json, AttributionState, Footprint, ModuleState, Transition,
 };
-use crate::paths::is_under;
+use crate::paths::{is_under, join_root, normalize_path_key};
 use crate::receipt::{receipt_json, receipt_semantic_hash, Receipt, RECEIPT_VERSION};
 use crate::slice::CompileSlice;
 use crate::source::SourceModule;
 use crate::store_view::{flatten_tree, load_tree_objects, ObjectSource};
 use crate::surface::{extract_surface, surface_hash, surface_json, SurfaceItem};
 use crate::target::{
-    derive_lib_projection, is_manifest_path, is_owned_path, project_lib, projection_owned_paths,
+    crate_root_of, is_manifest_path, is_owned_path, project_lib, projection_owned_paths,
     target_def_hash, TargetDef,
 };
 use crate::workspace::vanished;
@@ -92,9 +92,11 @@ pub struct Accepted {
     pub snapshot: String,
     pub event: String,
     pub steps: Vec<InstallStep>,
-    /// The derived projection: recomputed from the merged head, never reused.
-    pub projection_path: String,
-    pub projection_bytes: Vec<u8>,
+    /// The derived projections written or taken away: recomputed from the merged
+    /// head, never reused.
+    pub projections: Vec<String>,
+    /// The crate this change moved the module out of and left empty.
+    pub vacated: Option<String>,
     pub objects: Vec<PendingObject>,
     pub rebased: bool,
 }
@@ -132,6 +134,164 @@ pub fn check_candidate_shape(target: &TargetDef, root: &str, candidate: &Candida
         }
     }
     Ok(())
+}
+
+/// The recorded states other than `own` that hold each committed path.
+pub(crate) fn held_by_others(
+    source: &dyn ObjectSource,
+    states: &BTreeMap<(String, String), String>,
+    own: &(String, String),
+) -> Result<BTreeMap<String, Vec<(String, String)>>> {
+    let mut out: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    for (key, state_key) in states {
+        if key == own {
+            continue;
+        }
+        let state = read_module_state(source, state_key)?;
+        for (path, _hash) in base_output_files(source, &state)? {
+            out.entry(path).or_default().push(key.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// A candidate path that other recorded modules hold and this module does not,
+/// with each of them as its target and name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Taken {
+    pub(crate) path: String,
+    pub(crate) owners: Vec<(String, String)>,
+}
+
+/// The paths of a candidate that would give a file a second owner. A path this
+/// module's committed state holds already is not one, however many hold it, and
+/// two spellings that differ only in case name one file, as at ingest.
+pub(crate) fn taken_paths<'a>(
+    source: &dyn ObjectSource,
+    states: &BTreeMap<(String, String), String>,
+    own: &(String, String),
+    paths: impl Iterator<Item = &'a String>,
+) -> Result<Vec<Taken>> {
+    let mine: BTreeSet<String> = match states.get(own) {
+        Some(state_key) => base_output_files(source, &read_module_state(source, state_key)?)?
+            .into_iter()
+            .map(|(path, _)| normalize_path_key(&path))
+            .collect(),
+        None => BTreeSet::new(),
+    };
+    let mut held: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    for (path, owners) in held_by_others(source, states, own)? {
+        held.entry(normalize_path_key(&path))
+            .or_default()
+            .extend(owners);
+    }
+    Ok(paths
+        .filter_map(|path| {
+            let key = normalize_path_key(path);
+            let owners = held.get(&key).filter(|_| !mine.contains(&key))?;
+            Some(Taken {
+                path: path.clone(),
+                owners: owners.clone(),
+            })
+        })
+        .collect())
+}
+
+/// A module as a refusal names it to someone working on `target`.
+pub(crate) fn owner_label(owner: &(String, String), target: &str) -> String {
+    if owner.0 == target {
+        format!("module {:?}", owner.1)
+    } else {
+        format!("module {:?} of target {}", owner.1, owner.0)
+    }
+}
+
+/// The `--target` a command needs for a module of `target`, the default unsaid.
+pub(crate) fn target_flag(target: &str) -> String {
+    if target == "rust" {
+        String::new()
+    } else {
+        format!(" --target {target}")
+    }
+}
+
+/// The facts of a one-owner refusal.
+pub(crate) fn taken_json(own: &(String, String), taken: &[Taken]) -> Value {
+    json!({
+        "heldPaths": taken
+            .iter()
+            .map(|one| json!({
+                "heldBy": one
+                    .owners
+                    .iter()
+                    .map(|(target, module)| json!({ "module": module, "target": target }))
+                    .collect::<Vec<Value>>(),
+                "path": one.path,
+            }))
+            .collect::<Vec<Value>>(),
+        "module": own.1,
+        "target": own.0,
+    })
+}
+
+/// Refuse a candidate that would give a file a second owner, saying how to hand
+/// it from one module to the other with the file kept.
+pub(crate) fn check_one_owner<'a>(
+    source: &dyn ObjectSource,
+    states: &BTreeMap<(String, String), String>,
+    target: &str,
+    module: &str,
+    paths: impl Iterator<Item = &'a String>,
+) -> Result<()> {
+    let own = (target.to_string(), module.to_string());
+    let taken = taken_paths(source, states, &own, paths)?;
+    if taken.is_empty() {
+        return Ok(());
+    }
+    let mut listed: Vec<String> = Vec::new();
+    let mut moved: BTreeMap<&(String, String), Vec<&str>> = BTreeMap::new();
+    for one in &taken {
+        let owners: Vec<String> = one
+            .owners
+            .iter()
+            .map(|owner| owner_label(owner, target))
+            .collect();
+        listed.push(format!(
+            "{:?} is held by {}",
+            one.path,
+            owners.join(" and ")
+        ));
+        for owner in &one.owners {
+            moved.entry(owner).or_default().push(&one.path);
+        }
+    }
+    let mut releases: Vec<String> = Vec::new();
+    for (owner, paths) in moved {
+        let held = match states.get(owner) {
+            Some(state_key) => {
+                base_output_files(source, &read_module_state(source, state_key)?)?.len()
+            }
+            None => 0,
+        };
+        let (name, flag) = (&owner.1, target_flag(&owner.0));
+        releases.push(if held == paths.len() {
+            format!("run `napl remove {name}{flag}`")
+        } else {
+            format!(
+                "run `napl add {} --module {name}{flag}` and `napl commit`",
+                paths.join(" ")
+            )
+        });
+    }
+    Err(error_with(
+        OutcomeCode::InvalidCandidate,
+        format!(
+            "module {module:?} may not take a file another recorded module holds, since a file has one owner: {}. To hand over and keep the bytes, move each named file out of `src`, {}, move it back, and stage module {module:?} again. Where `add` lists claims on a moved file, answer them with --attribution, or pass --no-verify, which records that module with no claims",
+            listed.join("; "),
+            releases.join(", then ")
+        ),
+        taken_json(&own, &taken),
+    ))
 }
 
 /// Verify a receipt against independently recomputed identities.
@@ -337,7 +497,7 @@ pub fn accept(
     let mut states = head_states(source, head)?;
     let key = (target.name.clone(), derived.transition.module.clone());
     let previous = state_of(source, &states, target, &derived.transition.module)?.0;
-    states.insert(key, derived.new_state_key.clone());
+    states.insert(key.clone(), derived.new_state_key.clone());
 
     let parents: Vec<String> = match head {
         Some(snapshot) => vec![crate::objects::snapshot_event(source, snapshot)?],
@@ -363,8 +523,12 @@ pub fn accept(
     let previous_root = load_tree_objects(source, &previous.output_tree, &mut trees)
         .ok()
         .map(|()| previous.output_tree.clone());
+    let held = held_by_others(source, &states, &key)?;
     let retired: Vec<String> = match &previous_root {
-        Some(tree) => flatten_tree(source, tree)?.into_keys().collect(),
+        Some(tree) => flatten_tree(source, tree)?
+            .into_keys()
+            .filter(|path| !held.contains_key(path))
+            .collect(),
         None => Vec::new(),
     };
     let written: BTreeSet<String> = candidate.manifest.keys().cloned().collect();
@@ -372,11 +536,6 @@ pub fn accept(
         written: &written,
         retired: &retired,
     };
-    let (projection_path, projection_bytes) =
-        project_entry(workspace, target, root, &crate_files, &providers, &change)?;
-    objects.push(blob_object(&projection_bytes));
-    let lib_path = projection_path.clone();
-    let lib_bytes = projection_bytes.clone();
     let crate_projections = projection_owned_paths(target, root);
 
     for (name, tree) in &candidate.tree_objects {
@@ -393,12 +552,35 @@ pub fn accept(
             .into_iter()
             .filter(|change| !crate_projections.iter().any(|p| p == change_path(change)))
             .filter(|change| !is_manifest_path(target, change_path(change)))
+            .filter(|change| !takes_held(change, &held))
             .collect();
-    changes.push(TreeChange::Added {
-        path: lib_path.clone(),
-        hash: napl_store::store_hash::object_name(ObjectKind::Blob, &lib_bytes),
-        mode: FILE_MODE,
-    });
+    let mut projections: Vec<String> = Vec::new();
+    if let Some((path, bytes)) =
+        project_entry(workspace, target, root, &crate_files, &providers, &change)?
+    {
+        changes.push(entry_written(&path, &bytes));
+        objects.push(blob_object(&bytes));
+        projections.push(path);
+    }
+    let mut vacated: Option<String> = None;
+    let source_dir = join_root(root, &target.source_dir);
+    let left: BTreeSet<String> = retired
+        .iter()
+        .filter(|path| !is_under(path, &source_dir))
+        .filter_map(|path| crate_root_of(path, &target.source_dir))
+        .filter(|left| left != root)
+        .collect();
+    for root in left {
+        let leaving = leave_crate(workspace, source, target, &states, &root, &change)?;
+        if let Some(entry) = leaving.entry {
+            projections.push(change_path(&entry).to_string());
+            changes.push(entry);
+        }
+        objects.extend(leaving.object);
+        if leaving.emptied {
+            vacated = Some(root);
+        }
+    }
     if let Some((view_path, record)) = &derived.attribution_install {
         changes.push(TreeChange::Added {
             path: view_path.clone(),
@@ -412,19 +594,86 @@ pub fn accept(
         snapshot,
         event,
         steps,
-        projection_path,
-        projection_bytes,
+        projections,
+        vacated,
         objects,
         rebased: head != base_snapshot,
     })
 }
 
 /// The path a tree change touches, regardless of its variant.
-fn change_path(change: &TreeChange) -> &str {
+pub(crate) fn change_path(change: &TreeChange) -> &str {
     match change {
         TreeChange::Added { path, .. } => path,
         TreeChange::Removed { path, .. } => path,
         TreeChange::Modified { path, .. } => path,
+    }
+}
+
+/// Whether a change would delete a file another recorded module holds.
+pub(crate) fn takes_held(
+    change: &TreeChange,
+    held: &BTreeMap<String, Vec<(String, String)>>,
+) -> bool {
+    matches!(change, TreeChange::Removed { path, .. } if held.contains_key(path))
+}
+
+/// What a crate comes to when a module's files leave it.
+pub(crate) struct Leaving {
+    /// Its entry file written again, or taken away when nothing but white space
+    /// is left of it. A target without an entry file has neither.
+    pub(crate) entry: Option<TreeChange>,
+    pub(crate) object: Option<PendingObject>,
+    pub(crate) emptied: bool,
+}
+
+/// The crate a removal or a move takes a module out of, as the states that stay
+/// derive it.
+pub(crate) fn leave_crate(
+    workspace: &Path,
+    source: &dyn ObjectSource,
+    target: &TargetDef,
+    states: &BTreeMap<(String, String), String>,
+    root: &str,
+    change: &Change,
+) -> Result<Leaving> {
+    let (files, providers) = crate_module_facts(source, target, states, root)?;
+    let Some((path, bytes)) = project_entry(workspace, target, root, &files, &providers, change)?
+    else {
+        let source_dir = join_root(root, &target.source_dir);
+        let emptied = !held_by_others(source, states, &Default::default())?
+            .keys()
+            .any(|path| is_under(path, &source_dir));
+        return Ok(Leaving {
+            entry: None,
+            object: None,
+            emptied,
+        });
+    };
+    Ok(if bytes.iter().all(u8::is_ascii_whitespace) {
+        Leaving {
+            entry: Some(TreeChange::Removed {
+                path,
+                hash: String::new(),
+                mode: FILE_MODE,
+            }),
+            object: None,
+            emptied: true,
+        }
+    } else {
+        Leaving {
+            entry: Some(entry_written(&path, &bytes)),
+            object: Some(blob_object(&bytes)),
+            emptied: false,
+        }
+    })
+}
+
+fn entry_written(path: &str, bytes: &[u8]) -> TreeChange {
+    TreeChange::Added {
+        path: path.to_string(),
+        hash: napl_store::store_hash::object_name(ObjectKind::Blob, bytes),
+        mode: FILE_MODE,
     }
 }
 
@@ -480,7 +729,7 @@ pub(crate) struct Change<'a> {
 }
 
 /// The entry file of a crate after a change: what napl derives, written into the
-/// file that is on disk.
+/// file that is on disk. A target without an entry file has none.
 pub(crate) fn project_entry(
     workspace: &Path,
     target: &TargetDef,
@@ -488,9 +737,9 @@ pub(crate) fn project_entry(
     files: &[String],
     providers: &[String],
     change: &Change,
-) -> Result<(String, Vec<u8>)> {
+) -> Result<Option<(String, Vec<u8>)>> {
     let Some(entry) = projection_owned_paths(target, root).into_iter().next() else {
-        return Ok(derive_lib_projection(target, root, files, providers));
+        return Ok(None);
     };
     let full = workspace.join(&entry);
     let current = match std::fs::read(&full) {
@@ -503,7 +752,7 @@ pub(crate) fn project_entry(
         Err(e) if vanished(&e) => None,
         Err(e) => return Err(crate::disk::io(&full, &e)),
     };
-    let source_dir = crate::paths::join_root(root, &target.source_dir);
+    let source_dir = join_root(root, &target.source_dir);
     let extension = &target.source_extension;
     let has_source = |stem: &str| -> Result<bool> {
         for path in [
@@ -534,15 +783,16 @@ pub(crate) fn project_entry(
         providers,
         &has_source,
     )
+    .map(Some)
 }
 
 /// The canonical success payload of a commit.
 pub fn success_payload(derived: &DerivedCommit, accepted: &Accepted) -> Value {
-    json!({
+    let mut payload = json!({
         "attribution": derived.attribution_status,
         "blobsPublished": true,
         "contractVersion": crate::version::CONTRACT_VERSION,
-        "derivedProjections": [accepted.projection_path.clone()],
+        "derivedProjections": accepted.projections,
         "evidence": derived.evidence,
         "head": accepted.snapshot,
         "installed": derived.transition.footprint.install_paths,
@@ -553,7 +803,15 @@ pub fn success_payload(derived: &DerivedCommit, accepted: &Accepted) -> Value {
         "semanticStatePublished": true,
         "surfaceHash": derived.surface_hash,
         "transition": derived.transition_id,
-    })
+    });
+    if let Some(root) = &accepted.vacated {
+        payload["readyToDelete"] = json!({
+            "crate": root,
+            "detail": "these are yours, like every manifest: the move reports them and touches neither",
+            "manifest": "review the crate manifest for a dependency only the moved module needed",
+        });
+    }
+    payload
 }
 
 /// The union of write sets committed between `base` and `head`.
