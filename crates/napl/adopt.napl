@@ -74,7 +74,8 @@ accepted it is one decision with the subject
 `{kind: "spec-text", id: <the name of that blob>}`, the outcome `approved`
 and the surface `tty`. The file `.napl/store/adopted/<the same name>` lists
 the blob, the texts and every decision on it. It is committed like any other
-record, and `napl gc` keeps what it names. A second approver who is asked
+record, `napl gc` keeps what it names, and `napl fsck` reports one that is missing as
+`missing-object` from that file. A second approver who is asked
 about the same texts adds a decision to the same record.
 
 The decision is not written to the private decisions directory, so

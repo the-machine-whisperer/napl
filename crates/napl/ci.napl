@@ -59,7 +59,12 @@ diff, and prints I-13's object and nothing else: `sentencesAdded` and
 `{module, path, lines, deleted?, proposal?}`, `outsideCovers` as a list of paths,
 `promptRefs`, `undispositioned`, `pendingProposals` as
 `{id, module, state}` and `policyChanged`, and, only when it is not empty,
-`unexplainedSpecs` and `newSpecs` as `{module, path}`.
+`unexplainedSpecs` and `newSpecs` as `{module, path}`, and `warnings`.
+
+Where the base policy holds a value napl refuses, `warnings` holds the
+`policy-value-refused` warnings `spec-sync` gives for it, one for each field,
+and the comment says each on a line of its own, below the line about the
+policy file.
 
 The sentence changes are those between the base snapshot and HEAD, read by
 the review module. A removed and an added sentence of one module whose
@@ -138,7 +143,8 @@ that file with the same text, and with `--base-absent` it warns.
 It needs exactly one base policy input and takes an optional diff. It prints
 `{v, outcome, conclusion, policy, findings, verdicts, judge}`: the drift findings,
 cut to the diff when one is given and marked lines included, the verdicts awaiting a person's
-direction, and whether a judge ran. `conclusion` is `success` when nothing but byte drift was found,
+direction, and whether a judge ran. `policy.warnings` holds the same `policy-value-refused`
+warnings, and they change neither `conclusion` nor the exit code. `conclusion` is `success` when nothing but byte drift was found,
 `warning` otherwise, and `failure`, exit 1, only when the base policy's
 `drift.ci` is `block`. Byte drift never blocks.
 
@@ -164,7 +170,8 @@ pushes nothing; the action calls `napl-sync push` itself.
 `action/` holds a composite action and its scripts, which are what run git: they fetch the merge
 base's spec head and the base commit's policy, pipe the diff in, keep one comment up to date, repair
 pull request branches whose spec head conflicts, and verify the landed head. The drift job's summary
-says in one line whether a judge ran. The example workflow and `action/README.md` hold one optional
+says in one line whether a judge ran. The job summaries of the intent diff and of drift print
+each warning about a refused policy value. The example workflow and `action/README.md` hold one optional
 step, the same in both, in which the team's own agent, with the team's own key, judges bundles from
 `napl mcp` and records its verdicts before `drift` reads them. It runs when the repository variable
 `NAPL_JUDGE` is `true` and not for a fork. It loads no settings, hooks or MCP servers of the pull

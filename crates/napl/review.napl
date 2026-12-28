@@ -481,7 +481,8 @@ staged one only in its line endings is read in its place.
   event of that session after it, or under its turn id, are set aside
   while no stop or session end has followed it, a stop answered with a
   reminder not counting as one. They stay open for Stop, and every
-  earlier prompt counts.
+  earlier prompt counts. `event_store::links` says which turn is
+  running, for this gate as for the pre-tool gate of `hook`.
 - `spec-unexplained`: a listed `.napl` file whose staged text differs
   from every prompt the staged store records for its module and that no
   open proposal of this machine, private or shared, explains, or a listed

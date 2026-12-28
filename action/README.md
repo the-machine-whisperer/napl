@@ -83,6 +83,9 @@ proposal claims, and changed files outside every `covers`. These lists do not fa
 
 `napl drift` warns. It fails only when the base policy sets `drift.ci` to `block`.
 
+Where the base policy holds a value napl refuses, such as `rawSync: true`, it is read as its default. `napl spec sync`
+warns, and the intent diff comment and the job summaries of the intent diff and of drift say which field it is.
+
 A module removed with `napl remove` records no decision, so it is a warning.
 
 ## A judge for semantic drift
