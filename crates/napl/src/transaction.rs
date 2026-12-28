@@ -19,6 +19,7 @@ use napl_store::store_tree::{diff_trees, Tree, TreeChange, FILE_MODE};
 use napl_store::store_txn_core::{plan_install_steps, InstallStep};
 use serde_json::{json, Value};
 
+use crate::attribution::{code_drifted, dropped_claim, view_path, Attribution};
 use crate::candidate::Candidate;
 use crate::canon::{hash_json, is_object_name};
 use crate::compile::{base_output_files, head_states, read_surface_items, slice_at, state_of};
@@ -33,12 +34,13 @@ use crate::paths::{is_under, join_root, normalize_path_key};
 use crate::receipt::{receipt_json, receipt_semantic_hash, Receipt, RECEIPT_VERSION};
 use crate::slice::CompileSlice;
 use crate::source::SourceModule;
-use crate::store_view::{flatten_tree, load_tree_objects, ObjectSource};
+use crate::store_view::{flatten_tree, get_blob, load_tree_objects, ObjectSource};
 use crate::surface::{extract_surface, surface_hash, surface_json, SurfaceItem};
 use crate::target::{
-    crate_root_of, is_manifest_path, is_owned_path, project_lib, projection_owned_paths,
-    target_def_hash, TargetDef,
+    builtin_target, crate_root_of, is_manifest_path, is_owned_path, project_lib,
+    projection_owned_paths, target_def_hash, TargetDef,
 };
+use crate::trees::tree_of;
 use crate::workspace::vanished;
 
 /// One object the transaction wants published, kind and payload.
@@ -97,6 +99,8 @@ pub struct Accepted {
     pub projections: Vec<String>,
     /// The crate this change moved the module out of and left empty.
     pub vacated: Option<String>,
+    /// Each file another module gave up to this one, as the answer says it.
+    pub handed_over: Vec<Value>,
     pub objects: Vec<PendingObject>,
     pub rebased: bool,
 }
@@ -163,6 +167,39 @@ pub(crate) struct Taken {
     pub(crate) owners: Vec<(String, String)>,
 }
 
+/// The other holders of each path, by the path's one spelling.
+fn holders_by_key(
+    source: &dyn ObjectSource,
+    states: &BTreeMap<(String, String), String>,
+    own: &(String, String),
+) -> Result<BTreeMap<String, Vec<(String, String)>>> {
+    let mut held: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    for (path, owners) in held_by_others(source, states, own)? {
+        held.entry(normalize_path_key(&path))
+            .or_default()
+            .extend(owners);
+    }
+    Ok(held)
+}
+
+/// Each of these paths that another recorded module holds, with its holders.
+pub(crate) fn holders_of<'a>(
+    source: &dyn ObjectSource,
+    states: &BTreeMap<(String, String), String>,
+    own: &(String, String),
+    paths: impl Iterator<Item = &'a String>,
+) -> Result<Vec<Taken>> {
+    let held = holders_by_key(source, states, own)?;
+    Ok(paths
+        .filter_map(|path| {
+            Some(Taken {
+                path: path.clone(),
+                owners: held.get(&normalize_path_key(path))?.clone(),
+            })
+        })
+        .collect())
+}
+
 /// The paths of a candidate that would give a file a second owner. A path this
 /// module's committed state holds already is not one, however many hold it, and
 /// two spellings that differ only in case name one file, as at ingest.
@@ -179,22 +216,9 @@ pub(crate) fn taken_paths<'a>(
             .collect(),
         None => BTreeSet::new(),
     };
-    let mut held: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
-    for (path, owners) in held_by_others(source, states, own)? {
-        held.entry(normalize_path_key(&path))
-            .or_default()
-            .extend(owners);
-    }
-    Ok(paths
-        .filter_map(|path| {
-            let key = normalize_path_key(path);
-            let owners = held.get(&key).filter(|_| !mine.contains(&key))?;
-            Some(Taken {
-                path: path.clone(),
-                owners: owners.clone(),
-            })
-        })
-        .collect())
+    let mut taken = holders_of(source, states, own, paths)?;
+    taken.retain(|one| !mine.contains(&normalize_path_key(&one.path)));
+    Ok(taken)
 }
 
 /// A module as a refusal names it to someone working on `target`.
@@ -215,17 +239,24 @@ pub(crate) fn target_flag(target: &str) -> String {
     }
 }
 
+/// One word of a command a refusal prints, quoted when a shell would split or
+/// read it.
+pub(crate) fn shell_word(word: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || "_-./:@%+=,".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
 /// The facts of a one-owner refusal.
 pub(crate) fn taken_json(own: &(String, String), taken: &[Taken]) -> Value {
     json!({
         "heldPaths": taken
             .iter()
             .map(|one| json!({
-                "heldBy": one
-                    .owners
-                    .iter()
-                    .map(|(target, module)| json!({ "module": module, "target": target }))
-                    .collect::<Vec<Value>>(),
+                "heldBy": owners_json(&one.owners),
                 "path": one.path,
             }))
             .collect::<Vec<Value>>(),
@@ -234,63 +265,415 @@ pub(crate) fn taken_json(own: &(String, String), taken: &[Taken]) -> Value {
     })
 }
 
-/// Refuse a candidate that would give a file a second owner, saying how to hand
-/// it from one module to the other with the file kept.
+fn owners_json(owners: &[(String, String)]) -> Vec<Value> {
+    owners
+        .iter()
+        .map(|(target, module)| json!({ "module": module, "target": target }))
+        .collect()
+}
+
+/// Refuse a candidate that would give a file a second owner, naming the act that
+/// hands it from one module to the other. A file a module is giving up in this
+/// very change has no second owner.
 pub(crate) fn check_one_owner<'a>(
     source: &dyn ObjectSource,
     states: &BTreeMap<(String, String), String>,
     target: &str,
     module: &str,
     paths: impl Iterator<Item = &'a String>,
+    releases: &[Release],
 ) -> Result<()> {
     let own = (target.to_string(), module.to_string());
-    let taken = taken_paths(source, states, &own, paths)?;
+    let mut taken = taken_paths(source, states, &own, paths)?;
+    for one in &mut taken {
+        one.owners.retain(|owner| {
+            !releases
+                .iter()
+                .any(|release| &release.owner == owner && release.gives(&one.path))
+        });
+    }
+    taken.retain(|one| !one.owners.is_empty());
     if taken.is_empty() {
         return Ok(());
     }
-    let mut listed: Vec<String> = Vec::new();
-    let mut moved: BTreeMap<&(String, String), Vec<&str>> = BTreeMap::new();
-    for one in &taken {
-        let owners: Vec<String> = one
-            .owners
-            .iter()
-            .map(|owner| owner_label(owner, target))
-            .collect();
-        listed.push(format!(
-            "{:?} is held by {}",
-            one.path,
-            owners.join(" and ")
-        ));
-        for owner in &one.owners {
-            moved.entry(owner).or_default().push(&one.path);
-        }
-    }
-    let mut releases: Vec<String> = Vec::new();
-    for (owner, paths) in moved {
-        let held = match states.get(owner) {
-            Some(state_key) => {
-                base_output_files(source, &read_module_state(source, state_key)?)?.len()
-            }
-            None => 0,
-        };
-        let (name, flag) = (&owner.1, target_flag(&owner.0));
-        releases.push(if held == paths.len() {
-            format!("run `napl remove {name}{flag}`")
-        } else {
-            format!(
-                "run `napl add {} --module {name}{flag}` and `napl commit`",
-                paths.join(" ")
-            )
-        });
-    }
+    let listed: Vec<String> = taken
+        .iter()
+        .map(|one| {
+            let owners: Vec<String> = one
+                .owners
+                .iter()
+                .map(|owner| owner_label(owner, target))
+                .collect();
+            format!("{:?} is held by {}", one.path, owners.join(" and "))
+        })
+        .collect();
+    let paths: Vec<String> = taken.iter().map(|one| shell_word(&one.path)).collect();
     Err(error_with(
         OutcomeCode::InvalidCandidate,
         format!(
-            "module {module:?} may not take a file another recorded module holds, since a file has one owner: {}. To hand over and keep the bytes, move each named file out of `src`, {}, move it back, and stage module {module:?} again. Where `add` lists claims on a moved file, answer them with --attribution, or pass --no-verify, which records that module with no claims",
+            "module {module:?} may not take a file another recorded module holds, since a file has one owner: {}. To hand it over with its bytes kept, ask for it: `napl add {} --module {}{} --take`, then `napl commit`",
             listed.join("; "),
-            releases.join(", then ")
+            paths.join(" "),
+            shell_word(module),
+            target_flag(target),
         ),
         taken_json(&own, &taken),
+    ))
+}
+
+/// The files one `--take` asks a record to take, each with who held it when it
+/// was asked, and whether the caller supplied the bytes in a candidate of their
+/// own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HandOver {
+    pub(crate) files: Vec<Taken>,
+    pub(crate) supplied: bool,
+}
+
+impl HandOver {
+    /// The member a staged record keeps it in.
+    pub(crate) fn json(&self) -> Value {
+        json!({
+            "files": self
+                .files
+                .iter()
+                .map(|one| json!({ "from": owners_json(&one.owners), "path": one.path }))
+                .collect::<Vec<Value>>(),
+            "supplied": self.supplied,
+        })
+    }
+
+    pub(crate) fn read(value: &Value) -> HandOver {
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+        HandOver {
+            files: value["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|one| Taken {
+                    path: text(&one["path"]),
+                    owners: one["from"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|owner| (text(&owner["target"]), text(&owner["module"])))
+                        .collect(),
+                })
+                .collect(),
+            supplied: value["supplied"].as_bool().unwrap_or(false),
+        }
+    }
+}
+
+/// The transition kind a module records when it gives files up to another.
+pub const HANDED_OVER: &str = "handed-over";
+
+/// One recorded module giving files up: its state without them, and the claims
+/// that went with each.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    pub(crate) owner: (String, String),
+    pub(crate) base_state_key: String,
+    state: ModuleState,
+    state_key: String,
+    target_def: String,
+    /// The paths the module still holds.
+    held: Vec<String>,
+    /// Each path given up, under the taking candidate's spelling, with the claims
+    /// on it that leave the record.
+    given: Vec<(String, Vec<Value>)>,
+    view: Option<TreeChange>,
+    pub(crate) objects: Vec<PendingObject>,
+}
+
+impl Release {
+    fn gives(&self, path: &str) -> bool {
+        let key = normalize_path_key(path);
+        self.given
+            .iter()
+            .any(|(given, _)| normalize_path_key(given) == key)
+    }
+}
+
+/// What each module a hand-over names gives up, derived from the states given:
+/// the files leave its tree and surface, the claims on them leave its record, and
+/// every other byte of what it recorded stands.
+pub(crate) fn derive_releases(
+    source: &dyn ObjectSource,
+    states: &BTreeMap<(String, String), String>,
+    own: &(String, String),
+    root: &str,
+    hand_over: &HandOver,
+) -> Result<Vec<Release>> {
+    let mut asked: BTreeMap<&(String, String), Vec<&String>> = BTreeMap::new();
+    for one in &hand_over.files {
+        for owner in &one.owners {
+            if owner != own && states.contains_key(owner) {
+                asked.entry(owner).or_default().push(&one.path);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (owner, paths) in asked {
+        out.extend(release_of(source, &states[owner], owner, root, &paths)?);
+    }
+    Ok(out)
+}
+
+fn release_of(
+    source: &dyn ObjectSource,
+    base_state_key: &str,
+    owner: &(String, String),
+    root: &str,
+    paths: &[&String],
+) -> Result<Option<Release>> {
+    let state = read_module_state(source, base_state_key)?;
+    let wanted: BTreeMap<String, &String> = paths
+        .iter()
+        .map(|path| (normalize_path_key(path), *path))
+        .collect();
+    let mut kept: BTreeMap<String, String> = BTreeMap::new();
+    let mut given: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for (path, blob) in base_output_files(source, &state)? {
+        match wanted.get(&normalize_path_key(&path)) {
+            Some(asked) => {
+                given.insert((*asked).clone(), Vec::new());
+            }
+            None => {
+                kept.insert(path, blob);
+            }
+        }
+    }
+    if given.is_empty() {
+        return Ok(None);
+    }
+    let (target_name, module) = owner;
+    let target = builtin_target(target_name)?;
+    let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for (path, blob) in &kept {
+        files.insert(path.clone(), get_blob(source, blob)?);
+    }
+    let items = extract_surface(&target, root, &files)?;
+    let tree = tree_of(&kept)?;
+    let mut objects = vec![json_object(
+        ObjectKind::Surface,
+        &surface_json(module, target_name, &items),
+    )];
+    for part in tree.objects.values() {
+        objects.push(json_object(ObjectKind::Tree, &tree_value(part)));
+    }
+
+    let mut attribution = state.attribution.clone();
+    let mut view = None;
+    if let Some(recorded) = &state.attribution {
+        let text = String::from_utf8_lossy(&get_blob(source, &recorded.record)?).into_owned();
+        let record = crate::attribution::parse(&text).ok_or_else(|| {
+            error(
+                OutcomeCode::StoreIntegrity,
+                format!("the attribution record of module {module:?} is not readable"),
+            )
+        })?;
+        let mut stays = Vec::new();
+        for (index, entry) in record.entries.iter().enumerate() {
+            let asked = entry
+                .file
+                .as_ref()
+                .and_then(|file| wanted.get(&normalize_path_key(file)))
+                .and_then(|asked| given.get_mut(*asked));
+            match asked {
+                Some(claims) => claims.push(dropped_claim(index, entry)),
+                None => stays.push(entry.clone()),
+            }
+        }
+        if stays.len() != record.entries.len() {
+            let path = view_path(module);
+            if stays.is_empty() {
+                attribution = None;
+                view = Some(TreeChange::Removed {
+                    path,
+                    hash: String::new(),
+                    mode: FILE_MODE,
+                });
+            } else {
+                let yaml = crate::attribution::to_yaml(&Attribution {
+                    entries: stays,
+                    ..record
+                });
+                let blob = blob_object(&yaml);
+                attribution = Some(AttributionState {
+                    record: blob.name.clone(),
+                    ..recorded.clone()
+                });
+                view = Some(TreeChange::Added {
+                    path,
+                    hash: blob.name.clone(),
+                    mode: FILE_MODE,
+                });
+                objects.push(blob);
+            }
+        }
+    }
+
+    let released = ModuleState {
+        surface_hash: surface_hash(module, target_name, &items),
+        output_tree: tree.root,
+        attribution,
+        ..state
+    };
+    objects.push(json_object(
+        ObjectKind::ModuleState,
+        &module_state_json(&released),
+    ));
+    Ok(Some(Release {
+        owner: owner.clone(),
+        base_state_key: base_state_key.to_string(),
+        state_key: module_state_hash(&released),
+        state: released,
+        target_def: target_def_hash(&target),
+        held: kept.into_keys().collect(),
+        given: given.into_iter().collect(),
+        view,
+        objects,
+    }))
+}
+
+/// The landing a giving module records, which names the one it gave way to, so
+/// that no other history can share its event without sharing that one too.
+fn release_transition(release: &Release, root: &str, acquisition: &str) -> Transition {
+    let (target, module) = &release.owner;
+    let mut read_set = vec![
+        format!("base-state:{}", release.base_state_key),
+        format!("handed-over-to:{acquisition}"),
+        format!("target-def:{}", release.target_def),
+    ];
+    read_set.sort();
+    Transition {
+        module: module.clone(),
+        target: target.clone(),
+        input_key: release.state.input_key.clone().unwrap_or_default(),
+        base_state_key: release.base_state_key.clone(),
+        new_state: release.state_key.clone(),
+        receipt: String::new(),
+        surface: release.state.surface_hash.clone(),
+        footprint: Footprint {
+            read_set,
+            write_set: vec![ownership_write_key(root), state_write_key(target, module)],
+            derived_projections: Vec::new(),
+            install_paths: release.held.clone(),
+        },
+        kind: Some(HANDED_OVER.to_string()),
+        prompt: None,
+    }
+}
+
+/// Each file given up, who gave it, and the claims that went with it.
+pub(crate) fn handed_over_json(releases: &[Release]) -> Vec<Value> {
+    let mut out: BTreeMap<(&String, &(String, String)), &Vec<Value>> = BTreeMap::new();
+    for release in releases {
+        for (path, claims) in &release.given {
+            out.insert((path, &release.owner), claims);
+        }
+    }
+    out.into_iter()
+        .map(|((path, (target, module)), claims)| {
+            let mut entry = json!({ "module": module, "path": path, "target": target });
+            if !claims.is_empty() {
+                entry["droppedClaims"] = json!(claims);
+            }
+            entry
+        })
+        .collect()
+}
+
+/// Refuse a hand-over that would discard an edit of a file it moves, or record
+/// one the caller did not supply: each file on disk holds the candidate's bytes,
+/// and, unless the caller supplied them, bytes one of its holders committed.
+pub(crate) fn check_hand_over(
+    workspace: &Path,
+    source: &dyn ObjectSource,
+    states: &BTreeMap<(String, String), String>,
+    own: &(String, String),
+    candidate: &BTreeMap<String, Vec<u8>>,
+    hand_over: &HandOver,
+) -> Result<()> {
+    let mut committed: BTreeMap<&(String, String), Vec<(String, String)>> = BTreeMap::new();
+    for owner in hand_over.files.iter().flat_map(|one| &one.owners) {
+        if owner == own || committed.contains_key(owner) {
+            continue;
+        }
+        if let Some(state_key) = states.get(owner) {
+            let state = read_module_state(source, state_key)?;
+            committed.insert(owner, base_output_files(source, &state)?);
+        }
+    }
+    let mut changed: Vec<&str> = Vec::new();
+    let mut holders: BTreeSet<&(String, String)> = BTreeSet::new();
+    for one in &hand_over.files {
+        let key = normalize_path_key(&one.path);
+        let recorded: Vec<(&(String, String), &String)> = one
+            .owners
+            .iter()
+            .filter_map(|owner| {
+                let (_, blob) = committed
+                    .get(owner)?
+                    .iter()
+                    .find(|(path, _)| normalize_path_key(path) == key)?;
+                Some((owner, blob))
+            })
+            .collect();
+        let full = workspace.join(&one.path);
+        let disk = match std::fs::read(&full) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if vanished(&e) => None,
+            Err(e) => return Err(crate::disk::io(&full, &e)),
+        };
+        let lost = match &disk {
+            None => !recorded.is_empty(),
+            Some(bytes) => {
+                candidate.get(&one.path) != Some(bytes)
+                    || (!hand_over.supplied
+                        && !recorded.is_empty()
+                        && recorded
+                            .iter()
+                            .all(|(_, blob)| code_drifted(Some(blob), Some(bytes))))
+            }
+        };
+        if lost {
+            changed.push(&one.path);
+            holders.extend(recorded.iter().map(|(owner, _)| *owner));
+        }
+    }
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let (target, module) = own;
+    let restored = holders.first().map_or(target, |(holder, _)| holder);
+    let paths: Vec<String> = changed.iter().map(|path| shell_word(path)).collect();
+    let first: Vec<String> = holders
+        .iter()
+        .map(|(owner_target, owner)| {
+            format!(
+                "`napl add {} --module {}{}` and `napl commit`",
+                paths.join(" "),
+                shell_word(owner),
+                target_flag(owner_target)
+            )
+        })
+        .collect();
+    let keep = if first.is_empty() {
+        String::new()
+    } else {
+        format!("record it first with {}, or ", first.join(", "))
+    };
+    Err(error_with(
+        OutcomeCode::BaseOutputChanged,
+        format!(
+            "module {module:?} may not take {}: the working tree holds bytes that were neither committed nor supplied to this add, or no file at all, and a hand-over neither discards an edit nor records one unasked. Nothing changed. To keep what is on disk, {keep}supply it as this module's candidate with `napl add <candidate-dir> --module {}{} --take`. To drop it, run `napl restore {restored} --apply`, which writes back every drifted committed file of the target",
+            changed.join(", "),
+            shell_word(module),
+            target_flag(target),
+        ),
+        json!({ "module": module, "paths": changed, "target": target }),
     ))
 }
 
@@ -493,30 +876,41 @@ pub fn accept(
     derived: &DerivedCommit,
     head: Option<&str>,
     base_snapshot: Option<&str>,
+    releases: &[Release],
 ) -> Result<Accepted> {
     let mut states = head_states(source, head)?;
     let key = (target.name.clone(), derived.transition.module.clone());
     let previous = state_of(source, &states, target, &derived.transition.module)?.0;
     states.insert(key.clone(), derived.new_state_key.clone());
+    for release in releases {
+        states.insert(release.owner.clone(), release.state_key.clone());
+    }
 
-    let parents: Vec<String> = match head {
+    let mut parents: Vec<String> = match head {
         Some(snapshot) => vec![crate::objects::snapshot_event(source, snapshot)?],
         None => Vec::new(),
     };
+    let mut objects = Vec::new();
+    for release in releases {
+        let transition = release_transition(release, root, &derived.transition_id);
+        let recorded = json_object(ObjectKind::Transition, &transition_json(&transition));
+        let step = event_json(&recorded.name, &parents);
+        parents = vec![event_hash(&recorded.name, &parents)];
+        objects.push(recorded);
+        objects.push(json_object(ObjectKind::Event, &step));
+    }
     let event = event_hash(&derived.transition_id, &parents);
     let lineage = lineage_over(source, &Vec::from_iter(head))?;
     let snapshot = snapshot_hash(&event, &states, &lineage);
 
-    let mut objects = vec![
-        json_object(
-            ObjectKind::Event,
-            &event_json(&derived.transition_id, &parents),
-        ),
-        json_object(
-            ObjectKind::Snapshot,
-            &snapshot_json(&event, &states, &lineage),
-        ),
-    ];
+    objects.push(json_object(
+        ObjectKind::Event,
+        &event_json(&derived.transition_id, &parents),
+    ));
+    objects.push(json_object(
+        ObjectKind::Snapshot,
+        &snapshot_json(&event, &states, &lineage),
+    ));
 
     let (crate_files, providers) = crate_module_facts(source, target, &states, root)?;
     let mut trees: BTreeMap<String, Tree> = BTreeMap::new();
@@ -537,6 +931,10 @@ pub fn accept(
         retired: &retired,
     };
     let crate_projections = projection_owned_paths(target, root);
+    let handed: BTreeSet<&str> = releases
+        .iter()
+        .flat_map(|release| release.given.iter().map(|(path, _)| path.as_str()))
+        .collect();
 
     for (name, tree) in &candidate.tree_objects {
         trees.insert(name.clone(), tree.clone());
@@ -553,6 +951,7 @@ pub fn accept(
             .filter(|change| !crate_projections.iter().any(|p| p == change_path(change)))
             .filter(|change| !is_manifest_path(target, change_path(change)))
             .filter(|change| !takes_held(change, &held))
+            .filter(|change| !handed.contains(change_path(change)))
             .collect();
     let mut projections: Vec<String> = Vec::new();
     if let Some((path, bytes)) =
@@ -588,6 +987,13 @@ pub fn accept(
             mode: FILE_MODE,
         });
     }
+    let own_view = view_path(&derived.transition.module);
+    changes.extend(
+        releases
+            .iter()
+            .filter_map(|release| release.view.clone())
+            .filter(|view| change_path(view) != own_view),
+    );
     let steps = plan_install_steps(&changes);
 
     Ok(Accepted {
@@ -596,6 +1002,7 @@ pub fn accept(
         steps,
         projections,
         vacated,
+        handed_over: handed_over_json(releases),
         objects,
         rebased: head != base_snapshot,
     })
@@ -810,6 +1217,9 @@ pub fn success_payload(derived: &DerivedCommit, accepted: &Accepted) -> Value {
             "detail": "these are yours, like every manifest: the move reports them and touches neither",
             "manifest": "review the crate manifest for a dependency only the moved module needed",
         });
+    }
+    if !accepted.handed_over.is_empty() {
+        payload["handedOver"] = json!(accepted.handed_over);
     }
     payload
 }

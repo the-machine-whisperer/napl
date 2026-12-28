@@ -645,6 +645,180 @@ fn removed(text: &str, registry: &Registry) -> Vec<(Range<usize>, String)> {
         .collect()
 }
 
+/// Each line of an entry file that still names one of these modules, with its
+/// one-based number: a `mod` declaration, a path in a `use` or in code, the same
+/// among the tokens of a macro call, or a `#[path]` naming one of these files.
+/// Comments and strings name nothing.
+pub(crate) fn lines_naming(
+    text: &str,
+    modules: &BTreeSet<String>,
+    files: &BTreeSet<String>,
+) -> Vec<(u32, String)> {
+    let mut parser = Parser::new();
+    let parsed = parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .ok()
+        .and_then(|()| parser.parse(text, None));
+    let Some(tree) = parsed else {
+        return Vec::new();
+    };
+    let mut rows: BTreeSet<usize> = BTreeSet::new();
+    let mut waiting = vec![tree.root_node()];
+    while let Some(node) = waiting.pop() {
+        match node.kind() {
+            "line_comment" | "block_comment" | "string_literal" | "raw_string_literal" => {}
+            "attribute_item" => {
+                let compact: String = text[node.byte_range()].split_whitespace().collect();
+                if files
+                    .iter()
+                    .any(|file| compact.contains(&format!("path=\"{file}\"")))
+                {
+                    rows.insert(node.start_position().row);
+                }
+                let mut cursor = node.walk();
+                waiting.extend(node.children(&mut cursor));
+            }
+            "mod_item" if node.child_by_field_name("body").is_none() => {
+                if field(text, node, "name")
+                    .is_some_and(|name| modules.contains(name.trim_start_matches("r#")))
+                {
+                    let row = node
+                        .child_by_field_name("name")
+                        .map_or(node.start_position().row, |name| name.start_position().row);
+                    rows.insert(row);
+                }
+            }
+            "use_declaration" => {
+                if let Some(argument) = node.child_by_field_name("argument") {
+                    let mut used = Vec::new();
+                    used_paths(text, argument, &[], &mut used);
+                    rows.extend(
+                        used.into_iter()
+                            .filter(|(path, _)| names(path, modules))
+                            .map(|(_, row)| row),
+                    );
+                }
+            }
+            "scoped_identifier" | "scoped_type_identifier"
+                if names(&path_segments(text, node), modules) =>
+            {
+                rows.insert(node.start_position().row);
+            }
+            "token_tree" => {
+                rows.extend(named_in_tokens(text, node, modules));
+                let mut cursor = node.walk();
+                waiting.extend(
+                    node.children(&mut cursor)
+                        .filter(|child| child.kind() == "token_tree"),
+                );
+            }
+            _ => {
+                let mut cursor = node.walk();
+                waiting.extend(node.children(&mut cursor));
+            }
+        }
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    rows.into_iter()
+        .filter_map(|row| {
+            let line = lines.get(row)?;
+            Some((row as u32 + 1, line.trim_end().to_string()))
+        })
+        .collect()
+}
+
+/// Whether a path starts at one of these modules of its own crate.
+fn names(path: &[String], modules: &BTreeSet<String>) -> bool {
+    let own: Vec<&str> = path
+        .iter()
+        .map(|segment| segment.trim_start_matches("r#"))
+        .skip_while(|segment| matches!(*segment, "crate" | "self" | "super" | "$crate"))
+        .collect();
+    (1..=own.len()).any(|taken| modules.contains(&own[..taken].join("::")))
+}
+
+fn path_segments(text: &str, node: Node) -> Vec<String> {
+    let Some(name) = node.child_by_field_name("name") else {
+        return vec![text[node.byte_range()].to_string()];
+    };
+    let mut out = node
+        .child_by_field_name("path")
+        .map(|path| path_segments(text, path))
+        .unwrap_or_default();
+    out.push(text[name.byte_range()].to_string());
+    out
+}
+
+/// Every path a `use` tree brings in, with the row its last part stands on.
+fn used_paths(text: &str, node: Node, prefix: &[String], out: &mut Vec<(Vec<String>, usize)>) {
+    let below = |path: Option<Node>| {
+        let mut all = prefix.to_vec();
+        all.extend(
+            path.map(|path| path_segments(text, path))
+                .unwrap_or_default(),
+        );
+        all
+    };
+    match node.kind() {
+        "use_list" => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                used_paths(text, child, prefix, out);
+            }
+        }
+        "scoped_use_list" => {
+            if let Some(list) = node.child_by_field_name("list") {
+                used_paths(text, list, &below(node.child_by_field_name("path")), out);
+            }
+        }
+        "use_as_clause" => {
+            if let Some(path) = node.child_by_field_name("path") {
+                used_paths(text, path, prefix, out);
+            }
+        }
+        "use_wildcard" => out.push((below(node.named_child(0)), node.start_position().row)),
+        "line_comment" | "block_comment" => {}
+        _ => out.push((below(Some(node)), node.start_position().row)),
+    }
+}
+
+/// The rows of a macro call's tokens that declare one of these modules or start a
+/// path at one.
+fn named_in_tokens(text: &str, node: Node, modules: &BTreeSet<String>) -> Vec<usize> {
+    let mut cursor = node.walk();
+    let tokens: Vec<(&str, usize)> = node
+        .children(&mut cursor)
+        .filter(|child| !matches!(child.kind(), "line_comment" | "block_comment"))
+        .map(|child| (&text[child.byte_range()], child.start_position().row))
+        .collect();
+    let at = |index: usize| tokens.get(index).map(|(token, _)| *token);
+    let mut out = Vec::new();
+    for (index, (token, row)) in tokens.iter().enumerate() {
+        if *token == "mod" && at(index + 2) == Some(";") {
+            if at(index + 1).is_some_and(|name| modules.contains(name)) {
+                out.push(*row);
+            }
+            continue;
+        }
+        let starts = index == 0 || at(index - 1) != Some("::");
+        if starts && at(index + 1) == Some("::") {
+            let mut path = vec![token.to_string()];
+            let mut next = index + 1;
+            while at(next) == Some("::") {
+                let Some(segment) = at(next + 1) else {
+                    break;
+                };
+                path.push(segment.to_string());
+                next += 2;
+            }
+            if names(&path, modules) {
+                out.push(*row);
+            }
+        }
+    }
+    out
+}
+
 /// The surface grammar that makes extraction sound by construction.
 pub fn surface_grammar(target: &TargetDef) -> Value {
     match target.name.as_str() {

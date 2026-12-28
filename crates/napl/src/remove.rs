@@ -108,7 +108,7 @@ fn run(workspace: &Path, target_name: &str, module: &str) -> Result<Value> {
         ));
     }
 
-    let plan = plan_changes(&target, &leaving, module, &state, &owned);
+    let plan = plan_changes(&target, leaving.as_deref(), module, &state, &owned);
 
     let transition = Transition {
         module: module.to_string(),
@@ -120,10 +120,11 @@ fn run(workspace: &Path, target_name: &str, module: &str) -> Result<Value> {
         surface: String::new(),
         footprint: Footprint {
             read_set: vec![format!("base-state:{state_key}")],
-            write_set: vec![
-                ownership_write_key(&leaving),
-                state_write_key(&target.name, module),
-            ],
+            write_set: leaving
+                .iter()
+                .map(|root| ownership_write_key(root))
+                .chain([state_write_key(&target.name, module)])
+                .collect(),
             derived_projections: plan.projections.clone(),
             install_paths: plan.touched.clone(),
         },
@@ -148,7 +149,7 @@ fn run(workspace: &Path, target_name: &str, module: &str) -> Result<Value> {
         module,
         &state_key,
         &transition_id,
-        &leaving,
+        leaving.as_deref(),
         &plan,
     )?;
     drop(publication);
@@ -227,12 +228,12 @@ fn drifted_paths(workspace: &Path, owned: &BTreeMap<String, String>) -> Result<V
 }
 
 /// The crate root the removed module's files sat under, read off the bytes
-/// themselves through the target's own source directory.
-fn crate_root(owned: &BTreeMap<String, String>, target: &TargetDef) -> String {
+/// themselves through the target's own source directory. A module that gave its
+/// files away holds none, and so leaves no crate.
+fn crate_root(owned: &BTreeMap<String, String>, target: &TargetDef) -> Option<String> {
     owned
         .keys()
         .find_map(|path| crate_root_of(path, &target.source_dir))
-        .unwrap_or_default()
 }
 
 /// What the removal knows before any lock is taken: which of the module's own
@@ -261,12 +262,12 @@ struct RemovalPlan {
 /// one was ever recorded.
 fn plan_changes(
     target: &TargetDef,
-    leaving: &str,
+    leaving: Option<&str>,
     module: &str,
     state: &ModuleState,
     owned: &BTreeMap<String, String>,
 ) -> RemovalPlan {
-    let projections = projection_owned_paths(target, leaving);
+    let projections = leaving.map_or_else(Vec::new, |root| projection_owned_paths(target, root));
     let mut changes: Vec<TreeChange> = Vec::new();
     for (path, hash) in owned {
         if projections.iter().any(|p| p == path) || is_manifest_path(target, path) {
@@ -306,7 +307,7 @@ fn install(
     module: &str,
     state_key: &str,
     transition_id: &str,
-    leaving: &str,
+    leaving: Option<&str>,
     plan: &RemovalPlan,
 ) -> Result<Value> {
     let mut removed = under_locks(store, &target.name, module, || {
@@ -333,7 +334,7 @@ fn locked_remove(
     module: &str,
     state_key: &str,
     transition_id: &str,
-    leaving: &str,
+    leaving: Option<&str>,
     plan: &RemovalPlan,
 ) -> Result<Value> {
     let head = store.head()?;
@@ -377,20 +378,23 @@ fn locked_remove(
             _ => None,
         })
         .collect();
-    let departed = leave_crate(
-        workspace,
-        store,
-        target,
-        &states,
-        leaving,
-        &Change {
-            written: &BTreeSet::new(),
-            retired: &retired,
-        },
-    )?;
-    changes.extend(departed.entry);
-    objects.extend(departed.object);
-    let vacated = departed.emptied.then(|| leaving.to_string());
+    let mut vacated = None;
+    if let Some(root) = leaving {
+        let departed = leave_crate(
+            workspace,
+            store,
+            target,
+            &states,
+            root,
+            &Change {
+                written: &BTreeSet::new(),
+                retired: &retired,
+            },
+        )?;
+        changes.extend(departed.entry);
+        objects.extend(departed.object);
+        vacated = departed.emptied.then(|| root.to_string());
+    }
     publish_all(store, &objects, transition_id)?;
 
     let steps = plan_install_steps(&changes);

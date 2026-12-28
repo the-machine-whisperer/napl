@@ -125,13 +125,42 @@ already; a module's record under another target is another owner, and two
 spellings that differ only in case are one path. Commit judges it against
 the head it lands on, before it publishes anything and again inside the
 lock, so a record staged earlier is judged too. The refusal writes nothing,
-lists each path with its owners in `heldPaths`, and says how to hand a file
-over with its bytes kept: move it out of `src`, let each owner record
-without it (`napl add <path> --module <owner>` then `napl commit`, or
-`napl remove <owner>` where the moved files are all it holds), move it
-back, and add it to the new module. `napl mv` goes through the same guard;
+lists each path with its owners in `heldPaths`, and names the act that hands
+the files over with their bytes kept: `napl add <path>... --module <name>
+--take`, then `napl commit`. `napl mv` goes through the same guard;
 its refusal asks for the other module's file to take a new name, since a
 move writes its own bytes at the old one.
+
+`--take` on `napl add` moves files from one module to another in one head
+move, so at no head do both hold one or neither does. It takes what the
+invocation asks for: the named paths another recorded module holds, or every
+file of a candidate directory this module does not hold already. It needs
+`--module`; without a named path or a candidate directory, and for a module
+of `kind: anchored` or `kind: spec`, it is a usage error. The staged record
+keeps what it takes and from whom, and commit takes only from those, so a
+file that has gone to another module since is refused as held. Each giving
+module's new state is derived from the head: the files leave its tree and its
+surface, the claims on them leave its record, and every other claim and every
+other member it recorded stands, so a dependent of it reads the surface that
+left. A module left with no file stays recorded, holding none, which is how a
+module others depend on gives away its only file, and its attribution goes
+when no claim is left. The giving module records a transition of kind
+`handed-over`, whose event comes before the taking module's in the same head
+move and whose read set names that transition. No taken file is written. The
+answers of `add` and of the committed record list each one in `handedOver`,
+as `{path, module, target, droppedClaims}`, `droppedClaims` being the claims
+that left, in the shape a claim map's answer gives them, and absent when
+empty. The taking module's claims on a taken file are the caller's, by the
+claim map.
+
+A hand-over neither discards an edit nor records one unasked. A taken file
+has to hold on disk the bytes of the candidate, and, where the candidate was
+read from the working tree, the bytes one of its holders committed; a missing
+file is refused too. The refusal is `base-output-changed`, lists the files in
+`paths`, and says to record the edit with the holder first, to supply it as
+this module's candidate in a directory, or to restore. Commit judges it again
+inside the lock, where a giving module that moved since its state was derived
+is a `write-conflict`, and a bare commit retries it.
 
 No command deletes a file another recorded module holds. A store written
 before this rule, and a merge of two histories, can hold one path twice.
@@ -954,7 +983,13 @@ were staged, and when any module carries working-tree drift it names
 each drifted module beside the exact `napl add` invocation that
 would stage it, so the empty commit is the teacher, never the trap.
 Commit sweeps the staged record it installed, so a later
-bare commit never re-attempts history; `napl gc` reports staged
+bare commit never re-attempts history. A record a bare commit refuses as
+stale, which is `stale-input`, `base-output-changed`, `write-conflict`,
+`invalid-receipt` or a file another module has taken since, is answered with
+`dropCommand` beside `record`: `napl commit --staged <record> --drop`, with
+the `--workspace` the caller gave, which discards that one record and nothing
+else; `--drop` without `--staged` is a usage error, and it removes only a
+record directory of the staging area. `napl gc` reports staged
 records among the unreachable, and `napl gc --apply` sweeps them:
 they are disposable litter by the git-state law, re-creatable by
 re-running add, and no one should ever hand-edit `.napl` to be rid of
@@ -982,7 +1017,8 @@ working tree is the default one, exactly as in git:
   resolves to its owning module through the owned globs (unique by
   commit invariant, so no `--module` is needed), and the staged state
   is that module's committed output with exactly the named files
-  overlaid from the working tree. Paths owned by different modules
+  overlaid from the working tree, onto nothing for a recorded module that
+  holds no file. Paths owned by different modules
   stage one record per module in one invocation. A path no module owns
   is a usage error naming the owned globs that do exist.
 - `napl add --module <name>` stages the module's whole owned tree as
@@ -1146,7 +1182,8 @@ positional trust or a separate query join.
 
 One map can say everything about the recorded claims. In a file given to
 `--attribution`, an entry may carry `claim: <index>`, the index
-`listedClaims` gives. As soon as one entry has `claim`, every entry is an
+`listedClaims` gives. As soon as one entry has `claim`, or the file says
+`edits: true` at the top level, every entry is an
 edit of the record: an entry with `claim` replaces that claim, `claim`
 with `drop: true` and no other member removes it, and an entry without
 `claim` is added. Every listed claim is named exactly once, and a
@@ -1157,9 +1194,10 @@ as `invalid-candidate` with the indexes, as `claimsNamedTwice`,
 `claimsOutOfRange` and `claimsLeftOut`. The answer of `add`, with
 `--check` or without, lists each removed claim in `droppedClaims` with
 its index, note, prompt range, file and lines as they were recorded, and
-carries no such member when nothing was dropped. A file in which no entry
-has `claim` holds one entry per listed claim, in the order listed, or the
-complete map. `claim` and `drop` are never recorded. Under
+carries no such member when nothing was dropped. So a file with `edits: true`
+and no listed claim adds its entries and carries every recorded claim. A file
+that says neither holds one entry per listed claim, in the order listed, or
+the complete map. `edits`, `claim` and `drop` are never recorded. Under
 `--no-verify` a claim map still edits the record, and nothing is
 validated. When a commit is
 retried against a moved head, a staged record's own map is taken as the
@@ -1180,6 +1218,12 @@ expect: { add_outcome: staged, dropped_claims_listed: true, unnamed_claims_carri
 name: a claim map that names claims wrongly is refused with the indexes
 given: { workspace: fixture_two_modules, attribution_file: claim_named_twice_or_left_out }
 expect: { outcome: invalid_candidate, indexes_named: true, staged_records: 0 }
+:::
+
+::: test
+name: "a map that says edits true only adds"
+given: { workspace: fixture_two_modules, attribution_file: edits_true_with_one_new_entry, add: module_form_with_claim_map }
+expect: { add_outcome: staged, recorded_claims_carried: true, new_claim_added: true, edits_member_recorded: false }
 :::
 
 ::: test
@@ -2224,7 +2268,12 @@ verification at the destination installs nothing. The crate the module
 left keeps every line but the two derived for it, its bare `pub mod` line
 and its call in `registry()`; a crate left empty is treated as `napl
 remove` treats it, so its entry file goes and the answer names the crate
-under `readyToDelete`. A commit that finds a module's earlier files under
+under `readyToDelete`. The answer lists in `leftReferences: [{path, line,
+text}]` each line of the old crate's entry file that still names what moved:
+a `mod` declaration of any visibility, a path in a `use` or in code, the same
+among the tokens of a macro call, or a `#[path]` naming a moved file, and no
+comment or string. It is absent when there is none, and `mv` edits none of
+those lines. A commit that finds a module's earlier files under
 another crate root does the same. A move never discards an edit: where an
 old file on disk differs from what the module committed, or is missing,
 `mv` refuses with `base-output-changed`, names the paths in `paths`,
@@ -2249,7 +2298,9 @@ state, deletes the installed files the module owned and no other module
 holds, re-derives every
 projection that mentioned it (a crate's derived entry file stops
 naming the module the moment no committed state owns its files), and
-closes the module's attribution record. Without an entry file, a crate
+closes the module's attribution record. A module that holds no file, having
+given its files away, leaves no crate, so no entry file is derived for it.
+Without an entry file, a crate
 counts as emptied when no recorded module holds a file under its `src`. It refuses when another
 committed module depends on the one leaving, naming the dependents;
 it refuses an unknown module; and it refuses when the module's
@@ -2271,6 +2322,36 @@ expect: { outcome: installed, module_files_deleted: true, snapshot_lacks_module_
 name: remove refuses a module another committed module depends on and names the dependents
 given: { workspace: fixture_two_modules_dependent, then: remove_the_dependency }
 expect: { outcome: refused, dependents_named: true, nothing_written: true }
+:::
+
+::: test
+name: "add --take moves one of several files to another module in one head move"
+given: { workspace: fixture_two_modules, add_paths: [file_of_leaf], module: consumer, flags: [--take] }
+expect: { one_head_move: true, handed_over_listed: true, file_bytes_untouched: true, other_claims_kept: true, fsck_findings: 0 }
+:::
+
+::: test
+name: "a module gives its only file away and stays recorded"
+given: { workspace: fixture_two_modules_dependent, then: take_the_only_file_of_the_dependency }
+expect: { giving_module_recorded: true, giving_module_files: [], fsck_findings: 0 }
+:::
+
+::: test
+name: "take refuses an edit it was not supplied"
+given: { workspace: fixture_two_modules, working_tree_edit: file_of_leaf, add_paths: [file_of_leaf], module: consumer, flags: [--take] }
+expect: { outcome: base_output_changed, paths_listed: true, nothing_written: true }
+:::
+
+::: test
+name: "mv lists the lines of the old entry file that still name the module"
+given: { workspace: fixture_two_modules, entry_file: names_the_module_by_hand, then: move_the_module }
+expect: { left_references_listed: true, lines_edited: false }
+:::
+
+::: test
+name: "a stale staged record is answered with the command that drops it alone"
+given: { staged: [stale_record, landable_record], then: [commit, run_the_printed_command] }
+expect: { stale_record_dropped: true, landable_record_kept: true }
 :::
 
 ::: test

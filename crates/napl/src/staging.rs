@@ -25,10 +25,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::attribution::{self, Attribution, ClaimEdit, Entry, SuppliedMap};
+use crate::attribution::{self, dropped_claim, Attribution, ClaimEdit, Entry, SuppliedMap};
 use crate::authoring::draft_receipt_for;
 use crate::candidate::{default_limits, ingest, Candidate, EntryKind, ScannedEntry};
-use crate::commit::{commit_with_mode, AttributionMode, CommitReport};
+use crate::commit::{commit_judged, AttributionMode, CommitReport};
 use crate::compile::{head_states, state_of};
 use crate::disk::{self, Store};
 use crate::error::{error, error_payload, OutcomeCode, Result};
@@ -41,7 +41,10 @@ use crate::target::{
     builtin_target, entry_file_paths, is_manifest_path, is_owned_path, owned_globs, placement_root,
     projection_owned_paths, TargetDef,
 };
-use crate::transaction::{check_candidate_shape, check_one_owner, held_by_others};
+use crate::transaction::{
+    check_candidate_shape, check_hand_over, check_one_owner, derive_releases, handed_over_json,
+    held_by_others, holders_of, shell_word, taken_paths, HandOver,
+};
 use crate::transport::{
     refusal_detail, refusal_payload, transport_attribution, TransportInputs, TransportOutcome,
 };
@@ -70,6 +73,46 @@ pub enum AddSource {
     NewModule(Vec<String>),
 }
 
+/// What `--take` asks of one `add`: nothing, the files this invocation names or
+/// every file of a candidate directory, or what a staged record already asks.
+#[derive(Debug, Clone, Default)]
+pub enum Take {
+    #[default]
+    No,
+    Asked,
+    Held(HandOver),
+}
+
+/// The files this record takes from other modules, as `take` asks.
+fn hand_over_of(
+    store: &Store,
+    states: &BTreeMap<(String, String), String>,
+    own: &(String, String),
+    source: &AddSource,
+    candidate: &Candidate,
+    take: &Take,
+) -> Result<HandOver> {
+    Ok(match take {
+        Take::No => HandOver::default(),
+        Take::Held(held) => held.clone(),
+        Take::Asked => match source {
+            AddSource::Overlay(paths) | AddSource::NewModule(paths) => HandOver {
+                files: holders_of(store, states, own, paths.iter())?,
+                supplied: false,
+            },
+            AddSource::CandidateDir(_) => HandOver {
+                files: taken_paths(store, states, own, candidate.manifest.keys())?,
+                supplied: true,
+            },
+            AddSource::WorkingTree => {
+                return Err(crate::cli::usage(
+                    "--take takes the files you name: `napl add <path>... --module <name> --take`, or the files of a candidate directory",
+                ))
+            }
+        },
+    })
+}
+
 /// Stage one module state from any of the three sources.
 ///
 /// Ingest the staged bytes into immutable blobs, validate against the slice,
@@ -86,6 +129,7 @@ pub fn add(
     usage_path: Option<&Path>,
     no_verify: bool,
     check: bool,
+    take: &Take,
 ) -> Result<Value> {
     let target = builtin_target(target_name)?;
     let sources = discover_sources(workspace)?;
@@ -97,6 +141,9 @@ pub fn add(
     })?;
     let store = disk::open(workspace);
     if prompt.kind != ModuleKind::Generated {
+        if !matches!(take, Take::No) {
+            return Err(takes_no_file(prompt));
+        }
         let unowned = unowned_files(workspace, &store, &target, &sources)?;
         let mut record = add_landing(
             workspace,
@@ -115,12 +162,25 @@ pub fn add(
     let entries = scan_source(workspace, &store, &target, module, &sources, source)?;
     let candidate = ingest(&entries, default_limits())?;
     check_candidate_shape(&target, &root, &candidate)?;
+    let own = (target_name.to_string(), module.to_string());
+    let states = head_states(&store, store.head()?.as_deref())?;
+    let hand_over = hand_over_of(&store, &states, &own, source, &candidate, take)?;
+    let releases = derive_releases(&store, &states, &own, &root, &hand_over)?;
     check_one_owner(
         &store,
-        &head_states(&store, store.head()?.as_deref())?,
+        &states,
         target_name,
         module,
         candidate.manifest.keys(),
+        &releases,
+    )?;
+    check_hand_over(
+        workspace,
+        &store,
+        &states,
+        &own,
+        &candidate.files,
+        &hand_over,
     )?;
     if let Err(err) = crate::surface::parse_gate(&target, &root, &candidate.files) {
         let mut data = match err.data {
@@ -155,9 +215,16 @@ pub fn add(
     )?;
     let mut unowned = unowned_files(workspace, &store, &target, &sources)?;
     unowned.retain(|path| !candidate.files.contains_key(path));
+    let handed = handed_over_json(&releases);
+    let answered = |mut answer: Value| {
+        if !handed.is_empty() {
+            answer["handedOver"] = json!(handed);
+        }
+        resolved.answered(answer)
+    };
 
     if check {
-        return Ok(resolved.answered(json!({
+        return Ok(answered(json!({
             "checked": true,
             "contractVersion": crate::version::CONTRACT_VERSION,
             "module": module,
@@ -196,8 +263,7 @@ pub fn add(
         }
         None => false,
     };
-    write_record(
-        &record_dir,
+    let mut record = record_body(
         module,
         target_name,
         &candidate.tree_hash,
@@ -207,9 +273,13 @@ pub fn add(
         } else {
             AttributionMode::Prove
         },
-    )?;
+    );
+    if !hand_over.files.is_empty() {
+        record["take"] = hand_over.json();
+    }
+    write_record_body(&record_dir, &record)?;
 
-    Ok(resolved.answered(json!({
+    Ok(answered(json!({
         "contractVersion": crate::version::CONTRACT_VERSION,
         "module": module,
         "outcome": "staged",
@@ -217,6 +287,15 @@ pub fn add(
         "target": target_name,
         "unownedFiles": unowned,
     })))
+}
+
+/// The refusal of `--take` for a module that holds no file.
+fn takes_no_file(prompt: &SourceModule) -> crate::error::CompilerError {
+    crate::cli::usage(&format!(
+        "module {:?} is a module of `kind: {}`, which holds no file, so it takes none: drop --take",
+        prompt.module,
+        prompt.kind.as_str()
+    ))
 }
 
 /// `napl add` for a module that owns no output. There is no candidate, no usage
@@ -328,7 +407,13 @@ pub fn add_working_tree_paths(
     usage_path: Option<&Path>,
     no_verify: bool,
     check: bool,
+    take: bool,
 ) -> Result<Value> {
+    if take && explicit_module.is_none() {
+        return Err(crate::cli::usage(
+            "--take needs --module <name>, the module that takes the files: `napl add <path>... --module <name> --take`",
+        ));
+    }
     let target = builtin_target(target_name)?;
     let sources = discover_sources(workspace)?;
     let store = disk::open(workspace);
@@ -413,6 +498,7 @@ pub fn add_working_tree_paths(
             usage_path,
             no_verify,
             check,
+            &if take { Take::Asked } else { Take::No },
         )?);
     }
     Ok(staged_payload(target_name, records))
@@ -790,7 +876,7 @@ pub fn staged_payload(target_name: &str, mut records: Vec<Value>) -> Value {
         if let Some(record) = records[0].get("record") {
             payload.insert("record".into(), record.clone());
         }
-        for key in ["validations", "notJudged", "droppedClaims"] {
+        for key in ["validations", "notJudged", "droppedClaims", "handedOver"] {
             if let Some(value) = records[0].get(key) {
                 payload.insert(key.into(), value.clone());
             }
@@ -953,7 +1039,9 @@ fn scan_source(
         AddSource::CandidateDir(dir) => scan_candidate(dir),
         AddSource::Overlay(paths) => {
             let mut staged = committed_output(store, &target.name, module)?;
-            if staged.is_empty() {
+            if staged.is_empty()
+                && crate::porcelain::committed_state(store, &target.name, module)?.is_none()
+            {
                 return Err(error(
                     OutcomeCode::InvalidCandidate,
                     format!(
@@ -1356,7 +1444,20 @@ pub fn write_record(
     attribution_present: bool,
     mode: AttributionMode,
 ) -> Result<()> {
-    let record = json!({
+    write_record_body(
+        record_dir,
+        &record_body(module, target_name, tree_hash, attribution_present, mode),
+    )
+}
+
+fn record_body(
+    module: &str,
+    target_name: &str,
+    tree_hash: &str,
+    attribution_present: bool,
+    mode: AttributionMode,
+) -> Value {
+    json!({
         "attribution": attribution_present,
         "candidateTreeHash": tree_hash,
         "mode": mode_slug(mode),
@@ -1364,10 +1465,13 @@ pub fn write_record(
         "noVerify": mode == AttributionMode::Escape,
         "receiptVersion": crate::receipt::RECEIPT_VERSION,
         "target": target_name,
-    });
+    })
+}
+
+fn write_record_body(record_dir: &Path, record: &Value) -> Result<()> {
     write_file(
         &record_dir.join("record.json"),
-        &crate::canon::canonical_bytes(&record),
+        &crate::canon::canonical_bytes(record),
     )
 }
 
@@ -1528,18 +1632,6 @@ fn resolve_attribution(
             })
         }
     }
-}
-
-/// One removed claim as it was recorded.
-fn dropped_claim(index: usize, entry: &Entry) -> Value {
-    let recorded = entry.as_json();
-    json!({
-        "file": recorded["file"],
-        "index": index as u64,
-        "lines": recorded["lines"],
-        "note": recorded["note"],
-        "promptLines": recorded["promptLines"],
-    })
 }
 
 /// Apply a claim map's edits to the transported record: replaced claims keep
@@ -1871,7 +1963,9 @@ pub struct StagedRecord {
 /// tool, so nobody hand-loops over records in wave order and gets it subtly
 /// wrong. Each record still goes through exactly the same guarded transaction
 /// `--staged` runs, and each reports its own outcome whatever the others did.
-pub fn commit_all(workspace: &Path) -> Result<(Value, i32)> {
+/// A record refused because the store moved under it is answered with the
+/// command that drops it, spelled with the `--workspace` the caller gave.
+pub fn commit_all(workspace: &Path, named: Option<&str>) -> Result<(Value, i32)> {
     let records = staged_records(workspace)?;
     let ordered = in_wave_order(workspace, records)?;
     let mut outcomes: Vec<Value> = Vec::new();
@@ -1893,14 +1987,19 @@ pub fn commit_all(workspace: &Path) -> Result<(Value, i32)> {
         if report.outcome == OutcomeCode::Success {
             head_moved = true;
         }
-        outcomes.push(json!({
+        let stale = refused_as_stale(&report);
+        let mut entry = json!({
             "module": record.module,
             "outcome": report.payload["outcome"].clone(),
             "record": record.relative,
             "report": report.payload,
             "retried": retried,
             "target": record.target,
-        }));
+        });
+        if stale {
+            entry["dropCommand"] = json!(drop_command(&record.relative, named));
+        }
+        outcomes.push(entry);
     }
     let mut payload = json!({
         "contractVersion": crate::version::CONTRACT_VERSION,
@@ -1949,6 +2048,58 @@ pub fn commit_all(workspace: &Path) -> Result<(Value, i32)> {
         };
     }
     Ok((payload, exit_code))
+}
+
+/// Whether a refusal says the record was staged against a store that has moved
+/// since: its identities no longer stand, or another module holds a file of it.
+fn refused_as_stale(report: &CommitReport) -> bool {
+    let moved = [
+        OutcomeCode::StaleInput,
+        OutcomeCode::BaseOutputChanged,
+        OutcomeCode::WriteConflict,
+        OutcomeCode::InvalidReceipt,
+    ]
+    .map(crate::error::outcome_slug);
+    report.payload["outcome"]
+        .as_str()
+        .is_some_and(|outcome| moved.contains(&outcome))
+        || report.payload.get("heldPaths").is_some()
+}
+
+/// The command that drops one staged record.
+fn drop_command(record: &str, named: Option<&str>) -> String {
+    let workspace = named.map_or_else(String::new, |dir| {
+        format!(" --workspace {}", shell_word(dir))
+    });
+    format!(
+        "napl commit --staged {} --drop{workspace}",
+        shell_word(record)
+    )
+}
+
+/// Discard one staged record, whatever it holds. Nothing else in the store, the
+/// staging area or the working tree moves.
+pub fn drop_staged(workspace: &Path, record: &Path) -> Result<Value> {
+    let staging = workspace.join(STAGING_DIR);
+    let named = record_directory(record)?;
+    let found = named.canonicalize().map_err(|e| disk::io(&named, &e))?;
+    let inside = staging.canonicalize().ok();
+    let (true, Some(name)) = (found.parent() == inside.as_deref(), found.file_name()) else {
+        return Err(error(
+            OutcomeCode::InvalidReceipt,
+            format!("no staged record at {}", record.display()),
+        ));
+    };
+    let dir = staging.join(name);
+    let meta = record_meta(&dir)?;
+    sweep_record(workspace, &dir)?;
+    Ok(json!({
+        "contractVersion": crate::version::CONTRACT_VERSION,
+        "dropped": display_path(workspace, &dir),
+        "module": meta["module"],
+        "outcome": "success",
+        "target": meta["target"],
+    }))
 }
 
 /// Every module whose committed output the working tree has moved away from,
@@ -2100,7 +2251,7 @@ fn retryable_against_a_moved_head(outcome: OutcomeCode) -> bool {
 /// The record directory is keyed by the candidate tree hash, which the bytes did
 /// not change, so the record rewrites itself at the same path.
 fn rederive_against_head(workspace: &Path, record: &StagedRecord) -> Result<()> {
-    let (receipt_path, candidate_dir, attribution_path, mode) = resolve(&record.path)?;
+    let (receipt_path, candidate_dir, attribution_path, mode, hand_over) = resolve(&record.path)?;
     let read = || std::fs::read(&receipt_path).map_err(|e| disk::io(&receipt_path, &e));
     let staged = read()?;
     let named = parse_receipt(&staged)?.base_state_key;
@@ -2128,6 +2279,7 @@ fn rederive_against_head(workspace: &Path, record: &StagedRecord) -> Result<()> 
         None,
         mode == AttributionMode::Escape,
         false,
+        &Take::Held(hand_over),
     )?;
     if parse_receipt(&read()?)?.base_state_key != named {
         write_file(&receipt_path, &staged)?;
@@ -2198,18 +2350,20 @@ pub fn commit_staged(workspace: &Path, record: &Path) -> CommitReport {
             crate::kinds::commit_record(workspace, record)
         }
         Ok(_) => match resolve(record) {
-            Ok((receipt_path, candidate_dir, attribution_path, mode)) => {
+            Ok((receipt_path, candidate_dir, attribution_path, mode, hand_over)) => {
                 let staged_prompt = candidate_dir
                     .parent()
                     .map(|dir| dir.join(DOCS_PROMPT_FILE))
                     .filter(|path| path.is_file());
-                commit_with_mode(
+                commit_judged(
                     workspace,
                     &receipt_path,
                     &candidate_dir,
                     attribution_path.as_deref(),
                     mode,
                     staged_prompt.as_deref(),
+                    &hand_over,
+                    None,
                 )
             }
             Err(err) => CommitReport {
@@ -2270,7 +2424,11 @@ fn record_kind(record: &Path) -> Result<Option<String>> {
     Ok(record_meta(&dir)?["kind"].as_str().map(str::to_string))
 }
 
-fn resolve(record: &Path) -> Result<(PathBuf, PathBuf, Option<PathBuf>, AttributionMode)> {
+/// The receipt, candidate, claim map, attribution mode and hand-over of one
+/// staged record.
+type Resolution = (PathBuf, PathBuf, Option<PathBuf>, AttributionMode, HandOver);
+
+fn resolve(record: &Path) -> Result<Resolution> {
     let record_dir = record_directory(record)?;
     let meta = record_meta(&record_dir)?;
     let no_verify = meta["noVerify"].as_bool().unwrap_or(false);
@@ -2291,6 +2449,7 @@ fn resolve(record: &Path) -> Result<(PathBuf, PathBuf, Option<PathBuf>, Attribut
         record_dir.join("candidate"),
         attribution_path,
         mode,
+        HandOver::read(&meta["take"]),
     ))
 }
 
