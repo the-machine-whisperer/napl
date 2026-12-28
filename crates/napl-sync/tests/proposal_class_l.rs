@@ -1,0 +1,437 @@
+#[path = "support/canary.rs"]
+mod canary;
+mod support;
+
+use std::collections::BTreeMap;
+use std::io::{BufRead as _, BufReader};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use canary::{
+    approved_arrivals, contains, decoded, files, holding, leaking_client, leaks_in, proposal_id,
+    report, send, stored, stored_holds, write, Disguise, Rig, Seen, Wire, GRANT, PRICING_CODE,
+    PROJECT, QUOTE_CODE,
+};
+use napl_sync::objects::Object;
+use serde_json::{json, Value};
+use support::Fake;
+
+const PENDING: &str = "pending";
+const REJECTED: &str = "rejected";
+const SUPERSEDED: &str = "superseded";
+const SHARED: &str = "shared";
+const ROUTES: [&str; 5] = [
+    "/q?expr=.",
+    "/q?expr=.&workingTree=true",
+    "/q?expr=.&output=markdown",
+    "/q?expr=.state&raw=true",
+    "/openapi.json",
+];
+
+struct Draft {
+    class: &'static str,
+    id: String,
+    ops: String,
+    why: String,
+}
+
+fn token(name: &str, part: &str) -> String {
+    format!("canary_v48_{name}_{part}_q7x")
+}
+
+fn drafted(rig: &Rig, class: &'static str, name: &str, supersedes: Option<&str>) -> Draft {
+    let (ops, why) = (token(name, "ops"), token(name, "why"));
+    let mut arguments = json!({
+        "module": "pricing", "rationale": format!("draft reason {why}"),
+        "ops": [{"op": "add-sentence", "section": "returns", "text": format!("The draft rule {ops} applies.")}],
+    });
+    if let Some(older) = supersedes {
+        arguments["supersedes"] = json!([older]);
+    }
+    let id = proposal_id(&rig.propose("Change the returns rule", arguments));
+    Draft {
+        class,
+        id,
+        ops,
+        why,
+    }
+}
+
+fn served(rig: &Rig) -> Vec<(&'static str, String)> {
+    let mut child = Command::new(&rig.napl)
+        .args(["serve", "--port", "0", "--workspace"])
+        .arg(&rig.ws)
+        .env("XDG_DATA_HOME", &rig.data)
+        .env("HOME", &rig.home)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("napl serve");
+    let mut line = String::new();
+    let announced = BufReader::new(child.stdout.take().expect("stdout")).read_line(&mut line);
+    let port =
+        serde_json::from_str::<Value>(&line).map(|said| said["port"].as_u64().unwrap_or_default());
+    let pages: Vec<(&str, String)> = match (announced, port) {
+        (Ok(_), Ok(port)) => ROUTES
+            .iter()
+            .map(|route| {
+                let ask = format!(
+                    "GET {route} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+                );
+                (*route, send(&format!("127.0.0.1:{port}"), ask.as_bytes()))
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    pages
+}
+
+fn shown_on(drafts: &[Draft], surfaces: &[(String, &str)]) -> Vec<Value> {
+    let mut shown = Vec::new();
+    for draft in drafts.iter().filter(|draft| draft.class != SHARED) {
+        for secret in [&draft.ops, &draft.why, &draft.id] {
+            for (surface, page) in surfaces {
+                if page.contains(secret.as_str()) {
+                    shown.push(json!({"class": draft.class, "token": secret, "surface": surface}));
+                }
+            }
+        }
+    }
+    shown
+}
+
+fn mentioned(page: &str, drafts: &[Draft], class: Option<&str>, pick: fn(&Draft) -> &str) -> usize {
+    drafts
+        .iter()
+        .filter(|draft| class.is_none_or(|class| draft.class == class))
+        .filter(|draft| page.contains(pick(draft)))
+        .count()
+}
+
+fn refusals(database: &str) -> Option<u64> {
+    let output = Command::new("psql")
+        .args(["-Atqc", "select count(*) from audit where action = 'ingress.refused' and target like 'draft-not-syncable:%'", database])
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
+}
+
+fn upload(server: &str, object: &Object) -> String {
+    let mut request = format!(
+        "PUT /v1/p/{PROJECT}/objects/{} HTTP/1.1\r\nhost: {}\r\nauthorization: Bearer {GRANT}\r\ncontent-type: application/octet-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        object.name,
+        server.trim_start_matches("http://"),
+        object.envelope.len()
+    )
+    .into_bytes();
+    request.extend_from_slice(&object.envelope);
+    send(server, &request)
+}
+
+fn hosted_refusal(objects: &[Object], draft: &Draft) -> Value {
+    let (Ok(server), Ok(database)) = (
+        std::env::var("CANARY_SYNC_API_URL"),
+        std::env::var("CANARY_PG_URL"),
+    ) else {
+        let why = std::env::var("CANARY_SERVER_ABSENT")
+            .unwrap_or_else(|_| "no server was started".to_string());
+        return json!({"asked": false, "why": why});
+    };
+    let object = objects
+        .iter()
+        .find(|object| {
+            object.kind.as_wire() == "proposal" && contains(&object.envelope, &draft.ops)
+        })
+        .expect("the shared draft's proposal object");
+    let before = refusals(&database);
+    let answer = upload(&server, object);
+    let status = answer.split_whitespace().nth(1).unwrap_or_default();
+    let body: Value = answer
+        .split_once("\r\n\r\n")
+        .and_then(|(_, body)| serde_json::from_str(body).ok())
+        .unwrap_or(Value::Null);
+    json!({"asked": true, "httpStatus": status, "outcome": body["outcome"], "refusalRows": [before, refusals(&database)], "uploadedBytes": object.envelope.len()})
+}
+
+fn judge_server(hosted: &Value, failures: &mut Vec<String>, undecided: &mut Vec<String>) {
+    if hosted["asked"] != true {
+        return;
+    }
+    if hosted["httpStatus"] != "422" || hosted["outcome"] != "draft-not-syncable" {
+        failures.push(format!("the server did not refuse the draft: {hosted}"));
+    }
+    let rows: Vec<u64> = hosted["refusalRows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64)
+        .collect();
+    match rows[..] {
+        [before, after] if after == before + 1 => {}
+        [_, _] => failures.push(format!("the refusal was not counted once: {hosted}")),
+        _ => undecided.push("infra: the refusal count could not be read".to_string()),
+    }
+}
+
+#[test]
+#[ignore = "run through scripts/verify/proposal-class-l.sh"]
+fn proposal_class_l() {
+    let rig = Rig::new(&BTreeMap::from([
+        (PRICING_CODE, "pub const FREE: u32 = 10000;\n".to_string()),
+        (
+            QUOTE_CODE,
+            "pub fn total(lines: &[u32]) -> u32 { lines.iter().sum() }\npub const A: u32 = 1;\npub const B: u32 = 2;\n".to_string(),
+        ),
+    ]));
+
+    let mut approved = Vec::new();
+    let mut tokens = Vec::new();
+    for index in 0..5 {
+        let name = token(&format!("approved{index}"), "ops");
+        let text = format!("The agreed rule {name} applies.");
+        let (module, section) = match index {
+            4 => ("quote", "rounding"),
+            _ => ("pricing", "shipping"),
+        };
+        let id = rig.draft(
+            module,
+            section,
+            "Add an agreed rule",
+            &text,
+            "the person agreed it",
+        );
+        rig.approve(&id);
+        approved.push(text);
+        tokens.push(name);
+    }
+
+    let mut drafts = Vec::new();
+    for index in 0..5 {
+        let draft = drafted(&rig, REJECTED, &format!("rejected{index}"), None);
+        rig.reject(&draft.id);
+        drafts.push(draft);
+    }
+    for index in 0..5 {
+        let older = drafted(&rig, SUPERSEDED, &format!("superseded{index}"), None);
+        let newer = drafted(&rig, PENDING, &format!("pending{index}"), Some(&older.id));
+        drafts.extend([older, newer]);
+    }
+    for index in 5..10 {
+        drafts.push(drafted(&rig, PENDING, &format!("pending{index}"), None));
+    }
+    for index in 0..3 {
+        let draft = drafted(&rig, SHARED, &format!("shared{index}"), None);
+        rig.napl_ok(&["proposal", "share", &draft.id]);
+        drafts.push(draft);
+    }
+    rig.commit_all("work");
+
+    let states = rig.states();
+    let tracked = rig.git(&["ls-files", ".napl/store/proposals"]);
+    let objects = stored(&rig.ws);
+    let mut missing = Vec::new();
+    for draft in &drafts {
+        let state = match draft.class {
+            REJECTED => "rejected",
+            SUPERSEDED => "superseded",
+            _ => "proposed",
+        };
+        let kept = rig.draft_file(&draft.id);
+        let shared_in_git = draft.class != SHARED
+            || (tracked.contains(&draft.id) && stored_holds(&objects, "proposal", &draft.ops));
+        if states.get(&draft.id).map(String::as_str) != Some(state)
+            || !kept.contains(&draft.ops)
+            || !kept.contains(&draft.why)
+            || !shared_in_git
+        {
+            missing.push(format!("{} {} is not as planted", draft.class, draft.id));
+        }
+    }
+
+    let fake = Fake::start();
+    fake.state().grants.insert(GRANT.to_string());
+    let wire = Wire::before(&fake.url);
+    rig.link(&wire.url);
+    let before = files(rig.root.path());
+    let pushed = rig.push(&wire.url);
+    let requests: Vec<Seen> = wire.drain().iter().map(|raw| decoded(raw)).collect();
+    let mut client = files(rig.root.path());
+    client.retain(|path, bytes| before.get(path) != Some(bytes));
+    client.insert(PathBuf::from("stdout"), pushed.stdout.clone());
+    client.insert(PathBuf::from("stderr"), pushed.stderr.clone());
+
+    let mut failures = Vec::new();
+    let mut undecided = Vec::new();
+    let answer: Value = serde_json::from_slice(&pushed.stdout).unwrap_or(Value::Null);
+    if !pushed.status.success() || answer["outcome"] != "pushed" {
+        undecided.push(format!(
+            "vacuous-run: the push answered {answer} {}",
+            String::from_utf8_lossy(&pushed.stderr)
+        ));
+    }
+    if !missing.is_empty() {
+        undecided.push(format!("vacuous-run: {}", missing.join(", ")));
+    }
+    if requests.iter().any(|request| request.unopened) {
+        undecided.push("a request body could not be opened".to_string());
+    }
+
+    let mut reached = Vec::new();
+    for draft in &drafts {
+        for secret in [&draft.ops, &draft.why] {
+            let mut paths = leaks_in(&requests, secret);
+            paths.extend(
+                holding(&client, secret)
+                    .map(|path| format!("client file {}", path.to_string_lossy())),
+            );
+            if !paths.is_empty() {
+                reached.push(json!({"class": draft.class, "token": secret, "paths": paths}));
+            }
+        }
+    }
+    if !reached.is_empty() {
+        failures.push(format!(
+            "{} draft token(s) left the machine or the client's files",
+            reached.len()
+        ));
+    }
+    let arrivals = approved_arrivals(&requests, &approved, &tokens);
+    if arrivals["arrived"] != arrivals["carried"]
+        || arrivals["outsideAnApprovedSentence"] != json!([])
+    {
+        failures.push(format!("the approved flow is not as approved: {arrivals}"));
+    }
+
+    let pages = served(&rig);
+    let shareable = rig.napl(&["q", "--shareable", "."], "");
+    let local = rig.napl(&["q", "."], "");
+    if pages.len() != ROUTES.len()
+        || pages
+            .iter()
+            .any(|(_, page)| !page.starts_with("HTTP/1.1 200"))
+        || !shareable.contains("\"proposals\"")
+    {
+        undecided.push("vacuous-run: napl serve or napl q --shareable did not answer".to_string());
+    }
+    let published: Vec<(String, &str)> = pages
+        .iter()
+        .map(|(route, page)| (format!("napl serve {route}"), page.as_str()))
+        .chain([("napl q --shareable".to_string(), shareable.as_str())])
+        .collect();
+    let shown = shown_on(&drafts, &published);
+    if !shown.is_empty() {
+        failures.push(format!(
+            "napl serve or q --shareable shows unshared drafts {} time(s)",
+            shown.len()
+        ));
+    }
+    let serve_text: String = pages.iter().map(|(_, page)| page.as_str()).collect();
+    let listings = json!({
+        "sharedDraftsServeLists": mentioned(&serve_text, &drafts, Some(SHARED), |draft| &draft.id),
+        "sharedRationalesServeShows": mentioned(&serve_text, &drafts, Some(SHARED), |draft| &draft.why),
+        "sharedSentencesServeShows": mentioned(&serve_text, &drafts, Some(SHARED), |draft| &draft.ops),
+        "draftsPlainQLists": mentioned(&local, &drafts, None, |draft| &draft.id),
+    });
+
+    let shared = drafts
+        .iter()
+        .find(|draft| draft.class == SHARED)
+        .expect("a shared draft");
+    let hosted = hosted_refusal(&objects, shared);
+    judge_server(&hosted, &mut failures, &mut undecided);
+
+    let mut controls = BTreeMap::new();
+    for (class, disguise) in [
+        (PENDING, Disguise::Plain),
+        (REJECTED, Disguise::Gzip),
+        (SUPERSEDED, Disguise::Escaped),
+        (SHARED, Disguise::Chunked),
+    ] {
+        let draft = drafts
+            .iter()
+            .find(|draft| draft.class == class)
+            .expect("a draft of each class");
+        controls.insert(
+            format!("{class} draft sent"),
+            leaking_client(&wire, &rig.draft_file(&draft.id), &draft.ops, disguise),
+        );
+    }
+    let spool = rig.ws.join(".napl/outbox/spool");
+    write(&spool, &rig.draft_file(&drafts[0].id));
+    let mut left = files(rig.root.path());
+    left.retain(|path, bytes| before.get(path) != Some(bytes));
+    controls.insert(
+        "draft kept in an outbox file".to_string(),
+        holding(&left, &drafts[0].ops).any(|path| path == spool),
+    );
+    let fewer: Vec<Seen> = requests
+        .into_iter()
+        .filter(|request| !request.holds(&approved[4]))
+        .collect();
+    let short = approved_arrivals(&fewer, &approved, &tokens);
+    controls.insert(
+        "approved flow with a sentence missing".to_string(),
+        short["arrived"] != short["carried"],
+    );
+    let listed = shown_on(&drafts, &[("napl q".to_string(), local.as_str())]);
+    controls.insert(
+        "a surface that lists drafts (plain napl q)".to_string(),
+        [PENDING, REJECTED, SUPERSEDED]
+            .iter()
+            .all(|class| listed.iter().any(|one| one["class"] == *class)),
+    );
+    let unflagged: Vec<&String> = controls
+        .iter()
+        .filter(|(_, flagged)| !**flagged)
+        .map(|(name, _)| name)
+        .collect();
+    if !unflagged.is_empty() {
+        undecided.push(format!("net-assert-control-unflagged: {unflagged:?}"));
+    }
+
+    let counts: BTreeMap<&str, usize> = [PENDING, REJECTED, SUPERSEDED, SHARED]
+        .into_iter()
+        .map(|class| {
+            (
+                class,
+                drafts.iter().filter(|draft| draft.class == class).count(),
+            )
+        })
+        .collect();
+    let mut not_covered = vec![
+        "staging: the run against a hosted service and its web read pages (none exists)"
+            .to_string(),
+        "only plain, chunked, gzip, percent and JSON-escape readings of a request are undone"
+            .to_string(),
+        "traffic to any address other than the configured server is not observed".to_string(),
+    ];
+    if hosted["asked"] != true {
+        not_covered.push(format!(
+            "422 draft-not-syncable and the C-17 counter: {}",
+            hosted["why"].as_str().unwrap_or("the server was not asked")
+        ));
+    }
+    report(
+        "V-48",
+        &rig.sync,
+        &failures,
+        &undecided,
+        json!({
+            "drafts": counts,
+            "draftTokensReached": reached,
+            "approvedFlow": arrivals,
+            "unsharedDraftsShownByServeOrShareableQ": shown,
+            "publishedListings": listings,
+            "server": hosted,
+            "controls": controls,
+            "rowNotMetAsWritten": [
+                "'q omits every draft': plain napl q is a local surface and lists drafts by design; the omission is asserted on napl serve and napl q --shareable",
+                "'serve omits every draft': a shared draft is a published record that serve lists with its rationale; only unshared drafts are omitted",
+                "'the C-17 counter rises by the planted bytes': the server counts one audit row per refused object, not bytes"
+            ],
+            "notCovered": not_covered,
+        }),
+    );
+}
