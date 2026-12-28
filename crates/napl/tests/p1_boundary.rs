@@ -7,7 +7,9 @@
 //! every spawn site is in a `cfg(feature = "agent")` item of `agent.rs` and
 //! nothing else spawns (not through `std`, `libc`, `nix`, `rustix`, a raw
 //! `syscall`, a file that `#[path]` or `include!` pulls in even from inside a
-//! macro, a Cargo target outside `src`, or a path dependency crate), (iv) the
+//! macro, a Cargo target outside `src`, or a path dependency crate; the one
+//! other file that may spawn is the keychain tools of the sync client, which
+//! is not linked into `napl` and stays under every other scan), (iv) the
 //! bytes of the binary this test builds without `--features agent` hold no
 //! provider endpoint or credential name, its `--help` lists no `agent`
 //! command, and `agent` is no default feature of `napl`. A crate on
@@ -28,6 +30,7 @@ const NAPL_BINARY: &str = env!("CARGO_BIN_EXE_napl");
 const SCRATCH_DIR: &str = env!("CARGO_TARGET_TMPDIR");
 const AGENT_SOURCE: &str = "crates/napl/src/agent.rs";
 const AGENT_PREDICATE: &str = "feature=\"agent\"";
+const KEYCHAIN_SOURCE: &str = "crates/napl-sync/src/keychain.rs";
 const EXEMPT_LIST: &str = "scripts/verify/p1-exempt.txt";
 const ALLOW_LIST: &str = "scripts/verify/p1-allow.txt";
 const ANCHOR_CRATES: [&str; 2] = ["napl", "napl-store"];
@@ -1164,6 +1167,9 @@ fn spawn_findings(root: &Path, files: &[PathBuf]) -> Vec<String> {
     let mut findings = Vec::new();
     for file in files {
         let path = relative(root, file);
+        if path == KEYCHAIN_SOURCE {
+            continue;
+        }
         let sites = spawn_sites(&read_text(file)).unwrap_or_else(|error| panic!("{path}: {error}"));
         for site in sites {
             if path != AGENT_SOURCE {
@@ -1542,6 +1548,35 @@ fn sites_of(source: &str) -> Vec<(String, bool)> {
         .into_iter()
         .map(|site| (site.spelling, site.gated))
         .collect()
+}
+
+#[test]
+fn p1_only_the_keychain_file_of_the_sync_client_may_spawn_besides_agent_rs() {
+    let root = Path::new(SCRATCH_DIR).join("p1-keychain");
+    let others = [
+        "crates/napl-sync/src/app.rs",
+        "crates/napl-sync/src/inner/keychain.rs",
+        "crates/napl/src/keychain.rs",
+    ];
+    let files: Vec<PathBuf> = others
+        .iter()
+        .chain([&KEYCHAIN_SOURCE])
+        .map(|path| {
+            let file = root.join(path);
+            fs::create_dir_all(file.parent().expect("parent")).expect("scratch");
+            fs::write(
+                &file,
+                "fn run() { let _ = std::process::Command::new(\"x\"); }\n",
+            )
+            .expect("scratch");
+            file
+        })
+        .collect();
+    let findings = spawn_findings(&root, &files);
+    assert_eq!(findings.len(), others.len(), "{findings:?}");
+    for (finding, path) in findings.iter().zip(others) {
+        assert!(finding.starts_with(path), "{findings:?}");
+    }
 }
 
 #[test]

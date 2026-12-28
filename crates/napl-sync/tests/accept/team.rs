@@ -44,6 +44,7 @@ impl Team {
         let fake = Fake::start();
         fake.state().polls = 1;
         rig.env("XDG_CONFIG_HOME", &scratch.join("config").to_string_lossy());
+        rig.env("NAPL_SYNC_CREDENTIALS", "file");
         for args in [
             ["login", "--server", fake.url.as_str()],
             ["link", "--project", PROJECT],

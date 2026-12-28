@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use napl_store::store_hash::canonical_json;
 use serde_json::{json, Map, Value};
 
-use crate::outcome::{integrity, io_error, Result};
+use crate::keychain::Keychain;
+use crate::outcome::{integrity, io_error, unauthenticated, Failure, Result, EXIT_IO};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Credential {
@@ -22,6 +23,19 @@ pub trait CredentialStore {
     fn remove(&self, server: &str) -> Result<()>;
     fn servers(&self) -> Result<Vec<String>>;
     fn lock(&self) -> Result<Box<dyn Any>>;
+
+    fn stored_in(&self, _server: &str) -> Result<&'static str> {
+        Ok("file")
+    }
+
+    fn probe(&self, _server: &str) -> Result<()> {
+        Ok(())
+    }
+}
+
+enum Entry {
+    Here(Credential),
+    InKeychain(String),
 }
 
 pub struct FileStore {
@@ -33,6 +47,61 @@ const LOCK_FILE: &str = "credentials.lock";
 
 pub fn file_store(dir: PathBuf) -> FileStore {
     FileStore { dir }
+}
+
+pub struct KeychainStore {
+    file: FileStore,
+    keychain: Option<Keychain>,
+}
+
+pub fn keychain_store(file: FileStore, keychain: Option<Keychain>) -> KeychainStore {
+    KeychainStore { file, keychain }
+}
+
+fn unanswered(server: &str, keychain: &str) -> Failure {
+    Failure::new(
+        "keychain-error",
+        EXIT_IO,
+        format!(
+            "the login for {server} is in the keychain and no keychain answers here; let it answer, or set NAPL_SYNC_CREDENTIALS=file and log in again"
+        ),
+    )
+    .with("keychain", json!(keychain))
+}
+
+fn credential(entry: &Value) -> Option<Credential> {
+    Some(Credential {
+        access: entry["accessToken"].as_str()?.to_string(),
+        refresh: entry["refreshToken"].as_str()?.to_string(),
+        principal: entry["principal"].clone(),
+    })
+}
+
+fn entry_of(credential: &Credential) -> Value {
+    json!({
+        "accessToken": credential.access,
+        "refreshToken": credential.refresh,
+        "principal": credential.principal,
+    })
+}
+
+fn sealed(credential: &Credential) -> String {
+    canonical_json(&entry_of(credential))
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn opened(secret: &str) -> Option<Credential> {
+    let bytes: Option<Vec<u8>> = secret
+        .as_bytes()
+        .chunks(2)
+        .map(|pair| {
+            let digits = std::str::from_utf8(pair).ok()?;
+            u8::from_str_radix(digits, 16).ok()
+        })
+        .collect();
+    credential(&serde_json::from_slice(&bytes?).ok()?)
 }
 
 fn private_dir(dir: &Path) -> Result<()> {
@@ -51,7 +120,7 @@ fn private_options() -> fs::OpenOptions {
 }
 
 impl FileStore {
-    fn read(&self) -> Result<BTreeMap<String, Credential>> {
+    fn read(&self) -> Result<BTreeMap<String, Entry>> {
         let path = self.dir.join(FILE);
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
@@ -66,31 +135,30 @@ impl FileStore {
         Ok(entries
             .into_iter()
             .filter_map(|(server, entry)| {
-                let access = entry["accessToken"].as_str()?.to_string();
-                let refresh = entry["refreshToken"].as_str()?.to_string();
-                let principal = entry["principal"].clone();
-                Some((
-                    server,
-                    Credential {
-                        access,
-                        refresh,
-                        principal,
-                    },
-                ))
+                let held = match entry["keychain"].as_str() {
+                    Some(keychain) => Entry::InKeychain(keychain.to_string()),
+                    None => Entry::Here(credential(&entry)?),
+                };
+                Some((server, held))
             })
             .collect())
     }
 
-    fn write(&self, entries: &BTreeMap<String, Credential>) -> Result<()> {
+    fn put(&self, server: &str, entry: Entry) -> Result<()> {
+        let mut entries = self.read()?;
+        entries.insert(server.to_string(), entry);
+        self.write(&entries)
+    }
+
+    fn write(&self, entries: &BTreeMap<String, Entry>) -> Result<()> {
         private_dir(&self.dir)?;
         let servers: Map<String, Value> = entries
             .iter()
-            .map(|(server, credential)| {
-                let entry = json!({
-                    "accessToken": credential.access,
-                    "refreshToken": credential.refresh,
-                    "principal": credential.principal,
-                });
+            .map(|(server, held)| {
+                let entry = match held {
+                    Entry::Here(credential) => entry_of(credential),
+                    Entry::InKeychain(keychain) => json!({"keychain": keychain}),
+                };
                 (server.clone(), entry)
             })
             .collect();
@@ -112,13 +180,18 @@ impl FileStore {
 
 impl CredentialStore for FileStore {
     fn load(&self, server: &str) -> Result<Option<Credential>> {
-        Ok(self.read()?.remove(server))
+        match self.read()?.remove(server) {
+            Some(Entry::Here(credential)) => Ok(Some(credential)),
+            Some(Entry::InKeychain(keychain)) => Err(unauthenticated(format!(
+                "the login for {server} is in the keychain, which this run does not use because NAPL_SYNC_CREDENTIALS is `file` or no keychain answers here; let it answer, or run napl-sync login --server {server}"
+            ))
+            .with("keychain", json!(keychain))),
+            None => Ok(None),
+        }
     }
 
     fn save(&self, server: &str, credential: &Credential) -> Result<()> {
-        let mut entries = self.read()?;
-        entries.insert(server.to_string(), credential.clone());
-        self.write(&entries)
+        self.put(server, Entry::Here(credential.clone()))
     }
 
     fn remove(&self, server: &str) -> Result<()> {
@@ -144,5 +217,97 @@ impl CredentialStore for FileStore {
             .map_err(|error| io_error(&path, &error))?;
         file.lock().map_err(|error| io_error(&path, &error))?;
         Ok(Box::new(file))
+    }
+}
+
+impl KeychainStore {
+    fn holds(&self, server: &str) -> Result<Option<String>> {
+        Ok(match self.file.read()?.remove(server) {
+            Some(Entry::InKeychain(keychain)) => Some(keychain),
+            _ => None,
+        })
+    }
+}
+
+impl CredentialStore for KeychainStore {
+    fn load(&self, server: &str) -> Result<Option<Credential>> {
+        let held = match self.file.read()?.remove(server) {
+            Some(Entry::Here(credential)) => return Ok(Some(credential)),
+            Some(Entry::InKeychain(keychain)) => keychain,
+            None => return Ok(None),
+        };
+        let Some(keychain) = &self.keychain else {
+            return Err(unanswered(server, &held));
+        };
+        keychain
+            .read(server)?
+            .as_deref()
+            .and_then(opened)
+            .map(Some)
+            .ok_or_else(|| {
+                unauthenticated(format!(
+                    "the keychain gave no token for {server}: it is locked or the item is gone; run napl-sync login --server {server}"
+                ))
+                .with("keychain", json!(keychain.kind.name()))
+                .with("keychainItem", json!("absent"))
+            })
+    }
+
+    fn save(&self, server: &str, credential: &Credential) -> Result<()> {
+        let held = self.holds(server)?;
+        let Some(keychain) = &self.keychain else {
+            return match held {
+                Some(name) => Err(unanswered(server, &name)),
+                None => self.file.save(server, credential),
+            };
+        };
+        match keychain.write(server, &sealed(credential)) {
+            Ok(()) => {
+                let name = keychain.kind.name().to_string();
+                self.file.put(server, Entry::InKeychain(name))
+            }
+            Err(failure) if held.is_some() => Err(failure),
+            Err(_) => self.file.save(server, credential),
+        }
+    }
+
+    fn remove(&self, server: &str) -> Result<()> {
+        let held = self.holds(server)?;
+        match &self.keychain {
+            Some(keychain) => match keychain.delete(server) {
+                Err(failure) if held.is_some() => Err(failure),
+                _ => self.file.remove(server),
+            },
+            None => match held {
+                Some(name) => Err(unanswered(server, &name)),
+                None => self.file.remove(server),
+            },
+        }
+    }
+
+    fn servers(&self) -> Result<Vec<String>> {
+        self.file.servers()
+    }
+
+    fn lock(&self) -> Result<Box<dyn Any>> {
+        self.file.lock()
+    }
+
+    fn stored_in(&self, server: &str) -> Result<&'static str> {
+        Ok(match self.holds(server)? {
+            Some(_) => "keychain",
+            None => "file",
+        })
+    }
+
+    fn probe(&self, server: &str) -> Result<()> {
+        let _guard = self.file.lock()?;
+        let Some(held) = self.holds(server)? else {
+            return Ok(());
+        };
+        match &self.keychain {
+            Some(keychain) => keychain.probe(server),
+            None => Err(unanswered(server, &held)),
+        }
     }
 }
