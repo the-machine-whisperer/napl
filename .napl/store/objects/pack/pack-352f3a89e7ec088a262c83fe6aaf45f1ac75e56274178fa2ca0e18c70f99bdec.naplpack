@@ -1,0 +1,465 @@
+napl-store pack v1 9
+napl-store transition v1 875
+{"baseStateKey":"a80db9748bb327cde088968f3718a0510195dd9db8027886d699b7523994cbfa","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"d5ecd9e87b70aed3da42b1b59137d3ef5f0e86fb12e9578efdf9d0bab29e4e12","installPaths":["crates/napl/src/init.rs","crates/napl/src/watch.rs"],"module":"commands","newState":"bfaef66b3e8c619540b07db5bfe3b902636de99bd92c22f51491a5645baba4fa","readSet":["base-state:a80db9748bb327cde088968f3718a0510195dd9db8027886d699b7523994cbfa","input-key:d5ecd9e87b70aed3da42b1b59137d3ef5f0e86fb12e9578efdf9d0bab29e4e12","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"cbb7aae7577a64d63e8050b8685c6a1eb3653ecfc85e76ff4b1686426c3482b4","surface":"1d77303eb410f234d96be01df90226c45d33f20b7a9d0257f89c50eb8b1dd11c","target":"rust","writeSet":["owned:crates/napl","module-state:rust/commands"]}
+napl-store event v1 158
+{"content":"3a1b464c2433bf7d105db392475e35aea67270ec89116dc232daaf82abbecc11","parents":["adf34b1210079abf93e273fe5a3d222f90ada46f2e618537baa6863060f52ccd"]}
+napl-store blob v1 1083
+module: "commands"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 1
+      - 8
+    file: "crates/napl/src/init.rs"
+    lines: whole
+    note: "two porcelain additions each a thin composition over the shared derivations, the command table contributing init and watch"
+  - promptLines:
+      - 9
+      - 145
+    file: "crates/napl/src/init.rs"
+    lines: whole
+    note: "napl init bootstraps the store skeleton or reports already_initialized, names the workspace root, takes seed, agent, git-hooks and remove flags, teaches the first steps, scaffolds only the entry files and git attributes that are absent and hands harness setup to the installers"
+  - promptLines:
+      - 146
+      - 167
+    file: "crates/napl/src/watch.rs"
+    lines: whole
+    note: "napl watch an io shell re-running compile on content change publishing nothing"
+  - promptLines:
+      - 27
+      - 29
+    file: "crates/napl/src/init.rs"
+    lines:
+      - 156
+      - 162
+    note: "the harness setup that writes the AGENTS.md state block is handed to the installers, and --remove takes it back"
+napl-store blob v1 8315
+# commands: init and watch
+
+Two porcelain additions to the `napl` binary, each a thin composition
+over the same napl-core derivations and napl-store reads the other
+commands use. They live in this module and compile into the same crate as
+the core toolchain. The query surface that used to live here belongs to
+the `query` module.
+
+## napl init
+
+`napl init` bootstraps a workspace: it creates the records directory
+`.napl/` with an empty store (`store/` skeleton, no HEAD, no objects) in
+the current directory when no ancestor workspace exists. Running it inside
+an existing workspace changes nothing and reports `already_initialized`;
+it never creates a nested workspace under another workspace and never
+touches an existing store's bytes. The result of init is exactly the
+state a fresh `napl compile` expects: head absent, no modules recorded.
+Like `git init`, the directory it runs in is the whole story: the
+success payload names that directory as the workspace root, there is
+nothing to configure, and a prompt written beside `.napl` is already
+inside placement. Its flags are `--seed <dir>`, which also writes a
+starter anchored prompt covering that directory (the `kinds` module),
+`--agent <harness>`, `--git-hooks` and `--remove`; anything else is a usage
+error under the command line contract, and `--seed` with `--remove` is one
+too. With `--agent` or `--git-hooks` it sets up or takes down what the
+installers module describes, creating the empty records directory first
+when there is no workspace, and writes none of the scaffold below. For a
+harness that reads `AGENTS.md` it also writes the state block there, and
+`--remove` takes it back. The
+payload also teaches the first mile: a `nextSteps` field carries one
+complete minimal prompt, frontmatter fences with `module`, `deps`, and
+`targets` plus one body line, the fact that discovery finds prompts by
+the `.napl` extension, and the exact command sequence from writing that
+prompt through `add` and `commit`, so a cold user never reverse
+engineers the grammar one validation error at a time. The minimal
+prompt's frontmatter includes a `roots` declaration naming its own
+module, so the very first workspace is lint-ready and the sequence's
+forward pointer about `roots` is a reminder, never a first encounter.
+
+Init also scaffolds the agent-teaching glue, wrangler-style, writing
+only what is absent and never touching an existing file: a
+`napl-agents.md` at the workspace root carrying the working doctrine
+for LLM sessions (edit with your native tools, drift is legal and the
+diagnostics mark it, the status-add-commit loop, the query surface,
+capture verbs are deliberate acts), plus, when absent, a `CLAUDE.md`
+containing an import reference to it and an `AGENTS.md` containing a
+pointer line, so whichever harness opens the repo finds its native
+entry file already pointing at the one doctrine. Every command the
+scaffolded teaching spells is a valid invocation under the live
+command line contract: a query example always carries its expression,
+`napl q '.' --working-tree` and never a bare `napl q`, because the
+expression is required and a bare invocation is a usage error. No
+environment is
+sniffed and no harness detected: every entry file is written, tiny
+and inert, and determinism holds. When an entry file already exists,
+init leaves it alone and the payload prints the one reference line
+the user may add by hand. All scaffolded files are user-owned from
+the moment they exist: ordinary files, never records, never
+rewritten by any later command.
+
+When init runs inside a git repository it also scaffolds the store's
+git manners under the same never-clobber law: a `.gitattributes` at
+the workspace root carrying `.napl/store/objects/** -text -diff
+linguist-generated` covering objects and packs alike,
+`.napl/store/HEAD binary`, and `-text` on the store's notes, the
+attribution records and the approved proposal refs under
+`.napl/store/proposals/`, which keep their readable diffs because
+reading them is those files' purpose; written only when no `.gitattributes`
+exists, and when one exists, init leaves it alone and the payload
+prints the exact lines to add by hand. `-text` is the load-bearing word: an
+envelope's name is the hash of its exact bytes, so an eol-converting
+checkout on any platform would corrupt every object against its own
+name, and marking the store never-text is what makes a clone safe
+everywhere. `binary` on HEAD keeps a merge from ever writing conflict
+markers into the pointer. Nothing else about travel needs teaching,
+because the store is ordinary tracked files and git already carries
+them. Outside a git repository none of this appears, in the payload
+or on disk.
+
+::: test
+name: init with an unknown harness is a usage error that names the four
+given: { invocation: "init --agent vim" }
+expect: { exit_code: 2, names: [claude-code, codex, cursor, copilot], nothing_written: true }
+:::
+
+::: test
+name: init in an empty directory creates the records skeleton with no head
+given: { directory: empty }
+expect: { created: [".napl/store", ".napl/requires.json"], head: absent, exit_zero: true, workspace_root_reported: true }
+:::
+
+::: test
+name: init teaches the first mile with a complete minimal prompt and the command sequence
+given: { directory: empty }
+expect: { next_steps_prompt_passes_check: true, extension_named: ".napl", sequence_named: [write_prompt, add, commit], prompt_declares_roots: true }
+:::
+
+::: test
+name: init scaffolds the agent glue only where absent and clobbers nothing
+given: { directory: with_existing_claude_md }
+expect: { napl_agents_md_written: true, agents_md_written: true, claude_md_untouched: true, payload_prints_reference_line: true }
+:::
+
+::: test
+name: scaffolded teaching never spells a bare napl q and its query example carries an expression
+given: { directory: empty }
+expect: { bare_napl_q_absent: true, query_example_has_expression: true }
+:::
+
+::: test
+name: scaffolded files are inert and later commands never rewrite them
+given: { directory: empty, then: [init, write_prompt, add_module, commit] }
+expect: { scaffold_bytes_unchanged_after: true }
+:::
+
+::: test
+name: init where a workspace already exists changes nothing and says so
+given: { directory: existing_workspace }
+expect: { changed_files: [], outcome: already_initialized, exit_zero: true }
+:::
+
+::: test
+name: init never overwrites an existing store
+given: { directory: existing_workspace_with_commits }
+expect: { store_bytes_unchanged: true }
+:::
+
+::: test
+name: init inside a git repository writes the gitattributes store lines only where no gitattributes exists
+given: { directory: git_repo_no_gitattributes }
+expect: { gitattributes_written: true, store_objects_marked_never_text_undiffed_generated: true, head_marked_binary: true, notes_and_attribution_never_text_diff_kept: true }
+:::
+
+::: test
+name: init leaves an existing gitattributes alone and prints the lines to add
+given: { directory: git_repo_with_gitattributes }
+expect: { gitattributes_bytes_unchanged: true, payload_prints_store_lines: true }
+:::
+
+::: test
+name: init outside a git repository scaffolds no hook and teaches no git rules
+given: { directory: empty }
+expect: { pre_push_hook_written: false, payload_mentions_napl_store_branch: false }
+:::
+
+## napl watch
+
+`napl watch` is an I/O shell around the pure compile derivation: it
+observes the workspace's `*.napl` files and re-runs the derivation when
+their content changes, emitting each result to stdout as canonical JSON. It publishes nothing: no semantic writes, no store
+mutation, no locks held between runs. Change detection is by content
+hash, never by timestamp, so an editor save that leaves bytes identical
+produces no recompile. A malformed prompt is reported as a diagnostic in
+the output stream and the watcher keeps running. Stopping the process is
+the only way to end it, and stopping it loses nothing.
+
+::: test
+name: watch re-derives compile output when a prompt changes and writes nothing semantic
+given: { workspace: fixture_two_modules, edit: touch_leaf_prompt }
+expect: { recompiled: true, semantic_state_published: false }
+:::
+
+::: test
+name: watch survives a malformed prompt edit and reports it instead of dying
+given: { workspace: fixture_two_modules, edit: break_leaf_frontmatter }
+expect: { process_alive: true, diagnostic_reported: true }
+:::
+napl-store snapshot v1 3975
+{"contractVersion":5,"event":"563557ca2cfcf7eebfcc96e7d57b9175ee90558d16a406499286cd88d2653345","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["74795084ed9cd8eaf8e016a520a6b137eb0909ac53b05c68d54f1c8fe302b884"],"states":[{"module":"adopt","state":"a4e2f22ab6a17df8670619572e04e163f3368f2b73f142d8269260b163e3bf44","target":"rust"},{"module":"agent","state":"d11d731bc696fbaca36fe181901358196e1771bc4b5161192dedabfe906d6c02","target":"rust"},{"module":"ci","state":"019d13d935469091a287e2f5247a68a45442aff8414171504a99c9802492196b","target":"rust"},{"module":"commands","state":"bfaef66b3e8c619540b07db5bfe3b902636de99bd92c22f51491a5645baba4fa","target":"rust"},{"module":"digest","state":"1e5d80e7349f7e8aa5ba28158b2253d49d491d80125f895d15f2d9194cb62142","target":"rust"},{"module":"doctor","state":"8cb7cdd5a9d30f11ba96757b3e928dac12c2f1a72b4597860cdd293ea2e2138b","target":"rust"},{"module":"drift","state":"2c274fa213b0eb473af9314d4ece3de1922dcd6e5cc816ca09fe6f5b3f5e33ff","target":"rust"},{"module":"hook","state":"95058abfd388ee82b139bb71b27ee30941d36727be27b6340bd69f703910742b","target":"rust"},{"module":"installers","state":"3d52b8eda888f28cce87d63cb5a72284ed34225e1c1f6f58e7d17756c5272546","target":"rust"},{"module":"interop","state":"efd102e78540564730677bc2fc38b9895ebc72a70799aa76920d0552a252499e","target":"rust"},{"module":"kinds","state":"7d3c730d3ec47259ec9b64e3786f09441c9bf6b6046a8f7c990de3cf0ac5ab35","target":"rust"},{"module":"mcp","state":"58a905a86e6ab338f628c54108f525654dfc75fa6344346b097f62824f4a8d69","target":"rust"},{"module":"merge","state":"3ede91bb12f09fc4afbcf8a91ccfdd5003331692cdc062900f4ea53672b5b3c1","target":"rust"},{"module":"migrate","state":"302112050044f7cd406349441a19c32564fe2ef16a9aa8519ce3657220e0d5de","target":"rust"},{"module":"napl","state":"6fc17b002fa05dd7858528a7c9c950e8b6dc3570c302535e9dd75946ebb6648b","target":"rust"},{"module":"napl_redact","state":"ac7992866e5e6b5f70a64a8647cfa4eaa18ab0b74b0cc876e6abd353b6106519","target":"rust"},{"module":"napl_store","state":"d784b4e89066859d6506ebc83ca08c35b014931d17eea905561327ea32fbc678","target":"rust"},{"module":"napl_sync","state":"a9296da8fa33ccb9c8255b2941d7d9951b6eeb10c2b8b1f82e8ed96ed4b28521","target":"rust"},{"module":"napl_sync_api","state":"43dd3aed424aea5f90ec0d63300ff11b412a78804309a0969152d88d6ecfdb9f","target":"rust"},{"module":"proposals","state":"31ebe99ebc8ce5bed0c32c84d67731ae6b7fb3d06c629e06f8ea6b599aa6ae71","target":"rust"},{"module":"query","state":"a44cc290d0161feca6112975abe67ae3dd03d9bbd212b7ad196b07db3d281540","target":"rust"},{"module":"reanchor","state":"889e646a892f3c68b40025068b7975b414ec153e7a19e848744dae3a75c936a0","target":"rust"},{"module":"reconcile","state":"49851addb524044076df3ea1e2c7a22c9fe7fd20cb9a47681577750a9f225050","target":"rust"},{"module":"review","state":"558009123cebf27895253f52c56061bd61af008c4e77114176bffe3752b2435c","target":"rust"},{"module":"scrub","state":"69cd601e84ce80dbac91d1f82594800b2675c04dee71d726c7392d1269e572f0","target":"rust"},{"module":"serve","state":"ea5c0ef797bf6a27416cf3b245d1cd7bbe2c734d5c9ebe9cced3c5a3a768ab77","target":"rust"},{"module":"stats","state":"3f57794a468ee83379d06fb36d5f9069d7d66a44cf280f85b718e26bed76e627","target":"rust"},{"module":"store_kinds","state":"4db8155098c60def7ddafaee711ec1b0f6c988c80bf178686a4c65e01ba2984d","target":"rust"},{"module":"store_linemap","state":"9bac8792b0eb6b98660cbf0c97c52ce4183b3c638d2b7319d584ab8337044984","target":"rust"},{"module":"store_merge","state":"b37dc5dd0c5d8a3b854887b5c74b1ab9c1d7413f95dfa3ba57fbdf088e1f55c4","target":"rust"},{"module":"store_pack","state":"4c4edf03a71ffec91d4bdf79c790c401715f9da1d9aa607c63aa16eadf51385f","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"ced87f09389c8a8a54c575c29a1387b17b496f5f8c4931c838ade138d3cec0b8","target":"rust"}]}
+napl-store blob v1 11012
+---
+module: commands
+deps: [napl]
+targets: [rust]
+---
+:::docs
+# Starting a workspace
+
+napl init bootstraps a workspace and napl watch keeps it fresh.
+
+Two commands carry the daily loop. `napl init` turns a directory into
+a workspace once; `napl watch` regenerates code whenever a prompt
+changes. Everything between those two moments is the add and commit
+cycle described in the tutorial.
+:::
+# commands: init and watch
+
+Two porcelain additions to the `napl` binary, each a thin composition
+over the same napl-core derivations and napl-store reads the other
+commands use. They live in this module and compile into the same crate as
+the core toolchain. The query surface that used to live here belongs to
+the `query` module.
+
+## napl init
+
+:::docs
+## napl init
+
+Run `napl init` once, in the directory that should become the
+workspace. It creates the `.napl/` records directory with an empty
+store and the version pin `.napl/requires.json`, and touches nothing
+else. Running it again is safe: an existing
+workspace reports `already_initialized` and no file changes.
+
+The payload teaches the first mile. `nextSteps` carries one complete
+minimal prompt and the exact command sequence from writing it through
+`add` and `commit`, so the first module never starts from a blank
+page. Inside a git repository, init also writes the `.gitattributes`
+lines that keep store files quiet in diffs, and writes the agent
+entry files (`napl-agents.md`, `CLAUDE.md`, `AGENTS.md`) only where
+they do not already exist.
+:::
+
+:::example{lang="cli" name="bootstrap a workspace"}
+napl init
+:::
+
+:::note
+Init never nests workspaces and never rewrites a file it finds. If an
+entry file already exists, the payload prints the one reference line
+you may add by hand.
+:::
+
+:::docs
+### Your store travels with your code
+
+The store is ordinary files under `.napl/`, so it travels the way
+your code does: commit, push, clone, nothing extra. Inside a git
+repository init writes the `.gitattributes` lines that mark store
+objects and packs as generated, so pull requests stay readable while
+the store rides along. Outside git, none of this appears.
+:::
+
+:::docs
+### Setting up an agent
+
+`napl init --agent claude-code` adds the hooks, the MCP server and the
+agent instructions to this repository, and `--git-hooks` adds the opt-in
+git checks. `--remove` takes back exactly what was added.
+:::
+
+`napl init` bootstraps a workspace: it creates the records directory
+`.napl/` with an empty store (`store/` skeleton, no HEAD, no objects) in
+the current directory when no ancestor workspace exists. Running it inside
+an existing workspace changes nothing and reports `already_initialized`;
+it never creates a nested workspace under another workspace and never
+touches an existing store's bytes. The result of init is exactly the
+state a fresh `napl compile` expects: head absent, no modules recorded.
+Like `git init`, the directory it runs in is the whole story: the
+success payload names that directory as the workspace root, there is
+nothing to configure, and a prompt written beside `.napl` is already
+inside placement. Its flags are `--seed <dir>`, which also writes a
+starter anchored prompt covering that directory (the `kinds` module),
+`--agent <harness>`, `--git-hooks` and `--remove`; anything else is a usage
+error under the command line contract, and `--seed` with `--remove` is one
+too. With `--agent` or `--git-hooks` it sets up or takes down what the
+installers module describes, creating the empty records directory first
+when there is no workspace, and writes none of the scaffold below. For a
+harness that reads `AGENTS.md` it also writes the state block there, and
+`--remove` takes it back. The
+payload also teaches the first mile: a `nextSteps` field carries one
+complete minimal prompt, frontmatter fences with `module`, `deps`, and
+`targets` plus one body line, the fact that discovery finds prompts by
+the `.napl` extension, and the exact command sequence from writing that
+prompt through `add` and `commit`, so a cold user never reverse
+engineers the grammar one validation error at a time. The minimal
+prompt's frontmatter includes a `roots` declaration naming its own
+module, so the very first workspace is lint-ready and the sequence's
+forward pointer about `roots` is a reminder, never a first encounter.
+
+Init also scaffolds the agent-teaching glue, wrangler-style, writing
+only what is absent and never touching an existing file: a
+`napl-agents.md` at the workspace root carrying the working doctrine
+for LLM sessions (edit with your native tools, drift is legal and the
+diagnostics mark it, the status-add-commit loop, the query surface,
+capture verbs are deliberate acts), plus, when absent, a `CLAUDE.md`
+containing an import reference to it and an `AGENTS.md` containing a
+pointer line, so whichever harness opens the repo finds its native
+entry file already pointing at the one doctrine. Every command the
+scaffolded teaching spells is a valid invocation under the live
+command line contract: a query example always carries its expression,
+`napl q '.' --working-tree` and never a bare `napl q`, because the
+expression is required and a bare invocation is a usage error. No
+environment is
+sniffed and no harness detected: every entry file is written, tiny
+and inert, and determinism holds. When an entry file already exists,
+init leaves it alone and the payload prints the one reference line
+the user may add by hand. All scaffolded files are user-owned from
+the moment they exist: ordinary files, never records, never
+rewritten by any later command.
+
+When init runs inside a git repository it also scaffolds the store's
+git manners under the same never-clobber law: a `.gitattributes` at
+the workspace root carrying `.napl/store/objects/** -text -diff
+linguist-generated` covering objects and packs alike,
+`.napl/store/HEAD binary`, and `-text` on the store's notes, the
+attribution records and the approved proposal refs under
+`.napl/store/proposals/`, which keep their readable diffs because
+reading them is those files' purpose; written only when no `.gitattributes`
+exists, and when one exists, init leaves it alone and the payload
+prints the exact lines to add by hand. `-text` is the load-bearing word: an
+envelope's name is the hash of its exact bytes, so an eol-converting
+checkout on any platform would corrupt every object against its own
+name, and marking the store never-text is what makes a clone safe
+everywhere. `binary` on HEAD keeps a merge from ever writing conflict
+markers into the pointer. Nothing else about travel needs teaching,
+because the store is ordinary tracked files and git already carries
+them. Outside a git repository none of this appears, in the payload
+or on disk.
+
+::: test
+name: init with an unknown harness is a usage error that names the four
+given: { invocation: "init --agent vim" }
+expect: { exit_code: 2, names: [claude-code, codex, cursor, copilot], nothing_written: true }
+:::
+
+::: test
+name: init in an empty directory creates the records skeleton with no head
+given: { directory: empty }
+expect: { created: [".napl/store", ".napl/requires.json"], head: absent, exit_zero: true, workspace_root_reported: true }
+:::
+
+::: test
+name: init teaches the first mile with a complete minimal prompt and the command sequence
+given: { directory: empty }
+expect: { next_steps_prompt_passes_check: true, extension_named: ".napl", sequence_named: [write_prompt, add, commit], prompt_declares_roots: true }
+:::
+
+::: test
+name: init scaffolds the agent glue only where absent and clobbers nothing
+given: { directory: with_existing_claude_md }
+expect: { napl_agents_md_written: true, agents_md_written: true, claude_md_untouched: true, payload_prints_reference_line: true }
+:::
+
+::: test
+name: scaffolded teaching never spells a bare napl q and its query example carries an expression
+given: { directory: empty }
+expect: { bare_napl_q_absent: true, query_example_has_expression: true }
+:::
+
+::: test
+name: scaffolded files are inert and later commands never rewrite them
+given: { directory: empty, then: [init, write_prompt, add_module, commit] }
+expect: { scaffold_bytes_unchanged_after: true }
+:::
+
+::: test
+name: init where a workspace already exists changes nothing and says so
+given: { directory: existing_workspace }
+expect: { changed_files: [], outcome: already_initialized, exit_zero: true }
+:::
+
+::: test
+name: init never overwrites an existing store
+given: { directory: existing_workspace_with_commits }
+expect: { store_bytes_unchanged: true }
+:::
+
+::: test
+name: init inside a git repository writes the gitattributes store lines only where no gitattributes exists
+given: { directory: git_repo_no_gitattributes }
+expect: { gitattributes_written: true, store_objects_marked_never_text_undiffed_generated: true, head_marked_binary: true, notes_and_attribution_never_text_diff_kept: true }
+:::
+
+::: test
+name: init leaves an existing gitattributes alone and prints the lines to add
+given: { directory: git_repo_with_gitattributes }
+expect: { gitattributes_bytes_unchanged: true, payload_prints_store_lines: true }
+:::
+
+::: test
+name: init outside a git repository scaffolds no hook and teaches no git rules
+given: { directory: empty }
+expect: { pre_push_hook_written: false, payload_mentions_napl_store_branch: false }
+:::
+
+## napl watch
+
+:::docs
+## napl watch
+
+Run `napl watch` in the workspace and it watches every prompt file for
+changes. Each time you save a prompt, it recompiles and prints the
+result to your terminal as JSON. It never writes anything: no files
+change, nothing is added to the store.
+
+Watch notices real changes, not just a save: if the file's content is
+the same as before, nothing recompiles. If you save a prompt with a
+mistake in it, watch reports the problem in its output and keeps
+running rather than stopping.
+:::
+
+:::example{lang="cli" name="watch a workspace for changes"}
+napl watch
+:::
+
+:::note
+The only way to stop `napl watch` is to stop the process. Nothing is
+lost when you do.
+:::
+
+`napl watch` is an I/O shell around the pure compile derivation: it
+observes the workspace's `*.napl` files and re-runs the derivation when
+their content changes, emitting each result to stdout as canonical JSON. It publishes nothing: no semantic writes, no store
+mutation, no locks held between runs. Change detection is by content
+hash, never by timestamp, so an editor save that leaves bytes identical
+produces no recompile. A malformed prompt is reported as a diagnostic in
+the output stream and the watcher keeps running. Stopping the process is
+the only way to end it, and stopping it loses nothing.
+
+::: test
+name: watch re-derives compile output when a prompt changes and writes nothing semantic
+given: { workspace: fixture_two_modules, edit: touch_leaf_prompt }
+expect: { recompiled: true, semantic_state_published: false }
+:::
+
+::: test
+name: watch survives a malformed prompt edit and reports it instead of dying
+given: { workspace: fixture_two_modules, edit: break_leaf_frontmatter }
+expect: { process_alive: true, diagnostic_reported: true }
+:::
+
+napl-store receipt v1 944
+{"baseStateKey":"a80db9748bb327cde088968f3718a0510195dd9db8027886d699b7523994cbfa","baseStoreSnapshot":"74795084ed9cd8eaf8e016a520a6b137eb0909ac53b05c68d54f1c8fe302b884","baseWorkspaceHash":"45dacb2cd2ff7463f0e3d5b32f4483d209c68c1dca0c1488759855fee08a2188","candidateTreeHash":"81f19036bb11522028471e7e86c22b2f83ec8ff07654374b4ba98605ee6db415","contractVersion":5,"inputKey":"d5ecd9e87b70aed3da42b1b59137d3ef5f0e86fb12e9578efdf9d0bab29e4e12","module":"commands","outputManifest":[{"hash":"a7d65a11d8c5e95c0a651906c1cd1ca2fb2adef344e370458dc4b77bc331d4a8","path":"crates/napl/src/init.rs"},{"hash":"369fb41f0c2aeb5070511ba923fc98a109e663f841b38779e0bb1929f668a516","path":"crates/napl/src/watch.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"ef6a17008503d2b077eb0734e1446bdb4570fad076038b08a37d469535ed0c36","target":"rust"}
+napl-store module-state v1 679
+{"attribution":{"promptHash":"8dde13b5828bfcfa5eec7375b944b1fe8368c071808f4c27a2783190d30b16fa","record":"7bb5b19a10ac8b587b054d26ba86364111d4e1728d5d218f6cc84ad7fe8d6515","stale":false},"contractVersion":5,"inputKey":"d5ecd9e87b70aed3da42b1b59137d3ef5f0e86fb12e9578efdf9d0bab29e4e12","module":"commands","outputTree":"81f19036bb11522028471e7e86c22b2f83ec8ff07654374b4ba98605ee6db415","prompt":"9fbb91f6f30e940cf4eb1faab14471f6fd74c764b2036654933619ea4ab3793a","promptPath":"crates/napl/commands.napl","sliceHash":"ef6a17008503d2b077eb0734e1446bdb4570fad076038b08a37d469535ed0c36","surfaceHash":"1d77303eb410f234d96be01df90226c45d33f20b7a9d0257f89c50eb8b1dd11c","target":"rust"}
+napl-store receipt v1 815
+{"baseStateKey":"a80db9748bb327cde088968f3718a0510195dd9db8027886d699b7523994cbfa","baseStoreSnapshot":"74795084ed9cd8eaf8e016a520a6b137eb0909ac53b05c68d54f1c8fe302b884","baseWorkspaceHash":"45dacb2cd2ff7463f0e3d5b32f4483d209c68c1dca0c1488759855fee08a2188","candidateTreeHash":"81f19036bb11522028471e7e86c22b2f83ec8ff07654374b4ba98605ee6db415","contractVersion":5,"inputKey":"d5ecd9e87b70aed3da42b1b59137d3ef5f0e86fb12e9578efdf9d0bab29e4e12","module":"commands","outputManifest":[{"hash":"a7d65a11d8c5e95c0a651906c1cd1ca2fb2adef344e370458dc4b77bc331d4a8","path":"crates/napl/src/init.rs"},{"hash":"369fb41f0c2aeb5070511ba923fc98a109e663f841b38779e0bb1929f668a516","path":"crates/napl/src/watch.rs"}],"receiptVersion":1,"sliceHash":"ef6a17008503d2b077eb0734e1446bdb4570fad076038b08a37d469535ed0c36","target":"rust"}

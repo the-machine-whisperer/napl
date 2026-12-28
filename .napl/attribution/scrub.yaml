@@ -8,21 +8,141 @@ entries:
     file: "crates/napl/src/scrub.rs"
     lines:
       - 1
-      - 27
+      - 44
     note: "every free text written into a store passes this redaction door"
   - promptLines:
       - 9
       - 13
     file: "crates/napl/src/scrub.rs"
     lines:
-      - 9
-      - 27
+      - 21
+      - 44
     note: "the redaction config is the workspace redact file with the home directory"
   - promptLines:
       - 15
       - 20
     file: "crates/napl/src/scrub.rs"
     lines:
-      - 9
-      - 27
+      - 34
+      - 44
     note: "the listed texts pass through scrub before anything is hashed or stored"
+  - promptLines:
+      - 24
+      - 31
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 57
+      - 59
+    note: "preview answers the Head redact_head gives, so the text passes redaction before anything clips it"
+  - promptLines:
+      - 32
+      - 33
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 61
+      - 63
+    note: "preview_whole removes the same from all of a text"
+  - promptLines:
+      - 33
+      - 37
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 46
+      - 55
+    note: "the config is read at most once in a process, when first asked for, and one that does not read answers nothing"
+  - promptLines:
+      - 35
+      - 36
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 16
+      - 16
+    note: "the sentence shown in place of the text"
+  - promptLines:
+      - 41
+      - 43
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 88
+      - 92
+    note: "the text with its line endings made a newline"
+  - promptLines:
+      - 41
+      - 44
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 108
+      - 114
+    note: "spec_hits scans the text and keeps the matches of the classes secret, private-key and deny"
+  - promptLines:
+      - 44
+      - 45
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 146
+      - 155
+    note: "the finding holds code, level, path, line, rule and detail and no matched text"
+  - promptLines:
+      - 46
+      - 47
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 166
+      - 181
+    note: "a reason that would quote eight characters of a match, or all of a shorter one, is withheld"
+  - promptLines:
+      - 47
+      - 48
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 81
+      - 86
+    note: "a config that does not read leaves the built-in rules"
+  - promptLines:
+      - 47
+      - 48
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 157
+      - 164
+    note: "the warning redact-config-unreadable"
+  - promptLines:
+      - 50
+      - 54
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 122
+      - 144
+    note: "an allowance takes away the finding of exactly that text, rule and path, for secret and private-key only, and a denied word inside it stays a finding"
+  - promptLines:
+      - 55
+      - 56
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 116
+      - 120
+    note: "allowance is the entry that would allow a hit, none for a deny one"
+  - promptLines:
+      - 55
+      - 56
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 129
+      - 133
+    note: "unallowed_hits starts from spec_hits"
+  - promptLines:
+      - 63
+      - 64
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 205
+      - 224
+    note: "the findings added to what napl add prints, at level warn"
+  - promptLines:
+      - 67
+      - 70
+    file: "crates/napl/src/scrub.rs"
+    lines:
+      - 183
+      - 203
+    note: "sources reads every prompt and replaces a parse error that would quote a match by the path and the withheld statement"

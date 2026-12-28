@@ -1970,3 +1970,11 @@ entries:
       - 419
       - 421
     note: "whether a read holds a prompt a person typed in the session"
+  - promptLines:
+      - 583
+      - 584
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 194
+      - 204
+    note: "a gap is given as shown answers it, its checkout-gone previews passed through preview again"

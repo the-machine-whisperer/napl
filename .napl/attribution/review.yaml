@@ -63,24 +63,24 @@ entries:
       - 154
     file: "crates/napl/src/review/surfaces.rs"
     lines:
-      - 405
-      - 460
+      - 432
+      - 487
     note: "an approval or rejection writes the decision on the proposal"
   - promptLines:
       - 156
       - 209
     file: "crates/napl/src/review/queue.rs"
     lines:
-      - 328
-      - 367
+      - 331
+      - 370
     note: "the page shows each item with its sentences, claims and code lines"
   - promptLines:
       - 211
       - 223
     file: "crates/napl/src/review/queue.rs"
     lines:
-      - 391
-      - 476
+      - 394
+      - 481
     note: "lines nothing explains are listed apart on the page"
   - promptLines:
       - 225
@@ -88,7 +88,7 @@ entries:
     file: "crates/napl/src/review/queue.rs"
     lines:
       - 234
-      - 326
+      - 329
     note: "the questions a person is asked and what each answer is said to mean"
   - promptLines:
       - 266
@@ -108,79 +108,79 @@ entries:
     note: "the policy in force is the recorded one until its change is decided"
   - promptLines:
       - 299
-      - 337
+      - 338
     file: "crates/napl/src/review/surfaces.rs"
     lines:
-      - 32
-      - 376
+      - 33
+      - 403
     note: "the surfaces without a terminal share the bars a decision passes"
   - promptLines:
-      - 339
-      - 431
+      - 340
+      - 432
     file: "crates/napl/src/review/spec_sync.rs"
     lines:
       - 40
       - 888
     note: "spec-sync checks a branch against the policy of its base commit"
   - promptLines:
-      - 339
-      - 431
+      - 340
+      - 432
     file: "crates/napl/src/review/spec_gate.rs"
     lines:
       - 56
       - 288
     note: "spec files are compared with the text a landing or shared proposal explains"
   - promptLines:
-      - 433
-      - 506
+      - 434
+      - 507
     file: "crates/napl/src/review/precommit.rs"
     lines:
       - 203
       - 264
     note: "precommit refuses a commit with an unanswered prompt or an undecided policy change"
   - promptLines:
-      - 433
-      - 506
+      - 434
+      - 507
     file: "crates/napl/src/review/staged.rs"
     lines:
       - 19
       - 329
     note: "the staged files are read from the git index without a git process"
   - promptLines:
-      - 433
-      - 506
+      - 434
+      - 507
     file: "crates/napl/src/review/index.rs"
     lines:
       - 3
       - 111
     note: "the git index is parsed to tell what is staged"
   - promptLines:
-      - 433
-      - 506
+      - 434
+      - 507
     file: "crates/napl/src/review/inflate.rs"
     lines:
       - 3
       - 230
     note: "the git objects the staged check reads are inflated in the tree"
   - promptLines:
-      - 508
-      - 555
+      - 509
+      - 556
     file: "crates/napl/src/review/precommit.rs"
     lines:
       - 759
       - 996
     note: "warnings about the staged code are printed before the commit and never refuse it"
   - promptLines:
-      - 557
-      - 565
+      - 558
+      - 566
     file: "crates/napl/src/review/unattributed.rs"
     lines:
       - 9
       - 71
     note: "postcommit records a capture gap when a commit went past the gate"
   - promptLines:
-      - 557
-      - 565
+      - 558
+      - 566
     file: "crates/napl/src/review/precommit.rs"
     lines:
       - 1094
@@ -571,8 +571,8 @@ entries:
       - 230
     note: "no refusal is returned when none of the five checks fails"
   - promptLines:
-      - 342
-      - 342
+      - 343
+      - 343
     file: "crates/napl/src/review/spec_sync.rs"
     lines:
       - 886
@@ -611,8 +611,8 @@ entries:
       - 464
     note: "a held policy reads a refused value as its default so every other field still binds"
   - promptLines:
-      - 347
-      - 353
+      - 348
+      - 354
     file: "crates/napl/src/review/spec_sync.rs"
     lines:
       - 132
@@ -620,47 +620,47 @@ entries:
     note: "a base policy holding a refused value is read as held and each value is a policy-value-refused warning"
   - promptLines:
       - 318
-      - 321
+      - 323
     file: "crates/napl/src/review/surfaces.rs"
     lines:
-      - 67
       - 72
+      - 99
     note: "a linked prompt is shown as the scrub preview answers it"
   - promptLines:
-      - 386
-      - 388
+      - 387
+      - 389
     file: "crates/napl/src/review/spec_sync.rs"
     lines:
       - 528
       - 533
     note: "an adoption that counts under the base policy stands in for the recorded prompt in the comparison with the base"
   - promptLines:
-      - 386
       - 387
+      - 388
     file: "crates/napl/src/review/spec_gate.rs"
     lines:
       - 56
       - 62
     note: "the standing adoptions stand in for the recorded prompts"
   - promptLines:
-      - 452
-      - 462
+      - 453
+      - 463
     file: "crates/napl/src/review/precommit.rs"
     lines:
       - 535
       - 618
     note: "the secret gate refuses a listed prompt whose added line the spec rules match, with the entry that allows it, judged from the staged config"
   - promptLines:
-      - 463
-      - 467
+      - 464
+      - 468
     file: "crates/napl/src/review/precommit.rs"
     lines:
       - 463
       - 469
     note: "a line is added when the committed file holds it fewer times than the staged one"
   - promptLines:
-      - 483
       - 484
+      - 485
     file: "crates/napl/src/review/precommit.rs"
     lines:
       - 227
@@ -676,17 +676,25 @@ entries:
     note: "the policy in force is read as held, a refused value at its default"
   - promptLines:
       - 318
-      - 321
+      - 323
     file: "crates/napl/src/review/queue.rs"
     lines:
       - 290
-      - 292
-    note: "each linked prompt of a proposal goes through preview and is clipped afterwards"
+      - 295
+    note: "a linked prompt of a proposal is clipped after preview where it is clipped, and shown as preview_whole answers it where it is not"
   - promptLines:
       - 318
-      - 321
+      - 323
     file: "crates/napl/src/review/queue.rs"
     lines:
-      - 429
-      - 430
+      - 432
+      - 433
     note: "a prompt of the page of unexplained lines is shown through preview and clipped"
+  - promptLines:
+      - 322
+      - 323
+    file: "crates/napl/src/review/queue.rs"
+    lines:
+      - 435
+      - 442
+    note: "the reason of an answer without an amendment is shown as a preview"
