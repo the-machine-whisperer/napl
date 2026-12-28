@@ -136,11 +136,22 @@ that file with the same text, and with `--base-absent` it warns.
 ## drift
 
 It needs exactly one base policy input and takes an optional diff. It prints
-`{v, outcome, conclusion, policy, findings, verdicts}`: the drift findings,
-cut to the diff when one is given and marked lines included, and the verdicts awaiting a person's
-direction. `conclusion` is `success` when nothing but byte drift was found,
+`{v, outcome, conclusion, policy, findings, verdicts, judge}`: the drift findings,
+cut to the diff when one is given and marked lines included, the verdicts awaiting a person's
+direction, and whether a judge ran. `conclusion` is `success` when nothing but byte drift was found,
 `warning` otherwise, and `failure`, exit 1, only when the base policy's
 `drift.ci` is `block`. Byte drift never blocks.
+
+`judge` is about the sentences in question: those of anchored and generated modules that the diff
+touches, or all of them without a diff. A diff touches a sentence when it changes the sentence's
+lines in its prompt, changes lines of the code the sentence claims, leaves an `uncovered-change`
+finding inside that code or on the line right before or after it, which is where a rewritten or
+removed end of a claim shows, or changes a file where a claim of the sentence is stale. `judge` is
+`"off"` when no verdict object in the store names one of them, whether or not that verdict still
+stands. Otherwise it is `{stand, wait, missing}`: how many of them have a standing verdict, one
+whose sentence and code are as they were judged; how many of those wait for a person's direction;
+and how many have no standing verdict. `judge` changes neither `conclusion` nor the exit code, and
+napl itself judges nothing.
 
 ## land
 
@@ -150,13 +161,15 @@ pushes nothing; the action calls `napl-sync push` itself.
 
 ## The action
 
-`action/` holds a composite action and its scripts, which are what run git:
-they fetch the merge base's spec head and the base commit's policy, pipe the
-diff in, keep one comment up to date, repair pull request branches whose
-spec head conflicts, and verify the landed head. A job that holds a push
-credential never runs code from a pull request and never hands the
-credential to napl or to `gh`. It downloads `napl`, and `napl-sync` too when
-`sync` is true, from one release, each checked against a sha256 the caller
-gives. A project token given as `sync-token` reaches the environment of
-`napl-sync push` as `NAPL_SYNC_TOKEN` and that of no other process, and is
-never printed.
+`action/` holds a composite action and its scripts, which are what run git: they fetch the merge
+base's spec head and the base commit's policy, pipe the diff in, keep one comment up to date, repair
+pull request branches whose spec head conflicts, and verify the landed head. The drift job's summary
+says in one line whether a judge ran. The example workflow and `action/README.md` hold one optional
+step, the same in both, in which the team's own agent, with the team's own key, judges bundles from
+`napl mcp` and records its verdicts before `drift` reads them. It runs when the repository variable
+`NAPL_JUDGE` is `true` and not for a fork. It loads no settings, hooks or MCP servers of the pull
+request and gives the agent only napl's check, bundle and verdict tools. A job that holds a push
+credential never runs code from a pull request and never hands the credential to napl or to `gh`. It
+downloads `napl`, and `napl-sync` too when `sync` is true, from one release, each checked against a
+sha256 the caller gives. A project token given as `sync-token` reaches the environment of `napl-sync
+push` as `NAPL_SYNC_TOKEN` and that of no other process, and is never printed.

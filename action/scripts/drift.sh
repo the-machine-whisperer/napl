@@ -19,6 +19,8 @@ jq -r --arg prefix "$(repo_prefix)" 'def data: gsub("%"; "%25") | gsub("\r"; "%0
   "::warning\(if .path then " file=\($prefix + .path | property)\(if .lines then ",line=\(.lines[0])" else "" end)" else "" end)::napl drift: \(
     [.module, .type, .sentence] | map(select(. != null)) | join(", ") | data)"' \
   "$tmp/drift.json"
-jq -r '"## napl drift\n\nconclusion: \(.conclusion // "unknown"), findings: \(.findings // [] | length)"' \
+jq -r 'def judge: if . == null then "" elif . == "off" then "\n\njudge: off, no verdict is about a sentence this pull request touches"
+    else "\n\njudge: \(.stand) stand, \(.wait) of them waiting for a person, \(.missing) missing" end;
+  "## napl drift\n\nconclusion: \(.conclusion // "unknown"), findings: \(.findings // [] | length)\(.judge | judge)"' \
   "$tmp/drift.json" | summary
 exit "$status"

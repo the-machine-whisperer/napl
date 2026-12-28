@@ -1,6 +1,7 @@
 mod checks;
 mod diff;
 mod intent;
+mod judge;
 mod markdown;
 
 use std::io::Read as _;
