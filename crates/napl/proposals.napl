@@ -198,6 +198,12 @@ sides add at one place stay separate paragraphs, ordered by content.
   would not parse, the proposal is `conflict`. Each overlap is reported as
   `{level, base, current, proposed}` with the texts themselves.
 
+One listing of proposals opens each module's prompt file at most once and
+walks the workspace for moved prompts at most once, however many proposals
+it holds. Its rebases share one `Readings`, which takes the sentences of a
+base or a working-tree prompt, and their section anchors where those are
+compared, once; a proposal's result and the merged text are read each time.
+
 ## What approval does
 
 Approval of a `generated` module writes the rebased prose to the module's

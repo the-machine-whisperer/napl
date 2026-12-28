@@ -418,7 +418,9 @@ target: `surfaceHash` (hash of the recorded public surface), `inputKey`
 (hash of the canonical closure manifest over normalized source hash, direct
 dependencies' surfaceHashes, placement facts, entry-point version, target
 name plus target-definition hash, CONTRACT_VERSION), `baseStateKey` (the
-module's committed owned-output state hash), `sliceHash` (hash of the
+module's committed owned-output state hash; a module state also records, as
+`promptPath`, the workspace-relative path its prompt stood at when it landed,
+so a reader without the working tree can place the prompt), `sliceHash` (hash of the
 module's canonical compile slice). Whole-compile `artifactHash` includes
 scope and serves determinism tests only, never a commit precondition. Event
 identity is `H(content hash + sorted parent hashes)`; ordinals and
@@ -874,6 +876,9 @@ distinct from a genuinely empty surface, in every seat that extracts,
 the commit recorder, the `surface` read, and the query layer, so an
 empty item list always means parsed and nothing public. Re-extraction from
 committed output must reproduce the recorded surface byte-identically.
+The `surface` object names `DEFINITION_CONTRACT`, 4, as the
+`contractVersion` of its body, not CONTRACT_VERSION, as the migrate module
+tells it.
 
 The `surface` read is honest about absence the same way: a module with
 no committed state under the target answers `tracked: false` naming
@@ -2187,6 +2192,8 @@ include its `event`, each of its `parents` and each of its `migrations`.
 Every snapshot a commit, a landing or a removal writes names the head it
 follows as its one parent, the first of a workspace names none, and a
 merge names two.
+It also lists in `migrations` the migration records of its branch, those of
+all its parents together, and omits the member when there are none.
 A record whose payload the store_kinds module refuses is an
 `invalid-record` finding with `object` and `detail`; the same check keeps
 napl from publishing one. A transition of an older contract whose parent

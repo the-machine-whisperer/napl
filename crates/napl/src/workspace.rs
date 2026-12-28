@@ -92,6 +92,15 @@ pub(crate) fn read_listed(full: &Path) -> Result<Option<String>> {
 
 /// Discover and parse every `.napl` file under a workspace, sorted by module.
 pub fn discover_sources(root: &Path) -> Result<Vec<SourceModule>> {
+    discover_sources_by(root, |path| read_listed(&root.join(path)))
+}
+
+/// [`discover_sources`] with the caller's reader, so one that already holds a
+/// prompt's text does not open it again.
+pub(crate) fn discover_sources_by(
+    root: &Path,
+    mut read: impl FnMut(&str) -> Result<Option<String>>,
+) -> Result<Vec<SourceModule>> {
     let files = source_paths(root)?;
 
     let mut modules: Vec<SourceModule> = Vec::new();
@@ -108,7 +117,7 @@ pub fn discover_sources(root: &Path) -> Result<Vec<SourceModule>> {
                 format!("{path}: source exceeds {MAX_SOURCE_BYTES} bytes"),
             ));
         }
-        let Some(text) = read_listed(&full)? else {
+        let Some(text) = read(path)? else {
             continue;
         };
         modules.push(parse_source(path, &text)?);

@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use super::{agents_block, io_error, rejected};
+use super::{agents_block, io_error, read_input, rejected};
 use crate::error::Result;
 use crate::source::{check_module_name, parse_source, SOURCE_EXTENSION};
 use crate::workspace::discover_sources;
@@ -33,8 +33,7 @@ pub fn import(workspace: &Path, module: Option<&str>) -> Result<Value> {
             "a module named {module:?} already exists elsewhere in the workspace"
         )));
     }
-    let source = workspace.join(agents_block::FILE);
-    let text = std::fs::read_to_string(&source).map_err(|err| io_error(&source, &err))?;
+    let text = read_input(workspace, agents_block::FILE)?;
     let seed = agents_block::without_block(&text)?.replace("\r\n", "\n");
     if seed.trim().is_empty() {
         return Err(rejected(
