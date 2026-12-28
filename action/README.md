@@ -38,6 +38,7 @@ action refuses a checkout that is not that commit.
 | `napl-sha256`  | empty                    | required with `napl-version`                                   |
 | `sync-sha256`  | empty                    | required with `napl-version` and `sync: true`                  |
 | `sync-token`   | empty                    | project token, used only by `land` with `sync: true`           |
+| `sync-server`  | empty                    | the server the token is for, required with `sync-token`        |
 | `github-token` | `github.token`           | reads pull requests and writes the napl comments               |
 | `push-token`   | empty                    | used only by `update-branch`, only to push                     |
 | `base-branch`  | the repository's default | branch `update-branch` merges into open pull requests          |
@@ -49,9 +50,16 @@ With `sync: true` and `napl-version` set, the action installs `napl-sync` from t
 `sync-sha256`, the SHA-256 of its `napl-sync-x86_64-unknown-linux-gnu` asset. With `napl-version` empty, an earlier step
 puts `napl-sync` on `PATH`.
 
-Store a project token as a secret and pass it as `sync-token`. The action gives it to `napl-sync push` as
-`NAPL_SYNC_TOKEN` and to no other process, and never prints it. The workspace names the server in `.napl/remote.json`.
-Without `sync-token`, `napl-sync` uses the login of an earlier step.
+Store a project token as a secret and pass it as `sync-token`, and name the server it is for in `sync-server`. The
+action gives them to `napl-sync push` as `NAPL_SYNC_TOKEN` and `NAPL_SYNC_SERVER` and to no other process, and never
+prints the token. `land` fails when `sync-token` is given and `sync-server` is missing.
+
+The push goes to the server in `.napl/remote.json`. That file is committed, so a pull request can change it, and
+`napl-sync` therefore sends the token only when `sync-server` names the same server. A trailing slash, the letter case
+of the host and a default port make no difference. Otherwise it fails before it opens a connection. Write the address in
+the workflow or in a repository variable, never read it from a file of the repository.
+
+Without `sync-token`, `napl-sync` uses the login of an earlier step, and `sync-server` has no effect.
 
 ```yaml
 - uses: conciv-dev/napl/action@0000000000000000000000000000000000000000
@@ -62,6 +70,7 @@ Without `sync-token`, `napl-sync` uses the login of an earlier step.
     sync: true
     sync-sha256: '0000000000000000000000000000000000000000000000000000000000000000'
     sync-token: ${{ secrets.NAPL_SYNC_TOKEN }}
+    sync-server: https://sync.example.com
 ```
 
 ## What each check reads

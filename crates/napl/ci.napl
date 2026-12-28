@@ -179,4 +179,6 @@ request and gives the agent only napl's check, bundle and verdict tools. A job t
 credential never runs code from a pull request and never hands the credential to napl or to `gh`. It
 downloads `napl`, and `napl-sync` too when `sync` is true, from one release, each checked against a
 sha256 the caller gives. A project token given as `sync-token` reaches the environment of `napl-sync
-push` as `NAPL_SYNC_TOKEN` and that of no other process, and is never printed.
+push` as `NAPL_SYNC_TOKEN` and that of no other process, and is never printed. With a token,
+`land` requires `sync-server`, which reaches the same process alone as `NAPL_SYNC_SERVER`;
+`napl-sync` sends the token only when `.napl/remote.json` names that server.

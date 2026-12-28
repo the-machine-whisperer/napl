@@ -12,7 +12,7 @@ You log in once, link the project, and push. A push sends the prompts, the decis
 
 `napl-sync web` prints a link that opens the hosted copy in your browser, signed in as you. The link works once and for five minutes, and the pages only read.
 
-Your login is kept in the keychain of your system when it answers, and otherwise, as on a server or over SSH, in a file only you can read. A machine with no person at it, such as a CI job, signs in with a project token in the environment variable `NAPL_SYNC_TOKEN` and keeps nothing. An owner makes one with `napl-sync token`, and invites a teammate with `napl-sync invite`, which prints a link to send them.
+Your login is kept in the keychain of your system when it answers, and otherwise, as on a server or over SSH, in a file only you can read. A machine with no person at it, such as a CI job, signs in with a project token in the environment variable `NAPL_SYNC_TOKEN` and keeps nothing. It also names the server the token is for in `NAPL_SYNC_SERVER`: `.napl/remote.json` is committed, so a pull request can change it, and the token goes nowhere you did not name yourself. An owner makes one with `napl-sync token`, and invites a teammate with `napl-sync invite`, which prints a link to send them.
 
 After a push or a pull, `napl-sync` tells you when the hosted copy expects your branch to conflict with the main branch. It only warns: nothing fails.
 
@@ -63,7 +63,11 @@ A 401 refreshes once and repeats the request. A refresh holds a lock file and fi
 
 ## project token
 
-`NAPL_SYNC_TOKEN` holds a project token for a machine with no person at it. No other name and no flag carries one. While it is set, `push`, `pull`, `run` and `whoami` send it to the server of `--server` (`whoami` only) or of `.napl/remote.json` and to no other: with neither, the command is refused and nothing is sent. They read and write no credential, never refresh, and end a 401 in `unauthenticated`. `login`, `logout`, `web`, `invite` and `token` are `usage` while it is set, because they need a person's login. A token that is empty, is not text, or holds whitespace or control characters is `usage`, and its text is in no output.
+`NAPL_SYNC_TOKEN` holds a project token for a machine with no person at it. No other name and no flag carries one. While it is set, `push`, `pull`, `run` and `whoami` send it to the server of `--server` (`whoami` only) or of `.napl/remote.json` and to no other: with neither, the command is refused and nothing is sent.
+
+`.napl/remote.json` is committed, so a pull request can change where the token would go. While `NAPL_SYNC_TOKEN` is set, `NAPL_SYNC_SERVER` must name that server too. Both addresses are put in the normal form `link` stores (no trailing slash, no user, query or fragment, plain `http` for loopback only), and then the letter case of the host and the port its scheme implies (443 for `https`, 80 for `http`) are folded; the scheme, any other port and the path must be equal. A variable that is unset, is not a server URL or names another server is `usage` before any connection is opened. The message names the variable to set and both servers (only the command's own when the variable holds no server URL, whose text is then in no output), and the token is replaced wherever it would appear in it. With a token, `run` reads `.napl/remote.json` again before every round, and a link that now names another server ends the loop with that `usage` before the round connects. Without `NAPL_SYNC_TOKEN` the variable has no effect.
+
+They read and write no credential, never refresh, and end a 401 in `unauthenticated`. `login`, `logout`, `web`, `invite` and `token` are `usage` while it is set, because they need a person's login. A token that is empty, is not text, or holds whitespace or control characters is `usage`, and its text is in no output.
 
 ## filter
 
@@ -223,6 +227,36 @@ expect: { exit: 30, outcome: unauthenticated, refreshes: 0 }
 name: a project token goes only to a named server
 given: { env: NAPL_SYNC_TOKEN, workspace: unlinked, command: whoami }
 expect: { exit: 2, requests: 0 }
+:::
+
+::: test
+name: a changed remote.json gets no connection and no token
+given: { env: [NAPL_SYNC_TOKEN, NAPL_SYNC_SERVER], remote_json: another-server, commands: [push, pull, run, whoami] }
+expect: { exit: 2, outcome: usage, connections: 0, token_in_output: false }
+:::
+
+::: test
+name: a project token needs its server named in the environment
+given: { env: NAPL_SYNC_TOKEN, server_variable: [unset, empty, not-a-url], commands: [push, pull, run, whoami] }
+expect: { exit: 2, outcome: usage, connections: 0 }
+:::
+
+::: test
+name: whoami with a server flag is held to the server variable
+given: { env: [NAPL_SYNC_TOKEN, NAPL_SYNC_SERVER], flag: another-server }
+expect: { exit: 2, outcome: usage, connections: 0 }
+:::
+
+::: test
+name: the same server written differently is accepted
+given: { differs_in: [trailing-slash, host-letter-case, default-port] }
+expect: { refused: false }
+:::
+
+::: test
+name: run checks the link again between rounds
+given: { command: run, remote_json: changed-to-another-server }
+expect: { exit: 2, outcome: usage, connections: 0 }
 :::
 
 ::: test

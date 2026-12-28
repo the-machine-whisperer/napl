@@ -156,6 +156,12 @@ hosted service:
 The drift summary says whether a judge ran; `action/README.md` has an optional step for your
 own agent.
 
+`land` can also push to a [server you run yourself](/docs/sync) with `sync: true`. Then give the
+action the project token as `sync-token` and the server it is for as `sync-server`, written in
+the workflow or in a repository variable. A pull request can change `.napl/remote.json`, and the
+token is sent only when that file names the same server. The step fails when a token is given
+without `sync-server`.
+
 There is no napl release to download, so build it in the job and leave the action's
 `napl-version` and `napl-sha256` inputs empty. Pin both to one commit you have read:
 

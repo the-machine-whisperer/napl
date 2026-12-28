@@ -63,7 +63,22 @@ napl-sync invite --principal bob@example.com --role contributor
 napl-sync token --role ci
 ```
 
-The token appears once, in that answer. Put it in the environment variable `NAPL_SYNC_TOKEN`.
+The token appears once, in that answer. Put it in the environment variable `NAPL_SYNC_TOKEN`,
+and the address of the server it is for in `NAPL_SYNC_SERVER`:
+
+```bash
+export NAPL_SYNC_SERVER=https://sync.example.com
+napl-sync push
+```
+
+`.napl/remote.json` is committed, so a pull request can change where a token would be sent.
+While `NAPL_SYNC_TOKEN` is set, `push`, `pull`, `run` and `whoami` therefore work only when
+`NAPL_SYNC_SERVER` names the server of that file, or of `--server` for `whoami`. A trailing
+slash, the letter case of the host and a default port make no difference. If the variable is
+unset, is not a server URL or names another server, the command fails before it opens a
+connection and says which server it would have used. `run` checks again before every round. Without a token the
+variable has no effect.
+
 The [CI action](/docs/teams#ci-checks) can push after a landing with `sync: true`.
 
 ## Client versions

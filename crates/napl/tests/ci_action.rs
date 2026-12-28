@@ -374,7 +374,7 @@ fn the_sync_token_reaches_napl_sync_push_alone_and_no_output() {
     };
     tool(
         "napl-sync",
-        "printf '%s|%s|%s\\n' \"$*\" \"${NAPL_SYNC_TOKEN-unset}\" \"${SYNC_TOKEN-unset}\" >>\"$FAKE_GH/sync\"\n",
+        "printf '%s|%s|%s|%s|%s\\n' \"$*\" \"${NAPL_SYNC_TOKEN-unset}\" \"${SYNC_TOKEN-unset}\" \"${NAPL_SYNC_SERVER-unset}\" \"${SYNC_SERVER-unset}\" >>\"$FAKE_GH/sync\"\n[ \"${NAPL_SYNC_SERVER-}\" != https://other.example.org ]\n",
     );
     tool(
         "napl",
@@ -384,37 +384,65 @@ fn the_sync_token_reaches_napl_sync_push_alone_and_no_output() {
         "git",
         "env >>\"$FAKE_GH/others\"\nPATH=\"${PATH#*:}\" exec git \"$@\"\n",
     );
-    let land = |token: &str| {
-        let output = rig.script("land.sh", &[("NAPL_SYNC", "true"), ("SYNC_TOKEN", token)]);
-        assert!(output.status.success(), "{}", text(&output));
+    let land = |token: &str, server: &str| {
+        let output = rig.script(
+            "land.sh",
+            &[
+                ("NAPL_SYNC", "true"),
+                ("SYNC_TOKEN", token),
+                ("SYNC_SERVER", server),
+            ],
+        );
         assert!(
             !text(&output).contains("project-secret"),
             "{}",
             text(&output)
         );
+        output
     };
 
-    land("project-secret");
-    land("");
+    let present = land("project-secret", "https://sync.example.org");
+    assert!(present.status.success(), "{}", text(&present));
+    let without_token = land("", "");
+    assert!(without_token.status.success(), "{}", text(&without_token));
+    let missing = land("project-secret", "");
+    assert_eq!(missing.status.code(), Some(1), "{}", text(&missing));
+    assert!(
+        text(&missing).contains("::error::sync-token needs sync-server"),
+        "{}",
+        text(&missing)
+    );
+    let different = land("project-secret", "https://other.example.org");
+    assert!(!different.status.success(), "{}", text(&different));
     assert_eq!(
         read(&rig.fake().join("sync")),
-        "push|project-secret|unset\npush|unset|unset\n"
+        "push|project-secret|unset|https://sync.example.org|unset\n\
+         push|unset|unset|unset|unset\n\
+         push|project-secret|unset|https://other.example.org|unset\n"
     );
     let others = read(&rig.fake().join("others"));
     assert!(
-        others.contains("RUNNER_TEMP=") && !others.contains("project-secret"),
+        others.contains("RUNNER_TEMP=")
+            && !others.contains("project-secret")
+            && !others.contains("sync.example.org"),
         "{others}"
     );
 
     let action = read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../action/action.yml"));
     let uses: Vec<&str> = action
         .lines()
-        .filter(|line| line.contains("inputs.sync-token"))
+        .filter(|line| line.contains("inputs.sync-token") || line.contains("inputs.sync-server"))
         .collect();
-    assert_eq!(uses, ["        SYNC_TOKEN: ${{ inputs.sync-token }}"]);
+    assert_eq!(
+        uses,
+        [
+            "        SYNC_TOKEN: ${{ inputs.sync-token }}",
+            "        SYNC_SERVER: ${{ inputs.sync-server }}",
+        ]
+    );
     let landing = action.split("\n    - name: ").last().unwrap();
     assert!(
-        landing.contains(uses[0]) && landing.contains("scripts/land.sh"),
+        uses.iter().all(|line| landing.contains(line)) && landing.contains("scripts/land.sh"),
         "{landing}"
     );
 }
