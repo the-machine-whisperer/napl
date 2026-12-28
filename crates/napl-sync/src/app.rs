@@ -385,7 +385,7 @@ fn web_link(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
         Some(project) => json!({"v": 1, "project": project}),
         None => json!({"v": 1}),
     };
-    let answer = session.send(
+    let answer = session.send_unrepeated(
         hyper::Method::POST,
         "/v1/auth/web-links",
         Some(&json_payload(body.to_string().into_bytes())),
@@ -413,7 +413,7 @@ fn ask_as_owner(
     let http = new_http()?;
     let credentials = store(env, host)?;
     let session = open_session(&http, credentials.as_ref(), &link.server)?;
-    let answer = session.send(
+    let answer = session.send_unrepeated(
         hyper::Method::POST,
         &format!("/v1/p/{}/{route}", link.project),
         Some(&json_payload(body.to_string().into_bytes())),

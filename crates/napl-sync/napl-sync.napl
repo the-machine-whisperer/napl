@@ -41,9 +41,11 @@ The server is `--server`, else the server of `.napl/remote.json`, else the only 
 
 A request has 10 seconds to open its TCP connection and 60 seconds in all, the body of the answer included, and reads at most 32 MiB of answer; a connection that does not open in time, an answer that does not arrive in time and a longer answer all end as `unavailable`.
 
+An answer of 503 that is not `frozen` is tried again, up to 4 times. `web`, `invite` and `token` make something new each time they are asked, so they ask once: a 503 ends them in `unavailable`, and the `detail` says that the server may have made it. The client waits the seconds the answer names, in `retryAfterSeconds` of its body or else in its `Retry-After` header, and at most 10; when it names none it waits 0.5, 1, 2 and 4 seconds, each with a random part of up to half as much again. All the waiting of one command, or of one round of `run`, stays under 60 seconds, and a wait that would reach that is not begun. No other answer and no broken connection is tried again (a 401 is the refresh below). A compare-and-swap that was answered 503 may have been carried out, so before it is sent again, and after the last try, the client reads the ref: one that holds the `next` that was asked for, and the records that were sent with it, means the step is done; one that still holds `expected` gets the swap again; and any other value is treated as the 409 of a moved ref with that value. A device login that polls keeps its own rhythm: a poll answered 503 is followed by the next after the poll interval, until the code expires. When every try fails the outcome is `unavailable` and the `detail` says how often it was tried. The first wait of a command is told in one line on standard error, and standard output does not change.
+
 ## outcomes
 
-Exit codes are stable: 0 success; 2 `usage` and `prerequisite` (no workspace, link, git branch or committed snapshot); 12 `behind`, `diverged` or `conflict`; 23 `resource-limit`; 24 `unsupported-version`; 25 `store-integrity`; 26 `io-error` and `keychain-error`; 30 `unauthenticated`; 31 `filter-absent`; 32 `secret-detected`; 33 `refused`, which carries the server's own outcome as `serverOutcome`; and 34 `unavailable`, the one code for an unreachable, failing or unreadable server. A command that ends in 34 has written nothing that describes the server.
+Exit codes are stable: 0 success; 2 `usage` and `prerequisite` (no workspace, link, git branch or committed snapshot); 12 `behind`, `diverged` or `conflict`; 23 `resource-limit`; 24 `unsupported-version`; 25 `store-integrity`; 26 `io-error` and `keychain-error`; 30 `unauthenticated`; 31 `filter-absent`; 32 `secret-detected`; 33 `refused`, which carries the server's own outcome as `serverOutcome`; and 34 `unavailable`, the one code for an unreachable, failing or unreadable server, one that answers 503 to every try included. A command that ends in 34 has written nothing that describes the server.
 
 A refusal's `detail` is the `message` of the server's body, else its `detail`, and a `message` is also answered as `message`. A hosted project that takes no writes answers 503 with the outcome `frozen`, the one answer of 500 and above that is not `unavailable`; a suspended one answers 403 `suspended`; an upload over the quota gets 413 `quota-exceeded`. All three are `refused` with that `serverOutcome`. Every other 413 is `resource-limit`.
 
@@ -77,7 +79,7 @@ They read and write no credential, never refresh, and end a 401 in `unauthentica
 
 The branch is read from `.git/HEAD` as a file (following a `gitdir:` file in a linked worktree); a detached head or a name I-09 cannot carry is refused. The local head is `.napl/store/HEAD`, and a file there that does not name one snapshot is `store-integrity`.
 
-If the hosted value of `branches/<branch>` is not the local head and not one of its ancestors, the client fetches the hosted closure into the local store and answers `behind` or `diverged` without uploading anything. Ancestry follows snapshot `parents` and the parents of their events. Otherwise the client walks the spec closure of the head, asks `objects:missing`, uploads what is missing and compare-and-swaps the branch from the hosted value to the head, fast-forward only. Code blobs, `surface`, `line-map`, `verdict-detail` and receipt objects are declared in `promised[]`, never read for upload and never uploaded; only hashes the server does not already hold are declared. The `claim-lines` records a proposal names are neither uploaded nor declared: no object the client walks leads to them. An attribution record, and the blob of the prompt body it was proven against (`promptHash`, which the hosted copy reads a module's committed sentences from), is uploaded when the store holds it and it is a syncable kind, and promised otherwise. The `closure[]` hint and `promised[]` are each held to 25,000 names, which keeps the request within the service's body limit. A 409 whose current value is the local head counts as applied; any other 409 on a branch pulls the hosted objects, records the divergence and answers `behind` or `diverged`, and is never retried. An object over 16 MiB is `resource-limit` before anything is uploaded.
+If the hosted value of `branches/<branch>` is not the local head and not one of its ancestors, the client fetches the hosted closure into the local store and answers `behind` or `diverged` without uploading anything. Ancestry follows snapshot `parents` and the parents of their events. Otherwise the client walks the spec closure of the head, asks `objects:missing`, uploads what is missing and compare-and-swaps the branch from the hosted value to the head, fast-forward only. Code blobs, `surface`, `line-map`, `verdict-detail` and receipt objects are declared in `promised[]`, never read for upload and never uploaded; only hashes the server does not already hold are declared. The `claim-lines` records a proposal names are neither uploaded nor declared: no object the client walks leads to them. An attribution record, and the blob of the prompt body it was proven against (`promptHash`, which the hosted copy reads a module's committed sentences from), is uploaded when the store holds it and it is a syncable kind, and promised otherwise. The `closure[]` hint and `promised[]` are each held to 25,000 names, which keeps the request within the service's body limit. A 409 whose current value is the local head counts as applied; any other 409 on a branch pulls the hosted objects, records the divergence and answers `behind` or `diverged`, and is never retried. So is a value the client reads after a 503 that is neither what it expected nor what it asked for. An object over 16 MiB is `resource-limit` before anything is uploaded.
 
 A head written at an older contract than the one the client was built for stops `push`, `pull` and `run` before any request, with outcome `unsupported-version`, `storeContract`, `requiredContract` and the `hint` `napl migrate`. Older snapshots below a migrated head are walked as history.
 
@@ -111,7 +113,7 @@ The service reports the conflicts it predicts for a ref in the blob at `conflict
 
 ## run
 
-`run` pushes and pulls every `--interval` seconds (default 60), printing a line to standard error when the result changes, a predicted conflict that appears or goes included. A moved branch is a normal result. After a failure the wait doubles up to 300 seconds, and a push stopped by the filter or refused by the server does not stop pulls, so a frozen project is pushed to again once it is thawed. A keychain that holds the login and fails during the loop is retried like any other failure. A missing filter, a missing link, an older store contract or a dead login end the loop with that outcome. `SIGTERM` or `SIGINT` ends it after the current cycle with outcome `stopped`, the number of cycles and the last report.
+`run` pushes and pulls every `--interval` seconds (default 60), printing a line to standard error when the result changes, a predicted conflict that appears or goes included. A round that gives up on a server that answers 503 is a failure like any other, and the next round tries afresh. A moved branch is a normal result. After a failure the wait doubles up to 300 seconds, and a push stopped by the filter or refused by the server does not stop pulls, so a frozen project is pushed to again once it is thawed. A keychain that holds the login and fails during the loop is retried like any other failure. A missing filter, a missing link, an older store contract or a dead login end the loop with that outcome. `SIGTERM` or `SIGINT` ends it after the current cycle with outcome `stopped`, the number of cycles and the last report.
 
 ## Tests
 
@@ -317,4 +319,46 @@ expect: { named: this-branch, exit: 0 }
 name: a frozen or suspended or full project is refused with the server outcome
 given: { server: [frozen, suspended, quota-exceeded] }
 expect: { exit: 33, outcome: refused, run_on_frozen: keeps-going }
+:::
+
+::: test
+name: a server that answers 503 once is tried again and the push goes through
+given: { busy: [read, object, ref], answer: 503 }
+expect: { exit: 0, outcome: pushed, stderr_lines: 1 }
+:::
+
+::: test
+name: a compare-and-swap carried out and answered 503 is not sent twice
+given: { busy: ref, carried_out: true }
+expect: { exit: 0, outcome: pushed, swaps: 1 }
+:::
+
+::: test
+name: a swap carried out by the last try counts
+given: { busy: ref, times: 5, carried_out: last }
+expect: { exit: 0, outcome: pushed, swaps: 5 }
+:::
+
+::: test
+name: a command that makes something asks once
+given: { answer: 503, commands: [web, invite, token] }
+expect: { exit: 34, outcome: unavailable, tries: 1 }
+:::
+
+::: test
+name: a ref somebody else moved behind a 503 ends as a moved ref does
+given: { busy: ref, moved: meanwhile }
+expect: { exit: 12, outcome: diverged, swaps: 1 }
+:::
+
+::: test
+name: a frozen project and a 401 409 413 502 or a broken connection are not tried again
+given: { server: [frozen, 401, 409, 413, 502, hang-up] }
+expect: { tries: 1 }
+:::
+
+::: test
+name: a server that only answers 503 ends as unavailable
+given: { answer: 503 }
+expect: { exit: 34, outcome: unavailable, tries: 5 }
 :::

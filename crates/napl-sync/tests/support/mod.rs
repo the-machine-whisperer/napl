@@ -53,6 +53,21 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct Fault {
+    pub method: &'static str,
+    pub path: &'static str,
+    pub times: usize,
+    pub status: u16,
+    pub outcome: &'static str,
+    pub seconds: Option<u64>,
+    pub in_header: bool,
+    pub carried_out: bool,
+    pub moves: Option<(String, String)>,
+}
+
+pub const FAULT_BODY: &str = "text-of-the-faulty-answer";
+
 #[derive(Default)]
 pub struct State {
     pub objects: BTreeMap<String, Vec<u8>>,
@@ -73,6 +88,7 @@ pub struct State {
     pub frozen: bool,
     pub suspended: bool,
     pub over_quota: bool,
+    pub faults: Vec<Fault>,
 }
 
 pub struct Fake {
@@ -164,21 +180,65 @@ fn serve(mut stream: TcpStream, state: &Arc<Mutex<State>>, base: &str) {
         })
         .unwrap_or_default();
     let body = raw[head_end..head_end + length].to_vec();
-    let (status, answer) = {
+    let (status, answer, retry_after) = {
         let mut state = state.lock().expect("state");
         state.log.push(Request {
             method: method.clone(),
             path: path.clone(),
             body: body.clone(),
         });
-        route(&mut state, base, &method, &path, &bearer, &body)
+        match take_fault(&mut state, &method, &path) {
+            Some(fault) => {
+                if fault.carried_out {
+                    route(&mut state, base, &method, &path, &bearer, &body);
+                }
+                if let Some((reference, value)) = fault.moves.clone() {
+                    state.version += 1;
+                    state.refs.insert(reference, value);
+                }
+                faulty(&fault)
+            }
+            None => {
+                let (status, answer) = route(&mut state, base, &method, &path, &bearer, &body);
+                (status, answer, None)
+            }
+        }
     };
+    if status == 0 {
+        return;
+    }
+    let named = retry_after.map_or(String::new(), |seconds| {
+        format!("retry-after: {seconds}\r\n")
+    });
     let header = format!(
-        "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        "HTTP/1.1 {status} X\r\n{named}content-length: {}\r\nconnection: close\r\n\r\n",
         answer.len()
     );
     let _ = stream.write_all(header.as_bytes());
     let _ = stream.write_all(&answer);
+}
+
+fn take_fault(state: &mut State, method: &str, path: &str) -> Option<Fault> {
+    let fault = state.faults.iter_mut().find(|fault| {
+        fault.times > 0
+            && fault.method == method
+            && (path.ends_with(fault.path)
+                || (fault.path.ends_with('/') && path.contains(fault.path)))
+    })?;
+    fault.times -= 1;
+    Some(fault.clone())
+}
+
+fn faulty(fault: &Fault) -> (u16, Vec<u8>, Option<u64>) {
+    let mut body = json!({
+        "v": 1, "contractVersion": CONTRACT, "status": fault.status,
+        "outcome": fault.outcome, "detail": FAULT_BODY,
+    });
+    if let Some(seconds) = fault.seconds.filter(|_| !fault.in_header) {
+        body["retryAfterSeconds"] = json!(seconds);
+    }
+    let header = fault.seconds.filter(|_| fault.in_header);
+    (fault.status, body.to_string().into_bytes(), header)
 }
 
 fn error(status: u16, outcome: &str) -> (u16, Vec<u8>) {

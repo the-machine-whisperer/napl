@@ -88,6 +88,7 @@ pub fn run_loop(
     let mut failures: u32 = 0;
     let mut last = Value::Null;
     loop {
+        http.new_round();
         let result = cycle();
         cycles += 1;
         let report = match result {
