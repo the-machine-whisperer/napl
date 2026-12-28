@@ -1,0 +1,65 @@
+[graph]
+all-features = true
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "ISC", "Unicode-3.0"]
+confidence-threshold = 0.8
+
+# matchit (under axum) is "MIT AND BSD-3-Clause", so the BSD terms cannot be declined.
+[[licenses.exceptions]]
+crate = "matchit"
+allow = ["BSD-3-Clause"]
+
+# subtle (under the TLS and hashing crates) is offered under BSD-3-Clause only.
+[[licenses.exceptions]]
+crate = "subtle"
+allow = ["BSD-3-Clause"]
+
+# rusty-s3 (the object storage client of the sync service) is offered under BSD-2-Clause only.
+[[licenses.exceptions]]
+crate = "rusty-s3"
+allow = ["BSD-2-Clause"]
+
+# foldhash (under hashbrown) is offered under Zlib only.
+[[licenses.exceptions]]
+crate = "foldhash"
+allow = ["Zlib"]
+
+# webpki-roots is the Mozilla root certificate data, offered under CDLA-Permissive-2.0 only.
+[[licenses.exceptions]]
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
+
+# The three publishable workspace crates declare no licence in their manifests. The npm packages that
+# ship their binaries declare MIT. Remove each entry when its manifest says so itself.
+[[licenses.clarify]]
+crate = "napl"
+expression = "MIT"
+license-files = []
+
+[[licenses.clarify]]
+crate = "napl-store"
+expression = "MIT"
+license-files = []
+
+[[licenses.clarify]]
+crate = "napl-usage-proxy"
+expression = "MIT"
+license-files = []
+
+# The other workspace crates are never published and need no licence.
+[licenses.private]
+ignore = true
+
+[bans]
+# The tree holds more than one version of some crates, pulled in by different dependencies.
+multiple-versions = "warn"
+# Workspace crates depend on each other by path with no version, which counts as a wildcard.
+wildcards = "warn"
+deny = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
