@@ -2,19 +2,17 @@
 
 const {spawnSync} = require('node:child_process')
 
-function platformSuffix() {
-  const {platform, arch} = process
-  if (platform === 'darwin' && arch === 'arm64') return 'darwin-arm64'
-  if (platform === 'darwin' && arch === 'x64') return 'darwin-x64'
-  if (platform === 'linux' && arch === 'x64') return 'linux-x64-gnu'
-  if (platform === 'linux' && arch === 'arm64') return 'linux-arm64-gnu'
-  if (platform === 'win32' && arch === 'x64') return 'win32-x64'
-  return null
-}
+const SUFFIXES = new Map([
+  ['darwin-arm64', 'darwin-arm64'],
+  ['darwin-x64', 'darwin-x64'],
+  ['linux-x64', 'linux-x64-gnu'],
+  ['linux-arm64', 'linux-arm64-gnu'],
+  ['win32-x64', 'win32-x64'],
+])
 
 function resolveBinary(name) {
-  const suffix = platformSuffix()
-  if (suffix === null) return null
+  const suffix = SUFFIXES.get(process.platform + '-' + process.arch)
+  if (suffix === undefined) return null
   const binary = process.platform === 'win32' ? name + '.exe' : name
   try {
     return require.resolve('@napl-lang/binary-' + suffix + '/' + binary)
