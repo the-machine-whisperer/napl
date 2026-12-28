@@ -6,11 +6,13 @@ use serde_json::{json, Value};
 
 use super::files;
 use super::harness::{
-    artifacts, Artifact, Harness, BLOCK_BEGIN, BLOCK_END, CODEX_MCP_BLOCK, INSTRUCTIONS,
+    artifacts, command_line, hooks, Artifact, Harness, BLOCK_BEGIN, BLOCK_END, CAPABILITIES,
+    CODEX_MCP_BLOCK, HARNESSES, INSTRUCTIONS,
 };
 use super::merge_json;
 use super::record::{load, save, Files, Kind, Manifest, Record, MANIFEST_FILE};
 use crate::error::Result;
+use crate::interop::agents_block::{self, FILE as AGENTS_FILE};
 use crate::requires::{default_pin, PIN_FILE};
 
 pub const ATTRIBUTES_FILE: &str = ".gitattributes";
@@ -378,6 +380,128 @@ fn apply_shared(root: &Path, lines: Option<&[&str]>, manifest: &mut Manifest, ou
     manifest.shared = shared;
 }
 
+fn apply_state(root: &Path, existed: bool, manifest: &mut Manifest, out: &mut Outcome) {
+    if out.skipped.iter().any(|held| held["path"] == AGENTS_FILE) {
+        return;
+    }
+    let Some(target) = open(root, AGENTS_FILE, out) else {
+        return;
+    };
+    let existing = target.existing.unwrap_or_default();
+    let made = |files: &Files| files.get(AGENTS_FILE).is_some_and(|held| held.created);
+    let created = !existed || made(&manifest.shared) || manifest.harnesses.values().any(made);
+    let added = agents_block::appended(root, &existing).and_then(|added| {
+        let Some(added) = added else {
+            return Ok(None);
+        };
+        let after = format!("{existing}{added}");
+        put(root, AGENTS_FILE, after.as_bytes(), manifest, out)?;
+        Ok(Some(added))
+    });
+    match added {
+        Ok(Some(added)) => {
+            let record = Record {
+                created,
+                text: vec![added],
+                ..Record::of(Kind::Block)
+            };
+            manifest.shared.insert(AGENTS_FILE.to_string(), record);
+        }
+        Ok(None) => {}
+        Err(cause) => out.skip(AGENTS_FILE, cause.detail),
+    }
+}
+
+fn cut_state(root: &Path, record: &Record, out: &mut Outcome) -> Result<bool> {
+    let Some(target) = open(root, AGENTS_FILE, out) else {
+        return Ok(false);
+    };
+    let Some(current) = target.existing else {
+        return Ok(true);
+    };
+    let added = record.text.first().map_or("", String::as_str);
+    let left = agents_block::cut(&current, added)?;
+    if record.created && left.trim().is_empty() {
+        files::delete(&root.join(AGENTS_FILE))?;
+    } else if left != current {
+        files::write(&root.join(AGENTS_FILE), left.as_bytes())?;
+    } else {
+        return Ok(true);
+    }
+    out.note(AGENTS_FILE);
+    Ok(true)
+}
+
+fn remove_state(root: &Path, manifest: &mut Manifest, out: &mut Outcome) {
+    let read_on = manifest
+        .harnesses
+        .keys()
+        .any(|name| Harness::parse(name).is_some_and(Harness::reads_agents_md));
+    if read_on {
+        return;
+    }
+    let Some(record) = manifest.shared.remove(AGENTS_FILE) else {
+        return;
+    };
+    let cut = cut_state(root, &record, out).unwrap_or_else(|cause| {
+        out.skip(AGENTS_FILE, cause.detail);
+        false
+    });
+    if !cut {
+        manifest.shared.insert(AGENTS_FILE.to_string(), record);
+    }
+}
+
+fn runs(root: &Path, harness: Harness) -> Vec<bool> {
+    let mut files = vec![harness.hook_file()];
+    if harness == Harness::ClaudeCode {
+        files.push(".claude/settings.local.json");
+    }
+    let documents: Vec<Value> = files
+        .iter()
+        .filter_map(|file| std::fs::read(root.join(file)).ok())
+        .filter_map(|bytes| serde_json::from_slice(&bytes).ok())
+        .collect();
+    hooks(harness)
+        .iter()
+        .map(|hook| {
+            let command = command_line(harness, hook.event);
+            documents
+                .iter()
+                .filter_map(|document| document.get("hooks")?.get(hook.native))
+                .any(|entry| entry.to_string().contains(&command))
+        })
+        .collect()
+}
+
+/// One row of the capability table for each harness set up in the project: the
+/// install record names it, or its hook file runs one of napl's commands for it.
+pub fn set_up(root: &Path) -> Vec<Value> {
+    let manifest = load(root).unwrap_or_default();
+    HARNESSES
+        .into_iter()
+        .filter_map(|harness| {
+            let runs = runs(root, harness);
+            let known = manifest.harnesses.contains_key(harness.name()) || runs.contains(&true);
+            let can = CAPABILITIES
+                .iter()
+                .find(|can| can.name == harness.name())
+                .filter(|_| known)?;
+            Some(json!({
+                "name": can.name,
+                "installed": runs.iter().all(|held| *held),
+                "captures": can.captures,
+                "digest": can.digest,
+                "promptNote": can.prompt_note,
+                "subagentDigest": can.subagent_digest,
+                "stopReminder": can.stop_reminder,
+                "preToolGate": can.pre_tool_gate,
+                "approval": can.approval,
+            }))
+        })
+        .collect()
+}
+
 pub fn install(
     root: &Path,
     harnesses: &[Harness],
@@ -388,6 +512,7 @@ pub fn install(
     let before = manifest.clone();
     let mut out = Outcome::default();
     manifest.workspace_created |= workspace_created;
+    let had_agents = root.join(AGENTS_FILE).exists();
     for harness in harnesses {
         let mut held = manifest
             .harnesses
@@ -400,6 +525,9 @@ pub fn install(
         manifest.harnesses.insert(harness.name().to_string(), held);
     }
     apply_shared(root, attributes, &mut manifest, &mut out);
+    if harnesses.iter().any(|harness| harness.reads_agents_md()) {
+        apply_state(root, had_agents, &mut manifest, &mut out);
+    }
     if manifest != before {
         save(root, &manifest)?;
         out.note(MANIFEST_FILE);
@@ -568,6 +696,9 @@ pub fn remove(root: &Path, harnesses: &[Harness]) -> Result<Outcome> {
         if !left.is_empty() {
             manifest.harnesses.insert(harness.name().to_string(), left);
         }
+    }
+    if manifest != before {
+        remove_state(root, &mut manifest, &mut out);
     }
     if manifest.harnesses.is_empty() && manifest != before {
         let shared = std::mem::take(&mut manifest.shared);

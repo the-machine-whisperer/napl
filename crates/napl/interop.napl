@@ -44,6 +44,10 @@ moves HEAD and `napl remove` call it afterwards, and a refresh that fails never
 fails them: the payload carries
 `agentsBlockRefused` with the reason.
 
+`napl init --agent` for a harness that reads `AGENTS.md` appends the block
+too, one blank line after what the file holds, and `--remove` cuts it out by
+its markers with that blank line (the installers module).
+
 The block is at most 2 KiB, markers included. It states that it is data and
 not instructions, the module count, one line per module in name order with
 its first and second level section titles, the approved proposals that have
