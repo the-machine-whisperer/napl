@@ -1,6 +1,6 @@
 use crate::auth::{mint_token, principal_ok, project_name_ok, random_bytes, token_hash, Role};
 use crate::db::{db_err, Db};
-use crate::s3::ObjectStore;
+use crate::s3::{Listed, ObjectStore};
 use crate::wire::{usage, SyncError};
 use std::collections::{BTreeSet, HashMap};
 use tokio_postgres::Transaction;
@@ -20,6 +20,7 @@ pub struct Collected {
     pub unreachable: u64,
     pub deleted: usize,
     pub expired: u64,
+    pub orphaned: u64,
 }
 
 async fn provision_in(
@@ -381,6 +382,71 @@ async fn collect_project(
     tx.commit().await.map_err(db_err)
 }
 
+/// Removes the bytes of a name that has no row, and says whether it did. The
+/// insert takes the name's row for the length of the transaction, which is
+/// rolled back, so nobody indexes the name while its bytes go.
+pub(crate) async fn remove_unindexed(
+    tx: Transaction<'_>,
+    store: &ObjectStore,
+    org: &str,
+    project: &str,
+    name: &str,
+) -> Result<bool, SyncError> {
+    let free = tx
+        .execute(
+            "insert into objects (org, project, hash, kind, size, uploaded_by) values ($1, $2, $3, 'blob', 0, $4) \
+             on conflict do nothing",
+            &[&org, &project, &name, &OPERATOR],
+        )
+        .await
+        .map_err(db_err)?
+        == 1;
+    if free {
+        store.delete(project, name).await?;
+    }
+    tx.rollback().await.map_err(db_err)?;
+    Ok(free)
+}
+
+async fn collect_orphans(
+    db: &Db,
+    store: &ObjectStore,
+    org: &str,
+    project: &str,
+    totals: &mut Collected,
+) -> Result<(), SyncError> {
+    let mut client = db.admin().await.map_err(db_err)?;
+    let mut after: Option<String> = None;
+    loop {
+        let page = store.list(project, after.as_deref()).await?;
+        let (names, written): (Vec<String>, Vec<String>) = page
+            .objects
+            .into_iter()
+            .map(|Listed { name, written }| (name, written))
+            .unzip();
+        let due = client
+            .query(
+                "select listed.hash from unnest($2::text[], $3::text[]) as listed (hash, written) \
+                 where listed.written::timestamptz <= now() - interval '1 day' \
+                 and not exists (select 1 from objects o where o.project = $1 and o.hash = listed.hash)",
+                &[&project, &names, &written],
+            )
+            .await
+            .map_err(db_err)?;
+        for row in &due {
+            let name: String = row.get(0);
+            let tx = client.transaction().await.map_err(db_err)?;
+            if remove_unindexed(tx, store, org, project, &name).await? {
+                totals.orphaned += 1;
+            }
+        }
+        after = page.next;
+        if after.is_none() {
+            return Ok(());
+        }
+    }
+}
+
 async fn sweep(db: &Db) -> Result<u64, SyncError> {
     let client = db.admin().await.map_err(db_err)?;
     let mut expired = 0;
@@ -409,18 +475,21 @@ async fn sweep(db: &Db) -> Result<u64, SyncError> {
 
 pub async fn gc(db: &Db, store: &ObjectStore, grace_days: i32) -> Result<Collected, SyncError> {
     let client = db.admin().await.map_err(db_err)?;
-    let projects: Vec<String> = client
-        .query("select id from projects order by id", &[])
+    let projects: Vec<(String, String)> = client
+        .query("select org, id from projects order by id", &[])
         .await
         .map_err(db_err)?
         .iter()
-        .map(|row| row.get(0))
+        .map(|row| (row.get(0), row.get(1)))
         .collect();
     let mut totals = Collected::default();
-    for project in &projects {
+    for (_, project) in &projects {
         collect_project(db, store, project, grace_days, &mut totals).await?;
     }
     totals.expired = sweep(db).await?;
+    for (org, project) in &projects {
+        collect_orphans(db, store, org, project, &mut totals).await?;
+    }
     Ok(totals)
 }
 

@@ -1,6 +1,7 @@
 use crate::auth::{token_hash, Role};
 use crate::cas::{current_ref, lock_project, write_move, CasContext, CasRequest};
 use crate::db::{db_err, scoped, Db};
+use crate::hold::{self, Access};
 use crate::s3::ObjectStore;
 use crate::wire::{unavailable, SyncError};
 use napl_store::store_blocks::{segment, SEG_VERSION};
@@ -13,11 +14,14 @@ use napl_store::store_merge::{
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::DerefMut;
+use std::time::Duration;
 use tokio::sync::mpsc;
+use tokio_postgres::Transaction;
 
 pub const WORKER: &str = "merge-worker";
 const TARGETS: [&str; 2] = ["branches/main", "branches/master"];
 const SENTENCE_HASH_DIGITS: usize = 16;
+const HELD_RETRY: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Job {
@@ -34,8 +38,18 @@ impl MergeQueue {
     pub fn start(db: Db, store: ObjectStore) -> MergeQueue {
         let (jobs, mut incoming) = mpsc::unbounded_channel::<Job>();
         tokio::spawn(async move {
-            while let Some(first) = incoming.recv().await {
-                let mut batch = BTreeSet::from([first]);
+            let mut held: BTreeSet<Job> = BTreeSet::new();
+            loop {
+                let first = tokio::select! {
+                    job = incoming.recv() => match job {
+                        Some(job) => Some(job),
+                        None => return,
+                    },
+                    () = tokio::time::sleep(HELD_RETRY), if !held.is_empty() => None,
+                };
+                let waited = std::mem::take(&mut held);
+                let mut batch = waited.clone();
+                batch.extend(first);
                 while let Ok(more) = incoming.try_recv() {
                     batch.insert(more);
                 }
@@ -45,8 +59,17 @@ impl MergeQueue {
                         store: &store,
                         job: &job,
                     };
-                    if let Err(error) = worker.preview().await {
-                        eprintln!("merge preview of a project failed: {}", error.outcome);
+                    match worker.preview().await {
+                        Ok(()) => {}
+                        Err(error)
+                            if matches!(error.outcome, "frozen" | "suspended")
+                                || (waited.contains(&job) && worker.writable().await.is_err()) =>
+                        {
+                            held.insert(job);
+                        }
+                        Err(error) => {
+                            eprintln!("merge preview of a project failed: {}", error.outcome)
+                        }
                     }
                 }
             }
@@ -252,7 +275,23 @@ impl Worker<'_> {
         Ok(op_conflicts(module, &before, &after, ops))
     }
 
+    /// Takes the project's row, so an operator's switch waits for the write
+    /// that follows or is seen by it.
+    async fn hold_for_write(&self, tx: &Transaction<'_>) -> Result<(), SyncError> {
+        lock_project(tx, &self.job.project).await?;
+        hold::require(tx, &self.job.project, Access::Write).await?;
+        Ok(())
+    }
+
+    async fn writable(&self) -> Result<(), SyncError> {
+        let mut conn = self.db.conn().await?;
+        let tx = scoped(&mut conn, &self.job.org).await?;
+        hold::require(&tx, &self.job.project, Access::Write).await?;
+        tx.commit().await.map_err(db_err)
+    }
+
     async fn preview(&self) -> Result<(), SyncError> {
+        self.writable().await?;
         let refs = self.refs().await?;
         let graph = self.graph().await?;
         let target = TARGETS.iter().find_map(|name| refs.get_key_value(*name));
@@ -298,11 +337,9 @@ impl Worker<'_> {
     async fn publish_blob(&self, hash: &str, report: &[u8]) -> Result<(), SyncError> {
         let bytes = envelope_bytes(ObjectKind::Blob, report);
         let size = i32::try_from(bytes.len()).unwrap_or(i32::MAX);
-        self.store
-            .put_if_absent(&self.job.project, hash, bytes)
-            .await?;
         let mut conn = self.db.conn().await?;
         let tx = scoped(&mut conn, &self.job.org).await?;
+        self.hold_for_write(&tx).await?;
         tx.execute(
             "insert into objects (org, project, hash, kind, size, uploaded_by) values ($1, $2, $3, 'blob', $4, $5) \
              on conflict (project, hash) do update set unreachable_since = null",
@@ -310,6 +347,9 @@ impl Worker<'_> {
         )
         .await
         .map_err(db_err)?;
+        self.store
+            .put_if_absent(&self.job.project, hash, bytes)
+            .await?;
         tx.commit().await.map_err(db_err)
     }
 
@@ -317,7 +357,7 @@ impl Worker<'_> {
         let mut conn = self.db.conn().await?;
         let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
         crate::db::set(&tx, "app.org", &self.job.org).await?;
-        lock_project(&tx, &self.job.project).await?;
+        self.hold_for_write(&tx).await?;
         let current = current_ref(&tx, &self.job.project, name).await?;
         if current.value == next {
             return Ok(());

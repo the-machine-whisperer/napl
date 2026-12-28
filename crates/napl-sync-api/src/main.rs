@@ -243,35 +243,82 @@ async fn gc(args: &[String]) -> Result<(), String> {
         .await
         .map_err(|error| error.detail)?;
     println!(
-        "unreachable {} deleted {} expired {}",
-        done.unreachable, done.deleted, done.expired
+        "unreachable {} deleted {} expired {} orphaned {}",
+        done.unreachable, done.deleted, done.expired, done.orphaned
     );
     Ok(())
 }
 
+/// The flags a command takes: those that take a value, then those that do not.
+type Flags = (&'static [&'static str], &'static [&'static str]);
+
+fn flags_of(command: &str) -> Option<Flags> {
+    Some(match command {
+        "serve" => (
+            &[
+                "--listen",
+                "--auth",
+                "--public-url",
+                "--client-address-header",
+                "--q-timeout",
+                "--project-quota-bytes",
+            ],
+            &["--no-migrate"],
+        ),
+        "migrate" => (&[], &[]),
+        "provision" => (&["--project", "--org", "--owner", "--public-url"], &[]),
+        "freeze" | "thaw" | "suspend" | "resume" => (&["--project"], &["--all"]),
+        "quota" => (&["--project", "--bytes"], &[]),
+        "approve" | "erase" => (&["--principal"], &[]),
+        "gc" => (&["--older-than-days"], &[]),
+        _ => return None,
+    })
+}
+
+fn check(command: &str, args: &[String]) -> Result<(), String> {
+    let (valued, switches) =
+        flags_of(command).ok_or_else(|| format!("unknown command `{command}`"))?;
+    let user_code = command == "approve" && args.first().is_some_and(|arg| !arg.starts_with('-'));
+    let mut rest = args.iter().skip(usize::from(user_code));
+    while let Some(arg) = rest.next() {
+        let arg = arg.as_str();
+        if valued.contains(&arg) {
+            if rest.next().is_none_or(|value| value.starts_with("--")) {
+                return Err(format!("{arg} takes a value"));
+            }
+        } else if arg != "--allow-plaintext" && !switches.contains(&arg) {
+            return Err(format!("unknown argument `{arg}`"));
+        }
+    }
+    Ok(())
+}
+
 async fn run(args: Vec<String>) -> Result<(), String> {
-    let rest = args.get(1..).unwrap_or_default();
-    match args.first().map(String::as_str) {
-        Some("migrate") => {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let (command, rest) = match args.split_first() {
+        Some((first, rest)) if !first.starts_with('-') => (first.as_str(), rest),
+        _ => ("serve", args.as_slice()),
+    };
+    check(command, rest)?;
+    match command {
+        "migrate" => {
             database(&transport(rest)?).await?;
             println!("migrated");
             Ok(())
         }
-        Some("provision") => provision(rest).await,
-        Some("approve") => approve(rest).await,
-        Some("freeze") => switch(rest, Switch::Freeze).await,
-        Some("thaw") => switch(rest, Switch::Thaw).await,
-        Some("suspend") => switch(rest, Switch::Suspend).await,
-        Some("resume") => switch(rest, Switch::Resume).await,
-        Some("quota") => quota(rest).await,
-        Some("erase") => erase(rest).await,
-        Some("gc") => gc(rest).await,
-        Some("--help") | Some("-h") => {
-            println!("{USAGE}");
-            Ok(())
-        }
-        Some("serve") => serve(rest).await,
-        _ => serve(&args).await,
+        "provision" => provision(rest).await,
+        "approve" => approve(rest).await,
+        "freeze" => switch(rest, Switch::Freeze).await,
+        "thaw" => switch(rest, Switch::Thaw).await,
+        "suspend" => switch(rest, Switch::Suspend).await,
+        "resume" => switch(rest, Switch::Resume).await,
+        "quota" => quota(rest).await,
+        "erase" => erase(rest).await,
+        "gc" => gc(rest).await,
+        _ => serve(rest).await,
     }
 }
 
