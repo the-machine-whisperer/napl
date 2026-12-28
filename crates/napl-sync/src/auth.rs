@@ -14,10 +14,15 @@ const DEFAULT_INTERVAL: u64 = 5;
 const DEFAULT_EXPIRES: u64 = 600;
 const SLOW_DOWN_STEP: u64 = 5;
 
+enum Source<'a> {
+    Login(&'a dyn CredentialStore),
+    ProjectToken,
+}
+
 pub struct Session<'a> {
     pub http: &'a Http,
-    pub store: &'a dyn CredentialStore,
     pub server: String,
+    source: Source<'a>,
     credential: RefCell<Credential>,
 }
 
@@ -33,10 +38,23 @@ pub fn open_session<'a>(
     })?;
     Ok(Session {
         http,
-        store,
         server: server.to_string(),
+        source: Source::Login(store),
         credential: RefCell::new(credential),
     })
+}
+
+pub fn token_session<'a>(http: &'a Http, server: &str, token: &str) -> Session<'a> {
+    Session {
+        http,
+        server: server.to_string(),
+        source: Source::ProjectToken,
+        credential: RefCell::new(Credential {
+            access: token.to_string(),
+            refresh: String::new(),
+            principal: Value::Null,
+        }),
+    }
 }
 
 fn parsed(answer: &Answer) -> Result<Value> {
@@ -145,15 +163,20 @@ impl Session<'_> {
     }
 
     fn refresh(&self, stale: &str) -> Result<()> {
-        let _guard = self.store.lock()?;
-        let current = self
-            .store
+        let Source::Login(store) = self.source else {
+            return Err(unauthenticated(
+                "the server refused the token in NAPL_SYNC_TOKEN",
+            ));
+        };
+        let _guard = store.lock()?;
+        let current = store
             .load(&self.server)?
             .ok_or_else(|| unauthenticated("logged out while syncing"))?;
         if current.access != stale {
             *self.credential.borrow_mut() = current;
             return Ok(());
         }
+        store.save(&self.server, &current)?;
         let answer = post(
             self.http,
             &self.server,
@@ -166,9 +189,8 @@ impl Session<'_> {
             ));
         }
         let fresh = credential_from(&parsed(&answer)?)?;
-        self.store.save(&self.server, &fresh)?;
-        *self.credential.borrow_mut() = fresh;
-        Ok(())
+        *self.credential.borrow_mut() = fresh.clone();
+        store.save(&self.server, &fresh)
     }
 
     pub fn send(&self, method: Method, path: &str, payload: Option<&Payload>) -> Result<Answer> {

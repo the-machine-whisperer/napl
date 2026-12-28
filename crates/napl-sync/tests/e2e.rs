@@ -14,6 +14,8 @@ fn binary(repo: &Repo, args: &[&str]) -> (i32, Value, String) {
         .args(args)
         .current_dir(repo.path())
         .env("XDG_CONFIG_HOME", &repo.config)
+        .env("NAPL_SYNC_CREDENTIALS", "file")
+        .env_remove("NAPL_SYNC_TOKEN")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

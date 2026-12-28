@@ -635,7 +635,7 @@ pub fn push(
         || proposals
             .iter()
             .any(|entry| entry["result"] == "pushed" || entry["result"] == "removed");
-    let body = object(json!({
+    let mut body = object(json!({
         "branch": branch.name,
         "ref": branch.ref_name,
         "from": hosted,
@@ -648,5 +648,8 @@ pub fn push(
         "skipped": skipped(&plan),
         "records": mirroring,
     }));
+    if let Some(predicted) = remote.predicted_conflicts(&branch.name, &branch.head) {
+        body.insert("predictedConflicts".to_string(), predicted);
+    }
     Ok((if changed { "pushed" } else { "up-to-date" }, body))
 }
