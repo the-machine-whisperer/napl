@@ -2,7 +2,7 @@
   "name": "@napl-lang/binary-linux-arm64-gnu",
   "version": "0.1.0",
   "private": true,
-  "description": "napl binary for Linux arm64 glibc (aarch64-unknown-linux-gnu).",
+  "description": "napl and napl-sync binaries for Linux arm64 glibc (aarch64-unknown-linux-gnu).",
   "homepage": "https://github.com/conciv-dev/napl",
   "license": "MIT",
   "repository": {
@@ -12,6 +12,7 @@
   },
   "files": [
     "napl",
+    "napl-sync",
     "README.md"
   ],
   "os": [

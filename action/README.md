@@ -13,7 +13,7 @@ repository that uses napl:
 1. Copy `example-workflow.yml` to `.github/workflows/napl.yml`.
 2. Replace every `conciv-dev/napl/action@000...` with the full commit SHA of the release you use, and `napl-version` and
    `napl-sha256` with a release tag and the SHA-256 of its `napl-x86_64-unknown-linux-gnu` asset. Leave both empty if an
-   earlier step puts `napl` on `PATH`.
+   earlier step puts `napl` on `PATH`. To push to a hosted copy, see [Push after landing](#push-after-landing).
 3. Create the update-branch credential: a GitHub App installation token or a fine-grained token with `contents: write`
    on the repository, stored as the `NAPL_PUSH_TOKEN` secret. A push made with the default `GITHUB_TOKEN` starts no
    workflow run, so required checks would never report on the repair commit. Without the secret the job pushes nothing
@@ -35,12 +35,33 @@ action refuses a checkout that is not that commit.
 | `workspace`    | `.`                      | the napl workspace, relative to the repository root            |
 | `napl-version` | empty                    | release tag to download                                        |
 | `napl-sha256`  | empty                    | required with `napl-version`                                   |
+| `sync-sha256`  | empty                    | required with `napl-version` and `sync: true`                  |
+| `sync-token`   | empty                    | project token, used only by `land` with `sync: true`           |
 | `github-token` | `github.token`           | reads pull requests and writes the napl comments               |
 | `push-token`   | empty                    | used only by `update-branch`, only to push                     |
 | `base-branch`  | the repository's default | branch `update-branch` merges into open pull requests          |
 | `sync`         | `false`                  | `land` also runs `napl-sync push` after the check passes       |
 
-`sync: true` needs `napl-sync` installed and logged in by an earlier step.
+## Push after landing
+
+With `sync: true` and `napl-version` set, the action installs `napl-sync` from the same release and checks it against
+`sync-sha256`, the SHA-256 of its `napl-sync-x86_64-unknown-linux-gnu` asset. With `napl-version` empty, an earlier step
+puts `napl-sync` on `PATH`.
+
+Store a project token as a secret and pass it as `sync-token`. The action gives it to `napl-sync push` as
+`NAPL_SYNC_TOKEN` and to no other process, and never prints it. The workspace names the server in `.napl/remote.json`.
+Without `sync-token`, `napl-sync` uses the login of an earlier step.
+
+```yaml
+- uses: conciv-dev/napl/action@0000000000000000000000000000000000000000
+  with:
+    mode: land
+    napl-version: v0.0.0
+    napl-sha256: '0000000000000000000000000000000000000000000000000000000000000000'
+    sync: true
+    sync-sha256: '0000000000000000000000000000000000000000000000000000000000000000'
+    sync-token: ${{ secrets.NAPL_SYNC_TOKEN }}
+```
 
 ## What each check reads
 

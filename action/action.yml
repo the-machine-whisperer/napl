@@ -14,6 +14,14 @@ inputs:
   napl-sha256:
     description: sha256 of that release's Linux binary; required with napl-version
     default: ''
+  sync-sha256:
+    description: sha256 of that release's Linux napl-sync binary; required with napl-version and sync true
+    default: ''
+  sync-token:
+    description: >-
+      project token for napl-sync push, used only by land with sync true. It reaches that process as NAPL_SYNC_TOKEN and
+      no other. Without it napl-sync uses the login of an earlier step.
+    default: ''
   github-token:
     description: token used to list pull requests and write the napl comments
     default: ${{ github.token }}
@@ -55,6 +63,8 @@ runs:
       env:
         NAPL_VERSION: ${{ inputs.napl-version }}
         NAPL_SHA256: ${{ inputs.napl-sha256 }}
+        NAPL_SYNC: ${{ inputs.sync }}
+        NAPL_SYNC_SHA256: ${{ inputs.sync-sha256 }}
       run: bash "$GITHUB_ACTION_PATH/scripts/install-napl.sh"
     - name: Intent diff
       id: intent
@@ -99,4 +109,5 @@ runs:
       env:
         NAPL_WORKSPACE: ${{ inputs.workspace }}
         NAPL_SYNC: ${{ inputs.sync }}
+        SYNC_TOKEN: ${{ inputs.sync-token }}
       run: bash "$GITHUB_ACTION_PATH/scripts/land.sh"

@@ -78,19 +78,21 @@ jobs:
 
       - name: Build (cargo)
         if: ${{ !matrix.cross }}
-        run: cargo build --release --locked -p napl --target ${{ matrix.target }}
+        run: cargo build --release --locked -p napl -p napl-sync --target ${{ matrix.target }}
 
       - name: Build (cross)
         if: matrix.cross
-        run: cross build --release --locked -p napl --target ${{ matrix.target }}
+        run: cross build --release --locked -p napl -p napl-sync --target ${{ matrix.target }}
 
-      - name: Stage binary
+      - name: Stage binaries
         run: |
           mkdir -p "${GITHUB_WORKSPACE}/dist"
-          cp "target/${{ matrix.target }}/release/napl${{ matrix.ext }}" \
-             "${GITHUB_WORKSPACE}/dist/napl-${{ matrix.target }}${{ matrix.ext }}"
+          for name in napl napl-sync; do
+            cp "target/${{ matrix.target }}/release/${name}${{ matrix.ext }}" \
+               "${GITHUB_WORKSPACE}/dist/${name}-${{ matrix.target }}${{ matrix.ext }}"
+          done
 
-      - name: Notarize macOS binary
+      - name: Notarize macOS binaries
         if: runner.os == 'macOS'
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
@@ -100,6 +102,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           BINARY: dist/napl-${{ matrix.target }}
+          SYNC_BINARY: dist/napl-sync-${{ matrix.target }}
         run: |
           set -eu
           present=0
@@ -123,20 +126,30 @@ jobs:
           security import "${RUNNER_TEMP}/napl-signing.p12" -k "${keychain}" -P "${APPLE_CERTIFICATE_PASSWORD}" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${keychain_password}" "${keychain}"
           security list-keychains -d user -s "${keychain}"
-          codesign --force --options runtime --timestamp --keychain "${keychain}" --sign "${APPLE_SIGNING_IDENTITY}" "${BINARY}"
-          codesign --verify --strict --verbose=2 "${BINARY}"
-          ditto -c -k --keepParent "${BINARY}" "${RUNNER_TEMP}/napl-notarize.zip"
-          xcrun notarytool submit "${RUNNER_TEMP}/napl-notarize.zip" --apple-id "${APPLE_ID}" --team-id "${APPLE_TEAM_ID}" --password "${APPLE_APP_PASSWORD}" --wait
-          printf 'notarized: %s\n' "${BINARY}"
+          for binary in "${BINARY}" "${SYNC_BINARY}"; do
+            codesign --force --options runtime --timestamp --keychain "${keychain}" --sign "${APPLE_SIGNING_IDENTITY}" "${binary}"
+            codesign --verify --strict --verbose=2 "${binary}"
+            archive="${RUNNER_TEMP}/$(basename "${binary}")-notarize.zip"
+            ditto -c -k --keepParent "${binary}" "${archive}"
+            xcrun notarytool submit "${archive}" --apple-id "${APPLE_ID}" --team-id "${APPLE_TEAM_ID}" --password "${APPLE_APP_PASSWORD}" --wait
+            printf 'notarized: %s\n' "${binary}"
+          done
 
       - name: Release content check
         run: bash scripts/verify/release-dryrun.sh --scan dist
 
-      - name: Upload binary artifact
+      - name: Upload napl artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: napl-${{ matrix.target }}
           path: dist/napl-${{ matrix.target }}${{ matrix.ext }}
+          if-no-files-found: error
+
+      - name: Upload napl-sync artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: napl-sync-${{ matrix.target }}
+          path: dist/napl-sync-${{ matrix.target }}${{ matrix.ext }}
           if-no-files-found: error
 
   attest:
@@ -192,14 +205,18 @@ jobs:
           set -eu
           place() {
             triple="$1"; suffix="$2"
-            cp "artifacts/napl-${triple}" "npm/binary-${suffix}/napl"
-            chmod +x "npm/binary-${suffix}/napl"
+            for name in napl napl-sync; do
+              cp "artifacts/${name}-${triple}" "npm/binary-${suffix}/${name}"
+              chmod +x "npm/binary-${suffix}/${name}"
+            done
           }
           place aarch64-apple-darwin       darwin-arm64
           place x86_64-apple-darwin        darwin-x64
           place x86_64-unknown-linux-gnu   linux-x64-gnu
           place aarch64-unknown-linux-gnu  linux-arm64-gnu
-          cp "artifacts/napl-x86_64-pc-windows-msvc.exe" "npm/binary-win32-x64/napl.exe"
+          for name in napl napl-sync; do
+            cp "artifacts/${name}-x86_64-pc-windows-msvc.exe" "npm/binary-win32-x64/${name}.exe"
+          done
 
       - name: Pin workspace dependencies of the main package
         run: bash scripts/verify/release-dryrun.sh --pin-workspace-deps npm/napl-lang

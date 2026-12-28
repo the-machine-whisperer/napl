@@ -155,4 +155,8 @@ they fetch the merge base's spec head and the base commit's policy, pipe the
 diff in, keep one comment up to date, repair pull request branches whose
 spec head conflicts, and verify the landed head. A job that holds a push
 credential never runs code from a pull request and never hands the
-credential to napl or to `gh`.
+credential to napl or to `gh`. It downloads `napl`, and `napl-sync` too when
+`sync` is true, from one release, each checked against a sha256 the caller
+gives. A project token given as `sync-token` reaches the environment of
+`napl-sync push` as `NAPL_SYNC_TOKEN` and that of no other process, and is
+never printed.

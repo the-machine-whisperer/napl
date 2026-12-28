@@ -363,3 +363,110 @@ fn the_spec_sync_script_names_the_merge_base_so_only_a_new_spec_file_fails() {
         text(&output)
     );
 }
+
+#[test]
+fn the_sync_token_reaches_napl_sync_push_alone_and_no_output() {
+    let rig = rig("ci-action-sync-token");
+    let tool = |name: &str, body: &str| {
+        let path = rig.dir.root.join("bin").join(name);
+        write(&path, &format!("#!/usr/bin/env bash\n{body}"));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    tool(
+        "napl-sync",
+        "printf '%s|%s|%s\\n' \"$*\" \"${NAPL_SYNC_TOKEN-unset}\" \"${SYNC_TOKEN-unset}\" >>\"$FAKE_GH/sync\"\n",
+    );
+    tool(
+        "napl",
+        &format!("env >>\"$FAKE_GH/others\"\nexec '{NAPL}' \"$@\"\n"),
+    );
+    tool(
+        "git",
+        "env >>\"$FAKE_GH/others\"\nPATH=\"${PATH#*:}\" exec git \"$@\"\n",
+    );
+    let land = |token: &str| {
+        let output = rig.script("land.sh", &[("NAPL_SYNC", "true"), ("SYNC_TOKEN", token)]);
+        assert!(output.status.success(), "{}", text(&output));
+        assert!(
+            !text(&output).contains("project-secret"),
+            "{}",
+            text(&output)
+        );
+    };
+
+    land("project-secret");
+    land("");
+    assert_eq!(
+        read(&rig.fake().join("sync")),
+        "push|project-secret|unset\npush|unset|unset\n"
+    );
+    let others = read(&rig.fake().join("others"));
+    assert!(
+        others.contains("RUNNER_TEMP=") && !others.contains("project-secret"),
+        "{others}"
+    );
+
+    let action = read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../action/action.yml"));
+    let uses: Vec<&str> = action
+        .lines()
+        .filter(|line| line.contains("inputs.sync-token"))
+        .collect();
+    assert_eq!(uses, ["        SYNC_TOKEN: ${{ inputs.sync-token }}"]);
+    let landing = action.split("\n    - name: ").last().unwrap();
+    assert!(
+        landing.contains(uses[0]) && landing.contains("scripts/land.sh"),
+        "{landing}"
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn install_napl_takes_napl_sync_from_the_same_release_only_with_sync_and_its_sha256() {
+    let rig = rig("ci-action-install");
+    let curl = rig.dir.root.join("bin/curl");
+    write(
+        &curl,
+        "#!/usr/bin/env bash\nfor last; do :; done\nprintf '%s\\n' \"$last\" >>\"$FAKE_GH/urls\"\nprintf 'binary' >\"$5\"\n",
+    );
+    std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let sha = "9a3a45d01531a20e89ac6ae10b0b0beb0492acd7216a368aa062d1a5fecaf9cd";
+    let other = "0".repeat(64);
+    let path_file = rig.dir.root.join("github-path");
+    let installed = rig.dir.root.join("runner-temp/napl-bin/napl-sync");
+    let install = |sync: &str, sync_sha: &str| {
+        rig.script(
+            "install-napl.sh",
+            &[
+                ("NAPL_VERSION", "v1.2.3"),
+                ("NAPL_SHA256", sha),
+                ("NAPL_SYNC", sync),
+                ("NAPL_SYNC_SHA256", sync_sha),
+                ("GITHUB_PATH", path_file.to_str().unwrap()),
+            ],
+        )
+    };
+
+    let output = install("false", "");
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(!installed.exists());
+
+    let output = install("true", "");
+    assert!(!output.status.success() && text(&output).contains("sync-sha256"));
+
+    let output = install("true", &other);
+    assert!(!output.status.success() && text(&output).contains("sync-sha256"));
+
+    std::fs::remove_file(rig.fake().join("urls")).unwrap();
+    let output = install("true", sha);
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(installed.exists());
+    let urls = read(&rig.fake().join("urls"));
+    assert!(
+        urls.lines().count() == 2
+            && urls
+                .lines()
+                .all(|url| url.contains("/releases/download/v1.2.3/"))
+            && urls.contains("/napl-sync-"),
+        "{urls}"
+    );
+}
