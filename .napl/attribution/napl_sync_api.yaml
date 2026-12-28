@@ -8,15 +8,15 @@ entries:
     file: "crates/napl-sync-api/src/auth.rs"
     lines:
       - 1
-      - 294
+      - 326
     note: "open and token auth modes, SHA-256 bearer lookup, project-absent for another project's token, mint_token and token_hash"
   - promptLines:
-      - 75
-      - 82
+      - 77
+      - 84
     file: "crates/napl-sync-api/src/cas.rs"
     lines:
       - 1
-      - 630
+      - 629
     note: "cas moves one ref in one transaction: project row lock, evaluation order, presence walk and closed, promised rules, draft rule, stale and fast-forward checks, the single-transaction write"
   - promptLines:
       - 39
@@ -33,12 +33,12 @@ entries:
       - 763
     note: "inspect judges an uploaded object in order, the kind allowlist, per-kind body parse, edges with roles and promisable flags, the I-07 decision shape"
   - promptLines:
-      - 142
-      - 146
+      - 166
+      - 170
     file: "crates/napl-sync-api/src/main.rs"
     lines:
       - 1
-      - 234
+      - 300
     note: "the napl-sync-api binary: serve and provision, the SYNC_CAS environment variables, exit code 2 for usage or configuration errors"
   - promptLines:
       - 15
@@ -57,12 +57,12 @@ entries:
       - 134
     note: "ObjectStore bucket client: object_key layout, put_if_absent with If-None-Match star and precondition answers as Exists, get, unavailable otherwise"
   - promptLines:
-      - 89
-      - 94
+      - 107
+      - 114
     file: "crates/napl-sync-api/src/server.rs"
     lines:
       - 1
-      - 1539
+      - 1718
     note: "the router and the routes: path parsing, request-id handling, body parsing, error answers, the object and ref and events routes with the long-poll feed"
   - promptLines:
       - 11
@@ -70,7 +70,7 @@ entries:
     file: "crates/napl-sync-api/src/wire.rs"
     lines:
       - 1
-      - 271
+      - 297
     note: "SyncError and the status and outcome pairs, the request limits, is_hash and is_request_id"
   - promptLines:
       - 29
@@ -93,129 +93,129 @@ entries:
       - 53
     file: "crates/napl-sync-api/src/device.rs"
     lines:
-      - 11
-      - 379
+      - 12
+      - 393
     note: "the device flow that signs a person in"
   - promptLines:
       - 55
       - 57
     file: "crates/napl-sync-api/src/tenancy.rs"
     lines:
-      - 14
-      - 498
+      - 16
+      - 536
     note: "orgs, projects, members and grants"
   - promptLines:
       - 59
-      - 63
+      - 65
     file: "crates/napl-sync-api/src/policy.rs"
     lines:
       - 4
-      - 317
+      - 348
     note: "the policy of a project"
   - promptLines:
-      - 65
-      - 73
+      - 67
+      - 75
     file: "crates/napl-sync-api/src/landing.rs"
     lines:
       - 15
       - 1027
     note: "how a landing is judged when a branch moves"
   - promptLines:
-      - 83
       - 85
+      - 87
     file: "crates/napl-sync-api/src/records.rs"
     lines:
       - 7
       - 145
     note: "the record files of a branch"
   - promptLines:
-      - 95
-      - 118
+      - 115
+      - 142
     file: "crates/napl-sync-api/src/web/mod.rs"
     lines:
-      - 1
-      - 571
+      - 2
+      - 604
     note: "the web read surface under app, server rendered and working without script"
   - promptLines:
-      - 95
-      - 118
+      - 115
+      - 142
     file: "crates/napl-sync-api/src/web/pages.rs"
     lines:
       - 10
       - 673
     note: "the pages of the web read surface"
   - promptLines:
-      - 95
-      - 118
+      - 115
+      - 142
     file: "crates/napl-sync-api/src/web/session.rs"
     lines:
       - 9
       - 240
     note: "the web sign-in links and sessions"
   - promptLines:
-      - 95
-      - 118
+      - 115
+      - 142
     file: "crates/napl-sync-api/src/web/html.rs"
     lines:
       - 1
-      - 156
+      - 164
     note: "the html the web pages are written with"
   - promptLines:
-      - 95
-      - 118
+      - 115
+      - 142
     file: "crates/napl-sync-api/src/web/view.rs"
     lines:
       - 10
       - 147
     note: "what the web surface reads of a branch"
   - promptLines:
-      - 95
-      - 118
+      - 115
+      - 142
     file: "crates/napl-sync-api/src/web/blocks.rs"
     lines:
       - 3
       - 137
     note: "the blocks a prompt is shown as"
   - promptLines:
-      - 95
-      - 118
+      - 115
+      - 142
     file: "crates/napl-sync-api/src/web/style.rs"
     lines:
       - 1
       - 9
     note: "the style of the web pages"
   - promptLines:
-      - 120
-      - 122
+      - 144
+      - 146
     file: "crates/napl-sync-api/src/openapi.rs"
     lines:
       - 3
-      - 370
+      - 383
     note: "the openapi document of the service"
   - promptLines:
-      - 124
-      - 130
+      - 148
+      - 154
     file: "crates/napl-sync-api/src/query.rs"
     lines:
       - 19
       - 1130
     note: "the hosted query document"
   - promptLines:
-      - 132
-      - 134
+      - 156
+      - 158
     file: "crates/napl-sync-api/src/merge.rs"
     lines:
       - 18
       - 422
     note: "the merge preview"
   - promptLines:
-      - 136
-      - 138
+      - 160
+      - 162
     file: "crates/napl-sync-api/src/maintenance.rs"
     lines:
       - 8
-      - 382
-    note: "the operator commands: provision, approve, erase and gc"
+      - 425
+    note: "the operator commands: provision, approve, erase, gc, the freeze and suspend switches and the quota"
   - promptLines:
       - 5
       - 5
@@ -224,3 +224,171 @@ entries:
       - 1
       - 1
     note: "the crate has no proto feature, so the file is under no feature gate"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-sync-api/src/device.rs"
+    lines:
+      - 92
+      - 92
+    note: "the verification address is the approval page"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-sync-api/src/tenancy.rs"
+    lines:
+      - 269
+      - 275
+    note: "losing ownership ends the invitations the member made"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-sync-api/src/tenancy.rs"
+    lines:
+      - 319
+      - 321
+    note: "removing a member ends the open invitations for them and by them"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-sync-api/src/policy.rs"
+    lines:
+      - 10
+      - 24
+    note: "rawSync and review.viaPr are the two settings not offered, each with its reason"
+  - promptLines:
+      - 91
+      - 91
+    file: "crates/napl-sync-api/src/hold.rs"
+    lines:
+      - 28
+      - 35
+    note: "a suspended project refuses every route that is not open and a frozen one refuses writes"
+  - promptLines:
+      - 93
+      - 93
+    file: "crates/napl-sync-api/src/hold.rs"
+    lines:
+      - 48
+      - 86
+    note: "the switches are read from the database on every request and inside a writing transaction"
+  - promptLines:
+      - 93
+      - 93
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 1290
+      - 1296
+    note: "the hold is asked after the caller is known to have a place in the project"
+  - promptLines:
+      - 95
+      - 95
+    file: "crates/napl-sync-api/src/hold.rs"
+    lines:
+      - 37
+      - 45
+    note: "an upload past the own or default quota is quota-exceeded"
+  - promptLines:
+      - 95
+      - 95
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 696
+      - 705
+    note: "the quota is judged again after the insert"
+  - promptLines:
+      - 99
+      - 99
+    file: "crates/napl-sync-api/src/invitation.rs"
+    lines:
+      - 123
+      - 192
+    note: "an owner in person invites, one open link per principal and at most 100"
+  - promptLines:
+      - 101
+      - 101
+    file: "crates/napl-sync-api/src/invitation.rs"
+    lines:
+      - 333
+      - 438
+    note: "accepting spends the link, approves the code and joins the principal in one transaction"
+  - promptLines:
+      - 103
+      - 103
+    file: "crates/napl-sync-api/src/invitation.rs"
+    lines:
+      - 262
+      - 285
+    note: "a link alone signs a name in only when it opens nothing the inviter does not control"
+  - promptLines:
+      - 107
+      - 107
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 189
+      - 232
+    note: "project routes are one table of method, path and what each does to the project"
+  - promptLines:
+      - 111
+      - 111
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 690
+      - 712
+    note: "the hold is judged before whether the object is stored and before the quota"
+  - promptLines:
+      - 130
+      - 130
+    file: "crates/napl-sync-api/src/web/mod.rs"
+    lines:
+      - 42
+      - 57
+    note: "the pages are one table of method, path and access"
+  - promptLines:
+      - 132
+      - 132
+    file: "crates/napl-sync-api/src/web/approve.rs"
+    lines:
+      - 202
+      - 284
+    note: "the approval page posts a typed code for the signed-in person or joins by invitation"
+  - promptLines:
+      - 162
+      - 162
+    file: "crates/napl-sync-api/src/maintenance.rs"
+    lines:
+      - 101
+      - 122
+    note: "provision can also make the owner invitation in the same step"
+  - promptLines:
+      - 162
+      - 162
+    file: "crates/napl-sync-api/src/maintenance.rs"
+    lines:
+      - 472
+      - 503
+    note: "the switches are idempotent, take one project or all and write an audit row"
+  - promptLines:
+      - 168
+      - 168
+    file: "crates/napl-sync-api/src/main.rs"
+    lines:
+      - 109
+      - 148
+    note: "serve reads the project quota flag among its options"
+  - promptLines:
+      - 170
+      - 170
+    file: "crates/napl-sync-api/src/main.rs"
+    lines:
+      - 176
+      - 202
+    note: "freeze, thaw, suspend, resume and quota are operator commands"
+  - promptLines:
+      - 170
+      - 170
+    file: "crates/napl-sync-api/src/main.rs"
+    lines:
+      - 252
+      - 277
+    note: "the operator commands the binary dispatches"

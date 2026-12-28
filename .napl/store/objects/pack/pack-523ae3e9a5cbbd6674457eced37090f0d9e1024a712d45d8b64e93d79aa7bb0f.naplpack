@@ -1,0 +1,3045 @@
+napl-store pack v1 16
+napl-store tree v1 132
+{"entries":[{"hash":"32cd7699a7a2323b9bd023b7afb3beea701f1c6c05740dc493c4baa22a709686","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store blob v1 15268
+---
+module: drift
+deps: [napl, kinds, reanchor, napl_store]
+targets: [rust]
+---
+:::docs
+# Seeing what moved
+
+`napl drift` reports where the committed claims and the working tree have come
+apart: a claimed line that is gone, a sentence no code answers to, changed code no
+sentence mentions, a requirement that changed under you.
+
+In a pull request, keep only what the branch touched:
+
+```sh
+git diff --unified=0 main...HEAD | napl drift --hunks -
+```
+
+A finding is a warning. It never says which side is wrong, because only you know.
+In a generated module, a change no sentence explains stays listed however often
+the module is recorded again, and so does a file the module gives up without a
+word. Each such finding names the recording that opened it, which `napl show`
+prints. Moving a file is not a change, and the map `napl add` writes by itself
+closes nothing on a file that recording left alone.
+:::
+
+# drift: the deterministic drift levels
+
+This module owns `src/drift.rs`. It implements levels D0 and D1 of C-09. Nothing
+new is stored: every finding is derived from the committed history and the working
+tree when it is asked for. It calls no model, spawns no process and runs no git.
+
+## The report
+
+`report(workspace)` returns `{head, findings}` (I-08), and `napl drift` prints it.
+A finding is `{id, level, type, module}` with `sentence`, `path`, `lines`,
+`deleted` and `openedBy` where they apply. The `id` is 16 hex digits of the
+finding's own content, `openedBy` left out, so the same finding keeps its id
+across runs and wherever it came from. Findings are ordered by module, then type, path
+and lines. A workspace with no head has no findings. `napl status` carries the
+same findings as `driftFindings`, omitted when there are none.
+
+| level | type | an anchored module | a generated module |
+|---|---|---|---|
+| d0 | `byte` | a covered file is not the one the last landing saw, or is gone | an owned file differs from its committed bytes |
+| d1 | `stale-ref` | a claim's sentence stands and no fingerprint carried its lines | a recorded range no fingerprint carried from the committed bytes |
+| d1 | `orphan-sentence` | a sentence with no live claim | never |
+| d1 | `uncovered-change` | changed lines no landing supplied a claim for, one finding per run | a file a landing changed or gave up that no changed prompt block owned, from `store_diff`'s unowned list, until it is answered as below |
+| d1 | `satisfies-stale` | a satisfied section is not the one this module landed against | the same |
+
+The baseline is the module's last landing, never a branch point. A covered file
+the landing did not record is one `uncovered-change` with no lines, unless a claim
+followed a rename into it. The line comparison is the line-map alignment of the
+`reanchor` module.
+
+A landing moves the `byte` baseline and never quiets an `uncovered-change`: the
+lines it left marked, as the kinds module records them, are reported as the change
+itself is. So after a landing the report holds the same `uncovered-change`
+findings as before it, with the same ids, less the lines a claim supplied with
+that landing covers. A changed line under a claim that only followed it is
+reported, because nobody said the sentence still holds there.
+
+Lines removed from a covered file are an `uncovered-change` too, inside a claimed
+range or outside every claim, before a landing and after it. `lines` is then
+`[n, n]`, the surviving line before the gap or 1 where there is none, and
+`deleted` counts the lines gone; the member is absent on every other finding. A
+removed comment or blank line is reported as an added one is: the comparison is
+by line and judges no meaning. Lines replaced by others are reported on the lines
+that replaced them. The finding goes when the text is back and when a landing
+supplies a claim that holds line `n` or `n + 1`.
+
+A covered file that is gone or empty is one `uncovered-change` at `[1, 1]` whose
+`deleted` is every line the text explained for it held, as the kinds module
+records it, beside any `byte` finding. It goes when the text is back and when a
+landing supplies a `"file"` claim on the path. A module whose prompt vanished
+after it was listed gives no finding.
+
+`satisfies-stale` compares the hash of the spec section on disk, its heading and
+everything under it, with the hash the module last landed against. An anchored or
+spec state records that hash. A generated state records none, so its baseline is
+the spec prompt history had committed when the module last landed, and a generated
+module landed before its spec reads stale until it lands again. A section that no
+longer resolves is stale. The finding's `sentence` is the `module#anchor`
+reference.
+
+A generated reference a capture verb recorded with content hashes is judged by
+`napl status` as a stale reference and is not repeated here.
+
+## A generated module's unexplained change
+
+A landing whose states both record an attribution opens a finding on each file it
+changed, added or gave up that no changed prompt block owns. A prompt block whose
+text differs only in blank lines before or after it is not a changed block here:
+the store's differ aligns blocks named by their text without those lines, and
+every other reader of it is unchanged. The finding keeps the same `id` over any
+number of later landings, until one of these:
+
+- a landing whose changed prompt block owns the file, on either side, as the
+  unowned list is read, also when that landing left the file alone. There the map
+  `napl add` writes by itself owns nothing: it closes a finding only on a file
+  the landing changed;
+- the file's bytes are again the ones it had before the unexplained change, a
+  file that came and went unexplained included;
+- the module is removed;
+- a landing that leaves the file's bytes alone records on it a claim the record
+  before it did not hold. A claim is compared by the words of its prompt range,
+  its code range and its note: a claim that only moved because the prompt grew
+  above it is the same claim. The map `napl add` writes by itself, both ends
+  whole under its own note, is no claim here. One a person or an agent wrote is,
+  whatever its size.
+
+A file given up with no changed block owning it keeps its finding over later
+landings, also the finding it already had. It ends when the file is back as it
+was before the change the finding stands for, when another recorded module holds
+the path (the finding stays ended when that module lets the path go), when the
+module is removed, or when a landing of the module records a claim its record did
+not hold, a law included and the automatic map excluded, whose note contains the
+full path. That claim counts in the landing that gives the file up too. A file
+held again with other bytes is a change like any other. So putting back a file
+that already held an unexplained change leaves that change reported.
+
+Each finding carries `openedBy`, the transition of the landing that opened it,
+which `napl show` accepts. Where two branches each opened it, the one nearer the
+root of history is named, and of two equally near the one whose name sorts first,
+so every clone answers alike. It is absent where history cannot say: a landing
+that changed the file and could not be judged came first.
+
+Where one landing removes a file and adds one with the same bytes, as `napl mv`
+does, the file only moved: neither path opens a finding, and one open on the old
+path goes on at the new one, with the `id` of its new path. A landing that claims
+it there anew closes it as above. Where several removed or added files hold the
+same bytes they are paired in path order, and one without a partner is a change
+as any other.
+
+Where one head move takes a file from one module and gives it to another, as
+`napl add --take` records it (a `handed-over` transition of the giving module
+whose read set names the taking one), the file did not change by that: neither
+module opens a finding for the same bytes. A finding open on it in the giving
+module goes on in the taking module, with the `id` it has there and the landing
+that opened it, also when the giving module is later removed. A claim the taking
+module records on it in the same act closes it. The automatic map closes nothing
+there, because the bytes stand. Bytes the act changes are a change of the taking
+module, from the bytes it was given, judged like any other. A first landing that
+takes a file still adopts everything else it holds.
+
+A claim affirmed in the landing that changed the file closes nothing, and so does
+recording the same bytes and claims again. A state that records no attribution
+opens nothing, and takes no open finding away.
+
+The finding is read from history alone, so every clone answers alike. After a
+merge a finding open on either side stays open, unless the other side alone closed
+it for the bytes it stands for. A landing whose objects cannot be read leaves what
+stood before it and adds nothing, though a finding still follows a file the trees
+show it moved. A finding that moved is closed at its old path, so a merge with a
+side that did not move the file reports it once. All of this holds for landings
+already in history. The history is read in passes: the trees each landing moved,
+then, newest first, only the changes that can still be open at the head, asking
+about a moved file under each of its paths, then a replay that also follows which
+module holds each given-up path. For the files left standing the changes are then
+judged back to the last one a block owned, so the landing that opened each is the
+one named. `status`, the digest counts, `ci drift` and `ci intent-diff` read this
+same report.
+
+## Narrowing
+
+`--module <m>` keeps one module's findings. `--hunks -` reads `git diff
+--unified=0` on standard input and cuts each `uncovered-change` to the lines its
+hunks added or changed, dropping it when they touched none. A finding with
+`deleted` stays whole when a hunk removes lines at that place, also a hunk that
+only deletes, and is dropped otherwise. The hunks of a file the diff deletes are
+read under its old name, and a file the diff renames away counts as removed
+whole. A finding with no lines stays when the
+diff names its file, the new name of a rename included, so a finding that moved is
+listed on the pull request that renames the file. Every other finding is
+untouched. Paths in the diff are read from the repository root, so a workspace
+below it matches. The exit code is 0 whatever was found. The same cut is public,
+so the ci module applies it to the findings it reports for a pull request.
+
+::: test
+name: an edited claim is stale and the changed lines no claim covers are reported
+given: { claim_lines: [9, 9], edits: [9, 14], file_added: "app/new.py" }
+expect: { stale_ref_lines: [9, 9], uncovered: ["app/new.py", "9-9", "14-14"] }
+:::
+
+::: test
+name: a landing that explains nothing leaves the report as it was
+given: { edit: function_appended, land: { sentence: unrelated } }
+expect: { uncovered_change: same_ids, byte: 0 }
+:::
+
+::: test
+name: an unexplained change of a generated module outlives later landings
+given: { edit: unclaimed_lines, landings: [docs, unrelated_sentence, claims_moved_down, claim_affirmed] }
+expect: { uncovered_change: same_id }
+:::
+
+::: test
+name: a change is answered by a block that owns it or its bytes back or a new claim
+given: { ways: [owned_by_a_changed_block, bytes_put_back, new_claim_on_unchanged_bytes, module_removed] }
+expect: { uncovered_change: gone, other_files: still_reported }
+:::
+
+::: test
+name: the automatic map closes nothing on a file a landing left alone
+given: { open_finding: true, maps: automatic, landing: [prompt_block_edited, another_file_changed, the_file_renamed] }
+expect: { untouched: same_id, the_changed_file: explained }
+:::
+
+::: test
+name: an unexplained removal stays until something answers it
+given: { removed: unexplained, later: [docs, unrelated_claims, other_bytes] }
+expect: { uncovered_change: same_id }
+:::
+
+::: test
+name: an unexplained removal ends with its bytes or a new holder or its module or a claim naming it
+given: { ways: [bytes_back, another_module_holds_it, module_removed, law_note_with_the_path] }
+expect: { uncovered_change: gone, after_the_holder_is_removed: gone }
+:::
+
+::: test
+name: putting back a changed file leaves its change reported
+given: { landings: [changed_unexplained, given_up, back_as_given_up, back_as_it_began] }
+expect: { uncovered_change: [same_id, same_id, same_id, gone] }
+:::
+
+::: test
+name: a finding names the landing that opened it and keeps its id
+given: { landings: [opens, changes_again, closes, opens_again, moves_the_file], readers: [drift, status, ci] }
+expect: { openedBy: [first, first, absent, later, later], id: without_openedBy }
+:::
+
+::: test
+name: two branches name one opening landing
+given: { opened_on: [one_side_after_closing, both_sides], merge: both_directions }
+expect: { openedBy: same_on_both, nearer_the_root: wins }
+:::
+
+::: test
+name: a moved file is no change and takes its open finding along
+given: { moves: [napl_mv, a_rename_by_add], open_finding: true, same_bytes: [two_removed, one_added] }
+expect: { new_paths: the_finding_it_had, old_paths: none, without_a_partner: reported }
+:::
+
+::: test
+name: the automatic map explains nothing and a written claim does
+given: { open_finding: true, landings: [no_verify, default_add, whole_claims_by_hand] }
+expect: { after_default_add: same_id, after_claims: gone }
+:::
+
+::: test
+name: a hand over is no change and takes the open finding along
+given: { take: [a_clean_file, a_file_with_a_finding], maps: [none, a_claim_in_the_act, automatic], bytes: [same, changed] }
+expect: { giver: nothing, taker: the_finding_it_had, after_its_claim: none, changed_bytes: reported_on_the_taker }
+:::
+
+::: test
+name: blank lines around a prompt block do not change it
+given: { open_finding: true, prompt_edit: [paragraph_appended, blank_line_after_a_block], file_edit: with_the_second }
+expect: { uncovered_change: still_reported, the_edited_file: opened }
+:::
+
+::: test
+name: a merge and a missing object keep what stood
+given: { closed_on_one_side: same_bytes, opened_on_one_side: true, missing: a_landing_record }
+expect: { after_merge: [closed, open], after_missing: unchanged, openedBy_of_an_unjudged_file: absent }
+:::
+
+::: test
+name: hunks on stdin keep only the uncovered changes inside them
+given: { uncovered_lines: [9, 14], hunk: "@@ -14 +14 @@" }
+expect: { uncovered_lines: [14], stale_refs_kept: true }
+:::
+
+::: test
+name: lines removed inside a claimed range are reported by a diff that only deletes
+given: { claim_lines: [6, 10], removed: [7, 8], hunk: "@@ -7,2 +6,0 @@" }
+expect: { uncovered_change: { lines: [6, 6], deleted: 2 }, after_an_empty_landing: same_id, elsewhere_hunk: dropped }
+:::
+
+::: test
+name: a removed first line and a removed blank line and an emptied file are reported
+given: { removed: [first_line, blank_line, every_line] }
+expect: { lines: [[1, 1], line_before_the_gap, [1, 1]], deleted: [1, 1, all] }
+:::
+
+::: test
+name: a spec section edit makes its satisfiers stale until they land again
+given: { satisfiers: [anchored, generated], edits: [another_section, satisfied_section], then: [land_spec, land_satisfiers] }
+expect: { after_other_section: 0, after_satisfied_section: 2, after_landing: 0 }
+:::
+napl-store receipt v1 703
+{"baseStateKey":"232966bf4a4f912f0f02ce9e962a3093e4d29850f9a7c6f62d1b5d357ba67036","baseStoreSnapshot":"9e5a50da0def74db206a28abcbae73aca84c720371f9cfa4b311bd2fe7e22fb8","baseWorkspaceHash":"8db54995a7e655b9a07903975ccabe7c25ed6a638af4e2c7881a68b50b82cf90","candidateTreeHash":"080d4d3957f8d3e3b828c8e86bdab415668d3bd732b2f59a1474623b4bac7f62","contractVersion":5,"inputKey":"e3a43a01b7353b69ce22d30a2248f4063d77c7be4b71a4b3584fcbea0f168c03","module":"drift","outputManifest":[{"hash":"b43073172807421d4b3c9eaf904f2762afd87b93cb1fade7d7acb77d8f7f6186","path":"crates/napl/src/drift.rs"}],"receiptVersion":1,"sliceHash":"718f2ad41b97058cb80ea502ca23cee9618a613ff2916438dfdcaa58523d4df0","target":"rust"}
+napl-store tree v1 130
+{"entries":[{"hash":"f1cc18560cf2548847f22444e141210a8e0fbff0a5f5964af18917483ba8aca0","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store tree v1 135
+{"entries":[{"hash":"b43073172807421d4b3c9eaf904f2762afd87b93cb1fade7d7acb77d8f7f6186","kind":"file","mode":33188,"name":"drift.rs"}]}
+napl-store blob v1 9209
+module: "drift"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 9
+      - 15
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 57
+      - 109
+    note: "napl drift prints the report of the head and its findings"
+  - promptLines:
+      - 9
+      - 23
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 121
+      - 254
+    note: "the report names five kinds of finding, identified and ordered, at levels d0 and d1"
+  - promptLines:
+      - 25
+      - 35
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 274
+      - 341
+    note: "the baseline is the last landing: a covered file is compared with what that landing recorded, and a landing quiets the byte finding but never an uncovered change"
+  - promptLines:
+      - 37
+      - 50
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 295
+      - 312
+    note: "removed lines and gone or emptied covered files are uncovered changes"
+  - promptLines:
+      - 52
+      - 58
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 343
+      - 369
+    note: "satisfies-stale compares the hash of the spec section on disk with the one recorded"
+  - promptLines:
+      - 60
+      - 61
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 371
+      - 765
+    note: "a generated module is judged from its recorded references and the history of its landings"
+  - promptLines:
+      - 140
+      - 151
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 111
+      - 119
+    note: "the report narrows to one module and to the lines of a diff"
+  - promptLines:
+      - 140
+      - 151
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1924
+      - 2104
+    note: "hunks read from git diff output keep only the uncovered changes inside them"
+  - promptLines:
+      - 3
+      - 5
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 200
+      - 213
+    note: "the report is derived when asked for, from the head, its states and the generated history read off it"
+  - promptLines:
+      - 22
+      - 22
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 379
+      - 384
+    note: "a generated module reports each file its history still holds open as one uncovered change"
+  - promptLines:
+      - 65
+      - 70
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 868
+      - 870
+    note: "a changed file that no changed block explained opens a finding only where the landing is attributed"
+  - promptLines:
+      - 66
+      - 70
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1786
+      - 1806
+    note: "blocks are named by their text less the blank lines before and after them, for this differ alone"
+  - promptLines:
+      - 72
+      - 78
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1595
+      - 1638
+    note: "a changed prompt block owns a file on either side, over the files the landing changed and the open ones it left alone"
+  - promptLines:
+      - 76
+      - 77
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1878
+      - 1881
+    note: "bytes back to those before the unexplained change close the finding"
+  - promptLines:
+      - 86
+      - 92
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1878
+      - 1881
+    note: "a file given up stays reported over later landings until its bytes come back, a changed block owns it or the note of a new claim names it"
+  - promptLines:
+      - 73
+      - 78
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1845
+      - 1857
+    note: "a removed module closes all its findings"
+  - promptLines:
+      - 79
+      - 81
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1709
+      - 1732
+    note: "a claim is compared by the words of its prompt range, its code range and its note"
+  - promptLines:
+      - 79
+      - 80
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1641
+      - 1647
+    note: "a claim the record before did not hold, on a file the landing left alone, closes its finding"
+  - promptLines:
+      - 82
+      - 84
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1711
+      - 1714
+    note: "the automatic map is left out of the claims a landing is compared by"
+  - promptLines:
+      - 102
+      - 103
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1742
+      - 1769
+    note: "a removed and an added path with the same bytes are a move, paired in path order, and leave the changes"
+  - promptLines:
+      - 103
+      - 104
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1808
+      - 1843
+    note: "a finding open on the old path goes on at the new one and is closed at the old"
+  - promptLines:
+      - 104
+      - 105
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1771
+      - 1784
+    note: "the old record is read under the new names, so a claim made there anew counts"
+  - promptLines:
+      - 120
+      - 122
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1581
+      - 1592
+    note: "the same body and claims explain nothing, and only a state that records an attribution opens"
+  - promptLines:
+      - 124
+      - 126
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1091
+      - 1133
+    note: "after a merge a finding open on either side stays unless the other side alone closed it for those bytes"
+  - promptLines:
+      - 126
+      - 128
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1525
+      - 1528
+    note: "a landing whose objects are missing keeps what stood, still following a moved file"
+  - promptLines:
+      - 130
+      - 136
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 609
+      - 650
+    note: "the history is read in passes: the landed trees, the changes still open, a replay, and a look further back for the landing that opened what still stands"
+  - promptLines:
+      - 147
+      - 148
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 2000
+      - 2004
+    note: "the new name of a rename is among the files the diff names"
+  - promptLines:
+      - 10
+      - 12
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 186
+      - 197
+    note: "openedBy is set aside while the id is hashed, so it never enters it"
+  - promptLines:
+      - 73
+      - 75
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1597
+      - 1608
+    note: "over files the landing left alone the automatic map owns nothing"
+  - promptLines:
+      - 86
+      - 90
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1028
+      - 1064
+    note: "a finding on a given-up file ends for good once another module holds the path"
+  - promptLines:
+      - 90
+      - 92
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1648
+      - 1669
+    note: "a claim the record did not hold whose note contains the full path names the given-up file"
+  - promptLines:
+      - 93
+      - 93
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1889
+      - 1891
+    note: "a claim naming the file in the landing that gives it up opens nothing"
+  - promptLines:
+      - 93
+      - 94
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1533
+      - 1542
+    note: "a given-up file held again is asked about as a changed one"
+  - promptLines:
+      - 96
+      - 97
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1901
+      - 1919
+    note: "a finding a landing opens carries that landing as the one that opened it"
+  - promptLines:
+      - 97
+      - 99
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 521
+      - 528
+    note: "openings order by depth from the root and then by transition name"
+  - promptLines:
+      - 97
+      - 99
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1128
+      - 1133
+    note: "two findings that become one keep the earlier opening, or none where either is unknown"
+  - promptLines:
+      - 99
+      - 100
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1837
+      - 1843
+    note: "a landing that cannot be judged leaves a later finding on its files with no opening"
+  - promptLines:
+      - 109
+      - 111
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1209
+      - 1252
+    note: "a hand over is read from the handed-over transition and the read set that names the taking one"
+  - promptLines:
+      - 111
+      - 112
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1295
+      - 1306
+    note: "a file given away or taken with the same bytes is no change of either module"
+  - promptLines:
+      - 112
+      - 114
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 987
+      - 1016
+    note: "what stood on a handed file in the giving module goes on in the taking one"
+  - promptLines:
+      - 117
+      - 118
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1303
+      - 1304
+    note: "a taken file with other bytes is a change from the bytes it was given"
+  - promptLines:
+      - 118
+      - 119
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1283
+      - 1293
+    note: "a first landing adopts what it holds except what it took"
+  - promptLines:
+      - 133
+      - 134
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 1379
+      - 1424
+    note: "the replay follows which module holds each given-up path"
+  - promptLines:
+      - 135
+      - 136
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 200
+      - 254
+    note: "the one report status and the digest counts read"
+napl-store module-state v1 673
+{"attribution":{"promptHash":"7a18485cb086de37d17e2227e615f470fee5b28f1220602ab9c47ff5c9c0cdf7","record":"42e04ef5d50603fb7ab0e8213bef6033860033b17b3f70ea444ddb383ba7322d","stale":false},"contractVersion":5,"inputKey":"e3a43a01b7353b69ce22d30a2248f4063d77c7be4b71a4b3584fcbea0f168c03","module":"drift","outputTree":"080d4d3957f8d3e3b828c8e86bdab415668d3bd732b2f59a1474623b4bac7f62","prompt":"17674ff11510b766dc2efb2aaa37a24d3891d489707e0a6738a23d4ed576c39d","promptPath":"crates/napl/drift.napl","sliceHash":"718f2ad41b97058cb80ea502ca23cee9618a613ff2916438dfdcaa58523d4df0","surfaceHash":"c991bac042baee193b9562b929d7d84739f1befaa82a738f8b987faff70fd4ac","target":"rust"}
+napl-store blob v1 14362
+# drift: the deterministic drift levels
+
+This module owns `src/drift.rs`. It implements levels D0 and D1 of C-09. Nothing
+new is stored: every finding is derived from the committed history and the working
+tree when it is asked for. It calls no model, spawns no process and runs no git.
+
+## The report
+
+`report(workspace)` returns `{head, findings}` (I-08), and `napl drift` prints it.
+A finding is `{id, level, type, module}` with `sentence`, `path`, `lines`,
+`deleted` and `openedBy` where they apply. The `id` is 16 hex digits of the
+finding's own content, `openedBy` left out, so the same finding keeps its id
+across runs and wherever it came from. Findings are ordered by module, then type, path
+and lines. A workspace with no head has no findings. `napl status` carries the
+same findings as `driftFindings`, omitted when there are none.
+
+| level | type | an anchored module | a generated module |
+|---|---|---|---|
+| d0 | `byte` | a covered file is not the one the last landing saw, or is gone | an owned file differs from its committed bytes |
+| d1 | `stale-ref` | a claim's sentence stands and no fingerprint carried its lines | a recorded range no fingerprint carried from the committed bytes |
+| d1 | `orphan-sentence` | a sentence with no live claim | never |
+| d1 | `uncovered-change` | changed lines no landing supplied a claim for, one finding per run | a file a landing changed or gave up that no changed prompt block owned, from `store_diff`'s unowned list, until it is answered as below |
+| d1 | `satisfies-stale` | a satisfied section is not the one this module landed against | the same |
+
+The baseline is the module's last landing, never a branch point. A covered file
+the landing did not record is one `uncovered-change` with no lines, unless a claim
+followed a rename into it. The line comparison is the line-map alignment of the
+`reanchor` module.
+
+A landing moves the `byte` baseline and never quiets an `uncovered-change`: the
+lines it left marked, as the kinds module records them, are reported as the change
+itself is. So after a landing the report holds the same `uncovered-change`
+findings as before it, with the same ids, less the lines a claim supplied with
+that landing covers. A changed line under a claim that only followed it is
+reported, because nobody said the sentence still holds there.
+
+Lines removed from a covered file are an `uncovered-change` too, inside a claimed
+range or outside every claim, before a landing and after it. `lines` is then
+`[n, n]`, the surviving line before the gap or 1 where there is none, and
+`deleted` counts the lines gone; the member is absent on every other finding. A
+removed comment or blank line is reported as an added one is: the comparison is
+by line and judges no meaning. Lines replaced by others are reported on the lines
+that replaced them. The finding goes when the text is back and when a landing
+supplies a claim that holds line `n` or `n + 1`.
+
+A covered file that is gone or empty is one `uncovered-change` at `[1, 1]` whose
+`deleted` is every line the text explained for it held, as the kinds module
+records it, beside any `byte` finding. It goes when the text is back and when a
+landing supplies a `"file"` claim on the path. A module whose prompt vanished
+after it was listed gives no finding.
+
+`satisfies-stale` compares the hash of the spec section on disk, its heading and
+everything under it, with the hash the module last landed against. An anchored or
+spec state records that hash. A generated state records none, so its baseline is
+the spec prompt history had committed when the module last landed, and a generated
+module landed before its spec reads stale until it lands again. A section that no
+longer resolves is stale. The finding's `sentence` is the `module#anchor`
+reference.
+
+A generated reference a capture verb recorded with content hashes is judged by
+`napl status` as a stale reference and is not repeated here.
+
+## A generated module's unexplained change
+
+A landing whose states both record an attribution opens a finding on each file it
+changed, added or gave up that no changed prompt block owns. A prompt block whose
+text differs only in blank lines before or after it is not a changed block here:
+the store's differ aligns blocks named by their text without those lines, and
+every other reader of it is unchanged. The finding keeps the same `id` over any
+number of later landings, until one of these:
+
+- a landing whose changed prompt block owns the file, on either side, as the
+  unowned list is read, also when that landing left the file alone. There the map
+  `napl add` writes by itself owns nothing: it closes a finding only on a file
+  the landing changed;
+- the file's bytes are again the ones it had before the unexplained change, a
+  file that came and went unexplained included;
+- the module is removed;
+- a landing that leaves the file's bytes alone records on it a claim the record
+  before it did not hold. A claim is compared by the words of its prompt range,
+  its code range and its note: a claim that only moved because the prompt grew
+  above it is the same claim. The map `napl add` writes by itself, both ends
+  whole under its own note, is no claim here. One a person or an agent wrote is,
+  whatever its size.
+
+A file given up with no changed block owning it keeps its finding over later
+landings, also the finding it already had. It ends when the file is back as it
+was before the change the finding stands for, when another recorded module holds
+the path (the finding stays ended when that module lets the path go), when the
+module is removed, or when a landing of the module records a claim its record did
+not hold, a law included and the automatic map excluded, whose note contains the
+full path. That claim counts in the landing that gives the file up too. A file
+held again with other bytes is a change like any other. So putting back a file
+that already held an unexplained change leaves that change reported.
+
+Each finding carries `openedBy`, the transition of the landing that opened it,
+which `napl show` accepts. Where two branches each opened it, the one nearer the
+root of history is named, and of two equally near the one whose name sorts first,
+so every clone answers alike. It is absent where history cannot say: a landing
+that changed the file and could not be judged came first.
+
+Where one landing removes a file and adds one with the same bytes, as `napl mv`
+does, the file only moved: neither path opens a finding, and one open on the old
+path goes on at the new one, with the `id` of its new path. A landing that claims
+it there anew closes it as above. Where several removed or added files hold the
+same bytes they are paired in path order, and one without a partner is a change
+as any other.
+
+Where one head move takes a file from one module and gives it to another, as
+`napl add --take` records it (a `handed-over` transition of the giving module
+whose read set names the taking one), the file did not change by that: neither
+module opens a finding for the same bytes. A finding open on it in the giving
+module goes on in the taking module, with the `id` it has there and the landing
+that opened it, also when the giving module is later removed. A claim the taking
+module records on it in the same act closes it. The automatic map closes nothing
+there, because the bytes stand. Bytes the act changes are a change of the taking
+module, from the bytes it was given, judged like any other. A first landing that
+takes a file still adopts everything else it holds.
+
+A claim affirmed in the landing that changed the file closes nothing, and so does
+recording the same bytes and claims again. A state that records no attribution
+opens nothing, and takes no open finding away.
+
+The finding is read from history alone, so every clone answers alike. After a
+merge a finding open on either side stays open, unless the other side alone closed
+it for the bytes it stands for. A landing whose objects cannot be read leaves what
+stood before it and adds nothing, though a finding still follows a file the trees
+show it moved. A finding that moved is closed at its old path, so a merge with a
+side that did not move the file reports it once. All of this holds for landings
+already in history. The history is read in passes: the trees each landing moved,
+then, newest first, only the changes that can still be open at the head, asking
+about a moved file under each of its paths, then a replay that also follows which
+module holds each given-up path. For the files left standing the changes are then
+judged back to the last one a block owned, so the landing that opened each is the
+one named. `status`, the digest counts, `ci drift` and `ci intent-diff` read this
+same report.
+
+## Narrowing
+
+`--module <m>` keeps one module's findings. `--hunks -` reads `git diff
+--unified=0` on standard input and cuts each `uncovered-change` to the lines its
+hunks added or changed, dropping it when they touched none. A finding with
+`deleted` stays whole when a hunk removes lines at that place, also a hunk that
+only deletes, and is dropped otherwise. The hunks of a file the diff deletes are
+read under its old name, and a file the diff renames away counts as removed
+whole. A finding with no lines stays when the
+diff names its file, the new name of a rename included, so a finding that moved is
+listed on the pull request that renames the file. Every other finding is
+untouched. Paths in the diff are read from the repository root, so a workspace
+below it matches. The exit code is 0 whatever was found. The same cut is public,
+so the ci module applies it to the findings it reports for a pull request.
+
+::: test
+name: an edited claim is stale and the changed lines no claim covers are reported
+given: { claim_lines: [9, 9], edits: [9, 14], file_added: "app/new.py" }
+expect: { stale_ref_lines: [9, 9], uncovered: ["app/new.py", "9-9", "14-14"] }
+:::
+
+::: test
+name: a landing that explains nothing leaves the report as it was
+given: { edit: function_appended, land: { sentence: unrelated } }
+expect: { uncovered_change: same_ids, byte: 0 }
+:::
+
+::: test
+name: an unexplained change of a generated module outlives later landings
+given: { edit: unclaimed_lines, landings: [docs, unrelated_sentence, claims_moved_down, claim_affirmed] }
+expect: { uncovered_change: same_id }
+:::
+
+::: test
+name: a change is answered by a block that owns it or its bytes back or a new claim
+given: { ways: [owned_by_a_changed_block, bytes_put_back, new_claim_on_unchanged_bytes, module_removed] }
+expect: { uncovered_change: gone, other_files: still_reported }
+:::
+
+::: test
+name: the automatic map closes nothing on a file a landing left alone
+given: { open_finding: true, maps: automatic, landing: [prompt_block_edited, another_file_changed, the_file_renamed] }
+expect: { untouched: same_id, the_changed_file: explained }
+:::
+
+::: test
+name: an unexplained removal stays until something answers it
+given: { removed: unexplained, later: [docs, unrelated_claims, other_bytes] }
+expect: { uncovered_change: same_id }
+:::
+
+::: test
+name: an unexplained removal ends with its bytes or a new holder or its module or a claim naming it
+given: { ways: [bytes_back, another_module_holds_it, module_removed, law_note_with_the_path] }
+expect: { uncovered_change: gone, after_the_holder_is_removed: gone }
+:::
+
+::: test
+name: putting back a changed file leaves its change reported
+given: { landings: [changed_unexplained, given_up, back_as_given_up, back_as_it_began] }
+expect: { uncovered_change: [same_id, same_id, same_id, gone] }
+:::
+
+::: test
+name: a finding names the landing that opened it and keeps its id
+given: { landings: [opens, changes_again, closes, opens_again, moves_the_file], readers: [drift, status, ci] }
+expect: { openedBy: [first, first, absent, later, later], id: without_openedBy }
+:::
+
+::: test
+name: two branches name one opening landing
+given: { opened_on: [one_side_after_closing, both_sides], merge: both_directions }
+expect: { openedBy: same_on_both, nearer_the_root: wins }
+:::
+
+::: test
+name: a moved file is no change and takes its open finding along
+given: { moves: [napl_mv, a_rename_by_add], open_finding: true, same_bytes: [two_removed, one_added] }
+expect: { new_paths: the_finding_it_had, old_paths: none, without_a_partner: reported }
+:::
+
+::: test
+name: the automatic map explains nothing and a written claim does
+given: { open_finding: true, landings: [no_verify, default_add, whole_claims_by_hand] }
+expect: { after_default_add: same_id, after_claims: gone }
+:::
+
+::: test
+name: a hand over is no change and takes the open finding along
+given: { take: [a_clean_file, a_file_with_a_finding], maps: [none, a_claim_in_the_act, automatic], bytes: [same, changed] }
+expect: { giver: nothing, taker: the_finding_it_had, after_its_claim: none, changed_bytes: reported_on_the_taker }
+:::
+
+::: test
+name: blank lines around a prompt block do not change it
+given: { open_finding: true, prompt_edit: [paragraph_appended, blank_line_after_a_block], file_edit: with_the_second }
+expect: { uncovered_change: still_reported, the_edited_file: opened }
+:::
+
+::: test
+name: a merge and a missing object keep what stood
+given: { closed_on_one_side: same_bytes, opened_on_one_side: true, missing: a_landing_record }
+expect: { after_merge: [closed, open], after_missing: unchanged, openedBy_of_an_unjudged_file: absent }
+:::
+
+::: test
+name: hunks on stdin keep only the uncovered changes inside them
+given: { uncovered_lines: [9, 14], hunk: "@@ -14 +14 @@" }
+expect: { uncovered_lines: [14], stale_refs_kept: true }
+:::
+
+::: test
+name: lines removed inside a claimed range are reported by a diff that only deletes
+given: { claim_lines: [6, 10], removed: [7, 8], hunk: "@@ -7,2 +6,0 @@" }
+expect: { uncovered_change: { lines: [6, 6], deleted: 2 }, after_an_empty_landing: same_id, elsewhere_hunk: dropped }
+:::
+
+::: test
+name: a removed first line and a removed blank line and an emptied file are reported
+given: { removed: [first_line, blank_line, every_line] }
+expect: { lines: [[1, 1], line_before_the_gap, [1, 1]], deleted: [1, 1, all] }
+:::
+
+::: test
+name: a spec section edit makes its satisfiers stale until they land again
+given: { satisfiers: [anchored, generated], edits: [another_section, satisfied_section], then: [land_spec, land_satisfiers] }
+expect: { after_other_section: 0, after_satisfied_section: 2, after_landing: 0 }
+:::
+napl-store receipt v1 703
+{"baseStateKey":"232966bf4a4f912f0f02ce9e962a3093e4d29850f9a7c6f62d1b5d357ba67036","baseStoreSnapshot":"81fff8949d1c7ffbb2b20dfa5b69de578dec1b032d3a88b22c3c81fbae8e4485","baseWorkspaceHash":"8db54995a7e655b9a07903975ccabe7c25ed6a638af4e2c7881a68b50b82cf90","candidateTreeHash":"080d4d3957f8d3e3b828c8e86bdab415668d3bd732b2f59a1474623b4bac7f62","contractVersion":5,"inputKey":"73bfa198b2aea0c70c2b11f7135581c3e553de958dd0dea87725da978862f7eb","module":"drift","outputManifest":[{"hash":"b43073172807421d4b3c9eaf904f2762afd87b93cb1fade7d7acb77d8f7f6186","path":"crates/napl/src/drift.rs"}],"receiptVersion":1,"sliceHash":"2c12c6ce4fdf3a2f168c4559e4ff7ac36e7df824b61cba0b602958da355d9f7d","target":"rust"}
+napl-store event v1 158
+{"content":"9e1517af5650d6fac95545a25d134efc3fdfe1af3bd3e2c02fb391e5a727682c","parents":["3662efe7e3a0ad91ace683a9e0477014c9b39871600a94daa6931957496c72b2"]}
+napl-store transition v1 843
+{"baseStateKey":"232966bf4a4f912f0f02ce9e962a3093e4d29850f9a7c6f62d1b5d357ba67036","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"e3a43a01b7353b69ce22d30a2248f4063d77c7be4b71a4b3584fcbea0f168c03","installPaths":["crates/napl/src/drift.rs"],"module":"drift","newState":"533aee770dccf016ec9e9d80f4ec1bfcf251c4d70b2cee0d64cf310261e9b7d6","readSet":["base-state:232966bf4a4f912f0f02ce9e962a3093e4d29850f9a7c6f62d1b5d357ba67036","input-key:e3a43a01b7353b69ce22d30a2248f4063d77c7be4b71a4b3584fcbea0f168c03","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"2a4454624a28de1c077add305ef7ad9985c543b5fc71833d0bf8e027bf2176bc","surface":"c991bac042baee193b9562b929d7d84739f1befaa82a738f8b987faff70fd4ac","target":"rust","writeSet":["owned:crates/napl","module-state:rust/drift"]}
+napl-store snapshot v1 3865
+{"contractVersion":5,"event":"98000968c844be9381ffa3cca2fd61e80acd8b3d833babc0c257d0af4a23cf9b","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["9e5a50da0def74db206a28abcbae73aca84c720371f9cfa4b311bd2fe7e22fb8"],"states":[{"module":"agent","state":"70a6554c5dabf417b0c7c21859621e450c0442c2adce1654bc8ccaf43c03ec29","target":"rust"},{"module":"ci","state":"ad74c0bc486e5a4d708fbd185b23e6180c9596da786efb43d419781994b7cc63","target":"rust"},{"module":"commands","state":"a80db9748bb327cde088968f3718a0510195dd9db8027886d699b7523994cbfa","target":"rust"},{"module":"digest","state":"6e0cd66ec3f5f3af0060f718cea71a8a71c9fb038b89fbb7a283ca386bf88888","target":"rust"},{"module":"doctor","state":"e017362108dc52660e8cb890f6420b797c62f93c4a48cdaceae18f732e4449ee","target":"rust"},{"module":"drift","state":"533aee770dccf016ec9e9d80f4ec1bfcf251c4d70b2cee0d64cf310261e9b7d6","target":"rust"},{"module":"hook","state":"1672226aed3c9ba58e47c41f7419dde31bf1874c23526aed9d4e323fdcbbafb0","target":"rust"},{"module":"installers","state":"1e503b739b3fb828a80070fa2f41a88ba19b09413d4a3953f0c94684bb1016b6","target":"rust"},{"module":"interop","state":"f106da8ffb4891f24fb4f98a051828c71395b4f165a34863c15ab73f661c49e3","target":"rust"},{"module":"kinds","state":"a2385a2972e7a61fad2f39980ff9047a2669b471c511e239821e71e98b40bd9b","target":"rust"},{"module":"mcp","state":"8cc00a88afd94a9d6452f7803385d988c65c58fd154977673b7827ba6c638ac7","target":"rust"},{"module":"merge","state":"0452a56748615d77755046d627bb8bb8ed18a327156bfdb5f6d8dfa7cdb197f0","target":"rust"},{"module":"migrate","state":"2c1abe3dcd52cd0b9164a172248f37ade57864437bb3e0b4795085672bf9e7ec","target":"rust"},{"module":"napl","state":"5bb3ac8c1320c9e9740fa1a141593d0c60bbe865194754e57192a7ea561f09d4","target":"rust"},{"module":"napl_redact","state":"65286dae97e43751c0883796fc7b24396c6900eab7c25e81c39ea1b669b93bd3","target":"rust"},{"module":"napl_store","state":"70f5fa3e368032e16197abc167efb99433591c68e250247821afb0e255e0f66d","target":"rust"},{"module":"napl_sync","state":"1fc76e18f889b5c823ba950e32bee6aa65ec8649c7e7db38d4e1c5e71c4e4f11","target":"rust"},{"module":"napl_sync_api","state":"f3012736264b167c36c93832404123c0d2c7575cee043dc8879bfb30b55cd677","target":"rust"},{"module":"proposals","state":"08c42659aa8499194697d826dd0dcfda4ed2aa8dec871047030b45a04a58d6f4","target":"rust"},{"module":"query","state":"14ab1299951bad0afbd9d16f2e4526d1df596686940981b3edf486564a76a539","target":"rust"},{"module":"reanchor","state":"b8dd4c6e845a684fde629219af5e8816b083dde800ad519a44e62ab69b384fb6","target":"rust"},{"module":"reconcile","state":"110f98f70c150138790392df03b251b4c2170a19b8e03c918fe29c2e12b3b4b2","target":"rust"},{"module":"review","state":"520357820cfada0c27d64327f0acd3a460c6288a12f8822e46f4513764078353","target":"rust"},{"module":"scrub","state":"69cd601e84ce80dbac91d1f82594800b2675c04dee71d726c7392d1269e572f0","target":"rust"},{"module":"serve","state":"5f24f4c813dcafc89d71b882f3a1a2c700a1c6c56fc6dd6be5b27b3aa5749eed","target":"rust"},{"module":"stats","state":"c45d923f91c84e595a2b90f70e618b788b42d9aa675f2e1853148fbaa88c7693","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"e1f51423f1daa47e7f5f123019f0a0c9a394889d15bd794083f9b6c757255e0b","target":"rust"}]}
+napl-store blob v1 78710
+//! Deterministic drift: what moved between the committed record and the working
+//! tree, without judging whether a sentence is still true.
+//!
+//! Level d0 is bytes: a file is not the one the module's last landing saw. Level
+//! d1 is references: a claim whose lines no fingerprint carried, a sentence no
+//! code answers to, changed code no sentence claims, and a satisfied spec section
+//! whose text moved. Everything here is derived at read time and nothing new is
+//! stored. A generated module's unexplained change is read from the whole history,
+//! so a later landing does not hide it. A finding never says which side is wrong:
+//! that is a person's call.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::io::Read as _;
+use std::path::Path;
+use std::rc::Rc;
+
+use napl_store::hash::content_hash;
+use napl_store::store_blocks::{segment, BlockIndex, SEG_VERSION};
+use napl_store::store_diff::{
+    self, build_bundle, diff_prompt, Bundle, ChangedBlock, OwnershipEntry,
+};
+use napl_store::store_hash::ObjectKind;
+use napl_store::store_linemap::fingerprint::{LineMap, Syntax};
+use napl_store::store_tree::{diff_trees, Tree, TreeChange};
+use serde_json::{json, Map, Value};
+
+use crate::attribution::{self, code_drifted, Entry};
+use crate::canon::canonical_bytes;
+use crate::cli::{
+    flag, resolve_workspace, usage, value, CliResult, CommandSpec, FlagSpec, WORKSPACE_FLAG,
+};
+use crate::compile::head_states;
+use crate::disk::{self, Store};
+use crate::error::Result;
+use crate::kinds::{self, ModuleKind};
+use crate::objects::{
+    empty_module_state, event_transition, read_module_state, snapshot_event, ModuleState,
+};
+use crate::porcelain::causal_order;
+use crate::reanchor::{file_hash_hex, follow, Tracked};
+use crate::source::SourceModule;
+use crate::store_view::{
+    flatten_tree, get_blob, get_json, has_object, load_tree_objects, ObjectSource,
+};
+use crate::trees::empty_tree_hash;
+use crate::workspace::{covered_files, discover_sources, read_listed};
+
+const FLAGS: &[FlagSpec] = &[
+    value(
+        "--hunks",
+        "`-` reads `git diff --unified=0` on stdin and keeps only the uncovered changes inside its hunks",
+    ),
+    value("--module", "report one module's findings instead of the workspace's"),
+    WORKSPACE_FLAG,
+];
+
+/// The command table the drift module contributes to the derived registry.
+pub fn commands() -> &'static [CommandSpec] {
+    &[CommandSpec {
+        name: "drift",
+        example: "napl drift --module refunds",
+        summary: "report what moved between the committed claims and the working tree, as findings and never as a verdict",
+        usage: "napl drift [--module <name>] [--hunks -]",
+        flags: FLAGS,
+        passthrough: false,
+        run: run_drift,
+    }]
+}
+
+/// `napl drift`: the I-08 report, narrowed as asked. Findings are warnings, so
+/// the exit code is 0 whatever they say.
+fn run_drift(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let workspace = resolve_workspace(cwd, args)?;
+    let only = flag(args, "--module")?;
+    let diff = match flag(args, "--hunks")?.as_deref() {
+        None => None,
+        Some("-") => {
+            let mut diff = String::new();
+            std::io::stdin()
+                .read_to_string(&mut diff)
+                .map_err(|err| usage(&format!("--hunks - could not read a diff on stdin: {err}")))?;
+            Some(diff)
+        }
+        Some(other) => {
+            return Err(usage(&format!(
+                "--hunks takes `-` and reads the diff on stdin, as in git diff --unified=0 main...HEAD | napl drift --hunks -; {other:?} is not `-`"
+            )))
+        }
+    };
+    if let Some(module) = &only {
+        let known = discover_sources(&workspace)?;
+        if !known.iter().any(|source| &source.module == module) {
+            return Err(usage(&format!("no module is named {module:?}")));
+        }
+    }
+    let mut report = report(&workspace)?;
+    let mut findings = report["findings"].as_array().cloned().unwrap_or_default();
+    if let Some(module) = &only {
+        findings.retain(|finding| finding["module"].as_str() == Some(module));
+    }
+    if let Some(diff) = &diff {
+        findings = cut_to_diff(&workspace, findings, diff);
+    }
+    report["findings"] = Value::Array(findings);
+    Ok(CliResult {
+        stdout: canonical_bytes(&report),
+        exit_code: 0,
+    })
+}
+
+/// The findings as a `git diff --unified=0` cuts them: an uncovered change keeps
+/// only the lines the diff touched.
+pub fn cut_to_diff(workspace: &Path, findings: Vec<Value>, diff: &str) -> Vec<Value> {
+    let hunks = parse_hunks(diff, &repository_prefix(workspace));
+    findings
+        .into_iter()
+        .flat_map(|finding| within_hunks(finding, &hunks))
+        .collect()
+}
+
+/// The kinds of finding, each with its level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    Byte,
+    StaleRef,
+    OrphanSentence,
+    UncoveredChange,
+    SatisfiesStale,
+}
+
+impl Kind {
+    fn wire(self) -> (&'static str, &'static str) {
+        match self {
+            Kind::Byte => ("d0", "byte"),
+            Kind::StaleRef => ("d1", "stale-ref"),
+            Kind::OrphanSentence => ("d1", "orphan-sentence"),
+            Kind::UncoveredChange => ("d1", "uncovered-change"),
+            Kind::SatisfiesStale => ("d1", "satisfies-stale"),
+        }
+    }
+}
+
+/// One finding before it is spelled. The order of the fields is the order of the
+/// report.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Finding {
+    module: String,
+    kind: Kind,
+    path: Option<String>,
+    lines: Option<(u32, u32)>,
+    sentence: Option<String>,
+    /// How many covered lines are gone after `lines`, 0 when it names changed ones.
+    deleted: u32,
+    /// The transition of the landing that opened a generated module's finding.
+    opened_by: Option<String>,
+}
+
+impl Finding {
+    fn json(&self) -> Value {
+        let (level, name) = self.kind.wire();
+        let mut out = Map::new();
+        out.insert("level".into(), json!(level));
+        out.insert("module".into(), json!(self.module));
+        out.insert("type".into(), json!(name));
+        if let Some(path) = &self.path {
+            out.insert("path".into(), json!(path));
+        }
+        if let Some(lines) = self.lines {
+            out.insert("lines".into(), json!(lines));
+        }
+        if let Some(sentence) = &self.sentence {
+            out.insert("sentence".into(), json!(sentence));
+        }
+        if self.deleted > 0 {
+            out.insert("deleted".into(), json!(self.deleted));
+        }
+        if let Some(opened_by) = &self.opened_by {
+            out.insert("openedBy".into(), json!(opened_by));
+        }
+        identified(Value::Object(out))
+    }
+}
+
+/// Name a finding after its own content, so the same finding keeps its id across
+/// runs and machines. Where it came from is no part of what it says.
+fn identified(mut finding: Value) -> Value {
+    let opened_by = finding.as_object_mut().and_then(|members| {
+        members.remove("id");
+        members.remove("openedBy")
+    });
+    let id = content_hash(&String::from_utf8_lossy(&canonical_bytes(&finding)))[..16].to_string();
+    finding["id"] = json!(id);
+    if let Some(opened_by) = opened_by {
+        finding["openedBy"] = opened_by;
+    }
+    finding
+}
+
+/// The drift report of a workspace: `{head, findings}`, findings in module order.
+pub fn report(workspace: &Path) -> Result<Value> {
+    let store = disk::open(workspace);
+    let Some(head) = store.head()? else {
+        return Ok(json!({"findings": [], "head": Value::Null}));
+    };
+    let states = head_states(&store, Some(&head))?;
+    let sources = discover_sources(workspace)?;
+    let mut findings: BTreeSet<Finding> = BTreeSet::new();
+    let history = generated_history(&store, &head, &sources, &states)?;
+    for source in &sources {
+        if source.kind == ModuleKind::Generated {
+            for target in &source.targets {
+                let key = (target.clone(), source.module.clone());
+                if let Some(state) = states.get(&key) {
+                    let state = read_module_state(&store, state)?;
+                    generated_findings(
+                        workspace,
+                        &store,
+                        source,
+                        &state,
+                        history.get(&key),
+                        &mut findings,
+                    )?;
+                    satisfies_findings(
+                        workspace,
+                        &sources,
+                        source,
+                        &history
+                            .get(&key)
+                            .map(|landed| landed.satisfied.clone())
+                            .unwrap_or_default(),
+                        &mut findings,
+                    );
+                }
+            }
+        } else if let Some(recorded) =
+            kinds::recorded(&store, &states, source.kind, &source.module)?
+        {
+            if source.kind == ModuleKind::Anchored
+                && !anchored_findings(workspace, &store, source, &recorded, &mut findings)?
+            {
+                continue;
+            }
+            satisfies_findings(
+                workspace,
+                &sources,
+                source,
+                &recorded.satisfies,
+                &mut findings,
+            );
+        }
+    }
+    let findings: Vec<Value> = findings.iter().map(Finding::json).collect();
+    Ok(json!({"findings": findings, "head": head}))
+}
+
+fn finding_at(
+    source: &SourceModule,
+    kind: Kind,
+    path: &str,
+    lines: Option<(u32, u32)>,
+    sentence: Option<String>,
+) -> Finding {
+    Finding {
+        module: source.module.clone(),
+        kind,
+        path: Some(path.to_string()),
+        lines,
+        sentence,
+        deleted: 0,
+        opened_by: None,
+    }
+}
+
+fn anchored_findings(
+    workspace: &Path,
+    store: &Store,
+    source: &SourceModule,
+    recorded: &kinds::Recorded,
+    findings: &mut BTreeSet<Finding>,
+) -> Result<bool> {
+    let Some(text) = read_listed(&workspace.join(&source.path))? else {
+        return Ok(false);
+    };
+    let current = covered_files(workspace, &source.covers)?;
+    let observed = kinds::observe(store, &source.path, &text, &current, recorded)?;
+    let mut push = |kind: Kind, path: &str, lines: Option<(u32, u32)>, sentence: Option<String>| {
+        findings.insert(finding_at(source, kind, path, lines, sentence));
+    };
+    let named = |reference: &str| Some(format!("{}#{reference}", source.module));
+    for path in observed.moved.keys() {
+        if recorded.coverage.contains_key(path) {
+            push(Kind::Byte, path, None, None);
+        }
+    }
+    for (path, runs) in &observed.unexplained {
+        for lines in runs {
+            push(Kind::UncoveredChange, path, *lines, None);
+        }
+    }
+    for (path, gaps) in &observed.deleted {
+        for (line, count) in gaps {
+            findings.insert(Finding {
+                module: source.module.clone(),
+                kind: Kind::UncoveredChange,
+                path: Some(path.clone()),
+                lines: Some((*line, *line)),
+                sentence: None,
+                deleted: *count,
+                opened_by: None,
+            });
+        }
+    }
+    let mut push = |kind: Kind, path: &str, lines: Option<(u32, u32)>, sentence: Option<String>| {
+        findings.insert(finding_at(source, kind, path, lines, sentence));
+    };
+    for claim in &observed.claims {
+        if let (Some(at), None) = (claim.statement, &claim.place) {
+            push(
+                Kind::StaleRef,
+                &claim.recorded.path,
+                claim.recorded.lines,
+                named(&observed.statements[at].reference),
+            );
+        }
+    }
+    let answered: BTreeSet<&str> = observed
+        .live()
+        .map(|(statement, _)| statement.reference.as_str())
+        .collect();
+    for statement in &observed.statements {
+        if !answered.contains(statement.reference.as_str()) {
+            push(
+                Kind::OrphanSentence,
+                &source.path,
+                Some(statement.lines),
+                named(&statement.reference),
+            );
+        }
+    }
+    Ok(true)
+}
+
+/// Report each satisfied section whose text is not the one the module last landed
+/// against. A section that no longer resolves has moved too.
+fn satisfies_findings(
+    workspace: &Path,
+    sources: &[SourceModule],
+    source: &SourceModule,
+    landed: &BTreeMap<String, Option<String>>,
+    findings: &mut BTreeSet<Finding>,
+) {
+    for reference in &source.satisfies {
+        let now = kinds::satisfied_section(workspace, sources, reference);
+        let was = landed.get(reference).cloned().flatten();
+        let holds = matches!((&now, &was), (Some((_, hash, _)), Some(was)) if hash == was);
+        if holds {
+            continue;
+        }
+        findings.insert(Finding {
+            module: source.module.clone(),
+            kind: Kind::SatisfiesStale,
+            path: now.as_ref().map(|(spec, _, _)| spec.path.clone()),
+            lines: now.as_ref().map(|(_, _, lines)| *lines),
+            sentence: Some(reference.clone()),
+            deleted: 0,
+            opened_by: None,
+        });
+    }
+}
+
+fn generated_findings(
+    workspace: &Path,
+    store: &Store,
+    source: &SourceModule,
+    state: &ModuleState,
+    landed: Option<&Landed>,
+    findings: &mut BTreeSet<Finding>,
+) -> Result<()> {
+    for (path, open) in landed.into_iter().flat_map(|landed| &landed.ledger.open) {
+        findings.insert(Finding {
+            opened_by: open.opened.as_ref().map(|at| at.transition.clone()),
+            ..finding_at(source, Kind::UncoveredChange, path, None, None)
+        });
+    }
+    let mut push = |kind: Kind, path: &str, lines: Option<(u32, u32)>, sentence: Option<String>| {
+        findings.insert(finding_at(source, kind, path, lines, sentence));
+    };
+    if !has_object(store, &state.output_tree) {
+        return Ok(());
+    }
+    let owned = flatten_tree(store, &state.output_tree)?;
+    let mut hashes: BTreeMap<String, String> = BTreeMap::new();
+    let mut current: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for (path, (blob, _)) in &owned {
+        let bytes = std::fs::read(workspace.join(path)).ok();
+        if !code_drifted(Some(blob), bytes.as_deref()) {
+            continue;
+        }
+        push(Kind::Byte, path, None, None);
+        hashes.insert(path.clone(), file_hash_hex(&get_blob(store, blob)?));
+        current.insert(path.clone(), bytes.unwrap_or_default());
+    }
+    if !current.is_empty() {
+        let entries = attribution_entries(store, state)?;
+        let ranged: Vec<(&Entry, Tracked)> = entries
+            .iter()
+            .filter(|entry| !entry.whole_file && entry.code_hash.is_none())
+            .filter_map(|entry| {
+                let path = entry
+                    .file
+                    .clone()
+                    .filter(|path| current.contains_key(path))?;
+                Some((
+                    entry,
+                    Tracked {
+                        path,
+                        lines: Some((entry.line_start, entry.line_end)),
+                    },
+                ))
+            })
+            .collect();
+        let tracked: Vec<Tracked> = ranged.iter().map(|(_, claim)| claim.clone()).collect();
+        let load = |path: &str| {
+            Ok(LineMap::from_bytes(
+                &get_blob(store, &owned[path].0)?,
+                Syntax::of_path(path),
+            ))
+        };
+        let followed = follow(&hashes, &load, &current, &tracked)?;
+        for ((entry, claim), place) in ranged.iter().zip(&followed.placed) {
+            if place.is_none() {
+                push(
+                    Kind::StaleRef,
+                    &claim.path,
+                    claim.lines,
+                    claiming_sentence(store, state, source, entry)?,
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn attribution_entries(store: &Store, state: &ModuleState) -> Result<Vec<Entry>> {
+    let Some(recorded) = &state.attribution else {
+        return Ok(Vec::new());
+    };
+    if !has_object(store, &recorded.record) {
+        return Ok(Vec::new());
+    }
+    let bytes = get_blob(store, &recorded.record)?;
+    Ok(attribution::parse(&String::from_utf8_lossy(&bytes))
+        .map(|record| record.entries)
+        .unwrap_or_default())
+}
+
+/// The one committed sentence an attribution entry names, when its prompt range
+/// holds exactly one. A range over several names none of them.
+fn claiming_sentence(
+    store: &Store,
+    state: &ModuleState,
+    source: &SourceModule,
+    entry: &Entry,
+) -> Result<Option<String>> {
+    let Some(prompt) = state
+        .prompt
+        .as_ref()
+        .filter(|prompt| has_object(store, prompt))
+    else {
+        return Ok(None);
+    };
+    let text = crate::staging::committed_prompt(store, prompt, &source.module)?;
+    let spoken = kinds::statements(&source.path, &text)?;
+    let mut inside = spoken.iter().filter(|statement| {
+        let (first, last) = statement.body_lines;
+        !entry.whole_prompt && first <= entry.prompt_end && entry.prompt_start <= last
+    });
+    Ok(match (inside.next(), inside.next()) {
+        (Some(only), None) => Some(format!("{}#{}", source.module, only.reference)),
+        _ => None,
+    })
+}
+
+/// What history says of one generated module.
+#[derive(Debug, Clone, Default)]
+struct Landed {
+    /// Each satisfied section's hash in the spec prompts committed by then.
+    satisfied: BTreeMap<String, Option<String>>,
+    ledger: Rc<Ledger>,
+}
+
+/// A module by target and name.
+type Key = (String, String);
+
+/// The bytes of one changed file before and after, as blob names, `None` where
+/// the module does not hold the file.
+type Moved = (Option<String>, Option<String>);
+
+/// The unexplained changes of one generated module as of one event, and the
+/// ones this line of history has closed.
+#[derive(Debug, Clone, Default)]
+struct Ledger {
+    open: BTreeMap<String, Unexplained>,
+    closed: BTreeSet<Closed>,
+    /// The files a landing that could not be judged changed, whose next finding
+    /// may be older than the landing that shows it.
+    unjudged: BTreeSet<String>,
+}
+
+/// One file holding a change no sentence explains: its bytes before the change,
+/// its bytes now, `None` once it is given up, every value the finding has stood
+/// for, and the landing that opened it where history can say.
+#[derive(Debug, Clone)]
+struct Unexplained {
+    before: Option<String>,
+    now: Option<String>,
+    seen: BTreeSet<Option<String>>,
+    opened: Option<Opener>,
+}
+
+/// A landing as the one that opened a finding, ordered by how far into the
+/// history it is and then by the name of its transition, so every clone picks
+/// the same one of two.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Opener {
+    depth: usize,
+    transition: String,
+}
+
+/// One closing of a finding: the landing that did it and the bytes it closed.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Closed {
+    event: String,
+    path: String,
+    seen: BTreeSet<Option<String>>,
+}
+
+type Ledgers = BTreeMap<Key, Rc<Ledger>>;
+
+/// The given-up paths a module holds, of those a finding can stand on.
+type Held = BTreeSet<(String, Key)>;
+
+/// One event of the history, in causal order, with what it landed.
+struct Step {
+    event: String,
+    at: Opener,
+    parents: Vec<usize>,
+    landing: Option<Landing>,
+    /// The module of the transition with its state before and after.
+    went: Option<(Key, String, String)>,
+}
+
+/// The files a landing only moved, old path to new.
+type Moves = BTreeMap<String, String>;
+
+/// The files that changed owner in one act, as `add --take` records it: the
+/// giving module's transition is of kind `handed-over` and its read set names
+/// the taking module's.
+#[derive(Default)]
+struct HandOvers {
+    givers: BTreeSet<Key>,
+    /// By the giving transition: the module each file went to.
+    gave: BTreeMap<String, BTreeMap<String, Key>>,
+    /// By the taking transition: each file with the bytes it came with.
+    took: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+/// A transition as history holds it: its event, its name and its body.
+type Listed = (String, String, Value);
+
+fn key_of(transition: &Value) -> Key {
+    let member = |name: &str| transition[name].as_str().unwrap_or_default().to_string();
+    (member("target"), member("module"))
+}
+
+/// One landing of a generated module. `states` is `None` where it ends the
+/// module; a landing the store cannot read is no landing at all. A file it only
+/// moved is among `moves` and not among `changes`, one it gave to another module
+/// is among `handed`, and `arrived` has the bytes each path got that no change
+/// of its own made.
+struct Landing {
+    key: Key,
+    states: Option<(Rc<ModuleState>, Rc<ModuleState>)>,
+    changes: BTreeMap<String, Moved>,
+    moves: Moves,
+    arrived: BTreeMap<String, String>,
+    handed: BTreeMap<String, Key>,
+}
+
+/// What an event later on every line to the head already decides for an earlier
+/// one.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Later {
+    Retired(Key),
+    Decided(Key, String),
+}
+
+struct History {
+    steps: Vec<Step>,
+    head: Vec<usize>,
+    landed: BTreeMap<Key, Landed>,
+}
+
+/// The last landing of every generated module and what is still unexplained in
+/// it. A first pass reads the trees each landing moved, a second judges, newest
+/// first, the changes that can still be open at the head, and a third replays
+/// the history beside the modules that hold what another gave up. The files left
+/// standing are then judged further back, for the landing that opened them.
+fn generated_history(
+    store: &Store,
+    head: &str,
+    sources: &[SourceModule],
+    states: &BTreeMap<Key, String>,
+) -> Result<BTreeMap<Key, Landed>> {
+    let generated: BTreeMap<&str, &SourceModule> = sources
+        .iter()
+        .filter(|source| source.kind == ModuleKind::Generated)
+        .map(|source| (source.module.as_str(), source))
+        .collect();
+    if generated.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut reader = Reader::over(store);
+    let history = read_history(&mut reader, head, &generated, states)?;
+    let mut opened = openings(&mut reader, &history, states, None);
+    let holdings = reader.holdings(&history, &opened);
+    let mut ledgers = replay(&mut reader, &history, &opened, &holdings);
+    let standing: BTreeSet<(&Key, &str)> = ledgers
+        .iter()
+        .flat_map(|(key, ledger)| ledger.open.keys().map(move |path| (key, path.as_str())))
+        .collect();
+    if !standing.is_empty() {
+        let earlier = openings(&mut reader, &history, states, Some(&standing));
+        let mut more = false;
+        for (known, found) in opened.iter_mut().zip(earlier) {
+            for path in found {
+                more |= known.insert(path);
+            }
+        }
+        if more {
+            let holdings = reader.holdings(&history, &opened);
+            ledgers = replay(&mut reader, &history, &opened, &holdings);
+        }
+    }
+    let mut landed = history.landed;
+    for (key, one) in &mut landed {
+        one.ledger = ledgers.get(key).cloned().unwrap_or_default();
+    }
+    Ok(landed)
+}
+
+/// Every event behind the head with what it landed. A generated state records no
+/// section hash, so what a module last landed against is the spec prompt history
+/// had reached at that transition.
+fn read_history(
+    reader: &mut Reader,
+    head: &str,
+    generated: &BTreeMap<&str, &SourceModule>,
+    states: &BTreeMap<Key, String>,
+) -> Result<History> {
+    let store = reader.store;
+    let mut specs: BTreeMap<String, String> = BTreeMap::new();
+    let mut landed: BTreeMap<Key, Landed> = BTreeMap::new();
+    let mut steps: Vec<Step> = Vec::new();
+    let mut stands: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut transitions: Vec<Listed> = Vec::new();
+    for event in causal_order(store, head)? {
+        let name = event_transition(store, &event)?;
+        let body = get_json(store, &name, ObjectKind::Transition).unwrap_or_default();
+        transitions.push((event, name, body));
+    }
+    let hands = reader.hand_overs(&transitions);
+    for (event, name, transition) in transitions {
+        let mut parents = Vec::new();
+        for parent in parents_of(store, &event)? {
+            parents.extend(standing_for(store, &mut stands, &parent)?);
+        }
+        let module = transition["module"].as_str().unwrap_or_default();
+        let target = transition["target"].as_str().unwrap_or_default();
+        let base = transition["baseStateKey"].as_str().unwrap_or_default();
+        let new = transition["newState"].as_str().unwrap_or_default();
+        let mut landing = None;
+        let mut went = None;
+        if target == ModuleKind::Spec.as_str() {
+            match transition["prompt"].as_str() {
+                Some(prompt) => specs.insert(module.to_string(), prompt.to_string()),
+                None => specs.remove(module),
+            };
+        } else if !module.is_empty() {
+            let key = (target.to_string(), module.to_string());
+            went = Some((key.clone(), base.to_string(), new.to_string()));
+            if let Some(source) = generated.get(module) {
+                let mut satisfied: BTreeMap<String, Option<String>> = BTreeMap::new();
+                for reference in &source.satisfies {
+                    let hash = match reference
+                        .split_once('#')
+                        .and_then(|(spec, anchor)| Some((specs.get(spec)?, anchor)))
+                    {
+                        Some((prompt, anchor)) => {
+                            let text = crate::staging::committed_prompt(store, prompt, module)?;
+                            kinds::section_hash(&text, anchor).map(|(hash, _)| hash)
+                        }
+                        None => None,
+                    };
+                    satisfied.insert(reference.clone(), hash);
+                }
+                landed.entry(key.clone()).or_default().satisfied = satisfied;
+            }
+            let read = generated.contains_key(module) && states.contains_key(&key)
+                || hands.givers.contains(&key);
+            if target != ModuleKind::Anchored.as_str() && read {
+                landing = reader.landing(key, base, new, &name, &hands);
+            }
+        }
+        let depth = parents
+            .iter()
+            .map(|parent: &usize| steps[*parent].at.depth + 1)
+            .max()
+            .unwrap_or_default();
+        stands.insert(event.clone(), vec![steps.len()]);
+        steps.push(Step {
+            event,
+            at: Opener {
+                depth,
+                transition: name,
+            },
+            parents,
+            landing,
+            went,
+        });
+    }
+    let head = standing_for(store, &mut stands, &snapshot_event(store, head)?)?;
+    Ok(History {
+        steps,
+        head,
+        landed,
+    })
+}
+
+fn parents_of(store: &Store, event: &str) -> Result<Vec<String>> {
+    Ok(get_json(store, event, ObjectKind::Event)?["parents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|parent| parent.as_str().map(str::to_string))
+        .collect())
+}
+
+/// The listed events an event stands for: itself, or its parents' where the
+/// causal order passes over it, as it does a migration.
+fn standing_for(
+    store: &Store,
+    stands: &mut BTreeMap<String, Vec<usize>>,
+    event: &str,
+) -> Result<Vec<usize>> {
+    if let Some(known) = stands.get(event) {
+        return Ok(known.clone());
+    }
+    let mut out = Vec::new();
+    for parent in parents_of(store, event)? {
+        out.extend(standing_for(store, stands, &parent)?);
+    }
+    stands.insert(event.to_string(), out.clone());
+    Ok(out)
+}
+
+/// The changed files each landing leaves unexplained, read newest first and only
+/// for the files whose answer at the head is still open: the ones held there and
+/// the ones given up. A change a changed block owns decides everything before it.
+/// So does an unexplained one, unless the head stands at bytes, or at no file,
+/// that an earlier change replaced, which a later landing may have restored.
+/// Given the files already found standing, only they are judged, and back to the
+/// last change a block owned, because the earliest open change is the one a
+/// finding came from. A moved file is asked about under every path a move ties to
+/// it.
+fn openings(
+    reader: &mut Reader,
+    history: &History,
+    states: &BTreeMap<Key, String>,
+    standing: Option<&BTreeSet<(&Key, &str)>>,
+) -> Vec<BTreeSet<String>> {
+    let head = reader.head_files(states);
+    let mut tied: Tied = BTreeMap::new();
+    let mut replaced: BTreeMap<(&Key, &str), BTreeSet<Option<&str>>> = BTreeMap::new();
+    for landing in history
+        .steps
+        .iter()
+        .filter_map(|step| step.landing.as_ref())
+    {
+        for (from, to) in &landing.moves {
+            for (one, other) in [(from, to), (to, from)] {
+                tied.entry((&landing.key, one.as_str()))
+                    .or_default()
+                    .push(other);
+            }
+        }
+        for (path, (before, _)) in &landing.changes {
+            replaced
+                .entry((&landing.key, path.as_str()))
+                .or_default()
+                .insert(before.as_deref());
+        }
+    }
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); history.steps.len()];
+    for (at, step) in history.steps.iter().enumerate() {
+        for parent in &step.parents {
+            children[*parent].push(at);
+        }
+    }
+    let handed: BTreeSet<&str> = history
+        .steps
+        .iter()
+        .filter_map(|step| step.landing.as_ref())
+        .flat_map(|landing| landing.handed.keys().map(String::as_str))
+        .collect();
+    let mut given: BTreeSet<(&Key, &str)> = BTreeSet::new();
+    let mut out: Vec<BTreeSet<String>> = vec![BTreeSet::new(); history.steps.len()];
+    let mut known: Vec<Rc<BTreeSet<Later>>> = vec![Rc::default(); history.steps.len()];
+    for (at, step) in history.steps.iter().enumerate().rev() {
+        let mut later = match children[at].split_first() {
+            None => Rc::default(),
+            Some((first, rest)) => rest.iter().fold(known[*first].clone(), |held, child| {
+                Rc::new(held.intersection(&known[*child]).cloned().collect())
+            }),
+        };
+        if let Some(landing) = &step.landing {
+            let key = &landing.key;
+            let files = head.get(key).and_then(Option::as_ref);
+            match &landing.states {
+                None => {
+                    Rc::make_mut(&mut later).insert(Later::Retired(key.clone()));
+                }
+                Some((base, new)) => {
+                    let mut asked = Asked::default();
+                    for (path, (_, after)) in &landing.changes {
+                        let names = names(&tied, key, path);
+                        let went_on = names.iter().any(|name| handed.contains(name));
+                        if !went_on
+                            && (later.contains(&Later::Retired(key.clone()))
+                                || later.contains(&Later::Decided(key.clone(), path.clone())))
+                        {
+                            continue;
+                        }
+                        if after.is_none() {
+                            given.insert((key, path.as_str()));
+                        }
+                        if went_on
+                            || names.into_iter().any(|name| {
+                                standing.map_or_else(
+                                    || {
+                                        files.is_none_or(|files| files.contains_key(name))
+                                            || given.contains(&(key, name))
+                                    },
+                                    |standing| standing.contains(&(key, name)),
+                                )
+                            })
+                        {
+                            asked.changed.insert(path.clone());
+                        }
+                    }
+                    let judged = (!asked.changed.is_empty())
+                        .then(|| reader.judge(base, new, &landing.moves, &asked))
+                        .flatten();
+                    if let Some(judged) = judged {
+                        let marks = Rc::make_mut(&mut later);
+                        for path in asked.changed {
+                            let explained = judged.explained.contains(&path);
+                            if !explained && judged.attributed {
+                                out[at].insert(path.clone());
+                            }
+                            let settled = standing.is_none()
+                                && files.is_some_and(|files| {
+                                    let names = names(&tied, key, &path);
+                                    let mut stands: BTreeSet<Option<&str>> = names
+                                        .iter()
+                                        .filter_map(|name| files.get(*name))
+                                        .map(|bytes| Some(bytes.as_str()))
+                                        .collect();
+                                    if stands.is_empty() {
+                                        stands.insert(None);
+                                    }
+                                    !names.iter().any(|name| {
+                                        replaced
+                                            .get(&(key, *name))
+                                            .is_some_and(|befores| !befores.is_disjoint(&stands))
+                                    })
+                                });
+                            if explained || (judged.attributed && settled) {
+                                marks.insert(Later::Decided(key.clone(), path));
+                            }
+                        }
+                    }
+                    before_moves(&mut later, key, &landing.moves);
+                }
+            }
+        }
+        known[at] = later;
+    }
+    out
+}
+
+/// The paths each path of a module is tied to by a move, either way.
+type Tied<'a> = BTreeMap<(&'a Key, &'a str), Vec<&'a str>>;
+
+/// Every path a chain of moves ties to `path`, itself among them.
+fn names<'a>(tied: &Tied<'a>, key: &'a Key, path: &'a str) -> BTreeSet<&'a str> {
+    let mut out = BTreeSet::from([path]);
+    let mut next = vec![path];
+    while let Some(at) = next.pop() {
+        for name in tied.get(&(key, at)).into_iter().flatten() {
+            if out.insert(*name) {
+                next.push(name);
+            }
+        }
+    }
+    out
+}
+
+/// Turn what is decided after a move into what is decided before it: an answer for
+/// a file's new path is one for its old path, and whatever was decided of either
+/// name is about another file than the one that held it until now.
+fn before_moves(later: &mut Rc<BTreeSet<Later>>, key: &Key, moves: &Moves) {
+    let mark = |path: &String| Later::Decided(key.clone(), path.clone());
+    if !moves
+        .iter()
+        .any(|(from, to)| later.contains(&mark(from)) || later.contains(&mark(to)))
+    {
+        return;
+    }
+    let carried: Vec<Later> = moves
+        .iter()
+        .filter(|(_, to)| later.contains(&mark(to)))
+        .map(|(from, _)| mark(from))
+        .collect();
+    let marks = Rc::make_mut(later);
+    for (from, to) in moves {
+        marks.remove(&mark(from));
+        marks.remove(&mark(to));
+    }
+    marks.extend(carried);
+}
+
+/// The paths each step's module took up and let go of.
+type Holdings = Vec<(Vec<String>, Vec<String>)>;
+
+/// Carry every module's ledger through the history and answer what stands at the
+/// head.
+fn replay(
+    reader: &mut Reader,
+    history: &History,
+    opened: &[BTreeSet<String>],
+    holdings: &Holdings,
+) -> Rc<Ledgers> {
+    let mut after: Vec<(Rc<Ledgers>, Rc<Held>)> = Vec::with_capacity(history.steps.len());
+    for (at, step) in history.steps.iter().enumerate() {
+        let (mut ledgers, mut held) = joined_at(&after, &step.parents);
+        if let Some(landing) = &step.landing {
+            let standing = ledgers.get(&landing.key).cloned().unwrap_or_default();
+            if let Some(next) = reader.after_landing(&standing, step, landing, &opened[at]) {
+                Rc::make_mut(&mut ledgers).insert(landing.key.clone(), Rc::new(next));
+            }
+            hand_on(&mut ledgers, &landing.key, &landing.handed, &step.event);
+        }
+        if let (Some((key, _, _)), Some((took, let_go))) = (&step.went, holdings.get(at)) {
+            if !(took.is_empty() && let_go.is_empty()) {
+                let held = Rc::make_mut(&mut held);
+                for path in let_go {
+                    held.remove(&(path.clone(), key.clone()));
+                }
+                held.extend(took.iter().map(|path| (path.clone(), key.clone())));
+            }
+        }
+        taken_over(&mut ledgers, &held, &step.event);
+        after.push((ledgers, held));
+    }
+    let (mut ledgers, held) = joined_at(&after, &history.head);
+    let last = history
+        .head
+        .last()
+        .map(|at| history.steps[*at].event.clone());
+    taken_over(&mut ledgers, &held, last.as_deref().unwrap_or_default());
+    ledgers
+}
+
+/// Give what stands on the files a module handed over to the module that took
+/// them.
+fn hand_on(ledgers: &mut Rc<Ledgers>, giver: &Key, handed: &BTreeMap<String, Key>, event: &str) {
+    for (path, taker) in handed {
+        let Some(standing) = ledgers.get(giver) else {
+            return;
+        };
+        if !(standing.open.contains_key(path) || standing.unjudged.contains(path)) {
+            continue;
+        }
+        let mut from = (**standing).clone();
+        let open = from.open.remove(path);
+        let unjudged = from.unjudged.remove(path);
+        if let Some(open) = &open {
+            from.closed.insert(Closed {
+                event: event.to_string(),
+                path: path.clone(),
+                seen: open.seen.clone(),
+            });
+        }
+        let ledgers = Rc::make_mut(ledgers);
+        ledgers.insert(giver.clone(), Rc::new(from));
+        let to = Rc::make_mut(ledgers.entry(taker.clone()).or_default());
+        if unjudged {
+            to.unjudged.insert(path.clone());
+        }
+        if let Some(open) = open {
+            stand(&mut to.open, path, open);
+        }
+    }
+}
+
+/// Put a finding on a path, one with the finding already standing there.
+fn stand(open: &mut BTreeMap<String, Unexplained>, path: &str, mut found: Unexplained) {
+    if let Some(there) = open.remove(path) {
+        found.before = there.before;
+        found.seen.extend(there.seen);
+        found.opened = earlier(&found.opened, &there.opened);
+    }
+    open.insert(path.to_string(), found);
+}
+
+/// Close the findings on files a module gave up that another module holds.
+fn taken_over(ledgers: &mut Rc<Ledgers>, held: &Held, event: &str) {
+    if held.is_empty() {
+        return;
+    }
+    let elsewhere = |key: &Key, path: &String| {
+        held.range((path.clone(), Key::default())..)
+            .take_while(|(held, _)| held == path)
+            .any(|(_, holder)| holder != key)
+    };
+    let closing: Vec<(Key, Vec<String>)> = ledgers
+        .iter()
+        .filter_map(|(key, ledger)| {
+            let paths: Vec<String> = ledger
+                .open
+                .iter()
+                .filter(|(path, open)| open.now.is_none() && elsewhere(key, path))
+                .map(|(path, _)| path.clone())
+                .collect();
+            (!paths.is_empty()).then(|| (key.clone(), paths))
+        })
+        .collect();
+    for (key, paths) in closing {
+        let Some(ledger) = Rc::make_mut(ledgers).get_mut(&key) else {
+            continue;
+        };
+        let ledger = Rc::make_mut(ledger);
+        for path in paths {
+            if let Some(open) = ledger.open.remove(&path) {
+                ledger.closed.insert(Closed {
+                    event: event.to_string(),
+                    path,
+                    seen: open.seen,
+                });
+            }
+        }
+    }
+}
+
+fn joined_at(after: &[(Rc<Ledgers>, Rc<Held>)], steps: &[usize]) -> (Rc<Ledgers>, Rc<Held>) {
+    let mut sides = steps.iter().map(|at| &after[*at]);
+    let first = sides.next().cloned().unwrap_or_default();
+    sides.fold(first, |(ledgers, held), (side, holds)| {
+        let held = if Rc::ptr_eq(&held, holds) {
+            held
+        } else {
+            Rc::new(held.union(holds).cloned().collect())
+        };
+        (joined_all(&ledgers, side), held)
+    })
+}
+
+fn joined_all(first: &Rc<Ledgers>, second: &Rc<Ledgers>) -> Rc<Ledgers> {
+    let mut out = (**first).clone();
+    for (key, ledger) in second.iter() {
+        let both = match out.get(key) {
+            Some(prior) if !Rc::ptr_eq(prior, ledger) => Rc::new(joined(prior, ledger)),
+            _ => ledger.clone(),
+        };
+        out.insert(key.clone(), both);
+    }
+    Rc::new(out)
+}
+
+/// Two lines of history merged: a finding open on either stays open unless the
+/// other line alone closed it for the bytes it stands for.
+fn joined(first: &Ledger, second: &Ledger) -> Ledger {
+    let mut out = Ledger {
+        open: BTreeMap::new(),
+        closed: first.closed.union(&second.closed).cloned().collect(),
+        unjudged: first.unjudged.union(&second.unjudged).cloned().collect(),
+    };
+    for (side, other) in [(first, second), (second, first)] {
+        let elsewhere: Vec<&Closed> = other.closed.difference(&side.closed).collect();
+        for (path, open) in &side.open {
+            let closed = elsewhere
+                .iter()
+                .any(|closed| &closed.path == path && closed.seen.contains(&open.now));
+            if closed {
+                continue;
+            }
+            match out.open.get_mut(path) {
+                Some(kept) => {
+                    let mut seen = kept.seen.clone();
+                    seen.extend(open.seen.iter().cloned());
+                    let opened = earlier(&kept.opened, &open.opened);
+                    if open.seen.len() > kept.seen.len() && open.seen.is_superset(&kept.seen) {
+                        *kept = open.clone();
+                    }
+                    kept.seen = seen;
+                    kept.opened = opened;
+                }
+                None => {
+                    out.open.insert(path.clone(), open.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The opening of two findings that became one, or none where either is unknown.
+fn earlier(one: &Option<Opener>, other: &Option<Opener>) -> Option<Opener> {
+    one.as_ref()
+        .zip(other.as_ref())
+        .map(|(one, other)| one.min(other).clone())
+}
+
+/// The store as the history passes read it, each object read once.
+struct Reader<'a> {
+    store: &'a Store,
+    states: BTreeMap<String, Option<Rc<ModuleState>>>,
+    trees: BTreeMap<String, Tree>,
+    bodies: BTreeMap<String, Option<Rc<str>>>,
+    records: BTreeMap<String, Option<Rc<Vec<Entry>>>>,
+    indexes: BTreeMap<String, Rc<BlockIndex>>,
+    blocks: BTreeMap<(String, String), Rc<Vec<ChangedBlock>>>,
+    names: Option<BTreeSet<String>>,
+}
+
+/// The attribution one state records, with the body it was proven against.
+struct Side {
+    record: String,
+    prompt: String,
+    body: Rc<str>,
+    entries: Rc<Vec<Entry>>,
+}
+
+/// A claim as a landing is compared with the one before it: the words of its
+/// prompt range rather than its line numbers, which move under an edit elsewhere,
+/// with the file, the code range and the note. A law has no file.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Claim {
+    file: Option<String>,
+    prompt: Option<String>,
+    code: Option<(u32, u32)>,
+    note: String,
+}
+
+/// The files of one landing to be judged: the ones it changed, the ones it left
+/// alone and the given-up ones a note may name.
+#[derive(Default)]
+struct Asked {
+    changed: BTreeSet<String>,
+    untouched: BTreeSet<String>,
+    given_up: BTreeSet<String>,
+}
+
+/// What one landing says about some files of its module.
+#[derive(Default)]
+struct Judgement {
+    /// Both states record an attribution, so ownership can be told at all.
+    attributed: bool,
+    explained: BTreeSet<String>,
+    claimed: BTreeSet<String>,
+    named: BTreeSet<String>,
+}
+
+impl<'a> Reader<'a> {
+    fn over(store: &'a Store) -> Self {
+        Reader {
+            store,
+            states: BTreeMap::new(),
+            trees: BTreeMap::new(),
+            bodies: BTreeMap::new(),
+            records: BTreeMap::new(),
+            indexes: BTreeMap::new(),
+            blocks: BTreeMap::new(),
+            names: None,
+        }
+    }
+
+    fn state(&mut self, name: &str) -> Option<Rc<ModuleState>> {
+        let store = self.store;
+        self.states
+            .entry(name.to_string())
+            .or_insert_with(|| read_module_state(store, name).ok().map(Rc::new))
+            .clone()
+    }
+
+    /// Which files each hand-over moved between which modules, from the trees of
+    /// the giving module.
+    fn hand_overs(&mut self, transitions: &[Listed]) -> HandOvers {
+        let mut out = HandOvers::default();
+        for (_, name, transition) in transitions {
+            if transition["kind"] != "handed-over" {
+                continue;
+            }
+            let taking = transition["readSet"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .find_map(|read| read.strip_prefix("handed-over-to:"));
+            let Some((_, taking, taker)) =
+                taking.and_then(|taking| transitions.iter().find(|(_, name, _)| name == taking))
+            else {
+                continue;
+            };
+            let member = |name: &str| transition[name].as_str().unwrap_or_default();
+            let (base, new) = (
+                self.state(member("baseStateKey")),
+                self.state(member("newState")),
+            );
+            let Some(changes) = base
+                .zip(new)
+                .and_then(|(base, new)| self.changes(&base.output_tree, &new.output_tree))
+            else {
+                continue;
+            };
+            for (path, change) in changes {
+                if let (Some(bytes), None) = change {
+                    out.gave
+                        .entry(name.clone())
+                        .or_default()
+                        .insert(path.clone(), key_of(taker));
+                    out.took
+                        .entry(taking.clone())
+                        .or_default()
+                        .insert(path, bytes);
+                }
+            }
+            out.givers.insert(key_of(transition));
+        }
+        out
+    }
+
+    /// One transition of a module as drift reads it. A file it gave away is no
+    /// change of its. One it took is none either with the bytes it came with, and
+    /// otherwise a change from those bytes. A first landing adopts what it holds,
+    /// except what changed hands.
+    fn landing(
+        &mut self,
+        key: Key,
+        base: &str,
+        new: &str,
+        name: &str,
+        hands: &HandOvers,
+    ) -> Option<Landing> {
+        if new.is_empty() {
+            return Some(Landing {
+                key,
+                states: None,
+                changes: BTreeMap::new(),
+                moves: Moves::new(),
+                arrived: BTreeMap::new(),
+                handed: BTreeMap::new(),
+            });
+        }
+        let new = self.state(new)?;
+        let took = hands.took.get(name);
+        let (base, mut changes) = match self.state(base) {
+            Some(base) => {
+                let changes = self.changes(&base.output_tree, &new.output_tree)?;
+                (base, changes)
+            }
+            None => {
+                let took = took?;
+                let changes = self
+                    .files(&new.output_tree)?
+                    .into_iter()
+                    .filter(|(path, _)| took.contains_key(path))
+                    .map(|(path, bytes)| (path, (None, Some(bytes))))
+                    .collect();
+                let empty = empty_module_state(&key.1, &key.0, &empty_tree_hash());
+                (Rc::new(empty), changes)
+            }
+        };
+        let handed = hands.gave.get(name).cloned().unwrap_or_default();
+        changes.retain(|path, _| !handed.contains_key(path));
+        let mut brought = BTreeMap::new();
+        for (path, bytes) in took.into_iter().flatten() {
+            let after = changes.get(path).and_then(|(_, after)| after.clone());
+            if after.as_ref() == Some(bytes) {
+                changes.remove(path);
+                brought.insert(path.clone(), bytes.clone());
+            } else if let Some(change) = changes.get_mut(path) {
+                change.0 = Some(bytes.clone());
+            }
+        }
+        let (moves, mut arrived) = take_moves(&mut changes);
+        arrived.extend(brought);
+        Some(Landing {
+            key,
+            states: Some((base, new)),
+            changes,
+            moves,
+            arrived,
+            handed,
+        })
+    }
+
+    fn load(&mut self, root: &str) -> Option<()> {
+        load_tree_objects(self.store, root, &mut self.trees).ok()
+    }
+
+    fn changes(&mut self, old: &str, new: &str) -> Option<BTreeMap<String, Moved>> {
+        if old == new {
+            return Some(BTreeMap::new());
+        }
+        self.load(old)?;
+        self.load(new)?;
+        let changes = diff_trees(Some(old), Some(new), &self.trees).ok()?;
+        Some(
+            changes
+                .into_iter()
+                .map(|change| match change {
+                    TreeChange::Added { path, hash, .. } => (path, (None, Some(hash))),
+                    TreeChange::Removed { path, hash, .. } => (path, (Some(hash), None)),
+                    TreeChange::Modified {
+                        path,
+                        old_hash,
+                        new_hash,
+                        ..
+                    } => (path, (Some(old_hash), Some(new_hash))),
+                })
+                .collect(),
+        )
+    }
+
+    /// The files of a module tree by path, `None` where it cannot be read.
+    fn files(&mut self, root: &str) -> Option<BTreeMap<String, String>> {
+        self.load(root)?;
+        let held = diff_trees(None, Some(root), &self.trees).ok()?;
+        Some(
+            held.into_iter()
+                .filter_map(|change| match change {
+                    TreeChange::Added { path, hash, .. } => Some((path, hash)),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
+    /// The files each module holds at the head, `None` where its tree cannot be
+    /// read.
+    fn head_files(
+        &mut self,
+        states: &BTreeMap<Key, String>,
+    ) -> BTreeMap<Key, Option<BTreeMap<String, String>>> {
+        let mut out = BTreeMap::new();
+        for (key, name) in states {
+            let files = self
+                .state(name)
+                .and_then(|state| self.files(&state.output_tree));
+            out.insert(key.clone(), files);
+        }
+        out
+    }
+
+    /// Which of the paths a finding can be given up on each module took up and
+    /// let go of, by every transition of every module.
+    fn holdings(&mut self, history: &History, opened: &[BTreeSet<String>]) -> Holdings {
+        let mut possible: BTreeSet<&str> = opened.iter().flatten().map(String::as_str).collect();
+        let landings = || {
+            history
+                .steps
+                .iter()
+                .filter_map(|step| step.landing.as_ref())
+        };
+        possible.extend(landings().flat_map(|landing| landing.arrived.keys().map(String::as_str)));
+        let gone: BTreeSet<&str> = landings()
+            .flat_map(|landing| &landing.changes)
+            .filter(|(path, (_, after))| after.is_none() && possible.contains(path.as_str()))
+            .map(|(path, _)| path.as_str())
+            .collect();
+        if gone.is_empty() {
+            return Vec::new();
+        }
+        let mut known: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+        for (key, base, new) in history.steps.iter().filter_map(|step| step.went.as_ref()) {
+            for name in [base, new] {
+                if !name.is_empty() && !known.contains_key(name.as_str()) {
+                    let mut held = self.paths_of(key, name);
+                    held.retain(|path| gone.contains(path.as_str()));
+                    known.insert(name, held);
+                }
+            }
+        }
+        let none = BTreeSet::new();
+        history
+            .steps
+            .iter()
+            .map(|step| {
+                let Some((_, base, new)) = &step.went else {
+                    return (Vec::new(), Vec::new());
+                };
+                let was = known.get(base.as_str()).unwrap_or(&none);
+                let is = known.get(new.as_str()).unwrap_or(&none);
+                (
+                    is.difference(was).cloned().collect(),
+                    was.difference(is).cloned().collect(),
+                )
+            })
+            .collect()
+    }
+
+    /// The files one state holds: a generated module's output tree, or what an
+    /// anchored module covers.
+    fn paths_of(&mut self, key: &Key, name: &str) -> BTreeSet<String> {
+        if key.0 == ModuleKind::Anchored.as_str() {
+            return get_json(self.store, name, ObjectKind::ModuleState)
+                .ok()
+                .and_then(|body| Some(body["coverage"].as_object()?.keys().cloned().collect()))
+                .unwrap_or_default();
+        }
+        self.state(name)
+            .and_then(|state| self.files(&state.output_tree))
+            .map(|files| files.into_keys().collect())
+            .unwrap_or_default()
+    }
+
+    /// The attribution of a state: `Some(None)` where it records none, `None`
+    /// where an object it names cannot be read.
+    fn side(&mut self, state: &ModuleState) -> Option<Option<Side>> {
+        let Some(recorded) = &state.attribution else {
+            return Some(None);
+        };
+        let store = self.store;
+        let text = |name: &str| {
+            get_blob(store, name)
+                .ok()
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        };
+        let body = self
+            .bodies
+            .entry(recorded.prompt_hash.clone())
+            .or_insert_with(|| text(&recorded.prompt_hash).map(Rc::from))
+            .clone()?;
+        let entries = self
+            .records
+            .entry(recorded.record.clone())
+            .or_insert_with(|| {
+                attribution::parse(&text(&recorded.record)?).map(|record| Rc::new(record.entries))
+            })
+            .clone()?;
+        Some(Some(Side {
+            record: recorded.record.clone(),
+            prompt: recorded.prompt_hash.clone(),
+            body,
+            entries,
+        }))
+    }
+
+    /// Whether the store holds what a state's attribution names.
+    fn present(&mut self, state: &ModuleState) -> bool {
+        let Some(recorded) = &state.attribution else {
+            return true;
+        };
+        let store = self.store;
+        let names = self
+            .names
+            .get_or_insert_with(|| store.names().unwrap_or_default().into_iter().collect());
+        names.contains(&recorded.record) && names.contains(&recorded.prompt_hash)
+    }
+
+    fn changed_blocks(&mut self, old: &Side, new: &Side) -> Rc<Vec<ChangedBlock>> {
+        let key = (old.prompt.clone(), new.prompt.clone());
+        if let Some(known) = self.blocks.get(&key) {
+            return known.clone();
+        }
+        let (old_index, new_index) = (self.index(old), self.index(new));
+        let blocks: Rc<Vec<ChangedBlock>> = Rc::new(
+            diff_prompt(&old_index, &old.body, &new_index, &new.body)
+                .into_iter()
+                .filter(|block| {
+                    [&block.old, &block.new]
+                        .into_iter()
+                        .flatten()
+                        .any(|occurrence| !occurrence.text.trim().is_empty())
+                })
+                .collect(),
+        );
+        self.blocks.insert(key, blocks.clone());
+        blocks
+    }
+
+    fn index(&mut self, side: &Side) -> Rc<BlockIndex> {
+        self.indexes
+            .entry(side.prompt.clone())
+            .or_insert_with(|| Rc::new(blank_blind_index(&side.body)))
+            .clone()
+    }
+
+    /// One landing applied to a module's ledger, or `None` where it moves
+    /// nothing: nothing to open or close, or a store that cannot say what it did.
+    fn after_landing(
+        &mut self,
+        standing: &Ledger,
+        step: &Step,
+        landing: &Landing,
+        opened: &BTreeSet<String>,
+    ) -> Option<Ledger> {
+        let Some((base, new)) = &landing.states else {
+            let held = !(standing.open.is_empty() && standing.unjudged.is_empty());
+            return held.then(|| retired(standing, &step.event));
+        };
+        let followed = followed(standing, &step.event, &landing.moves);
+        let standing = followed.as_ref().unwrap_or(standing);
+        if !(self.present(base) && self.present(new)) {
+            return Some(unjudged(standing, landing));
+        }
+        if standing.open.is_empty() && standing.unjudged.is_empty() && opened.is_empty() {
+            return None;
+        }
+        let mut asked = Asked::default();
+        for (path, open) in &standing.open {
+            let held_again = open.now.is_none() && landing.arrived.contains_key(path);
+            if landing.changes.contains_key(path) || held_again {
+                asked.changed.insert(path.clone());
+            } else if open.now.is_some() {
+                asked.untouched.insert(path.clone());
+            } else {
+                asked.given_up.insert(path.clone());
+            }
+        }
+        for (path, (_, after)) in &landing.changes {
+            if standing.unjudged.contains(path) {
+                asked.changed.insert(path.clone());
+            }
+            if after.is_none() && (opened.contains(path) || standing.open.contains_key(path)) {
+                asked.given_up.insert(path.clone());
+            }
+        }
+        let judged = if asked.changed.is_empty()
+            && asked.untouched.is_empty()
+            && asked.given_up.is_empty()
+        {
+            Judgement::default()
+        } else {
+            match self.judge(base, new, &landing.moves, &asked) {
+                Some(judged) => judged,
+                None => return Some(unjudged(standing, landing)),
+            }
+        };
+        Some(landed(standing, step, landing, &judged, opened))
+    }
+
+    /// Which of these files a changed prompt block owns, by the store's own
+    /// differ over the claims both states record, which untouched ones the new
+    /// record holds a claim on that the one before it did not, and which given-up
+    /// ones the note of a new claim names. The map `add` writes by itself owns
+    /// only what the landing changed. The old record is read under the names the
+    /// landing's moves gave its files.
+    fn judge(
+        &mut self,
+        base: &ModuleState,
+        new: &ModuleState,
+        moves: &Moves,
+        asked: &Asked,
+    ) -> Option<Judgement> {
+        if !(self.present(base) && self.present(new)) {
+            return None;
+        }
+        let recorded = base.attribution.as_ref().zip(new.attribution.as_ref());
+        let mut out = Judgement {
+            attributed: recorded.is_some(),
+            ..Judgement::default()
+        };
+        let body_stands = recorded.is_some_and(|(old, new)| old.prompt_hash == new.prompt_hash);
+        let claims_stand = recorded.is_some_and(|(old, new)| old.record == new.record);
+        if body_stands
+            && (claims_stand || (asked.untouched.is_empty() && asked.given_up.is_empty()))
+        {
+            return Some(out);
+        }
+        let old = self.side(base)?.map(|side| renamed(side, moves));
+        let now = self.side(new)?;
+        if let (Some(old), Some(now)) = (&old, &now) {
+            if old.prompt != now.prompt {
+                for (root, wanted, any_map) in [
+                    (Some(base.output_tree.as_str()), &asked.changed, true),
+                    (None, &asked.untouched, false),
+                ] {
+                    let among = |side: &Side| {
+                        ownership(side, &new.module, &new.target, |entry, file| {
+                            wanted.contains(file) && (any_map || !attribution::is_automatic(entry))
+                        })
+                    };
+                    let (owned_before, owned_after) = (among(old), among(now));
+                    if owned_before.entries.is_empty() && owned_after.entries.is_empty() {
+                        continue;
+                    }
+                    let (old_index, new_index) = (self.index(old), self.index(now));
+                    let blocks = self.changed_blocks(old, now);
+                    if blocks.is_empty() {
+                        break;
+                    }
+                    self.load(&new.output_tree)?;
+                    if let Some(root) = root {
+                        self.load(root)?;
+                    }
+                    let bundle = build_bundle(
+                        &new.module,
+                        &blocks,
+                        &old_index,
+                        &owned_before,
+                        &new_index,
+                        &owned_after,
+                        root,
+                        Some(&new.output_tree),
+                        &self.trees,
+                    )
+                    .ok()?;
+                    out.explained
+                        .extend(owned_files(&bundle).filter(|file| wanted.contains(file)));
+                }
+            }
+        }
+        if let Some(now) = &now {
+            let same = old
+                .as_ref()
+                .is_some_and(|old| old.record == now.record && old.prompt == now.prompt);
+            if !same {
+                for path in &asked.untouched {
+                    let on = |entry: &Entry| entry.file.as_deref() == Some(path);
+                    let held = old.as_ref().map(|old| claims(old, on)).unwrap_or_default();
+                    if !claims(now, on).is_subset(&held) {
+                        out.claimed.insert(path.clone());
+                    }
+                }
+                let naming = |entry: &Entry| {
+                    asked
+                        .given_up
+                        .iter()
+                        .any(|path| entry.note.contains(path.as_str()))
+                };
+                let named = claims(now, naming);
+                if !named.is_empty() {
+                    let held = old
+                        .as_ref()
+                        .map(|old| claims(old, naming))
+                        .unwrap_or_default();
+                    for claim in named.difference(&held) {
+                        out.named.extend(
+                            asked
+                                .given_up
+                                .iter()
+                                .filter(|path| claim.note.contains(path.as_str()))
+                                .cloned(),
+                        );
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+}
+
+/// The ownership one side records over the wanted files, as the store's differ
+/// reads it.
+fn ownership(
+    side: &Side,
+    module: &str,
+    target: &str,
+    wanted: impl Fn(&Entry, &String) -> bool,
+) -> store_diff::Attribution {
+    let last = side.body.lines().count().max(1) as u32;
+    let entries = side
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            let file = entry.file.as_ref().filter(|file| wanted(entry, file))?;
+            Some(OwnershipEntry {
+                prompt_lines: if entry.whole_prompt {
+                    [1, last]
+                } else {
+                    [entry.prompt_start, entry.prompt_end]
+                },
+                file: file.clone(),
+                lines: [entry.line_start, entry.line_end],
+                note: entry.note.clone(),
+            })
+        })
+        .collect();
+    store_diff::Attribution {
+        module: module.to_string(),
+        target: target.to_string(),
+        entries,
+    }
+}
+
+/// The wanted claims one side records, less the automatic map, which nobody made.
+fn claims(side: &Side, wanted: impl Fn(&Entry) -> bool) -> BTreeSet<Claim> {
+    let lines: Vec<&str> = side.body.lines().collect();
+    side.entries
+        .iter()
+        .filter(|entry| wanted(entry) && !attribution::is_automatic(entry))
+        .map(|entry| {
+            let words = lines
+                .iter()
+                .take(entry.prompt_end as usize)
+                .skip((entry.prompt_start as usize).saturating_sub(1))
+                .flat_map(|line| line.split_whitespace())
+                .collect::<Vec<_>>()
+                .join(" ");
+            Claim {
+                file: entry.file.clone(),
+                prompt: (!entry.whole_prompt).then_some(words),
+                code: (!entry.whole_file && entry.file.is_some())
+                    .then_some((entry.line_start, entry.line_end)),
+                note: entry.note.clone(),
+            }
+        })
+        .collect()
+}
+
+fn owned_files(bundle: &Bundle) -> impl Iterator<Item = String> + '_ {
+    bundle
+        .owned_old
+        .iter()
+        .chain(&bundle.owned_new)
+        .map(|record| record.file.clone())
+}
+
+/// Take out of a landing's changes the files it only moved: a path removed and a
+/// path added with the same bytes, paired in path order. The second answer is the
+/// bytes each new path got.
+fn take_moves(changes: &mut BTreeMap<String, Moved>) -> (Moves, BTreeMap<String, String>) {
+    let mut arriving: BTreeMap<&str, VecDeque<&str>> = BTreeMap::new();
+    for (path, change) in changes.iter() {
+        if let (None, Some(bytes)) = change {
+            arriving.entry(bytes).or_default().push_back(path);
+        }
+    }
+    let mut arrived = BTreeMap::new();
+    let moves: Moves = changes
+        .iter()
+        .filter_map(|(path, change)| match change {
+            (Some(bytes), None) => {
+                let to = arriving.get_mut(bytes.as_str())?.pop_front()?.to_string();
+                arrived.insert(to.clone(), bytes.clone());
+                Some((path.clone(), to))
+            }
+            _ => None,
+        })
+        .collect();
+    for (from, to) in &moves {
+        changes.remove(from);
+        changes.remove(to);
+    }
+    (moves, arrived)
+}
+
+/// A side with its claims under the names a landing's moves gave their files.
+fn renamed(mut side: Side, moves: &Moves) -> Side {
+    if moves.is_empty() {
+        return side;
+    }
+    let mut entries = (*side.entries).clone();
+    for entry in &mut entries {
+        if let Some(to) = entry.file.as_ref().and_then(|file| moves.get(file)) {
+            entry.file = Some(to.clone());
+        }
+    }
+    side.entries = Rc::new(entries);
+    side
+}
+
+/// The block index of a body with each block named by its text less the blank
+/// lines before and after it, so the store's differ calls two blocks the same
+/// when those lines are all that tells them apart.
+fn blank_blind_index(body: &str) -> BlockIndex {
+    let mut index = segment(body, SEG_VERSION);
+    let name = |start: u32, end: u32| {
+        let lines: Vec<&str> = body[start as usize..end as usize].lines().collect();
+        let said = |line: &&str| !line.trim().is_empty();
+        match (lines.iter().position(said), lines.iter().rposition(said)) {
+            (Some(first), Some(last)) => content_hash(&lines[first..=last].join("\n")),
+            _ => content_hash(""),
+        }
+    };
+    for atom in &mut index.atoms {
+        atom.content_hash = name(atom.byte_start, atom.byte_end);
+    }
+    for sentence in &mut index.sub_spans {
+        sentence.content_hash = name(sentence.byte_start, sentence.byte_end);
+    }
+    index
+}
+
+/// The ledger once a landing's moves are made, or `None` where they move nothing
+/// open. A finding goes on at its file's new path and is closed at the old one,
+/// so a merge with a side that did not move the file keeps it once. One already
+/// standing at the new path, over a file given up there, becomes the same one.
+fn followed(standing: &Ledger, event: &str, moves: &Moves) -> Option<Ledger> {
+    if !moves
+        .keys()
+        .any(|from| standing.open.contains_key(from) || standing.unjudged.contains(from))
+    {
+        return None;
+    }
+    let mut next = standing.clone();
+    for (from, to) in moves {
+        if next.unjudged.remove(from) {
+            next.unjudged.insert(to.clone());
+        }
+        let Some(open) = next.open.remove(from) else {
+            continue;
+        };
+        next.closed.insert(Closed {
+            event: event.to_string(),
+            path: from.clone(),
+            seen: open.seen.clone(),
+        });
+        stand(&mut next.open, to, open);
+    }
+    Some(next)
+}
+
+/// The ledger after a landing that cannot be judged: what stood still stands,
+/// and a later finding on a file it changed cannot say where it came from.
+fn unjudged(standing: &Ledger, landing: &Landing) -> Ledger {
+    let mut next = standing.clone();
+    next.unjudged.extend(landing.changes.keys().cloned());
+    next
+}
+
+/// A module's end closes everything it held.
+fn retired(standing: &Ledger, event: &str) -> Ledger {
+    let mut closed = standing.closed.clone();
+    closed.extend(standing.open.iter().map(|(path, open)| Closed {
+        event: event.to_string(),
+        path: path.clone(),
+        seen: open.seen.clone(),
+    }));
+    Ledger {
+        closed,
+        ..Ledger::default()
+    }
+}
+
+/// Close what the landing explains, takes back, claims anew or names as given up,
+/// keep the rest open, and open what it changed and did not explain.
+fn landed(
+    standing: &Ledger,
+    step: &Step,
+    landing: &Landing,
+    judged: &Judgement,
+    opened: &BTreeSet<String>,
+) -> Ledger {
+    let mut next = standing.clone();
+    next.unjudged
+        .retain(|path| !judged.explained.contains(path));
+    for (path, open) in &standing.open {
+        let after = landing.changes.get(path).map(|(_, after)| after.clone());
+        let now = after
+            .or_else(|| landing.arrived.get(path).cloned().map(Some))
+            .unwrap_or_else(|| open.now.clone());
+        let mut seen = open.seen.clone();
+        seen.insert(now.clone());
+        let closes = judged.explained.contains(path)
+            || judged.claimed.contains(path)
+            || (now.is_none() && judged.named.contains(path))
+            || now == open.before;
+        if closes {
+            next.open.remove(path);
+            next.unjudged.remove(path);
+            next.closed.insert(Closed {
+                event: step.event.clone(),
+                path: path.clone(),
+                seen,
+            });
+        } else {
+            next.open.insert(
+                path.clone(),
+                Unexplained {
+                    now,
+                    seen,
+                    ..open.clone()
+                },
+            );
+        }
+    }
+    for path in opened {
+        if standing.open.contains_key(path) {
+            continue;
+        }
+        if let Some((before, now)) = landing.changes.get(path) {
+            if now.is_none() && judged.named.contains(path) {
+                continue;
+            }
+            let dated = !standing.unjudged.contains(path);
+            next.open.insert(
+                path.clone(),
+                Unexplained {
+                    before: before.clone(),
+                    now: now.clone(),
+                    seen: BTreeSet::from([now.clone()]),
+                    opened: dated.then(|| step.at.clone()),
+                },
+            );
+        }
+    }
+    next
+}
+
+/// One hunk of a diff: how many lines it removes, and the first line and count of
+/// its new side.
+#[derive(Debug, Clone, Copy)]
+struct Hunk {
+    removed: u32,
+    new: (u32, u32),
+}
+
+impl Hunk {
+    /// The part of a run of lines the hunk added or changed.
+    fn cut(self, (first, last): (u32, u32)) -> Option<(u32, u32)> {
+        let (start, count) = self.new;
+        let part = (first.max(start), last.min((start + count).checked_sub(1)?));
+        (count > 0 && part.0 <= part.1).then_some(part)
+    }
+
+    /// Whether the hunk removes lines in the gap after `line`. Git numbers a gap
+    /// above the first line 0, and a finding numbers it 1.
+    fn removes_after(self, line: u32) -> bool {
+        let (start, count) = self.new;
+        match count {
+            0 => self.removed > 0 && start.max(1) == line,
+            _ => self.removed > 0 && start <= line + 1 && line < start + count,
+        }
+    }
+}
+
+/// The hunks of a unified diff, by workspace-relative path.
+type Hunks = BTreeMap<String, Vec<Hunk>>;
+
+/// Where the workspace sits inside its git repository, as a path prefix ending in
+/// a slash, because a diff names paths from the repository's root.
+pub(crate) fn repository_prefix(workspace: &Path) -> String {
+    crate::git::enclosing_repository(workspace)
+        .and_then(|root| workspace.strip_prefix(root).ok().map(Path::to_path_buf))
+        .map(|inner| inner.to_string_lossy().replace('\\', "/"))
+        .filter(|inner| !inner.is_empty())
+        .map_or_else(String::new, |inner| format!("{inner}/"))
+}
+
+/// Read a `git diff --unified=0`. A hunk that only deletes adds no line on the
+/// new side, and the hunks of a file it deletes, which has no new side, are kept
+/// under the old name. A file it renames away counts as removed whole.
+///
+/// Every body line is counted against its hunk header, so an added line that
+/// reads like a file header is never taken for one.
+fn parse_hunks(diff: &str, prefix: &str) -> Hunks {
+    let mut out: Hunks = BTreeMap::new();
+    let mut file: Option<String> = None;
+    let mut old_name: Option<String> = None;
+    let mut body = (0u32, 0u32);
+    let inside = |named: Option<String>| {
+        named.and_then(|path| path.strip_prefix(prefix).map(str::to_string))
+    };
+    for line in diff.lines() {
+        if body.0 > 0 && line.starts_with('-') {
+            body.0 -= 1;
+            continue;
+        }
+        if body.1 > 0 && line.starts_with('+') {
+            body.1 -= 1;
+            continue;
+        }
+        if let Some(named) = line.strip_prefix("--- ") {
+            old_name = inside(diffed_path(named, "a/"));
+            continue;
+        }
+        if let Some(named) = line.strip_prefix("rename from ") {
+            if let Some(path) = inside(diffed_path(named, "")) {
+                out.entry(path).or_default().push(Hunk {
+                    removed: u32::MAX,
+                    new: (0, 0),
+                });
+            }
+            continue;
+        }
+        if let Some(named) = line.strip_prefix("rename to ") {
+            if let Some(path) = inside(diffed_path(named, "")) {
+                out.entry(path).or_default();
+            }
+            continue;
+        }
+        if let Some(named) = line.strip_prefix("+++ ") {
+            file = inside(diffed_path(named, "b/")).or_else(|| old_name.take());
+            if let Some(path) = &file {
+                out.entry(path.clone()).or_default();
+            }
+            continue;
+        }
+        let Some((old, new)) = line.strip_prefix("@@ ").and_then(hunk_ranges) else {
+            continue;
+        };
+        body = (old.1, new.1);
+        if let Some(path) = &file {
+            out.entry(path.clone()).or_default().push(Hunk {
+                removed: old.1,
+                new,
+            });
+        }
+    }
+    out
+}
+
+/// The start and count of both sides of a hunk header.
+fn hunk_ranges(header: &str) -> Option<((u32, u32), (u32, u32))> {
+    let mut words = header.split(' ');
+    let mut side = |sign: char| {
+        let range = words.next()?.strip_prefix(sign)?;
+        let (start, count) = range.split_once(',').unwrap_or((range, "1"));
+        Some((start.parse().ok()?, count.parse().ok()?))
+    };
+    Some((side('-')?, side('+')?))
+}
+
+/// The path a `---`, `+++` or `rename from` line names, without git's `side`
+/// prefix, unquoted when git quoted it, or `None` for `/dev/null`.
+fn diffed_path(named: &str, side: &str) -> Option<String> {
+    let named = named.split('\t').next().unwrap_or(named);
+    let path = match named
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+    {
+        Some(quoted) => unquote(quoted)?,
+        None => named.to_string(),
+    };
+    (path != "/dev/null").then(|| path.strip_prefix(side).unwrap_or(&path).to_string())
+}
+
+/// Undo git's C-style path quoting.
+pub(crate) fn unquote(quoted: &str) -> Option<String> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut bytes = quoted.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte != b'\\' {
+            out.push(byte);
+            continue;
+        }
+        out.push(match bytes.next()? {
+            b'n' => b'\n',
+            b't' => b'\t',
+            b'r' => b'\r',
+            first @ b'0'..=b'3' => {
+                let digit =
+                    |byte: Option<u8>| byte.filter(u8::is_ascii_digit).map(|byte| byte - b'0');
+                (first - b'0') * 64 + digit(bytes.next())? * 8 + digit(bytes.next())?
+            }
+            other => other,
+        });
+    }
+    String::from_utf8(out).ok()
+}
+
+/// One finding as a diff's hunks cut it: an uncovered change keeps the lines the
+/// diff touched and disappears when it touched none, a removal stays when a hunk
+/// removes lines at the same place, and every other finding is
+/// untouched, because only an uncovered change is about the diff.
+fn within_hunks(finding: Value, hunks: &Hunks) -> Vec<Value> {
+    if finding["type"].as_str() != Some(Kind::UncoveredChange.wire().1) {
+        return vec![finding];
+    }
+    let Some(touched) = finding["path"].as_str().and_then(|path| hunks.get(path)) else {
+        return Vec::new();
+    };
+    let line = |at: usize| finding["lines"][at].as_u64().map(|line| line as u32);
+    let (Some(first), Some(last)) = (line(0), line(1)) else {
+        return vec![finding];
+    };
+    if finding.get("deleted").is_some() {
+        let kept = touched.iter().any(|hunk| hunk.removes_after(first));
+        return kept.then_some(finding).into_iter().collect();
+    }
+    touched
+        .iter()
+        .filter_map(|hunk| hunk.cut((first, last)))
+        .map(|lines| {
+            let mut cut = finding.clone();
+            cut["lines"] = json!(lines);
+            identified(cut)
+        })
+        .collect()
+}
+napl-store receipt v1 832
+{"baseStateKey":"232966bf4a4f912f0f02ce9e962a3093e4d29850f9a7c6f62d1b5d357ba67036","baseStoreSnapshot":"9e5a50da0def74db206a28abcbae73aca84c720371f9cfa4b311bd2fe7e22fb8","baseWorkspaceHash":"8db54995a7e655b9a07903975ccabe7c25ed6a638af4e2c7881a68b50b82cf90","candidateTreeHash":"080d4d3957f8d3e3b828c8e86bdab415668d3bd732b2f59a1474623b4bac7f62","contractVersion":5,"inputKey":"e3a43a01b7353b69ce22d30a2248f4063d77c7be4b71a4b3584fcbea0f168c03","module":"drift","outputManifest":[{"hash":"b43073172807421d4b3c9eaf904f2762afd87b93cb1fade7d7acb77d8f7f6186","path":"crates/napl/src/drift.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"718f2ad41b97058cb80ea502ca23cee9618a613ff2916438dfdcaa58523d4df0","target":"rust"}
+napl-store tree v1 129
+{"entries":[{"hash":"39454c604f29ec0a78dea16f01b79bf29c44fcb788fea4db214913adb21e0622","kind":"dir","mode":16384,"name":"src"}]}
+napl-store receipt v1 832
+{"baseStateKey":"232966bf4a4f912f0f02ce9e962a3093e4d29850f9a7c6f62d1b5d357ba67036","baseStoreSnapshot":"81fff8949d1c7ffbb2b20dfa5b69de578dec1b032d3a88b22c3c81fbae8e4485","baseWorkspaceHash":"8db54995a7e655b9a07903975ccabe7c25ed6a638af4e2c7881a68b50b82cf90","candidateTreeHash":"080d4d3957f8d3e3b828c8e86bdab415668d3bd732b2f59a1474623b4bac7f62","contractVersion":5,"inputKey":"73bfa198b2aea0c70c2b11f7135581c3e553de958dd0dea87725da978862f7eb","module":"drift","outputManifest":[{"hash":"b43073172807421d4b3c9eaf904f2762afd87b93cb1fade7d7acb77d8f7f6186","path":"crates/napl/src/drift.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"2c12c6ce4fdf3a2f168c4559e4ff7ac36e7df824b61cba0b602958da355d9f7d","target":"rust"}

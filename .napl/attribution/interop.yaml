@@ -64,7 +64,7 @@ entries:
     file: "crates/napl/src/interop/agents_md.rs"
     lines:
       - 11
-      - 67
+      - 66
     note: "import agents-md drafts a prompt named after the module from an AGENTS.md"
   - promptLines:
       - 17
@@ -82,3 +82,11 @@ entries:
       - 141
       - 166
     note: "standard input or a file is read to one byte past the limit and a longer one is refused as resource-limit"
+  - promptLines:
+      - 17
+      - 19
+    file: "crates/napl/src/interop/agents_md.rs"
+    lines:
+      - 36
+      - 36
+    note: "import agents-md reads AGENTS.md through the same limited reader"

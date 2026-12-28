@@ -1,0 +1,3743 @@
+napl-store pack v1 18
+napl-store tree v1 141
+{"entries":[{"hash":"48c9192fc2ae19ac12be7cf086b1dad147feaea2301745cad96f117ddb185506","kind":"file","mode":33188,"name":"unexplained.rs"}]}
+napl-store receipt v1 942
+{"baseStateKey":"adafc582bb1e4ed923e09db308bdad7a212bd0e237abed943c7720e75f83b678","baseStoreSnapshot":"68f43c21ebaec21c38fcfa4ff4c7d1a6f2ceae6791d8a1cc1c533d5766ef525c","baseWorkspaceHash":"8db54995a7e655b9a07903975ccabe7c25ed6a638af4e2c7881a68b50b82cf90","candidateTreeHash":"7775907a323ef94ea4a844b0adee43b94ab31f143dfe35051007be6158013b8a","contractVersion":5,"inputKey":"11dacd2d0052c5f8f83a84c2bf6bdf91f4fa92905971a09a56a917d3f0d76481","module":"kinds","outputManifest":[{"hash":"70c00ed4278ba400a19cf857de5330403de824028c08f32af3b0931690cbd543","path":"crates/napl/src/ignore_rules.rs"},{"hash":"182e18201f36b0dbe924634ea46498fbf445c50d88d29c6f9f0a9ecb1ff08082","path":"crates/napl/src/kinds.rs"},{"hash":"48c9192fc2ae19ac12be7cf086b1dad147feaea2301745cad96f117ddb185506","path":"crates/napl/src/kinds/unexplained.rs"}],"receiptVersion":1,"sliceHash":"faac049c961d2a5cb1d95739e01ab058f154634a7103912ede6a7b1170fbedb7","target":"rust"}
+napl-store blob v1 81795
+//! Module kinds: `generated`, `anchored` and `spec`.
+//!
+//! A generated module owns the code its prompt describes. An anchored module
+//! describes code somebody else owns, in any language: it records which lines of
+//! its covered files each sentence claims, and one line map per covered file, and
+//! it never records the code's bytes. A spec module describes no code at all, and
+//! other modules name the sections of it they satisfy.
+//!
+//! An anchored or spec state sits in the snapshot beside the generated ones under
+//! the kind's own name in the target position, so every reader that asks about a
+//! target keeps its answer. This module owns that state's payload, the landing
+//! that moves it, and the observation of it against the working tree.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use napl_store::store_hash::{object_name, ObjectKind};
+use napl_store::store_linemap::fingerprint::{LineMap, Syntax};
+use napl_store::store_linemap::object;
+use napl_store::store_txn_core::{CommitMarker, InstallStep};
+use serde_json::{json, Map, Value};
+
+use crate::amend::{outline, Outline};
+use crate::attribution::{self, Attribution, Direction, Entry};
+use crate::canon::{canonical_bytes, hash_json};
+use crate::cli::CliResult;
+use crate::commit::{recover, under_locks, CommitReport};
+use crate::compile::{head_states, NEVER_COMMITTED, SOURCE_CHANGED};
+use crate::directive::{extract_cases, split_docs};
+use crate::disk::{self, Store};
+use crate::error::{error, error_payload, error_with, CompilerError, OutcomeCode, Result};
+use crate::objects::{
+    event_hash, event_json, lineage_over, module_state_json, snapshot_event, snapshot_hash,
+    snapshot_json, state_write_key, transition_hash, transition_json, AttributionState, Footprint,
+    ModuleState, Transition,
+};
+use crate::reanchor::{file_hash_hex, follow, Moved, Tracked};
+use crate::source::{
+    frontmatter_text, normalize_body, parse_source, SourceModule, SOURCE_EXTENSION,
+};
+use crate::staging::{
+    display_path, record_dir, record_directory, record_meta, staged_records, sweep_record,
+};
+use crate::store_view::{get_blob, get_json, ObjectSource};
+use crate::surface::{empty_surface_hash, surface_json};
+use crate::transaction::PendingObject;
+use crate::trees::tree_of;
+use crate::workspace::{
+    apply_step, covered_files, discover_sources, find_workspace_root, read_listed, write_file,
+};
+
+mod unexplained;
+
+use unexplained::Marks;
+pub use unexplained::{reaches, Gap};
+
+/// What a module's prompt is to its code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ModuleKind {
+    /// The prompt owns the code the module's target places.
+    Generated,
+    /// The prompt describes user-owned code its `covers` globs name.
+    Anchored,
+    /// The prompt is requirements text other modules satisfy.
+    Spec,
+}
+
+impl ModuleKind {
+    /// The frontmatter spelling, which is also the target position an anchored or
+    /// spec state is recorded under.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ModuleKind::Generated => "generated",
+            ModuleKind::Anchored => "anchored",
+            ModuleKind::Spec => "spec",
+        }
+    }
+
+    /// Read a frontmatter spelling back, or `None` when it names no kind.
+    pub fn from_name(name: &str) -> Option<ModuleKind> {
+        [
+            ModuleKind::Generated,
+            ModuleKind::Anchored,
+            ModuleKind::Spec,
+        ]
+        .into_iter()
+        .find(|kind| kind.as_str() == name)
+    }
+}
+
+/// The kind a prompt's frontmatter declares.
+pub fn kind_of(prompt_text: &str) -> Result<ModuleKind> {
+    Ok(crate::source::declared_kind(prompt_text)?.0)
+}
+
+/// The covers globs a prompt's frontmatter declares, sorted.
+pub fn covers_of(prompt_text: &str) -> Result<Vec<String>> {
+    Ok(crate::source::declared_kind(prompt_text)?.1)
+}
+
+/// The transition a landing recorded and the snapshot it moved the head to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Landing {
+    pub transition: String,
+    pub head: String,
+}
+
+/// The `kind` a staged anchored or spec record carries.
+pub const LANDING_RECORD: &str = "landing";
+
+/// The refusal code of a claim on a file the module does not cover.
+const OUT_OF_COVER: &str = "attribution-out-of-cover";
+
+const CLAIM_KEYS: [&str; 4] = ["direction", "lines", "path", "sentence"];
+
+type States = BTreeMap<(String, String), String>;
+
+/// A claim being landed: the position of its sentence, its path and its lines.
+type ClaimRow = (usize, String, Option<(u32, u32)>);
+
+/// One sentence of a prompt that code can answer to.
+///
+/// A heading, a docs fence, a code fence and a `::: test` block hold no such
+/// sentence, so none of them can be claimed and none reads as an orphan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Statement {
+    /// The I-06 sentence id, positional against these exact bytes.
+    pub id: String,
+    /// The durable reference inside the module: `anchor/hash`, with `~n` only
+    /// where the section repeats the sentence.
+    pub reference: String,
+    /// The reference as a store before contract 5 recorded it, its hash taken
+    /// over the blanks after the sentence too.
+    former: String,
+    pub text: String,
+    /// Lines of the prompt file, frontmatter included.
+    pub lines: (u32, u32),
+    /// Lines of the semantic body, the coordinate attribution speaks.
+    pub body_lines: (u32, u32),
+}
+
+/// Every sentence of a prompt that code can answer to, in file order.
+pub fn statements(path: &str, text: &str) -> Result<Vec<Statement>> {
+    let front = frontmatter_text(path, text)?;
+    let offset = front.matches('\n').count() as u32 + 2;
+    let unified = text.replace("\r\n", "\n").replace('\r', "\n");
+    let physical = normalize_body(
+        unified
+            .splitn(offset as usize + 1, '\n')
+            .nth(offset as usize)
+            .unwrap_or(""),
+    );
+    let split = split_docs(&physical).map_err(|err| {
+        error(
+            OutcomeCode::MappingIntegrity,
+            format!("{path}: {}", err.detail),
+        )
+    })?;
+    let cases: Vec<(u32, u32)> = extract_cases(&split.semantic)
+        .map(|cases| {
+            cases
+                .iter()
+                .map(|case| (case.line_start, case.line_end))
+                .collect()
+        })
+        .unwrap_or_default();
+    let fences: Vec<(u32, u32)> = split
+        .docs
+        .iter()
+        .map(|fence| (fence.line_start, fence.line_end))
+        .collect();
+    let mapped = semantic_lines(&physical, &split.semantic, &fences);
+
+    let shape = outline(text);
+    let hashes: Vec<String> = shape.sentences.iter().map(|one| one.hash.clone()).collect();
+    let former: Vec<String> = shape
+        .sentences
+        .iter()
+        .map(|one| napl_store::hash::content_hash(&text[one.start..one.end]))
+        .collect();
+    let mut out: Vec<Statement> = Vec::new();
+    for (index, sentence) in shape.sentences.iter().enumerate() {
+        if sentence.section.is_none() || !sentence.text.chars().any(char::is_alphanumeric) {
+            continue;
+        }
+        let body: Vec<u32> = (sentence.line_start..=sentence.line_end)
+            .filter_map(|line| mapped.get(&line.checked_sub(offset)?).copied())
+            .filter(|line| {
+                !cases
+                    .iter()
+                    .any(|(first, last)| first <= line && line <= last)
+            })
+            .collect();
+        let (Some(first), Some(last)) = (body.first(), body.last()) else {
+            continue;
+        };
+        out.push(Statement {
+            id: sentence.id.clone(),
+            reference: reference_of(&shape, &hashes, index),
+            former: reference_of(&shape, &former, index),
+            text: sentence.text.clone(),
+            lines: (sentence.line_start, sentence.line_end),
+            body_lines: (*first, *last),
+        });
+    }
+    Ok(out)
+}
+
+/// The semantic line each non-blank physical body line became. The semantic body
+/// is the physical one with docs fences and the blanks after them removed, so
+/// walking both together never has to skip a line of prose.
+fn semantic_lines(physical: &str, semantic: &str, fences: &[(u32, u32)]) -> BTreeMap<u32, u32> {
+    let kept: Vec<&str> = semantic.lines().collect();
+    let mut out: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut next = 0usize;
+    for (index, line) in physical.lines().enumerate() {
+        let at = index as u32 + 1;
+        if fences
+            .iter()
+            .any(|(first, last)| *first <= at && at <= *last)
+        {
+            continue;
+        }
+        if kept.get(next) != Some(&line) {
+            continue;
+        }
+        next += 1;
+        if !line.is_empty() {
+            out.insert(at, next as u32);
+        }
+    }
+    out
+}
+
+/// The durable reference of one sentence: its section anchor and the first 16 hex
+/// digits of its hash, with an ordinal only when the section repeats it.
+fn reference_of(shape: &Outline, hashes: &[String], index: usize) -> String {
+    let sentence = &shape.sentences[index];
+    let anchor = sentence
+        .section
+        .map_or("", |section| shape.sections[section].anchor.as_str());
+    let short = &hashes[index][..16];
+    let twins: Vec<usize> = shape
+        .sentences
+        .iter()
+        .enumerate()
+        .filter(|(at, other)| other.section == sentence.section && hashes[*at].starts_with(short))
+        .map(|(position, _)| position)
+        .collect();
+    match twins.iter().position(|position| *position == index) {
+        Some(ordinal) if twins.len() > 1 => format!("{anchor}/{short}~{}", ordinal + 1),
+        _ => format!("{anchor}/{short}"),
+    }
+}
+
+/// The content identity of one section of a prompt and the file lines it spans,
+/// or `None` when the prompt has no section under that anchor.
+///
+/// The section is its heading and everything under it, nested sections included,
+/// normalized so an editor's trailing blanks never move it.
+pub fn section_hash(text: &str, anchor: &str) -> Option<(String, (u32, u32))> {
+    let shape = outline(text);
+    let section = shape
+        .sections
+        .iter()
+        .find(|section| section.anchor == anchor)?;
+    let line = |offset: usize| text[..offset].matches('\n').count() as u32 + 1;
+    let body = &text[section.start..section.end];
+    let first = line(section.start);
+    let last = first + normalize_body(body).lines().count().max(1) as u32 - 1;
+    Some((
+        napl_store::hash::content_hash(&normalize_body(body)),
+        (first, last),
+    ))
+}
+
+/// Which sentence of the new prompt each sentence of the old one became.
+struct Correspondence {
+    /// The same text, in place or moved.
+    same: Vec<Option<usize>>,
+    /// The sentence standing where a rewritten one stood.
+    rewritten: Vec<Option<usize>>,
+}
+
+/// Align two versions of a prompt sentence by sentence.
+///
+/// Equal texts align in order first, then any left over pair up wherever they
+/// moved to. What is still unpaired between the same two neighbours pairs in
+/// order as a rewrite, which is evidence only for a claim somebody states anew.
+fn correspond(old: &[Statement], new: &[Statement]) -> Correspondence {
+    let mut lengths = vec![vec![0u32; new.len() + 1]; old.len() + 1];
+    for left in (0..old.len()).rev() {
+        for right in (0..new.len()).rev() {
+            lengths[left][right] = if old[left].text == new[right].text {
+                lengths[left + 1][right + 1] + 1
+            } else {
+                lengths[left + 1][right].max(lengths[left][right + 1])
+            };
+        }
+    }
+    let mut same: Vec<Option<usize>> = vec![None; old.len()];
+    let mut rewritten: Vec<Option<usize>> = vec![None; old.len()];
+    let mut taken: BTreeSet<usize> = BTreeSet::new();
+    let mut gaps: Vec<(usize, usize, usize, usize)> = Vec::new();
+    let (mut left, mut right) = (0usize, 0usize);
+    let mut opened = (0usize, 0usize);
+    while left < old.len() && right < new.len() {
+        if old[left].text == new[right].text {
+            gaps.push((opened.0, left, opened.1, right));
+            same[left] = Some(right);
+            taken.insert(right);
+            left += 1;
+            right += 1;
+            opened = (left, right);
+        } else if lengths[left + 1][right] >= lengths[left][right + 1] {
+            left += 1;
+        } else {
+            right += 1;
+        }
+    }
+    gaps.push((opened.0, old.len(), opened.1, new.len()));
+    for (index, statement) in old.iter().enumerate() {
+        if same[index].is_none() {
+            let moved =
+                (0..new.len()).find(|at| !taken.contains(at) && new[*at].text == statement.text);
+            if let Some(at) = moved {
+                same[index] = Some(at);
+                taken.insert(at);
+            }
+        }
+    }
+    for (old_from, old_to, new_from, new_to) in gaps {
+        let left_over: Vec<usize> = (old_from..old_to)
+            .filter(|at| same[*at].is_none())
+            .collect();
+        let arrived: Vec<usize> = (new_from..new_to)
+            .filter(|at| !taken.contains(at))
+            .collect();
+        for (from, to) in left_over.into_iter().zip(arrived) {
+            rewritten[from] = Some(to);
+        }
+    }
+    Correspondence { same, rewritten }
+}
+
+/// One claim as a landing recorded it: a sentence and the lines it claims, or the
+/// whole file when it names none.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RecordedClaim {
+    pub sentence: String,
+    pub path: String,
+    pub lines: Option<(u32, u32)>,
+}
+
+impl RecordedClaim {
+    fn json(&self) -> Value {
+        json!({"lines": lines_json(self.lines), "path": self.path, "sentence": self.sentence})
+    }
+}
+
+/// A claim's code endpoint as I-06 spells it.
+pub fn lines_json(lines: Option<(u32, u32)>) -> Value {
+    lines.map_or_else(|| json!("file"), |(first, last)| json!([first, last]))
+}
+
+/// The committed state of one anchored or spec module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recorded {
+    pub state_key: String,
+    pub prompt: String,
+    pub claims: Vec<RecordedClaim>,
+    /// Each covered file's content hash and the line map kept for it.
+    pub coverage: BTreeMap<String, (String, String)>,
+    /// The lines of each covered file the landing left unexplained, by path.
+    pub unexplained: BTreeMap<String, Vec<(u32, u32)>>,
+    /// The lines the landing left removed and unexplained, by path: the
+    /// surviving line before each gap, or 1, and how many are gone.
+    pub deleted: BTreeMap<String, Vec<Gap>>,
+    /// Each satisfied section and the hash it had at the landing, null when it
+    /// did not resolve then.
+    pub satisfies: BTreeMap<String, Option<String>>,
+}
+
+/// The committed state of a module under one kind, if it has one.
+pub fn recorded(
+    source: &dyn ObjectSource,
+    states: &States,
+    kind: ModuleKind,
+    module: &str,
+) -> Result<Option<Recorded>> {
+    let Some(state_key) = states.get(&(kind.as_str().to_string(), module.to_string())) else {
+        return Ok(None);
+    };
+    let body = get_json(source, state_key, ObjectKind::ModuleState)?;
+    let damaged = |what: &str| {
+        error(
+            OutcomeCode::StoreIntegrity,
+            format!("module-state {state_key} of module {module:?} has a malformed {what}"),
+        )
+    };
+    let text = |value: &Value, what: &str| {
+        value
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| damaged(what))
+    };
+    let mut claims: Vec<RecordedClaim> = Vec::new();
+    for claim in body["claims"].as_array().cloned().unwrap_or_default() {
+        claims.push(RecordedClaim {
+            sentence: text(&claim["sentence"], "claim")?,
+            path: text(&claim["path"], "claim")?,
+            lines: match &claim["lines"] {
+                Value::String(whole) if whole == "file" => None,
+                pair => Some(line_pair(pair).ok_or_else(|| damaged("claim"))?),
+            },
+        });
+    }
+    let mut coverage: BTreeMap<String, (String, String)> = BTreeMap::new();
+    let mut marked: BTreeMap<String, Vec<(u32, u32)>> = BTreeMap::new();
+    let mut deleted: BTreeMap<String, Vec<Gap>> = BTreeMap::new();
+    for (path, entry) in body["coverage"].as_object().cloned().unwrap_or_default() {
+        let marks = unexplained::read(&entry).ok_or_else(|| damaged("coverage"))?;
+        if !marks.lines.is_empty() {
+            marked.insert(path.clone(), marks.lines);
+        }
+        if !marks.gone.is_empty() {
+            deleted.insert(path.clone(), marks.gone);
+        }
+        coverage.insert(
+            path,
+            (
+                text(&entry["fileHash"], "coverage")?,
+                text(&entry["lineMap"], "coverage")?,
+            ),
+        );
+    }
+    Ok(Some(Recorded {
+        state_key: state_key.clone(),
+        prompt: text(&body["prompt"], "prompt")?,
+        claims,
+        coverage,
+        unexplained: marked,
+        deleted,
+        satisfies: body["satisfies"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(reference, hash)| (reference, hash.as_str().map(str::to_string)))
+            .collect(),
+    }))
+}
+
+/// The committed state key of a module, whatever its kind: the generated state
+/// under `target` first, then the anchored one, then the spec one.
+pub fn state_of_any_kind<'a>(states: &'a States, target: &str, module: &str) -> Option<&'a String> {
+    [
+        target,
+        ModuleKind::Anchored.as_str(),
+        ModuleKind::Spec.as_str(),
+    ]
+    .into_iter()
+    .find_map(|under| states.get(&(under.to_string(), module.to_string())))
+}
+
+/// One recorded claim beside where its two ends stand now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveClaim {
+    pub recorded: RecordedClaim,
+    /// The position of its sentence in the working prompt, or `None` when the
+    /// prompt no longer says it.
+    pub statement: Option<usize>,
+    /// Where its lines are now, or `None` when no fingerprint carried them.
+    pub place: Option<Tracked>,
+}
+
+/// A module's committed state read against a prompt and the working tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Observed {
+    pub statements: Vec<Statement>,
+    pub claims: Vec<LiveClaim>,
+    pub moved: BTreeMap<String, Moved>,
+    /// The changed lines no claim was landed for, by path: the marks earlier
+    /// landings recorded where they stand now, and every change since. `None`
+    /// stands for a whole file no landing recorded.
+    pub unexplained: BTreeMap<String, Vec<Option<(u32, u32)>>>,
+    /// The covered lines removed since a claim last explained them, by path: the
+    /// surviving line before each gap, or 1, and how many are gone.
+    pub deleted: BTreeMap<String, Vec<Gap>>,
+}
+
+impl Observed {
+    /// The claims both of whose ends still stand, each with its sentence.
+    pub fn live(&self) -> impl Iterator<Item = (&Statement, &Tracked)> {
+        self.claims
+            .iter()
+            .filter_map(|claim| Some((&self.statements[claim.statement?], claim.place.as_ref()?)))
+    }
+}
+
+/// Follow a module's claims from its last landing to a prompt text and the files
+/// on disk. Nothing is written, so a reader and a landing see the same answer.
+/// The answer follows from the arguments: the store's own head is never asked.
+pub fn observe(
+    store: &Store,
+    path: &str,
+    text: &str,
+    current: &BTreeMap<String, Vec<u8>>,
+    recorded: &Recorded,
+) -> Result<Observed> {
+    let working = statements(path, text)?;
+    let committed_text = crate::staging::committed_prompt(store, &recorded.prompt, path)?;
+    let committed = statements(path, &committed_text)?;
+    let matched = correspond(&committed, &working);
+    let mut claims: Vec<LiveClaim> = recorded
+        .claims
+        .iter()
+        .map(|claim| LiveClaim {
+            recorded: claim.clone(),
+            statement: committed
+                .iter()
+                .position(|statement| {
+                    [&statement.reference, &statement.former].contains(&&claim.sentence)
+                })
+                .and_then(|at| matched.same[at]),
+            place: None,
+        })
+        .collect();
+    let standing: Vec<usize> = (0..claims.len())
+        .filter(|at| claims[*at].statement.is_some())
+        .collect();
+    let tracked: Vec<Tracked> = standing
+        .iter()
+        .map(|at| Tracked {
+            path: claims[*at].recorded.path.clone(),
+            lines: claims[*at].recorded.lines,
+        })
+        .collect();
+    let hashes: BTreeMap<String, String> = recorded
+        .coverage
+        .iter()
+        .map(|(path, (hash, _))| (path.clone(), hash.clone()))
+        .collect();
+    let mut followed = follow(
+        &hashes,
+        &|path| line_map_of(store, recorded, path),
+        current,
+        &tracked,
+    )?;
+    for (at, place) in standing.into_iter().zip(followed.placed) {
+        claims[at].place = place;
+    }
+    let covers = covers_of(text)?;
+    let carried =
+        unexplained::carried_over(recorded, current, &covers, &claims, &mut followed.moved);
+    let found =
+        unexplained::observed(store, recorded, current, &covers, &carried, &followed.moved)?;
+    Ok(Observed {
+        statements: working,
+        claims,
+        moved: followed.moved,
+        unexplained: found.unexplained,
+        deleted: found.deleted,
+    })
+}
+
+/// The covered files of a module that a landing saw and that are gone since,
+/// with text no claim has explained the removal of.
+pub(crate) fn gone_files(
+    workspace: &Path,
+    source: &SourceModule,
+    text: &str,
+) -> Result<BTreeSet<String>> {
+    let store = disk::open(workspace);
+    let states = head_states(&store, store.head()?.as_deref())?;
+    let Some(recorded) = recorded(&store, &states, source.kind, &source.module)? else {
+        return Ok(BTreeSet::new());
+    };
+    let current = covered_files(workspace, &source.covers)?;
+    let observed = observe(&store, &source.path, text, &current, &recorded)?;
+    Ok(gone_of(&observed, &current))
+}
+
+fn gone_of(observed: &Observed, current: &BTreeMap<String, Vec<u8>>) -> BTreeSet<String> {
+    observed
+        .deleted
+        .keys()
+        .filter(|path| !current.contains_key(*path))
+        .cloned()
+        .collect()
+}
+
+fn line_map_of(store: &Store, recorded: &Recorded, path: &str) -> Result<LineMap> {
+    let missing = || {
+        error(
+            OutcomeCode::StoreIntegrity,
+            format!("the line map recorded for {path:?} is missing or damaged"),
+        )
+    };
+    let (_, name) = recorded.coverage.get(path).ok_or_else(missing)?;
+    let bytes = store.envelope(name)?.ok_or_else(missing)?;
+    object::decode(&bytes)
+        .map(|decoded| decoded.map)
+        .map_err(|_| missing())
+}
+
+fn line_pair(value: &Value) -> Option<(u32, u32)> {
+    let [first, last] = value.as_array()?.as_slice() else {
+        return None;
+    };
+    let read = |line: &Value| line.as_u64().and_then(|line| u32::try_from(line).ok());
+    let (first, last) = (read(first)?, read(last)?);
+    (first >= 1 && first <= last).then_some((first, last))
+}
+
+/// One claim a landing did not carry, and which end let go.
+fn lost_json(claim: &LiveClaim) -> Value {
+    let mut out = claim.recorded.json();
+    out["reason"] = json!(if claim.statement.is_none() {
+        "sentence-changed"
+    } else {
+        "code-changed"
+    });
+    out
+}
+
+/// What a supplied claim may name: the prompt it lands with, and the versions of
+/// it a sentence id may have been read from.
+struct ClaimBasis<'a> {
+    gone: &'a BTreeSet<String>,
+    module: &'a str,
+    covers: &'a [String],
+    current: &'a BTreeMap<String, Vec<u8>>,
+    statements: &'a [Statement],
+    earlier: Vec<Vec<Statement>>,
+}
+
+impl ClaimBasis<'_> {
+    fn refuse(&self, code: &str, at: String, why: String) -> CompilerError {
+        error_with(
+            match code {
+                "usage" => OutcomeCode::Usage,
+                "reference-unresolvable" => OutcomeCode::ReferenceUnresolvable,
+                _ => OutcomeCode::InvalidCandidate,
+            },
+            format!("module {:?}: {at}: {why}", self.module),
+            json!({"claimContract": claim_contract(), "module": self.module, "refusal": code, "where": at}),
+        )
+    }
+
+    /// The sentences and the code one supplied claim names.
+    fn resolve(&self, index: usize, claim: &Value) -> Result<Vec<(usize, Tracked)>> {
+        let at = format!("claims[{index}]");
+        let Some(map) = claim.as_object() else {
+            return Err(self.refuse(
+                "usage",
+                at,
+                "a claim is an object with sentence, path and lines".into(),
+            ));
+        };
+        if let Some(extra) = map.keys().find(|key| !CLAIM_KEYS.contains(&key.as_str())) {
+            return Err(self.refuse(
+                "usage",
+                format!("{at}.{extra}"),
+                "a claim has no such member".into(),
+            ));
+        }
+        if map
+            .get("direction")
+            .is_some_and(|direction| direction != "prompt_to_code")
+        {
+            return Err(self.refuse(
+                "usage",
+                format!("{at}.direction"),
+                "direction is prompt_to_code".into(),
+            ));
+        }
+        let sentences = self.sentences(format!("{at}.sentence"), map)?;
+        let path = self.path(format!("{at}.path"), map)?;
+        let lines = self.lines(format!("{at}.lines"), map, &path)?;
+        Ok(sentences
+            .into_iter()
+            .map(|sentence| {
+                (
+                    sentence,
+                    Tracked {
+                        path: path.clone(),
+                        lines,
+                    },
+                )
+            })
+            .collect())
+    }
+
+    fn sentences(&self, at: String, map: &Map<String, Value>) -> Result<Vec<usize>> {
+        let found: Vec<usize> = match map.get("sentence") {
+            Some(Value::String(named)) => self.sentence(named).into_iter().collect(),
+            Some(Value::Object(range)) => {
+                let Some((first, last)) = range.get("promptLines").and_then(line_pair) else {
+                    return Err(self.refuse(
+                        "usage",
+                        at,
+                        "promptLines is a pair [first, last] of 1-based lines of the prompt file"
+                            .into(),
+                    ));
+                };
+                (0..self.statements.len())
+                    .filter(|index| {
+                        let (from, to) = self.statements[*index].lines;
+                        from <= last && first <= to
+                    })
+                    .collect()
+            }
+            _ => return Err(self.refuse(
+                "usage",
+                at,
+                "sentence is a sentence id, a durable reference or {promptLines: [first, last]}"
+                    .into(),
+            )),
+        };
+        if found.is_empty() {
+            return Err(self.refuse(
+                "reference-unresolvable",
+                at,
+                format!(
+                    "{} names no sentence of the prompt being landed",
+                    map["sentence"]
+                ),
+            ));
+        }
+        Ok(found)
+    }
+
+    fn sentence(&self, named: &str) -> Option<usize> {
+        let bare = named
+            .strip_prefix(self.module)
+            .and_then(|rest| rest.strip_prefix('#'))
+            .unwrap_or(named);
+        let holds = |statement: &Statement| statement.id == named || statement.reference == bare;
+        self.statements.iter().position(holds).or_else(|| {
+            self.earlier.iter().find_map(|old| {
+                let at = old.iter().position(holds)?;
+                let matched = correspond(old, self.statements);
+                matched.same[at].or(matched.rewritten[at])
+            })
+        })
+    }
+
+    fn path(&self, at: String, map: &Map<String, Value>) -> Result<String> {
+        let Some(path) = map.get("path").and_then(Value::as_str) else {
+            return Err(self.refuse("usage", at, "path is a workspace-relative code file".into()));
+        };
+        if self.current.contains_key(path) || self.gone.contains(path) {
+            return Ok(path.to_string());
+        }
+        Err(self.refuse(
+            OUT_OF_COVER,
+            at,
+            format!(
+                "{path:?} is not a text file the module covers; its covers globs are {}",
+                self.covers.join(", ")
+            ),
+        ))
+    }
+
+    fn lines(
+        &self,
+        at: String,
+        map: &Map<String, Value>,
+        path: &str,
+    ) -> Result<Option<(u32, u32)>> {
+        match map.get("lines") {
+            Some(Value::String(whole)) if whole == "file" => Ok(None),
+            Some(pair @ Value::Array(_)) => {
+                let bytes = self.current.get(path).map_or(&[][..], Vec::as_slice);
+                if bytes.is_empty() {
+                    return Err(self.refuse(
+                        "reference-unresolvable",
+                        at,
+                        format!("{path} is deleted or empty, so {pair} is not a line range of it; claim it with \"lines\": \"file\""),
+                    ));
+                }
+                let count = LineMap::from_bytes(bytes, Syntax::Text).len();
+                match line_pair(pair).filter(|(_, last)| *last as usize <= count) {
+                    Some(range) => Ok(Some(range)),
+                    None => Err(self.refuse(
+                        "reference-unresolvable",
+                        at,
+                        format!("{pair} is not a line range of {path}, which has {count} lines"),
+                    )),
+                }
+            }
+            _ => Err(self.refuse(
+                "usage",
+                at,
+                "lines is \"file\" or a pair [first, last] of 1-based lines".into(),
+            )),
+        }
+    }
+}
+
+/// The claims file contract, carried by every refusal a claim earns.
+fn claim_contract() -> Value {
+    json!({
+        "example": [
+            {"lines": [12, 18], "path": "app/refunds.py", "sentence": {"promptLines": [9, 9]}},
+            {"lines": "file", "path": "app/ledger.py", "sentence": "ledger/3f1c0a7e5b2d49c8"},
+        ],
+        "fields": {
+            "direction": "optional, always prompt_to_code",
+            "lines": "\"file\" or a pair [first, last] of 1-based inclusive lines of the file as it stands",
+            "path": "a workspace-relative text file the module's covers globs match; one the last landing saw and that is deleted takes \"file\" lines only",
+            "sentence": "a sentence id, a durable reference anchor/hash, or {promptLines: [first, last]} in lines of the prompt file",
+        },
+        "flag": "--attribution",
+        "shape": "a JSON array of claims, or an object holding one under `claims`",
+    })
+}
+
+/// A landing worked out in full before any lock is taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Prepared {
+    module: String,
+    kind: ModuleKind,
+    prompt_path: String,
+    prompt: String,
+    base: Option<String>,
+    state: String,
+    transition: String,
+    objects: Vec<PendingObject>,
+    report: Value,
+}
+
+fn pending(kind: ObjectKind, value: &Value) -> PendingObject {
+    let (name, payload) = hash_json(kind, value);
+    PendingObject {
+        name,
+        kind,
+        payload,
+    }
+}
+
+fn pending_bytes(kind: ObjectKind, payload: Vec<u8>) -> PendingObject {
+    PendingObject {
+        name: object_name(kind, &payload),
+        kind,
+        payload,
+    }
+}
+
+/// Which recorded claims a landing carries over: those of the sentences the
+/// supplied claims do not name, or every one that still stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Carry {
+    Unnamed,
+    Every,
+}
+
+/// Derive everything a landing publishes: the claims that carry over, the claims
+/// supplied, one line map per covered file whose content is new, and the state
+/// and transition naming them.
+fn prepare(
+    workspace: &Path,
+    store: &Store,
+    sources: &[SourceModule],
+    parsed: &SourceModule,
+    text: &str,
+    supplied: &[Value],
+    carry: Carry,
+) -> Result<Prepared> {
+    let module = parsed.module.as_str();
+    let kind = parsed.kind;
+    let states = head_states(store, store.head()?.as_deref())?;
+    refuse_generated_tenancy(&states, module, kind)?;
+    let base = recorded(store, &states, kind, module)?;
+    let current = covered_files(workspace, &parsed.covers)?;
+    let landed = statements(&parsed.path, text)?;
+    if kind == ModuleKind::Spec && !supplied.is_empty() {
+        return Err(error(
+            OutcomeCode::InvalidCandidate,
+            format!("module {module:?} is a spec module, which describes no code, so it takes no claims"),
+        ));
+    }
+
+    let observed = match &base {
+        Some(base) => Some(observe(store, &parsed.path, text, &current, base)?),
+        None => None,
+    };
+    let mut earlier: Vec<Vec<Statement>> = Vec::new();
+    if let Some(on_disk) = std::fs::read_to_string(workspace.join(&parsed.path))
+        .ok()
+        .filter(|on_disk| on_disk != text)
+    {
+        earlier.push(statements(&parsed.path, &on_disk)?);
+    }
+    if let Some(base) = &base {
+        let committed = crate::staging::committed_prompt(store, &base.prompt, module)?;
+        earlier.push(statements(&parsed.path, &committed)?);
+    }
+    let removed = observed
+        .as_ref()
+        .map(|observed| gone_of(observed, &current))
+        .unwrap_or_default();
+    let basis = ClaimBasis {
+        gone: &removed,
+        module,
+        covers: &parsed.covers,
+        current: &current,
+        statements: &landed,
+        earlier,
+    };
+    let mut claims: BTreeSet<ClaimRow> = BTreeSet::new();
+    for (index, claim) in supplied.iter().enumerate() {
+        for (statement, place) in basis.resolve(index, claim)? {
+            claims.insert((statement, place.path, place.lines));
+        }
+    }
+    let supplied: Vec<(String, Option<(u32, u32)>)> = claims
+        .iter()
+        .map(|(_, path, lines)| (path.clone(), *lines))
+        .collect();
+    claims.retain(|(_, path, _)| current.contains_key(path));
+    let adopted = match &base {
+        Some(base) => adopted_files(workspace, store, base, module, &current)?,
+        None => BTreeSet::new(),
+    };
+    let restated: BTreeSet<usize> = match carry {
+        Carry::Unnamed => claims.iter().map(|(statement, _, _)| *statement).collect(),
+        Carry::Every => BTreeSet::new(),
+    };
+    let mut lost: Vec<Value> = Vec::new();
+    for claim in observed.iter().flat_map(|observed| &observed.claims) {
+        match (claim.statement, &claim.place) {
+            (Some(statement), _) if restated.contains(&statement) => {}
+            (Some(statement), Some(place)) => {
+                claims.insert((statement, place.path.clone(), place.lines));
+            }
+            _ => lost.push(lost_json(claim)),
+        }
+    }
+
+    let mut objects = vec![
+        pending_bytes(ObjectKind::Blob, text.as_bytes().to_vec()),
+        pending_bytes(ObjectKind::Blob, parsed.normalized_body.as_bytes().to_vec()),
+        pending(
+            ObjectKind::Surface,
+            &surface_json(module, kind.as_str(), &[]),
+        ),
+    ];
+    let prompt = objects[0].name.clone();
+    let tree = tree_of(&BTreeMap::new())?;
+    for object in tree.objects.values() {
+        objects.push(pending(
+            ObjectKind::Tree,
+            &serde_json::to_value(object).map_err(|err| {
+                error(
+                    OutcomeCode::StoreIntegrity,
+                    format!("the empty tree does not serialize: {err}"),
+                )
+            })?,
+        ));
+    }
+
+    let mut coverage = Map::new();
+    let nothing = Vec::new();
+    let absent = removed.iter().map(|path| (path, &nothing));
+    for (path, bytes) in current.iter().chain(absent) {
+        let map = LineMap::from_bytes(bytes, Syntax::of_path(path));
+        let line_map = pending_bytes(
+            ObjectKind::LineMap,
+            object::payload(&map, &object::file_hash(bytes)),
+        );
+        let whole = (1, map.len() as u32);
+        let changed = observed.as_ref().filter(|observed| {
+            let arrived = observed.moved.get(path) == Some(&Moved::New);
+            !(arrived && adopted.contains(path))
+        });
+        let lines: Vec<(u32, u32)> = changed
+            .and_then(|observed| observed.unexplained.get(path))
+            .into_iter()
+            .flatten()
+            .map(|lines| lines.unwrap_or(whole))
+            .filter(|(first, last)| first <= last)
+            .collect();
+        let gone = changed
+            .and_then(|observed| observed.deleted.get(path))
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let claimed: Vec<Option<(u32, u32)>> = supplied
+            .iter()
+            .filter(|(claimed, _)| claimed == path)
+            .map(|(_, lines)| *lines)
+            .collect();
+        let mut entry = json!({"fileHash": file_hash_hex(bytes), "lineMap": line_map.name});
+        let marks = Marks {
+            lines: unexplained::without(&lines, &claimed),
+            gone: unexplained::still_gone(gone, &claimed),
+        };
+        if marks.is_empty() && removed.contains(path) {
+            continue;
+        }
+        unexplained::write(&mut entry, &marks);
+        coverage.insert(path.clone(), entry);
+        objects.push(line_map);
+    }
+
+    let record = attribution_record(module, kind, &landed, &claims);
+    let attribution = record.as_ref().map(|record| AttributionState {
+        record: attribution::record_hash(record),
+        prompt_hash: parsed.normalized_source_hash.clone(),
+        stale: false,
+    });
+    if let Some(record) = &record {
+        objects.push(pending_bytes(
+            ObjectKind::Blob,
+            attribution::to_yaml(record),
+        ));
+    }
+
+    let mut body = module_state_json(&ModuleState {
+        module: module.to_string(),
+        target: kind.as_str().to_string(),
+        input_key: None,
+        slice_hash: None,
+        surface_hash: empty_surface_hash(module, kind.as_str()),
+        output_tree: tree.root,
+        attribution,
+        prompt: Some(prompt.clone()),
+        prompt_path: Some(parsed.path.clone()),
+    });
+    if kind == ModuleKind::Anchored {
+        let rows: Vec<Value> = claims
+            .iter()
+            .map(|(statement, path, lines)| {
+                RecordedClaim {
+                    sentence: landed[*statement].reference.clone(),
+                    path: path.clone(),
+                    lines: *lines,
+                }
+                .json()
+            })
+            .collect();
+        body["claims"] = Value::Array(rows);
+        body["coverage"] = Value::Object(coverage);
+    }
+    if !parsed.satisfies.is_empty() {
+        let mut satisfied = Map::new();
+        for reference in &parsed.satisfies {
+            let now = satisfied_section(workspace, sources, reference).map(|(_, hash, _)| hash);
+            satisfied.insert(reference.clone(), json!(now));
+        }
+        body["satisfies"] = Value::Object(satisfied);
+    }
+    let state = pending(ObjectKind::ModuleState, &body);
+    let transition = Transition {
+        module: module.to_string(),
+        target: kind.as_str().to_string(),
+        input_key: String::new(),
+        base_state_key: base
+            .as_ref()
+            .map(|base| base.state_key.clone())
+            .unwrap_or_default(),
+        new_state: state.name.clone(),
+        receipt: String::new(),
+        surface: empty_surface_hash(module, kind.as_str()),
+        footprint: Footprint {
+            read_set: vec![format!("prompt:{prompt}")],
+            write_set: vec![state_write_key(kind.as_str(), module)],
+            derived_projections: Vec::new(),
+            install_paths: Vec::new(),
+        },
+        kind: Some(kind.as_str().to_string()),
+        prompt: Some(prompt.clone()),
+    };
+    let claimed: BTreeSet<usize> = claims.iter().map(|(statement, _, _)| *statement).collect();
+    let orphans: Vec<&str> = landed
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| kind == ModuleKind::Anchored && !claimed.contains(index))
+        .map(|(_, statement)| statement.reference.as_str())
+        .collect();
+    let report = json!({
+        "claims": claims.len() as u64,
+        "coveredFiles": current.len() as u64,
+        "lostClaims": lost,
+        "orphanSentences": orphans,
+    });
+    let state_name = state.name.clone();
+    objects.push(state);
+    objects.push(pending(
+        ObjectKind::Transition,
+        &transition_json(&transition),
+    ));
+    Ok(Prepared {
+        module: module.to_string(),
+        kind,
+        prompt_path: parsed.path.clone(),
+        prompt,
+        base: base.map(|base| base.state_key),
+        state: state_name,
+        transition: transition_hash(&transition),
+        objects,
+        report,
+    })
+}
+
+/// The files a landing takes in only because it widened `covers`: the globs the
+/// module last landed with do not match them, so their code is not a change.
+fn adopted_files(
+    workspace: &Path,
+    store: &Store,
+    base: &Recorded,
+    module: &str,
+    current: &BTreeMap<String, Vec<u8>>,
+) -> Result<BTreeSet<String>> {
+    let arrived: Vec<&String> = current
+        .keys()
+        .filter(|path| !base.coverage.contains_key(*path))
+        .collect();
+    if arrived.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let committed = crate::staging::committed_prompt(store, &base.prompt, module)?;
+    let before = covered_files(workspace, &covers_of(&committed)?)?;
+    Ok(arrived
+        .into_iter()
+        .filter(|path| !before.contains_key(*path))
+        .cloned()
+        .collect())
+}
+
+/// The claims as an attribution record, the shape every reader of references
+/// already reads, or `None` when there are none.
+fn attribution_record(
+    module: &str,
+    kind: ModuleKind,
+    landed: &[Statement],
+    claims: &BTreeSet<ClaimRow>,
+) -> Option<Attribution> {
+    if claims.is_empty() {
+        return None;
+    }
+    let entries: Vec<Entry> = claims
+        .iter()
+        .map(|(statement, path, lines)| {
+            let (prompt_start, prompt_end) = landed[*statement].body_lines;
+            let (line_start, line_end) = lines.unwrap_or((1, 1));
+            Entry {
+                prompt_start,
+                prompt_end,
+                file: Some(path.clone()),
+                line_start,
+                line_end,
+                direction: Direction::PromptToCode,
+                whole_file: lines.is_none(),
+                ..Entry::default()
+            }
+        })
+        .collect();
+    Some(Attribution {
+        module: module.to_string(),
+        target: kind.as_str().to_string(),
+        stale: false,
+        entries,
+    })
+}
+
+/// One anchored or spec module's state where both sides of a merge landed it.
+pub(crate) struct Rejoined {
+    pub body: Value,
+    pub objects: Vec<PendingObject>,
+}
+
+type JoinedClaim = (String, String, Option<(u32, u32)>);
+
+fn joined_claims(body: &Value) -> BTreeSet<JoinedClaim> {
+    body["claims"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|claim| {
+            let lines = match &claim["lines"] {
+                Value::String(whole) if whole == "file" => None,
+                pair => Some(line_pair(pair)?),
+            };
+            Some((
+                claim["sentence"].as_str()?.to_string(),
+                claim["path"].as_str()?.to_string(),
+                lines,
+            ))
+        })
+        .collect()
+}
+
+fn three_way<'a>(
+    base: Option<&'a Value>,
+    ours: Option<&'a Value>,
+    theirs: Option<&'a Value>,
+) -> Option<Option<&'a Value>> {
+    if ours == theirs || theirs == base {
+        Some(ours)
+    } else if ours == base {
+        Some(theirs)
+    } else {
+        None
+    }
+}
+
+fn joined_entries<'a>(
+    sides: [&'a Value; 3],
+    member: &str,
+    keys: impl IntoIterator<Item = &'a String>,
+    settle: impl Fn(&str) -> Option<Option<Value>>,
+) -> std::result::Result<Map<String, Value>, String> {
+    let [base, ours, theirs] = sides;
+    let mut out = Map::new();
+    for key in keys {
+        let entry = three_way(
+            base[member].get(key),
+            ours[member].get(key),
+            theirs[member].get(key),
+        )
+        .map(Option::<&Value>::cloned)
+        .or_else(|| settle(key))
+        .ok_or_else(|| key.clone())?;
+        if let Some(entry) = entry {
+            out.insert(key.clone(), entry);
+        }
+    }
+    Ok(out)
+}
+
+fn members_of<'a>(sides: [&'a Value; 3], member: &str) -> BTreeSet<&'a String> {
+    sides
+        .into_iter()
+        .filter_map(|side| side[member].as_object())
+        .flat_map(|map| map.keys())
+        .collect()
+}
+
+/// The join of the base, ours and theirs states of a module both sides landed,
+/// with `text` the merged prompt. A claim or covered file one side changed is
+/// taken from that side; a claim must be held by a side that saw the file as the
+/// join keeps it, and a claim whose sentence did not survive is dropped. The
+/// reason a join is impossible is returned instead.
+pub(crate) fn rejoin(
+    module: &str,
+    kind: ModuleKind,
+    prompt_path: &str,
+    text: &str,
+    sides: [&Value; 3],
+) -> std::result::Result<Rejoined, String> {
+    let [base, ours, theirs] = sides;
+    let parsed = parse_source(prompt_path, text).map_err(|err| err.detail)?;
+    let satisfies = joined_entries(sides, "satisfies", members_of(sides, "satisfies"), |_| None)
+        .map_err(|reference| format!("both sides landed against a different {reference}"))?;
+    let landed = statements(prompt_path, text).map_err(|err| err.detail)?;
+    let [was, mine, yours] = [
+        joined_claims(base),
+        joined_claims(ours),
+        joined_claims(theirs),
+    ];
+    let mut kept: BTreeSet<JoinedClaim> = mine.intersection(&yours).cloned().collect();
+    kept.extend(mine.difference(&was).cloned());
+    kept.extend(yours.difference(&was).cloned());
+    let surviving: BTreeSet<JoinedClaim> = kept
+        .iter()
+        .filter(|(sentence, _, _)| landed.iter().any(|one| one.reference == *sentence))
+        .cloned()
+        .collect();
+    let settled = |path: &str| match (ours["coverage"].get(path), theirs["coverage"].get(path)) {
+        (Some(left), Some(right)) => {
+            unexplained::joined(path, [left, right], [&mine, &yours], &surviving).map(Some)
+        }
+        (Some(only), None) | (None, Some(only)) => {
+            (only["fileHash"] == file_hash_hex(b"").as_str()).then_some(None)
+        }
+        (None, None) => None,
+    };
+    let coverage = joined_entries(sides, "coverage", members_of(sides, "coverage"), settled)
+        .map_err(|path| format!("both sides changed the covered file {path}"))?;
+    let mut claims: BTreeSet<ClaimRow> = BTreeSet::new();
+    for claim in &kept {
+        let (sentence, path, lines) = claim;
+        let joined = coverage.get(path).map(|entry| &entry["fileHash"]);
+        let seen = |side: &Value, held: &BTreeSet<JoinedClaim>| {
+            let file = side["coverage"].get(path).map(|entry| &entry["fileHash"]);
+            held.contains(claim) && file == joined
+        };
+        if !seen(ours, &mine) && !seen(theirs, &yours) {
+            return Err(format!(
+                "a claim on {path} was made against another version of the file"
+            ));
+        }
+        if let Some(statement) = landed.iter().position(|one| one.reference == *sentence) {
+            claims.insert((statement, path.clone(), *lines));
+        }
+    }
+    let record = attribution_record(module, kind, &landed, &claims);
+    let mut objects = vec![
+        pending_bytes(ObjectKind::Blob, text.as_bytes().to_vec()),
+        pending_bytes(ObjectKind::Blob, parsed.normalized_body.as_bytes().to_vec()),
+    ];
+    if let Some(record) = &record {
+        objects.push(pending_bytes(
+            ObjectKind::Blob,
+            attribution::to_yaml(record),
+        ));
+    }
+    let named = |key: &str| base[key].as_str().unwrap_or_default().to_string();
+    let mut body = module_state_json(&ModuleState {
+        module: module.to_string(),
+        target: kind.as_str().to_string(),
+        input_key: None,
+        slice_hash: None,
+        surface_hash: named("surfaceHash"),
+        output_tree: named("outputTree"),
+        attribution: record.as_ref().map(|record| AttributionState {
+            record: attribution::record_hash(record),
+            prompt_hash: parsed.normalized_source_hash.clone(),
+            stale: false,
+        }),
+        prompt: Some(objects[0].name.clone()),
+        prompt_path: Some(parsed.path.clone()),
+    });
+    if kind == ModuleKind::Anchored {
+        body["claims"] = claims
+            .iter()
+            .map(|(statement, path, lines)| {
+                RecordedClaim {
+                    sentence: landed[*statement].reference.clone(),
+                    path: path.clone(),
+                    lines: *lines,
+                }
+                .json()
+            })
+            .collect::<Vec<Value>>()
+            .into();
+        body["coverage"] = Value::Object(coverage);
+    }
+    if !satisfies.is_empty() {
+        body["satisfies"] = Value::Object(satisfies);
+    }
+    Ok(Rejoined { body, objects })
+}
+
+/// A module with generated output keeps it until its tenancy ends: a state under
+/// another kind beside it would have two owners answering for one module.
+fn refuse_generated_tenancy(states: &States, module: &str, kind: ModuleKind) -> Result<()> {
+    let held = crate::target::builtin_target_names()
+        .into_iter()
+        .find(|target| states.contains_key(&(target.clone(), module.to_string())));
+    match held {
+        None => Ok(()),
+        Some(target) => Err(error_with(
+            OutcomeCode::InvalidCandidate,
+            format!(
+                "module {module:?} holds committed output for target {target:?} and now declares `kind: {}`; end that tenancy with `napl remove {module} --target {target}` first, keeping a copy of the files you mean to go on owning",
+                kind.as_str()
+            ),
+            json!({"module": module, "target": target, "teaches": format!("napl remove {module} --target {target}")}),
+        )),
+    }
+}
+
+/// The spec prompt, the current hash and the file lines of a `module#anchor`, or
+/// `None` when no spec module in the workspace has that section.
+pub fn satisfied_section<'a>(
+    workspace: &Path,
+    sources: &'a [SourceModule],
+    reference: &str,
+) -> Option<(&'a SourceModule, String, (u32, u32))> {
+    let (module, anchor) = reference.split_once('#')?;
+    let spec = sources
+        .iter()
+        .find(|source| source.module == module && source.kind == ModuleKind::Spec)?;
+    let text = std::fs::read_to_string(workspace.join(&spec.path)).ok()?;
+    let (hash, lines) = section_hash(&text, anchor)?;
+    Some((spec, hash, lines))
+}
+
+/// Move the store to a prepared landing in one guarded transaction, writing the
+/// prompt file as its one install step when asked.
+fn install(
+    workspace: &Path,
+    store: &Store,
+    landing: &Prepared,
+    write_prompt: bool,
+) -> Result<Landing> {
+    for object in &landing.objects {
+        disk::publish(store, object.kind, &object.payload, &landing.transition)?;
+    }
+    let steps = if write_prompt {
+        vec![InstallStep::WriteFile {
+            path: landing.prompt_path.clone(),
+            hash: landing.prompt.clone(),
+            mode: napl_store::store_tree::FILE_MODE,
+        }]
+    } else {
+        Vec::new()
+    };
+    let head = under_locks(store, landing.kind.as_str(), &landing.module, || {
+        swap(
+            workspace,
+            store,
+            landing.kind,
+            &landing.module,
+            landing.base.as_deref(),
+            Some(&landing.state),
+            &landing.transition,
+            steps,
+        )
+    })?;
+    Ok(Landing {
+        transition: landing.transition.clone(),
+        head,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn swap(
+    workspace: &Path,
+    store: &Store,
+    kind: ModuleKind,
+    module: &str,
+    base: Option<&str>,
+    next: Option<&str>,
+    transition: &str,
+    steps: Vec<InstallStep>,
+) -> Result<String> {
+    let head = store.head()?;
+    let mut states = head_states(store, head.as_deref())?;
+    let key = (kind.as_str().to_string(), module.to_string());
+    if states.get(&key).map(String::as_str) != base {
+        return Err(error(
+            OutcomeCode::WriteConflict,
+            format!(
+                "module {module:?} moved under this landing; re-run `napl add --module {module}`"
+            ),
+        ));
+    }
+    for other in [ModuleKind::Anchored, ModuleKind::Spec] {
+        states.remove(&(other.as_str().to_string(), module.to_string()));
+    }
+    if let Some(next) = next {
+        states.insert(key, next.to_string());
+    }
+    let parents: Vec<String> = match head.as_deref() {
+        Some(snapshot) => vec![snapshot_event(store, snapshot)?],
+        None => Vec::new(),
+    };
+    let event = event_hash(transition, &parents);
+    let lineage = lineage_over(store, &Vec::from_iter(head.as_deref()))?;
+    let snapshot = snapshot_hash(&event, &states, &lineage);
+    for object in [
+        pending(ObjectKind::Event, &event_json(transition, &parents)),
+        pending(
+            ObjectKind::Snapshot,
+            &snapshot_json(&event, &states, &lineage),
+        ),
+    ] {
+        disk::publish(store, object.kind, &object.payload, transition)?;
+    }
+    let marker = CommitMarker {
+        domain: module.to_string(),
+        owner: transition.to_string(),
+        snapshot: snapshot.clone(),
+        steps,
+    };
+    disk::write_marker(store, &marker)?;
+    disk::compare_and_set_head(store, head.as_deref(), &snapshot)?;
+    for step in &marker.steps {
+        apply_step(workspace, step, &|hash| get_blob(store, hash))?;
+    }
+    disk::delete_marker(store, &snapshot)?;
+    Ok(snapshot)
+}
+
+/// Land an anchored or spec module: write its prompt file and move the store to
+/// it, claims and line maps included, in one guarded transaction.
+///
+/// `claims` are I-06 claims. A sentence they name takes exactly the claims given
+/// here; every other sentence keeps the claims its lines still carry.
+pub fn land(
+    workspace: &Path,
+    module: &str,
+    prompt_text: &str,
+    claims: &[Value],
+) -> Result<Landing> {
+    land_carrying(workspace, module, prompt_text, claims, Carry::Unnamed)
+}
+
+/// Land as `land` does and keep every claim that still stands, those of the
+/// sentences `claims` name included.
+///
+/// Only `claims` explain a changed line: one that an older claim holds stays
+/// unexplained while that claim stays whole.
+pub fn land_adding(
+    workspace: &Path,
+    module: &str,
+    prompt_text: &str,
+    claims: &[Value],
+) -> Result<Landing> {
+    land_carrying(workspace, module, prompt_text, claims, Carry::Every)
+}
+
+fn land_carrying(
+    workspace: &Path,
+    module: &str,
+    prompt_text: &str,
+    claims: &[Value],
+    carry: Carry,
+) -> Result<Landing> {
+    let sources = discover_sources(workspace)?;
+    let known = sources
+        .iter()
+        .find(|source| source.module == module)
+        .ok_or_else(|| {
+            error(
+                OutcomeCode::MappingIntegrity,
+                format!("module {module:?} has no prompt file in the workspace"),
+            )
+        })?;
+    let parsed = parse_source(&known.path, prompt_text)?;
+    if parsed.module != module {
+        return Err(error(
+            OutcomeCode::InvalidCandidate,
+            format!(
+                "the prompt declares module {:?} but the landing names {module:?}",
+                parsed.module
+            ),
+        ));
+    }
+    if parsed.kind == ModuleKind::Generated {
+        return Err(error(
+            OutcomeCode::InvalidCandidate,
+            format!("module {module:?} is generated, and a generated module lands with its code through `napl add` and `napl commit`"),
+        ));
+    }
+    let store = disk::init(workspace)?;
+    recover(&store)?;
+    let publication = disk::hold_publication(&store)?;
+    let landing = prepare(
+        workspace,
+        &store,
+        &sources,
+        &parsed,
+        prompt_text,
+        claims,
+        carry,
+    )?;
+    let landed = install(workspace, &store, &landing, true)?;
+    drop(publication);
+    crate::porcelain::repack_if_loose(&store)?;
+    Ok(landed)
+}
+
+/// The name a committed state has when only the contract it was written under is
+/// brought up to this one, and the prompt path it lacks is filled in, so a
+/// landing that changes nothing else reads as none.
+fn restamped(store: &Store, state: &str, prompt_path: &str) -> Result<String> {
+    let mut body = get_json(store, state, ObjectKind::ModuleState)?;
+    body["contractVersion"] = json!(crate::version::CONTRACT_VERSION);
+    if body.get("promptPath").is_none() {
+        body["promptPath"] = json!(prompt_path);
+    }
+    Ok(pending(ObjectKind::ModuleState, &body).name)
+}
+
+/// `napl add` for an anchored or spec module: work the landing out against the
+/// working tree as it stands and stage it whole.
+///
+/// The record holds every object the landing publishes, the line maps included,
+/// so an edit made between add and commit changes nothing commit installs.
+pub fn stage(
+    workspace: &Path,
+    prompt: &SourceModule,
+    claims_path: Option<&Path>,
+    check: bool,
+) -> Result<Value> {
+    let store = disk::open(workspace);
+    let sources = discover_sources(workspace)?;
+    let full = workspace.join(&prompt.path);
+    let text = std::fs::read_to_string(&full).map_err(|e| disk::io(&full, &e))?;
+    let claims = match claims_path {
+        Some(path) => read_claims(path)?,
+        None => Vec::new(),
+    };
+    let landing = prepare(
+        workspace,
+        &store,
+        &sources,
+        prompt,
+        &text,
+        &claims,
+        Carry::Unnamed,
+    )?;
+    let unchanged = match &landing.base {
+        Some(base) => restamped(&store, base, &landing.prompt_path)? == landing.state,
+        None => false,
+    };
+    if unchanged {
+        return Err(error(
+            OutcomeCode::InvalidCandidate,
+            format!(
+                "module {:?} matches its committed state: the prompt, its claims and every covered file are as the last landing recorded them, so there is nothing to record",
+                landing.module
+            ),
+        ));
+    }
+    let mut payload = json!({
+        "contractVersion": crate::version::CONTRACT_VERSION,
+        "kind": landing.kind.as_str(),
+        "module": landing.module,
+        "outcome": if check { "would-stage" } else { "staged" },
+        "promptPath": landing.prompt_path,
+        "target": landing.kind.as_str(),
+    });
+    merge(&mut payload, &landing.report);
+    if check {
+        payload["checked"] = json!(true);
+        payload["staged"] = json!(false);
+        return Ok(payload);
+    }
+    for record in staged_records(workspace)? {
+        if record.module == landing.module {
+            sweep_record(workspace, &record.path)?;
+        }
+    }
+    let dir = record_dir(workspace, &landing.module, &landing.state);
+    write_file(&dir.join(crate::staging::DOCS_PROMPT_FILE), text.as_bytes())?;
+    let mut listed: Vec<Value> = Vec::new();
+    for object in &landing.objects {
+        write_file(&dir.join("objects").join(&object.name), &object.payload)?;
+        listed.push(json!({"kind": object.kind.as_wire(), "name": object.name}));
+    }
+    let record = json!({
+        "baseStateKey": landing.base,
+        "kind": LANDING_RECORD,
+        "module": landing.module,
+        "newState": landing.state,
+        "objects": listed,
+        "prompt": landing.prompt,
+        "promptPath": landing.prompt_path,
+        "receiptVersion": crate::receipt::RECEIPT_VERSION,
+        "report": landing.report,
+        "target": landing.kind.as_str(),
+        "transition": landing.transition,
+    });
+    write_file(&dir.join("record.json"), &canonical_bytes(&record))?;
+    payload["record"] = json!(display_path(workspace, &dir));
+    Ok(payload)
+}
+
+fn merge(payload: &mut Value, extra: &Value) {
+    for (key, value) in extra.as_object().into_iter().flatten() {
+        payload[key.as_str()] = value.clone();
+    }
+}
+
+fn read_claims(path: &Path) -> Result<Vec<Value>> {
+    let bytes = std::fs::read(path).map_err(|e| disk::io(path, &e))?;
+    let refuse = |why: String| {
+        error_with(
+            OutcomeCode::InvalidCandidate,
+            format!(
+                "the --attribution file of an anchored module is a JSON array of claims: {why}"
+            ),
+            json!({"claimContract": claim_contract()}),
+        )
+    };
+    let value: Value = serde_json::from_slice(&bytes).map_err(|err| refuse(err.to_string()))?;
+    let listed = value.get("claims").unwrap_or(&value);
+    listed
+        .as_array()
+        .cloned()
+        .ok_or_else(|| refuse("it holds no array".into()))
+}
+
+/// `napl commit` for one staged anchored or spec record.
+pub fn commit_record(workspace: &Path, record: &Path) -> CommitReport {
+    match run_commit_record(workspace, record) {
+        Ok(payload) => CommitReport {
+            outcome: OutcomeCode::Success,
+            payload,
+        },
+        Err(err) => CommitReport {
+            outcome: err.code,
+            payload: error_payload(&err, false, false),
+        },
+    }
+}
+
+fn run_commit_record(workspace: &Path, record: &Path) -> Result<Value> {
+    let store = disk::init(workspace)?;
+    recover(&store)?;
+    let landing = read_record(&record_directory(record)?)?;
+    let publication = disk::hold_publication(&store)?;
+    let landed = install(workspace, &store, &landing, false)?;
+    drop(publication);
+    let mut payload = json!({
+        "attribution": "fresh",
+        "blobsPublished": true,
+        "contractVersion": crate::version::CONTRACT_VERSION,
+        "head": landed.head,
+        "installed": [],
+        "kind": landing.kind.as_str(),
+        "module": landing.module,
+        "outcome": "success",
+        "prompt": landing.prompt,
+        "promptPath": landing.prompt_path,
+        "provenancePublished": true,
+        "semanticStatePublished": true,
+        "target": landing.kind.as_str(),
+        "transition": landed.transition,
+    });
+    merge(&mut payload, &landing.report);
+    crate::porcelain::repack_if_loose(&store)?.record(&mut payload);
+    crate::interop::agents_block::refresh_after_landing(workspace, &mut payload);
+    Ok(payload)
+}
+
+fn read_record(dir: &Path) -> Result<Prepared> {
+    let meta = record_meta(dir)?;
+    let module = meta["module"].as_str().unwrap_or_default().to_string();
+    let damaged = |what: &str| {
+        error(
+            OutcomeCode::InvalidReceipt,
+            format!("the staged record of module {module:?} has no readable {what}; re-run `napl add --module {module}`"),
+        )
+    };
+    let field = |name: &str| {
+        meta[name]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| damaged(name))
+    };
+    let kind = meta["target"]
+        .as_str()
+        .and_then(ModuleKind::from_name)
+        .filter(|kind| *kind != ModuleKind::Generated)
+        .ok_or_else(|| damaged("kind"))?;
+    let mut objects: Vec<PendingObject> = Vec::new();
+    for listed in meta["objects"]
+        .as_array()
+        .ok_or_else(|| damaged("objects"))?
+    {
+        let name = listed["name"].as_str().ok_or_else(|| damaged("objects"))?;
+        let object_kind = listed["kind"]
+            .as_str()
+            .and_then(ObjectKind::from_wire)
+            .ok_or_else(|| damaged("objects"))?;
+        if !crate::canon::is_object_name(name) {
+            return Err(damaged("objects"));
+        }
+        let path = dir.join("objects").join(name);
+        let object = pending_bytes(
+            object_kind,
+            std::fs::read(&path).map_err(|e| disk::io(&path, &e))?,
+        );
+        if object.name != name {
+            return Err(damaged("objects"));
+        }
+        if object_kind == ObjectKind::Transition {
+            let body: Value = serde_json::from_slice(&object.payload).unwrap_or_default();
+            if body["contractVersion"] != json!(crate::version::CONTRACT_VERSION) {
+                return Err(damaged("transition of this store contract"));
+            }
+        }
+        objects.push(object);
+    }
+    Ok(Prepared {
+        kind,
+        prompt_path: field("promptPath")?,
+        prompt: field("prompt")?,
+        base: meta["baseStateKey"].as_str().map(str::to_string),
+        state: field("newState")?,
+        transition: field("transition")?,
+        objects,
+        report: meta["report"].clone(),
+        module,
+    })
+}
+
+/// End an anchored or spec module's tenancy, or answer `None` when it holds
+/// none. Its code and its prompt are the user's, so no file is touched.
+pub fn end_tenancy(workspace: &Path, store: &Store, module: &str) -> Result<Option<Value>> {
+    let states = head_states(store, store.head()?.as_deref())?;
+    let held = [ModuleKind::Anchored, ModuleKind::Spec]
+        .into_iter()
+        .find_map(|kind| {
+            Some((
+                kind,
+                states
+                    .get(&(kind.as_str().to_string(), module.to_string()))?
+                    .clone(),
+            ))
+        });
+    let Some((kind, state_key)) = held else {
+        return Ok(None);
+    };
+    let transition = Transition {
+        module: module.to_string(),
+        target: kind.as_str().to_string(),
+        input_key: String::new(),
+        base_state_key: state_key.clone(),
+        new_state: String::new(),
+        receipt: String::new(),
+        surface: String::new(),
+        footprint: Footprint {
+            read_set: vec![format!("base-state:{state_key}")],
+            write_set: vec![state_write_key(kind.as_str(), module)],
+            derived_projections: Vec::new(),
+            install_paths: Vec::new(),
+        },
+        kind: Some(crate::remove::MODULE_REMOVED.to_string()),
+        prompt: None,
+    };
+    let object = pending(ObjectKind::Transition, &transition_json(&transition));
+    let publication = disk::hold_publication(store)?;
+    disk::publish(store, object.kind, &object.payload, &object.name)?;
+    let head = under_locks(store, kind.as_str(), module, || {
+        swap(
+            workspace,
+            store,
+            kind,
+            module,
+            Some(&state_key),
+            None,
+            &object.name,
+            Vec::new(),
+        )
+    })?;
+    drop(publication);
+    let mut payload = json!({
+        "blobsPublished": true,
+        "contractVersion": crate::version::CONTRACT_VERSION,
+        "head": head,
+        "installed": [],
+        "kind": crate::remove::MODULE_REMOVED,
+        "module": module,
+        "outcome": "success",
+        "provenancePublished": true,
+        "semanticStatePublished": true,
+        "target": kind.as_str(),
+        "transition": object.name,
+    });
+    crate::porcelain::repack_if_loose(store)?.record(&mut payload);
+    Ok(Some(payload))
+}
+
+/// Why an anchored or spec module needs a landing, in the pending vocabulary.
+fn pending_reason(
+    workspace: &Path,
+    source: &SourceModule,
+    recorded: Option<&Recorded>,
+) -> Option<&'static str> {
+    let Some(recorded) = recorded else {
+        return Some(NEVER_COMMITTED);
+    };
+    let written = std::fs::read(workspace.join(&source.path)).unwrap_or_default();
+    (object_name(ObjectKind::Blob, &written) != recorded.prompt).then_some(SOURCE_CHANGED)
+}
+
+/// The anchored and spec modules as `napl status` lists them: one row per
+/// committed module, and the names that need a landing.
+pub fn status_rows(
+    workspace: &Path,
+    store: &Store,
+    sources: &[SourceModule],
+    states: &States,
+) -> Result<(Vec<Value>, Vec<String>)> {
+    let mut rows: Vec<Value> = Vec::new();
+    let mut waiting: Vec<String> = Vec::new();
+    for source in sources
+        .iter()
+        .filter(|source| source.kind != ModuleKind::Generated)
+    {
+        if !workspace.join(&source.path).is_file() {
+            continue;
+        }
+        let recorded = recorded(store, states, source.kind, &source.module)?;
+        let reason = pending_reason(workspace, source, recorded.as_ref());
+        if reason.is_some() {
+            waiting.push(source.module.clone());
+        }
+        if let Some(recorded) = recorded {
+            let mut row = json!({"baseStateKey": recorded.state_key, "module": source.module});
+            merge(&mut row, &state_facts(source, Some(&recorded), reason));
+            rows.push(row);
+        }
+    }
+    Ok((rows, waiting))
+}
+
+/// The anchored and spec modules waiting for a landing, as the empty-commit
+/// teacher names them: each beside the `napl add` that stages it.
+pub fn awaiting_landing(workspace: &Path, store: &Store, states: &States) -> Result<Vec<Value>> {
+    let mut out: Vec<Value> = Vec::new();
+    for source in discover_sources(workspace)? {
+        if source.kind == ModuleKind::Generated {
+            continue;
+        }
+        let recorded = recorded(store, states, source.kind, &source.module)?;
+        if recorded.is_some() && pending_reason(workspace, &source, recorded.as_ref()).is_some() {
+            out.push(json!({
+                "addCommand": format!("napl add --module {}", source.module),
+                "driftedPaths": [source.path],
+                "module": source.module,
+                "target": source.kind.as_str(),
+            }));
+        }
+    }
+    Ok(out)
+}
+
+fn state_facts(
+    source: &SourceModule,
+    recorded: Option<&Recorded>,
+    reason: Option<&'static str>,
+) -> Value {
+    let mut facts = json!({
+        "kind": source.kind.as_str(),
+        "pending": reason.is_some(),
+        "pendingReason": reason,
+        "pendingReasons": reason.into_iter().collect::<Vec<&str>>(),
+    });
+    if source.kind == ModuleKind::Anchored {
+        facts["claims"] = json!(recorded.map_or(0, |recorded| recorded.claims.len()) as u64);
+        facts["coveredFiles"] =
+            json!(recorded.map_or(0, |recorded| recorded.coverage.len()) as u64);
+        facts["covers"] = json!(source.covers);
+    }
+    if !source.satisfies.is_empty() {
+        facts["satisfies"] = json!(source.satisfies);
+    }
+    facts
+}
+
+/// `napl status --module <m>` for an anchored or spec module: what it covers,
+/// each sentence with the code that answers to it now, and what drifted.
+pub fn plan(workspace: &Path, source: &SourceModule) -> Result<Value> {
+    let store = disk::open(workspace);
+    let states = head_states(&store, store.head()?.as_deref())?;
+    let recorded = recorded(&store, &states, source.kind, &source.module)?;
+    let full = workspace.join(&source.path);
+    let text = std::fs::read_to_string(&full).map_err(|e| disk::io(&full, &e))?;
+    let current = covered_files(workspace, &source.covers)?;
+    let observed = match &recorded {
+        Some(recorded) => Some(observe(&store, &source.path, &text, &current, recorded)?),
+        None => None,
+    };
+    let sentences: Vec<Value> = statements(&source.path, &text)?
+        .iter()
+        .map(|statement| {
+            let claims: Vec<Value> = observed
+                .iter()
+                .flat_map(Observed::live)
+                .filter(|(claimed, _)| claimed.reference == statement.reference)
+                .map(|(_, place)| json!({"lines": lines_json(place.lines), "path": place.path}))
+                .collect();
+            let mut row = json!({
+                "id": statement.id,
+                "lines": statement.lines,
+                "sentence": format!("{}#{}", source.module, statement.reference),
+                "text": statement.text,
+            });
+            if source.kind == ModuleKind::Anchored {
+                row["claims"] = Value::Array(claims);
+            }
+            row
+        })
+        .collect();
+    let mut plan = json!({"promptPath": source.path, "sentences": sentences});
+    if source.kind == ModuleKind::Anchored {
+        plan["claimContract"] = claim_contract();
+        plan["coveredFiles"] = json!(current.keys().collect::<Vec<&String>>());
+        plan["covers"] = json!(source.covers);
+    }
+    let reason = pending_reason(workspace, source, recorded.as_ref());
+    let mut state = json!({"tracked": recorded.is_some()});
+    merge(&mut state, &state_facts(source, recorded.as_ref(), reason));
+    let findings: Vec<Value> = crate::drift::report(workspace)?["findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|finding| finding["module"].as_str() == Some(&source.module))
+        .cloned()
+        .collect();
+    if !findings.is_empty() {
+        state["driftFindings"] = Value::Array(findings);
+    }
+    Ok(json!({
+        "contractVersion": crate::version::CONTRACT_VERSION,
+        "kind": source.kind.as_str(),
+        "module": source.module,
+        "plan": plan,
+        "state": state,
+    }))
+}
+
+/// The bytes of a covered file as a snapshot's landing saw them, or `None` when no
+/// anchored module covered it then or the file has moved on.
+///
+/// The store holds no covered bytes, so the working tree serves them exactly while
+/// its content hash is still the recorded one.
+pub fn covered_bytes(workspace: &Path, store: &Store, head: &str, path: &str) -> Option<Vec<u8>> {
+    let states = head_states(store, Some(head)).ok()?;
+    let bytes = std::fs::read(workspace.join(path)).ok()?;
+    let hash = file_hash_hex(&bytes);
+    states
+        .keys()
+        .filter(|(under, _)| under == ModuleKind::Anchored.as_str())
+        .filter_map(|(_, module)| {
+            recorded(store, &states, ModuleKind::Anchored, module)
+                .ok()
+                .flatten()
+        })
+        .any(|recorded| {
+            recorded
+                .coverage
+                .get(path)
+                .is_some_and(|(seen, _)| *seen == hash)
+        })
+        .then_some(bytes)
+}
+
+/// Which sentences answer for a covered file's lines as they stand now, or `None`
+/// when no committed anchored module covers the path.
+pub fn blame(workspace: &Path, store: &Store, path: &str) -> Result<Option<Value>> {
+    let states = head_states(store, store.head()?.as_deref())?;
+    let mut claims: Vec<(Tracked, Value)> = Vec::new();
+    let mut modules: Vec<String> = Vec::new();
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut unexplained: BTreeSet<Option<(u32, u32)>> = BTreeSet::new();
+    let mut deleted: BTreeSet<Gap> = BTreeSet::new();
+    for source in discover_sources(workspace)? {
+        if source.kind != ModuleKind::Anchored {
+            continue;
+        }
+        let Some(recorded) = recorded(store, &states, source.kind, &source.module)? else {
+            continue;
+        };
+        let current = covered_files(workspace, &source.covers)?;
+        let Some(covered) = current.get(path) else {
+            continue;
+        };
+        let Some(text) = read_listed(&workspace.join(&source.path))? else {
+            continue;
+        };
+        bytes.clone_from(covered);
+        modules.push(source.module.clone());
+        let observed = observe(store, &source.path, &text, &current, &recorded)?;
+        unexplained.extend(observed.unexplained.get(path).into_iter().flatten());
+        deleted.extend(observed.deleted.get(path).into_iter().flatten());
+        for (statement, place) in observed.live().filter(|(_, place)| place.path == path) {
+            claims.push((
+                place.clone(),
+                json!({
+                    "lines": lines_json(place.lines),
+                    "module": source.module,
+                    "promptLines": statement.lines,
+                    "promptPath": source.path,
+                    "sentence": format!("{}#{}", source.module, statement.reference),
+                    "text": statement.text,
+                }),
+            ));
+        }
+    }
+    if modules.is_empty() {
+        return Ok(None);
+    }
+    claims.sort_by_key(|(place, _)| place.lines);
+    let mut blamed =
+        crate::blame::covered_json(path, &modules, &String::from_utf8_lossy(&bytes), &claims);
+    if !unexplained.is_empty() || !deleted.is_empty() {
+        blamed["unexplained"] =
+            unexplained::rows(&Vec::from_iter(unexplained), &Vec::from_iter(deleted)).into();
+    }
+    Ok(Some(blamed))
+}
+
+/// The covers warnings `napl lint` reports: a glob that matches nothing, and two
+/// modules covering the same file.
+pub fn covers_findings(
+    workspace: &Path,
+    sources: &[SourceModule],
+) -> Result<Vec<crate::lint::Finding>> {
+    let mut out: Vec<crate::lint::Finding> = Vec::new();
+    let mut covering: Vec<(&str, BTreeSet<String>)> = Vec::new();
+    for source in sources
+        .iter()
+        .filter(|source| source.kind == ModuleKind::Anchored)
+    {
+        let mut files: BTreeSet<String> = BTreeSet::new();
+        for glob in &source.covers {
+            let matched = covered_files(workspace, std::slice::from_ref(glob))?;
+            if matched.is_empty() {
+                out.push(crate::lint::Finding::CoversNothing {
+                    module: source.module.clone(),
+                    glob: glob.clone(),
+                });
+            }
+            files.extend(matched.into_keys());
+        }
+        for (other, theirs) in &covering {
+            let shared: Vec<String> = files.intersection(theirs).cloned().collect();
+            if !shared.is_empty() {
+                out.push(crate::lint::Finding::OverlappingCovers {
+                    module: (*other).to_string(),
+                    with: source.module.clone(),
+                    paths: shared,
+                });
+            }
+        }
+        covering.push((&source.module, files));
+    }
+    Ok(out)
+}
+
+/// `napl init --seed <dir>`: initialize the workspace when there is none, then
+/// write a starter anchored prompt covering the directory.
+///
+/// `rest` is the invocation without the seed flag, so whatever else init learns
+/// to do still happens. The prompt claims nothing and never replaces a file.
+pub fn run_seed(cwd: &Path, seed: &str, args: &[String]) -> Result<CliResult> {
+    let mut rest: Vec<String> = Vec::new();
+    let mut given = args.iter();
+    while let Some(arg) = given.next() {
+        if arg == "--seed" {
+            given.next();
+        } else if !arg.starts_with("--seed=") {
+            rest.push(arg.clone());
+        }
+    }
+    let workspace = find_workspace_root(cwd).unwrap_or_else(|| cwd.to_path_buf());
+    let planned = plan_seed(&workspace, cwd, seed)?;
+    let initialized = crate::init::run_init(cwd, &rest)?;
+    if initialized.exit_code != 0 {
+        return Ok(initialized);
+    }
+    let mut payload: Value =
+        crate::canon::parse_json(&initialized.stdout, "napl init", OutcomeCode::IoError)?;
+    write_file(&workspace.join(&planned.path), planned.text.as_bytes())?;
+    payload["seed"] = json!({
+        "coveredFiles": covered_files(&workspace, std::slice::from_ref(&planned.glob))?.len() as u64,
+        "covers": [planned.glob],
+        "module": planned.module,
+        "nextSteps": [
+            format!("write one sentence per behaviour in {}", planned.path),
+            format!("napl status --module {} lists each sentence with the id a claim names", planned.module),
+            format!("napl add --module {} --attribution <claims.json> stages the claims, and napl commit records them", planned.module),
+        ],
+        "path": planned.path,
+    });
+    Ok(CliResult {
+        stdout: canonical_bytes(&payload),
+        exit_code: 0,
+    })
+}
+
+struct Seed {
+    module: String,
+    path: String,
+    glob: String,
+    text: String,
+}
+
+fn plan_seed(workspace: &Path, cwd: &Path, seed: &str) -> Result<Seed> {
+    let refuse = |why: String| Err(crate::cli::usage(&why));
+    let full = cwd.join(seed);
+    let (Ok(full), Ok(root)) = (full.canonicalize(), workspace.canonicalize()) else {
+        return refuse(format!(
+            "--seed names a directory to cover, and {seed:?} is not one"
+        ));
+    };
+    let Ok(relative) = full.strip_prefix(&root) else {
+        return refuse(format!(
+            "--seed names a directory inside the workspace, and {seed:?} is outside it"
+        ));
+    };
+    if !full.is_dir() {
+        return refuse(format!(
+            "--seed names a directory to cover, and {seed:?} is a file"
+        ));
+    }
+    let dir = relative.to_string_lossy().replace('\\', "/");
+    if !dir.is_empty() {
+        crate::paths::check_canonical_path(&dir, OutcomeCode::Usage)?;
+    }
+    let named = if dir.is_empty() { &full } else { relative };
+    let base = named
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "workspace".to_string());
+    let taken: BTreeSet<String> = discover_sources(workspace)?
+        .into_iter()
+        .map(|source| source.module)
+        .collect();
+    let module = if taken.contains(&base) {
+        dir.replace('/', "-")
+    } else {
+        base.clone()
+    };
+    let path = crate::paths::join_root(
+        &dir,
+        &format!("{}.{SOURCE_EXTENSION}", crate::paths::encode_name(&base)),
+    );
+    if module.is_empty() || taken.contains(&module) {
+        return refuse(format!(
+            "a module named {base:?} already exists, so --seed {seed} has no name to give"
+        ));
+    }
+    if workspace.join(&path).exists() {
+        return refuse(format!(
+            "{path} already exists, and --seed never writes over a prompt"
+        ));
+    }
+    let glob = crate::paths::join_root(&dir, "**");
+    let text = format!(
+        "---\nmodule: \"{module}\"\nkind: anchored\ncovers: [\"{glob}\"]\n---\n# {module}\n\n:::docs\nThis prompt describes the code under `{}`. Write one sentence per behaviour below, in plain English, then claim the\nlines that implement each one.\n:::\n",
+        if dir.is_empty() { "." } else { &dir }
+    );
+    parse_source(&path, &text)?;
+    Ok(Seed {
+        module,
+        path,
+        glob,
+        text,
+    })
+}
+napl-store event v1 158
+{"content":"395dc548475941c9ad0a26737fbe4c14dc4a67cb74094d1af61e84fccbcb09ac","parents":["e744fc671f037bc8bf5494b3cd59a085dae63e438905d1dbb8047c66e8913a0a"]}
+napl-store transition v1 916
+{"baseStateKey":"adafc582bb1e4ed923e09db308bdad7a212bd0e237abed943c7720e75f83b678","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"11dacd2d0052c5f8f83a84c2bf6bdf91f4fa92905971a09a56a917d3f0d76481","installPaths":["crates/napl/src/ignore_rules.rs","crates/napl/src/kinds.rs","crates/napl/src/kinds/unexplained.rs"],"module":"kinds","newState":"a2385a2972e7a61fad2f39980ff9047a2669b471c511e239821e71e98b40bd9b","readSet":["base-state:adafc582bb1e4ed923e09db308bdad7a212bd0e237abed943c7720e75f83b678","input-key:11dacd2d0052c5f8f83a84c2bf6bdf91f4fa92905971a09a56a917d3f0d76481","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"07f52705c735d720f9c1a6d127b6c938f70318b55830bb26d858147fb1a43072","surface":"3300a8e1e8321932110e27afe9cef3e078f80a99e491bd56d328abbc0d068788","target":"rust","writeSet":["owned:crates/napl","module-state:rust/kinds"]}
+napl-store blob v1 20604
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use napl_store::store_hash::{verify_object, ObjectKind};
+use napl_store::store_linemap::align::{Alignment, Change};
+use napl_store::store_linemap::fingerprint::{LineMap, Syntax};
+use napl_store::store_linemap::object;
+use serde_json::{json, Map, Value};
+
+use super::{line_map_of, line_pair, lines_json, JoinedClaim, LiveClaim, ModuleKind, Recorded};
+use crate::disk::Store;
+use crate::error::Result;
+use crate::reanchor::{file_hash_hex, Moved};
+use crate::store_view::{get_json, ObjectSource as _};
+use crate::workspace::glob_matches;
+
+pub type Lines = (u32, u32);
+
+pub type Gap = (u32, u32);
+
+pub(super) const MEMBER: &str = "unexplained";
+
+const DELETED: &str = "deleted";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Marks {
+    pub lines: Vec<Lines>,
+    pub gone: Vec<Gap>,
+}
+
+impl Marks {
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty() && self.gone.is_empty()
+    }
+}
+
+pub(super) fn read(entry: &Value) -> Option<Marks> {
+    let mut marks = Marks::default();
+    let Some(rows) = entry.get(MEMBER) else {
+        return Some(marks);
+    };
+    for row in rows.as_array()? {
+        let (first, last) = line_pair(&row["lines"])?;
+        match row.get(DELETED) {
+            None => marks.lines.push((first, last)),
+            Some(count) => {
+                let count = u32::try_from(count.as_u64()?).ok()?;
+                if first != last || count == 0 {
+                    return None;
+                }
+                marks.gone.push((first, count));
+            }
+        }
+    }
+    Some(marks)
+}
+
+pub(super) fn rows(lines: &[Option<Lines>], gone: &[Gap]) -> Vec<Value> {
+    let mut listed: Vec<(Option<Lines>, u32)> = lines.iter().map(|run| (*run, 0)).collect();
+    listed.extend(
+        gone.iter()
+            .map(|(line, count)| (Some((*line, *line)), *count)),
+    );
+    listed.sort_unstable();
+    listed
+        .into_iter()
+        .map(|(run, count)| {
+            let mut row = json!({"lines": lines_json(run)});
+            if count > 0 {
+                row[DELETED] = json!(count);
+            }
+            row
+        })
+        .collect()
+}
+
+pub(super) fn write(entry: &mut Value, marks: &Marks) {
+    let Some(members) = entry.as_object_mut() else {
+        return;
+    };
+    members.remove(MEMBER);
+    if !marks.is_empty() {
+        let lines: Vec<Option<Lines>> = marks.lines.iter().copied().map(Some).collect();
+        members.insert(MEMBER.to_string(), Value::Array(rows(&lines, &marks.gone)));
+    }
+}
+
+fn holds(marks: &[Lines], line: u32) -> bool {
+    marks
+        .iter()
+        .any(|(first, last)| *first <= line && line <= *last)
+}
+
+fn runs(lines: impl Iterator<Item = u32>) -> Vec<Lines> {
+    let mut out: Vec<Lines> = Vec::new();
+    for line in lines {
+        match out.last_mut() {
+            Some(run) if run.1 + 1 == line => run.1 = line,
+            _ => out.push((line, line)),
+        }
+    }
+    out
+}
+
+pub fn reaches(claimed: Option<Lines>, line: u32) -> bool {
+    claimed.is_none_or(|(first, last)| first <= line.saturating_add(1) && line <= last)
+}
+
+pub(super) fn still_gone(gone: &[Gap], claimed: &[Option<Lines>]) -> Vec<Gap> {
+    gone.iter()
+        .filter(|(line, _)| !claimed.iter().any(|lines| reaches(*lines, *line)))
+        .copied()
+        .collect()
+}
+
+fn gathered(gaps: impl IntoIterator<Item = Gap>) -> Vec<Gap> {
+    let mut out: BTreeMap<u32, u32> = BTreeMap::new();
+    for (line, count) in gaps {
+        *out.entry(line).or_default() += count;
+    }
+    out.into_iter().collect()
+}
+
+fn gap_line(change: &Change) -> u32 {
+    (change.new as u32).max(1)
+}
+
+pub(super) fn without(marks: &[Lines], claimed: &[Option<Lines>]) -> Vec<Lines> {
+    claimed.iter().fold(marks.to_vec(), |left, claim| {
+        let Some((first, last)) = *claim else {
+            return Vec::new();
+        };
+        left.into_iter()
+            .flat_map(|(start, end)| {
+                [
+                    (start, end.min(first.saturating_sub(1))),
+                    (start.max(last.saturating_add(1)), end),
+                ]
+            })
+            .filter(|(start, end)| start <= end)
+            .collect()
+    })
+}
+
+fn beside(marks: &[Lines], others: &[Lines]) -> Vec<Lines> {
+    without(marks, &others.iter().copied().map(Some).collect::<Vec<_>>())
+}
+
+fn union(mut marks: Vec<Lines>) -> Vec<Lines> {
+    marks.sort_unstable();
+    let mut out: Vec<Lines> = Vec::new();
+    for (first, last) in marks {
+        match out.last_mut() {
+            Some(run) if first <= run.1.saturating_add(1) => run.1 = run.1.max(last),
+            _ => out.push((first, last)),
+        }
+    }
+    out
+}
+
+fn explained(before: &LineMap, landed: &LineMap, marks: &Marks) -> LineMap {
+    let marked = |index: usize| holds(&marks.lines, index as u32 + 1);
+    let alignment = Alignment::between(before, landed);
+    let end = Change {
+        old: before.len(),
+        old_len: 0,
+        new: landed.len(),
+        new_len: 0,
+    };
+    let mut prints: Vec<u32> = Vec::new();
+    let mut at = 0;
+    for change in alignment.changes.iter().chain([&end]) {
+        prints.extend(
+            (at..change.new)
+                .filter(|index| !marked(*index))
+                .map(|index| landed.prints[index]),
+        );
+        let gone = &before.prints[change.old..change.old + change.old_len];
+        let arrived = change.new..change.new + change.new_len;
+        at = arrived.end;
+        let kept = if change.new_len == 0 {
+            let line = gap_line(change);
+            marks.gone.iter().any(|(marked, _)| *marked == line)
+        } else {
+            arrived.clone().all(marked)
+        };
+        if kept {
+            prints.extend(gone);
+        } else if change.old_len == change.new_len {
+            prints.extend(arrived.zip(gone).map(|(index, was)| {
+                if marked(index) {
+                    *was
+                } else {
+                    landed.prints[index]
+                }
+            }));
+        } else {
+            prints.extend(
+                arrived
+                    .filter(|index| !marked(*index))
+                    .map(|index| landed.prints[index]),
+            );
+        }
+    }
+    LineMap::from_prints(landed.syntax, prints)
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Entry {
+    line_map: String,
+    marks: Marks,
+}
+
+fn entry_of(store: &Store, state: &str, path: &str) -> Option<Option<Entry>> {
+    let body = get_json(store, state, ObjectKind::ModuleState).ok()?;
+    let Some(entry) = body["coverage"].get(path) else {
+        return Some(None);
+    };
+    Some(Some(Entry {
+        line_map: entry["lineMap"].as_str()?.to_string(),
+        marks: read(entry)?,
+    }))
+}
+
+#[derive(Clone)]
+struct Step {
+    base: String,
+    next: String,
+}
+
+fn step_of(module: &Value, name: &str, bytes: &[u8]) -> Option<Step> {
+    let header = bytes.split(|byte| *byte == b'\n').next()?;
+    let kind = header.split(|byte| *byte == b' ').nth(1)?;
+    if kind != ObjectKind::Transition.as_wire().as_bytes() {
+        return None;
+    }
+    let body: Value = serde_json::from_slice(&verify_object(name, bytes).ok()?.payload).ok()?;
+    let base = body["baseStateKey"]
+        .as_str()
+        .filter(|base| !base.is_empty())?;
+    (body["module"] == *module && body["target"] == ModuleKind::Anchored.as_str()).then_some(Step {
+        base: base.to_string(),
+        next: body["newState"].as_str()?.to_string(),
+    })
+}
+
+fn landings(store: &Store, state: &str) -> Option<Vec<Step>> {
+    let module = get_json(store, state, ObjectKind::ModuleState).ok()?["module"].clone();
+    let mut out: Vec<Step> = Vec::new();
+    for name in store.names().ok()? {
+        let bytes = store.envelope(&name).ok().flatten();
+        out.extend(bytes.and_then(|bytes| step_of(&module, &name, &bytes)));
+    }
+    Some(out)
+}
+
+fn led_to(
+    store: &Store,
+    history: &[Step],
+    state: &str,
+    path: &str,
+    entry: &Entry,
+) -> Option<Vec<Step>> {
+    let named: Vec<Step> = history
+        .iter()
+        .filter(|step| step.next == state)
+        .cloned()
+        .collect();
+    if !named.is_empty() {
+        return Some(named);
+    }
+    let mut same_bytes = Vec::new();
+    for step in history {
+        let holds = |entry_at: Option<Entry>| {
+            entry_at.is_some_and(|found| found.line_map == entry.line_map)
+        };
+        if holds(entry_of(store, &step.next, path)?) && !holds(entry_of(store, &step.base, path)?) {
+            same_bytes.push(Step {
+                base: step.base.clone(),
+                next: state.to_string(),
+            });
+        }
+    }
+    (!same_bytes.is_empty()).then_some(same_bytes)
+}
+
+fn decoded(store: &Store, name: &str) -> Option<LineMap> {
+    object::decode(&store.envelope(name).ok()??)
+        .ok()
+        .map(|decoded| decoded.map)
+}
+
+const TEXT_LIMIT: usize = 8;
+
+/// The path a file of `next` had in `base`, when a landing between them only
+/// moved it: the recorded files of the same bytes that left and came, paired in
+/// path order.
+fn moved_from(store: &Store, base: &str, next: &str, path: &str) -> Option<String> {
+    let coverage = |state: &str| {
+        let body = get_json(store, state, ObjectKind::ModuleState).ok()?;
+        body["coverage"].as_object().cloned()
+    };
+    let (was, is) = (coverage(base)?, coverage(next)?);
+    let hash = is.get(path)?.get("fileHash")?;
+    if was.contains_key(path) || hash.as_str()? == file_hash_hex(b"") {
+        return None;
+    }
+    let only_in = |one: &Map<String, Value>, other: &Map<String, Value>| {
+        let mut paths: Vec<String> = one
+            .iter()
+            .filter(|(name, entry)| {
+                !other.contains_key(*name) && entry.get("fileHash") == Some(hash)
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        paths.sort_unstable();
+        paths
+    };
+    let at = only_in(&is, &was).iter().position(|name| name == path)?;
+    only_in(&was, &is).get(at).cloned()
+}
+
+/// One file of one state.
+type At = (String, String);
+
+fn explained_text(
+    store: &Store,
+    history: &[Step],
+    state: &str,
+    path: &str,
+    syntax: Syntax,
+) -> Option<LineMap> {
+    let mut entries: BTreeMap<At, Option<Entry>> = BTreeMap::new();
+    let mut steps: Vec<(At, At)> = Vec::new();
+    let mut found: Vec<(At, LineMap)> = Vec::new();
+    let wanted = (state.to_string(), path.to_string());
+    let mut open = vec![wanted.clone()];
+    while let Some(at) = open.pop() {
+        if entries.contains_key(&at) {
+            continue;
+        }
+        let entry = entry_of(store, &at.0, &at.1)?;
+        match &entry {
+            None => found.push((at.clone(), LineMap::from_prints(syntax, Vec::new()))),
+            Some(entry) if entry.marks.is_empty() => {
+                found.push((at.clone(), decoded(store, &entry.line_map)?));
+            }
+            Some(entry) => {
+                for step in led_to(store, history, &at.0, &at.1, entry)? {
+                    let moved = moved_from(store, &step.base, &at.0, &at.1);
+                    let before = (step.base, moved.unwrap_or_else(|| at.1.clone()));
+                    open.push(before.clone());
+                    steps.push((before, at.clone()));
+                }
+            }
+        }
+        entries.insert(at, entry);
+    }
+    let mut texts: BTreeMap<At, Vec<LineMap>> = BTreeMap::new();
+    while let Some((at, text)) = found.pop() {
+        let held = texts.entry(at.clone()).or_default();
+        if held.contains(&text) {
+            continue;
+        }
+        if held.len() == TEXT_LIMIT {
+            return None;
+        }
+        held.push(text.clone());
+        for (_, next) in steps.iter().filter(|(before, _)| *before == at) {
+            let Some(entry) = &entries[next] else {
+                continue;
+            };
+            let reached = if entries[&at].as_ref() == Some(entry) {
+                text.clone()
+            } else {
+                explained(&text, &decoded(store, &entry.line_map)?, &entry.marks)
+            };
+            found.push((next.clone(), reached));
+        }
+    }
+    let mut reached = texts.remove(&wanted)?;
+    (reached.len() == 1).then(|| reached.remove(0))
+}
+
+fn differing(text: &LineMap, now: &LineMap) -> (Vec<Lines>, Vec<Gap>) {
+    let alignment = Alignment::between(text, now);
+    let gaps = alignment
+        .changes
+        .iter()
+        .filter(|change| change.new_len == 0)
+        .map(|change| (gap_line(change), change.old_len as u32));
+    (flagged(&alignment.new_changed), gathered(gaps))
+}
+
+fn flagged(lines: &[bool]) -> Vec<Lines> {
+    runs(
+        lines
+            .iter()
+            .enumerate()
+            .filter(|(_, flag)| **flag)
+            .map(|(index, _)| index as u32 + 1),
+    )
+}
+
+fn carried(landed: &LineMap, marks: &Marks, now: &LineMap) -> (Vec<Lines>, Vec<Gap>) {
+    let alignment = Alignment::between(landed, now);
+    let mut lines = alignment.new_changed;
+    for (old, new) in alignment.old_to_new.iter().enumerate() {
+        if let Some(new) = new.filter(|_| holds(&marks.lines, old as u32 + 1)) {
+            lines[new] = true;
+        }
+    }
+    let moved = marks.gone.iter().map(|(line, count)| {
+        let before = alignment.old_to_new.iter().take(*line as usize);
+        let stands = before.rev().flatten().next();
+        (stands.map_or(1, |index| *index as u32 + 1), *count)
+    });
+    let (_, gone) = differing(landed, now);
+    (flagged(&lines), gathered(moved.chain(gone)))
+}
+
+#[derive(Default)]
+pub(super) struct Found {
+    pub unexplained: BTreeMap<String, Vec<Option<Lines>>>,
+    pub deleted: BTreeMap<String, Vec<Gap>>,
+}
+
+fn gone<'a>(
+    recorded: &'a Recorded,
+    current: &BTreeMap<String, Vec<u8>>,
+    covers: &'a [String],
+    renamed: &'a BTreeMap<String, String>,
+) -> impl Iterator<Item = &'a String> + 'a {
+    let carried: BTreeSet<&str> = current
+        .keys()
+        .filter(|path| !recorded.coverage.contains_key(*path))
+        .filter_map(|path| renamed.get(path).map(String::as_str))
+        .collect();
+    let absent: Vec<&String> = recorded
+        .coverage
+        .keys()
+        .filter(|path| !current.contains_key(*path))
+        .collect();
+    absent.into_iter().filter(move |path| {
+        !carried.contains(path.as_str()) && covers.iter().any(|glob| glob_matches(glob, path))
+    })
+}
+
+/// Where each file that changed its name came from: the ones a claim followed,
+/// and the covered files that moved with the same bytes and took no claim along,
+/// paired in path order. A file moved whole is no new file.
+pub(super) fn carried_over(
+    recorded: &Recorded,
+    current: &BTreeMap<String, Vec<u8>>,
+    covers: &[String],
+    claims: &[LiveClaim],
+    moved: &mut BTreeMap<String, Moved>,
+) -> BTreeMap<String, String> {
+    let mut out: BTreeMap<String, String> = claims
+        .iter()
+        .filter_map(|claim| {
+            let place = claim.place.as_ref()?;
+            (place.path != claim.recorded.path)
+                .then(|| (place.path.clone(), claim.recorded.path.clone()))
+        })
+        .collect();
+    let taken: BTreeSet<&String> = out.values().collect();
+    let mut left: BTreeMap<&str, VecDeque<&String>> = BTreeMap::new();
+    for (path, (hash, _)) in &recorded.coverage {
+        if !current.contains_key(path)
+            && !taken.contains(path)
+            && covers.iter().any(|glob| glob_matches(glob, path))
+        {
+            left.entry(hash).or_default().push_back(path);
+        }
+    }
+    let arrived: Vec<(String, String)> = current
+        .iter()
+        .filter(|(path, bytes)| moved.get(*path) == Some(&Moved::New) && !bytes.is_empty())
+        .filter_map(|(path, bytes)| {
+            let from = left.get_mut(file_hash_hex(bytes).as_str())?.pop_front()?;
+            Some((path.clone(), from.clone()))
+        })
+        .collect();
+    for (path, _) in &arrived {
+        moved.insert(path.clone(), Moved::Lines(Vec::new()));
+    }
+    out.extend(arrived);
+    out
+}
+
+pub(super) fn observed(
+    store: &Store,
+    recorded: &Recorded,
+    current: &BTreeMap<String, Vec<u8>>,
+    covers: &[String],
+    renamed: &BTreeMap<String, String>,
+    moved: &BTreeMap<String, Moved>,
+) -> Result<Found> {
+    let history = OnceCell::new();
+    let mut out = Found::default();
+    let nothing = Vec::new();
+    let absent = gone(recorded, current, covers, renamed).map(|path| (path, &nothing));
+    for (path, bytes) in current.iter().chain(absent) {
+        let source = match moved.get(path) {
+            Some(Moved::New) => {
+                out.unexplained.insert(path.clone(), vec![None]);
+                continue;
+            }
+            Some(_) if !recorded.coverage.contains_key(path) => renamed.get(path).unwrap_or(path),
+            _ => path,
+        };
+        let marks = Marks {
+            lines: recorded
+                .unexplained
+                .get(source)
+                .cloned()
+                .unwrap_or_default(),
+            gone: recorded.deleted.get(source).cloned().unwrap_or_default(),
+        };
+        let same = recorded
+            .coverage
+            .get(source)
+            .is_some_and(|(hash, _)| *hash == file_hash_hex(bytes));
+        if same && marks.is_empty() {
+            continue;
+        }
+        let landed = line_map_of(store, recorded, source)?;
+        let whole = |lines: &[Lines], count: usize| lines == [(1, count as u32)];
+        let explained = if marks.is_empty() || (same && !whole(&marks.lines, landed.len())) {
+            None
+        } else {
+            history
+                .get_or_init(|| landings(store, &recorded.state_key))
+                .as_deref()
+                .and_then(|history| {
+                    explained_text(store, history, &recorded.state_key, source, landed.syntax)
+                })
+                .filter(|text| {
+                    let count = |gaps: &[Gap]| gaps.iter().map(|(_, gone)| gone).sum::<u32>();
+                    count(&marks.gone) <= count(&differing(text, &landed).1)
+                })
+        };
+        let (lines, gone, count) = if same {
+            (marks.lines, marks.gone, landed.len())
+        } else {
+            let now = LineMap::from_bytes(bytes, Syntax::of_path(path));
+            let (lines, gone) = match &explained {
+                Some(text) => differing(text, &now),
+                None => carried(&landed, &marks, &now),
+            };
+            (lines, gone, now.len())
+        };
+        let unrecorded = whole(&lines, count) && explained.is_some_and(|text| text.is_empty());
+        let found: Vec<Option<Lines>> = if unrecorded {
+            vec![None]
+        } else {
+            lines.into_iter().map(Some).collect()
+        };
+        if !found.is_empty() {
+            out.unexplained.insert(path.clone(), found);
+        }
+        if !gone.is_empty() {
+            out.deleted.insert(path.clone(), gone);
+        }
+    }
+    Ok(out)
+}
+
+pub(super) fn joined(
+    path: &str,
+    sides: [&Value; 2],
+    held: [&BTreeSet<JoinedClaim>; 2],
+    surviving: &BTreeSet<JoinedClaim>,
+) -> Option<Value> {
+    let [ours, theirs] = sides;
+    if ["fileHash", "lineMap"]
+        .iter()
+        .any(|member| ours[member] != theirs[member])
+    {
+        return None;
+    }
+    let (mine, yours) = (read(ours)?, read(theirs)?);
+    let settled_by = |claims: &BTreeSet<JoinedClaim>| -> Vec<Option<Lines>> {
+        claims
+            .intersection(surviving)
+            .filter(|(_, claimed, _)| claimed == path)
+            .map(|(_, _, lines)| *lines)
+            .collect()
+    };
+    let (claimed, spoken) = (settled_by(held[1]), settled_by(held[0]));
+    let (alone, other) = (
+        beside(&mine.lines, &yours.lines),
+        beside(&yours.lines, &mine.lines),
+    );
+    let lines = [
+        beside(&mine.lines, &alone),
+        without(&alone, &claimed),
+        without(&other, &spoken),
+    ];
+    let mut gone: BTreeMap<u32, u32> = BTreeMap::new();
+    for (side, others, settled) in [
+        (&mine.gone, &yours.gone, &claimed),
+        (&yours.gone, &mine.gone, &spoken),
+    ] {
+        let (both, one): (Vec<Gap>, Vec<Gap>) = side
+            .iter()
+            .partition(|(line, _)| others.iter().any(|(other, _)| other == line));
+        for (line, count) in both.into_iter().chain(still_gone(&one, settled)) {
+            let held = gone.entry(line).or_default();
+            *held = count.max(*held);
+        }
+    }
+    let mut entry = ours.clone();
+    write(
+        &mut entry,
+        &Marks {
+            lines: union(lines.concat()),
+            gone: gone.into_iter().collect(),
+        },
+    );
+    Some(entry)
+}
+napl-store receipt v1 942
+{"baseStateKey":"adafc582bb1e4ed923e09db308bdad7a212bd0e237abed943c7720e75f83b678","baseStoreSnapshot":"81fff8949d1c7ffbb2b20dfa5b69de578dec1b032d3a88b22c3c81fbae8e4485","baseWorkspaceHash":"8db54995a7e655b9a07903975ccabe7c25ed6a638af4e2c7881a68b50b82cf90","candidateTreeHash":"7775907a323ef94ea4a844b0adee43b94ab31f143dfe35051007be6158013b8a","contractVersion":5,"inputKey":"39e2d5877ddc11411c6d28a5e6170c81d25d9ccc42d736a011e35b1235fe0703","module":"kinds","outputManifest":[{"hash":"70c00ed4278ba400a19cf857de5330403de824028c08f32af3b0931690cbd543","path":"crates/napl/src/ignore_rules.rs"},{"hash":"182e18201f36b0dbe924634ea46498fbf445c50d88d29c6f9f0a9ecb1ff08082","path":"crates/napl/src/kinds.rs"},{"hash":"48c9192fc2ae19ac12be7cf086b1dad147feaea2301745cad96f117ddb185506","path":"crates/napl/src/kinds/unexplained.rs"}],"receiptVersion":1,"sliceHash":"90b22a6814b347e7109369ca84d908e1536e0c8bc4bebe7067ecce9e3c24198e","target":"rust"}
+napl-store blob v1 20132
+---
+module: kinds
+deps: [napl, reanchor, store_linemap]
+targets: [rust]
+---
+:::docs
+# Describing code you already have
+
+A `.napl` prompt does not have to generate code. Give it `kind: anchored` and a
+`covers:` list, and it describes code that already exists, in any language:
+
+```yaml
+---
+module: refunds
+kind: anchored
+covers: ["app/refunds/**"]
+---
+```
+
+`napl init --seed app/refunds` writes that file for you. Write one sentence per
+behaviour, claim the lines that implement each one, then `napl add --module
+refunds --attribution claims.json` and `napl commit`. Your code never enters the
+store: napl keeps a fingerprint per line, which is enough to follow a claim when
+the lines move.
+
+A prompt with `kind: spec` describes no code at all. Other modules name the
+sections of it they satisfy, and hear about it when one of those sections moves.
+:::
+
+# kinds: generated, anchored and spec modules
+
+This module owns `src/kinds.rs` and the directory `src/kinds/`. It implements C-03 and ADR-06: what a module's
+kind is, how an anchored or spec module lands, and how its committed state reads
+against the working tree. The frontmatter reader, the covers walk, the claim
+follower and the sentence outline belong to the `source`, `workspace`, `reanchor`
+and `amend` files of this crate; use them and do not reimplement them. It spawns
+no process and reads no clock.
+
+## The three kinds
+
+The frontmatter key `kind` is `generated`, `anchored` or `spec`, and an absent key
+means `generated`.
+
+- `generated`: the prompt owns the code its target places. Nothing about such a
+  module changes: its states, transitions, input keys and payloads keep their
+  bytes.
+- `anchored`: the prompt describes user-owned code that its `covers` globs name,
+  in any language.
+- `spec`: the prompt describes no code.
+
+An anchored or spec module declares no `targets` and no `deps`, has no placement
+constraint, so its prompt may sit in any directory, and has no generated tree. A
+key its kind gives no meaning to is refused naming the kind, never ignored. An
+anchored module declares at least one covers glob. Any module may declare
+`satisfies: [module#anchor]`, naming sections of spec modules.
+
+`kind_of` and `covers_of` read a prompt's frontmatter without judging its body.
+
+## What a covers glob matches
+
+A glob is a workspace-relative path separated by `/`, where `**` alone between
+slashes spans any number of directories, `*` any run inside one segment and `?`
+one character. A covered file is a text file a glob matches. A hidden file or
+directory (so `.git` and `.napl` always), a link, `node_modules`, a nested
+workspace, a build-local path, a `.napl` prompt, a file holding a NUL byte and a
+path a `.gitignore` file ignores are never covered, also when a glob names the
+skipped directory itself.
+
+`src/ignore_rules.rs` reads the `.gitignore` files as files and runs no git
+process: the ones from the enclosing repository down to the workspace root and
+the ones inside it, with git's pattern syntax, the last matching pattern winning,
+a deeper file over a shallower one, and nothing re-included inside an ignored
+directory. When the outer files ignore the workspace itself they are not applied.
+Git's index is not consulted, so a tracked file that a pattern ignores is not
+covered; `.git/info/exclude` and the user's global excludes are not read.
+
+Where one path is asked about rather than the whole tree (the scope of
+`napl_state` and `napl_check`, the lines `napl_context` reads and the note on
+a prompt), `covers_path` of the workspace module answers it under the same
+exclusions, read for that path alone: a path that does not exist reads as a
+file, and a directory is reached when a file beneath it could be covered.
+
+## Sentences and claims
+
+A sentence of a prompt is one the block index segments, outside headings, code
+fences, docs fences and `::: test` blocks. Its durable reference is
+`module#anchor/hash`, the section anchor and the first 16 hex digits of the
+sentence's hash, with `~n` only where the section repeats it. The hash leaves out
+the blanks after the sentence, so appending a section never changes it. A claim a
+contract 4 landing recorded hashed them too, and still finds its sentence.
+
+A claim is an I-06 claim: `{sentence, path, lines, direction?}`. `sentence` is a
+sentence id, a durable reference, or `{promptLines: [first, last]}` in lines of
+the prompt file, which names every sentence the range touches. `path` is a covered
+file, and any other path is refused as `attribution-out-of-cover`. `lines` is
+`"file"` or a pair of 1-based inclusive lines of the file as it stands. A refusal
+names the claim's index and member and carries the claim contract.
+
+A sentence id is positional against the prompt it was read from. When the landing
+changes the prompt, an id read from the earlier text resolves to the sentence that
+now holds the same text, and failing that to the sentence rewritten in its place.
+
+## Landing
+
+A landing records the prompt, the claims and one `line-map` object per covered
+file, never the code's bytes. The state sits in the snapshot under the kind's name
+in the target position, so a reader asking about a target never sees it. Every state
+body, of every kind, names its prompt object and, as `promptPath`, where that file
+stood when it landed, which is how a reader without the working tree places it. The
+state body carries `claims`, `coverage` (path to `fileHash` and `lineMap`) and, when
+the module declares any, `satisfies` with each section's hash at this landing. A spec
+state records no claims. The claims are also recorded as an attribution
+record, so `napl log`, `napl show` and `napl q` read them like any reference.
+
+Claims carry over. Each recorded claim follows its lines through the line maps
+and its sentence through the prompt edit. A sentence the landing supplies claims
+for takes exactly those. A claim that lost its sentence or its lines is dropped
+and listed under `lostClaims` with `sentence-changed` or `code-changed`, and its
+sentence then reads as an orphan, so nothing is lost in silence. A landing with no
+claims is legal, and `orphanSentences` lists the sentences no code answers to.
+
+A landing never hides code nothing explains. The coverage entry of a file may
+carry `unexplained`, a sorted list of `{"lines": [first, last]}` in lines of the
+file as it landed, absent when empty, so a state without marks keeps its bytes
+and its name. A landing marks the lines `observe` reports as unexplained, less
+the lines a claim supplied with that landing covers; a claim that merely carried
+over explains nothing, also where the change lies inside its range. A mark moves
+with its line through later landings. It goes when a landing supplies a claim
+over the line, when the line is deleted, and when the line is restored to the
+recorded text, which is the text the last landing that left it unmarked saw.
+A line restored to a text that was itself marked, and the undoing of a change a
+claim explained, are changes.
+
+Removed lines are a change like any other. Where the recorded text holds a run
+of lines and the file holds nothing in its place, the mark is `{"lines": [n, n],
+"deleted": k}`: `n` is the line before the gap, or 1 when the gap opens the file
+or the file is empty, and `k` counts the lines gone; gaps that share an `n` are
+one mark. Which lines were removed does not matter, so a blank line or a comment
+counts. A run replaced by other lines is marked on those lines and carries no
+`deleted`. The mark moves with the place and grows when more lines go there. It
+goes when a landing supplies a claim that holds line `n` or `n + 1`, or the
+whole file, and when the text is back. Removing lines that were themselves
+marked as unexplained is no change.
+
+A covered file that is gone, which is absent from the covered files while the
+module's globs still match it, or that is empty, has lost every line of the text
+explained for it. It is one mark of removed lines at line 1, `deleted` counting
+the lines that text held, which `observe` reports before a landing and after one
+that does not explain it. A file no claim, adoption or first landing left
+explained holds no such text and is no change. While such a mark stands on a gone
+file, a landing keeps a coverage entry for it with the hash and the line map of an
+empty file, so a state has the same shape whether the file was emptied or
+removed, and the report counts only the files that are there. A file whose lines
+a claim carried into a file of another name is judged there, as that file's, and
+is not gone. A `"file"` claim on a gone file, by a standing or added sentence,
+settles the mark and is not recorded, because nothing is left for it to claim,
+and takes no claim from its sentence that stands elsewhere. A line claim on a
+gone or empty file is refused with a hint that names `"file"`. The text coming
+back settles the mark too.
+
+A covered file that moved with the same bytes, both paths covered, is no change,
+before a landing and after it: neither path is reported, and the marks of the old
+path go on at the new one, where putting the recorded text back settles them. A
+claim follows its file as it follows its lines. A file no claim followed is
+paired by its bytes with a gone one, several of the same bytes in path order.
+
+The recorded text is read off the line maps of the module's earlier landings,
+found from the state itself, under the name a file had then: the anchored
+transitions the store holds that lead to it, and for a state a merge made those
+that first recorded the same bytes.
+`observe` answers from its arguments alone and never asks the store which head
+the disk names, so a reader judging git's index or another branch is told about
+that state. Where a line map is missing, the landings that lead to the state
+disagree about the text, or the text does not hold the lines a mark says are gone,
+as after a rename, the marks stay. A first landing adopts
+the code it finds and marks nothing, and so does a file that enters only because
+the landing widened `covers`; a new file the module's landed globs already
+matched is a change, marked whole.
+
+`napl add --module <m> [--attribution <claims.json>]`, or `napl add <prompt>`,
+works the landing out and stages it whole, line maps included, so an edit made
+between add and commit changes nothing commit installs. `--check` works it out
+and writes nothing. A landing that would change nothing is refused. `napl commit`
+installs it beside every other staged record, spec modules first, and then
+refreshes the AGENTS.md state block; a refresh that fails is reported as
+`agentsBlockRefused` and the landing stands. A covered code path given to
+`napl add` is refused naming the module that covers it.
+
+A landing publishes a line map for every covered file, one the store already
+holds included, because nothing may reach it at the moment a sweep looks. It,
+its commit and a removal hold the publication lock the napl module describes
+while they publish.
+
+`land(workspace, module, prompt_text, claims)` is the same landing for a caller
+that holds the text, such as an approved proposal: it writes the prompt file and
+moves the store in one guarded transaction, the file write being the marker's one
+install step, so a crash between the two rolls forward.
+
+`land_adding(workspace, module, prompt_text, claims)` is `land` for claims that
+join the ones a sentence has. Every recorded claim that still stands is kept as
+it stands, also one of a sentence `claims` names, so the live claims after are
+those before plus `claims`. Only `claims` explain a change: a line inside an
+older claim that they do not cover stays unexplained while that claim stays
+whole.
+
+A module that holds generated output cannot become anchored or spec until
+`napl remove` ends that tenancy. An anchored module becoming a spec, or the
+reverse, replaces its state in the same transaction. `napl remove` of an anchored
+or spec module ends its tenancy and touches no file.
+
+## Joining two landings
+
+The merge command joins the base, ours and theirs states of an anchored or
+spec module both sides landed, once their prose merged. Claims form a
+three-way set on sentence, path and lines; each surviving claim must be held
+by a side whose recorded file is the one the join keeps, so its line numbers
+still mean that file, and a claim whose sentence did not survive is dropped.
+Each covered file and each satisfied section takes the one side that changed
+it, its marks included. Where both sides recorded the same bytes of a file and
+different marks, a line both marked stays marked, and a line one side marked
+stays marked unless a surviving claim of the other side covers it. A gone file
+that one side explained and the other left marked is dropped. A mark of
+removed lines joins the same way, by its line, with the larger count. Where that
+cannot be done, one file changed by both or a claim made against
+another version of its file, no state is made and the reason is returned.
+
+## Reading
+
+- `napl status` lists each committed anchored or spec module with its `kind`,
+  claim count and covered file count, a gone file counted until its removal is
+  explained, and adds every one waiting for a landing to `pending`, for
+  `never-committed` or `source-changed`. A module whose prompt vanished after it
+  was listed gets no row.
+- `napl status --module <m>` answers with the module's sentences, each with its id
+  and the lines that answer to it now, the covered files and the claim contract.
+- `napl blame <path>` on a covered file answers with the sentences that claim its
+  lines as they stand now: `claims`, and `lines` with the sentences of each.
+  `unexplained` lists the changed lines no claim was landed for as `{lines}`,
+  `"file"` for a file no landing recorded, with `deleted` where lines are gone
+  after that line, and is absent when there are none.
+- `napl prompt` materializes a committed ref to covered lines from the working
+  tree while the file is still the one the landing saw, and refuses it once the
+  file has changed, because the store holds no older bytes to serve.
+- `napl lint` warns `covers-match-nothing` for a glob that matches no file and
+  `overlapping-covers` for two modules covering the same files. A workspace of
+  only anchored and spec modules needs no `roots`, because nothing is generated
+  for a root to reach.
+
+## Seeding
+
+`napl init --seed <dir>` initializes the workspace when there is none, then writes
+`<dir>/<name>.napl`, an anchored prompt named after the directory and covering
+everything under it, with a docs fence that says what to write and no sentence, so
+it claims nothing and leaves no orphan. It refuses a path that is not a directory
+inside the workspace, and never writes over a prompt.
+
+## known limits
+
+- A claim follows its lines, not their meaning. An edit inside a claimed range
+  keeps the claim, and its lines read as unexplained until a landing supplies a
+  claim over them.
+- A `"file"` claim on a gone file is not recorded, so a sentence that claims
+  nothing else reads as an orphan after it.
+- A file that a claim carried into a file of another name is reported at the new
+  path and not at the old one. A file renamed and rewritten in one step, with no
+  claim to follow it, reads as one gone and one new.
+- Where a claim carried a rewritten file, putting the earlier text back under the
+  new name does not settle a mark, because that history holds the old name only.
+- A file that stops being covered, by narrowing `covers` or by removing its
+  module or prompt, leaves the report without a finding.
+- A mark of removed lines above the first line and one after it both say line 1,
+  so a claim on line 2 settles both.
+- Lines are told apart by their text alone. Where equal lines repeat, a mark left
+  by a claim over part of its run may later read on an equal line beside it.
+- The marks of a file renamed and rewritten with no claim to follow it are not
+  carried: the new path is marked whole, or adopted when the landing widened
+  `covers` to reach it.
+- `napl merge` joins two landings of one anchored module claim by claim, but
+  keeps the conflict when both changed one covered file, because the store holds
+  fingerprints of the code and not its bytes. The hosted merge preview still
+  reports any such pair.
+- `napl q --output=markdown` leaves the excerpt of a covered file empty.
+- The language server serves generated modules' references only.
+
+::: test
+name: a first landing with no claims is legal and its sentences read as orphans
+given: { seed: app, sentences: 1, claims: 0, then: [add, commit, status] }
+expect: { outcome: success, drift_types: [orphan-sentence], line_map_bytes_per_line: 4 }
+:::
+
+::: test
+name: claims follow moved lines and blame answers with the sentence
+given: { languages: [python, go], claims_landed: true, edit: lines_inserted_above }
+expect: { stale_refs: 0, blame_lines_shifted: true, blame_names_sentence: true }
+:::
+
+::: test
+name: a landing keeps the lines nothing explains marked
+given: { edit: function_appended, land: { sentence: unrelated, claims: elsewhere } }
+expect: { drift: same_uncovered_change, coverage_unexplained: 1, blame_unexplained: 1, fsck: healthy }
+:::
+
+::: test
+name: a mark moves with its lines until a supplied claim covers them
+given: { landings: [marks_the_function, line_inserted_above, claims_half, claims_all] }
+expect: { marks: [4, 4, 2, 0], entry_without_marks_has_no_member: true }
+:::
+
+::: test
+name: a mark goes when its lines are deleted or restored to the recorded text
+given: { recorded: 50, landed_unexplained: [90, 95], edits: [50, 90] }
+expect: { marked_after: [false, true] }
+:::
+
+::: test
+name: an edit under a claim that only carried over is unexplained
+given: { edit: inside_a_claimed_range, land: { claims: 0 }, then: restate_the_claim }
+expect: { before_landing: reported, after_landing: reported, after_claim: none }
+:::
+
+::: test
+name: widened covers adopt and a new file under the landed ones is a change
+given: { covers_added: "lib/**", files: ["lib/mail.py", "app/audit.py"] }
+expect: { marked: ["app/audit.py"] }
+:::
+
+::: test
+name: a store merge joins the marks of both branches
+given: { ours_marks: "app/refunds.py", theirs_marks: "app/mail.py", also: same_bytes_claimed_on_one_side }
+expect: { marked: ["app/mail.py", "app/refunds.py"], claimed_lines: unmarked, fsck: healthy }
+:::
+
+::: test
+name: removed lines stay marked until the text is back or a supplied claim reaches the place
+given: { edit: lines_removed_inside_a_claimed_range, land: { sentence: unrelated }, then: [insert_above, restore, remove_again, claim_the_line_after] }
+expect: { mark: { lines: line_before_the_gap, deleted: 2 }, after_restore: none, after_claim: none, fsck: healthy }
+:::
+
+::: test
+name: a covered file moved with the same bytes is no change and takes its marks along
+given: { moved: [claimed, unclaimed, two_with_the_same_bytes], marks: [changed_lines, removed_lines], then: [land, restore] }
+expect: { new_paths: the_marks_they_had, old_paths: none, after_restore: none, fsck: healthy }
+:::
+
+::: test
+name: an observation depends on the given state and not on the head on disk
+given: { state: marked, disk_head: [that_state, an_earlier_one] }
+expect: { observed: same }
+:::
+
+::: test
+name: claims added to a sentence leave its older claims whole and their changes marked
+given: { older_claim_spans: [changed_line, removed_lines], land_adding: another_line }
+expect: { live_claims: before_plus_added, still_marked: [changed_line, removed_lines] }
+:::
+
+::: test
+name: a claim outside the module's covers is refused
+given: { claim_path: "svc/ledger.go", covers: ["app/**"] }
+expect: { exit_code: 20, refusal: attribution-out-of-cover }
+:::
+
+::: test
+name: land carries the claims that still hold and resolves an id from the earlier prompt
+given: { landing: { sentence_rewritten_and_claimed: 1, sentence_added: 1, sentences_kept: 2 } }
+expect: { claims_after: 3, orphans_after: 1, prompt_file_written: true }
+:::
+
+::: test
+name: a key the kind gives no meaning to is refused
+given: { frontmatters: [{ kind: spec, targets: [rust] }, { kind: generated, covers: ["a/**"] }, { kind: anchored }] }
+expect: { refused: 3 }
+:::
+napl-store tree v1 132
+{"entries":[{"hash":"7997e6b985ad16411e7d2ed7fa0f9dd06cf8d3dfc1db751c79730c742557a31d","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store tree v1 130
+{"entries":[{"hash":"b1d9fe3f43d2c5a099f0e176dfa3cd38c8cf8f4d0d05a8b75846ba72e9913922","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store blob v1 19279
+# kinds: generated, anchored and spec modules
+
+This module owns `src/kinds.rs` and the directory `src/kinds/`. It implements C-03 and ADR-06: what a module's
+kind is, how an anchored or spec module lands, and how its committed state reads
+against the working tree. The frontmatter reader, the covers walk, the claim
+follower and the sentence outline belong to the `source`, `workspace`, `reanchor`
+and `amend` files of this crate; use them and do not reimplement them. It spawns
+no process and reads no clock.
+
+## The three kinds
+
+The frontmatter key `kind` is `generated`, `anchored` or `spec`, and an absent key
+means `generated`.
+
+- `generated`: the prompt owns the code its target places. Nothing about such a
+  module changes: its states, transitions, input keys and payloads keep their
+  bytes.
+- `anchored`: the prompt describes user-owned code that its `covers` globs name,
+  in any language.
+- `spec`: the prompt describes no code.
+
+An anchored or spec module declares no `targets` and no `deps`, has no placement
+constraint, so its prompt may sit in any directory, and has no generated tree. A
+key its kind gives no meaning to is refused naming the kind, never ignored. An
+anchored module declares at least one covers glob. Any module may declare
+`satisfies: [module#anchor]`, naming sections of spec modules.
+
+`kind_of` and `covers_of` read a prompt's frontmatter without judging its body.
+
+## What a covers glob matches
+
+A glob is a workspace-relative path separated by `/`, where `**` alone between
+slashes spans any number of directories, `*` any run inside one segment and `?`
+one character. A covered file is a text file a glob matches. A hidden file or
+directory (so `.git` and `.napl` always), a link, `node_modules`, a nested
+workspace, a build-local path, a `.napl` prompt, a file holding a NUL byte and a
+path a `.gitignore` file ignores are never covered, also when a glob names the
+skipped directory itself.
+
+`src/ignore_rules.rs` reads the `.gitignore` files as files and runs no git
+process: the ones from the enclosing repository down to the workspace root and
+the ones inside it, with git's pattern syntax, the last matching pattern winning,
+a deeper file over a shallower one, and nothing re-included inside an ignored
+directory. When the outer files ignore the workspace itself they are not applied.
+Git's index is not consulted, so a tracked file that a pattern ignores is not
+covered; `.git/info/exclude` and the user's global excludes are not read.
+
+Where one path is asked about rather than the whole tree (the scope of
+`napl_state` and `napl_check`, the lines `napl_context` reads and the note on
+a prompt), `covers_path` of the workspace module answers it under the same
+exclusions, read for that path alone: a path that does not exist reads as a
+file, and a directory is reached when a file beneath it could be covered.
+
+## Sentences and claims
+
+A sentence of a prompt is one the block index segments, outside headings, code
+fences, docs fences and `::: test` blocks. Its durable reference is
+`module#anchor/hash`, the section anchor and the first 16 hex digits of the
+sentence's hash, with `~n` only where the section repeats it. The hash leaves out
+the blanks after the sentence, so appending a section never changes it. A claim a
+contract 4 landing recorded hashed them too, and still finds its sentence.
+
+A claim is an I-06 claim: `{sentence, path, lines, direction?}`. `sentence` is a
+sentence id, a durable reference, or `{promptLines: [first, last]}` in lines of
+the prompt file, which names every sentence the range touches. `path` is a covered
+file, and any other path is refused as `attribution-out-of-cover`. `lines` is
+`"file"` or a pair of 1-based inclusive lines of the file as it stands. A refusal
+names the claim's index and member and carries the claim contract.
+
+A sentence id is positional against the prompt it was read from. When the landing
+changes the prompt, an id read from the earlier text resolves to the sentence that
+now holds the same text, and failing that to the sentence rewritten in its place.
+
+## Landing
+
+A landing records the prompt, the claims and one `line-map` object per covered
+file, never the code's bytes. The state sits in the snapshot under the kind's name
+in the target position, so a reader asking about a target never sees it. Every state
+body, of every kind, names its prompt object and, as `promptPath`, where that file
+stood when it landed, which is how a reader without the working tree places it. The
+state body carries `claims`, `coverage` (path to `fileHash` and `lineMap`) and, when
+the module declares any, `satisfies` with each section's hash at this landing. A spec
+state records no claims. The claims are also recorded as an attribution
+record, so `napl log`, `napl show` and `napl q` read them like any reference.
+
+Claims carry over. Each recorded claim follows its lines through the line maps
+and its sentence through the prompt edit. A sentence the landing supplies claims
+for takes exactly those. A claim that lost its sentence or its lines is dropped
+and listed under `lostClaims` with `sentence-changed` or `code-changed`, and its
+sentence then reads as an orphan, so nothing is lost in silence. A landing with no
+claims is legal, and `orphanSentences` lists the sentences no code answers to.
+
+A landing never hides code nothing explains. The coverage entry of a file may
+carry `unexplained`, a sorted list of `{"lines": [first, last]}` in lines of the
+file as it landed, absent when empty, so a state without marks keeps its bytes
+and its name. A landing marks the lines `observe` reports as unexplained, less
+the lines a claim supplied with that landing covers; a claim that merely carried
+over explains nothing, also where the change lies inside its range. A mark moves
+with its line through later landings. It goes when a landing supplies a claim
+over the line, when the line is deleted, and when the line is restored to the
+recorded text, which is the text the last landing that left it unmarked saw.
+A line restored to a text that was itself marked, and the undoing of a change a
+claim explained, are changes.
+
+Removed lines are a change like any other. Where the recorded text holds a run
+of lines and the file holds nothing in its place, the mark is `{"lines": [n, n],
+"deleted": k}`: `n` is the line before the gap, or 1 when the gap opens the file
+or the file is empty, and `k` counts the lines gone; gaps that share an `n` are
+one mark. Which lines were removed does not matter, so a blank line or a comment
+counts. A run replaced by other lines is marked on those lines and carries no
+`deleted`. The mark moves with the place and grows when more lines go there. It
+goes when a landing supplies a claim that holds line `n` or `n + 1`, or the
+whole file, and when the text is back. Removing lines that were themselves
+marked as unexplained is no change.
+
+A covered file that is gone, which is absent from the covered files while the
+module's globs still match it, or that is empty, has lost every line of the text
+explained for it. It is one mark of removed lines at line 1, `deleted` counting
+the lines that text held, which `observe` reports before a landing and after one
+that does not explain it. A file no claim, adoption or first landing left
+explained holds no such text and is no change. While such a mark stands on a gone
+file, a landing keeps a coverage entry for it with the hash and the line map of an
+empty file, so a state has the same shape whether the file was emptied or
+removed, and the report counts only the files that are there. A file whose lines
+a claim carried into a file of another name is judged there, as that file's, and
+is not gone. A `"file"` claim on a gone file, by a standing or added sentence,
+settles the mark and is not recorded, because nothing is left for it to claim,
+and takes no claim from its sentence that stands elsewhere. A line claim on a
+gone or empty file is refused with a hint that names `"file"`. The text coming
+back settles the mark too.
+
+A covered file that moved with the same bytes, both paths covered, is no change,
+before a landing and after it: neither path is reported, and the marks of the old
+path go on at the new one, where putting the recorded text back settles them. A
+claim follows its file as it follows its lines. A file no claim followed is
+paired by its bytes with a gone one, several of the same bytes in path order.
+
+The recorded text is read off the line maps of the module's earlier landings,
+found from the state itself, under the name a file had then: the anchored
+transitions the store holds that lead to it, and for a state a merge made those
+that first recorded the same bytes.
+`observe` answers from its arguments alone and never asks the store which head
+the disk names, so a reader judging git's index or another branch is told about
+that state. Where a line map is missing, the landings that lead to the state
+disagree about the text, or the text does not hold the lines a mark says are gone,
+as after a rename, the marks stay. A first landing adopts
+the code it finds and marks nothing, and so does a file that enters only because
+the landing widened `covers`; a new file the module's landed globs already
+matched is a change, marked whole.
+
+`napl add --module <m> [--attribution <claims.json>]`, or `napl add <prompt>`,
+works the landing out and stages it whole, line maps included, so an edit made
+between add and commit changes nothing commit installs. `--check` works it out
+and writes nothing. A landing that would change nothing is refused. `napl commit`
+installs it beside every other staged record, spec modules first, and then
+refreshes the AGENTS.md state block; a refresh that fails is reported as
+`agentsBlockRefused` and the landing stands. A covered code path given to
+`napl add` is refused naming the module that covers it.
+
+A landing publishes a line map for every covered file, one the store already
+holds included, because nothing may reach it at the moment a sweep looks. It,
+its commit and a removal hold the publication lock the napl module describes
+while they publish.
+
+`land(workspace, module, prompt_text, claims)` is the same landing for a caller
+that holds the text, such as an approved proposal: it writes the prompt file and
+moves the store in one guarded transaction, the file write being the marker's one
+install step, so a crash between the two rolls forward.
+
+`land_adding(workspace, module, prompt_text, claims)` is `land` for claims that
+join the ones a sentence has. Every recorded claim that still stands is kept as
+it stands, also one of a sentence `claims` names, so the live claims after are
+those before plus `claims`. Only `claims` explain a change: a line inside an
+older claim that they do not cover stays unexplained while that claim stays
+whole.
+
+A module that holds generated output cannot become anchored or spec until
+`napl remove` ends that tenancy. An anchored module becoming a spec, or the
+reverse, replaces its state in the same transaction. `napl remove` of an anchored
+or spec module ends its tenancy and touches no file.
+
+## Joining two landings
+
+The merge command joins the base, ours and theirs states of an anchored or
+spec module both sides landed, once their prose merged. Claims form a
+three-way set on sentence, path and lines; each surviving claim must be held
+by a side whose recorded file is the one the join keeps, so its line numbers
+still mean that file, and a claim whose sentence did not survive is dropped.
+Each covered file and each satisfied section takes the one side that changed
+it, its marks included. Where both sides recorded the same bytes of a file and
+different marks, a line both marked stays marked, and a line one side marked
+stays marked unless a surviving claim of the other side covers it. A gone file
+that one side explained and the other left marked is dropped. A mark of
+removed lines joins the same way, by its line, with the larger count. Where that
+cannot be done, one file changed by both or a claim made against
+another version of its file, no state is made and the reason is returned.
+
+## Reading
+
+- `napl status` lists each committed anchored or spec module with its `kind`,
+  claim count and covered file count, a gone file counted until its removal is
+  explained, and adds every one waiting for a landing to `pending`, for
+  `never-committed` or `source-changed`. A module whose prompt vanished after it
+  was listed gets no row.
+- `napl status --module <m>` answers with the module's sentences, each with its id
+  and the lines that answer to it now, the covered files and the claim contract.
+- `napl blame <path>` on a covered file answers with the sentences that claim its
+  lines as they stand now: `claims`, and `lines` with the sentences of each.
+  `unexplained` lists the changed lines no claim was landed for as `{lines}`,
+  `"file"` for a file no landing recorded, with `deleted` where lines are gone
+  after that line, and is absent when there are none.
+- `napl prompt` materializes a committed ref to covered lines from the working
+  tree while the file is still the one the landing saw, and refuses it once the
+  file has changed, because the store holds no older bytes to serve.
+- `napl lint` warns `covers-match-nothing` for a glob that matches no file and
+  `overlapping-covers` for two modules covering the same files. A workspace of
+  only anchored and spec modules needs no `roots`, because nothing is generated
+  for a root to reach.
+
+## Seeding
+
+`napl init --seed <dir>` initializes the workspace when there is none, then writes
+`<dir>/<name>.napl`, an anchored prompt named after the directory and covering
+everything under it, with a docs fence that says what to write and no sentence, so
+it claims nothing and leaves no orphan. It refuses a path that is not a directory
+inside the workspace, and never writes over a prompt.
+
+## known limits
+
+- A claim follows its lines, not their meaning. An edit inside a claimed range
+  keeps the claim, and its lines read as unexplained until a landing supplies a
+  claim over them.
+- A `"file"` claim on a gone file is not recorded, so a sentence that claims
+  nothing else reads as an orphan after it.
+- A file that a claim carried into a file of another name is reported at the new
+  path and not at the old one. A file renamed and rewritten in one step, with no
+  claim to follow it, reads as one gone and one new.
+- Where a claim carried a rewritten file, putting the earlier text back under the
+  new name does not settle a mark, because that history holds the old name only.
+- A file that stops being covered, by narrowing `covers` or by removing its
+  module or prompt, leaves the report without a finding.
+- A mark of removed lines above the first line and one after it both say line 1,
+  so a claim on line 2 settles both.
+- Lines are told apart by their text alone. Where equal lines repeat, a mark left
+  by a claim over part of its run may later read on an equal line beside it.
+- The marks of a file renamed and rewritten with no claim to follow it are not
+  carried: the new path is marked whole, or adopted when the landing widened
+  `covers` to reach it.
+- `napl merge` joins two landings of one anchored module claim by claim, but
+  keeps the conflict when both changed one covered file, because the store holds
+  fingerprints of the code and not its bytes. The hosted merge preview still
+  reports any such pair.
+- `napl q --output=markdown` leaves the excerpt of a covered file empty.
+- The language server serves generated modules' references only.
+
+::: test
+name: a first landing with no claims is legal and its sentences read as orphans
+given: { seed: app, sentences: 1, claims: 0, then: [add, commit, status] }
+expect: { outcome: success, drift_types: [orphan-sentence], line_map_bytes_per_line: 4 }
+:::
+
+::: test
+name: claims follow moved lines and blame answers with the sentence
+given: { languages: [python, go], claims_landed: true, edit: lines_inserted_above }
+expect: { stale_refs: 0, blame_lines_shifted: true, blame_names_sentence: true }
+:::
+
+::: test
+name: a landing keeps the lines nothing explains marked
+given: { edit: function_appended, land: { sentence: unrelated, claims: elsewhere } }
+expect: { drift: same_uncovered_change, coverage_unexplained: 1, blame_unexplained: 1, fsck: healthy }
+:::
+
+::: test
+name: a mark moves with its lines until a supplied claim covers them
+given: { landings: [marks_the_function, line_inserted_above, claims_half, claims_all] }
+expect: { marks: [4, 4, 2, 0], entry_without_marks_has_no_member: true }
+:::
+
+::: test
+name: a mark goes when its lines are deleted or restored to the recorded text
+given: { recorded: 50, landed_unexplained: [90, 95], edits: [50, 90] }
+expect: { marked_after: [false, true] }
+:::
+
+::: test
+name: an edit under a claim that only carried over is unexplained
+given: { edit: inside_a_claimed_range, land: { claims: 0 }, then: restate_the_claim }
+expect: { before_landing: reported, after_landing: reported, after_claim: none }
+:::
+
+::: test
+name: widened covers adopt and a new file under the landed ones is a change
+given: { covers_added: "lib/**", files: ["lib/mail.py", "app/audit.py"] }
+expect: { marked: ["app/audit.py"] }
+:::
+
+::: test
+name: a store merge joins the marks of both branches
+given: { ours_marks: "app/refunds.py", theirs_marks: "app/mail.py", also: same_bytes_claimed_on_one_side }
+expect: { marked: ["app/mail.py", "app/refunds.py"], claimed_lines: unmarked, fsck: healthy }
+:::
+
+::: test
+name: removed lines stay marked until the text is back or a supplied claim reaches the place
+given: { edit: lines_removed_inside_a_claimed_range, land: { sentence: unrelated }, then: [insert_above, restore, remove_again, claim_the_line_after] }
+expect: { mark: { lines: line_before_the_gap, deleted: 2 }, after_restore: none, after_claim: none, fsck: healthy }
+:::
+
+::: test
+name: a covered file moved with the same bytes is no change and takes its marks along
+given: { moved: [claimed, unclaimed, two_with_the_same_bytes], marks: [changed_lines, removed_lines], then: [land, restore] }
+expect: { new_paths: the_marks_they_had, old_paths: none, after_restore: none, fsck: healthy }
+:::
+
+::: test
+name: an observation depends on the given state and not on the head on disk
+given: { state: marked, disk_head: [that_state, an_earlier_one] }
+expect: { observed: same }
+:::
+
+::: test
+name: claims added to a sentence leave its older claims whole and their changes marked
+given: { older_claim_spans: [changed_line, removed_lines], land_adding: another_line }
+expect: { live_claims: before_plus_added, still_marked: [changed_line, removed_lines] }
+:::
+
+::: test
+name: a claim outside the module's covers is refused
+given: { claim_path: "svc/ledger.go", covers: ["app/**"] }
+expect: { exit_code: 20, refusal: attribution-out-of-cover }
+:::
+
+::: test
+name: land carries the claims that still hold and resolves an id from the earlier prompt
+given: { landing: { sentence_rewritten_and_claimed: 1, sentence_added: 1, sentences_kept: 2 } }
+expect: { claims_after: 3, orphans_after: 1, prompt_file_written: true }
+:::
+
+::: test
+name: a key the kind gives no meaning to is refused
+given: { frontmatters: [{ kind: spec, targets: [rust] }, { kind: generated, covers: ["a/**"] }, { kind: anchored }] }
+expect: { refused: 3 }
+:::
+napl-store snapshot v1 3865
+{"contractVersion":5,"event":"3662efe7e3a0ad91ace683a9e0477014c9b39871600a94daa6931957496c72b2","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["68f43c21ebaec21c38fcfa4ff4c7d1a6f2ceae6791d8a1cc1c533d5766ef525c"],"states":[{"module":"agent","state":"70a6554c5dabf417b0c7c21859621e450c0442c2adce1654bc8ccaf43c03ec29","target":"rust"},{"module":"ci","state":"ad74c0bc486e5a4d708fbd185b23e6180c9596da786efb43d419781994b7cc63","target":"rust"},{"module":"commands","state":"a80db9748bb327cde088968f3718a0510195dd9db8027886d699b7523994cbfa","target":"rust"},{"module":"digest","state":"6e0cd66ec3f5f3af0060f718cea71a8a71c9fb038b89fbb7a283ca386bf88888","target":"rust"},{"module":"doctor","state":"e017362108dc52660e8cb890f6420b797c62f93c4a48cdaceae18f732e4449ee","target":"rust"},{"module":"drift","state":"232966bf4a4f912f0f02ce9e962a3093e4d29850f9a7c6f62d1b5d357ba67036","target":"rust"},{"module":"hook","state":"1672226aed3c9ba58e47c41f7419dde31bf1874c23526aed9d4e323fdcbbafb0","target":"rust"},{"module":"installers","state":"1e503b739b3fb828a80070fa2f41a88ba19b09413d4a3953f0c94684bb1016b6","target":"rust"},{"module":"interop","state":"f106da8ffb4891f24fb4f98a051828c71395b4f165a34863c15ab73f661c49e3","target":"rust"},{"module":"kinds","state":"a2385a2972e7a61fad2f39980ff9047a2669b471c511e239821e71e98b40bd9b","target":"rust"},{"module":"mcp","state":"8cc00a88afd94a9d6452f7803385d988c65c58fd154977673b7827ba6c638ac7","target":"rust"},{"module":"merge","state":"0452a56748615d77755046d627bb8bb8ed18a327156bfdb5f6d8dfa7cdb197f0","target":"rust"},{"module":"migrate","state":"2c1abe3dcd52cd0b9164a172248f37ade57864437bb3e0b4795085672bf9e7ec","target":"rust"},{"module":"napl","state":"5bb3ac8c1320c9e9740fa1a141593d0c60bbe865194754e57192a7ea561f09d4","target":"rust"},{"module":"napl_redact","state":"65286dae97e43751c0883796fc7b24396c6900eab7c25e81c39ea1b669b93bd3","target":"rust"},{"module":"napl_store","state":"70f5fa3e368032e16197abc167efb99433591c68e250247821afb0e255e0f66d","target":"rust"},{"module":"napl_sync","state":"1fc76e18f889b5c823ba950e32bee6aa65ec8649c7e7db38d4e1c5e71c4e4f11","target":"rust"},{"module":"napl_sync_api","state":"f3012736264b167c36c93832404123c0d2c7575cee043dc8879bfb30b55cd677","target":"rust"},{"module":"proposals","state":"08c42659aa8499194697d826dd0dcfda4ed2aa8dec871047030b45a04a58d6f4","target":"rust"},{"module":"query","state":"14ab1299951bad0afbd9d16f2e4526d1df596686940981b3edf486564a76a539","target":"rust"},{"module":"reanchor","state":"b8dd4c6e845a684fde629219af5e8816b083dde800ad519a44e62ab69b384fb6","target":"rust"},{"module":"reconcile","state":"110f98f70c150138790392df03b251b4c2170a19b8e03c918fe29c2e12b3b4b2","target":"rust"},{"module":"review","state":"520357820cfada0c27d64327f0acd3a460c6288a12f8822e46f4513764078353","target":"rust"},{"module":"scrub","state":"69cd601e84ce80dbac91d1f82594800b2675c04dee71d726c7392d1269e572f0","target":"rust"},{"module":"serve","state":"5f24f4c813dcafc89d71b882f3a1a2c700a1c6c56fc6dd6be5b27b3aa5749eed","target":"rust"},{"module":"stats","state":"c45d923f91c84e595a2b90f70e618b788b42d9aa675f2e1853148fbaa88c7693","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"e1f51423f1daa47e7f5f123019f0a0c9a394889d15bd794083f9b6c757255e0b","target":"rust"}]}
+napl-store module-state v1 673
+{"attribution":{"promptHash":"9ba1b5860244c1c089d98f248bc00f2d124ea6402616fd8fdd821f8c63662458","record":"f348bbdc927765def72b897ca9bd921205b55ebfb3bf6b93d72c22db7f0ecf26","stale":false},"contractVersion":5,"inputKey":"11dacd2d0052c5f8f83a84c2bf6bdf91f4fa92905971a09a56a917d3f0d76481","module":"kinds","outputTree":"7775907a323ef94ea4a844b0adee43b94ab31f143dfe35051007be6158013b8a","prompt":"57692c98d2e573976488c3c263b1494ac1a304d65774b2e36156184dd38d3450","promptPath":"crates/napl/kinds.napl","sliceHash":"faac049c961d2a5cb1d95739e01ab058f154634a7103912ede6a7b1170fbedb7","surfaceHash":"3300a8e1e8321932110e27afe9cef3e078f80a99e491bd56d328abbc0d068788","target":"rust"}
+napl-store tree v1 129
+{"entries":[{"hash":"b311f43c886e5f9d80d8bd24a5caff42100cde838b49c9976c00840b5e1a9eaf","kind":"dir","mode":16384,"name":"src"}]}
+napl-store tree v1 380
+{"entries":[{"hash":"70c00ed4278ba400a19cf857de5330403de824028c08f32af3b0931690cbd543","kind":"file","mode":33188,"name":"ignore_rules.rs"},{"hash":"01d6396b0d74078daed7ae46fab3c71183d20a2c794ba09c906c8e98e70babfd","kind":"dir","mode":16384,"name":"kinds"},{"hash":"182e18201f36b0dbe924634ea46498fbf445c50d88d29c6f9f0a9ecb1ff08082","kind":"file","mode":33188,"name":"kinds.rs"}]}
+napl-store receipt v1 1071
+{"baseStateKey":"adafc582bb1e4ed923e09db308bdad7a212bd0e237abed943c7720e75f83b678","baseStoreSnapshot":"81fff8949d1c7ffbb2b20dfa5b69de578dec1b032d3a88b22c3c81fbae8e4485","baseWorkspaceHash":"8db54995a7e655b9a07903975ccabe7c25ed6a638af4e2c7881a68b50b82cf90","candidateTreeHash":"7775907a323ef94ea4a844b0adee43b94ab31f143dfe35051007be6158013b8a","contractVersion":5,"inputKey":"39e2d5877ddc11411c6d28a5e6170c81d25d9ccc42d736a011e35b1235fe0703","module":"kinds","outputManifest":[{"hash":"70c00ed4278ba400a19cf857de5330403de824028c08f32af3b0931690cbd543","path":"crates/napl/src/ignore_rules.rs"},{"hash":"182e18201f36b0dbe924634ea46498fbf445c50d88d29c6f9f0a9ecb1ff08082","path":"crates/napl/src/kinds.rs"},{"hash":"48c9192fc2ae19ac12be7cf086b1dad147feaea2301745cad96f117ddb185506","path":"crates/napl/src/kinds/unexplained.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"90b22a6814b347e7109369ca84d908e1536e0c8bc4bebe7067ecce9e3c24198e","target":"rust"}
+napl-store blob v1 3713
+module: "kinds"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 93
+      - 114
+    file: "crates/napl/src/kinds/unexplained.rs"
+    lines:
+      - 37
+      - 393
+    note: "a landing marks the changed lines no supplied claim covers, and the marks move with their lines until a claim covers them"
+  - promptLines:
+      - 10
+      - 28
+    file: "crates/napl/src/kinds.rs"
+    lines:
+      - 57
+      - 99
+    note: "the frontmatter kind is generated, anchored or spec, and kind_of and covers_of read it without judging the body"
+  - promptLines:
+      - 30
+      - 52
+    file: "crates/napl/src/ignore_rules.rs"
+    lines:
+      - 8
+      - 240
+    note: "covered files leave out what gitignore names, read as files without a git process"
+  - promptLines:
+      - 54
+      - 72
+    file: "crates/napl/src/kinds.rs"
+    lines:
+      - 142
+      - 275
+    note: "the sentences of a prompt have durable references and a claim names one of them"
+  - promptLines:
+      - 54
+      - 72
+    file: "crates/napl/src/kinds.rs"
+    lines:
+      - 627
+      - 818
+    note: "a claim is validated against its covered file and refused naming the claim and the contract"
+  - promptLines:
+      - 74
+      - 180
+    file: "crates/napl/src/kinds.rs"
+    lines:
+      - 1382
+      - 1568
+    note: "a landing records the prompt, the claims and one line map per covered file, never the code, and reports the claims it lost"
+  - promptLines:
+      - 182
+      - 196
+    file: "crates/napl/src/kinds.rs"
+    lines:
+      - 1168
+      - 1345
+    note: "two landings of one module are joined by their claims and coverage"
+  - promptLines:
+      - 198
+      - 218
+    file: "crates/napl/src/kinds.rs"
+    lines:
+      - 501
+      - 605
+    note: "a committed state is read against the working tree by following its claims"
+  - promptLines:
+      - 220
+      - 226
+    file: "crates/napl/src/kinds.rs"
+    lines:
+      - 2121
+      - 2231
+    note: "napl init --seed writes a starter anchored prompt for a directory"
+  - promptLines:
+      - 132
+      - 134
+    file: "crates/napl/src/kinds/unexplained.rs"
+    lines:
+      - 503
+      - 512
+    note: "a moved covered file is judged under its old path, so it is no change and its marks go along"
+  - promptLines:
+      - 133
+      - 134
+    file: "crates/napl/src/kinds/unexplained.rs"
+    lines:
+      - 348
+      - 354
+    note: "the explained text is followed back under the old name, so putting the recorded text back settles the marks"
+  - promptLines:
+      - 135
+      - 135
+    file: "crates/napl/src/kinds/unexplained.rs"
+    lines:
+      - 459
+      - 467
+    note: "a claim follows its file as it follows its lines"
+  - promptLines:
+      - 135
+      - 136
+    file: "crates/napl/src/kinds/unexplained.rs"
+    lines:
+      - 467
+      - 489
+    note: "a file no claim followed is paired by bytes with a gone one, several in path order"
+  - promptLines:
+      - 139
+      - 141
+    file: "crates/napl/src/kinds/unexplained.rs"
+    lines:
+      - 257
+      - 285
+    note: "the transitions that lead to a state, or for a merged one those that first recorded its bytes"
+  - promptLines:
+      - 139
+      - 141
+    file: "crates/napl/src/kinds/unexplained.rs"
+    lines:
+      - 295
+      - 324
+    note: "the name a file had before a landing that only moved it"
+  - promptLines:
+      - 236
+      - 237
+    file: "crates/napl/src/kinds/unexplained.rs"
+    lines:
+      - 505
+      - 509
+    note: "a file new with no claim to follow it is marked whole"
+  - promptLines:
+      - 238
+      - 239
+    file: "crates/napl/src/kinds/unexplained.rs"
+    lines:
+      - 350
+      - 351
+    note: "history is followed to an old name only through a move of the same bytes"
+napl-store receipt v1 1071
+{"baseStateKey":"adafc582bb1e4ed923e09db308bdad7a212bd0e237abed943c7720e75f83b678","baseStoreSnapshot":"68f43c21ebaec21c38fcfa4ff4c7d1a6f2ceae6791d8a1cc1c533d5766ef525c","baseWorkspaceHash":"8db54995a7e655b9a07903975ccabe7c25ed6a638af4e2c7881a68b50b82cf90","candidateTreeHash":"7775907a323ef94ea4a844b0adee43b94ab31f143dfe35051007be6158013b8a","contractVersion":5,"inputKey":"11dacd2d0052c5f8f83a84c2bf6bdf91f4fa92905971a09a56a917d3f0d76481","module":"kinds","outputManifest":[{"hash":"70c00ed4278ba400a19cf857de5330403de824028c08f32af3b0931690cbd543","path":"crates/napl/src/ignore_rules.rs"},{"hash":"182e18201f36b0dbe924634ea46498fbf445c50d88d29c6f9f0a9ecb1ff08082","path":"crates/napl/src/kinds.rs"},{"hash":"48c9192fc2ae19ac12be7cf086b1dad147feaea2301745cad96f117ddb185506","path":"crates/napl/src/kinds/unexplained.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"faac049c961d2a5cb1d95739e01ab058f154634a7103912ede6a7b1170fbedb7","target":"rust"}

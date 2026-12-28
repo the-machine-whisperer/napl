@@ -171,8 +171,8 @@ entries:
       - 55
     note: "drafts are written to the local draft area that the proposals module reads"
   - promptLines:
-      - 633
-      - 651
+      - 639
+      - 657
     file: "crates/napl/src/amend/claims.rs"
     lines:
       - 13
@@ -259,32 +259,32 @@ entries:
       - 782
     note: "a resolves naming no drafted proposal is refused with reference-unresolvable"
   - promptLines:
-      - 655
-      - 656
+      - 661
+      - 662
     file: "crates/napl/src/amend/refusal.rs"
     lines:
       - 15
       - 20
     note: "a refusal holds a code, the argument path it is about and a hint"
   - promptLines:
-      - 655
-      - 656
+      - 661
+      - 662
     file: "crates/napl/src/amend/refusal.rs"
     lines:
       - 22
       - 29
     note: "a refusal is built from a code, a location and a hint"
   - promptLines:
-      - 655
-      - 655
+      - 661
+      - 661
     file: "crates/napl/src/amend/refusal.rs"
     lines:
       - 31
       - 34
     note: "a refusal serializes as an object with code, where and hint"
   - promptLines:
-      - 657
-      - 657
+      - 663
+      - 663
     file: "crates/napl/src/amend/refusal.rs"
     lines:
       - 36
@@ -387,618 +387,634 @@ entries:
       - 449
     note: "remove-section resolves to one cut edit over the section's bytes"
   - promptLines:
-      - 532
-      - 535
+      - 536
+      - 539
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 4
       - 8
     note: "the outline imports the store's segmenter and sub-span record, the docs-fence splitter and the body normalizer"
   - promptLines:
-      - 540
-      - 542
+      - 544
+      - 546
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 10
       - 10
     note: "the text before the first heading is the section _preamble"
   - promptLines:
-      - 560
-      - 561
+      - 566
+      - 567
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 12
       - 12
     note: "a sentence id carries the first 16 hex digits of its content hash"
   - promptLines:
-      - 537
-      - 539
+      - 541
+      - 543
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 29
       - 40
     note: "a section holds its anchor, title, level, byte ranges and parent, and runs to the next heading of equal or higher level"
   - promptLines:
-      - 544
-      - 545
+      - 548
+      - 549
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 42
       - 48
     note: "a heading holds its start, level, title and optional explicit anchor"
   - promptLines:
-      - 532
-      - 533
+      - 536
+      - 537
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 50
       - 56
     note: "the outline holds the sections, the sentences and the atoms of the segmented prompt"
   - promptLines:
-      - 550
-      - 552
+      - 554
+      - 556
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 58
       - 66
     note: "sections are looked up by anchor"
   - promptLines:
-      - 537
-      - 539
+      - 541
+      - 543
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 75
       - 81
     note: "the sentences within a section are all those that start inside its range, including its child sections"
   - promptLines:
-      - 537
-      - 539
+      - 541
+      - 543
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 83
       - 88
     note: "a section contains another when the other starts inside its range"
   - promptLines:
-      - 537
-      - 539
+      - 541
+      - 543
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 90
       - 94
     note: "the first heading at or after a byte position is found by start"
   - promptLines:
-      - 559
-      - 561
+      - 565
+      - 567
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 96
       - 98
     note: "the sentences of one atom are its sub-spans"
   - promptLines:
-      - 532
-      - 533
+      - 536
+      - 537
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 100
       - 103
     note: "an atom's byte range is read from the segmentation"
   - promptLines:
-      - 559
-      - 561
+      - 565
+      - 567
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 105
       - 107
     note: "a sentence id is the parent atom index, a dot, the sub index, a colon and the first 16 hex digits of the content hash"
   - promptLines:
-      - 547
-      - 549
+      - 551
+      - 553
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 109
       - 119
     note: "a slug is the title lowercased with each run of characters other than a-z, 0-9 and underscore turned into one hyphen and the ends trimmed"
   - promptLines:
-      - 536
-      - 537
+      - 540
+      - 541
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 121
       - 122
     note: "a heading's level is the count of leading hash characters"
   - promptLines:
-      - 544
-      - 545
+      - 548
+      - 549
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 123
       - 131
     note: "a heading ending in {#id} with a non-empty id has the explicit anchor id, and the title is the text before it"
   - promptLines:
-      - 532
-      - 533
+      - 536
+      - 537
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 133
       - 140
     note: "the outline segments the prompt with segment and takes the atoms that start at or after the end of the frontmatter"
   - promptLines:
-      - 540
-      - 541
+      - 544
+      - 545
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 141
       - 147
     note: "the atoms before the first heading that hold text form the _preamble section, level 0 and listed first"
   - promptLines:
-      - 559
-      - 560
+      - 565
+      - 566
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 148
       - 159
     note: "every sentence sub-span of the segmentation is a sentence with its id"
   - promptLines:
-      - 540
-      - 542
+      - 544
+      - 546
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 177
       - 193
     note: "the _preamble section is present when atoms with text precede the first heading, has level 0 and no heading"
   - promptLines:
-      - 533
-      - 533
+      - 537
+      - 537
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 195
       - 211
     note: "the body starts after the closing fence of the frontmatter, or at the start when there is none"
   - promptLines:
-      - 534
-      - 536
+      - 538
+      - 540
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 213
       - 218
     note: "the lines inside docs-family fences are found with split_docs"
   - promptLines:
-      - 534
-      - 536
+      - 538
+      - 540
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 220
       - 222
     note: "a byte offset is turned into a body line number to compare it with the fences"
   - promptLines:
-      - 533
-      - 536
+      - 537
+      - 540
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 224
       - 246
     note: "atoms that start at or after the frontmatter with a first byte # are headings, except those inside a docs-family fence"
   - promptLines:
-      - 537
-      - 540
+      - 541
+      - 544
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 248
       - 272
     note: "a section is its heading plus every atom up to the next heading of equal or higher level, and the text it owns directly runs only to the next heading of any level"
   - promptLines:
-      - 548
-      - 550
+      - 552
+      - 554
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 274
       - 276
     note: "a title with an empty slug gets the slug section-n from its 1-based heading position"
   - promptLines:
-      - 548
-      - 550
+      - 552
+      - 554
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 278
       - 295
     note: "an empty slug is replaced by section-n and an explicit anchor stands as the heading's own base"
   - promptLines:
-      - 550
-      - 556
+      - 554
+      - 560
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 296
       - 320
     note: "the anchor is the slug unless another heading shares it or an explicit anchor equals it, then it is the heading path, and when that path equals an explicit anchor it is section-n"
   - promptLines:
-      - 552
-      - 554
+      - 556
+      - 558
     file: "crates/napl/src/amend/outline.rs"
     lines:
       - 322
       - 331
     note: "the heading path is the anchors or slugs of the enclosing headings and the heading's own slug joined by a dot"
   - promptLines:
-      - 570
-      - 570
+      - 576
+      - 576
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 9
       - 10
     note: "the ops are the six I-06 kinds"
   - promptLines:
-      - 573
-      - 573
+      - 579
+      - 579
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 11
       - 15
     note: "add-sentence carries a section, an optional after and a text"
   - promptLines:
-      - 578
-      - 578
+      - 584
+      - 584
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 16
       - 19
     note: "modify-sentence carries a sentence and a text"
   - promptLines:
-      - 580
-      - 580
+      - 586
+      - 586
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 20
       - 22
     note: "remove-sentence carries a sentence"
   - promptLines:
-      - 586
-      - 586
+      - 592
+      - 592
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 23
       - 29
     note: "add-section carries an optional after, a title, an optional anchor, a level and sentences"
   - promptLines:
-      - 597
-      - 597
+      - 603
+      - 603
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 30
       - 33
     note: "rename-section carries a section and a title"
   - promptLines:
-      - 601
-      - 601
+      - 607
+      - 607
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 34
       - 37
     note: "remove-section carries a section"
   - promptLines:
-      - 570
-      - 571
+      - 576
+      - 577
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 47
       - 66
     note: "an op field is a string, and a missing or non-string field is refused with usage"
   - promptLines:
-      - 589
-      - 590
+      - 595
+      - 596
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 68
       - 76
     note: "the level runs from 1 through 6, else usage"
   - promptLines:
-      - 586
-      - 588
+      - 592
+      - 594
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 78
       - 90
     note: "the sentences of an add-section are an array of strings"
   - promptLines:
-      - 570
-      - 571
+      - 576
+      - 577
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 92
       - 101
     note: "an op object with a key outside its own keys is refused with usage"
   - promptLines:
-      - 570
-      - 571
+      - 576
+      - 577
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 103
       - 111
     note: "ops is an array, and an empty op list is refused with usage"
   - promptLines:
-      - 570
-      - 571
+      - 576
+      - 577
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 113
       - 120
     note: "each op is an object with an op field"
   - promptLines:
-      - 573
-      - 573
+      - 579
+      - 579
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 121
       - 128
     note: "add-sentence takes only op, section, after and text"
   - promptLines:
-      - 578
-      - 578
+      - 584
+      - 584
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 129
       - 135
     note: "modify-sentence takes only op, sentence and text"
   - promptLines:
-      - 580
-      - 580
+      - 586
+      - 586
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 136
       - 141
     note: "remove-sentence takes only op and sentence"
   - promptLines:
-      - 586
-      - 586
+      - 592
+      - 592
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 142
       - 151
     note: "add-section takes only op, after, title, anchor, level and sentences"
   - promptLines:
-      - 597
-      - 597
+      - 603
+      - 603
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 152
       - 158
     note: "rename-section takes only op, section and title"
   - promptLines:
-      - 601
-      - 601
+      - 607
+      - 607
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 159
       - 164
     note: "remove-section takes only op and section"
   - promptLines:
-      - 570
-      - 571
+      - 576
+      - 577
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 165
       - 172
     note: "an op name outside the six kinds is refused with usage naming them"
   - promptLines:
-      - 627
-      - 628
+      - 633
+      - 634
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 174
       - 192
     note: "a sentence id that is not atom.sub:16-to-64-hex-digits is refused with usage"
   - promptLines:
-      - 628
-      - 630
+      - 634
+      - 636
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 194
       - 214
     note: "an id whose position or hash does not match the base is sentence-not-found, and the hint names the current id when some sentence has that hash"
   - promptLines:
-      - 630
-      - 631
+      - 636
+      - 637
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 216
       - 234
     note: "an anchor that names no section, or more than one, is reference-unresolvable"
   - promptLines:
-      - 625
-      - 627
+      - 631
+      - 633
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 236
       - 252
     note: "sentence text is trimmed and must be non-empty, one line, and must not start with # or a code fence, else op-not-applicable"
   - promptLines:
-      - 626
-      - 627
+      - 632
+      - 633
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 254
       - 262
     note: "a section title must be one non-empty line"
   - promptLines:
-      - 592
-      - 594
+      - 598
+      - 600
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 263
       - 271
     note: "a title containing {# is refused with op-not-applicable"
   - promptLines:
-      - 599
-      - 600
+      - 605
+      - 606
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 273
       - 283
     note: "naming _preamble where a heading is needed is op-not-applicable"
   - promptLines:
-      - 620
-      - 622
+      - 626
+      - 628
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 296
       - 307
     note: "a new paragraph or section is separated from the text before it by one blank line and from any heading after it by one blank line"
   - promptLines:
-      - 621
-      - 623
+      - 627
+      - 629
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 309
       - 317
     note: "a removal that reaches the end of the file also drops the blank lines that would be left dangling"
   - promptLines:
-      - 592
-      - 593
+      - 598
+      - 599
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 319
       - 330
     note: "a title with no letters or digits needs an explicit anchor, else op-not-applicable"
   - promptLines:
-      - 590
-      - 592
+      - 596
+      - 598
     file: "crates/napl/src/amend/ops.rs"
     lines:
       - 331
       - 346
     note: "the new anchor, explicit or slug, must not equal an existing anchor or _preamble, else anchor-collision"
   - promptLines:
-      - 606
-      - 608
+      - 612
+      - 614
     file: "crates/napl/src/amend/pins.rs"
     lines:
       - 1
       - 3
     note: "the pins module imports the edit helpers, the outline and the refusal type"
   - promptLines:
-      - 607
-      - 608
+      - 613
+      - 614
     file: "crates/napl/src/amend/pins.rs"
     lines:
       - 5
       - 8
     note: "a kept section is tracked by the byte where its heading starts"
   - promptLines:
-      - 607
-      - 608
+      - 613
+      - 614
     file: "crates/napl/src/amend/pins.rs"
     lines:
       - 10
       - 19
     note: "every section the ops do not remove is tracked, with its heading start moved by the edits"
   - promptLines:
-      - 613
-      - 614
+      - 619
+      - 620
     file: "crates/napl/src/amend/pins.rs"
     lines:
       - 21
       - 29
     note: "the anchor check repeats on the pinned text until no kept anchor moves"
   - promptLines:
-      - 612
-      - 613
+      - 618
+      - 619
     file: "crates/napl/src/amend/pins.rs"
     lines:
       - 30
       - 33
     note: "a section whose anchor would change gets its old anchor written as {#old} on its heading"
   - promptLines:
-      - 607
-      - 608
+      - 613
+      - 614
     file: "crates/napl/src/amend/pins.rs"
     lines:
       - 34
       - 44
     note: "the tracked heading starts are moved by the pins before the next check"
   - promptLines:
-      - 616
-      - 617
+      - 622
+      - 623
     file: "crates/napl/src/amend/pins.rs"
     lines:
       - 45
       - 50
     note: "anchors that keep moving while pinned are an anchor-collision"
   - promptLines:
-      - 607
-      - 608
+      - 613
+      - 614
     file: "crates/napl/src/amend/pins.rs"
     lines:
       - 52
       - 63
     note: "each kept section is looked up in the result by the level-positive heading that starts where it now starts"
   - promptLines:
-      - 617
-      - 618
+      - 623
+      - 624
     file: "crates/napl/src/amend/pins.rs"
     lines:
       - 64
       - 73
     note: "when the ops would turn the heading of a kept section into body text the amendment is op-not-applicable"
   - promptLines:
-      - 608
-      - 609
+      - 614
+      - 615
     file: "crates/napl/src/amend/pins.rs"
     lines:
       - 74
       - 74
     note: "the anchor of a kept section in the result is compared with its anchor in the base"
   - promptLines:
-      - 615
-      - 617
+      - 621
+      - 623
     file: "crates/napl/src/amend/pins.rs"
     lines:
       - 75
       - 84
     note: "when a moved section's heading already sets an anchor the amendment is anchor-collision"
   - promptLines:
-      - 609
-      - 613
+      - 615
+      - 619
     file: "crates/napl/src/amend/pins.rs"
     lines:
       - 85
       - 89
     note: "a section whose anchor would change is collected to have its old anchor pinned"
   - promptLines:
-      - 612
-      - 613
+      - 618
+      - 619
     file: "crates/napl/src/amend/pins.rs"
     lines:
       - 91
       - 99
     note: "the pin is an insertion of {#old} at the end of the heading line"
   - promptLines:
-      - 607
-      - 608
+      - 613
+      - 614
     file: "crates/napl/src/amend/pins.rs"
     lines:
       - 101
       - 113
     note: "a heading's start in the result is its start in the base moved by the edits, and an edit cutting into the heading removes it"
   - promptLines:
-      - 635
-      - 636
+      - 641
+      - 642
     file: "crates/napl/src/amend/claims.rs"
     lines:
       - 2
       - 8
     note: "the claims module imports the JSON types, the outline, the sentence resolver and the refusal helpers"
   - promptLines:
-      - 635
-      - 636
+      - 641
+      - 642
     file: "crates/napl/src/amend/claims.rs"
     lines:
       - 24
       - 24
     note: "a claim has only the keys sentence, path, lines and direction"
   - promptLines:
-      - 638
-      - 639
+      - 644
+      - 645
     file: "crates/napl/src/amend/claims.rs"
     lines:
       - 146
       - 152
     note: "a sentence may instead be an object carrying promptLines, and anything else is usage"
+  - promptLines:
+      - 530
+      - 532
+    file: "crates/napl/src/amend/mod.rs"
+    lines:
+      - 14
+      - 16
+    note: "the public names of the rebase, rebase_with and Readings among them"
+  - promptLines:
+      - 562
+      - 563
+    file: "crates/napl/src/amend/outline.rs"
+    lines:
+      - 161
+      - 175
+    note: "section_anchors answers the anchors of heading sections alone"

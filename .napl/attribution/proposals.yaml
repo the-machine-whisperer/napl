@@ -8,23 +8,23 @@ entries:
     file: "crates/napl/src/proposals.rs"
     lines:
       - 1
-      - 28
+      - 29
     note: "the module owns five files: proposals, landing, claim lines, principal and the rebase of an amendment"
   - promptLines:
       - 19
       - 24
     file: "crates/napl/src/proposals.rs"
     lines:
-      - 47
-      - 57
+      - 48
+      - 58
     note: "the registry takes the proposal and config commands"
   - promptLines:
       - 26
       - 59
     file: "crates/napl/src/proposals.rs"
     lines:
-      - 59
-      - 246
+      - 60
+      - 247
     note: "a proposal lives as a local draft, a shared ref or a provenance record, read through one view"
   - promptLines:
       - 61
@@ -47,16 +47,16 @@ entries:
       - 164
     file: "crates/napl/src/proposals.rs"
     lines:
-      - 454
-      - 1057
+      - 455
+      - 1095
     note: "the states of a proposal are derived from drafts, refs and decisions"
   - promptLines:
       - 166
       - 172
     file: "crates/napl/src/proposals.rs"
     lines:
-      - 1059
-      - 1148
+      - 1097
+      - 1186
     note: "a person editing the prompt moves a proposal to the state the edit makes true"
   - promptLines:
       - 174
@@ -67,42 +67,82 @@ entries:
       - 273
     note: "a proposal on a module that moved is rebased or named as an overlap"
   - promptLines:
-      - 196
-      - 365
+      - 202
+      - 371
     file: "crates/napl/src/landing.rs"
     lines:
       - 145
       - 1004
     note: "approval writes the decision and lands what the proposal composes, with its claims"
   - promptLines:
-      - 367
-      - 395
+      - 373
+      - 401
     file: "crates/napl/src/proposals.rs"
     lines:
-      - 1218
-      - 1310
+      - 1256
+      - 1348
     note: "what a commit lands is recorded as provenance"
   - promptLines:
-      - 397
-      - 411
+      - 403
+      - 417
     file: "crates/napl/src/proposals.rs"
     lines:
-      - 1343
-      - 1495
+      - 1381
+      - 1533
     note: "napl proposal lists, shows, shares and withdraws the drafts"
   - promptLines:
-      - 413
-      - 433
+      - 419
+      - 439
     file: "crates/napl/src/principal.rs"
     lines:
       - 21
       - 395
     note: "napl config principal reads or sets who decisions are recorded as, from the git identity or a config file"
   - promptLines:
-      - 435
-      - 452
+      - 441
+      - 458
     file: "crates/napl/src/proposals.rs"
     lines:
-      - 35
       - 36
+      - 37
     note: "the limits of an id and of the HMAC key"
+  - promptLines:
+      - 196
+      - 198
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 661
+      - 710
+    note: "a listing keeps each prompt it read and the paths one walk found, for every proposal it holds"
+  - promptLines:
+      - 198
+      - 200
+    file: "crates/napl/src/amend/rebase.rs"
+    lines:
+      - 68
+      - 81
+    note: "one Readings keeps the sentences and section anchors of a text once computed"
+  - promptLines:
+      - 198
+      - 200
+    file: "crates/napl/src/amend/rebase.rs"
+    lines:
+      - 232
+      - 234
+    note: "the base and the working-tree prompt are taken from Readings and the result is read each time"
+  - promptLines:
+      - 199
+      - 200
+    file: "crates/napl/src/amend/rebase.rs"
+    lines:
+      - 252
+      - 256
+    note: "anchors of base and current come from Readings, those of the result and merged text are computed each time"
+  - promptLines:
+      - 198
+      - 199
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 871
+      - 880
+    note: "one Listing, and so one Readings, serves a whole listing"
