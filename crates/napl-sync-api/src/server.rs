@@ -1,4 +1,4 @@
-use crate::auth::{caller, project_name_ok, AuthMode, Caller, OpenProjects, Role};
+use crate::auth::{caller, project_name_ok, still, AuthMode, Caller, OpenProjects, Role};
 use crate::cas::{cas, CasContext, CasRequest};
 use crate::db::{db_err, scoped, set, Db, EventRow};
 use crate::envelope::{inspect, Inspected};
@@ -10,10 +10,11 @@ use crate::refname::{parse_ref, RefKind};
 use crate::rescan::{blocking_rules, refuse_secrets};
 use crate::s3::{ObjectStore, Stored};
 use crate::wire::{
-    draft_not_syncable, forbidden, is_hash, is_request_id, object_absent, project_absent,
-    ref_name_invalid, ref_server_owned, reset_not_allowed, resource_limit, secret_detected,
-    unauthenticated, unavailable, unsupported_version, usage, SyncError, EVENT_LIMIT_MAX,
-    MAX_NAMES, MAX_OBJECT_BYTES, REASON_MAX, WAIT_DEFAULT_SECONDS, WAIT_MAX_SECONDS,
+    body_timeout, draft_not_syncable, forbidden, is_hash, is_request_id, object_absent,
+    project_absent, ref_name_invalid, ref_server_owned, reset_not_allowed, resource_limit,
+    secret_detected, unauthenticated, unavailable, unsupported_version, usage, SyncError,
+    BODY_SECONDS, EVENT_LIMIT_MAX, MAX_NAMES, MAX_OBJECT_BYTES, REASON_MAX, WAIT_DEFAULT_SECONDS,
+    WAIT_MAX_SECONDS,
 };
 use crate::{device, invitation, query, records, tenancy, web};
 use axum::body::{to_bytes, Body};
@@ -453,10 +454,12 @@ fn parse_events_query(query: Option<&str>) -> Result<EventsQuery, SyncError> {
     Ok(parsed)
 }
 
-async fn read_body(body: Body, limit: usize) -> Result<Vec<u8>, SyncError> {
-    match to_bytes(body, limit).await {
-        Ok(bytes) => Ok(bytes.to_vec()),
-        Err(_) => Err(resource_limit(limit + 1)),
+pub(crate) async fn read_body(body: Body, limit: usize) -> Result<Vec<u8>, SyncError> {
+    let arriving = to_bytes(body, limit);
+    match tokio::time::timeout(Duration::from_secs(BODY_SECONDS), arriving).await {
+        Ok(Ok(bytes)) => Ok(bytes.to_vec()),
+        Ok(Err(_)) => Err(resource_limit(limit + 1)),
+        Err(_) => Err(body_timeout()),
     }
 }
 
@@ -495,6 +498,7 @@ async fn record_ingress(
 ) -> Result<(), SyncError> {
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
+    still(&tx, who, project, None, |_| true).await?;
     let target = format!(
         "{reason}:{}",
         names.first().map(String::as_str).unwrap_or("")
@@ -567,6 +571,12 @@ async fn record_decision(
     Ok(())
 }
 
+impl Upload {
+    fn open_to(&self, role: Role) -> bool {
+        role != Role::Reviewer || self.inspected.kind.as_wire() == "decision"
+    }
+}
+
 /// Answers nothing when the object is stored already, else the project as it
 /// stands, to judge the new bytes by.
 async fn existing_object(
@@ -576,6 +586,7 @@ async fn existing_object(
 ) -> Result<Option<Hold>, SyncError> {
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
+    still(&tx, who, &upload.project, None, |role| upload.open_to(role)).await?;
     let held = hold::require(&tx, &upload.project, Access::Write).await?;
     let found = tx
         .execute(
@@ -625,6 +636,7 @@ async fn index_object(
 ) -> Result<bool, SyncError> {
     let mut conn = sink.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
+    still(&tx, who, &upload.project, None, |role| upload.open_to(role)).await?;
     let size = i32::try_from(upload.size).unwrap_or(i32::MAX);
     let (project, name, inspected) = (&upload.project, &upload.name, &upload.inspected);
     let created = tx
@@ -943,7 +955,7 @@ async fn ref_cas(
         role: who.role,
         request_id: request_id.to_string(),
     };
-    match cas(&app.db, &app.store, &ctx, name, kind, &request).await {
+    match cas(&app.db, &app.store, who, &ctx, name, kind, &request).await {
         Ok(done) => {
             app.merges.enqueue(&who.org, project);
             Ok((
@@ -1067,7 +1079,11 @@ async fn string_body<const N: usize>(
     body: Body,
     fields: [&str; N],
 ) -> Result<[String; N], SyncError> {
-    let object = parse_body(&read_body(body, JSON_BODY_LIMIT).await?)?;
+    strings(&read_body(body, JSON_BODY_LIMIT).await?, fields)
+}
+
+fn strings<const N: usize>(sent: &[u8], fields: [&str; N]) -> Result<[String; N], SyncError> {
+    let object = parse_body(sent)?;
     let mut allowed: Vec<&str> = vec!["v"];
     allowed.extend(fields);
     reject_unknown(&object, &allowed)?;
@@ -1151,16 +1167,17 @@ async fn global(
             Ok(Reply::Empty)
         }
         Route::Approve => {
+            let sent = read_body(body, JSON_BODY_LIMIT).await?;
             let session = crate::auth::session(&app.db, headers).await?;
-            let [code] = string_body(body, ["userCode"]).await?;
+            let [code] = strings(&sent, ["userCode"])?;
             device::approve(&app.db, &session, &code).await?;
             Ok(Reply::Empty)
         }
         Route::Me => Ok(Reply::Json(200, device::whoami(&app.db, headers).await?)),
         Route::WebLink => {
+            let sent = read_body(body, JSON_BODY_LIMIT).await?;
             let session = crate::auth::session(&app.db, headers).await?;
-            let object = body_object(body).await?;
-            web_link(app, &session, object).await
+            web_link(app, &session, parse_body(&sent)?).await
         }
         _ => Err(project_absent()),
     }
@@ -1321,6 +1338,10 @@ async fn answer(
     if app.settings.mode == AuthMode::Token && crate::auth::bearer(&parts.headers).is_none() {
         return Err(unauthenticated());
     }
+    let body = match route {
+        Some(Route::Missing) => Body::from(read_body(body, JSON_BODY_LIMIT).await?),
+        _ => body,
+    };
     let who = admitted(app, parts, project, access).await?;
     let route = route.ok_or_else(|| usage(format!("no route for {} {rest}", parts.method)))?;
     let request = ProjectRequest {
@@ -1328,7 +1349,7 @@ async fn answer(
         uri: &parts.uri,
         request_id,
     };
-    let waits = route == Route::Events;
+    let waits = matches!(route, Route::Events | Route::Query);
     let reply = in_project(app, route, &who, &request, body).await?;
     if waits {
         admitted(app, parts, project, access).await?;
@@ -1525,6 +1546,7 @@ mod tests {
 
     async fn cas_outcome(name: &str, body: &str) -> &'static str {
         let who = Caller {
+            credential: crate::auth::Credential::Anonymous,
             org: "open".to_string(),
             actor: "anonymous".to_string(),
             role: Role::Owner,

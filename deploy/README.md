@@ -27,7 +27,7 @@ docker compose -f deploy/compose.yaml run --rm operator erase --principal alice@
 docker compose -f deploy/compose.yaml run --rm operator gc
 ```
 
-`provision` prints an owner token once and, with `--public-url`, the owner's invitation link on a second line. `approve` signs a principal in without a link: run it with the code a client shows. `gc` deletes objects that have been unreachable for 30 days, deletes bytes in the bucket that no row names once they are a day old, and sweeps expired credentials, invitations and prompt references, so run it daily. It prints how many of each, the second kind as `orphaned`. An upload cut off by a crash of the server is what leaves such bytes. The bucket key needs to list the bucket as well as read, write and delete in it.
+`provision` prints an owner token once and, with `--public-url`, the owner's invitation link on a second line. `approve` signs a principal in without a link: run it with the code a client shows. `gc` deletes objects that have been unreachable for 30 days, deletes bytes in the bucket that no row names once they are a day old, and sweeps expired credentials, invitations and prompt references, so run it daily. It prints how many of each, the second kind as `orphaned`. An upload cut off by a crash of the server, or a `gc` that stopped half way, is what leaves such bytes. The bucket key needs to list the bucket as well as read, write and delete in it.
 
 A command word or flag the binary does not know ends with exit code 2 and starts nothing. `--help` prints the commands. The server is `serve`, as in `compose.yaml`; with no command word it serves too.
 
@@ -58,7 +58,7 @@ A project may hold 5 GiB of objects. `serve --project-quota-bytes <n>` changes t
 docker compose -f deploy/compose.yaml run --rm operator quota --project app --bytes 10737418240
 ```
 
-The command prints what the project holds. An upload that does not fit is refused with 413 `quota-exceeded`. `gc` is what frees room; `erase` removes a person, not objects.
+The command prints what the project holds. An upload that does not fit is refused with 413 `quota-exceeded`. `gc` is what frees room; `erase` removes a person, not objects; while it runs, writes to the projects that name them wait.
 
 ## Configuration
 

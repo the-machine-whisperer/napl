@@ -13,7 +13,7 @@ use std::sync::Arc;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 #[test]
-fn grants_and_refresh_chains_end_with_the_member_who_minted_them() {
+fn grants_end_with_the_member_who_minted_them_and_their_own_sign_in_then_opens_nothing() {
     let service = Service::start();
     service.provision("org-1", "p-a", ALICE);
     service.provision("org-1", "p-b", ALICE);
@@ -72,11 +72,14 @@ fn grants_and_refresh_chains_end_with_the_member_who_minted_them() {
 
     remove("p-b", BOB);
     service
-        .get("/v1/auth/me", Some(&bob))
-        .refused(401, "unauthenticated");
-    service
+        .get("/v1/p/p-b/refs", Some(&bob))
+        .refused(404, "project-absent");
+    let next = service
         .post("/v1/auth/refresh", None, json!({"refreshToken": refresh}))
-        .refused(401, "unauthenticated");
+        .expect(200)
+        .json();
+    let me = service.get("/v1/auth/me", next["accessToken"].as_str());
+    assert_eq!(me.expect(200).json()["projects"], json!([]));
 
     member("p-a", CAROL, "owner");
     let demoted = grant(&service.token(CAROL), "owner");

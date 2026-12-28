@@ -87,7 +87,7 @@ fn ended(service: &Service, args: &[&str]) -> (Option<i32>, String, String) {
         .stderr(Stdio::piped())
         .spawn()
         .expect("the binary runs");
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while child.try_wait().expect("a status").is_none() {
         if Instant::now() > deadline {
             let _ = child.kill();
@@ -453,4 +453,73 @@ fn an_unknown_command_or_flag_is_a_usage_error_and_starts_no_server() {
     let listen = format!("127.0.0.1:{}", free_port());
     let command = binary(&service, &["--listen", &listen, "--no-migrate"]);
     started(&service, command, format!("http://{listen}"));
+}
+
+/// B4.
+#[test]
+fn a_gc_that_stops_half_way_leaves_no_row_without_bytes() {
+    let service = Service::start();
+    let (alice, _) = owner_and_contributor(&service);
+    let object = blob("unreachable once");
+    service.upload("p-a", &alice, std::slice::from_ref(&object));
+    let run = |sql: &str| {
+        service.runtime.block_on(async {
+            let (client, connection) =
+                tokio_postgres::connect(&service.infra.admin_url(), tokio_postgres::NoTls)
+                    .await
+                    .expect("admin");
+            tokio::spawn(connection);
+            client.batch_execute(sql).await.expect("runs");
+        });
+    };
+    let gc = || operator(&service.infra, &["gc", "--older-than-days", "0"]);
+    let readable = || {
+        let path = format!("/v1/p/p-a/objects/{}", object.0);
+        service.get(&path, Some(&alice)).status
+    };
+
+    run("create function refuse() returns trigger as $$ begin raise exception 'the database went away'; end; $$ language plpgsql; \
+         create trigger refuse before delete on objects for each statement execute function refuse();");
+    assert!(!gc().0);
+    assert_eq!(service.put_object("p-a", &alice, &object).status, 200);
+    assert_eq!(readable(), 200);
+
+    run("drop trigger refuse on objects; \
+         create trigger refuse before insert on objects for each row when (new.uploaded_by = 'operator') execute function refuse();");
+    assert!(!gc().0);
+    assert!(!has_row(&service, "p-a", &object.0));
+    assert!(in_bucket(&service, "p-a", &object.0));
+    assert_eq!(service.put_object("p-a", &alice, &object).status, 201);
+    assert_eq!(readable(), 200);
+
+    run("drop trigger refuse on objects");
+    let (ok, said) = gc();
+    assert!(ok && said.contains("deleted 1"), "{said}");
+    assert!(!in_bucket(&service, "p-a", &object.0));
+}
+
+/// A11: a body that never arrives is given up.
+#[test]
+fn a_body_that_does_not_arrive_is_given_up_after_a_minute() {
+    let service = Service::start();
+    let (alice, _) = owner_and_contributor(&service);
+    let object = blob("never whole");
+    let address = service.base.strip_prefix("http://").expect("an address");
+    let mut stream = std::net::TcpStream::connect(address).expect("connects");
+    let head = format!(
+        "PUT /v1/p/p-a/objects/{} HTTP/1.1\r\nhost: {address}\r\nauthorization: Bearer {alice}\r\ncontent-length: {}\r\n\r\n",
+        object.0,
+        object.1.len()
+    );
+    stream.write_all(head.as_bytes()).expect("a head");
+    let started = Instant::now();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(90)))
+        .expect("a timeout");
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).expect("an answer");
+    let waited = started.elapsed().as_secs();
+    assert!((58..80).contains(&waited), "{waited}");
+    assert!(answer.starts_with("HTTP/1.1 408 "), "{answer}");
+    assert!(answer.contains("body-timeout"), "{answer}");
 }

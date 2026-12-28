@@ -5,7 +5,11 @@ mod common;
 use common::service::*;
 use reqwest::header::HeaderMap;
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::io::{Read as _, Write as _};
+use std::net::TcpStream;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 const LEAD: &str = "lead@example.org";
 const WRONG: &str = "BBBB-BBBB";
@@ -837,4 +841,560 @@ fn one_org_cannot_use_up_a_names_limits_for_another() {
     }
     accept(&service, &newcomer, &user, None).expect(429);
     approve(&service.token(CAROL), &user).expect(204);
+}
+
+/// A12: what a holder of a name limited to one org types there never blocks the
+/// links of that name in another.
+#[test]
+fn wrong_codes_on_an_inviters_links_in_one_org_leave_their_links_in_another_alone() {
+    let (service, alice, dave) = two_orgs();
+    let there = owners_link(&service, &dave, "p-b", ALICE, "owner");
+    let claimed = access(&joined(&service, &there));
+    assert_eq!(projects(&service, &claimed), ["p-b"]);
+    let spent: Vec<String> = (0..5)
+        .map(|index| {
+            let name = format!("guess-{index}@example.org");
+            owners_link(&service, &claimed, "p-b", &name, "reviewer")
+        })
+        .collect();
+    for url in &spent[..4] {
+        for _ in 0..5 {
+            accept(&service, url, WRONG, None).expect(400);
+        }
+    }
+    accept(&service, &spent[4], WRONG, None).expect(429);
+    joined(
+        &service,
+        &owners_link(&service, &alice, "p-a", CAROL, "reviewer"),
+    );
+}
+
+/// A13.
+#[test]
+fn a_sign_in_the_operator_approved_outlives_every_removal() {
+    let (service, alice, dave) = two_orgs();
+    let newcomer = service.token(LEAD);
+    for (owner, project) in [(&alice, "p-a"), (&dave, "p-b")] {
+        put_member(&service, owner, project, LEAD, "reviewer").expect(200);
+        remove(&service, owner, project, LEAD).expect(204);
+        assert!(projects(&service, &newcomer).is_empty());
+        service
+            .get(&format!("/v1/p/{project}/refs"), Some(&newcomer))
+            .refused(404, "project-absent");
+    }
+    put_member(&service, &alice, "p-a", LEAD, "reviewer").expect(200);
+    assert_eq!(projects(&service, &newcomer), ["p-a"]);
+}
+
+/// A request whose head has arrived and whose body has not.
+struct Held {
+    what: String,
+    stream: TcpStream,
+    body: Vec<u8>,
+}
+
+fn held(service: &Service, method: &str, path: &str, headers: &str, body: Vec<u8>) -> Held {
+    let address = service.base.strip_prefix("http://").expect("an address");
+    let mut stream = TcpStream::connect(address).expect("connects");
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nhost: {address}\r\n{headers}content-length: {}\r\nconnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).expect("a head");
+    Held {
+        what: format!("{method} {path}"),
+        stream,
+        body,
+    }
+}
+
+fn finished(mut held: Held) -> (String, u16, String) {
+    held.stream.write_all(&held.body).expect("a body");
+    let mut answer = String::new();
+    held.stream.read_to_string(&mut answer).expect("an answer");
+    let status = answer
+        .split(' ')
+        .nth(1)
+        .and_then(|status| status.parse().ok());
+    (held.what, status.unwrap_or(0), answer)
+}
+
+fn as_bearer(token: &str) -> String {
+    format!("authorization: Bearer {token}\r\n")
+}
+
+/// Every write that carries a body, held back, by one owner of `p-a`.
+fn writes(service: &Service, token: &str, label: &str, branch: &str, next: &str) -> Vec<Held> {
+    let send = |method: &str, path: &str, body: Vec<u8>| {
+        held(
+            service,
+            method,
+            &format!("/v1/p/p-a/{path}"),
+            &as_bearer(token),
+            body,
+        )
+    };
+    let text = |body: Value| body.to_string().into_bytes();
+    let fresh = blob(&format!("fresh {label}"));
+    let stored = blob("stored already");
+    let named = decision(&"a".repeat(64), "approved", label);
+    let draft = frame(
+        napl_store::store_hash::ObjectKind::Proposal,
+        &json!({"v": 1, "base": next, "module": "m", "ops": [], "attribution": [], "disposition": "amended", "promptRefs": [], "rationale": label}),
+    );
+    vec![
+        send(
+            "PUT",
+            &format!("members/{label}@example.org"),
+            text(json!({"role": "owner"})),
+        ),
+        send(
+            "PUT",
+            &format!("members/{CAROL}"),
+            text(json!({"role": "owner"})),
+        ),
+        send("POST", "tokens", text(json!({"role": "owner"}))),
+        send(
+            "PUT",
+            "policy",
+            text(json!({"policy": {"v": 1}, "retentionDays": 7})),
+        ),
+        send(
+            "POST",
+            &format!("refs/branches/{label}:cas"),
+            text(json!({"expected": null, "next": next, "closure": [next]})),
+        ),
+        send(
+            "POST",
+            &format!("refs/{branch}:cas"),
+            text(
+                json!({"expected": next, "next": next, "closure": [next], "records": {"policy": ["absent"]}}),
+            ),
+        ),
+        send("PUT", &format!("objects/{}", fresh.0), fresh.1),
+        send("PUT", &format!("objects/{}", stored.0), stored.1),
+        send("PUT", &format!("objects/{}", named.0), named.1),
+        send("PUT", &format!("objects/{}", draft.0), draft.1),
+    ]
+}
+
+/// Everything a write to a project can change.
+fn content(service: &Service) -> String {
+    let tables = [
+        "members",
+        "grants",
+        "invitations",
+        "policies",
+        "refs",
+        "events",
+        "objects",
+        "decisions",
+        "decision_uploads",
+        "audit",
+        "device_codes",
+    ];
+    let sums: Vec<String> = tables
+        .iter()
+        .map(|table| {
+            format!("select '{table}' as name, coalesce(string_agg(t::text, ';' order by t::text), '') as rows from {table} t")
+        })
+        .collect();
+    let sql = format!(
+        "select string_agg(name || ':' || rows, chr(10) order by name) from ({}) s",
+        sums.join(" union all ")
+    );
+    service.admin_rows(&sql)[0].get(0)
+}
+
+#[track_caller]
+fn all_refused(service: &Service, before: &str, requests: Vec<Held>) {
+    let answered: Vec<_> = requests.into_iter().map(finished).collect();
+    let let_in: Vec<_> = answered
+        .iter()
+        .filter(|(_, status, answer)| *status != 401 || !answer.contains("unauthenticated"))
+        .map(|(what, status, _)| format!("{status} {what}"))
+        .collect();
+    assert!(let_in.is_empty(), "{let_in:#?}");
+    assert_eq!(content(service), before);
+}
+
+/// A11, for a sign-in and a project token that end while the body is out.
+#[test]
+fn a_write_whose_body_comes_after_the_end_of_its_sign_in_writes_nothing() {
+    let (service, alice, _) = two_orgs();
+    put_member(&service, &alice, "p-a", CAROL, "reviewer").expect(200);
+    let (objects, snapshot) = gen_snapshot("main", &[]);
+    service.upload("p-a", &alice, &objects);
+    service.upload("p-a", &alice, &[snapshot.clone(), blob("stored already")]);
+    service
+        .cas(
+            "p-a",
+            &alice,
+            "branches/main",
+            json!({"expected": null, "next": snapshot.0, "closure": [snapshot.0]}),
+        )
+        .expect(200);
+    let mint = |role: &str| {
+        let body = json!({ "role": role });
+        let minted = service.post("/v1/p/p-a/tokens", Some(&alice), body);
+        text(&minted.expect(200).json(), "token")
+    };
+    let usual = service.token(ALICE);
+    let mut worked = Vec::new();
+    for request in writes(&service, &usual, "usual", "branches/main", &snapshot.0) {
+        let (what, status, answer) = finished(request);
+        worked.push(status);
+        assert_ne!(status, 401, "{what}: {answer}");
+    }
+    assert_eq!(worked, [200, 200, 200, 200, 200, 200, 201, 200, 201, 422]);
+    put_member(&service, &alice, "p-a", CAROL, "reviewer").expect(200);
+
+    let (signed_in, grant) = (service.token(ALICE), mint("owner"));
+    let mut requests = writes(&service, &signed_in, "one", "branches/main", &snapshot.0);
+    requests.extend(writes(
+        &service,
+        &grant,
+        "two",
+        "branches/main",
+        &snapshot.0,
+    ));
+    for token in [&signed_in, &grant] {
+        requests.push(held(
+            &service,
+            "POST",
+            "/v1/p/p-a/objects:missing",
+            &as_bearer(token),
+            json!({"names": [snapshot.0]}).to_string().into_bytes(),
+        ));
+    }
+    let (_, user) = service.device_code();
+    for (path, body) in [
+        (
+            "/v1/p/p-a/invitations",
+            json!({"principal": LEAD, "role": "owner"}),
+        ),
+        ("/v1/auth/device/approve", json!({ "userCode": user })),
+        ("/v1/auth/web-links", json!({})),
+    ] {
+        requests.push(held(
+            &service,
+            "POST",
+            path,
+            &as_bearer(&signed_in),
+            body.to_string().into_bytes(),
+        ));
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    for token in [&signed_in, &grant] {
+        service
+            .post("/v1/auth/revoke", Some(token), json!({}))
+            .expect(204);
+    }
+    all_refused(&service, &content(&service), requests);
+}
+
+/// A11, for a membership that ends or loses the role, and a browser that signs
+/// out, while the body is out.
+#[test]
+fn a_write_whose_body_comes_after_the_membership_ended_writes_nothing() {
+    let (service, alice, dave) = two_orgs();
+    let grant = |token: &str, role: &str| {
+        let body = json!({ "role": role });
+        let minted = service.post("/v1/p/p-a/tokens", Some(token), body);
+        text(&minted.expect(200).json(), "token")
+    };
+    put_member(&service, &alice, "p-a", BOB, "owner").expect(200);
+    put_member(&service, &alice, "p-a", LEAD, "owner").expect(200);
+    let (bob, lead) = (service.token(BOB), service.token(LEAD));
+    let (bobs, leads) = (grant(&bob, "ci"), grant(&lead, "owner"));
+    let upload = |token: &str, label: &str| {
+        let object = blob(label);
+        let path = format!("/v1/p/p-a/objects/{}", object.0);
+        held(&service, "PUT", &path, &as_bearer(token), object.1)
+    };
+    let add = |token: &str, name: &str| {
+        let path = format!("/v1/p/p-a/members/{name}@example.org");
+        let body = json!({"role": "owner"}).to_string().into_bytes();
+        held(&service, "PUT", &path, &as_bearer(token), body)
+    };
+    put_member(&service, &dave, "p-b", CAROL, "reviewer").expect(200);
+    let browser = web_cookie(&service, &service.token(CAROL));
+    let url = owners_link(&service, &dave, "p-b", CAROL, "owner");
+    let invitation = url.split_once("invitation=").expect("a link").1;
+    let form_headers =
+        format!("cookie: {browser}\r\ncontent-type: application/x-www-form-urlencoded\r\n");
+    let (_, user) = service.device_code();
+    let join = held(
+        &service,
+        "POST",
+        "/app/join",
+        &form_headers,
+        format!("invitation={invitation}&code=").into_bytes(),
+    );
+    let approve = held(
+        &service,
+        "POST",
+        "/app/approve",
+        &form_headers,
+        format!("code={user}").into_bytes(),
+    );
+    let requests = vec![
+        upload(&bob, "bob, removed"),
+        upload(&bobs, "a token of bob's, removed"),
+        add(&bob, "by-bob"),
+        add(&lead, "by-lead"),
+        add(&leads, "by-a-token-of-leads"),
+    ];
+    std::thread::sleep(Duration::from_millis(1500));
+    remove(&service, &alice, "p-a", BOB).expect(204);
+    put_member(&service, &alice, "p-a", LEAD, "reviewer").expect(200);
+    browse(&service, "/app/sign-out", &[], Some(&browser), Some("")).expect(200);
+    let before = content(&service);
+    all_refused(&service, &before, requests);
+    assert_ne!(finished(join).1, 200);
+    assert_eq!(finished(approve).1, 401);
+    assert_eq!(content(&service), before);
+}
+
+/// A11, inside the transaction: a removal that waits for the project while its
+/// caller signs out removes nobody.
+#[test]
+fn a_write_that_waits_for_the_project_asks_again_when_it_gets_it() {
+    let (service, alice, _) = two_orgs();
+    put_member(&service, &alice, "p-a", BOB, "reviewer").expect(200);
+    let grant = text(
+        &service
+            .post("/v1/p/p-a/tokens", Some(&alice), json!({"role": "owner"}))
+            .expect(200)
+            .json(),
+        "token",
+    );
+    for token in [&service.token(ALICE), &grant] {
+        let removed = std::thread::scope(|scope| {
+            let holding = scope.spawn(|| {
+                execute(
+                    &service,
+                    "begin; select 1 from projects where id = 'p-a' for update; select pg_sleep(1.6); commit",
+                );
+            });
+            std::thread::sleep(Duration::from_millis(400));
+            let waiting = scope.spawn(|| remove(&service, token, "p-a", BOB));
+            std::thread::sleep(Duration::from_millis(500));
+            service
+                .post("/v1/auth/revoke", Some(token), json!({}))
+                .expect(204);
+            holding.join().expect("the project's row");
+            waiting.join().expect("the removal")
+        });
+        removed.refused(401, "unauthenticated");
+    }
+    let left = service.admin_rows(
+        "select 1 from members where project = 'p-a' and principal = 'bob@example.org'",
+    );
+    assert_eq!(left.len(), 1);
+}
+
+/// A10.
+#[test]
+fn a_claimed_name_plants_no_owner_while_the_operator_names_its_own() {
+    let (service, alice, _) = two_orgs();
+    for (senders, round) in [1, 4, 20]
+        .into_iter()
+        .flat_map(|senders| (0..20).map(move |round| (senders, round)))
+    {
+        execute(&service, "delete from device_codes");
+        let name = format!("lead-{senders}-{round}@example.org");
+        let project = format!("p-new-{senders}-{round}");
+        let url = owners_link(&service, &alice, "p-a", &name, "reviewer");
+        let claimed = access(&joined(&service, &url));
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            for _ in 0..senders {
+                scope.spawn(|| {
+                    while !stop.load(Ordering::Relaxed) {
+                        put_member(&service, &claimed, &project, CAROL, "owner");
+                    }
+                });
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            service.provision("org-1", &project, &name);
+            std::thread::sleep(Duration::from_millis(200));
+            stop.store(true, Ordering::Relaxed);
+        });
+        let sql = format!("select principal from members where project = '{project}'");
+        let owners: Vec<String> = service
+            .admin_rows(&sql)
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        assert_eq!(owners, [name], "{senders} senders, round {round}");
+        put_member(&service, &claimed, &project, CAROL, "owner").refused(401, "unauthenticated");
+    }
+}
+
+/// A sign-in while others end every sign-in of the name.
+fn contested(service: &Service, name: &str) -> Option<Value> {
+    let (device, user) = service.device_code();
+    operator(&service.infra, &["approve", &user, "--principal", name]);
+    let polled = service.poll(&device);
+    (polled.status == 200).then(|| polled.json())
+}
+
+fn deadlocks(service: &Service) -> i64 {
+    std::thread::sleep(Duration::from_secs(2));
+    let sql = "select deadlocks from pg_stat_database where datname = current_database()";
+    service.admin_rows(sql)[0].get(0)
+}
+
+/// A11, the order of locks: an owner loses the role, with the grants and the
+/// invitations they made, while the operator erases them.
+#[test]
+fn a_demotion_and_an_erasure_of_one_name_wait_for_each_other() {
+    let (service, alice, _) = two_orgs();
+    put_member(&service, &alice, "p-a", BOB, "owner").expect(200);
+    let bob = service.token(BOB);
+    service
+        .post("/v1/p/p-a/tokens", Some(&bob), json!({"role": "ci"}))
+        .expect(200);
+    owners_link(&service, &bob, "p-a", CAROL, "reviewer");
+    execute(
+        &service,
+        "create function slow() returns trigger as $$ begin perform pg_sleep(0.8); return null; end; $$ language plpgsql; \
+         create trigger slow after delete on grants for each statement execute function slow();",
+    );
+    let (demoted, (erased, said)) = std::thread::scope(|scope| {
+        let demoting = scope.spawn(|| put_member(&service, &alice, "p-a", BOB, "contributor"));
+        std::thread::sleep(Duration::from_millis(300));
+        let erased = operator(&service.infra, &["erase", "--principal", BOB]);
+        (demoting.join().expect("the demotion"), erased)
+    });
+    assert_eq!(deadlocks(&service), 0, "{} {said}", demoted.text());
+    demoted.expect(200);
+    assert!(erased, "{said}");
+}
+
+/// A11, the order of locks: everything that ends, makes or uses one name's
+/// sign-ins, side by side, and two owners who remove each other.
+#[test]
+fn ending_and_using_one_name_side_by_side_never_deadlocks() {
+    let (service, _, _) = two_orgs();
+    let [first, second] = ["p-a", "p-c"].map(|project| service.provision("org-1", project, ALICE));
+    execute(
+        &service,
+        "create function apart() returns trigger as $$ begin new.source := new.device_hash; return new; end; $$ language plpgsql; \
+         create trigger apart before insert on device_codes for each row execute function apart(); \
+         create function late() returns trigger as $$ begin perform pg_sleep(random() * 0.01); return null; end; $$ language plpgsql; \
+         create trigger late after insert or update or delete on grants for each statement execute function late(); \
+         create trigger late after insert or update or delete on invitations for each statement execute function late(); \
+         create trigger late after insert or update or delete on members for each statement execute function late(); \
+         create trigger late after insert or update on policies for each statement execute function late();",
+    );
+    let (objects, snapshot) = gen_snapshot("main", &[]);
+    for (grant, project) in [(&first, "p-a"), (&second, "p-c")] {
+        service.upload(project, grant, &objects);
+        service.upload(project, grant, std::slice::from_ref(&snapshot));
+    }
+    let head = snapshot.0.as_str();
+    let failed = Mutex::new(Vec::new());
+    let until = Instant::now() + Duration::from_secs(25);
+    let running = || Instant::now() < until;
+    let done = |actions: &[(&str, u16)]| {
+        let worked = actions.iter().any(|(_, status)| *status < 300);
+        assert!(worked, "{actions:?}");
+    };
+    std::thread::scope(|scope| {
+        for (grant, project) in [(&first, "p-a"), (&second, "p-c")] {
+            let service = &service;
+            scope.spawn(move || {
+                let mut seen = Vec::new();
+                while running() {
+                    for name in [ALICE, BOB] {
+                        let added = put_member(service, grant, project, name, "owner");
+                        seen.push(("add", added.status));
+                    }
+                    let lost = put_member(service, grant, project, BOB, "contributor");
+                    seen.push(("demote", lost.status));
+                    seen.push(("remove", remove(service, grant, project, BOB).status));
+                }
+                done(&seen);
+            });
+        }
+        for (name, other, project) in [(ALICE, BOB, "p-a"), (BOB, ALICE, "p-c")] {
+            let service = &service;
+            scope.spawn(move || {
+                while running() {
+                    let Some(tokens) = contested(service, name) else {
+                        continue;
+                    };
+                    let held = access(&tokens);
+                    remove(service, &held, project, other);
+                    let body = json!({"principal": CAROL, "role": "reviewer"});
+                    service.post(&format!("/v1/p/{project}/invitations"), Some(&held), body);
+                    refresh(service, &tokens);
+                    service.post("/v1/auth/revoke", Some(&held), json!({}));
+                }
+            });
+        }
+        scope.spawn(|| {
+            while running() {
+                for project in ["p-a", "p-c"] {
+                    let named = ["--org", "org-1", "--project", project, "--owner", BOB];
+                    let args = [&["provision"], named.as_slice()].concat();
+                    let (ok, said) = operator(&service.infra, &args);
+                    if !ok {
+                        failed.lock().expect("the failures").push(said);
+                    }
+                }
+            }
+        });
+        scope.spawn(|| {
+            while running() {
+                let (ok, said) = operator(&service.infra, &["erase", "--principal", BOB]);
+                if !ok {
+                    failed.lock().expect("the failures").push(said);
+                }
+            }
+        });
+        for lane in 0..2 {
+            let service = &service;
+            scope.spawn(move || {
+                let mut round = 0;
+                while running() {
+                    round += 1;
+                    let Some(tokens) = contested(service, BOB) else {
+                        continue;
+                    };
+                    let held = access(&tokens);
+                    for project in ["p-a", "p-c"] {
+                        let minted = service.post(
+                            &format!("/v1/p/{project}/tokens"),
+                            Some(&held),
+                            json!({"role": "owner"}),
+                        );
+                        let grant = minted.json()["token"].as_str().map(str::to_string);
+                        for token in [Some(&held), grant.as_ref()].into_iter().flatten() {
+                            service.put_json(
+                                &format!("/v1/p/{project}/policy"),
+                                token,
+                                json!({"policy": {"v": 1}, "retentionDays": 1 + round % 9}),
+                            );
+                            let shared = blob(&format!("shared {}", round % 3));
+                            service.put_object(project, token, &shared);
+                            service.put_object(project, token, &blob(&format!("{lane} {round}")));
+                            service.cas(
+                                project,
+                                token,
+                                &format!("branches/{lane}-{round}-{}", &token[..8]),
+                                json!({"expected": null, "next": head, "closure": [head]}),
+                            );
+                            put_member(service, token, project, BOB, "contributor");
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let failed = failed.into_inner().expect("the failures");
+    assert_eq!(deadlocks(&service), 0, "{failed:?}");
+    assert!(failed.is_empty(), "{failed:?}");
 }

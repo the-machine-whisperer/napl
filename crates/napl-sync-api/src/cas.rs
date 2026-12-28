@@ -1,4 +1,4 @@
-use crate::auth::Role;
+use crate::auth::{still, Caller, Role};
 use crate::db::{db_err, scoped, Db, RefState};
 use crate::hold::{self, Access};
 use crate::landing::{self, Audited};
@@ -497,16 +497,32 @@ fn carries_records_only(kind: RefKind, request: &CasRequest) -> bool {
         && request.next == request.expected
 }
 
+/// Opens the transaction of a move: takes the project's row, asks again whether
+/// the caller is still let in, and answers with the role they have now.
+async fn opened(
+    tx: &Transaction<'_>,
+    who: &Caller,
+    ctx: &CasContext,
+) -> Result<CasContext, SyncError> {
+    lock_project(tx, &ctx.project).await?;
+    let role = still(tx, who, &ctx.project, None, Role::moves_refs).await?;
+    hold::require(tx, &ctx.project, Access::Write).await?;
+    Ok(CasContext {
+        role,
+        ..ctx.clone()
+    })
+}
+
 async fn set_records(
     db: &Db,
+    who: &Caller,
     ctx: &CasContext,
     ref_name: &str,
     request: &CasRequest,
 ) -> Result<CasOk, SyncError> {
     let mut conn = db.conn().await?;
     let tx = scoped(&mut conn, &ctx.org).await?;
-    lock_project(&tx, &ctx.project).await?;
-    hold::require(&tx, &ctx.project, Access::Write).await?;
+    let ctx = &opened(&tx, who, ctx).await?;
     let current = current_ref(&tx, &ctx.project, ref_name).await?;
     if current.value != request.expected {
         return Err(cas_conflict(
@@ -576,6 +592,7 @@ pub async fn lock_project(tx: &Transaction<'_>, project: &str) -> Result<(), Syn
 pub async fn cas(
     db: &Db,
     store: &ObjectStore,
+    who: &Caller,
     ctx: &CasContext,
     ref_name: &str,
     kind: RefKind,
@@ -587,13 +604,12 @@ pub async fn cas(
         ));
     }
     if carries_records_only(kind, request) {
-        return set_records(db, ctx, ref_name, request).await;
+        return set_records(db, who, ctx, ref_name, request).await;
     }
     let audited = landing::audit(db, store, ctx, ref_name, kind, request).await?;
     let mut conn = db.conn().await?;
     let tx = scoped(&mut conn, &ctx.org).await?;
-    lock_project(&tx, &ctx.project).await?;
-    hold::require(&tx, &ctx.project, Access::Write).await?;
+    let ctx = &opened(&tx, who, ctx).await?;
     let walk = check_presence(&tx, ctx, request).await?;
     let rules = stored_policy(&tx, &ctx.project).await?;
     check_promised(&tx, ctx, request, walk.as_ref()).await?;

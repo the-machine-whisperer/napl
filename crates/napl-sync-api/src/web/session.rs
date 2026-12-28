@@ -1,6 +1,6 @@
 use crate::auth::{member_of, mint_token, project_name_ok, token_hash, Session};
 use crate::db::{db_err, Db};
-use crate::device::{chain_live, hold_principal};
+use crate::device::{chain_live, hold_principal, lock_principal};
 use crate::wire::{project_absent, slow_down, SyncError};
 use axum::http::{HeaderMap, Uri};
 use std::ops::DerefMut;
@@ -37,9 +37,7 @@ pub async fn mint(db: &Db, session: &Session, project: Option<&str>) -> Result<S
         if !project_name_ok(project) {
             return Err(project_absent());
         }
-        member_of(&tx, session, project)
-            .await?
-            .ok_or_else(project_absent)?;
+        member_of(&tx, session, project).await?;
     }
     let live: i64 = tx
         .query_one(
@@ -148,10 +146,11 @@ pub async fn redeem(db: &Db, token: &str) -> Result<Option<Redeemed>, SyncError>
 pub async fn current(db: &Db, token: &str) -> Result<Option<Session>, SyncError> {
     let mut conn = db.conn().await?;
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
+    let hash = token_hash(token);
     let row = tx
         .query_opt(
             "select principal, chain, limited_to from web_sessions where hash = $1 and expires_at > now()",
-            &[&token_hash(token)],
+            &[&hash],
         )
         .await
         .map_err(db_err)?;
@@ -159,6 +158,7 @@ pub async fn current(db: &Db, token: &str) -> Result<Option<Session>, SyncError>
         return Ok(None);
     };
     let session = Session {
+        hash,
         principal: row.get(0),
         chain: row.get(1),
         limited_to: row.get(2),
@@ -168,15 +168,26 @@ pub async fn current(db: &Db, token: &str) -> Result<Option<Session>, SyncError>
     Ok(live.then_some(session))
 }
 
+/// Signs the browser out, under the lock that ending any sign-in takes, so that
+/// nothing it had sent before acts afterwards.
 pub async fn end(db: &Db, token: &str) -> Result<(), SyncError> {
-    let conn = db.conn().await?;
-    conn.execute(
-        "delete from web_sessions where hash = $1",
-        &[&token_hash(token)],
-    )
-    .await
-    .map_err(db_err)?;
-    Ok(())
+    let hash = token_hash(token);
+    let mut conn = db.conn().await?;
+    let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
+    let owner = tx
+        .query_opt(
+            "select principal from web_sessions where hash = $1",
+            &[&hash],
+        )
+        .await
+        .map_err(db_err)?;
+    if let Some(row) = owner {
+        lock_principal(&tx, row.get(0)).await?;
+    }
+    tx.execute("delete from web_sessions where hash = $1", &[&hash])
+        .await
+        .map_err(db_err)?;
+    tx.commit().await.map_err(db_err)
 }
 
 fn loopback(host: &str) -> bool {

@@ -1,10 +1,10 @@
-use crate::auth::{mint_token, principal_ok, token_hash, Caller, Role, Session};
+use crate::auth::{mint_token, principal_ok, signed_in_still, token_hash, Caller, Role, Session};
 use crate::cas::lock_project;
 use crate::db::{db_err, scoped, set, Db};
-use crate::device::{approve_in, chain_live, hold_principal, serialize, Typed};
+use crate::device::{approve_in, lock_principal, serialize, Typed};
 use crate::hold::{self, Access};
 use crate::server::App;
-use crate::tenancy::{allow, member_json, owner, record, still_owner, Audit};
+use crate::tenancy::{allow, member_json, owner, record, record_as, still_owner, Audit};
 use crate::wire::{forbidden, slow_down, usage, SyncError};
 use serde_json::{json, Map, Value};
 use std::ops::DerefMut;
@@ -158,8 +158,7 @@ pub async fn invite(
     let token = mint_token()?;
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
-    lock_project(&tx, project).await?;
-    still_owner(&tx, who, project).await?;
+    still_owner(&tx, who, project, None).await?;
     hold::require(&tx, project, Access::Write).await?;
     let open: i64 = tx
         .query_one(
@@ -296,7 +295,7 @@ async fn proves(
     } else {
         session.reaches(&invitation.org)
     };
-    Ok(reaches && chain_live(tx, &session.chain).await?)
+    Ok(reaches && signed_in_still(tx, session).await?)
 }
 
 async fn proof(
@@ -365,7 +364,7 @@ pub async fn accept(
     lock_project(&tx, &found.project).await?;
     hold::require(&tx, &found.project, Access::Write).await?;
     serialize(&tx, &found.principal).await?;
-    hold_principal(&tx, &found.principal).await?;
+    lock_principal(&tx, &found.principal).await?;
     let Some(found) = find(&tx, &hash, true).await? else {
         return Ok(Accepted::Gone);
     };
@@ -433,14 +432,10 @@ async fn join(
     let role = role_of(tx, &found.project, &found.principal)
         .await?
         .unwrap_or(found.role);
-    let who = Caller {
-        org: found.org.clone(),
-        actor: found.principal.clone(),
-        role,
-    };
-    record(
+    record_as(
         tx,
-        &who,
+        &found.org,
+        &found.principal,
         Audit {
             project: &found.project,
             action: "member.join",

@@ -9,9 +9,9 @@ pub mod view;
 use crate::auth::{member_caller, project_name_ok, Session};
 use crate::device;
 use crate::hold::{self, Access};
-use crate::server::App;
+use crate::server::{read_body, App};
 use crate::wire::SyncError;
-use axum::body::{to_bytes, Body};
+use axum::body::Body;
 use axum::extract::Query;
 use axum::http::request::Parts;
 use axum::http::{HeaderName, HeaderValue, Method, Response, StatusCode, Uri};
@@ -274,7 +274,7 @@ async fn redeem(app: &App, parts: &Parts, body: Body) -> Result<Served, SyncErro
     if !same_origin(parts, &app.settings.public_url) {
         return Ok(cross_site());
     }
-    let Ok(bytes) = to_bytes(body, FORM_LIMIT).await else {
+    let Ok(bytes) = read_body(body, FORM_LIMIT).await else {
         return Ok(spent());
     };
     let form = String::from_utf8_lossy(&bytes).into_owned();
@@ -510,6 +510,7 @@ async fn member_page(
                 };
                 Served::new(200, page(&chrome, &body))
             }
+            Err(error) if error.outcome == "unauthenticated" => sign_in_needed(),
             Err(error) => failure(&error, Some(principal)),
         },
     )
@@ -519,13 +520,16 @@ async fn home(app: &App, parts: &Parts) -> Result<Served, SyncError> {
     let Some(session) = signed_in(app, parts).await? else {
         return Ok(sign_in_needed());
     };
-    let me = device::me(&app.db, &session).await?;
-    Ok(plain(
-        200,
-        "Projects",
-        &pages::projects(&me),
-        Some(&session.principal),
-    ))
+    Ok(match device::me(&app.db, &session).await {
+        Ok(me) => plain(
+            200,
+            "Projects",
+            &pages::projects(&me),
+            Some(&session.principal),
+        ),
+        Err(error) if error.outcome == "unauthenticated" => sign_in_needed(),
+        Err(error) => return Err(error),
+    })
 }
 
 #[derive(Clone, Copy)]

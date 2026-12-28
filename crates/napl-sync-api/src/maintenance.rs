@@ -8,6 +8,7 @@ use tokio_postgres::Transaction;
 pub const DEFAULT_GRACE_DAYS: i32 = 30;
 const DEFAULT_RETENTION_DAYS: i32 = 90;
 const OPERATOR: &str = "operator";
+const ERASURES: &str = "erasures:";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Erased {
@@ -61,7 +62,7 @@ async fn provision_in(
         .await
         .map_err(db_err)?;
         crate::device::lock_principal(tx, owner).await?;
-        crate::device::end_limited(tx, owner, org).await?;
+        crate::device::end_sign_ins(tx, owner, Some(org)).await?;
         tx.execute(
             "insert into members (org, project, principal, role) values ($1, $2, $3, $4) \
              on conflict (project, principal) do update set role = excluded.role",
@@ -186,6 +187,7 @@ async fn tombstone_rows(
     let replacement = format!("\"{tombstone}\"");
     let approver = format!("principal:{principal}\"");
     let alias = format!("principal:{alias}\"");
+    crate::tenancy::revoke_grants(tx, principal, None).await?;
     tx.execute(
         "delete from invitations where principal = $1 or invited_by = $1",
         &[&principal],
@@ -228,8 +230,7 @@ async fn tombstone_rows(
     )
     .await
     .map_err(db_err)?;
-    crate::tenancy::revoke_grants(tx, principal, None).await?;
-    crate::device::end_sign_ins(tx, principal).await?;
+    crate::device::end_sign_ins(tx, principal, None).await?;
     for statement in [
         "delete from prompt_refs where principal = $1",
         "delete from approval_failures where principal = $1",
@@ -238,6 +239,29 @@ async fn tombstone_rows(
         tx.execute(statement, &[&principal]).await.map_err(db_err)?;
     }
     Ok(())
+}
+
+/// Takes everything an erasure needs before it changes a row: every project
+/// that names the principal, then the name, in the order every write takes
+/// them. Answers nothing when another project came to name them meanwhile, for
+/// its row can no longer be taken in that order.
+async fn locked_for_erasure(
+    tx: &Transaction<'_>,
+    principal: &str,
+) -> Result<Option<Vec<(String, String)>>, SyncError> {
+    crate::device::serialize(tx, ERASURES).await?;
+    let known = affected(tx, principal).await?;
+    let names: Vec<&String> = known.iter().map(|(_, project)| project).collect();
+    tx.execute(
+        "select 1 from projects where id = any($1) order by id for update",
+        &[&names],
+    )
+    .await
+    .map_err(db_err)?;
+    crate::device::serialize(tx, principal).await?;
+    crate::device::lock_principal(tx, principal).await?;
+    let now = affected(tx, principal).await?;
+    Ok(now.iter().all(|entry| known.contains(entry)).then_some(now))
 }
 
 pub async fn erase(db: &Db, principal: &str) -> Result<Erased, SyncError> {
@@ -250,17 +274,16 @@ pub async fn erase(db: &Db, principal: &str) -> Result<Erased, SyncError> {
         .collect();
     let (tombstone, alias) = (format!("erased:{unique}"), format!("erased-{unique}"));
     let mut client = db.admin().await.map_err(db_err)?;
-    let tx = client.transaction().await.map_err(db_err)?;
+    let (tx, mut projects) = loop {
+        let tx = client.transaction().await.map_err(db_err)?;
+        match locked_for_erasure(&tx, principal).await? {
+            Some(projects) => break (tx, projects),
+            None => tx.rollback().await.map_err(db_err)?,
+        }
+    };
     tx.execute("select set_config('napl.erasing', 'on', true)", &[])
         .await
         .map_err(db_err)?;
-    tx.query_opt(
-        "select 1 from principals where id = $1 for update",
-        &[&principal],
-    )
-    .await
-    .map_err(db_err)?;
-    let mut projects = affected(&tx, principal).await?;
     tombstone_rows(&tx, principal, &tombstone, &alias).await?;
     let count = projects.len();
     if projects.is_empty() {
@@ -329,9 +352,13 @@ async fn reachable(tx: &Transaction<'_>, project: &str) -> Result<Vec<String>, S
     }
 }
 
+/// The rows of due objects go first and for good, then their bytes, each while
+/// its name is held. Stopping in between leaves bytes without a row, which a
+/// later `gc` removes, and never a row without bytes.
 async fn collect_project(
     db: &Db,
     store: &ObjectStore,
+    org: &str,
     project: &str,
     grace_days: i32,
     totals: &mut Collected,
@@ -365,9 +392,6 @@ async fn collect_project(
         .iter()
         .map(|row| row.get(0))
         .collect();
-    for name in &due {
-        store.delete(project, name).await?;
-    }
     tx.execute(
         "delete from closed where project = $1 and not (hash = any($2))",
         &[&project, &keep],
@@ -382,8 +406,13 @@ async fn collect_project(
             .await
             .map_err(db_err)?;
     }
+    tx.commit().await.map_err(db_err)?;
     totals.deleted += due.len();
-    tx.commit().await.map_err(db_err)
+    for name in &due {
+        let tx = client.transaction().await.map_err(db_err)?;
+        remove_unindexed(tx, store, org, project, name).await?;
+    }
+    Ok(())
 }
 
 /// Removes the bytes of a name that has no row, and says whether it did. The
@@ -487,8 +516,8 @@ pub async fn gc(db: &Db, store: &ObjectStore, grace_days: i32) -> Result<Collect
         .map(|row| (row.get(0), row.get(1)))
         .collect();
     let mut totals = Collected::default();
-    for (_, project) in &projects {
-        collect_project(db, store, project, grace_days, &mut totals).await?;
+    for (org, project) in &projects {
+        collect_project(db, store, org, project, grace_days, &mut totals).await?;
     }
     totals.expired = sweep(db).await?;
     for (org, project) in &projects {
@@ -556,6 +585,12 @@ pub async fn switch(db: &Db, switch: Switch, project: Option<&str>) -> Result<us
                 .map_err(db_err)?;
         }
     }
+    tx.execute(
+        "select 1 from projects where $1::text is null or id = $1 order by id for update",
+        &[&project],
+    )
+    .await
+    .map_err(db_err)?;
     let changed = tx
         .query(switch.update(), &[&switch.on(), &project])
         .await

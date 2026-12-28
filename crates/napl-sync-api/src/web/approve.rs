@@ -5,9 +5,9 @@ use super::html::{self, code, escape, link, project_path, Chrome};
 use super::{parameter, parameters, same_origin, signed_in, token_shaped, Served, FORM_LIMIT};
 use crate::auth::Session;
 use crate::invitation::{self, Accepted, Proof, Shown};
-use crate::server::{percent_decode, App};
+use crate::server::{percent_decode, read_body, App};
 use crate::wire::SyncError;
-use axum::body::{to_bytes, Body};
+use axum::body::Body;
 use axum::http::request::Parts;
 
 const FOOTER: &str = "<p>Change the spec with napl in your checkout.</p>";
@@ -200,7 +200,7 @@ pub async fn show(app: &App, parts: &Parts) -> Result<Served, SyncError> {
 }
 
 async fn form(body: Body) -> String {
-    to_bytes(body, FORM_LIMIT)
+    read_body(body, FORM_LIMIT)
         .await
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         .unwrap_or_default()
@@ -226,11 +226,12 @@ pub async fn approve(app: &App, parts: &Parts, body: Body) -> Result<Served, Syn
     if !same_origin(parts, &app.settings.public_url) {
         return Ok(refused_elsewhere());
     }
+    let sent = form(body).await;
     let Some(session) = signed_in(app, parts).await? else {
         return Ok(answered(how(401), "unauthenticated"));
     };
     let principal = session.principal.as_str();
-    let typed = field(&form(body).await, "code");
+    let typed = field(&sent, "code");
     if typed.trim().is_empty() {
         return Ok(answered(own(&session, 400, Some(NO_CODE)), "usage"));
     }
@@ -245,6 +246,9 @@ pub async fn approve(app: &App, parts: &Parts, body: Body) -> Result<Served, Syn
             own(&session, refused.status, Some(said(&refused))),
             refused.outcome,
         )),
+        Err(refused) if refused.outcome == "unauthenticated" => {
+            Ok(answered(how(401), "unauthenticated"))
+        }
         Err(error) => Err(error),
     }
 }
@@ -258,9 +262,9 @@ pub async fn join(
     if !same_origin(parts, &app.settings.public_url) {
         return Ok(refused_elsewhere());
     }
+    let sent = form(body).await;
     let session = signed_in(app, parts).await?;
     let principal = session.as_ref().map(|session| session.principal.as_str());
-    let sent = form(body).await;
     let token = field(&sent, "invitation");
     if !token_shaped(&token) {
         return Ok(gone());

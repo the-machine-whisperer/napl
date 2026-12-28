@@ -1,4 +1,4 @@
-use crate::auth::{mint_token, principal_ok, random_bytes, token_hash, Session};
+use crate::auth::{mint_token, principal_ok, random_bytes, signed_in_still, token_hash, Session};
 use crate::db::{db_err, Db};
 use crate::wire::{
     access_denied, authorization_pending, expired_token, slow_down, unauthenticated, usage,
@@ -123,6 +123,31 @@ pub(crate) async fn lock_principal(
     Ok(locked.is_some())
 }
 
+/// Takes the rows of whoever acts, to share, and of whoever the write is about,
+/// for itself, in the order of their names, so that two people who change each
+/// other in two projects wait and never deadlock.
+pub(crate) async fn lock_names(
+    tx: &Transaction<'_>,
+    acting: Option<&str>,
+    about: Option<&str>,
+) -> Result<(), SyncError> {
+    let mut names: Vec<(&str, bool)> = acting
+        .filter(|name| about != Some(*name))
+        .map(|name| (name, false))
+        .into_iter()
+        .chain(about.map(|name| (name, true)))
+        .collect();
+    names.sort_unstable();
+    for (name, own) in names {
+        if own {
+            lock_principal(tx, name).await?;
+        } else {
+            hold_principal(tx, name).await?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) async fn chain_live(tx: &Transaction<'_>, chain: &str) -> Result<bool, SyncError> {
     let found = tx
         .query_opt(
@@ -134,12 +159,19 @@ pub(crate) async fn chain_live(tx: &Transaction<'_>, chain: &str) -> Result<bool
     Ok(found.is_some())
 }
 
-async fn issue(tx: &Transaction<'_>, session: &Session) -> Result<Value, SyncError> {
-    let Session {
+/// What the next pair of tokens is made from.
+struct Chain {
+    principal: String,
+    chain: String,
+    limited_to: Option<String>,
+}
+
+async fn issue(tx: &Transaction<'_>, from: &Chain) -> Result<Value, SyncError> {
+    let Chain {
         principal,
         chain,
         limited_to,
-    } = session;
+    } = from;
     let access = mint_token()?;
     let refresh = mint_token()?;
     tx.execute(
@@ -228,12 +260,12 @@ async fn poll_in(
     )
     .await
     .map_err(db_err)?;
-    let session = Session {
+    let from = Chain {
         principal,
         chain: mint_token()?,
         limited_to: row.get(2),
     };
-    issue(tx, &session).await.map(Ok)
+    issue(tx, &from).await.map(Ok)
 }
 
 pub async fn poll(db: &Db, device_code: &str) -> Result<Value, SyncError> {
@@ -280,13 +312,13 @@ async fn refresh_in(
     let Some(row) = row else {
         return Ok(Err(unauthenticated()));
     };
-    let session = Session {
+    let from = Chain {
         principal,
         chain: row.get(0),
         limited_to: row.get(3),
     };
     if row.get(1) {
-        revoke_chain(tx, &session.chain).await?;
+        revoke_chain(tx, &from.chain).await?;
         return Ok(Err(unauthenticated()));
     }
     if row.get(2) || !known {
@@ -298,7 +330,7 @@ async fn refresh_in(
     )
     .await
     .map_err(db_err)?;
-    issue(tx, &session).await.map(Ok)
+    issue(tx, &from).await.map(Ok)
 }
 
 pub async fn refresh(db: &Db, refresh_token: &str) -> Result<Value, SyncError> {
@@ -309,7 +341,9 @@ pub async fn refresh(db: &Db, refresh_token: &str) -> Result<Value, SyncError> {
     outcome
 }
 
-async fn end_where(
+/// Ends the sign-ins of a principal that are limited to one org, or with no
+/// org every one of them. The caller holds the principal's lock.
+pub(crate) async fn end_sign_ins(
     tx: &Transaction<'_>,
     principal: &str,
     limited_to: Option<&str>,
@@ -326,21 +360,6 @@ async fn end_where(
             .map_err(db_err)?;
     }
     Ok(())
-}
-
-/// Ends every sign-in of a principal, limited or not.
-pub async fn end_sign_ins(tx: &Transaction<'_>, principal: &str) -> Result<(), SyncError> {
-    end_where(tx, principal, None).await
-}
-
-/// Ends the sign-ins of a principal that are limited to one org. The caller
-/// holds the principal's lock.
-pub(crate) async fn end_limited(
-    tx: &Transaction<'_>,
-    principal: &str,
-    org: &str,
-) -> Result<(), SyncError> {
-    end_where(tx, principal, Some(org)).await
 }
 
 pub async fn revoke(db: &Db, session: &Session) -> Result<(), SyncError> {
@@ -370,8 +389,8 @@ async fn claim(
 
 /// A code typed for a principal, and what the sign-in it makes is worth. Wrong
 /// ones count per name and limit, so one org cannot block a name for another.
-/// On an owner's link they count against the inviter too, so that inventing
-/// names buys no further guesses.
+/// On an owner's link they count against the inviter and the org of the link
+/// too, so that inventing names buys no further guesses.
 pub(crate) struct Typed<'a> {
     pub code: &'a str,
     pub principal: &'a str,
@@ -385,13 +404,15 @@ pub(crate) async fn approve_in(
     typed: &Typed<'_>,
 ) -> Result<Result<(), SyncError>, SyncError> {
     if let Some(inviter) = typed.inviter {
-        serialize(tx, &format!("wrong-codes:{inviter}")).await?;
+        let org = typed.limited_to.unwrap_or_default();
+        serialize(tx, &format!("wrong-codes:{org}:{inviter}")).await?;
     }
     let recent = tx
         .query_one(
             &format!(
-                "select count(*) filter (where principal = $1 and limited_to is not distinct from $3), count(*) filter (where inviter = $2) \
-                 from approval_failures where (principal = $1 or inviter = $2) and at > now() - interval '{GUESS_WINDOW}'"
+                "select count(*) filter (where principal = $1), count(*) filter (where inviter = $2) from approval_failures \
+                 where (principal = $1 or inviter = $2) and limited_to is not distinct from $3 \
+                 and at > now() - interval '{GUESS_WINDOW}'"
             ),
             &[&typed.principal, &typed.inviter, &typed.limited_to],
         )
@@ -422,8 +443,7 @@ pub async fn approve(db: &Db, approver: &Session, user_code: &str) -> Result<(),
     let mut conn = db.conn().await?;
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
     serialize(&tx, &approver.principal).await?;
-    if !hold_principal(&tx, &approver.principal).await? || !chain_live(&tx, &approver.chain).await?
-    {
+    if !hold_principal(&tx, &approver.principal).await? || !signed_in_still(&tx, approver).await? {
         return Err(unauthenticated());
     }
     let typed = Typed {
@@ -472,19 +492,11 @@ pub async fn whoami(db: &Db, headers: &HeaderMap) -> Result<Value, SyncError> {
 pub async fn me(db: &Db, session: &Session) -> Result<Value, SyncError> {
     let mut conn = db.conn().await?;
     let tx = crate::db::scoped(&mut conn, "").await?;
-    crate::db::set(&tx, "app.principal", &session.principal).await?;
-    let rows = tx
-        .query(
-            "select project, role from members where principal = $1 \
-             and ($2::text is null or org = $2) order by project",
-            &[&session.principal, &session.limited_to],
-        )
-        .await
-        .map_err(db_err)?;
+    let places = crate::auth::places(&tx, session).await?;
     tx.commit().await.map_err(db_err)?;
-    let projects: Vec<Value> = rows
+    let projects: Vec<Value> = places
         .iter()
-        .map(|row| json!({"project": row.get::<_, String>(0), "role": row.get::<_, String>(1)}))
+        .map(|(project, role)| json!({"project": project, "role": role}))
         .collect();
     Ok(json!({"principal": session.principal, "projects": projects}))
 }

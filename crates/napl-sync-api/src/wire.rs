@@ -2,6 +2,7 @@ use serde_json::{json, Map, Value};
 
 pub const CONTRACT_VERSION: u32 = napl::version::CONTRACT_VERSION;
 pub const MAX_OBJECT_BYTES: usize = 16 * 1024 * 1024;
+pub const BODY_SECONDS: u64 = 60;
 pub const MAX_NAMES: usize = 10_000;
 pub const EVENT_LIMIT_MAX: i64 = 1000;
 pub const WAIT_MAX_SECONDS: u64 = 30;
@@ -97,6 +98,14 @@ pub fn resource_limit(size: usize) -> SyncError {
         413,
         "resource-limit",
         format!("{size} bytes exceed the {MAX_OBJECT_BYTES} byte object limit"),
+    )
+}
+
+pub fn body_timeout() -> SyncError {
+    SyncError::new(
+        408,
+        "body-timeout",
+        format!("the body did not arrive within {BODY_SECONDS} seconds"),
     )
 }
 
