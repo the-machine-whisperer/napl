@@ -128,11 +128,10 @@ fn i16_audit_records_fit_the_audit_table_the_service_writes() {
     }
 }
 
-/// The fixture is shared with crate `napl`, which still takes `viaPr`.
-const REFUSED_HOSTED: &str = "valid-03-team.json";
+const VIA_PR: &str = "invalid-07-via-pr.json";
 
 #[test]
-fn i10_policies_are_taken_or_refused_and_the_one_with_via_pr_is_refused() {
+fn i10_policies_are_taken_or_refused_and_via_pr_is_refused_with_what_works() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/contracts/I-10");
     let mut seen = 0;
     for entry in std::fs::read_dir(dir).expect("the I-10 fixtures are readable") {
@@ -145,17 +144,16 @@ fn i10_policies_are_taken_or_refused_and_the_one_with_via_pr_is_refused() {
         let fixture: Value =
             serde_json::from_str(&std::fs::read_to_string(&path).expect("readable")).expect("JSON");
         let taken = napl_sync_api::policy::accept(&fixture["policy"]);
-        if name == REFUSED_HOSTED {
+        assert_eq!(
+            taken.is_ok(),
+            name.starts_with("valid-"),
+            "{name}: {taken:?}"
+        );
+        if name == VIA_PR {
             let refused = taken.expect_err("viaPr is not offered");
             assert_eq!(refused.field, "review.viaPr", "{}", refused.detail);
             assert!(refused.detail.contains("approvers"), "{}", refused.detail);
             seen += 1;
-        } else {
-            assert_eq!(
-                taken.is_ok(),
-                name.starts_with("valid-"),
-                "{name}: {taken:?}"
-            );
         }
     }
     assert_eq!(seen, 1);

@@ -155,6 +155,7 @@ pub fn add(
             check,
         )?;
         record["unownedFiles"] = json!(unowned);
+        crate::scrub::warn_spec(workspace, &prompt.path, &mut record);
         return Ok(record);
     }
     let root = placement_root(prompt);
@@ -217,6 +218,7 @@ pub fn add(
     unowned.retain(|path| !candidate.files.contains_key(path));
     let handed = handed_over_json(&releases);
     let answered = |mut answer: Value| {
+        crate::scrub::warn_spec(workspace, &prompt.path, &mut answer);
         if !handed.is_empty() {
             answer["handedOver"] = json!(handed);
         }
@@ -459,6 +461,7 @@ pub fn add_working_tree_paths(
                 check,
             )?;
             record["unownedFiles"] = json!(unowned);
+            crate::scrub::warn_spec(workspace, &prompt.path, &mut record);
             records.push(record);
             continue;
         }
@@ -471,6 +474,7 @@ pub fn add_working_tree_paths(
         let unowned = unowned_files(workspace, &store, &target, &sources)?;
         let mut record = add_docs(workspace, target_name, prompt, check)?;
         record["unownedFiles"] = json!(unowned);
+        crate::scrub::warn_spec(workspace, &prompt.path, &mut record);
         records.push(record);
     }
     for (module, paths) in grouped {
@@ -876,7 +880,13 @@ pub fn staged_payload(target_name: &str, mut records: Vec<Value>) -> Value {
         if let Some(record) = records[0].get("record") {
             payload.insert("record".into(), record.clone());
         }
-        for key in ["validations", "notJudged", "droppedClaims", "handedOver"] {
+        for key in [
+            "validations",
+            "notJudged",
+            "droppedClaims",
+            "handedOver",
+            "findings",
+        ] {
             if let Some(value) = records[0].get(key) {
                 payload.insert(key.into(), value.clone());
             }
