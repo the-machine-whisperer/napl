@@ -7,7 +7,7 @@ use std::ops::DerefMut;
 use tokio_postgres::Transaction;
 
 pub const LINK_SECONDS: i64 = 300;
-pub const SESSION_SECONDS: i64 = 3600;
+pub const SESSION_SECONDS: i64 = 8 * 3600;
 const LIVE_LINKS: i64 = 10;
 const SECURE_NAME: &str = "__Host-napl_web";
 const LOOPBACK_NAME: &str = "napl_web";

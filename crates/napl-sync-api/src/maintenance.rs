@@ -28,6 +28,7 @@ async fn provision_in(
     project: &str,
     owner: Option<&str>,
     token: &str,
+    invitation: Option<&str>,
 ) -> Result<(), SyncError> {
     tx.execute(
         "insert into orgs (org) values ($1) on conflict do nothing",
@@ -71,6 +72,16 @@ async fn provision_in(
         )
         .await
         .map_err(db_err)?;
+        if let Some(invitation) = invitation {
+            crate::invitation::put(tx, org, project, owner, Role::Owner, None, invitation).await?;
+            tx.execute(
+                "insert into audit (org, project, actor, action, target, after, request_id) \
+                 values ($1, $2, $3, 'member.invite', 'member', $4, 'operator')",
+                &[&org, &project, &OPERATOR, &after],
+            )
+            .await
+            .map_err(db_err)?;
+        }
     }
     tx.execute(
         "insert into grants (hash, org, project, role, created_by) values ($1, $2, $3, $4, $5)",
@@ -93,6 +104,30 @@ pub async fn provision(
     project: &str,
     owner: Option<&str>,
 ) -> Result<String, SyncError> {
+    provisioned(db, org, project, owner, None).await
+}
+
+/// Provisions a project and its owner's invitation, so that the first sign-in
+/// needs no further operator command. Returns the owner grant and the link's
+/// token.
+pub async fn provision_inviting(
+    db: &Db,
+    org: &str,
+    project: &str,
+    owner: &str,
+) -> Result<(String, String), SyncError> {
+    let invitation = mint_token()?;
+    let token = provisioned(db, org, project, Some(owner), Some(&invitation)).await?;
+    Ok((token, invitation))
+}
+
+async fn provisioned(
+    db: &Db,
+    org: &str,
+    project: &str,
+    owner: Option<&str>,
+    invitation: Option<&str>,
+) -> Result<String, SyncError> {
     if !project_name_ok(project) || !project_name_ok(org) {
         return Err(usage(
             "an org and a project are 1 to 128 letters, digits and . _ -",
@@ -104,7 +139,7 @@ pub async fn provision(
     let token = mint_token()?;
     let mut client = db.admin().await.map_err(db_err)?;
     let tx = client.transaction().await.map_err(db_err)?;
-    provision_in(&tx, org, project, owner, &token).await?;
+    provision_in(&tx, org, project, owner, &token, invitation).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(token)
 }
@@ -124,6 +159,7 @@ async fn affected(
              union select org, project from decisions where declared_principal = $1 or declared_principal like $2 \
              union select org, project from prompt_refs where principal = $1 \
              union select org, project from refs where updated_by = $1 \
+             union select org, project from invitations where principal = $1 or invited_by = $1 \
              union select org, project from policies where updated_by = $1 or document like $3 \
              union select org, project from audit where actor = $1 or before like $2 or after like $2 \
              or before like $3 or after like $3 \
@@ -145,6 +181,12 @@ async fn tombstone_rows(
     let replacement = format!("\"{tombstone}\"");
     let approver = format!("principal:{principal}\"");
     let alias = format!("principal:{alias}\"");
+    tx.execute(
+        "delete from invitations where principal = $1 or invited_by = $1",
+        &[&principal],
+    )
+    .await
+    .map_err(db_err)?;
     for statement in [
         "update members set principal = $2 where principal = $1",
         "update objects set uploaded_by = $2 where uploaded_by = $1",
@@ -349,6 +391,7 @@ async fn sweep(db: &Db) -> Result<u64, SyncError> {
         "delete from grants where expires_at <= now()",
         "delete from web_links where expires_at <= now()",
         "delete from web_sessions where expires_at <= now()",
+        "delete from invitations where expires_at <= now()",
         "delete from approval_failures where at <= now() - interval '1 day'",
     ] {
         expired += client.execute(statement, &[]).await.map_err(db_err)?;
@@ -379,4 +422,122 @@ pub async fn gc(db: &Db, store: &ObjectStore, grace_days: i32) -> Result<Collect
     }
     totals.expired = sweep(db).await?;
     Ok(totals)
+}
+
+/// A switch the operator throws on a project, or on all of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Switch {
+    Freeze,
+    Thaw,
+    Suspend,
+    Resume,
+}
+
+impl Switch {
+    fn action(self) -> &'static str {
+        match self {
+            Switch::Freeze => "project.freeze",
+            Switch::Thaw => "project.thaw",
+            Switch::Suspend => "project.suspend",
+            Switch::Resume => "project.resume",
+        }
+    }
+
+    fn update(self) -> &'static str {
+        match self {
+            Switch::Freeze | Switch::Thaw => {
+                "update projects set frozen = $1 where ($2::text is null or id = $2) and frozen <> $1 returning id, org"
+            }
+            Switch::Suspend | Switch::Resume => {
+                "update projects set suspended = $1 where ($2::text is null or id = $2) and suspended <> $1 returning id, org"
+            }
+        }
+    }
+
+    fn on(self) -> bool {
+        matches!(self, Switch::Freeze | Switch::Suspend)
+    }
+}
+
+async fn known(tx: &Transaction<'_>, project: &str) -> Result<(), SyncError> {
+    tx.query_opt("select 1 from projects where id = $1", &[&project])
+        .await
+        .map_err(db_err)?
+        .map(|_| ())
+        .ok_or_else(|| usage(format!("there is no project {project}")))
+}
+
+/// Holds or releases one project, or every one with no name, and returns how
+/// many changed. Freezing all also freezes the projects provisioned later.
+pub async fn switch(db: &Db, switch: Switch, project: Option<&str>) -> Result<usize, SyncError> {
+    if project.is_none() && matches!(switch, Switch::Suspend | Switch::Resume) {
+        return Err(usage("suspend and resume take one project"));
+    }
+    let mut client = db.admin().await.map_err(db_err)?;
+    let tx = client.transaction().await.map_err(db_err)?;
+    match project {
+        Some(project) => known(&tx, project).await?,
+        None => {
+            tx.execute("update service_freeze set frozen = $1", &[&switch.on()])
+                .await
+                .map_err(db_err)?;
+        }
+    }
+    let changed = tx
+        .query(switch.update(), &[&switch.on(), &project])
+        .await
+        .map_err(db_err)?;
+    for row in &changed {
+        let (project, org): (String, String) = (row.get(0), row.get(1));
+        tx.execute(
+            "insert into audit (org, project, actor, action, target, request_id) \
+             values ($1, $2, $3, $4, 'project', 'operator')",
+            &[&org, &project, &OPERATOR, &switch.action()],
+        )
+        .await
+        .map_err(db_err)?;
+    }
+    tx.commit().await.map_err(db_err)?;
+    Ok(changed.len())
+}
+
+/// Sets the object bytes one project may hold and returns the bytes it holds.
+pub async fn set_quota(db: &Db, project: &str, bytes: i64) -> Result<i64, SyncError> {
+    if bytes < 0 {
+        return Err(usage("a quota is a number of bytes, 0 or more"));
+    }
+    let mut client = db.admin().await.map_err(db_err)?;
+    let tx = client.transaction().await.map_err(db_err)?;
+    let row = tx
+        .query_opt(
+            "select org, quota_bytes, used_bytes from project_usage where project = $1 for update",
+            &[&project],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or_else(|| usage(format!("there is no project {project}")))?;
+    let (org, before, used): (String, Option<i64>, i64) = (row.get(0), row.get(1), row.get(2));
+    if before != Some(bytes) {
+        tx.execute(
+            "update project_usage set quota_bytes = $2 where project = $1",
+            &[&project, &bytes],
+        )
+        .await
+        .map_err(db_err)?;
+        tx.execute(
+            "insert into audit (org, project, actor, action, target, before, after, request_id) \
+             values ($1, $2, $3, 'quota.set', 'project', $4, $5, 'operator')",
+            &[
+                &org,
+                &project,
+                &OPERATOR,
+                &before.map(|bytes| bytes.to_string()),
+                &bytes.to_string(),
+            ],
+        )
+        .await
+        .map_err(db_err)?;
+    }
+    tx.commit().await.map_err(db_err)?;
+    Ok(used)
 }

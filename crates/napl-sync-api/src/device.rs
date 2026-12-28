@@ -4,6 +4,7 @@ use crate::wire::{
     access_denied, authorization_pending, expired_token, slow_down, unauthenticated, usage,
     SyncError,
 };
+use axum::http::HeaderMap;
 use serde_json::{json, Value};
 use std::ops::DerefMut;
 use tokio_postgres::Transaction;
@@ -88,7 +89,7 @@ pub async fn start(db: &Db, public_url: &str, source: &str) -> Result<Value, Syn
     Ok(json!({
         "deviceCode": device_code,
         "userCode": display_user_code(&user_code),
-        "verificationUri": format!("{}/v1/auth/device/approve", public_url.trim_end_matches('/')),
+        "verificationUri": format!("{}/app/approve", public_url.trim_end_matches('/')),
         "interval": POLL_SECONDS,
         "expiresIn": DEVICE_SECONDS,
     }))
@@ -297,7 +298,7 @@ async fn claim(tx: &Transaction<'_>, user_code: &str, principal: &str) -> Result
     Ok(changed == 1)
 }
 
-async fn approve_in(
+pub(crate) async fn approve_in(
     tx: &Transaction<'_>,
     user_code: &str,
     principal: &str,
@@ -357,6 +358,19 @@ pub async fn approve_operator(db: &Db, user_code: &str, principal: &str) -> Resu
         return Err(expired_token());
     }
     tx.commit().await.map_err(db_err)
+}
+
+/// Who a bearer token is: a project grant is its actor with its one project, a
+/// session is its principal with every membership.
+pub async fn whoami(db: &Db, headers: &HeaderMap) -> Result<Value, SyncError> {
+    if let Some(grant) = crate::auth::grant(db, headers).await? {
+        return Ok(json!({
+            "principal": grant.caller.actor,
+            "projects": [{"project": grant.project, "role": grant.caller.role.as_str()}],
+        }));
+    }
+    let session = crate::auth::session(db, headers).await?;
+    me(db, &session).await
 }
 
 pub async fn me(db: &Db, session: &Session) -> Result<Value, SyncError> {

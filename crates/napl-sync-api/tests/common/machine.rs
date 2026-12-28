@@ -29,6 +29,7 @@ impl Machine {
                 "XDG_DATA_HOME".to_string(),
                 std::env::var("XDG_DATA_HOME").expect("the data home"),
             ),
+            ("NAPL_SYNC_CREDENTIALS".to_string(), "file".to_string()),
         ]);
         std::fs::create_dir_all(root.join(".git")).expect("git");
         std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").expect("HEAD");

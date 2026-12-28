@@ -128,6 +128,14 @@ fn project_nav(project: &str, tab: &str) -> String {
 }
 
 pub fn page(chrome: &Chrome<'_>, body: &str) -> String {
+    framed(
+        chrome,
+        body,
+        "<p>Read only. Change the spec with napl in your checkout.</p>",
+    )
+}
+
+pub fn framed(chrome: &Chrome<'_>, body: &str, footer: &str) -> String {
     let title = match chrome.project {
         Some((project, _)) => format!("{} - {project} - NAPL", chrome.title),
         None => format!("{} - NAPL", chrome.title),
@@ -149,7 +157,7 @@ pub fn page(chrome: &Chrome<'_>, body: &str) -> String {
          <a class=\"skip\" href=\"#content\">Skip to content</a>\n\
          <header><nav aria-label=\"Site\"><a class=\"brand\" href=\"/app\">NAPL</a>{crumb}</nav>{account}</header>\n\
          {tabs}\n<main id=\"content\" tabindex=\"-1\">\n<h1>{}</h1>\n{body}\n</main>\n\
-         <footer><p>Read only. Change the spec with napl in your checkout.</p></footer>\n</body>\n</html>\n",
+         <footer>{footer}</footer>\n</body>\n</html>\n",
         escape(&title),
         escape(chrome.title),
     )

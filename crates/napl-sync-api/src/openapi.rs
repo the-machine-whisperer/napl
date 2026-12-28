@@ -101,7 +101,7 @@ fn auth_paths() -> Value {
             operation("deviceApprove", answers(&[("204", "the code signs the caller in", None)], &["400", "401", "429", "503"])),
             "requestBody", request("ApproveRequest"),
         )},
-        "/v1/auth/me": {"get": operation("me", answers(&[("200", "the principal and its projects", Some(json_body("Me")))], &["401", "503"]))},
+        "/v1/auth/me": {"get": operation("me", answers(&[("200", "the principal and its projects; a project grant is answered as its actor, token:<8 hex>, with its one project", Some(json_body("Me")))], &["401", "503"]))},
         "/v1/auth/web-links": {"post": with(
             operation("webLink", answers(&[("200", "a single-use sign-in link for the web read surface", Some(json_body("WebLink")))], &["400", "401", "404", "429", "503"])),
             "requestBody", request("WebLinkRequest"),
@@ -114,7 +114,7 @@ fn object_paths() -> Value {
         "/v1/p/{project}/objects:missing": {
             "parameters": [path_parameter("project")],
             "post": with(
-                operation("objectsMissing", answers(&[("200", "the names not stored", Some(json_body("ObjectsMissingResponse")))], &["400", "401", "404", "503"])),
+                operation("objectsMissing", answers(&[("200", "the names not stored", Some(json_body("ObjectsMissingResponse")))], &["400", "401", "403", "404", "503"])),
                 "requestBody", request("ObjectsMissingRequest"),
             ),
         },
@@ -136,7 +136,7 @@ fn object_paths() -> Value {
                     "schema": {"type": "boolean", "default": false},
                 }]),
             ),
-            "get": operation("objectGet", answers(&[("200", "the envelope bytes", Some(bytes()))], &["400", "401", "404", "503"])),
+            "get": operation("objectGet", answers(&[("200", "the envelope bytes", Some(bytes()))], &["400", "401", "403", "404", "503"])),
         },
     })
 }
@@ -145,11 +145,11 @@ fn ref_paths() -> Value {
     json!({
         "/v1/p/{project}/refs": {
             "parameters": [path_parameter("project")],
-            "get": operation("refList", answers(&[("200", "every set ref", Some(json_body("RefList")))], &["401", "404", "503"])),
+            "get": operation("refList", answers(&[("200", "every set ref", Some(json_body("RefList")))], &["401", "403", "404", "503"])),
         },
         "/v1/p/{project}/refs/{ref}": {
             "parameters": [path_parameter("project"), path_parameter("ref")],
-            "get": operation("refGet", answers(&[("200", "the ref, value null when unset", Some(json_body("RefEntry")))], &["400", "401", "404", "503"])),
+            "get": operation("refGet", answers(&[("200", "the ref, value null when unset", Some(json_body("RefEntry")))], &["400", "401", "403", "404", "503"])),
         },
         "/v1/p/{project}/refs/{ref}:cas": {
             "parameters": [path_parameter("project"), path_parameter("ref")],
@@ -161,7 +161,7 @@ fn ref_paths() -> Value {
         "/v1/p/{project}/events": {
             "parameters": [path_parameter("project")],
             "get": with(
-                operation("events", answers(&[("200", "one page of ref moves", Some(json_body("EventPage")))], &["400", "401", "404", "503"])),
+                operation("events", answers(&[("200", "one page of ref moves", Some(json_body("EventPage")))], &["400", "401", "403", "404", "503"])),
                 "parameters", json!([
                     query_parameter("after", false, json!({"type": "integer", "minimum": 0, "default": 0})),
                     query_parameter("wait", false, json!({"type": "integer", "minimum": 0, "maximum": 30, "default": 25})),
@@ -172,7 +172,7 @@ fn ref_paths() -> Value {
         "/v1/p/{project}/q": {
             "parameters": [path_parameter("project")],
             "get": with(
-                operation("query", answers(&[("200", "what `napl q <expr>` prints for the branch, promised files marked", Some(json!({"application/json": {"schema": {}}})))], &["400", "401", "404", "413", "500", "503"])),
+                operation("query", answers(&[("200", "what `napl q <expr>` prints for the branch, promised files marked", Some(json!({"application/json": {"schema": {}}})))], &["400", "401", "403", "404", "413", "500", "503"])),
                 "parameters", json!([
                     query_parameter("ref", false, json!({"type": "string", "default": "branches/main"})),
                     query_parameter("expr", true, json!({"type": "string", "minLength": 1})),
@@ -191,6 +191,16 @@ fn tenancy_paths() -> Value {
                 "requestBody", request("GrantRequest"),
             ),
         },
+        "/v1/p/{project}/invitations": {
+            "parameters": [path_parameter("project")],
+            "post": with(
+                with(
+                    operation("invite", answers(&[("200", "a single-use sign-in and membership link, shown once", Some(json_body("Invitation")))], &["400", "401", "403", "404", "429", "503"])),
+                    "requestBody", request("InvitationRequest"),
+                ),
+                "description", json!("The caller is a signed-in owner; a project grant is `forbidden`. A principal holds one open link per project: inviting again ends the earlier one. A principal who is a member already keeps their role."),
+            ),
+        },
         "/v1/p/{project}/members": {
             "parameters": [path_parameter("project")],
             "get": operation("memberList", answers(&[("200", "the members", Some(json_body("MemberList")))], &["401", "403", "404", "503"])),
@@ -205,7 +215,7 @@ fn tenancy_paths() -> Value {
         },
         "/v1/p/{project}/policy": {
             "parameters": [path_parameter("project")],
-            "get": operation("policyGet", answers(&[("200", "the hosted policy", Some(json_body("HostedPolicy")))], &["401", "404", "503"])),
+            "get": operation("policyGet", answers(&[("200", "the hosted policy", Some(json_body("HostedPolicy")))], &["401", "403", "404", "503"])),
             "put": with(
                 operation("policySet", answers(&[("200", "the policy as stored", Some(json_body("HostedPolicy")))], &["400", "401", "403", "404", "422", "503"])),
                 "requestBody", request("PolicyRequest"),
@@ -289,6 +299,7 @@ fn error_schemas() -> Value {
                 "exitCode": {"type": "integer"},
                 "policy": schema("UnsatisfiedPolicy"),
                 "retryAfterSeconds": {"type": "integer"},
+                "message": {"type": "string", "description": "for frozen, suspended and quota-exceeded: what a person should be told"},
             },
         },
     })
@@ -296,7 +307,7 @@ fn error_schemas() -> Value {
 
 fn account_schemas() -> Value {
     let role = json!({"enum": ["owner", "contributor", "reviewer", "ci"]});
-    let policy = json!({"type": "object", "description": "the I-10 policy document"});
+    let policy = json!({"type": "object", "description": "the I-10 policy document. The hosted service refuses rawSync and review.viaPr set to true with policy-invalid, a pull request review does not count as an approval yet and review.approvers names who must approve; a stored true reads as false"});
     let protected = json!({"type": "array", "maxItems": 32, "items": {"type": "string", "pattern": "^branches/"}});
     let days = json!({"type": ["integer", "null"], "minimum": 1, "maximum": 3650});
     json!({
@@ -306,7 +317,7 @@ fn account_schemas() -> Value {
         "DeviceCode": exact(json!({
             "deviceCode": {"type": "string"},
             "userCode": {"type": "string", "pattern": "^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$"},
-            "verificationUri": {"type": "string", "format": "uri"},
+            "verificationUri": {"type": "string", "format": "uri", "description": "a page a person opens in a browser to approve the user code"},
             "interval": {"type": "integer"},
             "expiresIn": {"type": "integer"},
         }), &["deviceCode", "userCode", "verificationUri", "interval", "expiresIn"]),
@@ -326,6 +337,8 @@ fn account_schemas() -> Value {
             "projects": {"type": "array", "items": exact(json!({"project": {"type": "string"}, "role": schema("Role")}), &["project", "role"])},
         }), &["principal", "projects"]),
         "GrantRequest": exact(json!({"v": {"const": 1}, "role": schema("Role"), "expiresIn": {"type": "integer", "minimum": 1, "maximum": 31622400}}), &["role"]),
+        "InvitationRequest": exact(json!({"v": {"const": 1}, "principal": {"type": "string"}, "role": {"enum": ["owner", "contributor", "reviewer"]}}), &["principal", "role"]),
+        "Invitation": exact(json!({"v": {"const": 1}, "url": {"type": "string", "format": "uri", "description": "a page a person opens in a browser"}, "expiresIn": {"const": 604800}}), &["v", "url", "expiresIn"]),
         "Grant": exact(json!({"v": {"const": 1}, "token": {"type": "string"}}), &["v", "token"]),
         "MemberRequest": exact(json!({"v": {"const": 1}, "role": schema("Role")}), &["role"]),
         "MemberEntry": exact(json!({"v": {"const": 1}, "principal": {"type": "string"}, "role": schema("Role")}), &["principal", "role"]),
@@ -356,7 +369,7 @@ pub fn document() -> Value {
         "info": {
             "title": "napl sync",
             "version": "2.0.0",
-            "description": "The hosted sync service: the wire protocol I-09 v2, the read query I-14 and the sign-in seam C20-v1. A ref name holds slashes and is sent as it is, not percent-encoded.",
+            "description": "The hosted sync service: the wire protocol I-09 v2, the read query I-14 and the sign-in seam C20-v1. A ref name holds slashes and is sent as it is, not percent-encoded. The operator of the server can freeze a project, after which every route that writes its data answers 503 with outcome frozen, or suspend it, after which every project route answers 403 with outcome suspended; reads and sign-in go on while frozen, and token revocation in either state. An object upload past the project's storage quota answers 413 with outcome quota-exceeded. A web session lasts eight hours.",
             "license": {"name": ""},
         },
         "security": [{"bearer": []}],

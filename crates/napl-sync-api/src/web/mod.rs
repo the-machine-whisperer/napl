@@ -1,3 +1,4 @@
+pub mod approve;
 pub mod blocks;
 pub mod html;
 pub mod pages;
@@ -7,6 +8,7 @@ pub mod view;
 
 use crate::auth::{member_caller, project_name_ok, Session};
 use crate::device;
+use crate::hold::{self, Access};
 use crate::server::App;
 use crate::wire::SyncError;
 use axum::body::{to_bytes, Body};
@@ -32,6 +34,26 @@ const HEADERS: [(&str, &str); 7] = [
     ("cross-origin-opener-policy", "same-origin"),
     ("cross-origin-resource-policy", "same-origin"),
     ("cache-control", "no-store"),
+];
+
+/// Every page there is, by method and template, and what it does to a project.
+/// A page that is not listed here is not served.
+pub const PAGES: [(&str, &str, Access); 15] = [
+    ("GET", "/app", Access::Open),
+    ("GET", "/app/style.css", Access::Open),
+    ("GET", "/app/sign-in", Access::Open),
+    ("POST", "/app/sign-in", Access::Open),
+    ("POST", "/app/sign-out", Access::Open),
+    ("GET", "/app/approve", Access::Read),
+    ("POST", "/app/approve", Access::Open),
+    ("POST", "/app/join", Access::Write),
+    ("GET", "/app/p/{project}", Access::Read),
+    ("GET", "/app/p/{project}/spec", Access::Read),
+    ("GET", "/app/p/{project}/diff", Access::Read),
+    ("GET", "/app/p/{project}/drift", Access::Read),
+    ("GET", "/app/p/{project}/decisions", Access::Read),
+    ("GET", "/app/p/{project}/proposals", Access::Read),
+    ("GET", "/app/p/{project}/conflicts", Access::Read),
 ];
 
 pub struct Served {
@@ -105,6 +127,14 @@ fn failure(error: &SyncError, principal: Option<&str>) -> Served {
         ),
         "ref-absent" => ("No such branch", "This project has no branch of that name."),
         "ref-name-invalid" => ("No such branch", "That is not a branch name."),
+        "suspended" => (
+            "Project suspended",
+            "The operator of this server has suspended this project. Nothing in it can be read or changed until they resume it.",
+        ),
+        "frozen" => (
+            "Project frozen",
+            "This project takes no changes for now, so it cannot be joined yet. Try this link again later.",
+        ),
         "resource-limit" => (
             "Too large to show",
             "This branch is too large to show here. Use napl q in a checkout.",
@@ -140,7 +170,7 @@ fn not_allowed() -> Served {
     plain(
         405,
         "Not allowed",
-        &pages::message("This surface is read only."),
+        &pages::message("This page does not take that kind of request."),
         None,
     )
 }
@@ -418,6 +448,7 @@ async fn project_body(
     params: &[(String, String)],
 ) -> Result<String, SyncError> {
     let who = member_caller(&app.db, principal, project).await?;
+    hold::gate(&app.db, &who.org, project, Access::Read).await?;
     let reader = Reader { app, who, project };
     let refs = reader.refs().await?;
     match tab {
@@ -488,84 +519,86 @@ async fn home(app: &App, parts: &Parts) -> Result<Served, SyncError> {
     ))
 }
 
-async fn routed(
+#[derive(Clone, Copy)]
+enum Place<'a> {
+    Home,
+    Style,
+    SignIn,
+    SignOut,
+    Approve,
+    Join,
+    Project(&'a str, &'a str),
+}
+
+fn placed(path: &str) -> Option<(&'static str, Place<'_>)> {
+    let rest = path.strip_prefix("/app").unwrap_or_default();
+    let segments: Vec<&str> = rest.split('/').filter(|part| !part.is_empty()).collect();
+    Some(match segments.as_slice() {
+        [] => ("/app", Place::Home),
+        ["style.css"] => ("/app/style.css", Place::Style),
+        ["sign-in"] => ("/app/sign-in", Place::SignIn),
+        ["sign-out"] => ("/app/sign-out", Place::SignOut),
+        ["approve"] => ("/app/approve", Place::Approve),
+        ["join"] => ("/app/join", Place::Join),
+        ["p", project] => (template(""), Place::Project(project, "")),
+        ["p", project, tab] => {
+            let known = TABS
+                .iter()
+                .map(|(page, _)| *page)
+                .find(|page| page == tab && !page.is_empty())?;
+            (template(known), Place::Project(project, known))
+        }
+        _ => return None,
+    })
+}
+
+async fn served(
     app: &App,
     parts: &Parts,
     body: Body,
-) -> (&'static str, Option<String>, Result<Served, SyncError>) {
-    let rest = parts.uri.path().strip_prefix("/app").unwrap_or_default();
-    let segments: Vec<&str> = rest.split('/').filter(|part| !part.is_empty()).collect();
+    place: Place<'_>,
+    request_id: &str,
+) -> Result<Served, SyncError> {
     let get = parts.method == Method::GET;
-    let post = parts.method == Method::POST;
-    let refused = || Ok(not_allowed());
-    match segments.as_slice() {
-        [] => (
-            "/app",
-            None,
-            if get {
-                home(app, parts).await
-            } else {
-                refused()
-            },
-        ),
-        ["style.css"] => {
+    match place {
+        Place::Home => home(app, parts).await,
+        Place::Style => {
             let mut served = Served::new(200, STYLE.to_string());
             served.content = CSS;
-            (
-                "/app/style.css",
-                None,
-                if get { Ok(served) } else { refused() },
-            )
+            Ok(served)
         }
-        ["sign-in"] => {
-            let answered = if get {
-                confirm(app, parts).await
-            } else if post {
-                redeem(app, parts, body).await
-            } else {
-                refused()
-            };
-            ("/app/sign-in", None, answered)
-        }
-        ["sign-out"] => (
-            "/app/sign-out",
-            None,
-            if post {
-                sign_out(app, parts).await
-            } else {
-                refused()
-            },
-        ),
-        ["p", project, rest @ ..] => {
-            let tab = match rest {
-                [] => Some(""),
-                [tab] => TABS
-                    .iter()
-                    .map(|(page, _)| *page)
-                    .find(|page| page == tab && !page.is_empty()),
-                _ => None,
-            };
-            match tab {
-                Some(tab) => (
-                    template(tab),
-                    Some(project.to_string()).filter(|name| project_name_ok(name)),
-                    if get {
-                        member_page(app, parts, project, tab).await
-                    } else {
-                        refused()
-                    },
-                ),
-                None => ("unmatched", None, Ok(not_found())),
-            }
-        }
-        _ => ("unmatched", None, Ok(not_found())),
+        Place::SignIn if get => confirm(app, parts).await,
+        Place::SignIn => redeem(app, parts, body).await,
+        Place::SignOut => sign_out(app, parts).await,
+        Place::Approve if get => approve::show(app, parts).await,
+        Place::Approve => approve::approve(app, parts, body).await,
+        Place::Join => approve::join(app, parts, body, request_id).await,
+        Place::Project(project, tab) => member_page(app, parts, project, tab).await,
     }
 }
 
-pub async fn handle(app: &App, parts: &Parts, body: Body) -> Served {
-    let (route, project, answered) = routed(app, parts, body).await;
-    let mut served = answered.unwrap_or_else(|error| failure(&error, None));
-    served.route = route;
-    served.project = project;
-    served
+pub async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Served {
+    let Some((route, place)) = placed(parts.uri.path()) else {
+        let mut missing = not_found();
+        missing.route = "unmatched";
+        return missing;
+    };
+    let project = match place {
+        Place::Project(project, _) => {
+            Some(project.to_string()).filter(|name| project_name_ok(name))
+        }
+        _ => None,
+    };
+    let offered = PAGES
+        .iter()
+        .any(|(method, template, _)| *method == parts.method.as_str() && *template == route);
+    let answered = if offered {
+        served(app, parts, body, place, request_id).await
+    } else {
+        Ok(not_allowed())
+    };
+    let mut page = answered.unwrap_or_else(|error| failure(&error, None));
+    page.route = route;
+    page.project = project;
+    page
 }
