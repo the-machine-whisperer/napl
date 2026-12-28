@@ -223,7 +223,7 @@ const PROJECT_ROUTES: [ProjectRoute; 15] = [
     project_route("PUT", "members/*", Access::Write, |name| {
         Route::Member(percent_decode(name))
     }),
-    project_route("DELETE", "members/*", Access::Write, |name| {
+    project_route("DELETE", "members/*", Access::Read, |name| {
         Route::MemberRemove(percent_decode(name))
     }),
     project_route("POST", "invitations", Access::Write, |_| Route::Invitations),
@@ -1285,6 +1285,29 @@ async fn answer(
     if app.settings.mode == AuthMode::Token && crate::auth::bearer(&parts.headers).is_none() {
         return Err(unauthenticated());
     }
+    let who = admitted(app, parts, project, access).await?;
+    let route = route.ok_or_else(|| usage(format!("no route for {} {rest}", parts.method)))?;
+    let request = ProjectRequest {
+        project,
+        uri: &parts.uri,
+        request_id,
+    };
+    let waits = route == Route::Events;
+    let reply = in_project(app, route, &who, &request, body).await?;
+    if waits {
+        admitted(app, parts, project, access).await?;
+    }
+    Ok(reply)
+}
+
+/// The caller, if there is one now and the project is not held. A request that
+/// waited asks again before it answers: the sign-in may have ended meanwhile.
+async fn admitted(
+    app: &App,
+    parts: &axum::http::request::Parts,
+    project: &str,
+    access: Access,
+) -> Result<Caller, SyncError> {
     let who = caller(
         &app.db,
         app.settings.mode,
@@ -1294,13 +1317,7 @@ async fn answer(
     )
     .await?;
     hold::gate(&app.db, &who.org, project, access).await?;
-    let route = route.ok_or_else(|| usage(format!("no route for {} {rest}", parts.method)))?;
-    let request = ProjectRequest {
-        project,
-        uri: &parts.uri,
-        request_id,
-    };
-    in_project(app, route, &who, &request, body).await
+    Ok(who)
 }
 
 fn log_line(
@@ -1537,7 +1554,7 @@ mod tests {
             ("POST", "/v1/p/{project}/tokens", Write),
             ("GET", "/v1/p/{project}/members", Read),
             ("PUT", "/v1/p/{project}/members/{principal}", Write),
-            ("DELETE", "/v1/p/{project}/members/{principal}", Write),
+            ("DELETE", "/v1/p/{project}/members/{principal}", Read),
             ("POST", "/v1/p/{project}/invitations", Write),
             ("GET", "/v1/p/{project}/policy", Read),
             ("PUT", "/v1/p/{project}/policy", Write),

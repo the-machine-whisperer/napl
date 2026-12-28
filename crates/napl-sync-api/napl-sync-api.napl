@@ -59,7 +59,7 @@ The service reaches Postgres and the bucket over TLS (rustls), verified against 
 
 `Db` owns a small pool of Postgres connections for the service role and can open an administrative connection for migrations and operator commands. The pool is at most 24 connections, with a 2 second wait for a free one and a 2 second connect timeout; every connection has a statement timeout of 2.5 seconds (`STATEMENT_TIMEOUT`), TCP keepalive (first probe after 10 seconds idle, then every 5, giving up after 3) and a TCP user timeout of 5 seconds. A connection is validated at checkout: a closed one is dropped, and one that does not answer an empty query within 250 ms is dropped with every other idle connection, so after a database restart or a silent peer the next request connects afresh.
 
-The schema is the versioned SQL files under `migrations/` (the fourth adds the records column of `refs`, the fifth the web sign-in links and web sessions, the sixth the hold switches of a project, the flag of a freeze of the whole server, the quota and byte count of each project and the invitations), applied at start in order under a transaction advisory lock and recorded in `schema_migrations`, retrying for up to 30 seconds while the database comes up. Every table that holds tenant data (`orgs`, `projects`, `members`, `grants`, `objects`, `edges`, `closed`, `decisions`, `decision_uploads`, `prompt_refs`, `refs`, `events`, `move_decisions`, `policies`, `audit`, `spent_approvals`, `verified_landings`, `project_usage`, `invitations`) has row-level security enabled and forced, and its one tenant policy compares `org` with the transaction setting `app.org`. Three narrow read policies let a lookup find a grant or an invitation by the hash it presents (`app.token_hash`) and a member's own memberships (`app.principal`). Triggers give every new project its `project_usage` row, keep `used_bytes` there the sum of the sizes of the project's object rows, whoever inserts or deletes them, and start a project provisioned during a freeze of the whole server as frozen. The administrative role has its own permissive policy. The service role is never a superuser, never has `BYPASSRLS`, owns no table, is not a member of the owner, has no update, delete or truncate right on `audit` and cannot change `schema_migrations`; the service refuses to start if its role could bypass row-level security. A trigger refuses every update, delete and truncate of `audit` for every role, with one exception: an erasure may replace `actor`, `before` and `after` and nothing else.
+The schema is the versioned SQL files under `migrations/` (the fourth adds the records column of `refs`, the fifth the web sign-in links and web sessions, the sixth the hold switches of a project, the flag of a freeze of the whole server, the quota and byte count of each project and the invitations, the seventh the org a sign-in is limited to, the inviter a wrong code counts against and the people each org has known, those who are members when it runs included), applied at start in order under a transaction advisory lock and recorded in `schema_migrations`, retrying for up to 30 seconds while the database comes up. Every table that holds tenant data (`orgs`, `projects`, `members`, `grants`, `objects`, `edges`, `closed`, `decisions`, `decision_uploads`, `prompt_refs`, `refs`, `events`, `move_decisions`, `policies`, `audit`, `spent_approvals`, `verified_landings`, `project_usage`, `invitations`, `org_people`) has row-level security enabled and forced, and its one tenant policy compares `org` with the transaction setting `app.org`. Three narrow read policies let a lookup find a grant or an invitation by the hash it presents (`app.token_hash`) and a member's own memberships (`app.principal`). Triggers write every principal who becomes a member, in whatever way, into `org_people` for the org and give them a `principals` row, whose deletion by an erasure takes the name out again. Triggers give every new project its `project_usage` row, keep `used_bytes` there the sum of the sizes of the project's object rows, whoever inserts or deletes them, and start a project provisioned during a freeze of the whole server as frozen. The administrative role has its own permissive policy. The service role is never a superuser, never has `BYPASSRLS`, owns no table, is not a member of the owner, has no update, delete or truncate right on `audit` and cannot change `schema_migrations`; the service refuses to start if its role could bypass row-level security. A trigger refuses every update, delete and truncate of `audit` for every role, with one exception: an erasure may replace `actor`, `before` and `after` and nothing else.
 
 With both URLs set the service logs in as the role named in the service URL, which migrate creates with that password. With only one URL, the one for development and the contention rig, the service switches each pooled connection to the restricted role `napl_sync_service` with `SET ROLE`. `check_migrated` only verifies that the schema is at the latest version and that the role is safe.
 
@@ -67,15 +67,17 @@ A database failure of any kind, including a statement that exceeds the timeout, 
 
 ## auth
 
-`caller` resolves who is calling a project route and with which role. In `open` mode, which exists for the contention rig and is never the default, every request is an owner of an org named `open`, the project is created on first use and the actor is `anonymous`. In `token` mode a bearer token is hashed with SHA-256 and looked up first as a project grant and then as a signed-in session. A grant names one project and one role, and its actor is `token:<first 8 hex of the hash>`. A session's role is the principal's membership of the project. A missing or unknown or expired token is `unauthenticated`. A grant for another project, and a session with no membership, are `project-absent`, never a refusal that would reveal the project exists. `member_caller` resolves a principal's membership of a project the same way, for a web session. `GET /v1/auth/me` takes either token: a session is answered with its principal and every membership, a live project grant with its actor as the principal and its one project and role; an expired or revoked grant is `unauthenticated`. Roles are `owner`, `contributor`, `reviewer` and `ci`: only an owner manages members, grants and policy; a reviewer reads and uploads decisions only and moves no ref. Principals are `[A-Za-z0-9._@-]` up to 128 characters.
+`caller` resolves who is calling a project route and with which role. In `open` mode, which exists for the contention rig and is never the default, every request is an owner of an org named `open`, the project is created on first use and the actor is `anonymous`. In `token` mode a bearer token is hashed with SHA-256 and looked up first as a project grant and then as a signed-in session. A grant names one project and one role, and its actor is `token:<first 8 hex of the hash>`. A session's role is the principal's membership of the project. A session may be limited to one org (section device): it then sees the memberships in that org and no other, so a project outside it is as absent as to a stranger. A missing or unknown or expired token is `unauthenticated`. A grant for another project, and a session with no membership, are `project-absent`, never a refusal that would reveal the project exists. `member_caller` resolves the membership of a web session the same way, limit included. `GET /v1/auth/me` takes either token: a session is answered with its principal and every membership it sees, a live project grant with its actor as the principal and its one project and role; an expired or revoked grant is `unauthenticated`. Roles are `owner`, `contributor`, `reviewer` and `ci`: only an owner manages members, grants and policy; a reviewer reads and uploads decisions only and moves no ref. Principals are `[A-Za-z0-9._@-]` up to 128 characters.
 
 ## device
 
-The C20-v1 device flow. A device code is 32 random bytes and a user code is `XXXX-XXXX` over `BCDFGHJKLMNPQRSTVWXZ`; both live 600 seconds. `verificationUri` is `<public-url>/app/approve`, a page a person opens in a browser. A poll of `/v1/auth/token` answers `authorization-pending` until the code is approved, `slow-down` when it comes within 5 seconds of the previous one, `expired-token` for an unknown, used or expired code and `access-denied` if the approving principal no longer exists. An approved code is redeemed once for an access token (1 hour) and a refresh token (30 days) of one chain. A refresh issues a new pair and marks the old refresh token used; using it again is `unauthenticated` and revokes every token of the chain. Revoking ends the chain of the calling session, or the calling grant. A user code is approved only by a signed-in session, by the approval page of a person with a web session, by accepting an invitation or by the operator command. A session that fails 5 approvals within 10 minutes is refused with 429 `slow-down`, also when it tries them at once. An address that holds 20 live device codes, or a service that holds 10,000, answers a request for another with 429 `slow-down`; the address is the peer, or the last entry of the header `--client-address-header` names when a TLS edge sets it, an IPv6 address counts by its /64, and only its SHA-256 is kept, until the code is swept. Tokens are issued only while the principal exists, checked under a lock an erasure also takes. Only SHA-256 hashes of device codes, user codes, access tokens, refresh tokens and grants are stored.
+The C20-v1 device flow. A device code is 32 random bytes and a user code is `XXXX-XXXX` over `BCDFGHJKLMNPQRSTVWXZ`; both live 600 seconds. `verificationUri` is `<public-url>/app/approve`, a page a person opens in a browser. A poll of `/v1/auth/token` answers `authorization-pending` until the code is approved, `slow-down` when it comes within 5 seconds of the previous one, `expired-token` for an unknown, used or expired code and `access-denied` if the approving principal no longer exists. An approved code is redeemed once for an access token (1 hour) and a refresh token (30 days) of one chain. A refresh issues a new pair and marks the old refresh token used; using it again is `unauthenticated` and revokes every token of the chain. Revoking ends the chain of the calling session, or the calling grant. Refreshing, revoking, removal and erasure take the lock of the principal's row, so once a sign-out has answered, or a reuse is found, nothing of that chain reads or refreshes, whatever was in flight. A user code is approved only by a signed-in session, by the approval page of a person with a web session, by accepting an invitation or by the operator command. A principal for whom 5 wrong codes were typed within 10 minutes is refused with 429 `slow-down`, also when they are tried at once. The count is per name and per limit of the sign-in the code would make, so what one org does with a name never blocks it, or shows, anywhere else. An address that holds 20 live device codes, or a service that holds 10,000, answers a request for another with 429 `slow-down`; the address is the peer, or the last entry of the header `--client-address-header` names when a TLS edge sets it, an IPv6 address counts by its /64, and only its SHA-256 is kept, until the code is swept. Tokens are issued only while the principal exists, checked under a lock an erasure also takes. Only SHA-256 hashes of device codes, user codes, access tokens, refresh tokens and grants are stored.
+
+A sign-in is worth what its maker could vouch for. The operator vouches for the whole server: a sign-in made by `approve` or through the operator's own link reaches every project of its principal. An owner vouches for their org: a sign-in made through an owner's link is limited to the org of that link. The limit is stored with the device code and copied, never dropped or widened, to the refresh chain, the session, a web link, a web session and the code of a terminal that a limited session approves, in the browser or by the client. An approval looks again, under the principal's lock, that the approving sign-in has not ended. A sign-in from before limits existed has none.
 
 ## tenancy
 
-`POST /v1/p/{project}/tokens` `{role, expiresIn?}` mints a project grant and returns it once. `GET members` lists them; `PUT members/{principal}` `{role}` adds a member or changes a role, `DELETE members/{principal}` removes one, and neither leaves a project without an owner who has not been erased (`last-owner`). Removing a member ends the open invitations they made and any open invitation for them, also when they are not a member yet (audited `member.uninvite`), and an owner who loses the role loses the open invitations they made. Removing a member deletes every grant that member minted in the project and every grant those grants minted, and, when no membership is left in any project, every session, refresh token, device code, web link and web session of the principal; a member who still belongs to another project keeps the sign-in, which opens nothing here. An owner who loses the role loses the minted grants too. A route that changes tenancy checks again, under the project lock, that the caller is still an owner. `GET policy` returns `{policy, protectedRefs, retentionDays}`, the defaults when none is set. `PUT policy` replaces it (the audited `policy.set`): `policy` is the I-10 document, less the settings the section policy says are not offered, `protectedRefs` is a list of `branches/` patterns where a trailing `*` matches any suffix (default `branches/*`) and `retentionDays` is 1 to 3650. Every one of these changes writes an audit row in the same transaction.
+`POST /v1/p/{project}/tokens` `{role, expiresIn?}` mints a project grant and returns it once. `GET members` lists them; `PUT members/{principal}` `{role}` adds a member or changes a role, `DELETE members/{principal}` removes one, and neither leaves a project without an owner who has not been erased (`last-owner`). Removing a member ends the open invitations they made and any open invitation for them, also when they are not a member yet (audited `member.uninvite`), and an owner who loses the role loses the open invitations they made. Removing a member deletes every grant that member minted in the project and every grant those grants minted. When no membership is left in the org, it ends every sign-in of the principal limited to that org, and when none is left in any project, every session, refresh token, device code, web link and web session of the principal; a member who still belongs to another project keeps the sign-in, which opens nothing here. Cutting someone off is no project write: a member is removed, and an open invitation withdrawn, also while the project is frozen, though not while it is suspended. An owner who loses the role loses the minted grants too. A route that changes tenancy checks again, under the project lock, that the caller is still an owner. `GET policy` returns `{policy, protectedRefs, retentionDays}`, the defaults when none is set. `PUT policy` replaces it (the audited `policy.set`): `policy` is the I-10 document, less the settings the section policy says are not offered, `protectedRefs` is a list of `branches/` patterns where a trailing `*` matches any suffix (default `branches/*`) and `retentionDays` is 1 to 3650. Every one of these changes writes an audit row in the same transaction.
 
 ## policy
 
@@ -109,9 +111,9 @@ The record files of a branch are how its landings read: `provenance/<transition>
 
 ## hold
 
-The operator holds a project with two switches. A frozen project refuses every route that writes its data, token and invitation minting and accepting an invitation included, with `frozen`, while reading, signing in and out and revoking tokens go on. A suspended project answers every one of its routes and pages, reads included, with `suspended`. Every route and page is listed once with what it does, `open`, `read` or `write`, in the tables of the sections server and web: a route exists only as a row of those tables, and `route_table` returns all of them.
+The operator holds a project with two switches. A frozen project refuses every route that writes its data, token and invitation minting and accepting an invitation included, with `frozen`, while reading, signing in and out, revoking tokens, removing a member and withdrawing an invitation go on. A suspended project answers every one of its routes and pages, reads included, with `suspended`. Every route and page is listed once with what it does, `open`, `read` or `write`, in the tables of the sections server and web: a route exists only as a row of those tables, and `route_table` returns all of them.
 
-The switches are read from the database on every request, after the caller is known to have a place in the project, so a switch holds on the next request of every running instance without a restart, and nobody learns from a refusal that a project exists. A write reads them again inside its own transaction, so a request whose body was still arriving when the operator acted writes nothing. Operator commands work whatever the switches say.
+The switches are read from the database on every request, after the caller is known to have a place in the project, so a switch holds on the next request of every running instance without a restart, and nobody learns from a refusal that a project exists. A write reads them again inside its own transaction, so a request whose body was still arriving when the operator acted writes nothing. The event feed, which waits, asks for the caller and the hold again before it answers, so it hands nothing to a sign-in that ended or from a project suspended meanwhile. Operator commands work whatever the switches say.
 
 A project holds at most its quota of object bytes, its own when the operator set one and else the server's, 5 GiB unless `--project-quota-bytes` says otherwise. The count is what the project stores, so it falls when `gc` deletes objects, and an object already stored counts once. An upload that does not fit is `quota-exceeded`, judged before the bytes are written and again after the insert, which locks the project's usage row through the count, so two uploads at once cannot both take the last room; the bytes of the one refused are removed from the bucket. No compare-and-swap locks that row, so an upload does not wait for one. Objects the merge worker writes count and are not refused.
 
@@ -119,9 +121,15 @@ A project holds at most its quota of object bytes, its own when the operator set
 
 `POST /v1/p/{project}/invitations` `{principal, role}` answers `{v: 1, url, expiresIn: 604800}`, a single-use link `<public-url>/app/approve?invitation=<token>`. The caller is an owner with a signed-in session, so a project grant is `forbidden`; `role` is `owner`, `contributor` or `reviewer`. A project holds one open link per principal, so inviting again ends the earlier one, and at most 100 open links. Only the hash of a link is stored, and making one writes the audit row `member.invite`. `provision --public-url` makes the owner's first link, in the operator's name.
 
-Accepting spends the link, approves the user code typed with it as the invitation's principal, makes that principal a member and writes `member.join`, in one transaction. A principal who is a member already keeps their role. A link is dead when it has expired, was used, was replaced, when its inviter is no longer an owner of the project, or when the inviter or the invited principal is removed or erased. A wrong code counts against the invited principal under the device flow's limit and spends nothing.
+Accepting spends the link, approves the user code typed with it as the invitation's principal, makes that principal a member and writes `member.join`, in one transaction. A principal who is a member already keeps their role. A link is dead when it has expired, was used, was replaced, when its inviter is no longer an owner of the project, or when the inviter or the invited principal is removed or erased. A wrong code counts against the invited principal under the device flow's limit, on an owner's link in the count of that org, and spends nothing. On an owner's link it also counts against the inviter, on a count of its own: after 20 in 10 minutes over all their links, those links answer every code with 429 `slow-down`, so inventing names buys no further guesses. That count never stops the inviter's own approvals, and it goes with an erased inviter.
 
-A principal is one name across every project of the server, so a link alone signs a name in only when that opens nothing the inviter does not already control: nobody is signed in under it (it holds no live refresh token) and every project it belongs to is one the inviter owns. Otherwise the person first signs the browser in as that principal, and then the link also joins them without a code.
+A principal is one name across every project of the server, and nobody has checked who holds it. So a sign-in made through an owner's link is limited to the owner's org, also when someone signed in without a limit types the code there; one made through the operator's link has no limit.
+
+An owner's link brings in new people only. It signs a name in without further proof only when that name has never been a member of any project of the inviter's org, however it became one and however that ended. The service keeps that itself, in `org_people`, and only an erasure forgets it, so removing a member and inviting the name again opens nothing. A sign-in limited to the org always came with a membership, so it needs no check of its own. Otherwise the person first signs the browser in as that name, by a sign-in that reaches the inviter's org, and then the link also joins them without a code. A member or former member with no sign-in left gets back in through the operator. What the link asks depends on nothing outside the inviter's org: a name that is active elsewhere looks like an unknown one.
+
+The operator's word wins. The operator's link works although limited sign-ins of its name exist, and asks to sign in first only while a sign-in without a limit is live, which is then the only kind that answers it. `provision --owner` ends every sign-in of that name limited to the project's org, in its own transaction and before the name is owner, one being accepted at that moment included: the operator names a person, not whoever holds a link.
+
+Known and accepted: inside one org, an owner who claims a name first holds that name there until the operator provisions it or an owner removes it. Project tokens and invitations made meanwhile under the name stay until they are revoked, or the name is removed or loses the owner role.
 
 ## server
 
@@ -150,15 +158,15 @@ A branch defaults to `branches/main`, else `branches/master`, else the first. A 
 
 The pages that are served are one table of method, path template and what each does to a project; a method or path not in it is 405 or 404.
 
-`/app/approve` is the one page that acts, and it changes no spec. With `?invitation=` it says who will be signed in, to which project, with which role and by whom invited, before the button, and its form posts to `POST /app/join`; a GET spends nothing. Without it, a person with a web session types a user code to sign a terminal in as themselves (`POST /app/approve`), and anyone else is told how to get there. Both posts refuse a request another site made, and wrong codes count under the device flow's limit.
+`/app/approve` is the one page that acts, and it changes no spec. With `?invitation=` it says who will be signed in, to which project, with which role, by whom invited and whether that sign-in opens one org or the whole server, before the button, and its form posts to `POST /app/join`; a GET spends nothing. Without it, a person with a web session types a user code to sign a terminal in as themselves, with what the web session itself reaches (`POST /app/approve`), and anyone else is told how to get there. Both posts refuse a request another site made, and wrong codes count under the device flow's limit.
 
 No page holds a draft. Only proposals with an approval reach the server. A page also lists no proposal that the default branch's policy and decisions judge as anything but waiting to land, names among a branch's proposals only the approved and the landed, and drops the note of a decision about any other proposal. Every value from the store or the request is escaped. Spec prose is rendered by a small block renderer that emits no markup of the text's own and no link.
 
-Signing in takes a link. `POST /v1/auth/web-links` `{project?}`, with a device-flow session, which a project grant is not, answers `{v, url, expiresIn: 300}`, where `url` is `<public-url>/app/sign-in?token=`. The link is bound to that session's principal and token chain and, when named, to a project the principal belongs to (else `project-absent`). A principal holds at most 10 live links (`slow-down`). `GET /app/sign-in` names the principal, offers a button and spends nothing, so a prefetched link survives. `POST /app/sign-in` redeems the link once, refuses a request another site made, and sets the session cookie for eight hours: `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` and named `__Host-napl_web`, unless the public URL is plain HTTP on loopback, where it is `napl_web` without `Secure`.
+Signing in takes a link. `POST /v1/auth/web-links` `{project?}`, with a device-flow session, which a project grant is not, answers `{v, url, expiresIn: 300}`, where `url` is `<public-url>/app/sign-in?token=`. The link is bound to that session's principal, token chain and limit and, when named, to a project the session sees (else `project-absent`). A principal holds at most 10 live links per limit (`slow-down`), so a sign-in limited to one org leaves the others their own. `GET /app/sign-in` names the principal, offers a button and spends nothing, so a prefetched link survives. `POST /app/sign-in` redeems the link once, refuses a request another site made, and sets the session cookie for eight hours: `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` and named `__Host-napl_web`, unless the public URL is plain HTTP on loopback, where it is `napl_web` without `Secure`.
 
 The API takes bearer tokens only, and apart from the approval page a web session only reads. It ends with `POST /app/sign-out`, after eight hours, or with its token chain, so `napl-sync logout`, a removed last membership, a reused refresh token and an erasure end it too. Only SHA-256 hashes of links and sessions are stored.
 
-Every page is sent with the policy `default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`, `Referrer-Policy: no-referrer`, `nosniff`, `no-store` and same-origin opener and resource policies, and loads nothing from another host. The log holds the route template and never the query, so it holds no token. The public URL is the root of the service. A TLS edge that logs query strings logs links that work once and for five minutes.
+Every page is sent with the policy `default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`, `Referrer-Policy: strict-origin`, `nosniff`, `no-store` and same-origin opener and resource policies, and loads nothing from another host. A request another site made is known by `Sec-Fetch-Site`, and in a browser that does not send it by an `Origin` other than the public URL's, `null` included. The referrer policy is what gives the site's own forms their real `Origin` there, and it puts no path or query in any `Referer`, so no link token reaches another origin. The log holds the route template and never the query, so it holds no token. The public URL is the root of the service. A TLS edge that logs query strings logs links that work once and for five minutes.
 
 The pages are built for WCAG 2.2 AA: a skip link, header, navigation, main and footer landmarks, headings that follow the depth of the text, visible focus, contrast in light and dark by the system's preference, tables with captions and column headers that scroll inside their own focusable region on a narrow screen, and no color as the only sign. Wording and look are for a person's review.
 
@@ -196,7 +204,7 @@ The binary `napl-sync-api`. It reads `SYNC_CAS_DATABASE_URL` (the service login)
 
 ## Not built
 
-TLS towards clients (an edge terminates it), decision index rows of withdrawn or superseded decisions, a CI-recorded `pr-review` decision counting for someone other than its uploader, audit export, any HTTP read route for the audit log, GitHub sign-in for the web (Q-29), any change of a spec from the web surface (NG-05), a route that lists open invitations (`DELETE members/{principal}` withdraws one) and verification that a principal's name belongs to the person who holds it.
+TLS towards clients (an edge terminates it), decision index rows of withdrawn or superseded decisions, a CI-recorded `pr-review` decision counting for someone other than its uploader, audit export, any HTTP read route for the audit log, GitHub sign-in for the web (Q-29), any change of a spec from the web surface (NG-05), a route that lists open invitations (`DELETE members/{principal}` withdraws one), verification that a principal's name belongs to the person who holds it (an owner's link is therefore worth no more than its org), and lifting the limit of a sign-in (the operator's `approve` makes one without).
 
 ## Tests
 
@@ -471,9 +479,87 @@ expect: { role: unchanged, sixth: 429, link: unspent }
 :::
 
 ::: test
-name: a link alone never signs in a name that reaches further than its inviter
-given: { principal: [member-of-another-org, signed-in, removed] }
-expect: { link_alone: [refused, refused, accepted], own_web_session: accepted }
+name: a link alone never signs in a name its inviter's org knows
+given: { principal: [member-of-another-project-of-the-org, removed] }
+expect: { link_alone: [refused, refused], own_web_session: accepted }
+:::
+
+::: test
+name: a sign-in from an owner's link reaches that org only whatever is made from it
+given: { principal_in: [org-1, org-2], link_of: org-1, ways: [refresh, client-approval, web-approval, web-link, web-session, project-token] }
+expect: { org_1: usual, org_2: project-absent, me: org-1-only }
+:::
+
+::: test
+name: a sign-in the operator vouched for reaches every project
+given: { ways: [operator-link, refresh, web-approval, operator-approve, joined-while-signed-in] }
+expect: { me: every_project }
+:::
+
+::: test
+name: an owner's link signs in new people only and tells nothing of other orgs
+given: { principal: [signed-out-member, former-member, active-elsewhere, unknown] }
+expect: { link_alone: [refused, refused, accepted, accepted], pages: equal_but_for_the_name }
+:::
+
+::: test
+name: a name claimed by a link gains nothing when the operator names its owner
+given: { claimed_in: org-1, then: [provision-in-another-org, provision-in-org-1] }
+expect: { claimed: [project-absent, unauthenticated], operators_link: accepted }
+:::
+
+::: test
+name: the operator's link works beside a limited sign-in and asks a full one to sign in first
+given: { live: [limited, full], browser: [none, limited, full] }
+expect: { beside_limited: accepted, beside_full: [refused, refused, accepted] }
+:::
+
+::: test
+name: a link being accepted does not outlast the operator's word
+given: { accept: in-flight, then: provision }
+expect: { terminal: expired-token }
+:::
+
+::: test
+name: a sign-out or a reused token ends a chain that is refreshing or waiting
+given: { in_flight: [refresh, event-feed], ends: [sign-out, reuse] }
+expect: { afterwards: unauthenticated }
+:::
+
+::: test
+name: removal ends the limited sign-ins and goes on while the project is frozen
+given: { left: [one-project-of-the-org, none-of-the-org], hold: [suspended, frozen] }
+expect: { sign_in: [kept, ended], removal: [403-suspended, 204], full_sign_in: kept }
+:::
+
+::: test
+name: wrong codes on links count against the inviter across names
+given: { names: 5, wrong_codes_each: 5 }
+expect: { judged: 20, then: 429, own_approval: ok, other_inviter: ok }
+:::
+
+::: test
+name: a former member is not a new person until erased
+given: { became_member_by: [put-members, owners-link, provision], then: [removed, invited-again, erased] }
+expect: { link_alone: [refused, refused, refused], other_org: accepted, own_sign_in: accepted, after_erase: accepted }
+:::
+
+::: test
+name: a member from before the upgrade is not a new person after it
+given: { member_since: migration-6, then: [migrate, removed, invited-again] }
+expect: { link_alone: refused, after_erase: accepted }
+:::
+
+::: test
+name: one org cannot use up a name's limits for another
+given: { spent_in: org-1, limits: [wrong-codes, web-links] }
+expect: { org_1: 429, org_2: usual, full_sign_in: usual }
+:::
+
+::: test
+name: an origin of null is refused and the site's own forms work without fetch metadata
+given: { origin: [null-origin, foreign, own], posts: [join, approve, sign-in, sign-out] }
+expect: { statuses: [403, 403, usual] }
 :::
 
 ::: test

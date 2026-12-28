@@ -17,6 +17,7 @@ pub const CLIENT_NAME: &str = "napl-sync";
 const USER_CODE_ALPHABET: &[u8; 20] = b"BCDFGHJKLMNPQRSTVWXZ";
 const USER_CODE_LENGTH: usize = 8;
 const GUESS_LIMIT: i64 = 5;
+const INVITER_GUESS_LIMIT: i64 = 20;
 const GUESS_WINDOW: &str = "10 minutes";
 const LIVE_CODES_PER_SOURCE: i64 = 20;
 const LIVE_CODES: i64 = 10_000;
@@ -50,7 +51,7 @@ pub fn normalize_user_code(text: &str) -> Option<String> {
         .then_some(code)
 }
 
-async fn serialize(tx: &Transaction<'_>, key: &str) -> Result<(), SyncError> {
+pub(crate) async fn serialize(tx: &Transaction<'_>, key: &str) -> Result<(), SyncError> {
     tx.execute("select pg_advisory_xact_lock(hashtext($1))", &[&key])
         .await
         .map_err(db_err)?;
@@ -106,28 +107,62 @@ pub async fn hold_principal(tx: &Transaction<'_>, principal: &str) -> Result<boo
     Ok(held.is_some())
 }
 
-async fn issue(tx: &Transaction<'_>, principal: &str, chain: &str) -> Result<Value, SyncError> {
+/// Ending a sign-in takes the lock that making one shares, so what was in
+/// flight is either there to be deleted or finds nothing to go on from.
+pub(crate) async fn lock_principal(
+    tx: &Transaction<'_>,
+    principal: &str,
+) -> Result<bool, SyncError> {
+    let locked = tx
+        .query_opt(
+            "select 1 from principals where id = $1 for update",
+            &[&principal],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(locked.is_some())
+}
+
+pub(crate) async fn chain_live(tx: &Transaction<'_>, chain: &str) -> Result<bool, SyncError> {
+    let found = tx
+        .query_opt(
+            "select 1 from refresh_tokens where chain = $1 and not used and expires_at > now() limit 1",
+            &[&chain],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(found.is_some())
+}
+
+async fn issue(tx: &Transaction<'_>, session: &Session) -> Result<Value, SyncError> {
+    let Session {
+        principal,
+        chain,
+        limited_to,
+    } = session;
     let access = mint_token()?;
     let refresh = mint_token()?;
     tx.execute(
-        "insert into sessions (hash, principal, chain, expires_at) \
-         values ($1, $2, $3, now() + make_interval(secs => $4::float8))",
+        "insert into sessions (hash, principal, chain, limited_to, expires_at) \
+         values ($1, $2, $3, $4, now() + make_interval(secs => $5::float8))",
         &[
             &token_hash(&access),
-            &principal,
-            &chain,
+            principal,
+            chain,
+            limited_to,
             &(ACCESS_SECONDS as f64),
         ],
     )
     .await
     .map_err(db_err)?;
     tx.execute(
-        "insert into refresh_tokens (hash, principal, chain, expires_at) \
-         values ($1, $2, $3, now() + make_interval(secs => $4::float8))",
+        "insert into refresh_tokens (hash, principal, chain, limited_to, expires_at) \
+         values ($1, $2, $3, $4, now() + make_interval(secs => $5::float8))",
         &[
             &token_hash(&refresh),
-            &principal,
-            &chain,
+            principal,
+            chain,
+            limited_to,
             &(REFRESH_SECONDS as f64),
         ],
     )
@@ -160,8 +195,8 @@ async fn poll_in(
     let row = tx
         .query_opt(
             "select consumed or expires_at <= now(), \
-             last_poll_at is not null and now() - last_poll_at < make_interval(secs => $2::float8) \
-             from device_codes where device_hash = $1 for update",
+             last_poll_at is not null and now() - last_poll_at < make_interval(secs => $2::float8), \
+             limited_to from device_codes where device_hash = $1 for update",
             &[&device_hash, &(POLL_SECONDS as f64)],
         )
         .await
@@ -193,8 +228,12 @@ async fn poll_in(
     )
     .await
     .map_err(db_err)?;
-    let chain = mint_token()?;
-    issue(tx, &principal, &chain).await.map(Ok)
+    let session = Session {
+        principal,
+        chain: mint_token()?,
+        limited_to: row.get(2),
+    };
+    issue(tx, &session).await.map(Ok)
 }
 
 pub async fn poll(db: &Db, device_code: &str) -> Result<Value, SyncError> {
@@ -230,10 +269,10 @@ async fn refresh_in(
     let Some(principal) = owner else {
         return Ok(Err(unauthenticated()));
     };
-    let known = hold_principal(tx, &principal).await?;
+    let known = lock_principal(tx, &principal).await?;
     let row = tx
         .query_opt(
-            "select chain, used, expires_at <= now() from refresh_tokens where hash = $1 for update",
+            "select chain, used, expires_at <= now(), limited_to from refresh_tokens where hash = $1 for update",
             &[&hash],
         )
         .await
@@ -241,9 +280,13 @@ async fn refresh_in(
     let Some(row) = row else {
         return Ok(Err(unauthenticated()));
     };
-    let chain: String = row.get(0);
+    let session = Session {
+        principal,
+        chain: row.get(0),
+        limited_to: row.get(3),
+    };
     if row.get(1) {
-        revoke_chain(tx, &chain).await?;
+        revoke_chain(tx, &session.chain).await?;
         return Ok(Err(unauthenticated()));
     }
     if row.get(2) || !known {
@@ -255,7 +298,7 @@ async fn refresh_in(
     )
     .await
     .map_err(db_err)?;
-    issue(tx, &principal, &chain).await.map(Ok)
+    issue(tx, &session).await.map(Ok)
 }
 
 pub async fn refresh(db: &Db, refresh_token: &str) -> Result<Value, SyncError> {
@@ -266,77 +309,130 @@ pub async fn refresh(db: &Db, refresh_token: &str) -> Result<Value, SyncError> {
     outcome
 }
 
-pub async fn end_sign_ins(tx: &Transaction<'_>, principal: &str) -> Result<(), SyncError> {
+async fn end_where(
+    tx: &Transaction<'_>,
+    principal: &str,
+    limited_to: Option<&str>,
+) -> Result<(), SyncError> {
     for statement in [
-        "delete from device_codes where principal = $1",
-        "delete from refresh_tokens where principal = $1",
-        "delete from sessions where principal = $1",
-        "delete from web_links where principal = $1",
-        "delete from web_sessions where principal = $1",
+        "delete from device_codes where principal = $1 and ($2::text is null or limited_to = $2)",
+        "delete from refresh_tokens where principal = $1 and ($2::text is null or limited_to = $2)",
+        "delete from sessions where principal = $1 and ($2::text is null or limited_to = $2)",
+        "delete from web_links where principal = $1 and ($2::text is null or limited_to = $2)",
+        "delete from web_sessions where principal = $1 and ($2::text is null or limited_to = $2)",
     ] {
-        tx.execute(statement, &[&principal]).await.map_err(db_err)?;
+        tx.execute(statement, &[&principal, &limited_to])
+            .await
+            .map_err(db_err)?;
     }
     Ok(())
+}
+
+/// Ends every sign-in of a principal, limited or not.
+pub async fn end_sign_ins(tx: &Transaction<'_>, principal: &str) -> Result<(), SyncError> {
+    end_where(tx, principal, None).await
+}
+
+/// Ends the sign-ins of a principal that are limited to one org. The caller
+/// holds the principal's lock.
+pub(crate) async fn end_limited(
+    tx: &Transaction<'_>,
+    principal: &str,
+    org: &str,
+) -> Result<(), SyncError> {
+    end_where(tx, principal, Some(org)).await
 }
 
 pub async fn revoke(db: &Db, session: &Session) -> Result<(), SyncError> {
     let mut conn = db.conn().await?;
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
+    lock_principal(&tx, &session.principal).await?;
     revoke_chain(&tx, &session.chain).await?;
     tx.commit().await.map_err(db_err)
 }
 
-async fn claim(tx: &Transaction<'_>, user_code: &str, principal: &str) -> Result<bool, SyncError> {
+async fn claim(
+    tx: &Transaction<'_>,
+    user_code: &str,
+    principal: &str,
+    limited_to: Option<&str>,
+) -> Result<bool, SyncError> {
     let changed = tx
         .execute(
-            "update device_codes set principal = $2 where user_hash = $1 and principal is null \
-             and not consumed and expires_at > now()",
-            &[&token_hash(user_code), &principal],
+            "update device_codes set principal = $2, limited_to = $3 where user_hash = $1 \
+             and principal is null and not consumed and expires_at > now()",
+            &[&token_hash(user_code), &principal, &limited_to],
         )
         .await
         .map_err(db_err)?;
     Ok(changed == 1)
 }
 
+/// A code typed for a principal, and what the sign-in it makes is worth. Wrong
+/// ones count per name and limit, so one org cannot block a name for another.
+/// On an owner's link they count against the inviter too, so that inventing
+/// names buys no further guesses.
+pub(crate) struct Typed<'a> {
+    pub code: &'a str,
+    pub principal: &'a str,
+    pub limited_to: Option<&'a str>,
+    pub inviter: Option<&'a str>,
+}
+
+/// The caller holds the advisory lock on the principal's name.
 pub(crate) async fn approve_in(
     tx: &Transaction<'_>,
-    user_code: &str,
-    principal: &str,
+    typed: &Typed<'_>,
 ) -> Result<Result<(), SyncError>, SyncError> {
-    serialize(tx, principal).await?;
-    let recent: i64 = tx
+    if let Some(inviter) = typed.inviter {
+        serialize(tx, &format!("wrong-codes:{inviter}")).await?;
+    }
+    let recent = tx
         .query_one(
             &format!(
-                "select count(*) from approval_failures where principal = $1 and at > now() - interval '{GUESS_WINDOW}'"
+                "select count(*) filter (where principal = $1 and limited_to is not distinct from $3), count(*) filter (where inviter = $2) \
+                 from approval_failures where (principal = $1 or inviter = $2) and at > now() - interval '{GUESS_WINDOW}'"
             ),
-            &[&principal],
+            &[&typed.principal, &typed.inviter, &typed.limited_to],
         )
         .await
-        .map_err(db_err)?
-        .get(0);
-    if recent >= GUESS_LIMIT {
+        .map_err(db_err)?;
+    if recent.get::<_, i64>(0) >= GUESS_LIMIT || recent.get::<_, i64>(1) >= INVITER_GUESS_LIMIT {
         return Ok(Err(slow_down(429)));
     }
-    let matched = match normalize_user_code(user_code) {
-        Some(code) => claim(tx, &code, principal).await?,
+    let matched = match normalize_user_code(typed.code) {
+        Some(code) => claim(tx, &code, typed.principal, typed.limited_to).await?,
         None => false,
     };
     if matched {
         return Ok(Ok(()));
     }
     tx.execute(
-        "insert into approval_failures (principal) values ($1)",
-        &[&principal],
+        "insert into approval_failures (principal, inviter, limited_to) values ($1, $2, $3)",
+        &[&typed.principal, &typed.inviter, &typed.limited_to],
     )
     .await
     .map_err(db_err)?;
     Ok(Err(expired_token()))
 }
 
+/// Signs a terminal in with what the approver's own sign-in reaches. The
+/// sign-in is looked at again under the lock that ends one.
 pub async fn approve(db: &Db, approver: &Session, user_code: &str) -> Result<(), SyncError> {
     let mut conn = db.conn().await?;
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
-    let outcome = approve_in(&tx, user_code, &approver.principal).await?;
+    serialize(&tx, &approver.principal).await?;
+    if !hold_principal(&tx, &approver.principal).await? || !chain_live(&tx, &approver.chain).await?
+    {
+        return Err(unauthenticated());
+    }
+    let typed = Typed {
+        code: user_code,
+        principal: &approver.principal,
+        limited_to: approver.limited_to.as_deref(),
+        inviter: None,
+    };
+    let outcome = approve_in(&tx, &typed).await?;
     tx.commit().await.map_err(db_err)?;
     outcome
 }
@@ -354,14 +450,14 @@ pub async fn approve_operator(db: &Db, user_code: &str, principal: &str) -> Resu
     .await
     .map_err(db_err)?;
     let code = normalize_user_code(user_code).ok_or_else(expired_token)?;
-    if !claim(&tx, &code, principal).await? {
+    if !claim(&tx, &code, principal, None).await? {
         return Err(expired_token());
     }
     tx.commit().await.map_err(db_err)
 }
 
 /// Who a bearer token is: a project grant is its actor with its one project, a
-/// session is its principal with every membership.
+/// session is its principal with every membership the sign-in reaches.
 pub async fn whoami(db: &Db, headers: &HeaderMap) -> Result<Value, SyncError> {
     if let Some(grant) = crate::auth::grant(db, headers).await? {
         return Ok(json!({
@@ -379,8 +475,9 @@ pub async fn me(db: &Db, session: &Session) -> Result<Value, SyncError> {
     crate::db::set(&tx, "app.principal", &session.principal).await?;
     let rows = tx
         .query(
-            "select project, role from members where principal = $1 order by project",
-            &[&session.principal],
+            "select project, role from members where principal = $1 \
+             and ($2::text is null or org = $2) order by project",
+            &[&session.principal, &session.limited_to],
         )
         .await
         .map_err(db_err)?;

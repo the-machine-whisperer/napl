@@ -61,26 +61,31 @@ pub async fn revoke_grants(
     Ok(())
 }
 
-async fn end_member(tx: &Transaction<'_>, project: &str, principal: &str) -> Result<(), SyncError> {
+/// Leaving the last project of an org ends the sign-ins limited to it, and
+/// leaving the last project of the server ends them all.
+async fn end_member(
+    tx: &Transaction<'_>,
+    org: &str,
+    project: &str,
+    principal: &str,
+) -> Result<(), SyncError> {
     revoke_grants(tx, principal, Some(project)).await?;
-    tx.query_opt(
-        "select 1 from principals where id = $1 for update",
-        &[&principal],
-    )
-    .await
-    .map_err(db_err)?;
+    crate::device::lock_principal(tx, principal).await?;
     set(tx, "app.principal", principal).await?;
-    let elsewhere = tx
-        .query_opt(
-            "select 1 from members where principal = $1 limit 1",
-            &[&principal],
+    let left = tx
+        .query_one(
+            "select count(*), count(*) filter (where org = $2) from members where principal = $1",
+            &[&principal, &org],
         )
         .await
         .map_err(db_err)?;
-    if elsewhere.is_none() {
-        crate::device::end_sign_ins(tx, principal).await?;
+    if left.get::<_, i64>(0) == 0 {
+        crate::device::end_sign_ins(tx, principal).await
+    } else if left.get::<_, i64>(1) == 0 {
+        crate::device::end_limited(tx, principal, org).await
+    } else {
+        Ok(())
     }
-    Ok(())
 }
 
 pub(crate) struct Audit<'a> {
@@ -304,6 +309,8 @@ pub async fn put_member(
     ))
 }
 
+/// Cuts someone off, member or invited. That is no project write, so it goes on
+/// while the project is frozen.
 pub async fn remove_member(
     app: &App,
     who: &Caller,
@@ -316,7 +323,7 @@ pub async fn remove_member(
     let tx = scoped(&mut conn, &who.org).await?;
     lock_project(&tx, project).await?;
     still_owner(&tx, who, project).await?;
-    hold::require(&tx, project, Access::Write).await?;
+    hold::require(&tx, project, Access::Read).await?;
     let withdrawn = invitation::withdraw_for(&tx, project, principal).await?;
     invitation::withdraw_made_by(&tx, project, principal).await?;
     let Some(previous) = role_in(&tx, project, principal).await? else {
@@ -346,7 +353,7 @@ pub async fn remove_member(
     )
     .await
     .map_err(db_err)?;
-    end_member(&tx, project, principal).await?;
+    end_member(&tx, &who.org, project, principal).await?;
     record(
         &tx,
         who,

@@ -81,10 +81,19 @@ impl Caller {
     }
 }
 
+/// A sign-in. One made through an owner's link is limited to that owner's org:
+/// `limited_to` goes into everything made from it and no step drops it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     pub principal: String,
     pub chain: String,
+    pub limited_to: Option<String>,
+}
+
+impl Session {
+    pub fn reaches(&self, org: &str) -> bool {
+        self.limited_to.as_deref().is_none_or(|limit| limit == org)
+    }
 }
 
 fn name_ok(name: &str, max: usize, extra: &[u8]) -> bool {
@@ -132,7 +141,7 @@ pub fn bearer(headers: &HeaderMap) -> Option<&str> {
 async fn session_of(tx: &Transaction<'_>, hash: &str) -> Result<Option<Session>, SyncError> {
     let row = tx
         .query_opt(
-            "select principal, chain from sessions where hash = $1 and expires_at > now()",
+            "select principal, chain, limited_to from sessions where hash = $1 and expires_at > now()",
             &[&hash],
         )
         .await
@@ -140,6 +149,7 @@ async fn session_of(tx: &Transaction<'_>, hash: &str) -> Result<Option<Session>,
     Ok(row.map(|row| Session {
         principal: row.get(0),
         chain: row.get(1),
+        limited_to: row.get(2),
     }))
 }
 
@@ -187,35 +197,38 @@ async fn open_caller(db: &Db, known: &OpenProjects, project: &str) -> Result<Cal
     })
 }
 
+/// The session's membership of a project. One outside the org of a limited
+/// sign-in does not exist for it.
 pub async fn member_of(
     tx: &Transaction<'_>,
-    principal: &str,
+    session: &Session,
     project: &str,
 ) -> Result<Option<Caller>, SyncError> {
+    set(tx, "app.principal", &session.principal).await?;
     let row = tx
         .query_opt(
-            "select org, role from members where project = $1 and principal = $2",
-            &[&project, &principal],
+            "select org, role from members where project = $1 and principal = $2 \
+             and ($3::text is null or org = $3)",
+            &[&project, &session.principal, &session.limited_to],
         )
         .await
         .map_err(db_err)?;
     Ok(row.and_then(|row| {
         Some(Caller {
             org: row.get(0),
-            actor: principal.to_string(),
+            actor: session.principal.clone(),
             role: Role::parse(row.get(1))?,
         })
     }))
 }
 
-pub async fn member_caller(db: &Db, principal: &str, project: &str) -> Result<Caller, SyncError> {
+pub async fn member_caller(db: &Db, session: &Session, project: &str) -> Result<Caller, SyncError> {
     if !project_name_ok(project) {
         return Err(project_absent());
     }
     let mut conn = db.conn().await?;
     let tx = scoped(&mut conn, "").await?;
-    set(&tx, "app.principal", principal).await?;
-    let found = member_of(&tx, principal, project).await?;
+    let found = member_of(&tx, session, project).await?;
     tx.commit().await.map_err(db_err)?;
     found.ok_or_else(project_absent)
 }
@@ -270,8 +283,7 @@ async fn token_caller(db: &Db, headers: &HeaderMap, project: &str) -> Result<Cal
         return Ok(grant.caller);
     }
     let session = session_of(&tx, &hash).await?.ok_or_else(unauthenticated)?;
-    set(&tx, "app.principal", &session.principal).await?;
-    let member = member_of(&tx, &session.principal, project).await?;
+    let member = member_of(&tx, &session, project).await?;
     tx.commit().await.map_err(db_err)?;
     member.ok_or_else(project_absent)
 }

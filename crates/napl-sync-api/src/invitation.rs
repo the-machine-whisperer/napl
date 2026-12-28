@@ -1,6 +1,7 @@
-use crate::auth::{mint_token, principal_ok, token_hash, Caller, Role};
+use crate::auth::{mint_token, principal_ok, token_hash, Caller, Role, Session};
 use crate::cas::lock_project;
 use crate::db::{db_err, scoped, set, Db};
+use crate::device::{approve_in, chain_live, hold_principal, serialize, Typed};
 use crate::hold::{self, Access};
 use crate::server::App;
 use crate::tenancy::{allow, member_json, owner, record, still_owner, Audit};
@@ -20,6 +21,14 @@ struct Invitation {
     invited_by: Option<String>,
 }
 
+impl Invitation {
+    /// What a sign-in made here is worth: no more than its inviter could vouch
+    /// for, which is their org. The operator vouches for the whole server.
+    fn limit(&self) -> Option<&str> {
+        self.invited_by.as_ref().map(|_| self.org.as_str())
+    }
+}
+
 /// What the holder of an open link has to show besides the link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Proof {
@@ -37,6 +46,9 @@ pub struct Shown {
     pub invited_by: Option<String>,
     pub frozen: bool,
     pub proof: Proof,
+    /// The org a terminal signed in here reaches, or none for every project of
+    /// the principal.
+    pub limited_to: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -243,52 +255,56 @@ async fn inviter_still_owns(
     }
 }
 
-async fn projects_of(
-    tx: &Transaction<'_>,
-    principal: &str,
-    owned_only: bool,
-) -> Result<Vec<String>, SyncError> {
-    set(tx, "app.principal", principal).await?;
-    let rows = tx
-        .query(
-            "select project from members where principal = $1 and (not $2 or role = 'owner')",
-            &[&principal, &owned_only],
-        )
-        .await
-        .map_err(db_err)?;
-    Ok(rows.iter().map(|row| row.get(0)).collect())
-}
-
-/// A principal is one name across every project of the server. A link alone
-/// signs a name in only when that opens nothing its inviter does not already
-/// control: nobody is signed in under it now, and every project it belongs to
-/// is one the inviter owns. The operator controls them all.
+/// Whether the link alone signs its name in. The operator's link does unless
+/// someone is signed in under the name without a limit. An owner's link brings
+/// in new people only: names that never belonged to a project of the owner's
+/// org, which also have no sign-in limited to it, since one comes with a
+/// membership. It asks about nothing outside that org, so it tells an owner
+/// nothing about the rest of the server.
 async fn link_suffices(tx: &Transaction<'_>, invitation: &Invitation) -> Result<bool, SyncError> {
-    let signed_in: bool = tx
-        .query_one(
-            "select exists (select 1 from refresh_tokens where principal = $1 and not used and expires_at > now())",
+    let known = if invitation.invited_by.is_none() {
+        tx.query_one(
+            "select exists (select 1 from refresh_tokens where principal = $1 and limited_to is null \
+             and not used and expires_at > now())",
             &[&invitation.principal],
         )
         .await
-        .map_err(db_err)?
-        .get(0);
-    if signed_in {
-        return Ok(false);
-    }
-    let Some(inviter) = &invitation.invited_by else {
-        return Ok(true);
+    } else {
+        tx.query_one(
+            "select exists (select 1 from org_people where org = $2 and principal = $1)",
+            &[&invitation.principal, &invitation.org],
+        )
+        .await
     };
-    let theirs = projects_of(tx, &invitation.principal, false).await?;
-    let owned = projects_of(tx, inviter, true).await?;
-    Ok(theirs.iter().all(|project| owned.contains(project)))
+    let known: bool = known.map_err(db_err)?.get(0);
+    Ok(!known)
+}
+
+/// Whether a sign-in proves the invited name. It has to reach the org, and a
+/// limited one never stands in for the person the operator named.
+async fn proves(
+    tx: &Transaction<'_>,
+    invitation: &Invitation,
+    signed_in: Option<&Session>,
+) -> Result<bool, SyncError> {
+    let Some(session) = signed_in.filter(|session| session.principal == invitation.principal)
+    else {
+        return Ok(false);
+    };
+    let reaches = if invitation.invited_by.is_none() {
+        session.limited_to.is_none()
+    } else {
+        session.reaches(&invitation.org)
+    };
+    Ok(reaches && chain_live(tx, &session.chain).await?)
 }
 
 async fn proof(
     tx: &Transaction<'_>,
     invitation: &Invitation,
-    signed_in: Option<&str>,
+    signed_in: Option<&Session>,
 ) -> Result<Proof, SyncError> {
-    if signed_in == Some(invitation.principal.as_str()) {
+    if proves(tx, invitation, signed_in).await? {
         Ok(Proof::SignedIn)
     } else if link_suffices(tx, invitation).await? {
         Ok(Proof::Link)
@@ -301,7 +317,7 @@ async fn proof(
 pub async fn preview(
     db: &Db,
     token: &str,
-    signed_in: Option<&str>,
+    signed_in: Option<&Session>,
 ) -> Result<Option<Shown>, SyncError> {
     let mut conn = db.conn().await?;
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
@@ -321,6 +337,7 @@ pub async fn preview(
         member: current.is_some(),
         frozen: held.frozen,
         proof,
+        limited_to: found.limit().map(str::to_string),
         project: found.project,
         principal: found.principal,
         invited_by: found.invited_by,
@@ -328,13 +345,14 @@ pub async fn preview(
 }
 
 /// Spends the link: approves the code as its principal, makes the principal a
-/// member and writes the audit row, or changes nothing but the count of wrong
-/// codes.
+/// member and writes the audit row, or changes nothing but the counts of wrong
+/// codes. It holds the locks of the name, so whoever ends the name's sign-ins
+/// at that moment finds this one.
 pub async fn accept(
     db: &Db,
     token: &str,
     code: &str,
-    signed_in: Option<&str>,
+    signed_in: Option<&Session>,
     request_id: &str,
 ) -> Result<Accepted, SyncError> {
     let hash = token_hash(token);
@@ -346,18 +364,14 @@ pub async fn accept(
     set(&tx, "app.org", &found.org).await?;
     lock_project(&tx, &found.project).await?;
     hold::require(&tx, &found.project, Access::Write).await?;
+    serialize(&tx, &found.principal).await?;
+    hold_principal(&tx, &found.principal).await?;
     let Some(found) = find(&tx, &hash, true).await? else {
         return Ok(Accepted::Gone);
     };
     if !inviter_still_owns(&tx, &found).await? {
         return Ok(Accepted::Gone);
     }
-    tx.execute(
-        "select pg_advisory_xact_lock(hashtext($1))",
-        &[&found.principal],
-    )
-    .await
-    .map_err(db_err)?;
     let proven = match proof(&tx, &found, signed_in).await? {
         Proof::SignedIn => true,
         Proof::Link => false,
@@ -368,7 +382,13 @@ pub async fn accept(
         return Ok(Accepted::NoCode);
     }
     if terminal {
-        if let Err(refused) = crate::device::approve_in(&tx, code, &found.principal).await? {
+        let typed = Typed {
+            code,
+            principal: &found.principal,
+            limited_to: found.limit(),
+            inviter: found.invited_by.as_deref(),
+        };
+        if let Err(refused) = approve_in(&tx, &typed).await? {
             tx.commit().await.map_err(db_err)?;
             return Ok(Accepted::Code(refused));
         }

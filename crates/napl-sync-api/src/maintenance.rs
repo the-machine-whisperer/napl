@@ -51,12 +51,16 @@ async fn provision_in(
         return Err(usage(format!("project {project} belongs to another org")));
     }
     if let Some(owner) = owner {
+        crate::cas::lock_project(tx, project).await?;
+        crate::device::serialize(tx, owner).await?;
         tx.execute(
             "insert into principals (id) values ($1) on conflict do nothing",
             &[&owner],
         )
         .await
         .map_err(db_err)?;
+        crate::device::lock_principal(tx, owner).await?;
+        crate::device::end_limited(tx, owner, org).await?;
         tx.execute(
             "insert into members (org, project, principal, role) values ($1, $2, $3, $4) \
              on conflict (project, principal) do update set role = excluded.role",

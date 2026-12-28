@@ -350,7 +350,6 @@ fn writes(snapshot: &str, object: &Obj) -> Vec<(&'static str, String, Vec<u8>)> 
             format!("/v1/p/p-a/members/{CAROL}"),
             json(json!({"role": "reviewer"})),
         ),
-        ("DELETE", format!("/v1/p/p-a/members/{BOB}"), Vec::new()),
         (
             "PUT",
             "/v1/p/p-a/policy".to_string(),
@@ -971,7 +970,11 @@ fn inviting_a_member_keeps_their_role_and_wrong_codes_are_limited() {
     let url = invitation(&service, &alice, "p-a", BOB, "owner");
     let page = get_page(&service, &link_path(&service, &url), None).expect(200);
     assert!(page.text.contains("contributor"), "{}", page.text);
-    let bob = access(&join(&service, &url));
+    let (_, user) = service.device_code();
+    accept(&service, &url, &user, None).expect(403);
+    let bob = service.token(BOB);
+    let own = web_cookie(&service, &bob);
+    accept(&service, &url, "", Some(&own)).expect(200);
     service
         .get("/v1/p/p-a/members", Some(&bob))
         .refused(403, "forbidden");
@@ -997,10 +1000,10 @@ fn inviting_a_member_keeps_their_role_and_wrong_codes_are_limited() {
 }
 
 #[test]
-fn a_link_alone_never_signs_in_a_name_that_reaches_further_than_its_inviter() {
+fn a_link_alone_never_signs_in_a_name_its_inviters_org_knows() {
     let service = Service::start();
     let (alice, _) = seeded(&service);
-    service.provision("org-2", "p-b", DAVE);
+    service.provision("org-1", "p-b", DAVE);
     let dave = service.token(DAVE);
     let victim = "victim@example.org";
     service
@@ -1027,12 +1030,6 @@ fn a_link_alone_never_signs_in_a_name_that_reaches_further_than_its_inviter() {
     accept(&service, &url, "", Some(&theirs)).expect(200);
     assert!(has_member(&service, "p-a", victim));
 
-    let signed_in = "signed-in@example.org";
-    service.token(signed_in);
-    let url = invitation(&service, &alice, "p-a", signed_in, "reviewer");
-    let (_, user) = service.device_code();
-    accept(&service, &url, &user, None).expect(403);
-
     service
         .send(
             "DELETE",
@@ -1042,7 +1039,11 @@ fn a_link_alone_never_signs_in_a_name_that_reaches_further_than_its_inviter() {
         )
         .expect(204);
     let back = invitation(&service, &alice, "p-a", BOB, "contributor");
-    assert_eq!(join(&service, &back)["principal"], BOB);
+    let (_, user) = service.device_code();
+    accept(&service, &back, &user, None).expect(403);
+    let own = web_cookie(&service, &service.token(BOB));
+    accept(&service, &back, "", Some(&own)).expect(200);
+    assert!(has_member(&service, "p-a", BOB));
 }
 
 #[test]
