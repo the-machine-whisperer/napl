@@ -57,19 +57,56 @@ pub fn write(workspace: &Path) -> Result<bool> {
     match block_span(existing)? {
         Some(span) => replace(workspace, existing, span),
         None => {
-            let newline = newline_of(existing);
-            let mut next = existing.to_string();
-            if !next.is_empty() {
-                if !next.ends_with('\n') {
-                    next.push_str(newline);
-                }
-                next.push_str(newline);
-            }
-            next.push_str(&render(workspace, newline)?);
-            save(workspace, &next)?;
+            let added = addition(workspace, existing)?;
+            save(workspace, &format!("{existing}{added}"))?;
             Ok(true)
         }
     }
+}
+
+/// The text to append to `existing` so that it ends in a block, or nothing when
+/// it holds one.
+pub fn appended(workspace: &Path, existing: &str) -> Result<Option<String>> {
+    match block_span(existing)? {
+        Some(_) => Ok(None),
+        None => addition(workspace, existing).map(Some),
+    }
+}
+
+fn addition(workspace: &Path, existing: &str) -> Result<String> {
+    let newline = newline_of(existing);
+    let lead = match existing {
+        "" => String::new(),
+        _ if existing.ends_with('\n') => newline.to_string(),
+        _ => newline.repeat(2),
+    };
+    Ok(format!("{lead}{}", render(workspace, newline)?))
+}
+
+/// `text` without its block and without what `added`, the text once appended,
+/// put before it. When text now follows the block, the line before it keeps its
+/// end and only the blank line goes.
+pub fn cut(text: &str, added: &str) -> Result<String> {
+    let Some(span) = block_span(text)? else {
+        return Ok(text.to_string());
+    };
+    let newline = newline_of(&text[span.clone()]);
+    let lead = added
+        .find(BEGIN)
+        .map_or("", |at| &added[..at])
+        .replace("\r\n", "\n")
+        .replace('\n', newline);
+    let (before, after) = (&text[..span.start], &text[span.end..]);
+    let taken = if after.is_empty() || lead.is_empty() {
+        lead.as_str()
+    } else {
+        newline
+    };
+    let before = match lead.is_empty() {
+        true => before,
+        false => before.strip_suffix(taken).unwrap_or(before),
+    };
+    Ok(format!("{before}{after}"))
 }
 
 pub fn without_block(text: &str) -> Result<String> {

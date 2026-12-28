@@ -1,6 +1,6 @@
 ---
 module: installers
-deps: [napl, hook, mcp]
+deps: [napl, hook, mcp, interop]
 targets: [rust]
 ---
 :::docs
@@ -91,6 +91,49 @@ are missing and among them `.napl/store/proposals/** -text`; and
 `{v: 1, napl: "^<this version>", contract: <the store's contract>}`, which
 is CONTRACT_VERSION in a new workspace, so setting up a harness never
 raises an older store's pin.
+
+## The state block in AGENTS.md
+
+Codex, Cursor and Copilot read `AGENTS.md`; Claude Code is set up through
+its rules file and gets nothing there. Setting up a harness that reads
+`AGENTS.md` appends the state block of the interop module, inside its own
+two markers, after whatever the file holds, one blank line apart, creating
+the file when there is none. A block that is already there is left to the
+next landing, so a second run changes no byte. A file napl left alone for
+the instructions block is left alone here too, and a block that cannot be
+rendered is named under `skipped`. A project that removes the block by hand
+keeps it removed: a landing only rewrites a block that is there.
+
+The install record keeps what was appended under the shared files. The
+block goes when the last harness that reads `AGENTS.md` is removed, found
+by its markers, so a block a landing rewrote goes too, with the blank line
+napl put before it. A block that was there before setup stays. A file napl
+created that is empty afterwards is deleted.
+
+## What each harness can do
+
+One table in `src/installers/harness.rs` states, for `claude-code`, `codex`,
+`cursor`, `copilot` and the `generic` hook, whether it captures prompts,
+gets the state digest at session start, gets a note on each prompt, gets
+the digest for subagents, is reminded before a turn ends, can block a tool
+call before it runs, and can approve a proposal from inside. All five
+capture. Claude Code and Codex do everything but approve. Cursor gets
+neither the note nor the subagent digest, Copilot no note. The `generic`
+hook gets no context, no reminder and cannot block. None approves.
+`preToolGate` is a fact about the harness's event, not the policy. The
+table on the agents page of the docs says the same, and a test holds the
+two together. napl installs the Claude Code pre-tool hook for the `Bash`
+tool alone, so a command run by its PowerShell tool is not seen there.
+
+`napl status` without `--module` carries `harnesses`, one row for each
+harness set up in the project, in the order above: `{name, installed,
+captures, digest, promptNote, subagentDigest, stopReminder, preToolGate,
+approval}`. A harness is set up when the install record names it or its
+hook file runs one of napl's hook commands for it, and `installed` says
+that the hook file runs all eight. `generic` is never set up. With none set
+up the member is absent. `napl status --human` prints the rows first, as a
+table with one column a harness and one line a field, then the rest of the
+report as canonical JSON; with no rows it prints the report alone.
 
 ## Merging into a file the user owns
 
@@ -197,6 +240,24 @@ serves its reads, and `napl_propose` answers with an `unsupported-version`
 refusal. `napl status` says `behind`. A command the pin allows then asks
 the migrate module's `before_a_write`, which converts a branch whose raised
 pin is ahead of its store; `merge` and `review` do that at their own write.
+
+::: test
+name: "status carries one row for each harness that is set up, and none without one"
+given: { project: bare, then: [status, init_all_harnesses, status, empty_cursor_hooks, status] }
+expect: { first: no_harnesses_member, rows_match_what_each_hook_answers: true, cursor_installed: false }
+:::
+
+::: test
+name: "the state block is written for a harness that reads AGENTS.md and removal restores every byte"
+given: { harness: [codex, cursor, copilot], agents_md: [lf, crlf, no_final_newline, absent] }
+expect: { one_block: true, second_run: unchanged, after_remove: original_bytes }
+:::
+
+::: test
+name: a landing keeps the block current and never brings back one removed by hand
+given: { then: [init_codex, land, remove_block_by_hand, land] }
+expect: { after_first_landing: current, after_second_landing: no_block }
+:::
 
 ::: test
 name: "init merges into existing files, is a no-op the second time and removes to the original bytes"

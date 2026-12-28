@@ -62,6 +62,10 @@ const STATUS_FLAGS: &[FlagSpec] = &[
         "--module",
         "report one module's plan, live state, and derived entry-file projection instead of the workspace",
     ),
+    switch(
+        "--human",
+        "print the harnesses as a table ahead of the rest of the report",
+    ),
     WORKSPACE_FLAG,
 ];
 
@@ -333,7 +337,7 @@ pub fn commands() -> &'static [CommandSpec] {
             name: "status",
             example: "napl status --module leaf",
             summary: "classify what needs doing, observationally and with zero mutation",
-            usage: "napl status [<target>] [--module <name>]",
+            usage: "napl status [<target>] [--module <name>] [--human]",
             flags: STATUS_FLAGS,
             passthrough: false,
             run: run_status,
@@ -495,6 +499,10 @@ fn run_status(cwd: &Path, args: &[String]) -> Result<CliResult> {
         None => {
             let mut report = status(&workspace, &target)?;
             add_capture_state(&workspace, &mut report);
+            let harnesses = crate::installers::apply::set_up(&workspace);
+            if !harnesses.is_empty() {
+                report["harnesses"] = Value::Array(harnesses);
+            }
             report
         }
     };
@@ -504,7 +512,52 @@ fn run_status(cwd: &Path, args: &[String]) -> Result<CliResult> {
     ) {
         members.insert("pin".to_string(), pin);
     }
+    if has_switch(args, "--human") {
+        let harnesses = report
+            .as_object_mut()
+            .and_then(|members| members.remove("harnesses"));
+        let mut stdout = harnesses.as_ref().map_or_else(Vec::new, |rows| {
+            harness_table(rows.as_array().map_or(&[], Vec::as_slice)).into_bytes()
+        });
+        stdout.extend(canonical_bytes(&report));
+        return Ok(CliResult {
+            stdout,
+            exit_code: 0,
+        });
+    }
     ok(&report)
+}
+
+const CAPABILITY_FIELDS: [&str; 8] = [
+    "installed",
+    "captures",
+    "digest",
+    "promptNote",
+    "subagentDigest",
+    "stopReminder",
+    "preToolGate",
+    "approval",
+];
+
+fn harness_table(harnesses: &[Value]) -> String {
+    let line = |label: &str, cell: &dyn Fn(&Value) -> String| {
+        let cells: String = harnesses
+            .iter()
+            .map(|harness| format!("  {:<11}", cell(harness)))
+            .collect();
+        format!("{label:<14}{}\n", cells.trim_end())
+    };
+    let mut out = line("harness", &|harness| {
+        harness["name"].as_str().unwrap_or_default().to_string()
+    });
+    for field in CAPABILITY_FIELDS {
+        out.push_str(&line(field, &|harness| {
+            let yes = harness[field] == Value::Bool(true);
+            (if yes { "yes" } else { "no" }).to_string()
+        }));
+    }
+    out.push('\n');
+    out
 }
 
 fn add_capture_state(workspace: &Path, report: &mut Value) {
