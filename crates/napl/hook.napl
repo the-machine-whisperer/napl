@@ -25,7 +25,9 @@ behind. Before a draft or a prompt is old enough to be removed, napl says so.
 
 Your project can ask for more. With `"preToolGate": "commit"` in
 `.napl/policy.json`, an agent's `git commit` or `git push` is stopped before
-it runs while an earlier prompt still waits for a disposition. With
+it runs while an earlier prompt still waits for a disposition. So that it
+stays quick, this check looks at what was recorded lately; `napl precommit`
+looks at everything and is the check that counts. With
 `"localRetentionDays"` it says how long this machine keeps what was recorded.
 :::
 # hook: the capture verb and the local prompt event store
@@ -197,10 +199,21 @@ a variable, a substitution or a pattern, `--git-dir`, `--work-tree`,
 shell and a `case` statement are not judged. The hook reads `HOME` only to
 resolve `~` and `cd` with no argument.
 
-The gate reads the whole store once, only for a command that commits or
-pushes in a workspace that turned it on, and every other call costs what it
-did before. It passes over the `started` records and the tool events, which
-say nothing about a prompt's disposition, without parsing them.
+The gate reads only for a command that commits or pushes in a workspace that
+turned it on, and every other call costs what it did before. It reads a
+bounded part of the store: segments newest first, at most 4,096 of them, and
+none after the one during which 30 ms of reading have passed, so that the
+whole gate stays within 50 ms. It reads the newest 64 KiB of segments however
+long that takes, so a loaded machine does not hide the newest prompt. What it
+did not read it does not judge: a prompt further back does not stop the
+command, and `napl precommit` reads everything and stays the gate that counts.
+A disposition is written after its prompt, so a prompt that is read is read with
+its disposition. When the read stopped early and holds no prompt a person
+typed in the calling session, the running turn may have begun further back, so
+that session's events are not judged. A segment that vanishes under the read
+starts the read again, and when one still does at the third attempt the gate
+allows. It passes over the `started` records and the tool events, which say
+nothing about a prompt's disposition, without parsing them.
 
 ## Changed files
 
@@ -739,6 +752,12 @@ expect: { dir_modes: ["700"], file_modes: ["600"] }
 name: the commit gate denies a commit that precommit would refuse and allows what it cannot read
 given: { policy: { preToolGate: commit }, open_prompts_of_an_earlier_turn: 1, commands: ["cd sub && git -C .. commit -m x", "echo git commit", "git commit -m 'unterminated"] }
 expect: { replies: [deny, allow, allow] }
+:::
+
+::: test
+name: the commit gate reads the newest segments only and allows what it did not read
+given: { policy: { preToolGate: commit }, open_prompt: newest_of_5000_segments, then: [4096_newer_segments] }
+expect: { replies: [deny, allow], precommit: refused }
 :::
 
 ::: test

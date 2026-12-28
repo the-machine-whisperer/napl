@@ -4,12 +4,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
-use super::links::{
-    self, PromptEvent, PROMPT_EVENT, REMINDER_MARKER, SESSION_END_EVENT, STOP_EVENT,
-};
-use super::origin::HARNESS_ORIGIN;
-use super::reader::{self, Record};
-use super::{layout, record, shell};
+use super::links::{self, PromptEvent};
+use super::reader::{self, Bound};
+use super::{layout, shell};
 use crate::review::{load_policy_file, undispositioned_refusal, POLICY_FILE};
 use crate::workspace::find_workspace_root;
 
@@ -27,6 +24,10 @@ const UNNEEDED_LINES: [&str; 3] = [
     r#""event":"pre-tool""#,
     r#""event":"post-tool""#,
 ];
+
+const NEWEST_SEGMENTS: usize = 4096;
+const READ_NANOS: u128 = 30_000_000;
+const ALWAYS_READ_BYTES: usize = 64 * 1024;
 
 pub struct Call<'a> {
     pub harness: &'a str,
@@ -98,73 +99,19 @@ fn gate_policy(root: &Path) -> io::Result<Option<Value>> {
     Ok((policy["preToolGate"] == "commit").then_some(policy))
 }
 
-struct Turn {
-    first: String,
-    turn: Option<String>,
-    over: bool,
-}
-
-fn running_turn(records: &[Record], session: &str) -> Option<Turn> {
-    let (mut typed, mut any): (Option<Turn>, Option<Turn>) = (None, None);
-    for found in records {
-        let value = &found.value;
-        match record::kind_of(value) {
-            Some("event") if value["event"]["session"] == session => {
-                let event = &value["event"];
-                match event["event"].as_str() {
-                    Some(PROMPT_EVENT)
-                        if !event["prompt"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .starts_with(REMINDER_MARKER) =>
-                    {
-                        let turn = || Turn {
-                            first: found.id.clone(),
-                            turn: event["turn"].as_str().map(str::to_string),
-                            over: false,
-                        };
-                        if event["origin"] != HARNESS_ORIGIN {
-                            typed = Some(turn());
-                        }
-                        any = Some(turn());
-                    }
-                    Some(STOP_EVENT | SESSION_END_EVENT) => {
-                        for turn in [&mut typed, &mut any].into_iter().flatten() {
-                            turn.over = true;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            Some("reminder") if value["session"] == session => {
-                for turn in [&mut typed, &mut any].into_iter().flatten() {
-                    turn.over = false;
-                }
-            }
-            _ => {}
-        }
-    }
-    typed
-        .filter(|turn| !turn.over)
-        .or_else(|| any.filter(|turn| !turn.over))
-}
-
-fn due_prompts(root: &Path, call: &Call) -> io::Result<Vec<PromptEvent>> {
+fn due_prompts(root: &Path, call: &Call, bound: &Bound) -> io::Result<Vec<PromptEvent>> {
     let segments = layout::segments_dir(&links::data_dir(root)?);
-    let records = reader::scan_skipping(&segments, &UNNEEDED_LINES)?.records;
+    let (scanned, partial) = reader::scan_recent(&segments, bound, &UNNEEDED_LINES)?;
+    let records = scanned.records;
     let mut open = links::undecided(&records).open;
-    let running = NAMES_ITS_SHELL
-        .contains(&call.harness)
-        .then(|| running_turn(&records, call.session))
-        .flatten();
-    if let Some(running) = running {
-        open.retain(|event| {
-            event.session != call.session
-                || !(event.id >= running.first
-                    || (running.turn.is_some() && event.turn == running.turn))
-        });
+    if !NAMES_ITS_SHELL.contains(&call.harness) {
+        return Ok(open);
     }
-    Ok(open)
+    if partial && !links::holds_typed_prompt(&records, call.session) {
+        open.retain(|event| event.session != call.session);
+        return Ok(open);
+    }
+    Ok(links::outside_running_turn(&records, open, call.session))
 }
 
 pub fn refusal(call: &Call) -> io::Result<Option<String>> {
@@ -180,11 +127,16 @@ pub fn refusal(call: &Call) -> io::Result<Option<String>> {
         .filter_map(|dir| std::fs::canonicalize(dir).ok())
         .filter_map(|dir| find_workspace_root(&dir))
         .collect();
+    let bound = Bound {
+        segments: NEWEST_SEGMENTS,
+        nanos: READ_NANOS,
+        always_bytes: ALWAYS_READ_BYTES,
+    };
     for root in roots {
         let Some(policy) = gate_policy(&root)? else {
             continue;
         };
-        if let Some(body) = undispositioned_refusal(&policy, &due_prompts(&root, call)?) {
+        if let Some(body) = undispositioned_refusal(&policy, &due_prompts(&root, call, &bound)?) {
             return Ok(body["detail"].as_str().map(str::to_string));
         }
     }
