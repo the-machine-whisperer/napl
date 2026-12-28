@@ -1,0 +1,1978 @@
+napl-store pack v1 7
+napl-store transition v1 1260
+{"baseStateKey":"f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","contractVersion":5,"derivedProjections":["crates/napl-redact/src/lib.rs"],"inputKey":"8eaf0d28dbe6548744df33653d9db0beab8bee66ee50df6baca54e2c89f22ef8","installPaths":["crates/napl-redact/src/check.rs","crates/napl-redact/src/config.rs","crates/napl-redact/src/engine.rs","crates/napl-redact/src/heuristics.rs","crates/napl-redact/src/hit.rs","crates/napl-redact/src/library.rs","crates/napl-redact/src/main.rs","crates/napl-redact/src/parity.rs","crates/napl-redact/src/personal.rs","crates/napl-redact/src/scan.rs","crates/napl-redact/src/secrets.rs","crates/napl-redact/src/wire.rs"],"module":"napl_redact","newState":"65286dae97e43751c0883796fc7b24396c6900eab7c25e81c39ea1b669b93bd3","readSet":["base-state:f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","input-key:8eaf0d28dbe6548744df33653d9db0beab8bee66ee50df6baca54e2c89f22ef8","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"f2ea4620c828f190e265e806b9801619d236f3f7803ba3e8029c612993a0774d","surface":"d804ec6424dd6c9f50da68bebcf1c926eb9ee8ab620cab15f4dd05ab29de05ea","target":"rust","writeSet":["owned:crates/napl-redact","module-state:rust/napl_redact"]}
+napl-store module-state v1 692
+{"attribution":{"promptHash":"4a4f9e94ed1eeb4fcbc4e93ba338af059fa5211d5cb0fb19c8e8f71628ac2b87","record":"b8e7032cf561a416f2c4ca7be87eca7ef801ab62ba724a647420878609888880","stale":false},"contractVersion":5,"inputKey":"8eaf0d28dbe6548744df33653d9db0beab8bee66ee50df6baca54e2c89f22ef8","module":"napl_redact","outputTree":"1fd60992c9103fb9d33cc857b83d98ff63dfcf2268bc470074eb4bb3bef4f8d0","prompt":"ba0f1e5da695315a9dedc394ddf77de314655745d4d133a434031efe7e56aab7","promptPath":"crates/napl-redact/napl-redact.napl","sliceHash":"8089c2cd55714054cb491f08df856eb899b8a27de186d4ec7e8f7af1794275cc","surfaceHash":"d804ec6424dd6c9f50da68bebcf1c926eb9ee8ab620cab15f4dd05ab29de05ea","target":"rust"}
+napl-store snapshot v1 3865
+{"contractVersion":5,"event":"dcf58b2421f0cb2d66447cbc91cd2063f0db383313af0563c9e314d4f6fbea92","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["1f79a49df7d81489d84c655b7cb08a4b0d3c78da4b1f9d14f5e09b655e879ab0"],"states":[{"module":"agent","state":"ad1ab8ca8c2a97a62c2cc5e9ddd04d043de015ba7b94d586a24ae3893f786f69","target":"rust"},{"module":"ci","state":"ad74c0bc486e5a4d708fbd185b23e6180c9596da786efb43d419781994b7cc63","target":"rust"},{"module":"commands","state":"ee605f482ab2cfb3dd603d06d53f27bdd06bfb98ea6c408500f60f83169388f2","target":"rust"},{"module":"digest","state":"6e0cd66ec3f5f3af0060f718cea71a8a71c9fb038b89fbb7a283ca386bf88888","target":"rust"},{"module":"doctor","state":"e017362108dc52660e8cb890f6420b797c62f93c4a48cdaceae18f732e4449ee","target":"rust"},{"module":"drift","state":"232966bf4a4f912f0f02ce9e962a3093e4d29850f9a7c6f62d1b5d357ba67036","target":"rust"},{"module":"hook","state":"40f5de5ffb7f20d070ca8bf207c6bad3c4554e92981d90a1968a25e31ca0d7f5","target":"rust"},{"module":"installers","state":"1e503b739b3fb828a80070fa2f41a88ba19b09413d4a3953f0c94684bb1016b6","target":"rust"},{"module":"interop","state":"adfc29315f50a8ace8af0a86e04871eb49d723401ed6d3372502ca8f7e9d6199","target":"rust"},{"module":"kinds","state":"adafc582bb1e4ed923e09db308bdad7a212bd0e237abed943c7720e75f83b678","target":"rust"},{"module":"mcp","state":"8cc00a88afd94a9d6452f7803385d988c65c58fd154977673b7827ba6c638ac7","target":"rust"},{"module":"merge","state":"0452a56748615d77755046d627bb8bb8ed18a327156bfdb5f6d8dfa7cdb197f0","target":"rust"},{"module":"migrate","state":"2c1abe3dcd52cd0b9164a172248f37ade57864437bb3e0b4795085672bf9e7ec","target":"rust"},{"module":"napl","state":"42aca63f16fc01722772d188e1062cdf54c2909e8e129444d5be4ad301739e79","target":"rust"},{"module":"napl_redact","state":"65286dae97e43751c0883796fc7b24396c6900eab7c25e81c39ea1b669b93bd3","target":"rust"},{"module":"napl_store","state":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","target":"rust"},{"module":"napl_sync","state":"1dce7a48c941aa6696813580103163887b93072099540b45e416282e6358a5fd","target":"rust"},{"module":"napl_sync_api","state":"68ebcdb0e37a535ef4c131639ab4a627cbdfff138021ad045d0843fed78e97aa","target":"rust"},{"module":"proposals","state":"08c42659aa8499194697d826dd0dcfda4ed2aa8dec871047030b45a04a58d6f4","target":"rust"},{"module":"query","state":"9f762468774aa5dbc9d8aa28e731b3fa663c9e65b767b1906d61a975f73b372b","target":"rust"},{"module":"reanchor","state":"9e82e9df877f963d8bfd64f77d62b64dab5e8573f443d46196504f43f0b7c0c9","target":"rust"},{"module":"reconcile","state":"110f98f70c150138790392df03b251b4c2170a19b8e03c918fe29c2e12b3b4b2","target":"rust"},{"module":"review","state":"520357820cfada0c27d64327f0acd3a460c6288a12f8822e46f4513764078353","target":"rust"},{"module":"scrub","state":"3d5ce73add36d6f5420a9f66da90bd82dcf22980c8db86c24ad73a9c31d565be","target":"rust"},{"module":"serve","state":"a529e3b7d55d6c5fc2a7522734f7d560306a69f91de761b9b35057af412aac8e","target":"rust"},{"module":"stats","state":"c45d923f91c84e595a2b90f70e618b788b42d9aa675f2e1853148fbaa88c7693","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"e776cd1cfe6019f791e1ed86c46d4e188eea2a2bcb59d7ce637ab7d6976fb71c","target":"rust"},{"module":"verdicts","state":"e1f51423f1daa47e7f5f123019f0a0c9a394889d15bd794083f9b6c757255e0b","target":"rust"}]}
+napl-store blob v1 50159
+module: "napl_redact"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 1
+      - 1
+    note: "base62_padded writes a number in base 62 over the alphabet digits, upper case, lower case"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 3
+      - 39
+    note: "IBAN_LENGTHS lists the country code and total length of 35 supported countries"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 41
+      - 41
+    note: "placeholder_like is true for a value that starts with one of $ < { % ( [ *"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 42
+      - 54
+    note: "placeholder_like is true for a value that equals one of null undefined none nil true false password passwd secret token string, ignoring case"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 55
+      - 66
+    note: "placeholder_like is true for a value that contains changeme placeholder redacted example dummy xxxxxx ...... yourpassword your_password your-password, ignoring case"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 68
+      - 78
+    note: "placeholder_like is true for an empty value, a start character, one repeated character, an exact word or a contained fragment"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 80
+      - 94
+    note: "ascending_run is true when a string holds a run of consecutive ascending byte values of at least a given length"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 96
+      - 112
+    note: "luhn_valid is true for a digit string of at least two digits whose Luhn sum is a multiple of ten"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 114
+      - 128
+    note: "iban_valid moves the first four characters to the end, reads each letter as 10 to 35 and is true when the number modulo 97 is 1"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 130
+      - 140
+    note: "crc32 is the standard reflected CRC-32 with polynomial 0xEDB88320"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 142
+      - 155
+    note: "base62_padded writes a number in base 62, left-padded with 0 to a width"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 157
+      - 163
+    note: "token_checksum_ok splits a token body at an entropy length and is true when the checksum equals the base 62 form of the CRC-32 of the entropy, padded to the checksum length"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 165
+      - 182
+    note: "shannon_entropy is the Shannon entropy of the bytes in bits per byte, 0 for an empty string"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 188
+      - 194
+    note: "the unit test pins luhn_valid on a known valid number, a changed digit, a non-digit and one digit"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 196
+      - 202
+    note: "the unit test pins iban_valid on the published examples and a changed digit"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 204
+      - 219
+    note: "the unit test pins placeholder_like on start characters, exact words, case and a contained fragment"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 221
+      - 227
+    note: "the unit test pins ascending_run on an alphabet constant and a random key"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 229
+      - 232
+    note: "the unit test pins the CRC-32 check value for 123456789"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 234
+      - 239
+    note: "the unit test pins base62_padded padding to the requested width"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 241
+      - 249
+    note: "the unit test pins that a token checksum validates and a flipped character breaks it"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 251
+      - 256
+    note: "the unit test pins shannon_entropy on a repeated run, a varied run and an empty string"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 1
+      - 2
+    note: "the matcher uses the Hit and Tier types and the regex crate"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 4
+      - 9
+    note: "Edge::Open, Edge::Word and Edge::Url are the three edge kinds"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 11
+      - 11
+    note: "the accept function receives the whole text and the candidate range"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 13
+      - 22
+    note: "a Spec names a rule, its tier, a regular expression, the capture groups, an Edge for each side and an accept function"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 24
+      - 27
+    note: "compile builds each pattern once, a spec with its regular expression"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 29
+      - 31
+    note: "a spec without an accept function accepts every candidate"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 33
+      - 49
+    note: "a spec with no capture groups reports the whole match and accepts every candidate"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 51
+      - 60
+    note: "compile builds every pattern once and panics with the rule name when a pattern does not compile"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 62
+      - 71
+    note: "Edge::Word rejects an ASCII letter, digit or underscore, Edge::Url also rejects a hyphen and a missing neighbour is accepted"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 73
+      - 84
+    note: "find reports the range of the first participating capture group, otherwise the whole match"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 85
+      - 96
+    note: "find returns every match that passes both edges, checked on the character just outside the range, and the accept function"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 102
+      - 104
+    note: "a test accept function refuses every candidate"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 106
+      - 113
+    note: "the unit test pins that a word edge rejects a match inside a longer word and accepts one in parentheses"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 115
+      - 121
+    note: "the unit test pins that a url edge also rejects a hyphen neighbour"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 123
+      - 140
+    note: "the unit test pins that a capture group narrows the span and the first participating group wins"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 142
+      - 149
+    note: "the unit test pins that an accept function can refuse a match"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 151
+      - 156
+    note: "the unit test pins that offsets are UTF-8 byte offsets"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 1
+      - 3
+    note: "the medium rules use the placeholder test, the entropy and run checks and the spec constructor"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 5
+      - 5
+    note: "the value must be at least 8 bytes"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 6
+      - 8
+    note: "high-entropy-string is a run of at least 32 with entropy of at least 4.2 bits per byte and at most two slashes"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 9
+      - 9
+    note: "the value must not contain any of ( ) [ ] { } < >"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 10
+      - 11
+    note: "no ascending run of 8 characters, and the run does not start right after base64, or itself start with sha256-, sha384- or sha512-"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 13
+      - 16
+    note: "the value must be at least 8 bytes, contain none of the code characters and not be placeholder_like"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 18
+      - 22
+    note: "the run holds an upper-case letter, a lower-case letter and a digit"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 24
+      - 35
+    note: "a run is a hit only when it passes the length, marker, slash, ascending-run, class and entropy tests, reported without the trailing ="
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 37
+      - 37
+    note: "the medium rules are credential-assignment and the fallback high-entropy-string"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 38
+      - 48
+    note: "credential-assignment finds a credential-word key, a colon or equals sign and a quoted or unquoted value, reporting the value without its quotes"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 49
+      - 58
+    note: "high-entropy-string is the fallback rule over a run of letters, digits, + / _ and - with up to two trailing ="
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 59
+      - 59
+    note: "the medium rules are credential-assignment and the fallback high-entropy-string"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 65
+      - 87
+    note: "the unit test pins that placeholders, short values and code-looking values are not secret values"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 89
+      - 103
+    note: "the unit test pins that a run needs length, all three character classes and entropy, and that hex, data URIs, integrity hashes and alphabet constants are not hits"
+  - promptLines:
+      - 9
+      - 9
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 1
+      - 6
+    note: "Tier has the variants High, Medium and Pii, ordered in that sequence"
+  - promptLines:
+      - 9
+      - 9
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 8
+      - 16
+    note: "Tier::label returns high, medium or pii"
+  - promptLines:
+      - 9
+      - 9
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 18
+      - 24
+    note: "Hit has start, end, tier and rule, ordered by those fields in that order"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 26
+      - 30
+    note: "on an equal range the rank is the tier, then a labelled rule before the fallback rule high-entropy-string, then the rule name in byte order"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 32
+      - 38
+    note: "the tiers are ranked High over Medium over Pii for the sweep"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 40
+      - 47
+    note: "settle sorts the hits and removes duplicates"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 48
+      - 60
+    note: "settle removes every hit another hit dominates in one sweep, so its time does not grow with the square of the hits"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 62
+      - 64
+    note: "blocks is true when any hit is High"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 70
+      - 77
+    note: "a hit helper builds a hit from its fields"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 79
+      - 98
+    note: "the pairwise reference states domination by range containment, tier and equal-range rank"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 100
+      - 124
+    note: "the unit test pins that the sweep agrees with the pairwise definition on many random hit sets"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 126
+      - 134
+    note: "the unit test pins that a personal-data hit inside a stronger hit is dropped"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 136
+      - 143
+    note: "the unit test pins that a high hit inside a weaker hit stays"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 145
+      - 153
+    note: "the unit test pins that equal spans keep the stronger tier, then the first rule name"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 155
+      - 165
+    note: "the unit test pins that a labelled rule beats the fallback entropy rule on the same span"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 167
+      - 176
+    note: "the unit test pins that hits overlapping without nesting both stay and blocks reads the high tier"
+  - promptLines:
+      - 93
+      - 93
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 1
+      - 7
+    note: "the binary reads standard input, writes standard output and uses the library scan, wire and parity functions"
+  - promptLines:
+      - 93
+      - 93
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 9
+      - 10
+    note: "the usage lines are printed to standard error after the reason"
+  - promptLines:
+      - 93
+      - 93
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 12
+      - 15
+    note: "exit code 2 is a usage or input error that prints the reason, then the usage lines, to standard error"
+  - promptLines:
+      - 95
+      - 95
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 17
+      - 24
+    note: "rules reads requests, one per non-blank line of standard input"
+  - promptLines:
+      - 95
+      - 95
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 26
+      - 33
+    note: "rules answers through the client scan, and with --server through rescan_line"
+  - promptLines:
+      - 95
+      - 95
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 35
+      - 55
+    note: "rules writes one response line per request in order, and a line that does not parse stops the run with exit code 2 and the message input line <n>: <reason>"
+  - promptLines:
+      - 96
+      - 96
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 57
+      - 65
+    note: "parity reads lines of JSON, each with a text string, and ignores the id and any other keys"
+  - promptLines:
+      - 96
+      - 96
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 67
+      - 80
+    note: "parity runs check with server_hits, prints the summary line and a line blocked_items=<n>"
+  - promptLines:
+      - 96
+      - 96
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 81
+      - 85
+    note: "parity prints each differing index to standard error"
+  - promptLines:
+      - 96
+      - 96
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 86
+      - 91
+    note: "parity exits 0 when there is at least one item and none differs, 1 when any differs, 3 when there are no items"
+  - promptLines:
+      - 93
+      - 93
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 93
+      - 100
+    note: "the binary napl-redact takes its command from the arguments"
+  - promptLines:
+      - 95
+      - 95
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 101
+      - 102
+    note: "napl-redact rules answers with the client scan and napl-redact rules --server answers through rescan_line"
+  - promptLines:
+      - 96
+      - 96
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 103
+      - 103
+    note: "napl-redact parity runs the parity check"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 104
+      - 107
+    note: "napl-redact version prints RULES_VERSION"
+  - promptLines:
+      - 98
+      - 98
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 108
+      - 108
+    note: "anything else is exit code 2"
+  - promptLines:
+      - 93
+      - 93
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 109
+      - 110
+    note: "the binary napl-redact takes its command from the arguments"
+  - promptLines:
+      - 89
+      - 89
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 1
+      - 2
+    note: "parity uses the Hit type, scan and RULES_VERSION"
+  - promptLines:
+      - 89
+      - 89
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 4
+      - 4
+    note: "check takes a server function from a text to its hits"
+  - promptLines:
+      - 89
+      - 89
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 6
+      - 10
+    note: "check reports the number of texts and the indexes where the two hit lists differ"
+  - promptLines:
+      - 89
+      - 89
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 12
+      - 23
+    note: "check scans each text as the client does, asks the server function and reports the differing or failed indexes"
+  - promptLines:
+      - 89
+      - 89
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 25
+      - 31
+    note: "summary renders parity items=<n> differing=<k> rules_version=<v>"
+  - promptLines:
+      - 89
+      - 89
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 38
+      - 52
+    note: "the unit tests use three texts, a silent server and a failing server"
+  - promptLines:
+      - 89
+      - 89
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 54
+      - 68
+    note: "the unit test pins that the real server agrees with the client on every text"
+  - promptLines:
+      - 89
+      - 89
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 70
+      - 74
+    note: "the unit test pins that a server that misses a hit is counted as differing"
+  - promptLines:
+      - 89
+      - 89
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 76
+      - 80
+    note: "the unit test pins that a server that fails is counted as differing for every text"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 1
+      - 3
+    note: "the pii rules use the Luhn and IBAN checks, the spec constructor and the hit types"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 4
+      - 5
+    note: "the IBAN scan finds an anchor of two upper-case letters and two digits"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 7
+      - 8
+    note: "phone-international holds 8 to 15 digits"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 9
+      - 25
+    note: "a username-field value is not a placeholder name from the fifteen listed"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 27
+      - 29
+    note: "the digits of a match are counted for the phone and card rules"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 31
+      - 33
+    note: "phone-international holds 8 to 15 digits"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 35
+      - 53
+    note: "a card must start like a known network for its length"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 55
+      - 58
+    note: "a card has 13 to 19 digits, a known network start and a passing Luhn sum"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 60
+      - 65
+    note: "the email local part git is not an email, so git@github.com is not a hit"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 67
+      - 71
+    note: "a username-field value is not a placeholder name and holds no whitespace"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 73
+      - 73
+    note: "the pii rules are email, phone-international, phone-us, payment-card, home-path and username-field"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 74
+      - 83
+    note: "email is a local part, an @ and a host with a top level of two or more letters"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 84
+      - 93
+    note: "phone-international is +, a digit run and up to five further optionally parenthesised digit groups"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 94
+      - 100
+    note: "phone-us is (ddd) ddd-dddd with an optional separator after the parenthesis, or ddd-ddd-dddd, with Edge::Url on both sides"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 101
+      - 110
+    note: "payment-card is 13 to 19 digits written plain, in groups of four, or as four, six and five"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 111
+      - 117
+    note: "home-path is /home/ or /Users/ and a user name, or a drive letter, a Users directory and a user name"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 118
+      - 128
+    note: "username-field is a username key, a colon or equals sign and a value of 3 to 64 characters, reported without its quotes"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 129
+      - 129
+    note: "the pii rules are email, phone-international, phone-us, payment-card, home-path and username-field"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 131
+      - 134
+    note: "iban_hits scans for two upper-case letters and two digits"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 136
+      - 144
+    note: "the two letters and two digits must not follow a letter, digit or underscore"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 145
+      - 146
+    note: "the country is looked up in IBAN_LENGTHS"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 147
+      - 163
+    note: "the IBAN reads that many upper-case letters and digits, with single spaces required after every fourth character when the fifth character is a space"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 164
+      - 166
+    note: "the next character must not be a letter or a digit"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 167
+      - 173
+    note: "the compact number must pass iban_valid and the hit is iban"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 175
+      - 180
+    note: "iban_hits finds every IBAN in the text"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 186
+      - 194
+    note: "the unit test pins that a card needs a known prefix, a length and a Luhn sum"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 196
+      - 210
+    note: "the unit test pins that an IBAN is found compact and in groups of four and that a wrong check, a preceding letter or a trailing digit is not"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 212
+      - 217
+    note: "the unit test pins that placeholder names and values with whitespace are not real looking"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 1
+      - 6
+    note: "scan runs every compiled pattern of secrets, heuristics and personal and adds the IBAN hits"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 8
+      - 8
+    note: "RULES_VERSION is 1"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 10
+      - 21
+    note: "the patterns of secrets, heuristics and personal are compiled once per process"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 23
+      - 30
+    note: "scan runs every compiled pattern over the text, adds iban_hits and returns settle of all of them"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 32
+      - 41
+    note: "rule_names lists every rule name"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 47
+      - 54
+    note: "the unit test pins that rule names are unique across the three tiers"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 56
+      - 60
+    note: "the unit test pins that plain prose and empty text report nothing"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 62
+      - 67
+    note: "the unit test pins that scanning twice gives the same hits"
+  - promptLines:
+      - 23
+      - 23
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 1
+      - 3
+    note: "the high rules table uses the placeholder test, the token checksum, the spec constructor and the Tier type"
+  - promptLines:
+      - 30
+      - 30
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 5
+      - 5
+    note: "the first 30 characters of the 36 are the checksummed entropy"
+  - promptLines:
+      - 30
+      - 30
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 7
+      - 9
+    note: "github-token requires the last 6 of the 36 to be the checksum of the first 30"
+  - promptLines:
+      - 30
+      - 30
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 11
+      - 13
+    note: "github-token-unchecked is the same shape with a failing checksum"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 15
+      - 24
+    note: "the database url is refused when its password is placeholder_like"
+  - promptLines:
+      - 23
+      - 23
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 26
+      - 26
+    note: "the high rules are one table matched on every text"
+  - promptLines:
+      - 25
+      - 25
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 27
+      - 30
+    note: "aws-access-key-id is one of the access-key prefixes and 16 upper-case letters or digits"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 31
+      - 32
+    note: "the edges of aws-access-key-id are left Word and right Word"
+  - promptLines:
+      - 25
+      - 25
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 33
+      - 33
+    note: "the entry of aws-access-key-id ends here"
+  - promptLines:
+      - 26
+      - 26
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 34
+      - 37
+    note: "aws-secret-access-key is the label aws_secret_access_key or aws_secret_key, a colon or equals sign, an optional quote and 40 base64 characters"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 38
+      - 39
+    note: "the edges of aws-secret-access-key are left Word and right Open"
+  - promptLines:
+      - 26
+      - 26
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 40
+      - 40
+    note: "the entry of aws-secret-access-key ends here"
+  - promptLines:
+      - 27
+      - 27
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 41
+      - 44
+    note: "gcp-api-key is AIza and 35 letters, digits, underscores or hyphens"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 45
+      - 46
+    note: "the edges of gcp-api-key are left Word and right Url"
+  - promptLines:
+      - 27
+      - 27
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 47
+      - 47
+    note: "the entry of gcp-api-key ends here"
+  - promptLines:
+      - 28
+      - 28
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 48
+      - 51
+    note: "azure-storage-connection-string is the DefaultEndpointsProtocol form with the account name, an 86 character account key and ==, and the optional EndpointSuffix"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 52
+      - 53
+    note: "the edges of azure-storage-connection-string are left Word and right Open"
+  - promptLines:
+      - 28
+      - 28
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 54
+      - 54
+    note: "the entry of azure-storage-connection-string ends here"
+  - promptLines:
+      - 29
+      - 29
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 55
+      - 58
+    note: "digitalocean-token is dop_v1_, doo_v1_ or dor_v1_ and 64 lower-case hex digits"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 59
+      - 60
+    note: "the edges of digitalocean-token are left Word and right Word"
+  - promptLines:
+      - 29
+      - 29
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 61
+      - 61
+    note: "the entry of digitalocean-token ends here"
+  - promptLines:
+      - 30
+      - 30
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 62
+      - 67
+    note: "github-token is ghp_, gho_, ghu_, ghs_ or ghr_ and 36 letters or digits with a valid checksum"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 68
+      - 69
+    note: "the edges of github-token are left Word and right Word"
+  - promptLines:
+      - 30
+      - 30
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 70
+      - 71
+    note: "the entry of github-token ends here"
+  - promptLines:
+      - 30
+      - 30
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 72
+      - 77
+    note: "github-token-unchecked is the same shape with a failing checksum and is medium"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 78
+      - 79
+    note: "the edges of github-token-unchecked are left Word and right Word"
+  - promptLines:
+      - 30
+      - 30
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 80
+      - 81
+    note: "the entry of github-token-unchecked ends here"
+  - promptLines:
+      - 31
+      - 31
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 82
+      - 85
+    note: "github-fine-grained-pat is github_pat_, 22 letters or digits, an underscore and 59 letters or digits"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 86
+      - 87
+    note: "the edges of github-fine-grained-pat are left Word and right Word"
+  - promptLines:
+      - 31
+      - 31
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 88
+      - 88
+    note: "the entry of github-fine-grained-pat ends here"
+  - promptLines:
+      - 32
+      - 32
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 89
+      - 92
+    note: "gitlab-pat is glpat- and at least 20 letters, digits, underscores or hyphens"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 93
+      - 94
+    note: "the edges of gitlab-pat are left Word and right Open"
+  - promptLines:
+      - 32
+      - 32
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 95
+      - 95
+    note: "the entry of gitlab-pat ends here"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 96
+      - 101
+    note: "npm-access-token is npm_ and 36 letters or digits with the same checksum rule"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 102
+      - 103
+    note: "the edges of npm-access-token are left Word and right Word"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 104
+      - 105
+    note: "the entry of npm-access-token ends here"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 106
+      - 111
+    note: "npm-access-token-unchecked is the same shape with a failing checksum and is medium"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 112
+      - 113
+    note: "the edges of npm-access-token-unchecked are left Word and right Word"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 114
+      - 115
+    note: "the entry of npm-access-token-unchecked ends here"
+  - promptLines:
+      - 34
+      - 34
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 116
+      - 119
+    note: "slack-token is xox, one of a b e o p r s, and the digit runs and 24 to 48 trailing letters or digits"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 120
+      - 121
+    note: "the edges of slack-token are left Word and right Url"
+  - promptLines:
+      - 34
+      - 34
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 122
+      - 122
+    note: "the entry of slack-token ends here"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 123
+      - 126
+    note: "slack-webhook-url is the hooks.slack.com services URL with the T, B and 24 character parts"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 127
+      - 128
+    note: "the edges of slack-webhook-url are left Word and right Word"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 129
+      - 129
+    note: "the entry of slack-webhook-url ends here"
+  - promptLines:
+      - 36
+      - 36
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 130
+      - 133
+    note: "discord-bot-token is M, N or O, 23 to 25 URL-safe characters, a dot, 6, a dot and 27 to 38"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 134
+      - 135
+    note: "the edges of discord-bot-token are left Url and right Url"
+  - promptLines:
+      - 36
+      - 36
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 136
+      - 136
+    note: "the entry of discord-bot-token ends here"
+  - promptLines:
+      - 37
+      - 37
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 137
+      - 140
+    note: "telegram-bot-token is 8 to 10 digits, a colon, AA and 33 URL-safe characters"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 141
+      - 142
+    note: "the edges of telegram-bot-token are left Open and right Url"
+  - promptLines:
+      - 37
+      - 37
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 143
+      - 143
+    note: "the entry of telegram-bot-token ends here"
+  - promptLines:
+      - 38
+      - 38
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 144
+      - 147
+    note: "stripe-live-key is sk_live_ or rk_live_ and at least 24 letters or digits"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 148
+      - 149
+    note: "the edges of stripe-live-key are left Word and right Open"
+  - promptLines:
+      - 38
+      - 38
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 150
+      - 150
+    note: "the entry of stripe-live-key ends here"
+  - promptLines:
+      - 38
+      - 38
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 151
+      - 154
+    note: "stripe-webhook-secret is whsec_ and at least 32 letters or digits"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 155
+      - 156
+    note: "the edges of stripe-webhook-secret are left Word and right Open"
+  - promptLines:
+      - 38
+      - 38
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 157
+      - 157
+    note: "the entry of stripe-webhook-secret ends here"
+  - promptLines:
+      - 39
+      - 39
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 158
+      - 161
+    note: "square-access-token is sq0atp- and 22 URL-safe characters or sq0csp- and 43"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 162
+      - 163
+    note: "the edges of square-access-token are left Word and right Url"
+  - promptLines:
+      - 39
+      - 39
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 164
+      - 164
+    note: "the entry of square-access-token ends here"
+  - promptLines:
+      - 40
+      - 40
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 165
+      - 168
+    note: "jwt is the optional Authorization Bearer prefix and three dot-separated URL-safe runs of at least 16, the first two starting eyJ"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 169
+      - 170
+    note: "the edges of jwt are left Word and right Url"
+  - promptLines:
+      - 40
+      - 40
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 171
+      - 171
+    note: "the entry of jwt ends here"
+  - promptLines:
+      - 41
+      - 41
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 172
+      - 175
+    note: "private-key-block is a BEGIN line naming PRIVATE KEY or PRIVATE KEY BLOCK up to the nearest matching END line"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 176
+      - 177
+    note: "the edges of private-key-block are left Open and right Open"
+  - promptLines:
+      - 41
+      - 41
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 178
+      - 178
+    note: "the entry of private-key-block ends here"
+  - promptLines:
+      - 41
+      - 41
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 179
+      - 182
+    note: "private-key-header is the begin line alone"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 183
+      - 184
+    note: "the edges of private-key-header are left Open and right Open"
+  - promptLines:
+      - 41
+      - 41
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 185
+      - 185
+    note: "the entry of private-key-header ends here"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 186
+      - 191
+    note: "database-url is a listed scheme, ://, a user, a colon, a password, an @, the host and port, then an optional path and query"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 192
+      - 193
+    note: "the edges of database-url are left Word and right Open"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 194
+      - 195
+    note: "the entry of database-url ends here"
+  - promptLines:
+      - 43
+      - 43
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 196
+      - 199
+    note: "anthropic-api-key is sk-ant-api or sk-ant-admin, two digits, a hyphen and at least 80 URL-safe characters"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 200
+      - 201
+    note: "the edges of anthropic-api-key are left Word and right Open"
+  - promptLines:
+      - 43
+      - 43
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 202
+      - 202
+    note: "the entry of anthropic-api-key ends here"
+  - promptLines:
+      - 44
+      - 44
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 203
+      - 206
+    note: "openai-api-key is sk-, an optional proj-, svcacct- or admin-, T3BlbkFJ between two runs of at least 16 URL-safe characters"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 207
+      - 208
+    note: "the edges of openai-api-key are left Word and right Open"
+  - promptLines:
+      - 44
+      - 44
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 209
+      - 209
+    note: "the entry of openai-api-key ends here"
+  - promptLines:
+      - 45
+      - 45
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 210
+      - 213
+    note: "huggingface-token is hf_ and 34 letters or digits"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 214
+      - 215
+    note: "the edges of huggingface-token are left Word and right Word"
+  - promptLines:
+      - 45
+      - 45
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 216
+      - 216
+    note: "the entry of huggingface-token ends here"
+  - promptLines:
+      - 45
+      - 45
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 217
+      - 220
+    note: "groq-api-key is gsk_ and 52 letters or digits"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 221
+      - 222
+    note: "the edges of groq-api-key are left Word and right Word"
+  - promptLines:
+      - 45
+      - 45
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 223
+      - 223
+    note: "the entry of groq-api-key ends here"
+  - promptLines:
+      - 45
+      - 45
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 224
+      - 227
+    note: "openrouter-api-key is sk-or-v1- and 64 lower-case hex digits"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 228
+      - 229
+    note: "the edges of openrouter-api-key are left Word and right Word"
+  - promptLines:
+      - 45
+      - 45
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 230
+      - 230
+    note: "the entry of openrouter-api-key ends here"
+  - promptLines:
+      - 23
+      - 23
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 231
+      - 231
+    note: "the high rules are one table matched on every text"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 237
+      - 248
+    note: "the unit test pins that a templated or example password in a database url is not a secret"
+  - promptLines:
+      - 23
+      - 23
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 250
+      - 258
+    note: "the unit test pins that every rule name is unique and every pattern compiles"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 1
+      - 3
+    note: "the wire module uses blocks, scan, RULES_VERSION and serde_json"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 5
+      - 10
+    note: "a request is one JSON object per line with an id, a text and an optional rules_version"
+  - promptLines:
+      - 85
+      - 85
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 12
+      - 17
+    note: "rescan_line returns the id, the hits and blocked"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 19
+      - 21
+    note: "client_request writes a request with the current RULES_VERSION and no newline"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 23
+      - 46
+    note: "parse_request refuses anything else, naming the reason"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 48
+      - 54
+    note: "response_line writes the id and the hits with the tier label, the rule and UTF-8 byte offsets"
+  - promptLines:
+      - 85
+      - 85
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 56
+      - 57
+    note: "rescan_line parses a request"
+  - promptLines:
+      - 85
+      - 85
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 58
+      - 65
+    note: "rescan_line refuses with a reason beginning rules-version-mismatch when the request carries another rules_version"
+  - promptLines:
+      - 85
+      - 85
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 66
+      - 72
+    note: "rescan_line otherwise scans the decoded text and returns the id, the hits and blocked"
+  - promptLines:
+      - 85
+      - 85
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 74
+      - 78
+    note: "server_hits sends a text through client_request and rescan_line and is None when the server refuses"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 84
+      - 92
+    note: "the unit test pins that a request round trips with awkward text on one line"
+  - promptLines:
+      - 85
+      - 85
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 94
+      - 100
+    note: "the unit test pins that a request with no rules_version is served"
+  - promptLines:
+      - 85
+      - 85
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 102
+      - 108
+    note: "the unit test pins that a request from another rules version is refused"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 110
+      - 123
+    note: "the unit test pins that malformed requests are rejected with a reason"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 125
+      - 134
+    note: "the unit test pins that a response line carries the tier label, the rule and byte offsets"
+  - promptLines:
+      - 65
+      - 67
+    file: "crates/napl-redact/src/config.rs"
+    lines:
+      - 5
+      - 59
+    note: "the project config the engine reads"
+  - promptLines:
+      - 69
+      - 79
+    file: "crates/napl-redact/src/library.rs"
+    lines:
+      - 8
+      - 352
+    note: "the library API of the engine"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+napl-store receipt v1 2142
+{"baseStateKey":"f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","baseStoreSnapshot":"9d5713b60cf1b938dd7f0761ea5e4a33511e98bdc0b1b003233364602dac942e","baseWorkspaceHash":"d6f9253ff9d5522333d43806525c32acf540b285ed82986ab8bcaffcbe40cd85","candidateTreeHash":"1fd60992c9103fb9d33cc857b83d98ff63dfcf2268bc470074eb4bb3bef4f8d0","contractVersion":5,"inputKey":"8eaf0d28dbe6548744df33653d9db0beab8bee66ee50df6baca54e2c89f22ef8","module":"napl_redact","outputManifest":[{"hash":"c2fe257f8cb6417c1d264877ac6605e628b5b866db3effdf7d2dc5e9a0689085","path":"crates/napl-redact/src/check.rs"},{"hash":"1d39cadd94e0acdd15158b8044b40c48969630ea0d51c4356f2186b6ba55ddc6","path":"crates/napl-redact/src/config.rs"},{"hash":"6cea09df5ed5fce2c26b69c143cc17e79add996c49da472af751b3b4787b5280","path":"crates/napl-redact/src/engine.rs"},{"hash":"1c7c02d1b3ecda380966e039c01ec9a1d3f939ef52d11eebda509f89caf3f8d9","path":"crates/napl-redact/src/heuristics.rs"},{"hash":"b2e61aa8da9b8f876c6c3ae3ebfa17393fcf911b77f14ae0513cbf96dc07153c","path":"crates/napl-redact/src/hit.rs"},{"hash":"e0eab78a101982fa543ad9b2ae1f854bac689a13d618fbe2813e49cd982fcbe5","path":"crates/napl-redact/src/library.rs"},{"hash":"b4e1bfd06c730f6f7595d0f32cbd4f3791b8f04bf18ed0e0f370478f273d5dad","path":"crates/napl-redact/src/main.rs"},{"hash":"2176d44d3688fb795640bcd7ebc6bf25b341ec441a5bca865699b217eca2e262","path":"crates/napl-redact/src/parity.rs"},{"hash":"c0fdf218f74583f460da60e67f55040a339a001a7e2f8a2715fd85c563d93645","path":"crates/napl-redact/src/personal.rs"},{"hash":"0fcd0023a5e6b03dbad4ecf51ead6e5367098ba9e328e4103d64f2d242924a1d","path":"crates/napl-redact/src/scan.rs"},{"hash":"2b768d99f89c3e9cc141dd42141478147c924cb0f5d9160010d28e84acfe708e","path":"crates/napl-redact/src/secrets.rs"},{"hash":"b000fa478b6a2ef522caebacd253379ac19975465babf700fdec375ba1a75b87","path":"crates/napl-redact/src/wire.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"8089c2cd55714054cb491f08df856eb899b8a27de186d4ec7e8f7af1794275cc","target":"rust"}
+napl-store event v1 158
+{"content":"0ab2b9f4c188824508e9d4e1474ff3d42757092cf66ad1bacf2ef4ef6ff12e84","parents":["251cfbc210ada4f9c1638ce24e54b46535197b9018b587931c882e4f11c4d20c"]}
+napl-store receipt v1 2013
+{"baseStateKey":"f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","baseStoreSnapshot":"9d5713b60cf1b938dd7f0761ea5e4a33511e98bdc0b1b003233364602dac942e","baseWorkspaceHash":"d6f9253ff9d5522333d43806525c32acf540b285ed82986ab8bcaffcbe40cd85","candidateTreeHash":"1fd60992c9103fb9d33cc857b83d98ff63dfcf2268bc470074eb4bb3bef4f8d0","contractVersion":5,"inputKey":"8eaf0d28dbe6548744df33653d9db0beab8bee66ee50df6baca54e2c89f22ef8","module":"napl_redact","outputManifest":[{"hash":"c2fe257f8cb6417c1d264877ac6605e628b5b866db3effdf7d2dc5e9a0689085","path":"crates/napl-redact/src/check.rs"},{"hash":"1d39cadd94e0acdd15158b8044b40c48969630ea0d51c4356f2186b6ba55ddc6","path":"crates/napl-redact/src/config.rs"},{"hash":"6cea09df5ed5fce2c26b69c143cc17e79add996c49da472af751b3b4787b5280","path":"crates/napl-redact/src/engine.rs"},{"hash":"1c7c02d1b3ecda380966e039c01ec9a1d3f939ef52d11eebda509f89caf3f8d9","path":"crates/napl-redact/src/heuristics.rs"},{"hash":"b2e61aa8da9b8f876c6c3ae3ebfa17393fcf911b77f14ae0513cbf96dc07153c","path":"crates/napl-redact/src/hit.rs"},{"hash":"e0eab78a101982fa543ad9b2ae1f854bac689a13d618fbe2813e49cd982fcbe5","path":"crates/napl-redact/src/library.rs"},{"hash":"b4e1bfd06c730f6f7595d0f32cbd4f3791b8f04bf18ed0e0f370478f273d5dad","path":"crates/napl-redact/src/main.rs"},{"hash":"2176d44d3688fb795640bcd7ebc6bf25b341ec441a5bca865699b217eca2e262","path":"crates/napl-redact/src/parity.rs"},{"hash":"c0fdf218f74583f460da60e67f55040a339a001a7e2f8a2715fd85c563d93645","path":"crates/napl-redact/src/personal.rs"},{"hash":"0fcd0023a5e6b03dbad4ecf51ead6e5367098ba9e328e4103d64f2d242924a1d","path":"crates/napl-redact/src/scan.rs"},{"hash":"2b768d99f89c3e9cc141dd42141478147c924cb0f5d9160010d28e84acfe708e","path":"crates/napl-redact/src/secrets.rs"},{"hash":"b000fa478b6a2ef522caebacd253379ac19975465babf700fdec375ba1a75b87","path":"crates/napl-redact/src/wire.rs"}],"receiptVersion":1,"sliceHash":"8089c2cd55714054cb491f08df856eb899b8a27de186d4ec7e8f7af1794275cc","target":"rust"}

@@ -118,3 +118,19 @@ entries:
       - 19
       - 261
     note: "loose objects are packed and named packs are rewritten into one"
+  - promptLines:
+      - 7142
+      - 7146
+    file: "crates/napl-store/src/store_io/tests.rs"
+    lines:
+      - 684
+      - 696
+    note: "the test of a dead janitor lock reaped so a stale lock can be stolen"
+  - promptLines:
+      - 1492
+      - 1496
+    file: "crates/napl-store/src/store_objects/tests.rs"
+    lines:
+      - 1253
+      - 1265
+    note: "the tests that a snapshot with no parent and one with two validate"

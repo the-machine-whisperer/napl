@@ -11,58 +11,74 @@ entries:
       - 4
     note: "the module owns the interop directory, the local half of C-12, over the public API of napl and napl-store"
   - promptLines:
-      - 17
       - 21
+      - 25
     file: "crates/napl/src/interop/mod.rs"
     lines:
       - 45
       - 66
     note: "the registry takes the export and import commands of this module"
   - promptLines:
-      - 25
-      - 36
+      - 29
+      - 40
     file: "crates/napl/src/interop/agents_block.rs"
     lines:
       - 38
       - 139
     note: "export agents-block reports, writes and renders the delimited state block"
   - promptLines:
-      - 38
-      - 47
+      - 42
+      - 51
     file: "crates/napl/src/interop/agents_block.rs"
     lines:
       - 141
       - 260
     note: "the block stays within two kilobytes, states that it is data and lists one line per module with its section titles"
   - promptLines:
-      - 51
-      - 59
+      - 55
+      - 63
     file: "crates/napl/src/interop/git_ai.rs"
     lines:
       - 12
       - 149
     note: "import git-ai reads one authorship log and turns its line ranges into references"
   - promptLines:
-      - 63
-      - 69
+      - 67
+      - 73
     file: "crates/napl/src/interop/agent_trace.rs"
     lines:
       - 19
       - 118
     note: "import agent-trace reads one record, an array or a stream, requires its members and records references"
   - promptLines:
-      - 71
-      - 83
+      - 75
+      - 87
     file: "crates/napl/src/interop/agent_trace.rs"
     lines:
       - 120
       - 247
     note: "export agent-trace prints one record per landed transition since the one given"
   - promptLines:
-      - 87
-      - 92
+      - 91
+      - 96
     file: "crates/napl/src/interop/agents_md.rs"
     lines:
       - 11
       - 67
     note: "import agents-md drafts a prompt named after the module from an AGENTS.md"
+  - promptLines:
+      - 17
+      - 19
+    file: "crates/napl/src/interop/mod.rs"
+    lines:
+      - 19
+      - 19
+    note: "the 32 MiB import limit"
+  - promptLines:
+      - 17
+      - 19
+    file: "crates/napl/src/interop/mod.rs"
+    lines:
+      - 141
+      - 166
+    note: "standard input or a file is read to one byte past the limit and a longer one is refused as resource-limit"

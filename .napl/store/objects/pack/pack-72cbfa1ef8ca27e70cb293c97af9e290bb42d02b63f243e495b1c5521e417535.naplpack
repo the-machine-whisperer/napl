@@ -1,0 +1,958 @@
+napl-store pack v1 7
+napl-store snapshot v1 3865
+{"contractVersion":5,"event":"251cfbc210ada4f9c1638ce24e54b46535197b9018b587931c882e4f11c4d20c","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["9d5713b60cf1b938dd7f0761ea5e4a33511e98bdc0b1b003233364602dac942e"],"states":[{"module":"agent","state":"ad1ab8ca8c2a97a62c2cc5e9ddd04d043de015ba7b94d586a24ae3893f786f69","target":"rust"},{"module":"ci","state":"ad74c0bc486e5a4d708fbd185b23e6180c9596da786efb43d419781994b7cc63","target":"rust"},{"module":"commands","state":"ee605f482ab2cfb3dd603d06d53f27bdd06bfb98ea6c408500f60f83169388f2","target":"rust"},{"module":"digest","state":"6e0cd66ec3f5f3af0060f718cea71a8a71c9fb038b89fbb7a283ca386bf88888","target":"rust"},{"module":"doctor","state":"e017362108dc52660e8cb890f6420b797c62f93c4a48cdaceae18f732e4449ee","target":"rust"},{"module":"drift","state":"232966bf4a4f912f0f02ce9e962a3093e4d29850f9a7c6f62d1b5d357ba67036","target":"rust"},{"module":"hook","state":"40f5de5ffb7f20d070ca8bf207c6bad3c4554e92981d90a1968a25e31ca0d7f5","target":"rust"},{"module":"installers","state":"1e503b739b3fb828a80070fa2f41a88ba19b09413d4a3953f0c94684bb1016b6","target":"rust"},{"module":"interop","state":"adfc29315f50a8ace8af0a86e04871eb49d723401ed6d3372502ca8f7e9d6199","target":"rust"},{"module":"kinds","state":"adafc582bb1e4ed923e09db308bdad7a212bd0e237abed943c7720e75f83b678","target":"rust"},{"module":"mcp","state":"8cc00a88afd94a9d6452f7803385d988c65c58fd154977673b7827ba6c638ac7","target":"rust"},{"module":"merge","state":"0452a56748615d77755046d627bb8bb8ed18a327156bfdb5f6d8dfa7cdb197f0","target":"rust"},{"module":"migrate","state":"2c1abe3dcd52cd0b9164a172248f37ade57864437bb3e0b4795085672bf9e7ec","target":"rust"},{"module":"napl","state":"42aca63f16fc01722772d188e1062cdf54c2909e8e129444d5be4ad301739e79","target":"rust"},{"module":"napl_redact","state":"f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","target":"rust"},{"module":"napl_store","state":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","target":"rust"},{"module":"napl_sync","state":"1dce7a48c941aa6696813580103163887b93072099540b45e416282e6358a5fd","target":"rust"},{"module":"napl_sync_api","state":"68ebcdb0e37a535ef4c131639ab4a627cbdfff138021ad045d0843fed78e97aa","target":"rust"},{"module":"proposals","state":"08c42659aa8499194697d826dd0dcfda4ed2aa8dec871047030b45a04a58d6f4","target":"rust"},{"module":"query","state":"9f762468774aa5dbc9d8aa28e731b3fa663c9e65b767b1906d61a975f73b372b","target":"rust"},{"module":"reanchor","state":"9e82e9df877f963d8bfd64f77d62b64dab5e8573f443d46196504f43f0b7c0c9","target":"rust"},{"module":"reconcile","state":"110f98f70c150138790392df03b251b4c2170a19b8e03c918fe29c2e12b3b4b2","target":"rust"},{"module":"review","state":"520357820cfada0c27d64327f0acd3a460c6288a12f8822e46f4513764078353","target":"rust"},{"module":"scrub","state":"3d5ce73add36d6f5420a9f66da90bd82dcf22980c8db86c24ad73a9c31d565be","target":"rust"},{"module":"serve","state":"a529e3b7d55d6c5fc2a7522734f7d560306a69f91de761b9b35057af412aac8e","target":"rust"},{"module":"stats","state":"c45d923f91c84e595a2b90f70e618b788b42d9aa675f2e1853148fbaa88c7693","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"e776cd1cfe6019f791e1ed86c46d4e188eea2a2bcb59d7ce637ab7d6976fb71c","target":"rust"},{"module":"verdicts","state":"e1f51423f1daa47e7f5f123019f0a0c9a394889d15bd794083f9b6c757255e0b","target":"rust"}]}
+napl-store event v1 158
+{"content":"a0d3fe48f91399cc7565a9772fb81f4494f0488033ef74bcc9b76e1802590076","parents":["e66f20c8c3b037e07a67c45ee3a51a39359245afabc83284d1f3a2395dbeb060"]}
+napl-store blob v1 31206
+module: "napl"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 1
+      - 8
+    file: "crates/napl/src/cli.rs"
+    lines: whole
+    note: "the binary reads args runs one command and exits with the contract code"
+  - promptLines:
+      - 1
+      - 8
+    file: "crates/napl/src/commandset.rs"
+    lines: whole
+    note: "the command table the core toolchain contributes to the derived registry, remove among its entries"
+  - promptLines:
+      - 1
+      - 8
+    file: "crates/napl/src/main.rs"
+    lines: whole
+    note: "the binary entry point that spawns no process"
+  - promptLines:
+      - 9
+      - 173
+    file: "crates/napl/src/source.rs"
+    lines: whole
+    note: "the smallest prompt the reader accepts, stated once beside the reader that judges it so the two commands that teach with it cannot drift from the grammar discovery finds by the .napl extension"
+  - promptLines:
+      - 9
+      - 173
+    file: "crates/napl/src/transaction.rs"
+    lines: whole
+    note: "the crate lib.rs projection derived from the committed module file sets"
+  - promptLines:
+      - 9
+      - 173
+    file: "crates/napl/src/workspace.rs"
+    lines: whole
+    note: "layout and discovery walk up to the nearest napl directory"
+  - promptLines:
+      - 9
+      - 173
+    file: "crates/napl/src/paths.rs"
+    lines: whole
+    note: "the empty placement root contains every workspace-relative path and joins against it never fabricate a leading separator"
+  - promptLines:
+      - 9
+      - 173
+    file: "crates/napl/src/target.rs"
+    lines: whole
+    note: "a prompt at the workspace root places at the empty root and every join against it stays relative"
+  - promptLines:
+      - 9
+      - 173
+    file: "crates/napl/src/transaction.rs"
+    lines: whole
+    note: "candidate containment against the empty root admits every workspace-relative path instead of rejecting all of them"
+  - promptLines:
+      - 174
+      - 323
+    file: "crates/napl/src/cli.rs"
+    lines: whole
+    note: "the declared grammar of every command plus the dispatch loop that answers help ahead of it and refuses an undeclared flag before it runs, with clap's builder API constructed at dispatch from the registry as the parser behind the contract, every parse failure caught and served as the canonical JSON usage error, and the conventional spellings reduced to one normalized argument vector so --flag=value and --flag value cannot differ"
+  - promptLines:
+      - 174
+      - 323
+    file: "crates/napl/src/commandset.rs"
+    lines: whole
+    note: "each core command declares its summary exact usage line and closed flag table, diff's operand is a target name whose usage line spells it and whose refusal names the target names that exist, and store declares its one operation so an unknown one is a grammar failure like any other undeclared token"
+  - promptLines:
+      - 174
+      - 323
+    file: "crates/napl/src/error.rs"
+    lines: whole
+    note: "exit 2 is the pinned usage-error code for the whole binary"
+  - promptLines:
+      - 174
+      - 323
+    file: "crates/napl/src/target.rs"
+    lines: whole
+    note: "placement roots owned source globs and the user-owned manifest seam a candidate may never contain"
+  - promptLines:
+      - 330
+      - 357
+    file: "crates/napl/src/decision.rs"
+    lines: whole
+    note: "the conflict rule two operations conflict when semantic write sets overlap"
+  - promptLines:
+      - 330
+      - 357
+    file: "crates/napl/src/error.rs"
+    lines: whole
+    note: "the outcome vocabulary and its exit-code mapping"
+  - promptLines:
+      - 330
+      - 357
+    file: "crates/napl/src/objects.rs"
+    lines: whole
+    note: "P2 footprints read write and derived-projection sets over content identities"
+  - promptLines:
+      - 358
+      - 411
+    file: "crates/napl/src/slice.rs"
+    lines: whole
+    note: "identity vocabulary inputKey closure manifest baseStateKey and sliceHash"
+  - promptLines:
+      - 360
+      - 365
+    file: "crates/napl/src/version.rs"
+    lines: whole
+    note: "the identity contract version constant, bumped by each contract change and now five"
+  - promptLines:
+      - 412
+      - 472
+    file: "crates/napl/src/attribution.rs"
+    lines: whole
+    note: "names are serialized as quoted escaped scalars that reparse identically"
+  - promptLines:
+      - 412
+      - 472
+    file: "crates/napl/src/attribution.rs"
+    lines: whole
+    note: "the attribution record path keys on the encoded name never the raw one"
+  - promptLines:
+      - 412
+      - 472
+    file: "crates/napl/src/paths.rs"
+    lines: whole
+    note: "the injective reversible name encoding used wherever a name becomes a segment"
+  - promptLines:
+      - 412
+      - 472
+    file: "crates/napl/src/source.rs"
+    lines: whole
+    note: "the module-name rule any non-empty single-line scalar and nothing narrower"
+  - promptLines:
+      - 473
+      - 544
+    file: "crates/napl/src/compile.rs"
+    lines: whole
+    note: "the compile derivation a pure read that never persists an artifact, and the pending reason it derives from the closed vocabulary by comparing the current inputKey components against the identities the committed record holds, with the re-stamp promise an undrifted pending module carries"
+  - promptLines:
+      - 473
+      - 544
+    file: "crates/napl/src/graph.rs"
+    lines: whole
+    note: "the dependency graph and dependency-ordered wave planning"
+  - promptLines:
+      - 473
+      - 544
+    file: "crates/napl/src/paths.rs"
+    lines: whole
+    note: "the portable path grammar and its collision-detecting normalization"
+  - promptLines:
+      - 545
+      - 800
+    file: "crates/napl/src/directive.rs"
+    lines: whole
+    note: "the test body-directive value grammar diagnostics and deterministic extraction"
+  - promptLines:
+      - 605
+      - 798
+    file: "crates/napl/src/directive.rs"
+    lines: whole
+    note: "the docs fence family with its micromark name and attribute grammar, the fence stack where a closing line of N colons closes the innermost fence opened with at most N and where code blocks suspend the stack, the refusal that names the line of a directive fence opened inside another open directive fence because fences are ordered siblings rather than a tree, and the split that lifts every top-level docs fence out of the semantic body, plus the heading tolerance that reads a `# ` or `## ` line inside an open prose fence, docs note or warning, as the prose it is while the same line inside an open example or test fence still refuses on sight"
+  - promptLines:
+      - 605
+      - 798
+    file: "crates/napl/src/source.rs"
+    lines: whole
+    note: "the semantic body every identity derivation consumes is the normalized body with its docs fences removed, the module preamble is the first fence standing before the first heading, and an example fence is validated so a published example cannot rot"
+  - promptLines:
+      - 605
+      - 798
+    file: "crates/napl/src/cli.rs"
+    lines: whole
+    note: "a napl invocation written inside an example fence is judged against the live command grammar without running anything"
+  - promptLines:
+      - 801
+      - 854
+    file: "crates/napl/src/surface.rs"
+    lines: whole
+    note: "tree-sitter surface extraction sound by construction and loud on malformed input"
+  - promptLines:
+      - 855
+      - 1550
+    file: "crates/napl/src/attribution.rs"
+    lines: whole
+    note: "attribution rides the staged record validated before install"
+  - promptLines:
+      - 855
+      - 1550
+    file: "crates/napl/src/authoring.rs"
+    lines: whole
+    note: "the internal receipt derivation and the one guarded auto-fix"
+  - promptLines:
+      - 855
+      - 1550
+    file: "crates/napl/src/candidate.rs"
+    lines: whole
+    note: "candidate ingestion untrusted bytes become immutable content-addressed blobs"
+  - promptLines:
+      - 855
+      - 1550
+    file: "crates/napl/src/commit.rs"
+    lines: whole
+    note: "napl commit the one guarded transaction over what add staged, and bare commit re-derives a record against the head an earlier record in the same invocation moved and retries it once"
+  - promptLines:
+      - 855
+      - 1550
+    file: "crates/napl/src/disk.rs"
+    lines: whole
+    note: "the store shell publication head compare-and-set and module-keyed locks over the one tracked object layout, the door where a repository still carrying the retired store ref is refused before any verb has written a byte, the objects lock a repack holds which buys only that two repacks never rewrite the layout at once and whose abandoned copy is stolen by the one liveness question rather than left a wedge, the swept count read inside that lock so the number reported is the number removed, and a HEAD that is not a snapshot name refused as store integrity naming the merge that most likely wrote it"
+  - promptLines:
+      - 855
+      - 1550
+    file: "crates/napl/src/receipt.rs"
+    lines: whole
+    note: "the internal receipt everything the compiler recomputes and refuses to believe"
+  - promptLines:
+      - 855
+      - 1550
+    file: "crates/napl/src/staging.rs"
+    lines: whole
+    note: "napl add stages from a candidate directory, the working tree, an overlay of named paths or a never-recorded module through one pipeline, the dry run enumerates the validations it ran and names target-language validity as the one it did not judge, and a bad attribution map is answered with the whole map contract"
+  - promptLines:
+      - 855
+      - 1550
+    file: "crates/napl/src/store_view.rs"
+    lines: whole
+    note: "the read seam over content-addressed objects a pure function of the bytes"
+  - promptLines:
+      - 855
+      - 1550
+    file: "crates/napl/src/transport.rs"
+    lines: whole
+    note: "attribution transports through the byte diff on both ends independently, and a refusal reports each endpoint's verdict separately so the side that transported serves its transported range and only the side needing a human is asked for"
+  - promptLines:
+      - 855
+      - 1550
+    file: "crates/napl/src/trees.rs"
+    lines: whole
+    note: "building the candidate tree over the ingested manifest"
+  - promptLines:
+      - 855
+      - 1550
+    file: "crates/napl/src/lsp.rs"
+    lines: whole
+    note: "hover states the direction the recorded provenance that the reference is referentially valid and which endpoints read stale"
+  - promptLines:
+      - 1551
+      - 1749
+    file: "crates/napl/src/capture.rs"
+    lines: whole
+    note: "napl edit and napl write validate apply capture in that order, and a recorded call's payload carries the reference object verbatim with its transition hash and says the edited file remains working-tree drift until its module commits"
+  - promptLines:
+      - 1551
+      - 1749
+    file: "crates/napl/src/commit.rs"
+    lines: whole
+    note: "a pre-proven attribution installs fresh because the verb already proved the reference against the exact bytes it names and the guard runs unchanged"
+  - promptLines:
+      - 1551
+      - 1749
+    file: "crates/napl/src/cost.rs"
+    lines: whole
+    note: "a recorded session window is priced lazily at read time never aggregated at record time"
+  - promptLines:
+      - 1551
+      - 1749
+    file: "crates/napl/src/error.rs"
+    lines: whole
+    note: "the three refusals join the closed terminal-outcome table with pinned exit codes 27 28 and 29 and none reuses mapping-integrity"
+  - promptLines:
+      - 1551
+      - 1749
+    file: "crates/napl/src/staging.rs"
+    lines: whole
+    note: "the staged record carries its attribution mode so a reference-only record commits through the same door add and commit already use"
+  - promptLines:
+      - 1750
+      - 2481
+    file: "crates/napl/src/blame.rs"
+    lines: whole
+    note: "derived line ancestry where surviving lines trace through accepted patches, and a path no committed module owns answers tracked false naming the absent baseline rather than an empty ancestry that would read as success"
+  - promptLines:
+      - 1750
+      - 2481
+    file: "crates/napl/src/cost.rs"
+    lines: whole
+    note: "cost as a pure calculation over an explicit receipt set where verb-staged session windows resolve against the log at read time and unknown stays unknown"
+  - promptLines:
+      - 1750
+      - 2481
+    file: "crates/napl/src/evidence.rs"
+    lines: whole
+    note: "evidence validators keyed by media type including the usage-proxy jsonl log with compiled-in bounds"
+  - promptLines:
+      - 1750
+      - 2481
+    file: "crates/napl/src/git.rs"
+    lines: whole
+    note: "what the toolchain observes about the enclosing git repository by reading files and never by linking a git library, and which refusal the retired store ref earns: the whole road back when the objects are still on the branch, and deleting the ref alone when the store already holds them, each carrying the exact commands it names"
+  - promptLines:
+      - 1750
+      - 2481
+    file: "crates/napl/src/remove.rs"
+    lines: whole
+    note: "remove ends a module's tenancy through the same guarded door, publishing a snapshot without its state, deleting the files it owned that no other module holds, re-deriving the leaving crate's entry file and no other crate's from the states the critical section itself read so no module landing in that crate meanwhile is left unnamed, closing its attribution record only where one existed, and refusing an unknown module, drift, and dependents read off the committed prompts rather than the working tree, a prompt that will not parse counting as silence and never as a verdict, while leaving the prompt file, the manifest, and an emptied crate to the user"
+  - promptLines:
+      - 1750
+      - 2481
+    file: "crates/napl/src/lint.rs"
+    lines: whole
+    note: "unreachable modules under declared roots where absent roots refuse loudly with the exact declaration rather than an empty findings list, and unconsumed surface entries"
+  - promptLines:
+      - 1750
+      - 2481
+    file: "crates/napl/src/lsp.rs"
+    lines: whole
+    note: "the language server hover definition references code lens and the diagnostics it publishes from reference staleness over the mapping"
+  - promptLines:
+      - 1750
+      - 2481
+    file: "crates/napl/src/maintenance.rs"
+    lines: whole
+    note: "gc fsck and restore, where reachable means the transitive closure from every named head through every event and every hash edge any reachable object carries, so an edge gc does not understand is a reason to keep and a store healthy before a sweep is healthy after it"
+  - promptLines:
+      - 1750
+      - 2481
+    file: "crates/napl/src/mv.rs"
+    lines: whole
+    note: "relocation as a semantic operation re-rooting a module through the guarded path"
+  - promptLines:
+      - 1750
+      - 2481
+    file: "crates/napl/src/porcelain.rs"
+    lines: whole
+    note: "the observational porcelain status log show diff blame plus the maintenance verbs, where the plan labels every projection path tool-derived and names one concrete legal first output, show lists a transition's reference entries inline exactly as it lists notes, blame skips a transition that names no new state because a removal records an absence, and the automatic repack reports what it swept beside what it packed and, when another repack holds the objects lock, names the contention in the payload rather than leaving an operator to read silence"
+  - promptLines:
+      - 1750
+      - 2481
+    file: "crates/napl/src/textdiff.rs"
+    lines: whole
+    note: "diff renders drift as a canonical byte-stable patch"
+  - promptLines:
+      - 2482
+      - 2516
+    file: "crates/napl/src/canon.rs"
+    lines: whole
+    note: "the determinism contract canonical bytes and byte-pinned serialization"
+  - promptLines:
+      - 2196
+      - 2206
+    file: "crates/napl/src/lines.rs"
+    lines:
+      - 10
+      - 68
+    note: "every line the server speaks or reads is a file line, so semantic body lines map both ways"
+  - promptLines:
+      - 2208
+      - 2221
+    file: "crates/napl/src/editor.rs"
+    lines:
+      - 29
+      - 449
+    note: "what an editor shows about proposals and findings, and approval through the one editor decision surface"
+  - promptLines:
+      - 122
+      - 136
+    file: "crates/napl/src/transaction.rs"
+    lines:
+      - 731
+      - 787
+    note: "the entry file on disk is read and handed to the projection, which writes what napl derives into it, and a file that is not UTF-8 is refused rather than overwritten"
+  - promptLines:
+      - 122
+      - 136
+    file: "crates/napl/src/transaction.rs"
+    lines:
+      - 534
+      - 564
+    note: "commit writes the entry file through that one projection, naming what the candidate writes and what it retires"
+  - promptLines:
+      - 122
+      - 136
+    file: "crates/napl/src/remove.rs"
+    lines:
+      - 380
+      - 392
+    note: "remove writes the entry file through the same projection from the states that survive"
+  - promptLines:
+      - 122
+      - 136
+    file: "crates/napl/src/porcelain.rs"
+    lines:
+      - 1502
+      - 1512
+    note: "restore plans each crate entry file through the same projection"
+  - promptLines:
+      - 122
+      - 136
+    file: "crates/napl/src/porcelain.rs"
+    lines:
+      - 508
+      - 514
+    note: "the status plan shows the entry file the same projection gives"
+  - promptLines:
+      - 122
+      - 136
+    file: "crates/napl/src/target.rs"
+    lines:
+      - 211
+      - 233
+    note: "a crate with no entry file yet gets the derived text alone, naming only stems that have their source"
+  - promptLines:
+      - 122
+      - 136
+    file: "crates/napl/src/target.rs"
+    lines:
+      - 545
+      - 565
+    note: "the rewrite applies only its own edits to the bytes on disk, so every other line stays in order and an unchanged derived part leaves the bytes as they were"
+  - promptLines:
+      - 122
+      - 136
+    file: "crates/napl/src/target.rs"
+    lines:
+      - 490
+      - 512
+    note: "a stem the file already declares in any form, or by a line of a file that does not parse, gets no second line, and a new line is inserted without reordering the others"
+  - promptLines:
+      - 122
+      - 136
+    file: "crates/napl/src/target.rs"
+    lines:
+      - 615
+      - 629
+    note: "a new pub mod line goes after the last one that sorts before it, else before the first, else before the first item"
+  - promptLines:
+      - 138
+      - 144
+    file: "crates/napl/src/transaction.rs"
+    lines:
+      - 757
+      - 777
+    note: "a module has its source when src/<name>.rs or src/<name>/mod.rs is written by the change or is on disk and not retired"
+  - promptLines:
+      - 138
+      - 144
+    file: "crates/napl/src/target.rs"
+    lines:
+      - 472
+      - 482
+    note: "a bare pub mod line whose source file is gone leaves with its attributes and doc comments"
+  - promptLines:
+      - 138
+      - 144
+    file: "crates/napl/src/target.rs"
+    lines:
+      - 514
+      - 530
+    note: "registry() calls a recorded module only as its recorded surface says, and keeps the call of a module no committed state owns while its line stays"
+  - promptLines:
+      - 910
+      - 921
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 1126
+      - 1137
+    note: "a module never recorded also takes the unowned files of its crate named for it, src/<name>.rs and src/<name>/**"
+  - promptLines:
+      - 910
+      - 921
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 1061
+      - 1084
+    note: "where nothing is there to take the refusal names the unowned files of the crate and the add <path> --module form"
+  - promptLines:
+      - 931
+      - 937
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 1150
+      - 1193
+    note: "unowned files are those of crates holding recorded modules that no committed state, anchored cover or staged record holds"
+  - promptLines:
+      - 931
+      - 937
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 1256
+      - 1276
+    note: "the entry file, main.rs, manifests, hidden and ignored files and held paths are never listed, and the list is sorted"
+  - promptLines:
+      - 931
+      - 937
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 1280
+      - 1304
+    note: "a directory that cannot be read ends the walk with its error, while one that vanished counts as absent"
+  - promptLines:
+      - 931
+      - 937
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 806
+      - 826
+    note: "the answer of add lists only what every record of the invocation leaves unowned and omits the member when nothing is"
+  - promptLines:
+      - 931
+      - 937
+    file: "crates/napl/src/porcelain.rs"
+    lines:
+      - 148
+      - 153
+    note: "status says unownedFiles only when there are some"
+  - promptLines:
+      - 1138
+      - 1143
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 391
+      - 406
+    note: "add <path> --module for a module never recorded adds the named files to its new-module source and refuses one another module owns or an anchored module covers"
+  - promptLines:
+      - 1138
+      - 1143
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 986
+      - 994
+    note: "the new-module source is what add --module takes with the named files added"
+  - promptLines:
+      - 97
+      - 101
+    file: "crates/napl/src/transaction.rs"
+    lines:
+      - 166
+      - 198
+    note: "a candidate path another recorded module holds, under any target or spelling of case, is taken unless this module holds it already"
+  - promptLines:
+      - 97
+      - 98
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 118
+      - 124
+    note: "add refuses a candidate that would give a file a second owner"
+  - promptLines:
+      - 101
+      - 103
+    file: "crates/napl/src/commit.rs"
+    lines:
+      - 185
+      - 192
+    note: "commit judges one owner against the head before it publishes anything"
+  - promptLines:
+      - 101
+      - 103
+    file: "crates/napl/src/commit.rs"
+    lines:
+      - 330
+      - 336
+    note: "and judges it again inside the lock"
+  - promptLines:
+      - 103
+      - 108
+    file: "crates/napl/src/transaction.rs"
+    lines:
+      - 254
+      - 295
+    note: "the refusal lists each path with its owners and says how to hand a file over with its bytes kept"
+  - promptLines:
+      - 108
+      - 110
+    file: "crates/napl/src/mv.rs"
+    lines:
+      - 260
+      - 298
+    note: "mv refuses a held destination and asks for the other file to take a new name"
+  - promptLines:
+      - 112
+      - 115
+    file: "crates/napl/src/transaction.rs"
+    lines:
+      - 526
+      - 533
+    note: "a file another module holds is never retired by a commit"
+  - promptLines:
+      - 112
+      - 115
+    file: "crates/napl/src/remove.rs"
+    lines:
+      - 366
+      - 372
+    note: "remove drops the deletion of any file another module holds"
+  - promptLines:
+      - 116
+      - 116
+    file: "crates/napl/src/porcelain.rs"
+    lines:
+      - 1456
+      - 1466
+    note: "restore leaves a file while it holds what any of its holders recorded"
+  - promptLines:
+      - 117
+      - 120
+    file: "crates/napl/src/porcelain.rs"
+    lines:
+      - 120
+      - 123
+    note: "status lists heldTwice only when some path has two holders"
+  - promptLines:
+      - 129
+      - 132
+    file: "crates/napl/src/target.rs"
+    lines:
+      - 390
+      - 423
+    note: "the modules a macro call at the top level declares"
+  - promptLines:
+      - 129
+      - 132
+    file: "crates/napl/src/target.rs"
+    lines:
+      - 484
+      - 495
+    note: "a module declared inside a macro call gets no second line"
+  - promptLines:
+      - 134
+      - 136
+    file: "crates/napl/src/transaction.rs"
+    lines:
+      - 740
+      - 743
+    note: "a target without an entry file projects none"
+  - promptLines:
+      - 136
+      - 136
+    file: "crates/napl/src/porcelain.rs"
+    lines:
+      - 392
+      - 400
+    note: "the status plan names a projection only where there is one"
+  - promptLines:
+      - 869
+      - 873
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 2091
+      - 2137
+    note: "a retry re-derives only while the module's committed state is the one the staged receipt names, and otherwise keeps the staged record"
+  - promptLines:
+      - 916
+      - 920
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 1106
+      - 1124
+    note: "the working tree gives a module no held, covered, manifest, entry, hidden or ignored file"
+  - promptLines:
+      - 917
+      - 919
+    file: "crates/napl/src/target.rs"
+    lines:
+      - 127
+      - 135
+    note: "the entry file of every target is nobody's to take"
+  - promptLines:
+      - 920
+      - 921
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 1111
+      - 1113
+    note: "a source directory reached through a link is noted, so its files are taken and no ignore rule read"
+  - promptLines:
+      - 924
+      - 925
+    file: "crates/napl/src/paths.rs"
+    lines:
+      - 48
+      - 51
+    note: "a candidate path with a hidden segment is refused"
+  - promptLines:
+      - 924
+      - 925
+    file: "crates/napl/src/candidate.rs"
+    lines:
+      - 97
+      - 97
+    note: "every candidate entry is judged by the canonical path rule"
+  - promptLines:
+      - 1050
+      - 1052
+    file: "crates/napl/src/transport.rs"
+    lines:
+      - 210
+      - 263
+    note: "a range whose only added or removed lines are blank is carried from its first to its last surviving line"
+  - promptLines:
+      - 1069
+      - 1074
+    file: "crates/napl/src/commandset.rs"
+    lines:
+      - 29
+      - 32
+    note: "the --attribution flag says entries naming claim replace, drop or add claim by claim"
+  - promptLines:
+      - 1069
+      - 1076
+    file: "crates/napl/src/attribution.rs"
+    lines:
+      - 631
+      - 647
+    note: "a map in which any entry names a claim is read as edits of the record, every entry"
+  - promptLines:
+      - 1072
+      - 1074
+    file: "crates/napl/src/attribution.rs"
+    lines:
+      - 649
+      - 674
+    note: "claim replaces, claim with drop alone removes, and no claim adds"
+  - promptLines:
+      - 1074
+      - 1077
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 1594
+      - 1604
+    note: "claims nobody names are carried, replaced ones keep their place and added ones follow"
+  - promptLines:
+      - 1077
+      - 1079
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 1571
+      - 1593
+    note: "a name used twice or out of range or a listed claim left out is refused with the indexes"
+  - promptLines:
+      - 1079
+      - 1082
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 1533
+      - 1543
+    note: "each removed claim is answered as it was recorded"
+  - promptLines:
+      - 1079
+      - 1082
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 1396
+      - 1411
+    note: "droppedClaims is absent when nothing was dropped"
+  - promptLines:
+      - 1082
+      - 1084
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 1470
+      - 1483
+    note: "a file with no claim member is read as the listed claims or the complete map"
+  - promptLines:
+      - 1084
+      - 1086
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 1512
+      - 1521
+    note: "under --no-verify a claim map edits the record and nothing is validated"
+  - promptLines:
+      - 1086
+      - 1088
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 1476
+      - 1480
+    note: "a staged record's own map is taken as the whole map it is"
+  - promptLines:
+      - 1093
+      - 1093
+    file: "crates/napl/src/lines.rs"
+    lines:
+      - 37
+      - 44
+    note: "the file line of a semantic body line"
+  - promptLines:
+      - 1276
+      - 1277
+    file: "crates/napl/src/commit.rs"
+    lines:
+      - 185
+      - 192
+    note: "the pipeline refuses a path that would gain a second owner right after verifying the record"
+  - promptLines:
+      - 2127
+      - 2132
+    file: "crates/napl/src/transaction.rs"
+    lines:
+      - 565
+      - 583
+    note: "a commit or move that takes a module out of another crate derives that crate again and names it when left empty"
+  - promptLines:
+      - 2127
+      - 2131
+    file: "crates/napl/src/transaction.rs"
+    lines:
+      - 630
+      - 670
+    note: "a crate left keeps its other lines, and a blank entry file is removed"
+  - promptLines:
+      - 2130
+      - 2131
+    file: "crates/napl/src/transaction.rs"
+    lines:
+      - 807
+      - 813
+    note: "the answer names an emptied crate under readyToDelete"
+  - promptLines:
+      - 2132
+      - 2138
+    file: "crates/napl/src/mv.rs"
+    lines:
+      - 213
+      - 222
+    note: "an old file that differs or is missing is an edit, unless another module holds it or it was moved by hand"
+  - promptLines:
+      - 2132
+      - 2135
+    file: "crates/napl/src/mv.rs"
+    lines:
+      - 237
+      - 246
+    note: "mv refuses an edit with base-output-changed and says to record or restore first"
+  - promptLines:
+      - 2138
+      - 2141
+    file: "crates/napl/src/mv.rs"
+    lines:
+      - 247
+      - 256
+    note: "mv never writes over a file whose bytes are not the ones it writes"
+  - promptLines:
+      - 2142
+      - 2143
+    file: "crates/napl/src/mv.rs"
+    lines:
+      - 145
+      - 145
+    note: "the disk is judged before anything is staged"
+  - promptLines:
+      - 2142
+      - 2143
+    file: "crates/napl/src/commit.rs"
+    lines:
+      - 363
+      - 365
+    note: "and the caller's judgement runs again inside the lock before the head moves"
+  - promptLines:
+      - 2152
+      - 2153
+    file: "crates/napl/src/remove.rs"
+    lines:
+      - 95
+      - 99
+    note: "the files remove owns are those no other module holds"
+  - promptLines:
+      - 2156
+      - 2157
+    file: "crates/napl/src/transaction.rs"
+    lines:
+      - 640
+      - 649
+    note: "without an entry file a crate is emptied when no recorded module holds a file under its src"
+  - promptLines:
+      - 2198
+      - 2200
+    file: "crates/napl/src/editor.rs"
+    lines:
+      - 144
+      - 148
+    note: "the drift marks the server is given"
+  - promptLines:
+      - 2198
+      - 2200
+    file: "crates/napl/src/editor.rs"
+    lines:
+      - 105
+      - 139
+    note: "the verdict marks"
+  - promptLines:
+      - 2200
+      - 2200
+    file: "crates/napl/src/editor.rs"
+    lines:
+      - 183
+      - 201
+    note: "the claims behind a covered line"
+  - promptLines:
+      - 2200
+      - 2200
+    file: "crates/napl/src/editor.rs"
+    lines:
+      - 248
+      - 276
+    note: "the reasons behind a claim"
+  - promptLines:
+      - 2200
+      - 2200
+    file: "crates/napl/src/editor.rs"
+    lines:
+      - 364
+      - 400
+    note: "the proposal lenses"
+  - promptLines:
+      - 2201
+      - 2201
+    file: "crates/napl/src/editor.rs"
+    lines:
+      - 410
+      - 449
+    note: "an approval is passed to the decision surface"
+  - promptLines:
+      - 2201
+      - 2202
+    file: "crates/napl/src/lines.rs"
+    lines:
+      - 17
+      - 55
+    note: "a semantic body line maps to its file line and back"
+  - promptLines:
+      - 572
+      - 573
+    file: "crates/napl/src/directive.rs"
+    lines:
+      - 192
+      - 204
+    note: "a directive diagnostic over a split body names the physical body line"
+napl-store module-state v1 671
+{"attribution":{"promptHash":"76739865a5f567a87ee4e697148000ddf3d5769b3ba1857cc85ca2953b8cef2b","record":"2aa5f8e58b49b6dce3e248bd42cb45a75715afd8a62eef8e2bb366da60638aee","stale":false},"contractVersion":5,"inputKey":"755ca6d957ade2e67f5076c8b8a4d30d9aae9484c33ccc3f3ff5debe70b17836","module":"napl","outputTree":"c3dec08b7253b2f797b144e7fe1558cc6e2536d43e7f70fe1f34620f8deae546","prompt":"abf77bc263311b1dd579f9c3e48036a4b3bb25878c863f911c30fabe862f8fb7","promptPath":"crates/napl/napl.napl","sliceHash":"ec633ef94d00cdbb199fe34a5ada0974c432229582c985ca70a4c6c2feba401c","surfaceHash":"cf18712ab26d04dd52f26a4a15a54808ac217cabc9d2403a30f2f58d856d154f","target":"rust"}
+napl-store receipt v1 5408
+{"baseStateKey":"6e4f1f9c2f43dfcf114b8336d322ef8569c6eca1544efecc38a9face9775aa55","baseStoreSnapshot":"9d5713b60cf1b938dd7f0761ea5e4a33511e98bdc0b1b003233364602dac942e","baseWorkspaceHash":"d6f9253ff9d5522333d43806525c32acf540b285ed82986ab8bcaffcbe40cd85","candidateTreeHash":"c3dec08b7253b2f797b144e7fe1558cc6e2536d43e7f70fe1f34620f8deae546","contractVersion":5,"inputKey":"755ca6d957ade2e67f5076c8b8a4d30d9aae9484c33ccc3f3ff5debe70b17836","module":"napl","outputManifest":[{"hash":"8c8d385dca6b7749560b8744bda2654a58735d9772b15cd58c0d356f920d39a0","path":"crates/napl/src/attribution.rs"},{"hash":"c777943d5bb9e51d363d75a4b45ef5b79311f0ccc4c4de6b471d93664ac0540c","path":"crates/napl/src/authoring.rs"},{"hash":"d85a9ccb67ed12e4779d6af6b5ffc64272d704fa5d468c76f3aade1f3458b97a","path":"crates/napl/src/blame.rs"},{"hash":"02d2ea0745e17a3fdc17f2657ee532dfb748423bced9c1302e3178f45dfab10a","path":"crates/napl/src/candidate.rs"},{"hash":"3faa233db00d2363682b5851a366833aa8811cbaf84496e1cf2897ad8ecc70bb","path":"crates/napl/src/canon.rs"},{"hash":"d85bfa83452d95a4eeb9b36dce2774cf0d64189608cf962441406db9b7fe5a3b","path":"crates/napl/src/capture.rs"},{"hash":"cd4e8f95d2cef1ef7128702e18c3adadf7f0c22f2583dd8d1d5acce2d50ae2b2","path":"crates/napl/src/cli.rs"},{"hash":"338e93934f658a1df941c3c0aa0572816bf8dd83d7b39dcbab25f6339d60ff9b","path":"crates/napl/src/commandset.rs"},{"hash":"bcc315bd06f11a485de7e987a2b8c600ac79da1bc404ceea02e37ae8685bc7d1","path":"crates/napl/src/commit.rs"},{"hash":"9ce3de61b1681dc44d89665079f8c0e9fa7cc474327e42fffdc1fd6249738743","path":"crates/napl/src/compile.rs"},{"hash":"1e6ec031075491262bdc92ec1aff9d32f21bbb3d1321eb339c63659dcf893cc7","path":"crates/napl/src/cost.rs"},{"hash":"6ffd9d1640a50ad6fadba17d56062e4356b7ea92f8800bd4294489e8aed3b998","path":"crates/napl/src/decision.rs"},{"hash":"327d16d49ac85b559483b8e5a618967f18e1ab22aa60a4ebf4f9ffee8321a76d","path":"crates/napl/src/directive.rs"},{"hash":"6e5860ba578360d109b1fc23765a2f4425c44f1364e749c9bbbd119699561a11","path":"crates/napl/src/disk.rs"},{"hash":"ed0826585fcaf561f9cbbdf9e01d94e788b4e526f870f85de2d4a62a126549d1","path":"crates/napl/src/editor.rs"},{"hash":"bba24de15a64304a2c47ff84ea2d957dd65f77a450ab1f813ef2d51fb69e7cc0","path":"crates/napl/src/error.rs"},{"hash":"8521c5326dd63ea5dca430d61d928f820693639a3980a325fdc1be59ea6fe262","path":"crates/napl/src/evidence.rs"},{"hash":"1c988682bbb90ce51d5f79272dd74885be62140f0f3d2db30902d689ec0abfcc","path":"crates/napl/src/git.rs"},{"hash":"daac5ff64a2b1925731e94581c128e702c2c11785498737c394348ae612b1684","path":"crates/napl/src/graph.rs"},{"hash":"368269cddf0c0d4779c78ecd7a1474ac509119ed0a9f67756d47e8541ae41839","path":"crates/napl/src/lines.rs"},{"hash":"6537e0c17068ce23c5845adcd59f37b1cb9e6862af10a21db072daf31a1cfb08","path":"crates/napl/src/lint.rs"},{"hash":"1c87766aec39e920d3017acd5318dc7348d524ed0f6800dd218d927718838608","path":"crates/napl/src/lsp.rs"},{"hash":"80e0e839b24559e619de5666aace20ab7389de802ff768fbc9ce8c3150c60271","path":"crates/napl/src/main.rs"},{"hash":"ab0a104afc4afb476489e83993e03169d2470e6f39f90f5de45092c960e352c5","path":"crates/napl/src/maintenance.rs"},{"hash":"aa6c088acc66e512f5da90e66f9296f3be86740bcc7ebfd88d9f240af7e7630e","path":"crates/napl/src/mv.rs"},{"hash":"866ad9cad32f43bfc0d381736b72270d4b7231364fe50c5ed39ca546ab309f68","path":"crates/napl/src/objects.rs"},{"hash":"9e92ff5a3097c9df3b32152e737f32532deba0032d6de15038cecf672cb27168","path":"crates/napl/src/paths.rs"},{"hash":"ecf5762cb8fd4c45eb04859a597ce50ad1f1ba3231c29278344f223ed7e1afef","path":"crates/napl/src/porcelain.rs"},{"hash":"156ab704b4d1d385105fd45dfe9ffa5af5cdbf7344eac0c70c3c4d26b6583167","path":"crates/napl/src/receipt.rs"},{"hash":"118465a2ed1f50600c49169b95ea403a0f104edb7ca17f4a74559c655e6264cf","path":"crates/napl/src/remove.rs"},{"hash":"00c709d0cd65acd7f12edb7a546debc860ca5f8580af09eb6ff43775ffa0aeae","path":"crates/napl/src/slice.rs"},{"hash":"d9f360fdca195ce21695b55eaeebe479b3638d0c548e25ecbab924d87fde605b","path":"crates/napl/src/source.rs"},{"hash":"3c5c3d2efb234bfd323ab096e1f3d8dc62e81f934d58bc923b7ecd5f86608eb5","path":"crates/napl/src/staging.rs"},{"hash":"95ff61fa5f41fd4b7a8123da1d7e5760bd47ee1ce44649cdc96597c1a30d091c","path":"crates/napl/src/store_view.rs"},{"hash":"9f0ccc29279b2fc8ee8b95a1806de9de2d901c2c47fcd609fb50a8982f58dc76","path":"crates/napl/src/surface.rs"},{"hash":"7d324414acf9c58d0293944f428057fb33a93e6ac034e1e3089d89106efe9294","path":"crates/napl/src/target.rs"},{"hash":"d771457904f7ce715e4dbfbd2df8661fd038495e187b21825d77f8eea1629261","path":"crates/napl/src/textdiff.rs"},{"hash":"6b6b91b1eb54f2502e95431355e346485dd62dfeee88a1adea882fd1db7b9926","path":"crates/napl/src/transaction.rs"},{"hash":"6db4c3d405c6c5149b32690940d0d4178616cbce9cade9038a6b97c7e422b37d","path":"crates/napl/src/transport.rs"},{"hash":"060f85113b40c92ae17fd164b833840746c3801d3c5bc6e30284d503b80846a6","path":"crates/napl/src/trees.rs"},{"hash":"a8eb9c731a581bd840dd9a248c65beaa33279c4e78f65fb94309b4b3ce07d226","path":"crates/napl/src/version.rs"},{"hash":"8eb0da9e73bcf6824bd9b0863e964d8d45556681a691259f5a9a0e2449b11063","path":"crates/napl/src/workspace.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"ec633ef94d00cdbb199fe34a5ada0974c432229582c985ca70a4c6c2feba401c","target":"rust"}
+napl-store receipt v1 5279
+{"baseStateKey":"6e4f1f9c2f43dfcf114b8336d322ef8569c6eca1544efecc38a9face9775aa55","baseStoreSnapshot":"9d5713b60cf1b938dd7f0761ea5e4a33511e98bdc0b1b003233364602dac942e","baseWorkspaceHash":"d6f9253ff9d5522333d43806525c32acf540b285ed82986ab8bcaffcbe40cd85","candidateTreeHash":"c3dec08b7253b2f797b144e7fe1558cc6e2536d43e7f70fe1f34620f8deae546","contractVersion":5,"inputKey":"755ca6d957ade2e67f5076c8b8a4d30d9aae9484c33ccc3f3ff5debe70b17836","module":"napl","outputManifest":[{"hash":"8c8d385dca6b7749560b8744bda2654a58735d9772b15cd58c0d356f920d39a0","path":"crates/napl/src/attribution.rs"},{"hash":"c777943d5bb9e51d363d75a4b45ef5b79311f0ccc4c4de6b471d93664ac0540c","path":"crates/napl/src/authoring.rs"},{"hash":"d85a9ccb67ed12e4779d6af6b5ffc64272d704fa5d468c76f3aade1f3458b97a","path":"crates/napl/src/blame.rs"},{"hash":"02d2ea0745e17a3fdc17f2657ee532dfb748423bced9c1302e3178f45dfab10a","path":"crates/napl/src/candidate.rs"},{"hash":"3faa233db00d2363682b5851a366833aa8811cbaf84496e1cf2897ad8ecc70bb","path":"crates/napl/src/canon.rs"},{"hash":"d85bfa83452d95a4eeb9b36dce2774cf0d64189608cf962441406db9b7fe5a3b","path":"crates/napl/src/capture.rs"},{"hash":"cd4e8f95d2cef1ef7128702e18c3adadf7f0c22f2583dd8d1d5acce2d50ae2b2","path":"crates/napl/src/cli.rs"},{"hash":"338e93934f658a1df941c3c0aa0572816bf8dd83d7b39dcbab25f6339d60ff9b","path":"crates/napl/src/commandset.rs"},{"hash":"bcc315bd06f11a485de7e987a2b8c600ac79da1bc404ceea02e37ae8685bc7d1","path":"crates/napl/src/commit.rs"},{"hash":"9ce3de61b1681dc44d89665079f8c0e9fa7cc474327e42fffdc1fd6249738743","path":"crates/napl/src/compile.rs"},{"hash":"1e6ec031075491262bdc92ec1aff9d32f21bbb3d1321eb339c63659dcf893cc7","path":"crates/napl/src/cost.rs"},{"hash":"6ffd9d1640a50ad6fadba17d56062e4356b7ea92f8800bd4294489e8aed3b998","path":"crates/napl/src/decision.rs"},{"hash":"327d16d49ac85b559483b8e5a618967f18e1ab22aa60a4ebf4f9ffee8321a76d","path":"crates/napl/src/directive.rs"},{"hash":"6e5860ba578360d109b1fc23765a2f4425c44f1364e749c9bbbd119699561a11","path":"crates/napl/src/disk.rs"},{"hash":"ed0826585fcaf561f9cbbdf9e01d94e788b4e526f870f85de2d4a62a126549d1","path":"crates/napl/src/editor.rs"},{"hash":"bba24de15a64304a2c47ff84ea2d957dd65f77a450ab1f813ef2d51fb69e7cc0","path":"crates/napl/src/error.rs"},{"hash":"8521c5326dd63ea5dca430d61d928f820693639a3980a325fdc1be59ea6fe262","path":"crates/napl/src/evidence.rs"},{"hash":"1c988682bbb90ce51d5f79272dd74885be62140f0f3d2db30902d689ec0abfcc","path":"crates/napl/src/git.rs"},{"hash":"daac5ff64a2b1925731e94581c128e702c2c11785498737c394348ae612b1684","path":"crates/napl/src/graph.rs"},{"hash":"368269cddf0c0d4779c78ecd7a1474ac509119ed0a9f67756d47e8541ae41839","path":"crates/napl/src/lines.rs"},{"hash":"6537e0c17068ce23c5845adcd59f37b1cb9e6862af10a21db072daf31a1cfb08","path":"crates/napl/src/lint.rs"},{"hash":"1c87766aec39e920d3017acd5318dc7348d524ed0f6800dd218d927718838608","path":"crates/napl/src/lsp.rs"},{"hash":"80e0e839b24559e619de5666aace20ab7389de802ff768fbc9ce8c3150c60271","path":"crates/napl/src/main.rs"},{"hash":"ab0a104afc4afb476489e83993e03169d2470e6f39f90f5de45092c960e352c5","path":"crates/napl/src/maintenance.rs"},{"hash":"aa6c088acc66e512f5da90e66f9296f3be86740bcc7ebfd88d9f240af7e7630e","path":"crates/napl/src/mv.rs"},{"hash":"866ad9cad32f43bfc0d381736b72270d4b7231364fe50c5ed39ca546ab309f68","path":"crates/napl/src/objects.rs"},{"hash":"9e92ff5a3097c9df3b32152e737f32532deba0032d6de15038cecf672cb27168","path":"crates/napl/src/paths.rs"},{"hash":"ecf5762cb8fd4c45eb04859a597ce50ad1f1ba3231c29278344f223ed7e1afef","path":"crates/napl/src/porcelain.rs"},{"hash":"156ab704b4d1d385105fd45dfe9ffa5af5cdbf7344eac0c70c3c4d26b6583167","path":"crates/napl/src/receipt.rs"},{"hash":"118465a2ed1f50600c49169b95ea403a0f104edb7ca17f4a74559c655e6264cf","path":"crates/napl/src/remove.rs"},{"hash":"00c709d0cd65acd7f12edb7a546debc860ca5f8580af09eb6ff43775ffa0aeae","path":"crates/napl/src/slice.rs"},{"hash":"d9f360fdca195ce21695b55eaeebe479b3638d0c548e25ecbab924d87fde605b","path":"crates/napl/src/source.rs"},{"hash":"3c5c3d2efb234bfd323ab096e1f3d8dc62e81f934d58bc923b7ecd5f86608eb5","path":"crates/napl/src/staging.rs"},{"hash":"95ff61fa5f41fd4b7a8123da1d7e5760bd47ee1ce44649cdc96597c1a30d091c","path":"crates/napl/src/store_view.rs"},{"hash":"9f0ccc29279b2fc8ee8b95a1806de9de2d901c2c47fcd609fb50a8982f58dc76","path":"crates/napl/src/surface.rs"},{"hash":"7d324414acf9c58d0293944f428057fb33a93e6ac034e1e3089d89106efe9294","path":"crates/napl/src/target.rs"},{"hash":"d771457904f7ce715e4dbfbd2df8661fd038495e187b21825d77f8eea1629261","path":"crates/napl/src/textdiff.rs"},{"hash":"6b6b91b1eb54f2502e95431355e346485dd62dfeee88a1adea882fd1db7b9926","path":"crates/napl/src/transaction.rs"},{"hash":"6db4c3d405c6c5149b32690940d0d4178616cbce9cade9038a6b97c7e422b37d","path":"crates/napl/src/transport.rs"},{"hash":"060f85113b40c92ae17fd164b833840746c3801d3c5bc6e30284d503b80846a6","path":"crates/napl/src/trees.rs"},{"hash":"a8eb9c731a581bd840dd9a248c65beaa33279c4e78f65fb94309b4b3ce07d226","path":"crates/napl/src/version.rs"},{"hash":"8eb0da9e73bcf6824bd9b0863e964d8d45556681a691259f5a9a0e2449b11063","path":"crates/napl/src/workspace.rs"}],"receiptVersion":1,"sliceHash":"ec633ef94d00cdbb199fe34a5ada0974c432229582c985ca70a4c6c2feba401c","target":"rust"}
+napl-store transition v1 2015
+{"baseStateKey":"6e4f1f9c2f43dfcf114b8336d322ef8569c6eca1544efecc38a9face9775aa55","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"755ca6d957ade2e67f5076c8b8a4d30d9aae9484c33ccc3f3ff5debe70b17836","installPaths":["crates/napl/src/attribution.rs","crates/napl/src/authoring.rs","crates/napl/src/blame.rs","crates/napl/src/candidate.rs","crates/napl/src/canon.rs","crates/napl/src/capture.rs","crates/napl/src/cli.rs","crates/napl/src/commandset.rs","crates/napl/src/commit.rs","crates/napl/src/compile.rs","crates/napl/src/cost.rs","crates/napl/src/decision.rs","crates/napl/src/directive.rs","crates/napl/src/disk.rs","crates/napl/src/editor.rs","crates/napl/src/error.rs","crates/napl/src/evidence.rs","crates/napl/src/git.rs","crates/napl/src/graph.rs","crates/napl/src/lines.rs","crates/napl/src/lint.rs","crates/napl/src/lsp.rs","crates/napl/src/main.rs","crates/napl/src/maintenance.rs","crates/napl/src/mv.rs","crates/napl/src/objects.rs","crates/napl/src/paths.rs","crates/napl/src/porcelain.rs","crates/napl/src/receipt.rs","crates/napl/src/remove.rs","crates/napl/src/slice.rs","crates/napl/src/source.rs","crates/napl/src/staging.rs","crates/napl/src/store_view.rs","crates/napl/src/surface.rs","crates/napl/src/target.rs","crates/napl/src/textdiff.rs","crates/napl/src/transaction.rs","crates/napl/src/transport.rs","crates/napl/src/trees.rs","crates/napl/src/version.rs","crates/napl/src/workspace.rs"],"module":"napl","newState":"42aca63f16fc01722772d188e1062cdf54c2909e8e129444d5be4ad301739e79","readSet":["base-state:6e4f1f9c2f43dfcf114b8336d322ef8569c6eca1544efecc38a9face9775aa55","input-key:755ca6d957ade2e67f5076c8b8a4d30d9aae9484c33ccc3f3ff5debe70b17836","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"68c58c9afb30d10a5d509be1233406cb91adcf8823266daa203e471ca48aa376","surface":"cf18712ab26d04dd52f26a4a15a54808ac217cabc9d2403a30f2f58d856d154f","target":"rust","writeSet":["owned:crates/napl","module-state:rust/napl"]}

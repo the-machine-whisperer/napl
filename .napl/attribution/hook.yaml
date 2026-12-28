@@ -1666,3 +1666,51 @@ entries:
       - 16
       - 658
     note: "the one reader and writer of the links between prompts and proposals"
+  - promptLines:
+      - 214
+      - 216
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 19
+      - 48
+    note: "a new segment is followed by one fsync of the segments directory"
+  - promptLines:
+      - 455
+      - 456
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 64
+      - 68
+    note: "the gaps of one sweep go out in one write and one sync"
+  - promptLines:
+      - 446
+      - 449
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 105
+      - 114
+    note: "a segment expires when its writer is gone and every record is past the cutoff"
+  - promptLines:
+      - 446
+      - 449
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 148
+      - 170
+    note: "the sweep removes expired segments oldest first and at most 4,096 per call"
+  - promptLines:
+      - 452
+      - 456
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 116
+      - 146
+    note: "an undecided prompt leaves a prompt-expired gap before its segment is removed"
+  - promptLines:
+      - 379
+      - 392
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 172
+      - 268
+    note: "compaction merges old quiet segments into dated files, leaving gaps alone, and syncs before removing a source"

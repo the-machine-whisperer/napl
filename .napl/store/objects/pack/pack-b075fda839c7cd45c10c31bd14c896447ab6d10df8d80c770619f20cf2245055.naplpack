@@ -1,0 +1,2413 @@
+napl-store pack v1 16
+napl-store module-state v1 673
+{"attribution":{"promptHash":"5e0076ff4a534004c6ea5f15e444a50a24cc0f6f1fbc742efe970f00c56f0de2","record":"f78f4dd5d1b34570989a8fe2d567e2a8102fb97d1b4dbb64b3e2f1443fe28192","stale":false},"contractVersion":5,"inputKey":"f877af6c99f8c0df25fe670322776a64ba0bc6f0ed9b179e3359a3a2b775842b","module":"merge","outputTree":"a3230465f81533cadc0919403f540e92c3b96c4ba994227610ca590f34411c4a","prompt":"ab2490b950313f639408fe9e4dc4aa5581bb2480060e027d635028ac70fdec97","promptPath":"crates/napl/merge.napl","sliceHash":"cae2ff68f16d4d6c5dcee47dbde1be07a0be9b093d525df57210ce12d68d7631","surfaceHash":"02bd421568fa23d2f6d9835bed1f126d5a7dac6791f400d8a201af651af6f01b","target":"rust"}
+napl-store tree v1 129
+{"entries":[{"hash":"d5d416e182a8d5c9d3cb97ba2dba091ce2a69b3c1a80d69353a2062d13940408","kind":"dir","mode":16384,"name":"src"}]}
+napl-store receipt v1 703
+{"baseStateKey":"c700c94ae5c846cba8b4b45516e251b93ba9f490c8ba3f51c0e04f2d052f1b19","baseStoreSnapshot":"40427831786ccf58dfa1201675b453e25c1012719ad7eef0b2b4444dc6256a01","baseWorkspaceHash":"d6f9253ff9d5522333d43806525c32acf540b285ed82986ab8bcaffcbe40cd85","candidateTreeHash":"a3230465f81533cadc0919403f540e92c3b96c4ba994227610ca590f34411c4a","contractVersion":5,"inputKey":"f877af6c99f8c0df25fe670322776a64ba0bc6f0ed9b179e3359a3a2b775842b","module":"merge","outputManifest":[{"hash":"ffd96879372d2ac5a81797153ecc3af04e82c17c2088007c3b13d8adcfbceddc","path":"crates/napl/src/merge.rs"}],"receiptVersion":1,"sliceHash":"cae2ff68f16d4d6c5dcee47dbde1be07a0be9b093d525df57210ce12d68d7631","target":"rust"}
+napl-store blob v1 10369
+# merge: the `napl merge` command (I-12)
+
+This module owns `src/merge.rs`, the `napl merge` provider of the napl
+crate. It drives the store_merge engine over real snapshots and writes the
+merge snapshot after git stopped on `.napl/store/HEAD`. It runs no git
+process: theirs arrives as a flag, or is inferred from the store.
+
+## Registration
+
+The module exposes `pub fn commands()`, which returns the one `merge`
+command spec. `lib.rs` calls `commands()` from `registry()` like every
+provider.
+
+## Grammar
+
+The flags are `--repair-head` (switch), `--theirs <hash>`, `--dry-run`
+(switch), `--predict` (switch) and the global `--workspace`. The forms are
+`napl merge --repair-head [--theirs <hash>] [--dry-run]`, `napl merge <ours>
+<theirs>` and `napl merge --predict <ours> <theirs>`. A positional with
+`--repair-head`, `--predict` with `--repair-head`, `--theirs` or `--dry-run`
+without `--repair-head`, a preview without exactly two snapshots, an unknown
+flag, or a hash that is not 64 lowercase hex after trimming ASCII whitespace
+is a usage refusal (exit 2). Repair from git's stages is not offered:
+`--from-stages` is not declared, so it is an unknown flag and exit 34 is
+never produced.
+
+## Reading a snapshot as merge input
+
+A snapshot's history is its event's causal graph: snapshot A is an
+ancestor of B when A's event is an ancestor of B's. Each `(target,
+module)` state becomes one merge input keyed `target:module`: its source
+is the text of the state's `prompt` blob (empty when it has none), and its
+generated part is one entry `state` holding the canonical JSON of the
+module state with `prompt` and `contractVersion` removed, so any change
+other than the prompt counts as regenerated code and the contract a side
+wrote under counts as none. A state from before `promptPath` was recorded
+reads with the workspace's path for its module, so filling it in is no
+change either, and a base older than contract 5 is filled the same way.
+
+## The merge
+
+The two sides' events are related with `relate`. An event the walk needs
+that is absent, damaged, or without a list of parents is exit 25
+`store-integrity` naming it, so a truncated history is never read as a
+root. Theirs an ancestor of ours (or the same) is `up-to-date`; ours an
+ancestor of theirs is `fast-forward`. Diverged sides with more than one base are refused with
+exit 32 `criss-cross` listing `bases` (the snapshot recording each base
+event); with no base the base is empty; with one base its snapshot is the
+store's snapshot recording that event, and a base event no snapshot
+records is exit 25. A conflict is exit 30 `merge-conflict` listing
+`conflicts`, each the engine's entry with `module` and `target` split from
+the key, a `site` token and a `detail`; texts are omitted for `generated`
+and `module` conflicts. Otherwise every merged module reuses the state of
+whichever side (ours, theirs, base) has the same input, and a prose-merged
+module gets a new prompt blob and a new module state equal to the base
+state with `prompt` pointing at it. The merge records a transition object
+of kind `merge` (empty `installPaths` and `derivedProjections`, `readSet`
+the two sorted side hashes, `writeSet` the state write keys of modules
+whose merged state differs from either side), an event whose content is
+that transition and whose parents are the two side events, and a snapshot
+equal to the ordinary snapshot body plus `parents`, the two side snapshot
+hashes in ascending order (I-12 ruling M-1), so the merge hash does not
+depend on which side is ours. When both sides hold the same input under two
+states, the state whose name sorts first is kept, for the same reason.
+
+An anchored or spec module holds no generated code, so a `generated` conflict
+on one is joined by the kinds module once the prose of the two sides merged: a
+claim or a covered file one side changed is taken from that side, a claim a
+side removed stays removed, and a claim whose sentence did not survive the
+prose merge is dropped. The conflict stands, with the reason in `detail`, when
+both sides changed one covered file differently, when a surviving claim was
+made against another version of its file, or when both sides landed against a
+different version of one satisfied section. A `generated` module's conflict
+always stands.
+
+A diverged side still at contract 4 is converted first, by the migrate
+module's `convert`: the merge joins that side's migration snapshot, publishes
+its objects with its own and never moves HEAD to it alone. The base stays the
+snapshot the two sides share, whatever its contract. The merge snapshot is at
+contract 5 and its `migrations` is the union of the two sides'. A fast-forward
+and an up-to-date result convert nothing.
+
+## Theirs, and the refusals
+
+`--theirs` names theirs. Without it, theirs is inferred: the snapshots
+whose event is not an ancestor of ours' event, other than ours, are the
+candidates, and the candidates no other candidate descends from are the
+tips. When a git repository encloses the workspace and its index, read as a
+file, tracks store objects, a snapshot held loose that the index does not track
+is named by no ref and by no merged head: a commit that died left it, and it is
+no candidate (a split index is not read). Exactly one tip is theirs. No tip means every snapshot the store
+holds is already part of ours' history, so theirs is ours: the result is
+`up-to-date` with `theirsSource` `inferred`, and nothing is written. Two or
+more tips are exit 31 `theirs-ambiguous` with `candidates` (never empty)
+and a `hint` naming `git show MERGE_HEAD:.napl/store/HEAD`.
+Theirs absent from the store is exit 33 `theirs-absent` with `theirs`;
+ours absent, or HEAD naming nothing, is exit 25. Every refusal is the
+canonical object `v`, `contractVersion`, `outcome`, `detail`, `exitCode`
+and `written: false` plus its extra fields; a failure the compiler raises
+(a held lock is 13) keeps its own code in the same shape. Every refusal (13,
+25 and 30 to 33) leaves `.napl/` byte for byte as it was.
+
+## Writing and the result
+
+`--repair-head` reads ours from the working tree's `.napl/store/HEAD` and
+creates no store directory of its own. Unless `--dry-run`, it first rolls
+forward any commit marker a dead writer left. Unless `--dry-run`, once the merge
+has decided, it takes the pointer lock, checks that HEAD is still ours,
+publishes the merge snapshot's new objects loose, and moves HEAD from ours
+to the merge snapshot with the store's compare-and-set. No file under
+`.napl/` is written before that check: a HEAD that moved since the decision
+is exit 13 and a held pointer lock is exit 13. During the decision, an
+object the merge would publish that the store already holds, loose or
+packed, is verified to hash to its name: one that does not is exit 25
+`store-integrity` naming it, before any file changes, for a dry run as for a
+real run. A fast-forward moves HEAD to theirs; an up-to-date result moves
+nothing. `--dry-run` is the same decision with nothing applied, so it exits
+with the code the real run exits with and prints the same body but for
+`written`. The result is `MergeResult`: `v` 1, `outcome` `success`, `mode`
+(`repair-head` or `preview`), `ours`, `theirs`, `theirsSource` (`flag`,
+`inferred` or `argument`), `result`, `head`, `parents` (the sorted pair for
+`merged`, else empty), `stage` (HEAD and each object file the store did not
+hold, sorted), `remove` (always empty, since repair from git's stages is not
+offered) and `written`, which is false for
+`--dry-run` and for an up-to-date result. A writing repair also prints one
+line on stderr naming what to `git add`, and one that moved HEAD then refreshes
+an existing AGENTS.md state block; a refresh that fails leaves the repair
+standing and adds `agentsBlockRefused` to the result. The preview writes nothing and
+reports the merge snapshot's hash as `head`; `--predict` reports the
+predictor's sites as `conflicts` with `result` `merged` or `conflict`, and
+exits 0. A `generated` site on an anchored or spec module that the merge would
+join is left out, so the predictor and the merge agree.
+
+Two sides can each give one file to a module of their own, so a merge can
+record one path under two modules. The outcome and the exit code stand, and the
+result of a preview, of `--repair-head` with or without `--dry-run` and of a
+`--predict` whose `result` is `merged` lists each path that two modules of the
+merged snapshot hold and that neither side alone held twice, as
+`heldTwice: [{path, heldBy: [{module, target}]}]`, sorted, absent when empty.
+Two spellings that differ only in case are one path. A refusal, a predicted
+conflict, a fast-forward and an up-to-date result have no merged snapshot of
+their own and list none.
+
+## Tests
+
+`tests/merge_repair.rs` runs the 40 golden cases of `fixtures/merge`
+through the engine, one test each, plus their symmetry and idempotence;
+the repair on real stores built with `napl add` and `napl commit`
+(two-parent HEAD that fsck accepts and `napl show` reports, the preview
+hash equal in both side orders, fast-forward, up-to-date, inference, each
+refusal 30 to 33, the criss-cross); that each refusal (25, 30 to 33) leaves
+`.napl/` untouched, and a workspace without a store gets none; that a dry
+run, for merged and fast-forward repairs, writes nothing, moves nothing and
+reports what the real run does; that no tip to merge is `up-to-date`; that
+a missing or damaged ancestor event is exit 25; that a corrupt object under
+a name the merge would publish (the first and the last in name order) is
+exit 25 for a dry run and a real run with `.napl/` byte for byte as it was;
+that the apply phase writes nothing under `.napl/` when HEAD moved after the
+decision or the pointer lock is held (exit 13); that the flag for repair
+from git's stages is refused as unknown (exit 2) in every form and changes
+nothing under `.napl/`; the fsck HEAD rule; and the predictor against the
+merge preview on 100 divergent pairs cut from napl's own prompts, printing
+the agreement table. `tests/merge_join.rs` lands an anchored module on both
+sides and checks the join, its refusal for a file both changed, and that the
+preview is the same in either order and agrees with `--predict`.
+`tests/safe_moves.rs` merges two sides that each take one file and checks
+`heldTwice` in each form and in `status`, and its absence from a merge where
+one side held the path twice already.
+napl-store snapshot v1 3865
+{"contractVersion":5,"event":"e66f20c8c3b037e07a67c45ee3a51a39359245afabc83284d1f3a2395dbeb060","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["40427831786ccf58dfa1201675b453e25c1012719ad7eef0b2b4444dc6256a01"],"states":[{"module":"agent","state":"ad1ab8ca8c2a97a62c2cc5e9ddd04d043de015ba7b94d586a24ae3893f786f69","target":"rust"},{"module":"ci","state":"ad74c0bc486e5a4d708fbd185b23e6180c9596da786efb43d419781994b7cc63","target":"rust"},{"module":"commands","state":"ee605f482ab2cfb3dd603d06d53f27bdd06bfb98ea6c408500f60f83169388f2","target":"rust"},{"module":"digest","state":"6e0cd66ec3f5f3af0060f718cea71a8a71c9fb038b89fbb7a283ca386bf88888","target":"rust"},{"module":"doctor","state":"e017362108dc52660e8cb890f6420b797c62f93c4a48cdaceae18f732e4449ee","target":"rust"},{"module":"drift","state":"232966bf4a4f912f0f02ce9e962a3093e4d29850f9a7c6f62d1b5d357ba67036","target":"rust"},{"module":"hook","state":"40f5de5ffb7f20d070ca8bf207c6bad3c4554e92981d90a1968a25e31ca0d7f5","target":"rust"},{"module":"installers","state":"1e503b739b3fb828a80070fa2f41a88ba19b09413d4a3953f0c94684bb1016b6","target":"rust"},{"module":"interop","state":"adfc29315f50a8ace8af0a86e04871eb49d723401ed6d3372502ca8f7e9d6199","target":"rust"},{"module":"kinds","state":"adafc582bb1e4ed923e09db308bdad7a212bd0e237abed943c7720e75f83b678","target":"rust"},{"module":"mcp","state":"8cc00a88afd94a9d6452f7803385d988c65c58fd154977673b7827ba6c638ac7","target":"rust"},{"module":"merge","state":"0452a56748615d77755046d627bb8bb8ed18a327156bfdb5f6d8dfa7cdb197f0","target":"rust"},{"module":"migrate","state":"2c1abe3dcd52cd0b9164a172248f37ade57864437bb3e0b4795085672bf9e7ec","target":"rust"},{"module":"napl","state":"6e4f1f9c2f43dfcf114b8336d322ef8569c6eca1544efecc38a9face9775aa55","target":"rust"},{"module":"napl_redact","state":"f70e12ee6e864147bb52dab005f4e66d1fc675611a0c8783b2503effc14ce89d","target":"rust"},{"module":"napl_store","state":"9f9a69d85be2fb10d4df5501a0e6e9ec7ffd413fa23268ce9e3184b79b788717","target":"rust"},{"module":"napl_sync","state":"1dce7a48c941aa6696813580103163887b93072099540b45e416282e6358a5fd","target":"rust"},{"module":"napl_sync_api","state":"68ebcdb0e37a535ef4c131639ab4a627cbdfff138021ad045d0843fed78e97aa","target":"rust"},{"module":"proposals","state":"08c42659aa8499194697d826dd0dcfda4ed2aa8dec871047030b45a04a58d6f4","target":"rust"},{"module":"query","state":"9f762468774aa5dbc9d8aa28e731b3fa663c9e65b767b1906d61a975f73b372b","target":"rust"},{"module":"reanchor","state":"9e82e9df877f963d8bfd64f77d62b64dab5e8573f443d46196504f43f0b7c0c9","target":"rust"},{"module":"reconcile","state":"110f98f70c150138790392df03b251b4c2170a19b8e03c918fe29c2e12b3b4b2","target":"rust"},{"module":"review","state":"520357820cfada0c27d64327f0acd3a460c6288a12f8822e46f4513764078353","target":"rust"},{"module":"scrub","state":"3d5ce73add36d6f5420a9f66da90bd82dcf22980c8db86c24ad73a9c31d565be","target":"rust"},{"module":"serve","state":"a529e3b7d55d6c5fc2a7522734f7d560306a69f91de761b9b35057af412aac8e","target":"rust"},{"module":"stats","state":"c45d923f91c84e595a2b90f70e618b788b42d9aa675f2e1853148fbaa88c7693","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"e776cd1cfe6019f791e1ed86c46d4e188eea2a2bcb59d7ce637ab7d6976fb71c","target":"rust"},{"module":"verdicts","state":"e1f51423f1daa47e7f5f123019f0a0c9a394889d15bd794083f9b6c757255e0b","target":"rust"}]}
+napl-store tree v1 132
+{"entries":[{"hash":"df86ea7d953477fc2a5f3fac6ddb3705688cec07734c5f5aee9e1fc8e5baa8e0","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store blob v1 10865
+---
+module: merge
+deps: [napl, store_merge, migrate, kinds]
+targets: [rust]
+---
+:::docs
+# Repairing the spec head after a git merge
+
+`.napl/store/HEAD` is marked binary, so when two branches both changed the
+spec, `git merge`, `git rebase` and `git cherry-pick` stop on it. Run
+`napl merge --repair-head --theirs "$(git show MERGE_HEAD:.napl/store/HEAD)"`,
+stage what it prints with `git add .napl/store`, and continue.
+`napl merge <ours> <theirs>` previews a merge without writing anything.
+:::
+# merge: the `napl merge` command (I-12)
+
+This module owns `src/merge.rs`, the `napl merge` provider of the napl
+crate. It drives the store_merge engine over real snapshots and writes the
+merge snapshot after git stopped on `.napl/store/HEAD`. It runs no git
+process: theirs arrives as a flag, or is inferred from the store.
+
+## Registration
+
+The module exposes `pub fn commands()`, which returns the one `merge`
+command spec. `lib.rs` calls `commands()` from `registry()` like every
+provider.
+
+## Grammar
+
+The flags are `--repair-head` (switch), `--theirs <hash>`, `--dry-run`
+(switch), `--predict` (switch) and the global `--workspace`. The forms are
+`napl merge --repair-head [--theirs <hash>] [--dry-run]`, `napl merge <ours>
+<theirs>` and `napl merge --predict <ours> <theirs>`. A positional with
+`--repair-head`, `--predict` with `--repair-head`, `--theirs` or `--dry-run`
+without `--repair-head`, a preview without exactly two snapshots, an unknown
+flag, or a hash that is not 64 lowercase hex after trimming ASCII whitespace
+is a usage refusal (exit 2). Repair from git's stages is not offered:
+`--from-stages` is not declared, so it is an unknown flag and exit 34 is
+never produced.
+
+## Reading a snapshot as merge input
+
+A snapshot's history is its event's causal graph: snapshot A is an
+ancestor of B when A's event is an ancestor of B's. Each `(target,
+module)` state becomes one merge input keyed `target:module`: its source
+is the text of the state's `prompt` blob (empty when it has none), and its
+generated part is one entry `state` holding the canonical JSON of the
+module state with `prompt` and `contractVersion` removed, so any change
+other than the prompt counts as regenerated code and the contract a side
+wrote under counts as none. A state from before `promptPath` was recorded
+reads with the workspace's path for its module, so filling it in is no
+change either, and a base older than contract 5 is filled the same way.
+
+## The merge
+
+The two sides' events are related with `relate`. An event the walk needs
+that is absent, damaged, or without a list of parents is exit 25
+`store-integrity` naming it, so a truncated history is never read as a
+root. Theirs an ancestor of ours (or the same) is `up-to-date`; ours an
+ancestor of theirs is `fast-forward`. Diverged sides with more than one base are refused with
+exit 32 `criss-cross` listing `bases` (the snapshot recording each base
+event); with no base the base is empty; with one base its snapshot is the
+store's snapshot recording that event, and a base event no snapshot
+records is exit 25. A conflict is exit 30 `merge-conflict` listing
+`conflicts`, each the engine's entry with `module` and `target` split from
+the key, a `site` token and a `detail`; texts are omitted for `generated`
+and `module` conflicts. Otherwise every merged module reuses the state of
+whichever side (ours, theirs, base) has the same input, and a prose-merged
+module gets a new prompt blob and a new module state equal to the base
+state with `prompt` pointing at it. The merge records a transition object
+of kind `merge` (empty `installPaths` and `derivedProjections`, `readSet`
+the two sorted side hashes, `writeSet` the state write keys of modules
+whose merged state differs from either side), an event whose content is
+that transition and whose parents are the two side events, and a snapshot
+equal to the ordinary snapshot body plus `parents`, the two side snapshot
+hashes in ascending order (I-12 ruling M-1), so the merge hash does not
+depend on which side is ours. When both sides hold the same input under two
+states, the state whose name sorts first is kept, for the same reason.
+
+An anchored or spec module holds no generated code, so a `generated` conflict
+on one is joined by the kinds module once the prose of the two sides merged: a
+claim or a covered file one side changed is taken from that side, a claim a
+side removed stays removed, and a claim whose sentence did not survive the
+prose merge is dropped. The conflict stands, with the reason in `detail`, when
+both sides changed one covered file differently, when a surviving claim was
+made against another version of its file, or when both sides landed against a
+different version of one satisfied section. A `generated` module's conflict
+always stands.
+
+A diverged side still at contract 4 is converted first, by the migrate
+module's `convert`: the merge joins that side's migration snapshot, publishes
+its objects with its own and never moves HEAD to it alone. The base stays the
+snapshot the two sides share, whatever its contract. The merge snapshot is at
+contract 5 and its `migrations` is the union of the two sides'. A fast-forward
+and an up-to-date result convert nothing.
+
+## Theirs, and the refusals
+
+`--theirs` names theirs. Without it, theirs is inferred: the snapshots
+whose event is not an ancestor of ours' event, other than ours, are the
+candidates, and the candidates no other candidate descends from are the
+tips. When a git repository encloses the workspace and its index, read as a
+file, tracks store objects, a snapshot held loose that the index does not track
+is named by no ref and by no merged head: a commit that died left it, and it is
+no candidate (a split index is not read). Exactly one tip is theirs. No tip means every snapshot the store
+holds is already part of ours' history, so theirs is ours: the result is
+`up-to-date` with `theirsSource` `inferred`, and nothing is written. Two or
+more tips are exit 31 `theirs-ambiguous` with `candidates` (never empty)
+and a `hint` naming `git show MERGE_HEAD:.napl/store/HEAD`.
+Theirs absent from the store is exit 33 `theirs-absent` with `theirs`;
+ours absent, or HEAD naming nothing, is exit 25. Every refusal is the
+canonical object `v`, `contractVersion`, `outcome`, `detail`, `exitCode`
+and `written: false` plus its extra fields; a failure the compiler raises
+(a held lock is 13) keeps its own code in the same shape. Every refusal (13,
+25 and 30 to 33) leaves `.napl/` byte for byte as it was.
+
+## Writing and the result
+
+`--repair-head` reads ours from the working tree's `.napl/store/HEAD` and
+creates no store directory of its own. Unless `--dry-run`, it first rolls
+forward any commit marker a dead writer left. Unless `--dry-run`, once the merge
+has decided, it takes the pointer lock, checks that HEAD is still ours,
+publishes the merge snapshot's new objects loose, and moves HEAD from ours
+to the merge snapshot with the store's compare-and-set. No file under
+`.napl/` is written before that check: a HEAD that moved since the decision
+is exit 13 and a held pointer lock is exit 13. During the decision, an
+object the merge would publish that the store already holds, loose or
+packed, is verified to hash to its name: one that does not is exit 25
+`store-integrity` naming it, before any file changes, for a dry run as for a
+real run. A fast-forward moves HEAD to theirs; an up-to-date result moves
+nothing. `--dry-run` is the same decision with nothing applied, so it exits
+with the code the real run exits with and prints the same body but for
+`written`. The result is `MergeResult`: `v` 1, `outcome` `success`, `mode`
+(`repair-head` or `preview`), `ours`, `theirs`, `theirsSource` (`flag`,
+`inferred` or `argument`), `result`, `head`, `parents` (the sorted pair for
+`merged`, else empty), `stage` (HEAD and each object file the store did not
+hold, sorted), `remove` (always empty, since repair from git's stages is not
+offered) and `written`, which is false for
+`--dry-run` and for an up-to-date result. A writing repair also prints one
+line on stderr naming what to `git add`, and one that moved HEAD then refreshes
+an existing AGENTS.md state block; a refresh that fails leaves the repair
+standing and adds `agentsBlockRefused` to the result. The preview writes nothing and
+reports the merge snapshot's hash as `head`; `--predict` reports the
+predictor's sites as `conflicts` with `result` `merged` or `conflict`, and
+exits 0. A `generated` site on an anchored or spec module that the merge would
+join is left out, so the predictor and the merge agree.
+
+Two sides can each give one file to a module of their own, so a merge can
+record one path under two modules. The outcome and the exit code stand, and the
+result of a preview, of `--repair-head` with or without `--dry-run` and of a
+`--predict` whose `result` is `merged` lists each path that two modules of the
+merged snapshot hold and that neither side alone held twice, as
+`heldTwice: [{path, heldBy: [{module, target}]}]`, sorted, absent when empty.
+Two spellings that differ only in case are one path. A refusal, a predicted
+conflict, a fast-forward and an up-to-date result have no merged snapshot of
+their own and list none.
+
+## Tests
+
+`tests/merge_repair.rs` runs the 40 golden cases of `fixtures/merge`
+through the engine, one test each, plus their symmetry and idempotence;
+the repair on real stores built with `napl add` and `napl commit`
+(two-parent HEAD that fsck accepts and `napl show` reports, the preview
+hash equal in both side orders, fast-forward, up-to-date, inference, each
+refusal 30 to 33, the criss-cross); that each refusal (25, 30 to 33) leaves
+`.napl/` untouched, and a workspace without a store gets none; that a dry
+run, for merged and fast-forward repairs, writes nothing, moves nothing and
+reports what the real run does; that no tip to merge is `up-to-date`; that
+a missing or damaged ancestor event is exit 25; that a corrupt object under
+a name the merge would publish (the first and the last in name order) is
+exit 25 for a dry run and a real run with `.napl/` byte for byte as it was;
+that the apply phase writes nothing under `.napl/` when HEAD moved after the
+decision or the pointer lock is held (exit 13); that the flag for repair
+from git's stages is refused as unknown (exit 2) in every form and changes
+nothing under `.napl/`; the fsck HEAD rule; and the predictor against the
+merge preview on 100 divergent pairs cut from napl's own prompts, printing
+the agreement table. `tests/merge_join.rs` lands an anchored module on both
+sides and checks the join, its refusal for a file both changed, and that the
+preview is the same in either order and agrees with `--predict`.
+`tests/safe_moves.rs` merges two sides that each take one file and checks
+`heldTwice` in each form and in `status`, and its absence from a merge where
+one side held the path twice already.
+napl-store receipt v1 703
+{"baseStateKey":"c700c94ae5c846cba8b4b45516e251b93ba9f490c8ba3f51c0e04f2d052f1b19","baseStoreSnapshot":"b885a0ebe48890d568bde36461a170204df480a4196eed9098481a58c57e54fc","baseWorkspaceHash":"d6f9253ff9d5522333d43806525c32acf540b285ed82986ab8bcaffcbe40cd85","candidateTreeHash":"a3230465f81533cadc0919403f540e92c3b96c4ba994227610ca590f34411c4a","contractVersion":5,"inputKey":"ca64255ea45728043d886f57917c9662dda1bbaf7ef4312188607daf69d7a8af","module":"merge","outputManifest":[{"hash":"ffd96879372d2ac5a81797153ecc3af04e82c17c2088007c3b13d8adcfbceddc","path":"crates/napl/src/merge.rs"}],"receiptVersion":1,"sliceHash":"afca858968768540afb82813f1c9ad6dfc3caa49bbe967d10c807309bc3213b5","target":"rust"}
+napl-store receipt v1 832
+{"baseStateKey":"c700c94ae5c846cba8b4b45516e251b93ba9f490c8ba3f51c0e04f2d052f1b19","baseStoreSnapshot":"40427831786ccf58dfa1201675b453e25c1012719ad7eef0b2b4444dc6256a01","baseWorkspaceHash":"d6f9253ff9d5522333d43806525c32acf540b285ed82986ab8bcaffcbe40cd85","candidateTreeHash":"a3230465f81533cadc0919403f540e92c3b96c4ba994227610ca590f34411c4a","contractVersion":5,"inputKey":"f877af6c99f8c0df25fe670322776a64ba0bc6f0ed9b179e3359a3a2b775842b","module":"merge","outputManifest":[{"hash":"ffd96879372d2ac5a81797153ecc3af04e82c17c2088007c3b13d8adcfbceddc","path":"crates/napl/src/merge.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"cae2ff68f16d4d6c5dcee47dbde1be07a0be9b093d525df57210ce12d68d7631","target":"rust"}
+napl-store tree v1 135
+{"entries":[{"hash":"ffd96879372d2ac5a81797153ecc3af04e82c17c2088007c3b13d8adcfbceddc","kind":"file","mode":33188,"name":"merge.rs"}]}
+napl-store transition v1 843
+{"baseStateKey":"c700c94ae5c846cba8b4b45516e251b93ba9f490c8ba3f51c0e04f2d052f1b19","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"f877af6c99f8c0df25fe670322776a64ba0bc6f0ed9b179e3359a3a2b775842b","installPaths":["crates/napl/src/merge.rs"],"module":"merge","newState":"0452a56748615d77755046d627bb8bb8ed18a327156bfdb5f6d8dfa7cdb197f0","readSet":["base-state:c700c94ae5c846cba8b4b45516e251b93ba9f490c8ba3f51c0e04f2d052f1b19","input-key:f877af6c99f8c0df25fe670322776a64ba0bc6f0ed9b179e3359a3a2b775842b","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"2b277344209cd453c15007da2939ff65b3eb2bf1eea04e376bea9f14179c93e7","surface":"02bd421568fa23d2f6d9835bed1f126d5a7dac6791f400d8a201af651af6f01b","target":"rust","writeSet":["owned:crates/napl","module-state:rust/merge"]}
+napl-store tree v1 130
+{"entries":[{"hash":"0f00c734bf3de26fd52a3cd77f9e0bb3e2684ab05004c68f0d49ba10ea92ebaa","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store event v1 158
+{"content":"dd0c972deefec44567bae1c8661b0c8bcc90b937e9d0e025daf4a800c35f6732","parents":["613166afb3ef5d290682652a4c59c611550ad0a40d4eda3bb3c6c954ad68a70a"]}
+napl-store receipt v1 832
+{"baseStateKey":"c700c94ae5c846cba8b4b45516e251b93ba9f490c8ba3f51c0e04f2d052f1b19","baseStoreSnapshot":"b885a0ebe48890d568bde36461a170204df480a4196eed9098481a58c57e54fc","baseWorkspaceHash":"d6f9253ff9d5522333d43806525c32acf540b285ed82986ab8bcaffcbe40cd85","candidateTreeHash":"a3230465f81533cadc0919403f540e92c3b96c4ba994227610ca590f34411c4a","contractVersion":5,"inputKey":"ca64255ea45728043d886f57917c9662dda1bbaf7ef4312188607daf69d7a8af","module":"merge","outputManifest":[{"hash":"ffd96879372d2ac5a81797153ecc3af04e82c17c2088007c3b13d8adcfbceddc","path":"crates/napl/src/merge.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"afca858968768540afb82813f1c9ad6dfc3caa49bbe967d10c807309bc3213b5","target":"rust"}
+napl-store blob v1 19218
+module: "merge"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 1
+      - 7
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1
+      - 2
+    note: "the module drives the store_merge engine over real snapshots and writes the merge snapshot after git stops on HEAD"
+  - promptLines:
+      - 1
+      - 7
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 4
+      - 28
+    note: "the merge provider drives the store_merge engine over snapshots and runs no git process"
+  - promptLines:
+      - 16
+      - 17
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 30
+      - 39
+    note: "the flags are repair-head, theirs, dry-run, predict and the global workspace"
+  - promptLines:
+      - 8
+      - 13
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 41
+      - 51
+    note: "commands returns the one merge command spec that the registry takes"
+  - promptLines:
+      - 14
+      - 26
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 30
+      - 39
+    note: "the merge command flags: repair-head, theirs, dry-run and predict"
+  - promptLines:
+      - 119
+      - 119
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 53
+      - 53
+    note: "the result carries v 1"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 55
+      - 55
+    note: "repair-head reads ours from the working tree's .napl/store/HEAD"
+  - promptLines:
+      - 122
+      - 123
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 57
+      - 57
+    note: "stage lists each object file the store did not hold, named under the store's objects directory"
+  - promptLines:
+      - 18
+      - 19
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 59
+      - 72
+    note: "plumbing: the three forms of the command, repair-head, preview of two snapshots and predict, and the request they parse into"
+  - promptLines:
+      - 98
+      - 100
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 74
+      - 99
+    note: "every refusal is one object with its exit code and extra fields, and a compiler failure keeps its own code in the same shape"
+  - promptLines:
+      - 98
+      - 100
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 101
+      - 101
+    note: "plumbing: a decision step yields a value or a refusal"
+  - promptLines:
+      - 22
+      - 23
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 103
+      - 112
+    note: "a hash that is not 64 lowercase hex after trimming ASCII whitespace is a usage refusal"
+  - promptLines:
+      - 16
+      - 17
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 114
+      - 119
+    note: "the switches and the theirs value the grammar lists are read from the arguments"
+  - promptLines:
+      - 19
+      - 20
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 120
+      - 126
+    note: "a positional with repair-head, or predict with repair-head, is a usage refusal"
+  - promptLines:
+      - 22
+      - 23
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 127
+      - 136
+    note: "the theirs value of a repair is validated as a snapshot hash"
+  - promptLines:
+      - 20
+      - 21
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 137
+      - 139
+    note: "theirs or dry-run without repair-head is a usage refusal"
+  - promptLines:
+      - 21
+      - 21
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 140
+      - 144
+    note: "a preview without exactly two snapshots is a usage refusal"
+  - promptLines:
+      - 18
+      - 19
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 145
+      - 155
+    note: "the two-snapshot forms are the preview and the predict"
+  - promptLines:
+      - 18
+      - 19
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 157
+      - 163
+    note: "the command runs the repair form or the two-snapshot forms against the resolved workspace"
+  - promptLines:
+      - 119
+      - 119
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 164
+      - 168
+    note: "a successful result is printed as the canonical result and exits 0"
+  - promptLines:
+      - 98
+      - 100
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 169
+      - 186
+    note: "a refusal prints v, contractVersion, outcome, detail, exitCode and written false plus its extra fields, with its own exit code"
+  - promptLines:
+      - 29
+      - 31
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 188
+      - 195
+    note: "a snapshot is read as its event and its module states"
+  - promptLines:
+      - 29
+      - 31
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 197
+      - 204
+    note: "a snapshot's history is its event's causal graph, and its states are the merge input"
+  - promptLines:
+      - 96
+      - 97
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 206
+      - 211
+    note: "a theirs or ours that the store does not hold is the absent refusal the caller names"
+  - promptLines:
+      - 43
+      - 44
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 213
+      - 215
+    note: "an event the walk needs that is absent or damaged is exit 25 store-integrity"
+  - promptLines:
+      - 42
+      - 44
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 217
+      - 230
+    note: "an event without a list of parents is exit 25 store-integrity naming it"
+  - promptLines:
+      - 44
+      - 45
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 232
+      - 271
+    note: "the first unreadable event is kept so a truncated history is never read as a root"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 273
+      - 277
+    note: "the two sides' events are related with relate"
+  - promptLines:
+      - 85
+      - 86
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 279
+      - 297
+    note: "every snapshot the store holds paired with its event, from which the snapshots whose event is not an ancestor of ours are chosen"
+  - promptLines:
+      - 48
+      - 49
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 299
+      - 304
+    note: "with one base its snapshot is the store's snapshot recording that event"
+  - promptLines:
+      - 85
+      - 91
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 378
+      - 423
+    note: "theirs is inferred: the snapshots whose event is not an ancestor of ours' event, other than ours, are the candidates and the ones no other candidate descends from are the tips"
+  - promptLines:
+      - 88
+      - 93
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 424
+      - 426
+    note: "exactly one tip is theirs, and no tip means theirs is ours"
+  - promptLines:
+      - 93
+      - 95
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 427
+      - 437
+    note: "two or more tips are exit 31 theirs-ambiguous with candidates and a hint naming git show MERGE_HEAD:.napl/store/HEAD"
+  - promptLines:
+      - 31
+      - 31
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 439
+      - 441
+    note: "each state becomes one merge input keyed target:module"
+  - promptLines:
+      - 51
+      - 52
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 443
+      - 448
+    note: "module and target are split from the key"
+  - promptLines:
+      - 31
+      - 38
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 450
+      - 493
+    note: "a state's source is the text of its prompt blob, and its generated part is one entry state holding the module state without prompt"
+  - promptLines:
+      - 109
+      - 109
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 495
+      - 502
+    note: "plumbing: the objects a merge publishes, by name with kind and payload"
+  - promptLines:
+      - 53
+      - 56
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 504
+      - 504
+    note: "plumbing: the table of merged module states"
+  - promptLines:
+      - 53
+      - 54
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 506
+      - 519
+    note: "every merged module reuses the state of whichever side has the same input"
+  - promptLines:
+      - 54
+      - 56
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 520
+      - 545
+    note: "a prose-merged module gets a new prompt blob and a new module state equal to the base state with prompt pointing at it"
+  - promptLines:
+      - 60
+      - 62
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 627
+      - 634
+    note: "the merged snapshot's hash, its sorted parents and the objects that make it up"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 636
+      - 641
+    note: "plumbing: the two sides, each with its snapshot hash and its view"
+  - promptLines:
+      - 47
+      - 48
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 643
+      - 649
+    note: "the bases are named by the snapshot recording each base event"
+  - promptLines:
+      - 48
+      - 48
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 650
+      - 656
+    note: "with no base the base is empty"
+  - promptLines:
+      - 48
+      - 50
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 657
+      - 665
+    note: "with one base its snapshot is the store's snapshot recording that event, and a base event no snapshot records is exit 25"
+  - promptLines:
+      - 46
+      - 48
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 666
+      - 676
+    note: "more than one base is refused with exit 32 criss-cross listing bases"
+  - promptLines:
+      - 51
+      - 52
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 746
+      - 751
+    note: "a conflict entry is the engine's entry with module and target split from the key and a site token"
+  - promptLines:
+      - 52
+      - 52
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 752
+      - 758
+    note: "each conflict carries a detail"
+  - promptLines:
+      - 52
+      - 53
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 759
+      - 771
+    note: "texts are omitted for generated and module conflicts"
+  - promptLines:
+      - 31
+      - 38
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 804
+      - 809
+    note: "the three sides' module states are read as merge inputs"
+  - promptLines:
+      - 50
+      - 51
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 847
+      - 854
+    note: "a conflict is exit 30 merge-conflict listing conflicts"
+  - promptLines:
+      - 53
+      - 56
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 879
+      - 882
+    note: "every merged module reuses a side's state or gets a new prompt blob and module state"
+  - promptLines:
+      - 60
+      - 63
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 883
+      - 884
+    note: "the two side snapshot hashes in ascending order, so the merge hash does not depend on which side is ours"
+  - promptLines:
+      - 58
+      - 59
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 885
+      - 892
+    note: "the write set is the state write keys of modules whose merged state differs from either side"
+  - promptLines:
+      - 56
+      - 58
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 893
+      - 900
+    note: "the merge records a transition of kind merge with empty install paths and derived projections and the two sorted side hashes as read set"
+  - promptLines:
+      - 59
+      - 60
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 902
+      - 907
+    note: "an event whose content is that transition and whose parents are the two side events"
+  - promptLines:
+      - 60
+      - 62
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 908
+      - 918
+    note: "a snapshot equal to the ordinary snapshot body plus parents"
+  - promptLines:
+      - 45
+      - 46
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 928
+      - 934
+    note: "plumbing: the result of merging is up-to-date, fast-forward or a merged snapshot"
+  - promptLines:
+      - 45
+      - 46
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 936
+      - 946
+    note: "theirs an ancestor of ours or the same is up-to-date, and ours an ancestor of theirs is fast-forward"
+  - promptLines:
+      - 96
+      - 96
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 948
+      - 955
+    note: "theirs absent from the store is exit 33 theirs-absent with theirs"
+  - promptLines:
+      - 96
+      - 97
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 957
+      - 972
+    note: "theirs absent is exit 33 and ours absent is exit 25"
+  - promptLines:
+      - 126
+      - 129
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 974
+      - 978
+    note: "the preview reads both snapshots from the store and writes nothing"
+  - promptLines:
+      - 129
+      - 132
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 979
+      - 982
+    note: "predict reports the predictor's sites without merging"
+  - promptLines:
+      - 126
+      - 129
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 983
+      - 998
+    note: "the preview reports the merge snapshot's hash as head and writes nothing"
+  - promptLines:
+      - 129
+      - 132
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1001
+      - 1058
+    note: "predict reports the predictor's sites as conflicts with result merged or conflict"
+  - promptLines:
+      - 119
+      - 122
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1068
+      - 1085
+    note: "the result is MergeResult with v, outcome, mode, ours, theirs, theirsSource, result, head, parents and stage"
+  - promptLines:
+      - 123
+      - 124
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1086
+      - 1086
+    note: "remove is always empty"
+  - promptLines:
+      - 121
+      - 125
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1087
+      - 1092
+    note: "result, stage, theirsSource and written complete the result"
+  - promptLines:
+      - 122
+      - 123
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1097
+      - 1099
+    note: "each object file the store did not hold is named by its loose path"
+  - promptLines:
+      - 116
+      - 117
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1101
+      - 1106
+    note: "plumbing: what a decided repair does, keep HEAD, fast-forward it or move it to the merge snapshot"
+  - promptLines:
+      - 113
+      - 114
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1108
+      - 1115
+    note: "an object the merge would publish that the store already holds, loose or packed, is found by reading its loose file"
+  - promptLines:
+      - 113
+      - 115
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1117
+      - 1130
+    note: "a held object is verified to hash to its name, and one that does not is exit 25 store-integrity naming it"
+  - promptLines:
+      - 122
+      - 123
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1132
+      - 1144
+    note: "stage lists the object files the store did not hold"
+  - promptLines:
+      - 109
+      - 110
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1146
+      - 1151
+    note: "publishes the merge snapshot's new objects loose and moves HEAD from ours to the merge snapshot with compare-and-set"
+  - promptLines:
+      - 111
+      - 112
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1153
+      - 1163
+    note: "a HEAD that moved since the decision is exit 13"
+  - promptLines:
+      - 116
+      - 117
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1164
+      - 1168
+    note: "an up-to-date result moves nothing and a fast-forward moves HEAD to theirs"
+  - promptLines:
+      - 109
+      - 110
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1169
+      - 1171
+    note: "a merge publishes its objects and moves HEAD with compare-and-set"
+  - promptLines:
+      - 106
+      - 112
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1173
+      - 1183
+    note: "once the merge has decided it takes the pointer lock and checks that HEAD is still ours, and a held pointer lock is exit 13"
+  - promptLines:
+      - 106
+      - 107
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1185
+      - 1186
+    note: "unless dry-run the repair is applied"
+  - promptLines:
+      - 105
+      - 107
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1188
+      - 1188
+    note: "repair-head reads ours from the working tree's store HEAD and creates no store directory of its own"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1192
+      - 1210
+    note: "HEAD naming nothing, or a snapshot the store does not hold, is exit 25"
+  - promptLines:
+      - 85
+      - 85
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1211
+      - 1217
+    note: "theirs is the flag, or inferred when the flag is absent"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1218
+      - 1219
+    note: "the two sides are loaded and merged"
+  - promptLines:
+      - 122
+      - 123
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1220
+      - 1220
+    note: "stage lists HEAD and each object file the store did not hold, sorted"
+  - promptLines:
+      - 116
+      - 117
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1221
+      - 1228
+    note: "an up-to-date result keeps HEAD and a fast-forward moves HEAD to theirs"
+  - promptLines:
+      - 122
+      - 123
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1229
+      - 1241
+    note: "a merged repair stages its new object files and HEAD, sorted"
+  - promptLines:
+      - 116
+      - 118
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1242
+      - 1245
+    note: "the repair is applied only when not a dry run and the result moves the store"
+  - promptLines:
+      - 125
+      - 128
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1246
+      - 1251
+    note: "a writing repair prints one line on stderr naming what to git add"
+  - promptLines:
+      - 119
+      - 125
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1252
+      - 1270
+    note: "the result reports written only for a writing repair that moved the store"
+  - promptLines:
+      - 134
+      - 139
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 607
+      - 625
+    note: "the paths the merged snapshot holds twice that neither side alone held twice"
+  - promptLines:
+      - 139
+      - 140
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 547
+      - 569
+    note: "spellings that differ only in case are one path, and the paths and their holders are sorted"
+  - promptLines:
+      - 139
+      - 139
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1060
+      - 1066
+    note: "heldTwice is said only when there is something to say"
+  - promptLines:
+      - 135
+      - 137
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 983
+      - 998
+    note: "the preview carries the merged snapshot's held-twice paths, and an up-to-date or fast-forward one none"
+  - promptLines:
+      - 136
+      - 137
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1030
+      - 1034
+    note: "predict lists them when no conflict is predicted and the merge can be computed"
+  - promptLines:
+      - 136
+      - 137
+    file: "crates/napl/src/merge.rs"
+    lines:
+      - 1252
+      - 1265
+    note: "repair-head carries them with or without --dry-run, from a merged snapshot only"
+napl-store blob v1 43332
+//! `napl merge`: the C-10 three-way merge over snapshots, the post-git
+//! `--repair-head` flow and the conflict predictor (I-12).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use napl_store::store_hash::{envelope_bytes, object_name, verify_object, ObjectKind};
+use napl_store::store_merge::{
+    ancestors, merge_modules, predict, relate, site_of, site_token, Conflict, ConflictSite,
+    ModuleInput, Modules, Outcome, Relation,
+};
+use serde_json::{json, Map, Value};
+
+use crate::canon::{canonical_bytes, hash_json, is_object_name};
+use crate::cli::CommandSpec;
+use crate::cli::{
+    flag, has_switch, positionals_from, resolve_workspace, switch, usage, value, CliResult,
+    FlagSpec, WORKSPACE_FLAG,
+};
+use crate::disk::{self, Store, POINTER_LOCK, STORE_DIR};
+use crate::error::{outcome_exit_code, outcome_slug, CompilerError, OutcomeCode, Result};
+use crate::kinds::{rejoin, ModuleKind};
+use crate::objects::Lineage;
+use crate::paths::normalize_path_key;
+use crate::source::SourceModule;
+use crate::store_view::{get_blob, get_json, get_object, ObjectSource};
+use crate::transaction::held_by_others;
+use crate::workspace::discover_sources;
+
+const MERGE_FLAGS: &[FlagSpec] = &[
+    switch(
+        "--repair-head",
+        "write the merge snapshot after git stopped on .napl/store/HEAD in a merge, rebase or cherry-pick",
+    ),
+    value("--theirs", "the other side's snapshot hash, as git show MERGE_HEAD:.napl/store/HEAD prints it"),
+    switch("--dry-run", "with --repair-head, compute and report without writing"),
+    switch("--predict", "with two snapshots, predict the conflict sites without merging"),
+    WORKSPACE_FLAG,
+];
+
+pub fn commands() -> &'static [CommandSpec] {
+    &[CommandSpec {
+        name: "merge",
+        example: "napl merge --repair-head --theirs \"$(git show MERGE_HEAD:.napl/store/HEAD)\"",
+        summary: "three-way merge two snapshots, or repair .napl/store/HEAD after git stops on it",
+        usage: "napl merge --repair-head [--theirs <hash>] [--dry-run] | napl merge [--predict] <ours> <theirs>",
+        flags: MERGE_FLAGS,
+        passthrough: false,
+        run: run_merge,
+    }]
+}
+
+const RESULT_VERSION: u64 = 1;
+
+const HEAD_PATH: &str = ".napl/store/HEAD";
+
+const OBJECTS_PREFIX: &str = ".napl/store/objects/";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Repair,
+    Preview,
+    Predict,
+}
+
+#[derive(Debug, Clone)]
+struct Request {
+    mode: Mode,
+    ours: Option<String>,
+    theirs: Option<String>,
+    dry_run: bool,
+}
+
+/// A refusal with its pinned exit code and the extra fields I-12 names.
+#[derive(Debug, Clone)]
+struct Refusal {
+    exit: i32,
+    outcome: &'static str,
+    detail: String,
+    extra: Map<String, Value>,
+}
+
+fn refusal(exit: i32, outcome: &'static str, detail: String, extra: Value) -> Refusal {
+    Refusal {
+        exit,
+        outcome,
+        detail,
+        extra: extra.as_object().cloned().unwrap_or_default(),
+    }
+}
+
+fn from_error(err: CompilerError) -> Refusal {
+    refusal(
+        outcome_exit_code(err.code),
+        outcome_slug(err.code),
+        err.detail,
+        json!({}),
+    )
+}
+
+type Step<T> = std::result::Result<T, Refusal>;
+
+fn snapshot_hash_arg(raw: &str, label: &str) -> Result<String> {
+    let trimmed = raw.trim_matches(|c: char| c.is_ascii_whitespace());
+    if is_object_name(trimmed) {
+        Ok(trimmed.to_string())
+    } else {
+        Err(usage(&format!(
+            "{label} must be a snapshot hash of 64 lowercase hex characters"
+        )))
+    }
+}
+
+fn parse_request(args: &[String]) -> Result<Request> {
+    let positionals = positionals_from(args, 1);
+    let repair = has_switch(args, "--repair-head");
+    let predict = has_switch(args, "--predict");
+    let dry_run = has_switch(args, "--dry-run");
+    let theirs = flag(args, "--theirs")?;
+    if repair {
+        if !positionals.is_empty() {
+            return Err(usage("--repair-head takes no positional snapshots"));
+        }
+        if predict {
+            return Err(usage("--predict cannot be combined with --repair-head"));
+        }
+        let theirs = theirs
+            .map(|raw| snapshot_hash_arg(&raw, "--theirs"))
+            .transpose()?;
+        return Ok(Request {
+            mode: Mode::Repair,
+            ours: None,
+            theirs,
+            dry_run,
+        });
+    }
+    if theirs.is_some() || dry_run {
+        return Err(usage("--theirs and --dry-run need --repair-head"));
+    }
+    let [ours, theirs] = positionals.as_slice() else {
+        return Err(usage(
+            "napl merge needs --repair-head or exactly two snapshot hashes",
+        ));
+    };
+    Ok(Request {
+        mode: if predict {
+            Mode::Predict
+        } else {
+            Mode::Preview
+        },
+        ours: Some(snapshot_hash_arg(ours, "<ours>")?),
+        theirs: Some(snapshot_hash_arg(theirs, "<theirs>")?),
+        dry_run: false,
+    })
+}
+
+fn run_merge(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let request = parse_request(args)?;
+    let workspace = resolve_workspace(cwd, args)?;
+    let outcome = match request.mode {
+        Mode::Repair => repair_head(&workspace, &request),
+        Mode::Preview | Mode::Predict => compare(&workspace, &request),
+    };
+    Ok(match outcome {
+        Ok(value) => CliResult {
+            stdout: canonical_bytes(&value),
+            exit_code: 0,
+        },
+        Err(refused) => {
+            let mut body = refused.extra;
+            body.insert("v".into(), json!(RESULT_VERSION));
+            body.insert(
+                "contractVersion".into(),
+                json!(crate::version::CONTRACT_VERSION),
+            );
+            body.insert("outcome".into(), json!(refused.outcome));
+            body.insert("detail".into(), json!(refused.detail));
+            body.insert("exitCode".into(), json!(refused.exit));
+            body.insert("written".into(), json!(false));
+            CliResult {
+                stdout: canonical_bytes(&Value::Object(body)),
+                exit_code: refused.exit,
+            }
+        }
+    })
+}
+
+/// One snapshot as the merge reads it.
+#[derive(Debug, Clone)]
+struct SnapshotView {
+    event: String,
+    states: BTreeMap<(String, String), String>,
+    contract: u32,
+    migrations: Vec<String>,
+}
+
+fn read_snapshot(source: &dyn ObjectSource, name: &str) -> Result<SnapshotView> {
+    Ok(SnapshotView {
+        event: crate::objects::snapshot_event(source, name)?,
+        states: crate::objects::snapshot_states(source, name)?,
+        contract: crate::contract::snapshot_contract(source, name)?,
+        migrations: crate::objects::snapshot_migrations(source, name)?,
+    })
+}
+
+fn require_snapshot(source: &dyn ObjectSource, name: &str, absent: Refusal) -> Step<SnapshotView> {
+    match source.envelope(name).map_err(from_error)? {
+        None => Err(absent),
+        Some(_) => read_snapshot(source, name).map_err(from_error),
+    }
+}
+
+fn integrity_refusal(detail: String) -> Refusal {
+    refusal(25, "store-integrity", detail, json!({}))
+}
+
+fn event_parents(source: &dyn ObjectSource, event: &str) -> Step<Vec<String>> {
+    let value = get_json(source, event, ObjectKind::Event).map_err(from_error)?;
+    let listed = value["parents"]
+        .as_array()
+        .ok_or_else(|| integrity_refusal(format!("event {event} has no parents list")))?;
+    listed
+        .iter()
+        .map(|parent| {
+            parent.as_str().map(str::to_string).ok_or_else(|| {
+                integrity_refusal(format!("event {event} names a parent that is not a hash"))
+            })
+        })
+        .collect()
+}
+
+/// The event DAG as `relate` and `ancestors` walk it. Those walks cannot fail,
+/// so the first unreadable event is kept here and `finish` turns it into the
+/// refusal; a truncated ancestry never silently becomes a root.
+struct Ancestry<'a> {
+    source: &'a dyn ObjectSource,
+    cache: BTreeMap<String, Vec<String>>,
+    failure: Option<Refusal>,
+}
+
+impl<'a> Ancestry<'a> {
+    fn new(source: &'a dyn ObjectSource) -> Self {
+        Ancestry {
+            source,
+            cache: BTreeMap::new(),
+            failure: None,
+        }
+    }
+
+    fn parents(&mut self, event: &str) -> Vec<String> {
+        if let Some(known) = self.cache.get(event) {
+            return known.clone();
+        }
+        let parents = match event_parents(self.source, event) {
+            Ok(parents) => parents,
+            Err(refused) => {
+                self.failure.get_or_insert(refused);
+                Vec::new()
+            }
+        };
+        self.cache.insert(event.to_string(), parents.clone());
+        parents
+    }
+
+    fn finish<T>(self, value: T) -> Step<T> {
+        match self.failure {
+            Some(refused) => Err(refused),
+            None => Ok(value),
+        }
+    }
+}
+
+fn relate_events(source: &dyn ObjectSource, ours: &str, theirs: &str) -> Step<Relation> {
+    let mut ancestry = Ancestry::new(source);
+    let relation = relate(ours, theirs, &mut |event: &str| ancestry.parents(event));
+    ancestry.finish(relation)
+}
+
+/// Every snapshot the store holds, paired with the event it records.
+fn snapshot_index(source: &dyn ObjectSource) -> Result<BTreeMap<String, String>> {
+    let mut out: BTreeMap<String, String> = BTreeMap::new();
+    for name in source.names()? {
+        let Ok((kind, payload)) = get_object(source, &name) else {
+            continue;
+        };
+        if kind != ObjectKind::Snapshot {
+            continue;
+        }
+        if let Some(event) = serde_json::from_slice::<Value>(&payload)
+            .ok()
+            .and_then(|value| value["event"].as_str().map(str::to_string))
+        {
+            out.insert(name, event);
+        }
+    }
+    Ok(out)
+}
+
+fn snapshot_of_event(index: &BTreeMap<String, String>, event: &str) -> Option<String> {
+    index
+        .iter()
+        .find(|(_, recorded)| recorded.as_str() == event)
+        .map(|(snapshot, _)| snapshot.clone())
+}
+
+/// The loose object names under this workspace's store that git's index holds,
+/// read from the index file. `None` when there is no repository, the index is
+/// split or unreadable, or it tracks no store object, so nothing can be said.
+fn git_indexed_objects(workspace: &Path) -> Option<BTreeSet<String>> {
+    let full = std::fs::canonicalize(workspace).ok()?;
+    let within = full
+        .strip_prefix(crate::git::enclosing_repository(&full)?)
+        .ok()?
+        .to_str()?
+        .to_string();
+    let prefix = crate::paths::join_root(&within, OBJECTS_PREFIX.trim_end_matches('/')) + "/";
+    let index = std::fs::read(crate::git::git_dir(&full)?.join("index")).ok()?;
+    let config = crate::git::common_git_dir(&full)?.join("config");
+    let sha256 = std::fs::read_to_string(config)
+        .is_ok_and(|text| text.to_ascii_lowercase().contains("objectformat = sha256"));
+    let tracked: BTreeSet<String> = index_paths(&index, if sha256 { 32 } else { 20 })?
+        .iter()
+        .filter_map(|path| std::str::from_utf8(path).ok()?.strip_prefix(&prefix))
+        .map(|rest| rest.replace('/', ""))
+        .collect();
+    (!tracked.is_empty()).then_some(tracked)
+}
+
+/// The entry paths of a git index, versions 2 to 4.
+fn index_paths(bytes: &[u8], hash_len: usize) -> Option<Vec<Vec<u8>>> {
+    let word = |at: usize| {
+        let four: [u8; 4] = bytes.get(at..at + 4)?.try_into().ok()?;
+        usize::try_from(u32::from_be_bytes(four)).ok()
+    };
+    let version = word(4)?;
+    if bytes.get(..4)? != b"DIRC" || !(2..=4).contains(&version) {
+        return None;
+    }
+    let mut at = 12;
+    let mut path: Vec<u8> = Vec::new();
+    let mut paths = Vec::new();
+    for _ in 0..word(8)? {
+        let start = at;
+        at += 40 + hash_len;
+        let extended = version >= 3 && bytes.get(at)? & 0x40 != 0;
+        at += if extended { 4 } else { 2 };
+        if version == 4 {
+            let mut byte = *bytes.get(at)?;
+            let mut strip = usize::from(byte & 0x7f);
+            at += 1;
+            while byte & 0x80 != 0 {
+                byte = *bytes.get(at)?;
+                strip = ((strip + 1) << 7) | usize::from(byte & 0x7f);
+                at += 1;
+            }
+            path.truncate(path.len().checked_sub(strip)?);
+        } else {
+            path.clear();
+        }
+        let end = at + bytes.get(at..)?.iter().position(|byte| *byte == 0)?;
+        path.extend_from_slice(&bytes[at..end]);
+        at = if version == 4 {
+            end + 1
+        } else {
+            start + ((end - start) / 8 + 1) * 8
+        };
+        paths.push(path.clone());
+    }
+    while at + 8 + hash_len <= bytes.len() {
+        if &bytes[at..at + 4] == b"link" {
+            return None;
+        }
+        at += 8 + word(at + 4)?;
+    }
+    Some(paths)
+}
+
+/// The one snapshot tip that is not an ancestor of ours, or `None` when every
+/// snapshot in the store is already part of ours' history.
+///
+/// In a repository that tracks the store, a loose snapshot git's index does not
+/// hold came from neither the checked-out ref nor the merged head: a commit that
+/// died left it, and it is no candidate.
+fn infer_theirs(
+    workspace: &Path,
+    source: &dyn ObjectSource,
+    ours: &SnapshotView,
+    ours_name: &str,
+) -> Step<Option<String>> {
+    let index = snapshot_index(source).map_err(from_error)?;
+    let mut ancestry = Ancestry::new(source);
+    let ours_anc = ancestors(&ours.event, &mut |event: &str| ancestry.parents(event));
+    let tracked = git_indexed_objects(workspace);
+    let orphaned = |snapshot: &str| {
+        tracked.as_ref().is_some_and(|tracked| {
+            !tracked.contains(snapshot)
+                && snapshot.split_at_checked(2).is_some_and(|(head, tail)| {
+                    workspace
+                        .join(OBJECTS_PREFIX)
+                        .join(head)
+                        .join(tail)
+                        .is_file()
+                })
+        })
+    };
+    let candidates: BTreeMap<String, String> = index
+        .into_iter()
+        .filter(|(snapshot, event)| {
+            snapshot != ours_name && !ours_anc.contains(event) && !orphaned(snapshot)
+        })
+        .collect();
+    let mut covered: BTreeSet<String> = BTreeSet::new();
+    for event in candidates.values() {
+        let mut above = ancestors(event, &mut |parent: &str| ancestry.parents(parent));
+        above.remove(event);
+        covered.extend(above);
+    }
+    ancestry.finish(())?;
+    let tips: Vec<String> = candidates
+        .iter()
+        .filter(|(_, event)| !covered.contains(*event))
+        .map(|(snapshot, _)| snapshot.clone())
+        .collect();
+    match tips.as_slice() {
+        [] => Ok(None),
+        [only] => Ok(Some(only.clone())),
+        _ => Err(refusal(
+            31,
+            "theirs-ambiguous",
+            format!("{} snapshot tips are not ancestors of ours", tips.len()),
+            json!({
+                "candidates": tips,
+                "hint": format!("pass --theirs \"$(git show MERGE_HEAD:{HEAD_PATH})\""),
+            }),
+        )),
+    }
+}
+
+fn module_key(target: &str, module: &str) -> String {
+    format!("{target}:{module}")
+}
+
+fn split_key(key: &str) -> (String, String) {
+    match key.split_once(':') {
+        Some((target, module)) => (target.to_string(), module.to_string()),
+        None => (String::new(), key.to_string()),
+    }
+}
+
+/// A side's module states as merge inputs: the prompt blob's text is the
+/// source, and the rest of the module state is the generated part, without the
+/// contract it was written under, which is no change a side made. A state from
+/// before the prompt path was recorded reads with the path the workspace holds,
+/// which the migration would fill in, so that is no change a side made either.
+fn side_modules(
+    source: &dyn ObjectSource,
+    states: &BTreeMap<(String, String), String>,
+    sources: &[SourceModule],
+) -> Result<Modules> {
+    let mut out = Modules::new();
+    for ((target, module), state) in states {
+        let mut value = get_json(source, state, ObjectKind::ModuleState)?;
+        if value.get("promptPath").is_none() {
+            if let Some(declared) = sources.iter().find(|one| one.module == *module) {
+                value["promptPath"] = json!(declared.path);
+            }
+        }
+        let prompt = value
+            .as_object_mut()
+            .and_then(|body| {
+                body.remove("contractVersion");
+                body.remove("prompt")
+            })
+            .and_then(|prompt| prompt.as_str().map(str::to_string));
+        let text = match prompt {
+            Some(blob) => String::from_utf8_lossy(&get_blob(source, &blob)?).into_owned(),
+            None => String::new(),
+        };
+        let mut generated = BTreeMap::new();
+        generated.insert(
+            "state".to_string(),
+            String::from_utf8_lossy(&canonical_bytes(&value)).into_owned(),
+        );
+        out.insert(
+            module_key(target, module),
+            ModuleInput {
+                source: text,
+                generated: Some(generated),
+            },
+        );
+    }
+    Ok(out)
+}
+
+/// The objects a merge writes, by name, with their kind and payload.
+type Pending = BTreeMap<String, (ObjectKind, Vec<u8>)>;
+
+fn pending_json(pending: &mut Pending, kind: ObjectKind, value: &Value) -> String {
+    let (name, payload) = hash_json(kind, value);
+    pending.insert(name.clone(), (kind, payload));
+    name
+}
+
+type StateTable = BTreeMap<(String, String), String>;
+
+fn merged_state(
+    module: &ModuleInput,
+    sides: &[(&Modules, &StateTable)],
+    key: &str,
+    pending: &mut Pending,
+) -> Result<String> {
+    let held = sides
+        .iter()
+        .filter(|(modules, _)| modules.get(key) == Some(module))
+        .filter_map(|(_, states)| states.get(&split_key(key)))
+        .min();
+    if let Some(state) = held {
+        return Ok(state.clone());
+    }
+    let body = module
+        .generated
+        .as_ref()
+        .and_then(|files| files.get("state"))
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .ok_or_else(|| {
+            crate::error::error(
+                OutcomeCode::StoreIntegrity,
+                format!("module {key} has no state to merge into"),
+            )
+        })?;
+    let mut body = body;
+    let blob = object_name(ObjectKind::Blob, module.source.as_bytes());
+    pending.insert(
+        blob.clone(),
+        (ObjectKind::Blob, module.source.as_bytes().to_vec()),
+    );
+    if let Some(map) = body.as_object_mut() {
+        map.insert("prompt".into(), json!(blob));
+        map.insert(
+            "contractVersion".into(),
+            json!(crate::version::CONTRACT_VERSION),
+        );
+    }
+    Ok(pending_json(pending, ObjectKind::ModuleState, &body))
+}
+
+/// The paths two or more recorded modules of these states hold, each with its
+/// holders as target and name. Spellings that differ only in case are one path.
+pub(crate) fn held_twice(
+    source: &dyn ObjectSource,
+    states: &StateTable,
+) -> Result<BTreeMap<String, Vec<(String, String)>>> {
+    let mut named: BTreeMap<String, (String, Vec<(String, String)>)> = BTreeMap::new();
+    for (path, holders) in held_by_others(source, states, &Default::default())? {
+        named
+            .entry(normalize_path_key(&path))
+            .or_insert_with(|| (path, Vec::new()))
+            .1
+            .extend(holders);
+    }
+    Ok(named
+        .into_values()
+        .filter(|(_, holders)| holders.len() > 1)
+        .map(|(path, mut holders)| {
+            holders.sort();
+            (path, holders)
+        })
+        .collect())
+}
+
+/// The `heldTwice` member, as `status` and `merge` both say it.
+pub(crate) fn held_twice_json(held: &BTreeMap<String, Vec<(String, String)>>) -> Vec<Value> {
+    held.iter()
+        .map(|(path, holders)| {
+            let held_by: Vec<Value> = holders
+                .iter()
+                .map(|(target, module)| json!({ "module": module, "target": target }))
+                .collect();
+            json!({ "heldBy": held_by, "path": path })
+        })
+        .collect()
+}
+
+/// The store with the objects a merge has not published yet laid over it.
+struct Unpublished<'a> {
+    source: &'a dyn ObjectSource,
+    pending: &'a Pending,
+}
+
+impl ObjectSource for Unpublished<'_> {
+    fn envelope(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        match self.pending.get(name) {
+            Some((kind, payload)) => Ok(Some(envelope_bytes(*kind, payload))),
+            None => self.source.envelope(name),
+        }
+    }
+
+    fn head(&self) -> Result<Option<String>> {
+        self.source.head()
+    }
+
+    fn names(&self) -> Result<Vec<String>> {
+        self.source.names()
+    }
+}
+
+/// The paths the merged states hold twice that neither side alone held twice.
+fn held_twice_by_merging(
+    source: &dyn ObjectSource,
+    merged: &StateTable,
+    pending: &Pending,
+    sides: &Sides,
+) -> Result<BTreeMap<String, Vec<(String, String)>>> {
+    let mut alone: BTreeSet<String> = BTreeSet::new();
+    for view in [&sides.ours_view, &sides.theirs_view] {
+        alone.extend(
+            held_twice(source, &view.states)?
+                .keys()
+                .map(|path| normalize_path_key(path)),
+        );
+    }
+    let mut held = held_twice(&Unpublished { source, pending }, merged)?;
+    held.retain(|path, _| !alone.contains(&normalize_path_key(path)));
+    Ok(held)
+}
+
+/// What a diverged merge computed: the merged snapshot's name, the objects that
+/// make it up, and the paths it holds twice through the merge.
+struct MergedSnapshot {
+    head: String,
+    parents: Vec<String>,
+    pending: Pending,
+    held_twice: Vec<Value>,
+}
+
+struct Sides {
+    ours: String,
+    theirs: String,
+    ours_view: SnapshotView,
+    theirs_view: SnapshotView,
+}
+
+fn base_view(source: &dyn ObjectSource, bases: &[String]) -> Step<SnapshotView> {
+    let index = snapshot_index(source).map_err(from_error)?;
+    let mut named: Vec<String> = bases
+        .iter()
+        .map(|event| snapshot_of_event(&index, event).unwrap_or_else(|| event.clone()))
+        .collect();
+    named.sort();
+    match bases {
+        [] => Ok(SnapshotView {
+            event: String::new(),
+            states: BTreeMap::new(),
+            contract: crate::version::CONTRACT_VERSION,
+            migrations: Vec::new(),
+        }),
+        [only] => match snapshot_of_event(&index, only) {
+            Some(snapshot) => read_snapshot(source, &snapshot).map_err(from_error),
+            None => Err(refusal(
+                25,
+                "store-integrity",
+                format!("the merge base event {only} has no snapshot in the store"),
+                json!({}),
+            )),
+        },
+        _ => Err(refusal(
+            32,
+            "criss-cross",
+            format!(
+                "{} merge bases; a criss-cross history is refused in beta",
+                bases.len()
+            ),
+            json!({ "bases": named }),
+        )),
+    }
+}
+
+/// What became of a module both sides changed: one joined state, or the reason
+/// its conflict stands.
+enum Join {
+    State(String, String),
+    Refused(Option<String>),
+}
+
+/// An anchored or spec module holds no generated code, so two sides that each
+/// landed it are joined claim by claim once their prose merged, and only a
+/// generated module stays a conflict.
+fn join_states(
+    source: &dyn ObjectSource,
+    key: &str,
+    merged: Option<&ModuleInput>,
+    views: [&StateTable; 3],
+    pending: &mut Pending,
+) -> Result<Join> {
+    let (target, module) = split_key(key);
+    let kind = [ModuleKind::Anchored, ModuleKind::Spec]
+        .into_iter()
+        .find(|kind| kind.as_str() == target);
+    let (Some(kind), Some(prose)) = (kind, merged) else {
+        return Ok(Join::Refused(None));
+    };
+    let mut bodies = Vec::with_capacity(views.len());
+    for view in views {
+        let Some(state) = view.get(&split_key(key)) else {
+            return Ok(Join::Refused(None));
+        };
+        bodies.push(get_json(source, state, ObjectKind::ModuleState)?);
+    }
+    let Some(path) = bodies.iter().find_map(|body| body["promptPath"].as_str()) else {
+        return Ok(Join::Refused(Some(
+            "no side records the prompt's path".to_string(),
+        )));
+    };
+    let path = path.to_string();
+    let [was, mine, yours] = [&bodies[0], &bodies[1], &bodies[2]];
+    match rejoin(&module, kind, &path, &prose.source, [was, mine, yours]) {
+        Ok(joined) => {
+            for object in joined.objects {
+                pending.insert(object.name, (object.kind, object.payload));
+            }
+            let state = pending_json(pending, ObjectKind::ModuleState, &joined.body);
+            Ok(Join::State(key.to_string(), state))
+        }
+        Err(why) => Ok(Join::Refused(Some(why))),
+    }
+}
+
+fn joins(
+    source: &dyn ObjectSource,
+    key: &str,
+    sides: [&Modules; 3],
+    views: [&StateTable; 3],
+) -> bool {
+    let [base, ours, theirs] = sides;
+    let merged = match merge_modules(base, ours, theirs) {
+        Outcome::Merged(modules) => modules,
+        Outcome::Conflicted { merged, .. } => merged,
+    };
+    let mut unused = BTreeMap::new();
+    matches!(
+        join_states(source, key, merged.get(key), views, &mut unused),
+        Ok(Join::State(..))
+    )
+}
+
+fn conflict_entry(conflict: &Conflict) -> Value {
+    let (target, module) = split_key(conflict.module());
+    let mut entry = napl_store::store_merge::conflict_json(conflict);
+    entry["module"] = json!(module);
+    entry["target"] = json!(target);
+    entry["site"] = json!(site_token(&site_of(conflict)));
+    let detail = match conflict {
+        Conflict::Sentence { .. } => "the same sentence changed differently on both sides",
+        Conflict::Atom { .. } => "the same block changed differently on both sides, or was deleted on one",
+        Conflict::FrontmatterScalar { .. } => "a frontmatter scalar changed differently on both sides",
+        Conflict::Generated { .. } => "both sides changed the module and its generated code moved",
+        Conflict::Module { .. } => "the module was added differently on both sides, or deleted on one and changed on the other",
+    };
+    if let Some(map) = entry.as_object_mut() {
+        if matches!(
+            conflict,
+            Conflict::Generated { .. } | Conflict::Module { .. }
+        ) {
+            map.remove("base");
+            map.remove("ours");
+            map.remove("theirs");
+        }
+        map.insert("detail".into(), json!(detail));
+    }
+    entry
+}
+
+/// A side as the merge joins it: a side from before this contract stands on its
+/// own migration, whose objects the merge publishes with its own.
+fn converted(
+    source: &dyn ObjectSource,
+    sources: &[SourceModule],
+    name: &str,
+    view: &SnapshotView,
+    pending: &mut Pending,
+) -> Result<(String, SnapshotView)> {
+    if view.contract == crate::version::CONTRACT_VERSION {
+        return Ok((name.to_string(), view.clone()));
+    }
+    let done = crate::migrate::convert(source, name, sources)?;
+    for object in done.objects {
+        pending.insert(object.name, (object.kind, object.payload));
+    }
+    let view = SnapshotView {
+        event: done.event,
+        states: done.states,
+        contract: crate::version::CONTRACT_VERSION,
+        migrations: done.lineage.migrations,
+    };
+    Ok((done.snapshot, view))
+}
+
+fn merge_snapshot(
+    source: &dyn ObjectSource,
+    sources: &[SourceModule],
+    sides: &Sides,
+    base: &SnapshotView,
+) -> Step<MergedSnapshot> {
+    let base_modules = side_modules(source, &base.states, sources).map_err(from_error)?;
+    let ours_modules =
+        side_modules(source, &sides.ours_view.states, sources).map_err(from_error)?;
+    let theirs_modules =
+        side_modules(source, &sides.theirs_view.states, sources).map_err(from_error)?;
+    let mut pending: Pending = BTreeMap::new();
+    let (mut merged, conflicts) = match merge_modules(&base_modules, &ours_modules, &theirs_modules)
+    {
+        Outcome::Merged(modules) => (modules, Vec::new()),
+        Outcome::Conflicted { conflicts, merged } => (merged, conflicts),
+    };
+    let mut rejoined: BTreeMap<String, String> = BTreeMap::new();
+    let mut entries: Vec<Value> = Vec::new();
+    for conflict in &conflicts {
+        let joined = match conflict {
+            Conflict::Generated { module: key, .. } => {
+                let views = [
+                    &base.states,
+                    &sides.ours_view.states,
+                    &sides.theirs_view.states,
+                ];
+                join_states(source, key, merged.get(key), views, &mut pending)
+                    .map_err(from_error)?
+            }
+            _ => Join::Refused(None),
+        };
+        match joined {
+            Join::State(key, state) => {
+                merged.remove(&key);
+                rejoined.insert(key, state);
+            }
+            Join::Refused(why) => {
+                let mut entry = conflict_entry(conflict);
+                if let Some(why) = why {
+                    entry["detail"] = json!(format!(
+                        "{}: {why}",
+                        entry["detail"].as_str().unwrap_or_default()
+                    ));
+                }
+                entries.push(entry);
+            }
+        }
+    }
+    if !entries.is_empty() {
+        return Err(refusal(
+            30,
+            "merge-conflict",
+            format!("{} conflict(s) between the two sides", entries.len()),
+            json!({ "conflicts": entries }),
+        ));
+    }
+    let mut join = |name: &str, view: &SnapshotView| {
+        converted(source, sources, name, view, &mut pending).map_err(from_error)
+    };
+    let (ours, ours_view) = join(&sides.ours, &sides.ours_view)?;
+    let (theirs, theirs_view) = join(&sides.theirs, &sides.theirs_view)?;
+    let base_states = if base.contract == crate::version::CONTRACT_VERSION {
+        base.states.clone()
+    } else {
+        let (placed, objects) =
+            crate::migrate::placed_states(source, &base.states, sources).map_err(from_error)?;
+        for object in objects {
+            pending.insert(object.name, (object.kind, object.payload));
+        }
+        placed
+    };
+    let side_list = [
+        (&ours_modules, &ours_view.states),
+        (&theirs_modules, &theirs_view.states),
+        (&base_modules, &base_states),
+    ];
+    let mut states: BTreeMap<(String, String), String> = rejoined
+        .iter()
+        .map(|(key, state)| (split_key(key), state.clone()))
+        .collect();
+    for (key, module) in &merged {
+        let state = merged_state(module, &side_list, key, &mut pending).map_err(from_error)?;
+        states.insert(split_key(key), state);
+    }
+    let mut parents = vec![ours, theirs];
+    parents.sort();
+    let write_set: BTreeSet<String> = states
+        .iter()
+        .filter(|(key, state)| {
+            sides.ours_view.states.get(*key) != Some(*state)
+                || sides.theirs_view.states.get(*key) != Some(*state)
+        })
+        .map(|((target, module), _)| crate::objects::state_write_key(target, module))
+        .collect();
+    let transition = json!({
+        "contractVersion": crate::version::CONTRACT_VERSION,
+        "derivedProjections": [],
+        "installPaths": [],
+        "kind": "merge",
+        "readSet": parents,
+        "writeSet": write_set,
+    });
+    let transition_id = pending_json(&mut pending, ObjectKind::Transition, &transition);
+    let event_parents = vec![ours_view.event, theirs_view.event];
+    let event = pending_json(
+        &mut pending,
+        ObjectKind::Event,
+        &crate::objects::event_json(&transition_id, &event_parents),
+    );
+    let migrations: BTreeSet<String> = ours_view
+        .migrations
+        .into_iter()
+        .chain(theirs_view.migrations)
+        .collect();
+    let lineage = Lineage {
+        parents: parents.clone(),
+        migrations: migrations.into_iter().collect(),
+    };
+    let snapshot = crate::objects::snapshot_json(&event, &states, &lineage);
+    let head = pending_json(&mut pending, ObjectKind::Snapshot, &snapshot);
+    let held = held_twice_by_merging(source, &states, &pending, sides).map_err(from_error)?;
+    Ok(MergedSnapshot {
+        head,
+        parents,
+        pending,
+        held_twice: held_twice_json(&held),
+    })
+}
+
+/// The result of merging two sides: the relation, and the merged snapshot when
+/// they diverged.
+enum Merged {
+    UpToDate,
+    FastForward,
+    Snapshot(MergedSnapshot),
+}
+
+fn merge_sides(workspace: &Path, source: &dyn ObjectSource, sides: &Sides) -> Step<Merged> {
+    match relate_events(source, &sides.ours_view.event, &sides.theirs_view.event)? {
+        Relation::Same | Relation::UpToDate => Ok(Merged::UpToDate),
+        Relation::FastForward => Ok(Merged::FastForward),
+        Relation::Diverged { bases } => {
+            let base = base_view(source, &bases)?;
+            let sources = discover_sources(workspace).unwrap_or_default();
+            merge_snapshot(source, &sources, sides, &base).map(Merged::Snapshot)
+        }
+    }
+}
+
+fn absent_theirs(theirs: &str) -> Refusal {
+    refusal(
+        33,
+        "theirs-absent",
+        format!("snapshot {theirs} is not in the store; check out its pack"),
+        json!({ "theirs": theirs }),
+    )
+}
+
+fn load_sides(source: &dyn ObjectSource, ours: &str, theirs: &str) -> Step<Sides> {
+    let ours_absent = refusal(
+        25,
+        "store-integrity",
+        format!("ours {ours} is not in the store"),
+        json!({}),
+    );
+    let ours_view = require_snapshot(source, ours, ours_absent)?;
+    let theirs_view = require_snapshot(source, theirs, absent_theirs(theirs))?;
+    Ok(Sides {
+        ours: ours.to_string(),
+        theirs: theirs.to_string(),
+        ours_view,
+        theirs_view,
+    })
+}
+
+fn compare(workspace: &Path, request: &Request) -> Step<Value> {
+    let store = disk::open(workspace);
+    let ours = request.ours.clone().unwrap_or_default();
+    let theirs = request.theirs.clone().unwrap_or_default();
+    let sides = load_sides(&store, &ours, &theirs)?;
+    if request.mode == Mode::Predict {
+        let sources = discover_sources(workspace).unwrap_or_default();
+        return predict_sides(&store, &sources, &sides);
+    }
+    let (result, head, parents, held) = match merge_sides(workspace, &store, &sides)? {
+        Merged::UpToDate => ("up-to-date", ours.clone(), Vec::new(), Vec::new()),
+        Merged::FastForward => ("fast-forward", theirs.clone(), Vec::new(), Vec::new()),
+        Merged::Snapshot(merged) => ("merged", merged.head, merged.parents, merged.held_twice),
+    };
+    Ok(result_json(
+        "preview",
+        &sides,
+        "argument",
+        result,
+        &head,
+        &parents,
+        &[],
+        &held,
+        false,
+    ))
+}
+
+fn predict_sides(
+    source: &dyn ObjectSource,
+    sources: &[SourceModule],
+    sides: &Sides,
+) -> Step<Value> {
+    let relation = relate_events(source, &sides.ours_view.event, &sides.theirs_view.event)?;
+    let mut held = Vec::new();
+    let (result, sites) = match relation {
+        Relation::Same | Relation::UpToDate => ("up-to-date", Vec::new()),
+        Relation::FastForward => ("fast-forward", Vec::new()),
+        Relation::Diverged { bases } => {
+            let base = base_view(source, &bases)?;
+            let modules = |states| side_modules(source, states, sources).map_err(from_error);
+            let (was, mine, yours) = (
+                modules(&base.states)?,
+                modules(&sides.ours_view.states)?,
+                modules(&sides.theirs_view.states)?,
+            );
+            let mut found = predict(&was, &mine, &yours);
+            let views = [
+                &base.states,
+                &sides.ours_view.states,
+                &sides.theirs_view.states,
+            ];
+            found.retain(|site| match site {
+                ConflictSite::Generated(key) => !joins(source, key, [&was, &mine, &yours], views),
+                _ => true,
+            });
+            let tokens: Vec<String> = found.iter().map(site_token).collect();
+            if tokens.is_empty() {
+                if let Ok(merged) = merge_snapshot(source, sources, sides, &base) {
+                    held = merged.held_twice;
+                }
+            }
+            (
+                if tokens.is_empty() {
+                    "merged"
+                } else {
+                    "conflict"
+                },
+                tokens,
+            )
+        }
+    };
+    Ok(say_held_twice(
+        json!({
+            "conflicts": sites,
+            "mode": "predict",
+            "outcome": "success",
+            "ours": sides.ours,
+            "result": result,
+            "theirs": sides.theirs,
+            "v": RESULT_VERSION,
+            "written": false,
+        }),
+        &held,
+    ))
+}
+
+/// The `heldTwice` member, said only when there is something to say.
+fn say_held_twice(mut body: Value, held: &[Value]) -> Value {
+    if !held.is_empty() {
+        body["heldTwice"] = json!(held);
+    }
+    body
+}
+
+#[allow(clippy::too_many_arguments)]
+fn result_json(
+    mode: &str,
+    sides: &Sides,
+    theirs_source: &str,
+    result: &str,
+    head: &str,
+    parents: &[String],
+    stage: &[String],
+    held: &[Value],
+    written: bool,
+) -> Value {
+    let body = json!({
+        "head": head,
+        "mode": mode,
+        "ours": sides.ours,
+        "outcome": "success",
+        "parents": parents,
+        "remove": [],
+        "result": result,
+        "stage": stage,
+        "theirs": sides.theirs,
+        "theirsSource": theirs_source,
+        "v": RESULT_VERSION,
+        "written": written,
+    });
+    say_held_twice(body, held)
+}
+
+fn loose_path(name: &str) -> String {
+    format!("{OBJECTS_PREFIX}{}/{}", &name[..2], &name[2..])
+}
+
+/// What a repair does to the store once the merge has decided.
+enum Action<'a> {
+    Keep,
+    FastForward(&'a str),
+    Merge(&'a MergedSnapshot),
+}
+
+fn read_loose(store: &Store, name: &str) -> Step<Option<Vec<u8>>> {
+    let path = store.root.join("objects").join(&name[..2]).join(&name[2..]);
+    match std::fs::read(&path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(from_error(disk::io(&path, &err))),
+    }
+}
+
+fn is_held_intact(store: &Store, source: &dyn ObjectSource, name: &str) -> Step<bool> {
+    let loose = read_loose(store, name)?;
+    let viewed = source.envelope(name).map_err(from_error)?;
+    let mut held = false;
+    for bytes in loose.iter().chain(viewed.iter()) {
+        if verify_object(name, bytes).is_err() {
+            return Err(integrity_refusal(format!(
+                "object {name} is already in the store and its bytes do not hash to its name"
+            )));
+        }
+        held = true;
+    }
+    Ok(held)
+}
+
+fn new_object_paths(
+    store: &Store,
+    source: &dyn ObjectSource,
+    merged: &MergedSnapshot,
+) -> Step<Vec<String>> {
+    let mut paths: Vec<String> = Vec::new();
+    for name in merged.pending.keys() {
+        if !is_held_intact(store, source, name)? {
+            paths.push(loose_path(name));
+        }
+    }
+    Ok(paths)
+}
+
+fn publish_and_move(store: &Store, ours: &str, merged: &MergedSnapshot) -> Step<()> {
+    for (kind, payload) in merged.pending.values() {
+        disk::publish(store, *kind, payload, "merge").map_err(from_error)?;
+    }
+    disk::compare_and_set_head(store, Some(ours), &merged.head).map_err(from_error)
+}
+
+fn write_repair(store: &Store, ours: &str, action: &Action) -> Step<()> {
+    let found = store.head().map_err(from_error)?;
+    if found.as_deref() != Some(ours) {
+        return Err(from_error(crate::error::error(
+            OutcomeCode::LockContended,
+            format!(
+                "head moved under the pointer lock: expected {ours}, found {}",
+                found.as_deref().unwrap_or("none")
+            ),
+        )));
+    }
+    match action {
+        Action::Keep => Ok(()),
+        Action::FastForward(theirs) => {
+            disk::compare_and_set_head(store, Some(ours), theirs).map_err(from_error)
+        }
+        Action::Merge(merged) => publish_and_move(store, ours, merged),
+    }
+}
+
+/// Apply a decided repair under the pointer lock: nothing is written before
+/// the lock is held and HEAD is confirmed to still be ours.
+fn apply_repair(workspace: &Path, ours: &str, action: &Action) -> Step<()> {
+    let store = disk::skeleton(workspace).map_err(from_error)?;
+    let guard = disk::take_lock(&store, POINTER_LOCK).map_err(from_error)?;
+    let outcome = crate::commit::recover(&store)
+        .map_err(from_error)
+        .and_then(|_| write_repair(&store, ours, action));
+    let released = disk::release_lock(guard).map_err(from_error);
+    outcome.and(released)
+}
+
+fn repair_head(workspace: &Path, request: &Request) -> Step<Value> {
+    let write = !request.dry_run;
+    crate::git::guard_legacy_store_ref(workspace).map_err(from_error)?;
+    let store = disk::open(workspace);
+    if write {
+        crate::commit::recover(&store).map_err(from_error)?;
+    }
+    let ours = store.head().map_err(from_error)?.ok_or_else(|| {
+        refusal(
+            25,
+            "store-integrity",
+            format!("{STORE_DIR}/HEAD names no snapshot"),
+            json!({}),
+        )
+    })?;
+    let _publication = write
+        .then(|| disk::hold_publication(&store))
+        .transpose()
+        .map_err(from_error)?;
+    let ours_absent = refusal(
+        25,
+        "store-integrity",
+        format!("{STORE_DIR}/HEAD names {ours}, which the store does not hold"),
+        json!({}),
+    );
+    let ours_view = require_snapshot(&store, &ours, ours_absent)?;
+    let (theirs, theirs_source) = match &request.theirs {
+        Some(theirs) => (theirs.clone(), "flag"),
+        None => (
+            infer_theirs(workspace, &store, &ours_view, &ours)?.unwrap_or_else(|| ours.clone()),
+            "inferred",
+        ),
+    };
+    let sides = load_sides(&store, &ours, &theirs)?;
+    let merged = merge_sides(workspace, &store, &sides)?;
+    let mut stage: Vec<String> = Vec::new();
+    let (result, head, parents, action) = match &merged {
+        Merged::UpToDate => ("up-to-date", ours.clone(), Vec::new(), Action::Keep),
+        Merged::FastForward => (
+            "fast-forward",
+            theirs.clone(),
+            Vec::new(),
+            Action::FastForward(&theirs),
+        ),
+        Merged::Snapshot(snapshot) => {
+            stage.extend(new_object_paths(&store, &store, snapshot)?);
+            (
+                "merged",
+                snapshot.head.clone(),
+                snapshot.parents.clone(),
+                Action::Merge(snapshot),
+            )
+        }
+    };
+    stage.push(HEAD_PATH.to_string());
+    stage.sort();
+    stage.dedup();
+    let moves_store = result != "up-to-date";
+    if write && moves_store {
+        apply_repair(workspace, &ours, &action)?;
+    }
+    if write {
+        eprintln!(
+            "napl merge: {result}; stage with git add -- {}",
+            stage.join(" ")
+        );
+    }
+    let mut body = result_json(
+        "repair-head",
+        &sides,
+        theirs_source,
+        result,
+        &head,
+        &parents,
+        &stage,
+        match &merged {
+            Merged::Snapshot(snapshot) => &snapshot.held_twice,
+            _ => &[],
+        },
+        write && moves_store,
+    );
+    if write && moves_store {
+        crate::interop::agents_block::refresh_after_landing(workspace, &mut body);
+    }
+    Ok(body)
+}

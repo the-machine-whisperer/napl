@@ -1,0 +1,240 @@
+napl-store pack v1 7
+napl-store module-state v1 698
+{"attribution":{"promptHash":"969e4bde384ae45936bc5ef1224b1291ac8a1b187955fb65b901ae5cec804486","record":"9fbb4d72b8a952501b2e1bf020d87fb898e4595186e9b0e7dd0a9ac65edfa00b","stale":false},"contractVersion":5,"inputKey":"1fec903044e73f67cea9691641d9caa6ce8bc48da3f4415cef283976ea401c6b","module":"napl_sync_api","outputTree":"eb0456bc58976459156a389f537cc4726405b2988423996c7e617a9abff06740","prompt":"25cf95ecf8e49e85fce3a4fef351ead60d026224fb649192c7b304baeb29ffb3","promptPath":"crates/napl-sync-api/napl-sync-api.napl","sliceHash":"3d24808c2d9b6f5546420c48d34e0e8afb8f8f4ad010d03c959bf86ce8a1a4d0","surfaceHash":"3d3db31866b68ee477603de6e814e4c023bdc55dcc93a807a0507d895d968582","target":"rust"}
+napl-store receipt v1 3857
+{"baseStateKey":"68ebcdb0e37a535ef4c131639ab4a627cbdfff138021ad045d0843fed78e97aa","baseStoreSnapshot":"9d5713b60cf1b938dd7f0761ea5e4a33511e98bdc0b1b003233364602dac942e","baseWorkspaceHash":"d6f9253ff9d5522333d43806525c32acf540b285ed82986ab8bcaffcbe40cd85","candidateTreeHash":"eb0456bc58976459156a389f537cc4726405b2988423996c7e617a9abff06740","contractVersion":5,"inputKey":"1fec903044e73f67cea9691641d9caa6ce8bc48da3f4415cef283976ea401c6b","module":"napl_sync_api","outputManifest":[{"hash":"bfbb74927167af1b66663e47f594211ad597214c22ab14164f0a1065f78c5181","path":"crates/napl-sync-api/src/auth.rs"},{"hash":"34303fc8e34111de312a195c9483574660224cc2b1a03cd17947f9f8cabb657c","path":"crates/napl-sync-api/src/cas.rs"},{"hash":"64227987cb7e4e9904f75eca9cdd6325e124c055074ab3237744179788c9c996","path":"crates/napl-sync-api/src/db.rs"},{"hash":"1cb5d6f43320708da99a52a972ef9e566fe6f82b3c23b7530439cae75c37b827","path":"crates/napl-sync-api/src/device.rs"},{"hash":"02e9306d9a0aa0b9339bf382109ebfc5ca726c383df0a538b608ac79b8329d41","path":"crates/napl-sync-api/src/envelope.rs"},{"hash":"899e85ecc0065c6d64b5bac24902ee5f589bd7e45d78eb13d9f7233a82fa9e57","path":"crates/napl-sync-api/src/landing.rs"},{"hash":"8506505add7b66f8442eb94332c108b7bb0cf83d1358ed444c441d6ce36b306d","path":"crates/napl-sync-api/src/main.rs"},{"hash":"c6a11b6e42a87da42350540980853a29770a8602b29e1907b366794d6b88e0c9","path":"crates/napl-sync-api/src/maintenance.rs"},{"hash":"c559a6d76d68b1d7678b492383a9bb14d2c90b6f2a56f891a5fc47c6d678861c","path":"crates/napl-sync-api/src/merge.rs"},{"hash":"67c9f62df837e4136b877ef3e16af1d79e9c14eece4cba1805003440bad81d94","path":"crates/napl-sync-api/src/openapi.rs"},{"hash":"005ce3eaeefc38766e4fafa9dfa087bf166ba6454b256cb71833213ca1247abb","path":"crates/napl-sync-api/src/policy.rs"},{"hash":"5bd9d3b977716a3e5a8d29cd7a1e0188667fbe43b1c3eafe0f4473c2066e5a94","path":"crates/napl-sync-api/src/query.rs"},{"hash":"14c528a18e4d9ca58c7f2a00744169e7a1538bd9ecb09d47c18908afce3cd9c0","path":"crates/napl-sync-api/src/records.rs"},{"hash":"a17aeb468169378b3486a190960ae28d6b09b951d0d06da5985c5fabb65a10b2","path":"crates/napl-sync-api/src/refname.rs"},{"hash":"6ebb2b64aaae9192b6b19a5d8491653d34fe1d6449df74ee10df3b9a3a323d26","path":"crates/napl-sync-api/src/rescan.rs"},{"hash":"ed70c192ef112982cf031abf3bad67d75c870ae8e902ce8d42fad7583688c7f1","path":"crates/napl-sync-api/src/s3.rs"},{"hash":"510e265e82bb338ce6d606f6f158d0cddc3461567427aab69c16f91bdb661f4c","path":"crates/napl-sync-api/src/server.rs"},{"hash":"63b4ccbba22469fd0318289ea03dbb07ed7a7d4f32668e06193262cc4e89e640","path":"crates/napl-sync-api/src/tenancy.rs"},{"hash":"1466ec33c029c742366e8d615c6b741c92d41ba168cc939cf99b88b446c4f904","path":"crates/napl-sync-api/src/transport.rs"},{"hash":"fddf664bdbad635ac7637481192d1e0c2dd2e0b706d1b7cc47df1da1a173ebc4","path":"crates/napl-sync-api/src/web/blocks.rs"},{"hash":"4fdda3869dfde7c402f55141882d2b6c632aba98c7679b27f23d1a2d202c9a50","path":"crates/napl-sync-api/src/web/html.rs"},{"hash":"6febb882383879fa5314f2013a54760802a86ee9894a741496b230dbf1148e10","path":"crates/napl-sync-api/src/web/mod.rs"},{"hash":"b2980d7626e8a0b4892c93943ea8c82fdb618a29f6f48668999b115282ef05a5","path":"crates/napl-sync-api/src/web/pages.rs"},{"hash":"a9d616a5595454e60fb5bb23016396a3e69295635f245e7b132ffaf38eedfb89","path":"crates/napl-sync-api/src/web/session.rs"},{"hash":"22286a3962b7682ccac048d73a591c0d85e4340b93eee3136b558a98c991efa9","path":"crates/napl-sync-api/src/web/style.rs"},{"hash":"04c632b871ab78833baeba846c35612ecee1151c911665f033c1c88b37906372","path":"crates/napl-sync-api/src/web/view.rs"},{"hash":"d26273c2e4f841525f1e72bde845fe630ff651731ddb0f07a675a2d875616d27","path":"crates/napl-sync-api/src/wire.rs"}],"receiptVersion":1,"sliceHash":"3d24808c2d9b6f5546420c48d34e0e8afb8f8f4ad010d03c959bf86ce8a1a4d0","target":"rust"}
+napl-store snapshot v1 3865
+{"contractVersion":5,"event":"bcc1dd6b2ef63c4dc235ee53f13e3bcc25e5d360c9093bc9f1f39fef78485c45","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["7d2307c900edea377075da152fd8d2f020fbe0470b5bdaaeeccf4decfb402397"],"states":[{"module":"agent","state":"ad1ab8ca8c2a97a62c2cc5e9ddd04d043de015ba7b94d586a24ae3893f786f69","target":"rust"},{"module":"ci","state":"ad74c0bc486e5a4d708fbd185b23e6180c9596da786efb43d419781994b7cc63","target":"rust"},{"module":"commands","state":"ee605f482ab2cfb3dd603d06d53f27bdd06bfb98ea6c408500f60f83169388f2","target":"rust"},{"module":"digest","state":"6e0cd66ec3f5f3af0060f718cea71a8a71c9fb038b89fbb7a283ca386bf88888","target":"rust"},{"module":"doctor","state":"e017362108dc52660e8cb890f6420b797c62f93c4a48cdaceae18f732e4449ee","target":"rust"},{"module":"drift","state":"232966bf4a4f912f0f02ce9e962a3093e4d29850f9a7c6f62d1b5d357ba67036","target":"rust"},{"module":"hook","state":"3b6b6448f4201bf3124abd2865f1897d7d8a922ff0bc4b15785f63a719fed569","target":"rust"},{"module":"installers","state":"1e503b739b3fb828a80070fa2f41a88ba19b09413d4a3953f0c94684bb1016b6","target":"rust"},{"module":"interop","state":"adfc29315f50a8ace8af0a86e04871eb49d723401ed6d3372502ca8f7e9d6199","target":"rust"},{"module":"kinds","state":"adafc582bb1e4ed923e09db308bdad7a212bd0e237abed943c7720e75f83b678","target":"rust"},{"module":"mcp","state":"8cc00a88afd94a9d6452f7803385d988c65c58fd154977673b7827ba6c638ac7","target":"rust"},{"module":"merge","state":"0452a56748615d77755046d627bb8bb8ed18a327156bfdb5f6d8dfa7cdb197f0","target":"rust"},{"module":"migrate","state":"2c1abe3dcd52cd0b9164a172248f37ade57864437bb3e0b4795085672bf9e7ec","target":"rust"},{"module":"napl","state":"42aca63f16fc01722772d188e1062cdf54c2909e8e129444d5be4ad301739e79","target":"rust"},{"module":"napl_redact","state":"65286dae97e43751c0883796fc7b24396c6900eab7c25e81c39ea1b669b93bd3","target":"rust"},{"module":"napl_store","state":"70f5fa3e368032e16197abc167efb99433591c68e250247821afb0e255e0f66d","target":"rust"},{"module":"napl_sync","state":"1dce7a48c941aa6696813580103163887b93072099540b45e416282e6358a5fd","target":"rust"},{"module":"napl_sync_api","state":"0e5871e4dd4a9fb5be9e67d8af8c74b81d72b9e957714725b16efc68c9edeac7","target":"rust"},{"module":"proposals","state":"08c42659aa8499194697d826dd0dcfda4ed2aa8dec871047030b45a04a58d6f4","target":"rust"},{"module":"query","state":"1d0bca681d27681c6741a95fd729900dc952927ae9dea3c9e1ec664a45619268","target":"rust"},{"module":"reanchor","state":"9e82e9df877f963d8bfd64f77d62b64dab5e8573f443d46196504f43f0b7c0c9","target":"rust"},{"module":"reconcile","state":"110f98f70c150138790392df03b251b4c2170a19b8e03c918fe29c2e12b3b4b2","target":"rust"},{"module":"review","state":"520357820cfada0c27d64327f0acd3a460c6288a12f8822e46f4513764078353","target":"rust"},{"module":"scrub","state":"3d5ce73add36d6f5420a9f66da90bd82dcf22980c8db86c24ad73a9c31d565be","target":"rust"},{"module":"serve","state":"a529e3b7d55d6c5fc2a7522734f7d560306a69f91de761b9b35057af412aac8e","target":"rust"},{"module":"stats","state":"c45d923f91c84e595a2b90f70e618b788b42d9aa675f2e1853148fbaa88c7693","target":"rust"},{"module":"store_kinds","state":"c236250c8b5bff440b7217476396f8fbd6f0490c0ae7ea38455193d3f617ee73","target":"rust"},{"module":"store_linemap","state":"4d4340c45607d0a764ba5c0a1959c9f5a0ab75537ec29fb24a2cb063746787b8","target":"rust"},{"module":"store_merge","state":"3465ea5ee8dc395a8588ae953e6660f2974a9bd2383007444388a631c0542e1a","target":"rust"},{"module":"store_pack","state":"aa4b15fa5c5d7f9360471286d07b763bb1abb395a251267693192654e42d74e1","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"e1f51423f1daa47e7f5f123019f0a0c9a394889d15bd794083f9b6c757255e0b","target":"rust"}]}
+napl-store blob v1 5754
+module: "napl_sync_api"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 49
+      - 49
+    file: "crates/napl-sync-api/src/auth.rs"
+    lines:
+      - 1
+      - 294
+    note: "open and token auth modes, SHA-256 bearer lookup, project-absent for another project's token, mint_token and token_hash"
+  - promptLines:
+      - 75
+      - 82
+    file: "crates/napl-sync-api/src/cas.rs"
+    lines:
+      - 1
+      - 630
+    note: "cas moves one ref in one transaction: project row lock, evaluation order, presence walk and closed, promised rules, draft rule, stale and fast-forward checks, the single-transaction write"
+  - promptLines:
+      - 39
+      - 45
+    file: "crates/napl-sync-api/src/db.rs"
+    lines: whole
+    note: "Db pool limits and timeouts, the versioned schema files applied at start under an advisory lock, the service role and database failures reported as unavailable"
+  - promptLines:
+      - 19
+      - 23
+    file: "crates/napl-sync-api/src/envelope.rs"
+    lines:
+      - 1
+      - 763
+    note: "inspect judges an uploaded object in order, the kind allowlist, per-kind body parse, edges with roles and promisable flags, the I-07 decision shape"
+  - promptLines:
+      - 142
+      - 146
+    file: "crates/napl-sync-api/src/main.rs"
+    lines:
+      - 1
+      - 234
+    note: "the napl-sync-api binary: serve and provision, the SYNC_CAS environment variables, exit code 2 for usage or configuration errors"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-sync-api/src/refname.rs"
+    lines:
+      - 1
+      - 78
+    note: "parse_ref classifies a ref name: the branches, proposals and conflicts families and their character sets and length limits"
+  - promptLines:
+      - 27
+      - 27
+    file: "crates/napl-sync-api/src/s3.rs"
+    lines:
+      - 1
+      - 134
+    note: "ObjectStore bucket client: object_key layout, put_if_absent with If-None-Match star and precondition answers as Exists, get, unavailable otherwise"
+  - promptLines:
+      - 89
+      - 94
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 1
+      - 1539
+    note: "the router and the routes: path parsing, request-id handling, body parsing, error answers, the object and ref and events routes with the long-poll feed"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-sync-api/src/wire.rs"
+    lines:
+      - 1
+      - 271
+    note: "SyncError and the status and outcome pairs, the request limits, is_hash and is_request_id"
+  - promptLines:
+      - 29
+      - 31
+    file: "crates/napl-sync-api/src/rescan.rs"
+    lines:
+      - 7
+      - 65
+    note: "the server-side rescan for secrets"
+  - promptLines:
+      - 33
+      - 35
+    file: "crates/napl-sync-api/src/transport.rs"
+    lines:
+      - 13
+      - 192
+    note: "postgres and the bucket are reached over verified tls"
+  - promptLines:
+      - 51
+      - 53
+    file: "crates/napl-sync-api/src/device.rs"
+    lines:
+      - 11
+      - 379
+    note: "the device flow that signs a person in"
+  - promptLines:
+      - 55
+      - 57
+    file: "crates/napl-sync-api/src/tenancy.rs"
+    lines:
+      - 14
+      - 498
+    note: "orgs, projects, members and grants"
+  - promptLines:
+      - 59
+      - 63
+    file: "crates/napl-sync-api/src/policy.rs"
+    lines:
+      - 4
+      - 317
+    note: "the policy of a project"
+  - promptLines:
+      - 65
+      - 73
+    file: "crates/napl-sync-api/src/landing.rs"
+    lines:
+      - 15
+      - 1027
+    note: "how a landing is judged when a branch moves"
+  - promptLines:
+      - 83
+      - 85
+    file: "crates/napl-sync-api/src/records.rs"
+    lines:
+      - 7
+      - 145
+    note: "the record files of a branch"
+  - promptLines:
+      - 95
+      - 118
+    file: "crates/napl-sync-api/src/web/mod.rs"
+    lines:
+      - 1
+      - 571
+    note: "the web read surface under app, server rendered and working without script"
+  - promptLines:
+      - 95
+      - 118
+    file: "crates/napl-sync-api/src/web/pages.rs"
+    lines:
+      - 10
+      - 673
+    note: "the pages of the web read surface"
+  - promptLines:
+      - 95
+      - 118
+    file: "crates/napl-sync-api/src/web/session.rs"
+    lines:
+      - 9
+      - 240
+    note: "the web sign-in links and sessions"
+  - promptLines:
+      - 95
+      - 118
+    file: "crates/napl-sync-api/src/web/html.rs"
+    lines:
+      - 1
+      - 156
+    note: "the html the web pages are written with"
+  - promptLines:
+      - 95
+      - 118
+    file: "crates/napl-sync-api/src/web/view.rs"
+    lines:
+      - 10
+      - 147
+    note: "what the web surface reads of a branch"
+  - promptLines:
+      - 95
+      - 118
+    file: "crates/napl-sync-api/src/web/blocks.rs"
+    lines:
+      - 3
+      - 137
+    note: "the blocks a prompt is shown as"
+  - promptLines:
+      - 95
+      - 118
+    file: "crates/napl-sync-api/src/web/style.rs"
+    lines:
+      - 1
+      - 9
+    note: "the style of the web pages"
+  - promptLines:
+      - 120
+      - 122
+    file: "crates/napl-sync-api/src/openapi.rs"
+    lines:
+      - 3
+      - 370
+    note: "the openapi document of the service"
+  - promptLines:
+      - 124
+      - 130
+    file: "crates/napl-sync-api/src/query.rs"
+    lines:
+      - 19
+      - 1130
+    note: "the hosted query document"
+  - promptLines:
+      - 132
+      - 134
+    file: "crates/napl-sync-api/src/merge.rs"
+    lines:
+      - 18
+      - 422
+    note: "the merge preview"
+  - promptLines:
+      - 136
+      - 138
+    file: "crates/napl-sync-api/src/maintenance.rs"
+    lines:
+      - 8
+      - 382
+    note: "the operator commands: provision, approve, erase and gc"
+  - promptLines:
+      - 5
+      - 5
+    file: "crates/napl-sync-api/src/refname.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no proto feature, so the file is under no feature gate"
+napl-store event v1 158
+{"content":"c3092511f88658a69958fc5b2a4cb519fdf27e026376d5d35aabbfe68626b7ee","parents":["d67aa79769d97200dbf6883b4663e416b5c65ecd3dfe056c4b4e1fe2a59864da"]}
+napl-store receipt v1 3986
+{"baseStateKey":"68ebcdb0e37a535ef4c131639ab4a627cbdfff138021ad045d0843fed78e97aa","baseStoreSnapshot":"9d5713b60cf1b938dd7f0761ea5e4a33511e98bdc0b1b003233364602dac942e","baseWorkspaceHash":"d6f9253ff9d5522333d43806525c32acf540b285ed82986ab8bcaffcbe40cd85","candidateTreeHash":"eb0456bc58976459156a389f537cc4726405b2988423996c7e617a9abff06740","contractVersion":5,"inputKey":"1fec903044e73f67cea9691641d9caa6ce8bc48da3f4415cef283976ea401c6b","module":"napl_sync_api","outputManifest":[{"hash":"bfbb74927167af1b66663e47f594211ad597214c22ab14164f0a1065f78c5181","path":"crates/napl-sync-api/src/auth.rs"},{"hash":"34303fc8e34111de312a195c9483574660224cc2b1a03cd17947f9f8cabb657c","path":"crates/napl-sync-api/src/cas.rs"},{"hash":"64227987cb7e4e9904f75eca9cdd6325e124c055074ab3237744179788c9c996","path":"crates/napl-sync-api/src/db.rs"},{"hash":"1cb5d6f43320708da99a52a972ef9e566fe6f82b3c23b7530439cae75c37b827","path":"crates/napl-sync-api/src/device.rs"},{"hash":"02e9306d9a0aa0b9339bf382109ebfc5ca726c383df0a538b608ac79b8329d41","path":"crates/napl-sync-api/src/envelope.rs"},{"hash":"899e85ecc0065c6d64b5bac24902ee5f589bd7e45d78eb13d9f7233a82fa9e57","path":"crates/napl-sync-api/src/landing.rs"},{"hash":"8506505add7b66f8442eb94332c108b7bb0cf83d1358ed444c441d6ce36b306d","path":"crates/napl-sync-api/src/main.rs"},{"hash":"c6a11b6e42a87da42350540980853a29770a8602b29e1907b366794d6b88e0c9","path":"crates/napl-sync-api/src/maintenance.rs"},{"hash":"c559a6d76d68b1d7678b492383a9bb14d2c90b6f2a56f891a5fc47c6d678861c","path":"crates/napl-sync-api/src/merge.rs"},{"hash":"67c9f62df837e4136b877ef3e16af1d79e9c14eece4cba1805003440bad81d94","path":"crates/napl-sync-api/src/openapi.rs"},{"hash":"005ce3eaeefc38766e4fafa9dfa087bf166ba6454b256cb71833213ca1247abb","path":"crates/napl-sync-api/src/policy.rs"},{"hash":"5bd9d3b977716a3e5a8d29cd7a1e0188667fbe43b1c3eafe0f4473c2066e5a94","path":"crates/napl-sync-api/src/query.rs"},{"hash":"14c528a18e4d9ca58c7f2a00744169e7a1538bd9ecb09d47c18908afce3cd9c0","path":"crates/napl-sync-api/src/records.rs"},{"hash":"a17aeb468169378b3486a190960ae28d6b09b951d0d06da5985c5fabb65a10b2","path":"crates/napl-sync-api/src/refname.rs"},{"hash":"6ebb2b64aaae9192b6b19a5d8491653d34fe1d6449df74ee10df3b9a3a323d26","path":"crates/napl-sync-api/src/rescan.rs"},{"hash":"ed70c192ef112982cf031abf3bad67d75c870ae8e902ce8d42fad7583688c7f1","path":"crates/napl-sync-api/src/s3.rs"},{"hash":"510e265e82bb338ce6d606f6f158d0cddc3461567427aab69c16f91bdb661f4c","path":"crates/napl-sync-api/src/server.rs"},{"hash":"63b4ccbba22469fd0318289ea03dbb07ed7a7d4f32668e06193262cc4e89e640","path":"crates/napl-sync-api/src/tenancy.rs"},{"hash":"1466ec33c029c742366e8d615c6b741c92d41ba168cc939cf99b88b446c4f904","path":"crates/napl-sync-api/src/transport.rs"},{"hash":"fddf664bdbad635ac7637481192d1e0c2dd2e0b706d1b7cc47df1da1a173ebc4","path":"crates/napl-sync-api/src/web/blocks.rs"},{"hash":"4fdda3869dfde7c402f55141882d2b6c632aba98c7679b27f23d1a2d202c9a50","path":"crates/napl-sync-api/src/web/html.rs"},{"hash":"6febb882383879fa5314f2013a54760802a86ee9894a741496b230dbf1148e10","path":"crates/napl-sync-api/src/web/mod.rs"},{"hash":"b2980d7626e8a0b4892c93943ea8c82fdb618a29f6f48668999b115282ef05a5","path":"crates/napl-sync-api/src/web/pages.rs"},{"hash":"a9d616a5595454e60fb5bb23016396a3e69295635f245e7b132ffaf38eedfb89","path":"crates/napl-sync-api/src/web/session.rs"},{"hash":"22286a3962b7682ccac048d73a591c0d85e4340b93eee3136b558a98c991efa9","path":"crates/napl-sync-api/src/web/style.rs"},{"hash":"04c632b871ab78833baeba846c35612ecee1151c911665f033c1c88b37906372","path":"crates/napl-sync-api/src/web/view.rs"},{"hash":"d26273c2e4f841525f1e72bde845fe630ff651731ddb0f07a675a2d875616d27","path":"crates/napl-sync-api/src/wire.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"3d24808c2d9b6f5546420c48d34e0e8afb8f8f4ad010d03c959bf86ce8a1a4d0","target":"rust"}
+napl-store transition v1 1865
+{"baseStateKey":"68ebcdb0e37a535ef4c131639ab4a627cbdfff138021ad045d0843fed78e97aa","contractVersion":5,"derivedProjections":["crates/napl-sync-api/src/lib.rs"],"inputKey":"1fec903044e73f67cea9691641d9caa6ce8bc48da3f4415cef283976ea401c6b","installPaths":["crates/napl-sync-api/src/auth.rs","crates/napl-sync-api/src/cas.rs","crates/napl-sync-api/src/db.rs","crates/napl-sync-api/src/device.rs","crates/napl-sync-api/src/envelope.rs","crates/napl-sync-api/src/landing.rs","crates/napl-sync-api/src/main.rs","crates/napl-sync-api/src/maintenance.rs","crates/napl-sync-api/src/merge.rs","crates/napl-sync-api/src/openapi.rs","crates/napl-sync-api/src/policy.rs","crates/napl-sync-api/src/query.rs","crates/napl-sync-api/src/records.rs","crates/napl-sync-api/src/refname.rs","crates/napl-sync-api/src/rescan.rs","crates/napl-sync-api/src/s3.rs","crates/napl-sync-api/src/server.rs","crates/napl-sync-api/src/tenancy.rs","crates/napl-sync-api/src/transport.rs","crates/napl-sync-api/src/web/blocks.rs","crates/napl-sync-api/src/web/html.rs","crates/napl-sync-api/src/web/mod.rs","crates/napl-sync-api/src/web/pages.rs","crates/napl-sync-api/src/web/session.rs","crates/napl-sync-api/src/web/style.rs","crates/napl-sync-api/src/web/view.rs","crates/napl-sync-api/src/wire.rs"],"module":"napl_sync_api","newState":"0e5871e4dd4a9fb5be9e67d8af8c74b81d72b9e957714725b16efc68c9edeac7","readSet":["base-state:68ebcdb0e37a535ef4c131639ab4a627cbdfff138021ad045d0843fed78e97aa","input-key:1fec903044e73f67cea9691641d9caa6ce8bc48da3f4415cef283976ea401c6b","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"468fe03493557de3ebb14fd423d05d8903156ad1790139c51280de7c5de24500","surface":"3d3db31866b68ee477603de6e814e4c023bdc55dcc93a807a0507d895d968582","target":"rust","writeSet":["owned:crates/napl-sync-api","module-state:rust/napl_sync_api"]}

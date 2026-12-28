@@ -1890,3 +1890,75 @@ entries:
       - 8
       - 352
     note: "the library API of the engine"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
