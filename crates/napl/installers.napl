@@ -45,7 +45,11 @@ Every harness registers the eight events `session-start`, `prompt`,
 `session-end` under the name the harness gives each, running
 `napl hook <harness> <event>` with a timeout of 10 seconds, or 3 for the
 Codex `session-end`. The tool events match only the tools that matter:
-shell commands before a tool and file edits after one. Copilot denies a
+shell commands before a tool and file edits after one. Claude Code runs
+shell commands with its `Bash` tool and its `PowerShell` tool, so its
+pre-tool matcher is `Bash|PowerShell`, which it reads as a list of two
+exact tool names. The hook file of the Claude Code plugin in `plugins/`
+holds the same hooks. Copilot denies a
 tool call when its `preToolUse` hook fails, so that one hook first checks
 that napl is on `PATH` and otherwise exits 0.
 
@@ -56,6 +60,13 @@ which both `sh` and PowerShell read, except for Codex, which runs hooks
 through `cmd.exe` on Windows and gets `|| exit 0`. Setting a harness up
 again rewrites an entry that still holds exactly the bare command an
 earlier napl wrote, in place, and leaves every other command alone.
+
+An earlier napl wrote the Claude Code pre-tool matcher as `Bash`. Setting
+Claude Code up again changes that matcher to `Bash|PowerShell`, in place,
+where the install record says napl added the hook and every handler of the
+group is napl's command. Only the matcher changes. A matcher with any
+other value, a group that also holds a command that is not napl's, a hook
+napl has no record of adding and the order of the file stay as they are.
 
 The MCP entry runs `napl mcp`. The instructions apply to every request,
 questions and commits included, and tell the agent:
@@ -122,8 +133,7 @@ neither the note nor the subagent digest, Copilot no note. The `generic`
 hook gets no context, no reminder and cannot block. None approves.
 `preToolGate` is a fact about the harness's event, not the policy. The
 table on the agents page of the docs says the same, and a test holds the
-two together. napl installs the Claude Code pre-tool hook for the `Bash`
-tool alone, so a command run by its PowerShell tool is not seen there.
+two together.
 
 `napl status` without `--module` carries `harnesses`, one row for each
 harness set up in the project, in the order above: `{name, installed,
@@ -293,6 +303,18 @@ expect: { inside: installed, otherwise: incomplete, exit_code: 1, snippet_runs: 
 name: "an installed hook exits 0 when napl exits 2 and a second init upgrades old entries"
 given: { napl_on_path: exits_2, then: [init_all_harnesses, write_bare_commands, doctor, init_all_harnesses] }
 expect: { hook_exit: 0, doctor_hooks: warn, after_upgrade: current_bytes }
+:::
+
+::: test
+name: a Claude Code PowerShell call is captured and gated as a Bash call is
+given: { preToolGate: commit, call: [PowerShell, Bash], command: git commit }
+expect: { captured: true, decision: deny }
+:::
+
+::: test
+name: a second init renews the old Claude Code matcher and nothing else
+given: { held: [Bash, "Bash|Read", shared_group, unrecorded_hook], then: [init, remove] }
+expect: { Bash: "Bash|PowerShell", others: unchanged, after_remove: original_bytes }
 :::
 
 ::: test

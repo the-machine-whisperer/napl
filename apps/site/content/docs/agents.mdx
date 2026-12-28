@@ -97,6 +97,10 @@ against the real thing. Treat them as untried.
 | Can block a tool call before it runs                 | `preToolGate`    | yes         | yes   | yes                         | yes               | no           |
 | Approving from inside the harness                    | `approval`       | no          | no    | do not rely on it           | do not rely on it | no           |
 
+With `"preToolGate": "commit"` in the [team policy](/docs/teams), a harness that can block
+stops an agent's `git commit` or `git push` while a prompt is unrecorded. It is off by
+default. The check reads only recent records; `napl precommit` reads everything and counts.
+
 `napl status` prints the same answers, under the field names above, for the harnesses set up
 in your project, with `installed` saying whether the hook file still runs all of napl's hooks.
 `napl status --human` puts them in a table.
@@ -110,8 +114,11 @@ napl status --human
 - It cannot approve a proposal. Approval is `napl review` in your own terminal.
 - A file changed by a shell command counts like one an edit tool changed: napl compares the
   working tree with how it was when the prompt arrived.
-- napl's hook before a tool call matches the `Bash` tool only, so it does not see a command
-  run by the PowerShell tool.
+- A project set up by an earlier napl has a hook before a tool call that matches the `Bash`
+  tool only. Run `napl init --agent claude-code` once more, and it matches the `PowerShell`
+  tool too. That run changes the matcher of the hook napl added and nothing else. A matcher
+  you changed stays as it is, and so does one napl's hook shares with a command of your own:
+  add `PowerShell` to it yourself.
 - A project that registers an `Elicitation` or `ElicitationResult` hook cannot use
   `napl review` at all until the hook is removed.
 

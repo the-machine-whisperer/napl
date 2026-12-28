@@ -135,6 +135,7 @@ pub struct HookEntry {
     pub native: &'static str,
     pub command: String,
     pub upgrades: Vec<(String, String)>,
+    pub renews: Vec<(&'static str, &'static str)>,
     pub node: Node,
 }
 
@@ -237,7 +238,7 @@ pub fn hooks(harness: Harness) -> [Hook; 8] {
         Harness::ClaudeCode => [
             hook("session-start", "SessionStart", None, 10),
             hook("prompt", "UserPromptSubmit", None, 10),
-            hook("pre-tool", "PreToolUse", Some("Bash"), 10),
+            hook("pre-tool", "PreToolUse", Some("Bash|PowerShell"), 10),
             hook(
                 "post-tool",
                 "PostToolUse",
@@ -331,6 +332,15 @@ pub fn upgrades(harness: Harness, hook: &Hook) -> Vec<(String, String)> {
         .collect()
 }
 
+fn renews(harness: Harness, hook: &Hook) -> Vec<(&'static str, &'static str)> {
+    match (harness, hook.matcher) {
+        (Harness::ClaudeCode, Some(current)) if hook.event == "pre-tool" => {
+            vec![("Bash", current)]
+        }
+        _ => Vec::new(),
+    }
+}
+
 fn matcher_member(matcher: Option<&'static str>) -> Vec<(&'static str, Node)> {
     matcher
         .map(|value| ("matcher", text(value)))
@@ -378,6 +388,7 @@ fn hook_entries(harness: Harness) -> Vec<HookEntry> {
             native: hook.native,
             command: command_line(harness, hook.event),
             upgrades: upgrades(harness, hook),
+            renews: renews(harness, hook),
             node: entry(harness, hook),
         })
         .collect()
