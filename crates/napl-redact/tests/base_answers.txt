@@ -1,0 +1,8 @@
+corpus 0 texts=200 hits=396 eca9084dfcbaf001
+corpus 1 texts=200 hits=36 75f9b665cdc6d4eb
+corpus 2 texts=158 hits=32 ce466922b4bbcaeb
+edges 0 texts=15 hits=46 58275e16af71ca6f
+mixed 0 texts=200 hits=894 5454bc43963f23bb
+mixed 1 texts=200 hits=914 18c6fc8890160403
+mixed 2 texts=200 hits=878 93c6e9b6719ccab9
+long 0 texts=12 hits=2084 8c9abb76ea56c9cc
