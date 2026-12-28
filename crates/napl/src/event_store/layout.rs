@@ -11,14 +11,19 @@ pub const SEGMENTS: &str = "segments";
 pub const INDEX: &str = "index.json";
 pub const LOCK: &str = "index.lock";
 pub const SECRET: &str = "workspace.key";
+pub const BASE_VARIABLE: &str = if cfg!(windows) {
+    "LOCALAPPDATA"
+} else {
+    "HOME"
+};
 
 const ID_BYTES: usize = 8;
 const SECRET_BYTES: usize = 32;
 
-pub fn data_home(xdg: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
+pub fn data_home(xdg: Option<OsString>, base: Option<OsString>) -> Option<PathBuf> {
     let absolute = |value: OsString| Some(PathBuf::from(value)).filter(|path| path.is_absolute());
     xdg.and_then(absolute)
-        .or_else(|| home.and_then(absolute).map(|home| platform_data_dir(&home)))
+        .or_else(|| base.and_then(absolute).map(|base| platform_data_dir(&base)))
 }
 
 #[cfg(target_os = "macos")]
@@ -26,7 +31,12 @@ fn platform_data_dir(home: &Path) -> PathBuf {
     home.join("Library").join("Application Support")
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn platform_data_dir(local_app_data: &Path) -> PathBuf {
+    local_app_data.to_path_buf()
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn platform_data_dir(home: &Path) -> PathBuf {
     home.join(".local").join("share")
 }

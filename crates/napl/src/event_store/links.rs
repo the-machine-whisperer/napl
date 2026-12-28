@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use super::layout::{
-    create_private_file, make_dirs, segments_dir, workspace_dir, workspace_id, SECRET,
+    create_private_file, make_dirs, segments_dir, workspace_dir, workspace_id, BASE_VARIABLE,
+    SECRET,
 };
 use super::origin::HARNESS_ORIGIN;
 use super::reader::{self, Record};
@@ -110,7 +111,7 @@ pub fn data_dir(workspace: &Path) -> io::Result<PathBuf> {
     let home = crate::hook::data_home().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
-            "neither XDG_DATA_HOME nor HOME names an absolute data home",
+            format!("neither XDG_DATA_HOME nor {BASE_VARIABLE} names an absolute data home"),
         )
     })?;
     Ok(workspace_dir(&home, &workspace_id(&canonical(workspace))))

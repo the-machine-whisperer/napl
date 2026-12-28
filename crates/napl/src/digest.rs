@@ -6,8 +6,9 @@ use serde_json::{json, Value};
 use crate::amend::{outline, Outline, Section};
 use crate::ci::paired;
 use crate::error::Result;
-use crate::event_store::indexer::{RETENTION_MILLIS, WARNING_MILLIS};
+use crate::event_store::indexer::WARNING_MILLIS;
 use crate::event_store::links::{self, Aside, PromptEvent, Undecided};
+use crate::event_store::retention;
 use crate::event_store::{checkouts, clock, ulid};
 use crate::proposals::{self, Pending, ProposalView};
 use crate::review::beyond;
@@ -190,8 +191,9 @@ fn expiry_lines(root: &Path, left: &Undecided, now: u64) -> Vec<String> {
         .open
         .iter()
         .chain(left.aside.iter().map(|aside| &aside.event));
+    let kept = retention::millis(retention::waiting_days(retention::days(root)));
     going.extend(prompts.filter_map(|event| {
-        let gone_at = ulid::millis_of(&event.id)?.saturating_add(RETENTION_MILLIS);
+        let gone_at = ulid::millis_of(&event.id)?.saturating_add(kept);
         let what = format!(
             "prompt {} \"{}\"",
             event.id,

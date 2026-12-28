@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, BufRead as _};
 use std::path::Path;
 
 use serde_json::Value;
@@ -77,14 +77,16 @@ pub fn process_alive(pid: u64) -> bool {
 
 fn split_lines(bytes: &[u8]) -> (Vec<&[u8]>, &[u8]) {
     let mut lines = Vec::new();
-    let mut start = 0;
-    for (index, byte) in bytes.iter().enumerate() {
-        if *byte == b'\n' {
-            lines.push(&bytes[start..index]);
-            start = index + 1;
-        }
+    let mut rest = bytes;
+    loop {
+        let mut after = rest;
+        let taken = after.skip_until(b'\n').unwrap_or(0);
+        let Some((b'\n', line)) = rest[..taken].split_last() else {
+            return (lines, rest);
+        };
+        lines.push(line);
+        rest = after;
     }
-    (lines, &bytes[start..])
 }
 
 fn fault_text(fault: LineFault) -> &'static str {
@@ -95,7 +97,7 @@ fn fault_text(fault: LineFault) -> &'static str {
     }
 }
 
-fn read_segment(dir: &Path, name: &str, writer: &str, scan: &mut Scan) {
+fn read_segment(dir: &Path, name: &str, writer: &str, skipped: &[&str], scan: &mut Scan) {
     let bytes = match fs::read(dir.join(name)) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -124,6 +126,9 @@ fn read_segment(dir: &Path, name: &str, writer: &str, scan: &mut Scan) {
     let mut started = false;
     let mut finished = false;
     for (number, line) in lines.iter().enumerate() {
+        if marked(line, skipped) {
+            continue;
+        }
         match parse_line(line) {
             Ok(value) => match id_of(&value).filter(|id| is_valid(id)) {
                 Some(id) => {
@@ -184,11 +189,21 @@ pub fn list_segments(segments_dir: &Path) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
+fn marked(line: &[u8], skipped: &[&str]) -> bool {
+    !skipped.is_empty()
+        && std::str::from_utf8(line)
+            .is_ok_and(|text| skipped.iter().any(|marker| text.contains(marker)))
+}
+
 pub fn scan_named(segments_dir: &Path, names: &[String]) -> Scan {
+    read_named(segments_dir, names, &[])
+}
+
+fn read_named(segments_dir: &Path, names: &[String], skipped: &[&str]) -> Scan {
     let mut scanned = Scan::default();
     for name in names {
         if let Some(writer) = segment_writer(name) {
-            read_segment(segments_dir, name, writer, &mut scanned);
+            read_segment(segments_dir, name, writer, skipped, &mut scanned);
         }
     }
     scanned.records.sort_by(|left, right| {
@@ -203,11 +218,19 @@ pub fn scan_named(segments_dir: &Path, names: &[String]) -> Scan {
 }
 
 pub fn scan_newest(segments_dir: &Path, newest: Option<usize>) -> io::Result<Scan> {
+    read_newest(segments_dir, newest, &[])
+}
+
+pub fn scan_skipping(segments_dir: &Path, skipped: &[&str]) -> io::Result<Scan> {
+    read_newest(segments_dir, None, skipped)
+}
+
+fn read_newest(segments_dir: &Path, newest: Option<usize>, skipped: &[&str]) -> io::Result<Scan> {
     let mut attempts = 1;
     loop {
         let names = list_segments(segments_dir)?;
         let skip = newest.map_or(0, |count| names.len().saturating_sub(count));
-        let scanned = scan_named(segments_dir, &names[skip..]);
+        let scanned = read_named(segments_dir, &names[skip..], skipped);
         if !scanned.vanished || attempts >= READ_ATTEMPTS {
             return Ok(scanned);
         }

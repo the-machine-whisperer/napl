@@ -1,6 +1,7 @@
 pub mod checkouts;
 pub mod clock;
 pub mod crc;
+pub mod gate;
 pub mod indexer;
 pub mod layout;
 pub mod links;
@@ -8,6 +9,8 @@ pub mod normalize;
 pub mod origin;
 pub mod reader;
 pub mod record;
+pub mod retention;
+pub mod shell;
 pub mod snapshot;
 #[cfg(test)]
 pub mod test_support;
