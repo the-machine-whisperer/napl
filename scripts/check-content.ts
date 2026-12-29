@@ -58,6 +58,32 @@ const DRIFT_TERMS: Matcher[] = [
 
 type Violation = {file: string; line: number; column: number; message: string}
 
+const VERIFY_ROOT = join(ROOT, 'scripts/verify')
+
+const UNWIRED_HEADING = '## Not run by a workflow'
+
+function checkVerifyScripts(): Violation[] {
+  const file = join(VERIFY_ROOT, 'README.md')
+  const readme = readFileSync(file, 'utf8')
+  const unwired = (readme.split(`\n${UNWIRED_HEADING}\n`)[1] ?? '').split('\n## ')[0] ?? ''
+  const workflows = join(ROOT, '.github/workflows')
+  const wired = readdirSync(workflows)
+    .map((name) => readFileSync(join(workflows, name), 'utf8'))
+    .join('\n')
+    .split('\n')
+    .filter((line) => !line.trimStart().startsWith('#'))
+    .join('\n')
+  const report = (message: string): Violation => ({file: relative(ROOT, file), line: 1, column: 1, message})
+  return readdirSync(VERIFY_ROOT, {withFileTypes: true}).flatMap((entry) => {
+    const name = entry.isDirectory() ? `${entry.name}/` : entry.name
+    if (!entry.isDirectory() && !name.endsWith('.sh')) return []
+    if (!readme.includes(`\`${name}`)) return [report(`scripts/verify/${name} is not listed in this README.`)]
+    if (entry.isDirectory() || wired.includes(`scripts/verify/${name}`)) return []
+    if (new RegExp(`^- \`${name.replace('.', '\\.')}\`: \\S`, 'm').test(unwired)) return []
+    return [report(`scripts/verify/${name} is in no workflow and "${UNWIRED_HEADING}" gives no reason for it.`)]
+  })
+}
+
 type Line = {number: number; text: string}
 
 function isMarkdownFile(entry: Dirent): boolean {
@@ -348,6 +374,7 @@ function checkRegistryOrExit(): Violation[] {
 function main(): void {
   const registryViolations = checkRegistryOrExit()
   const violations = [
+    ...checkVerifyScripts(),
     ...collectFiles(CONTENT_ROOT, isMarkdownFile).flatMap(scanStyle),
     ...driftScope().flatMap(scanDrift),
     ...scanPackageDescription(),
