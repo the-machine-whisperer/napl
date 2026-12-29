@@ -3,10 +3,11 @@
 
 use super::html::{self, code, escape, link, project_path, Chrome};
 use super::{parameter, parameters, same_origin, signed_in, token_shaped, Served, FORM_LIMIT};
+use crate::auth::Session;
 use crate::invitation::{self, Accepted, Proof, Shown};
-use crate::server::{percent_decode, App};
+use crate::server::{percent_decode, read_body, App};
 use crate::wire::SyncError;
-use axum::body::{to_bytes, Body};
+use axum::body::Body;
 use axum::http::request::Parts;
 
 const FOOTER: &str = "<p>Change the spec with napl in your checkout.</p>";
@@ -66,18 +67,37 @@ fn facts(shown: &Shown) -> String {
     )
 }
 
+/// What a sign-in opens, said before the button.
+fn reach(limited_to: Option<&str>) -> String {
+    limited_to.map_or_else(
+        || "every project you belong to on this server".to_string(),
+        |org| format!("only the projects of <strong>{}</strong>", escape(org)),
+    )
+}
+
+fn sign_in_first(shown: &Shown) -> String {
+    let principal = escape(&shown.principal);
+    let known = match &shown.limited_to {
+        Some(org) => format!(
+            "<strong>{principal}</strong> is known in <strong>{}</strong> already, and an owner's link signs in new people only.",
+            escape(org)
+        ),
+        None => format!("Someone is signed in to this server as <strong>{principal}</strong> already, so the link alone does not sign you in under that name."),
+    };
+    format!(
+        "<p>{known} First sign this browser in as {principal}: run {} in a checkout where you are signed in and open the link it prints. \
+         Then open this invitation again.</p><p>If you cannot sign in, ask the operator of this server.</p>",
+        code("napl-sync web")
+    )
+}
+
 fn offer(shown: &Shown, token: &str, server: &str) -> String {
     let principal = escape(&shown.principal);
     if shown.frozen {
         return "<p role=\"alert\">This project takes no changes for now, so it cannot be joined yet. Try this link again later.</p>".to_string();
     }
     if shown.proof == Proof::SignInFirst {
-        return format!(
-            "<p>This server already knows <strong>{principal}</strong>, so the link alone does not sign you in under that name. \
-             First sign this browser in as {principal}: run {} in a checkout where you are signed in and open the link it prints. \
-             Then open this invitation again.</p><p>If you cannot sign in, ask the operator of this server.</p>",
-            code("napl-sync web")
-        );
+        return sign_in_first(shown);
     }
     let hidden = format!(
         "<input type=\"hidden\" name=\"invitation\" value=\"{}\">",
@@ -86,7 +106,8 @@ fn offer(shown: &Shown, token: &str, server: &str) -> String {
     let command = code(&format!("napl-sync login --server {server}"));
     let asked = format!(
         "<p>In your terminal run {command}. It prints a code. Enter only a code that your own terminal printed, \
-         never one that someone sent you: the terminal that printed the code will be signed in as {principal}.</p>"
+         never one that someone sent you: the terminal that printed the code will be signed in as {principal}, and that sign-in opens {}.</p>",
+        reach(shown.limited_to.as_deref())
     );
     if shown.proof == Proof::SignedIn {
         format!(
@@ -117,32 +138,33 @@ fn refused_elsewhere() -> Served {
 async fn invited(
     app: &App,
     token: &str,
-    principal: Option<&str>,
+    session: Option<&Session>,
     status: u16,
     error: Option<&str>,
 ) -> Result<Served, SyncError> {
-    Ok(
-        match invitation::preview(&app.db, token, principal).await? {
-            Some(shown) => {
-                let body = format!(
-                    "{}{}{}",
-                    alert(error),
-                    facts(&shown),
-                    offer(&shown, token, &app.settings.public_url)
-                );
-                framed(status, "Join a project", &body, principal)
-            }
-            None => gone(),
-        },
-    )
+    let principal = session.map(|session| session.principal.as_str());
+    Ok(match invitation::preview(&app.db, token, session).await? {
+        Some(shown) => {
+            let body = format!(
+                "{}{}{}",
+                alert(error),
+                facts(&shown),
+                offer(&shown, token, &app.settings.public_url)
+            );
+            framed(status, "Join a project", &body, principal)
+        }
+        None => gone(),
+    })
 }
 
-fn own(principal: &str, status: u16, error: Option<&str>) -> Served {
+fn own(session: &Session, status: u16, error: Option<&str>) -> Served {
+    let principal = session.principal.as_str();
     let body = format!(
-        "{}<p>This signs a terminal in as <strong>{}</strong>, with everything you can do on this server.</p>\
+        "{}<p>This signs a terminal in as <strong>{}</strong>. Like your own sign-in, that opens {}.</p>\
          <p>Enter only a code that your own terminal printed, never one that someone sent you.</p>{}",
         alert(error),
         escape(principal),
+        reach(session.limited_to.as_deref()),
         code_form("/app/approve", "", true, "Sign the terminal in")
     );
     framed(status, "Approve a sign-in", &body, Some(principal))
@@ -167,17 +189,18 @@ fn terminal_signed_in(principal: &str) -> String {
 
 pub async fn show(app: &App, parts: &Parts) -> Result<Served, SyncError> {
     let session = signed_in(app, parts).await?;
-    let principal = session.as_ref().map(|session| session.principal.as_str());
     let params = parameters(&parts.uri);
     match parameter(&params, "invitation") {
-        Some(token) if token_shaped(token) => invited(app, token, principal, 200, None).await,
+        Some(token) if token_shaped(token) => {
+            invited(app, token, session.as_ref(), 200, None).await
+        }
         Some(_) => Ok(gone()),
-        None => Ok(principal.map_or_else(|| how(200), |principal| own(principal, 200, None))),
+        None => Ok(session.map_or_else(|| how(200), |session| own(&session, 200, None))),
     }
 }
 
 async fn form(body: Body) -> String {
-    to_bytes(body, FORM_LIMIT)
+    read_body(body, FORM_LIMIT)
         .await
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         .unwrap_or_default()
@@ -203,13 +226,14 @@ pub async fn approve(app: &App, parts: &Parts, body: Body) -> Result<Served, Syn
     if !same_origin(parts, &app.settings.public_url) {
         return Ok(refused_elsewhere());
     }
+    let sent = form(body).await;
     let Some(session) = signed_in(app, parts).await? else {
         return Ok(answered(how(401), "unauthenticated"));
     };
     let principal = session.principal.as_str();
-    let typed = field(&form(body).await, "code");
+    let typed = field(&sent, "code");
     if typed.trim().is_empty() {
-        return Ok(answered(own(principal, 400, Some(NO_CODE)), "usage"));
+        return Ok(answered(own(&session, 400, Some(NO_CODE)), "usage"));
     }
     match crate::device::approve(&app.db, &session, &typed).await {
         Ok(()) => Ok(framed(
@@ -219,9 +243,12 @@ pub async fn approve(app: &App, parts: &Parts, body: Body) -> Result<Served, Syn
             Some(principal),
         )),
         Err(refused) if matches!(refused.outcome, "expired-token" | "slow-down") => Ok(answered(
-            own(principal, refused.status, Some(said(&refused))),
+            own(&session, refused.status, Some(said(&refused))),
             refused.outcome,
         )),
+        Err(refused) if refused.outcome == "unauthenticated" => {
+            Ok(answered(how(401), "unauthenticated"))
+        }
         Err(error) => Err(error),
     }
 }
@@ -235,27 +262,34 @@ pub async fn join(
     if !same_origin(parts, &app.settings.public_url) {
         return Ok(refused_elsewhere());
     }
+    let sent = form(body).await;
     let session = signed_in(app, parts).await?;
     let principal = session.as_ref().map(|session| session.principal.as_str());
-    let sent = form(body).await;
     let token = field(&sent, "invitation");
     if !token_shaped(&token) {
         return Ok(gone());
     }
     let typed = field(&sent, "code");
-    let accepted = invitation::accept(&app.db, &token, &typed, principal, request_id).await?;
+    let accepted =
+        invitation::accept(&app.db, &token, &typed, session.as_ref(), request_id).await?;
     match accepted {
         Accepted::Gone => Ok(gone()),
         Accepted::NoCode => {
-            let served = invited(app, &token, principal, 400, Some(NO_CODE)).await?;
+            let served = invited(app, &token, session.as_ref(), 400, Some(NO_CODE)).await?;
             Ok(answered(served, "usage"))
         }
         Accepted::SignInFirst => {
-            let served = invited(app, &token, principal, 403, None).await?;
+            let served = invited(app, &token, session.as_ref(), 403, None).await?;
             Ok(answered(served, "forbidden"))
         }
         Accepted::Code(refused) => {
-            let served = invited(app, &token, principal, refused.status, Some(said(&refused)));
+            let served = invited(
+                app,
+                &token,
+                session.as_ref(),
+                refused.status,
+                Some(said(&refused)),
+            );
             Ok(answered(served.await?, refused.outcome))
         }
         Accepted::Joined {

@@ -1,7 +1,8 @@
-use crate::auth::Role;
+use crate::auth::{ask, still, Caller, Role};
 use crate::db::{db_err, scoped, Db, RefState};
 use crate::hold::{self, Access};
 use crate::landing::{self, Audited};
+use crate::locks;
 use crate::policy::{self, Policy};
 use crate::records::{self, Records};
 use crate::refname::RefKind;
@@ -443,15 +444,7 @@ pub async fn write_move(
         .await
         .map_err(db_err)?;
     }
-    if let Some(walk) = walk {
-        let nodes: Vec<String> = walk.nodes.iter().map(|(hash, _)| hash.clone()).collect();
-        tx.execute(
-            "insert into closed (org, project, hash) select $1, $2, unnest($3::text[]) on conflict do nothing",
-            &[&ctx.org, project, &nodes],
-        )
-        .await
-        .map_err(db_err)?;
-    }
+    mark_complete(tx, ctx, walk).await?;
     Ok(CasOk {
         value: request.next.clone(),
         version,
@@ -497,16 +490,95 @@ fn carries_records_only(kind: RefKind, request: &CasRequest) -> bool {
         && request.next == request.expected
 }
 
+/// Judges the objects a move brings: all there, promised as they may be, of the
+/// kind the ref wants and no draft among them.
+async fn judge_objects(
+    tx: &Transaction<'_>,
+    ctx: &CasContext,
+    kind: RefKind,
+    request: &CasRequest,
+) -> Result<Option<Walk>, SyncError> {
+    let walk = check_presence(tx, ctx, request).await?;
+    check_promised(tx, ctx, request, walk.as_ref()).await?;
+    if let (Some(next), Some(walk)) = (&request.next, &walk) {
+        check_kind(kind, next, walk)?;
+        check_drafts(tx, ctx, kind, request, walk).await?;
+    }
+    Ok(walk)
+}
+
+/// Records which objects are complete, so that no later walk goes into them.
+async fn mark_complete(
+    tx: &Transaction<'_>,
+    ctx: &CasContext,
+    walk: Option<&Walk>,
+) -> Result<(), SyncError> {
+    let Some(walk) = walk else {
+        return Ok(());
+    };
+    let nodes: Vec<&String> = walk.nodes.iter().map(|(hash, _)| hash).collect();
+    tx.execute(
+        "insert into closed (org, project, hash) select $1, $2, unnest($3::text[]) on conflict do nothing",
+        &[&ctx.org, &ctx.project, &nodes],
+    )
+    .await
+    .map_err(db_err)?;
+    Ok(())
+}
+
+/// Walks the objects of a move once before the move holds anything, which is
+/// the long part of a first push, and marks them complete. The move then judges
+/// them again, in no time. Only `gc` takes a mark away or an object, and it
+/// waits for the same turn.
+async fn prepare(
+    db: &Db,
+    who: &Caller,
+    ctx: &CasContext,
+    kind: RefKind,
+    request: &CasRequest,
+) -> Result<(), SyncError> {
+    if request.next.is_none() {
+        return Ok(());
+    }
+    let mut conn = db.conn().await?;
+    let tx = scoped(&mut conn, &ctx.org).await?;
+    locks::turn(&tx, &ctx.project).await?;
+    ask(&tx, who, &ctx.project, Role::moves_refs).await?;
+    hold::require(&tx, &ctx.project, Access::Write).await?;
+    let walk = judge_objects(&tx, ctx, kind, request).await?;
+    mark_complete(&tx, ctx, walk.as_ref()).await?;
+    still(&tx, who, &ctx.project, None, Role::moves_refs).await?;
+    tx.commit().await.map_err(db_err)
+}
+
+/// Opens the transaction of a move: takes the project's row, asks whether the
+/// caller is still let in, and answers with the role they have now. The role
+/// cannot change before the move ends, since that takes the same row; whether
+/// the caller is let in can, so the move asks once more before it commits.
+async fn opened(
+    tx: &Transaction<'_>,
+    who: &Caller,
+    ctx: &CasContext,
+) -> Result<CasContext, SyncError> {
+    locks::project_in_turn(tx, &ctx.project).await?;
+    let role = ask(tx, who, &ctx.project, Role::moves_refs).await?;
+    hold::require(tx, &ctx.project, Access::Write).await?;
+    Ok(CasContext {
+        role,
+        ..ctx.clone()
+    })
+}
+
 async fn set_records(
     db: &Db,
+    who: &Caller,
     ctx: &CasContext,
     ref_name: &str,
     request: &CasRequest,
 ) -> Result<CasOk, SyncError> {
     let mut conn = db.conn().await?;
     let tx = scoped(&mut conn, &ctx.org).await?;
-    lock_project(&tx, &ctx.project).await?;
-    hold::require(&tx, &ctx.project, Access::Write).await?;
+    let ctx = &opened(&tx, who, ctx).await?;
     let current = current_ref(&tx, &ctx.project, ref_name).await?;
     if current.value != request.expected {
         return Err(cas_conflict(
@@ -532,6 +604,7 @@ async fn set_records(
     )
     .await
     .map_err(db_err)?;
+    still(&tx, who, &ctx.project, None, Role::moves_refs).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(CasOk {
         value: current.value,
@@ -576,6 +649,7 @@ pub async fn lock_project(tx: &Transaction<'_>, project: &str) -> Result<(), Syn
 pub async fn cas(
     db: &Db,
     store: &ObjectStore,
+    who: &Caller,
     ctx: &CasContext,
     ref_name: &str,
     kind: RefKind,
@@ -587,20 +661,15 @@ pub async fn cas(
         ));
     }
     if carries_records_only(kind, request) {
-        return set_records(db, ctx, ref_name, request).await;
+        return set_records(db, who, ctx, ref_name, request).await;
     }
+    prepare(db, who, ctx, kind, request).await?;
     let audited = landing::audit(db, store, ctx, ref_name, kind, request).await?;
     let mut conn = db.conn().await?;
     let tx = scoped(&mut conn, &ctx.org).await?;
-    lock_project(&tx, &ctx.project).await?;
-    hold::require(&tx, &ctx.project, Access::Write).await?;
-    let walk = check_presence(&tx, ctx, request).await?;
+    let ctx = &opened(&tx, who, ctx).await?;
+    let walk = judge_objects(&tx, ctx, kind, request).await?;
     let rules = stored_policy(&tx, &ctx.project).await?;
-    check_promised(&tx, ctx, request, walk.as_ref()).await?;
-    if let (Some(next), Some(walk)) = (&request.next, &walk) {
-        check_kind(kind, next, walk)?;
-        check_drafts(&tx, ctx, kind, request, walk).await?;
-    }
     let current = current_ref(&tx, &ctx.project, ref_name).await?;
     if current.value != request.expected {
         return Err(cas_conflict(
@@ -624,6 +693,7 @@ pub async fn cas(
     )
     .await?;
     let done = write_move(&tx, ctx, ref_name, request, walk.as_ref()).await?;
+    still(&tx, who, &ctx.project, None, Role::moves_refs).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(done)
 }

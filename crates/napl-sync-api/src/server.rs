@@ -1,18 +1,21 @@
-use crate::auth::{caller, project_name_ok, AuthMode, Caller, OpenProjects, Role};
+use crate::auth::{ask, caller, project_name_ok, still, AuthMode, Caller, OpenProjects, Role};
 use crate::cas::{cas, CasContext, CasRequest};
+use crate::collect::remove_unindexed;
 use crate::db::{db_err, scoped, set, Db, EventRow};
 use crate::envelope::{inspect, Inspected};
 use crate::hold::{self, Access, Hold, DEFAULT_QUOTA_BYTES};
+use crate::locks;
 use crate::merge::MergeQueue;
 use crate::query::QueryConfig;
 use crate::refname::{parse_ref, RefKind};
 use crate::rescan::{blocking_rules, refuse_secrets};
 use crate::s3::{ObjectStore, Stored};
 use crate::wire::{
-    draft_not_syncable, forbidden, is_hash, is_request_id, object_absent, project_absent,
-    ref_name_invalid, ref_server_owned, reset_not_allowed, resource_limit, secret_detected,
-    unauthenticated, unsupported_version, usage, SyncError, EVENT_LIMIT_MAX, MAX_NAMES,
-    MAX_OBJECT_BYTES, REASON_MAX, WAIT_DEFAULT_SECONDS, WAIT_MAX_SECONDS,
+    body_timeout, draft_not_syncable, forbidden, is_hash, is_request_id, object_absent,
+    project_absent, ref_name_invalid, ref_server_owned, reset_not_allowed, resource_limit,
+    secret_detected, unauthenticated, unavailable, unsupported_version, usage, SyncError,
+    BODY_SECONDS, EVENT_LIMIT_MAX, MAX_NAMES, MAX_OBJECT_BYTES, REASON_MAX, WAIT_DEFAULT_SECONDS,
+    WAIT_MAX_SECONDS,
 };
 use crate::{device, invitation, query, records, tenancy, web};
 use axum::body::{to_bytes, Body};
@@ -223,7 +226,7 @@ const PROJECT_ROUTES: [ProjectRoute; 15] = [
     project_route("PUT", "members/*", Access::Write, |name| {
         Route::Member(percent_decode(name))
     }),
-    project_route("DELETE", "members/*", Access::Write, |name| {
+    project_route("DELETE", "members/*", Access::Read, |name| {
         Route::MemberRemove(percent_decode(name))
     }),
     project_route("POST", "invitations", Access::Write, |_| Route::Invitations),
@@ -452,10 +455,12 @@ fn parse_events_query(query: Option<&str>) -> Result<EventsQuery, SyncError> {
     Ok(parsed)
 }
 
-async fn read_body(body: Body, limit: usize) -> Result<Vec<u8>, SyncError> {
-    match to_bytes(body, limit).await {
-        Ok(bytes) => Ok(bytes.to_vec()),
-        Err(_) => Err(resource_limit(limit + 1)),
+pub(crate) async fn read_body(body: Body, limit: usize) -> Result<Vec<u8>, SyncError> {
+    let arriving = to_bytes(body, limit);
+    match tokio::time::timeout(Duration::from_secs(BODY_SECONDS), arriving).await {
+        Ok(Ok(bytes)) => Ok(bytes.to_vec()),
+        Ok(Err(_)) => Err(resource_limit(limit + 1)),
+        Err(_) => Err(body_timeout()),
     }
 }
 
@@ -494,6 +499,7 @@ async fn record_ingress(
 ) -> Result<(), SyncError> {
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
+    still(&tx, who, project, None, |_| true).await?;
     let target = format!(
         "{reason}:{}",
         names.first().map(String::as_str).unwrap_or("")
@@ -508,19 +514,26 @@ async fn record_ingress(
     tx.commit().await.map_err(db_err)
 }
 
-struct Upload<'a> {
-    project: &'a str,
-    name: &'a str,
-    inspected: &'a Inspected,
+struct Upload {
+    project: String,
+    name: String,
+    inspected: Inspected,
     size: usize,
-    request_id: &'a str,
+    request_id: String,
     relayed: bool,
+}
+
+/// What settling an upload needs, owned, so that its task outlives the request.
+struct Sink {
+    db: Db,
+    store: ObjectStore,
+    default_quota: i64,
 }
 
 async fn record_decision(
     tx: &tokio_postgres::Transaction<'_>,
     who: &Caller,
-    upload: &Upload<'_>,
+    upload: &Upload,
 ) -> Result<(), SyncError> {
     let Some(decision) = upload
         .inspected
@@ -559,16 +572,23 @@ async fn record_decision(
     Ok(())
 }
 
+impl Upload {
+    fn open_to(&self, role: Role) -> bool {
+        role != Role::Reviewer || self.inspected.kind.as_wire() == "decision"
+    }
+}
+
 /// Answers nothing when the object is stored already, else the project as it
 /// stands, to judge the new bytes by.
 async fn existing_object(
     app: &App,
     who: &Caller,
-    upload: &Upload<'_>,
+    upload: &Upload,
 ) -> Result<Option<Hold>, SyncError> {
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
-    let held = hold::require(&tx, upload.project, Access::Write).await?;
+    still(&tx, who, &upload.project, None, |role| upload.open_to(role)).await?;
+    let held = hold::require(&tx, &upload.project, Access::Write).await?;
     let found = tx
         .execute(
             "update objects set unreachable_since = null where project = $1 and hash = $2",
@@ -603,34 +623,28 @@ async fn proposal_approved(
     Ok(row.is_some())
 }
 
-/// The insert locks the project's usage row through the byte count, so two
-/// uploads are judged one after the other and cannot both take the last room.
-/// A compare-and-swap never locks that row, so uploads do not wait for one.
-async fn index_object(
-    app: &App,
+/// Writes what an object names, each list in one statement.
+async fn write_index(
+    tx: &tokio_postgres::Transaction<'_>,
     who: &Caller,
-    upload: &Upload<'_>,
-    stored: Stored,
-    bytes: Vec<u8>,
-) -> Result<bool, SyncError> {
-    let mut conn = app.db.conn().await?;
-    let tx = scoped(&mut conn, &who.org).await?;
-    let size = i32::try_from(upload.size).unwrap_or(i32::MAX);
-    let (project, name, inspected) = (upload.project, upload.name, upload.inspected);
-    let created = tx
-        .execute(
-            "insert into objects (org, project, hash, kind, size, uploaded_by) values ($1, $2, $3, $4, $5, $6) \
-             on conflict do nothing",
-            &[&who.org, &project, &name, &inspected.kind.as_wire(), &size, &who.actor],
-        )
-        .await
-        .map_err(db_err)?
-        == 1;
-    for edge in &inspected.edges {
+    upload: &Upload,
+) -> Result<(), SyncError> {
+    let (project, name, inspected) = (&upload.project, &upload.name, &upload.inspected);
+    let edges = &inspected.edges;
+    if !edges.is_empty() {
         tx.execute(
-            "insert into edges (org, project, src, dst, role, promisable) values ($1, $2, $3, $4, $5, $6) \
+            "insert into edges (org, project, src, dst, role, promisable) \
+             select $1, $2, $3, e.dst, e.role, e.promisable \
+             from unnest($4::text[], $5::text[], $6::bool[]) as e (dst, role, promisable) \
              on conflict do nothing",
-            &[&who.org, &project, &name, &edge.dst, &edge.role, &edge.promisable],
+            &[
+                &who.org,
+                project,
+                name,
+                &edges.iter().map(|edge| &edge.dst).collect::<Vec<_>>(),
+                &edges.iter().map(|edge| &edge.role).collect::<Vec<_>>(),
+                &edges.iter().map(|edge| edge.promisable).collect::<Vec<_>>(),
+            ],
         )
         .await
         .map_err(db_err)?;
@@ -641,8 +655,8 @@ async fn index_object(
              values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict do nothing",
             &[
                 &who.org,
-                &project,
-                &name,
+                project,
+                name,
                 &decision.subject_kind,
                 &decision.subject_id,
                 &decision.outcome,
@@ -653,68 +667,133 @@ async fn index_object(
         .await
         .map_err(db_err)?;
     }
-    for reference in &inspected.prompt_refs {
+    let refs = &inspected.prompt_refs;
+    if !refs.is_empty() {
         tx.execute(
             "insert into prompt_refs (org, project, proposal, ref_id, hmac, harness, session, excerpt, principal) \
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict do nothing",
+             select $1, $2, $3, r.id, r.hmac, r.harness, r.session, r.excerpt, $4 \
+             from unnest($5::text[], $6::text[], $7::text[], $8::text[], $9::text[]) \
+             as r (id, hmac, harness, session, excerpt) on conflict do nothing",
             &[
                 &who.org,
-                &project,
-                &name,
-                &reference.id,
-                &reference.hmac,
-                &reference.harness,
-                &reference.session,
-                &reference.excerpt,
+                project,
+                name,
                 &who.actor,
+                &refs.iter().map(|r| &r.id).collect::<Vec<_>>(),
+                &refs.iter().map(|r| &r.hmac).collect::<Vec<_>>(),
+                &refs.iter().map(|r| &r.harness).collect::<Vec<_>>(),
+                &refs.iter().map(|r| &r.session).collect::<Vec<_>>(),
+                &refs.iter().map(|r| &r.excerpt).collect::<Vec<_>>(),
             ],
         )
         .await
         .map_err(db_err)?;
     }
-    record_decision(&tx, who, upload).await?;
+    Ok(())
+}
+
+/// The insert locks the project's usage row through the byte count, so two
+/// uploads are judged one after the other and cannot both take the last room.
+/// A compare-and-swap never locks that row, so uploads do not wait for one.
+/// `made` turns true when the bytes are put here. Everything that takes time,
+/// the queue for that row and the bucket among it, comes before the caller's
+/// name is held; the caller is asked for last.
+async fn index_object(
+    sink: &Sink,
+    who: &Caller,
+    upload: &Upload,
+    stored: Stored,
+    bytes: Vec<u8>,
+    made: &mut bool,
+) -> Result<bool, SyncError> {
+    let mut conn = sink.db.conn().await?;
+    let tx = scoped(&mut conn, &who.org).await?;
+    let open_to = |role| upload.open_to(role);
+    ask(&tx, who, &upload.project, open_to).await?;
+    let size = i32::try_from(upload.size).unwrap_or(i32::MAX);
+    let kind = upload.inspected.kind.as_wire();
+    let created = tx
+        .execute(
+            "insert into objects (org, project, hash, kind, size, uploaded_by) values ($1, $2, $3, $4, $5, $6) \
+             on conflict do nothing",
+            &[&who.org, &upload.project, &upload.name, &kind, &size, &who.actor],
+        )
+        .await
+        .map_err(db_err)?
+        == 1;
     if created {
-        judge_stored(app, &tx, upload, stored, bytes).await?;
+        judge_stored(sink, &tx, upload, stored, bytes, made).await?;
+        write_index(&tx, who, upload).await?;
     } else {
-        hold::require(&tx, upload.project, Access::Write).await?;
+        hold::require(&tx, &upload.project, Access::Write).await?;
     }
+    still(&tx, who, &upload.project, None, open_to).await?;
+    record_decision(&tx, who, upload).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(created)
 }
 
-/// Refusing drops the transaction, and the bytes this upload put in the bucket
-/// go while the row lock still holds back anyone indexing the same name. An
-/// upload that found the bytes there puts them again, since a refused one may
-/// have just removed them.
+/// An upload that found the bytes there puts them again, since a refused one
+/// may have just removed them. The object's new row keeps others from removing
+/// them after that.
 async fn judge_stored(
-    app: &App,
+    sink: &Sink,
     tx: &tokio_postgres::Transaction<'_>,
-    upload: &Upload<'_>,
+    upload: &Upload,
     stored: Stored,
     bytes: Vec<u8>,
+    made: &mut bool,
 ) -> Result<(), SyncError> {
-    let held = hold::read(tx, upload.project).await?;
+    let held = hold::read(tx, &upload.project).await?;
     let before = Hold {
         used_bytes: held.used_bytes - i64::try_from(upload.size).unwrap_or(i64::MAX),
         ..held
     };
-    let judged = held
-        .allow(Access::Write)
-        .and_then(|()| before.room_for(upload.size, app.project_quota_bytes));
-    match judged {
-        Ok(()) if stored == Stored::Exists => app
+    held.allow(Access::Write)?;
+    before.room_for(upload.size, sink.default_quota)?;
+    if stored == Stored::Exists {
+        let again = sink
             .store
-            .put_if_absent(upload.project, upload.name, bytes)
-            .await
-            .map(|_| ()),
-        Ok(()) => Ok(()),
-        Err(refused) => {
-            if stored == Stored::Created {
-                if let Err(error) = app.store.delete(upload.project, upload.name).await {
-                    eprintln!("a refused upload stays in the bucket: {}", error.outcome);
+            .put_if_absent(&upload.project, &upload.name, bytes)
+            .await?;
+        *made = again == Stored::Created;
+    }
+    Ok(())
+}
+
+async fn discard(sink: &Sink, who: &Caller, upload: &Upload) -> Result<(), SyncError> {
+    let mut conn = sink.db.conn().await?;
+    let tx = scoped(&mut conn, &who.org).await?;
+    remove_unindexed(tx, &sink.store, &who.org, &upload.project, &upload.name).await?;
+    Ok(())
+}
+
+/// Puts the bytes and indexes them. It runs on a task of its own, so a client
+/// that hangs up stops neither step, and bytes it put that end with no row are
+/// removed.
+async fn settle(
+    sink: Sink,
+    who: Caller,
+    upload: Upload,
+    bytes: Vec<u8>,
+) -> Result<bool, SyncError> {
+    let stored = sink
+        .store
+        .put_if_absent(&upload.project, &upload.name, bytes.clone())
+        .await?;
+    let mut made = stored == Stored::Created;
+    match index_object(&sink, &who, &upload, stored, bytes, &mut made).await {
+        Ok(created) => Ok(created || stored == Stored::Created),
+        Err(error) => {
+            if made {
+                if let Err(left) = discard(&sink, &who, &upload).await {
+                    eprintln!(
+                        "bytes without a row stay in the bucket until gc: {}",
+                        left.outcome
+                    );
                 }
             }
-            Err(refused)
+            Err(error)
         }
     }
 }
@@ -758,11 +837,11 @@ async fn object_put(
         }
     };
     let upload = Upload {
-        project,
-        name,
-        inspected: &inspected,
+        project: project.to_string(),
+        name: name.to_string(),
+        inspected,
         size: bytes.len(),
-        request_id,
+        request_id: request_id.to_string(),
         relayed,
     };
     let Some(held) = existing_object(app, who, &upload).await? else {
@@ -777,16 +856,15 @@ async fn object_put(
         return Err(draft_not_syncable(&names));
     }
     held.room_for(upload.size, app.project_quota_bytes)?;
-    let stored = app
-        .store
-        .put_if_absent(project, name, bytes.clone())
-        .await?;
-    let created = index_object(app, who, &upload, stored, bytes).await?;
-    let outcome = if created || stored == Stored::Created {
-        "created"
-    } else {
-        "exists"
+    let sink = Sink {
+        db: app.db.clone(),
+        store: app.store.clone(),
+        default_quota: app.project_quota_bytes,
     };
+    let created = tokio::spawn(settle(sink, who.clone(), upload, bytes))
+        .await
+        .map_err(|error| unavailable(format!("the upload task failed: {error}")))??;
+    let outcome = if created { "created" } else { "exists" };
     let status = if outcome == "created" { 201 } else { 200 };
     Ok((
         status,
@@ -907,7 +985,7 @@ async fn ref_cas(
         role: who.role,
         request_id: request_id.to_string(),
     };
-    match cas(&app.db, &app.store, &ctx, name, kind, &request).await {
+    match cas(&app.db, &app.store, who, &ctx, name, kind, &request).await {
         Ok(done) => {
             app.merges.enqueue(&who.org, project);
             Ok((
@@ -1031,7 +1109,11 @@ async fn string_body<const N: usize>(
     body: Body,
     fields: [&str; N],
 ) -> Result<[String; N], SyncError> {
-    let object = parse_body(&read_body(body, JSON_BODY_LIMIT).await?)?;
+    strings(&read_body(body, JSON_BODY_LIMIT).await?, fields)
+}
+
+fn strings<const N: usize>(sent: &[u8], fields: [&str; N]) -> Result<[String; N], SyncError> {
+    let object = parse_body(sent)?;
     let mut allowed: Vec<&str> = vec!["v"];
     allowed.extend(fields);
     reject_unknown(&object, &allowed)?;
@@ -1111,20 +1193,21 @@ async fn global(
             Ok(Reply::Json(200, device::refresh(&app.db, &token).await?))
         }
         Route::Revoke => {
-            tenancy::revoke(&app.db, headers).await?;
+            locks::insist(|| tenancy::revoke(&app.db, headers)).await?;
             Ok(Reply::Empty)
         }
         Route::Approve => {
+            let sent = read_body(body, JSON_BODY_LIMIT).await?;
             let session = crate::auth::session(&app.db, headers).await?;
-            let [code] = string_body(body, ["userCode"]).await?;
+            let [code] = strings(&sent, ["userCode"])?;
             device::approve(&app.db, &session, &code).await?;
             Ok(Reply::Empty)
         }
         Route::Me => Ok(Reply::Json(200, device::whoami(&app.db, headers).await?)),
         Route::WebLink => {
+            let sent = read_body(body, JSON_BODY_LIMIT).await?;
             let session = crate::auth::session(&app.db, headers).await?;
-            let object = body_object(body).await?;
-            web_link(app, &session, object).await
+            web_link(app, &session, parse_body(&sent)?).await
         }
         _ => Err(project_absent()),
     }
@@ -1197,18 +1280,14 @@ async fn in_project(
                 .await
                 .map(json_reply)
         }
-        Route::Member(principal) => tenancy::put_member(
-            app,
-            who,
-            project,
-            &principal,
-            body_object(body).await?,
-            request_id,
-        )
-        .await
-        .map(json_reply),
+        Route::Member(principal) => {
+            let sent = body_object(body).await?;
+            let change =
+                || tenancy::put_member(app, who, project, &principal, sent.clone(), request_id);
+            locks::insist(change).await.map(json_reply)
+        }
         Route::MemberRemove(principal) => {
-            tenancy::remove_member(app, who, project, &principal, request_id)
+            locks::insist(|| tenancy::remove_member(app, who, project, &principal, request_id))
                 .await
                 .map(|()| Reply::Empty)
         }
@@ -1285,6 +1364,33 @@ async fn answer(
     if app.settings.mode == AuthMode::Token && crate::auth::bearer(&parts.headers).is_none() {
         return Err(unauthenticated());
     }
+    let body = match route {
+        Some(Route::Missing) => Body::from(read_body(body, JSON_BODY_LIMIT).await?),
+        _ => body,
+    };
+    let who = admitted(app, parts, project, access).await?;
+    let route = route.ok_or_else(|| usage(format!("no route for {} {rest}", parts.method)))?;
+    let request = ProjectRequest {
+        project,
+        uri: &parts.uri,
+        request_id,
+    };
+    let waits = matches!(route, Route::Events | Route::Query);
+    let reply = in_project(app, route, &who, &request, body).await?;
+    if waits {
+        admitted(app, parts, project, access).await?;
+    }
+    Ok(reply)
+}
+
+/// The caller, if there is one now and the project is not held. A request that
+/// waited asks again before it answers: the sign-in may have ended meanwhile.
+async fn admitted(
+    app: &App,
+    parts: &axum::http::request::Parts,
+    project: &str,
+    access: Access,
+) -> Result<Caller, SyncError> {
     let who = caller(
         &app.db,
         app.settings.mode,
@@ -1294,13 +1400,7 @@ async fn answer(
     )
     .await?;
     hold::gate(&app.db, &who.org, project, access).await?;
-    let route = route.ok_or_else(|| usage(format!("no route for {} {rest}", parts.method)))?;
-    let request = ProjectRequest {
-        project,
-        uri: &parts.uri,
-        request_id,
-    };
-    in_project(app, route, &who, &request, body).await
+    Ok(who)
 }
 
 fn log_line(
@@ -1472,6 +1572,7 @@ mod tests {
 
     async fn cas_outcome(name: &str, body: &str) -> &'static str {
         let who = Caller {
+            credential: crate::auth::Credential::Anonymous,
             org: "open".to_string(),
             actor: "anonymous".to_string(),
             role: Role::Owner,
@@ -1537,7 +1638,7 @@ mod tests {
             ("POST", "/v1/p/{project}/tokens", Write),
             ("GET", "/v1/p/{project}/members", Read),
             ("PUT", "/v1/p/{project}/members/{principal}", Write),
-            ("DELETE", "/v1/p/{project}/members/{principal}", Write),
+            ("DELETE", "/v1/p/{project}/members/{principal}", Read),
             ("POST", "/v1/p/{project}/invitations", Write),
             ("GET", "/v1/p/{project}/policy", Read),
             ("PUT", "/v1/p/{project}/policy", Write),

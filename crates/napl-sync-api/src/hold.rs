@@ -10,7 +10,7 @@ pub const DEFAULT_QUOTA_BYTES: i64 = 5 * 1024 * 1024 * 1024;
 pub enum Access {
     /// Goes on in every state: probes, sign-in, sign-out and revocation.
     Open,
-    /// Refused while the project is suspended.
+    /// Refused while the project is suspended: reading, and cutting someone off.
     Read,
     /// Refused while the project is frozen or suspended.
     Write,

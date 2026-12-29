@@ -12,7 +12,7 @@ export S3_SECRET_KEY=$(openssl rand -hex 24)
 docker compose -f deploy/compose.yaml up --build
 ```
 
-`migrate` runs once as the database owner, creates the `napl_sync_service` login with the password above and applies the SQL migrations. `sync-api` then runs with the service login only. That login is not a superuser, owns no table and has no `BYPASSRLS`, so row-level security per org binds it. The server refuses to start if its role could bypass it.
+`migrate` runs once as the database owner, creates the `napl_sync_service` login with the password above and applies the SQL migrations. `sync-api` then runs with the service login only. That login is not a superuser, owns no table and has no `BYPASSRLS`, so row-level security per org binds it. The server refuses to start if its role could bypass it. The database is PostgreSQL 17 or newer; `migrate` and the server refuse an older one, which cannot end a transaction that takes too long.
 
 Keep the two passwords: a later run needs the same ones.
 
@@ -27,7 +27,11 @@ docker compose -f deploy/compose.yaml run --rm operator erase --principal alice@
 docker compose -f deploy/compose.yaml run --rm operator gc
 ```
 
-`provision` prints an owner token once and, with `--public-url`, the owner's invitation link on a second line. `approve` signs a principal in without a link: run it with the code a client shows. `gc` deletes objects that have been unreachable for 30 days and sweeps expired credentials, invitations and prompt references, so run it daily.
+`provision` prints an owner token once and, with `--public-url`, the owner's invitation link on a second line. `approve` signs a principal in without a link: run it with the code a client shows. `gc` deletes objects that have been unreachable for 30 days, deletes bytes in the bucket that no row names once they are a day old, and sweeps credentials that expired or were ended, expired invitations and prompt references, so run it daily. It prints how many of each, the second kind as `orphaned`. An upload cut off by a crash of the server, or a `gc` that stopped half way, is what leaves such bytes. The bucket key needs to list the bucket as well as read, write and delete in it.
+
+`erase` and `gc` never keep a project or a name for longer than a second at a time, and `provision` for less than two. `erase` first ends all access of the person and then rewrites their rows in small steps, so it can take minutes for somebody who made a lot; `gc` works through a large project the same way. If something else holds the project or the name that `erase` or `provision` need, or the database is too slow to finish a step within a second, they let go, try again ten times within about ten seconds, and then end with exit code 2 and a line that says what was held. It also says whether anything has changed. `provision` has then changed nothing: run it again. `erase` may have ended the person's access and rewritten a part: run it again, also after it was killed, and it finishes. Until it has, nothing signs that name in. `gc` leaves what it cannot get to the next `gc`, says so and goes on.
+
+A command word or flag the binary does not know ends with exit code 2 and starts nothing. `--help` prints the commands. The server is `serve`, as in `compose.yaml`; with no command word it serves too.
 
 ## Bring people in
 
@@ -35,7 +39,7 @@ Send the owner the link `provision` printed. They run `napl-sync login --server 
 
 A link works once, for seven days, and holds no password: whoever opens it first gets in, so send it where only that person reads. A project holds one open link per person, and `DELETE /v1/p/{project}/members/{principal}` withdraws it.
 
-A name is one principal across every project of the server, and the service does not verify who holds it. A link alone therefore signs a name in only when nobody is signed in under it and it belongs to no project that the inviter does not own. Otherwise the person first signs their browser in with `napl-sync web` and then opens the link. A person with a web session can also approve a new terminal's code for themselves at `<PUBLIC_URL>/app/approve`.
+A name is one principal across every project of the server, and the service does not verify who holds it. An owner's link therefore signs in new people only, and that sign-in opens only the projects of the owner's org. Someone who is or was a member in that org first signs their browser in with `napl-sync web` and then opens the link. If they have no sign-in left, run `approve` with the code their terminal shows: that sign-in, like one from the link `provision` prints, opens every project they belong to. `provision --owner` ends the sign-ins that owners' links in the same org gave that name before. A person with a web session can also approve a new terminal's code for themselves at `<PUBLIC_URL>/app/approve`.
 
 ## Stop it
 
@@ -46,7 +50,7 @@ docker compose -f deploy/compose.yaml run --rm operator suspend --project app
 docker compose -f deploy/compose.yaml run --rm operator resume --project app
 ```
 
-A switch holds on the next request of every running server, with no restart. A frozen project (`--project` or `--all`) takes no writes: clients get 503 `frozen`, and reading, signing in and out and revoking tokens go on. `freeze --all` also freezes projects provisioned afterwards, until `thaw --all`. A suspended project answers 403 `suspended` to everything, reads and pages included. `erase` and `gc` work in either state. Each change of a project is one audit row.
+A switch holds on the next request of every running server, with no restart. A frozen project (`--project` or `--all`) takes no writes: clients get 503 `frozen`, and reading, signing in and out, revoking tokens and removing members go on. `freeze --all` also freezes projects provisioned afterwards, until `thaw --all`. A suspended project answers 403 `suspended` to everything, reads and pages included. The server's own merge previews write nothing to a frozen or suspended project either: a waiting preview runs after the thaw or resume. One still waiting when the server restarts is dropped, and the project's next push previews it again. `erase` and `gc` work in either state. Each change of a project is one audit row.
 
 ## Storage quota
 

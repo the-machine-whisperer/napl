@@ -1,5 +1,6 @@
 use crate::db::{db_err, scoped, set, Db};
 use crate::envelope::sha256_hex;
+use crate::locks;
 use crate::wire::{project_absent, unauthenticated, SyncError};
 use axum::http::HeaderMap;
 use std::collections::HashSet;
@@ -66,25 +67,49 @@ impl OpenProjects {
     }
 }
 
+/// What a caller was let in with, by its hash, so that a write can ask again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Credential {
+    Anonymous,
+    Session(String),
+    /// Its root is the principal the grant goes back to, over however many
+    /// grants in between, or a name of the operator's for that project.
+    Grant {
+        hash: String,
+        root: String,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caller {
     pub org: String,
     pub actor: String,
     pub role: Role,
+    pub credential: Credential,
 }
 
 impl Caller {
     /// A signed-in principal, not a project grant or the anonymous caller of
     /// open mode.
     pub fn is_person(&self) -> bool {
-        !self.actor.starts_with("token:") && !(self.org == OPEN_ORG && self.actor == ANONYMOUS)
+        matches!(self.credential, Credential::Session(_))
     }
 }
 
+/// A sign-in. One made through an owner's link is limited to that owner's org:
+/// `limited_to` goes into everything made from it and no step drops it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
+    pub hash: String,
     pub principal: String,
     pub chain: String,
+    pub limited_to: Option<String>,
+}
+
+impl Session {
+    pub fn reaches(&self, org: &str) -> bool {
+        self.limited_to.as_deref().is_none_or(|limit| limit == org)
+    }
 }
 
 fn name_ok(name: &str, max: usize, extra: &[u8]) -> bool {
@@ -129,17 +154,30 @@ pub fn bearer(headers: &HeaderMap) -> Option<&str> {
     (scheme.eq_ignore_ascii_case("bearer") && !token.trim().is_empty()).then(|| token.trim())
 }
 
+/// Whether what a row `t` was made from still stands: its chain has a live
+/// refresh token and nobody ended it, nor the standing it was made on. An ending
+/// deletes one of the two rows and neither ever comes back, so it reaches
+/// whatever hangs on them without touching it.
+pub(crate) const STANDS: &str =
+    "exists (select 1 from chains c join standings s on s.id = c.standing \
+     where c.chain = t.chain and c.expires_at > now())";
+
 async fn session_of(tx: &Transaction<'_>, hash: &str) -> Result<Option<Session>, SyncError> {
     let row = tx
         .query_opt(
-            "select principal, chain from sessions where hash = $1 and expires_at > now()",
+            &format!(
+                "select principal, chain, limited_to from sessions t \
+                 where hash = $1 and expires_at > now() and {STANDS}"
+            ),
             &[&hash],
         )
         .await
         .map_err(db_err)?;
     Ok(row.map(|row| Session {
+        hash: hash.to_string(),
         principal: row.get(0),
         chain: row.get(1),
+        limited_to: row.get(2),
     }))
 }
 
@@ -184,40 +222,172 @@ async fn open_caller(db: &Db, known: &OpenProjects, project: &str) -> Result<Cal
         org: OPEN_ORG.to_string(),
         actor: ANONYMOUS.to_string(),
         role: Role::Owner,
+        credential: Credential::Anonymous,
     })
+}
+
+/// Every live sign-in, a client's or a browser's.
+fn sign_ins() -> String {
+    format!(
+        "(select hash, principal, limited_to from sessions t where expires_at > now() and {STANDS} \
+         union all select hash, principal, limited_to from web_sessions t where expires_at > now() and {STANDS})"
+    )
+}
+
+pub(crate) async fn signed_in_still(
+    tx: &Transaction<'_>,
+    session: &Session,
+) -> Result<bool, SyncError> {
+    let found = tx
+        .query_opt(
+            &format!("select 1 from {} s where s.hash = $1", sign_ins()),
+            &[&session.hash],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(found.is_some())
+}
+
+/// The sign-in and its membership of a project, read in one statement, so that
+/// a sign-in that ended is never paired with a membership given later. A
+/// project outside the org of a limited sign-in does not exist for it.
+async fn standing(
+    tx: &Transaction<'_>,
+    hash: &str,
+    project: &str,
+) -> Result<Option<(String, Role)>, SyncError> {
+    let row = tx
+        .query_opt(
+            &format!(
+                "select m.org, m.role from {} s left join members m on m.principal = s.principal \
+                 and m.project = $2 and (s.limited_to is null or s.limited_to = m.org) where s.hash = $1",
+                sign_ins()
+            ),
+            &[&hash, &project],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or_else(unauthenticated)?;
+    let org: Option<String> = row.get(0);
+    let role: Option<String> = row.get(1);
+    Ok(org.zip(role.as_deref().and_then(Role::parse)))
 }
 
 pub async fn member_of(
     tx: &Transaction<'_>,
-    principal: &str,
+    session: &Session,
     project: &str,
-) -> Result<Option<Caller>, SyncError> {
-    let row = tx
-        .query_opt(
-            "select org, role from members where project = $1 and principal = $2",
-            &[&project, &principal],
+) -> Result<Caller, SyncError> {
+    set(tx, "app.principal", &session.principal).await?;
+    let (org, role) = standing(tx, &session.hash, project)
+        .await?
+        .ok_or_else(project_absent)?;
+    Ok(Caller {
+        org,
+        actor: session.principal.clone(),
+        role,
+        credential: Credential::Session(session.hash.clone()),
+    })
+}
+
+/// Every project the sign-in sees, with the role in it, read with the sign-in
+/// in one statement.
+pub(crate) async fn places(
+    tx: &Transaction<'_>,
+    session: &Session,
+) -> Result<Vec<(String, String)>, SyncError> {
+    set(tx, "app.principal", &session.principal).await?;
+    let rows = tx
+        .query(
+            &format!(
+                "select m.project, m.role from {} s left join members m on m.principal = s.principal \
+                 and (s.limited_to is null or s.limited_to = m.org) where s.hash = $1 order by m.project",
+                sign_ins()
+            ),
+            &[&session.hash],
         )
         .await
         .map_err(db_err)?;
-    Ok(row.and_then(|row| {
-        Some(Caller {
-            org: row.get(0),
-            actor: principal.to_string(),
-            role: Role::parse(row.get(1))?,
-        })
-    }))
+    if rows.is_empty() {
+        return Err(unauthenticated());
+    }
+    Ok(rows
+        .iter()
+        .filter_map(|row| row.get::<_, Option<String>>(0).zip(row.get(1)))
+        .collect())
 }
 
-pub async fn member_caller(db: &Db, principal: &str, project: &str) -> Result<Caller, SyncError> {
+/// The grants nobody ended: an ending deletes the standing they were minted on.
+pub(crate) const GRANTS: &str = "grants g join grant_standings s on s.id = g.standing";
+
+async fn grant_role(
+    tx: &Transaction<'_>,
+    hash: &str,
+    project: &str,
+) -> Result<Option<Role>, SyncError> {
+    let row = tx
+        .query_opt(
+            &format!(
+                "select g.role from {GRANTS} where g.hash = $1 and g.project = $2 \
+                 and (g.expires_at is null or g.expires_at > now())"
+            ),
+            &[&hash, &project],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(row.and_then(|row| Role::parse(row.get(0))))
+}
+
+/// Asks, inside the transaction of a write, whether what the caller came with
+/// lives and gives a role that is enough, and returns the role it gives now. On
+/// its own it refuses early; `still` decides.
+pub(crate) async fn ask(
+    tx: &Transaction<'_>,
+    who: &Caller,
+    project: &str,
+    enough: impl Fn(Role) -> bool,
+) -> Result<Role, SyncError> {
+    let role = match &who.credential {
+        Credential::Anonymous => Some(who.role),
+        Credential::Session(hash) => standing(tx, hash, project).await?.map(|(_, role)| role),
+        Credential::Grant { hash, .. } => grant_role(tx, hash, project).await?,
+    };
+    role.filter(|role| enough(*role))
+        .ok_or_else(unauthenticated)
+}
+
+/// Asks again under the lock that ending a sign-in or a grant takes, so an
+/// ending that has answered is seen and one in flight waits for the write. That
+/// lock is the name of whoever calls; for a grant, the name of its root, so
+/// that ending a person ends the grants that go back to them in one step.
+/// `about` is the principal the write changes. A write that may take long asks
+/// here last, right before it commits, so that it holds nobody's name longer
+/// than the asking.
+pub(crate) async fn still(
+    tx: &Transaction<'_>,
+    who: &Caller,
+    project: &str,
+    about: Option<&str>,
+    enough: impl Fn(Role) -> bool,
+) -> Result<Role, SyncError> {
+    let acting = match &who.credential {
+        Credential::Anonymous => None,
+        Credential::Session(_) => Some(who.actor.as_str()),
+        Credential::Grant { root, .. } => Some(root.as_str()),
+    };
+    locks::names(tx, acting, about).await?;
+    ask(tx, who, project, enough).await
+}
+
+pub async fn member_caller(db: &Db, session: &Session, project: &str) -> Result<Caller, SyncError> {
     if !project_name_ok(project) {
         return Err(project_absent());
     }
     let mut conn = db.conn().await?;
     let tx = scoped(&mut conn, "").await?;
-    set(&tx, "app.principal", principal).await?;
-    let found = member_of(&tx, principal, project).await?;
+    let found = member_of(&tx, session, project).await?;
     tx.commit().await.map_err(db_err)?;
-    found.ok_or_else(project_absent)
+    Ok(found)
 }
 
 /// A live project grant: its org and project, and who it calls as.
@@ -231,7 +401,10 @@ async fn grant_of(tx: &Transaction<'_>, hash: &str) -> Result<Option<Grant>, Syn
     set(tx, "app.token_hash", hash).await?;
     let row = tx
         .query_opt(
-            "select project, org, role from grants where hash = $1 and (expires_at is null or expires_at > now())",
+            &format!(
+                "select g.project, g.org, g.role, g.root from {GRANTS} \
+                 where g.hash = $1 and (g.expires_at is null or g.expires_at > now())"
+            ),
             &[&hash],
         )
         .await
@@ -243,6 +416,10 @@ async fn grant_of(tx: &Transaction<'_>, hash: &str) -> Result<Option<Grant>, Syn
                 org: row.get(1),
                 actor: format!("token:{}", &hash[..8]),
                 role: Role::parse(row.get(2)).ok_or_else(unauthenticated)?,
+                credential: Credential::Grant {
+                    hash: hash.to_string(),
+                    root: row.get(3),
+                },
             },
         })
     })
@@ -270,10 +447,9 @@ async fn token_caller(db: &Db, headers: &HeaderMap, project: &str) -> Result<Cal
         return Ok(grant.caller);
     }
     let session = session_of(&tx, &hash).await?.ok_or_else(unauthenticated)?;
-    set(&tx, "app.principal", &session.principal).await?;
-    let member = member_of(&tx, &session.principal, project).await?;
+    let member = member_of(&tx, &session, project).await?;
     tx.commit().await.map_err(db_err)?;
-    member.ok_or_else(project_absent)
+    Ok(member)
 }
 
 pub async fn caller(
