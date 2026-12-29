@@ -88,3 +88,11 @@ Probes are `GET /healthz` and `GET /readyz`. `GET /openapi.json` describes every
 ## Protected branches
 
 When the policy asks for an approver other than the author, a branch in `protectedRefs` takes a spec change only as the landing of a proposal that enough of those approvers approved, each approval once. A second approver adds theirs with `napl review` in their own linked checkout, which offers a proposal approved but not yet landed, and then runs `napl-sync push`. History that was never proposed, such as the first push of an existing project, needs an owner: push it before the policy is set, or move the ref with `"reset": true`.
+
+## Backups
+
+napl makes no backup of its own and promises none. What follows is for whoever runs the server.
+
+A backup of the database or of the bucket holds an erased person until it expires. Set backups of both to expire within 30 days.
+
+After a restore from a backup, run `erase` again for every person erased since that backup was made, and do it before the server takes requests: a restore brings their rows and their sign-ins back. The server cannot tell you who they are, because an erasure leaves only a tombstone. Keep your own note of whom you erased and when, outside the database and its backups, and delete each entry once the last backup that holds the person has expired.

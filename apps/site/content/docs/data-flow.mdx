@@ -60,6 +60,11 @@ claimed line, never the code and never other lines. The pull request check may s
 recognising a claim when the claimed lines change or repeat, and CI's napl must be as new as
 the developers'. See [sharing a waiting proposal](/docs/approving#sharing-a-waiting-proposal).
 
+Erasing a person on a server (`napl-sync-api erase`) cannot reach what is committed to git.
+Decisions that name your principal, provenance and excerpts stay in git history and in every
+clone, and the server keeps its copy of those objects. `erase` changes only the server's own
+database: it deletes your prompt references and sign-ins and replaces your name with a tombstone.
+
 Before napl stores free text an agent or you write (a reason, a note, a verdict's evidence)
 it replaces what looks like a secret or personal data with a marker. Add your own words in
 `.napl/redact.json`:
