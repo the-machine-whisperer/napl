@@ -80,7 +80,7 @@ Every gate takes the binary under test from `NAPL_BIN` and, where it says so, `N
 - V-43, `cargo run --release -p napl-bench -- mcp --n 200`: needs `NAPL_BIN`. No workflow runs it at full size, because making its workspace takes hours.
 - `approval-forgery.sh --napl <bin>`: V-34, needs `script` and, for channel 12, `napl-sync`.
 - `git-merge.sh --napl <bin> --git <bin>`: V-14, needs node. A run below 100 cases or 50 runs, or without merge renames, is `cannot-decide`.
-- `sas-landing.sh`: V-36, needs `NAPL_BIN` or a napl on PATH, git and jq.
+- `sas-landing.sh`: V-36, needs `NAPL_BIN` (or `--napl <bin>`), git and jq. Twenty spec-as-source landing cycles, with `napl status` and `napl fsck` read after every step.
 - `release-dryrun.sh`: V-30. `--local` needs cargo, npm, node and git on Linux x86-64; `--dispatch` needs an authenticated gh.
 - `check-summary.ts`: the validator described below, needs node.
 - `forgery/` holds the channels of `approval-forgery.sh`, `sync-cas/` the compose file of the hosted tests and their rig, and `c15/` the paired-control sampler of the I/O-bound timings, with its own README; no workflow runs it, because a shared runner is not the quiet host it needs.
@@ -96,7 +96,6 @@ Helpers of the `Gates` workflow:
 
 - `approval-forgery.sh`: channel 12 has no push contract to try, so the script answers `cannot-decide` on every host.
 - `git-merge.sh`: its staging layer needs `napl precommit --store-index`, which napl does not have, so it cannot pass.
-- `sas-landing.sh`: not among the gates the `Gates` workflow was ruled to run, and it currently answers `fail` on a `napl fsck` check after approval.
 - `canary-lib.sh`: a library, run through the two scripts that source it.
 
 ## Command protocols of the rigs

@@ -6,6 +6,7 @@ use napl::mcp::{handle_line, Session};
 use napl::proposals;
 use napl::review::{conduct, decision_json, proposal_subject};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 const PROMPT: &str = "crates/greeting/greeting.napl";
@@ -812,6 +813,112 @@ fn auto_mode_lands_within_its_guards_once_a_person_approved_the_policy_and_waits
     let decision: Value = serde_json::from_slice(&decision.stdout).unwrap();
     assert_eq!(decision["surface"], json!("auto-policy"));
     assert!(decision.get("durationMs").is_none());
+}
+
+#[test]
+fn fsck_is_healthy_after_a_person_approves_after_it_lands_and_for_a_teammate() {
+    let (_dir, root) = baseline("sas-healthy");
+    let id = propose(&root, RULES[0]);
+    let reviewed = at_a_terminal(&root, "y\n");
+    assert_eq!(
+        reviewed["decisions"][0]["satisfied"],
+        json!(true),
+        "{reviewed}"
+    );
+    assert_healthy(&root);
+    std::fs::remove_dir_all(local_area(&root)).unwrap();
+    assert_eq!(
+        state_of(&pending(&root), &id).as_deref(),
+        Some("approved-unrealized")
+    );
+    assert_healthy(&root);
+    stage_greeting(&root);
+    assert_eq!(napl(&root, &["commit"]).exit_code, 0);
+    assert_healthy(&root);
+}
+
+fn assert_healthy(root: &Path) {
+    let report = napl_value(root, &["fsck"]);
+    assert_eq!(report["healthy"], json!(true), "{report}");
+    assert_eq!(napl(root, &["fsck"]).exit_code, 0);
+}
+
+fn findings(root: &Path) -> Vec<Value> {
+    assert_ne!(napl(root, &["fsck"]).exit_code, 0);
+    let report = napl_value(root, &["fsck"]);
+    assert_eq!(report["healthy"], json!(false), "{report}");
+    report["findings"].as_array().unwrap().clone()
+}
+
+fn packs(root: &Path) -> BTreeSet<PathBuf> {
+    std::fs::read_dir(root.join(".napl/store/objects/pack"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect()
+}
+
+#[test]
+fn fsck_reports_an_approval_record_that_is_invalid_altered_or_gone() {
+    let (_dir, root) = baseline("sas-damaged");
+    let before = packs(&root);
+    let id = propose(&root, RULES[0]);
+    let decision = approve(&root, &id);
+    assert_healthy(&root);
+
+    let written = napl(&root, &["cat-file", &decision]).stdout;
+    let foreign = String::from_utf8(written)
+        .unwrap()
+        .replace(r#""surface":"tty""#, r#""surface":"sas-rig""#);
+    let store = root.join(".napl/store");
+    let planted = napl_store::store_io::publish_object(
+        &store,
+        napl_store::store_hash::ObjectKind::Decision,
+        foreign.as_bytes(),
+        "test",
+    )
+    .unwrap();
+    assert_ne!(planted, decision);
+    let found = findings(&root);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["kind"], json!("invalid-record"));
+    assert_eq!(found[0]["object"], json!(planted));
+    std::fs::remove_file(
+        store
+            .join("objects")
+            .join(&planted[..2])
+            .join(&planted[2..]),
+    )
+    .unwrap();
+    assert_healthy(&root);
+
+    let added: Vec<PathBuf> = packs(&root).difference(&before).cloned().collect();
+    let pack = added
+        .iter()
+        .find(|path| path.extension().is_some_and(|ext| ext == "naplpack"))
+        .unwrap();
+    let written = std::fs::read(pack).unwrap();
+    let mut altered = written.clone();
+    altered[written.len() / 2] ^= 1;
+    rewrite(pack, &altered);
+    let found = findings(&root);
+    assert!(
+        found.iter().any(|one| one["kind"] == json!("pack-damaged")),
+        "{found:?}"
+    );
+    rewrite(pack, &written);
+    assert_healthy(&root);
+
+    added
+        .iter()
+        .for_each(|path| std::fs::remove_file(path).unwrap());
+    let found = findings(&root);
+    let gone = json!({"from": format!(".napl/store/proposals/{id}"), "kind": "missing-object", "missing": decision});
+    assert!(found.contains(&gone), "{found:?}");
+}
+
+fn rewrite(path: &Path, bytes: &[u8]) {
+    std::fs::remove_file(path).unwrap();
+    std::fs::write(path, bytes).unwrap();
 }
 
 #[test]

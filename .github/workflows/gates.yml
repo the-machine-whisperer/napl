@@ -96,6 +96,9 @@ jobs:
       - name: V-35 injection
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: scripts/verify/ci-judge.sh scripts/verify/injection.sh
+      - name: V-36 spec-as-source landing
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/verify/sas-landing.sh
       - name: V-42 managed install
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: scripts/verify/ci-judge.sh scripts/verify/managed-install.sh
