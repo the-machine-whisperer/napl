@@ -84,6 +84,13 @@ The hook rig runs `<command> <harness> <event>` once per replayed event, with th
 
 The rig's scratch is `napl-bench-hook` under the system temporary directory unless `--scratch` names another one. A scratch inside a napl workspace is `cannot-decide` with an `infra` reason, because the hook under test would read that workspace.
 
+### `napl-bench telemetry-schema` (V-32) and `napl-bench mcp --n <calls>` (V-43)
+
+Both take the binary under test from `--napl-bin` or `NAPL_BIN`, work under the system temporary directory and run their control first or with the result: `cannot-decide` with an `infra: control-unflagged` reason when a planted fault is not reported.
+
+- `telemetry-schema` seeds 1,000 sessions (`--sessions`, `--seed`, default 1) with canaries, then judges the binary's `napl stats --export` file against the golden field set of the crate, for one developer and for two. It reads no export of another machine and judges no consent text.
+- `mcp` measures `napl_state` (digest), `napl_propose` and `napl_check` over MCP stdio on a workspace of 200 modules, 50,000 covered lines and 10,000 transitions that it makes with the binary under test. Making it takes hours: `--workspace <dir>` keeps it for the next run. A workspace or call count below that of the row is never a pass. A missed bar on a host whose CPU controls did not keep their CPU is `cannot-decide: host-not-quiet`. `--stand-in-delay-ms <ms>` measures a late stand-in server instead of napl.
+
 ## The validator
 
 ```sh
@@ -103,4 +110,4 @@ printf '%s\n' "$out" | tail -1 | node --experimental-strip-types scripts/verify/
 
 ## Emitting the line from Rust
 
-`crates/napl-bench/src/summary.rs` implements the contract. A subcommand builds a `Summary`, and `Summary::emit` prints the line and returns the exit code for its status. `usage_error` prints a usage message on standard error and returns exit code 2. The subcommands `store`, `history`, `hook`, `redaction` and `drift` of `napl-bench` each live in their own module under `crates/napl-bench/src`. Until a module is implemented it prints a `cannot-decide` line with the reason `not-built` and exits 3.
+`crates/napl-bench/src/summary.rs` implements the contract. A subcommand builds a `Summary`, and `Summary::emit` prints the line and returns the exit code for its status. `usage_error` prints a usage message on standard error and returns exit code 2. The subcommands `store`, `history`, `hook`, `redaction`, `drift`, `mcp` and `telemetry-schema` of `napl-bench` each live in their own module under `crates/napl-bench/src`. Until a module is implemented it prints a `cannot-decide` line with the reason `not-built` and exits 3.
