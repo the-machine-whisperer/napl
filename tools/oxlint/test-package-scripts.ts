@@ -5,7 +5,7 @@ import process from 'node:process'
 
 const repoRoot = process.cwd()
 
-const ALLOWED_SCRIPTS = new Set(['build', 'typecheck', 'test', 'lint', 'dev', 'deploy', 'prepare'])
+const ALLOWED_SCRIPTS = new Set(['build', 'typecheck', 'test', 'test:a11y', 'lint', 'dev', 'deploy', 'prepare'])
 
 const isGeneratedTree = (path: string): boolean => path.startsWith('.napl/') || path.includes('/.napl/')
 
