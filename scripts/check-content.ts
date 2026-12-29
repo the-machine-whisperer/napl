@@ -62,9 +62,10 @@ const VERIFY_ROOT = join(ROOT, 'scripts/verify')
 
 const UNWIRED_HEADING = '## Not run by a workflow'
 
-function checkVerifyScripts(): Violation[] {
-  const file = join(VERIFY_ROOT, 'README.md')
-  const readme = readFileSync(file, 'utf8')
+type VerifyDocs = {readme: string; unwired: string; wired: string}
+
+function readVerifyDocs(readmeFile: string): VerifyDocs {
+  const readme = readFileSync(readmeFile, 'utf8')
   const unwired = (readme.split(`\n${UNWIRED_HEADING}\n`)[1] ?? '').split('\n## ')[0] ?? ''
   const workflows = join(ROOT, '.github/workflows')
   const wired = readdirSync(workflows)
@@ -73,15 +74,33 @@ function checkVerifyScripts(): Violation[] {
     .split('\n')
     .filter((line) => !line.trimStart().startsWith('#'))
     .join('\n')
+  return {readme, unwired, wired}
+}
+
+function isListed(name: string, docs: VerifyDocs): boolean {
+  return docs.readme.includes(`\`${name}`)
+}
+
+function runsOrSaysWhyNot(name: string, docs: VerifyDocs): boolean {
+  if (docs.wired.includes(`scripts/verify/${name}`)) return true
+  return new RegExp(`^- \`${name.replace('.', '\\.')}\`: \\S`, 'm').test(docs.unwired)
+}
+
+function checkVerifyScripts(): Violation[] {
+  const file = join(VERIFY_ROOT, 'README.md')
+  const docs = readVerifyDocs(file)
   const report = (message: string): Violation => ({file: relative(ROOT, file), line: 1, column: 1, message})
-  return readdirSync(VERIFY_ROOT, {withFileTypes: true}).flatMap((entry) => {
-    const name = entry.isDirectory() ? `${entry.name}/` : entry.name
-    if (!entry.isDirectory() && !name.endsWith('.sh')) return []
-    if (!readme.includes(`\`${name}`)) return [report(`scripts/verify/${name} is not listed in this README.`)]
-    if (entry.isDirectory() || wired.includes(`scripts/verify/${name}`)) return []
-    if (new RegExp(`^- \`${name.replace('.', '\\.')}\`: \\S`, 'm').test(unwired)) return []
-    return [report(`scripts/verify/${name} is in no workflow and "${UNWIRED_HEADING}" gives no reason for it.`)]
-  })
+  const entries = readdirSync(VERIFY_ROOT, {withFileTypes: true})
+  const scripts = entries.map((entry) => entry.name).filter((name) => name.endsWith('.sh'))
+  const directories = entries.filter((entry) => entry.isDirectory()).map((entry) => `${entry.name}/`)
+  const unlisted = [...directories, ...scripts].filter((name) => !isListed(name, docs))
+  const unexplained = scripts.filter((name) => isListed(name, docs) && !runsOrSaysWhyNot(name, docs))
+  return [
+    ...unlisted.map((name) => report(`scripts/verify/${name} is not listed in this README.`)),
+    ...unexplained.map((name) =>
+      report(`scripts/verify/${name} is in no workflow and "${UNWIRED_HEADING}" gives no reason for it.`),
+    ),
+  ]
 }
 
 type Line = {number: number; text: string}
