@@ -33,6 +33,8 @@ pub const STORE_DIR: &str = ".napl/store";
 /// Where `napl-sync` records the hosted head it last saw, relative to the
 /// workspace root.
 pub(crate) const SYNC_STATE_FILE: &str = ".napl/sync-state.json";
+/// Where `napl-sync` records that a server told it its support has ended.
+pub(crate) const SYNC_NOTICE_FILE: &str = ".napl/sync-notice.json";
 /// The committed file `napl-sync link` writes: the workspace has a hosted copy.
 pub const REMOTE_FILE: &str = ".napl/remote.json";
 

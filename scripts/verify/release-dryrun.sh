@@ -687,10 +687,12 @@ scan_paths() {
   scanned=0
   provider_total=0
   proxy_files=0
+  unread=0
   list="$(find "$@" -type f 2>/dev/null | LC_ALL=C sort)"
   while IFS= read -r file; do
     [ -n "${file}" ] || continue
     scanned=$((scanned + 1))
+    [ -r "${file}" ] || unread=$((unread + 1))
     case "$(basename "${file}")" in
       *"${proxy_name}"*)
         note "packaged file named ${proxy_name}: ${file}"
@@ -1855,6 +1857,9 @@ run_dispatch() {
   linux_asset="$(find "${out}/artifacts" -type f -name "napl-${host_triple}" | head -1)"
   linux_sync_asset="$(find "${out}/artifacts" -type f -name "napl-sync-${host_triple}" | head -1)"
   if [ "$(uname -s)" != 'Linux' ] || [ "$(uname -m)" != 'x86_64' ] || [ -z "${linux_asset}" ] || [ -z "${linux_sync_asset}" ]; then
+    if [ -n "${linux_asset}" ] && [ -n "${linux_sync_asset}" ] && [ -z "${failures}" ]; then
+      cannot_decide "host:$(uname -s)-$(uname -m)" ''
+    fi
     record smoke-on-host fail "the Linux x86-64 smoke needs a Linux x86-64 host and both assets"
     finish ''
   fi
@@ -1885,6 +1890,9 @@ run_scan() {
   check scanned-at-least-one-file "${verdict}"
   check no-usage-proxy-file "${proxy_files}"
   check no-provider-name "${provider_total}"
+  if [ -z "${failures}" ] && [ "${unread}" -gt 0 ]; then
+    cannot_decide "infra: ${unread} files could not be read" ''
+  fi
   finish '"provider_hits":0,"usage_proxy_files":0'
 }
 

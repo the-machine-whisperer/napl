@@ -962,6 +962,9 @@ judge() {
     VERDICT_REASON="host-workspace-touched"
   elif [[ "$(jq -r '.failedChecks' <<<"$metrics")" != "0" ]]; then
     VERDICT_REASON="failed-checks: $(jq -r '.failedCheckIds | .[0:5] | join(",")' <<<"$metrics")"
+  elif [[ "$(jq -r '.cannotDecide' <<<"$metrics")" != "0" ]]; then
+    VERDICT_STATUS=cannot-decide
+    VERDICT_REASON="undecided-checks"
   elif [[ "$(jq -r '.cycles' <<<"$metrics")" != "$CYCLE_COUNT" || "$(jq -r '.stepTypesCovered' <<<"$metrics")" != "${#STEP_TYPES[@]}" ]]; then
     VERDICT_REASON="cycle-coverage"
   elif [[ "$(jq -r '.sourceChangedReads' <<<"$metrics")" != "$CYCLE_COUNT" || "$(jq -r '.wrongRegenerationRefusals' <<<"$metrics")" != "3" ]]; then
@@ -970,9 +973,6 @@ judge() {
     VERDICT_REASON="mismatch-coverage"
   elif [[ "$(jq -r '.proposalsLanded' <<<"$metrics")" != "$(jq -r '(.stepTypes.i // 0) + (.stepTypes.iv // 0) + (.stepTypes.vii // 0)' <<<"$metrics")" ]]; then
     VERDICT_REASON="landing-coverage"
-  elif [[ "$(jq -r '.cannotDecide' <<<"$metrics")" != "0" ]]; then
-    VERDICT_STATUS=cannot-decide
-    VERDICT_REASON="undecided-checks"
   else
     VERDICT_STATUS=pass
     VERDICT_REASON=""

@@ -88,6 +88,14 @@ pub fn create_private_file(path: &Path) -> io::Result<File> {
 }
 
 pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace(path, bytes, true)
+}
+
+pub fn write_private_unsynced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace(path, bytes, false)
+}
+
+fn replace(path: &Path, bytes: &[u8], synced: bool) -> io::Result<()> {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -95,7 +103,9 @@ pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let staged = path.with_file_name(format!("{name}.tmp-{}", std::process::id()));
     let _ = fs::remove_file(&staged);
     let mut file = create_private_file(&staged)?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_data());
+    let written = file
+        .write_all(bytes)
+        .and_then(|()| if synced { file.sync_data() } else { Ok(()) });
     match written.and_then(|()| fs::rename(&staged, path)) {
         Ok(()) => Ok(()),
         Err(error) => {

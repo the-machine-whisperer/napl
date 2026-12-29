@@ -321,7 +321,10 @@ fn the_gap_record_of_a_removed_checkout_quotes_no_secret() {
         .unwrap()
         .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
         .collect();
-    shown.clean("gap record as stored", &stored);
+    assert!(
+        !stored.contains(LEAD) && !stored.contains(KEY),
+        "the gap record holds prompt text: {stored}"
+    );
     shown.done();
 }
 

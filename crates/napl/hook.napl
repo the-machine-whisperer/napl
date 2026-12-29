@@ -386,12 +386,15 @@ each other. The repository is named by a random id of 32 hex digits in the
 file `napl-repository` of its git common directory, which a main checkout
 and every linked worktree share and a clone does not. The file is written to
 a staged name and linked into place, so it is made once and no reader sees
-part of it. `checkout.json`, `{v, root, repository, at?}`, in the workspace
-directory holds the canonical workspace root, that id and, when the workspace
-is below the checkout's top, the path from the top to it. `session-start`
-writes both, and so does storing a draft, so work drafted in a checkout that
-saw no `session-start` is not lost with it. A checkout whose path is not
-UTF-8 is not registered.
+part of it. `checkout.json`, `{v, root, repository, at?, days, taken?, due?}`,
+in the workspace directory holds the canonical workspace root, that id, when
+the workspace is below the checkout's top the path from the top to it, and as
+`days` the retention the workspace had when the record was written.
+`session-start` and `session-end` write it, and so does storing a draft, so
+work drafted in a checkout that saw no `session-start` is not lost with it. A
+checkout whose path is not UTF-8 is not registered. A record counts only in
+the directory that is the workspace id of its `root`, so what is removed for
+a root that no longer exists was written under that root and no other.
 
 Checkouts of one repository that hold the workspace at the same `at` belong
 together. One of them is gone when its top directory no longer exists. A
@@ -399,32 +402,60 @@ checkout whose workspace directory is missing while its top directory stands,
 as on another branch, is not gone, and neither is a directory the file system
 cannot answer for.
 
-At `session-start`, for each gone checkout, the present one takes the drafts
-that are not landed, rejected or superseded, their statuses and the local
-decisions, and records a `checkout-gone` capture gap naming the old root,
-the number of drafts taken over, of prompt events left open and of prompts
-set aside, with previews of the newest five open ones, each through
-`preview` of the scrub module before it is clipped, so the record holds no
-match. `shown` takes a gap about to be printed or handed out and passes the
-previews of a `checkout-gone` detail through `preview` again, so a config
-that has since changed or does not read applies to them too. The gaps of that kind
-the gone checkout had recorded itself are recorded again here, so a report
-about a checkout taken over twice is not lost with the second. A gone
-checkout with nothing waiting and no such report leaves no gap. The gap is
+Every `session-start` on the machine, in any repository or none, works
+through the checkouts that are gone, so a gone checkout is kept no longer for
+the want of a session of its own. It reads the `checkout.json` of every
+workspace directory and works on at most 8 of the gone ones, first those the
+present checkout has yet to take over and then those with something due,
+oldest first. It begins no further one once 25 milliseconds have gone on
+them, so on a slow disk a session does one, and the rest wait for the next
+session. The `due` of a record is the earliest
+time anything in the directory can be due, so a gone checkout with nothing
+due costs a session the reading of its record and no more.
+
+What a gone checkout holds is removed by the rules of Retention below and by
+the drafts' own, with the `days` of its record, 90 when it names none: its
+segments, its snapshots, and its drafts, their statuses and its local
+decisions. The `prompt-expired` gap of an undecided prompt, and the
+`draft-expired` gap of an undecided draft, goes to the checkout whose session
+swept it when that is a checkout of the same repository, and is not written
+when it is not. A gone checkout has no requirements store to say a draft was
+shared, so its local copy goes like any other. A staged file whose writer is
+gone is removed too, in a gone checkout and in the segments of every sweep.
+
+At `session-start` a checkout also takes over from each gone checkout it
+belongs with the drafts that are not landed, rejected or superseded, their
+statuses and the local decisions, which from then on are its own, and records
+a `checkout-gone` capture gap naming the old root, the number of drafts taken
+over, of prompt events left open and of prompts set aside. The gap holds no
+prompt text. It names the workspace directory and the ids of the newest five
+open events, and `shown`, which takes a gap about to be printed or handed
+out, reads there only the lines that name those ids, and reads nothing when
+every one of them is past its day. It adds `; open: ` and their previews,
+each through `preview` of the scrub module before it is clipped and all of
+them through it once more, so the config of the moment applies. It quotes a
+prompt only until the prompt is due by the retention of the checkout it was
+typed in, so no preview outlives it. The gaps of that kind the gone checkout
+had recorded itself are recorded again here, so a report about a checkout
+taken over twice is not lost with the second. A gone checkout with nothing waiting and no such
+report leaves no gap. What is due in its segments goes first, the gap is
 written before anything moves, a draft the present checkout already holds is
-left where it is, and the old `checkout.json` is removed last, so an
-interrupted move is finished by the next session. The old checkout's index
-lock is held meanwhile, so two sessions do not both take one over. Prompt
-records stay in the old workspace directory, so a prompt left open there
-never blocks a commit here.
+left where it is, and the record is marked `taken` last, so an interrupted
+move is finished by the next session. Prompt records stay in the old
+workspace directory, so a prompt left open there never blocks a commit here.
+
+The gone checkout's index lock is held while it is worked on, and a held one
+is passed over, so two sessions never do the same work at once. A directory
+with nothing left in it but `checkout.json`, the index, its lock, the
+workspace secret, the drift bundles and empty directories is removed.
 
 `others` lists the checkouts that are not gone, with the number of their
 waiting drafts and of the prompt events with no disposition among their
 newest 2,000 segments, leaving out one with neither.
 
 Without git, or when the id can be neither read nor written, nothing is
-registered and nothing is taken over. The `prompt` and `stop` hooks do none
-of this.
+registered and nothing is taken over, so the records of such a folder are
+swept only by a session in it. The `prompt` and `stop` hooks do none of this.
 
 ## Records and the checksum
 
@@ -596,7 +627,7 @@ and when that write fails the sweep removes nothing.
 
 `session-start` and `session-end` run the sweep, then the compaction, then,
 inside a workspace, the proposals module's sweep of old drafts.
-`session-start` first takes over what gone checkouts left.
+`session-start` first works through the gone checkouts.
 
 ## Set aside
 
@@ -683,6 +714,42 @@ expect: { injected: only_the_user_prompt, stop_blocks: only_the_user_prompt }
 name: "a removed worktree's drafts are taken over and its open prompts reported"
 given: { run: [session_start_in_a_linked_worktree, prompt, draft, remove_the_worktree, session_start_in_main] }
 expect: { proposal_list_in_main: the_draft, digest: [the_old_path, one_prompt_left_open], commit_blocked_by_it: false }
+:::
+
+::: test
+name: a removed worktree keeps each prompt until its own day
+given: { policy_in_the_worktree: { localRetentionDays: 7 }, prompts: [waiting, deferred, decided], ages_in_days: [6, 8, 89, 91], run: [remove_the_worktree, session_start_in_main] }
+expect: { decided_goes_after: 7, undecided_go_after: 90, gaps_in_main: two_prompt_expired_without_text, directory: removed }
+:::
+
+::: test
+name: "a removed repository is swept by a session in another one, which gets no gap"
+given: { run: [prompt, draft, remove_the_repository, session_start_elsewhere], ages_in_days: [89, 91] }
+expect: { at_89: kept, at_91: nothing_stored, gaps_elsewhere: [] }
+:::
+
+::: test
+name: "a gone checkout's preview is quoted until the prompt is due and stored nowhere else"
+given: { run: [prompt_in_a_linked_worktree, remove_it, session_start_in_main], ages_in_days: [0, 91] }
+expect: { before: previewed_in_digest_status_and_state, stored_outside_the_gone_checkout: false, after: no_preview }
+:::
+
+::: test
+name: "a checkout that exists, one on another branch and one that cannot be asked about are not touched"
+given: { checkouts: [live, workspace_missing_on_this_branch, unreadable_parent, removed], age_days: 200 }
+expect: { changed: [removed] }
+:::
+
+::: test
+name: "a held sweep is left, an interrupted one is finished and two sessions do not both do it"
+given: { lock: [held_by_a_live_process, left_by_a_dead_one], staged_copy_of_a_segment: true, sessions_at_once: 8 }
+expect: { while_held: unchanged, then: nothing_stored, gaps: one_per_prompt }
+:::
+
+::: test
+name: one session start works through a few gone checkouts and the next ones the rest
+given: { gone_checkouts: 10, age_days: 200, run: [session_start, session_start_until_none_is_left] }
+expect: { left_after_one: at_least_2, left_at_last: 0 }
 :::
 
 ::: test

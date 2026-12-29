@@ -63,8 +63,41 @@ The validator rejects a key outside the eight above, a `sut` key outside `bin` a
 
 ## Gates of the toolchain
 
-- `supply-chain.sh [--online]`: V-29, licences, bans, sources, the SBOM and the secrets inventory; `--online` adds the advisory checks.
-- `injection.sh`: V-35, needs `NAPL_BIN`. Hostile teammate text, and hostile anchors, module names and file names, are read back from the session-start digest, the prompt note, the AGENTS.md block, `napl_state`, `napl_context`, the MCP resources and the MCP prompts. A module name of plain words is counted as `bareName`, not as a failure.
+Every gate takes the binary under test from `NAPL_BIN` and, where it says so, `NAPL_SYNC_BIN` and `NAPL_SYNC_API_BIN` (the `napl-sync-api` server). Without one of them, or without a tool it names, it answers `cannot-decide`.
+
+- `supply-chain.sh [--online]`: V-29, licences, bans, sources, the SBOM and the secrets inventory; `--online` adds the advisory checks. Needs cargo-deny, cargo-cyclonedx and node; online also cargo-audit and pnpm.
+- `injection.sh`: V-35, needs `NAPL_BIN`, git and node. Hostile teammate text, and hostile anchors, module names and file names, are read back from the session-start digest, the prompt note, the AGENTS.md block, `napl_state`, `napl_context`, the MCP resources and the MCP prompts. A module name of plain words is counted as `bareName`, not as a failure.
+- `blackhole.sh`: V-24, needs `NAPL_BIN`, `NAPL_SYNC_BIN`, git and an unprivileged `unshare --net`.
+- `ci-action-e2e.sh`: V-26, needs `NAPL_BIN`, git, node, jq and the mikefarah yq.
+- `docs-coverage.sh`: V-47, needs `NAPL_BIN`, git, python3, node and an installed workspace (`pnpm install`).
+- `managed-install.sh`: V-42, needs `NAPL_BIN`, git, python3 3.11 or newer, and claude, prek, husky and lefthook, each on PATH or named by `CLAUDE_BIN`, `PREK_BIN`, `HUSKY_BIN` or `LEFTHOOK_BIN`.
+- `canary.sh --local`: V-22, needs `NAPL_BIN`, `NAPL_SYNC_BIN`, git, cargo, gzip and python3. It runs a test of the crate with `--offline`.
+- `proposal-class-l.sh`: V-48, needs what `canary.sh` needs, `NAPL_SYNC_API_BIN` and the PostgreSQL 17 tools.
+- `retention-erasure.sh`: V-41, needs `NAPL_BIN`, node, `NAPL_SYNC_API_BIN` and PostgreSQL 17 (`initdb` on PATH, else docker with a local `postgres:17-alpine`).
+- `version-skew.sh`: V-33, needs `NAPL_BIN`, `NAPL_OLD_BIN` (a contract-4 napl, which `ci-old-napl.sh` builds), `NAPL_SYNC_BIN`, `NAPL_SYNC_API_BIN`, the PostgreSQL 17 tools, jq, node and the full git history.
+- V-28, `pnpm -s --filter web test:a11y`: needs `NAPL_SYNC_API_BIN`, the PostgreSQL 17 tools, cargo and Playwright Chromium.
+- V-32, `cargo run -p napl-bench -- telemetry-schema`: needs `NAPL_BIN`.
+- V-43, `cargo run --release -p napl-bench -- mcp --n 200`: needs `NAPL_BIN`. No workflow runs it at full size, because making its workspace takes hours.
+- `approval-forgery.sh --napl <bin>`: V-34, needs `script` and, for channel 12, `napl-sync`.
+- `git-merge.sh --napl <bin> --git <bin>`: V-14, needs node. A run below 100 cases or 50 runs, or without merge renames, is `cannot-decide`.
+- `sas-landing.sh`: V-36, needs `NAPL_BIN` or a napl on PATH, git and jq.
+- `release-dryrun.sh`: V-30. `--local` needs cargo, npm, node and git on Linux x86-64; `--dispatch` needs an authenticated gh.
+- `check-summary.ts`: the validator described below, needs node.
+- `forgery/` holds the channels of `approval-forgery.sh`, `sync-cas/` the compose file of the hosted tests and their rig, and `c15/` the paired-control sampler of the I/O-bound timings, with its own README; no workflow runs it, because a shared runner is not the quiet host it needs.
+
+Helpers of the `Gates` workflow:
+
+- `ci-judge.sh <rig command>`: runs a rig, shows its output and exits 0 only when its last line is a valid summary with `pass`.
+- `ci-tools.sh <dir> <tool>...`: downloads pinned tools and checks each against the hash it holds.
+- `ci-old-napl.sh <dir>`: builds the contract-4 napl from this repository's history.
+- `canary-lib.sh`: sourced by `canary.sh` and `proposal-class-l.sh`, never run by itself.
+
+## Not run by a workflow
+
+- `approval-forgery.sh`: channel 12 has no push contract to try, so the script answers `cannot-decide` on every host.
+- `git-merge.sh`: its staging layer needs `napl precommit --store-index`, which napl does not have, so it cannot pass.
+- `sas-landing.sh`: not among the gates the `Gates` workflow was ruled to run, and it currently answers `fail` on a `napl fsck` check after approval.
+- `canary-lib.sh`: a library, run through the two scripts that source it.
 
 ## Command protocols of the rigs
 

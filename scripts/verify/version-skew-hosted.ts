@@ -1,11 +1,19 @@
 import {spawn, type ChildProcess} from 'node:child_process'
 import {createServer, type Server} from 'node:http'
 import {createServer as createSocket} from 'node:net'
+import {existsSync, readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {must, put, type Run} from './version-skew-lib.ts'
 
 export type Seen = {agent: string; headers: string[]}
 export type Hosted = {push: string; pushed: boolean; misses: string[]; clientHeaders: string[]}
+
+const CLIENT_FORM = /^napl-sync\/\d+\.\d+\.\d+(; released=\d{4}-\d{2}-\d{2})?$/
+
+const released = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10)
+
+const announced = (headers: Headers) =>
+  /^@\d+$/.test(headers.get('deprecation') ?? '') && (headers.get('link') ?? '').includes('rel="deprecation"')
 
 function listen(server: Server): Promise<number> {
   return new Promise((resolve) =>
@@ -50,7 +58,7 @@ function objectStore(): Server {
   })
 }
 
-function relay(target: number, seen: Seen[]): Server {
+function relay(target: number, seen: Seen[], age: {days: number}, misses: string[]): Server {
   return createServer(async (request, response) => {
     seen.push({agent: request.headers['user-agent'] ?? '', headers: Object.keys(request.headers)})
     const chunks: Buffer[] = []
@@ -60,13 +68,22 @@ function relay(target: number, seen: Seen[]): Server {
       const value = request.headers[name]
       if (typeof value === 'string') headers.set(name, value)
     }
+    const client = request.headers['napl-client']
+    if (typeof client !== 'string' || !CLIENT_FORM.test(client))
+      misses.push(`napl-sync sent napl-client ${JSON.stringify(client)}`)
+    else headers.set('napl-client', `${client.split(';')[0]}; released=${released(age.days)}`)
     const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined
     const answer = await fetch(`http://127.0.0.1:${target}${request.url ?? '/'}`, {
       method: request.method ?? 'GET',
       headers,
       body,
     })
-    response.writeHead(answer.status, {'content-type': answer.headers.get('content-type') ?? 'application/json'})
+    const passed: Record<string, string> = {'content-type': answer.headers.get('content-type') ?? 'application/json'}
+    for (const name of ['deprecation', 'link']) {
+      const value = answer.headers.get(name)
+      if (value) passed[name] = value
+    }
+    response.writeHead(answer.status, passed)
     response.end(Buffer.from(await answer.arrayBuffer()))
   })
 }
@@ -115,40 +132,61 @@ export async function hosted(run: Run, scratch: string, workspace: string, sync:
       return result.stdout.trim()
     }
     await operator(['migrate'])
-    const token = await operator(['provision', '--project', 'rig', '--org', 'rig'])
+    const provision = (project: string) => operator(['provision', '--project', project, '--org', project])
+    const tokens = {recent: await provision('rig'), old: await provision('rig-old')}
     const served = await freePort()
     child = spawn(api, ['serve', '--listen', `127.0.0.1:${served}`], {env: {...process.env, ...env}, stdio: 'ignore'})
     if (!(await answers(`http://127.0.0.1:${served}/healthz`))) throw new Error('setup: the server never answered')
-    proxy = relay(served, seen)
+    const misses: string[] = []
+    const age = {days: 0}
+    proxy = relay(served, seen, age, misses)
     const server = `http://127.0.0.1:${await listen(proxy)}`
-    put(workspace, '.napl/remote.json', `${JSON.stringify({v: 1, server, project: 'rig'})}\n`)
-    const client = {NAPL_SYNC_TOKEN: token, NAPL_SYNC_SERVER: server, NAPL_SYNC_CREDENTIALS: 'file'}
-    const push = await run(sync, ['push'], workspace, '', client)
-    const age = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10)
+    const notice = join(workspace, '.napl/sync-notice.json')
+    const push = async (days: number, project: string, token: string) => {
+      age.days = days
+      put(workspace, '.napl/remote.json', `${JSON.stringify({v: 1, server, project})}\n`)
+      const client = {NAPL_SYNC_TOKEN: token, NAPL_SYNC_SERVER: server, NAPL_SYNC_CREDENTIALS: 'file'}
+      const result = await run(sync, ['push'], workspace, '', client)
+      if (result.code !== 0 || result.body['outcome'] !== 'pushed')
+        misses.push(
+          `push of a migrated branch with v4 and v5 objects by the ${days}-day client answered ${result.code}: napl-sync push: ${result.stdout.slice(0, 200)}`,
+        )
+      return result
+    }
+    const recentPush = await push(170, 'rig', tokens.recent)
+    if (recentPush.stderr.includes('support for this version') || existsSync(notice))
+      misses.push('napl-sync gave the 170-day client a notice')
+    const oldPush = await push(200, 'rig-old', tokens.old)
+    if (!oldPush.stderr.includes('support for this version'))
+      misses.push('napl-sync said nothing to the 200-day client')
+    const kept = existsSync(notice) ? readFileSync(notice, 'utf8') : ''
+    if (!kept.includes('"supportEnded"') || kept.includes(tokens.old) || kept.includes('?'))
+      misses.push(`napl-sync kept this notice for the 200-day client: ${JSON.stringify(kept)}`)
     const ask = async (days: number) => {
       const answer = await fetch(`http://127.0.0.1:${served}/v1/p/rig/refs`, {
-        headers: {authorization: `Bearer ${token}`, 'user-agent': `napl-sync/0.0.1 (released ${age(days)})`},
+        headers: {
+          authorization: `Bearer ${tokens.recent}`,
+          'napl-client': `napl-sync/0.0.1; released=${released(days)}`,
+        },
       })
-      return {
-        status: answer.status,
-        notice: [...answer.headers.keys()].filter((name) => /deprecat|sunset|warning/i.test(name)),
-      }
+      return {status: answer.status, noticed: answer.headers.has('deprecation'), announced: announced(answer.headers)}
     }
     const recent = await ask(170)
     const old = await ask(200)
-    const misses: string[] = []
-    if (push.code !== 0)
+    if (recent.status !== 200 || recent.noticed)
       misses.push(
-        `push of a migrated branch with v4 and v5 objects answered ${push.code}: napl-sync push: ${push.stdout.slice(0, 200)}`,
+        `the 170-day client was answered ${recent.status}${recent.noticed ? ' with a Deprecation header' : ''}`,
       )
-    if (recent.status !== 200) misses.push(`the 170-day client was answered ${recent.status}`)
-    if (old.notice.length === 0) {
-      misses.push(
-        `the 200-day client gets no deprecation response: curl -sD- -H 'authorization: Bearer <token>' -H 'user-agent: napl-sync/0.0.1 (released ${age(200)})' <server>/v1/p/<project>/refs answers ${old.status} with no Deprecation or Sunset header, and napl-sync sends no release date or version header`,
-      )
-    }
+    if (old.status !== 200 || !old.announced)
+      misses.push(`the 200-day client was answered ${old.status} without the Deprecation and Link headers`)
     const clientHeaders = [...new Set(seen.flatMap((request) => request.headers))].toSorted()
-    return {push: `${push.code} ${String(push.body['outcome'] ?? '')}`, pushed: seen.length > 0, misses, clientHeaders}
+    const said = (result: typeof recentPush) => `${result.code} ${String(result.body['outcome'] ?? '')}`
+    return {
+      push: `170 days: ${said(recentPush)}, 200 days: ${said(oldPush)}`,
+      pushed: seen.length > 0,
+      misses: [...new Set(misses)],
+      clientHeaders,
+    }
   } finally {
     child?.kill('SIGKILL')
     proxy?.close()

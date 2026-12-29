@@ -512,6 +512,12 @@ fn run_status(cwd: &Path, args: &[String]) -> Result<CliResult> {
     ) {
         members.insert("pin".to_string(), pin);
     }
+    if let (Some(notice), Some(members)) = (
+        crate::porcelain::client_notice(&workspace),
+        report.as_object_mut(),
+    ) {
+        members.insert("deprecation".to_string(), notice);
+    }
     if has_switch(args, "--human") {
         let harnesses = report
             .as_object_mut()

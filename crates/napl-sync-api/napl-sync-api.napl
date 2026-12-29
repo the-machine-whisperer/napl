@@ -971,3 +971,13 @@ name: a project token reads who it is until it expires or is revoked
 given: { token: [grant, expired-grant, revoked-grant, session] }
 expect: { grant: actor-and-one-project, expired: unauthenticated, revoked: unauthenticated, session: unchanged }
 :::
+
+## client_age
+
+`announce` takes the request's headers, the present time and the answer's headers, and asks neither the database nor who calls. `handle` calls it once on every finished answer, refusals and pages included, before the answer is logged. It reads `napl-client: napl-sync/<version>; released=<YYYY-MM-DD>`, the form `napl-sync` sends. When the release day lies more than 180 days before today, in UTC days, it adds `Deprecation` (RFC 9745) with `@` and the Unix seconds of the start of the day 180 days after the release, which is the day support ended, and `Link: <https://napl.dev/docs/sync#client-versions>; rel="deprecation"`. At 180 days and less, without the header, without a date and with a date that is not a calendar day in that form it adds nothing. It never refuses for the age and neither stores nor logs the header. The OpenAPI document names the request header on every operation and the two answer headers on every answer.
+
+::: test
+name: a client released more than 180 days ago is answered as any other and told so
+given: { released_days_ago: [180, 181], header: [absent, no-date, unreadable-date] }
+expect: { at_180: no_headers, at_181: [deprecation, link], status: unchanged, others: no_headers }
+:::

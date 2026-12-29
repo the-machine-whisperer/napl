@@ -27,6 +27,7 @@ const COMPACT_SPAN_MILLIS: u64 = 24 * 60 * 60 * 1000;
 const COMPACT_BYTES: usize = 4 << 20;
 const COMPACT_FILES: usize = 8;
 const COMPACT_WRITER: &str = "compact";
+const STAGED: &str = ".tmp-";
 
 #[derive(Debug)]
 pub enum IndexError {
@@ -167,11 +168,13 @@ fn plan_removal(all: &Scan, doomed: &[String], floor: u64) -> Removal {
     Removal { ids, rewrites }
 }
 
+pub type Report<'a> = dyn Fn(&[(&str, String)]) -> io::Result<()> + 'a;
+
 fn report_removals(
-    segments_dir: &Path,
     all: &Scan,
     going: &BTreeSet<String>,
     days: u64,
+    report: &Report,
 ) -> io::Result<()> {
     let left = links::undecided(&all.records);
     let open = left.open.iter().map(|event| {
@@ -195,11 +198,46 @@ fn report_removals(
     if gaps.is_empty() {
         return Ok(());
     }
-    let mut segment = writer::create(segments_dir, &std::process::id().to_string())?;
-    links::append_gaps(&mut segment, &gaps)
+    report(&gaps)
+}
+
+fn staged_writer(name: &str) -> Option<u64> {
+    let (_, after) = name.split_once(STAGED)?;
+    after.split('-').next()?.parse().ok()
+}
+
+pub fn drop_staged(dir: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    let mut held = false;
+    for entry in entries.flatten() {
+        let Some(writer) = entry.file_name().to_str().and_then(staged_writer) else {
+            continue;
+        };
+        if process_alive(writer) {
+            held = true;
+        } else {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    held
 }
 
 pub fn sweep(segments_dir: &Path, now_millis: u64, retention_days: u64) -> usize {
+    sweep_reporting(segments_dir, now_millis, retention_days, &|gaps| {
+        let mut segment = writer::create(segments_dir, &std::process::id().to_string())?;
+        links::append_gaps(&mut segment, gaps)
+    })
+}
+
+pub fn sweep_reporting(
+    segments_dir: &Path,
+    now_millis: u64,
+    retention_days: u64,
+    report: &Report,
+) -> usize {
+    drop_staged(segments_dir);
     let cutoff = now_millis.saturating_sub(retention::millis(retention_days));
     let waiting_days = retention::waiting_days(retention_days);
     let floor = now_millis.saturating_sub(retention::millis(waiting_days));
@@ -223,7 +261,7 @@ pub fn sweep(segments_dir: &Path, now_millis: u64, retention_days: u64) -> usize
         return 0;
     };
     let removal = plan_removal(&all, &doomed, floor);
-    if report_removals(segments_dir, &all, &removal.ids, waiting_days).is_err() {
+    if report_removals(&all, &removal.ids, waiting_days, report).is_err() {
         return 0;
     }
     let held: BTreeSet<&str> = removal

@@ -232,24 +232,60 @@ commas for "and" and `||` for "or", comparing the three version numbers.
 Inside the range, a pin of contract 4 is `Behind`, and so is a contract 4
 store with no pin.
 
-Outside the pin, a command that writes the store is refused with
-`unsupported-version`, exit 24, naming the range, the installed version and
-the build from source, `cargo install --locked --force --git
-https://github.com/conciv-dev/napl napl`: `add` without `--check`, `commit`,
-`gc --apply`, `lint --fix`, `merge --repair-head` without `--dry-run`,
-`migrate` without `--plan`, `mv`, `notes`, `precommit`, `proposal share` and `withdraw`, `recover`,
-`remove`, `review`, and `edit` or `write` with `--ref`. Reading stays open.
-`napl status` adds `pin` with its state, and omits it otherwise. `napl
-mcp` still speaks the protocol, answers every tool call with the refusal
-and exits 24. `napl hook` never refuses: it captures as usual and records
-a `version-skew` gap.
+Who refuses is one rule, held in `requires` and stated here only. Every
+reader passes it: the dispatch loop asks `requires::guard` about a command
+before its body runs, and the MCP server asks `requires::tool_refusal`
+before any tool call. The workspace asked about is that of `--workspace`,
+else of the directory the command runs in, and where there is none nothing
+is asked. A command of the registry asks unless it is one of these, so a
+new command asks until it is added: `help` and `--version`,
+answered before the guard; `completions`, which reads the registry alone;
+`agent`, which hands its arguments to another program; `check`, which reads
+one prompt file and not the store; `reanchor`, which works on the
+directories its request names and on no workspace; `config`, which keeps
+the principal outside the store; `init`, which writes a fresh pin where a
+damaged one was deleted; `doctor`, which reports the
+pin; and `hook`, which never refuses, captures as usual and records a
+`version-skew` gap. A refusal is `unsupported-version`, exit 24, names what
+was found and the build from source, `cargo install --locked --force --git
+https://github.com/conciv-dev/napl napl`, and writes nothing.
 
-Behind, the same commands are refused the same way, naming `napl migrate`,
-except `migrate` itself and `precommit`, which writes nothing. `napl mcp`
-serves its reads, and `napl_propose` answers with an `unsupported-version`
-refusal. `napl status` says `behind`. A command the pin allows then asks
-the migrate module's `before_a_write`, which converts a branch whose raised
-pin is ahead of its store; `merge` and `review` do that at their own write.
+A pin napl cannot read, because it does not parse or its `v` is one napl
+does not know, is refused by every command that asks, the reading ones
+included: `status`, `log`, `show`, `fsck`, `blame` and the rest, `migrate`
+with or without `--plan`, which names the pin and changes nothing, and
+every MCP tool. The detail names the file, what was found in it and the
+build from source. `napl postcommit` runs after the commit exists, so it
+records a `version-skew` gap, answers `{v, outcome: version-skew, detail}`
+and exits 0.
+
+Outside the range, these are refused, naming the range and the installed
+version: the writing commands `add` without `--check`, `commit`,
+`gc --apply`, `lint --fix`, `merge --repair-head` without `--dry-run`, `mv`,
+`notes`, `proposal share` and `withdraw`, `recover`, `remove`, `review`, and
+`edit` or `write` with `--ref`; and `migrate` without `--plan`, `precommit`,
+`mcp`, and `napl spec-sync` and `napl ci` (`intent-diff`, `spec-sync`,
+`drift` and `land`), which refuse before they judge anything. Other reading
+stays open, and `napl status` adds `pin` with its state, which it otherwise
+omits.
+
+`napl mcp` under either still speaks the protocol, answers every tool call
+with the refusal and exits 24.
+
+Two writes ask `requires::range_refusal` where they happen, so that no way of
+writing goes past either. `napl adopt` asks before it puts its question, so
+a run with nothing to record answers as it does inside the range. An
+approval through the language server asks about the workspace of the
+document the editor named, whatever directory the server runs in, answers
+with the refusal's text and records nothing, and the server goes on serving.
+
+Behind, the commands that write the store are refused the same way, naming
+`napl migrate`; `migrate` itself, `precommit`, which writes nothing, and
+`ci` and `spec-sync` run as usual. `napl mcp` serves its reads, and
+`napl_propose` answers with an `unsupported-version` refusal. `napl status`
+says `behind`. A command that writes and that the pin allows then asks the
+migrate module's `before_a_write`, which converts a branch whose raised pin
+is ahead of its store; `merge` and `review` do that at their own write.
 
 ::: test
 name: "status carries one row for each harness that is set up, and none without one"
@@ -321,4 +357,22 @@ expect: { Bash: "Bash|PowerShell", others: unchanged, after_remove: original_byt
 name: "outside the pin store writes are refused, hooks record a gap and status says so"
 given: { pin: ">=9.0.0" }
 expect: { commit_exit: 24, mcp_tool_call: refused, hook_exit: 0, gap: version-skew, status_pin: mismatch }
+:::
+
+::: test
+name: "a pin napl cannot read is refused by every command of the registry that asks and by every tool"
+given: { pin: [unknown_v, not_json], then: [each_registry_command, each_mcp_tool, doctor, postcommit, hook] }
+expect: { exit: 24, outcome: unsupported-version, names: [found, install_command], hook_exit: 0, gap: version-skew, bytes_unchanged: true }
+:::
+
+::: test
+name: "adopt and an approval in the editor write nothing past the pin"
+given: { pin: [">=9.0.0", unknown_v, not_json], then: [adopt, lsp_approve_from_another_directory] }
+expect: { outcome: unsupported-version, bytes_unchanged: true, server_goes_on: true }
+:::
+
+::: test
+name: "outside the range the checks refuse before they judge"
+given: { pin: ">=9.0.0", then: [ci_intent_diff, ci_spec_sync, ci_drift, ci_land, spec_sync, status] }
+expect: { checks_exit: 24, status_exit: 0, status_pin: mismatch }
 :::

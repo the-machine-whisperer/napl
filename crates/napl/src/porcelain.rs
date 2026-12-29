@@ -165,6 +165,21 @@ fn sync_state(workspace: &Path) -> Option<Value> {
     (!shown.is_empty()).then_some(Value::Object(shown))
 }
 
+/// The end of support a server last told `napl-sync` about, from the file it
+/// keeps. Status reads that file and asks nothing.
+pub(crate) fn client_notice(workspace: &Path) -> Option<Value> {
+    let bytes = std::fs::read(workspace.join(disk::SYNC_NOTICE_FILE)).ok()?;
+    let recorded: Value = serde_json::from_slice(&bytes).ok()?;
+    let ended = recorded
+        .get("supportEnded")
+        .filter(|value| value.is_string())?;
+    let mut shown = json!({ "supportEnded": ended });
+    if let Some(link) = recorded.get("link").filter(|value| value.is_string()) {
+        shown["link"] = link.clone();
+    }
+    Some(shown)
+}
+
 /// What status observes about a module's code side, so status judges both ends.
 ///
 /// `drift` is true when the committed output differs from the working tree, and

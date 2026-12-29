@@ -1594,7 +1594,7 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response<Body>
         project: None,
     };
     let outcome = answer(&app, &parts, body, &request_id, &mut trace).await;
-    let (response, label) = match outcome {
+    let (mut response, label) = match outcome {
         Ok(Reply::Json(status, value)) => (json_response(status, &value, &request_id), "ok"),
         Ok(Reply::Bytes(content, bytes)) => (bytes_response(content, bytes, &request_id), "ok"),
         Ok(Reply::Empty) => (empty_response(&request_id), "ok"),
@@ -1604,6 +1604,7 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response<Body>
         }
         Err(error) => (error_response(&error, &request_id), error.outcome),
     };
+    crate::client_age::announce(&parts.headers, SystemTime::now(), response.headers_mut());
     log_line(
         &parts.method,
         &trace,

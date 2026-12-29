@@ -124,7 +124,7 @@ export const walk = async (browser: Browser, stack: Stack, visit: Visit): Promis
   await fromElsewhere('cross-site approval refused', '/app/approve', 'cannot sign anyone in')
 
   const known = await invitation(stack, 'p-two', OWNER)
-  await get(out, 'invitation, sign in first', known, 200, 'already knows')
+  await get(out, 'invitation, sign in first', known, 200, 'First sign this browser in as')
 
   const frozen = await invitation(stack, 'p-frozen', 'erin@example.org')
   await stack.operator(['freeze', '--project', 'p-frozen'])

@@ -270,7 +270,8 @@ error itself teaches the grammar.
 
 After the arguments parse and before a command body runs, the dispatch
 loop asks the version pin of the installers module (`requires::guard`)
-about the command, which may refuse it outside `.napl/requires.json`.
+about the command, which may refuse it by the version pin
+`.napl/requires.json`, as the installers module states.
 `napl status` adds its `pin` member only when the pin is not satisfied,
 so a workspace inside its pin prints the same bytes as one with none.
 
@@ -1922,7 +1923,10 @@ committed output differs from the working tree, and the module's stale
 reference count, the same derivations diff and the lsp already serve,
 so status can never read clean while the query surface reads stale.
 When `napl-sync` has recorded `.napl/sync-state.json`, status shows it as
-`sync`, `{branch, local, remote, relation}`. A module fresh on the prompt side and drifted on the code side says
+`sync`, `{branch, local, remote, relation}`. When it keeps
+`.napl/sync-notice.json`, a server having said that support for it has
+ended, status shows `deprecation`, `{supportEnded, link?}`, from that file
+alone, with `--module` and with `--human` too. A module fresh on the prompt side and drifted on the code side says
 so in one payload. `napl status --module <name>` answers with the
 module's live state beside its plan, tracked or pending, drift, stale
 reference count, attribution status, in the same payload as the owned
@@ -2422,6 +2426,9 @@ another) and `removed`, with control and text-reordering characters
 replaced, beside `shown`, the fingerprint of the proposal as offered. An
 approval without `shown`, or whose `shown` no longer matches, is refused
 with the reason, so nothing is approved that differs from what was shown.
+An approval also asks the version pin of the document's workspace first, as
+the installers module states, and is refused with its text where the pin
+forbids the write.
 A refusal is returned as the command's error, after an approval the open
 documents are published again, and the lenses are refreshed after either.
 The server approves nothing on its own. The VS Code extension shows that

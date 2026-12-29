@@ -336,35 +336,115 @@ async function sweep(space: Space, config: Config, store: Store, bin: string): P
   }
 }
 
-async function removedWorktree(scratch: string, bin: string): Promise<Json> {
-  const space = await workspace(scratch, 'worktree', bin)
-  writePolicy(space, 7)
-  const env = space.env
-  await must('git', ['add', '-A'], {cwd: space.root, env})
-  await must('git', ['commit', '-q', '-m', 'start'], {cwd: space.root, env})
-  const other = join(scratch, 'worktree', 'other')
-  await must('git', ['worktree', 'add', '-q', '-b', 'other', other], {cwd: space.root, env})
+const EDGE_SECONDS = 30
+
+type Gone = {space: Space; planted: Planted[]}
+
+async function addWorktree(scratch: string, main: Space): Promise<Space> {
+  const other = join(scratch, 'worktree')
+  await must('git', ['worktree', 'add', '-q', '-b', 'other', other], {cwd: main.root, env: main.env})
   const root = realpathSync(other)
-  const side: Space = {...space, root, data: join(space.dataHome, 'napl', 'workspaces', sha256(root).slice(0, 16))}
-  await hook(side, 'session-start', 'side', {source: 'startup'})
-  const seed = `seed ${canary('side')}`
-  await prompted(side, 'side', seed)
-  const template = eventTemplate(side, seed)
-  const planted = plant(side, template, {name: 'side', policy: 7, days: 7}, [
-    {state: 'waiting', age: 200, kept: false, group: 'side'},
+  return {...main, root, data: join(main.dataHome, 'napl', 'workspaces', sha256(root).slice(0, 16))}
+}
+
+async function committedSpace(scratch: string, name: string, bin: string, policy: number | null, dataHome?: string) {
+  const space = await workspace(scratch, name, bin, dataHome)
+  writePolicy(space, policy)
+  await must('git', ['add', '-A'], {cwd: space.root, env: space.env})
+  await must('git', ['commit', '-q', '-m', 'start'], {cwd: space.root, env: space.env})
+  return space
+}
+
+async function populated(space: Space, name: string, policy: number | null, cases: Case[]): Promise<Gone> {
+  await hook(space, 'session-start', name, {source: 'startup'})
+  const seed = `seed ${canary(name)}`
+  await prompted(space, name, seed)
+  const template = eventTemplate(space, seed)
+  const config = {name, policy, days: policy ?? FLOOR}
+  return {space, planted: plant(space, template, config, cases)}
+}
+
+function ownFiles(main: Space, needle: string): string[] {
+  return (holding(main.data, [needle]).get(needle) ?? []).map((file) => `the main checkout's ${file}`)
+}
+
+function promptGaps(main: Space, id: string): number {
+  return [...tree(join(main.data, 'segments')).values()]
+    .flatMap(recordsOf)
+    .filter((one) => one.value['reason'] === 'prompt-expired' && text(one.value['detail']).includes(id)).length
+}
+
+function edgeCase(): Case {
+  return {state: 'waiting', age: FLOOR - (EDGE_SECONDS * 1000) / DAY, kept: true, group: 'edge'}
+}
+
+async function removedCheckouts(scratch: string, bin: string, sweeper: string): Promise<Judgement> {
+  const base = join(scratch, bin === sweeper ? 'removed' : 'removed-control')
+  mkdirSync(base, {recursive: true})
+  const main = await committedSpace(base, 'main', bin, 7)
+  const worktree = await populated(await addWorktree(base, main), 'side', 7, [
+    {state: 'waiting', age: 200, kept: false, group: 'waiting'},
+    {state: 'deferred', age: 200, kept: false, group: 'deferred'},
+    {state: 'decided', age: 8, kept: false, group: 'decided'},
+    edgeCase(),
   ])
-  const mark = planted[0]?.canary ?? ''
-  await must('git', ['worktree', 'remove', '--force', other], {cwd: space.root, env})
-  await hook(space, 'session-start', 'main', {source: 'startup'})
-  const where = holding(space.dataHome, [mark]).get(mark) ?? []
-  const own = space.data.slice(join(space.dataHome, '').length).replace(/^\//, '')
-  return {
-    judged: false,
-    what: 'a 200 day old waiting prompt of a worktree that was removed, after session-start in the main checkout (retention 7)',
-    filesStillHoldingIt: where.length,
-    inTheRemovedWorktreesDirectory: where.filter((file) => !file.startsWith(own)).length,
-    inTheMainCheckoutsDirectory: where.filter((file) => file.startsWith(own)).length,
+  const edgeDue = Date.now() + EDGE_SECONDS * 1000
+  const lostSpace = await committedSpace(base, 'lost', bin, null, main.dataHome)
+  const lost = await populated(lostSpace, 'lost', null, [
+    {state: 'waiting', age: 200, kept: false, group: 'waiting'},
+    {state: 'decided', age: FLOOR + 1, kept: false, group: 'decided'},
+  ])
+  await must('git', ['worktree', 'remove', '--force', worktree.space.root], {cwd: main.root, env: main.env})
+  rmSync(lost.space.root, {recursive: true, force: true})
+
+  const sessions = async () => {
+    for (const session of ['first', 'second', 'third']) {
+      await hook(main, 'session-start', session, {source: 'startup'}, sweeper)
+    }
   }
+  const status = async () => must(bin, ['status'], {cwd: main.root, env: main.env})
+  const misses: string[] = []
+  const miss = (what: string) => misses.push(`removed checkouts: ${what}: napl hook claude-code session-start`)
+  const everywhere = (mark: string) => holding(main.dataHome, [mark]).get(mark) ?? []
+  await sessions()
+
+  const gone = [
+    {label: 'a removed worktree', reported: true, planted: worktree.planted},
+    {label: 'a removed repository', reported: false, planted: lost.planted},
+  ]
+  for (const {label, reported, planted} of gone) {
+    for (const one of planted.filter((each) => !each.kept)) {
+      const what = `${one.state} prompt of ${Math.round(one.age)} days of ${label}`
+      const where = everywhere(one.canary)
+      if (where.length > 0) miss(`${what} is still there in ${where.join(', ')}`)
+      const expected = reported && one.state !== 'decided' ? 1 : 0
+      const found = promptGaps(main, one.id)
+      if (found !== expected) miss(`${what} left ${found} prompt-expired gaps in the main checkout, not ${expected}`)
+    }
+  }
+  const measured = {
+    removed: ['a linked worktree (retention 7)', 'a repository (no retention recorded)'],
+    promptsDue: gone.flatMap((one) => one.planted).filter((one) => !one.kept).length,
+  }
+  const edge = worktree.planted.find((one) => one.kept)
+  if (edge === undefined) throw new Error('setup: no prompt at the edge of its day')
+  if (bin !== sweeper) return {misses, measured}
+
+  const quoted = (await status()).includes(edge.canary)
+  const copies = ownFiles(main, edge.canary)
+  const kept = everywhere(edge.canary).length
+  if (Date.now() >= edgeDue) throw new Error(`setup: the first pass took over ${EDGE_SECONDS} seconds`)
+  if (kept === 0) miss('a waiting prompt of a removed worktree is gone before its day')
+  if (!quoted) miss('the main checkout shows no preview of a prompt that is kept')
+  if (copies.length > 0) miss(`the preview is stored in ${copies.join(', ')}`)
+
+  await new Promise((done) => setTimeout(done, edgeDue - Date.now() + 1000))
+  if ((await status()).includes(edge.canary)) miss('the main checkout still shows the preview of a due prompt')
+  await sessions()
+  const left = everywhere(edge.canary)
+  if (left.length > 0) miss(`a prompt that passed its day is still there in ${left.join(', ')}`)
+  if (promptGaps(main, edge.id) !== 1) miss('the prompt that passed its day left no single prompt-expired gap')
+  return {misses, measured: {...measured, previewShownWhileKept: quoted, secondsToTheEdge: EDGE_SECONDS}}
 }
 
 function standIn(scratch: string): string {
@@ -385,19 +465,25 @@ export async function sweptPart(scratch: string, bin: string): Promise<Part> {
     const first = CONFIGS[0]
     if (first === undefined) throw new Error('setup: no configuration')
     const controlled = await workspace(scratch, 'sweep-control', bin)
-    const control = await sweep(controlled, first, await prepare(controlled, first), standIn(scratch))
+    const nothing = standIn(scratch)
+    const control = await sweep(controlled, first, await prepare(controlled, first), nothing)
     const stillThere = control.misses.filter((miss) => miss.includes('is still there')).length
+    const removed = await removedCheckouts(scratch, bin, bin)
+    const unswept = await removedCheckouts(scratch, bin, nothing)
+    const leftByControl = unswept.misses.filter((miss) => miss.includes('is still there')).length
+    const reported = stillThere > 0 && leftByControl > 0
     const measured = {
       configurations: Object.fromEntries(results.map((one) => [one.config.name, one.measured])),
-      control: {fault: 'a binary whose session-start sweeps nothing', reported: stillThere > 0, misses: stillThere},
-      removedWorktree: await removedWorktree(scratch, bin),
+      control: {
+        fault: 'a binary whose session-start sweeps nothing',
+        reported,
+        misses: stillThere,
+        missesForRemovedCheckouts: leftByControl,
+      },
+      removedCheckouts: removed.measured,
     }
-    if (stillThere === 0)
-      return undecided('vacuous-run: control not reported: the binary that sweeps nothing', measured)
-    return judged(
-      results.flatMap((one) => one.misses),
-      measured,
-    )
+    if (!reported) return undecided('vacuous-run: control not reported: the binary that sweeps nothing', measured)
+    return judged([...results.flatMap((one) => one.misses), ...removed.misses], measured)
   } catch (error) {
     return undecided(`infra: ${message(error).slice(0, 500)}`)
   }
