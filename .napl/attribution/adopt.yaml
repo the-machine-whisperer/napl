@@ -67,58 +67,66 @@ entries:
       - 600
     note: "one question for the whole list, where only y or yes accepts"
   - promptLines:
-      - 56
-      - 60
+      - 61
+      - 65
     file: "crates/napl/src/review/adopt.rs"
     lines:
       - 615
       - 679
     note: "the outcomes nothing-to-adopt, declined, waiting and adopted"
   - promptLines:
-      - 64
-      - 67
+      - 69
+      - 72
     file: "crates/napl/src/review/adopt.rs"
     lines:
       - 448
       - 469
     note: "the accepted blob names the store head and for each module its path, text, recorded prompts and replaced adoptions"
   - promptLines:
-      - 68
-      - 74
+      - 73
+      - 79
     file: "crates/napl/src/review/adopt.rs"
     lines:
       - 505
       - 534
     note: "the decision and the blobs are published under the record file named after the blob, which lists them"
   - promptLines:
-      - 73
-      - 74
+      - 78
+      - 79
     file: "crates/napl/src/review/adopt.rs"
     lines:
       - 471
       - 477
     note: "a second approver asked about the same texts joins the same record"
   - promptLines:
-      - 83
-      - 90
+      - 88
+      - 95
     file: "crates/napl/src/review/adopt.rs"
     lines:
       - 156
       - 170
     note: "an adoption counts when its decisions satisfy the policy, and one a later one replaces counts no more"
   - promptLines:
-      - 92
-      - 94
+      - 97
+      - 99
     file: "crates/napl/src/review/adopt.rs"
     lines:
       - 52
       - 55
     note: "the adoption holds while the store records for the module what it recorded then"
   - promptLines:
-      - 100
-      - 102
+      - 105
+      - 107
     file: "crates/napl/src/review/adopt.rs"
     lines:
       - 56
       - 61
     note: "on a branch it also stands in when the base is in the history of the snapshot"
+  - promptLines:
+      - 56
+      - 59
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 634
+      - 652
+    note: "a run with nothing to adopt or waiting returns before the pin is asked, which is asked ahead of the question"

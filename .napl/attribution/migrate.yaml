@@ -28,7 +28,7 @@ entries:
     note: "the conversion is a pure function of the old head, run under the publication and pointer locks and moving HEAD once"
   - promptLines:
       - 49
-      - 104
+      - 105
     file: "crates/napl/src/migrate.rs"
     lines:
       - 238

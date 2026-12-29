@@ -1,0 +1,391 @@
+napl-store pack v1 9
+napl-store module-state v1 673
+{"attribution":{"promptHash":"7c847163cca582b9f77c8ded97cb8e6f80765323898cf3922792ce8d17d8e07e","record":"048dc47cb37d1456552b42cc3a274eaa6ab055eefa2d88450ca3aa7eb6e1a6e5","stale":false},"contractVersion":5,"inputKey":"aa3e9d06595e988d0c09b021f47b14228e506f076949b56e42150dd1438f0349","module":"adopt","outputTree":"74c51ba8e8c57274b237e37f9cb24f6c2aa26d6b01019d460d949e797f1dde20","prompt":"cae3ddaea2a193b4c6f675d7e4fadd20402bdb38697d95bdf0fe6eedf9879604","promptPath":"crates/napl/adopt.napl","sliceHash":"273dd5ad456539d337d203c2871dba7b4e6e4edb19f25eee401034e762e40f79","surfaceHash":"1b2a8155667f761bf3050c043b003c96094d274e1b56e4fd5971afa2988beefb","target":"rust"}
+napl-store blob v1 3339
+module: "adopt"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 17
+      - 22
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 682
+      - 701
+    note: "the presence checks run first and refuse as adopt-refused with exit 37"
+  - promptLines:
+      - 22
+      - 22
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 602
+      - 614
+    note: "a policy that does not parse stops it with its own failure"
+  - promptLines:
+      - 26
+      - 30
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 282
+      - 303
+    note: "the listing reads the committed head and refuses a store head that differs from the committed one"
+  - promptLines:
+      - 26
+      - 27
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 257
+      - 267
+    note: "the tree of the commit HEAD names is what is read"
+  - promptLines:
+      - 32
+      - 40
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 326
+      - 380
+    note: "why each unexplained text is listed"
+  - promptLines:
+      - 38
+      - 40
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 382
+      - 446
+    note: "a landing since the last adoption that no approved proposal covers"
+  - promptLines:
+      - 42
+      - 45
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 273
+      - 280
+    note: "what is left out because a shared proposal holds it"
+  - promptLines:
+      - 50
+      - 54
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 590
+      - 600
+    note: "one question for the whole list, where only y or yes accepts"
+  - promptLines:
+      - 61
+      - 65
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 615
+      - 679
+    note: "the outcomes nothing-to-adopt, declined, waiting and adopted"
+  - promptLines:
+      - 69
+      - 72
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 448
+      - 469
+    note: "the accepted blob names the store head and for each module its path, text, recorded prompts and replaced adoptions"
+  - promptLines:
+      - 73
+      - 79
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 505
+      - 534
+    note: "the decision and the blobs are published under the record file named after the blob, which lists them"
+  - promptLines:
+      - 78
+      - 79
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 471
+      - 477
+    note: "a second approver asked about the same texts joins the same record"
+  - promptLines:
+      - 88
+      - 95
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 156
+      - 170
+    note: "an adoption counts when its decisions satisfy the policy, and one a later one replaces counts no more"
+  - promptLines:
+      - 97
+      - 99
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 52
+      - 55
+    note: "the adoption holds while the store records for the module what it recorded then"
+  - promptLines:
+      - 105
+      - 107
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 56
+      - 61
+    note: "on a branch it also stands in when the base is in the history of the snapshot"
+  - promptLines:
+      - 56
+      - 59
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 634
+      - 652
+    note: "a run with nothing to adopt or waiting returns before the pin is asked, which is asked ahead of the question"
+napl-store transition v1 850
+{"baseStateKey":"9655ed929941688c10bb7e8e1d64af18833051487c7ecc336da5eedcfa56266f","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"aa3e9d06595e988d0c09b021f47b14228e506f076949b56e42150dd1438f0349","installPaths":["crates/napl/src/review/adopt.rs"],"module":"adopt","newState":"01c1ee020e21081b617af44268ed47674aef35edd2c02f5124f1d22f1b7286bd","readSet":["base-state:9655ed929941688c10bb7e8e1d64af18833051487c7ecc336da5eedcfa56266f","input-key:aa3e9d06595e988d0c09b021f47b14228e506f076949b56e42150dd1438f0349","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"4358c8221d7f404e018f7d1fce1cb69813d2916b67a3ee5ef35296bcdea53385","surface":"1b2a8155667f761bf3050c043b003c96094d274e1b56e4fd5971afa2988beefb","target":"rust","writeSet":["owned:crates/napl","module-state:rust/adopt"]}
+napl-store event v1 158
+{"content":"0d16ccf8a0b30777252d37f8f2bbf13a614ecf291e0db011c742e7bb447dfe5c","parents":["6968c5ff2fc4ced45761cf88a60d2a9626bc62908a6ee5c70f8240a32684ffc4"]}
+napl-store receipt v1 839
+{"baseStateKey":"9655ed929941688c10bb7e8e1d64af18833051487c7ecc336da5eedcfa56266f","baseStoreSnapshot":"b4fb398a46fc9208e86c9dbd4c1bfd02275f76f16b679d5046896ebbe9d32ce4","baseWorkspaceHash":"071f1666815051f81e6eb44c6c32f54f29beb414a68a7b96de27b0a91ce7e3e8","candidateTreeHash":"74c51ba8e8c57274b237e37f9cb24f6c2aa26d6b01019d460d949e797f1dde20","contractVersion":5,"inputKey":"aa3e9d06595e988d0c09b021f47b14228e506f076949b56e42150dd1438f0349","module":"adopt","outputManifest":[{"hash":"bba219f6c6a17575cce2452c0ece261070a1e8b8b6634427be1da1eae2fd7c89","path":"crates/napl/src/review/adopt.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"273dd5ad456539d337d203c2871dba7b4e6e4edb19f25eee401034e762e40f79","target":"rust"}
+napl-store receipt v1 710
+{"baseStateKey":"9655ed929941688c10bb7e8e1d64af18833051487c7ecc336da5eedcfa56266f","baseStoreSnapshot":"b4fb398a46fc9208e86c9dbd4c1bfd02275f76f16b679d5046896ebbe9d32ce4","baseWorkspaceHash":"071f1666815051f81e6eb44c6c32f54f29beb414a68a7b96de27b0a91ce7e3e8","candidateTreeHash":"74c51ba8e8c57274b237e37f9cb24f6c2aa26d6b01019d460d949e797f1dde20","contractVersion":5,"inputKey":"aa3e9d06595e988d0c09b021f47b14228e506f076949b56e42150dd1438f0349","module":"adopt","outputManifest":[{"hash":"bba219f6c6a17575cce2452c0ece261070a1e8b8b6634427be1da1eae2fd7c89","path":"crates/napl/src/review/adopt.rs"}],"receiptVersion":1,"sliceHash":"273dd5ad456539d337d203c2871dba7b4e6e4edb19f25eee401034e762e40f79","target":"rust"}
+napl-store blob v1 6337
+# adopt: a person accepts merged spec text as the starting point
+
+This module owns `src/review/adopt.rs`: `napl adopt`, by which a person
+accepts the spec text of the committed head that no approval explains, and
+the record of it that `napl spec-sync` and `napl precommit` read. It is for
+a team that turns the spec check on late, and for text that was merged
+before the check was required. It approves no proposal and lands nothing.
+
+Use the public API of the napl module, of the napl-store crate, of the
+proposals module and of the review module: the presence checks, the policy
+reader, the decision object, the rule that says when the approvers of a
+policy are satisfied, the spec comparison and the reader of git objects. Do
+not reimplement their types or logic.
+
+## Who may run it
+
+`napl adopt [--workspace <path>]` runs the presence checks of `napl review`
+first, in the same order, and the first that fails refuses with
+`{v, contractVersion, outcome: adopt-refused, reason, detail, exitCode}`
+and exit 37. No flag answers the question or skips a check, no MCP tool,
+hook or editor command reaches it, and it claims no more than those checks
+do. A policy that does not parse stops it with its failure.
+
+## What it lists
+
+It reads the prompts from the git objects of the commit `HEAD` names, loose
+or packed, spawning nothing, and never from the working files, so it can
+accept nothing that is not committed. A workspace with no readable commit
+refuses with `no-commit`, and one whose `.napl/store/HEAD` is not the one
+that commit holds refuses with `store-uncommitted`, both exit 37.
+
+Each module whose text the spec check cannot trace to an approval is
+listed, with its path, the size of its text in bytes and why:
+
+- `not-recorded`: the store has no record of the module.
+- `differs-from-record`: the text differs from what the store records and no
+  shared proposal explains it.
+- `landed-without-approval`: the store records the text, and a landing of
+  the module since its last adoption added or removed a sentence that no
+  proposal the policy finds approved adds or removes.
+
+Under `leftOut`, with a reason and a detail, go the files it does not ask
+about: `proposal-waits` for a text a shared proposal holds, which
+`napl review` decides, `file-gone` for a recorded module whose file is gone,
+which `napl remove` ends, and `unreadable-prompt`. A text already adopted is
+not listed, so a second run lists only what is new.
+
+## The question
+
+To standard error go the commit, the list, what is left out and what
+accepting means, with control and text-reordering characters replaced. It
+asks once, `accept these <count> text(s) as <principal> (y), or leave them
+(n)?`, for the whole list. `y` or `yes` accepts; anything else and the end
+of input accept nothing and write nothing.
+
+It asks the version pin before it puts this question, and outside the range it
+refuses with `unsupported-version`, exit 24, and records nothing. A run that is
+`nothing-to-adopt` or `waiting` puts no question and answers as it does inside
+the range.
+
+It prints `{v, outcome, commit, principal, modules, leftOut, policy}` and
+exits 0. The outcome is `nothing-to-adopt`, `declined`, `waiting` when this
+principal accepted the same texts already and the policy wants another
+approver, or `adopted`, which also carries `record`, the path of the record,
+`decision`, the name of the decision, and `satisfied`.
+
+## The record
+
+What was accepted is a blob, `{v: 1, kind: "spec-text", snapshot, texts}`:
+the store head at the time, and for each module its path, the blob of its
+text, the prompts the store recorded for it then, under `recorded`, and the
+adoptions of the module it takes the place of, under `replaces`. Who
+accepted it is one decision with the subject
+`{kind: "spec-text", id: <the name of that blob>}`, the outcome `approved`
+and the surface `tty`. The file `.napl/store/adopted/<the same name>` lists
+the blob, the texts and every decision on it. It is committed like any other
+record, `napl gc` keeps what it names, and `napl fsck` reports one that is missing as
+`missing-object` from that file. A second approver who is asked
+about the same texts adds a decision to the same record.
+
+The decision is not written to the private decisions directory, so
+`napl-sync` attests none, and it carries no adoption to the hosted service.
+The hosted service refuses a `spec-text` decision as `decision-invalid`, and
+a landing that was only adopted stays `no-proposal` there.
+
+## When an adoption counts
+
+An adoption counts when its decisions, those with the surface `tty`, satisfy
+`review.minApprovals` and `review.approvers` of the policy that judges it.
+For `napl spec-sync` that is the policy of the base commit, so a record a
+pull request brings is judged as an approval it brings is. The intent diff,
+the commit gate and the answers of the mcp module judge by the policy of the
+working tree. An adoption that a later one that counts names under
+`replaces` counts no more, and one whose blob or texts are missing never
+does.
+
+A counting adoption is the starting point of its module, in place of what
+the store records, for as long as the store records for that module what it
+recorded then. A file with the adopted text is explained, whatever the store
+records. A file with any other text, the recorded one included, needs a
+proposal, and one that starts from the adopted or from the recorded text
+explains it. An adopted module the store never recorded is checked like a
+recorded one, except that its file may be deleted.
+
+For the landings of a branch the adopted text stands in for the base when
+the store at the base records for the module what it recorded then, or when
+the base is in the history of the adoption's snapshot. Then only sentences
+added to or removed from the adopted text need an approved proposal. Once
+another text of the module landed after the adoption and is in the base, the
+adoption counts no more, and going back to the adopted text needs its
+approval.
+
+## Limits
+
+It shows the path and size of a text and not the text, which the person
+reads in the commit. A pull request that deletes a record makes the adoption
+it replaced count again, so it can return a module the store did not record
+since to a text that was accepted before. A repository whose refs are kept
+in the reftable format is refused with `no-commit`.
+napl-store snapshot v1 3975
+{"contractVersion":5,"event":"1fbd882abedaeb180aa5d2cbf06544af75be697089a3ad9b2b38ea21b4ce651b","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["b4fb398a46fc9208e86c9dbd4c1bfd02275f76f16b679d5046896ebbe9d32ce4"],"states":[{"module":"adopt","state":"01c1ee020e21081b617af44268ed47674aef35edd2c02f5124f1d22f1b7286bd","target":"rust"},{"module":"agent","state":"b828fdf5c059679a2122ba752aca46952521717ada15cd234265b47958d8ff6f","target":"rust"},{"module":"ci","state":"f449312063cb6d1716a8bc3fde85f1b0db5e22fe80c229dbb7b36b0186715bca","target":"rust"},{"module":"commands","state":"23549d4599b9edff636459053a4870e4424dd9712c2d8a13617c41e85166fdd1","target":"rust"},{"module":"digest","state":"0af49fe5f30c70243ff0ad3d29da50088247830a8d6c5a871e1ce17e89314c25","target":"rust"},{"module":"doctor","state":"71c057b281c61a95421b1d1a6aa35168f8a9ca6d3676d8eac77a13527cccc7a7","target":"rust"},{"module":"drift","state":"e6b3ea15531b01353a37b394deee6c14a56d1de12459fdc6004096d7602f3c2c","target":"rust"},{"module":"hook","state":"6e2facf66024e92fe1f37a184c6359affeb93c23a6e9eb26a0b8ea4e714f5b28","target":"rust"},{"module":"installers","state":"e6f91090c352bd33abfea0b4376dfae199831ef6d00d0a94716ee2a01433ba5b","target":"rust"},{"module":"interop","state":"be227b0a77562fe1e3daab01fe11522a63816d07cca9265d33541f899ed20c4b","target":"rust"},{"module":"kinds","state":"e10f26a0fbc4e9361ae70788e2ba4d40cc985e346b253b446ab7eac67fed3943","target":"rust"},{"module":"mcp","state":"f01ff49bd3eb455bd8af83114b9723f1e60c22cd38539e306ee1b030069569d7","target":"rust"},{"module":"merge","state":"60c3551477cd400f8f998a39515884c089fa4ea99fe07272080fda459489623a","target":"rust"},{"module":"migrate","state":"f06bbbb341ee24b40035ad698bc723578b891937e8b12eeb2da9c7482447147d","target":"rust"},{"module":"napl","state":"15600f5384a21ac7fa69cc50f5cf6c5359cb0b8eab2259608ce74789b04950db","target":"rust"},{"module":"napl_redact","state":"d6a585fcd5146528df65f842f6c05d740b63d8f0c79e5efd23291e2e93b3b7a3","target":"rust"},{"module":"napl_store","state":"d784b4e89066859d6506ebc83ca08c35b014931d17eea905561327ea32fbc678","target":"rust"},{"module":"napl_sync","state":"6a9ed478c0f05c53d06245f348cd724b7a902d5d0d8d98f96df3b6425ff9c3a4","target":"rust"},{"module":"napl_sync_api","state":"e80493dab7cc5aacb172dabaeb34868565a873e2cddba3d87f7dd83e9b7b6df2","target":"rust"},{"module":"proposals","state":"a897fe8a4047c2a19375037bdecbe6acb7e9cfa68f143b4e946ea62d132be58a","target":"rust"},{"module":"query","state":"b20e22fa5fd0935ed6b0790bffa40466cea5db9d4132281bd8575c687c5be69e","target":"rust"},{"module":"reanchor","state":"ea880b6c4574d0392a76f42f824b0c5380a3c283fb6e50dea826c6a963ca505c","target":"rust"},{"module":"reconcile","state":"47cc2903d3a00eaedaafeb1263c58e14bceef50cee31cde8b6dd90fdeb430f00","target":"rust"},{"module":"review","state":"716f6640b1966c52491bba1d7e395a7f9e12472721778898c2d35b145e7e3af3","target":"rust"},{"module":"scrub","state":"33623cd3e1c6aa5fb39a7d7ff9b02c8d1984294ea1701651000ebf61d7484484","target":"rust"},{"module":"serve","state":"74a1113ee1641108b9ee92ea2403587cec76b4adf5b1c7248e946670f9241389","target":"rust"},{"module":"stats","state":"fb49244dc3a6a19f0cc1ae7ed7a1446fc1ef912416a0101ca9aa9a642aa2affc","target":"rust"},{"module":"store_kinds","state":"4db8155098c60def7ddafaee711ec1b0f6c988c80bf178686a4c65e01ba2984d","target":"rust"},{"module":"store_linemap","state":"9bac8792b0eb6b98660cbf0c97c52ce4183b3c638d2b7319d584ab8337044984","target":"rust"},{"module":"store_merge","state":"b37dc5dd0c5d8a3b854887b5c74b1ab9c1d7413f95dfa3ba57fbdf088e1f55c4","target":"rust"},{"module":"store_pack","state":"4c4edf03a71ffec91d4bdf79c790c401715f9da1d9aa607c63aa16eadf51385f","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"12f2f7afcf79e70166e5328bb5588f6b207666c7b08f45e6faeb2ced007cc586","target":"rust"}]}
+napl-store blob v1 6419
+---
+module: adopt
+deps: [napl, napl_store, proposals, review]
+targets: [rust]
+---
+# adopt: a person accepts merged spec text as the starting point
+
+This module owns `src/review/adopt.rs`: `napl adopt`, by which a person
+accepts the spec text of the committed head that no approval explains, and
+the record of it that `napl spec-sync` and `napl precommit` read. It is for
+a team that turns the spec check on late, and for text that was merged
+before the check was required. It approves no proposal and lands nothing.
+
+Use the public API of the napl module, of the napl-store crate, of the
+proposals module and of the review module: the presence checks, the policy
+reader, the decision object, the rule that says when the approvers of a
+policy are satisfied, the spec comparison and the reader of git objects. Do
+not reimplement their types or logic.
+
+## Who may run it
+
+`napl adopt [--workspace <path>]` runs the presence checks of `napl review`
+first, in the same order, and the first that fails refuses with
+`{v, contractVersion, outcome: adopt-refused, reason, detail, exitCode}`
+and exit 37. No flag answers the question or skips a check, no MCP tool,
+hook or editor command reaches it, and it claims no more than those checks
+do. A policy that does not parse stops it with its failure.
+
+## What it lists
+
+It reads the prompts from the git objects of the commit `HEAD` names, loose
+or packed, spawning nothing, and never from the working files, so it can
+accept nothing that is not committed. A workspace with no readable commit
+refuses with `no-commit`, and one whose `.napl/store/HEAD` is not the one
+that commit holds refuses with `store-uncommitted`, both exit 37.
+
+Each module whose text the spec check cannot trace to an approval is
+listed, with its path, the size of its text in bytes and why:
+
+- `not-recorded`: the store has no record of the module.
+- `differs-from-record`: the text differs from what the store records and no
+  shared proposal explains it.
+- `landed-without-approval`: the store records the text, and a landing of
+  the module since its last adoption added or removed a sentence that no
+  proposal the policy finds approved adds or removes.
+
+Under `leftOut`, with a reason and a detail, go the files it does not ask
+about: `proposal-waits` for a text a shared proposal holds, which
+`napl review` decides, `file-gone` for a recorded module whose file is gone,
+which `napl remove` ends, and `unreadable-prompt`. A text already adopted is
+not listed, so a second run lists only what is new.
+
+## The question
+
+To standard error go the commit, the list, what is left out and what
+accepting means, with control and text-reordering characters replaced. It
+asks once, `accept these <count> text(s) as <principal> (y), or leave them
+(n)?`, for the whole list. `y` or `yes` accepts; anything else and the end
+of input accept nothing and write nothing.
+
+It asks the version pin before it puts this question, and outside the range it
+refuses with `unsupported-version`, exit 24, and records nothing. A run that is
+`nothing-to-adopt` or `waiting` puts no question and answers as it does inside
+the range.
+
+It prints `{v, outcome, commit, principal, modules, leftOut, policy}` and
+exits 0. The outcome is `nothing-to-adopt`, `declined`, `waiting` when this
+principal accepted the same texts already and the policy wants another
+approver, or `adopted`, which also carries `record`, the path of the record,
+`decision`, the name of the decision, and `satisfied`.
+
+## The record
+
+What was accepted is a blob, `{v: 1, kind: "spec-text", snapshot, texts}`:
+the store head at the time, and for each module its path, the blob of its
+text, the prompts the store recorded for it then, under `recorded`, and the
+adoptions of the module it takes the place of, under `replaces`. Who
+accepted it is one decision with the subject
+`{kind: "spec-text", id: <the name of that blob>}`, the outcome `approved`
+and the surface `tty`. The file `.napl/store/adopted/<the same name>` lists
+the blob, the texts and every decision on it. It is committed like any other
+record, `napl gc` keeps what it names, and `napl fsck` reports one that is missing as
+`missing-object` from that file. A second approver who is asked
+about the same texts adds a decision to the same record.
+
+The decision is not written to the private decisions directory, so
+`napl-sync` attests none, and it carries no adoption to the hosted service.
+The hosted service refuses a `spec-text` decision as `decision-invalid`, and
+a landing that was only adopted stays `no-proposal` there.
+
+## When an adoption counts
+
+An adoption counts when its decisions, those with the surface `tty`, satisfy
+`review.minApprovals` and `review.approvers` of the policy that judges it.
+For `napl spec-sync` that is the policy of the base commit, so a record a
+pull request brings is judged as an approval it brings is. The intent diff,
+the commit gate and the answers of the mcp module judge by the policy of the
+working tree. An adoption that a later one that counts names under
+`replaces` counts no more, and one whose blob or texts are missing never
+does.
+
+A counting adoption is the starting point of its module, in place of what
+the store records, for as long as the store records for that module what it
+recorded then. A file with the adopted text is explained, whatever the store
+records. A file with any other text, the recorded one included, needs a
+proposal, and one that starts from the adopted or from the recorded text
+explains it. An adopted module the store never recorded is checked like a
+recorded one, except that its file may be deleted.
+
+For the landings of a branch the adopted text stands in for the base when
+the store at the base records for the module what it recorded then, or when
+the base is in the history of the adoption's snapshot. Then only sentences
+added to or removed from the adopted text need an approved proposal. Once
+another text of the module landed after the adoption and is in the base, the
+adoption counts no more, and going back to the adopted text needs its
+approval.
+
+## Limits
+
+It shows the path and size of a text and not the text, which the person
+reads in the commit. A pull request that deletes a record makes the adoption
+it replaced count again, so it can return a module the store did not record
+since to a text that was accepted before. A repository whose refs are kept
+in the reftable format is refused with `no-commit`.
