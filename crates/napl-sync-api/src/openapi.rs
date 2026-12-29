@@ -358,6 +358,63 @@ fn merged(parts: Vec<Value>) -> Value {
     Value::Object(out)
 }
 
+fn client_age_components() -> Value {
+    json!({
+        "parameters": {"NaplClient": {
+            "name": "napl-client",
+            "in": "header",
+            "required": false,
+            "description": "What napl-sync says of itself on every request, and nothing more: its version and, where the build was made as a release, the day of the release. The server reads the day to tell an old client, stores nothing of it and refuses nobody for it.",
+            "schema": {"type": "string", "pattern": "^napl-sync/[0-9]+\\.[0-9]+\\.[0-9]+(; released=[0-9]{4}-[0-9]{2}-[0-9]{2})?$"},
+        }},
+        "headers": {
+            "Deprecation": {
+                "description": "RFC 9745. Sent on the answer to a request whose release date lies more than 180 days back: the day support for that release ended, 180 days after it, as @ and Unix seconds.",
+                "schema": {"type": "string", "pattern": "^@[0-9]+$"},
+            },
+            "Link": {
+                "description": "Sent with Deprecation: the page on client versions, with rel=\"deprecation\".",
+                "schema": {"type": "string"},
+            },
+        },
+    })
+}
+
+fn announced(mut answer: Value) -> Value {
+    if answer.get("$ref").is_none() {
+        answer["headers"] = json!({
+            "Deprecation": {"$ref": "#/components/headers/Deprecation"},
+            "Link": {"$ref": "#/components/headers/Link"},
+        });
+    }
+    answer
+}
+
+fn with_client_age(mut paths: Value) -> Value {
+    let client = json!({"$ref": "#/components/parameters/NaplClient"});
+    let operations = paths
+        .as_object_mut()
+        .into_iter()
+        .flat_map(Map::values_mut)
+        .filter_map(Value::as_object_mut)
+        .flat_map(Map::values_mut)
+        .filter(|operation| operation.is_object());
+    for operation in operations {
+        let mut parameters = operation["parameters"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        parameters.push(client.clone());
+        operation["parameters"] = Value::Array(parameters);
+        if let Some(responses) = operation["responses"].as_object_mut() {
+            for answer in responses.values_mut() {
+                *answer = announced(answer.take());
+            }
+        }
+    }
+    paths
+}
+
 pub fn document() -> Value {
     let probes = json!({
         "/healthz": {"get": open_operation("health", answers(&[("200", "the process is up", Some(json_body("Status")))], &[]))},
@@ -369,14 +426,16 @@ pub fn document() -> Value {
         "info": {
             "title": "napl sync",
             "version": "2.0.0",
-            "description": "The hosted sync service: the wire protocol I-09 v2, the read query I-14 and the sign-in seam C20-v1. A ref name holds slashes and is sent as it is, not percent-encoded. The operator of the server can freeze a project, after which every route that writes its data answers 503 with outcome frozen, or suspend it, after which every project route answers 403 with outcome suspended; reads, sign-in and removing a member go on while frozen, and token revocation in either state. An object upload past the project's storage quota answers 413 with outcome quota-exceeded. A web session lasts eight hours.",
+            "description": "The hosted sync service: the wire protocol I-09 v2, the read query I-14 and the sign-in seam C20-v1. A ref name holds slashes and is sent as it is, not percent-encoded. The operator of the server can freeze a project, after which every route that writes its data answers 503 with outcome frozen, or suspend it, after which every project route answers 403 with outcome suspended; reads, sign-in and removing a member go on while frozen, and token revocation in either state. An object upload past the project's storage quota answers 413 with outcome quota-exceeded. A web session lasts eight hours. A request of a client released more than 180 days ago is answered as any other, with a Deprecation and a Link header added; the error response carries them too.",
             "license": {"name": ""},
         },
         "security": [{"bearer": []}],
-        "paths": merged(vec![probes, auth_paths(), object_paths(), ref_paths(), tenancy_paths()]),
+        "paths": with_client_age(merged(vec![probes, auth_paths(), object_paths(), ref_paths(), tenancy_paths()])),
         "components": {
             "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}},
-            "responses": {"Error": {"description": "a refusal; status and outcome are a fixed pair", "content": json_body("SyncError")}},
+            "responses": {"Error": announced(json!({"description": "a refusal; status and outcome are a fixed pair", "content": json_body("SyncError")}))},
+            "parameters": client_age_components()["parameters"],
+            "headers": client_age_components()["headers"],
             "schemas": merged(vec![wire_schemas(), error_schemas(), account_schemas()]),
         },
     })

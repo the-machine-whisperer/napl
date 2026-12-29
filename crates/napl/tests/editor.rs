@@ -656,6 +656,26 @@ fn a_finding_after_a_docs_fence_is_reported_on_its_file_line() {
 }
 
 #[test]
+fn status_shows_the_end_of_support_from_the_file_napl_sync_keeps() {
+    let (_scratch, ws) = anchored("editor-notice", PROMPT);
+    let notice = ws.join(".napl/sync-notice.json");
+    let shown = json!({"supportEnded": "2026-01-01", "link": "https://napl.example/docs/sync"});
+    write(
+        &notice,
+        "{\"v\":1,\"supportEnded\":\"2026-01-01\",\"link\":\"https://napl.example/docs/sync\"}\n",
+    );
+    for args in [
+        &["status"][..],
+        &["status", "--human"],
+        &["status", "--module", "refunds"],
+    ] {
+        assert_eq!(napl(&ws, args)["deprecation"], shown, "{args:?}");
+    }
+    std::fs::remove_file(&notice).unwrap();
+    assert_eq!(napl(&ws, &["status"]).get("deprecation"), None);
+}
+
+#[test]
 fn status_and_the_document_show_proposals_capture_gaps_and_the_sync_state() {
     let (_scratch, ws) = anchored("editor-records", PROMPT);
     let id = land_partial(&ws, "partial refunds");

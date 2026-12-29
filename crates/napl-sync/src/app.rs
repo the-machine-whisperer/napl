@@ -273,6 +273,16 @@ fn server(args: &Args, env: &Env, credentials: &dyn CredentialStore) -> Result<S
     }
 }
 
+fn http_for(args: &Args, env: &Env) -> Result<Http> {
+    let mut http = new_http()?;
+    if args.get("dry-run").is_none() {
+        if let Ok(found) = workspace(args, env) {
+            http.keep_notices_in(found);
+        }
+    }
+    Ok(http)
+}
+
 fn say(line: &str) {
     eprintln!("{line}");
 }
@@ -282,7 +292,7 @@ fn log_in(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
         .get("server")
         .ok_or_else(|| usage("login takes --server <url>"))?;
     let server = normalize_server(given)?;
-    let http = new_http()?;
+    let http = http_for(args, env)?;
     let credentials = store(env, host)?;
     credentials.probe(&server)?;
     let credential = login(&http, credentials.as_ref(), &server, &mut say)?;
@@ -315,7 +325,7 @@ fn log_out(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
         Err(failure) if failure.extra.contains_key("keychainItem") => Some(failure.extra),
         Err(failure) => return Err(failure),
     };
-    let http = new_http()?;
+    let http = http_for(args, env)?;
     let revoked =
         open_session(&http, credentials.as_ref(), &server).and_then(|session| revoke(&session));
     {
@@ -343,7 +353,7 @@ fn who_am_i(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
         Some(_) => named_server(args, env)?,
         None => server(args, env, store(env, host)?.as_ref())?,
     };
-    let http = new_http()?;
+    let http = http_for(args, env)?;
     let answer = with_session(env, host, &http, &server, |session| {
         session.send(hyper::Method::GET, "/v1/auth/me", None)
     })?;
@@ -379,7 +389,7 @@ fn web_link(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
             "a project id is letters, digits, dot, underscore or hyphen",
         ));
     }
-    let http = new_http()?;
+    let http = http_for(args, env)?;
     let session = open_session(&http, credentials.as_ref(), &server)?;
     let body = match &project {
         Some(project) => json!({"v": 1, "project": project}),
@@ -410,7 +420,7 @@ fn ask_as_owner(
     body: &Value,
 ) -> Result<(Link, Value)> {
     let link = workspace(args, env)?.link()?;
-    let http = new_http()?;
+    let http = http_for(args, env)?;
     let credentials = store(env, host)?;
     let session = open_session(&http, credentials.as_ref(), &link.server)?;
     let answer = session.send_unrepeated(
@@ -494,7 +504,7 @@ fn with_remote<T>(
 ) -> Result<T> {
     let found = workspace(args, env)?;
     let link = found.link()?;
-    let http = new_http()?;
+    let http = http_for(args, env)?;
     with_session(env, host, &http, &link.server, |session| {
         act(
             &found,

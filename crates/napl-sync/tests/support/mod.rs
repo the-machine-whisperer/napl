@@ -50,6 +50,7 @@ fn kind_and_body(envelope: &[u8]) -> (String, Value) {
 pub struct Request {
     pub method: String,
     pub path: String,
+    pub head: Vec<String>,
     pub body: Vec<u8>,
 }
 
@@ -89,6 +90,7 @@ pub struct State {
     pub suspended: bool,
     pub over_quota: bool,
     pub faults: Vec<Fault>,
+    pub answer_headers: Vec<String>,
 }
 
 pub struct Fake {
@@ -180,14 +182,25 @@ fn serve(mut stream: TcpStream, state: &Arc<Mutex<State>>, base: &str) {
         })
         .unwrap_or_default();
     let body = raw[head_end..head_end + length].to_vec();
-    let (status, answer, retry_after) = {
+    let (status, answer, retry_after, added) = {
         let mut state = state.lock().expect("state");
         state.log.push(Request {
             method: method.clone(),
             path: path.clone(),
+            head: head
+                .lines()
+                .skip(1)
+                .filter(|line| !line.is_empty())
+                .map(str::to_string)
+                .collect(),
             body: body.clone(),
         });
-        match take_fault(&mut state, &method, &path) {
+        let added: String = state
+            .answer_headers
+            .iter()
+            .map(|line| format!("{line}\r\n"))
+            .collect();
+        let (status, answer, retry_after) = match take_fault(&mut state, &method, &path) {
             Some(fault) => {
                 if fault.carried_out {
                     route(&mut state, base, &method, &path, &bearer, &body);
@@ -202,7 +215,8 @@ fn serve(mut stream: TcpStream, state: &Arc<Mutex<State>>, base: &str) {
                 let (status, answer) = route(&mut state, base, &method, &path, &bearer, &body);
                 (status, answer, None)
             }
-        }
+        };
+        (status, answer, retry_after, added)
     };
     if status == 0 {
         return;
@@ -211,7 +225,7 @@ fn serve(mut stream: TcpStream, state: &Arc<Mutex<State>>, base: &str) {
         format!("retry-after: {seconds}\r\n")
     });
     let header = format!(
-        "HTTP/1.1 {status} X\r\n{named}content-length: {}\r\nconnection: close\r\n\r\n",
+        "HTTP/1.1 {status} X\r\n{named}{added}content-length: {}\r\nconnection: close\r\n\r\n",
         answer.len()
     );
     let _ = stream.write_all(header.as_bytes());

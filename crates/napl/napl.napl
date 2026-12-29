@@ -1923,7 +1923,10 @@ committed output differs from the working tree, and the module's stale
 reference count, the same derivations diff and the lsp already serve,
 so status can never read clean while the query surface reads stale.
 When `napl-sync` has recorded `.napl/sync-state.json`, status shows it as
-`sync`, `{branch, local, remote, relation}`. A module fresh on the prompt side and drifted on the code side says
+`sync`, `{branch, local, remote, relation}`. When it keeps
+`.napl/sync-notice.json`, a server having said that support for it has
+ended, status shows `deprecation`, `{supportEnded, link?}`, from that file
+alone, with `--module` and with `--human` too. A module fresh on the prompt side and drifted on the code side says
 so in one payload. `napl status --module <name>` answers with the
 module's live state beside its plan, tracked or pending, drift, stale
 reference count, attribution status, in the same payload as the owned

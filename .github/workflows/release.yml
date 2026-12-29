@@ -76,12 +76,17 @@ jobs:
         with:
           tool: cross
 
+      - name: Date the release, which napl-sync tells the server
+        run: echo "NAPL_SYNC_RELEASED=$(date -u +%F)" >>"${GITHUB_ENV}"
+
       - name: Build (cargo)
         if: ${{ !matrix.cross }}
         run: cargo build --release --locked -p napl -p napl-sync --target ${{ matrix.target }}
 
       - name: Build (cross)
         if: matrix.cross
+        env:
+          CROSS_BUILD_ENV_PASSTHROUGH: NAPL_SYNC_RELEASED
         run: cross build --release --locked -p napl -p napl-sync --target ${{ matrix.target }}
 
       - name: Stage binaries

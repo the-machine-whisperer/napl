@@ -11,7 +11,9 @@ use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
 use tokio::runtime::Runtime;
 
+use crate::notice::{client_value, notice_in, Notices, CLIENT_HEADER};
 use crate::outcome::{unavailable, Result};
+use crate::workspace::Workspace;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -26,6 +28,7 @@ pub struct Http {
     client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
     waited: Cell<Duration>,
     told: Cell<bool>,
+    notices: Notices,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,10 +102,15 @@ pub fn new_http() -> Result<Http> {
         client,
         waited: Cell::default(),
         told: Cell::default(),
+        notices: Notices::default(),
     })
 }
 
 impl Http {
+    pub fn keep_notices_in(&mut self, workspace: Workspace) {
+        self.notices.keep_in(workspace);
+    }
+
     pub fn new_round(&self) {
         self.waited.set(Duration::ZERO);
     }
@@ -154,7 +162,10 @@ impl Http {
         bearer: Option<&str>,
         payload: Option<&Payload>,
     ) -> Result<Tried<Answer>> {
-        let mut request = Request::builder().method(method).uri(url);
+        let mut request = Request::builder()
+            .method(method)
+            .uri(url)
+            .header(CLIENT_HEADER, client_value());
         if let Some(token) = bearer {
             request = request.header("authorization", format!("Bearer {token}"));
         }
@@ -179,19 +190,22 @@ impl Http {
                 .headers()
                 .get("retry-after")
                 .and_then(|value| value.to_str().ok()?.trim().parse::<u64>().ok());
+            let notice = notice_in(response.headers(), bearer);
             let body = Limited::new(response.into_body(), MAX_RESPONSE_BYTES)
                 .collect()
                 .await
                 .map_err(|error| unavailable(format!("the answer was cut short: {error}")))?
                 .to_bytes()
                 .to_vec();
-            Ok::<_, crate::outcome::Failure>((Answer { status, body }, retry_after))
+            Ok::<_, crate::outcome::Failure>((Answer { status, body }, retry_after, notice))
         };
-        let (answer, retry_after) = self
+        let (answer, retry_after, notice) = self
             .runtime
             .block_on(async { tokio::time::timeout(REQUEST_TIMEOUT, exchange).await })
             .map_err(|_| unavailable("the server did not answer in time"))??;
-        if answer.status >= 500 && !says_frozen(&answer) {
+        let failed = answer.status >= 500 && !says_frozen(&answer);
+        self.notices.take(notice, !failed);
+        if failed {
             if answer.status == 503 {
                 return Ok(Tried::Busy(named_wait(&answer.body, retry_after)));
             }

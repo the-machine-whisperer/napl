@@ -120,6 +120,10 @@ sends the branch you have checked out:
 - **Never sent:** prompt events, unapproved drafts, proposals rejected before a push sent them,
   the workspace key.
 
+Every request also carries the header `napl-client: napl-sync/<version>`, with
+`; released=<YYYY-MM-DD>` in a released build, and nothing about your operating system, your
+machine or you. See [client versions](/docs/sync#client-versions).
+
 If you reject a proposal that a push already sent, your next push removes its `proposals/<id>`
 ref on the server. What was already sent is not recalled. A reviewer, who may not move refs,
 leaves the ref in place, and the push says `forbidden`.
