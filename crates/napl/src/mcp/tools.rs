@@ -17,17 +17,15 @@ const LARGE_STATE_BYTES: usize = 40_000;
 const MAX_LINKS: usize = 20;
 
 pub fn call_tool(workspace: Option<&Path>, name: &str, arguments: &Value) -> Option<Value> {
+    if let Some(hint) =
+        workspace.and_then(|workspace| crate::requires::tool_refusal(workspace, name))
+    {
+        return Some(skewed(workspace, name, hint));
+    }
     match name {
         "napl_state" => Some(state(workspace, arguments)),
         "napl_context" => Some(respond(napl_context(workspace, arguments))),
         "napl_propose" => {
-            if let Some(hint) = workspace.and_then(crate::requires::tool_refusal) {
-                let refusal = Refusal::new("unsupported-version", "workspace", hint);
-                return Some(tool_result(
-                    super::propose::refused(workspace, &refusal),
-                    true,
-                ));
-            }
             let (outcome, failed) = napl_propose(workspace, arguments);
             Some(tool_result(outcome, failed))
         }
@@ -37,6 +35,14 @@ pub fn call_tool(workspace: Option<&Path>, name: &str, arguments: &Value) -> Opt
         "napl_note_decision" => Some(respond(napl_note_decision(workspace, arguments))),
         _ => None,
     }
+}
+
+fn skewed(workspace: Option<&Path>, name: &str, hint: String) -> Value {
+    let refusal = Refusal::new("unsupported-version", "workspace", hint);
+    if name == "napl_propose" {
+        return tool_result(super::propose::refused(workspace, &refusal), true);
+    }
+    respond(Err(refusal))
 }
 
 fn respond(answer: Result<Value, Refusal>) -> Value {

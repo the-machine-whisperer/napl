@@ -94,11 +94,38 @@ pub fn refusal(pin: &Pin) -> CompilerError {
     )
 }
 
-pub fn tool_refusal(workspace: &Path) -> Option<String> {
-    match check(workspace) {
-        pin @ Pin::Behind { .. } => refusal_detail(&pin),
-        _ => None,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Exempt,
+    Reads,
+    Answers,
+    Writes,
+}
+
+fn forbids(pin: &Pin, access: Access) -> bool {
+    match pin {
+        Pin::Absent | Pin::Ok => false,
+        Pin::Behind { .. } => access == Access::Writes,
+        Pin::Mismatch { .. } => matches!(access, Access::Answers | Access::Writes),
+        Pin::Invalid(_) => access != Access::Exempt,
     }
+}
+
+pub fn tool_refusal(workspace: &Path, tool: &str) -> Option<String> {
+    let access = if tool == "napl_propose" {
+        Access::Writes
+    } else {
+        Access::Answers
+    };
+    let pin = check(workspace);
+    forbids(&pin, access)
+        .then(|| refusal_detail(&pin))
+        .flatten()
+}
+
+pub fn range_refusal(workspace: &Path) -> Option<CompilerError> {
+    let pin = check(workspace);
+    forbids(&pin, Access::Answers).then(|| refusal(&pin))
 }
 
 pub fn install_command(pin: &Pin) -> String {
@@ -125,7 +152,8 @@ pub fn refusal_detail(pin: &Pin) -> Option<String> {
             install_command(pin)
         )),
         Pin::Invalid(reason) => Some(format!(
-            "{PIN_FILE} is not a valid version pin ({reason}); repair it, or delete it and run `napl init --agent <harness>` to write a fresh one"
+            "{PIN_FILE} is not a valid version pin for napl {INSTALLED} ({reason}); if a newer napl wrote it, build that one from source with `{}` (add `--rev <commit>` to choose the commit), else repair it, or delete it and run `napl init --agent <harness>` to write a fresh one",
+            install_command(pin)
         )),
     }
 }
@@ -133,7 +161,7 @@ pub fn refusal_detail(pin: &Pin) -> Option<String> {
 pub fn status_member(workspace: &Path) -> Option<Value> {
     let pin = check(workspace);
     match &pin {
-        Pin::Absent | Pin::Ok => None,
+        Pin::Absent | Pin::Ok | Pin::Invalid(_) => None,
         Pin::Behind { .. } => Some(json!({
             "contract": MIGRATED_FROM,
             "fix": install_command(&pin),
@@ -145,37 +173,48 @@ pub fn status_member(workspace: &Path) -> Option<Value> {
             "range": range,
             "state": "mismatch",
         })),
-        Pin::Invalid(reason) => Some(json!({
-            "detail": reason,
-            "fix": format!("repair or delete {PIN_FILE}"),
-            "state": "invalid",
-        })),
     }
 }
 
 pub(crate) fn guard(command: &str, cwd: &Path, args: &[String]) -> Option<CliResult> {
-    if command != "mcp" && !writes_the_store(command, args) {
+    let access = access(command, args);
+    if access == Access::Exempt {
         return None;
     }
     let workspace = workspace_of(cwd, args)?;
     let pin = check(&workspace);
-    let reads_while_behind = matches!(command, "mcp" | "migrate" | "precommit");
-    match refusal_detail(&pin) {
-        Some(_) if reads_while_behind && matches!(pin, Pin::Behind { .. }) => None,
-        Some(detail) if command == "mcp" => Some(serve_refusal(&workspace, &detail)),
-        Some(_) => Some(refuse(&refusal(&pin))),
-        None if reads_while_behind || matches!(command, "merge" | "review") => None,
-        None => crate::migrate::before_a_write(&workspace)
+    if !forbids(&pin, access) {
+        if access != Access::Writes || matches!(command, "merge" | "review") {
+            return None;
+        }
+        return crate::migrate::before_a_write(&workspace)
             .err()
-            .map(|err| refuse(&err)),
+            .map(|err| refuse(&err));
+    }
+    let detail = refusal_detail(&pin).unwrap_or_default();
+    Some(match command {
+        "mcp" => serve_refusal(&workspace, &detail),
+        "postcommit" => pass_with_a_gap(&workspace, &detail),
+        _ => refuse(&refusal(&pin)),
+    })
+}
+
+fn access(command: &str, args: &[String]) -> Access {
+    match command {
+        "agent" | "check" | "completions" | "config" | "doctor" | "hook" | "init" | "reanchor" => {
+            Access::Exempt
+        }
+        "ci" | "mcp" | "precommit" | "spec-sync" => Access::Answers,
+        "migrate" if !has_switch(args, "--plan") => Access::Answers,
+        _ if writes_the_store(command, args) => Access::Writes,
+        _ => Access::Reads,
     }
 }
 
 fn writes_the_store(command: &str, args: &[String]) -> bool {
     match command {
-        "commit" | "mv" | "notes" | "precommit" | "recover" | "remove" | "review" => true,
+        "commit" | "mv" | "notes" | "recover" | "remove" | "review" => true,
         "add" => !has_switch(args, "--check"),
-        "migrate" => !has_switch(args, "--plan"),
         "gc" => has_switch(args, "--apply"),
         "lint" => has_switch(args, "--fix"),
         "merge" => has_switch(args, "--repair-head") && !has_switch(args, "--dry-run"),
@@ -201,20 +240,17 @@ fn refuse(err: &CompilerError) -> CliResult {
     }
 }
 
-fn tool_call_id(line: &[u8]) -> Option<Value> {
-    let message: Value = serde_json::from_slice(line).ok()?;
-    if message.get("method").and_then(Value::as_str) != Some("tools/call") {
-        return None;
+fn pass_with_a_gap(workspace: &Path, detail: &str) -> CliResult {
+    if let Err(error) = crate::event_store::links::record_gap(workspace, SKEW_REASON, detail) {
+        let _ = writeln!(
+            std::io::stderr(),
+            "napl postcommit: the capture gap is not writable: {error}"
+        );
     }
-    message.get("id").cloned()
-}
-
-fn refused_tool(id: Value, detail: &str) -> Value {
-    json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "result": {"content": [{"type": "text", "text": detail}], "isError": true},
-    })
+    CliResult {
+        stdout: canonical_bytes(&json!({"detail": detail, "outcome": SKEW_REASON, "v": 1})),
+        exit_code: 0,
+    }
 }
 
 fn serve_refusal(workspace: &Path, detail: &str) -> CliResult {
@@ -228,11 +264,7 @@ fn serve_refusal(workspace: &Path, detail: &str) -> CliResult {
         if !matches!(input.read_until(b'\n', &mut line), Ok(read) if read > 0) {
             break;
         }
-        let reply = match tool_call_id(&line) {
-            Some(id) => Some(refused_tool(id, detail)),
-            None => crate::mcp::handle_bytes(&mut session, &line),
-        };
-        if let Some(reply) = reply {
+        if let Some(reply) = crate::mcp::handle_bytes(&mut session, &line) {
             let written = output
                 .write_all(&canonical_bytes(&reply))
                 .and_then(|()| output.flush());
@@ -250,27 +282,46 @@ fn serve_refusal(workspace: &Path, detail: &str) -> CliResult {
 fn read(workspace: &Path) -> Result<Option<PinFile>, String> {
     let bytes = match std::fs::read(workspace.join(PIN_FILE)) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(None)
+        }
         Err(error) => return Err(error.to_string()),
     };
     let value: Value =
         serde_json::from_slice(&bytes).map_err(|error| format!("not JSON: {error}"))?;
-    if value.get("v").and_then(Value::as_u64) != Some(PIN_VERSION) {
-        return Err(format!("\"v\" must be {PIN_VERSION}"));
+    let version = value.get("v");
+    if version.and_then(Value::as_u64) != Some(PIN_VERSION) {
+        return Err(format!(
+            "\"v\" is {}, and this napl reads only {PIN_VERSION}",
+            found(version)
+        ));
     }
     let range = value
         .get("napl")
         .and_then(Value::as_str)
         .ok_or("\"napl\" must be a version range string")?;
-    let contract = value
-        .get("contract")
+    let contract = value.get("contract");
+    let contract = contract
         .and_then(Value::as_u64)
         .filter(|contract| matches!(contract, 4 | 5))
-        .ok_or("\"contract\" must be 4 or 5")?;
+        .ok_or_else(|| format!("\"contract\" is {}, and must be 4 or 5", found(contract)))?;
     Ok(Some(PinFile {
         range: range.to_string(),
         contract,
     }))
+}
+
+fn found(member: Option<&Value>) -> String {
+    match member {
+        None => "missing".to_string(),
+        Some(Value::Number(number)) => number.to_string(),
+        Some(_) => "not a number".to_string(),
+    }
 }
 
 fn judge(file: &PinFile, installed: &str) -> Pin {

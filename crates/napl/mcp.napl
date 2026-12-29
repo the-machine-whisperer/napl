@@ -726,7 +726,8 @@ vocabulary is, in order: `usage`, `reference-unresolvable`,
 `unsupported-version`. Five come from napl's outcome vocabulary (`usage`,
 `reference-unresolvable`, `prompt-invalid`, `io-error`,
 `unsupported-version`, which `napl_propose` answers on a store that has
-not been migrated) and four are new codes of the amendment
+not been migrated, and every tool under a version pin that napl cannot read
+or that excludes this napl, as the installers module states) and four are new codes of the amendment
 protocol (`sentence-not-found`, `op-not-applicable`, `anchor-collision`,
 `attribution-out-of-cover`). The fifth new code, `proposal-mismatch`,
 belongs to landing, which is `napl commit`'s job and not this server's,

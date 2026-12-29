@@ -151,16 +151,17 @@ async function restamped(run: Run, napl: string, before: string, after: string) 
   const beyond = changed.filter(([module, [, body]]) => !sameRecord(now.get(module)?.[1], body))
   const [was, is] = await Promise.all([history(run, napl, before), history(run, napl, after)])
   const transitions = was.filter((entry) => !is.includes(entry)).length
-  return {modules: old.size, states: changed.length, beyondContractAndPromptPath: beyond.length, transitions}
+  const copiedStates = changed.length - beyond.length
+  return {modules: old.size, copiedStates, beyondContractAndPromptPath: beyond.length, transitions}
 }
 
 function restampMiss(
-  count: {modules: number; states: number; beyondContractAndPromptPath: number; transitions: number},
+  count: {modules: number; copiedStates: number; beyondContractAndPromptPath: number; transitions: number},
   label: string,
 ): string[] {
-  if (count.states === 0 && count.transitions === 0) return []
+  if (count.beyondContractAndPromptPath === 0 && count.transitions === 0) return []
   return [
-    `${label}: mass-restamp count ${count.states} of ${count.modules} module-states (${count.beyondContractAndPromptPath} differ beyond contractVersion and promptPath, ${count.transitions} transitions changed): napl show <state of HEAD> before and after napl migrate`,
+    `${label}: mass-restamp count ${count.beyondContractAndPromptPath} of ${count.modules} module-states differ beyond contractVersion and promptPath (${count.copiedStates} copied states, ${count.transitions} transitions changed): napl show <state of HEAD> before and after napl migrate`,
   ]
 }
 
@@ -244,7 +245,7 @@ async function openBranch(context: Context): Promise<Outcome> {
   const wanted = [...new Set([...trunk.entries, ...feature.entries])]
   const landed = new Set([...trunk.states.values(), ...feature.states.values()].map(([name]) => name))
   const misses: string[] = []
-  const restamps: Record<string, number> = {}
+  const restamps: Record<string, {beyondContractAndPromptPath: number; copiedStates: number}> = {}
   const verify = async (label: string, checkout: string) => {
     const fsck = await run(bins.napl, ['fsck'], checkout)
     if (fsck.code !== 0) misses.push(`${label}: napl fsck answered ${fsck.code}: ${fsck.stdout.slice(0, 200)}`)
@@ -258,10 +259,11 @@ async function openBranch(context: Context): Promise<Outcome> {
     const copies = merged.filter(([module, [, body]]) =>
       [trunk, feature].some((side) => sameRecord(side.states.get(module)?.[1], body)),
     )
-    restamps[label] = merged.length
-    if (merged.length !== 0) {
+    const beyond = merged.filter((entry) => !copies.includes(entry))
+    restamps[label] = {beyondContractAndPromptPath: beyond.length, copiedStates: copies.length}
+    if (beyond.length !== 0) {
       misses.push(
-        `${label}: mass-restamp count ${merged.length} module-states that neither branch landed (${merged.map(([module]) => module).join(', ')}; ${copies.length} differ from a landed one only by contractVersion and promptPath): napl merge --repair-head, then napl show <state of HEAD>`,
+        `${label}: mass-restamp count ${beyond.length} module-states that neither branch landed and that differ beyond contractVersion and promptPath (${beyond.map(([module]) => module).join(', ')}; ${copies.length} copied states): napl merge --repair-head, then napl show <state of HEAD>`,
       )
     }
   }

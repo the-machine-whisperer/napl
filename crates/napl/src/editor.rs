@@ -426,6 +426,12 @@ pub fn approve(
             format!("{APPROVE_COMMAND} takes a proposal id and a document inside a workspace"),
         ));
     };
+    if let Some(skew) = crate::requires::range_refusal(workspace) {
+        return Err((
+            REQUEST_FAILED,
+            format!("unsupported-version: {}", skew.detail),
+        ));
+    }
     let Some(shown) = params["arguments"][0]["shown"].as_str() else {
         return Err((
             REQUEST_FAILED,
