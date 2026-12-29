@@ -78,15 +78,12 @@ async fn revoke_grants(
     Ok(())
 }
 
-/// Ends every grant that goes back to a principal and deletes whatever names
-/// them. The caller owns the principal's name.
-pub(crate) async fn forget_grants(tx: &Transaction<'_>, principal: &str) -> Result<(), SyncError> {
-    for statement in [
-        "delete from grant_standings where root = $1",
-        "delete from grants where root = $1",
-    ] {
-        tx.execute(statement, &[&principal]).await.map_err(db_err)?;
-    }
+/// Ends every grant that goes back to a principal, in every project. The caller
+/// owns the principal's name.
+pub(crate) async fn end_all_grants(tx: &Transaction<'_>, principal: &str) -> Result<(), SyncError> {
+    tx.execute("delete from grant_standings where root = $1", &[&principal])
+        .await
+        .map_err(db_err)?;
     Ok(())
 }
 

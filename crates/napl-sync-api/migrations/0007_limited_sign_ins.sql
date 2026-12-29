@@ -87,6 +87,7 @@ create table grant_standings (
     root text not null,
     unique (project, root)
 );
+create index grant_standings_by_root on grant_standings (root);
 insert into grant_standings (org, project, root) select distinct org, project, root from grants;
 alter table grants add column standing bigint null;
 update grants g set standing = s.id from grant_standings s where s.project = g.project and s.root = g.root;
@@ -99,3 +100,7 @@ create policy tenant on grant_standings using (org = current_setting('app.org', 
 create policy admin_all on grant_standings to current_user using (true) with check (true);
 create policy grant_lookup on grant_standings for select
     using (id in (select standing from grants where hash = current_setting('app.token_hash', true)));
+create table erasures (
+    principal text primary key,
+    tombstone text not null
+);

@@ -542,27 +542,25 @@ fn wide(edges: usize) -> Obj {
     event("wide", &parents)
 }
 
-/// A14: what one object may name, and that a refusal says why. The size limit
+/// A14 and A23: what one object may name, and that a refusal says why. The size limit
 /// of an object is what it was.
 #[test]
 fn an_object_that_names_too_many_others_is_refused_with_the_reason() {
     let service = Service::start();
     let (_, bob) = owner_and_contributor(&service);
-    let most = wide(10_000);
+    let most = wide(1_000);
     let accepted = (0..5).any(|_| service.put_object("p-a", &bob, &most).status == 201);
     assert!(accepted, "the largest object there may be, on a busy host");
     let edges = "select count(*) from edges where project = 'p-a'";
-    assert_eq!(count(&service, edges), 10_000);
+    assert_eq!(count(&service, edges), 1_000);
 
-    let over = wide(10_001);
+    let over = wide(1_001);
     let refusal = service
         .put_object("p-a", &bob, &over)
         .refused(413, "resource-limit");
     let why = refusal["detail"].as_str().expect("a reason");
-    assert!(why.contains("10001") && why.contains("10000"), "{why}");
-    let refs: Vec<_> = (0..10_000)
-        .map(|i| json!({"id": format!("r{i}")}))
-        .collect();
+    assert!(why.contains("1001") && why.contains("1000 "), "{why}");
+    let refs: Vec<_> = (0..1_000).map(|i| json!({"id": format!("r{i}")})).collect();
     let proposal = frame(
         ObjectKind::Proposal,
         &json!({"v": 1, "base": "a".repeat(64), "module": "m", "ops": [], "attribution": [], "disposition": "amended", "promptRefs": refs, "rationale": "r"}),
@@ -646,4 +644,100 @@ fn a_gc_leaves_an_expired_row_that_somebody_holds_to_the_next_one() {
     });
     operate(&service, &["gc"]);
     assert_eq!(count(&service, left), 0);
+}
+
+/// Opens a transaction that holds a row until it is committed or dropped.
+fn holding(service: &Service, row: &str) -> tokio_postgres::Client {
+    service.runtime.block_on(async {
+        let (client, connection) =
+            tokio_postgres::connect(&service.infra.admin_url(), tokio_postgres::NoTls)
+                .await
+                .expect("admin");
+        tokio::spawn(connection);
+        let held = format!("begin; {row} for update");
+        client.batch_execute(&held).await.expect("holds");
+        client
+    })
+}
+
+/// A project where a merge report is about to be written, and waits for the byte
+/// count, which is what uploads queue for and somebody holds.
+fn report_that_waits() -> (Service, String, tokio_postgres::Client) {
+    let service = Service::start();
+    let (alice, bob) = owner_and_contributor(&service);
+    let events = [event("main", &[]), event("alien", &[])];
+    let [main, alien] = [&events[0], &events[1]].map(compiled);
+    service.upload("p-a", &bob, &events);
+    service.upload("p-a", &bob, &[main.clone(), alien.clone()]);
+    let point = |name: &str, snapshot: &Obj| {
+        let body = json!({"expected": null, "next": snapshot.0, "closure": [snapshot.0]});
+        service.cas("p-a", &bob, name, body).expect(200);
+    };
+    point("branches/main", &main);
+    std::thread::sleep(Duration::from_secs(1));
+    let held = "select 1 from project_usage where project = 'p-a'";
+    let holder = holding(&service, held);
+    point("branches/alien", &alien);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !report_waits(&service) {
+        assert!(Instant::now() < deadline, "the report never waited");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    (service, alice, holder)
+}
+
+fn report_waits(service: &Service) -> bool {
+    count(service, "select count(*) from pg_stat_activity where wait_event_type = 'Lock' and query like 'insert into objects%'") > 0
+}
+
+fn let_go(service: &Service, holder: &tokio_postgres::Client) {
+    service
+        .runtime
+        .block_on(holder.batch_execute("commit"))
+        .expect("lets go");
+}
+
+/// A22. The change is through while the report still waits, so it did not wait
+/// for the report.
+#[test]
+fn a_merge_report_waits_for_uploads_without_holding_the_project() {
+    let (service, alice, holder) = report_that_waits();
+    service
+        .put_json(
+            &format!("/v1/p/p-a/members/{CAROL}"),
+            &alice,
+            json!({"role": "reviewer"}),
+        )
+        .expect(200);
+    assert!(report_waits(&service), "the change waited for the report");
+    let_go(&service, &holder);
+}
+
+/// A22 with B2: what is on its way when the operator freezes the project.
+#[test]
+fn a_merge_report_that_a_freeze_overtakes_leaves_nothing_and_comes_after_the_thaw() {
+    let (service, _, holder) = report_that_waits();
+    run(&service, "update projects set frozen = true");
+    let_go(&service, &holder);
+    std::thread::sleep(Duration::from_secs(3));
+    let written = |service: &Service| {
+        let reports = "select count(*) from objects where uploaded_by = 'merge-worker'";
+        let listed = service
+            .runtime
+            .block_on(bucket(service).list("p-a", None))
+            .expect("a listing");
+        (
+            conflict_refs(service),
+            count(service, reports),
+            listed.objects.len(),
+        )
+    };
+    assert_eq!(written(&service), (0, 0, 4));
+    operate(&service, &["thaw", "--project", "p-a"]);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while conflict_refs(&service) != 1 {
+        assert!(Instant::now() < deadline, "the held job never ran");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(written(&service), (1, 1, 5));
 }

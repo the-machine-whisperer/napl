@@ -201,12 +201,15 @@ pub async fn invite(
     ))
 }
 
+/// The open invitation of a link. One for or by a person who is being erased
+/// opens nothing.
 async fn find(tx: &Transaction<'_>, hash: &str) -> Result<Option<Invitation>, SyncError> {
     set(tx, "app.token_hash", hash).await?;
     let row = tx
         .query_opt(
             "select org, project, principal, role, invited_by from invitations \
-             where hash = $1 and expires_at > now()",
+             where hash = $1 and expires_at > now() \
+             and not exists (select 1 from erasures e where e.principal in (invitations.principal, invitations.invited_by))",
             &[&hash],
         )
         .await

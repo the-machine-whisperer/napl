@@ -29,7 +29,7 @@ docker compose -f deploy/compose.yaml run --rm operator gc
 
 `provision` prints an owner token once and, with `--public-url`, the owner's invitation link on a second line. `approve` signs a principal in without a link: run it with the code a client shows. `gc` deletes objects that have been unreachable for 30 days, deletes bytes in the bucket that no row names once they are a day old, and sweeps credentials that expired or were ended, expired invitations and prompt references, so run it daily. It prints how many of each, the second kind as `orphaned`. An upload cut off by a crash of the server, or a `gc` that stopped half way, is what leaves such bytes. The bucket key needs to list the bucket as well as read, write and delete in it.
 
-`erase` and `provision` never keep a project waiting for long. If something else holds the project or the name they need, they let go, try again ten times within about ten seconds, and then end with exit code 2 and a line that says what was held. `provision` does the same when the database is too slow to finish a try within a second. Nothing has changed then: run the command again.
+`erase` and `gc` never keep a project or a name for longer than a second at a time, and `provision` for less than two. `erase` first ends all access of the person and then rewrites their rows in small steps, so it can take minutes for somebody who made a lot; `gc` works through a large project the same way. If something else holds the project or the name that `erase` or `provision` need, or the database is too slow to finish a step within a second, they let go, try again ten times within about ten seconds, and then end with exit code 2 and a line that says what was held. It also says whether anything has changed. `provision` has then changed nothing: run it again. `erase` may have ended the person's access and rewritten a part: run it again, also after it was killed, and it finishes. Until it has, nothing signs that name in. `gc` leaves what it cannot get to the next `gc`, says so and goes on.
 
 A command word or flag the binary does not know ends with exit code 2 and starts nothing. `--help` prints the commands. The server is `serve`, as in `compose.yaml`; with no command word it serves too.
 
@@ -60,7 +60,7 @@ A project may hold 5 GiB of objects. `serve --project-quota-bytes <n>` changes t
 docker compose -f deploy/compose.yaml run --rm operator quota --project app --bytes 10737418240
 ```
 
-The command prints what the project holds. An upload that does not fit is refused with 413 `quota-exceeded`. `gc` is what frees room; `erase` removes a person, not objects; while it runs, writes to the projects that name them wait.
+The command prints what the project holds. An upload that does not fit is refused with 413 `quota-exceeded`. `gc` is what frees room; `erase` removes a person, not objects.
 
 ## Configuration
 

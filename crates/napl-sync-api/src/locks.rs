@@ -133,9 +133,10 @@ fn strength(mode: Mode) -> &'static str {
     }
 }
 
-/// Does what ends somebody's access, and does it again when it ran out of its
-/// time, so that one slow moment does not keep them in. A try that ran out has
-/// changed nothing and let go of everything.
+/// Does what ends somebody's access, or a merge preview's move of its own ref,
+/// and does it again when it ran out of its time, so that one slow moment does
+/// not keep them in or lose the move. A try that ran out has changed nothing and
+/// let go of everything.
 pub(crate) async fn insist<T, F>(ending: impl Fn() -> F) -> Result<T, SyncError>
 where
     F: Future<Output = Result<T, SyncError>>,

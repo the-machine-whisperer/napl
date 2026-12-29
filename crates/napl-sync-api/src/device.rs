@@ -1,6 +1,7 @@
 use crate::auth::{mint_token, principal_ok, random_bytes, signed_in_still, token_hash, Session};
 use crate::db::{db_err, Db};
 use crate::locks::{self, Mode, Space};
+use crate::steps::{Operator, Try};
 use crate::wire::{
     access_denied, authorization_pending, expired_token, slow_down, unauthenticated, usage,
     SyncError,
@@ -354,23 +355,15 @@ pub(crate) async fn end_sign_ins(
     Ok(())
 }
 
-/// Ends every sign-in of a principal and deletes whatever names them. The
-/// caller owns the principal's name.
-pub(crate) async fn forget_sign_ins(
+/// Ends every sign-in of a principal, those without a limit too. The caller owns
+/// the principal's name.
+pub(crate) async fn end_all_sign_ins(
     tx: &Transaction<'_>,
     principal: &str,
 ) -> Result<(), SyncError> {
-    for statement in [
-        "delete from chains where standing in (select id from standings where principal = $1)",
-        "delete from standings where principal = $1",
-        "delete from device_codes where principal = $1",
-        "delete from refresh_tokens where principal = $1",
-        "delete from sessions where principal = $1",
-        "delete from web_links where principal = $1",
-        "delete from web_sessions where principal = $1",
-    ] {
-        tx.execute(statement, &[&principal]).await.map_err(db_err)?;
-    }
+    tx.execute("delete from standings where principal = $1", &[&principal])
+        .await
+        .map_err(db_err)?;
     Ok(())
 }
 
@@ -382,6 +375,8 @@ pub async fn revoke(db: &Db, session: &Session) -> Result<(), SyncError> {
     tx.commit().await.map_err(db_err)
 }
 
+/// Signs a code in as a principal, unless they are being erased. The caller owns
+/// the principal's name.
 async fn claim(
     tx: &Transaction<'_>,
     user_code: &str,
@@ -392,7 +387,8 @@ async fn claim(
     let changed = tx
         .execute(
             &format!(
-                "update device_codes set principal = $2, limited_to = $3 where user_hash = $1 and {UNCLAIMED}"
+                "update device_codes set principal = $2, limited_to = $3 where user_hash = $1 and {UNCLAIMED} \
+                 and not exists (select 1 from erasures where erasures.principal = $2)"
             ),
             &[&hash, &principal, &limited_to],
         )
@@ -541,19 +537,28 @@ pub async fn approve_operator(db: &Db, user_code: &str, principal: &str) -> Resu
     if !principal_ok(principal) {
         return Err(usage("a principal is 1 to 128 letters, digits and . _ @ -"));
     }
-    let mut client = db.admin().await.map_err(db_err)?;
-    let tx = client.transaction().await.map_err(db_err)?;
-    tx.execute(
-        "insert into principals (id) values ($1) on conflict do nothing",
-        &[&principal],
-    )
-    .await
-    .map_err(db_err)?;
     let code = normalize_user_code(user_code).ok_or_else(expired_token)?;
-    if !claim(&tx, &code, principal, None).await? {
-        return Err(expired_token());
+    let signed_in = Operator::new(db)
+        .await?
+        .step(async |tx: &Transaction<'_>| {
+            let trying = Try::new(tx);
+            trying.name(principal).await?;
+            trying.ready().await?;
+            tx.execute(
+                "insert into principals (id) values ($1) on conflict do nothing",
+                &[&principal],
+            )
+            .await
+            .map_err(db_err)?;
+            Ok(claim(tx, &code, principal, None).await?)
+        })
+        .await
+        .map_err(|stop| stop.after_all_tries("approve", "changed nothing"))?;
+    if signed_in {
+        Ok(())
+    } else {
+        Err(expired_token())
     }
-    tx.commit().await.map_err(db_err)
 }
 
 /// Who a bearer token is: a project grant is its actor with its one project, a

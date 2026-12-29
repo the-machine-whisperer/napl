@@ -1,8 +1,10 @@
 pub mod auth;
 pub mod cas;
+pub mod collect;
 pub mod db;
 pub mod device;
 pub mod envelope;
+pub mod erasure;
 pub mod hold;
 pub mod invitation;
 pub mod landing;
@@ -17,6 +19,7 @@ pub mod refname;
 pub mod rescan;
 pub mod s3;
 pub mod server;
+pub mod steps;
 pub mod tenancy;
 pub mod transport;
 pub mod web;

@@ -1,10 +1,10 @@
 use crate::auth::{ask, caller, project_name_ok, still, AuthMode, Caller, OpenProjects, Role};
 use crate::cas::{cas, CasContext, CasRequest};
+use crate::collect::remove_unindexed;
 use crate::db::{db_err, scoped, set, Db, EventRow};
 use crate::envelope::{inspect, Inspected};
 use crate::hold::{self, Access, Hold, DEFAULT_QUOTA_BYTES};
 use crate::locks;
-use crate::maintenance::remove_unindexed;
 use crate::merge::MergeQueue;
 use crate::query::QueryConfig;
 use crate::refname::{parse_ref, RefKind};

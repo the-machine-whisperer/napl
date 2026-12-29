@@ -5,7 +5,7 @@ use napl_sync_api::query::{run_evaluator, run_viewer, QueryConfig};
 use napl_sync_api::s3::{ObjectStore, S3Config};
 use napl_sync_api::server::{router, App, Settings};
 use napl_sync_api::transport::Transport;
-use napl_sync_api::{device, invitation, maintenance};
+use napl_sync_api::{collect, device, erasure, invitation, maintenance};
 use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -219,7 +219,7 @@ async fn erase(args: &[String]) -> Result<(), String> {
     let principal = required(args, "--principal")?;
     let transport = transport(args)?;
     let db = database(&transport).await?;
-    let erased = maintenance::erase(&db, &principal)
+    let erased = erasure::erase(&db, &principal)
         .await
         .map_err(|error| error.detail)?;
     println!(
@@ -234,12 +234,12 @@ async fn gc(args: &[String]) -> Result<(), String> {
         Some(days) => days
             .parse()
             .map_err(|error| format!("--older-than-days: {error}"))?,
-        None => maintenance::DEFAULT_GRACE_DAYS,
+        None => collect::DEFAULT_GRACE_DAYS,
     };
     let transport = transport(args)?;
     let store = object_store(&transport)?;
     let db = database(&transport).await?;
-    let done = maintenance::gc(&db, &store, grace)
+    let done = collect::gc(&db, &store, grace)
         .await
         .map_err(|error| error.detail)?;
     println!(

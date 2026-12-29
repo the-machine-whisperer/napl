@@ -1445,7 +1445,7 @@ fn ending_and_using_one_name_side_by_side_never_deadlocks() {
     assert!(failed.is_empty(), "{failed:?}");
 }
 
-const MOST_EDGES: usize = 10_000;
+const MOST_EDGES: usize = 1_000;
 
 /// The server refuses a caller before it reads the body, and may close the
 /// connection while a long one is still being sent. So such uploads go over
