@@ -73,6 +73,22 @@ The command prints what the project holds. An upload that does not fit is refuse
 
 `serve` also takes `--auth open|token` (default `token`; `open` is for the contention rig only and lets anyone read and write the `open` org), `--public-url`, `--q-timeout`, `--project-quota-bytes <n>` and `--client-address-header <name>`. An address may hold 20 unused sign-in codes, so behind a TLS edge name the header in which the edge puts the client address, for example `x-forwarded-for`; without it every client counts as the edge.
 
+## Connections and crowds
+
+One server opens at most 37 connections to PostgreSQL: 24 for everybody, 12 that only endings use (removing or demoting a member, signing out, revoking a token) and one that finds out who asks for an ending. It opens the last 13 when it starts and does not start without them. An operator command uses at most 3 more while it runs. PostgreSQL allows 100 as it ships and keeps 3 of them for administrators, so two servers and the operator fit. For more servers set `max_connections` to at least 37 for each, and 10 more.
+
+An owner's removal of a member therefore goes through at once while others flood the server, whether they are signed in or not, and so do the other endings. One person's endings wait behind each other: two removals or role changes at a time, one more with all their tokens together, and one sign-out or revocation. When 50 of a kind are waiting, the next gets `unavailable`. The operator's commands do not pass through the server at all: `suspend` and `erase` work whatever it is doing.
+
+A server keeps at most 4,096 connections of clients, fewer if it may open fewer files (it keeps 512 for itself, so give it a limit of 4,608 open files or more). When one more comes, it closes the one that has done nothing for longest. What a client sends before the server knows who it is may be 16 KiB long, a list of objects to look up excepted.
+
+The server cannot hold off everything itself. Put a proxy or a firewall before it that
+
+- limits how many connections one address opens and how fast. When thousands of new ones arrive in the time a client needs to send its request, a new one is closed before it has sent it.
+- limits the requests per second of one address. Reading and refusing a request costs processor time, and a flood that uses all of it slows everybody down, endings included.
+- limits the size of the request head to 16 KiB and waits for a whole head and body before it passes a request on. Unfinished heads, and the large bodies of people who are signed in, take memory here.
+
+Not even a proxy sees that several people who are signed in send endings without a pause to make others wait. Suspend their project, or erase them.
+
 ## Read it in a browser
 
 The service also serves pages under `/app`: the spec of a branch, the difference between two branches, drift, decisions, approved proposals still waiting and predicted conflicts, which only read, and the page at `/app/approve` that signs a terminal in. There is no password and no sign-up. In a linked checkout, `napl-sync web` prints a link that signs you in once, for five minutes, and the session lasts eight hours.

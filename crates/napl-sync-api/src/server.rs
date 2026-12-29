@@ -2,8 +2,10 @@ use crate::auth::{ask, caller, project_name_ok, still, AuthMode, Caller, OpenPro
 use crate::cas::{cas, CasContext, CasRequest};
 use crate::collect::remove_unindexed;
 use crate::db::{db_err, scoped, set, Db, EventRow};
+use crate::endings::{Asker, Came, Endings, Ends};
 use crate::envelope::{inspect, Inspected};
 use crate::hold::{self, Access, Hold, DEFAULT_QUOTA_BYTES};
+use crate::listener::Peer;
 use crate::locks;
 use crate::merge::MergeQueue;
 use crate::query::QueryConfig;
@@ -24,13 +26,15 @@ use axum::http::{HeaderMap, HeaderValue, Method, Response, StatusCode, Uri};
 use axum::Router;
 use serde_json::{json, Map, Value};
 use std::io::Write as _;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::Semaphore;
 
 const JSON_BODY_LIMIT: usize = 4 * 1024 * 1024;
+/// A body that is read before the caller is known, or that holds a few fields.
+const SHORT_BODY_LIMIT: usize = 16 * 1024;
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CAS_MEMBERS: [&str; 9] = [
@@ -60,6 +64,7 @@ pub struct App {
     pub settings: Settings,
     pub merges: MergeQueue,
     pub query_slots: Semaphore,
+    pub(crate) endings: Endings,
     /// The object bytes a project may hold when the operator set none for it.
     pub project_quota_bytes: i64,
     open_projects: OpenProjects,
@@ -69,16 +74,23 @@ pub struct App {
 impl App {
     pub fn new(db: Db, store: ObjectStore, settings: Settings) -> App {
         let merges = MergeQueue::start(db.clone(), store.clone());
+        let endings = Endings::start(&db);
         App {
             db,
             store,
             settings,
             merges,
             query_slots: Semaphore::new(QUERY_SLOTS),
+            endings,
             project_quota_bytes: DEFAULT_QUOTA_BYTES,
             open_projects: OpenProjects::default(),
             minted: AtomicU64::new(0),
         }
+    }
+
+    /// Opens the connections of endings before the first request comes.
+    pub async fn ready_for_endings(&self) -> Result<(), String> {
+        self.endings.ready().await
     }
 
     fn mint_request_id(&self) -> String {
@@ -1109,7 +1121,7 @@ async fn string_body<const N: usize>(
     body: Body,
     fields: [&str; N],
 ) -> Result<[String; N], SyncError> {
-    strings(&read_body(body, JSON_BODY_LIMIT).await?, fields)
+    strings(&read_body(body, SHORT_BODY_LIMIT).await?, fields)
 }
 
 fn strings<const N: usize>(sent: &[u8], fields: [&str; N]) -> Result<[String; N], SyncError> {
@@ -1137,6 +1149,14 @@ async fn ready(app: &App) -> Result<Reply, SyncError> {
     Ok(Reply::Json(200, json!({"status": "ok"})))
 }
 
+/// Who is at the other end, if the server was told.
+pub(crate) fn peer(parts: &axum::http::request::Parts) -> Option<&Peer> {
+    parts
+        .extensions
+        .get::<ConnectInfo<Peer>>()
+        .map(|ConnectInfo(peer)| peer)
+}
+
 fn client_source(app: &App, parts: &axum::http::request::Parts) -> String {
     let forwarded = app
         .settings
@@ -1146,16 +1166,58 @@ fn client_source(app: &App, parts: &axum::http::request::Parts) -> String {
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.rsplit(',').next())
         .and_then(|value| value.trim().parse::<IpAddr>().ok());
-    let peer = parts
-        .extensions
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|ConnectInfo(address)| address.ip());
-    let network = match forwarded.or(peer).map(|address| address.to_canonical()) {
+    let direct = peer(parts).map(|peer| peer.address.ip());
+    let network = match forwarded.or(direct).map(|address| address.to_canonical()) {
         Some(IpAddr::V6(address)) => format!("{:x?}", &address.segments()[..4]),
         Some(IpAddr::V4(address)) => address.to_string(),
         None => "unknown".to_string(),
     };
     crate::auth::token_hash(&network)
+}
+
+fn credential_of(parts: &axum::http::request::Parts) -> Result<String, SyncError> {
+    let token = crate::auth::bearer(&parts.headers).ok_or_else(unauthenticated)?;
+    Ok(crate::auth::token_hash(token))
+}
+
+/// Ends the sign-in or the project token the request came with.
+async fn revoke(app: &App, parts: &axum::http::request::Parts) -> Result<(), SyncError> {
+    let hash = credential_of(parts)?;
+    let found = app.endings.who(hash.clone(), "", "").await?;
+    let asker = found
+        .filter(|asker| matches!(asker.came, Came::SignIn | Came::Token))
+        .ok_or_else(unauthenticated)?;
+    let (db, own) = (app.endings.db.clone(), asker.clone());
+    let ending = async move {
+        locks::ending(async || match &own.org {
+            Some(org) => tenancy::end_grant(&db, org, &hash, &own.name).await,
+            None => device::revoke(&db, &own.name, &own.chain).await,
+        })
+        .await
+    };
+    app.endings
+        .carry_out(&asker, Ends::Itself, peer(parts), ending)
+        .await
+}
+
+/// Makes the next pair of tokens. A token that was used before is an ending.
+async fn refresh(
+    app: &App,
+    parts: &axum::http::request::Parts,
+    token: String,
+) -> Result<Value, SyncError> {
+    let hash = crate::auth::token_hash(&token);
+    let found = app.endings.who(hash, "", "").await?;
+    match found.filter(Asker::reuses) {
+        Some(asker) => {
+            let db = app.endings.db.clone();
+            let ending = async move { device::refresh(&db, &token).await };
+            app.endings
+                .carry_out(&asker, Ends::Itself, peer(parts), ending)
+                .await
+        }
+        None => device::refresh(&app.db, &token).await,
+    }
 }
 
 async fn global(
@@ -1190,14 +1252,14 @@ async fn global(
         }
         Route::Refresh => {
             let [token] = string_body(body, ["refreshToken"]).await?;
-            Ok(Reply::Json(200, device::refresh(&app.db, &token).await?))
+            Ok(Reply::Json(200, refresh(app, parts, token).await?))
         }
         Route::Revoke => {
-            locks::ending(|| tenancy::revoke(&app.db, headers)).await?;
+            revoke(app, parts).await?;
             Ok(Reply::Empty)
         }
         Route::Approve => {
-            let sent = read_body(body, JSON_BODY_LIMIT).await?;
+            let sent = read_body(body, SHORT_BODY_LIMIT).await?;
             let session = crate::auth::session(&app.db, headers).await?;
             let [code] = strings(&sent, ["userCode"])?;
             device::approve(&app.db, &session, &code).await?;
@@ -1205,7 +1267,7 @@ async fn global(
         }
         Route::Me => Ok(Reply::Json(200, device::whoami(&app.db, headers).await?)),
         Route::WebLink => {
-            let sent = read_body(body, JSON_BODY_LIMIT).await?;
+            let sent = read_body(body, SHORT_BODY_LIMIT).await?;
             let session = crate::auth::session(&app.db, headers).await?;
             web_link(app, &session, parse_body(&sent)?).await
         }
@@ -1281,15 +1343,14 @@ async fn in_project(
                 .map(json_reply)
         }
         Route::Member(principal) => {
-            let sent = body_object(body).await?;
+            let sent = parse_body(&read_body(body, SHORT_BODY_LIMIT).await?)?;
             let change =
-                || tenancy::put_member(app, who, project, &principal, sent.clone(), request_id);
+                || tenancy::put_member(&app.db, who, project, &principal, sent.clone(), request_id);
             locks::ending(change).await.map(json_reply)
         }
         Route::MemberRemove(principal) => {
-            locks::ending(|| tenancy::remove_member(app, who, project, &principal, request_id))
-                .await
-                .map(|()| Reply::Empty)
+            let removal = || tenancy::remove_member(&app.db, who, project, &principal, request_id);
+            locks::ending(removal).await.map(|()| Reply::Empty)
         }
         Route::Policy => tenancy::get_policy(app, who, project).await.map(json_reply),
         Route::PolicySet => {
@@ -1312,6 +1373,15 @@ async fn body_object(body: Body) -> Result<Map<String, Value>, SyncError> {
     parse_body(&read_body(body, JSON_BODY_LIMIT).await?)
 }
 
+/// Whether the body says that it is short.
+fn declared_short(headers: &HeaderMap) -> bool {
+    headers
+        .get("content-length")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<usize>().ok())
+        .is_some_and(|length| length <= SHORT_BODY_LIMIT)
+}
+
 fn request_id_of(app: &App, headers: &HeaderMap) -> String {
     match headers
         .get("x-request-id")
@@ -1327,12 +1397,86 @@ fn split_path(path: &str) -> Option<(&str, &str)> {
     rest.split_once('/')
 }
 
+/// The change or removal of a member, if it is one: by somebody let in now, and a
+/// change only of somebody who is a member. Nothing else comes near what is kept
+/// for endings.
+async fn member_ending(
+    app: &App,
+    route: &Route,
+    parts: &axum::http::request::Parts,
+    (project, access): (&str, Access),
+    body: &mut Body,
+    request_id: &str,
+) -> Result<Option<Reply>, SyncError> {
+    let (principal, changes) = match route {
+        Route::Member(principal) if crate::auth::principal_ok(principal) => (principal, true),
+        Route::MemberRemove(principal) => (principal, false),
+        _ => return Ok(None),
+    };
+    let hash = credential_of(parts)?;
+    let about = if changes { principal } else { "" };
+    let asker = app
+        .endings
+        .who(hash, project, about)
+        .await?
+        .ok_or_else(unauthenticated)?;
+    let who = asker.caller(access)?;
+    if changes && !asker.about_a_member {
+        return Ok(None);
+    }
+    let sent = if changes {
+        let body = std::mem::take(body);
+        Some(parse_body(&read_body(body, SHORT_BODY_LIMIT).await?)?)
+    } else {
+        None
+    };
+    tenancy::owner(&who)?;
+    let db = app.endings.db.clone();
+    let (project, principal) = (project.to_string(), principal.clone());
+    let request_id = request_id.to_string();
+    let ending = async move {
+        match sent {
+            Some(sent) => {
+                let change = || {
+                    tenancy::put_member(&db, &who, &project, &principal, sent.clone(), &request_id)
+                };
+                locks::ending(change).await.map(json_reply)
+            }
+            None => {
+                let removal =
+                    || tenancy::remove_member(&db, &who, &project, &principal, &request_id);
+                locks::ending(removal).await.map(|()| Reply::Empty)
+            }
+        }
+    };
+    app.endings
+        .carry_out(&asker, Ends::AMember, peer(parts), ending)
+        .await
+        .map(Some)
+}
+
 struct Trace {
     route: &'static str,
     project: Option<String>,
 }
 
+/// Answers a request, and says on its connection when it began and when it was
+/// over.
 async fn answer(
+    app: &App,
+    parts: &axum::http::request::Parts,
+    body: Body,
+    request_id: &str,
+    trace: &mut Trace,
+) -> Result<Reply, SyncError> {
+    let step = || peer(parts).into_iter().for_each(Peer::step);
+    step();
+    let reply = answered(app, parts, body, request_id, trace).await;
+    step();
+    reply
+}
+
+async fn answered(
     app: &App,
     parts: &axum::http::request::Parts,
     body: Body,
@@ -1364,10 +1508,22 @@ async fn answer(
     if app.settings.mode == AuthMode::Token && crate::auth::bearer(&parts.headers).is_none() {
         return Err(unauthenticated());
     }
-    let body = match route {
-        Some(Route::Missing) => Body::from(read_body(body, JSON_BODY_LIMIT).await?),
-        _ => body,
-    };
+    let mut body = body;
+    if let Some(route) = route
+        .as_ref()
+        .filter(|_| app.settings.mode == AuthMode::Token)
+    {
+        let about = (project, access);
+        if let Some(reply) = member_ending(app, route, parts, about, &mut body, request_id).await? {
+            return Ok(reply);
+        }
+    }
+    if matches!(route, Some(Route::Missing)) {
+        if !declared_short(&parts.headers) {
+            admitted(app, parts, project, access).await?;
+        }
+        body = Body::from(read_body(body, JSON_BODY_LIMIT).await?);
+    }
     let who = admitted(app, parts, project, access).await?;
     let route = route.ok_or_else(|| usage(format!("no route for {} {rest}", parts.method)))?;
     let request = ProjectRequest {

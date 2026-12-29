@@ -358,30 +358,41 @@ fn an_ending_takes_effect_before_it_waits_for_what_is_in_flight() {
         (&others[1], &|| sign_out_of(&others[1])),
         (&bob, &removal),
     ];
+    let mut refused_meanwhile = 0;
     for (turn, (token, end)) in ends.into_iter().enumerate() {
         std::thread::scope(|scope| {
             let object = decision(&format!("{turn:064x}"), "approved", "somebody");
             let service = &service;
             let writing = scope.spawn(move || service.put_object("p-a", token, &object).status);
             let inside = format!(
-                "select count(*) from pg_locks where locktype = 'advisory' and classid = 3 and objid::bigint = {}",
+                "select count(*) from pg_locks l join pg_stat_activity a on a.pid = l.pid \
+                 where a.wait_event = 'PgSleep' and l.locktype = 'advisory' and l.classid = 3 and l.objid::bigint = {}",
                 number(BOB) as u32
             );
             while count(service, &inside) == 0 {
                 std::thread::sleep(Duration::from_millis(2));
             }
             let ending = scope.spawn(end);
-            std::thread::sleep(Duration::from_millis(250));
-            assert_ne!(refs(service, token, "p-a"), 200, "read while it waited");
+            loop {
+                let answered = ending.is_finished();
+                if refs(service, token, "p-a") != 200 {
+                    break;
+                }
+                assert!(!answered, "read after the answer");
+            }
+            let answered = ending.is_finished();
+            let in_flight = count(service, &inside) > 0;
             assert!(
-                !ending.is_finished(),
+                !(answered && in_flight),
                 "answered while a write was in flight"
             );
+            refused_meanwhile += usize::from(in_flight);
             assert_eq!(ending.join().expect("the ending"), 204);
             assert_eq!(count(service, written), turn as i64 + 1);
             assert_eq!(writing.join().expect("the write"), 201);
         });
     }
+    assert!(refused_meanwhile > 0, "no read was refused while it waited");
 }
 
 /// A25 (d): something that does not come to its end, which no request can do,
@@ -632,4 +643,216 @@ fn operator_with_errors(service: &Service, args: &[&str]) -> (bool, String) {
         output.status.success(),
         String::from_utf8_lossy(&said).into_owned(),
     )
+}
+
+/// Holds an advisory lock for some seconds, as something slow would.
+fn holds(service: &Service, space: i32, key: &str, seconds: f32) {
+    let lock = format!(
+        "begin; select pg_advisory_xact_lock({space}, {}); select pg_sleep({seconds}); commit",
+        number(key)
+    );
+    execute(service, &lock);
+}
+
+fn connections(service: &Service) -> i64 {
+    count(
+        service,
+        "select count(*) from pg_stat_activity where usename = 'napl_sync_service'",
+    )
+}
+
+/// Sends the same requests from many lanes until told to stop, and hangs up when
+/// one takes long.
+fn crowd(
+    lanes: usize,
+    stop: &AtomicBool,
+    send: impl Fn(&reqwest::Client, usize) -> reqwest::RequestBuilder,
+) {
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    runtime.block_on(async {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_millis(400))
+            .build()
+            .expect("a client");
+        while !stop.load(Ordering::Relaxed) {
+            let sent: Vec<_> = (0..lanes)
+                .map(|lane| tokio::spawn(send(&http, lane).send()))
+                .collect();
+            for one in sent {
+                let _ = one.await;
+            }
+        }
+    });
+}
+
+/// A27: every connection for everybody is taken by requests that need no sign-in,
+/// others ask for endings with nothing that holds, and an owner of another
+/// project fills their own line. Each kind of ending goes through at once.
+#[test]
+fn a_crowd_does_not_take_the_connections_of_an_ending() {
+    let (service, _, _) = owner_and_member();
+    service.provision("org-2", "p-d", DAVE);
+    let dave = &service.token(DAVE);
+    let (terminal, token) = (service.token(BOB), service.provision("org-1", "p-a", ALICE));
+    let link = service.post("/v1/auth/web-links", Some(&service.token(BOB)), json!({}));
+    let link = text(&link.expect(200).json(), "url");
+    let browser = service.runtime.block_on(async {
+        let redeem = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("a client")
+            .post(format!("{}/app/sign-in", service.base))
+            .body(format!(
+                "token={}",
+                link.split_once("token=").expect("a token").1
+            ));
+        let answer = redeem.send().await.expect("the server answers");
+        let set = answer.headers()["set-cookie"].to_str().expect("a cookie");
+        set.split(';').next().expect("a cookie").to_string()
+    });
+    let used = service.sign_in(BOB);
+    let refresh =
+        |token: &str| service.post("/v1/auth/refresh", None, json!({"refreshToken": token}));
+    let next = refresh(&text(&used, "refreshToken")).expect(200).json();
+    let home = || {
+        service.runtime.block_on(async {
+            let page = service
+                .http
+                .get(format!("{}/app", service.base))
+                .header("cookie", &browser);
+            page.send()
+                .await
+                .expect("the server answers")
+                .status()
+                .as_u16()
+        })
+    };
+    assert_eq!((refs(&service, &token, "p-a"), home()), (200, 200));
+    let alice = &service.token(ALICE);
+    let (service, stop) = (&service, &AtomicBool::new(false));
+    let base = &service.base;
+    std::thread::scope(|scope| {
+        let _stops = Stops(stop);
+        for (space, key) in [(1, "device-codes"), (8, "p-d")] {
+            scope.spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    holds(service, space, key, 1.0);
+                }
+            });
+        }
+        scope.spawn(move || {
+            crowd(200, stop, |http, _| {
+                http.post(format!("{base}/v1/auth/device"))
+                    .body(json!({"client": "napl-sync"}).to_string())
+            });
+        });
+        scope.spawn(move || {
+            crowd(200, stop, |http, lane| {
+                let member = format!("{base}/v1/p/p-a/members/{BOB}");
+                match lane % 3 {
+                    0 => http.delete(member).bearer_auth(format!("wrong{lane}")),
+                    1 => http
+                        .post(format!("{base}/v1/auth/revoke"))
+                        .bearer_auth(format!("wrong{lane}")),
+                    _ => http
+                        .delete(format!("{base}/v1/p/p-d/members/nobody{lane}"))
+                        .bearer_auth(dave),
+                }
+            });
+        });
+        std::thread::sleep(Duration::from_millis(1500));
+        let mut went = Vec::new();
+        let mut one = |what: &str, wanted: u16, act: &dyn Fn() -> u16| {
+            let from = Instant::now();
+            let status = act();
+            went.push(format!("{what} {status} {:?}", from.elapsed()));
+            assert!(
+                status == wanted && from.elapsed() < Duration::from_secs(3),
+                "{went:?}"
+            );
+        };
+        one("sign-out", 204, &|| sign_out(service, &terminal).status);
+        one("token", 204, &|| sign_out(service, &token).status);
+        one("reuse", 401, &|| {
+            refresh(&text(&used, "refreshToken")).status
+        });
+        one("browser", 200, &|| {
+            service.runtime.block_on(async {
+                let out = service
+                    .http
+                    .post(format!("{base}/app/sign-out"))
+                    .header("cookie", &browser);
+                out.send()
+                    .await
+                    .expect("the server answers")
+                    .status()
+                    .as_u16()
+            })
+        });
+        one("demotion", 200, &|| {
+            put_member(service, alice, "p-a", BOB, "reviewer").status
+        });
+        one("removal", 204, &|| {
+            remove(service, alice, "p-a", BOB).status
+        });
+        assert!(connections(service) <= 37, "{}", connections(service));
+    });
+    for (ended, status) in [
+        (&terminal, 401),
+        (&token, 401),
+        (&text(&next, "accessToken"), 401),
+    ] {
+        assert_eq!(refs(service, ended, "p-a"), status);
+    }
+    assert_eq!(home(), 401);
+}
+
+/// A28: what was prepared to be committed later has a lock and no process.
+#[test]
+fn an_ending_passes_over_a_lock_without_a_process() {
+    let (service, alice, _) = &owner_and_member();
+    execute(
+        service,
+        &format!(
+            "create view public.pg_locks as select * from pg_catalog.pg_locks union all \
+             select 'advisory', (select oid from pg_database where datname = current_database()), null, null, null, \
+             null, null, 3, ({}::bigint & 4294967295)::text::oid, 2, '-1/7', null, 'ShareLock', true, false, null; \
+             grant select on public.pg_locks to napl_sync_service; \
+             alter role napl_sync_service set search_path = public, pg_catalog; \
+             select pg_terminate_backend(pid) from pg_stat_activity where usename = 'napl_sync_service'",
+            number(BOB)
+        ),
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    remove(service, alice, "p-a", BOB).expect(204);
+}
+
+/// A28: a name is added again while the last step of its erasure runs.
+#[test]
+fn a_member_added_beside_the_end_of_an_erasure_is_known() {
+    let (service, _, _) = owner_and_member();
+    service.provision("org-1", "p-c", ALICE);
+    let service = &service;
+    std::thread::scope(|scope| {
+        let adding = scope.spawn(move || {
+            execute(
+                service,
+                "begin; insert into members (org, project, principal, role) values ('org-1', 'p-c', 'bob@example.org', 'reviewer'); \
+                 select pg_sleep(3); commit",
+            );
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        let (ok, said) = operator(&service.infra, &["erase", "--principal", BOB]);
+        assert!(ok, "{said}");
+        adding.join().expect("added");
+    });
+    for (table, column) in [
+        ("members", "principal"),
+        ("principals", "id"),
+        ("org_people", "principal"),
+    ] {
+        let rows = format!("select count(*) from {table} where {column} = '{BOB}'");
+        assert_eq!(count(service, &rows), 1, "{table}");
+    }
+    assert_eq!(count(service, "select count(*) from erasures"), 0);
 }

@@ -6,11 +6,12 @@ pub mod session;
 pub mod style;
 pub mod view;
 
-use crate::auth::{member_caller, project_name_ok, Session};
-use crate::device;
+use crate::auth::{member_caller, project_name_ok, token_hash, Session};
+use crate::endings::{Came, Ends};
 use crate::hold::{self, Access};
-use crate::server::{read_body, App};
+use crate::server::{peer, read_body, App};
 use crate::wire::SyncError;
+use crate::{device, locks};
 use axum::body::Body;
 use axum::extract::Query;
 use axum::http::request::Parts;
@@ -304,7 +305,16 @@ async fn sign_out(app: &App, parts: &Parts) -> Result<Served, SyncError> {
     }
     let secure = session::secure(&app.settings.public_url);
     if let Some(token) = session::cookie(&parts.headers, secure) {
-        crate::locks::ending(|| session::end(&app.db, token)).await?;
+        let hash = token_hash(token);
+        if let Some(asker) = app.endings.who(hash.clone(), "", "").await? {
+            if asker.came == Came::Browser {
+                let db = app.endings.db.clone();
+                let ending = async move { locks::ending(|| session::end(&db, &hash)).await };
+                app.endings
+                    .carry_out(&asker, Ends::Itself, peer(parts), ending)
+                    .await?;
+            }
+        }
     }
     let mut served = plain(200, "Signed out", &pages::sign_in_needed(), None);
     served.cookie = Some(session::clear_cookie(secure));

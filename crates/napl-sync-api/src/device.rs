@@ -24,7 +24,7 @@ const GUESS_WINDOW: &str = "10 minutes";
 const LIVE_CODES_PER_SOURCE: i64 = 20;
 const LIVE_CODES: i64 = 10_000;
 const DEVICE_LOCK: &str = "device-codes";
-const KEPT_USED: i64 = 100;
+pub(crate) const KEPT_USED: i64 = 100;
 const TRIMMED_AT_ONCE: i64 = 100;
 const STANDING: &str =
     "select id from standings where principal = $1::text and limited_to is not distinct from $2::text";
@@ -424,15 +424,15 @@ pub(crate) async fn end_all_sign_ins(
 }
 
 /// The first part of a sign-out.
-pub(crate) async fn revoke(db: &Db, session: &Session) -> Result<Ended<()>, SyncError> {
+pub(crate) async fn revoke(db: &Db, principal: &str, chain: &str) -> Result<Ended<()>, SyncError> {
     let mut conn = db.conn().await?;
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
-    end_chain(&tx, &session.chain).await?;
+    end_chain(&tx, chain).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(Ended {
         answer: (),
         conn,
-        name: Some(session.principal.clone()),
+        name: Some(principal.to_string()),
     })
 }
 

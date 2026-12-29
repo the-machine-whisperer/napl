@@ -3,15 +3,22 @@ use crate::wire::{unavailable, SyncError};
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::runtime::Handle;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::task::JoinHandle;
 use tokio_postgres::Client;
 use tokio_postgres::Transaction;
 
+/// What one server opens at most: connections for everybody, for endings, and the
+/// one that finds out who asks for an ending.
 const POOL_SIZE: usize = 24;
+const ENDINGS_SIZE: usize = 12;
+const ASKING_SIZE: usize = 1;
 const POOL_WAIT: Duration = Duration::from_secs(2);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 pub const STATEMENT_TIMEOUT: Duration = Duration::from_millis(2500);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(250);
+const QUIET_TIMEOUT: Duration = Duration::from_secs(3);
 const KEEPALIVE_IDLE: Duration = Duration::from_secs(10);
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
 const KEEPALIVE_RETRIES: u32 = 3;
@@ -31,46 +38,74 @@ const MIGRATIONS: [(i32, &str); 7] = [
     (7, include_str!("../migrations/0007_limited_sign_ins.sql")),
 ];
 
+/// A client and the task that speaks for it. Dropped, the socket closes at once,
+/// whatever the database still has to answer.
+struct Link {
+    client: Client,
+    speaking: JoinHandle<()>,
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.speaking.abort();
+    }
+}
+
 struct PoolInner {
     config: tokio_postgres::Config,
     transport: Transport,
-    idle: Mutex<Vec<Client>>,
+    size: usize,
+    idle: Mutex<Vec<Link>>,
     permits: Arc<Semaphore>,
 }
 
 pub struct Conn {
-    client: Option<Client>,
+    link: Option<Link>,
     inner: Arc<PoolInner>,
-    _permit: OwnedSemaphorePermit,
+    permit: Option<OwnedSemaphorePermit>,
+    runtime: Handle,
 }
 
 impl Deref for Conn {
     type Target = Client;
 
     fn deref(&self) -> &Client {
-        self.client
+        &self
+            .link
             .as_ref()
             .expect("a checked-out connection holds its client")
+            .client
     }
 }
 
 impl DerefMut for Conn {
     fn deref_mut(&mut self) -> &mut Client {
-        self.client
+        &mut self
+            .link
             .as_mut()
             .expect("a checked-out connection holds its client")
+            .client
     }
 }
 
+/// A request may end while the database still works on what it sent. The
+/// connection counts as taken until that is over, so a crowd that hangs up never
+/// makes more connections than the pool has.
 impl Drop for Conn {
     fn drop(&mut self) {
-        if let Some(client) = self.client.take() {
-            if !client.is_closed() {
-                if let Ok(mut idle) = self.inner.idle.lock() {
-                    idle.push(client);
+        let Some(link) = self.link.take() else {
+            return;
+        };
+        let (inner, permit) = (self.inner.clone(), self.permit.take());
+        self.runtime.spawn(async move {
+            let quiet = tokio::time::timeout(QUIET_TIMEOUT, link.client.simple_query("")).await;
+            if matches!(quiet, Ok(Ok(_))) {
+                if let Ok(mut idle) = inner.idle.lock() {
+                    idle.push(link);
                 }
             }
-        }
+            drop(permit);
+        });
     }
 }
 
@@ -131,16 +166,19 @@ fn admin_config(url: &str, transport: &Transport) -> Result<tokio_postgres::Conf
     Ok(config)
 }
 
-async fn open(config: &tokio_postgres::Config, transport: &Transport) -> Result<Client, String> {
+async fn open(
+    config: &tokio_postgres::Config,
+    transport: &Transport,
+) -> Result<(Client, JoinHandle<()>), String> {
     let attempt = tokio::time::timeout(CONNECT_TIMEOUT, config.connect(transport.clone()));
     let (client, connection) = attempt
         .await
         .map_err(|_| "database connect timed out".to_string())?
         .map_err(|error| error.to_string())?;
-    tokio::spawn(async move {
+    let speaking = tokio::spawn(async move {
         let _ = connection.await;
     });
-    Ok(client)
+    Ok((client, speaking))
 }
 
 #[derive(Clone)]
@@ -149,22 +187,23 @@ struct Pool {
 }
 
 impl Pool {
-    fn new(config: tokio_postgres::Config, transport: Transport) -> Pool {
+    fn new(config: tokio_postgres::Config, transport: Transport, size: usize) -> Pool {
         Pool {
             inner: Arc::new(PoolInner {
                 config,
                 transport,
+                size,
                 idle: Mutex::new(Vec::new()),
-                permits: Arc::new(Semaphore::new(POOL_SIZE)),
+                permits: Arc::new(Semaphore::new(size)),
             }),
         }
     }
 
-    fn take_idle(&self) -> Option<Client> {
+    fn take_idle(&self) -> Option<Link> {
         let mut idle = self.inner.idle.lock().ok()?;
-        while let Some(client) = idle.pop() {
-            if !client.is_closed() {
-                return Some(client);
+        while let Some(link) = idle.pop() {
+            if !link.client.is_closed() {
+                return Some(link);
             }
         }
         None
@@ -176,10 +215,10 @@ impl Pool {
         }
     }
 
-    async fn take_live(&self) -> Option<Client> {
-        while let Some(client) = self.take_idle() {
-            match answers(&client).await {
-                Some(true) => return Some(client),
+    async fn take_live(&self) -> Option<Link> {
+        while let Some(link) = self.take_idle() {
+            match answers(&link.client).await {
+                Some(true) => return Some(link),
                 Some(false) => {}
                 None => self.discard_idle(),
             }
@@ -192,25 +231,36 @@ impl Pool {
             .await
             .map_err(|_| "no free database connection".to_string())?
             .map_err(|error| error.to_string())?;
-        let client = match self.take_live().await {
-            Some(client) => client,
-            None => self.connect().await?,
+        let link = match self.take_live().await {
+            Some(link) => link,
+            None => {
+                let (client, speaking) = open(&self.inner.config, &self.inner.transport).await?;
+                Link { client, speaking }
+            }
         };
         Ok(Conn {
-            client: Some(client),
+            link: Some(link),
             inner: self.inner.clone(),
-            _permit: permit,
+            permit: Some(permit),
+            runtime: Handle::current(),
         })
     }
 
-    async fn connect(&self) -> Result<Client, String> {
-        open(&self.inner.config, &self.inner.transport).await
+    /// Opens every connection the pool may have.
+    async fn fill(&self) -> Result<(), String> {
+        let mut opened = Vec::new();
+        for _ in 0..self.inner.size {
+            opened.push(self.get().await?);
+        }
+        Ok(())
     }
 }
 
 #[derive(Clone)]
 pub struct Db {
     pool: Pool,
+    endings: Pool,
+    asking: Pool,
     admin: tokio_postgres::Config,
     service_user: Option<(String, String)>,
 }
@@ -295,19 +345,62 @@ impl Db {
                 admin_config(url, transport)?,
             ),
         };
-        Ok(Db {
-            pool: Pool::new(configure(url, role, transport)?, transport.clone()),
+        Ok(Db::over(
+            configure(url, role, transport)?,
+            transport,
             admin,
             service_user,
-        })
+        ))
+    }
+
+    fn over(
+        config: tokio_postgres::Config,
+        transport: &Transport,
+        admin: tokio_postgres::Config,
+        service_user: Option<(String, String)>,
+    ) -> Db {
+        let pool = |size| Pool::new(config.clone(), transport.clone(), size);
+        Db {
+            pool: pool(POOL_SIZE),
+            endings: pool(ENDINGS_SIZE),
+            asking: pool(ASKING_SIZE),
+            admin,
+            service_user,
+        }
     }
 
     pub fn connect_migrated(url: &str, transport: &Transport) -> Result<Db, String> {
-        Ok(Db {
-            pool: Pool::new(configure(url, None, transport)?, transport.clone()),
-            admin: admin_config(url, transport)?,
-            service_user: None,
-        })
+        Ok(Db::over(
+            configure(url, None, transport)?,
+            transport,
+            admin_config(url, transport)?,
+            None,
+        ))
+    }
+
+    /// The same database over the connections of endings, which nothing else
+    /// takes.
+    pub(crate) fn for_endings(&self) -> Db {
+        self.over_only(&self.endings)
+    }
+
+    /// The same over the one connection that finds out who asks for an ending.
+    pub(crate) fn for_asking(&self) -> Db {
+        self.over_only(&self.asking)
+    }
+
+    fn over_only(&self, pool: &Pool) -> Db {
+        Db {
+            pool: pool.clone(),
+            ..self.clone()
+        }
+    }
+
+    /// Opens every connection that is kept for endings. A connection belongs to
+    /// the threads it was opened on.
+    pub(crate) async fn ready_for_endings(&self) -> Result<(), String> {
+        self.endings.fill().await?;
+        self.asking.fill().await
     }
 
     pub async fn check_migrated(&self) -> Result<(), String> {
@@ -336,7 +429,8 @@ impl Db {
     }
 
     pub async fn admin(&self) -> Result<Client, String> {
-        open(&self.admin, &self.pool.inner.transport).await
+        let (client, _) = open(&self.admin, &self.pool.inner.transport).await?;
+        Ok(client)
     }
 
     pub async fn migrate(&self) -> Result<(), String> {

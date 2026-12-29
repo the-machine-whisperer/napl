@@ -167,12 +167,12 @@ pub async fn current(db: &Db, token: &str) -> Result<Option<Session>, SyncError>
 }
 
 /// The first part of signing the browser out.
-pub(crate) async fn end(db: &Db, token: &str) -> Result<Ended<()>, SyncError> {
+pub(crate) async fn end(db: &Db, hash: &str) -> Result<Ended<()>, SyncError> {
     let conn = db.conn().await?;
     let ended = conn
         .query_opt(
             "delete from web_sessions where hash = $1 returning principal",
-            &[&token_hash(token)],
+            &[&hash],
         )
         .await
         .map_err(db_err)?;

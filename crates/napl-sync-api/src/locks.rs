@@ -27,6 +27,9 @@ pub(crate) enum Space {
     InviterCodes = 6,
     Doors = 7,
     Projects = 8,
+    /// Whoever adds a member is in the name here, which the trigger of `members`
+    /// sees to.
+    Added = 9,
 }
 
 /// The number of a key within its space. Two keys may have one number, and then
@@ -143,13 +146,15 @@ pub(crate) async fn is_principal(tx: &Transaction<'_>, name: &str) -> Result<boo
     Ok(found.is_some())
 }
 
-async fn inside(client: &Client, name: &str) -> Result<BTreeSet<String>, SyncError> {
+/// The transactions that are in a name. What was prepared to be committed later
+/// has no process and is passed over: nothing here prepares any.
+async fn inside(client: &Client, space: Space, name: &str) -> Result<BTreeSet<String>, SyncError> {
     let rows = client
         .query(
             "select pid || ' ' || virtualtransaction from pg_locks \
-             where locktype = 'advisory' and granted and classid = $1 and objid = $2 and objsubid = 2 \
+             where locktype = 'advisory' and granted and pid is not null and classid = $1 and objid = $2 and objsubid = 2 \
              and database = (select oid from pg_database where datname = current_database())",
-            &[&(Space::Names as u32), &(number(name) as u32)],
+            &[&(space as u32), &(number(name) as u32)],
         )
         .await
         .map_err(db_err)?;
@@ -161,14 +166,23 @@ async fn inside(client: &Client, name: &str) -> Result<BTreeSet<String>, SyncErr
 /// for, what asks later is refused. It stands in no queue, so the wait is as long
 /// as one transaction may take, however many there are and whoever comes after.
 pub(crate) async fn settled(client: &Client, name: &str) -> Result<(), SyncError> {
+    settled_in(client, Space::Names, name).await
+}
+
+/// The same for whoever is adding a member of that name.
+pub(crate) async fn added(client: &Client, name: &str) -> Result<(), SyncError> {
+    settled_in(client, Space::Added, name).await
+}
+
+async fn settled_in(client: &Client, space: Space, name: &str) -> Result<(), SyncError> {
     let since = Instant::now();
-    let mut in_flight = inside(client, name).await?;
+    let mut in_flight = inside(client, space, name).await?;
     while !in_flight.is_empty() {
         if since.elapsed() > PATIENCE {
             return Err(unavailable("a transaction does not come to its end"));
         }
         tokio::time::sleep(LOOK_AGAIN).await;
-        let now = inside(client, name).await?;
+        let now = inside(client, space, name).await?;
         in_flight.retain(|one| now.contains(one));
     }
     Ok(())
