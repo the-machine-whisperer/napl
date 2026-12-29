@@ -32,47 +32,47 @@ entries:
     file: "crates/napl/src/kinds.rs"
     lines:
       - 142
-      - 275
+      - 289
     note: "the sentences of a prompt have durable references and a claim names one of them"
   - promptLines:
       - 54
       - 72
     file: "crates/napl/src/kinds.rs"
     lines:
-      - 627
-      - 818
+      - 641
+      - 832
     note: "a claim is validated against its covered file and refused naming the claim and the contract"
   - promptLines:
       - 74
       - 180
     file: "crates/napl/src/kinds.rs"
     lines:
-      - 1382
-      - 1568
+      - 1396
+      - 1582
     note: "a landing records the prompt, the claims and one line map per covered file, never the code, and reports the claims it lost"
   - promptLines:
       - 182
       - 196
     file: "crates/napl/src/kinds.rs"
     lines:
-      - 1168
-      - 1345
+      - 1182
+      - 1359
     note: "two landings of one module are joined by their claims and coverage"
   - promptLines:
       - 198
       - 218
     file: "crates/napl/src/kinds.rs"
     lines:
-      - 501
-      - 605
+      - 515
+      - 619
     note: "a committed state is read against the working tree by following its claims"
   - promptLines:
       - 220
       - 226
     file: "crates/napl/src/kinds.rs"
     lines:
-      - 2121
-      - 2231
+      - 2135
+      - 2245
     note: "napl init --seed writes a starter anchored prompt for a directory"
   - promptLines:
       - 132
@@ -138,3 +138,11 @@ entries:
       - 350
       - 351
     note: "history is followed to an old name only through a move of the same bytes"
+  - promptLines:
+      - 58
+      - 59
+    file: "crates/napl/src/kinds.rs"
+    lines:
+      - 235
+      - 248
+    note: "the section anchor of a reference is the one its heading writes"

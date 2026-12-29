@@ -1,0 +1,3900 @@
+napl-store pack v1 9
+napl-store receipt v1 3170
+{"baseStateKey":"92160d14de905a137e128f22c70c84da368fa41ed14ae65a92f1f2a27ac96b26","baseStoreSnapshot":"26ca55586992d5a97dd8d494e44f6404d8c2e10b94f45791f85157fe2873d19b","baseWorkspaceHash":"0491a6e313fa13d029c54a8c71b6688f4961d2d865f1284f18d0eeb297d90020","candidateTreeHash":"0dd766a2f92d6dd737a8d8e51e830898ef44baddee77b79b0454d927c6ca6c2a","contractVersion":5,"inputKey":"b3770082098e22f1c8afb3ad955c8885cc86a3a410c460b6a3469cb07acb7837","module":"hook","outputManifest":[{"hash":"3d2b3de1e41b69238af88483af6cff50051afb1003220289c9a90513d2bb8633","path":"crates/napl/src/event_store/checkouts.rs"},{"hash":"a355274e5504a44ff962e612acd022f2b92f3d2c424540dfb96b3304c10ba9dc","path":"crates/napl/src/event_store/clock.rs"},{"hash":"c7066c9b3135d3ab7c10956416acb9b23e696f082d4ab61a3d5a57f0cf493d25","path":"crates/napl/src/event_store/crc.rs"},{"hash":"111fec71d27aaf7928e311ae577a969396a358e8ca7593478117892ebea3894a","path":"crates/napl/src/event_store/gate.rs"},{"hash":"b2407dff720486bf6adb1a4d26b808c126bdaf849537b45cbd17a97c6423586c","path":"crates/napl/src/event_store/indexer.rs"},{"hash":"c3543521b5bef65be4cede41d5a1166fac953585746bb85d9561535d2a82d056","path":"crates/napl/src/event_store/layout.rs"},{"hash":"84cdb2336f74c6e99cf89d86e38d19c646810e3d48721d825e96bbeb0d9a0c0d","path":"crates/napl/src/event_store/links.rs"},{"hash":"1352a9e6f11ce1cdd8c65f6824a4b09cd333162e7055760f4ad1a3204d4b43d7","path":"crates/napl/src/event_store/mod.rs"},{"hash":"e1e41f3c880516b2420e900b676027e289c887ecd3ac2b442407ec52de7d5e04","path":"crates/napl/src/event_store/normalize.rs"},{"hash":"31d8a0987dc782fa3e61d9923418620326113b3d7209c2aef9056e9c926401ab","path":"crates/napl/src/event_store/origin.rs"},{"hash":"786e37406d074afda1e82833794e8aa710afc95ce1b5b46cfc2e2a3f17cef46a","path":"crates/napl/src/event_store/powershell.rs"},{"hash":"c103b9b5836c3f798ae188768e7abe6595770eeeedcdc6c9ab639421de1dcf2b","path":"crates/napl/src/event_store/reader.rs"},{"hash":"4524408ffc54c591c3b6d8a8008328fd35bc12952d93831b54bc687ca2bbbad6","path":"crates/napl/src/event_store/record.rs"},{"hash":"9405b01bc6a989e33868458fc46ca3d05bfa203ac10223becd928e54751633be","path":"crates/napl/src/event_store/retention.rs"},{"hash":"c3f85fb9aaa008776cdba9e65d5d0accde2b7c1d8e7d063e8701ff2cbb881961","path":"crates/napl/src/event_store/shell.rs"},{"hash":"cd74a9f2a85e288e1bce0dbe53494a118fa41588498aa2a4a4fb0b0d7e2ea6d9","path":"crates/napl/src/event_store/snapshot.rs"},{"hash":"1478eb3fdd43ff81a8767fa6674f49396cd41d16c891fd0d5086cb402451d5c5","path":"crates/napl/src/event_store/test_support.rs"},{"hash":"962daaa9cbf9c90a47deef3ee7852ee172da81e851c43486793564e7bcc3cfb5","path":"crates/napl/src/event_store/ulid.rs"},{"hash":"b1df05138169740dfd258d2ec94daefa92ae416665d5481896b1b99ce39777f2","path":"crates/napl/src/event_store/usable.rs"},{"hash":"21ae644fdde2c628244b374617e7fb1e7e0c0afff1fc19565a883345c5afb40e","path":"crates/napl/src/event_store/writer.rs"},{"hash":"ec6968910c7343dff6bf7809f13eb361f2dd642b749df2b54109e750fec04705","path":"crates/napl/src/hook.rs"}],"receiptVersion":1,"sliceHash":"6924c58e5794f6f3b10b0e67a9e8250c5d1656bbb14912ce6a25dc36fef51e56","target":"rust"}
+napl-store blob v1 57281
+module: "hook"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 25
+      - 25
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 2
+      - 19
+    note: "the verb file imports the standard library, serde_json, the crate's command and result types and the store modules it writes through"
+  - promptLines:
+      - 31
+      - 33
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 21
+      - 21
+    note: "the five known harness names are claude-code, codex, cursor, copilot and generic"
+  - promptLines:
+      - 47
+      - 48
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 22
+      - 22
+    note: "standard input is read whole up to a cap of 8 MiB"
+  - promptLines:
+      - 33
+      - 34
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 23
+      - 23
+    note: "a missing event is recorded as unknown"
+  - promptLines:
+      - 32
+      - 33
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 24
+      - 24
+    note: "a harness outside the five known names is recorded as generic"
+  - promptLines:
+      - 25
+      - 27
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 58
+      - 68
+    note: "the command table registers the single command hook with an open grammar, passthrough set and no flags"
+  - promptLines:
+      - 36
+      - 42
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 70
+      - 88
+    note: "the verb always allows: panics are caught and silenced, the exit code is 0 and standard output is empty unless a response says otherwise"
+  - promptLines:
+      - 36
+      - 39
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 90
+      - 92
+    note: "a failure to capture is one line on standard error beginning napl hook, with the warning response inside a workspace"
+  - promptLines:
+      - 31
+      - 34
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 94
+      - 108
+    note: "the harness is the first word after hook and the event the second, an unknown harness is generic and a missing event is unknown"
+  - promptLines:
+      - 44
+      - 45
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 122
+      - 130
+    note: "the verb resolves the store location from the data home and the workspace root"
+  - promptLines:
+      - 44
+      - 53
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 132
+      - 172
+    note: "the order of work is fixed: open the segment and record started, read standard input, append the record or records, compare the files and respond"
+  - promptLines:
+      - 44
+      - 47
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 264
+      - 278
+    note: "the verb creates this invocation's segment and appends a started record before it reads anything"
+  - promptLines:
+      - 47
+      - 50
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 280
+      - 291
+    note: "standard input is read whole up to 8 MiB, the surplus is drained and discarded without being held, and a terminal reads as an empty payload"
+  - promptLines:
+      - 50
+      - 53
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 293
+      - 347
+    note: "after standard input is read the verb appends one more record, or two for a harness-generated prompt"
+  - promptLines:
+      - 58
+      - 58
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 304
+      - 307
+    note: "a payload over the cap is recorded as a payload-too-large gap"
+  - promptLines:
+      - 55
+      - 56
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 308
+      - 321
+    note: "a payload that is a JSON object is recorded as the normalized event"
+  - promptLines:
+      - 57
+      - 58
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 322
+      - 327
+    note: "a JSON payload of another shape is recorded as a payload-not-object gap"
+  - promptLines:
+      - 56
+      - 57
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 328
+      - 331
+    note: "bytes that are not JSON are recorded as a malformed-payload gap"
+  - promptLines:
+      - 36
+      - 42
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 332
+      - 336
+    note: "a failed append is reported as the single capture failure line"
+  - promptLines:
+      - 44
+      - 53
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 639
+      - 664
+    note: "the tests write one invocation's records through open_segment and record_payload and read them back"
+  - promptLines:
+      - 31
+      - 32
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 665
+      - 675
+    note: "the tests pin that the harness and event follow the verb word"
+  - promptLines:
+      - 32
+      - 34
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 677
+      - 689
+    note: "the tests pin that an unknown harness and a missing event fall back"
+  - promptLines:
+      - 50
+      - 56
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 691
+      - 702
+    note: "the test pins that a good payload is a started record then a normalized event"
+  - promptLines:
+      - 56
+      - 57
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 704
+      - 709
+    note: "the test pins that a malformed payload leaves a malformed-payload gap"
+  - promptLines:
+      - 56
+      - 58
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 711
+      - 721
+    note: "the test pins that an empty payload is malformed and a non-object payload is payload-not-object"
+  - promptLines:
+      - 58
+      - 58
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 723
+      - 727
+    note: "the test pins that an overflowing payload leaves a payload-too-large gap"
+  - promptLines:
+      - 47
+      - 48
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 729
+      - 739
+    note: "the test pins that a one mebibyte prompt is stored whole"
+  - promptLines:
+      - 36
+      - 42
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 741
+      - 747
+    note: "the test pins that an unwritable store is an error the caller reduces to one line"
+  - promptLines:
+      - 25
+      - 27
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 808
+      - 815
+    note: "the test pins that the command table registers exactly hook with an open grammar"
+  - promptLines:
+      - 9
+      - 11
+    file: "crates/napl/src/event_store/mod.rs"
+    lines:
+      - 1
+      - 20
+    note: "the event store root declares its submodules and the registry projection declares hook and event_store and extends the registry from the hook table"
+  - promptLines:
+      - 312
+      - 312
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 1
+      - 8
+    note: "the layout module hashes with SHA-256 and takes random bytes from the ulid module"
+  - promptLines:
+      - 331
+      - 333
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 10
+      - 13
+    note: "the workspace directory holds segments, index.json, index.lock and workspace.key"
+  - promptLines:
+      - 320
+      - 320
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 20
+      - 20
+    note: "the workspace id is 16 lowercase hex digits taken from 8 digest bytes"
+  - promptLines:
+      - 338
+      - 338
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 21
+      - 21
+    note: "the workspace secret is 32 random bytes"
+  - promptLines:
+      - 313
+      - 317
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 23
+      - 27
+    note: "the data home is an absolute XDG_DATA_HOME, otherwise the platform data directory under the platform base, and a relative value never counts"
+  - promptLines:
+      - 313
+      - 317
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 29
+      - 42
+    note: "the platform data directory is .local/share under HOME, Library/Application Support under HOME on macOS and the local application data directory itself on Windows"
+  - promptLines:
+      - 320
+      - 326
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 44
+      - 50
+    note: "the workspace id is the first 16 lowercase hex digits of the SHA-256 of the workspace root path"
+  - promptLines:
+      - 319
+      - 320
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 56
+      - 58
+    note: "the workspace directory is napl/workspaces/id under the data home"
+  - promptLines:
+      - 331
+      - 333
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 60
+      - 62
+    note: "the segments directory is segments under the workspace directory"
+  - promptLines:
+      - 331
+      - 335
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 64
+      - 68
+    note: "every directory the module creates, each missing parent included, has mode 0700 on unix"
+  - promptLines:
+      - 335
+      - 335
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 70
+      - 73
+    note: "off unix the directories are created without a mode"
+  - promptLines:
+      - 334
+      - 335
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 75
+      - 79
+    note: "every file has mode 0600 on unix"
+  - promptLines:
+      - 335
+      - 335
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 81
+      - 84
+    note: "off unix files are created without a mode"
+  - promptLines:
+      - 335
+      - 336
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 86
+      - 88
+    note: "files are created by exclusive create so no writer ever opens another writer's file"
+  - promptLines:
+      - 336
+      - 337
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 90
+      - 116
+    note: "the index is written to a temporary name and renamed into place"
+  - promptLines:
+      - 337
+      - 338
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 118
+      - 127
+    note: "the workspace secret is 32 random bytes created once"
+  - promptLines:
+      - 312
+      - 312
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 129
+      - 138
+    note: "the tests of the location rules share imports and a helper that builds optional OS strings"
+  - promptLines:
+      - 313
+      - 313
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 140
+      - 146
+    note: "the test pins that an absolute XDG_DATA_HOME wins over HOME"
+  - promptLines:
+      - 313
+      - 317
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 148
+      - 153
+    note: "the test pins that a relative XDG_DATA_HOME is ignored in favour of HOME"
+  - promptLines:
+      - 314
+      - 317
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 155
+      - 159
+    note: "the test pins that with nothing absolute there is no data home"
+  - promptLines:
+      - 319
+      - 329
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 161
+      - 172
+    note: "the test pins that the workspace directory follows the napl/workspaces path and the same project maps to the same directory"
+  - promptLines:
+      - 331
+      - 336
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 174
+      - 195
+    note: "the test pins that created directories are 0700 and files 0600 and a second exclusive create fails"
+  - promptLines:
+      - 336
+      - 337
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 197
+      - 209
+    note: "the test pins that an atomic write replaces the file and leaves no staged file"
+  - promptLines:
+      - 337
+      - 338
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 211
+      - 223
+    note: "the test pins that the workspace key is created once with thirty-two bytes"
+  - promptLines:
+      - 437
+      - 438
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 1
+      - 3
+    note: "records are framed with the CRC32 of their JSON bytes"
+  - promptLines:
+      - 438
+      - 439
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 5
+      - 6
+    note: "the separator is a tab and the checksum is eight hex digits"
+  - promptLines:
+      - 441
+      - 442
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 8
+      - 13
+    note: "a line with an absent or malformed checksum, a wrong checksum or a body that is not JSON is a corrupt record"
+  - promptLines:
+      - 437
+      - 439
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 15
+      - 22
+    note: "a record is framed as its compact JSON, a tab, the CRC32 as eight lowercase hex digits and a newline"
+  - promptLines:
+      - 440
+      - 442
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 24
+      - 42
+    note: "the last tab on a line separates the checksum, and a line whose checksum is absent, malformed or wrong or whose body is not JSON is refused"
+  - promptLines:
+      - 448
+      - 449
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 44
+      - 46
+    note: "a started record carries v 1, a kind, an id, the harness, the event, the time and the writer"
+  - promptLines:
+      - 449
+      - 457
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 48
+      - 50
+    note: "an event record carries v 1, a kind, an id and the normalized event"
+  - promptLines:
+      - 450
+      - 457
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 52
+      - 54
+    note: "a gap record carries v 1, a kind, an id, a reason and a detail"
+  - promptLines:
+      - 450
+      - 457
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 56
+      - 72
+    note: "a disposition record carries v 1, a kind, an id, the id of the event it answers, an outcome and an optional proposal link"
+  - promptLines:
+      - 448
+      - 448
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 112
+      - 118
+    note: "every record exposes its kind and its id"
+  - promptLines:
+      - 437
+      - 439
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 120
+      - 136
+    note: "the test pins that a framed record round-trips and ends in a newline"
+  - promptLines:
+      - 441
+      - 442
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 138
+      - 151
+    note: "the test pins that a single changed byte fails the checksum"
+  - promptLines:
+      - 441
+      - 442
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 153
+      - 167
+    note: "the test pins that a line with no, short or non-hex checksum is refused"
+  - promptLines:
+      - 441
+      - 442
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 169
+      - 176
+    note: "the test pins that a matching checksum over a body that is not JSON is refused"
+  - promptLines:
+      - 439
+      - 440
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 178
+      - 187
+    note: "the test pins that a prompt with tabs and newlines stays one line"
+  - promptLines:
+      - 448
+      - 457
+    file: "crates/napl/src/event_store/record.rs"
+    lines:
+      - 189
+      - 201
+    note: "the test pins that the accessors read the kind and id of a disposition"
+  - promptLines:
+      - 444
+      - 444
+    file: "crates/napl/src/event_store/crc.rs"
+    lines:
+      - 1
+      - 1
+    note: "the polynomial is the reflected IEEE one"
+  - promptLines:
+      - 446
+      - 446
+    file: "crates/napl/src/event_store/crc.rs"
+    lines:
+      - 3
+      - 23
+    note: "the table is built at compile time"
+  - promptLines:
+      - 444
+      - 445
+    file: "crates/napl/src/event_store/crc.rs"
+    lines:
+      - 25
+      - 32
+    note: "the CRC32 starts from all ones and is finalized by complement"
+  - promptLines:
+      - 445
+      - 445
+    file: "crates/napl/src/event_store/crc.rs"
+    lines:
+      - 34
+      - 41
+    note: "the test pins that the bytes 123456789 check to CBF43926"
+  - promptLines:
+      - 444
+      - 445
+    file: "crates/napl/src/event_store/crc.rs"
+    lines:
+      - 43
+      - 46
+    note: "the test pins that empty input checksums to zero"
+  - promptLines:
+      - 441
+      - 442
+    file: "crates/napl/src/event_store/crc.rs"
+    lines:
+      - 48
+      - 55
+    note: "the test pins that one flipped bit changes the checksum"
+  - promptLines:
+      - 461
+      - 461
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 1
+      - 7
+    note: "the ulid module reads the random device, counts with an atomic and hashes with SHA-256 for its fallback"
+  - promptLines:
+      - 461
+      - 462
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 9
+      - 12
+    note: "a ULID is 48 bits of Unix milliseconds and 80 random bits written in the Crockford base32 alphabet"
+  - promptLines:
+      - 462
+      - 462
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 14
+      - 14
+    note: "a ULID is 26 characters"
+  - promptLines:
+      - 461
+      - 462
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 17
+      - 26
+    note: "a ULID is encoded as 26 characters with the time in the high bits and the random part below"
+  - promptLines:
+      - 467
+      - 468
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 28
+      - 32
+    note: "a string is a valid ULID when it has 26 characters from the alphabet and its first character is at most 7"
+  - promptLines:
+      - 465
+      - 466
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 43
+      - 50
+    note: "randomness comes from /dev/urandom and, if that cannot be read, from the SHA-256 fallback"
+  - promptLines:
+      - 461
+      - 462
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 52
+      - 56
+    note: "the random part of a ULID is 80 random bits"
+  - promptLines:
+      - 465
+      - 466
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 58
+      - 75
+    note: "the fallback is a SHA-256 expansion of the process id, the clock and a counter"
+  - promptLines:
+      - 462
+      - 463
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 77
+      - 82
+    note: "a generator holds the last millisecond and random part it issued"
+  - promptLines:
+      - 462
+      - 463
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 84
+      - 87
+    note: "a new generator has issued nothing"
+  - promptLines:
+      - 463
+      - 465
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 89
+      - 106
+    note: "a generator is strictly increasing inside one process: within the same millisecond it adds one to the previous random part, and on overflow it advances the millisecond"
+  - promptLines:
+      - 461
+      - 462
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 108
+      - 115
+    note: "the test pins that the zero value is twenty-six zeros"
+  - promptLines:
+      - 461
+      - 462
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 117
+      - 123
+    note: "the test pins that the time prefix is ten characters and orders by time"
+  - promptLines:
+      - 461
+      - 462
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 125
+      - 130
+    note: "the test pins that the random part fills the last sixteen characters"
+  - promptLines:
+      - 462
+      - 464
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 141
+      - 147
+    note: "the test pins that a generator is strictly increasing inside one millisecond"
+  - promptLines:
+      - 467
+      - 468
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 149
+      - 156
+    note: "the test pins that validity rejects the wrong length, an overflowing first character and foreign letters"
+  - promptLines:
+      - 465
+      - 466
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 158
+      - 162
+    note: "the test pins that the fallback expands to any length and differs between calls"
+  - promptLines:
+      - 465
+      - 466
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 164
+      - 170
+    note: "the test pins that two independent generators do not collide"
+  - promptLines:
+      - 473
+      - 473
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 1
+      - 1
+    note: "the clock reads the system time since the Unix epoch"
+  - promptLines:
+      - 475
+      - 475
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 3
+      - 3
+    note: "days are converted from milliseconds at 86 400 000 a day"
+  - promptLines:
+      - 473
+      - 473
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 5
+      - 9
+    note: "the clock reads the system time"
+  - promptLines:
+      - 473
+      - 473
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 11
+      - 13
+    note: "the clock reads the system time in milliseconds"
+  - promptLines:
+      - 474
+      - 474
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 15
+      - 24
+    note: "a time is rendered as an RFC 3339 UTC string with millisecond precision"
+  - promptLines:
+      - 475
+      - 475
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 26
+      - 42
+    note: "days are converted to a civil date without any calendar dependency"
+  - promptLines:
+      - 474
+      - 474
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 44
+      - 51
+    note: "the test pins that the epoch renders as the first instant"
+  - promptLines:
+      - 474
+      - 474
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 53
+      - 56
+    note: "the test pins that a leap day and a millisecond fraction render exactly"
+  - promptLines:
+      - 474
+      - 475
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 58
+      - 62
+    note: "the test pins that the end of a year rolls over"
+  - promptLines:
+      - 473
+      - 473
+    file: "crates/napl/src/event_store/clock.rs"
+    lines:
+      - 64
+      - 68
+    note: "the test pins that the clock reads a plausible present"
+  - promptLines:
+      - 479
+      - 479
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 1
+      - 9
+    note: "the writer module appends framed records to a file created by the layout module"
+  - promptLines:
+      - 482
+      - 482
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 11
+      - 11
+    note: "a name collision draws a new ULID up to 16 times"
+  - promptLines:
+      - 479
+      - 480
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 13
+      - 17
+    note: "a segment holds its own file, its name and its own id generator"
+  - promptLines:
+      - 480
+      - 482
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 19
+      - 35
+    note: "a writing process creates its own file named ulid-writer.jsonl in segments by exclusive create, and a name collision draws a new ULID up to 16 times"
+  - promptLines:
+      - 480
+      - 481
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 50
+      - 53
+    note: "a segment exposes the name of its own file"
+  - promptLines:
+      - 479
+      - 480
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 55
+      - 57
+    note: "a segment draws its ids from its own generator"
+  - promptLines:
+      - 482
+      - 485
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 59
+      - 69
+    note: "each record goes out in one write call followed by one fdatasync of the segment file"
+  - promptLines:
+      - 480
+      - 481
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 71
+      - 95
+    note: "the test pins that a segment is named by ULID and writer, created private"
+  - promptLines:
+      - 482
+      - 485
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 97
+      - 123
+    note: "the test pins that appended records are framed lines in id order"
+  - promptLines:
+      - 481
+      - 482
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 137
+      - 145
+    note: "the test pins that two segments in one process never share a name"
+  - promptLines:
+      - 489
+      - 489
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 1
+      - 11
+    note: "the reader reads segment files and checks names with the ulid module"
+  - promptLines:
+      - 496
+      - 500
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 13
+      - 17
+    note: "the gap reasons are torn-tail, corrupt-record, empty-segment, hook-incomplete and unreadable-segment"
+  - promptLines:
+      - 491
+      - 492
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 20
+      - 25
+    note: "a record read back holds its id, its segment name and its value"
+  - promptLines:
+      - 495
+      - 496
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 27
+      - 47
+    note: "a read reports each case it skips as a gap and returns the segments, the records and the gaps"
+  - promptLines:
+      - 489
+      - 490
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 49
+      - 54
+    note: "a segment file name is a valid ULID, a dash, a writer and .jsonl"
+  - promptLines:
+      - 504
+      - 506
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 56
+      - 73
+    note: "a writer is alive when its process id answers the null signal"
+  - promptLines:
+      - 504
+      - 506
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 75
+      - 77
+    note: "a process is alive when its id answers the null signal"
+  - promptLines:
+      - 496
+      - 496
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 79
+      - 91
+    note: "the bytes of a segment are split at newlines and the bytes after the last newline are kept apart"
+  - promptLines:
+      - 497
+      - 497
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 93
+      - 99
+    note: "a line with a bad checksum or no checksum is reported with its fault text"
+  - promptLines:
+      - 496
+      - 500
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 101
+      - 122
+    note: "a segment that cannot be read is an unreadable-segment gap"
+  - promptLines:
+      - 505
+      - 506
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 123
+      - 123
+    note: "a live writer is never reported empty or incomplete"
+  - promptLines:
+      - 498
+      - 498
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 124
+      - 130
+    note: "an empty segment whose writer is gone is an empty-segment gap"
+  - promptLines:
+      - 498
+      - 500
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 131
+      - 134
+    note: "a segment is split into lines, its kept records are counted and it tracks whether it has a started record and an event or gap record after it"
+  - promptLines:
+      - 497
+      - 497
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 135
+      - 141
+    note: "each line is parsed and kept only when it carries a valid id"
+  - promptLines:
+      - 498
+      - 500
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 142
+      - 143
+    note: "a started record and an event or gap record are noted"
+  - promptLines:
+      - 491
+      - 492
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 144
+      - 150
+    note: "a valid record is kept with its id and segment name"
+  - promptLines:
+      - 497
+      - 497
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 151
+      - 156
+    note: "a line with no valid id is a corrupt-record gap"
+  - promptLines:
+      - 497
+      - 497
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 157
+      - 163
+    note: "a line with a bad checksum or a body that is not JSON is a corrupt-record gap"
+  - promptLines:
+      - 496
+      - 496
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 164
+      - 170
+    note: "bytes after the last newline are a torn-tail gap"
+  - promptLines:
+      - 498
+      - 500
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 171
+      - 177
+    note: "a segment of a writer that is gone with a started record and no event or gap record after it is a hook-incomplete gap"
+  - promptLines:
+      - 489
+      - 489
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 178
+      - 183
+    note: "each segment read is summarised by its name, its kept records and its bytes"
+  - promptLines:
+      - 489
+      - 490
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 185
+      - 197
+    note: "it lists only files whose names are a valid ULID, a dash, a writer and .jsonl, and ignores every other file"
+  - promptLines:
+      - 491
+      - 492
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 214
+      - 294
+    note: "it merges every valid record of every segment by ULID, ties broken by segment name"
+  - promptLines:
+      - 489
+      - 492
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 271
+      - 298
+    note: "a scan lists the valid segments and merges their records"
+  - promptLines:
+      - 508
+      - 509
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 300
+      - 311
+    note: "the order digest is the SHA-256 of the merged record ids each followed by a newline"
+  - promptLines:
+      - 492
+      - 493
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 313
+      - 324
+    note: "the latest disposition record for an event, by ULID, wins"
+  - promptLines:
+      - 489
+      - 490
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 326
+      - 345
+    note: "the tests share imports, fixture ULIDs, a dead writer id and helpers that write a segment file and list the gap reasons"
+  - promptLines:
+      - 489
+      - 490
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 347
+      - 360
+    note: "the test pins that segment names split into ULID and writer and other names are refused"
+  - promptLines:
+      - 491
+      - 492
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 362
+      - 380
+    note: "the test pins that records from many segments merge by ULID"
+  - promptLines:
+      - 495
+      - 496
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 382
+      - 393
+    note: "the test pins that a torn last record is skipped and reported"
+  - promptLines:
+      - 495
+      - 497
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 395
+      - 407
+    note: "the test pins that a corrupt middle record is skipped and the rest survive"
+  - promptLines:
+      - 498
+      - 500
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 409
+      - 422
+    note: "the test pins that a dead writer with only a started record is hook-incomplete and an empty file is an empty-segment"
+  - promptLines:
+      - 505
+      - 506
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 424
+      - 435
+    note: "the test pins that a live writer is never reported incomplete"
+  - promptLines:
+      - 499
+      - 500
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 437
+      - 444
+    note: "the test pins that a gap record counts as a finished hook"
+  - promptLines:
+      - 489
+      - 490
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 446
+      - 468
+    note: "the test pins that a named scan reads only the named segments and other files are ignored"
+  - promptLines:
+      - 495
+      - 495
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 470
+      - 511
+    note: "the test pins that a missing segments directory is an empty scan"
+  - promptLines:
+      - 492
+      - 493
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 513
+      - 524
+    note: "the test pins that the latest disposition by ULID wins"
+  - promptLines:
+      - 508
+      - 509
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 526
+      - 537
+    note: "the test pins that the order digest depends on order and content"
+  - promptLines:
+      - 504
+      - 506
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 539
+      - 545
+    note: "the test pins that this process reads as alive and an absent process id as dead"
+  - promptLines:
+      - 530
+      - 530
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 1
+      - 17
+    note: "the indexer takes the lock with the layout helpers and scans with the reader"
+  - promptLines:
+      - 532
+      - 533
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 32
+      - 42
+    note: "a lock held by a live process fails the indexer at once with the holder's id"
+  - promptLines:
+      - 542
+      - 542
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 44
+      - 52
+    note: "the lock is released when the rebuild ends whatever its outcome"
+  - promptLines:
+      - 534
+      - 535
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 54
+      - 56
+    note: "a lock with no readable holder has no holder id"
+  - promptLines:
+      - 531
+      - 532
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 58
+      - 62
+    note: "it takes the lock by exclusive create and writes its own process id into it"
+  - promptLines:
+      - 532
+      - 535
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 64
+      - 84
+    note: "a live holder is never stolen, a holder that is gone is removed and the lock taken once, and a lock with no readable holder is treated as held"
+  - promptLines:
+      - 539
+      - 540
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 86
+      - 104
+    note: "the index holds the version, the segment names in ULID order, the record count, the order digest and the gaps"
+  - promptLines:
+      - 538
+      - 542
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 383
+      - 391
+    note: "a rebuild takes the lock, creates the workspace secret when it is absent, scans every segment, writes the index and releases the lock"
+  - promptLines:
+      - 538
+      - 539
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 393
+      - 414
+    note: "the tests share a helper that seeds a segment for the rebuild to scan"
+  - promptLines:
+      - 538
+      - 542
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 416
+      - 434
+    note: "the test pins that a rebuild writes an index and the key and leaves no lock"
+  - promptLines:
+      - 540
+      - 541
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 436
+      - 443
+    note: "the test pins that two rebuilds of the same segments are byte identical"
+  - promptLines:
+      - 532
+      - 533
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 461
+      - 473
+    note: "the test pins that a live holder blocks the indexer and is never stolen"
+  - promptLines:
+      - 533
+      - 534
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 475
+      - 481
+    note: "the test pins that a dead holder is stolen"
+  - promptLines:
+      - 534
+      - 535
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 483
+      - 492
+    note: "the test pins that a lock with no readable holder is never stolen"
+  - promptLines:
+      - 628
+      - 628
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 1
+      - 1
+    note: "the normalizer works over JSON objects"
+  - promptLines:
+      - 636
+      - 637
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 5
+      - 5
+    note: "the session is the first non-empty of session_id, sessionId, conversation_id and session"
+  - promptLines:
+      - 637
+      - 638
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 6
+      - 6
+    note: "the turn is the first of turn_id, prompt_id, generation_id and turn"
+  - promptLines:
+      - 632
+      - 632
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 7
+      - 7
+    note: "the event carries the transcript path when the payload has one"
+  - promptLines:
+      - 639
+      - 640
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 8
+      - 8
+    note: "the tool name is tool_name or toolName"
+  - promptLines:
+      - 642
+      - 643
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 9
+      - 9
+    note: "paths are taken from tool_input and toolArgs"
+  - promptLines:
+      - 641
+      - 642
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 10
+      - 16
+    note: "the paths are the strings found under file_path, path, notebook_path, filePath and target_file"
+  - promptLines:
+      - 642
+      - 642
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 17
+      - 17
+    note: "the lists under paths and files are paths"
+  - promptLines:
+      - 644
+      - 644
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 18
+      - 18
+    note: "the agent id is agent_id or subagent_id"
+  - promptLines:
+      - 644
+      - 645
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 19
+      - 19
+    note: "the agent type is agent_type, subagent_type or agentName"
+  - promptLines:
+      - 645
+      - 646
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 20
+      - 20
+    note: "the parent is parent_conversation_id or parent"
+  - promptLines:
+      - 637
+      - 637
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 34
+      - 34
+    note: "the session is unknown when no field names it"
+  - promptLines:
+      - 635
+      - 637
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 36
+      - 42
+    note: "a field is the first non-empty string of its precedence list"
+  - promptLines:
+      - 638
+      - 639
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 44
+      - 54
+    note: "the working directory is cwd, else the first of workspace_roots, else the directory the hook ran in"
+  - promptLines:
+      - 640
+      - 642
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 56
+      - 74
+    note: "the paths are the strings under the path fields and the lists under paths and files"
+  - promptLines:
+      - 639
+      - 643
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 98
+      - 124
+    note: "the tool carries its name and its paths taken from tool_input, toolArgs and the tool object, each path once and in order"
+  - promptLines:
+      - 628
+      - 628
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 126
+      - 132
+    note: "the normalizer maps a harness payload onto the normalized hook event"
+  - promptLines:
+      - 628
+      - 631
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 133
+      - 145
+    note: "the event carries v, harness, event, session, cwd and at"
+  - promptLines:
+      - 628
+      - 631
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 146
+      - 148
+    note: "the event carries the turn only when the payload has one"
+  - promptLines:
+      - 628
+      - 631
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 149
+      - 154
+    note: "the event carries the agent with its id and type only when the payload has an agent id"
+  - promptLines:
+      - 628
+      - 631
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 155
+      - 157
+    note: "the event carries the parent only when the payload has one"
+  - promptLines:
+      - 628
+      - 632
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 158
+      - 166
+    note: "the event carries the prompt only when the payload has one"
+  - promptLines:
+      - 632
+      - 632
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 167
+      - 169
+    note: "the event carries the tool only when the payload has one"
+  - promptLines:
+      - 632
+      - 632
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 170
+      - 172
+    note: "the event carries the transcript path only when the payload has one"
+  - promptLines:
+      - 633
+      - 633
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 173
+      - 174
+    note: "every other field is dropped"
+  - promptLines:
+      - 628
+      - 629
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 176
+      - 190
+    note: "the tests run the normalizer with a fixed time and a fallback directory"
+  - promptLines:
+      - 629
+      - 633
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 192
+      - 208
+    note: "the test pins that a claude-code prompt maps session, turn, prompt and transcript and drops other fields"
+  - promptLines:
+      - 639
+      - 643
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 210
+      - 219
+    note: "the test pins that a codex tool event carries the tool name and no paths for a shell command"
+  - promptLines:
+      - 640
+      - 643
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 221
+      - 229
+    note: "the test pins that a file tool lists its paths once"
+  - promptLines:
+      - 635
+      - 649
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 231
+      - 244
+    note: "the test pins that a cursor subagent event maps conversation, generation, workspace root, agent and parent"
+  - promptLines:
+      - 635
+      - 643
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 246
+      - 256
+    note: "the test pins that a copilot event reads its camel case fields"
+  - promptLines:
+      - 639
+      - 643
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 258
+      - 271
+    note: "the test pins that a generic event keeps its nested tool"
+  - promptLines:
+      - 636
+      - 639
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 297
+      - 306
+    note: "the test pins that a missing session and cwd take the defaults"
+  - promptLines:
+      - 646
+      - 649
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 308
+      - 315
+    note: "the test pins that a prompt that is not a string is dropped"
+  - promptLines:
+      - 633
+      - 633
+    file: "crates/napl/src/event_store/normalize.rs"
+    lines:
+      - 316
+      - 318
+    note: "the test pins that unknown fields are dropped"
+  - promptLines:
+      - 653
+      - 653
+    file: "crates/napl/src/event_store/test_support.rs"
+    lines:
+      - 1
+      - 15
+    note: "the store's own tests live beside the code and build their scratch directories under the build target"
+  - promptLines:
+      - 211
+      - 261
+    file: "crates/napl/src/event_store/snapshot.rs"
+    lines:
+      - 18
+      - 517
+    note: "the changed-files comparison of the workspace with what the last turn saw"
+  - promptLines:
+      - 267
+      - 288
+    file: "crates/napl/src/event_store/origin.rs"
+    lines:
+      - 3
+      - 56
+    note: "harness-generated prompts are recognised from the payload markers"
+  - promptLines:
+      - 340
+      - 348
+    file: "crates/napl/src/event_store/usable.rs"
+    lines:
+      - 8
+      - 54
+    note: "whether the event store can take a record"
+  - promptLines:
+      - 352
+      - 433
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 19
+      - 543
+    note: "the checkouts of one repository find each other"
+  - promptLines:
+      - 546
+      - 576
+    file: "crates/napl/src/event_store/links.rs"
+    lines:
+      - 17
+      - 756
+    note: "the one reader and writer of the links between prompts and proposals"
+  - promptLines:
+      - 302
+      - 304
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 19
+      - 48
+    note: "a new segment is followed by one fsync of the segments directory"
+  - promptLines:
+      - 589
+      - 601
+    file: "crates/napl/src/event_store/writer.rs"
+    lines:
+      - 64
+      - 68
+    note: "the gaps of one sweep go out in one write and one sync"
+  - promptLines:
+      - 580
+      - 587
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 106
+      - 115
+    note: "a segment expires when its writer is gone and every record is past the cutoff"
+  - promptLines:
+      - 580
+      - 587
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 227
+      - 283
+    note: "the sweep removes expired segments oldest first and at most 4,096 per call"
+  - promptLines:
+      - 589
+      - 601
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 117
+      - 225
+    note: "an undecided prompt leaves a prompt-expired gap before the sweep removes it, and a segment holding one that still waits is rewritten instead of removed"
+  - promptLines:
+      - 513
+      - 526
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 285
+      - 381
+    note: "compaction merges old quiet segments into dated files, leaving gaps alone, and syncs before removing a source"
+  - promptLines:
+      - 469
+      - 471
+    file: "crates/napl/src/event_store/ulid.rs"
+    lines:
+      - 34
+      - 41
+    note: "the time of an id reads back from its first ten characters"
+  - promptLines:
+      - 469
+      - 471
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 112
+      - 114
+    note: "a record's age is the time of its id"
+  - promptLines:
+      - 469
+      - 471
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 247
+      - 253
+    note: "a segment's age is the time of its name"
+  - promptLines:
+      - 101
+      - 106
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 537
+      - 549
+    note: "a pre-tool denial is written in the form each harness reads"
+  - promptLines:
+      - 128
+      - 134
+    file: "crates/napl/src/event_store/gate.rs"
+    lines:
+      - 129
+      - 156
+    note: "a shell command that commits or pushes is refused with the detail of the precommit refusal for undispositioned prompts"
+  - promptLines:
+      - 128
+      - 134
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 457
+      - 468
+    note: "the pre-tool reply asks the gate and blocks with its reason or allows"
+  - promptLines:
+      - 136
+      - 137
+    file: "crates/napl/src/event_store/gate.rs"
+    lines:
+      - 141
+      - 148
+    note: "the workspaces judged are those holding the directories git would run in"
+  - promptLines:
+      - 138
+      - 140
+    file: "crates/napl/src/event_store/gate.rs"
+    lines:
+      - 114
+      - 127
+    note: "under the harnesses that name their session the running turn does not count against itself"
+  - promptLines:
+      - 142
+      - 147
+    file: "crates/napl/src/event_store/gate.rs"
+    lines:
+      - 99
+      - 112
+    note: "a refused policy is read from the file as written so it does not turn the gate off"
+  - promptLines:
+      - 149
+      - 154
+    file: "crates/napl/src/event_store/gate.rs"
+    lines:
+      - 13
+      - 20
+    note: "the tool names taken for shell tools"
+  - promptLines:
+      - 149
+      - 154
+    file: "crates/napl/src/event_store/gate.rs"
+    lines:
+      - 70
+      - 97
+    note: "where the command and its starting directory are taken from"
+  - promptLines:
+      - 156
+      - 161
+    file: "crates/napl/src/event_store/shell.rs"
+    lines:
+      - 103
+      - 173
+    note: "the reader walks the command line word by word through operators, subshells and redirections"
+  - promptLines:
+      - 158
+      - 162
+    file: "crates/napl/src/event_store/shell.rs"
+    lines:
+      - 396
+      - 482
+    note: "assignments, wrapper commands, cd, pushd and sh -c around a command are followed"
+  - promptLines:
+      - 162
+      - 162
+    file: "crates/napl/src/event_store/shell.rs"
+    lines:
+      - 484
+      - 504
+    note: "git -C and -c are read before commit or push"
+  - promptLines:
+      - 162
+      - 164
+    file: "crates/napl/src/event_store/shell.rs"
+    lines:
+      - 506
+      - 527
+    note: "a rehearsal of commit or push is not judged"
+  - promptLines:
+      - 171
+      - 178
+    file: "crates/napl/src/event_store/powershell.rs"
+    lines:
+      - 118
+      - 201
+    note: "PowerShell statements are read with its own word and operator rules"
+  - promptLines:
+      - 179
+      - 181
+    file: "crates/napl/src/event_store/powershell.rs"
+    lines:
+      - 487
+      - 595
+    note: "the location commands and their path parameters move the directory git would run in"
+  - promptLines:
+      - 181
+      - 182
+    file: "crates/napl/src/event_store/gate.rs"
+    lines:
+      - 91
+      - 96
+    note: "only a PowerShell command given as text goes to the PowerShell reader"
+  - promptLines:
+      - 192
+      - 197
+    file: "crates/napl/src/event_store/gate.rs"
+    lines:
+      - 29
+      - 31
+    note: "the bounds on what the gate reads"
+  - promptLines:
+      - 192
+      - 197
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 231
+      - 269
+    note: "segments are read newest first until the segment count or the time bound, and it says when it stopped early"
+  - promptLines:
+      - 200
+      - 204
+    file: "crates/napl/src/event_store/gate.rs"
+    lines:
+      - 121
+      - 126
+    note: "a partial read with no typed prompt of the calling session does not judge that session"
+  - promptLines:
+      - 204
+      - 206
+    file: "crates/napl/src/event_store/gate.rs"
+    lines:
+      - 23
+      - 27
+    note: "the started and tool event lines the gate passes over"
+  - promptLines:
+      - 314
+      - 316
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 114
+      - 120
+    note: "on Windows the base of the data home is LOCALAPPDATA"
+  - promptLines:
+      - 406
+      - 411
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 468
+      - 497
+    note: "quoted reads the lines naming the open events in the old directory and puts each preview through preview when a gap is shown, so none is recorded"
+  - promptLines:
+      - 406
+      - 411
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 499
+      - 522
+    note: "shown builds the previews after open: and passes all of them through preview once more"
+  - promptLines:
+      - 580
+      - 582
+    file: "crates/napl/src/event_store/retention.rs"
+    lines:
+      - 9
+      - 15
+    note: "the retention is localRetentionDays from 1 to 3650 and 90 otherwise"
+  - promptLines:
+      - 589
+      - 595
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 128
+      - 169
+    note: "what a removal keeps: waiting prompts with their changes and disposition, in rewritten segments"
+  - promptLines:
+      - 597
+      - 599
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 173
+      - 225
+    note: "undecided prompts that go are recorded as prompt-expired gaps naming the event id only"
+  - promptLines:
+      - 128
+      - 128
+    file: "crates/napl/src/event_store/mod.rs"
+    lines:
+      - 4
+      - 4
+    note: "the commit gate is a module of the event store"
+  - promptLines:
+      - 580
+      - 580
+    file: "crates/napl/src/event_store/mod.rs"
+    lines:
+      - 13
+      - 13
+    note: "retention is a module of the event store"
+  - promptLines:
+      - 138
+      - 140
+    file: "crates/napl/src/event_store/links.rs"
+    lines:
+      - 424
+      - 441
+    note: "which prompts stand outside the turn that is running"
+  - promptLines:
+      - 200
+      - 204
+    file: "crates/napl/src/event_store/links.rs"
+    lines:
+      - 420
+      - 422
+    note: "whether a read holds a prompt a person typed in the session"
+  - promptLines:
+      - 621
+      - 622
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 499
+      - 522
+    note: "a gap is given as shown answers it, its checkout-gone previews passed through preview again"
+  - promptLines:
+      - 357
+      - 360
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 125
+      - 152
+    note: "checkout.json is read and written with root, repository, at, days, taken and due"
+  - promptLines:
+      - 361
+      - 362
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 176
+      - 182
+    note: "register writes the record with the retention days of the workspace"
+  - promptLines:
+      - 361
+      - 362
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 244
+      - 248
+    note: "session-start arrives and every other hook that maintains registers"
+  - promptLines:
+      - 363
+      - 365
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 164
+      - 174
+    note: "only a record in the directory that is the workspace id of its root counts"
+  - promptLines:
+      - 373
+      - 375
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 184
+      - 198
+    note: "arrive works through the gone checkouts with or without a workspace of its own"
+  - promptLines:
+      - 375
+      - 380
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 200
+      - 216
+    note: "at most 8 gone checkouts, the ones to take over first, then the due ones oldest first, none begun after 25 ms"
+  - promptLines:
+      - 380
+      - 382
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 330
+      - 385
+    note: "next_due is the earliest time anything in the directory can be due"
+  - promptLines:
+      - 391
+      - 393
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 236
+      - 238
+    note: "segments and snapshots are swept with the days of the record"
+  - promptLines:
+      - 393
+      - 396
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 229
+      - 235
+    note: "the gaps go to the session checkout only when it is of the same repository"
+  - promptLines:
+      - 396
+      - 399
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 293
+      - 328
+    note: "staged files go, and drafts, statuses and decisions past their days are removed like any other"
+  - promptLines:
+      - 398
+      - 399
+    file: "crates/napl/src/event_store/indexer.rs"
+    lines:
+      - 204
+      - 225
+    note: "a staged file whose writer is not alive is removed"
+  - promptLines:
+      - 401
+      - 406
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 431
+      - 449
+    note: "adopt records the checkout-gone gap and takes over the drafts"
+  - promptLines:
+      - 403
+      - 406
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 462
+      - 466
+    note: "the gap names the old root and the numbers of drafts, open prompts and prompts set aside"
+  - promptLines:
+      - 406
+      - 407
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 451
+      - 460
+    note: "the gap holds the old workspace directory and the ids of the newest five open events, no prompt text"
+  - promptLines:
+      - 406
+      - 408
+    file: "crates/napl/src/event_store/links.rs"
+    lines:
+      - 654
+      - 675
+    note: "a quoting gap is recorded with its detail and the quotes beside it"
+  - promptLines:
+      - 407
+      - 409
+    file: "crates/napl/src/event_store/reader.rs"
+    lines:
+      - 284
+      - 294
+    note: "only the lines that name the given ids are read"
+  - promptLines:
+      - 411
+      - 413
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 476
+      - 489
+    note: "an event past the retention of the checkout it was typed in is not quoted, and then nothing is read"
+  - promptLines:
+      - 413
+      - 415
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 435
+      - 443
+    note: "the checkout-gone gaps the gone checkout had recorded are recorded again here"
+  - promptLines:
+      - 416
+      - 419
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 236
+      - 248
+    note: "the segments are swept before anything moves and the record is marked taken after the move"
+  - promptLines:
+      - 422
+      - 423
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 219
+      - 221
+    note: "the index lock of the gone checkout is held while it is worked on and a held one is passed over"
+  - promptLines:
+      - 423
+      - 425
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 387
+      - 429
+    note: "a directory holding only bookkeeping and empty directories is removed"
+  - promptLines:
+      - 605
+      - 605
+    file: "crates/napl/src/hook.rs"
+    lines:
+      - 244
+      - 253
+    note: "session-start works through the gone checkouts before anything else"
+  - promptLines:
+      - 384
+      - 386
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 246
+      - 258
+    note: "after working on a gone checkout the record is written back unsynced with taken and the new due"
+  - promptLines:
+      - 386
+      - 387
+    file: "crates/napl/src/event_store/layout.rs"
+    lines:
+      - 94
+      - 116
+    note: "write_private_unsynced stages the file and renames it into place without syncing its data"
+  - promptLines:
+      - 387
+      - 389
+    file: "crates/napl/src/event_store/checkouts.rs"
+    lines:
+      - 164
+      - 174
+    note: "a record that cannot be read leaves its directory out of the registered checkouts"
+napl-store snapshot v1 3975
+{"contractVersion":5,"event":"c5e23dc9b2968001bebb8f2c79e190f4c49f34b5ca4808b6fb171fa3c8f18922","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["26ca55586992d5a97dd8d494e44f6404d8c2e10b94f45791f85157fe2873d19b"],"states":[{"module":"adopt","state":"a4e2f22ab6a17df8670619572e04e163f3368f2b73f142d8269260b163e3bf44","target":"rust"},{"module":"agent","state":"b828fdf5c059679a2122ba752aca46952521717ada15cd234265b47958d8ff6f","target":"rust"},{"module":"ci","state":"019d13d935469091a287e2f5247a68a45442aff8414171504a99c9802492196b","target":"rust"},{"module":"commands","state":"23549d4599b9edff636459053a4870e4424dd9712c2d8a13617c41e85166fdd1","target":"rust"},{"module":"digest","state":"0af49fe5f30c70243ff0ad3d29da50088247830a8d6c5a871e1ce17e89314c25","target":"rust"},{"module":"doctor","state":"8cb7cdd5a9d30f11ba96757b3e928dac12c2f1a72b4597860cdd293ea2e2138b","target":"rust"},{"module":"drift","state":"e6b3ea15531b01353a37b394deee6c14a56d1de12459fdc6004096d7602f3c2c","target":"rust"},{"module":"hook","state":"6e2facf66024e92fe1f37a184c6359affeb93c23a6e9eb26a0b8ea4e714f5b28","target":"rust"},{"module":"installers","state":"3d52b8eda888f28cce87d63cb5a72284ed34225e1c1f6f58e7d17756c5272546","target":"rust"},{"module":"interop","state":"10858d758ebbe426eeb2e41bdbdbb48d8b86c09b545ce19e064160be6b9ef6cb","target":"rust"},{"module":"kinds","state":"e10f26a0fbc4e9361ae70788e2ba4d40cc985e346b253b446ab7eac67fed3943","target":"rust"},{"module":"mcp","state":"9295ad1ba79cf0281320c6c90a34818fae628623e26061a4e2c1e4f2c71ca9a9","target":"rust"},{"module":"merge","state":"3ede91bb12f09fc4afbcf8a91ccfdd5003331692cdc062900f4ea53672b5b3c1","target":"rust"},{"module":"migrate","state":"302112050044f7cd406349441a19c32564fe2ef16a9aa8519ce3657220e0d5de","target":"rust"},{"module":"napl","state":"15600f5384a21ac7fa69cc50f5cf6c5359cb0b8eab2259608ce74789b04950db","target":"rust"},{"module":"napl_redact","state":"d6a585fcd5146528df65f842f6c05d740b63d8f0c79e5efd23291e2e93b3b7a3","target":"rust"},{"module":"napl_store","state":"d784b4e89066859d6506ebc83ca08c35b014931d17eea905561327ea32fbc678","target":"rust"},{"module":"napl_sync","state":"084dd4e7c848b2b1ceef3bdf301e55146ffe4535c7dcd9b9e215df03846cc9d8","target":"rust"},{"module":"napl_sync_api","state":"e80493dab7cc5aacb172dabaeb34868565a873e2cddba3d87f7dd83e9b7b6df2","target":"rust"},{"module":"proposals","state":"31ebe99ebc8ce5bed0c32c84d67731ae6b7fb3d06c629e06f8ea6b599aa6ae71","target":"rust"},{"module":"query","state":"b20e22fa5fd0935ed6b0790bffa40466cea5db9d4132281bd8575c687c5be69e","target":"rust"},{"module":"reanchor","state":"ea880b6c4574d0392a76f42f824b0c5380a3c283fb6e50dea826c6a963ca505c","target":"rust"},{"module":"reconcile","state":"47cc2903d3a00eaedaafeb1263c58e14bceef50cee31cde8b6dd90fdeb430f00","target":"rust"},{"module":"review","state":"4a2b06108538af35689faa2d6efad1a3b08031fe9d6f23a76b7ef7410e0e8daf","target":"rust"},{"module":"scrub","state":"33623cd3e1c6aa5fb39a7d7ff9b02c8d1984294ea1701651000ebf61d7484484","target":"rust"},{"module":"serve","state":"74a1113ee1641108b9ee92ea2403587cec76b4adf5b1c7248e946670f9241389","target":"rust"},{"module":"stats","state":"3f57794a468ee83379d06fb36d5f9069d7d66a44cf280f85b718e26bed76e627","target":"rust"},{"module":"store_kinds","state":"4db8155098c60def7ddafaee711ec1b0f6c988c80bf178686a4c65e01ba2984d","target":"rust"},{"module":"store_linemap","state":"9bac8792b0eb6b98660cbf0c97c52ce4183b3c638d2b7319d584ab8337044984","target":"rust"},{"module":"store_merge","state":"b37dc5dd0c5d8a3b854887b5c74b1ab9c1d7413f95dfa3ba57fbdf088e1f55c4","target":"rust"},{"module":"store_pack","state":"4c4edf03a71ffec91d4bdf79c790c401715f9da1d9aa607c63aa16eadf51385f","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"12f2f7afcf79e70166e5328bb5588f6b207666c7b08f45e6faeb2ced007cc586","target":"rust"}]}
+napl-store module-state v1 671
+{"attribution":{"promptHash":"7478cda256d187df8a496c1f08f259a73622bfcbebbab041b2649cf529759af9","record":"248690a076af04a1dfe35067ca1df60d80aa74cbbb345662f267961ccb8c97ca","stale":false},"contractVersion":5,"inputKey":"b3770082098e22f1c8afb3ad955c8885cc86a3a410c460b6a3469cb07acb7837","module":"hook","outputTree":"0dd766a2f92d6dd737a8d8e51e830898ef44baddee77b79b0454d927c6ca6c2a","prompt":"bc6f9203ea2761f5bac2ed5d062da346973b3d26b2aba779b04a3b154e280c10","promptPath":"crates/napl/hook.napl","sliceHash":"6924c58e5794f6f3b10b0e67a9e8250c5d1656bbb14912ce6a25dc36fef51e56","surfaceHash":"178c2f9f24a849bab2587b389fd7efa6bd2d4c20a521453f096db9e94bb93ce2","target":"rust"}
+napl-store blob v1 45827
+# hook: the capture verb and the local prompt event store
+
+`napl hook <harness> <event>` is the capture verb of the prompt event
+store. It joins the napl crate's derived registry like every other
+command. It owns the file `src/hook.rs` and the directory
+`src/event_store/`, which holds the store the verb appends to. Everything
+the verb means is the combination of this module's sections below.
+
+The registry projection `src/lib.rs` is derived from the module list:
+it declares `hook` and `event_store` and extends the registry from the
+`hook` table.
+
+This is the one corner of the binary that reads a clock and draws
+randomness, and it does so only to name its own local records and
+checkouts and to age them; the digest module asks it for the time to say
+what is about to be removed. The event store is not a semantic path:
+nothing in the store, the attribution, the drift check or any derived
+projection ever reads a record's time or identifier. The module spawns no
+process, opens no
+socket of any family, performs no `connect`, and reads neither the model
+provider variables nor the network.
+
+## The verb
+
+`src/hook.rs` registers the single command `hook` with an open grammar:
+the command table sets `passthrough`, declares no flags, and the
+dispatch loop still answers `--help` ahead of it. The grammar is open
+because a harness invokes the hook with whatever its installed
+configuration carries, and a usage refusal would be a blocking outcome.
+
+The harness name is the first word after `hook` and the event name the
+second. A harness outside `claude-code`, `codex`, `cursor`, `copilot` and
+`generic` is recorded as `generic`. A missing event is recorded as
+`unknown`.
+
+The exit code is 0 in every case, including every failure below, and
+standard output is empty unless a response below says otherwise. A failure
+to capture is one line on standard error beginning `napl hook: `, and
+inside a workspace also the warning response below. Panics are caught and
+silenced, so an internal error is the same single line and the same exit
+code 0. A failure while building a response allows, and records a
+`hook-response-failed` gap.
+
+The order of work is fixed. The verb resolves the store location and
+creates this invocation's segment, then appends a `started` record before
+it reads anything, so a harness that kills the hook leaves a segment with
+a `started` record and no event after it. Then it reads standard input
+whole, up to 8 MiB. Input past that cap is drained and discarded without
+being held. A terminal on standard input reads as an empty payload, so a
+hand-run `napl hook` never waits. Then it appends one more record, or two for a
+harness-generated prompt. Inside a workspace a `prompt`, a `stop` and a
+`session-end` then compare the files, described under changed files, which
+may append `changes` and `gap` records before the hook responds.
+
+That record is the normalized event when the payload is a JSON object.
+Otherwise it is a `gap` record, never silence: `malformed-payload` when
+the bytes are not JSON, `payload-not-object` when they are JSON of
+another shape, and `payload-too-large` when the cap was exceeded. The
+hook takes no lock and reads no index and no workspace secret to capture,
+so a held lock, a corrupt index, a missing secret and a torn segment of
+another writer cannot stop it. Segments are read to build a response, and
+to keep the store small at the start and end of a session.
+
+## Responses
+
+A response is made only when the working directory is inside a workspace
+that holds a `.napl` directory and the payload was recorded as an event, or
+could not be recorded at all. For a recorded event there are three
+outcomes: allow (no output), inject a text, and block. Text comes from the
+digest module, which keeps everything read from the workspace delimited as
+data.
+
+When the event store cannot be written, because the data directory is not
+writable, is not a directory or has no location, the hook still exits 0 and
+says so to the agent and to the person: nothing was recorded. A data
+directory that does not exist yet and can be created is not this case.
+The hook asks `usable::check` before it writes anything and treats a write
+that fails later the same way, so a store the commit gate would refuse
+gets no record from it.
+`session-start`, `subagent-start` and `prompt` in Claude Code and Codex
+answer with the warning as `hookSpecificOutput.additionalContext` and as
+`systemMessage`, and `stop` with `systemMessage` alone, so it never blocks.
+Cursor gets it as `additional_context` at `session-start`, Copilot as
+`additionalContext` at `session-start` and `subagent-start`, and every
+other event and `generic` say nothing on standard output. A record that was
+written needs no warning.
+
+- `session-start` and `subagent-start` inject the state digest.
+- `prompt` injects one note naming this prompt's event id and how to
+  dispose of it, with the matching spec sections. A harness-generated
+  prompt gets nothing.
+- `stop` blocks when a prompt event of this turn has no disposition.
+- `pre-tool` blocks a `git commit` or `git push` under the commit gate.
+
+Each harness renders in its own documented shape. Claude Code and Codex
+inject `hookSpecificOutput.additionalContext` with the event's name and
+block with `{"decision":"block","reason":...}`. Cursor injects
+`additional_context` at `session-start` only, and blocks with
+`followup_message`. Copilot injects `additionalContext` at `session-start`
+and `subagent-start` only, and blocks with the decision form. Neither can
+add context to a prompt. `generic` only ever allows. A `pre-tool` call is
+denied in another form than a stop is blocked: Claude Code and Codex get
+`hookSpecificOutput` with `permissionDecision` `deny` and
+`permissionDecisionReason`, Cursor `permission` `deny` with `user_message`
+and `agent_message`, and Copilot `permissionDecision` and
+`permissionDecisionReason` at the top level.
+
+## The stop reminder
+
+The events of a turn are the session's prompt events recorded since the
+session's previous `stop`, so a prompt queued or interrupted before a
+stop is still named. An event is pending when it has no disposition and no
+earlier reminder named it. Stop blocks at most once per turn, names at most
+the twenty newest pending ids, names the dispositions, those that take a
+reason and that an amendment changes or removes the sentence it replaces,
+and records a `reminder` record before it
+blocks; when that record cannot be written it allows. It allows whenever
+`stop_hook_active` is true, when `loop_count` is above zero, and for a
+Cursor stop whose status is not `completed`. So it never loops, whatever
+the harness sends.
+
+A block reason becomes a prompt in some harnesses. A `prompt` whose text
+starts with `napl stop reminder:` is that continuation: it gets no note and
+is not a prompt event.
+
+## The commit gate
+
+`src/event_store/gate.rs` is the commit gate of the review module moved
+earlier. It is off unless the policy of the workspace says
+`preToolGate` `commit`. Then a `pre-tool` event of a shell tool whose
+command runs `git commit` or `git push` is denied when `napl precommit`
+would refuse for prompts without a disposition, with that refusal's reason,
+which `undispositioned_refusal` writes. `commitGate` `off` therefore turns
+it off too. It never records anything about the command.
+
+The workspace judged is the one that holds the directory git runs in, which
+need not be the one the session is in; a directory in no workspace is not
+judged. As at a commit, the turn that is running does not count against
+itself under Claude Code and Codex, whose shells name their session to
+`napl precommit`; under another harness a turn's own prompt counts.
+
+The policy is read as `load_policy_file` reads it, and a member it does not
+hold has its default. A policy that is refused as invalid does not turn a
+gate off: its `preToolGate` and `commitGate` are read from the file as
+written. A file that is not a JSON object leaves nothing to read, so the
+command is allowed and a `hook-response-failed` gap says why, as for every
+internal error of the gate.
+
+The shell tools are `Bash`, `Shell`, `PowerShell`, `local_shell`,
+`shell_command` and `exec_command`, and a payload that names no tool but
+holds a `command`. The command is that text, or a list of words, taken from
+`tool_input`, `toolArgs` (an object or its JSON text) or the payload, and it
+starts in the call's `workdir` or `working_directory`, else the event's
+`cwd`.
+
+The command of every tool but `PowerShell` is read by
+`src/event_store/shell.rs` with the shell's word rules: quotes and
+backslashes, the operators between commands, comments, redirections,
+here-documents, subshells and command substitutions, `sh -c` and its like,
+assignments before a command and `env`, `command`, `exec`, `nohup`,
+`nice`, `time` and `timeout` around it, `cd` and `pushd` as far as they
+reach, and git's `-C` and `-c`. A rehearsal (`--dry-run`, `--help`, `-h`,
+`git push -n`, and `git commit` with `--short`, `--porcelain` or `--long`)
+is not judged; `git commit -n`, which skips git's own hooks, is. It errs
+towards allowing: a command it cannot read to the end, a directory named by
+a variable, a substitution or a pattern, `--git-dir`, `--work-tree`,
+`GIT_DIR`, another git option it does not know, an alias, a script fed to a
+shell and a `case` statement are not judged. The hook reads `HOME` only to
+resolve `~` and `cd` with no argument.
+
+The command of a tool named `PowerShell`, in any letter case and on any
+harness, is read by `src/event_store/powershell.rs` with PowerShell's word
+rules, as about_Parsing, about_Quoting_Rules and about_Operators give them: a
+backslash is a plain character and the backtick escapes, single, double and
+typographic quotes with a doubled quote inside, here-strings, `#` and `<# #>`
+comments, `;`, `&&`, `||`, `|`, `&` and newlines, the call operator `&` and
+dot sourcing, grouping parentheses, redirections, assignment to a variable,
+`--%`, and the statement blocks of `if`, `try`, `do`, `while`, `for` and
+`foreach`. It follows `cd`, `chdir`, `sl`, `Set-Location`, `pushd` and
+`Push-Location` with their path parameters, passing over `-PassThru` and
+`-ErrorAction`, and reads `\` in a path as the separator. git's words are those of the shell reader. A
+command given as a list of words is read by the shell reader whatever the tool.
+
+It errs towards allowing as well. A command it cannot read to the end is not
+judged, nor is one that assigns `$env:GIT_DIR` or `$env:GIT_WORK_TREE`. A
+variable, a subexpression `$( )` or `@( )`, a script block, the body of a
+function or a `switch`, `Invoke-Expression`, an alias of git, and a program or
+subcommand named after `--%` are not judged. A directory is unknown after
+`cd` with no path, `cd -`, `popd`, a drive letter or a path it cannot read,
+and what commits there is not judged.
+
+The gate reads only for a command that commits or pushes in a workspace that
+turned it on, and every other call costs what it did before. It reads a
+bounded part of the store: segments newest first, at most 4,096 of them, and
+none after the one during which 30 ms of reading have passed, so that the
+whole gate stays within 50 ms. It reads the newest 64 KiB of segments however
+long that takes, so a loaded machine does not hide the newest prompt. What it
+did not read it does not judge: a prompt further back does not stop the
+command, and `napl precommit` reads everything and stays the gate that counts.
+A disposition is written after its prompt, so a prompt that is read is read with
+its disposition. When the read stopped early and holds no prompt a person
+typed in the calling session, the running turn may have begun further back, so
+that session's events are not judged. A segment that vanishes under the read
+starts the read again, and when one still does at the third attempt the gate
+allows. It passes over the `started` records and the tool events, which say
+nothing about a prompt's disposition, without parsing them.
+
+## Changed files
+
+A tool name does not show every edit: a shell command changes files too.
+`src/event_store/snapshot.rs` therefore compares the working tree with what
+it held when the prompt arrived, whatever wrote to it.
+
+A `prompt`, a harness-generated one included and a stop reminder
+continuation excluded, takes a snapshot of the workspace: the path, size,
+modification time and, on unix, change time of every regular file that is
+not ignored. It skips links, `.git`, `.napl`, `node_modules`, `target`,
+`tmp`, `__pycache__`, what a `.gitignore` file ignores, a nested workspace
+and napl's own data directory. Hidden files and prompts are included.
+Directories are read on up to eight threads, and the snapshot is sorted by
+path, so it does not depend on their order. A snapshot holds no file
+content. It is written to `snapshots/` in the
+workspace's data directory under a name made of the prompt event's id and a
+hash of the session, mode 0600, by a temporary name and a rename, and it is
+not synchronized: it is not a record. `latest` is a second link to the newest.
+
+Two files are compared by size and times first. Only when these differ are
+digests compared, so a file rewritten with the same content is unchanged. A
+snapshot records a digest only for a file whose size or times differ from
+`latest`, at most 1 MiB a file and 8 MiB a snapshot; a file with no
+recorded digest counts as changed when its size or times differ. The first
+snapshot of a workspace records none. A path that left the walk is changed
+only when the file is gone or its size or times differ.
+
+The walk of a `prompt` also lists the `.napl` files of the directories it
+reads, a `.gitignore` one included, and the hook hands that list to the
+digest module for the note on the prompt, so one prompt reads each
+directory of the workspace once. Past the cap the list holds what was found
+before the walk ended.
+
+`stop` compares every snapshot of its session with the files and appends a
+`changes` record for each: the prompt event id and the paths that were
+added, changed or removed. It then removes the snapshots, unless the stop
+blocked or its `background_tasks` list is not empty, when it keeps them
+for the changes still to come. `session-end` does the same and removes
+them. A `prompt` first records and removes the kept ones of its session. A
+snapshot of a turn that has not stopped stays, so a prompt queued in the
+turn does not end the one before it, and a session holds at most 8, the
+oldest recorded and removed first. A session called `unknown` may be
+several sessions, so its snapshots are never removed by a stop.
+
+Every session snapshots for itself, so a change made while two sessions are
+working is listed for both and is never listed for neither. A file a person
+edits while a turn runs, or while its snapshot is still held, is listed for
+that turn.
+
+A workspace with more than 10,000 files that are not ignored is past the
+cap: the walk ends there, no snapshot is taken and a `snapshot-too-large`
+gap names the prompt event. A snapshot that cannot be written or read
+leaves a `snapshot-failed` gap. Either way the prompt is recorded and the
+hook responds as usual.
+
+## Harness-generated prompts
+
+A harness also submits prompts that carry no request: a background task
+finishing, a command expanding with nothing asked of it.
+`src/event_store/origin.rs` recognises them from the payload by the markers
+the harness writes, and only by those:
+
+- a prompt that is one or more `<task-notification>` blocks and nothing
+  after them, optionally behind a line starting `[SYSTEM NOTIFICATION`;
+- a payload whose `expansion_type` is `slash_command` or `mcp_prompt` and
+  whose `command_args` is present and blank;
+- a prompt that opens and closes with the `<command-message>`,
+  `<command-name>` or `<command-args>` elements of an expanded command and
+  holds no argument text.
+
+A command given arguments can state a requirement, and so can another
+agent's message, so both are prompts like any other: they get an event id and
+need a disposition.
+
+Anything else stays a user prompt, a slash command as a person typed it and
+a message that only quotes a marker included. The normalized event of a
+recognised prompt carries `origin: harness`. The same hook appends a
+`disposition` record of `transient` for it, with the reason
+`harness-generated prompt`, so no stop, gate or digest ever waits for it,
+and the hook answers nothing. Edits made in its turn are listed on the
+latest user prompt of the session.
+
+## Version skew
+
+Before responding, the hook asks the requires module whether the installed
+napl is inside the workspace's pin. Outside it, or with an unreadable pin,
+the hook still records the event, allows, and records a `version-skew` gap
+on `session-start` and `prompt`. On a branch whose store has not been
+migrated it records the same gap, naming `napl migrate`, and still answers,
+since reading such a store works.
+
+The hook makes every record durable before it returns: the writer calls
+`fdatasync` on the segment file once per appended record, that is once per
+line, so one invocation that appends a `started` record and one more record
+synchronizes twice. After creating its segment the writer also `fsync`s
+the `segments/` directory once, so the entry that names the segment is as
+durable as the records in it. The synchronization is never batched,
+deferred or dropped to save time. A record survives the death of the hook, the death
+of the harness and loss of power, and the hook's latency is the cost of
+that synchronization, reported as measured and never reduced by weakening
+it.
+
+## Where events live
+
+`src/event_store/layout.rs` fixes the location. The data home is
+`XDG_DATA_HOME` when it is set to an absolute path, otherwise `.local/share`
+under `HOME` on Linux, `Library/Application Support` under `HOME` on macOS
+and `%LOCALAPPDATA%` itself on Windows, so the data directory there is
+`%LOCALAPPDATA%\napl`; a relative or absent value never counts. With no data
+home the hook captures nothing and reports it.
+
+The workspace directory is `napl/workspaces/<workspace-id>` under the data
+home. The workspace id is the first 16 lowercase hex digits of the SHA-256
+of the canonical workspace root path, so every reader and writer of one
+workspace finds the same store. `data_dir` resolves the directory it is
+handed before hashing it: symbolic links are followed and the nearest
+ancestor holding a `.napl` directory is taken, so the hook, the MCP server,
+review, precommit and status agree about a workspace reached through a
+link or a subdirectory. The root is the nearest ancestor of the working
+directory that contains a `.napl` directory, or the working directory
+itself when none does. The same project always maps to the same
+directory, and two checkouts of one repository map to two.
+
+The workspace directory holds `segments/`, `snapshots/`, the derived
+`index.json`, the indexer's `index.lock`, the `checkout.json` of a
+workspace in a git repository and the workspace secret `workspace.key`. Every
+directory the module creates, each missing parent included, has mode 0700,
+and every file has mode 0600, on unix. Files are created by exclusive
+create, so no writer ever opens another writer's file. The index is
+written to a temporary name and renamed into place. The workspace secret
+is 32 random bytes created once by the indexer and never by the hook.
+
+`src/event_store/usable.rs` answers whether the store can take a record.
+`usable::check(workspace)` succeeds when the segments directory, or the
+nearest ancestor of it that exists, is a directory the user can write,
+and can list when it is the segments directory itself. A directory that
+does not exist yet but can be made is usable, and asking creates
+nothing. A directory another process makes while the question is asked
+is looked at again and is no failure; only a symbolic link whose target
+is missing is a link to nothing. The hook, the commit gate of the review module and `napl doctor`
+ask it.
+
+## One repository, several checkouts
+
+`src/event_store/checkouts.rs` lets the checkouts of one repository find
+each other. The repository is named by a random id of 32 hex digits in the
+file `napl-repository` of its git common directory, which a main checkout
+and every linked worktree share and a clone does not. The file is written to
+a staged name and linked into place, so it is made once and no reader sees
+part of it. `checkout.json`, `{v, root, repository, at?, days, taken?, due?}`,
+in the workspace directory holds the canonical workspace root, that id, when
+the workspace is below the checkout's top the path from the top to it, and as
+`days` the retention the workspace had when the record was written.
+`session-start` and `session-end` write it, and so does storing a draft, so
+work drafted in a checkout that saw no `session-start` is not lost with it. A
+checkout whose path is not UTF-8 is not registered. A record counts only in
+the directory that is the workspace id of its `root`, so what is removed for
+a root that no longer exists was written under that root and no other.
+
+Checkouts of one repository that hold the workspace at the same `at` belong
+together. One of them is gone when its top directory no longer exists. A
+checkout whose workspace directory is missing while its top directory stands,
+as on another branch, is not gone, and neither is a directory the file system
+cannot answer for.
+
+Every `session-start` on the machine, in any repository or none, works
+through the checkouts that are gone, so a gone checkout is kept no longer for
+the want of a session of its own. It reads the `checkout.json` of every
+workspace directory and works on at most 8 of the gone ones, first those the
+present checkout has yet to take over and then those with something due,
+oldest first. It begins no further one once 25 milliseconds have gone on
+them, so on a slow disk a session does one, and the rest wait for the next
+session. The `due` of a record is the earliest
+time anything in the directory can be due, so a gone checkout with nothing
+due costs a session the reading of its record and no more.
+
+A session that has worked on a gone checkout and keeps its directory writes
+the record back, with the new `due` and whether it was `taken`, by a staged
+file renamed into place without a sync to the disk. A crash can therefore
+leave the record as it was, so that the checkout is worked on again, or
+unreadable, so that its directory is neither swept nor taken over until a
+session in a checkout at the same root writes the record again.
+
+What a gone checkout holds is removed by the rules of Retention below and by
+the drafts' own, with the `days` of its record, 90 when it names none: its
+segments, its snapshots, and its drafts, their statuses and its local
+decisions. The `prompt-expired` gap of an undecided prompt, and the
+`draft-expired` gap of an undecided draft, goes to the checkout whose session
+swept it when that is a checkout of the same repository, and is not written
+when it is not. A gone checkout has no requirements store to say a draft was
+shared, so its local copy goes like any other. A staged file whose writer is
+gone is removed too, in a gone checkout and in the segments of every sweep.
+
+At `session-start` a checkout also takes over from each gone checkout it
+belongs with the drafts that are not landed, rejected or superseded, their
+statuses and the local decisions, which from then on are its own, and records
+a `checkout-gone` capture gap naming the old root, the number of drafts taken
+over, of prompt events left open and of prompts set aside. The gap holds no
+prompt text. It names the workspace directory and the ids of the newest five
+open events, and `shown`, which takes a gap about to be printed or handed
+out, reads there only the lines that name those ids, and reads nothing when
+every one of them is past its day. It adds `; open: ` and their previews,
+each through `preview` of the scrub module before it is clipped and all of
+them through it once more, so the config of the moment applies. It quotes a
+prompt only until the prompt is due by the retention of the checkout it was
+typed in, so no preview outlives it. The gaps of that kind the gone checkout
+had recorded itself are recorded again here, so a report about a checkout
+taken over twice is not lost with the second. A gone checkout with nothing waiting and no such
+report leaves no gap. What is due in its segments goes first, the gap is
+written before anything moves, a draft the present checkout already holds is
+left where it is, and the record is marked `taken` last, so an interrupted
+move is finished by the next session. Prompt records stay in the old
+workspace directory, so a prompt left open there never blocks a commit here.
+
+The gone checkout's index lock is held while it is worked on, and a held one
+is passed over, so two sessions never do the same work at once. A directory
+with nothing left in it but `checkout.json`, the index, its lock, the
+workspace secret, the drift bundles and empty directories is removed.
+
+`others` lists the checkouts that are not gone, with the number of their
+waiting drafts and of the prompt events with no disposition among their
+newest 2,000 segments, leaving out one with neither.
+
+Without git, or when the id can be neither read nor written, nothing is
+registered and nothing is taken over, so the records of such a folder are
+swept only by a session in it. The `prompt` and `stop` hooks do none of this.
+
+## Records and the checksum
+
+A segment is a text file of lines. `src/event_store/record.rs` frames each
+record as its compact JSON, a tab, the CRC32 of those JSON bytes as eight
+lowercase hex digits, and a newline. A JSON string never holds a raw tab
+or newline, so the last tab on a line always separates the checksum. A
+line whose checksum is absent, malformed or wrong, or whose body is not
+JSON, is a corrupt record.
+
+`src/event_store/crc.rs` is the CRC32 with the IEEE polynomial, reflected
+and finalized by complement, so the bytes `123456789` check to `CBF43926`.
+It is table driven from a table built at compile time.
+
+Every record carries `v: 1`, a `kind` and a ULID `id`. The kinds are
+`started` (harness, event, time and writer), `event` (the normalized hook
+event), `gap` (a reason and a detail), `disposition` (the id of the event
+it answers, an outcome, an optional proposal link and an optional reason),
+`reminder` (the session, the turn and the event ids a stop reminder
+named), `changes` (a prompt event id, the paths seen changed since it
+arrived and the time), `attempt` (the event ids, module, outcome and
+proposal of one drafted amendment, invalid ones included) and
+`mcp-session` (the protocol revision one MCP server process negotiated).
+The last two are read only by `napl stats`.
+
+## Identifiers and time
+
+`src/event_store/ulid.rs` makes ULIDs: 48 bits of Unix milliseconds and 80
+random bits, written as 26 characters of Crockford base32. A generator is
+strictly increasing inside one process: within the same millisecond it
+adds one to the previous random part, and on overflow it advances the
+millisecond. Randomness comes from `/dev/urandom` and, if that cannot be
+read, from a SHA-256 expansion of the process id, the clock and a counter.
+A string is a valid ULID when it has 26 characters from the alphabet and
+its first character is at most 7.
+The time of an id reads back from its first ten characters, and that time is
+the age retention and compaction go by: a segment's from its name, a record's
+from its id.
+
+`src/event_store/clock.rs` reads the system clock in milliseconds and
+renders a time as an RFC 3339 UTC string with millisecond precision,
+converting days to a civil date without any calendar dependency.
+
+## One segment per writer
+
+`src/event_store/writer.rs` is the single writer of a segment. Each writing
+process, a hook invocation or the MCP server, creates its own file named
+`<ulid>-<pid>.jsonl` in `segments/` by exclusive create and appends only
+to that file. A name collision draws a new ULID, up to 16 times. Each
+record goes out in one write call followed by one `fdatasync` of the
+segment file, so records never interleave and a kill tears at most the
+record in flight.
+
+## Reading and gaps
+
+`src/event_store/reader.rs` reads segments back. It lists only files whose
+names are a valid ULID, a dash, a writer and `.jsonl`, and ignores every
+other file. It merges every valid record of every segment by ULID, ties
+broken by segment name, so the merged order is the same on every read. The
+latest `disposition` record for an event, by ULID, wins.
+
+A read never fails on damage. It skips what it cannot trust and reports
+each case as a gap: `torn-tail` for bytes after the last newline,
+`corrupt-record` for a line with a bad checksum or no valid id,
+`empty-segment` for an empty file whose writer is gone, `hook-incomplete`
+for a segment of a writer that is gone with a `started` record and no
+`event` or `gap` record after it, and `unreadable-segment`. A segment that
+disappears between the listing and the read is not a gap: it was compacted
+or swept, so the listing is taken again. Records identical in id and
+content are one record, which is what a compaction interrupted before it
+removed its sources leaves. A writer is
+alive when its process id answers the null signal. A live writer is never
+reported empty or incomplete, because its record may still be coming.
+
+The order digest is the SHA-256 of the merged record ids, each followed by
+a newline.
+
+## Compaction
+
+Every hook call writes its own segment, so `indexer::compact` merges old
+ones to keep the cost of reading the store from growing with each call. It
+takes `index.lock` without waiting and does nothing when the lock is held.
+It runs only when at least 128 segments that are not themselves merged are
+older than ten minutes, takes at most 2,048 of them, oldest first, writes
+at most eight merged files in one run and leaves the rest for the next, and
+leaves every segment with a gap, or with a `started` record and no event,
+as it is, so no gap is ever hidden. The lines of the others are copied
+byte for byte, without their `started` records, which only say that a hook
+began, into files named `<ulid>-compact.jsonl`, whose id carries the time
+of the oldest source. One merged file spans at most a day and about 4 MiB,
+so retention still removes it on time. Each is written to a temporary name
+and renamed into place, and the directory is synchronized before any source
+is removed.
+
+## The indexer and its lock
+
+`src/event_store/indexer.rs` is the only code that takes `index.lock`, so
+hooks never wait on it. It takes the lock by exclusive create and writes
+its own process id into it. A lock held by a live process is never
+stolen: the indexer fails at once with the holder's id. A lock whose
+holder is gone is removed and taken once. A lock with no readable holder
+is treated as held. The lock is separate from the module-keyed store
+locks.
+
+A rebuild creates the workspace secret when it is absent, scans every
+segment, and writes `index.json`: the version, the segment names in ULID
+order, the record count, the order digest and the gaps. The index is
+derived and rebuildable: the same segments always produce the same bytes.
+The lock is released when the rebuild ends, whatever its outcome.
+
+## Links between prompts and proposals
+
+`src/event_store/links.rs` is the one reader and writer of the link between
+a prompt and what became of it. A prompt event is a recorded `prompt`, or a
+`subagent-start` that carries delegation text, and its id is the id of its
+event record. A `post-tool` event of an editing tool adds its paths to the
+prompt event of the same session and turn, or of the matching subagent, as
+`editedPaths` relative to the workspace when they are inside it.
+
+`editedPaths` is the union of the paths editing tools named and the paths
+seen changed in the working tree since the prompt arrived. The second set
+comes from the `changes` records and, for a snapshot still held and taken
+in the last 24 hours, from comparing it with the files as they are read.
+`lookup`, `undispositioned` and `harness_activity` compare, so every view
+lists the same paths; `recent_undispositioned`, which shows none, does not.
+The paths of a harness-generated prompt's snapshot go to the latest user
+prompt of the session.
+
+`lookup` answers whether ids are all captured prompt events, which are
+unknown, or that nothing was ever captured here. `harness_activity` gives
+the span of each session, from its first event to
+its `session-end` or ten minutes past its last, with every path a prompt
+event lists. `dispose` writes one
+disposition per id into a fresh segment, so a disposition is always newer
+than its event, and nothing else records one. `undispositioned` lists the prompt events with no
+disposition. `history` scans the whole store and `captured` lists the
+prompt events of a scan that a person wrote, leaving out the ones a harness
+generated. `record_attempt` and `record_mcp_session` write one record
+each. `capture_gaps` lists the reader's gaps, among them
+`hook-incomplete` for a `started` record with no event, and the `gap`
+records. `record_gap` writes one. `workspace_secret` creates
+`workspace.key` by writing a staged file and linking it into place, so no
+reader sees a partial key. `data_dir` is the workspace directory above.
+
+## Retention
+
+`src/event_store/retention.rs` answers how long a workspace keeps what is
+local: the policy's `localRetentionDays`, a whole number from 1 to 3650,
+read when the sweep runs, and 90 when the policy holds none or does not
+read. The indexer's `sweep` removes, oldest first and at most 4,096 per
+call, segments whose name and every record are older than that and whose
+writer is gone. A merged file goes when its newest record is that old, so no
+record outlives the retention by more than a day. Snapshots not written for
+that long are removed with them.
+
+A prompt that waits for a disposition, or whose latest one is `deferred`,
+is never removed before it is 90 days old, however short the retention, and
+not before the retention when that is longer. When such a prompt is in a
+segment that is due, the sweep rewrites the segment under its name, keeping
+that prompt's event, the paths seen changed for it and its `deferred`
+disposition. A sweep never removes the disposition or the changes of an event
+it leaves in place, so no decided prompt becomes undecided again.
+
+Nothing undecided goes without a trace. Before the sweep removes a prompt
+event that has no disposition, or whose latest one is `deferred`, it records
+a `prompt-expired` capture gap naming the event id and never the prompt's
+text. The gaps of one sweep are written together, in one write and one sync,
+and when that write fails the sweep removes nothing.
+
+`session-start` and `session-end` run the sweep, then the compaction, then,
+inside a workspace, the proposals module's sweep of old drafts.
+`session-start` first works through the gone checkouts.
+
+## Set aside
+
+A prompt whose latest disposition is `deferred` is set aside. It is not
+undispositioned, so it blocks neither a stop nor the commit gate, and it
+stays listed until another disposition replaces that one. A list of them is
+`{promptEventId, disposition, reason, preview, at}`, `reason` null when none
+was given and `at` when the prompt arrived, at most the newest 50, oldest
+first. `open_and_aside` reads them with the undispositioned prompt events.
+
+## Status
+
+`napl status` adds four top-level members, each omitted when empty:
+`undispositioned`, a list of `{promptEventId, preview, at}`, `setAside`, the
+list above, `captureGaps`, the list of gaps, and `otherCheckouts`, a list of
+`{root, drafts, prompts}` from `others`. Each `preview` and `reason` is the one the digest
+module describes, and each gap is as `shown` gives it. A plain workspace's output is
+unchanged. `napl_state` carries the same `setAside`, counting what its 50
+leave out in `omitted`.
+
+## Normalizing a payload
+
+`src/event_store/normalize.rs` maps a harness payload onto the normalized
+hook event. The event carries `v`, `harness`, `event` (both as the
+invocation named them), `session`, `cwd` and `at`, `origin` for a
+harness-generated prompt, and, only when the payload has them, `turn`, `agent` with its id and type, `parent`, `prompt`,
+`tool` with its name and the file paths it names, and `transcriptPath`.
+Every other field is dropped.
+
+One precedence list per field covers all five harnesses. The session is
+the first non-empty of `session_id`, `sessionId`, `conversation_id` and
+`session`, else `unknown`. The turn is the first of `turn_id`, `prompt_id`,
+`generation_id` and `turn`. The working directory is `cwd`, else the first
+of `workspace_roots`, else the directory the hook ran in. The tool name is
+`tool_name`, `toolName` or the name inside a `tool` object. Its paths are
+the strings found under `file_path`, `path`, `notebook_path`, `filePath`
+and `target_file` and the lists under `paths` and `files`, taken from
+`tool_input`, `toolArgs` and the `tool` object, each path once, in order.
+The agent id is `agent_id` or `subagent_id`, its type `agent_type`,
+`subagent_type` or `agentName`, and the parent `parent_conversation_id` or
+`parent`. A `subagent-start` with no `prompt` takes its `task` as the
+prompt. An `apply_patch` call lists the files its patch headers name, and a
+payload with `edits` and `file_path` but no tool name is an `edit` of that
+file. A prompt that is not a string is dropped.
+
+## Tests
+
+The store's own tests live beside the code and in
+`tests/event_store_concurrency.rs`, which spawns 32 hook processes at a
+time and one writer process that appends dispositions, and asserts that no
+record is lost, duplicated or torn.
+
+::: test
+name: the hook allows with exit 0 in every case and prints nothing outside a napl workspace
+given: { payloads: [valid, empty, truncated_json, json_array, one_mebibyte_prompt], data_home: [writable, absent, a_file, read_only] }
+expect: { exit_code: 0, blocking_output: none }
+:::
+
+::: test
+name: an injected event id disposed through mcp lets the turn stop
+given: { run: [session_start, prompt, post_tool, napl_propose_with_the_injected_id, stop] }
+expect: { stop_output: none, status: { undispositioned: absent } }
+:::
+
+::: test
+name: an undisposed prompt blocks the stop once and status lists it
+given: { run: [prompt, stop, stop_with_stop_hook_active, stop] }
+expect: { blocks: [true, false, false], status_undispositioned: 1 }
+:::
+
+::: test
+name: every harness blocks in its own shape and never reminds twice
+given: { harnesses: [cursor, copilot, codex] }
+expect: { cursor: followup_message, copilot: decision_block, codex: decision_block, second_stop: none }
+:::
+
+::: test
+name: "a harness-generated prompt is disposed, injects nothing and never blocks a stop"
+given: { prompts: [task_notification, cross_session_message, agent_message, expanded_command, a_user_prompt_quoting_a_marker] }
+expect: { injected: only_the_user_prompt, stop_blocks: only_the_user_prompt }
+:::
+
+::: test
+name: "a removed worktree's drafts are taken over and its open prompts reported"
+given: { run: [session_start_in_a_linked_worktree, prompt, draft, remove_the_worktree, session_start_in_main] }
+expect: { proposal_list_in_main: the_draft, digest: [the_old_path, one_prompt_left_open], commit_blocked_by_it: false }
+:::
+
+::: test
+name: a removed worktree keeps each prompt until its own day
+given: { policy_in_the_worktree: { localRetentionDays: 7 }, prompts: [waiting, deferred, decided], ages_in_days: [6, 8, 89, 91], run: [remove_the_worktree, session_start_in_main] }
+expect: { decided_goes_after: 7, undecided_go_after: 90, gaps_in_main: two_prompt_expired_without_text, directory: removed }
+:::
+
+::: test
+name: "a removed repository is swept by a session in another one, which gets no gap"
+given: { run: [prompt, draft, remove_the_repository, session_start_elsewhere], ages_in_days: [89, 91] }
+expect: { at_89: kept, at_91: nothing_stored, gaps_elsewhere: [] }
+:::
+
+::: test
+name: "a gone checkout's preview is quoted until the prompt is due and stored nowhere else"
+given: { run: [prompt_in_a_linked_worktree, remove_it, session_start_in_main], ages_in_days: [0, 91] }
+expect: { before: previewed_in_digest_status_and_state, stored_outside_the_gone_checkout: false, after: no_preview }
+:::
+
+::: test
+name: "a checkout that exists, one on another branch and one that cannot be asked about are not touched"
+given: { checkouts: [live, workspace_missing_on_this_branch, unreadable_parent, removed], age_days: 200 }
+expect: { changed: [removed] }
+:::
+
+::: test
+name: "a held sweep is left, an interrupted one is finished and two sessions do not both do it"
+given: { lock: [held_by_a_live_process, left_by_a_dead_one], staged_copy_of_a_segment: true, sessions_at_once: 8 }
+expect: { while_held: unchanged, then: nothing_stored, gaps: one_per_prompt }
+:::
+
+::: test
+name: one session start works through a few gone checkouts and the next ones the rest
+given: { gone_checkouts: 10, age_days: 200, run: [session_start, session_start_until_none_is_left] }
+expect: { left_after_one: at_least_2, left_at_last: 0 }
+:::
+
+::: test
+name: a renamed checkout keeps its work and a copy or clone takes nothing
+given: { run: [draft_in_before, session_start_in_a_clone_and_a_copy, rename_before, session_start_in_after] }
+expect: { clone_and_copy: nothing_taken, after: the_draft }
+:::
+
+::: test
+name: "a prompt or draft past 90 days leaves a gap when it goes"
+given: { ages_in_days: [80, 91], held: [an_open_prompt, a_draft, a_deferred_prompt] }
+expect: { at_80: digest_names_the_date, at_91: [prompt-expired, draft-expired], gap_holds_prompt_text: false }
+:::
+
+::: test
+name: a deferred prompt stays listed until another disposition replaces it
+given: { run: [prompt, propose_deferred, status, napl_state, session_start, propose_abandoned] }
+expect: { listed_before: true, stop_blocked: false, listed_after: false }
+:::
+
+::: test
+name: old segments are merged and status reads the same before and after
+given: { segments: 201, one_of_them: torn, then: [session_start] }
+expect: { files: at_most_4, undispositioned: unchanged, gaps: unchanged }
+:::
+
+::: test
+name: "a file changed by a shell command is in editedPaths and in the unclaimed lines of the proposal"
+given: { run: [prompt, shell_edit_of_a_covered_file, shell_writes_of_ignored_and_nested_workspace_files, napl_state, napl_propose] }
+expect: { editedPaths: [the_covered_file], unclaimed: the_changed_line, snapshot_holds_content: false }
+:::
+
+::: test
+name: "a change is listed for every session and every turn that could have made it"
+given: { run: [prompt_of_s1, prompt_of_s2, shell_write, stop_with_background_tasks, background_write, task_notification, shell_delete, stop] }
+expect: { listed_for_s1: all_three, listed_for_s2: the_first, snapshots_after_ninety_days: removed }
+:::
+
+::: test
+name: "a hook whose store cannot be written exits 0 and says the prompt was not recorded"
+given: { data_home: holds_a_file_named_napl, run: [session_start, prompt, stop, post_tool] }
+expect: { exit_code: 0, prompt: "context and systemMessage", stop: systemMessage_without_a_block, post_tool: nothing }
+:::
+
+::: test
+name: "a workspace past the file cap records a gap and takes no snapshot"
+given: { files: 20001, run: [prompt] }
+expect: { gap: snapshot-too-large, snapshots: none, prompt_recorded: true }
+:::
+
+::: test
+name: a malformed payload leaves a gap record and a good one leaves a normalized event
+given: { payloads: [truncated_json, object_with_session_s1_and_prompt] }
+expect: { records: [[started, gap], [started, event]], gap_reason: malformed-payload, event_session: s1 }
+:::
+
+::: test
+name: a new segment's directory entry is synchronized before any record is returned
+given: { segments_dir: exists, then: create_segment }
+expect: { directory_synced: true, a_failed_directory_sync_fails_the_create: true }
+:::
+
+::: test
+name: a line with one changed byte fails its checksum and the rest of the segment survives
+given: { segment: [started, event_with_flipped_byte, event] }
+expect: { records_read: 2, gaps: [corrupt-record] }
+:::
+
+::: test
+name: a torn last record is skipped and reported and left out of the index
+given: { segment: [started, half_of_an_event], writer: gone }
+expect: { records_read: 1, gaps: [torn-tail, hook-incomplete], index_records: 1 }
+:::
+
+::: test
+name: thirty-two concurrent hooks and one disposition writer lose nothing and duplicate nothing and tear nothing
+given: { hook_processes: 32, mcp_writer_processes: 1 }
+expect: { lost: 0, duplicated: 0, torn: 0, dispositions_per_event: 1, index_order_equals_ulid_merge: true }
+:::
+
+::: test
+name: hooks complete while the index lock is held and the indexer refuses at once
+given: { index_lock: held_by_a_live_process, hook_processes: 32 }
+expect: { hook_exit_codes: all_zero, records_appended: 32, indexer_outcome: locked }
+:::
+
+::: test
+name: every directory is 0700 and every file 0600
+given: { run: [hook, indexer_rebuild], umask: "022" }
+expect: { dir_modes: ["700"], file_modes: ["600"] }
+:::
+
+::: test
+name: the commit gate denies a commit that precommit would refuse and allows what it cannot read
+given: { policy: { preToolGate: commit }, open_prompts_of_an_earlier_turn: 1, commands: ["cd sub && git -C .. commit -m x", "echo git commit", "git commit -m 'unterminated"] }
+expect: { replies: [deny, allow, allow] }
+:::
+
+::: test
+name: the commit gate reads the newest segments only and allows what it did not read
+given: { policy: { preToolGate: commit }, open_prompt: newest_of_5000_segments, then: [4096_newer_segments] }
+expect: { replies: [deny, allow], precommit: refused }
+:::
+
+::: test
+name: a short retention keeps a waiting prompt for ninety days and removes a decided one
+given: { policy: { localRetentionDays: 7 }, prompts: [waiting, decided], age_days: 8, run: [session_start] }
+expect: { stored: [waiting], gaps: [] }
+:::
+napl-store blob v1 47334
+---
+module: hook
+deps: [napl]
+targets: [rust]
+---
+:::docs
+# Capturing prompts with napl hook
+
+`napl hook` records what you asked your coding agent, so the spec can
+catch up with the work.
+
+A harness such as Claude Code or Codex runs `napl hook <harness> <event>`
+at each step of a session and pipes its payload in. The hook appends a
+small record to a private log on your machine. At the start of a session
+it tells the agent what the requirements are, with each prompt it gives
+the agent the prompt's id, and before the agent stops it reminds it once
+about a prompt it never recorded. It also notes which files changed while
+a prompt was being worked on, by their names, sizes and times and never
+their content. It never asks you anything and never reaches the network.
+
+What waits for you does not disappear quietly. If you remove a worktree or
+rename your checkout, the drafts you have not decided on follow you to the
+next session in the same repository, and napl tells you which prompts stayed
+behind. Before a draft or a prompt is old enough to be removed, napl says so.
+
+Your project can ask for more. With `"preToolGate": "commit"` in
+`.napl/policy.json`, an agent's `git commit` or `git push` is stopped before
+it runs while an earlier prompt still waits for a disposition. So that it
+stays quick, this check looks at what was recorded lately; `napl precommit`
+looks at everything and is the check that counts. With
+`"localRetentionDays"` it says how long this machine keeps what was recorded.
+:::
+# hook: the capture verb and the local prompt event store
+
+`napl hook <harness> <event>` is the capture verb of the prompt event
+store. It joins the napl crate's derived registry like every other
+command. It owns the file `src/hook.rs` and the directory
+`src/event_store/`, which holds the store the verb appends to. Everything
+the verb means is the combination of this module's sections below.
+
+The registry projection `src/lib.rs` is derived from the module list:
+it declares `hook` and `event_store` and extends the registry from the
+`hook` table.
+
+This is the one corner of the binary that reads a clock and draws
+randomness, and it does so only to name its own local records and
+checkouts and to age them; the digest module asks it for the time to say
+what is about to be removed. The event store is not a semantic path:
+nothing in the store, the attribution, the drift check or any derived
+projection ever reads a record's time or identifier. The module spawns no
+process, opens no
+socket of any family, performs no `connect`, and reads neither the model
+provider variables nor the network.
+
+## The verb
+
+`src/hook.rs` registers the single command `hook` with an open grammar:
+the command table sets `passthrough`, declares no flags, and the
+dispatch loop still answers `--help` ahead of it. The grammar is open
+because a harness invokes the hook with whatever its installed
+configuration carries, and a usage refusal would be a blocking outcome.
+
+The harness name is the first word after `hook` and the event name the
+second. A harness outside `claude-code`, `codex`, `cursor`, `copilot` and
+`generic` is recorded as `generic`. A missing event is recorded as
+`unknown`.
+
+The exit code is 0 in every case, including every failure below, and
+standard output is empty unless a response below says otherwise. A failure
+to capture is one line on standard error beginning `napl hook: `, and
+inside a workspace also the warning response below. Panics are caught and
+silenced, so an internal error is the same single line and the same exit
+code 0. A failure while building a response allows, and records a
+`hook-response-failed` gap.
+
+The order of work is fixed. The verb resolves the store location and
+creates this invocation's segment, then appends a `started` record before
+it reads anything, so a harness that kills the hook leaves a segment with
+a `started` record and no event after it. Then it reads standard input
+whole, up to 8 MiB. Input past that cap is drained and discarded without
+being held. A terminal on standard input reads as an empty payload, so a
+hand-run `napl hook` never waits. Then it appends one more record, or two for a
+harness-generated prompt. Inside a workspace a `prompt`, a `stop` and a
+`session-end` then compare the files, described under changed files, which
+may append `changes` and `gap` records before the hook responds.
+
+That record is the normalized event when the payload is a JSON object.
+Otherwise it is a `gap` record, never silence: `malformed-payload` when
+the bytes are not JSON, `payload-not-object` when they are JSON of
+another shape, and `payload-too-large` when the cap was exceeded. The
+hook takes no lock and reads no index and no workspace secret to capture,
+so a held lock, a corrupt index, a missing secret and a torn segment of
+another writer cannot stop it. Segments are read to build a response, and
+to keep the store small at the start and end of a session.
+
+## Responses
+
+A response is made only when the working directory is inside a workspace
+that holds a `.napl` directory and the payload was recorded as an event, or
+could not be recorded at all. For a recorded event there are three
+outcomes: allow (no output), inject a text, and block. Text comes from the
+digest module, which keeps everything read from the workspace delimited as
+data.
+
+When the event store cannot be written, because the data directory is not
+writable, is not a directory or has no location, the hook still exits 0 and
+says so to the agent and to the person: nothing was recorded. A data
+directory that does not exist yet and can be created is not this case.
+The hook asks `usable::check` before it writes anything and treats a write
+that fails later the same way, so a store the commit gate would refuse
+gets no record from it.
+`session-start`, `subagent-start` and `prompt` in Claude Code and Codex
+answer with the warning as `hookSpecificOutput.additionalContext` and as
+`systemMessage`, and `stop` with `systemMessage` alone, so it never blocks.
+Cursor gets it as `additional_context` at `session-start`, Copilot as
+`additionalContext` at `session-start` and `subagent-start`, and every
+other event and `generic` say nothing on standard output. A record that was
+written needs no warning.
+
+- `session-start` and `subagent-start` inject the state digest.
+- `prompt` injects one note naming this prompt's event id and how to
+  dispose of it, with the matching spec sections. A harness-generated
+  prompt gets nothing.
+- `stop` blocks when a prompt event of this turn has no disposition.
+- `pre-tool` blocks a `git commit` or `git push` under the commit gate.
+
+Each harness renders in its own documented shape. Claude Code and Codex
+inject `hookSpecificOutput.additionalContext` with the event's name and
+block with `{"decision":"block","reason":...}`. Cursor injects
+`additional_context` at `session-start` only, and blocks with
+`followup_message`. Copilot injects `additionalContext` at `session-start`
+and `subagent-start` only, and blocks with the decision form. Neither can
+add context to a prompt. `generic` only ever allows. A `pre-tool` call is
+denied in another form than a stop is blocked: Claude Code and Codex get
+`hookSpecificOutput` with `permissionDecision` `deny` and
+`permissionDecisionReason`, Cursor `permission` `deny` with `user_message`
+and `agent_message`, and Copilot `permissionDecision` and
+`permissionDecisionReason` at the top level.
+
+## The stop reminder
+
+The events of a turn are the session's prompt events recorded since the
+session's previous `stop`, so a prompt queued or interrupted before a
+stop is still named. An event is pending when it has no disposition and no
+earlier reminder named it. Stop blocks at most once per turn, names at most
+the twenty newest pending ids, names the dispositions, those that take a
+reason and that an amendment changes or removes the sentence it replaces,
+and records a `reminder` record before it
+blocks; when that record cannot be written it allows. It allows whenever
+`stop_hook_active` is true, when `loop_count` is above zero, and for a
+Cursor stop whose status is not `completed`. So it never loops, whatever
+the harness sends.
+
+A block reason becomes a prompt in some harnesses. A `prompt` whose text
+starts with `napl stop reminder:` is that continuation: it gets no note and
+is not a prompt event.
+
+## The commit gate
+
+`src/event_store/gate.rs` is the commit gate of the review module moved
+earlier. It is off unless the policy of the workspace says
+`preToolGate` `commit`. Then a `pre-tool` event of a shell tool whose
+command runs `git commit` or `git push` is denied when `napl precommit`
+would refuse for prompts without a disposition, with that refusal's reason,
+which `undispositioned_refusal` writes. `commitGate` `off` therefore turns
+it off too. It never records anything about the command.
+
+The workspace judged is the one that holds the directory git runs in, which
+need not be the one the session is in; a directory in no workspace is not
+judged. As at a commit, the turn that is running does not count against
+itself under Claude Code and Codex, whose shells name their session to
+`napl precommit`; under another harness a turn's own prompt counts.
+
+The policy is read as `load_policy_file` reads it, and a member it does not
+hold has its default. A policy that is refused as invalid does not turn a
+gate off: its `preToolGate` and `commitGate` are read from the file as
+written. A file that is not a JSON object leaves nothing to read, so the
+command is allowed and a `hook-response-failed` gap says why, as for every
+internal error of the gate.
+
+The shell tools are `Bash`, `Shell`, `PowerShell`, `local_shell`,
+`shell_command` and `exec_command`, and a payload that names no tool but
+holds a `command`. The command is that text, or a list of words, taken from
+`tool_input`, `toolArgs` (an object or its JSON text) or the payload, and it
+starts in the call's `workdir` or `working_directory`, else the event's
+`cwd`.
+
+The command of every tool but `PowerShell` is read by
+`src/event_store/shell.rs` with the shell's word rules: quotes and
+backslashes, the operators between commands, comments, redirections,
+here-documents, subshells and command substitutions, `sh -c` and its like,
+assignments before a command and `env`, `command`, `exec`, `nohup`,
+`nice`, `time` and `timeout` around it, `cd` and `pushd` as far as they
+reach, and git's `-C` and `-c`. A rehearsal (`--dry-run`, `--help`, `-h`,
+`git push -n`, and `git commit` with `--short`, `--porcelain` or `--long`)
+is not judged; `git commit -n`, which skips git's own hooks, is. It errs
+towards allowing: a command it cannot read to the end, a directory named by
+a variable, a substitution or a pattern, `--git-dir`, `--work-tree`,
+`GIT_DIR`, another git option it does not know, an alias, a script fed to a
+shell and a `case` statement are not judged. The hook reads `HOME` only to
+resolve `~` and `cd` with no argument.
+
+The command of a tool named `PowerShell`, in any letter case and on any
+harness, is read by `src/event_store/powershell.rs` with PowerShell's word
+rules, as about_Parsing, about_Quoting_Rules and about_Operators give them: a
+backslash is a plain character and the backtick escapes, single, double and
+typographic quotes with a doubled quote inside, here-strings, `#` and `<# #>`
+comments, `;`, `&&`, `||`, `|`, `&` and newlines, the call operator `&` and
+dot sourcing, grouping parentheses, redirections, assignment to a variable,
+`--%`, and the statement blocks of `if`, `try`, `do`, `while`, `for` and
+`foreach`. It follows `cd`, `chdir`, `sl`, `Set-Location`, `pushd` and
+`Push-Location` with their path parameters, passing over `-PassThru` and
+`-ErrorAction`, and reads `\` in a path as the separator. git's words are those of the shell reader. A
+command given as a list of words is read by the shell reader whatever the tool.
+
+It errs towards allowing as well. A command it cannot read to the end is not
+judged, nor is one that assigns `$env:GIT_DIR` or `$env:GIT_WORK_TREE`. A
+variable, a subexpression `$( )` or `@( )`, a script block, the body of a
+function or a `switch`, `Invoke-Expression`, an alias of git, and a program or
+subcommand named after `--%` are not judged. A directory is unknown after
+`cd` with no path, `cd -`, `popd`, a drive letter or a path it cannot read,
+and what commits there is not judged.
+
+The gate reads only for a command that commits or pushes in a workspace that
+turned it on, and every other call costs what it did before. It reads a
+bounded part of the store: segments newest first, at most 4,096 of them, and
+none after the one during which 30 ms of reading have passed, so that the
+whole gate stays within 50 ms. It reads the newest 64 KiB of segments however
+long that takes, so a loaded machine does not hide the newest prompt. What it
+did not read it does not judge: a prompt further back does not stop the
+command, and `napl precommit` reads everything and stays the gate that counts.
+A disposition is written after its prompt, so a prompt that is read is read with
+its disposition. When the read stopped early and holds no prompt a person
+typed in the calling session, the running turn may have begun further back, so
+that session's events are not judged. A segment that vanishes under the read
+starts the read again, and when one still does at the third attempt the gate
+allows. It passes over the `started` records and the tool events, which say
+nothing about a prompt's disposition, without parsing them.
+
+## Changed files
+
+A tool name does not show every edit: a shell command changes files too.
+`src/event_store/snapshot.rs` therefore compares the working tree with what
+it held when the prompt arrived, whatever wrote to it.
+
+A `prompt`, a harness-generated one included and a stop reminder
+continuation excluded, takes a snapshot of the workspace: the path, size,
+modification time and, on unix, change time of every regular file that is
+not ignored. It skips links, `.git`, `.napl`, `node_modules`, `target`,
+`tmp`, `__pycache__`, what a `.gitignore` file ignores, a nested workspace
+and napl's own data directory. Hidden files and prompts are included.
+Directories are read on up to eight threads, and the snapshot is sorted by
+path, so it does not depend on their order. A snapshot holds no file
+content. It is written to `snapshots/` in the
+workspace's data directory under a name made of the prompt event's id and a
+hash of the session, mode 0600, by a temporary name and a rename, and it is
+not synchronized: it is not a record. `latest` is a second link to the newest.
+
+Two files are compared by size and times first. Only when these differ are
+digests compared, so a file rewritten with the same content is unchanged. A
+snapshot records a digest only for a file whose size or times differ from
+`latest`, at most 1 MiB a file and 8 MiB a snapshot; a file with no
+recorded digest counts as changed when its size or times differ. The first
+snapshot of a workspace records none. A path that left the walk is changed
+only when the file is gone or its size or times differ.
+
+The walk of a `prompt` also lists the `.napl` files of the directories it
+reads, a `.gitignore` one included, and the hook hands that list to the
+digest module for the note on the prompt, so one prompt reads each
+directory of the workspace once. Past the cap the list holds what was found
+before the walk ended.
+
+`stop` compares every snapshot of its session with the files and appends a
+`changes` record for each: the prompt event id and the paths that were
+added, changed or removed. It then removes the snapshots, unless the stop
+blocked or its `background_tasks` list is not empty, when it keeps them
+for the changes still to come. `session-end` does the same and removes
+them. A `prompt` first records and removes the kept ones of its session. A
+snapshot of a turn that has not stopped stays, so a prompt queued in the
+turn does not end the one before it, and a session holds at most 8, the
+oldest recorded and removed first. A session called `unknown` may be
+several sessions, so its snapshots are never removed by a stop.
+
+Every session snapshots for itself, so a change made while two sessions are
+working is listed for both and is never listed for neither. A file a person
+edits while a turn runs, or while its snapshot is still held, is listed for
+that turn.
+
+A workspace with more than 10,000 files that are not ignored is past the
+cap: the walk ends there, no snapshot is taken and a `snapshot-too-large`
+gap names the prompt event. A snapshot that cannot be written or read
+leaves a `snapshot-failed` gap. Either way the prompt is recorded and the
+hook responds as usual.
+
+## Harness-generated prompts
+
+A harness also submits prompts that carry no request: a background task
+finishing, a command expanding with nothing asked of it.
+`src/event_store/origin.rs` recognises them from the payload by the markers
+the harness writes, and only by those:
+
+- a prompt that is one or more `<task-notification>` blocks and nothing
+  after them, optionally behind a line starting `[SYSTEM NOTIFICATION`;
+- a payload whose `expansion_type` is `slash_command` or `mcp_prompt` and
+  whose `command_args` is present and blank;
+- a prompt that opens and closes with the `<command-message>`,
+  `<command-name>` or `<command-args>` elements of an expanded command and
+  holds no argument text.
+
+A command given arguments can state a requirement, and so can another
+agent's message, so both are prompts like any other: they get an event id and
+need a disposition.
+
+Anything else stays a user prompt, a slash command as a person typed it and
+a message that only quotes a marker included. The normalized event of a
+recognised prompt carries `origin: harness`. The same hook appends a
+`disposition` record of `transient` for it, with the reason
+`harness-generated prompt`, so no stop, gate or digest ever waits for it,
+and the hook answers nothing. Edits made in its turn are listed on the
+latest user prompt of the session.
+
+## Version skew
+
+Before responding, the hook asks the requires module whether the installed
+napl is inside the workspace's pin. Outside it, or with an unreadable pin,
+the hook still records the event, allows, and records a `version-skew` gap
+on `session-start` and `prompt`. On a branch whose store has not been
+migrated it records the same gap, naming `napl migrate`, and still answers,
+since reading such a store works.
+
+The hook makes every record durable before it returns: the writer calls
+`fdatasync` on the segment file once per appended record, that is once per
+line, so one invocation that appends a `started` record and one more record
+synchronizes twice. After creating its segment the writer also `fsync`s
+the `segments/` directory once, so the entry that names the segment is as
+durable as the records in it. The synchronization is never batched,
+deferred or dropped to save time. A record survives the death of the hook, the death
+of the harness and loss of power, and the hook's latency is the cost of
+that synchronization, reported as measured and never reduced by weakening
+it.
+
+## Where events live
+
+`src/event_store/layout.rs` fixes the location. The data home is
+`XDG_DATA_HOME` when it is set to an absolute path, otherwise `.local/share`
+under `HOME` on Linux, `Library/Application Support` under `HOME` on macOS
+and `%LOCALAPPDATA%` itself on Windows, so the data directory there is
+`%LOCALAPPDATA%\napl`; a relative or absent value never counts. With no data
+home the hook captures nothing and reports it.
+
+The workspace directory is `napl/workspaces/<workspace-id>` under the data
+home. The workspace id is the first 16 lowercase hex digits of the SHA-256
+of the canonical workspace root path, so every reader and writer of one
+workspace finds the same store. `data_dir` resolves the directory it is
+handed before hashing it: symbolic links are followed and the nearest
+ancestor holding a `.napl` directory is taken, so the hook, the MCP server,
+review, precommit and status agree about a workspace reached through a
+link or a subdirectory. The root is the nearest ancestor of the working
+directory that contains a `.napl` directory, or the working directory
+itself when none does. The same project always maps to the same
+directory, and two checkouts of one repository map to two.
+
+The workspace directory holds `segments/`, `snapshots/`, the derived
+`index.json`, the indexer's `index.lock`, the `checkout.json` of a
+workspace in a git repository and the workspace secret `workspace.key`. Every
+directory the module creates, each missing parent included, has mode 0700,
+and every file has mode 0600, on unix. Files are created by exclusive
+create, so no writer ever opens another writer's file. The index is
+written to a temporary name and renamed into place. The workspace secret
+is 32 random bytes created once by the indexer and never by the hook.
+
+`src/event_store/usable.rs` answers whether the store can take a record.
+`usable::check(workspace)` succeeds when the segments directory, or the
+nearest ancestor of it that exists, is a directory the user can write,
+and can list when it is the segments directory itself. A directory that
+does not exist yet but can be made is usable, and asking creates
+nothing. A directory another process makes while the question is asked
+is looked at again and is no failure; only a symbolic link whose target
+is missing is a link to nothing. The hook, the commit gate of the review module and `napl doctor`
+ask it.
+
+## One repository, several checkouts
+
+`src/event_store/checkouts.rs` lets the checkouts of one repository find
+each other. The repository is named by a random id of 32 hex digits in the
+file `napl-repository` of its git common directory, which a main checkout
+and every linked worktree share and a clone does not. The file is written to
+a staged name and linked into place, so it is made once and no reader sees
+part of it. `checkout.json`, `{v, root, repository, at?, days, taken?, due?}`,
+in the workspace directory holds the canonical workspace root, that id, when
+the workspace is below the checkout's top the path from the top to it, and as
+`days` the retention the workspace had when the record was written.
+`session-start` and `session-end` write it, and so does storing a draft, so
+work drafted in a checkout that saw no `session-start` is not lost with it. A
+checkout whose path is not UTF-8 is not registered. A record counts only in
+the directory that is the workspace id of its `root`, so what is removed for
+a root that no longer exists was written under that root and no other.
+
+Checkouts of one repository that hold the workspace at the same `at` belong
+together. One of them is gone when its top directory no longer exists. A
+checkout whose workspace directory is missing while its top directory stands,
+as on another branch, is not gone, and neither is a directory the file system
+cannot answer for.
+
+Every `session-start` on the machine, in any repository or none, works
+through the checkouts that are gone, so a gone checkout is kept no longer for
+the want of a session of its own. It reads the `checkout.json` of every
+workspace directory and works on at most 8 of the gone ones, first those the
+present checkout has yet to take over and then those with something due,
+oldest first. It begins no further one once 25 milliseconds have gone on
+them, so on a slow disk a session does one, and the rest wait for the next
+session. The `due` of a record is the earliest
+time anything in the directory can be due, so a gone checkout with nothing
+due costs a session the reading of its record and no more.
+
+A session that has worked on a gone checkout and keeps its directory writes
+the record back, with the new `due` and whether it was `taken`, by a staged
+file renamed into place without a sync to the disk. A crash can therefore
+leave the record as it was, so that the checkout is worked on again, or
+unreadable, so that its directory is neither swept nor taken over until a
+session in a checkout at the same root writes the record again.
+
+What a gone checkout holds is removed by the rules of Retention below and by
+the drafts' own, with the `days` of its record, 90 when it names none: its
+segments, its snapshots, and its drafts, their statuses and its local
+decisions. The `prompt-expired` gap of an undecided prompt, and the
+`draft-expired` gap of an undecided draft, goes to the checkout whose session
+swept it when that is a checkout of the same repository, and is not written
+when it is not. A gone checkout has no requirements store to say a draft was
+shared, so its local copy goes like any other. A staged file whose writer is
+gone is removed too, in a gone checkout and in the segments of every sweep.
+
+At `session-start` a checkout also takes over from each gone checkout it
+belongs with the drafts that are not landed, rejected or superseded, their
+statuses and the local decisions, which from then on are its own, and records
+a `checkout-gone` capture gap naming the old root, the number of drafts taken
+over, of prompt events left open and of prompts set aside. The gap holds no
+prompt text. It names the workspace directory and the ids of the newest five
+open events, and `shown`, which takes a gap about to be printed or handed
+out, reads there only the lines that name those ids, and reads nothing when
+every one of them is past its day. It adds `; open: ` and their previews,
+each through `preview` of the scrub module before it is clipped and all of
+them through it once more, so the config of the moment applies. It quotes a
+prompt only until the prompt is due by the retention of the checkout it was
+typed in, so no preview outlives it. The gaps of that kind the gone checkout
+had recorded itself are recorded again here, so a report about a checkout
+taken over twice is not lost with the second. A gone checkout with nothing waiting and no such
+report leaves no gap. What is due in its segments goes first, the gap is
+written before anything moves, a draft the present checkout already holds is
+left where it is, and the record is marked `taken` last, so an interrupted
+move is finished by the next session. Prompt records stay in the old
+workspace directory, so a prompt left open there never blocks a commit here.
+
+The gone checkout's index lock is held while it is worked on, and a held one
+is passed over, so two sessions never do the same work at once. A directory
+with nothing left in it but `checkout.json`, the index, its lock, the
+workspace secret, the drift bundles and empty directories is removed.
+
+`others` lists the checkouts that are not gone, with the number of their
+waiting drafts and of the prompt events with no disposition among their
+newest 2,000 segments, leaving out one with neither.
+
+Without git, or when the id can be neither read nor written, nothing is
+registered and nothing is taken over, so the records of such a folder are
+swept only by a session in it. The `prompt` and `stop` hooks do none of this.
+
+## Records and the checksum
+
+A segment is a text file of lines. `src/event_store/record.rs` frames each
+record as its compact JSON, a tab, the CRC32 of those JSON bytes as eight
+lowercase hex digits, and a newline. A JSON string never holds a raw tab
+or newline, so the last tab on a line always separates the checksum. A
+line whose checksum is absent, malformed or wrong, or whose body is not
+JSON, is a corrupt record.
+
+`src/event_store/crc.rs` is the CRC32 with the IEEE polynomial, reflected
+and finalized by complement, so the bytes `123456789` check to `CBF43926`.
+It is table driven from a table built at compile time.
+
+Every record carries `v: 1`, a `kind` and a ULID `id`. The kinds are
+`started` (harness, event, time and writer), `event` (the normalized hook
+event), `gap` (a reason and a detail), `disposition` (the id of the event
+it answers, an outcome, an optional proposal link and an optional reason),
+`reminder` (the session, the turn and the event ids a stop reminder
+named), `changes` (a prompt event id, the paths seen changed since it
+arrived and the time), `attempt` (the event ids, module, outcome and
+proposal of one drafted amendment, invalid ones included) and
+`mcp-session` (the protocol revision one MCP server process negotiated).
+The last two are read only by `napl stats`.
+
+## Identifiers and time
+
+`src/event_store/ulid.rs` makes ULIDs: 48 bits of Unix milliseconds and 80
+random bits, written as 26 characters of Crockford base32. A generator is
+strictly increasing inside one process: within the same millisecond it
+adds one to the previous random part, and on overflow it advances the
+millisecond. Randomness comes from `/dev/urandom` and, if that cannot be
+read, from a SHA-256 expansion of the process id, the clock and a counter.
+A string is a valid ULID when it has 26 characters from the alphabet and
+its first character is at most 7.
+The time of an id reads back from its first ten characters, and that time is
+the age retention and compaction go by: a segment's from its name, a record's
+from its id.
+
+`src/event_store/clock.rs` reads the system clock in milliseconds and
+renders a time as an RFC 3339 UTC string with millisecond precision,
+converting days to a civil date without any calendar dependency.
+
+## One segment per writer
+
+`src/event_store/writer.rs` is the single writer of a segment. Each writing
+process, a hook invocation or the MCP server, creates its own file named
+`<ulid>-<pid>.jsonl` in `segments/` by exclusive create and appends only
+to that file. A name collision draws a new ULID, up to 16 times. Each
+record goes out in one write call followed by one `fdatasync` of the
+segment file, so records never interleave and a kill tears at most the
+record in flight.
+
+## Reading and gaps
+
+`src/event_store/reader.rs` reads segments back. It lists only files whose
+names are a valid ULID, a dash, a writer and `.jsonl`, and ignores every
+other file. It merges every valid record of every segment by ULID, ties
+broken by segment name, so the merged order is the same on every read. The
+latest `disposition` record for an event, by ULID, wins.
+
+A read never fails on damage. It skips what it cannot trust and reports
+each case as a gap: `torn-tail` for bytes after the last newline,
+`corrupt-record` for a line with a bad checksum or no valid id,
+`empty-segment` for an empty file whose writer is gone, `hook-incomplete`
+for a segment of a writer that is gone with a `started` record and no
+`event` or `gap` record after it, and `unreadable-segment`. A segment that
+disappears between the listing and the read is not a gap: it was compacted
+or swept, so the listing is taken again. Records identical in id and
+content are one record, which is what a compaction interrupted before it
+removed its sources leaves. A writer is
+alive when its process id answers the null signal. A live writer is never
+reported empty or incomplete, because its record may still be coming.
+
+The order digest is the SHA-256 of the merged record ids, each followed by
+a newline.
+
+## Compaction
+
+Every hook call writes its own segment, so `indexer::compact` merges old
+ones to keep the cost of reading the store from growing with each call. It
+takes `index.lock` without waiting and does nothing when the lock is held.
+It runs only when at least 128 segments that are not themselves merged are
+older than ten minutes, takes at most 2,048 of them, oldest first, writes
+at most eight merged files in one run and leaves the rest for the next, and
+leaves every segment with a gap, or with a `started` record and no event,
+as it is, so no gap is ever hidden. The lines of the others are copied
+byte for byte, without their `started` records, which only say that a hook
+began, into files named `<ulid>-compact.jsonl`, whose id carries the time
+of the oldest source. One merged file spans at most a day and about 4 MiB,
+so retention still removes it on time. Each is written to a temporary name
+and renamed into place, and the directory is synchronized before any source
+is removed.
+
+## The indexer and its lock
+
+`src/event_store/indexer.rs` is the only code that takes `index.lock`, so
+hooks never wait on it. It takes the lock by exclusive create and writes
+its own process id into it. A lock held by a live process is never
+stolen: the indexer fails at once with the holder's id. A lock whose
+holder is gone is removed and taken once. A lock with no readable holder
+is treated as held. The lock is separate from the module-keyed store
+locks.
+
+A rebuild creates the workspace secret when it is absent, scans every
+segment, and writes `index.json`: the version, the segment names in ULID
+order, the record count, the order digest and the gaps. The index is
+derived and rebuildable: the same segments always produce the same bytes.
+The lock is released when the rebuild ends, whatever its outcome.
+
+## Links between prompts and proposals
+
+`src/event_store/links.rs` is the one reader and writer of the link between
+a prompt and what became of it. A prompt event is a recorded `prompt`, or a
+`subagent-start` that carries delegation text, and its id is the id of its
+event record. A `post-tool` event of an editing tool adds its paths to the
+prompt event of the same session and turn, or of the matching subagent, as
+`editedPaths` relative to the workspace when they are inside it.
+
+`editedPaths` is the union of the paths editing tools named and the paths
+seen changed in the working tree since the prompt arrived. The second set
+comes from the `changes` records and, for a snapshot still held and taken
+in the last 24 hours, from comparing it with the files as they are read.
+`lookup`, `undispositioned` and `harness_activity` compare, so every view
+lists the same paths; `recent_undispositioned`, which shows none, does not.
+The paths of a harness-generated prompt's snapshot go to the latest user
+prompt of the session.
+
+`lookup` answers whether ids are all captured prompt events, which are
+unknown, or that nothing was ever captured here. `harness_activity` gives
+the span of each session, from its first event to
+its `session-end` or ten minutes past its last, with every path a prompt
+event lists. `dispose` writes one
+disposition per id into a fresh segment, so a disposition is always newer
+than its event, and nothing else records one. `undispositioned` lists the prompt events with no
+disposition. `history` scans the whole store and `captured` lists the
+prompt events of a scan that a person wrote, leaving out the ones a harness
+generated. `record_attempt` and `record_mcp_session` write one record
+each. `capture_gaps` lists the reader's gaps, among them
+`hook-incomplete` for a `started` record with no event, and the `gap`
+records. `record_gap` writes one. `workspace_secret` creates
+`workspace.key` by writing a staged file and linking it into place, so no
+reader sees a partial key. `data_dir` is the workspace directory above.
+
+## Retention
+
+`src/event_store/retention.rs` answers how long a workspace keeps what is
+local: the policy's `localRetentionDays`, a whole number from 1 to 3650,
+read when the sweep runs, and 90 when the policy holds none or does not
+read. The indexer's `sweep` removes, oldest first and at most 4,096 per
+call, segments whose name and every record are older than that and whose
+writer is gone. A merged file goes when its newest record is that old, so no
+record outlives the retention by more than a day. Snapshots not written for
+that long are removed with them.
+
+A prompt that waits for a disposition, or whose latest one is `deferred`,
+is never removed before it is 90 days old, however short the retention, and
+not before the retention when that is longer. When such a prompt is in a
+segment that is due, the sweep rewrites the segment under its name, keeping
+that prompt's event, the paths seen changed for it and its `deferred`
+disposition. A sweep never removes the disposition or the changes of an event
+it leaves in place, so no decided prompt becomes undecided again.
+
+Nothing undecided goes without a trace. Before the sweep removes a prompt
+event that has no disposition, or whose latest one is `deferred`, it records
+a `prompt-expired` capture gap naming the event id and never the prompt's
+text. The gaps of one sweep are written together, in one write and one sync,
+and when that write fails the sweep removes nothing.
+
+`session-start` and `session-end` run the sweep, then the compaction, then,
+inside a workspace, the proposals module's sweep of old drafts.
+`session-start` first works through the gone checkouts.
+
+## Set aside
+
+A prompt whose latest disposition is `deferred` is set aside. It is not
+undispositioned, so it blocks neither a stop nor the commit gate, and it
+stays listed until another disposition replaces that one. A list of them is
+`{promptEventId, disposition, reason, preview, at}`, `reason` null when none
+was given and `at` when the prompt arrived, at most the newest 50, oldest
+first. `open_and_aside` reads them with the undispositioned prompt events.
+
+## Status
+
+`napl status` adds four top-level members, each omitted when empty:
+`undispositioned`, a list of `{promptEventId, preview, at}`, `setAside`, the
+list above, `captureGaps`, the list of gaps, and `otherCheckouts`, a list of
+`{root, drafts, prompts}` from `others`. Each `preview` and `reason` is the one the digest
+module describes, and each gap is as `shown` gives it. A plain workspace's output is
+unchanged. `napl_state` carries the same `setAside`, counting what its 50
+leave out in `omitted`.
+
+## Normalizing a payload
+
+`src/event_store/normalize.rs` maps a harness payload onto the normalized
+hook event. The event carries `v`, `harness`, `event` (both as the
+invocation named them), `session`, `cwd` and `at`, `origin` for a
+harness-generated prompt, and, only when the payload has them, `turn`, `agent` with its id and type, `parent`, `prompt`,
+`tool` with its name and the file paths it names, and `transcriptPath`.
+Every other field is dropped.
+
+One precedence list per field covers all five harnesses. The session is
+the first non-empty of `session_id`, `sessionId`, `conversation_id` and
+`session`, else `unknown`. The turn is the first of `turn_id`, `prompt_id`,
+`generation_id` and `turn`. The working directory is `cwd`, else the first
+of `workspace_roots`, else the directory the hook ran in. The tool name is
+`tool_name`, `toolName` or the name inside a `tool` object. Its paths are
+the strings found under `file_path`, `path`, `notebook_path`, `filePath`
+and `target_file` and the lists under `paths` and `files`, taken from
+`tool_input`, `toolArgs` and the `tool` object, each path once, in order.
+The agent id is `agent_id` or `subagent_id`, its type `agent_type`,
+`subagent_type` or `agentName`, and the parent `parent_conversation_id` or
+`parent`. A `subagent-start` with no `prompt` takes its `task` as the
+prompt. An `apply_patch` call lists the files its patch headers name, and a
+payload with `edits` and `file_path` but no tool name is an `edit` of that
+file. A prompt that is not a string is dropped.
+
+## Tests
+
+The store's own tests live beside the code and in
+`tests/event_store_concurrency.rs`, which spawns 32 hook processes at a
+time and one writer process that appends dispositions, and asserts that no
+record is lost, duplicated or torn.
+
+::: test
+name: the hook allows with exit 0 in every case and prints nothing outside a napl workspace
+given: { payloads: [valid, empty, truncated_json, json_array, one_mebibyte_prompt], data_home: [writable, absent, a_file, read_only] }
+expect: { exit_code: 0, blocking_output: none }
+:::
+
+::: test
+name: an injected event id disposed through mcp lets the turn stop
+given: { run: [session_start, prompt, post_tool, napl_propose_with_the_injected_id, stop] }
+expect: { stop_output: none, status: { undispositioned: absent } }
+:::
+
+::: test
+name: an undisposed prompt blocks the stop once and status lists it
+given: { run: [prompt, stop, stop_with_stop_hook_active, stop] }
+expect: { blocks: [true, false, false], status_undispositioned: 1 }
+:::
+
+::: test
+name: every harness blocks in its own shape and never reminds twice
+given: { harnesses: [cursor, copilot, codex] }
+expect: { cursor: followup_message, copilot: decision_block, codex: decision_block, second_stop: none }
+:::
+
+::: test
+name: "a harness-generated prompt is disposed, injects nothing and never blocks a stop"
+given: { prompts: [task_notification, cross_session_message, agent_message, expanded_command, a_user_prompt_quoting_a_marker] }
+expect: { injected: only_the_user_prompt, stop_blocks: only_the_user_prompt }
+:::
+
+::: test
+name: "a removed worktree's drafts are taken over and its open prompts reported"
+given: { run: [session_start_in_a_linked_worktree, prompt, draft, remove_the_worktree, session_start_in_main] }
+expect: { proposal_list_in_main: the_draft, digest: [the_old_path, one_prompt_left_open], commit_blocked_by_it: false }
+:::
+
+::: test
+name: a removed worktree keeps each prompt until its own day
+given: { policy_in_the_worktree: { localRetentionDays: 7 }, prompts: [waiting, deferred, decided], ages_in_days: [6, 8, 89, 91], run: [remove_the_worktree, session_start_in_main] }
+expect: { decided_goes_after: 7, undecided_go_after: 90, gaps_in_main: two_prompt_expired_without_text, directory: removed }
+:::
+
+::: test
+name: "a removed repository is swept by a session in another one, which gets no gap"
+given: { run: [prompt, draft, remove_the_repository, session_start_elsewhere], ages_in_days: [89, 91] }
+expect: { at_89: kept, at_91: nothing_stored, gaps_elsewhere: [] }
+:::
+
+::: test
+name: "a gone checkout's preview is quoted until the prompt is due and stored nowhere else"
+given: { run: [prompt_in_a_linked_worktree, remove_it, session_start_in_main], ages_in_days: [0, 91] }
+expect: { before: previewed_in_digest_status_and_state, stored_outside_the_gone_checkout: false, after: no_preview }
+:::
+
+::: test
+name: "a checkout that exists, one on another branch and one that cannot be asked about are not touched"
+given: { checkouts: [live, workspace_missing_on_this_branch, unreadable_parent, removed], age_days: 200 }
+expect: { changed: [removed] }
+:::
+
+::: test
+name: "a held sweep is left, an interrupted one is finished and two sessions do not both do it"
+given: { lock: [held_by_a_live_process, left_by_a_dead_one], staged_copy_of_a_segment: true, sessions_at_once: 8 }
+expect: { while_held: unchanged, then: nothing_stored, gaps: one_per_prompt }
+:::
+
+::: test
+name: one session start works through a few gone checkouts and the next ones the rest
+given: { gone_checkouts: 10, age_days: 200, run: [session_start, session_start_until_none_is_left] }
+expect: { left_after_one: at_least_2, left_at_last: 0 }
+:::
+
+::: test
+name: a renamed checkout keeps its work and a copy or clone takes nothing
+given: { run: [draft_in_before, session_start_in_a_clone_and_a_copy, rename_before, session_start_in_after] }
+expect: { clone_and_copy: nothing_taken, after: the_draft }
+:::
+
+::: test
+name: "a prompt or draft past 90 days leaves a gap when it goes"
+given: { ages_in_days: [80, 91], held: [an_open_prompt, a_draft, a_deferred_prompt] }
+expect: { at_80: digest_names_the_date, at_91: [prompt-expired, draft-expired], gap_holds_prompt_text: false }
+:::
+
+::: test
+name: a deferred prompt stays listed until another disposition replaces it
+given: { run: [prompt, propose_deferred, status, napl_state, session_start, propose_abandoned] }
+expect: { listed_before: true, stop_blocked: false, listed_after: false }
+:::
+
+::: test
+name: old segments are merged and status reads the same before and after
+given: { segments: 201, one_of_them: torn, then: [session_start] }
+expect: { files: at_most_4, undispositioned: unchanged, gaps: unchanged }
+:::
+
+::: test
+name: "a file changed by a shell command is in editedPaths and in the unclaimed lines of the proposal"
+given: { run: [prompt, shell_edit_of_a_covered_file, shell_writes_of_ignored_and_nested_workspace_files, napl_state, napl_propose] }
+expect: { editedPaths: [the_covered_file], unclaimed: the_changed_line, snapshot_holds_content: false }
+:::
+
+::: test
+name: "a change is listed for every session and every turn that could have made it"
+given: { run: [prompt_of_s1, prompt_of_s2, shell_write, stop_with_background_tasks, background_write, task_notification, shell_delete, stop] }
+expect: { listed_for_s1: all_three, listed_for_s2: the_first, snapshots_after_ninety_days: removed }
+:::
+
+::: test
+name: "a hook whose store cannot be written exits 0 and says the prompt was not recorded"
+given: { data_home: holds_a_file_named_napl, run: [session_start, prompt, stop, post_tool] }
+expect: { exit_code: 0, prompt: "context and systemMessage", stop: systemMessage_without_a_block, post_tool: nothing }
+:::
+
+::: test
+name: "a workspace past the file cap records a gap and takes no snapshot"
+given: { files: 20001, run: [prompt] }
+expect: { gap: snapshot-too-large, snapshots: none, prompt_recorded: true }
+:::
+
+::: test
+name: a malformed payload leaves a gap record and a good one leaves a normalized event
+given: { payloads: [truncated_json, object_with_session_s1_and_prompt] }
+expect: { records: [[started, gap], [started, event]], gap_reason: malformed-payload, event_session: s1 }
+:::
+
+::: test
+name: a new segment's directory entry is synchronized before any record is returned
+given: { segments_dir: exists, then: create_segment }
+expect: { directory_synced: true, a_failed_directory_sync_fails_the_create: true }
+:::
+
+::: test
+name: a line with one changed byte fails its checksum and the rest of the segment survives
+given: { segment: [started, event_with_flipped_byte, event] }
+expect: { records_read: 2, gaps: [corrupt-record] }
+:::
+
+::: test
+name: a torn last record is skipped and reported and left out of the index
+given: { segment: [started, half_of_an_event], writer: gone }
+expect: { records_read: 1, gaps: [torn-tail, hook-incomplete], index_records: 1 }
+:::
+
+::: test
+name: thirty-two concurrent hooks and one disposition writer lose nothing and duplicate nothing and tear nothing
+given: { hook_processes: 32, mcp_writer_processes: 1 }
+expect: { lost: 0, duplicated: 0, torn: 0, dispositions_per_event: 1, index_order_equals_ulid_merge: true }
+:::
+
+::: test
+name: hooks complete while the index lock is held and the indexer refuses at once
+given: { index_lock: held_by_a_live_process, hook_processes: 32 }
+expect: { hook_exit_codes: all_zero, records_appended: 32, indexer_outcome: locked }
+:::
+
+::: test
+name: every directory is 0700 and every file 0600
+given: { run: [hook, indexer_rebuild], umask: "022" }
+expect: { dir_modes: ["700"], file_modes: ["600"] }
+:::
+
+::: test
+name: the commit gate denies a commit that precommit would refuse and allows what it cannot read
+given: { policy: { preToolGate: commit }, open_prompts_of_an_earlier_turn: 1, commands: ["cd sub && git -C .. commit -m x", "echo git commit", "git commit -m 'unterminated"] }
+expect: { replies: [deny, allow, allow] }
+:::
+
+::: test
+name: the commit gate reads the newest segments only and allows what it did not read
+given: { policy: { preToolGate: commit }, open_prompt: newest_of_5000_segments, then: [4096_newer_segments] }
+expect: { replies: [deny, allow], precommit: refused }
+:::
+
+::: test
+name: a short retention keeps a waiting prompt for ninety days and removes a decided one
+given: { policy: { localRetentionDays: 7 }, prompts: [waiting, decided], age_days: 8, run: [session_start] }
+expect: { stored: [waiting], gaps: [] }
+:::
+napl-store event v1 158
+{"content":"ea1c9caed19747e603e7d4e20143c71ef137f36d36aecbb4dcef5f94b32e5f2d","parents":["32f74a9eab83e41bd413a61f2699bf7cef878524165d19f2c7576bf73c6dad73"]}
+napl-store receipt v1 3299
+{"baseStateKey":"92160d14de905a137e128f22c70c84da368fa41ed14ae65a92f1f2a27ac96b26","baseStoreSnapshot":"26ca55586992d5a97dd8d494e44f6404d8c2e10b94f45791f85157fe2873d19b","baseWorkspaceHash":"0491a6e313fa13d029c54a8c71b6688f4961d2d865f1284f18d0eeb297d90020","candidateTreeHash":"0dd766a2f92d6dd737a8d8e51e830898ef44baddee77b79b0454d927c6ca6c2a","contractVersion":5,"inputKey":"b3770082098e22f1c8afb3ad955c8885cc86a3a410c460b6a3469cb07acb7837","module":"hook","outputManifest":[{"hash":"3d2b3de1e41b69238af88483af6cff50051afb1003220289c9a90513d2bb8633","path":"crates/napl/src/event_store/checkouts.rs"},{"hash":"a355274e5504a44ff962e612acd022f2b92f3d2c424540dfb96b3304c10ba9dc","path":"crates/napl/src/event_store/clock.rs"},{"hash":"c7066c9b3135d3ab7c10956416acb9b23e696f082d4ab61a3d5a57f0cf493d25","path":"crates/napl/src/event_store/crc.rs"},{"hash":"111fec71d27aaf7928e311ae577a969396a358e8ca7593478117892ebea3894a","path":"crates/napl/src/event_store/gate.rs"},{"hash":"b2407dff720486bf6adb1a4d26b808c126bdaf849537b45cbd17a97c6423586c","path":"crates/napl/src/event_store/indexer.rs"},{"hash":"c3543521b5bef65be4cede41d5a1166fac953585746bb85d9561535d2a82d056","path":"crates/napl/src/event_store/layout.rs"},{"hash":"84cdb2336f74c6e99cf89d86e38d19c646810e3d48721d825e96bbeb0d9a0c0d","path":"crates/napl/src/event_store/links.rs"},{"hash":"1352a9e6f11ce1cdd8c65f6824a4b09cd333162e7055760f4ad1a3204d4b43d7","path":"crates/napl/src/event_store/mod.rs"},{"hash":"e1e41f3c880516b2420e900b676027e289c887ecd3ac2b442407ec52de7d5e04","path":"crates/napl/src/event_store/normalize.rs"},{"hash":"31d8a0987dc782fa3e61d9923418620326113b3d7209c2aef9056e9c926401ab","path":"crates/napl/src/event_store/origin.rs"},{"hash":"786e37406d074afda1e82833794e8aa710afc95ce1b5b46cfc2e2a3f17cef46a","path":"crates/napl/src/event_store/powershell.rs"},{"hash":"c103b9b5836c3f798ae188768e7abe6595770eeeedcdc6c9ab639421de1dcf2b","path":"crates/napl/src/event_store/reader.rs"},{"hash":"4524408ffc54c591c3b6d8a8008328fd35bc12952d93831b54bc687ca2bbbad6","path":"crates/napl/src/event_store/record.rs"},{"hash":"9405b01bc6a989e33868458fc46ca3d05bfa203ac10223becd928e54751633be","path":"crates/napl/src/event_store/retention.rs"},{"hash":"c3f85fb9aaa008776cdba9e65d5d0accde2b7c1d8e7d063e8701ff2cbb881961","path":"crates/napl/src/event_store/shell.rs"},{"hash":"cd74a9f2a85e288e1bce0dbe53494a118fa41588498aa2a4a4fb0b0d7e2ea6d9","path":"crates/napl/src/event_store/snapshot.rs"},{"hash":"1478eb3fdd43ff81a8767fa6674f49396cd41d16c891fd0d5086cb402451d5c5","path":"crates/napl/src/event_store/test_support.rs"},{"hash":"962daaa9cbf9c90a47deef3ee7852ee172da81e851c43486793564e7bcc3cfb5","path":"crates/napl/src/event_store/ulid.rs"},{"hash":"b1df05138169740dfd258d2ec94daefa92ae416665d5481896b1b99ce39777f2","path":"crates/napl/src/event_store/usable.rs"},{"hash":"21ae644fdde2c628244b374617e7fb1e7e0c0afff1fc19565a883345c5afb40e","path":"crates/napl/src/event_store/writer.rs"},{"hash":"ec6968910c7343dff6bf7809f13eb361f2dd642b749df2b54109e750fec04705","path":"crates/napl/src/hook.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"6924c58e5794f6f3b10b0e67a9e8250c5d1656bbb14912ce6a25dc36fef51e56","target":"rust"}
+napl-store transition v1 1649
+{"baseStateKey":"92160d14de905a137e128f22c70c84da368fa41ed14ae65a92f1f2a27ac96b26","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"b3770082098e22f1c8afb3ad955c8885cc86a3a410c460b6a3469cb07acb7837","installPaths":["crates/napl/src/event_store/checkouts.rs","crates/napl/src/event_store/clock.rs","crates/napl/src/event_store/crc.rs","crates/napl/src/event_store/gate.rs","crates/napl/src/event_store/indexer.rs","crates/napl/src/event_store/layout.rs","crates/napl/src/event_store/links.rs","crates/napl/src/event_store/mod.rs","crates/napl/src/event_store/normalize.rs","crates/napl/src/event_store/origin.rs","crates/napl/src/event_store/powershell.rs","crates/napl/src/event_store/reader.rs","crates/napl/src/event_store/record.rs","crates/napl/src/event_store/retention.rs","crates/napl/src/event_store/shell.rs","crates/napl/src/event_store/snapshot.rs","crates/napl/src/event_store/test_support.rs","crates/napl/src/event_store/ulid.rs","crates/napl/src/event_store/usable.rs","crates/napl/src/event_store/writer.rs","crates/napl/src/hook.rs"],"module":"hook","newState":"6e2facf66024e92fe1f37a184c6359affeb93c23a6e9eb26a0b8ea4e714f5b28","readSet":["base-state:92160d14de905a137e128f22c70c84da368fa41ed14ae65a92f1f2a27ac96b26","input-key:b3770082098e22f1c8afb3ad955c8885cc86a3a410c460b6a3469cb07acb7837","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"1dd120f4b1e04d1fa788ec09e3c8c99d12ca134fbf239f7a4ba0879ee80bf213","surface":"178c2f9f24a849bab2587b389fd7efa6bd2d4c20a521453f096db9e94bb93ce2","target":"rust","writeSet":["owned:crates/napl","module-state:rust/hook"]}

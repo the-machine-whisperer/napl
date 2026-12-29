@@ -58,6 +58,11 @@ asks once, `accept these <count> text(s) as <principal> (y), or leave them
 (n)?`, for the whole list. `y` or `yes` accepts; anything else and the end
 of input accept nothing and write nothing.
 
+It asks the version pin before it puts this question, and outside the range it
+refuses with `unsupported-version`, exit 24, and records nothing. A run that is
+`nothing-to-adopt` or `waiting` puts no question and answers as it does inside
+the range.
+
 It prints `{v, outcome, commit, principal, modules, leftOut, policy}` and
 exits 0. The outcome is `nothing-to-adopt`, `declined`, `waiting` when this
 principal accepted the same texts already and the policy wants another

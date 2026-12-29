@@ -1,0 +1,681 @@
+napl-store pack v1 12
+napl-store receipt v1 1392
+{"baseStateKey":"bd38ce080a10f22aa4cad5ab67168562c1f27cb4ba74e2008707aa19b19314d4","baseStoreSnapshot":"a02d4d063d3d9367da84214f728934618809acceeeae23a13cc58fd00314d2e2","baseWorkspaceHash":"643311c4669212fffd6beff2edf5ad516ea78eee71c341e8ba31ab0df8b19e8f","candidateTreeHash":"e672f2b2b2fefdb03b2184e53666728379718cad3977a4595d48475a716c1be6","contractVersion":5,"inputKey":"6b3007f4fe4f6355bb0c7d5facc03e0670ddca48c6c9ca17a75ddfc9e4706c6a","module":"query","outputManifest":[{"hash":"d94bc902e071b2c29aa5efeed6c6d14beda8b4a4456d35ad8aa8d5ceb549baa1","path":"crates/napl/src/check.rs"},{"hash":"a118347f5c766ad092df59d2fb0368fd9bc946549167bf453cc0e7f7d40944bb","path":"crates/napl/src/docs.rs"},{"hash":"d3567d0ff5a59247f829eccd7940abb4d09d3b154c46404990feb8c002acc8f8","path":"crates/napl/src/document.rs"},{"hash":"fdee126a2018179eb7f440dee55894b9d76bd6b9038d4051453ff80f2befcaf6","path":"crates/napl/src/promptbuild.rs"},{"hash":"6ccda9f019f8e32f7cc459d829fad1a407f55bcb215d6cd18272fb1e4701103a","path":"crates/napl/src/query.rs"},{"hash":"0bf1f2ef05068ed7d48a863a66cea54cee71f5d9e926ac24a50c53c54f2354e1","path":"crates/napl/src/records.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"6ac69a7c7528748d33d2ca84fe90b82e57800257ee999b40e51a6c8a3002f64e","target":"rust"}
+napl-store receipt v1 1263
+{"baseStateKey":"bd38ce080a10f22aa4cad5ab67168562c1f27cb4ba74e2008707aa19b19314d4","baseStoreSnapshot":"a02d4d063d3d9367da84214f728934618809acceeeae23a13cc58fd00314d2e2","baseWorkspaceHash":"643311c4669212fffd6beff2edf5ad516ea78eee71c341e8ba31ab0df8b19e8f","candidateTreeHash":"e672f2b2b2fefdb03b2184e53666728379718cad3977a4595d48475a716c1be6","contractVersion":5,"inputKey":"6b3007f4fe4f6355bb0c7d5facc03e0670ddca48c6c9ca17a75ddfc9e4706c6a","module":"query","outputManifest":[{"hash":"d94bc902e071b2c29aa5efeed6c6d14beda8b4a4456d35ad8aa8d5ceb549baa1","path":"crates/napl/src/check.rs"},{"hash":"a118347f5c766ad092df59d2fb0368fd9bc946549167bf453cc0e7f7d40944bb","path":"crates/napl/src/docs.rs"},{"hash":"d3567d0ff5a59247f829eccd7940abb4d09d3b154c46404990feb8c002acc8f8","path":"crates/napl/src/document.rs"},{"hash":"fdee126a2018179eb7f440dee55894b9d76bd6b9038d4051453ff80f2befcaf6","path":"crates/napl/src/promptbuild.rs"},{"hash":"6ccda9f019f8e32f7cc459d829fad1a407f55bcb215d6cd18272fb1e4701103a","path":"crates/napl/src/query.rs"},{"hash":"0bf1f2ef05068ed7d48a863a66cea54cee71f5d9e926ac24a50c53c54f2354e1","path":"crates/napl/src/records.rs"}],"receiptVersion":1,"sliceHash":"6ac69a7c7528748d33d2ca84fe90b82e57800257ee999b40e51a6c8a3002f64e","target":"rust"}
+napl-store snapshot v1 3975
+{"contractVersion":5,"event":"315eabcab4080f221cbcbe4cd8e2e4bb77556f313a6efbae8c20a295b05b3e01","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["a02d4d063d3d9367da84214f728934618809acceeeae23a13cc58fd00314d2e2"],"states":[{"module":"adopt","state":"a4e2f22ab6a17df8670619572e04e163f3368f2b73f142d8269260b163e3bf44","target":"rust"},{"module":"agent","state":"d11d731bc696fbaca36fe181901358196e1771bc4b5161192dedabfe906d6c02","target":"rust"},{"module":"ci","state":"019d13d935469091a287e2f5247a68a45442aff8414171504a99c9802492196b","target":"rust"},{"module":"commands","state":"bfaef66b3e8c619540b07db5bfe3b902636de99bd92c22f51491a5645baba4fa","target":"rust"},{"module":"digest","state":"4a47ff840f000b69238612b90ec5d3163106a093e22774e9c930d00aa0a1ab18","target":"rust"},{"module":"doctor","state":"8cb7cdd5a9d30f11ba96757b3e928dac12c2f1a72b4597860cdd293ea2e2138b","target":"rust"},{"module":"drift","state":"2c274fa213b0eb473af9314d4ece3de1922dcd6e5cc816ca09fe6f5b3f5e33ff","target":"rust"},{"module":"hook","state":"2e08eb5be7482fd93afab275c3df12e7e34732b31057c2e03336d13c0cea9650","target":"rust"},{"module":"installers","state":"3d52b8eda888f28cce87d63cb5a72284ed34225e1c1f6f58e7d17756c5272546","target":"rust"},{"module":"interop","state":"efd102e78540564730677bc2fc38b9895ebc72a70799aa76920d0552a252499e","target":"rust"},{"module":"kinds","state":"7d3c730d3ec47259ec9b64e3786f09441c9bf6b6046a8f7c990de3cf0ac5ab35","target":"rust"},{"module":"mcp","state":"9295ad1ba79cf0281320c6c90a34818fae628623e26061a4e2c1e4f2c71ca9a9","target":"rust"},{"module":"merge","state":"3ede91bb12f09fc4afbcf8a91ccfdd5003331692cdc062900f4ea53672b5b3c1","target":"rust"},{"module":"migrate","state":"302112050044f7cd406349441a19c32564fe2ef16a9aa8519ce3657220e0d5de","target":"rust"},{"module":"napl","state":"e65b7bf33525e12ca323381826d900fa5a79ca21e3519a58c1f015b540bd2ca3","target":"rust"},{"module":"napl_redact","state":"d6a585fcd5146528df65f842f6c05d740b63d8f0c79e5efd23291e2e93b3b7a3","target":"rust"},{"module":"napl_store","state":"d784b4e89066859d6506ebc83ca08c35b014931d17eea905561327ea32fbc678","target":"rust"},{"module":"napl_sync","state":"084dd4e7c848b2b1ceef3bdf301e55146ffe4535c7dcd9b9e215df03846cc9d8","target":"rust"},{"module":"napl_sync_api","state":"e80493dab7cc5aacb172dabaeb34868565a873e2cddba3d87f7dd83e9b7b6df2","target":"rust"},{"module":"proposals","state":"31ebe99ebc8ce5bed0c32c84d67731ae6b7fb3d06c629e06f8ea6b599aa6ae71","target":"rust"},{"module":"query","state":"a6f7863b4c14e5888f01cd58a98c52823bb6b0e01fa84bf3b5d93e17a521bf0e","target":"rust"},{"module":"reanchor","state":"889e646a892f3c68b40025068b7975b414ec153e7a19e848744dae3a75c936a0","target":"rust"},{"module":"reconcile","state":"49851addb524044076df3ea1e2c7a22c9fe7fd20cb9a47681577750a9f225050","target":"rust"},{"module":"review","state":"4a2b06108538af35689faa2d6efad1a3b08031fe9d6f23a76b7ef7410e0e8daf","target":"rust"},{"module":"scrub","state":"d1048ace9cc463a0a380ef6d59545d5a0807406aba8620a8f9e1c06ac4baa0eb","target":"rust"},{"module":"serve","state":"ea5c0ef797bf6a27416cf3b245d1cd7bbe2c734d5c9ebe9cced3c5a3a768ab77","target":"rust"},{"module":"stats","state":"3f57794a468ee83379d06fb36d5f9069d7d66a44cf280f85b718e26bed76e627","target":"rust"},{"module":"store_kinds","state":"4db8155098c60def7ddafaee711ec1b0f6c988c80bf178686a4c65e01ba2984d","target":"rust"},{"module":"store_linemap","state":"9bac8792b0eb6b98660cbf0c97c52ce4183b3c638d2b7319d584ab8337044984","target":"rust"},{"module":"store_merge","state":"b37dc5dd0c5d8a3b854887b5c74b1ab9c1d7413f95dfa3ba57fbdf088e1f55c4","target":"rust"},{"module":"store_pack","state":"4c4edf03a71ffec91d4bdf79c790c401715f9da1d9aa607c63aa16eadf51385f","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"ced87f09389c8a8a54c575c29a1387b17b496f5f8c4931c838ade138d3cec0b8","target":"rust"}]}
+napl-store tree v1 130
+{"entries":[{"hash":"d2843ac274613e8ec6b8f9a5b3e23936457d2aaa290896878987f47df94deb3a","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store event v1 158
+{"content":"3e2f1f7c7af55cfb99bee326002ff444ca9922a66014fa4fad287dfbf60bde6a","parents":["35f73479a6dc04d161e23a3412cf021a402a0ab0ba4aae9d841b2613ecafc789"]}
+napl-store transition v1 988
+{"baseStateKey":"bd38ce080a10f22aa4cad5ab67168562c1f27cb4ba74e2008707aa19b19314d4","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"6b3007f4fe4f6355bb0c7d5facc03e0670ddca48c6c9ca17a75ddfc9e4706c6a","installPaths":["crates/napl/src/check.rs","crates/napl/src/docs.rs","crates/napl/src/document.rs","crates/napl/src/promptbuild.rs","crates/napl/src/query.rs","crates/napl/src/records.rs"],"module":"query","newState":"a6f7863b4c14e5888f01cd58a98c52823bb6b0e01fa84bf3b5d93e17a521bf0e","readSet":["base-state:bd38ce080a10f22aa4cad5ab67168562c1f27cb4ba74e2008707aa19b19314d4","input-key:6b3007f4fe4f6355bb0c7d5facc03e0670ddca48c6c9ca17a75ddfc9e4706c6a","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"05374cfb861c48edaa383943f5782fc486638e9285213d24b412dc9f6bafcd9b","surface":"e10f878853e35cf2169c813761a95d21cf2be65759f7ed483467cc637b0ca102","target":"rust","writeSet":["owned:crates/napl","module-state:rust/query"]}
+napl-store tree v1 750
+{"entries":[{"hash":"d94bc902e071b2c29aa5efeed6c6d14beda8b4a4456d35ad8aa8d5ceb549baa1","kind":"file","mode":33188,"name":"check.rs"},{"hash":"a118347f5c766ad092df59d2fb0368fd9bc946549167bf453cc0e7f7d40944bb","kind":"file","mode":33188,"name":"docs.rs"},{"hash":"d3567d0ff5a59247f829eccd7940abb4d09d3b154c46404990feb8c002acc8f8","kind":"file","mode":33188,"name":"document.rs"},{"hash":"fdee126a2018179eb7f440dee55894b9d76bd6b9038d4051453ff80f2befcaf6","kind":"file","mode":33188,"name":"promptbuild.rs"},{"hash":"6ccda9f019f8e32f7cc459d829fad1a407f55bcb215d6cd18272fb1e4701103a","kind":"file","mode":33188,"name":"query.rs"},{"hash":"0bf1f2ef05068ed7d48a863a66cea54cee71f5d9e926ac24a50c53c54f2354e1","kind":"file","mode":33188,"name":"records.rs"}]}
+napl-store module-state v1 673
+{"attribution":{"promptHash":"01d67187c0ebd4c350c52f2b6e6cfd07c4d2e2993786190f8f53be1abd350298","record":"f7d5fc903f9afc29af3ec10f84b65fdc641cdbbc5c6771baeacf0b530cc5ccfa","stale":false},"contractVersion":5,"inputKey":"6b3007f4fe4f6355bb0c7d5facc03e0670ddca48c6c9ca17a75ddfc9e4706c6a","module":"query","outputTree":"e672f2b2b2fefdb03b2184e53666728379718cad3977a4595d48475a716c1be6","prompt":"e3e010b3d90a9a2b4cd21f100a04456f84715cb57a3e70a277fff8a5e1442cfe","promptPath":"crates/napl/query.napl","sliceHash":"6ac69a7c7528748d33d2ca84fe90b82e57800257ee999b40e51a6c8a3002f64e","surfaceHash":"e10f878853e35cf2169c813761a95d21cf2be65759f7ed483467cc637b0ca102","target":"rust"}
+napl-store tree v1 129
+{"entries":[{"hash":"a4e6942097be42d6b0a9a4698c2032cd8dc19b9120fa9f20b5fa3eba1b056d40","kind":"dir","mode":16384,"name":"src"}]}
+napl-store blob v1 15517
+//! `napl check`: dry validation of an on-disk prompt file before `add`.
+//!
+//! It reuses the reader `add` uses, so passing here means the prompt parses
+//! there: frontmatter shape and the module-name rules of the napl contract, body
+//! normalization, the `::: test` directive grammar including canonical JSON in
+//! `given` and `expect`, and case-name uniqueness across frontmatter and body.
+//! Findings are canonical JSON on stdout, each naming the file, the line, and
+//! what failed. The store is never opened, nothing stages, and no clock or
+//! randomness is read, so the same bytes always produce the same findings.
+//!
+//! Passing says the prompt parses. It says nothing about outcomes that depend on
+//! a candidate, an attribution map, or placement, and its wording never implies
+//! otherwise.
+//!
+//! It teaches while it refuses. The finding for a missing opening frontmatter
+//! fence embeds a complete minimal valid prompt inline, so the first error a cold
+//! user sees contains the whole grammar they were missing, and a checked file
+//! whose name lacks the `.napl` extension is told that discovery will never find
+//! it, naming the extension, whatever else is valid about its content.
+//!
+//! `--lines` prints the lines claims count by: each semantic body line with the
+//! number `promptLines` uses and the line it sits on in the file.
+//!
+//! A line the redaction rules take for a secret, a private key or a denied word
+//! is a `secret-in-spec` warning, which changes neither `valid` nor the exit
+//! code, and no output quotes it. An entry of `allowInSpec` takes the warning
+//! away, not the veil.
+
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+use crate::canon::canonical_bytes;
+use crate::cli::{has_switch, positional, resolve_workspace, CliResult};
+use crate::error::Result;
+use crate::kinds::ModuleKind;
+use crate::lines::BodyLines;
+use crate::scrub::{
+    spec_config, spec_finding, spec_hits, unallowed_hits, unix_text, unread_finding, veiled,
+    SpecHit,
+};
+use crate::source::{name_faults, parse_source, MINIMAL_PROMPT, SOURCE_EXTENSION};
+
+/// The findings schema version. Bumped only when the shape changes.
+pub const CHECK_VERSION: u32 = 1;
+
+pub(crate) fn run_check(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let given = match positional(args, 1) {
+        Ok(path) => path,
+        Err(_) => return Ok(usage("napl check needs the path of a prompt file")),
+    };
+    let path = PathBuf::from(&given);
+    let absolute = if path.is_absolute() {
+        path
+    } else {
+        cwd.join(&path)
+    };
+    let text = match std::fs::read_to_string(&absolute) {
+        Ok(text) => text,
+        Err(err) => return Ok(usage(&format!("{given}: {err}"))),
+    };
+
+    let file = displayed_path(cwd, args, &absolute, &given);
+    let parsed = parse_source(&file, &text);
+    let kind = parsed.as_ref().map(|source| source.kind);
+    let mut findings: Vec<Value> = match &parsed {
+        Ok(_) => Vec::new(),
+        Err(err) => vec![finding(&file, &text, &err.detail)],
+    };
+    let grammar = module_grammar_findings(&file, &text);
+    findings.extend(name_findings(&file, &text, &grammar));
+    findings.extend(grammar);
+    if let Some(naming) = extension_finding(&file, &absolute) {
+        findings.push(naming);
+    }
+    let workspace = resolve_workspace(cwd, args).unwrap_or_else(|_| cwd.to_path_buf());
+    let (config, unread) = spec_config(&workspace);
+    let unified = unix_text(text.as_bytes());
+    let hits = spec_hits(&unified, &config);
+    for found in &mut findings {
+        if let Some(detail) = found["detail"].as_str() {
+            found["detail"] = json!(veiled(detail.to_string(), &hits));
+        }
+    }
+    let valid = findings.is_empty();
+    let exit_code = if valid { 0 } else { 1 };
+    findings.extend(unallowed_hits(&file, &unified, &config).iter().map(|hit| {
+        let mut warning = spec_finding(&file, hit, "warn");
+        warning["file"] = json!(file);
+        warning
+    }));
+    if unread {
+        findings.push(unread_finding());
+    }
+    let mut payload = json!({
+        "checkVersion": CHECK_VERSION,
+        "contractVersion": crate::version::CONTRACT_VERSION,
+        "file": file,
+        "findings": findings,
+        "valid": valid,
+    });
+    if let Ok(kind @ (ModuleKind::Anchored | ModuleKind::Spec)) = kind {
+        payload["kind"] = json!(kind.as_str());
+    }
+    if let (true, Ok(source)) = (has_switch(args, "--lines"), &parsed) {
+        payload["lines"] = claim_lines(&text, &source.normalized_body, &hits);
+    }
+    Ok(CliResult {
+        stdout: canonical_bytes(&payload),
+        exit_code,
+    })
+}
+
+/// The semantic body as attribution counts it, each line beside its file line.
+fn claim_lines(text: &str, body: &str, hits: &[SpecHit]) -> Value {
+    let map = BodyLines::of(text);
+    body.lines()
+        .zip(1u32..)
+        .map(|(text, line)| {
+            let file_line = map.file_line(line);
+            let at = file_line as usize;
+            let shown = hits
+                .iter()
+                .find(|hit| (hit.line..=hit.last_line).contains(&at))
+                .map_or_else(
+                    || text.to_string(),
+                    |hit| format!("[redacted:{}]", hit.class),
+                );
+            json!({"fileLine": file_line, "line": line, "text": shown})
+        })
+        .collect()
+}
+
+/// The path a finding names: workspace-relative where a workspace contains the
+/// file, so no absolute path reaches the output, and the path as given
+/// otherwise.
+fn displayed_path(cwd: &Path, args: &[String], absolute: &Path, given: &str) -> String {
+    if let Ok(workspace) = resolve_workspace(cwd, args) {
+        if let Ok(relative) = absolute.strip_prefix(&workspace) {
+            return relative.to_string_lossy().replace('\\', "/");
+        }
+    }
+    given.to_string()
+}
+
+/// One finding: the file, the file line it sits on, and what failed. The reader
+/// reports the highest precedence problem it found, so a prompt with several
+/// faults names the one that stops `add` first.
+///
+/// A refusal is also the best teaching moment there is, so one finding carries
+/// more than a complaint: a file with no opening frontmatter fence is almost
+/// always a file whose author has not seen the grammar at all, and the finding
+/// embeds a complete minimal valid prompt inline. It is the reader's own
+/// [`MINIMAL_PROMPT`], so the example passes this very command by construction and
+/// cannot drift from what the reader accepts.
+fn finding(file: &str, text: &str, detail: &str) -> Value {
+    let stripped = detail
+        .strip_prefix(&format!("{file}: "))
+        .unwrap_or(detail)
+        .to_string();
+    let mut body = serde_json::Map::new();
+    body.insert("detail".into(), json!(stripped));
+    body.insert("file".into(), json!(file));
+    body.insert("line".into(), json!(locate(text, &stripped)));
+    if stripped.contains("missing opening frontmatter fence") {
+        body.insert("example".into(), json!(MINIMAL_PROMPT));
+        body.insert(
+            "teaching".into(),
+            json!(
+                "a prompt opens with a `---` fence, carries `module`, `deps`, and `targets`, \
+                 closes the fence with `---`, and then has its body. The example field is a \
+                 complete minimal prompt that passes napl check as written."
+            ),
+        );
+    }
+    Value::Object(body)
+}
+
+/// The finding a file earns for its name rather than its content: without the
+/// `.napl` extension, discovery never walks to it, so no module it declares will
+/// ever exist however valid the bytes are.
+fn extension_finding(file: &str, absolute: &Path) -> Option<Value> {
+    let extension = absolute.extension().and_then(|e| e.to_str());
+    if extension == Some(SOURCE_EXTENSION) {
+        return None;
+    }
+    Some(json!({
+        "detail": format!(
+            "the file name does not end in .{SOURCE_EXTENSION}, so module discovery will never find it: \
+             discovery walks the workspace for files with the .{SOURCE_EXTENSION} extension, and nothing \
+             else registers a prompt, whatever else is valid about this file's content"
+        ),
+        "extension": format!(".{SOURCE_EXTENSION}"),
+        "file": file,
+        "line": 1,
+    }))
+}
+
+/// The frontmatter keys a diagnostic can be about, each with the words a
+/// diagnostic uses when it means that key. A diagnostic naming one of them is
+/// located at the key's own physical line, which is where an editor's cursor has
+/// to go.
+const FRONTMATTER_KEYS: [(&str, [&str; 2]); 6] = [
+    ("kind", ["`kind:` value", "duplicate `kind:`"]),
+    ("covers", ["`covers:` belongs", "`covers:` glob"]),
+    ("satisfies", ["`satisfies:` entry", "satisfies entry"]),
+    ("module", ["module name", "`module:`"]),
+    ("deps", ["dependency name", "`deps:`"]),
+    ("targets", ["targets", "`targets:`"]),
+];
+
+/// The file line a diagnostic names, always the physical 1-based line an editor
+/// counts, frontmatter included.
+///
+/// A directive diagnostic names a body-normalized line, which the frontmatter
+/// offset turns back into a file line; a diagnostic about a frontmatter key is
+/// located at that key's own line; a diagnostic quoting an offending line is
+/// searched for verbatim. A diagnostic that names none of these points at the
+/// file's first line, which is the only honest answer available.
+fn locate(text: &str, detail: &str) -> u32 {
+    if let Some(body_line) = number_after(detail, "body line ") {
+        return body_offset(text) + body_line;
+    }
+    if let Some(snippet) = first_quoted(detail) {
+        if let Some(line) = line_of(text, &snippet) {
+            return line;
+        }
+    }
+    for (key, phrases) in FRONTMATTER_KEYS {
+        if phrases.iter().any(|phrase| detail.contains(phrase)) {
+            if let Some(line) = frontmatter_key_line(text, key) {
+                return line;
+            }
+        }
+    }
+    1
+}
+
+/// The physical 1-based line a frontmatter key sits on, counted from the top of
+/// the file with the opening fence as line 1.
+fn frontmatter_key_line(text: &str, key: &str) -> Option<u32> {
+    let unified = text.replace("\r\n", "\n").replace('\r', "\n");
+    let prefix = format!("{key}:");
+    let mut fences = 0usize;
+    for (index, line) in unified.split('\n').enumerate() {
+        if line == "---" {
+            fences += 1;
+            if fences == 2 {
+                return None;
+            }
+            continue;
+        }
+        if fences == 1 && line.trim_start().starts_with(&prefix) {
+            return Some((index + 1) as u32);
+        }
+    }
+    None
+}
+
+/// The raw `module:` value exactly as written, with its physical line.
+fn frontmatter_module_value(text: &str) -> Option<(u32, String)> {
+    let line = frontmatter_key_line(text, "module")?;
+    let unified = text.replace("\r\n", "\n").replace('\r', "\n");
+    let raw = unified.split('\n').nth((line - 1) as usize)?;
+    let value = raw.trim_start().strip_prefix("module:")?;
+    Some((line, value.to_string()))
+}
+
+/// Findings for a module name the frontmatter reader accepts as a string but the
+/// name grammar can never carry.
+///
+/// Three shapes earn one: a value that is empty once trimmed, so there is no name
+/// at all; a bare `[`, which is a reader writing a sequence it never closed and
+/// not a name anybody meant; and a value carrying a path metacharacter or spelled
+/// as a relative directory, which is a name that reads as a location. Every
+/// finding reports the physical line of the `module:` key.
+fn module_grammar_findings(file: &str, text: &str) -> Vec<Value> {
+    let Some((line, raw)) = frontmatter_module_value(text) else {
+        return Vec::new();
+    };
+    let name = raw.trim();
+    let complain = |detail: String| {
+        json!({
+            "detail": detail,
+            "file": file,
+            "line": line,
+            "rule": "module-name-grammar",
+        })
+    };
+    if name.is_empty() {
+        return vec![complain(
+            "the `module:` value is empty once trimmed, so the frontmatter declares no module name; a name is any non-empty single-line scalar".to_string(),
+        )];
+    }
+    if name == "[" || (name.starts_with('[') && !name.ends_with(']')) {
+        return vec![complain(format!(
+            "the `module:` value {name:?} opens a sequence it never closes, so it is not a module name; write the name as a plain or quoted scalar"
+        ))];
+    }
+    if name == "." || name == ".." {
+        return vec![complain(format!(
+            "the `module:` value {name:?} is a relative directory, not a module name"
+        ))];
+    }
+    if name.contains('/') || name.contains('\\') {
+        return vec![complain(format!(
+            "the `module:` value {name:?} carries a path separator, so it reads as a location rather than a module name"
+        ))];
+    }
+    Vec::new()
+}
+
+/// Findings for the names that keep a prompt from being recorded, but for a
+/// `module:` line the grammar findings already report.
+fn name_findings(file: &str, text: &str, reported: &[Value]) -> Vec<Value> {
+    name_faults(text)
+        .into_iter()
+        .filter(|fault| {
+            !reported
+                .iter()
+                .any(|one| one["line"] == fault.line && one["rule"] == fault.rule)
+        })
+        .map(|fault| {
+            json!({
+                "detail": fault.detail,
+                "file": file,
+                "line": fault.line,
+                "rule": fault.rule,
+            })
+        })
+        .collect()
+}
+
+/// The count of file lines the frontmatter occupies, including both fences, so
+/// body line 1 sits at `offset + 1`.
+fn body_offset(text: &str) -> u32 {
+    let unified = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut fences = 0usize;
+    for (index, line) in unified.split('\n').enumerate() {
+        if line == "---" {
+            fences += 1;
+            if fences == 2 {
+                return (index + 1) as u32;
+            }
+        }
+    }
+    0
+}
+
+fn number_after(detail: &str, marker: &str) -> Option<u32> {
+    let rest = detail.split_once(marker)?.1;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// The content of the first double-quoted run in a diagnostic, which is how the
+/// reader quotes an offending source line.
+fn first_quoted(detail: &str) -> Option<String> {
+    let open = detail.find('"')?;
+    let rest = &detail[open + 1..];
+    let close = rest.find('"')?;
+    let inner = &rest[..close];
+    if inner.is_empty() {
+        return None;
+    }
+    Some(inner.to_string())
+}
+
+fn line_of(text: &str, snippet: &str) -> Option<u32> {
+    let unified = text.replace("\r\n", "\n").replace('\r', "\n");
+    unified
+        .split('\n')
+        .position(|line| line.contains(snippet))
+        .map(|index| (index + 1) as u32)
+}
+
+/// A usage refusal: canonical JSON on stderr and the pinned exit code 2. An
+/// unreadable path is usage, not a finding, because there is no prompt to judge.
+fn usage(detail: &str) -> CliResult {
+    let payload = json!({
+        "checkVersion": CHECK_VERSION,
+        "contractVersion": crate::version::CONTRACT_VERSION,
+        "detail": detail,
+        "outcome": "check-usage",
+    });
+    let bytes = canonical_bytes(&payload);
+    let stderr = std::io::stderr();
+    let mut lock = stderr.lock();
+    let _ = lock.write_all(&bytes);
+    let _ = lock.flush();
+    CliResult {
+        stdout: Vec::new(),
+        exit_code: 2,
+    }
+}
+napl-store tree v1 132
+{"entries":[{"hash":"28ef261e903e052e45e0c131ac697b192677c8b2f3af9ef0aaba6c2304953899","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store blob v1 9571
+module: "query"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 1
+      - 18
+    file: "crates/napl/src/query.rs"
+    lines: whole
+    note: "the query module owns napl q and napl prompt and the canonical document they share"
+  - promptLines:
+      - 19
+      - 230
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 1
+      - 900
+    note: "the canonical document docVersion 1 built purely from committed records and the working tree, totally ordered, no absolute paths"
+  - promptLines:
+      - 19
+      - 230
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 276
+      - 300
+    note: "the prompt body heading outline served with body-normalized one-based lines so a heading position is a query"
+  - promptLines:
+      - 57
+      - 59
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 527
+      - 546
+    note: "every file ref carries the claim discriminator so a consumer never guesses whether lines bounds the claim or samples it"
+  - promptLines:
+      - 61
+      - 71
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 505
+      - 525
+    note: "docs payloads are served per section in physical prompt coordinates, the one place the document speaks them, because docs fences are excluded from the semantic body every other coordinate speaks in"
+  - promptLines:
+      - 73
+      - 91
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 349
+      - 404
+    note: "the committed document reads its docs from the module state's prompt object by splitting fences alone, never re-running the example validation the commit door applies, so a grammar that has moved since those bytes were recorded can never erase served prose; a state with no readable prompt baseline serves empty lists rather than guessing from the working tree"
+  - promptLines:
+      - 93
+      - 96
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 437
+      - 503
+    note: "the document's freshness verdicts and the language server's are one analysis, never a hardcoded fresh"
+  - promptLines:
+      - 231
+      - 333
+    file: "crates/napl/src/query.rs"
+    lines: whole
+    note: "napl q shaped exactly like jq via the embedded jaq engine, impure builtins refused, 64 MiB output ceiling, and the expression always required so a bare invocation is a usage error teaching the explicit dot rather than a document dump"
+  - promptLines:
+      - 231
+      - 333
+    file: "crates/napl/src/query.rs"
+    lines:
+      - 363
+      - 390
+    note: "raw output emits string results as their contents exactly as jq does, one newline between results and one at the end, never doubled when the string itself ends in one, so a raw result diffs clean against the file it came from"
+  - promptLines:
+      - 334
+      - 482
+    file: "crates/napl/src/docs.rs"
+    lines: whole
+    note: "the docs envelope section governs the envelope module as a whole, its pinned cases included"
+  - promptLines:
+      - 334
+      - 345
+    file: "crates/napl/src/docs.rs"
+    lines:
+      - 1
+      - 30
+    note: "the docs envelope exists because every docs consumer wants prose, stable section identities, and the attributed code at once, and because an emitter that walks recorded structure cannot produce the escaping defects regexing prose outside the toolchain produced"
+  - promptLines:
+      - 347
+      - 354
+    file: "crates/napl/src/query.rs"
+    lines:
+      - 77
+      - 95
+    note: "the rendering is declared as one flag value on napl q, so the closed flag table names it and an unknown rendering is refused before anything is read"
+  - promptLines:
+      - 347
+      - 354
+    file: "crates/napl/src/query.rs"
+    lines:
+      - 172
+      - 273
+    note: "the flag composes with the document form alone, so an input operand is a usage refusal teaching that markdown rendering is a reading of the store rather than a jq transformation, and the required expression is evaluated against the document before anything is rendered"
+  - promptLines:
+      - 347
+      - 354
+    file: "crates/napl/src/docs.rs"
+    lines:
+      - 27
+      - 55
+    note: "the three shapes an expression result may take, the document itself, one module value, or an array of module values, with every other result refused by a message that names all three"
+  - promptLines:
+      - 356
+      - 363
+    file: "crates/napl/src/docs.rs"
+    lines:
+      - 57
+      - 225
+    note: "the envelope under the document's own canonical serialization law, each module carrying its prompt path, the title and description read out of its preamble docs fence, and that preamble rendered"
+  - promptLines:
+      - 365
+      - 397
+    file: "crates/napl/src/docs.rs"
+    lines:
+      - 227
+      - 501
+    note: "the regroup from one section per file ref into prose shape: identical ranges merge with files deduplicated by path and lines and every constituent provenance record kept, a file-less group strictly inside exactly one surviving section joins it carrying its cases, files, and staleness, each served file ref gains the committed span it claims, and the section is served fence by fence with every fence resolving its own semantic position against every attribution entry of the module that contains it, narrowest span first then path then start, each source carrying that entry's files with their excerpts"
+  - promptLines:
+      - 399
+      - 409
+    file: "crates/napl/src/docs.rs"
+    lines:
+      - 503
+      - 592
+    note: "rendering walks the recorded fence split into CommonMark plus GFM and nothing else: a docs body passes through, a note or warning becomes an alert blockquote, and an example becomes a fenced block whose run outgrows the longest run inside its body"
+  - promptLines:
+      - 483
+      - 564
+    file: "crates/napl/src/promptbuild.rs"
+    lines:
+      - 1
+      - 569
+    note: "napl prompt reads typed refs and materializes prose and code from committed blobs at the refs snapshot, with law closure"
+  - promptLines:
+      - 565
+      - 736
+    file: "crates/napl/src/check.rs"
+    lines:
+      - 1
+      - 396
+    note: "napl check dry validation of an on-disk prompt through the same reader add uses, teaching while it refuses: the missing-fence finding embeds a complete minimal valid prompt that itself passes check, and a file whose name lacks the .napl extension is told discovery will never find it whatever else is valid about its content"
+  - promptLines:
+      - 565
+      - 736
+    file: "crates/napl/src/document.rs"
+    lines:
+      - 664
+      - 777
+    note: "the working-tree document enumerates sections from the on-disk prompt body so a heading and its cases are served the moment they are typed, marked workingTree and carrying no invented head"
+  - promptLines:
+      - 565
+      - 736
+    file: "crates/napl/src/promptbuild.rs"
+    lines:
+      - 247
+      - 257
+    note: "a working-tree ref resolves against the on-disk prompt body rather than a committed blob"
+  - promptLines:
+      - 565
+      - 736
+    file: "crates/napl/src/promptbuild.rs"
+    lines:
+      - 431
+      - 503
+    note: "ref parsing separates a committed head from a working-tree ref and refuses a ref carrying both, naming the input line"
+  - promptLines:
+      - 565
+      - 736
+    file: "crates/napl/src/query.rs"
+    lines:
+      - 31
+      - 34
+    note: "the working-tree switch is argv grammar rather than an operand so the three q forms and the one-input rule hold"
+  - promptLines:
+      - 109
+      - 130
+    file: "crates/napl/src/records.rs"
+    lines:
+      - 27
+      - 490
+    note: "the proposals, decisions, prompt references, verdicts and capture gaps the document holds, and what the network reading copies"
+  - promptLines:
+      - 14
+      - 17
+    file: "crates/napl/src/records.rs"
+    lines:
+      - 388
+      - 490
+    note: "records are added to the document state for the audience that reads it"
+  - promptLines:
+      - 639
+      - 641
+    file: "crates/napl/src/check.rs"
+    lines:
+      - 106
+      - 108
+    note: "lines is answered only under --lines and only for a prompt that parses"
+  - promptLines:
+      - 639
+      - 641
+    file: "crates/napl/src/check.rs"
+    lines:
+      - 115
+      - 133
+    note: "each semantic body line with its promptLines number and its file line"
+  - promptLines:
+      - 639
+      - 641
+    file: "crates/napl/src/query.rs"
+    lines:
+      - 112
+      - 118
+    note: "the --lines flag the check command takes"
+  - promptLines:
+      - 73
+      - 75
+    file: "crates/napl/src/docs.rs"
+    lines:
+      - 86
+      - 100
+    note: "committed docs are read from the prompt the state of the module names, whatever the kind of the module"
+  - promptLines:
+      - 641
+      - 646
+    file: "crates/napl/src/check.rs"
+    lines:
+      - 78
+      - 92
+    note: "check veils the reason of a finding that would quote a match, decides valid and the exit code, and only then adds a secret-in-spec warning for each match allowInSpec does not allow"
+  - promptLines:
+      - 644
+      - 646
+    file: "crates/napl/src/check.rs"
+    lines:
+      - 123
+      - 129
+    note: "--lines shows a line a match touches, allowed or not, as its marker"
+  - promptLines:
+      - 620
+      - 623
+    file: "crates/napl/src/check.rs"
+    lines:
+      - 71
+      - 73
+    note: "check adds the findings for names that can never be legal beside the grammar findings"
+  - promptLines:
+      - 620
+      - 623
+    file: "crates/napl/src/check.rs"
+    lines:
+      - 314
+      - 333
+    note: "name_findings reports each faulty name with file, line and rule, dropping what the grammar findings already report"
