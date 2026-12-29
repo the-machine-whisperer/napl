@@ -1,5 +1,5 @@
 use crate::auth::{Caller, Credential, Role};
-use crate::db::{db_err, Db};
+use crate::db::{db_err, silent, Conn, Db, SILENT};
 use crate::device::KEPT_USED;
 use crate::hold::{Access, Hold};
 use crate::listener::Peer;
@@ -12,10 +12,15 @@ use tokio::runtime::Runtime;
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
 
 const ASKED_AT_ONCE: usize = 500;
+/// How many more questions may wait for the next statement.
+const QUESTIONS: usize = 4096;
+/// How long a request waits to be told who asks.
+const WHO_WAIT: Duration = Duration::from_secs(5);
 const TURNS_SIGNED_IN: usize = 2;
 const TURNS_OF_A_TOKEN: usize = 1;
-const TURNS_TO_LEAVE: usize = 1;
+const TURNS_TO_LEAVE: usize = 2;
 const LINE: usize = 50;
+const JOINED: usize = 500;
 const LINE_WAIT: Duration = Duration::from_secs(10);
 const THREADS: usize = 2;
 
@@ -55,6 +60,8 @@ pub(crate) struct Asker {
     pub org: Option<String>,
     /// Whether an ending that changes a member is about somebody who is one.
     pub about_a_member: bool,
+    /// Whether it is a token that was made with a token.
+    second_hand: bool,
     /// By how many turns its chain has moved on since a refresh token was used.
     behind: i64,
     hash: String,
@@ -95,25 +102,43 @@ impl Asker {
         self.came == Came::UsedRefresh && self.behind <= KEPT_USED
     }
 
-    /// Whose line the ending waits in, and how many of that line go at once. What
-    /// ends the very thing it came with has a line of its own, so that nothing
-    /// else sent with it holds that off. What is done to others with a token
-    /// waits apart from what its maker does signed in.
-    fn line(&self, ends: Ends) -> (String, usize) {
-        let (kind, at_once) = match (ends, self.came) {
-            (Ends::Itself, _) => ("leaves", TURNS_TO_LEAVE),
-            (Ends::AMember, Came::Token) => ("token", TURNS_OF_A_TOKEN),
-            (Ends::AMember, _) => ("person", TURNS_SIGNED_IN),
+    /// The lines a removal or a change of a member waits in, one after the other,
+    /// and how many of each go at once. What is done with a token waits apart from
+    /// what its maker does signed in.
+    fn lines_to_a_member(&self) -> Vec<(String, usize)> {
+        let (kind, at_once) = match self.came {
+            Came::Token => ("token", TURNS_OF_A_TOKEN),
+            _ => ("person", TURNS_SIGNED_IN),
         };
-        (format!("{kind} {}", self.name), at_once)
+        vec![(format!("{kind} {}", self.name), at_once)]
     }
-}
 
-/// What an ending ends: the credential it came with, or what a member may do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Ends {
-    Itself,
-    AMember,
+    /// The same for what ends the very thing it came with. Whoever holds a token
+    /// can make others without end, so those wait in a line of their own, and so
+    /// does whatever a sign-in can make many of. The first of each line takes
+    /// turns with the first of the others.
+    fn lines_to_leave(&self) -> Vec<(String, usize)> {
+        let (kind, at_once) = match (self.came, self.second_hand) {
+            (Came::SignIn | Came::UsedRefresh, _) => ("sign-ins", TURNS_TO_LEAVE),
+            (Came::Browser, _) => ("browsers", 1),
+            (Came::Token, false) => ("first tokens", 1),
+            (Came::Token, true) => ("made tokens", 1),
+        };
+        vec![
+            (format!("{kind} {}", self.name), at_once),
+            (format!("leaves {}", self.name), TURNS_TO_LEAVE),
+        ]
+    }
+
+    /// What it ends when it ends itself. The same thing is ended once, however
+    /// many ask for it.
+    fn itself(&self) -> String {
+        match self.came {
+            Came::SignIn => format!("sign-out {}", self.chain),
+            Came::UsedRefresh => format!("reuse {}", self.chain),
+            Came::Browser | Came::Token => self.hash.clone(),
+        }
+    }
 }
 
 struct Question {
@@ -157,8 +182,25 @@ struct Turn {
     _place: InLine,
 }
 
+fn too_many() -> SyncError {
+    unavailable("too many endings by one caller are waiting")
+}
+
+/// Waits through the lines of an ending, in all no longer than one may take.
+async fn turns(lines: &Lines, through: Vec<(String, usize)>) -> Result<Vec<Turn>, SyncError> {
+    let waiting = async {
+        let mut got = Vec::new();
+        for line in through {
+            got.push(turn(lines, line).await?);
+        }
+        Ok(got)
+    };
+    tokio::time::timeout(LINE_WAIT, waiting)
+        .await
+        .map_err(|_| too_many())?
+}
+
 async fn turn(lines: &Lines, (whose, at_once): (String, usize)) -> Result<Turn, SyncError> {
-    let too_many = || unavailable("too many endings by one caller are waiting");
     let (turns, place) = {
         let mut open = locked(lines);
         let line = open.entry(whose.clone()).or_insert_with(|| Line {
@@ -175,22 +217,76 @@ async fn turn(lines: &Lines, (whose, at_once): (String, usize)) -> Result<Turn, 
         };
         (line.turns.clone(), place)
     };
-    let permit = tokio::time::timeout(LINE_WAIT, turns.acquire_owned())
-        .await
-        .map_err(|_| too_many())?
-        .map_err(db_err)?;
+    let permit = turns.acquire_owned().await.map_err(db_err)?;
     Ok(Turn {
         _turn: permit,
         _place: place,
     })
 }
 
-async fn look_up(db: &Db, batch: &[Question]) -> Result<Vec<Option<Asker>>, SyncError> {
-    let column = |of: fn(&Question) -> &str| batch.iter().map(of).collect::<Vec<&str>>();
+type Joined = Arc<Mutex<HashMap<String, Vec<oneshot::Sender<Result<(), SyncError>>>>>>;
+
+/// An ending others may join until it is over, or until it comes to nothing.
+struct UnderWay {
+    joined: Joined,
+    what: String,
+}
+
+impl UnderWay {
+    fn waiting(&self) -> Vec<oneshot::Sender<Result<(), SyncError>>> {
+        locked(&self.joined).remove(&self.what).unwrap_or_default()
+    }
+}
+
+impl Drop for UnderWay {
+    fn drop(&mut self) {
+        self.waiting();
+    }
+}
+
+/// Joins the ending of a thing, or begins it when nobody has.
+fn join(
+    joined: &Joined,
+    what: String,
+    reply: oneshot::Sender<Result<(), SyncError>>,
+) -> Result<Option<UnderWay>, SyncError> {
+    let mut all = locked(joined);
+    let Some(waiting) = all.get_mut(&what) else {
+        all.insert(what.clone(), vec![reply]);
+        return Ok(Some(UnderWay {
+            joined: joined.clone(),
+            what,
+        }));
+    };
+    if waiting.len() == JOINED {
+        waiting.retain(|one| !one.is_closed());
+    }
+    if waiting.len() == JOINED {
+        return Err(too_many());
+    }
+    waiting.push(reply);
+    Ok(None)
+}
+
+/// Asks the database, or says nothing when its process says nothing. The
+/// connection is closed then, so that the next one can be opened at once.
+async fn look_up(db: &Db, batch: &[Question]) -> Result<Option<Vec<Option<Asker>>>, SyncError> {
     let conn = db.conn().await?;
+    match tokio::time::timeout(SILENT, ask(&conn, batch)).await {
+        Ok(answers) => answers.map(Some),
+        Err(_) => {
+            eprintln!("database error: the connection that finds out who asks fell silent");
+            conn.close();
+            Ok(None)
+        }
+    }
+}
+
+async fn ask(conn: &Conn, batch: &[Question]) -> Result<Vec<Option<Asker>>, SyncError> {
+    let column = |of: fn(&Question) -> &str| batch.iter().map(of).collect::<Vec<&str>>();
     let rows = conn
         .query(
-            "select asked, came, name, chain, org, behind, expired, role, frozen, suspended, about_a_member \
+            "select asked, came, name, chain, org, behind, expired, role, frozen, suspended, about_a_member, second_hand \
              from who_asks($1, $2, $3)",
             &[
                 &column(|one| &one.hash),
@@ -226,6 +322,7 @@ async fn look_up(db: &Db, batch: &[Question]) -> Result<Vec<Option<Asker>>, Sync
                     quota_bytes: None,
                 },
                 about_a_member: row.get(10),
+                second_hand: row.get(11),
             });
         }
     }
@@ -234,15 +331,26 @@ async fn look_up(db: &Db, batch: &[Question]) -> Result<Vec<Option<Asker>>, Sync
 
 /// Finds out who asks, for everybody who waits at once, on a connection of its
 /// own. However many come with something that does not hold, they make the
-/// statement longer and not the number of statements.
-async fn find_out(db: Db, mut asked: mpsc::UnboundedReceiver<Question>) {
+/// statement longer and not the number of statements. When the database falls
+/// silent over them, those who still wait are asked again on a new connection.
+async fn find_out(db: Db, mut asked: mpsc::Receiver<Question>) {
     let mut batch = Vec::new();
     while asked.recv_many(&mut batch, ASKED_AT_ONCE).await > 0 {
-        batch.retain(|one| !one.reply.is_closed());
+        let mut answers = Ok(None);
+        for _ in 0..2 {
+            batch.retain(|one| !one.reply.is_closed());
+            if batch.is_empty() {
+                break;
+            }
+            answers = look_up(&db, &batch).await;
+            if !matches!(answers, Ok(None)) {
+                break;
+            }
+        }
         if batch.is_empty() {
             continue;
         }
-        let answers = look_up(&db, &batch).await;
+        let answers = answers.and_then(|found| found.ok_or_else(silent));
         for (at, one) in batch.drain(..).enumerate() {
             let answer = match &answers {
                 Ok(found) => Ok(found.get(at).cloned().flatten()),
@@ -254,22 +362,24 @@ async fn find_out(db: Db, mut asked: mpsc::UnboundedReceiver<Question>) {
 }
 
 /// The way of endings through the server, apart from everybody else's: one
-/// statement for all to find out who asks, a line for each caller, and
+/// statement for all to find out who asks, lines for each caller, and
 /// connections and threads of their own.
 pub(crate) struct Endings {
     pub db: Db,
-    asking: mpsc::UnboundedSender<Question>,
+    asking: mpsc::Sender<Question>,
     lines: Lines,
+    leaving: Joined,
 }
 
 impl Endings {
     pub(crate) fn start(db: &Db) -> Endings {
-        let (asking, asked) = mpsc::unbounded_channel();
+        let (asking, asked) = mpsc::channel(QUESTIONS);
         threads().spawn(find_out(db.for_asking(), asked));
         Endings {
             db: db.for_endings(),
             asking,
             lines: Lines::default(),
+            leaving: Joined::default(),
         }
     }
 
@@ -296,28 +406,62 @@ impl Endings {
             member: member.to_string(),
             reply,
         };
-        self.asking
-            .send(question)
-            .map_err(|_| db_err("nobody finds out who asks"))?;
+        let told = async {
+            self.asking
+                .send(question)
+                .await
+                .map_err(|_| db_err("nobody finds out who asks"))?;
+            answer.await.map_err(db_err)?
+        };
+        tokio::time::timeout(WHO_WAIT, told)
+            .await
+            .map_err(|_| silent())?
+    }
+
+    /// Ends the very thing the caller came with, when it is their turn, or waits
+    /// for whoever does so already: the answer to them is true for everybody who
+    /// asks before it is given. All of it is a task of its own, so it goes on
+    /// when a client hangs up.
+    pub(crate) async fn leave(
+        &self,
+        asker: &Asker,
+        peer: Option<&Peer>,
+        ending: impl Future<Output = Result<(), SyncError>> + Send + 'static,
+    ) -> Result<(), SyncError> {
+        let (reply, answer) = oneshot::channel();
+        if let Some(under_way) = join(&self.leaving, asker.itself(), reply)? {
+            if let Some(peer) = peer {
+                peer.keep();
+            }
+            let (lines, through) = (self.lines.clone(), asker.lines_to_leave());
+            threads().spawn(async move {
+                let done = match turns(&lines, through).await {
+                    Ok(_turns) => ending.await,
+                    Err(error) => Err(error),
+                };
+                for one in under_way.waiting() {
+                    let _ = one.send(done.clone());
+                }
+            });
+        }
         answer.await.map_err(db_err)?
     }
 
-    /// Carries an ending out when it is the caller's turn, in a task of its own:
-    /// it goes on when the client hangs up, and what it took goes back when it is
-    /// over, whatever happened.
+    /// Carries out what ends or changes the access of a member when it is the
+    /// caller's turn, in a task of its own: it goes on when the client hangs up,
+    /// and what it took goes back when it is over, whatever happened.
     pub(crate) async fn carry_out<T: Send + 'static>(
         &self,
         asker: &Asker,
-        ends: Ends,
         peer: Option<&Peer>,
         ending: impl Future<Output = Result<T, SyncError>> + Send + 'static,
     ) -> Result<T, SyncError> {
         if let Some(peer) = peer {
             peer.keep();
         }
-        let turn = turn(&self.lines, asker.line(ends)).await?;
+        let turns = turns(&self.lines, asker.lines_to_a_member()).await?;
         let going = threads().spawn(async move {
-            let _turn = turn;
+            let _turns = turns;
             ending.await
         });
         going.await.map_err(db_err)?

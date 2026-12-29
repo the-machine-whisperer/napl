@@ -1,6 +1,4 @@
-use crate::auth::{
-    ask, mint_token, principal_ok, still, token_hash, Caller, Credential, Role, GRANTS,
-};
+use crate::auth::{ask, mint_token, principal_ok, still, token_hash, Caller, Role, GRANTS};
 use crate::db::{db_err, scoped, Conn, Db};
 use crate::hold::{self, Access};
 use crate::invitation;
@@ -223,10 +221,7 @@ pub async fn mint(
                 .ok_or_else(|| usage("`expiresIn` is 1 to 31622400 seconds"))? as f64,
         ),
     };
-    let root = match &who.credential {
-        Credential::Grant { root, .. } => root,
-        _ => &who.actor,
-    };
+    let root = who.root();
     let token = mint_token()?;
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;

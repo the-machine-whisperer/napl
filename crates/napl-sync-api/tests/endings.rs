@@ -5,7 +5,7 @@ mod common;
 use common::service::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Barrier, Mutex};
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,16 @@ fn put_member(service: &Service, token: &str, project: &str, name: &str, role: &
 fn remove(service: &Service, token: &str, project: &str, name: &str) -> Reply {
     let path = format!("/v1/p/{project}/members/{name}");
     service.send("DELETE", &path, Some(token), None)
+}
+
+fn mint(service: &Service, token: &str, project: &str, role: &str) -> String {
+    let path = format!("/v1/p/{project}/tokens");
+    let grant = service.post(&path, Some(token), json!({"role": role}));
+    text(&grant.expect(200).json(), "token")
+}
+
+fn refresh(service: &Service, token: &str) -> Reply {
+    service.post("/v1/auth/refresh", None, json!({"refreshToken": token}))
 }
 
 fn sign_out(service: &Service, token: &str) -> Reply {
@@ -343,56 +353,75 @@ fn owner_and_member() -> (Service, String, String) {
     (service, alice, bob)
 }
 
-/// A25 (a) and (b): the access is gone at once, and the answer comes when the
-/// write that was let in before is over.
+/// Ends somebody's access while a write of theirs is in flight, and says whether
+/// a read of theirs was refused before that write was over. The answer never comes
+/// before it.
+fn refused_while_in_flight(
+    service: &Service,
+    turn: &mut usize,
+    token: &str,
+    end: &(dyn Fn() -> u16 + Sync),
+) -> bool {
+    let object = decision(&format!("{:064x}", *turn), "approved", "somebody");
+    *turn += 1;
+    let inside = format!(
+        "select count(*) from pg_locks l join pg_stat_activity a on a.pid = l.pid \
+         where a.wait_event = 'PgSleep' and l.locktype = 'advisory' and l.classid = 3 and l.objid::bigint = {}",
+        number(BOB) as u32
+    );
+    std::thread::scope(|scope| {
+        let writing = scope.spawn(move || service.put_object("p-a", token, &object).status);
+        while count(service, &inside) == 0 {
+            if writing.is_finished() {
+                return false;
+            }
+        }
+        let ending = scope.spawn(end);
+        loop {
+            let answered = ending.is_finished();
+            if refs(service, token, "p-a") != 200 {
+                break;
+            }
+            assert!(!answered, "read after the answer");
+        }
+        let answered = ending.is_finished();
+        let in_flight = count(service, &inside) > 0;
+        assert!(
+            !(answered && in_flight),
+            "answered while a write was in flight"
+        );
+        assert!((200..=204).contains(&ending.join().expect("the ending")));
+        assert_eq!(writing.join().expect("the write"), 201);
+        in_flight
+    })
+}
+
+/// A25 (a) and (b), A32: each kind of ending takes the access away at once, and
+/// answers when the write that was let in before is over. One that missed the
+/// moment on a busy host is asked again.
 #[test]
 fn an_ending_takes_effect_before_it_waits_for_what_is_in_flight() {
-    let (service, alice, bob) = owner_and_member();
-    let others: Vec<String> = (0..2).map(|_| service.token(BOB)).collect();
-    slow(&service, 0.7, &["decision_uploads"]);
-    let written = "select count(*) from decision_uploads";
-    let sign_out_of = |token: &str| sign_out(&service, token).status;
-    let removal = || remove(&service, &alice, "p-a", BOB).status;
-    let ends: [(&str, &(dyn Fn() -> u16 + Sync)); 3] = [
-        (&others[0], &|| sign_out_of(&others[0])),
-        (&others[1], &|| sign_out_of(&others[1])),
-        (&bob, &removal),
-    ];
-    let mut refused_meanwhile = 0;
-    for (turn, (token, end)) in ends.into_iter().enumerate() {
-        std::thread::scope(|scope| {
-            let object = decision(&format!("{turn:064x}"), "approved", "somebody");
-            let service = &service;
-            let writing = scope.spawn(move || service.put_object("p-a", token, &object).status);
-            let inside = format!(
-                "select count(*) from pg_locks l join pg_stat_activity a on a.pid = l.pid \
-                 where a.wait_event = 'PgSleep' and l.locktype = 'advisory' and l.classid = 3 and l.objid::bigint = {}",
-                number(BOB) as u32
-            );
-            while count(service, &inside) == 0 {
-                std::thread::sleep(Duration::from_millis(2));
+    let (service, alice, _) = &owner_and_member();
+    slow(service, 0.7, &["decision_uploads"]);
+    let mut turn = 0;
+    let mut each = |what: &str, minted: bool, end: &(dyn Fn(&str) -> u16 + Sync)| {
+        let seen = (0..5).any(|_| {
+            put_member(service, alice, "p-a", BOB, "owner").expect(200);
+            let mut token = service.token(BOB);
+            if minted {
+                token = mint(service, &token, "p-a", "reviewer");
             }
-            let ending = scope.spawn(end);
-            loop {
-                let answered = ending.is_finished();
-                if refs(service, token, "p-a") != 200 {
-                    break;
-                }
-                assert!(!answered, "read after the answer");
-            }
-            let answered = ending.is_finished();
-            let in_flight = count(service, &inside) > 0;
-            assert!(
-                !(answered && in_flight),
-                "answered while a write was in flight"
-            );
-            refused_meanwhile += usize::from(in_flight);
-            assert_eq!(ending.join().expect("the ending"), 204);
-            assert_eq!(count(service, written), turn as i64 + 1);
-            assert_eq!(writing.join().expect("the write"), 201);
+            refused_while_in_flight(service, &mut turn, &token, &|| end(&token))
         });
-    }
-    assert!(refused_meanwhile > 0, "no read was refused while it waited");
+        assert!(seen, "{what}: no read was refused while it waited");
+    };
+    each("removal", false, &|_| {
+        remove(service, alice, "p-a", BOB).status
+    });
+    each("demotion", true, &|_| {
+        put_member(service, alice, "p-a", BOB, "reviewer").status
+    });
+    each("sign-out", false, &|token| sign_out(service, token).status);
 }
 
 /// A25 (d): something that does not come to its end, which no request can do,
@@ -647,8 +676,17 @@ fn operator_with_errors(service: &Service, args: &[&str]) -> (bool, String) {
 
 /// Holds an advisory lock for some seconds, as something slow would.
 fn holds(service: &Service, space: i32, key: &str, seconds: f32) {
+    hold(service, "", space, key, seconds);
+}
+
+/// The same as one of several who share it.
+fn holds_shared(service: &Service, space: i32, key: &str, seconds: f32) {
+    hold(service, "_shared", space, key, seconds);
+}
+
+fn hold(service: &Service, how: &str, space: i32, key: &str, seconds: f32) {
     let lock = format!(
-        "begin; select pg_advisory_xact_lock({space}, {}); select pg_sleep({seconds}); commit",
+        "begin; select pg_advisory_xact_lock{how}({space}, {}); select pg_sleep({seconds}); commit",
         number(key)
     );
     execute(service, &lock);
@@ -685,18 +723,11 @@ fn crowd(
     });
 }
 
-/// A27: every connection for everybody is taken by requests that need no sign-in,
-/// others ask for endings with nothing that holds, and an owner of another
-/// project fills their own line. Each kind of ending goes through at once.
-#[test]
-fn a_crowd_does_not_take_the_connections_of_an_ending() {
-    let (service, _, _) = owner_and_member();
-    service.provision("org-2", "p-d", DAVE);
-    let dave = &service.token(DAVE);
-    let (terminal, token) = (service.token(BOB), service.provision("org-1", "p-a", ALICE));
-    let link = service.post("/v1/auth/web-links", Some(&service.token(BOB)), json!({}));
+/// Signs somebody in in a browser and gives its cookie.
+fn browser_of(service: &Service, name: &str) -> String {
+    let link = service.post("/v1/auth/web-links", Some(&service.token(name)), json!({}));
     let link = text(&link.expect(200).json(), "url");
-    let browser = service.runtime.block_on(async {
+    service.runtime.block_on(async {
         let redeem = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -709,11 +740,184 @@ fn a_crowd_does_not_take_the_connections_of_an_ending() {
         let answer = redeem.send().await.expect("the server answers");
         let set = answer.headers()["set-cookie"].to_str().expect("a cookie");
         set.split(';').next().expect("a cookie").to_string()
+    })
+}
+
+fn browser_leaves(service: &Service, cookie: &str) -> u16 {
+    service.runtime.block_on(async {
+        let out = service
+            .http
+            .post(format!("{}/app/sign-out", service.base))
+            .header("cookie", cookie);
+        out.send()
+            .await
+            .expect("the server answers")
+            .status()
+            .as_u16()
+    })
+}
+
+/// A29: bob's token fell into other hands. What it made revokes itself, more than
+/// one line holds, while every ending of bob's takes its time, and one of his used
+/// refresh tokens is sent by many at once.
+#[test]
+fn what_others_hold_of_a_person_does_not_hold_off_their_way_out() {
+    let (service, alice, _) = &owner_and_member();
+    put_member(service, alice, "p-a", BOB, "owner").expect(200);
+    let bob = service.token(BOB);
+    let first = mint(service, &bob, "p-a", "owner");
+    let made: Vec<String> = (0..70)
+        .map(|_| mint(service, &first, "p-a", "reviewer"))
+        .collect();
+    let used: Vec<String> = (0..2)
+        .map(|_| {
+            let used = text(&service.sign_in(BOB), "refreshToken");
+            refresh(service, &used).expect(200);
+            used
+        })
+        .collect();
+    let browser = browser_of(service, BOB);
+    let ends: [(&str, u16, &(dyn Fn() -> u16 + Sync)); 4] = [
+        ("sign-out", 204, &|| sign_out(service, &bob).status),
+        ("browser", 200, &|| browser_leaves(service, &browser)),
+        ("reuse", 401, &|| refresh(service, &used[1]).status),
+        ("first token", 204, &|| sign_out(service, &first).status),
+    ];
+    let refused = &AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        scope.spawn(|| holds_shared(service, 3, BOB, 1.5));
+        std::thread::sleep(Duration::from_millis(300));
+        for token in &made {
+            scope.spawn(move || {
+                let status = sign_out(service, token).status;
+                refused.fetch_add(usize::from(status == 503), Ordering::Relaxed);
+            });
+        }
+        for _ in 0..60 {
+            scope.spawn(|| assert_eq!(refresh(service, &used[0]).status, 401));
+        }
+        std::thread::sleep(Duration::from_millis(400));
+        for (what, wanted, end) in ends {
+            scope.spawn(move || {
+                let from = Instant::now();
+                let status = end();
+                assert!(
+                    status == wanted && from.elapsed() < Duration::from_secs(3),
+                    "{what}: {status} {:?}",
+                    from.elapsed()
+                );
+            });
+        }
     });
+    assert!(
+        refused.load(Ordering::Relaxed) > 0,
+        "the crowd never filled its line"
+    );
+    assert_eq!(count(service, "select count(*) from chains c join standings s on s.id = c.standing where s.principal = 'bob@example.org'"), 2);
+}
+
+/// Sends a signal to a process of the database.
+fn signal(service: &Service, signal: &str, process: i32) {
+    let port = service.infra.pg.rsplit_once(':').expect("a port").1;
+    let port = format!("publish={port}");
+    let docker = |args: &[&str]| {
+        let ran = std::process::Command::new("docker").args(args).output();
+        let ran = ran.expect("docker runs");
+        assert!(ran.status.success(), "{ran:?}");
+        String::from_utf8_lossy(&ran.stdout).trim().to_string()
+    };
+    let container = docker(&["ps", "-q", "--filter", &port]);
+    docker(&["exec", &container, "kill", signal, &process.to_string()]);
+}
+
+/// A30: the database's process behind the connection that finds out who asks stops
+/// in the middle of the statement and says nothing more.
+#[test]
+fn a_silent_database_process_does_not_stop_endings() {
+    let (service, alice, bob) = &owner_and_member();
+    std::thread::scope(|scope| {
+        let locked = scope.spawn(|| {
+            execute(
+                service,
+                "begin; lock table grants in access exclusive mode; select pg_sleep(2); commit",
+            );
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        let sent = Instant::now();
+        let caught = scope.spawn(move || (sign_out(service, "nothing").status, sent.elapsed()));
+        let waiting = "select pid from pg_stat_activity where usename = 'napl_sync_service' and wait_event_type = 'Lock'";
+        let process = loop {
+            if let Some(row) = service.admin_rows(waiting).first() {
+                break row.get(0);
+            }
+            assert!(!locked.is_finished(), "the question never waited");
+        };
+        signal(service, "-STOP", process);
+        locked.join().expect("the lock is let go of");
+        assert_eq!(sign_out(service, bob).status, 204);
+        assert!(sent.elapsed() < Duration::from_secs(6));
+        let (status, took) = caught.join().expect("the one caught");
+        assert!(status == 401 && took < Duration::from_secs(6));
+        let since = Instant::now();
+        assert_eq!(remove(service, alice, "p-a", BOB).status, 204);
+        assert!(since.elapsed() < Duration::from_secs(3));
+        signal(service, "-CONT", process);
+    });
+}
+
+/// A31: a login of the database without a right on any table.
+#[test]
+fn only_the_service_asks_the_database_who_asks() {
+    let (service, alice, _) = &owner_and_member();
+    service.provision("org-1", "p-c", ALICE);
+    let token = mint(service, alice, "p-a", "reviewer");
+    execute(
+        service,
+        "create role guest login password 'guest'; update projects set frozen = true",
+    );
+    let asks = |project: &str| {
+        format!(
+            "select role is not null, frozen, about_a_member from who_asks(array['{}'], array['{project}'], array['{ALICE}'])",
+            napl_sync_api::envelope::sha256_hex(token.as_bytes())
+        )
+    };
+    let refused = service.runtime.block_on(async {
+        let mut guest: tokio_postgres::Config = service.infra.admin_url().parse().expect("a url");
+        let (client, connection) = guest
+            .user("guest")
+            .password("guest")
+            .connect(tokio_postgres::NoTls)
+            .await
+            .expect("the guest logs in");
+        tokio::spawn(connection);
+        let refused = client.query(&asks("p-a"), &[]).await;
+        refused.err().and_then(|error| error.code().cloned())
+    });
+    assert_eq!(
+        refused,
+        Some(tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE)
+    );
+    for (project, told) in [("p-a", true), ("p-c", false)] {
+        let row = &service.admin_rows(&asks(project))[0];
+        let said: [bool; 3] = [row.get(0), row.get(1), row.get(2)];
+        assert_eq!(said, [told; 3], "{project}");
+    }
+}
+
+/// A27: every connection for everybody is taken by requests that need no sign-in,
+/// others ask for endings with nothing that holds, and an owner of another
+/// project fills their own line. Each kind of ending goes through at once.
+#[test]
+fn a_crowd_does_not_take_the_connections_of_an_ending() {
+    let (service, _, _) = owner_and_member();
+    service.provision("org-2", "p-d", DAVE);
+    let dave = &service.token(DAVE);
+    let (terminal, token) = (service.token(BOB), service.provision("org-1", "p-a", ALICE));
+    let browser = browser_of(&service, BOB);
     let used = service.sign_in(BOB);
-    let refresh =
-        |token: &str| service.post("/v1/auth/refresh", None, json!({"refreshToken": token}));
-    let next = refresh(&text(&used, "refreshToken")).expect(200).json();
+    let next = refresh(&service, &text(&used, "refreshToken"))
+        .expect(200)
+        .json();
     let home = || {
         service.runtime.block_on(async {
             let page = service
@@ -774,21 +978,9 @@ fn a_crowd_does_not_take_the_connections_of_an_ending() {
         one("sign-out", 204, &|| sign_out(service, &terminal).status);
         one("token", 204, &|| sign_out(service, &token).status);
         one("reuse", 401, &|| {
-            refresh(&text(&used, "refreshToken")).status
+            refresh(service, &text(&used, "refreshToken")).status
         });
-        one("browser", 200, &|| {
-            service.runtime.block_on(async {
-                let out = service
-                    .http
-                    .post(format!("{base}/app/sign-out"))
-                    .header("cookie", &browser);
-                out.send()
-                    .await
-                    .expect("the server answers")
-                    .status()
-                    .as_u16()
-            })
-        });
+        one("browser", 200, &|| browser_leaves(service, &browser));
         one("demotion", 200, &|| {
             put_member(service, alice, "p-a", BOB, "reviewer").status
         });

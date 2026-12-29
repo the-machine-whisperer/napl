@@ -89,6 +89,14 @@ pub struct Caller {
 }
 
 impl Caller {
+    /// Whose doing a request is: the person, or the root of a token.
+    pub(crate) fn root(&self) -> &str {
+        match &self.credential {
+            Credential::Grant { root, .. } => root,
+            _ => &self.actor,
+        }
+    }
+
     /// A signed-in principal, not a project grant or the anonymous caller of
     /// open mode.
     pub fn is_person(&self) -> bool {

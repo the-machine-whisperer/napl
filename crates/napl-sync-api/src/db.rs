@@ -17,6 +17,8 @@ const ASKING_SIZE: usize = 1;
 const POOL_WAIT: Duration = Duration::from_secs(2);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 pub const STATEMENT_TIMEOUT: Duration = Duration::from_millis(2500);
+/// A database that runs has ended a statement by then, one way or the other.
+pub(crate) const SILENT: Duration = Duration::from_secs(3);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(250);
 const QUIET_TIMEOUT: Duration = Duration::from_secs(3);
 const KEEPALIVE_IDLE: Duration = Duration::from_secs(10);
@@ -85,6 +87,13 @@ impl DerefMut for Conn {
             .as_mut()
             .expect("a checked-out connection holds its client")
             .client
+    }
+}
+
+impl Conn {
+    /// Closes the connection without a word, and lets another be opened for it.
+    pub(crate) fn close(mut self) {
+        self.link.take();
     }
 }
 
@@ -285,6 +294,11 @@ pub struct EventRow {
 pub fn db_err(error: impl std::fmt::Display) -> SyncError {
     eprintln!("database error: {error}");
     unavailable("the database is unavailable")
+}
+
+/// The answer when the database took a statement and says nothing more.
+pub(crate) fn silent() -> SyncError {
+    db_err("the database does not answer")
 }
 
 pub async fn set(tx: &Transaction<'_>, setting: &str, value: &str) -> Result<(), SyncError> {
@@ -519,7 +533,8 @@ impl Db {
              grant select, insert, update, delete on all tables in schema public to {role};
              revoke update, delete, truncate on audit from {role};
              revoke insert, update, delete, truncate on schema_migrations from {role};
-             grant usage, select on all sequences in schema public to {role};"
+             grant usage, select on all sequences in schema public to {role};
+             grant execute on function who_asks(text[], text[], text[]) to {role};"
         ))
         .await
         .map_err(|error| error.to_string())

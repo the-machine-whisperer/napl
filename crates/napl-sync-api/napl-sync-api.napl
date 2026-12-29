@@ -57,7 +57,7 @@ The service reaches Postgres and the bucket over TLS (rustls), verified against 
 
 ## db
 
-`Db` owns three small pools of Postgres connections for the service role and can open an administrative connection for migrations and operator commands. 24 connections are for everybody, 12 for endings and one for finding out who asks for an ending (section endings), so one server has at most 37. `serve` opens the last 13 at start. A free connection is waited for for 2 seconds, in the order of asking, and a new one has 2 seconds to connect; every connection has a statement timeout of 2.5 seconds (`STATEMENT_TIMEOUT`) and no JIT compilation, which can take longer than a transaction has, TCP keepalive (first probe after 10 seconds idle, then every 5, giving up after 3) and a TCP user timeout of 5 seconds. A connection is validated at checkout: a closed one is dropped, and one that says nothing to an empty query within 250 ms is dropped with every other idle connection, so after a database restart or a silent peer the next request connects afresh.
+`Db` owns three small pools of Postgres connections for the service role and can open an administrative connection for migrations and operator commands. 24 connections are for everybody, 12 for endings and one for finding out who asks for an ending (section endings), so one server has at most 37. A connection given up because its process is silent is closed and replaced; the database counts it until the process goes on. `serve` opens the last 13 at start. A free connection is waited for for 2 seconds, in the order of asking, and a new one has 2 seconds to connect; every connection has a statement timeout of 2.5 seconds (`STATEMENT_TIMEOUT`) and no JIT compilation, which can take longer than a transaction has, TCP keepalive (first probe after 10 seconds idle, then every 5, giving up after 3) and a TCP user timeout of 5 seconds. A connection is validated at checkout: a closed one is dropped, and one that says nothing to an empty query within 250 ms is dropped with every other idle connection, so after a database restart or a silent peer the next request connects afresh.
 
 A request can be over, because its client hung up or it ran into an error, while the database still works on what it sent. Its connection counts as taken until the database has answered an empty query sent after it, for 3 seconds at most, and is then closed instead. So a crowd that asks and hangs up makes no more connections than a crowd that waits.
 
@@ -107,15 +107,21 @@ A transaction may start at any step. A name's rows in `principals` and `org_peop
 
 The endings asked for over HTTP (a removal, a change of the role of a member, a sign-out, the revocation of a token by itself, the reuse of a refresh token, a browser that signs out) go their own way through the server, so that no other request, however many are sent, takes what they need. The operator's commands have connections of their own anyway.
 
-By its method and path a request only asks for an ending. Whether it is one, and who asks, the function `who_asks` finds out: a task with a connection of its own collects every request that waits for that and asks for up to 500 of them in one statement. A request holds no connection meanwhile, and a crowd with credentials that do not hold makes the statement longer, not the queue. What the statement finds is what `caller` and the hold of the project would find: the live sign-in or grant, the org, the role, whether the project is frozen or suspended, and for a change whether it is about somebody who is a member; for a refresh, whether the token was used before and its chain still knows it. A request that is let in by nothing is refused as elsewhere. One that is no ending, a change that adds a member or an ordinary refresh, goes the way of everybody else. The first part of the ending asks everything again (section locks), so what the statement found may be old by then.
+By its method and path a request only asks for an ending. Whether it is one, and who asks, the function `who_asks` finds out: a task with a connection of its own collects every request that waits for that and asks for up to 500 of them in one statement. A request holds no connection meanwhile, and a crowd with credentials that do not hold makes the statement longer, not the queue. When the database says nothing for 3 seconds, although it ends every statement after 2.5, its process has stopped: the connection is closed, and those who still wait are asked again on a new one. Nobody waits longer than 5 seconds to be told, then the answer is `unavailable`. No more than 4,096 questions are in the list, further ones wait at its door, and one whose client is gone is not asked. What the statement finds is what `caller` and the hold of the project would find: the live sign-in or grant, the org, the role, whether the project is frozen or suspended, and for a change whether it is about somebody who is a member (the last two only of a project the credential opens); for a token whether it was made with a token; for a refresh, whether the token was used before and its chain still knows it. A request that is let in by nothing is refused as elsewhere. One that is no ending, a change that adds a member or an ordinary refresh, goes the way of everybody else. The first part of the ending asks everything again (section locks), so what the statement found may be old by then.
 
-An ending then waits for its caller's turn. Each person has three lines: one with two turns for the removals and changes they make signed in, one with a single turn for those made with any grant that goes back to them, so that whoever got hold of a grant does not stand in the person's own way, and one with a single turn for what ends the very sign-in or grant it came with. So a removal that waits for its project never keeps the one who sent it from signing out. 50 may be in a line and each waits 10 seconds at most; one more, or one that waited that long, is `unavailable`. With its turn an ending takes one of the 12 connections at a time. One person therefore never holds more than 4 of them. Only several persons at once, each with a sign-in and endings without a pause, can make somebody else wait, and then in the order of asking.
+An ending then waits for its caller's turn. What a person does to members has two lines: one with two turns for what they do signed in, and one with a single turn for what is done with any grant that goes back to them, so that whoever got hold of a grant does not stand in the person's own way. What ends the very thing it came with has four: sign-ins (a sign-out, and the reuse of a refresh token, which ends its chain) with two turns, and with a single one browsers, grants the person made signed in or the operator made, and grants made with a grant. Of the four together two endings go at once, and the first of each line takes turns with the first of the others. Whoever holds a grant can make others without end, but they all wait in the last line, so nothing made with a grant holds off a sign-out, a browser, a reuse or the revocation of the grant itself. A removal that waits for its project never keeps the one who sent it from signing out either.
 
-Finding out who asks and the endings themselves run on two threads of their own, with their connections. An ending goes to the database and back dozens of times, and a crowd that keeps the other threads busy would make each of them wait. The ending is a task of its own. When the client hangs up it is carried out all the same, and its turn and its connection go back when it is over, whatever happens to the request. In `open` mode everybody is one caller, and members are changed over the connections for everybody.
+One thing is ended once. Who asks for the end of a chain, a browser's session or a grant while somebody else's request for the same is waiting or under way joins it and gets its answer, which is true for them too: whatever was let in before the first part was committed is waited for, and whoever asks later finds the access gone. So one secret sent by hundreds at once takes one place. 500 may join, and only the connection of the first is kept from being closed (section listener).
+
+50 may be in a line and an ending waits 10 seconds at most in all; one more, or one that waited that long, is `unavailable`. With its turn an ending takes one of the 12 connections at a time. One person therefore never holds more than 5 of them, or 300 places. Only several persons at once, each with a sign-in and endings without a pause, can make somebody else wait, and then in the order of asking.
+
+Finding out who asks and the endings themselves run on two threads of their own, with their connections. An ending goes to the database and back dozens of times, and a crowd that keeps the other threads busy would make each of them wait. The first part of an ending is given 4.5 seconds in all and each look at what is in flight 3 (section locks), so a database process that stops holds off nobody but its own ending, which is `unavailable` or says that the access has ended. It keeps the locks it has, though: the endings in a project it holds are `unavailable` until it goes on or is gone. The ending is a task of its own. When the client hangs up it is carried out all the same, and what ends the thing it came with even when it still waits for its turn, and its turn and its connection go back when it is over, whatever happens to the request. In `open` mode everybody is one caller, and members are changed over the connections for everybody.
 
 ## listener
 
-`listener` accepts connections and bounds how many there are. It keeps 4,096, or fewer when the system lets the process open fewer files: it raises the limit of open files as far as it may and leaves 256 for the database, the bucket and evaluations and 256 for connections that are closing. When one more comes, the connection whose last step is longest ago is closed for it. A step is being accepted, the beginning of a request and the end of its answer. A request that `who_asks` has found to be an ending is not closed. So clients that send nothing, or send it slowly, cannot keep a new one out, and no limit in time is needed for them. A closed connection looks to the request as if its client had gone. The system keeps up to 4,096 more that wait to be accepted.
+`listener` accepts connections and bounds how many there are. It keeps 4,096, or fewer when the system lets the process open fewer files: it raises the limit of open files as far as it may and leaves 256 for the database, the bucket and evaluations and 256 for connections that are closing. When one more comes, the connection that is idle for longest is closed for it. A connection is idle since it was accepted, since a request began on it or since that was answered, whatever it sends meanwhile. So clients that send nothing, or send it slowly, cannot keep a new one out, and no limit in time is needed for them.
+
+A connection is at work, and not idle, when its caller was let in to a project or a page. It is so for 5 seconds, for 5 more whenever 4 KiB went through it, and for a request that waits (a long poll, a query, a page) as long as that may take. The answer to it keeps it at work in the same way, so a download is at work for as long as the client reads. After that it is idle since then. One person, or the root of a grant, has at most 64 connections at work and all together have at most half of the places; more than that count as idle ones. Those at work are closed when no idle one is left. A request that `who_asks` has found to be an ending is not closed. A closed connection looks to the request as if its client had gone. The system keeps up to 4,096 more that wait to be accepted.
 
 ## auth
 
@@ -782,8 +788,8 @@ expect: { first_try: accepted, each_within_seconds: 3, connections_of_the_server
 
 ::: test
 name: a full server closes the connection that did nothing for longest
-given: { places: 4, silent_clients: 30, kept: a-request-that-may-not-be-closed }
-expect: { new_request: served, kept: served, connections_at_most: 4 }
+given: { places: 6, silent_clients: 30, kept: a-request-that-may-not-be-closed, at_work: a-request-of-somebody-let-in }
+expect: { new_request: served, kept: served, at_work: served, connections_at_most: 6 }
 :::
 
 ::: test
@@ -800,8 +806,26 @@ expect: { rows: [members, principals, org_people], erasure: finished }
 
 ::: test
 name: an ending takes effect before it waits for what is in flight
-given: { in_flight: upload-of-0.7-seconds, ends: [sign-out, sign-out, removal] }
+given: { in_flight: upload-of-0.7-seconds, ends: [removal, demotion, sign-out], each_asked: for-itself }
 expect: { reads_meanwhile: refused, answered: after-the-upload }
+:::
+
+::: test
+name: what others hold of a person does not hold off their way out
+given: { each_ending_takes_seconds: 1.5, revoking_themselves: { made_with_a_stolen_grant: 70 }, one_used_refresh_token_sent_at_once: 60, ends: [sign-out, browser, reuse-of-another-chain, the-stolen-grant] }
+expect: { first_try: accepted, each_within_seconds: 3, the_crowd: refused-beyond-its-line, the_used_token: 401-for-all }
+:::
+
+::: test
+name: a silent database process does not stop endings
+given: { stopped: the-process-that-finds-out-who-asks, meanwhile: [sign-out], then: removal }
+expect: { answered_within_seconds: 6, sign_out: 204, removal: 204, removal_within_seconds: 3 }
+:::
+
+::: test
+name: only the service asks the database who asks
+given: { login: without-a-right-on-any-table, grant_for: p-a, asked_about: [p-a, p-c], frozen: [p-a, p-c] }
+expect: { login: insufficient-privilege, told_of_the_freeze_and_a_member: [true, false] }
 :::
 
 ::: test

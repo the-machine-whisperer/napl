@@ -2,7 +2,7 @@ use crate::auth::{ask, caller, project_name_ok, still, AuthMode, Caller, OpenPro
 use crate::cas::{cas, CasContext, CasRequest};
 use crate::collect::remove_unindexed;
 use crate::db::{db_err, scoped, set, Db, EventRow};
-use crate::endings::{Asker, Came, Endings, Ends};
+use crate::endings::{Asker, Came, Endings};
 use crate::envelope::{inspect, Inspected};
 use crate::hold::{self, Access, Hold, DEFAULT_QUOTA_BYTES};
 use crate::listener::Peer;
@@ -1195,9 +1195,7 @@ async fn revoke(app: &App, parts: &axum::http::request::Parts) -> Result<(), Syn
         })
         .await
     };
-    app.endings
-        .carry_out(&asker, Ends::Itself, peer(parts), ending)
-        .await
+    app.endings.leave(&asker, peer(parts), ending).await
 }
 
 /// Makes the next pair of tokens. A token that was used before is an ending.
@@ -1211,10 +1209,9 @@ async fn refresh(
     match found.filter(Asker::reuses) {
         Some(asker) => {
             let db = app.endings.db.clone();
-            let ending = async move { device::refresh(&db, &token).await };
-            app.endings
-                .carry_out(&asker, Ends::Itself, peer(parts), ending)
-                .await
+            let ending = async move { device::reuse(&db, &token).await };
+            app.endings.leave(&asker, peer(parts), ending).await?;
+            Err(unauthenticated())
         }
         None => device::refresh(&app.db, &token).await,
     }
@@ -1450,7 +1447,7 @@ async fn member_ending(
         }
     };
     app.endings
-        .carry_out(&asker, Ends::AMember, peer(parts), ending)
+        .carry_out(&asker, peer(parts), ending)
         .await
         .map(Some)
 }
@@ -1469,10 +1466,9 @@ async fn answer(
     request_id: &str,
     trace: &mut Trace,
 ) -> Result<Reply, SyncError> {
-    let step = || peer(parts).into_iter().for_each(Peer::step);
-    step();
+    peer(parts).into_iter().for_each(Peer::step);
     let reply = answered(app, parts, body, request_id, trace).await;
-    step();
+    peer(parts).into_iter().for_each(Peer::answered);
     reply
 }
 
@@ -1525,13 +1521,17 @@ async fn answered(
         body = Body::from(read_body(body, JSON_BODY_LIMIT).await?);
     }
     let who = admitted(app, parts, project, access).await?;
+    let waits = matches!(route, Some(Route::Events | Route::Query));
+    if let Some(peer) = peer(parts).filter(|_| waits) {
+        let longest = Duration::from_secs(WAIT_MAX_SECONDS).max(app.settings.query.timeout);
+        peer.waits(who.root(), longest);
+    }
     let route = route.ok_or_else(|| usage(format!("no route for {} {rest}", parts.method)))?;
     let request = ProjectRequest {
         project,
         uri: &parts.uri,
         request_id,
     };
-    let waits = matches!(route, Route::Events | Route::Query);
     let reply = in_project(app, route, &who, &request, body).await?;
     if waits {
         admitted(app, parts, project, access).await?;
@@ -1556,6 +1556,9 @@ async fn admitted(
     )
     .await?;
     hold::gate(&app.db, &who.org, project, access).await?;
+    if let Some(peer) = peer(parts) {
+        peer.works(who.root());
+    }
     Ok(who)
 }
 

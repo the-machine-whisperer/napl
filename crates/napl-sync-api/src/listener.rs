@@ -1,12 +1,12 @@
 use axum::extract::connect_info::Connected;
 use axum::serve::IncomingStream;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::Notify;
@@ -21,25 +21,111 @@ const FEWEST_SEATS: usize = 64;
 const BACKLOG: u32 = 4096;
 const ONE_CLOSES: Duration = Duration::from_millis(20);
 const NOT_ACCEPTED: Duration = Duration::from_millis(50);
+/// How long a connection of somebody let in is at work, and how many bytes have
+/// to go through it to be so for that long again.
+const AT_WORK: Duration = Duration::from_secs(5);
+const MOVED: usize = 4096;
+/// A connection at work for longer than this is not looked at again.
+const LONG_ENOUGH: Duration = Duration::from_secs(4);
+/// How many connections of one caller are at work at once. More are idle ones.
+const AT_WORK_EACH: usize = 64;
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// Whose work goes on on a connection, and what went through since it was last
+/// found to be at work.
+struct Work {
+    whose: String,
+    moved: usize,
+}
+
+/// When a connection became idle, or when it will be: until then it is at work.
+/// The number tells two of the same moment apart.
+type IdleSince = (Instant, u64);
 
 #[derive(Default)]
 struct Seat {
     closed: bool,
     waker: Option<Waker>,
     /// Its place among those that may be closed, or nothing while it may not.
-    at: Option<u64>,
+    at: Option<IdleSince>,
+    work: Option<Work>,
 }
 
 #[derive(Default)]
 struct Seats {
     taken: usize,
     steps: u64,
-    /// Those that may be closed for a new one, by when they did their last step.
-    waiting: BTreeMap<u64, Arc<Mutex<Seat>>>,
+    /// Those that may be closed for a new one. Whoever is idle for longest comes
+    /// first, and whoever is at work after everybody idle.
+    waiting: BTreeMap<IdleSince, Arc<Mutex<Seat>>>,
+    /// Whose connections are at work, and how many each caller has among them.
+    at_work: BTreeMap<IdleSince, String>,
+    at_work_for: HashMap<String, usize>,
+}
+
+impl Seats {
+    fn place(&mut self, seat: &mut Seat, whole: &Arc<Mutex<Seat>>, idle: Instant) -> IdleSince {
+        self.leave(seat);
+        self.steps += 1;
+        let at = (idle, self.steps);
+        self.waiting.insert(at, whole.clone());
+        seat.at = Some(at);
+        at
+    }
+
+    fn leave(&mut self, seat: &mut Seat) {
+        if let Some(before) = seat.at.take() {
+            self.waiting.remove(&before);
+            let whose = self.at_work.remove(&before);
+            self.one_less(whose);
+        }
+    }
+
+    fn one_less(&mut self, whose: Option<String>) {
+        let Some(whose) = whose else {
+            return;
+        };
+        if let Some(theirs) = self.at_work_for.get_mut(&whose) {
+            *theirs -= 1;
+            if *theirs == 0 {
+                self.at_work_for.remove(&whose);
+            }
+        }
+    }
+
+    /// Lets a connection be at work until then. When too many are, it is idle.
+    fn work(
+        &mut self,
+        seat: &mut Seat,
+        whole: &Arc<Mutex<Seat>>,
+        work: Work,
+        until: Instant,
+        most: usize,
+    ) {
+        let now = Instant::now();
+        self.leave(seat);
+        while self
+            .at_work
+            .first_key_value()
+            .is_some_and(|(at, _)| at.0 <= now)
+        {
+            let over = self.at_work.pop_first();
+            self.one_less(over.map(|(_, whose)| whose));
+        }
+        let theirs = self.at_work_for.get(&work.whose).copied().unwrap_or(0);
+        if theirs == AT_WORK_EACH || self.at_work.len() >= most / 2 {
+            seat.work = None;
+            self.place(seat, whole, now);
+            return;
+        }
+        let at = self.place(seat, whole, until);
+        self.at_work.insert(at, work.whose.clone());
+        self.at_work_for.insert(work.whose.clone(), theirs + 1);
+        seat.work = Some(Work { moved: 0, ..work });
+    }
 }
 
 struct Room {
@@ -105,24 +191,66 @@ impl Place {
         }
     }
 
+    /// Whatever it was at work for is over, and it is idle from now on.
     fn step(&self) {
         let mut seat = locked(&self.seat);
-        if seat.closed {
-            return;
+        seat.work = None;
+        if !seat.closed {
+            locked(&self.room.seats).place(&mut seat, &self.seat, Instant::now());
         }
-        let mut seats = locked(&self.room.seats);
-        if let Some(before) = seat.at {
-            seats.waiting.remove(&before);
-        }
-        seats.steps += 1;
-        let now = seats.steps;
-        seats.waiting.insert(now, self.seat.clone());
-        seat.at = Some(now);
     }
 
+    /// The same, but it is not to be closed at all.
     fn keep(&self) {
-        if let Some(before) = locked(&self.seat).at.take() {
-            locked(&self.room.seats).waiting.remove(&before);
+        let mut seat = locked(&self.seat);
+        seat.work = None;
+        locked(&self.room.seats).leave(&mut seat);
+    }
+
+    fn works(&self, whose: &str, lasts: Duration) {
+        let mut seat = locked(&self.seat);
+        if !seat.closed {
+            let whose = whose.to_string();
+            self.go_on(&mut seat, Work { whose, moved: 0 }, lasts);
+        }
+    }
+
+    fn go_on(&self, seat: &mut Seat, work: Work, lasts: Duration) {
+        let until = Instant::now() + lasts;
+        locked(&self.room.seats).work(seat, &self.seat, work, until, self.room.most);
+    }
+
+    /// The request is answered. Who was at work is so while the answer goes out.
+    fn answered(&self) {
+        let mut seat = locked(&self.seat);
+        match seat.work.take().filter(|_| !seat.closed) {
+            Some(work) => self.go_on(&mut seat, work, AT_WORK),
+            None => {
+                drop(seat);
+                self.step();
+            }
+        }
+    }
+
+    /// So many bytes went through. Only for who is at work does that count.
+    fn moved(&self, bytes: usize) {
+        let mut seat = locked(&self.seat);
+        let long = Instant::now() + LONG_ENOUGH;
+        let idle_soon = !seat.closed && seat.at.is_some_and(|at| at.0 < long);
+        let Some(work) = &mut seat.work else {
+            return;
+        };
+        work.moved += bytes;
+        if work.moved >= MOVED && idle_soon {
+            if let Some(work) = seat.work.take() {
+                self.go_on(&mut seat, work, AT_WORK);
+            }
+        }
+    }
+
+    fn wrote(&self, written: &Poll<io::Result<usize>>) {
+        if let Poll::Ready(Ok(bytes)) = written {
+            self.moved(*bytes);
         }
     }
 
@@ -142,9 +270,26 @@ pub struct Peer {
 }
 
 impl Peer {
-    /// Something happened on the connection, so others are closed before it.
+    /// A request began on the connection, so idle ones are closed before it.
     pub(crate) fn step(&self) {
         self.place.step();
+    }
+
+    /// The caller of the request was let in: the connection is at work, and is
+    /// closed after every idle one, for a while and for as long as bytes go
+    /// through it.
+    pub(crate) fn works(&self, whose: &str) {
+        self.place.works(whose, AT_WORK);
+    }
+
+    /// The same for a request that waits before it answers.
+    pub(crate) fn waits(&self, whose: &str, longest: Duration) {
+        self.place.works(whose, longest + AT_WORK);
+    }
+
+    /// The request is answered.
+    pub(crate) fn answered(&self) {
+        self.place.answered();
     }
 
     /// The connection is not closed for a new one until its next step.
@@ -194,7 +339,10 @@ impl AsyncRead for Guest {
                 seat.waker = Some(context.waker().clone());
             }
         }
-        Pin::new(&mut self.stream).poll_read(context, into)
+        let before = into.filled().len();
+        let read = Pin::new(&mut self.stream).poll_read(context, into);
+        self.place.moved(into.filled().len() - before);
+        read
     }
 }
 
@@ -207,7 +355,9 @@ impl AsyncWrite for Guest {
         if locked(&self.place.seat).closed {
             return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
         }
-        Pin::new(&mut self.stream).poll_write(context, from)
+        let written = Pin::new(&mut self.stream).poll_write(context, from);
+        self.place.wrote(&written);
+        written
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -226,7 +376,9 @@ impl AsyncWrite for Guest {
         if locked(&self.place.seat).closed {
             return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
         }
-        Pin::new(&mut self.stream).poll_write_vectored(context, from)
+        let written = Pin::new(&mut self.stream).poll_write_vectored(context, from);
+        self.place.wrote(&written);
+        written
     }
 
     fn is_write_vectored(&self) -> bool {
@@ -260,7 +412,7 @@ fn seats() -> usize {
 }
 
 /// Accepts connections and keeps a bounded number of them. When there is no
-/// place for one more, the one whose last step is longest ago is closed for it.
+/// place for one more, the one that is idle for longest is closed for it.
 pub struct Listener {
     tcp: TcpListener,
     room: Arc<Room>,
@@ -338,12 +490,12 @@ mod tests {
         answer
     }
 
-    /// Four places, one of them kept by a request that is not to be closed:
-    /// whoever says nothing goes for whoever comes later.
+    /// Six places, one of them kept by a request that is not to be closed and one
+    /// by a request at work: whoever says nothing goes for whoever comes later.
     #[tokio::test]
     async fn a_full_server_closes_the_connection_that_did_nothing_for_longest() {
         let listener =
-            Listener::with("127.0.0.1:0".parse().expect("an address"), 4, 0).expect("binds");
+            Listener::with("127.0.0.1:0".parse().expect("an address"), 6, 0).expect("binds");
         let address = axum::serve::Listener::local_addr(&listener).expect("an address");
         let room = listener.room.clone();
         let kept = |ConnectInfo(peer): ConnectInfo<Peer>| async move {
@@ -351,12 +503,19 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(700)).await;
             "kept"
         };
+        let works = |ConnectInfo(peer): ConnectInfo<Peer>| async move {
+            peer.works("a person");
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            "worked"
+        };
         let app = Router::new()
             .route("/", get(|| async { "served" }))
-            .route("/kept", get(kept));
+            .route("/kept", get(kept))
+            .route("/works", get(works));
         let service = app.into_make_service_with_connect_info::<Peer>();
         tokio::spawn(async move { axum::serve(listener, service).await });
         let kept = tokio::spawn(asked(address, "/kept"));
+        let works = tokio::spawn(asked(address, "/works"));
         tokio::time::sleep(Duration::from_millis(100)).await;
         let mut silent = Vec::new();
         for _ in 0..30 {
@@ -366,7 +525,8 @@ mod tests {
         }
         assert!(asked(address, "/").await.ends_with("served"));
         assert!(kept.await.expect("answers").ends_with("kept"));
-        assert!(!room.over(4));
+        assert!(works.await.expect("answers").ends_with("worked"));
+        assert!(!room.over(6));
         let mut byte = [0];
         let first = silent[0].read(&mut byte);
         let first = tokio::time::timeout(Duration::from_secs(2), first).await;

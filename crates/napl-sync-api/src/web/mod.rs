@@ -7,7 +7,7 @@ pub mod style;
 pub mod view;
 
 use crate::auth::{member_caller, project_name_ok, token_hash, Session};
-use crate::endings::{Came, Ends};
+use crate::endings::Came;
 use crate::hold::{self, Access};
 use crate::server::{peer, read_body, App};
 use crate::wire::SyncError;
@@ -310,9 +310,7 @@ async fn sign_out(app: &App, parts: &Parts) -> Result<Served, SyncError> {
             if asker.came == Came::Browser {
                 let db = app.endings.db.clone();
                 let ending = async move { locks::ending(|| session::end(&db, &hash)).await };
-                app.endings
-                    .carry_out(&asker, Ends::Itself, peer(parts), ending)
-                    .await?;
+                app.endings.leave(&asker, peer(parts), ending).await?;
             }
         }
     }
@@ -323,10 +321,14 @@ async fn sign_out(app: &App, parts: &Parts) -> Result<Served, SyncError> {
 
 async fn signed_in(app: &App, parts: &Parts) -> Result<Option<Session>, SyncError> {
     let secure = session::secure(&app.settings.public_url);
-    match session::cookie(&parts.headers, secure) {
-        Some(token) => session::current(&app.db, token).await,
-        None => Ok(None),
+    let Some(token) = session::cookie(&parts.headers, secure) else {
+        return Ok(None);
+    };
+    let session = session::current(&app.db, token).await?;
+    if let Some((peer, session)) = peer(parts).zip(session.as_ref()) {
+        peer.waits(&session.principal, app.settings.query.timeout);
     }
+    Ok(session)
 }
 
 fn chosen(
