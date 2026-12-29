@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -u
+export CARGO_TERM_COLOR=never
 
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$SELF_DIR/../.." && pwd)
