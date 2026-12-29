@@ -46,6 +46,7 @@ const STOP_WINDOW: usize = 4096;
 const STOP_CHUNK: usize = 128;
 const SECRET_BYTES: usize = 32;
 const SET_ASIDE: &str = "deferred";
+pub const QUOTES: &str = "quotes";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptEvent {
@@ -650,6 +651,29 @@ pub fn record_gaps(workspace: &Path, gaps: &[(&str, String)]) -> io::Result<()> 
     append_gaps(&mut open_segment(workspace)?, gaps)
 }
 
+pub fn record_quoting_gaps(
+    workspace: &Path,
+    reason: &str,
+    gaps: &[(String, Option<Value>)],
+) -> io::Result<()> {
+    if gaps.is_empty() {
+        return Ok(());
+    }
+    let mut segment = open_segment(workspace)?;
+    let at = now();
+    let records: Vec<Value> = gaps
+        .iter()
+        .map(|(detail, quotes)| {
+            let mut value = record::gap(&segment.next_id(), reason, detail, &at);
+            if let Some(quotes) = quotes {
+                value[QUOTES] = quotes.clone();
+            }
+            value
+        })
+        .collect();
+    segment.append_all(&records)
+}
+
 pub fn gap_millis(gap: &Value) -> Option<u64> {
     let named = gap["id"]
         .as_str()
@@ -678,15 +702,16 @@ pub fn gaps_of(scanned: &reader::Scan) -> Vec<Value> {
             .iter()
             .filter(|found| record::kind_of(&found.value) == Some("gap"))
             .map(|found| {
-                (
-                    found.id.clone(),
-                    json!({
-                        "id": found.id,
-                        "reason": found.value["reason"],
-                        "detail": found.value["detail"],
-                        "at": found.value["at"],
-                    }),
-                )
+                let mut gap = json!({
+                    "id": found.id,
+                    "reason": found.value["reason"],
+                    "detail": found.value["detail"],
+                    "at": found.value["at"],
+                });
+                if let Some(quotes) = found.value.get(QUOTES) {
+                    gap[QUOTES] = quotes.clone();
+                }
+                (found.id.clone(), gap)
             }),
     );
     gaps.sort_by(|left, right| left.0.cmp(&right.0));

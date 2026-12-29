@@ -241,12 +241,15 @@ fn maintain(store_root: &Path, workspace: Option<&Path>, event: &str) {
     let Ok(data) = links::data_dir(store_root) else {
         return;
     };
-    if let (SESSION_START, Some(root)) = (event, workspace) {
-        if let Err(error) = checkouts::arrive(root) {
-            note(&format!(
-                "cannot bring in what waits in other checkouts: {error}"
-            ));
-        }
+    let checkouts = if event == SESSION_START {
+        checkouts::arrive(workspace)
+    } else {
+        workspace.map_or(Ok(()), checkouts::register)
+    };
+    if let Err(error) = checkouts {
+        note(&format!(
+            "cannot bring in what waits in other checkouts: {error}"
+        ));
     }
     let now = clock::now_millis();
     let days = workspace.map_or(retention::DEFAULT_DAYS, retention::days);

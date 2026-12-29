@@ -134,8 +134,15 @@ exists. The next session in another checkout took over its drafts and your local
 Prompts left open stayed behind: the gap names the old path, counts them and previews the
 newest five. Ask for anything there that still matters.
 
-A checkout on a drive that is not mounted counts as gone. Mount it before you start a session
-in another checkout of the same repository. If its drafts were already moved, decide on them
+The prompts of a removed worktree are not kept for good. They are removed when they are due
+by the retention that worktree had, a waiting or `deferred` one after at least 90 days, and
+their previews disappear with them. An open one leaves a `prompt-expired` gap when the session
+that removes it belongs to the same repository. Deleting the whole repository changes nothing:
+a session in any other project removes them.
+
+A checkout on a drive that is not mounted counts as gone, so a session in any project removes
+what is due in it. Mount it before you start a session in another checkout of the same
+repository. If its drafts were already moved, decide on them
 where they are now, shown by `napl proposal list`.
 
 ### torn-tail

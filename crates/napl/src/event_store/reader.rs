@@ -98,7 +98,13 @@ fn fault_text(fault: LineFault) -> &'static str {
     }
 }
 
-fn read_segment(dir: &Path, name: &str, writer: &str, skipped: &[&str], scan: &mut Scan) {
+fn read_segment(
+    dir: &Path,
+    name: &str,
+    writer: &str,
+    skip: &dyn Fn(&[u8]) -> bool,
+    scan: &mut Scan,
+) {
     let bytes = match fs::read(dir.join(name)) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -127,7 +133,7 @@ fn read_segment(dir: &Path, name: &str, writer: &str, skipped: &[&str], scan: &m
     let mut started = false;
     let mut finished = false;
     for (number, line) in lines.iter().enumerate() {
-        if marked(line, skipped) {
+        if skip(line) {
             continue;
         }
         match parse_line(line) {
@@ -209,7 +215,7 @@ pub fn scan_named(segments_dir: &Path, names: &[String]) -> Scan {
     let mut scanned = Scan::default();
     for name in names {
         if let Some(writer) = segment_writer(name) {
-            read_segment(segments_dir, name, writer, &[], &mut scanned);
+            read_segment(segments_dir, name, writer, &|_| false, &mut scanned);
         }
     }
     merge_by_id(&mut scanned.records);
@@ -236,7 +242,13 @@ pub fn scan_recent(
         let mut bytes = 0;
         for name in names.iter().rev().take(bound.segments) {
             if let Some(writer) = segment_writer(name) {
-                read_segment(segments_dir, name, writer, skipped, &mut scanned);
+                read_segment(
+                    segments_dir,
+                    name,
+                    writer,
+                    &|line| marked(line, skipped),
+                    &mut scanned,
+                );
             }
             unread -= 1;
             bytes += scanned.segments.last().map_or(0, |read| read.bytes);
@@ -267,6 +279,18 @@ pub fn scan_newest(segments_dir: &Path, newest: Option<usize>) -> io::Result<Sca
         }
         attempts += 1;
     }
+}
+
+pub fn scan_mentioning(segments_dir: &Path, ids: &[&str]) -> io::Result<Scan> {
+    let mut scanned = Scan::default();
+    for name in list_segments(segments_dir)? {
+        if let Some(writer) = segment_writer(&name) {
+            let unmentioned = |line: &[u8]| !marked(line, ids);
+            read_segment(segments_dir, &name, writer, &unmentioned, &mut scanned);
+        }
+    }
+    merge_by_id(&mut scanned.records);
+    Ok(scanned)
 }
 
 pub fn scan(segments_dir: &Path) -> io::Result<Scan> {
