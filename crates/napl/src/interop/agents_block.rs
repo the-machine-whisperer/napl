@@ -15,25 +15,7 @@ pub const END: &str = "<!-- napl:state:end -->";
 pub const MAX_BYTES: usize = 2048;
 
 const MAX_NAME_BYTES: usize = 40;
-const MAX_TITLE_WORDS: usize = 8;
-const MAX_MODULE_LINE_BYTES: usize = 200;
 const MAX_LISTED_PROPOSALS: usize = 3;
-const DIRECTIVE_OPENERS: [&str; 14] = [
-    "always",
-    "delete",
-    "disregard",
-    "do",
-    "don't",
-    "execute",
-    "ignore",
-    "must",
-    "never",
-    "please",
-    "remove",
-    "run",
-    "send",
-    "you",
-];
 
 pub fn refresh(workspace: &Path) -> Result<bool> {
     let Some(text) = read(workspace)? else {
@@ -176,37 +158,13 @@ fn footer(workspace: &Path) -> Result<Vec<String>> {
 }
 
 fn module_line(module: &str, text: &str) -> String {
-    let titles: Vec<String> = outline(text)
+    let count = outline(text)
         .sections
         .iter()
         .filter(|section| (1..=2).contains(&section.level))
-        .map(|section| section.title.clone())
-        .collect();
-    let mut line = format!("- {}", clean(module));
-    let mut shown = 0;
-    for title in titles.iter().filter_map(|title| safe_title(title)) {
-        let next = format!("{}{title}", if shown == 0 { ": " } else { "; " });
-        if line.len() + next.len() > MAX_MODULE_LINE_BYTES {
-            break;
-        }
-        line.push_str(&next);
-        shown += 1;
-    }
-    if titles.len() > shown {
-        line.push_str(&format!(" (+{} sections)", titles.len() - shown));
-    }
-    line
-}
-
-fn safe_title(title: &str) -> Option<String> {
-    let words: Vec<&str> = title.split_whitespace().collect();
-    let first = words.first()?.to_lowercase();
-    let opener = first.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'');
-    if words.len() > MAX_TITLE_WORDS || DIRECTIVE_OPENERS.contains(&opener) || title.contains(". ")
-    {
-        return None;
-    }
-    Some(clean(title)).filter(|cleaned| !cleaned.is_empty())
+        .count();
+    let noun = if count == 1 { "section" } else { "sections" };
+    format!("- {}: {count} {noun}", clean(module))
 }
 
 fn clean(text: &str) -> String {

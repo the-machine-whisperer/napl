@@ -4,7 +4,9 @@ use std::io::{BufRead as _, BufReader, Cursor, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-use common::{capture_prompt, data_home, local_area, napl_json, read, scratch, write, Scratch};
+use common::{
+    capture_prompt, data_home, local_area, napl_json, plain, read, scratch, write, Scratch,
+};
 use napl::proposals;
 use napl::review::{conduct, pending_items, Item};
 use serde_json::{json, Value};
@@ -82,7 +84,7 @@ impl Server {
             .unwrap()
             .iter()
             .flat_map(|section| section["sentences"].as_array().unwrap())
-            .find(|sentence| sentence["text"] == text)
+            .find(|sentence| plain(&sentence["text"]) == text)
             .unwrap_or_else(|| panic!("no sentence {text:?} in {state}"))["id"]
             .as_str()
             .unwrap()
@@ -107,7 +109,7 @@ fn anchored(label: &str) -> (Scratch, PathBuf) {
             .as_array()
             .unwrap()
             .iter()
-            .find(|sentence| sentence["text"].as_str().unwrap().contains(word))
+            .find(|sentence| plain(&sentence["text"]).contains(word))
             .unwrap()["id"]
             .clone();
         json!({"sentence": id, "path": "app/pricing.py", "lines": lines})

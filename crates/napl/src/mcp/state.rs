@@ -3,6 +3,7 @@ use std::path::Path;
 use napl_store::hash::content_hash;
 use serde_json::{json, Map, Value};
 
+use super::common::{delimit, delimited};
 use super::tools::no_workspace;
 use crate::amend::{outline, Outline, Refusal, Sentence};
 use crate::digest::{aside_view, drift_counts, newest_aside, open_proposals, preview};
@@ -17,6 +18,8 @@ use crate::workspace::{covers_path, discover_sources};
 
 const LISTED_LIMIT: usize = 50;
 const PREVIEW_CHARS: usize = 120;
+const HOOK_FAILED_GAP: &str = "hook-response-failed";
+const QUOTED_LIST: &str = "; open: ";
 
 struct Scope {
     modules: Option<Vec<String>>,
@@ -55,16 +58,21 @@ pub fn napl_state(workspace: Option<&Path>, arguments: &Value) -> Result<Value, 
             "d1": drift.map(|(_, d1)| d1),
             "d2Open": verdicts::awaiting_direction(workspace).ok().map(|waiting| waiting.len()),
         },
-        "captureGaps": gaps.into_iter().skip(omitted_gaps).map(|gap| checkouts::shown(workspace, gap)).collect::<Vec<Value>>(),
+        "captureGaps": gaps.into_iter().skip(omitted_gaps).map(|gap| gap_json(workspace, gap)).collect::<Vec<Value>>(),
     });
     if let Some(detail) = refused {
-        state["proposalsRefused"] = Value::String(detail);
+        state["proposalsRefused"] = Value::String(delimited(&detail));
     }
     let shown = newest_aside(&left.aside);
     if !shown.is_empty() {
         state["setAside"] = shown
             .iter()
-            .map(|aside| aside_view(workspace, aside, PREVIEW_CHARS))
+            .map(|aside| {
+                let mut view = aside_view(workspace, aside, PREVIEW_CHARS);
+                delimit(&mut view["reason"]);
+                delimit(&mut view["preview"]);
+                view
+            })
             .collect();
     }
     let omitted_aside = left.aside.len() - shown.len();
@@ -88,10 +96,23 @@ fn store_refusal(err: &std::io::Error) -> Refusal {
 fn event_json(workspace: &Path, event: &PromptEvent) -> Value {
     json!({
         "promptEventId": event.id,
-        "preview": preview(workspace, &event.prompt, PREVIEW_CHARS),
+        "preview": delimited(&preview(workspace, &event.prompt, PREVIEW_CHARS)),
         "at": event.at,
         "editedPaths": event.edited_paths,
     })
+}
+
+fn gap_json(workspace: &Path, gap: Value) -> Value {
+    let mut gap = checkouts::shown(workspace, gap);
+    let quotes = gap["reason"] == HOOK_FAILED_GAP
+        || (gap["reason"] == checkouts::GONE_GAP
+            && gap["detail"]
+                .as_str()
+                .is_some_and(|detail| detail.contains(QUOTED_LIST)));
+    if quotes {
+        delimit(&mut gap["detail"]);
+    }
+    gap
 }
 
 pub fn discover(workspace: &Path) -> Result<Vec<SourceModule>, Refusal> {
@@ -255,7 +276,7 @@ pub(super) fn sentence_json(module: &str, shape: &Outline, sentence: &Sentence) 
     json!({
         "id": sentence.id,
         "ref": reference,
-        "text": sentence.text,
+        "text": delimited(&sentence.text),
         "lines": [sentence.line_start, sentence.line_end],
     })
 }
@@ -274,6 +295,7 @@ fn module_json(source: &SourceModule, text: &str, full: bool) -> Value {
                 "level": section.level,
                 "sentenceCount": sentences.len(),
             });
+            delimit(&mut entry["title"]);
             if full {
                 entry["sentences"] = sentences
                     .iter()
@@ -315,7 +337,7 @@ fn proposal_json(view: &ProposalView) -> Value {
     json!({
         "id": view.id,
         "module": view.module,
-        "summary": view.summary,
+        "summary": delimited(&view.summary),
         "status": view.state,
         "promptEventIds": view.prompt_event_ids,
     })

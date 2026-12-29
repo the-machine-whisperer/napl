@@ -3,6 +3,7 @@ use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
+use super::common::delimited;
 use crate::amend::sentence_diff;
 use crate::digest::inline;
 use crate::disk;
@@ -128,8 +129,8 @@ fn hint(sentences: &[(Value, String)], from_tree: bool) -> String {
         .map(|(sentence, text)| format!("{sentence} is \"{}\"", inline(text, SENTENCE_CHARS)))
         .collect();
     format!(
-        "{hint}. Give each range the sentence it implements: {}",
-        listed.join("; ")
+        "{hint}. Give each range the sentence it implements:\n{}",
+        delimited(&listed.join("; "))
     )
 }
 
@@ -258,8 +259,8 @@ fn question(left: &Left, module: Option<&str>) -> String {
             .filter(|change| change.module == module)
             .collect();
         parts.push(format!(
-            "If a sentence still describes its changed lines, send this call again with disposition no-spec-change, module {module:?} and the attribution below, and keep only the claims that are true: {}",
-            quoted(&named)
+            "If a sentence still describes its changed lines, send this call again with disposition no-spec-change, module {module:?} and the attribution below, and keep only the claims that are true:\n{}",
+            delimited(&quoted(&named))
         ));
     }
     let silent = |change: &&Change| {
@@ -331,6 +332,6 @@ pub fn unexplained(workspace: &Path, prompt_ids: &[String]) -> Map<String, Value
         return Map::new();
     }
     let members = asked(workspace, &edited, prompt_ids)
-        .unwrap_or_else(|err| json!({"unexplainedRefused": err.detail}));
+        .unwrap_or_else(|err| json!({"unexplainedRefused": delimited(&err.detail)}));
     members.as_object().cloned().unwrap_or_default()
 }

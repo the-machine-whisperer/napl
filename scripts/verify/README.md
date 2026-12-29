@@ -61,6 +61,11 @@ The full list of eleven follows under "Reason vocabulary".
 
 The validator rejects a key outside the eight above, a `sut` key outside `bin` and `rev`, and a non-null `sut.rev` that is not 7 to 40 lowercase hex digits.
 
+## Gates of the toolchain
+
+- `supply-chain.sh [--online]`: V-29, licences, bans, sources, the SBOM and the secrets inventory; `--online` adds the advisory checks.
+- `injection.sh`: V-35, needs `NAPL_BIN`. Hostile teammate text is read back from the session-start digest, the prompt note, the AGENTS.md block, `napl_state`, `napl_context`, the MCP resources and the MCP prompts.
+
 ## Command protocols of the rigs
 
 Two rigs run the system under test as an external command. Both pass a command line, never a path, so a shell-quoted argument list works.

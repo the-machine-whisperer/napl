@@ -8,7 +8,7 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use common::{injected_event_id, local_area, scratch};
+use common::{injected_event_id, local_area, plain, scratch};
 use napl::event_store::{clock, record, ulid};
 use repo::{git, run, workspace, NAPL};
 use serde_json::{json, Value};
@@ -397,7 +397,7 @@ fn open_prompt_id(ws: &Path) -> String {
         .as_array()
         .unwrap()
         .iter()
-        .find(|event| event["preview"] == OPEN_PROMPT)
+        .find(|event| plain(&event["preview"]) == OPEN_PROMPT)
         .map(|event| event["promptEventId"].as_str().unwrap().to_string())
         .unwrap_or_else(|| panic!("the open prompt is not listed: {status}"))
 }
@@ -421,8 +421,8 @@ fn a_deferred_prompt_stays_in_view_until_it_gets_another_disposition() {
         assert_eq!(held.as_array().unwrap().len(), 1, "{held}");
         assert_eq!(held[0]["promptEventId"], json!(id));
         assert_eq!(held[0]["disposition"], "deferred");
-        assert_eq!(held[0]["reason"], reason);
-        assert_eq!(held[0]["preview"], "Round prices to whole cents");
+        assert_eq!(plain(&held[0]["reason"]), reason);
+        assert_eq!(plain(&held[0]["preview"]), "Round prices to whole cents");
     }
     let digest = session_start(&main);
     assert!(

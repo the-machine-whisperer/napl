@@ -4,7 +4,7 @@ use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use common::{capture_prompt, data_home, napl_json, read, scratch, write, Scratch};
+use common::{capture_prompt, data_home, napl_json, plain, read, scratch, write, Scratch};
 use napl::proposals;
 use napl::review::{conduct, pending_items, Item};
 use serde_json::{json, Value};
@@ -22,7 +22,7 @@ fn sentence_id(root: &Path, text: &str) -> String {
         .as_array()
         .unwrap()
         .iter()
-        .find(|sentence| sentence["text"] == text)
+        .find(|sentence| plain(&sentence["text"]) == text)
         .unwrap()["id"]
         .as_str()
         .unwrap()
@@ -221,6 +221,32 @@ fn the_hint_of_a_working_tree_draft_names_from_working_tree_and_its_repeat_repla
     assert!(again.get("refusal").is_none(), "{again}");
     assert!(again.get("unclaimed").is_none(), "{again}");
     assert_eq!(open_proposals(&root), [id_of(&again)]);
+}
+
+#[test]
+fn the_sentences_a_hint_quotes_stand_between_the_data_tags() {
+    let (_dir, root) = anchored("unclaimed-quoted");
+    let event = capture_prompt(&root, "a discount never goes below zero");
+    floored(&root);
+    edit(&root, PROMPT_PATH, DISCOUNT, &format!("{DISCOUNT} {FLOOR}"));
+    edit(
+        &root,
+        PROMPT_PATH,
+        FLOOR,
+        &format!("{FLOOR} A discount is logged."),
+    );
+    let call = json!({"promptEventIds": [event], "disposition": "amended", "module": "pricing", "fromWorkingTree": true});
+
+    let answer = tool(&root, "napl_propose", call);
+
+    let hint = answer["hint"].as_str().unwrap();
+    let (_, quoted) = hint
+        .split_once("it implements:\n<napl-data>\n")
+        .unwrap_or_else(|| panic!("{hint}"));
+    assert!(
+        quoted.contains("A discount is logged.") && quoted.contains("\n</napl-data>"),
+        "{hint}"
+    );
 }
 
 #[test]
