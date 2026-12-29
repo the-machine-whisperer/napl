@@ -17,6 +17,10 @@ const PAGES: Page[] = [
         'what erasure cannot reach: git, every clone and the hosted copy',
         /(?=.*eras)(?=.*cannot reach)(?=.*committed to git)(?=.*every clone)(?=.*(server|hosted))(?=.*copy)/i,
       ],
+      [
+        'a checkout that exists and never has another session keeps its records',
+        /checkout that exists and never has another session keeps its records/i,
+      ],
     ],
   },
   {
@@ -37,10 +41,10 @@ const NOT_COVERED = [
   'that a real backup expires: only what the documents tell the operator is read',
   'object storage other than the in-memory stand-in the script serves',
   'a database other than a fresh PostgreSQL the script starts',
-  'events of a workspace that gets no later session, such as a removed worktree: measured in a.removedWorktree, not judged',
+  'events of a checkout that exists and never has another session',
 ]
 const THRESHOLDS = {
-  a: 'records older than the retention gone after session-start, younger ones byte for byte, a waiting or deferred prompt kept 90 days and then reported without its text',
+  a: 'records older than the retention gone after session-start, younger ones byte for byte, a waiting or deferred prompt kept 90 days and then reported without its text; the same after a worktree or a repository was removed, with no preview of a due prompt left in the main checkout',
   b: '0 canaries under the data root after the documented deletion, the other workspace and the committed .napl unchanged',
   c: '0 columns holding the name, audit rows equal but for one tombstone, every credential 401, the second person and the mirrored objects unchanged',
   d: 'the pages say what erasure cannot reach and what backups hold',
@@ -61,7 +65,7 @@ function without(page: Page, source: string): string {
   if (page.section !== null) return source.split(`## ${page.section}\n`)[0] ?? ''
   return source
     .split(/\n\s*\n/)
-    .filter((block) => !/eras/i.test(block))
+    .filter((block) => !page.needs.some(([, pattern]) => pattern.test(block.replaceAll(/\s+/g, ' '))))
     .join('\n\n')
 }
 

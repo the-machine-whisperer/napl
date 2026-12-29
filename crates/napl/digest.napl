@@ -89,6 +89,7 @@ whole event store.
   the longer of that and 90 days.
 - The capture gaps of the last 7 days: their count and their reasons, and
   each `checkout-gone` gap's detail as `shown` of the event store gives it,
+  which quotes no prompt that is due,
   newest first, at most ten.
 
 A scan that fails says the parts are unavailable.
