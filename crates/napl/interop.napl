@@ -104,4 +104,6 @@ default, at the workspace root: frontmatter `module` and `kind: spec`, then
 the text of AGENTS.md without its state block. It writes only when that
 file is absent and reports `written: false` otherwise. A module name that
 is already declared elsewhere, an empty seed and a body the prompt reader
-refuses are refused.
+refuses are refused. A `--module` name is 1 to 100 ASCII letters, digits,
+hyphens and underscores, narrower than the rule for module names in
+napl.napl, and any other name is refused.

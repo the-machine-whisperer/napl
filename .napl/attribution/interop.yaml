@@ -60,7 +60,7 @@ entries:
     note: "export agent-trace prints one record per landed transition since the one given"
   - promptLines:
       - 97
-      - 102
+      - 104
     file: "crates/napl/src/interop/agents_md.rs"
     lines:
       - 11
@@ -138,3 +138,11 @@ entries:
       - 172
       - 178
     note: "a module name that breaks the rule is listed as the fixed unfit name"
+  - promptLines:
+      - 102
+      - 104
+    file: "crates/napl/src/interop/agents_md.rs"
+    lines:
+      - 14
+      - 24
+    note: "import refuses a module name that is not 1 to 100 ASCII letters, digits, hyphens and underscores"

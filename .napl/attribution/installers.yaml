@@ -68,12 +68,12 @@ entries:
     note: "git hooks are written where git runs them, through a hook manager when one owns them"
   - promptLines:
       - 214
-      - 312
+      - 348
     file: "crates/napl/src/requires.rs"
     lines:
       - 44
-      - 417
-    note: "the version pin says which napl may write this store and refuses the rest"
+      - 468
+    note: "the version pin is read and judged per workspace and decides what napl refuses"
   - promptLines:
       - 36
       - 39
@@ -138,3 +138,91 @@ entries:
       - 477
       - 503
     note: "the harnesses set up in the project, each row saying whether its hook file runs every command"
+  - promptLines:
+      - 223
+      - 226
+    file: "crates/napl/src/requires.rs"
+    lines:
+      - 114
+      - 124
+    note: "the MCP server asks tool_refusal, where napl_propose counts as a write"
+  - promptLines:
+      - 226
+      - 228
+    file: "crates/napl/src/requires.rs"
+    lines:
+      - 229
+      - 234
+    note: "the workspace asked about is that of --workspace, else of the working directory"
+  - promptLines:
+      - 228
+      - 237
+    file: "crates/napl/src/requires.rs"
+    lines:
+      - 202
+      - 212
+    note: "every command asks unless the list of exempt ones names it"
+  - promptLines:
+      - 237
+      - 239
+    file: "crates/napl/src/requires.rs"
+    lines:
+      - 138
+      - 159
+    note: "a refusal names what was found and the command that gets out of it"
+  - promptLines:
+      - 241
+      - 246
+    file: "crates/napl/src/requires.rs"
+    lines:
+      - 105
+      - 112
+    note: "a pin napl cannot read is refused by every command and tool that asks"
+  - promptLines:
+      - 246
+      - 248
+    file: "crates/napl/src/requires.rs"
+    lines:
+      - 243
+      - 254
+    note: "postcommit records a version-skew gap and exits 0"
+  - promptLines:
+      - 250
+      - 255
+    file: "crates/napl/src/requires.rs"
+    lines:
+      - 214
+      - 227
+    note: "the writing commands refused outside the range"
+  - promptLines:
+      - 257
+      - 258
+    file: "crates/napl/src/requires.rs"
+    lines:
+      - 161
+      - 177
+    note: "status adds pin with its state and omits it otherwise"
+  - promptLines:
+      - 260
+      - 261
+    file: "crates/napl/src/requires.rs"
+    lines:
+      - 256
+      - 280
+    note: "napl mcp still speaks the protocol and exits 24"
+  - promptLines:
+      - 263
+      - 265
+    file: "crates/napl/src/requires.rs"
+    lines:
+      - 126
+      - 129
+    note: "range_refusal is what a write asks where it happens"
+  - promptLines:
+      - 270
+      - 276
+    file: "crates/napl/src/requires.rs"
+    lines:
+      - 186
+      - 193
+    note: "behind the pin what the pin allows and writes asks before_a_write, merge and review excepted"

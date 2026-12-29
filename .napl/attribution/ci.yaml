@@ -27,96 +27,96 @@ entries:
       - 56
     note: "the paths a diff touches are read from the unified diff on standard input"
   - promptLines:
-      - 34
-      - 77
+      - 38
+      - 81
     file: "crates/napl/src/ci/intent.rs"
     lines:
       - 24
       - 324
     note: "intent-diff finds the sentence changes between the base snapshot and HEAD and the code left unexplained"
   - promptLines:
-      - 79
-      - 88
+      - 83
+      - 92
     file: "crates/napl/src/ci/mod.rs"
     lines:
       - 158
       - 199
     note: "unexplainedSpecs and newSpecs name prompt files no landing or shared proposal explains"
   - promptLines:
-      - 90
-      - 108
+      - 94
+      - 112
     file: "crates/napl/src/ci/markdown.rs"
     lines:
       - 7
       - 249
     note: "the markdown form is a capped pull request comment that renders every string as inert text"
   - promptLines:
-      - 112
-      - 118
+      - 116
+      - 122
     file: "crates/napl/src/ci/mod.rs"
     lines:
       - 201
       - 259
     note: "spec-sync needs a base snapshot and one base policy input and prints what the review spec sync prints"
   - promptLines:
-      - 122
-      - 128
+      - 126
+      - 132
     file: "crates/napl/src/ci/checks.rs"
     lines:
       - 14
       - 47
     note: "ci drift prints the drift findings and the verdicts awaiting a person"
   - promptLines:
-      - 143
-      - 145
+      - 147
+      - 149
     file: "crates/napl/src/ci/checks.rs"
     lines:
       - 49
       - 61
     note: "ci land checks the merged store as fsck does"
   - promptLines:
-      - 43
-      - 44
+      - 47
+      - 48
     file: "crates/napl/src/ci/intent.rs"
     lines:
       - 308
       - 310
     note: "the intent diff body carries the warnings of the base policy"
   - promptLines:
-      - 45
-      - 46
+      - 49
+      - 50
     file: "crates/napl/src/ci/markdown.rs"
     lines:
       - 212
       - 215
     note: "the comment says each warning on a line of its own"
   - promptLines:
-      - 130
       - 134
+      - 138
     file: "crates/napl/src/ci/judge.rs"
     lines:
       - 90
       - 137
     note: "a diff touches a sentence through its prompt lines, its claimed code, a finding beside that code or a stale claim in a changed file"
   - promptLines:
-      - 130
-      - 130
+      - 134
+      - 134
     file: "crates/napl/src/ci/judge.rs"
     lines:
       - 139
       - 155
     note: "the sentences in question are those of modules that are not specs, all of them without a diff"
   - promptLines:
-      - 134
       - 138
+      - 142
     file: "crates/napl/src/ci/judge.rs"
     lines:
       - 157
       - 176
     note: "judge is off when no stored verdict names a sentence in question, else it counts stand, wait and missing"
   - promptLines:
-      - 138
-      - 138
+      - 142
+      - 142
     file: "crates/napl/src/ci/checks.rs"
     lines:
       - 22

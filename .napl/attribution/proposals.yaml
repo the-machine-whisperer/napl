@@ -75,32 +75,32 @@ entries:
       - 1004
     note: "approval writes the decision and lands what the proposal composes, with its claims"
   - promptLines:
-      - 373
-      - 401
+      - 383
+      - 411
     file: "crates/napl/src/proposals.rs"
     lines:
       - 1264
       - 1356
     note: "what a commit lands is recorded as provenance"
   - promptLines:
-      - 403
-      - 417
+      - 413
+      - 427
     file: "crates/napl/src/proposals.rs"
     lines:
       - 1401
       - 1553
     note: "napl proposal lists, shows, shares and withdraws the drafts"
   - promptLines:
-      - 419
-      - 439
+      - 429
+      - 449
     file: "crates/napl/src/principal.rs"
     lines:
       - 21
       - 395
     note: "napl config principal reads or sets who decisions are recorded as, from the git identity or a config file"
   - promptLines:
-      - 441
-      - 460
+      - 451
+      - 470
     file: "crates/napl/src/proposals.rs"
     lines:
       - 38
@@ -147,18 +147,26 @@ entries:
       - 888
     note: "one Listing, and so one Readings, serves a whole listing"
   - promptLines:
-      - 443
-      - 446
+      - 453
+      - 456
     file: "crates/napl/src/proposals.rs"
     lines:
       - 466
       - 487
     note: "drafts close to the policy retention are reported as expiring"
   - promptLines:
-      - 443
-      - 448
+      - 453
+      - 458
     file: "crates/napl/src/proposals.rs"
     lines:
       - 489
       - 503
     note: "drafts expire after the retention and local decisions after the longer of it and 90 days"
+  - promptLines:
+      - 373
+      - 374
+    file: "crates/napl/src/landing.rs"
+    lines:
+      - 1048
+      - 1056
+    note: "the decision record of an approval by policy names the surface auto-policy, one of the closed list"

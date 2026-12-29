@@ -54,9 +54,16 @@ The proven store already exists as a hand-ported crate at
 kinds, same `.napl/store/` on-disk layout with HEAD compare-and-swap,
 module-keyed locks, and dead-holder steal, ported code and tests from the
 legacy store crates). Use its public API through a path dependency; do not
-reimplement, wrap thinly, or fork any of its types or logic. The four new
+reimplement, wrap thinly, or fork any of its types or logic, except to
+read fast, as the next paragraph says. The four new
 object kinds the compiler needs (`transition`, `receipt`, `surface`,
 `target-def`) already exist in it additively.
+
+An envelope passes a quick form of the checks first, and `verify_object`
+of `napl-store` judges every one that does not pass it.
+A reading that meets the same object many times remembers the objects it
+has read, keeps the packs open for as long as it lives and reads their
+indexes itself, leaving to `napl-store` an index it cannot read that way.
 
 ::: test
 name: the ported store hashes objects exactly as the original store crates did

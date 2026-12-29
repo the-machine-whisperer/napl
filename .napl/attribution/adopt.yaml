@@ -7,8 +7,8 @@ entries:
       - 22
     file: "crates/napl/src/review/adopt.rs"
     lines:
-      - 679
-      - 698
+      - 682
+      - 701
     note: "the presence checks run first and refuse as adopt-refused with exit 37"
   - promptLines:
       - 22
@@ -72,7 +72,7 @@ entries:
     file: "crates/napl/src/review/adopt.rs"
     lines:
       - 615
-      - 676
+      - 679
     note: "the outcomes nothing-to-adopt, declined, waiting and adopted"
   - promptLines:
       - 64
