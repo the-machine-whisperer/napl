@@ -100,7 +100,7 @@ in_suite() {
   extra=()
   wrap=()
   if [ "$MODE" = sync ]; then
-    extra=(NAPL_SYNC_TOKEN=rig-token NAPL_SYNC_CREDENTIALS=file)
+    extra=(NAPL_SYNC_TOKEN=rig-token NAPL_SYNC_SERVER="$ENDPOINT" NAPL_SYNC_CREDENTIALS=file)
     wrap=("$UNSHARE" --map-current-user --net)
   fi
   (cd "$PROJECT" && env -i \
