@@ -186,7 +186,9 @@ gate and no reminder. `omitted` counts what was left out, under
 and `d1`, null when the report cannot be made, and `d2Open`, the number
 of standing verdicts awaiting a direction, null when they cannot be read.
 A prompt that does not parse refuses with `prompt-invalid`; an unreadable
-workspace or event store with `io-error`.
+workspace or event store with `io-error`. A process
+that answers again keeps each prompt's sections per depth and uses them only
+where its path, module name, kind and whole text are unchanged.
 
 A state longer than 40,000 bytes of canonical JSON drops every sentence
 list, keeps the counts, names a `resourceLink`, the module when only one
