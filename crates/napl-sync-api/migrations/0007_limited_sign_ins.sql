@@ -23,8 +23,7 @@ create policy tenant on org_people using (org = current_setting('app.org', true)
 create policy admin_all on org_people to current_user using (true) with check (true);
 create function remember_member() returns trigger as $$
 begin
-    insert into principals (id) values (new.principal)
-        on conflict (id) do update set created_at = principals.created_at;
+    insert into principals (id) values (new.principal) on conflict do nothing;
     insert into org_people (org, principal) values (new.org, new.principal) on conflict do nothing;
     return null;
 end;

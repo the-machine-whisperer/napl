@@ -356,26 +356,23 @@ pub(crate) async fn ask(
         .ok_or_else(unauthenticated)
 }
 
-/// Asks again under the lock that ending a sign-in or a grant takes, so an
-/// ending that has answered is seen and one in flight waits for the write. That
-/// lock is the name of whoever calls; for a grant, the name of its root, so
-/// that ending a person ends the grants that go back to them in one step.
-/// `about` is the principal the write changes. A write that may take long asks
-/// here last, right before it commits, so that it holds nobody's name longer
-/// than the asking.
+/// Goes into the name of whoever calls and asks again, so an ending that has
+/// answered is seen, and one that commits later waits until this transaction is
+/// over. The name of a grant is that of its root, so that ending a person ends
+/// the grants that go back to them in one step. A write that may take long asks
+/// here last, right before it commits, so that no ending waits for more than
+/// that.
 pub(crate) async fn still(
     tx: &Transaction<'_>,
     who: &Caller,
     project: &str,
-    about: Option<&str>,
     enough: impl Fn(Role) -> bool,
 ) -> Result<Role, SyncError> {
-    let acting = match &who.credential {
-        Credential::Anonymous => None,
-        Credential::Session(_) => Some(who.actor.as_str()),
-        Credential::Grant { root, .. } => Some(root.as_str()),
-    };
-    locks::names(tx, acting, about).await?;
+    match &who.credential {
+        Credential::Anonymous => {}
+        Credential::Session(_) => locks::enter(tx, &who.actor).await?,
+        Credential::Grant { root, .. } => locks::enter(tx, root).await?,
+    }
     ask(tx, who, project, enough).await
 }
 

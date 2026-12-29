@@ -1,15 +1,15 @@
 use crate::auth::{
     ask, bearer, mint_token, principal_ok, still, token_hash, Caller, Credential, Role, GRANTS,
 };
-use crate::cas::lock_project;
-use crate::db::{db_err, scoped, set, Db};
+use crate::db::{db_err, scoped, set, Conn, Db};
 use crate::hold::{self, Access};
 use crate::invitation;
-use crate::locks::{self, Mode};
+use crate::locks::{self, Ended};
 use crate::policy::{self, DEFAULT_PROTECTED, MAX_POLICY_BYTES};
 use crate::server::App;
 use crate::wire::{
-    forbidden, last_owner, policy_invalid, too_many_tokens, unauthenticated, usage, SyncError,
+    ended_but, forbidden, last_owner, policy_invalid, too_many_tokens, unauthenticated, usage,
+    SyncError,
 };
 use axum::http::HeaderMap;
 use serde_json::{json, Map, Value};
@@ -27,43 +27,59 @@ pub(crate) fn owner(who: &Caller) -> Result<(), SyncError> {
     }
 }
 
+/// Asks whether the caller is still let in as an owner. The transaction holds the
+/// project's row.
+async fn owner_still(tx: &Transaction<'_>, who: &Caller, project: &str) -> Result<(), SyncError> {
+    still(tx, who, project, |role| role == Role::Owner).await?;
+    Ok(())
+}
+
 /// Opens a change of who or what may do something in a project: takes the
 /// project's row, then asks again whether the caller is still let in as an
-/// owner. `about` is the principal the change is about.
+/// owner.
 pub(crate) async fn still_owner(
     tx: &Transaction<'_>,
     who: &Caller,
     project: &str,
-    about: Option<&str>,
 ) -> Result<(), SyncError> {
-    lock_project(tx, project).await?;
-    still(tx, who, project, about, |role| role == Role::Owner).await?;
-    Ok(())
+    locks::project_briefly(tx, project).await?;
+    owner_still(tx, who, project).await
 }
 
 /// The number of what the grants of a project that go back to one root stand
-/// on. It is made when there is none, and the number of one that was ended never
-/// comes back.
+/// on. It is made when there is none, unless the root is being erased, and the
+/// number of one that was ended never comes back. One that is there is read and
+/// not locked, so that nothing keeps an ending from deleting it. The caller holds
+/// the project's row.
 pub(crate) async fn stand_grants(
     tx: &Transaction<'_>,
     org: &str,
     project: &str,
     root: &str,
 ) -> Result<i64, SyncError> {
-    let row = tx
-        .query_one(
-            "insert into grant_standings (org, project, root) values ($1, $2, $3) \
-             on conflict (project, root) do update set root = excluded.root returning id",
+    let there = tx
+        .query_opt(
+            "select id from grant_standings where project = $1 and root = $2",
+            &[&project, &root],
+        )
+        .await
+        .map_err(db_err)?;
+    if let Some(row) = there {
+        return Ok(row.get(0));
+    }
+    let made = tx
+        .query_opt(
+            "insert into grant_standings (org, project, root) select $1::text, $2::text, $3::text \
+             where not exists (select 1 from erasures where principal = $3::text) returning id",
             &[&org, &project, &root],
         )
         .await
         .map_err(db_err)?;
-    Ok(row.get(0))
+    made.map(|row| row.get(0)).ok_or_else(unauthenticated)
 }
 
 /// Ends the grants of a project that go back to a principal, those they minted
-/// and those minted with one of them, by the one row they all stand on. The
-/// caller owns the principal's name.
+/// and those minted with one of them, by the one row they all stand on.
 async fn revoke_grants(
     tx: &Transaction<'_>,
     principal: &str,
@@ -78,13 +94,15 @@ async fn revoke_grants(
     Ok(())
 }
 
-/// Ends every grant that goes back to a principal, in every project. The caller
-/// owns the principal's name.
-pub(crate) async fn end_all_grants(tx: &Transaction<'_>, principal: &str) -> Result<(), SyncError> {
+/// Ends every grant that goes back to a principal, in every project, and says how
+/// many projects had some.
+pub(crate) async fn end_all_grants(
+    tx: &Transaction<'_>,
+    principal: &str,
+) -> Result<u64, SyncError> {
     tx.execute("delete from grant_standings where root = $1", &[&principal])
         .await
-        .map_err(db_err)?;
-    Ok(())
+        .map_err(db_err)
 }
 
 /// Refuses one more grant than a project may hold. The caller holds the
@@ -108,26 +126,25 @@ async fn room_for_a_grant(tx: &Transaction<'_>, project: &str) -> Result<(), Syn
 }
 
 /// Leaving the last project of an org ends the sign-ins limited to it. One
-/// without a limit is the operator's to give and stays. The caller owns the
-/// principal's name.
-async fn end_member(
-    tx: &Transaction<'_>,
-    org: &str,
-    project: &str,
-    principal: &str,
-) -> Result<(), SyncError> {
-    revoke_grants(tx, principal, project).await?;
-    let left = tx
-        .query_opt(
-            "select 1 from members where principal = $1 and org = $2 limit 1",
-            &[&principal, &org],
-        )
-        .await
-        .map_err(db_err)?;
-    match left {
-        Some(_) => Ok(()),
-        None => crate::device::end_sign_ins(tx, principal, org).await,
-    }
+/// without a limit is the operator's to give and stays.
+async fn leave_org(tx: &Transaction<'_>, org: &str, principal: &str) -> Result<(), SyncError> {
+    tx.execute(
+        "delete from standings where principal = $1 and limited_to = $2 \
+         and not exists (select 1 from members where principal = $1 and org = $2)",
+        &[&principal, &org],
+    )
+    .await
+    .map_err(db_err)?;
+    Ok(())
+}
+
+/// Looks again once a removal is committed. Two removals from the last two
+/// projects of an org each still see the other membership, and the one that
+/// commits later finds none here.
+async fn left_org(conn: &mut Conn, org: &str, principal: &str) -> Result<(), SyncError> {
+    let tx = scoped(conn, org).await?;
+    leave_org(&tx, org, principal).await?;
+    tx.commit().await.map_err(db_err)
 }
 
 pub(crate) struct Audit<'a> {
@@ -215,7 +232,7 @@ pub async fn mint(
     let token = mint_token()?;
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
-    still_owner(&tx, who, project, None).await?;
+    still_owner(&tx, who, project).await?;
     hold::require(&tx, project, Access::Write).await?;
     room_for_a_grant(&tx, project).await?;
     let standing = stand_grants(&tx, &who.org, project, root).await?;
@@ -311,14 +328,17 @@ pub(crate) fn member_json(principal: &str, role: Role) -> String {
     json!({"principal": principal, "role": role.as_str()}).to_string()
 }
 
-pub async fn put_member(
+/// The first part of a change of a member, which ends what their role before gave
+/// them. Somebody who is no member yet has nothing to end, and that change waits
+/// at the project's door.
+pub(crate) async fn put_member(
     app: &App,
     who: &Caller,
     project: &str,
     principal: &str,
     body: Map<String, Value>,
     request_id: &str,
-) -> Result<(u16, Value), SyncError> {
+) -> Result<Ended<(u16, Value)>, SyncError> {
     owner(who)?;
     allow(&body, &["role"])?;
     if !principal_ok(principal) {
@@ -327,7 +347,12 @@ pub async fn put_member(
     let role = role_of(&body)?;
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
-    still_owner(&tx, who, project, Some(principal)).await?;
+    if role_in(&tx, project, principal).await?.is_some() {
+        locks::project_to_end(&tx, project).await?;
+        owner_still(&tx, who, project).await?;
+    } else {
+        still_owner(&tx, who, project).await?;
+    }
     hold::require(&tx, project, Access::Write).await?;
     let previous = role_in(&tx, project, principal).await?;
     if previous == Some(Role::Owner) && role != Role::Owner {
@@ -360,70 +385,78 @@ pub async fn put_member(
     )
     .await?;
     tx.commit().await.map_err(db_err)?;
-    Ok((
-        200,
-        json!({"v": 1, "principal": principal, "role": role.as_str()}),
-    ))
+    Ok(Ended {
+        answer: (
+            200,
+            json!({"v": 1, "principal": principal, "role": role.as_str()}),
+        ),
+        conn,
+        name: previous.map(|_| principal.to_string()),
+    })
 }
 
-/// Cuts someone off, member or invited. That is no project write, so it goes on
-/// while the project is frozen.
-pub async fn remove_member(
+/// The first part of cutting someone off, member or invited. That is no project
+/// write, so it goes on while the project is frozen. Sent again it waits again
+/// for what is in flight, whatever it still finds.
+pub(crate) async fn remove_member(
     app: &App,
     who: &Caller,
     project: &str,
     principal: &str,
     request_id: &str,
-) -> Result<(), SyncError> {
+) -> Result<Ended<()>, SyncError> {
     owner(who)?;
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
-    still_owner(&tx, who, project, Some(principal)).await?;
+    locks::project_to_end(&tx, project).await?;
+    owner_still(&tx, who, project).await?;
     hold::require(&tx, project, Access::Read).await?;
     let withdrawn = invitation::withdraw_for(&tx, project, principal).await?;
     invitation::withdraw_made_by(&tx, project, principal).await?;
-    let Some(previous) = role_in(&tx, project, principal).await? else {
-        if withdrawn {
-            record(
-                &tx,
-                who,
-                Audit {
-                    project,
-                    action: "member.uninvite",
-                    target: "member",
-                    before: Some(json!({"principal": principal}).to_string()),
-                    after: None,
-                    request_id,
-                },
-            )
-            .await?;
-        }
-        return tx.commit().await.map_err(db_err);
-    };
-    if previous == Role::Owner {
+    let previous = role_in(&tx, project, principal).await?;
+    if previous == Some(Role::Owner) {
         keeps_an_owner(&tx, project, principal).await?;
     }
-    tx.execute(
-        "delete from members where project = $1 and principal = $2",
-        &[&project, &principal],
-    )
-    .await
-    .map_err(db_err)?;
-    end_member(&tx, &who.org, project, principal).await?;
-    record(
-        &tx,
-        who,
-        Audit {
-            project,
-            action: "member.remove",
-            target: "member",
-            before: Some(member_json(principal, previous)),
-            after: None,
-            request_id,
-        },
-    )
-    .await?;
-    tx.commit().await.map_err(db_err)
+    if previous.is_some() {
+        tx.execute(
+            "delete from members where project = $1 and principal = $2",
+            &[&project, &principal],
+        )
+        .await
+        .map_err(db_err)?;
+        revoke_grants(&tx, principal, project).await?;
+        leave_org(&tx, &who.org, principal).await?;
+    }
+    if previous.is_some() || withdrawn {
+        record(
+            &tx,
+            who,
+            Audit {
+                project,
+                action: match previous {
+                    Some(_) => "member.remove",
+                    None => "member.uninvite",
+                },
+                target: "member",
+                before: Some(previous.map_or_else(
+                    || json!({"principal": principal}).to_string(),
+                    |previous| member_json(principal, previous),
+                )),
+                after: None,
+                request_id,
+            },
+        )
+        .await?;
+    }
+    tx.commit().await.map_err(db_err)?;
+    left_org(&mut conn, &who.org, principal)
+        .await
+        .map_err(ended_but)?;
+    Ok(Ended {
+        answer: (),
+        conn,
+        name: Some(principal.to_string()),
+    })
 }
 
 struct Stored {
@@ -574,12 +607,13 @@ pub async fn set_policy(
         },
     )
     .await?;
-    still(&tx, who, project, None, is_owner).await?;
+    still(&tx, who, project, is_owner).await?;
     tx.commit().await.map_err(db_err)?;
     Ok((200, policy_body(&after)))
 }
 
-pub async fn revoke(db: &Db, headers: &HeaderMap) -> Result<(), SyncError> {
+/// The first part of a sign-out, of a project token or of a session.
+pub(crate) async fn revoke(db: &Db, headers: &HeaderMap) -> Result<Ended<()>, SyncError> {
     let hash = token_hash(bearer(headers).ok_or_else(unauthenticated)?);
     let mut conn = db.conn().await?;
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
@@ -593,13 +627,18 @@ pub async fn revoke(db: &Db, headers: &HeaderMap) -> Result<(), SyncError> {
         .map_err(db_err)?;
     if let Some(row) = grant {
         set(&tx, "app.org", row.get(0)).await?;
-        locks::name(&tx, row.get(1), Mode::Own).await?;
         tx.execute("delete from grants where hash = $1", &[&hash])
             .await
             .map_err(db_err)?;
-        return tx.commit().await.map_err(db_err);
+        tx.commit().await.map_err(db_err)?;
+        return Ok(Ended {
+            answer: (),
+            conn,
+            name: Some(row.get(1)),
+        });
     }
     tx.commit().await.map_err(db_err)?;
+    drop(conn);
     let session = crate::auth::session(db, headers).await?;
     crate::device::revoke(db, &session).await
 }

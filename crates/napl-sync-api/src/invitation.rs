@@ -1,8 +1,8 @@
 use crate::auth::{mint_token, principal_ok, signed_in_still, token_hash, Caller, Role, Session};
 use crate::db::{db_err, scoped, set, Db};
-use crate::device::{approve_in, refuse_code, would_approve, Typed};
+use crate::device::{approve_in, know, refuse_code, would_approve, Footing, Typed};
 use crate::hold::{self, Access};
-use crate::locks::{self, Mode};
+use crate::locks;
 use crate::server::App;
 use crate::tenancy::{allow, member_json, owner, record, record_as, still_owner, Audit};
 use crate::wire::{forbidden, slow_down, usage, SyncError};
@@ -158,7 +158,7 @@ pub async fn invite(
     let token = mint_token()?;
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
-    still_owner(&tx, who, project, None).await?;
+    still_owner(&tx, who, project).await?;
     hold::require(&tx, project, Access::Write).await?;
     let open: i64 = tx
         .query_one(
@@ -266,7 +266,8 @@ async fn link_suffices(tx: &Transaction<'_>, invitation: &Invitation) -> Result<
         .await
     } else {
         tx.query_one(
-            "select exists (select 1 from org_people where org = $2 and principal = $1)",
+            "select exists (select 1 from org_people where org = $2 and principal = $1) \
+             or exists (select 1 from members where org = $2 and principal = $1)",
             &[&invitation.principal, &invitation.org],
         )
         .await
@@ -350,9 +351,9 @@ fn unproven(proof: Proof, terminal: bool) -> Option<Accepted> {
 
 /// Spends the link: approves the code as its principal, makes the principal a
 /// member and writes the audit row, or changes nothing but the counts of wrong
-/// codes. It looks first and takes the name only when the link is about to be
-/// spent, so opening links keeps nobody waiting. Then it owns the name and asks
-/// again, so whoever ends the name's sign-ins at that moment finds this one.
+/// codes. It looks first and goes into the name only when the link is about to be
+/// spent, so no ending waits for links that are only opened. Then it asks again,
+/// so whoever ends the name's sign-ins at that moment waits for this one.
 pub async fn accept(
     db: &Db,
     token: &str,
@@ -376,29 +377,38 @@ pub async fn accept(
         return Ok(Accepted::Gone);
     }
     let terminal = !code.trim().is_empty();
-    if let Some(refused) = unproven(proof(&tx, &found, signed_in).await?, terminal) {
+    let shown = proof(&tx, &found, signed_in).await?;
+    if let Some(refused) = unproven(shown, terminal) {
         return Ok(refused);
     }
+    let own = signed_in.filter(|session| {
+        shown == Proof::SignedIn && session.limited_to.as_deref() == found.limit()
+    });
     let typed = Typed {
         code,
         principal: &found.principal,
         limited_to: found.limit(),
         inviter: found.invited_by.as_deref(),
+        footing: own.map_or(Footing::New, |session| Footing::Of(&session.chain)),
     };
     if terminal && !would_approve(&tx, &typed).await? {
         let refused = refuse_code(&tx, &typed).await?;
         tx.commit().await.map_err(db_err)?;
         return Ok(Accepted::Code(refused));
     }
-    locks::name(&tx, &found.principal, Mode::Own).await?;
-    if let Some(refused) = unproven(proof(&tx, &found, signed_in).await?, terminal) {
-        return Ok(refused);
+    locks::enter(&tx, &found.principal).await?;
+    if proof(&tx, &found, signed_in).await? != shown {
+        return Ok(Accepted::SignInFirst);
     }
     if terminal {
         if let Err(refused) = approve_in(&tx, &typed).await? {
             tx.commit().await.map_err(db_err)?;
             return Ok(Accepted::Code(refused));
         }
+    }
+    know(&tx, &found.principal).await?;
+    if shown == Proof::Link && !first_of_the_name(&tx, &found).await? {
+        return Ok(Accepted::SignInFirst);
     }
     let role = join(&tx, &hash, &found, request_id).await?;
     tx.commit().await.map_err(db_err)?;
@@ -410,6 +420,26 @@ pub async fn accept(
     })
 }
 
+/// Takes the name for whoever holds this link. Of two people who accept links for
+/// one new name at once the later waits here for the other and then has to sign
+/// in. The operator's link is not bound to new names.
+async fn first_of_the_name(
+    tx: &Transaction<'_>,
+    invitation: &Invitation,
+) -> Result<bool, SyncError> {
+    if invitation.invited_by.is_none() {
+        return Ok(true);
+    }
+    let taken = tx
+        .execute(
+            "insert into org_people (org, principal) values ($1, $2) on conflict do nothing",
+            &[&invitation.org, &invitation.principal],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(taken == 1)
+}
+
 async fn join(
     tx: &Transaction<'_>,
     hash: &str,
@@ -419,12 +449,6 @@ async fn join(
     tx.execute("delete from invitations where hash = $1", &[&hash])
         .await
         .map_err(db_err)?;
-    tx.execute(
-        "insert into principals (id) values ($1) on conflict do nothing",
-        &[&found.principal],
-    )
-    .await
-    .map_err(db_err)?;
     tx.execute(
         "insert into members (org, project, principal, role) values ($1, $2, $3, $4) \
          on conflict (project, principal) do nothing",

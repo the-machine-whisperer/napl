@@ -1,8 +1,9 @@
 use crate::db::{db_err, Db};
 use crate::s3::{Listed, ObjectStore};
-use crate::steps::{Operator, Stop, Try, OPERATOR};
+use crate::steps::{Held, Item, Operator, Stop, Try, EDGE, OPERATOR, ROW};
 use crate::wire::SyncError;
 use std::collections::{BTreeSet, HashMap};
+use std::time::Instant;
 use tokio_postgres::{IsolationLevel, Transaction};
 
 pub const DEFAULT_GRACE_DAYS: i32 = 30;
@@ -22,7 +23,12 @@ pub struct Collected {
     pub orphaned: u64,
 }
 
-async fn reachable(tx: &Transaction<'_>, project: &str) -> Result<BTreeSet<String>, SyncError> {
+/// What a ref, a decision or a move reaches, and how many others each object
+/// names.
+async fn reachable(
+    tx: &Transaction<'_>,
+    project: &str,
+) -> Result<(BTreeSet<String>, HashMap<String, usize>), SyncError> {
     let mut edges: HashMap<String, Vec<String>> = HashMap::new();
     let mut kept_by_target: Vec<(String, String)> = Vec::new();
     for row in tx
@@ -64,7 +70,8 @@ async fn reachable(tx: &Transaction<'_>, project: &str) -> Result<BTreeSet<Strin
                 .map(|(source, _)| source.clone()),
         );
         if queue.is_empty() {
-            return Ok(reached);
+            let named = edges.into_iter().map(|(src, dst)| (src, dst.len()));
+            return Ok((reached, named.collect()));
         }
     }
 }
@@ -74,9 +81,13 @@ async fn reachable(tx: &Transaction<'_>, project: &str) -> Result<BTreeSet<Strin
 struct Look {
     state: String,
     unreachable: u64,
-    marked_but_reached: Vec<String>,
-    to_mark: Vec<String>,
-    due: Vec<String>,
+    marked_but_reached: Vec<Item>,
+    to_mark: Vec<Item>,
+    due: Vec<Item>,
+}
+
+fn one_row(key: String) -> Item {
+    Item { key, weight: ROW }
 }
 
 /// The refs of a project with the records they list, by the transaction that
@@ -106,7 +117,7 @@ async fn look(admin: &mut Operator<'_>, project: &str, grace_days: i32) -> Resul
         .await
         .map_err(db_err)?;
     let state = state_of(&tx, project).await?;
-    let keep = reachable(&tx, project).await?;
+    let (keep, named) = reachable(&tx, project).await?;
     let mut found = Look {
         state,
         unreachable: 0,
@@ -128,16 +139,20 @@ async fn look(admin: &mut Operator<'_>, project: &str, grace_days: i32) -> Resul
             (row.get(0), row.get(1), row.get(2), row.get(3));
         if keep.contains(&hash) {
             if marked {
-                found.marked_but_reached.push(hash);
+                found.marked_but_reached.push(one_row(hash));
             }
             continue;
         }
         found.unreachable += 1;
         if !marked || complete {
-            found.to_mark.push(hash.clone());
+            found.to_mark.push(one_row(hash.clone()));
         }
         if due {
-            found.due.push(hash);
+            let edges = named.get(&hash).copied().unwrap_or_default();
+            found.due.push(Item {
+                key: hash,
+                weight: ROW + edges * EDGE,
+            });
         }
     }
     tx.commit().await.map_err(db_err)?;
@@ -151,11 +166,15 @@ async fn as_it_was(
     trying: Try<'_>,
     project: &str,
     state: &str,
-) -> Result<Option<std::time::Instant>, Stop> {
+) -> Result<Option<Held>, Stop> {
     trying.turn(project).await?;
     trying.project(project).await?;
     let since = trying.ready().await?;
-    Ok((state_of(tx, project).await? == state).then_some(since))
+    let same = state_of(tx, project).await? == state;
+    Ok(same.then(|| Held {
+        since,
+        fixed: since.elapsed(),
+    }))
 }
 
 /// Clears the marks of objects that are reached again, marks the unreachable
@@ -172,8 +191,8 @@ async fn collect_rows(
 ) -> Result<bool, Stop> {
     let state = &mut found.state;
     let went_on = admin
-        .steps(&found.marked_but_reached, async |tx: &Transaction<'_>, now: &[String]| {
-            let Some(since) = as_it_was(tx, Try::new(tx), project, state).await? else {
+        .steps(&found.marked_but_reached, async |tx: &Transaction<'_>, now: &[&str]| {
+            let Some(held) = as_it_was(tx, Try::new(tx), project, state).await? else {
                 return Ok(None);
             };
             tx.execute(
@@ -182,12 +201,12 @@ async fn collect_rows(
             )
             .await
             .map_err(db_err)?;
-            Ok(Some(since))
+            Ok(Some(held))
         })
         .await?
         && admin
-            .steps(&found.to_mark, async |tx: &Transaction<'_>, now: &[String]| {
-                let Some(since) = as_it_was(tx, Try::new(tx), project, state).await? else {
+            .steps(&found.to_mark, async |tx: &Transaction<'_>, now: &[&str]| {
+                let Some(mut held) = as_it_was(tx, Try::new(tx), project, state).await? else {
                     return Ok(None);
                 };
                 for statement in [
@@ -197,15 +216,17 @@ async fn collect_rows(
                 ] {
                     tx.execute(statement, &[&project, &now]).await.map_err(db_err)?;
                 }
+                let looking = Instant::now();
                 *state = state_of(tx, project).await?;
-                Ok(Some(since))
+                held.fixed += looking.elapsed();
+                Ok(Some(held))
             })
             .await?;
     if !went_on {
         return Ok(false);
     }
     admin
-        .steps(&found.due, async |tx: &Transaction<'_>, now: &[String]| {
+        .steps(&found.due, async |tx: &Transaction<'_>, now: &[&str]| {
             let trying = Try::new(tx);
             trying
                 .run(
@@ -214,7 +235,7 @@ async fn collect_rows(
                     &[&project],
                 )
                 .await?;
-            let Some(since) = as_it_was(tx, trying, project, state).await? else {
+            let Some(held) = as_it_was(tx, trying, project, state).await? else {
                 return Ok(None);
             };
             let gone: Vec<String> = tx
@@ -235,7 +256,7 @@ async fn collect_rows(
             .await
             .map_err(db_err)?;
             deleted.extend(gone);
-            Ok(Some(since))
+            Ok(Some(held))
         })
         .await
 }
@@ -417,6 +438,9 @@ pub async fn gc(db: &Db, store: &ObjectStore, grace_days: i32) -> Result<Collect
         collect_project(db, store, org, project, grace_days, &mut totals).await?;
     }
     totals.expired = sweep(db).await?;
+    for name in crate::erasure::open(&client).await? {
+        eprintln!("the erasure of {name} is not finished: run `erase --principal {name}` again");
+    }
     for (org, project) in &projects {
         collect_orphans(db, store, org, project, &mut totals).await?;
     }

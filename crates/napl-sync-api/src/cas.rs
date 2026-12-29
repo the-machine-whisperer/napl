@@ -547,7 +547,7 @@ async fn prepare(
     hold::require(&tx, &ctx.project, Access::Write).await?;
     let walk = judge_objects(&tx, ctx, kind, request).await?;
     mark_complete(&tx, ctx, walk.as_ref()).await?;
-    still(&tx, who, &ctx.project, None, Role::moves_refs).await?;
+    still(&tx, who, &ctx.project, Role::moves_refs).await?;
     tx.commit().await.map_err(db_err)
 }
 
@@ -604,7 +604,7 @@ async fn set_records(
     )
     .await
     .map_err(db_err)?;
-    still(&tx, who, &ctx.project, None, Role::moves_refs).await?;
+    still(&tx, who, &ctx.project, Role::moves_refs).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(CasOk {
         value: current.value,
@@ -634,16 +634,6 @@ pub async fn current_ref(
             version: 0,
         },
     })
-}
-
-pub async fn lock_project(tx: &Transaction<'_>, project: &str) -> Result<(), SyncError> {
-    tx.query_one(
-        "select version from projects where id = $1 for update",
-        &[&project],
-    )
-    .await
-    .map_err(db_err)?;
-    Ok(())
 }
 
 pub async fn cas(
@@ -693,7 +683,7 @@ pub async fn cas(
     )
     .await?;
     let done = write_move(&tx, ctx, ref_name, request, walk.as_ref()).await?;
-    still(&tx, who, &ctx.project, None, Role::moves_refs).await?;
+    still(&tx, who, &ctx.project, Role::moves_refs).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(done)
 }

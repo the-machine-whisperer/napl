@@ -1,0 +1,635 @@
+#![cfg(feature = "it")]
+
+mod common;
+
+use common::service::*;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Barrier, Mutex};
+use std::time::{Duration, Instant};
+
+fn put_member(service: &Service, token: &str, project: &str, name: &str, role: &str) -> Reply {
+    let path = format!("/v1/p/{project}/members/{name}");
+    service.put_json(&path, token, json!({"role": role}))
+}
+
+fn remove(service: &Service, token: &str, project: &str, name: &str) -> Reply {
+    let path = format!("/v1/p/{project}/members/{name}");
+    service.send("DELETE", &path, Some(token), None)
+}
+
+fn sign_out(service: &Service, token: &str) -> Reply {
+    service.post("/v1/auth/revoke", Some(token), json!({}))
+}
+
+fn refs(service: &Service, token: &str, project: &str) -> u16 {
+    let path = format!("/v1/p/{project}/refs");
+    service.get(&path, Some(token)).status
+}
+
+fn count(service: &Service, sql: &str) -> i64 {
+    service.admin_rows(sql)[0].get(0)
+}
+
+fn execute(service: &Service, sql: &str) {
+    service.runtime.block_on(async {
+        let (client, connection) =
+            tokio_postgres::connect(&service.infra.admin_url(), tokio_postgres::NoTls)
+                .await
+                .expect("admin");
+        tokio::spawn(connection);
+        client.batch_execute(sql).await.expect("runs");
+    });
+}
+
+fn text(value: &Value, field: &str) -> String {
+    value[field].as_str().expect(field).to_string()
+}
+
+fn invited(service: &Service, token: &str, project: &str, name: &str) -> String {
+    let body = json!({"principal": name, "role": "contributor"});
+    let path = format!("/v1/p/{project}/invitations");
+    text(
+        &service.post(&path, Some(token), body).expect(200).json(),
+        "url",
+    )
+}
+
+fn accept(service: &Service, url: &str, code: &str) -> u16 {
+    let token = url.split_once("invitation=").expect("an invitation").1;
+    service.runtime.block_on(async {
+        service
+            .http
+            .post(format!("{}/app/join", service.base))
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(format!("invitation={token}&code={code}"))
+            .send()
+            .await
+            .expect("the server answers")
+            .status()
+            .as_u16()
+    })
+}
+
+fn number(name: &str) -> i32 {
+    let digest = napl_sync_api::envelope::sha256_hex(name.as_bytes());
+    u32::from_str_radix(&digest[..8], 16).expect("a number") as i32
+}
+
+/// A name whose lock has its number at about this place, 0 lowest, 1 highest.
+fn name_at(place: f64) -> String {
+    (0..)
+        .map(|n: u32| format!("n{n}@example.org"))
+        .find(|name| {
+            let at = (f64::from(number(name)) - f64::from(i32::MIN)) / 4_294_967_296.0;
+            (at - place).abs() < 0.005
+        })
+        .expect("a name")
+}
+
+fn set_to(name: &str, otherwise: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| otherwise.to_string())
+}
+
+struct Stops<'a>(&'a AtomicBool);
+
+impl Drop for Stops<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// When each request was sent and how it was answered.
+type Seen = Mutex<Vec<(Instant, u16)>>;
+
+fn accepted_since(seen: &Seen, since: Instant) -> usize {
+    let seen = seen.lock().expect("what was seen");
+    let late = |(sent, status): &&(Instant, u16)| *sent > since && *status < 300;
+    seen.iter().filter(late).count()
+}
+
+/// Every ending of the row, as `what status milliseconds`, and whether each was
+/// accepted at once and held.
+fn endings_beside_a_row_of_busy_names(owner_at: f64, about_the_caller_too: bool) {
+    let service = &Service::start();
+    let owner = &name_at(owner_at);
+    let levels: Vec<usize> = set_to("LEVELS", "3,3,2")
+        .split(',')
+        .filter_map(|many| many.parse().ok())
+        .collect();
+    let row: Vec<String> = (0..=levels.len())
+        .map(|place| name_at(0.3 + 0.1 * place as f64))
+        .collect();
+    let beside = name_at(0.25);
+    let member = &row[0];
+    if set_to("FAST", "") == "yes" {
+        for setting in ["synchronous_commit", "fsync", "full_page_writes"] {
+            execute(service, &format!("alter system set {setting} = off"));
+        }
+        execute(service, "select pg_reload_conf()");
+    }
+    service.provision("org-1", "p-a", owner);
+    let alice = &service.token(owner);
+    put_member(service, alice, "p-a", member, "contributor").expect(200);
+    let held = &service.token(member);
+    let spare: Vec<String> = (0..4).map(|_| service.token(member)).collect();
+    let mut changes: Vec<(String, String, String)> = Vec::new();
+    for (level, many) in levels.iter().enumerate() {
+        let acting = service.token(&row[level + 1]);
+        for turn in 0..*many {
+            let project = format!("p-x{level}-{turn}");
+            service.provision("org-2", &project, &row[level + 1]);
+            let mut about = vec![row[level].clone()];
+            if set_to("CONTROL", "") == "yes" && level == 0 {
+                about = vec![beside.clone()];
+            }
+            if about_the_caller_too && level == 0 {
+                about.push(owner.clone());
+            }
+            changes.extend(
+                about
+                    .into_iter()
+                    .map(|name| (project.clone(), name, acting.clone())),
+            );
+        }
+    }
+    let codes = || execute(service, "delete from device_codes");
+    codes();
+    let terminals: usize = set_to("REFRESH", "14").parse().expect("a number");
+    let last = row.last().expect("a last name");
+    let terminals: Vec<Value> = (0..terminals)
+        .map(|lane| {
+            if lane % 15 == 14 {
+                codes();
+            }
+            service.sign_in(last)
+        })
+        .collect();
+    codes();
+    let rounds: usize = set_to("REMOVALS", "1").parse().expect("a number");
+    let stop = &AtomicBool::new(false);
+    let (reads, writes) = (&Seen::default(), &Seen::default());
+    let traffic = &Mutex::new(BTreeMap::<u16, usize>::new());
+    let sent = |status: u16| *traffic.lock().expect("traffic").entry(status).or_default() += 1;
+    let sent = &sent;
+    let load = || {
+        let load = std::fs::read_to_string("/proc/loadavg").unwrap_or_default();
+        load.split(' ').next().unwrap_or_default().to_string()
+    };
+    println!("ROW levels {levels:?}, terminals {}, owner at {owner_at}, about the caller too {about_the_caller_too}, load {}", terminals.len(), load());
+    let mut said: Vec<String> = Vec::new();
+    let mut wrong: Vec<String> = Vec::new();
+    std::thread::scope(|scope| {
+        let _stops = Stops(stop);
+        for (project, about, token) in &changes {
+            scope.spawn(move || {
+                for turn in 0.. {
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let role = ["reviewer", "contributor"][turn % 2];
+                    sent(put_member(service, token, project, about, role).status);
+                }
+            });
+        }
+        for tokens in &terminals {
+            scope.spawn(move || {
+                let mut token = text(tokens, "refreshToken");
+                while !stop.load(Ordering::Relaxed) {
+                    let body = json!({"refreshToken": token});
+                    let reply = service.post("/v1/auth/refresh", None, body);
+                    sent(reply.status);
+                    if reply.status == 200 {
+                        token = text(&reply.json(), "refreshToken");
+                    }
+                }
+            });
+        }
+        scope.spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                let at = Instant::now();
+                let status = refs(service, held, "p-a");
+                reads.lock().expect("reads").push((at, status));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        scope.spawn(move || {
+            for turn in 0.. {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let at = Instant::now();
+                let object = decision(&format!("{turn:064x}"), "approved", "somebody");
+                let status = service.put_object("p-a", held, &object).status;
+                writes.lock().expect("writes").push((at, status));
+            }
+        });
+        std::thread::sleep(Duration::from_secs(2));
+        let mut one = |what: &str, wanted: u16, act: &dyn Fn() -> u16| -> Instant {
+            let from = Instant::now();
+            let status = act();
+            let took = from.elapsed().as_millis();
+            let line = format!("{what} {status} {took}");
+            if status != wanted || took >= 3000 {
+                wrong.push(line.clone());
+            }
+            said.push(line);
+            from
+        };
+        for turn in 0..10 {
+            let role = ["reviewer", "contributor"][turn % 2];
+            one("role", 200, &|| {
+                put_member(service, alice, "p-a", member, role).status
+            });
+        }
+        for token in &spare {
+            one("sign-out", 204, &|| sign_out(service, token).status);
+            if refs(service, token, "p-a") != 401 {
+                panic!("a signed out terminal reads");
+            }
+        }
+        let theirs = format!("select count(*) from decision_uploads where principal = '{member}'");
+        for round in 0..rounds {
+            if round > 0 {
+                put_member(service, alice, "p-a", member, "contributor").expect(200);
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            let from = one("removal", 204, &|| {
+                remove(service, alice, "p-a", member).status
+            });
+            let answered = Instant::now();
+            let written = count(service, &theirs);
+            assert!(written > 0, "the member wrote nothing");
+            std::thread::sleep(Duration::from_millis(1200));
+            assert_eq!(accepted_since(reads, answered), 0, "reads after the answer");
+            assert_eq!(
+                accepted_since(writes, answered),
+                0,
+                "writes after the answer"
+            );
+            assert_eq!(count(service, &theirs), written, "rows after the answer");
+            let late = accepted_since(reads, from + Duration::from_secs(1));
+            assert_eq!(late, 0, "reads a second after the request");
+        }
+        for args in [
+            vec![
+                "provision",
+                "--org",
+                "org-1",
+                "--project",
+                "p-a",
+                "--owner",
+                member,
+            ],
+            vec!["erase", "--principal", member],
+        ] {
+            let from = Instant::now();
+            let (ok, why) = operator(&service.infra, &args);
+            println!(
+                "ROW {} {ok} {} ms {}",
+                args[0],
+                from.elapsed().as_millis(),
+                if ok { "" } else { &why }
+            );
+            assert!(ok, "{args:?}: {why}");
+        }
+    });
+    println!("ROW {said:?}");
+    println!(
+        "ROW traffic {:?}, load {}",
+        traffic.lock().expect("traffic"),
+        load()
+    );
+    assert_eq!(wrong, Vec::<String>::new());
+    let deadlocks = "select deadlocks from pg_stat_database where datname = current_database()";
+    assert_eq!(count(service, deadlocks), 0);
+}
+
+/// A25, as the verifier's A1 has it: friends change a role of the member, and of
+/// each other, in projects of their own, and the last of them refreshes many
+/// terminals. The owner's name has the lower number.
+#[test]
+fn a_row_of_busy_names_does_not_hold_off_an_ending() {
+    let owner_at = set_to("OWNER_AT", "0.05").parse().expect("a place");
+    endings_beside_a_row_of_busy_names(owner_at, set_to("BOTH", "") == "yes");
+}
+
+/// The same with the owner's name last, and the row about both names.
+#[test]
+fn a_row_of_busy_names_about_the_caller_does_not_hold_off_an_ending() {
+    endings_beside_a_row_of_busy_names(0.95, true);
+}
+
+fn slow(service: &Service, seconds: f32, tables: &[&str]) {
+    let mut sql = format!(
+        "create function slow() returns trigger as $$ begin perform pg_sleep({seconds}); return new; end; $$ language plpgsql;"
+    );
+    for table in tables {
+        sql += &format!(
+            "create trigger slow before insert on {table} for each row execute function slow();"
+        );
+    }
+    execute(service, &sql);
+}
+
+/// alice owns p-a, bob contributes.
+fn owner_and_member() -> (Service, String, String) {
+    let service = Service::start();
+    service.provision("org-1", "p-a", ALICE);
+    let alice = service.token(ALICE);
+    put_member(&service, &alice, "p-a", BOB, "contributor").expect(200);
+    let bob = service.token(BOB);
+    (service, alice, bob)
+}
+
+/// A25 (a) and (b): the access is gone at once, and the answer comes when the
+/// write that was let in before is over.
+#[test]
+fn an_ending_takes_effect_before_it_waits_for_what_is_in_flight() {
+    let (service, alice, bob) = owner_and_member();
+    let others: Vec<String> = (0..2).map(|_| service.token(BOB)).collect();
+    slow(&service, 0.7, &["decision_uploads"]);
+    let written = "select count(*) from decision_uploads";
+    let sign_out_of = |token: &str| sign_out(&service, token).status;
+    let removal = || remove(&service, &alice, "p-a", BOB).status;
+    let ends: [(&str, &(dyn Fn() -> u16 + Sync)); 3] = [
+        (&others[0], &|| sign_out_of(&others[0])),
+        (&others[1], &|| sign_out_of(&others[1])),
+        (&bob, &removal),
+    ];
+    for (turn, (token, end)) in ends.into_iter().enumerate() {
+        std::thread::scope(|scope| {
+            let object = decision(&format!("{turn:064x}"), "approved", "somebody");
+            let service = &service;
+            let writing = scope.spawn(move || service.put_object("p-a", token, &object).status);
+            let inside = format!(
+                "select count(*) from pg_locks where locktype = 'advisory' and classid = 3 and objid::bigint = {}",
+                number(BOB) as u32
+            );
+            while count(service, &inside) == 0 {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let ending = scope.spawn(end);
+            std::thread::sleep(Duration::from_millis(250));
+            assert_ne!(refs(service, token, "p-a"), 200, "read while it waited");
+            assert!(
+                !ending.is_finished(),
+                "answered while a write was in flight"
+            );
+            assert_eq!(ending.join().expect("the ending"), 204);
+            assert_eq!(count(service, written), turn as i64 + 1);
+            assert_eq!(writing.join().expect("the write"), 201);
+        });
+    }
+}
+
+/// A25 (d): something that does not come to its end, which no request can do,
+/// stays in the name. The ending gives up waiting and says what holds.
+#[test]
+fn an_ending_that_cannot_wait_says_that_the_access_has_ended() {
+    let (service, alice, bob) = owner_and_member();
+    std::thread::scope(|scope| {
+        let stuck = format!(
+            "begin; select pg_advisory_xact_lock_shared(3, {}); select pg_sleep(14); commit",
+            number(BOB)
+        );
+        let service = &service;
+        let stuck = scope.spawn(move || execute(service, &stuck));
+        std::thread::sleep(Duration::from_millis(500));
+        let refused = remove(service, &alice, "p-a", BOB).refused(503, "unavailable");
+        let detail = text(&refused, "detail");
+        assert!(detail.contains("the access has ended"), "{detail}");
+        assert_eq!(refs(service, &bob, "p-a"), 404);
+        stuck.join().expect("over");
+    });
+    remove(&service, &alice, "p-a", BOB).expect(204);
+}
+
+/// A25: an owner who is to lose the role fills the way to the project with
+/// changes that each take their time.
+#[test]
+fn a_crowd_at_the_project_does_not_hold_off_an_ending() {
+    let (service, alice, _) = owner_and_member();
+    put_member(&service, &alice, "p-a", BOB, "owner").expect(200);
+    let bob = &service.token(BOB);
+    slow(&service, 0.3, &["grants"]);
+    let (service, alice, stop) = (&service, &alice, &AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        let _stops = Stops(stop);
+        for _ in 0..14 {
+            scope.spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let body = json!({"role": "ci"});
+                    service.post("/v1/p/p-a/tokens", Some(bob), body);
+                }
+            });
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        for (what, status) in [("demotion", 200), ("removal", 204)] {
+            let from = Instant::now();
+            let reply = match what {
+                "demotion" => put_member(service, alice, "p-a", BOB, "contributor"),
+                _ => remove(service, alice, "p-a", BOB),
+            };
+            assert_eq!(reply.status, status, "{what}");
+            assert!(
+                from.elapsed() < Duration::from_millis(1500),
+                "{what} {:?}",
+                from.elapsed()
+            );
+        }
+    });
+}
+
+/// Names were owned before, which kept these two apart.
+#[test]
+fn a_new_name_goes_to_one_of_two_links_that_are_accepted_at_once() {
+    let service = &Service::start();
+    for project in ["p-a", "p-c"] {
+        service.provision("org-1", project, ALICE);
+    }
+    let alice = &service.token(ALICE);
+    for turn in 0..8 {
+        let name = format!("new{turn}@example.org");
+        let links = ["p-a", "p-c"].map(|project| invited(service, alice, project, &name));
+        let codes = [service.device_code(), service.device_code()];
+        let start = &Barrier::new(2);
+        let answers = std::thread::scope(|scope| {
+            let accepting: Vec<_> = links
+                .iter()
+                .zip(&codes)
+                .map(|(link, (_, code))| {
+                    scope.spawn(move || {
+                        start.wait();
+                        accept(service, link, code)
+                    })
+                })
+                .collect();
+            let mut answers: Vec<u16> = accepting
+                .into_iter()
+                .map(|one| one.join().expect("an answer"))
+                .collect();
+            answers.sort();
+            answers
+        });
+        assert_eq!(answers, [200, 403], "{name}");
+        let signed_in = codes
+            .iter()
+            .filter(|(device, _)| service.poll(device).status == 200);
+        assert_eq!(signed_in.count(), 1, "{name}");
+        execute(service, "delete from device_codes");
+    }
+}
+
+/// Each removal still sees the other membership, and the sign-in that is limited
+/// to the org ends all the same.
+#[test]
+fn removals_from_the_last_two_projects_of_an_org_at_once_end_the_sign_in() {
+    let service = &Service::start();
+    for project in ["p-a", "p-c"] {
+        service.provision("org-1", project, ALICE);
+    }
+    let alice = &service.token(ALICE);
+    for turn in 0..8 {
+        let name = &format!("new{turn}@example.org");
+        let (device, code) = service.device_code();
+        assert_eq!(
+            accept(service, &invited(service, alice, "p-a", name), &code),
+            200
+        );
+        let theirs = text(&service.poll(&device).expect(200).json(), "accessToken");
+        put_member(service, alice, "p-c", name, "reviewer").expect(200);
+        let start = &Barrier::new(2);
+        std::thread::scope(|scope| {
+            for project in ["p-a", "p-c"] {
+                scope.spawn(move || {
+                    start.wait();
+                    remove(service, alice, project, name).expect(204);
+                });
+            }
+        });
+        put_member(service, alice, "p-a", name, "reviewer").expect(200);
+        assert_eq!(refs(service, &theirs, "p-a"), 401, "{name}");
+        execute(service, "delete from device_codes");
+    }
+}
+
+/// A26 (M2): somebody goes on uploading decisions that name the person.
+#[test]
+fn an_erasure_ends_while_somebody_goes_on_naming_the_person() {
+    let (service, alice, bob) = owner_and_member();
+    put_member(&service, &alice, "p-a", CAROL, "contributor").expect(200);
+    let carol = &service.token(CAROL);
+    let before: Vec<Obj> = (0..20)
+        .map(|turn| decision(&format!("{turn:064x}"), "approved", BOB))
+        .collect();
+    service.upload("p-a", &bob, &before);
+    let hashes: Vec<String> = before
+        .iter()
+        .map(|object| format!("'{}'", object.0))
+        .collect();
+    let (service, stop) = (&service, &AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        let _stops = Stops(stop);
+        for lane in 1..9u64 {
+            scope.spawn(move || {
+                for turn in 0u64.. {
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let object = decision(&format!("{lane:032x}{turn:032x}"), "approved", BOB);
+                    service.put_object("p-a", carol, &object);
+                }
+            });
+        }
+        scope.spawn(|| {
+            while !stop.load(Ordering::Relaxed) {
+                put_member(service, &alice, "p-a", BOB, "reviewer");
+            }
+        });
+        std::thread::sleep(Duration::from_secs(1));
+        for _ in 0..2 {
+            let (ok, said) = operator(&service.infra, &["erase", "--principal", BOB]);
+            assert!(ok, "{said}");
+        }
+    });
+    let named = format!(
+        "select count(*) from decisions where position('{BOB}' in declared_principal) > 0 and hash in ({})",
+        hashes.join(",")
+    );
+    assert_eq!(count(service, &named), 0);
+    assert_eq!(count(service, "select count(*) from erasures"), 0);
+}
+
+/// A26 (M3): objects that name many others, collected in lots that are weighed.
+#[test]
+fn a_lot_of_a_gc_is_as_large_as_its_edges_allow() {
+    let service = Service::start();
+    service.provision("org-1", "p-a", ALICE);
+    execute(
+        &service,
+        "insert into objects (org, project, hash, kind, size, uploaded_by, unreachable_since) \
+             select 'org-1', 'p-a', lpad(to_hex(n), 64, '0'), 'blob', 1, 'x', now() - interval '40 days' from generate_series(1, 300) n; \
+         insert into edges (org, project, src, dst, role, promisable) \
+             select 'org-1', 'p-a', lpad(to_hex(n), 64, '0'), 'e' || lpad(to_hex(e), 63, '0'), 'parent', false from generate_series(1, 300) n, generate_series(1, 1000) e; \
+         create table lots (at bigserial, edges bigint); \
+         create function lot() returns trigger as $$ begin insert into lots (edges) select count(*) from gone; return null; end; $$ language plpgsql; \
+         create trigger lot after delete on edges referencing old table as gone for each statement execute function lot();",
+    );
+    let (ok, said) = operator(&service.infra, &["gc"]);
+    assert!(ok && said.contains("deleted 300"), "{said}");
+    let first = count(
+        &service,
+        "select edges from lots where edges > 0 order by at limit 1",
+    );
+    let largest = count(&service, "select max(edges) from lots");
+    assert_eq!(first, 1000);
+    assert!(largest <= 20_000, "{largest}");
+}
+
+/// A26 (M6).
+#[test]
+fn an_erasure_that_is_open_is_named_by_whatever_it_stops() {
+    let (service, _, _) = owner_and_member();
+    let open = "the erasure of bob@example.org is not finished";
+    execute(
+        &service,
+        "insert into erasures (principal, tombstone) values ('bob@example.org', 'erased:0')",
+    );
+    let (_, code) = service.device_code();
+    let provision = [
+        "provision",
+        "--org",
+        "org-1",
+        "--project",
+        "p-a",
+        "--owner",
+        BOB,
+    ];
+    for command in [&["approve", &code, "--principal", BOB][..], &provision] {
+        let (ok, said) = operator(&service.infra, command);
+        assert!(!ok && said.contains(open), "{said}");
+    }
+    assert_eq!(
+        count(
+            &service,
+            "select count(*) from members where role = 'owner'"
+        ),
+        1
+    );
+    let (ok, said) = operator_with_errors(&service, &["gc"]);
+    assert!(ok && said.contains(open), "{said}");
+}
+
+fn operator_with_errors(service: &Service, args: &[&str]) -> (bool, String) {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_napl-sync-api"));
+    command.args(args);
+    environment(&service.infra, &mut command);
+    let output = command.output().expect("runs");
+    let said = [output.stdout, output.stderr].concat();
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&said).into_owned(),
+    )
+}
