@@ -6,12 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use canary::{
-    approved_arrivals, contains, decoded, files, holding, leaking_client, leaks_in, proposal_id,
-    read, report, stored, stored_holds, write, Disguise, Rig, Seen, Wire, GRANT, PRICING_CODE,
-    PRICING_PROMPT, QUOTE_CODE, QUOTE_PROMPT, SHIPPING,
+    approved_arrivals, contains, decoded, files, holding, judge_controls, leaking_client,
+    proposal_id, read, report, search_controls, stored, stored_holds, write, Disguise, Pushes, Rig,
+    Seen, PRICING_CODE, PRICING_PROMPT, QUOTE_CODE, QUOTE_PROMPT, SHIPPING,
 };
 use serde_json::{json, Value};
-use support::Fake;
 
 const APPROVED: &str = "canary_approved_q7x";
 const WHERE: [&str; 2] = ["claimed", "open"];
@@ -51,10 +50,10 @@ struct Plants {
 
 impl Plants {
     fn shown(&mut self, source: &'static str, token: &str, there: bool, at: &str) {
-        if !there {
-            self.missing.push(format!("{token} is not in {at}"));
+        match there {
+            true => self.tokens.push((source, token.to_string())),
+            false => self.missing.push(format!("{token} is not in {at}")),
         }
-        self.tokens.push((source, token.to_string()));
     }
 
     fn of<'a>(&'a self, source: &'a str) -> impl Iterator<Item = &'a str> {
@@ -274,9 +273,18 @@ fn canary_local() {
         in_git && kept.contains(&shared.why),
         "the shared draft",
     );
+    let everywhere = files(rig.root.path());
+    let mut not_kept = Vec::new();
     for secret in [&invalid_ops, &invalid_why] {
-        let there = refused["outcome"] == "invalid";
-        plants.shown("s6", secret, there, "a refused napl_propose call");
+        match holding(&everywhere, secret).next() {
+            Some(_) => plants.shown("s6", secret, true, "a file of the workspace"),
+            None => not_kept.push(secret.clone()),
+        }
+    }
+    if refused["outcome"] != "invalid" {
+        plants
+            .missing
+            .push(format!("the invalid draft was not refused: {refused}"));
     }
     let approved_there = read(&rig.ws.join(PRICING_PROMPT)).contains(&landed)
         && read(&rig.ws.join(QUOTE_PROMPT)).contains(&waiting);
@@ -286,34 +294,13 @@ fn canary_local() {
             .push("an approved sentence is not in its module".to_string());
     }
 
-    let fake = Fake::start();
-    fake.state().grants.insert(GRANT.to_string());
-    let wire = Wire::before(&fake.url);
-    rig.link(&wire.url);
-    let before = files(rig.root.path());
-    let pushed = rig.push(&wire.url);
-    let requests: Vec<Seen> = wire.drain().iter().map(|raw| decoded(raw)).collect();
-    let mut client = files(rig.root.path());
-    client.retain(|path, bytes| before.get(path) != Some(bytes));
-    client.insert(PathBuf::from("stdout"), pushed.stdout.clone());
-    client.insert(PathBuf::from("stderr"), pushed.stderr.clone());
-
-    let mut failures = Vec::new();
-    let mut undecided = Vec::new();
-    let answer: Value = serde_json::from_slice(&pushed.stdout).unwrap_or(Value::Null);
-    if !pushed.status.success() || answer["outcome"] != "pushed" {
-        undecided.push(format!(
-            "vacuous-run: the push answered {answer} {}",
-            String::from_utf8_lossy(&pushed.stderr)
-        ));
-    }
-    if !plants.missing.is_empty() {
-        undecided.push(format!("vacuous-run: {}", plants.missing.join(", ")));
-    }
-    if requests.iter().any(|request| request.unopened) {
-        undecided.push("a request body could not be opened".to_string());
-    }
-    let kinds: BTreeSet<String> = fake
+    let approved = vec![first.clone(), second.clone()];
+    let mut ids = approved.clone();
+    let mut sentences = vec![landed.clone(), waiting.clone()];
+    let mut pushes = Pushes::new(&rig);
+    pushes.push(&rig, "onto an empty server", "pushed", &ids, &sentences);
+    let kinds: BTreeSet<String> = pushes
+        .fake
         .state()
         .objects
         .values()
@@ -322,6 +309,29 @@ fn canary_local() {
             header.split(' ').nth(1).map(str::to_string)
         })
         .collect();
+
+    let later = later_work(&rig, &mut plants, &mut ids, &mut sentences);
+    pushes.push(&rig, "after new work", "pushed", &ids, &sentences);
+    more_code(&rig, &mut plants, "third");
+    pushes.answer_503_once();
+    pushes.push(&rig, "with one 503", "pushed", &ids, &sentences);
+    pushes.expect_the_503();
+    let stuck = pushes.somebody_else_moves(&rig);
+    more_code(&rig, &mut plants, "fourth");
+    pushes.push(
+        &rig,
+        "after somebody else moved the branch",
+        "diverged",
+        &ids,
+        &sentences,
+    );
+
+    let mut failures = Vec::new();
+    let mut undecided = Vec::new();
+    undecided.extend(stuck);
+    if !plants.missing.is_empty() {
+        undecided.push(format!("vacuous-run: {}", plants.missing.join(", ")));
+    }
     for kind in ["blob", "proposal", "decision", "provenance", "verdict"] {
         if !kinds.contains(kind) {
             undecided.push(format!("vacuous-run: the server received no {kind}"));
@@ -330,10 +340,7 @@ fn canary_local() {
 
     let mut reached = Vec::new();
     for (source, secret) in &plants.tokens {
-        let mut paths: Vec<String> = leaks_in(&requests, secret);
-        paths.extend(
-            holding(&client, secret).map(|path| format!("client file {}", path.to_string_lossy())),
-        );
+        let paths = pushes.holding(secret);
         if !paths.is_empty() {
             reached.push(json!({"source": source, "token": secret, "paths": paths}));
         }
@@ -344,16 +351,21 @@ fn canary_local() {
             reached.len()
         ));
     }
-    let sentences = [landed.clone(), waiting.clone()];
-    let approved = approved_arrivals(&requests, &sentences, &[APPROVED.to_string()]);
-    if approved["arrived"] != approved["carried"]
-        || approved["outsideAnApprovedSentence"] != json!([])
-    {
-        failures.push(format!("the approved flow is not as approved: {approved}"));
+    let (judged, approved_flow) =
+        pushes.judged(&[APPROVED.to_string()], &mut failures, &mut undecided);
+    let held = files(rig.root.path());
+    let mut unopened: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (source, secret) in &plants.tokens {
+        if pushes.never_opened(&held, secret) {
+            unopened.entry(source).or_default().push(secret);
+        }
     }
+    let wire = &pushes.wire;
+    wire.drain();
 
     let mut controls = BTreeMap::new();
     let segment = read(&found_in(&rig, &unkept[0]));
+    let written = read(&transcript);
     let detail = objects
         .iter()
         .find(|object| contains(&object.envelope, &evidence[0]))
@@ -397,36 +409,31 @@ fn canary_local() {
             Disguise::Header,
         ),
     ] {
-        controls.insert(name, leaking_client(&wire, &material, secret, disguise));
+        controls.insert(
+            name.to_string(),
+            leaking_client(wire, &material, secret, disguise),
+        );
     }
-    let spool = rig.ws.join(".napl/outbox/spool");
-    write(&spool, &rig.draft_file(&pending.id));
-    let mut left = files(rig.root.path());
-    left.retain(|path, bytes| before.get(path) != Some(bytes));
-    controls.insert(
-        "s6 draft kept in an outbox file",
-        holding(&left, &pending.ops).any(|path| path == spool),
-    );
     let tampered: Vec<Seen> = wire.drain().iter().map(|raw| decoded(raw)).collect();
-    let fewer: Vec<Seen> = requests
-        .into_iter()
+    let fewer = pushes
+        .requests()
         .filter(|request| !request.holds(&waiting))
-        .chain(tampered)
-        .collect();
-    let short = approved_arrivals(&fewer, &sentences, &[APPROVED.to_string()]);
+        .chain(&tampered);
+    let short = approved_arrivals(fewer, &sentences, &[APPROVED.to_string()]);
     controls.insert(
-        "approved flow with a sentence missing",
+        "approved flow with a sentence missing".to_string(),
         short["arrived"] != short["carried"],
     );
-    let extra: Vec<Seen> = vec![decoded(
-        format!("PUT /x HTTP/1.1\r\n\r\nraw prompt: {APPROVED}").as_bytes(),
-    )];
+    let extra = decoded(format!("PUT /x HTTP/1.1\r\n\r\nraw prompt: {APPROVED}").as_bytes());
     controls.insert(
-        "approved token outside its sentence",
-        approved_arrivals(&extra, &sentences, &[APPROVED.to_string()])["outsideAnApprovedSentence"]
+        "approved token outside its sentence".to_string(),
+        approved_arrivals([&extra].into_iter(), &sentences, &[APPROVED.to_string()])
+            ["outsideAnApprovedSentence"]
             != json!([]),
     );
-    let unflagged: Vec<&&str> = controls
+    judge_controls(&rig, &pushes.may, &mut controls);
+    search_controls(&rig, &pending.ops, &mut controls);
+    let unflagged: Vec<&String> = controls
         .iter()
         .filter(|(_, flagged)| !**flagged)
         .map(|(name, _)| name)
@@ -443,11 +450,6 @@ fn canary_local() {
             (source, json!({"planted": planted, "found": found}))
         })
         .collect();
-    let written_by_client: Vec<String> = client
-        .keys()
-        .filter_map(|path| path.strip_prefix(rig.root.path()).ok())
-        .map(|path| path.to_string_lossy().into_owned())
-        .collect();
     report(
         "V-22",
         &rig.sync,
@@ -456,19 +458,83 @@ fn canary_local() {
         json!({
             "sources": sources,
             "reached": reached,
-            "approvedFlow": approved,
+            "approvedFlow": approved_flow,
             "uploadedKinds": kinds,
-            "clientFilesWrittenByPush": written_by_client,
+            "pushes": judged["pushes"],
+            "outsideWhatMayLeave": judged["outsideWhatMayLeave"],
+            "outsideWhatMayLeaveCount": judged["outsideWhatMayLeaveCount"],
+            "refusedPlantsKeptNowhere": not_kept,
+            "plantsNoPathOfTheClientOpened": {"measured": pushes.recorded_access, "tokens": unopened},
+            "addedForLaterPushes": later,
             "controls": controls,
             "notCovered": [
                 "--hosted: hosted database dump, bucket, application and proxy logs, restored backup (no hosted service exists)",
                 "--ingress: the C-17 counter against a faulty client (no hosted service exists)",
-                "napl-sync keeps no outbox: the files it wrote during the push and its output are scanned",
-                "a refused (invalid) draft is kept nowhere, so its plant is shown by the refused call only",
-                "only plain, chunked, gzip, percent and JSON-escape readings; an unopenable body answers cannot-decide, base64 or encryption is not undone",
+                "base64, encryption, raw deflate, brotli and zstd are not undone; a body or a file that starts as zstd, zip, xz or bzip2 answers cannot-decide",
+                "a token split over two requests or two files is not joined",
+                "files outside the scratch workspace, home, config and data directories and the push's TMPDIR are not searched, nor a file that a push writes and removes again",
+                "the reason of a compare-and-swap and x-request-id are free text within their limits: searched for the planted tokens and judged by nothing else",
+                "data carried by the choice or order of hashes, names and requests that may leave, or by the layout of a JSON body, is not judged",
                 "push only: login, pull and run are not part of the row",
                 "traffic to any address other than the configured server is not observed"
             ],
         }),
     );
+}
+
+fn more_code(rig: &Rig, plants: &mut Plants, when: &str) {
+    let secret = token("s3", &format!("anchored_{when}_comment"));
+    rig.grow(PRICING_CODE, &secret);
+    rig.land_pricing();
+    rig.commit_all(when);
+    let there = read(&rig.ws.join(PRICING_CODE)).contains(&secret);
+    plants.shown("s3", &secret, there, "the anchored code file");
+}
+
+fn later_work(
+    rig: &Rig,
+    plants: &mut Plants,
+    ids: &mut Vec<String>,
+    sentences: &mut Vec<String>,
+) -> Value {
+    let (unsaid, private) = (token("s1", "later"), token("s2", "later"));
+    let event = rig.prompt(&format!("Another passing remark: {unsaid}"));
+    rig.dispose(&event, "transient");
+    let added = format!("The second launch code {APPROVED} ships at once.");
+    let id = rig.draft(
+        "pricing",
+        "shipping",
+        &format!("Add a second launch code. Privately: {private}."),
+        &added,
+        "the person asked for a second code",
+    );
+    rig.approve(&id);
+    ids.push(id);
+    sentences.push(added);
+    let later = drafted(rig, "later", None);
+    let (anchored, built) = (
+        token("s3", "anchored_later_comment"),
+        token("s3", "built_later_comment"),
+    );
+    rig.grow(PRICING_CODE, &anchored);
+    rig.grow(QUOTE_CODE, &built);
+    rig.land_quote();
+    rig.land_pricing();
+    rig.commit_all("later work");
+
+    let data = files(&rig.data);
+    let objects = stored(&rig.ws);
+    for (source, secret) in [("s1", &unsaid), ("s2", &private)] {
+        let there = holding(&data, secret).next().is_some();
+        plants.shown(source, secret, there, "the event store");
+    }
+    let there = read(&rig.ws.join(PRICING_CODE)).contains(&anchored);
+    plants.shown("s3", &anchored, there, "the anchored code file");
+    let there = stored_holds(&objects, "blob", &built);
+    plants.shown("s3", &built, there, "a code blob of the store");
+    let kept = rig.draft_file(&later.id);
+    for secret in [&later.ops, &later.why] {
+        plants.shown("s6", secret, kept.contains(secret), "the later draft");
+    }
+    json!({"approvedSentences": 1, "drafts": 1, "prompts": 2, "codeTokens": 2})
 }

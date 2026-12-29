@@ -23,7 +23,7 @@ absolute() {
 prepare() {
   [ -n "${NAPL_BIN-}" ] && [ -x "$NAPL_BIN" ] || cannot_decide 'sut-absent'
   [ -n "${NAPL_SYNC_BIN-}" ] && [ -x "$NAPL_SYNC_BIN" ] || cannot_decide 'sut-absent'
-  for tool in git cargo gzip timeout; do
+  for tool in git cargo gzip python3 timeout; do
     command -v "$tool" >/dev/null 2>&1 || cannot_decide "tool-absent:$tool"
   done
   NAPL_BIN=$(absolute "$NAPL_BIN")

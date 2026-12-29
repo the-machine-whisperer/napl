@@ -53,18 +53,23 @@ free_port() {
   return 1
 }
 
+server_absent() {
+  CANARY_SERVER_ABSENT=$1
+  export CANARY_SERVER_ABSENT
+}
+
 start_server() {
-  pg_port=$(free_port) || cannot_decide 'infra: no free port'
-  api_port=$(free_port) || cannot_decide 'infra: no free port'
+  pg_port=$(free_port) || { server_absent 'infra: no free port' && return; }
+  api_port=$(free_port) || { server_absent 'infra: no free port' && return; }
   initdb -D "$WORK/pg" -U napl --auth=trust -E UTF8 --locale=C >"$WORK/pg.log" 2>&1 ||
-    cannot_decide 'infra: initdb failed'
+    { server_absent 'infra: initdb failed' && return; }
   pg_ctl -D "$WORK/pg" -l "$WORK/pg.log" -w -o "-p $pg_port -c listen_addresses=127.0.0.1 -c unix_socket_directories=''" start >/dev/null 2>&1 ||
-    cannot_decide 'infra: PostgreSQL did not start'
+    { server_absent 'infra: PostgreSQL did not start' && return; }
   PG_STARTED=yes
   createdb -h 127.0.0.1 -p "$pg_port" -U napl napl_sync >>"$WORK/pg.log" 2>&1 ||
-    cannot_decide 'infra: createdb failed'
-  CANARY_PG_URL="postgres://napl@127.0.0.1:$pg_port/napl_sync"
-  SYNC_CAS_DATABASE_URL=$CANARY_PG_URL SYNC_CAS_S3_ENDPOINT=http://127.0.0.1:9 SYNC_CAS_S3_BUCKET=unused \
+    { server_absent 'infra: createdb failed' && return; }
+  database="postgres://napl@127.0.0.1:$pg_port/napl_sync"
+  SYNC_CAS_DATABASE_URL=$database SYNC_CAS_S3_ENDPOINT=http://127.0.0.1:9 SYNC_CAS_S3_BUCKET=unused \
     SYNC_CAS_S3_ACCESS_KEY=unused SYNC_CAS_S3_SECRET_KEY=unused \
     "$NAPL_SYNC_API_BIN" serve --auth open --allow-plaintext --listen "127.0.0.1:$api_port" >"$WORK/api.log" 2>&1 &
   API_PID=$!
@@ -73,10 +78,12 @@ start_server() {
     kill -0 "$API_PID" 2>/dev/null || break
     sleep 0.1
   done
-  if ! listening "$api_port"; then
+  if ! listening "$api_port" || ! kill -0 "$API_PID" 2>/dev/null; then
     tail -n 20 "$WORK/api.log" >&2
-    cannot_decide 'infra: napl-sync-api did not start'
+    server_absent 'sut-absent: NAPL_SYNC_API_BIN did not start'
+    return
   fi
+  CANARY_PG_URL=$database
   CANARY_SYNC_API_URL="http://127.0.0.1:$api_port"
   export CANARY_PG_URL CANARY_SYNC_API_URL
 }
@@ -84,12 +91,12 @@ start_server() {
 unset CANARY_PG_URL CANARY_SYNC_API_URL CANARY_SERVER_ABSENT
 missing=""
 for tool in initdb pg_ctl createdb psql; do
-  command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+  command -v "$tool" >/dev/null 2>&1 || missing="$missing${missing:+; }tool-absent:$tool"
 done
 if [ -z "${NAPL_SYNC_API_BIN-}" ] || [ ! -x "$NAPL_SYNC_API_BIN" ]; then
-  export CANARY_SERVER_ABSENT='NAPL_SYNC_API_BIN names no program, so the server of this repository was not asked'
+  server_absent 'sut-absent: NAPL_SYNC_API_BIN names no program'
 elif [ -n "$missing" ]; then
-  export CANARY_SERVER_ABSENT="the server of this repository needs PostgreSQL, and these tools are absent:$missing"
+  server_absent "$missing"
 else
   NAPL_SYNC_API_BIN=$(absolute "$NAPL_SYNC_API_BIN")
   start_server
