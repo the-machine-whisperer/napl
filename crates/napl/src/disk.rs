@@ -13,15 +13,17 @@
 //! raised, before any verb has written a byte.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs::File;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::error::{error, CompilerError, OutcomeCode, Result};
-use crate::store_view::{note_names, NoteIndex, ObjectSource};
+use crate::store_view::{note_names, verify_envelope, NoteIndex, ObjectSource, Verified};
 use napl_store::store_hash::ObjectKind;
-use napl_store::store_io::{self, LockGuard, PackFinding, RepackOutcome, StoreIoError};
+use napl_store::store_io::{self, LockGuard, PackFinding, PackSlice, RepackOutcome, StoreIoError};
 use napl_store::store_kinds::validate_payload;
 use napl_store::store_txn_core::{marker_references, CommitMarker};
 
@@ -65,6 +67,7 @@ const LOCK_RETRY: Duration = Duration::from_millis(10);
 pub struct Store {
     pub workspace: PathBuf,
     pub root: PathBuf,
+    memo: Memo,
 }
 
 /// Point at a store without touching the filesystem.
@@ -72,6 +75,268 @@ pub fn open(workspace: &Path) -> Store {
     Store {
         workspace: workspace.to_path_buf(),
         root: workspace.join(STORE_DIR),
+        memo: Memo::default(),
+    }
+}
+
+/// [`open`] for a reading that meets the same object many times: the value reads
+/// and verifies each object once and keeps the packs open for as long as it
+/// lives. Objects never change under their names, so nothing it holds goes stale.
+pub(crate) fn remembering(workspace: &Path) -> Store {
+    Store {
+        memo: Memo(Some(Arc::default())),
+        ..open(workspace)
+    }
+}
+
+/// What a remembering [`Store`] holds. It is no part of which store a value
+/// names, so two values differing only in it are equal.
+#[derive(Default, Clone)]
+struct Memo(Option<Arc<Mutex<Remembered>>>);
+
+impl std::fmt::Debug for Memo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Memo")
+    }
+}
+
+impl PartialEq for Memo {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Memo {}
+
+impl Memo {
+    fn held(&self) -> Option<MutexGuard<'_, Remembered>> {
+        self.0
+            .as_ref()
+            .map(|held| held.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// One envelope as it was read, and once it has verified, its kind and where its
+/// payload starts.
+#[derive(Clone)]
+struct Kept {
+    envelope: Arc<[u8]>,
+    verified: Option<(ObjectKind, usize)>,
+}
+
+/// Every answer a remembering store gave about its objects. What was computed
+/// from the store and nothing else still holds where each is answered the same.
+pub(crate) struct Witness {
+    found: HashMap<String, Kept>,
+    absent: HashSet<String>,
+    listed: HashMap<String, bool>,
+}
+
+#[derive(Default)]
+struct Remembered {
+    found: HashMap<String, Kept>,
+    absent: HashSet<String>,
+    listed: HashMap<String, bool>,
+    /// An answer was one that may not repeat: a read that failed.
+    doubtful: bool,
+    loose: Option<BTreeSet<String>>,
+    packs: BTreeSet<String>,
+    packs_listed: bool,
+    packed: HashMap<String, (Arc<File>, PackSlice)>,
+}
+
+/// What a remembering store finds out about one name without asking
+/// `napl-store` to.
+enum Sought {
+    Found(Arc<[u8]>),
+    Absent,
+    Unsure,
+}
+
+impl Remembered {
+    /// Load the index of every pack not yet held, and forget all of them when one
+    /// that was held is gone.
+    fn list_packs(&mut self, root: &Path) -> Option<()> {
+        let current: BTreeSet<String> = store_io::pack_names(root).ok()?.into_iter().collect();
+        if !self.packs.is_subset(&current) {
+            self.packs.clear();
+            self.packed.clear();
+        }
+        let added: Vec<String> = current.difference(&self.packs).cloned().collect();
+        for pack in added {
+            let path = root.join(format!("objects/pack/pack-{pack}.naplpack"));
+            let file = Arc::new(File::open(path).ok()?);
+            for (name, slice) in pack_slices(root, &pack)? {
+                self.packed
+                    .entry(name)
+                    .or_insert_with(|| (Arc::clone(&file), slice));
+            }
+            self.packs.insert(pack);
+        }
+        self.packs_listed = true;
+        Some(())
+    }
+
+    fn holds_loose(&mut self, root: &Path, name: &str) -> Option<bool> {
+        if self.loose.is_none() {
+            self.loose = Some(store_io::loose_object_names(root).ok()?);
+        }
+        self.loose.as_ref().map(|loose| loose.contains(name))
+    }
+
+    fn in_a_pack(&self, name: &str) -> Sought {
+        let Some((file, slice)) = self.packed.get(name) else {
+            return Sought::Absent;
+        };
+        let Ok(length) = usize::try_from(slice.length) else {
+            return Sought::Unsure;
+        };
+        let mut bytes = vec![0u8; length];
+        match read_at(file, &mut bytes, slice.offset) {
+            Ok(()) => Sought::Found(bytes.into()),
+            Err(_) => Sought::Unsure,
+        }
+    }
+
+    /// Loose first and packed second, as `napl-store` reads. The loose names are
+    /// listed once, so a packed object costs no look for a loose file of it.
+    fn seek(&mut self, root: &Path, name: &str) -> Sought {
+        if let Some(kept) = self.found.get(name) {
+            return Sought::Found(Arc::clone(&kept.envelope));
+        }
+        if name.len() < 3 {
+            return Sought::Unsure;
+        }
+        let Some(loose) = self.holds_loose(root, name) else {
+            return Sought::Unsure;
+        };
+        if !loose {
+            match self.in_a_pack(name) {
+                Sought::Absent => {}
+                found => return found,
+            }
+        }
+        let path = root.join("objects").join(&name[..2]).join(&name[2..]);
+        match std::fs::read(path) {
+            Ok(bytes) => Sought::Found(bytes.into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => match self.list_packs(root) {
+                Some(()) => self.in_a_pack(name),
+                None => Sought::Unsure,
+            },
+            Err(_) => Sought::Unsure,
+        }
+    }
+
+    fn remember(&mut self, name: &str, sought: &Sought) {
+        match sought {
+            Sought::Found(envelope) => {
+                self.found.entry(name.to_string()).or_insert_with(|| Kept {
+                    envelope: Arc::clone(envelope),
+                    verified: None,
+                });
+            }
+            Sought::Absent => {
+                self.absent.insert(name.to_string());
+            }
+            Sought::Unsure => self.doubtful = true,
+        }
+    }
+
+    fn lists(&mut self, root: &Path, name: &str) -> Option<bool> {
+        if let Some(known) = self.listed.get(name) {
+            return Some(*known);
+        }
+        if !self.packs_listed {
+            self.list_packs(root)?;
+        }
+        let listed = self.holds_loose(root, name)? || self.packed.contains_key(name);
+        self.listed.insert(name.to_string(), listed);
+        Some(listed)
+    }
+}
+
+#[cfg(unix)]
+fn read_at(file: &File, bytes: &mut [u8], offset: u64) -> std::io::Result<()> {
+    std::os::unix::fs::FileExt::read_exact_at(file, bytes, offset)
+}
+
+#[cfg(not(unix))]
+fn read_at(mut file: &File, bytes: &mut [u8], offset: u64) -> std::io::Result<()> {
+    use std::io::{Read as _, Seek as _};
+    file.seek(std::io::SeekFrom::Start(offset))?;
+    file.read_exact(bytes)
+}
+
+/// What `load_pack_index` answers, parsed from a sound index straight into a
+/// list. Anything else is left to it.
+fn pack_slices(root: &Path, pack: &str) -> Option<Vec<(String, PackSlice)>> {
+    let index = root.join(format!("objects/pack/pack-{pack}.idx"));
+    let parsed = std::fs::read(index)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<HashMap<String, (u64, u64)>>(&bytes).ok());
+    Some(match parsed {
+        Some(map) => map
+            .into_iter()
+            .map(|(name, (offset, length))| (name, PackSlice { offset, length }))
+            .collect(),
+        None => store_io::load_pack_index(root, pack)
+            .ok()?
+            .into_iter()
+            .collect(),
+    })
+}
+
+impl Store {
+    /// Whether the store's listing, loose files and packs, holds this name.
+    /// `None` where the listing cannot be taken.
+    pub(crate) fn lists(&self, name: &str) -> Option<bool> {
+        match self.memo.held() {
+            Some(mut held) => {
+                let listed = held.lists(&self.root, name);
+                held.doubtful |= listed.is_none();
+                listed
+            }
+            None => Some(self.names().ok()?.iter().any(|held| held == name)),
+        }
+    }
+
+    /// The answers a remembering store has given so far, `None` where one of them
+    /// may not repeat.
+    pub(crate) fn witness(&self) -> Option<Witness> {
+        let held = self.memo.held()?;
+        (!held.doubtful).then(|| Witness {
+            found: held.found.clone(),
+            absent: held.absent.clone(),
+            listed: held.listed.clone(),
+        })
+    }
+
+    /// Whether the store answers everything in `witness` as it did then, by
+    /// reading it all again. Where it does, what had verified is held as
+    /// verified, since it verified as the same bytes.
+    pub(crate) fn bears_out(&self, witness: &Witness) -> bool {
+        let Some(mut held) = self.memo.held() else {
+            return false;
+        };
+        let same = witness.found.iter().all(|(name, kept)| {
+            matches!(held.seek(&self.root, name), Sought::Found(now) if now == kept.envelope)
+        }) && witness
+            .absent
+            .iter()
+            .all(|name| matches!(held.seek(&self.root, name), Sought::Absent))
+            && witness
+                .listed
+                .iter()
+                .all(|(name, listed)| held.lists(&self.root, name) == Some(*listed));
+        if same {
+            held.found.extend(
+                witness
+                    .found
+                    .iter()
+                    .map(|(name, kept)| (name.clone(), kept.clone())),
+            );
+        }
+        same
     }
 }
 
@@ -102,7 +367,42 @@ pub fn skeleton(workspace: &Path) -> Result<Store> {
 
 impl ObjectSource for Store {
     fn envelope(&self, name: &str) -> Result<Option<Vec<u8>>> {
-        store_io::read_object(&self.root, name).map_err(store_error)
+        let sought = self.memo.held().map(|mut held| {
+            let sought = held.seek(&self.root, name);
+            held.remember(name, &sought);
+            sought
+        });
+        match sought {
+            Some(Sought::Found(bytes)) => Ok(Some(bytes.to_vec())),
+            Some(Sought::Absent) => Ok(None),
+            Some(Sought::Unsure) | None => {
+                store_io::read_object(&self.root, name).map_err(store_error)
+            }
+        }
+    }
+
+    fn verified(&self, name: &str) -> Result<Option<Verified>> {
+        if let Some(held) = self.memo.held() {
+            if let Some(kept) = held.found.get(name) {
+                if let Some((kind, payload_at)) = kept.verified {
+                    return Ok(Some(Verified {
+                        kind,
+                        payload: kept.envelope[payload_at..].to_vec(),
+                        value: None,
+                    }));
+                }
+            }
+        }
+        let Some(envelope) = self.envelope(name)? else {
+            return Ok(None);
+        };
+        let object = verify_envelope(name, &envelope)?;
+        if let Some(mut held) = self.memo.held() {
+            if let Some(kept) = held.found.get_mut(name) {
+                kept.verified = Some((object.kind, envelope.len() - object.payload.len()));
+            }
+        }
+        Ok(Some(object))
     }
 
     /// napl HEAD, the tracked file.

@@ -9,10 +9,13 @@
 //! so a later landing does not hide it. A finding never says which side is wrong:
 //! that is a person's call.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Read as _;
 use std::path::Path;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use napl_store::hash::content_hash;
 use napl_store::store_blocks::{segment, BlockIndex, SEG_VERSION};
@@ -40,7 +43,7 @@ use crate::porcelain::causal_order;
 use crate::reanchor::{file_hash_hex, follow, Tracked};
 use crate::source::SourceModule;
 use crate::store_view::{
-    flatten_tree, get_blob, get_json, has_object, load_tree_objects, ObjectSource,
+    flatten_tree, get_blob, get_json, has_object, hex_sha256, load_tree_objects, ObjectSource,
 };
 use crate::trees::empty_tree_hash;
 use crate::workspace::{covered_files, discover_sources, read_listed};
@@ -198,15 +201,29 @@ fn identified(mut finding: Value) -> Value {
 
 /// The drift report of a workspace: `{head, findings}`, findings in module order.
 pub fn report(workspace: &Path) -> Result<Value> {
-    let store = disk::open(workspace);
+    report_over(workspace, || discover_sources(workspace).map(Cow::Owned))
+}
+
+/// [`report`] for a caller that has discovered the workspace's prompts already.
+pub(crate) fn report_of(workspace: &Path, sources: &[SourceModule]) -> Result<Value> {
+    report_over(workspace, || Ok(Cow::Borrowed(sources)))
+}
+
+/// The report, over the sources `discover` answers. It is asked only where there
+/// is a head to compare them with.
+fn report_over<'a>(
+    workspace: &Path,
+    discover: impl FnOnce() -> Result<Cow<'a, [SourceModule]>>,
+) -> Result<Value> {
+    let store = disk::remembering(workspace);
     let Some(head) = store.head()? else {
         return Ok(json!({"findings": [], "head": Value::Null}));
     };
     let states = head_states(&store, Some(&head))?;
-    let sources = discover_sources(workspace)?;
+    let sources = discover()?;
     let mut findings: BTreeSet<Finding> = BTreeSet::new();
-    let history = generated_history(&store, &head, &sources, &states)?;
-    for source in &sources {
+    let history = history_of(&store, &head, &sources, &states)?;
+    for source in sources.iter() {
         if source.kind == ModuleKind::Generated {
             for target in &source.targets {
                 let key = (target.clone(), source.module.clone());
@@ -376,9 +393,9 @@ fn generated_findings(
     landed: Option<&Landed>,
     findings: &mut BTreeSet<Finding>,
 ) -> Result<()> {
-    for (path, open) in landed.into_iter().flat_map(|landed| &landed.ledger.open) {
+    for (path, opened_by) in landed.into_iter().flat_map(|landed| &landed.open) {
         findings.insert(Finding {
-            opened_by: open.opened.as_ref().map(|at| at.transition.clone()),
+            opened_by: opened_by.clone(),
             ..finding_at(source, Kind::UncoveredChange, path, None, None)
         });
     }
@@ -486,7 +503,9 @@ fn claiming_sentence(
 struct Landed {
     /// Each satisfied section's hash in the spec prompts committed by then.
     satisfied: BTreeMap<String, Option<String>>,
-    ledger: Rc<Ledger>,
+    /// Each file still unexplained, with the transition that opened it where
+    /// history can say.
+    open: Vec<(String, Option<String>)>,
 }
 
 /// A module by target and name.
@@ -644,7 +663,63 @@ fn generated_history(
     }
     let mut landed = history.landed;
     for (key, one) in &mut landed {
-        one.ledger = ledgers.get(key).cloned().unwrap_or_default();
+        one.open = ledgers
+            .get(key)
+            .into_iter()
+            .flat_map(|ledger| &ledger.open)
+            .map(|(path, open)| {
+                let opened = open.opened.as_ref().map(|at| at.transition.clone());
+                (path.clone(), opened)
+            })
+            .collect();
+    }
+    Ok(landed)
+}
+
+/// The last history read of each workspace by this process, so that a later
+/// report does not read it again while nothing it was read from has changed.
+static READ_BEFORE: Mutex<BTreeMap<PathBuf, Arc<Read>>> = Mutex::new(BTreeMap::new());
+
+/// One history and all it was computed from: the head, what the generated
+/// modules' prompts declare they satisfy, and every answer the store gave.
+struct Read {
+    head: String,
+    declared: Vec<(String, Vec<String>)>,
+    witness: disk::Witness,
+    landed: Arc<BTreeMap<Key, Landed>>,
+}
+
+/// [`generated_history`], or the one this process read before where the head and
+/// the declarations are the same and the store answers as it did. The working
+/// tree is no part of history and is compared with it on every report.
+fn history_of(
+    store: &Store,
+    head: &str,
+    sources: &[SourceModule],
+    states: &BTreeMap<Key, String>,
+) -> Result<Arc<BTreeMap<Key, Landed>>> {
+    let declared: Vec<(String, Vec<String>)> = sources
+        .iter()
+        .filter(|source| source.kind == ModuleKind::Generated)
+        .map(|source| (source.module.clone(), source.satisfies.clone()))
+        .collect();
+    let read_before = || READ_BEFORE.lock().unwrap_or_else(PoisonError::into_inner);
+    let before = read_before().get(&store.workspace).cloned();
+    if let Some(before) = before {
+        if before.head == head && before.declared == declared && store.bears_out(&before.witness) {
+            return Ok(Arc::clone(&before.landed));
+        }
+        read_before().remove(&store.workspace);
+    }
+    let landed = Arc::new(generated_history(store, head, sources, states)?);
+    if let Some(witness) = store.witness() {
+        let read = Read {
+            head: head.to_string(),
+            declared,
+            witness,
+            landed: Arc::clone(&landed),
+        };
+        read_before().insert(store.workspace.clone(), Arc::new(read));
     }
     Ok(landed)
 }
@@ -1141,7 +1216,6 @@ struct Reader<'a> {
     records: BTreeMap<String, Option<Rc<Vec<Entry>>>>,
     indexes: BTreeMap<String, Rc<BlockIndex>>,
     blocks: BTreeMap<(String, String), Rc<Vec<ChangedBlock>>>,
-    names: Option<BTreeSet<String>>,
 }
 
 /// The attribution one state records, with the body it was proven against.
@@ -1192,7 +1266,6 @@ impl<'a> Reader<'a> {
             records: BTreeMap::new(),
             indexes: BTreeMap::new(),
             blocks: BTreeMap::new(),
-            names: None,
         }
     }
 
@@ -1469,15 +1542,13 @@ impl<'a> Reader<'a> {
     }
 
     /// Whether the store holds what a state's attribution names.
-    fn present(&mut self, state: &ModuleState) -> bool {
+    fn present(&self, state: &ModuleState) -> bool {
         let Some(recorded) = &state.attribution else {
             return true;
         };
-        let store = self.store;
-        let names = self
-            .names
-            .get_or_insert_with(|| store.names().unwrap_or_default().into_iter().collect());
-        names.contains(&recorded.record) && names.contains(&recorded.prompt_hash)
+        [&recorded.record, &recorded.prompt_hash]
+            .into_iter()
+            .all(|name| self.store.lists(name) == Some(true))
     }
 
     fn changed_blocks(&mut self, old: &Side, new: &Side) -> Rc<Vec<ChangedBlock>> {
@@ -1792,8 +1863,8 @@ fn blank_blind_index(body: &str) -> BlockIndex {
         let lines: Vec<&str> = body[start as usize..end as usize].lines().collect();
         let said = |line: &&str| !line.trim().is_empty();
         match (lines.iter().position(said), lines.iter().rposition(said)) {
-            (Some(first), Some(last)) => content_hash(&lines[first..=last].join("\n")),
-            _ => content_hash(""),
+            (Some(first), Some(last)) => hex_sha256(lines[first..=last].join("\n").as_bytes()),
+            _ => hex_sha256(b""),
         }
     };
     for atom in &mut index.atoms {

@@ -7,9 +7,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use napl_store::store_hash::{verify_object, ObjectKind};
+use napl_store::store_hash::{verify_object, ObjectKind, HASH_FORMAT_VERSION};
 use napl_store::store_tree::{validate_tree, EntryKind, Tree};
 use serde_json::Value;
+use sha2::{Digest as _, Sha256};
 
 use crate::canon::is_object_name;
 use crate::error::{error, OutcomeCode, Result};
@@ -18,6 +19,13 @@ use crate::error::{error, OutcomeCode, Result};
 pub trait ObjectSource {
     /// The full envelope bytes of an object, or `None` when it is absent.
     fn envelope(&self, name: &str) -> Result<Option<Vec<u8>>>;
+
+    /// An object whose bytes verify, or `None` when it is absent.
+    fn verified(&self, name: &str) -> Result<Option<Verified>> {
+        self.envelope(name)?
+            .map(|bytes| verify_envelope(name, &bytes))
+            .transpose()
+    }
 
     /// The current head snapshot name, or `None` for an empty store.
     fn head(&self) -> Result<Option<String>>;
@@ -43,6 +51,15 @@ pub trait ObjectSource {
     fn remote_roots(&self) -> Result<Vec<String>> {
         Ok(Vec::new())
     }
+}
+
+/// An object whose bytes verified: its kind, its payload, and the value of a
+/// JSON payload where checking it has parsed it already.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Verified {
+    pub kind: ObjectKind,
+    pub payload: Vec<u8>,
+    pub value: Option<Value>,
 }
 
 /// The notes attached to one transition.
@@ -73,30 +90,127 @@ pub fn has_object(source: &dyn ObjectSource, name: &str) -> bool {
 
 /// Read an object's verified kind and payload.
 pub fn get_object(source: &dyn ObjectSource, name: &str) -> Result<(ObjectKind, Vec<u8>)> {
+    let object = read_verified(source, name)?;
+    Ok((object.kind, object.payload))
+}
+
+fn read_verified(source: &dyn ObjectSource, name: &str) -> Result<Verified> {
     if !is_object_name(name) {
         return Err(error(
             OutcomeCode::StoreIntegrity,
             format!("{name:?} is not an object name"),
         ));
     }
-    let bytes = source.envelope(name)?.ok_or_else(|| {
+    source.verified(name)?.ok_or_else(|| {
         error(
             OutcomeCode::StoreIntegrity,
             format!("object {name} is missing"),
         )
-    })?;
-    let verified = verify_object(name, &bytes).map_err(|e| {
+    })
+}
+
+/// Hold an object's envelope bytes to the name they were read under.
+pub fn verify_envelope(name: &str, bytes: &[u8]) -> Result<Verified> {
+    if let Some(object) = passes(name, bytes) {
+        return Ok(object);
+    }
+    let verified = verify_object(name, bytes).map_err(|e| {
         error(
             OutcomeCode::StoreIntegrity,
             format!("object {name} failed verification: {e}"),
         )
     })?;
-    Ok((verified.kind, verified.payload))
+    Ok(Verified {
+        kind: verified.kind,
+        payload: verified.payload,
+        value: None,
+    })
+}
+
+/// The checks of `verify_object` for an envelope that passes them all, without
+/// formatting each byte of the digest and copying each key to compare. It says
+/// nothing of one that does not: `verify_object` judges that one.
+fn passes(name: &str, bytes: &[u8]) -> Option<Verified> {
+    let newline = bytes.iter().position(|byte| *byte == b'\n')?;
+    let header = std::str::from_utf8(&bytes[..newline]).ok()?;
+    let payload = &bytes[newline + 1..];
+    let mut fields = header.split(' ');
+    let magic = fields.next()?;
+    let kind = ObjectKind::from_wire(fields.next()?)?;
+    let version = fields.next()?.strip_prefix('v')?;
+    let declared = fields.next()?;
+    let framed = fields.next().is_none()
+        && magic == "napl-store"
+        && version == HASH_FORMAT_VERSION.to_string()
+        && declared == payload.len().to_string();
+    if !framed || hex_sha256(bytes) != name {
+        return None;
+    }
+    let mut value = None;
+    if !matches!(kind, ObjectKind::Blob | ObjectKind::LineMap) {
+        let parsed: Value = serde_json::from_slice(payload).ok()?;
+        let mut canonical = Vec::with_capacity(payload.len());
+        write_canonical(&parsed, &mut canonical)?;
+        canonical.push(b'\n');
+        if canonical != payload {
+            return None;
+        }
+        value = Some(parsed);
+    }
+    Some(Verified {
+        kind,
+        payload: payload.to_vec(),
+        value,
+    })
+}
+
+fn write_canonical(value: &Value, out: &mut Vec<u8>) -> Option<()> {
+    match value {
+        Value::Object(map) => {
+            let mut members: Vec<(&String, &Value)> = map.iter().collect();
+            members.sort_unstable_by(|a, b| a.0.cmp(b.0));
+            out.push(b'{');
+            for (index, (key, member)) in members.into_iter().enumerate() {
+                if index > 0 {
+                    out.push(b',');
+                }
+                serde_json::to_writer(&mut *out, key).ok()?;
+                out.push(b':');
+                write_canonical(member, out)?;
+            }
+            out.push(b'}');
+        }
+        Value::Array(items) => {
+            out.push(b'[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(b',');
+                }
+                write_canonical(item, out)?;
+            }
+            out.push(b']');
+        }
+        scalar => serde_json::to_writer(&mut *out, scalar).ok()?,
+    }
+    Some(())
+}
+
+/// The lowercase hex SHA-256 of `bytes`, the spelling of every object name.
+pub(crate) fn hex_sha256(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let digest = Sha256::digest(bytes);
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        hex.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        hex.push(char::from(DIGITS[usize::from(byte & 15)]));
+    }
+    hex
 }
 
 /// Read an object of an expected kind and parse its payload as JSON.
 pub fn get_json(source: &dyn ObjectSource, name: &str, expected: ObjectKind) -> Result<Value> {
-    let (kind, payload) = get_object(source, name)?;
+    let object = read_verified(source, name)?;
+    let kind = object.kind;
     if kind != expected {
         return Err(error(
             OutcomeCode::StoreIntegrity,
@@ -107,7 +221,10 @@ pub fn get_json(source: &dyn ObjectSource, name: &str, expected: ObjectKind) -> 
             ),
         ));
     }
-    serde_json::from_slice(&payload).map_err(|e| {
+    if let Some(value) = object.value {
+        return Ok(value);
+    }
+    serde_json::from_slice(&object.payload).map_err(|e| {
         error(
             OutcomeCode::StoreIntegrity,
             format!("object {name} is not JSON: {e}"),
