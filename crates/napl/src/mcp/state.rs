@@ -1,4 +1,6 @@
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 use napl_store::hash::content_hash;
 use serde_json::{json, Map, Value};
@@ -6,7 +8,7 @@ use serde_json::{json, Map, Value};
 use super::common::{delimit, delimited};
 use super::tools::no_workspace;
 use crate::amend::{outline, Outline, Refusal, Sentence};
-use crate::digest::{aside_view, drift_counts, newest_aside, open_proposals, preview};
+use crate::digest::{aside_view, drift_counts_of, newest_aside, open_proposals, preview};
 use crate::error::OutcomeCode;
 use crate::event_store::checkouts;
 use crate::event_store::links::{self, PromptEvent};
@@ -35,14 +37,14 @@ pub fn napl_state(workspace: Option<&Path>, arguments: &Value) -> Result<Value, 
     let mut modules = Vec::with_capacity(selected.len());
     for source in selected {
         let text = read_module(workspace, source)?;
-        modules.push(module_json(source, &text, scope.full));
+        modules.push(module_once(source, text, scope.full));
     }
     let left = links::open_and_aside(workspace).map_err(|err| store_refusal(&err))?;
     let events = left.open;
     let gaps = links::capture_gaps(workspace).map_err(|err| store_refusal(&err))?;
     let omitted_events = events.len().saturating_sub(LISTED_LIMIT);
     let omitted_gaps = gaps.len().saturating_sub(LISTED_LIMIT);
-    let drift = drift_counts(workspace);
+    let drift = drift_counts_of(workspace, &sources);
     let (proposals, refused) = match open_proposals(workspace) {
         Ok(views) => (views, None),
         Err(err) => (Vec::new(), Some(err.detail)),
@@ -312,6 +314,34 @@ fn module_json(source: &SourceModule, text: &str, full: bool) -> Value {
         "base": content_hash(text),
         "sections": sections,
     })
+}
+
+struct Built {
+    module: String,
+    kind: ModuleKind,
+    text: String,
+    answer: Value,
+}
+
+static BUILT: Mutex<BTreeMap<(String, bool), Built>> = Mutex::new(BTreeMap::new());
+
+fn module_once(source: &SourceModule, text: String, full: bool) -> Value {
+    let mut built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
+    let key = (source.path.clone(), full);
+    if let Some(before) = built.get(&key) {
+        if before.module == source.module && before.kind == source.kind && before.text == text {
+            return before.answer.clone();
+        }
+    }
+    let answer = module_json(source, &text, full);
+    let made = Built {
+        module: source.module.clone(),
+        kind: source.kind,
+        text,
+        answer: answer.clone(),
+    };
+    built.insert(key, made);
+    answer
 }
 
 fn read_head(workspace: &Path) -> Value {
