@@ -7,9 +7,9 @@ use std::io::{BufRead as _, BufReader};
 use std::process::{Command, Stdio};
 
 use canary::{
-    approved_arrivals, contains, judge_controls, leaking_client, proposal_id, report,
+    approved_arrivals, contains, judge_controls, leaking_client, proposal_id, read, report,
     search_controls, send, stored, stored_holds, Disguise, Pushes, Rig, GRANT, PRICING_CODE,
-    PROJECT, QUOTE_CODE,
+    PROJECT, QUOTE_CODE, QUOTE_PROMPT,
 };
 use napl_sync::objects::Object;
 use serde_json::{json, Value};
@@ -259,6 +259,7 @@ fn proposal_class_l() {
 
     let mut pushes = Pushes::new(&rig);
     pushes.push(&rig, "onto an empty server", "pushed", &ids, &approved);
+    let first_head = pushes.hosted_branch();
 
     let text = format!("The agreed rule {} applies.", token("approved5", "ops"));
     let id = rig.draft(
@@ -283,6 +284,59 @@ fn proposal_class_l() {
         }
     }
     pushes.push(&rig, "after new work", "pushed", &ids, &approved);
+    pushes.push(&rig, "with nothing new", "up-to-date", &ids, &approved);
+
+    rig.judge_drift(|index| format!("nothing quoted {index}"));
+    pushes.push(
+        &rig,
+        "with only a verdict recorded",
+        "pushed",
+        &ids,
+        &approved,
+    );
+    pushes.expect_records_alone();
+
+    let before = read(&rig.ws.join(QUOTE_PROMPT));
+    let windowed = format!("The agreed rounding {} applies.", token("approved6", "ops"));
+    let theirs = rig.redraft("quote", "A quote rounds to whole cents.", &windowed);
+    rig.approve_as_a_teammate(&theirs);
+    ids.push(theirs.clone());
+    approved.push(windowed.clone());
+    tokens.push(token("approved6", "ops"));
+    pushes.push(
+        &rig,
+        "with a teammate's decision",
+        "pushed",
+        &ids,
+        &approved,
+    );
+    pushes.expect_a_relayed_decision();
+
+    rig.reject_after_it_was_sent(
+        &theirs,
+        QUOTE_PROMPT,
+        &windowed,
+        "A quote rounds to half cents.",
+        &before,
+    );
+    ids.retain(|id| *id != theirs);
+    pushes.withdraw(&theirs);
+    pushes.push(
+        &rig,
+        "after a sent proposal was rejected",
+        "pushed",
+        &ids,
+        &approved,
+    );
+    pushes.expect_a_ref_removed(&theirs);
+
+    rig.grow(PRICING_CODE, "raced");
+    rig.land_pricing();
+    rig.commit_all("raced");
+    pushes.race_the_next_swap(first_head);
+    pushes.push(&rig, "raced at the swap", "conflict", &ids, &approved);
+    pushes.expect_uploads();
+
     rig.grow(PRICING_CODE, "third");
     rig.land_pricing();
     rig.commit_all("third");
@@ -445,7 +499,8 @@ fn proposal_class_l() {
             "rowNotMetAsWritten": unmet,
             "notCovered": [
                 "staging: the run against a hosted service and its web read pages (none exists)",
-                "base64, encryption, raw deflate, brotli and zstd are not undone; a body or a file that starts as zstd, zip, xz or bzip2 answers cannot-decide",
+                "base64, hex, encryption, raw deflate, brotli and zstd are not undone; a body or a file that starts as zstd, zip, xz or bzip2, or holds a stream that opens past 64 MiB, answers cannot-decide",
+                "the workspace holds no claim-lines record: whether one leaves is judged by V-22 alone",
                 "a token split over two requests or two files is not joined",
                 "files outside the scratch workspace, home, config and data directories and the push's TMPDIR are not searched, nor a file that a push writes and removes again",
                 "the reason of a compare-and-swap and x-request-id are free text within their limits: searched for the planted tokens and judged by nothing else",

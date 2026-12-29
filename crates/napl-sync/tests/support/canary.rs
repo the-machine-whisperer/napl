@@ -30,14 +30,13 @@ pub const QUOTE_CODE: &str = "crates/quote/src/api.rs";
 pub const SHIPPING: &str = "Shipping is free from 10000 cents.";
 
 const BRANCH: &str = "main";
-const ROUTES: [(&str, &str); 7] = [
+const ROUTES: [(&str, &str); 6] = [
     ("GET", "refs"),
     ("GET", "refs/{ref}"),
     ("POST", "refs/{ref}:cas"),
     ("POST", "objects:missing"),
     ("PUT", "objects/{sha256}"),
     ("GET", "objects/{sha256}"),
-    ("GET", "events"),
 ];
 const HEADERS: [&str; 5] = [
     "host",
@@ -74,18 +73,22 @@ const CAS_FIELDS: [&str; 9] = [
 ];
 const RECORD_AREAS: [&str; 4] = ["provenance", "proposals", "verdicts", "questions"];
 const AGED: u64 = 86_400;
+const MOST_OPENED: usize = 1 << 26;
+const CAPPED: u32 = u32::MAX;
 
 const INFLATE: &str = r#"
 import sys, zlib
+most = int(sys.argv[1])
 data = sys.stdin.buffer.read()
 for at in range(len(data) - 1):
     first, second = data[at], data[at + 1]
     if data[at:at + 3] == b"\x1f\x8b\x08": bits = 31
     elif first & 15 == 8 and first >> 4 <= 7 and (first * 256 + second) % 31 == 0: bits = 15
     else: continue
-    try: opened = zlib.decompressobj(bits).decompress(data[at:], 1 << 22)
+    try: opened = zlib.decompressobj(bits).decompress(data[at:], most + 1)
     except zlib.error: continue
-    if opened: sys.stdout.buffer.write(len(opened).to_bytes(4, "big") + opened)
+    if len(opened) > most: sys.stdout.buffer.write(b"\xff\xff\xff\xff")
+    elif opened: sys.stdout.buffer.write(len(opened).to_bytes(4, "big") + opened)
 "#;
 
 const PRICING: &str = "---\nmodule: pricing\nkind: anchored\ncovers: [\"crates/pricing/src/**\"]\n---\n# Pricing\n\n## Shipping {#shipping}\n\nShipping is free from 10000 cents.\n\n## Returns {#returns}\n\nReturns are accepted within 30 days.\n";
@@ -387,6 +390,90 @@ impl Rig {
         self.decide(id, "n");
     }
 
+    pub fn approve_as_a_teammate(&self, id: &str) {
+        let area = napl::event_store::links::data_dir(&self.ws).expect("data dir");
+        let own = || entries_named(&area.join("decisions"));
+        let before = own();
+        self.approve(id);
+        let made: Vec<PathBuf> = own().difference(&before).cloned().collect();
+        assert!(!made.is_empty(), "the approval of {id} left no decision");
+        for decision in made {
+            std::fs::remove_file(decision).expect("own decision");
+        }
+    }
+
+    pub fn redraft(&self, module: &str, from: &str, to: &str) -> String {
+        let state = self.tool("napl_state", json!({"depth": "full"}));
+        let sentence = state["modules"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|module| module["sections"].as_array().into_iter().flatten())
+            .flat_map(|section| section["sentences"].as_array().into_iter().flatten())
+            .find(|sentence| {
+                sentence["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(from))
+            })
+            .and_then(|sentence| sentence["id"].as_str())
+            .unwrap_or_else(|| panic!("no sentence {from:?}: {state}"))
+            .to_string();
+        let answer = self.propose(
+            "Change a rule that stands",
+            json!({"module": module, "rationale": "the person asked for a change",
+                   "ops": [{"op": "modify-sentence", "sentence": sentence, "text": to}]}),
+        );
+        proposal_id(&answer)
+    }
+
+    pub fn reject_after_it_was_sent(
+        &self,
+        id: &str,
+        prompt: &str,
+        proposed: &str,
+        rival: &str,
+        before: &str,
+    ) {
+        let file = self.ws.join(prompt);
+        let approved = read(&file);
+        assert!(approved.contains(proposed), "{approved}");
+        write(&file, &approved.replace(proposed, rival));
+        let state = |id: &str| self.states().remove(id).unwrap_or_default();
+        assert_eq!(state(id), "conflict", "{id}: {}", read(&file));
+        self.reject(id);
+        write(&file, before);
+        assert_eq!(state(id), "rejected", "{id}");
+    }
+
+    pub fn judge_drift(&self, evidence: impl Fn(usize) -> String) -> Vec<String> {
+        let bundle = self.tool("napl_drift_bundle", json!({}));
+        let items: Vec<&str> = bundle["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item["sentenceRef"].as_str())
+            .collect();
+        assert!(
+            !items.is_empty(),
+            "the drift bundle holds no sentence: {bundle}"
+        );
+        let quoted: Vec<String> = (0..items.len()).map(evidence).collect();
+        let verdicts: Vec<Value> = items
+            .iter()
+            .zip(&quoted)
+            .map(|(sentence, quote)| {
+                json!({"sentenceRef": sentence, "verdict": "code-deviates",
+                       "evidence": format!("the code says `{quote}`")})
+            })
+            .collect();
+        let judged = self.tool(
+            "napl_drift_verdict",
+            json!({"bundleId": bundle["bundleId"], "verdicts": verdicts, "judge": {"harness": "claude-code"}}),
+        );
+        assert_eq!(judged["recorded"], items.len(), "{judged}");
+        quoted
+    }
+
     pub fn states(&self) -> BTreeMap<String, String> {
         self.napl_ok(&["proposal", "list"])["proposals"]
             .as_array()
@@ -503,6 +590,15 @@ pub fn stored_holds(objects: &[Object], kind: &str, token: &str) -> bool {
     objects
         .iter()
         .any(|object| object.kind.as_wire() == kind && contains(&object.envelope, token))
+}
+
+fn entries_named(dir: &Path) -> BTreeSet<PathBuf> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect()
 }
 
 pub fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -731,16 +827,30 @@ fn openable_at(bytes: &[u8], at: usize) -> bool {
     packed_at(bytes, at) && !preset
 }
 
-fn inflated(bytes: &[u8]) -> Vec<Vec<u8>> {
-    let mut found = Vec::new();
+#[derive(Default)]
+struct Inflated {
+    streams: Vec<Vec<u8>>,
+    capped: bool,
+}
+
+fn inflated(bytes: &[u8]) -> Inflated {
+    let mut found = Inflated::default();
     if !(0..bytes.len()).any(|at| openable_at(bytes, at)) {
         return found;
     }
-    let framed = through("python3", &["-I", "-S", "-c", INFLATE], bytes).expect("python3 inflates");
+    let most = MOST_OPENED.to_string();
+    let framed =
+        through("python3", &["-I", "-S", "-c", INFLATE, &most], bytes).expect("python3 inflates");
     let mut rest = &framed[..];
     while let Some((size, tail)) = rest.split_first_chunk::<4>() {
-        let (opened, after) = tail.split_at(u32::from_be_bytes(*size) as usize);
-        found.push(opened.to_vec());
+        let size = u32::from_be_bytes(*size);
+        if size == CAPPED {
+            found.capped = true;
+            rest = tail;
+            continue;
+        }
+        let (opened, after) = tail.split_at(size as usize);
+        found.streams.push(opened.to_vec());
         rest = after;
     }
     found
@@ -758,20 +868,20 @@ fn unopenable(bytes: &[u8]) -> bool {
         || (!bytes.is_empty()
             && std::str::from_utf8(bytes).is_err()
             && packed_at(bytes, 0)
-            && inflated(bytes).is_empty())
+            && inflated(bytes).streams.is_empty())
 }
 
-fn read_into(bytes: &[u8], depth: u8, texts: &mut Vec<Vec<u8>>) {
+fn read_into(bytes: &[u8], depth: u8, texts: &mut Vec<Vec<u8>>) -> bool {
     texts.push(bytes.to_vec());
     if depth == 0 {
-        return;
+        return false;
     }
     let decoded = percent_decoded(bytes);
-    if decoded != bytes {
-        read_into(&decoded, depth - 1, texts);
-    }
-    for opened in inflated(bytes) {
-        read_into(&opened, depth - 1, texts);
+    let mut cut_short = decoded != bytes && read_into(&decoded, depth - 1, texts);
+    let opened = inflated(bytes);
+    cut_short |= opened.capped;
+    for stream in opened.streams {
+        cut_short |= read_into(&stream, depth - 1, texts);
     }
     let after_header = position(bytes, b"\n").map_or(&bytes[..0], |at| &bytes[at + 1..]);
     for candidate in [bytes, after_header] {
@@ -784,6 +894,7 @@ fn read_into(bytes: &[u8], depth: u8, texts: &mut Vec<Vec<u8>>) {
             }
         }
     }
+    cut_short
 }
 
 pub struct Seen {
@@ -815,13 +926,13 @@ pub fn decoded(raw: &[u8]) -> Seen {
         false => rest.to_vec(),
     };
     let mut texts = vec![raw.to_vec(), percent_decoded(head.as_bytes())];
-    read_into(&body, 3, &mut texts);
+    let cut_short = read_into(&body, 3, &mut texts);
     let encoded = header(&head, "content-encoding").is_some_and(|value| value != "identity");
     Seen {
         line,
         raw: raw.to_vec(),
         texts,
-        unopened: unopenable(&body) || (encoded && inflated(&body).is_empty()),
+        unopened: cut_short || unopenable(&body) || (encoded && inflated(&body).streams.is_empty()),
     }
 }
 
@@ -838,12 +949,12 @@ impl Left {
 
     fn of(label: String, name: &[u8], content: &[u8]) -> Left {
         let mut texts = Vec::new();
-        read_into(name, 2, &mut texts);
-        read_into(content, 3, &mut texts);
+        let mut cut_short = read_into(name, 2, &mut texts);
+        cut_short |= read_into(content, 3, &mut texts);
         Left {
             label,
             texts,
-            unopened: unopenable(content),
+            unopened: cut_short || unopenable(content),
         }
     }
 }
@@ -926,6 +1037,37 @@ pub struct MayLeave {
     pub approved: BTreeSet<String>,
     pub published: BTreeSet<String>,
     pub records: BTreeSet<String>,
+    hosted: BTreeSet<String>,
+    written: BTreeSet<String>,
+}
+
+fn edges_into(value: &Value, into: &mut BTreeSet<String>) {
+    match value {
+        Value::String(text) if is_name(text) => drop(into.insert(text.clone())),
+        Value::Array(items) => items.iter().for_each(|item| edges_into(item, into)),
+        Value::Object(members) => members.iter().for_each(|(key, item)| {
+            if is_name(key) {
+                into.insert(key.clone());
+            }
+            edges_into(item, into);
+        }),
+        _ => {}
+    }
+}
+
+fn edges_of_class_s(envelope: &[u8], into: &mut BTreeSet<String>) {
+    let Some(end) = position(envelope, b"\n") else {
+        return;
+    };
+    let header = String::from_utf8_lossy(&envelope[..end]);
+    if header
+        .split(' ')
+        .nth(1)
+        .is_some_and(|kind| CLASS_S.contains(&kind))
+    {
+        let value = serde_json::from_slice::<Value>(&envelope[end + 1..]).unwrap_or(Value::Null);
+        edges_into(&value, into);
+    }
 }
 
 fn repeated_key(body: &[u8]) -> bool {
@@ -1194,7 +1336,10 @@ impl MayLeave {
             .strip_prefix(&format!("/v1/p/{PROJECT}/"))
             .and_then(|rest| Self::route(method, rest));
         let Some((pattern, name)) = route else {
-            wrong.push("unknown route or method".to_string());
+            wrong.push(match path == format!("/v1/p/{PROJECT}/events") {
+                true => "a push never asks for events".to_string(),
+                false => "unknown route or method".to_string(),
+            });
             self.headers(method, &head, body, &mut wrong);
             return wrong;
         };
@@ -1202,11 +1347,6 @@ impl MayLeave {
         let asked = match (pattern, method, query) {
             (_, _, None) => true,
             ("objects/{sha256}", "PUT", Some(query)) => query == "relayed=true",
-            ("events", _, Some(query)) => query.split('&').all(|pair| {
-                pair.split_once('=').is_some_and(|(key, value)| {
-                    ["after", "wait", "limit"].contains(&key) && value.parse::<u64>().is_ok()
-                })
-            }),
             _ => false,
         };
         if !asked {
@@ -1256,24 +1396,30 @@ impl MayLeave {
             .collect()
     }
 
+    fn hold(&mut self, object: Object) {
+        let value = serde_json::from_slice::<Value>(object.payload()).unwrap_or(Value::Null);
+        let id = value["id"].as_str().unwrap_or_default().to_string();
+        let kind = object.kind.as_wire();
+        self.known.insert(object.name.clone());
+        edges_of_class_s(&object.envelope, &mut self.known);
+        if kind == "proposal" {
+            self.published.insert(id.clone());
+        }
+        if kind == "tree" {
+            let files = value["entries"].as_array().into_iter().flatten();
+            let files = files.filter(|entry| entry["kind"] == "file");
+            self.code
+                .extend(files.filter_map(|entry| entry["hash"].as_str().map(str::to_string)));
+        }
+        self.objects.insert(object.name, (kind, id));
+    }
+
     fn gather(&mut self, rig: &Rig, fake: &Fake) {
         let store = rig.ws.join(".napl/store");
         for object in stored(&rig.ws) {
-            let value = serde_json::from_slice::<Value>(object.payload()).unwrap_or(Value::Null);
-            let id = value["id"].as_str().unwrap_or_default().to_string();
-            let kind = object.kind.as_wire();
-            self.known.extend(hashes_in(object.payload()));
-            self.known.insert(object.name.clone());
-            if kind == "proposal" {
-                self.published.insert(id.clone());
+            if !self.written.contains(&object.name) {
+                self.hold(object);
             }
-            if kind == "tree" {
-                let files = value["entries"].as_array().into_iter().flatten();
-                let files = files.filter(|entry| entry["kind"] == "file");
-                self.code
-                    .extend(files.filter_map(|entry| entry["hash"].as_str().map(str::to_string)));
-            }
-            self.objects.insert(object.name, (kind, id));
         }
         for path in [PRICING_CODE, QUOTE_CODE] {
             let bytes = std::fs::read(rig.ws.join(path)).unwrap_or_default();
@@ -1298,13 +1444,26 @@ impl MayLeave {
         }
         let state = fake.state();
         for bytes in state.objects.values() {
-            self.known.extend(hashes_in(bytes));
+            edges_of_class_s(bytes, &mut self.known);
         }
-        self.known.extend(state.objects.keys().cloned());
+        self.hosted = state.objects.keys().cloned().collect();
+        self.known.extend(self.hosted.clone());
         self.known.extend(state.refs.values().cloned());
         self.known.extend(self.objects.keys().cloned());
         self.known.extend(self.code.clone());
         self.published.extend(self.approved.clone());
+    }
+
+    fn fetched(&mut self, rig: &Rig) {
+        for object in stored(&rig.ws) {
+            if self.objects.contains_key(&object.name) {
+                continue;
+            }
+            match self.hosted.contains(&object.name) {
+                true => self.hold(object),
+                false => drop(self.written.insert(object.name)),
+            }
+        }
     }
 }
 
@@ -1396,7 +1555,7 @@ impl Pushes {
         let mut left = left_behind(rig.root.path(), &before);
         left.push(Left::of("stdout".to_string(), b"", &pushed.stdout));
         left.push(Left::of("stderr".to_string(), b"", &pushed.stderr));
-        self.may.gather(rig, &self.fake);
+        self.may.fetched(rig);
         let answer: Value = serde_json::from_slice(&pushed.stdout).unwrap_or(Value::Null);
         let moved = ["behind", "diverged"]
             .iter()
@@ -1430,6 +1589,57 @@ impl Pushes {
             wrong,
             broken,
         });
+    }
+
+    pub fn hosted_branch(&self) -> String {
+        self.fake.state().refs[&format!("branches/{BRANCH}")].clone()
+    }
+
+    pub fn race_the_next_swap(&self, value: String) {
+        self.fake.state().race = Some((format!("branches/{BRANCH}"), value));
+    }
+
+    pub fn withdraw(&mut self, id: &str) {
+        self.may.approved.remove(id);
+    }
+
+    fn expect_sent(&mut self, what: &str, sent: impl Fn(&str, &Value) -> bool) {
+        let Some(stage) = self.stages.last_mut() else {
+            return;
+        };
+        let found = stage.requests.iter().any(|request| {
+            let body = serde_json::from_slice(parts(&request.raw).1).unwrap_or(Value::Null);
+            sent(&request.line, &body)
+        });
+        if !found {
+            stage.broken.push(format!(
+                "vacuous-run: the push {} sent no {what}",
+                stage.name
+            ));
+        }
+    }
+
+    pub fn expect_records_alone(&mut self) {
+        self.expect_sent("swap of records alone", |line, body| {
+            line.contains(":cas") && body["records"].is_object() && body["expected"] == body["next"]
+        });
+    }
+
+    pub fn expect_a_relayed_decision(&mut self) {
+        self.expect_sent("relayed decision", |line, _| {
+            line.contains("?relayed=true ")
+        });
+    }
+
+    pub fn expect_a_ref_removed(&mut self, id: &str) {
+        let path = format!("/refs/proposals/{id}:cas ");
+        self.expect_sent("removal of the rejected ref", |line, body| {
+            line.contains(&path) && body["next"].is_null()
+        });
+    }
+
+    pub fn expect_uploads(&mut self) {
+        self.expect_sent("upload", |line, _| line.starts_with("PUT "));
     }
 
     pub fn answer_503_once(&self) {
@@ -1754,6 +1964,16 @@ pub fn judge_controls(rig: &Rig, may: &MayLeave, controls: &mut BTreeMap<String,
             "unknown or repeated header x-note",
         ),
         (
+            "a push asking for events",
+            request(
+                &format!("GET /v1/p/{PROJECT}/events?after=7&wait=0&limit=1"),
+                may,
+                "",
+                b"",
+            ),
+            "a push never asks for events",
+        ),
+        (
             "an unknown route",
             request("POST /v1/p/demo/upload", may, "", b"{}"),
             "unknown route or method",
@@ -1864,6 +2084,18 @@ pub fn search_controls(rig: &Rig, token: &str, controls: &mut BTreeMap<String, b
             .any(|found| found.label.contains(path) && found.holds(token));
         controls.insert(format!("{name} is read"), read);
     }
+    let past = packed(9, &vec![0; MOST_OPENED + 1]);
+    let before = entries(rig.root.path());
+    write(&scratch.join("spool"), "");
+    std::fs::write(scratch.join("past.z"), &past).expect("compressed file");
+    let left = left_behind(rig.root.path(), &before);
+    controls.insert(
+        "a stream past what is opened is not taken as read".to_string(),
+        decoded(&framed("PUT /x", "", &past)).unopened
+            && left
+                .iter()
+                .any(|found| found.label.contains("past.z") && found.unopened),
+    );
     let _ = std::fs::remove_dir_all(&scratch);
 }
 

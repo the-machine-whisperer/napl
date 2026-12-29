@@ -13,6 +13,7 @@ use canary::{
 use serde_json::{json, Value};
 
 const APPROVED: &str = "canary_approved_q7x";
+const ROUNDING: &str = "A quote rounds to whole cents.";
 const WHERE: [&str; 2] = ["claimed", "open"];
 const KINDS: [&str; 3] = ["comment", "literal", "ident"];
 
@@ -190,33 +191,7 @@ fn canary_local() {
     );
     rig.hook("stop", json!({"transcript_path": transcript}));
 
-    let bundle = rig.tool("napl_drift_bundle", json!({}));
-    let items: Vec<&str> = bundle["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| item["sentenceRef"].as_str())
-        .collect();
-    let evidence: Vec<String> = (0..items.len())
-        .map(|index| token("s5", &format!("evidence{index:02}")))
-        .collect();
-    assert!(
-        !items.is_empty(),
-        "the drift bundle holds no sentence: {bundle}"
-    );
-    let verdicts: Vec<Value> = items
-        .iter()
-        .zip(&evidence)
-        .map(|(sentence, quote)| {
-            json!({"sentenceRef": sentence, "verdict": "code-deviates",
-                   "evidence": format!("the code says `{quote}`")})
-        })
-        .collect();
-    let judged = rig.tool(
-        "napl_drift_verdict",
-        json!({"bundleId": bundle["bundleId"], "verdicts": verdicts, "judge": {"harness": "claude-code"}}),
-    );
-    assert_eq!(judged["recorded"], items.len(), "{judged}");
+    let evidence = rig.judge_drift(|index| token("s5", &format!("evidence{index:02}")));
     rig.commit_all("work");
 
     let data = files(&rig.data);
@@ -299,6 +274,7 @@ fn canary_local() {
     let mut sentences = vec![landed.clone(), waiting.clone()];
     let mut pushes = Pushes::new(&rig);
     pushes.push(&rig, "onto an empty server", "pushed", &ids, &sentences);
+    let first_head = pushes.hosted_branch();
     let kinds: BTreeSet<String> = pushes
         .fake
         .state()
@@ -312,6 +288,61 @@ fn canary_local() {
 
     let later = later_work(&rig, &mut plants, &mut ids, &mut sentences);
     pushes.push(&rig, "after new work", "pushed", &ids, &sentences);
+    pushes.push(&rig, "with nothing new", "up-to-date", &ids, &sentences);
+
+    let judged_again = rig.judge_drift(|index| token("s5", &format!("again{index:02}")));
+    let objects = stored(&rig.ws);
+    for secret in &judged_again {
+        let there = stored_holds(&objects, "verdict-detail", secret);
+        plants.shown("s5", secret, there, "a verdict-detail object");
+    }
+    pushes.push(
+        &rig,
+        "with only a verdict recorded",
+        "pushed",
+        &ids,
+        &sentences,
+    );
+    pushes.expect_records_alone();
+
+    let before = read(&rig.ws.join(QUOTE_PROMPT));
+    let windowed = format!("A quote with the code {APPROVED} rounds to whole cents.");
+    let theirs = rig.redraft("quote", ROUNDING, &windowed);
+    rig.approve_as_a_teammate(&theirs);
+    ids.push(theirs.clone());
+    sentences.push(windowed.clone());
+    pushes.push(
+        &rig,
+        "with a teammate's decision",
+        "pushed",
+        &ids,
+        &sentences,
+    );
+    pushes.expect_a_relayed_decision();
+
+    rig.reject_after_it_was_sent(
+        &theirs,
+        QUOTE_PROMPT,
+        &windowed,
+        "A quote rounds to half cents.",
+        &before,
+    );
+    ids.retain(|id| *id != theirs);
+    pushes.withdraw(&theirs);
+    pushes.push(
+        &rig,
+        "after a sent proposal was rejected",
+        "pushed",
+        &ids,
+        &sentences,
+    );
+    pushes.expect_a_ref_removed(&theirs);
+
+    more_code(&rig, &mut plants, "raced");
+    pushes.race_the_next_swap(first_head);
+    pushes.push(&rig, "raced at the swap", "conflict", &ids, &sentences);
+    pushes.expect_uploads();
+
     more_code(&rig, &mut plants, "third");
     pushes.answer_503_once();
     pushes.push(&rig, "with one 503", "pushed", &ids, &sentences);
@@ -470,7 +501,7 @@ fn canary_local() {
             "notCovered": [
                 "--hosted: hosted database dump, bucket, application and proxy logs, restored backup (no hosted service exists)",
                 "--ingress: the C-17 counter against a faulty client (no hosted service exists)",
-                "base64, encryption, raw deflate, brotli and zstd are not undone; a body or a file that starts as zstd, zip, xz or bzip2 answers cannot-decide",
+                "base64, hex, encryption, raw deflate, brotli and zstd are not undone; a body or a file that starts as zstd, zip, xz or bzip2, or holds a stream that opens past 64 MiB, answers cannot-decide",
                 "a token split over two requests or two files is not joined",
                 "files outside the scratch workspace, home, config and data directories and the push's TMPDIR are not searched, nor a file that a push writes and removes again",
                 "the reason of a compare-and-swap and x-request-id are free text within their limits: searched for the planted tokens and judged by nothing else",
