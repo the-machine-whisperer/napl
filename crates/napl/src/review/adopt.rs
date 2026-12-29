@@ -647,6 +647,9 @@ pub fn adopt(
         );
         return Ok(done("waiting"));
     }
+    if let Some(skew) = crate::requires::range_refusal(workspace) {
+        return Err(skew);
+    }
     let shown = clock::now_millis();
     if !accepts(input, screen, listing.listed.len(), principal) {
         return Ok(done("declined"));

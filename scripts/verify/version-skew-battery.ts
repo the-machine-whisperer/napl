@@ -33,7 +33,7 @@ function pinFor(skew: Skew): string | undefined {
 
 function named(skew: Skew): string[] {
   if (skew === 'range') return ['>=9.0.0', BUILD]
-  if (skew === 'unknown-v') return [PIN]
+  if (skew === 'unknown-v') return [PIN, 'is 2, and this napl reads only 1', BUILD]
   return ['napl migrate']
 }
 
@@ -79,16 +79,24 @@ export async function battery(
     ) {
       miss('hook', `${said} did not fail open (exit ${hook.code})`)
     }
-    if (only === undefined) {
-      const status = await run(bin, ['status'], workspace)
-      const gaps = list(status.body['captureGaps'])
-      if (!gaps.some((gap) => record(gap)['reason'] === 'version-skew')) {
-        miss('gap', `${said} wrote no version-skew gap (napl status captureGaps)`)
-      }
-    }
   }
   if (storeBytes(workspace) !== before) miss('bytes', 'a byte of .napl/store or the pin changed')
+  if (only === undefined) await gap(run, bin, workspace, skew, miss)
   return misses
+}
+
+async function gap(
+  run: Run,
+  bin: string,
+  workspace: string,
+  skew: Skew,
+  miss: (kind: Miss['kind'], say: string) => void,
+): Promise<void> {
+  if (skew === 'unknown-v') put(workspace, PIN, pin('^0.1.0', 5))
+  const status = await run(bin, ['status'], workspace)
+  if (!list(status.body['captureGaps']).some((one) => record(one)['reason'] === 'version-skew')) {
+    miss('gap', 'napl hook claude-code prompt wrote no version-skew gap (napl status captureGaps)')
+  }
 }
 
 async function reads(

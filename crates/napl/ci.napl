@@ -50,6 +50,10 @@ errors, exit 2.
 A missing or doubled policy input is `policy-input-absent`, exit 2, and a
 policy that does not parse is the review module's failure.
 
+Before any of the four words reads or judges anything, the dispatch loop
+asks the version pin, which may refuse with `unsupported-version`, exit 24,
+as the installers module states.
+
 ## intent-diff
 
 It needs a base snapshot. It takes an optional base policy and an optional
