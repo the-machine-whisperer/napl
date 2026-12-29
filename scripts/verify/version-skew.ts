@@ -35,7 +35,7 @@ const NOT_COVERED = [
   'case 7: lapsed with the bridge (N69)',
   'case 9 and case 1: what the bridge binary (B) does, dropped with it (N69)',
   'the CI action is exercised as the napl command its scripts run, and by update-branch.sh in case 3; no GitHub runner',
-  'case 6: a client has no release date or version on the wire, so its age is stated in a User-Agent the rig writes',
+  'case 6: a debug build carries no release date, so the rig writes the napl-client header of an old release itself',
 ]
 
 function executable(path: string): boolean {
