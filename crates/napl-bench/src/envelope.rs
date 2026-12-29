@@ -37,7 +37,10 @@ pub fn run(args: &[String]) -> ExitCode {
 
 fn finish(outcome: Result<Vec<u8>, String>) -> ExitCode {
     match outcome {
-        Ok(bytes) => match io::stdout().write_all(&bytes).and_then(|()| io::stdout().flush()) {
+        Ok(bytes) => match io::stdout()
+            .write_all(&bytes)
+            .and_then(|()| io::stdout().flush())
+        {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => failure(&format!("cannot write stdout: {error}")),
         },
@@ -81,8 +84,8 @@ fn is_hash(candidate: &str) -> bool {
 }
 
 fn frame_snapshot(value: Value) -> Result<Vec<u8>, String> {
-    let snapshot: Snapshot = serde_json::from_value(value)
-        .map_err(|error| format!("not a snapshot body: {error}"))?;
+    let snapshot: Snapshot =
+        serde_json::from_value(value).map_err(|error| format!("not a snapshot body: {error}"))?;
     if snapshot.parents.len() > MAX_SNAPSHOT_PARENTS {
         return Err("a snapshot has 0 to 2 parents".to_string());
     }
@@ -96,7 +99,10 @@ fn frame_snapshot(value: Value) -> Result<Vec<u8>, String> {
         return Err("a snapshot names an object by something other than a hash".to_string());
     }
     let value = serde_json::to_value(&snapshot).map_err(|error| error.to_string())?;
-    Ok(envelope_bytes(ObjectKind::Snapshot, &canonical_json(&value)))
+    Ok(envelope_bytes(
+        ObjectKind::Snapshot,
+        &canonical_json(&value),
+    ))
 }
 
 fn frame_extra(kind: &str, value: &Value) -> Result<Vec<u8>, String> {
@@ -119,7 +125,9 @@ fn frame_extra(kind: &str, value: &Value) -> Result<Vec<u8>, String> {
 fn verify_command(args: &[String]) -> Result<Vec<u8>, String> {
     let name = args.first().ok_or_else(|| USAGE.to_string())?;
     let (kind, payload) = verify(name, &read_stdin()?)?;
-    let mut line = json!({"kind": kind, "payload": payload}).to_string().into_bytes();
+    let mut line = json!({"kind": kind, "payload": payload})
+        .to_string()
+        .into_bytes();
     line.push(b'\n');
     Ok(line)
 }
@@ -166,8 +174,8 @@ fn verify_extra(name: &str, bytes: &[u8]) -> Result<(String, Value), String> {
     if digest_hex(bytes) != name {
         return Err(VerifyError::HashMismatch.to_string());
     }
-    let value: Value = serde_json::from_slice(payload)
-        .map_err(|_| VerifyError::NonCanonicalJson.to_string())?;
+    let value: Value =
+        serde_json::from_slice(payload).map_err(|_| VerifyError::NonCanonicalJson.to_string())?;
     if canonical_json(&value) != payload {
         return Err(VerifyError::NonCanonicalJson.to_string());
     }
@@ -251,7 +259,12 @@ mod tests {
         let framed = frame("snapshot", snapshot_body(&[])).expect("frames");
         let newline = framed.iter().position(|b| *b == b'\n').expect("header");
         let header = std::str::from_utf8(&framed[..newline]).expect("utf8");
-        let declared: usize = header.rsplit(' ').next().expect("len").parse().expect("number");
+        let declared: usize = header
+            .rsplit(' ')
+            .next()
+            .expect("len")
+            .parse()
+            .expect("number");
         assert_eq!(declared, framed.len() - newline - 1);
     }
 

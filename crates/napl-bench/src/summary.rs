@@ -79,7 +79,9 @@ impl Summary {
 
 pub fn usage_error(message: &str) -> ExitCode {
     eprintln!("napl-bench: {message}");
-    eprintln!("usage: napl-bench <store|history|hook|redaction|drift> [arguments]");
+    eprintln!(
+        "usage: napl-bench <store|history|hook|redaction|drift|mcp|telemetry-schema> [arguments]"
+    );
     ExitCode::from(2)
 }
 

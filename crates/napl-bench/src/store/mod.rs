@@ -6,6 +6,7 @@ mod git;
 mod linemap;
 mod model;
 mod objects;
+pub mod reference;
 mod report;
 mod rng;
 mod runner;
@@ -14,7 +15,9 @@ mod session;
 mod stats;
 
 use crate::summary::{usage_error, Summary};
+pub use args::rev_from_name;
 use args::{Config, Mode};
+pub use rng::Rng;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
