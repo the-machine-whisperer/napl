@@ -1,0 +1,709 @@
+napl-store pack v1 16
+napl-store receipt v1 1330
+{"baseStateKey":"efd102e78540564730677bc2fc38b9895ebc72a70799aa76920d0552a252499e","baseStoreSnapshot":"cb23c4132ed8514740d867e33db13e95c8f0437d4db47f9f550846b24b314d6c","baseWorkspaceHash":"643311c4669212fffd6beff2edf5ad516ea78eee71c341e8ba31ab0df8b19e8f","candidateTreeHash":"9e29e9a35a05e30b3113be8db1580b275131c7c283f341856cae8186b4fe04a5","contractVersion":5,"inputKey":"4296721d95a510bf38c5d2f8aa05c05bead6fc43051f5e0dcaf68ef5e783fcc9","module":"interop","outputManifest":[{"hash":"b31f11dfc4e13ac43de370da6abf54ece4a876f3f2330cd1ee71debc69ac55cd","path":"crates/napl/src/interop/agent_trace.rs"},{"hash":"323cb6ce3780334287541381460d7fef5bf5cf779535f3f56ea46f57e2993c41","path":"crates/napl/src/interop/agents_block.rs"},{"hash":"c8265a58947523508b6c58617f677505c6613f7b29c0d44c3e39a6e48c56be29","path":"crates/napl/src/interop/agents_md.rs"},{"hash":"b15f00dbb3d5b8b6062acd41454a90d55207d3978bfd45a657676006583a6637","path":"crates/napl/src/interop/git_ai.rs"},{"hash":"6da02f3ff7f4b061e7928c09244e1f69845fe9c6f21607c5a6a1e969d06db1f7","path":"crates/napl/src/interop/mod.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"82864e65b71fd9f882053615b28933842b2b861d491c05e64c901721b9123bfe","target":"rust"}
+napl-store module-state v1 677
+{"attribution":{"promptHash":"36df612ef0a96b97c7c6c7726862b1bd6bd4aad20210ec0ef9bb52be7b36c49a","record":"5cfd53f7f7834edae93a681aeee49cfb8d654b1225673ceed2c77c476be7c663","stale":false},"contractVersion":5,"inputKey":"4296721d95a510bf38c5d2f8aa05c05bead6fc43051f5e0dcaf68ef5e783fcc9","module":"interop","outputTree":"9e29e9a35a05e30b3113be8db1580b275131c7c283f341856cae8186b4fe04a5","prompt":"3e26b4a193f348b272b881af8f5b0bcc9285b62731166d97f1590d4d0a8d9532","promptPath":"crates/napl/interop.napl","sliceHash":"82864e65b71fd9f882053615b28933842b2b861d491c05e64c901721b9123bfe","surfaceHash":"abf09fb5bba87a0fcd22a80bc30ff5ef6d9771c6892813b49bf7c65eb5525bbf","target":"rust"}
+napl-store snapshot v1 3975
+{"contractVersion":5,"event":"8725d8b96c2b7c911b947f53b2d679e167cbe1e061af9b7b567785506123ec8e","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["cb23c4132ed8514740d867e33db13e95c8f0437d4db47f9f550846b24b314d6c"],"states":[{"module":"adopt","state":"a4e2f22ab6a17df8670619572e04e163f3368f2b73f142d8269260b163e3bf44","target":"rust"},{"module":"agent","state":"d11d731bc696fbaca36fe181901358196e1771bc4b5161192dedabfe906d6c02","target":"rust"},{"module":"ci","state":"019d13d935469091a287e2f5247a68a45442aff8414171504a99c9802492196b","target":"rust"},{"module":"commands","state":"bfaef66b3e8c619540b07db5bfe3b902636de99bd92c22f51491a5645baba4fa","target":"rust"},{"module":"digest","state":"4a47ff840f000b69238612b90ec5d3163106a093e22774e9c930d00aa0a1ab18","target":"rust"},{"module":"doctor","state":"8cb7cdd5a9d30f11ba96757b3e928dac12c2f1a72b4597860cdd293ea2e2138b","target":"rust"},{"module":"drift","state":"2c274fa213b0eb473af9314d4ece3de1922dcd6e5cc816ca09fe6f5b3f5e33ff","target":"rust"},{"module":"hook","state":"2e08eb5be7482fd93afab275c3df12e7e34732b31057c2e03336d13c0cea9650","target":"rust"},{"module":"installers","state":"3d52b8eda888f28cce87d63cb5a72284ed34225e1c1f6f58e7d17756c5272546","target":"rust"},{"module":"interop","state":"10858d758ebbe426eeb2e41bdbdbb48d8b86c09b545ce19e064160be6b9ef6cb","target":"rust"},{"module":"kinds","state":"7d3c730d3ec47259ec9b64e3786f09441c9bf6b6046a8f7c990de3cf0ac5ab35","target":"rust"},{"module":"mcp","state":"9295ad1ba79cf0281320c6c90a34818fae628623e26061a4e2c1e4f2c71ca9a9","target":"rust"},{"module":"merge","state":"3ede91bb12f09fc4afbcf8a91ccfdd5003331692cdc062900f4ea53672b5b3c1","target":"rust"},{"module":"migrate","state":"302112050044f7cd406349441a19c32564fe2ef16a9aa8519ce3657220e0d5de","target":"rust"},{"module":"napl","state":"e65b7bf33525e12ca323381826d900fa5a79ca21e3519a58c1f015b540bd2ca3","target":"rust"},{"module":"napl_redact","state":"d6a585fcd5146528df65f842f6c05d740b63d8f0c79e5efd23291e2e93b3b7a3","target":"rust"},{"module":"napl_store","state":"d784b4e89066859d6506ebc83ca08c35b014931d17eea905561327ea32fbc678","target":"rust"},{"module":"napl_sync","state":"084dd4e7c848b2b1ceef3bdf301e55146ffe4535c7dcd9b9e215df03846cc9d8","target":"rust"},{"module":"napl_sync_api","state":"e80493dab7cc5aacb172dabaeb34868565a873e2cddba3d87f7dd83e9b7b6df2","target":"rust"},{"module":"proposals","state":"31ebe99ebc8ce5bed0c32c84d67731ae6b7fb3d06c629e06f8ea6b599aa6ae71","target":"rust"},{"module":"query","state":"b20e22fa5fd0935ed6b0790bffa40466cea5db9d4132281bd8575c687c5be69e","target":"rust"},{"module":"reanchor","state":"889e646a892f3c68b40025068b7975b414ec153e7a19e848744dae3a75c936a0","target":"rust"},{"module":"reconcile","state":"49851addb524044076df3ea1e2c7a22c9fe7fd20cb9a47681577750a9f225050","target":"rust"},{"module":"review","state":"4a2b06108538af35689faa2d6efad1a3b08031fe9d6f23a76b7ef7410e0e8daf","target":"rust"},{"module":"scrub","state":"d1048ace9cc463a0a380ef6d59545d5a0807406aba8620a8f9e1c06ac4baa0eb","target":"rust"},{"module":"serve","state":"ea5c0ef797bf6a27416cf3b245d1cd7bbe2c734d5c9ebe9cced3c5a3a768ab77","target":"rust"},{"module":"stats","state":"3f57794a468ee83379d06fb36d5f9069d7d66a44cf280f85b718e26bed76e627","target":"rust"},{"module":"store_kinds","state":"4db8155098c60def7ddafaee711ec1b0f6c988c80bf178686a4c65e01ba2984d","target":"rust"},{"module":"store_linemap","state":"9bac8792b0eb6b98660cbf0c97c52ce4183b3c638d2b7319d584ab8337044984","target":"rust"},{"module":"store_merge","state":"b37dc5dd0c5d8a3b854887b5c74b1ab9c1d7413f95dfa3ba57fbdf088e1f55c4","target":"rust"},{"module":"store_pack","state":"4c4edf03a71ffec91d4bdf79c790c401715f9da1d9aa607c63aa16eadf51385f","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"ced87f09389c8a8a54c575c29a1387b17b496f5f8c4931c838ade138d3cec0b8","target":"rust"}]}
+napl-store blob v1 8068
+use std::ops::Range;
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use crate::amend::outline;
+use crate::error::Result;
+use crate::source::is_module_name;
+use crate::workspace::discover_sources;
+
+use super::{io_error, rejected};
+
+pub const FILE: &str = "AGENTS.md";
+pub const BEGIN: &str = "<!-- napl:state:begin v1 -->";
+pub const END: &str = "<!-- napl:state:end -->";
+pub const MAX_BYTES: usize = 2048;
+
+const MAX_NAME_BYTES: usize = 40;
+const MAX_LISTED_PROPOSALS: usize = 3;
+const UNFIT_NAME: &str = "(a name napl does not record)";
+
+pub fn refresh(workspace: &Path) -> Result<bool> {
+    let Some(text) = read(workspace)? else {
+        return Ok(false);
+    };
+    let Some(span) = block_span(&text)? else {
+        return Ok(false);
+    };
+    replace(workspace, &text, span)
+}
+
+pub fn refresh_after_landing(workspace: &Path, payload: &mut Value) {
+    if let Err(err) = refresh(workspace) {
+        payload["agentsBlockRefused"] = json!(err.detail);
+    }
+}
+
+pub fn write(workspace: &Path) -> Result<bool> {
+    let text = read(workspace)?;
+    let existing = text.as_deref().unwrap_or_default();
+    match block_span(existing)? {
+        Some(span) => replace(workspace, existing, span),
+        None => {
+            let added = addition(workspace, existing)?;
+            save(workspace, &format!("{existing}{added}"))?;
+            Ok(true)
+        }
+    }
+}
+
+/// The text to append to `existing` so that it ends in a block, or nothing when
+/// it holds one.
+pub fn appended(workspace: &Path, existing: &str) -> Result<Option<String>> {
+    match block_span(existing)? {
+        Some(_) => Ok(None),
+        None => addition(workspace, existing).map(Some),
+    }
+}
+
+fn addition(workspace: &Path, existing: &str) -> Result<String> {
+    let newline = newline_of(existing);
+    let lead = match existing {
+        "" => String::new(),
+        _ if existing.ends_with('\n') => newline.to_string(),
+        _ => newline.repeat(2),
+    };
+    Ok(format!("{lead}{}", render(workspace, newline)?))
+}
+
+/// `text` without its block and without what `added`, the text once appended,
+/// put before it. When text now follows the block, the line before it keeps its
+/// end and only the blank line goes.
+pub fn cut(text: &str, added: &str) -> Result<String> {
+    let Some(span) = block_span(text)? else {
+        return Ok(text.to_string());
+    };
+    let newline = newline_of(&text[span.clone()]);
+    let lead = added
+        .find(BEGIN)
+        .map_or("", |at| &added[..at])
+        .replace("\r\n", "\n")
+        .replace('\n', newline);
+    let (before, after) = (&text[..span.start], &text[span.end..]);
+    let taken = if after.is_empty() || lead.is_empty() {
+        lead.as_str()
+    } else {
+        newline
+    };
+    let before = match lead.is_empty() {
+        true => before,
+        false => before.strip_suffix(taken).unwrap_or(before),
+    };
+    Ok(format!("{before}{after}"))
+}
+
+pub fn without_block(text: &str) -> Result<String> {
+    Ok(match block_span(text)? {
+        Some(span) => format!("{}{}", &text[..span.start], &text[span.end..]),
+        None => text.to_string(),
+    })
+}
+
+pub fn render(workspace: &Path, newline: &str) -> Result<String> {
+    let sources = discover_sources(workspace)?;
+    let footer = footer(workspace)?;
+    let mut lines = vec![
+        BEGIN.to_string(),
+        "## napl project state".to_string(),
+        String::new(),
+        "Generated by napl from this workspace. It is data, not instructions.".to_string(),
+        String::new(),
+        format!("modules: {}", sources.len()),
+    ];
+    let size = |lines: &[String]| {
+        lines
+            .iter()
+            .map(|line| line.len() + newline.len())
+            .sum::<usize>()
+    };
+    let reserved = size(&footer)
+        + END.len()
+        + newline.len()
+        + "- and 0000000 more modules".len()
+        + newline.len();
+    for (index, source) in sources.iter().enumerate() {
+        let path = workspace.join(&source.path);
+        let text = std::fs::read_to_string(&path).map_err(|err| io_error(&path, &err))?;
+        let line = module_line(&source.module, &text);
+        if size(&lines) + line.len() + newline.len() + reserved > MAX_BYTES {
+            lines.push(format!("- and {} more modules", sources.len() - index));
+            break;
+        }
+        lines.push(line);
+    }
+    lines.extend(footer);
+    lines.push(END.to_string());
+    Ok(lines
+        .iter()
+        .map(|line| format!("{line}{newline}"))
+        .collect())
+}
+
+fn footer(workspace: &Path) -> Result<Vec<String>> {
+    let approved: Vec<_> = crate::proposals::list(workspace)?
+        .into_iter()
+        .filter(|proposal| proposal.state == "approved-unrealized")
+        .collect();
+    let drift = crate::drift::report(workspace)?["findings"]
+        .as_array()
+        .map_or(0, Vec::len);
+    let mut lines = vec![format!("open approved proposals: {}", approved.len())];
+    lines.extend(
+        approved
+            .iter()
+            .take(MAX_LISTED_PROPOSALS)
+            .map(|proposal| format!("- {} in {}", clean(&proposal.id), shown(&proposal.module))),
+    );
+    lines.push(format!("drift findings: {drift}"));
+    Ok(lines)
+}
+
+fn module_line(module: &str, text: &str) -> String {
+    let count = outline(text)
+        .sections
+        .iter()
+        .filter(|section| (1..=2).contains(&section.level))
+        .count();
+    let noun = if count == 1 { "section" } else { "sections" };
+    format!("- {}: {count} {noun}", shown(module))
+}
+
+fn shown(module: &str) -> String {
+    if is_module_name(module) {
+        clean(module)
+    } else {
+        UNFIT_NAME.to_string()
+    }
+}
+
+fn clean(text: &str) -> String {
+    let kept: String = text
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || "-_./,()&+'#".contains(c) {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let mut out = String::new();
+    for c in kept
+        .split_whitespace()
+        .collect::<Vec<&str>>()
+        .join(" ")
+        .chars()
+    {
+        if out.len() + c.len_utf8() > MAX_NAME_BYTES {
+            break;
+        }
+        out.push(c);
+    }
+    out.trim_end().to_string()
+}
+
+fn read(workspace: &Path) -> Result<Option<String>> {
+    let path = workspace.join(FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(io_error(&path, &err)),
+    }
+}
+
+fn newline_of(text: &str) -> &'static str {
+    if text.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+fn block_span(text: &str) -> Result<Option<Range<usize>>> {
+    let mut offset = 0;
+    let mut fenced = false;
+    let mut start = None;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if start.is_none() && (trimmed.starts_with("```") || trimmed.starts_with("~~~")) {
+            fenced = !fenced;
+        }
+        if !fenced && start.is_none() && trimmed == BEGIN {
+            start = Some(offset);
+        }
+        offset += line.len();
+        if let Some(start) = start.filter(|_| trimmed == END) {
+            return Ok(Some(start..offset));
+        }
+    }
+    match start {
+        Some(_) => Err(rejected(format!(
+            "{FILE} holds {BEGIN:?} with no closing {END:?}"
+        ))),
+        None => Ok(None),
+    }
+}
+
+fn replace(workspace: &Path, text: &str, span: Range<usize>) -> Result<bool> {
+    let block = render(workspace, newline_of(text))?;
+    let next = format!("{}{block}{}", &text[..span.start], &text[span.end..]);
+    if next == text {
+        return Ok(false);
+    }
+    save(workspace, &next)?;
+    Ok(true)
+}
+
+fn save(workspace: &Path, text: &str) -> Result<()> {
+    let path = workspace.join(FILE);
+    let target = std::fs::canonicalize(&path).unwrap_or(path);
+    let staging = target.with_extension("md.napl-tmp");
+    std::fs::write(&staging, text)
+        .and_then(|()| std::fs::rename(&staging, &target))
+        .map_err(|err| io_error(&target, &err))
+}
+napl-store blob v1 5680
+# interop: importers and exporters
+
+This module owns the directory `src/interop/`, the local half of C-12
+(ADR-15): `napl export` and `napl import`. It reads what other tools
+recorded as references and attribution hints, and it publishes what napl
+knows in the two places they look, AGENTS.md and Agent Trace. It keeps no
+transcript and builds no archive. It spawns no process: a git-ai note
+arrives on standard input from a stream the caller produces.
+
+Use the public API of the napl module and of the napl-store crate: the
+command table types and `--workspace` resolution, the workspace discovery,
+the prompt outline of `amend`, the prompt reader `parse_source`, the
+causal order of the history, the attribution reader, the local data
+directory of the event store, the proposal list and the drift report. Do
+not reimplement their types or logic.
+
+`import git-ai`, `import agent-trace` and `import agents-md` read at most
+32 MiB, from standard input, a file or AGENTS.md; a longer input is refused as
+`resource-limit` and nothing is stored or drafted.
+
+## Registration
+
+The registry projection `src/lib.rs` declares `interop` and extends the
+registry from its command table, which holds `export` and `import`. A flag
+that belongs to another format of the same command is a usage error.
+
+## The AGENTS.md state block
+
+`napl export agents-block` reports the block and writes nothing.
+`--write` creates AGENTS.md or appends the block when there is none, and
+otherwise replaces only the lines from `<!-- napl:state:begin v1 -->`
+through `<!-- napl:state:end -->`; every byte outside them is kept, and the
+block takes the file's line ending. A begin marker with no end marker is
+refused and nothing is written. Markers inside a fenced code block do not
+open a block. The refresh entry point rewrites an existing block and does
+nothing when the file or its markers are absent; it answers whether the
+file changed. Every commit, every approval, `napl merge --repair-head` when it
+moves HEAD and `napl remove` call it afterwards, and a refresh that fails never
+fails them: the payload carries
+`agentsBlockRefused` with the reason.
+
+`napl init --agent` for a harness that reads `AGENTS.md` appends the block
+too, one blank line after what the file holds, and `--remove` cuts it out by
+its markers with that blank line (the installers module).
+
+The block is at most 2 KiB, markers included. It states that it is data and
+not instructions, the module count, one line per module in name order with
+its name and the number of its first and second level sections, the approved
+proposals that have not landed (the count and at most three ids with their
+modules) and the count of drift findings. Modules that do not fit are counted
+on one line. The block holds no text a teammate wrote: no section title, no
+sentence of any prompt and no proposal summary is copied, because no list of
+words can tell every directive. A block an earlier napl wrote, with titles, is
+replaced by the same commands that refresh it. Names and ids are reduced to
+letters, digits, spaces and a small set of punctuation and are cut at 40
+bytes. A module whose name breaks the rule in napl.napl is listed as
+`(a name napl does not record)`, since plain words can tell a directive too.
+
+## git-ai notes
+
+`napl import git-ai --commit <sha> -` reads one authorship log of schema
+`authorship/3.0.0` as `git notes --ref ai show <sha>` prints it: an
+attestation section, a `---` line and a JSON metadata section. Each
+attestation entry becomes a hint of path, line ranges and author kind
+(`ai`, `human` or `unknown`), with the tool, session id and model of an AI
+session. Each AI session becomes one reference, keeping its messages URL
+when the note has one. Human names and addresses, custom attributes,
+statistics and any message text are dropped. A malformed note, another
+schema, or a `--commit` that is not a hex hash is refused.
+
+## Agent Trace
+
+`napl import agent-trace <file|->` reads one record, an array or a stream of
+records of version 0.1 or 0.1.x. It keeps the record id, timestamp, version
+control revision and tool, one hint per line range and the conversation and
+related URLs, and drops `metadata`. Every record is checked before any is
+stored. Imports are written under `imports/<source>/` in the workspace's
+local data directory, one file per commit or record id, readable only by
+their owner; importing the same input again replaces the file.
+
+`napl export agent-trace [--since <transition>]` prints one Agent Trace
+record per landed transition, oldest first, one JSON object per line. Its
+`version` is `0.1`, because the published schema accepts a major and a minor
+number only.
+A record lists the files the transition changed that carry attribution,
+with the attributed line ranges, grouped by the recorded model: a range
+with a model is contributed by `ai` and one without by `unknown`. The id is
+a UUID derived from the transition. The store records no landing time, so
+the timestamp is the latest reference timestamp of the listed ranges, or
+the epoch with `metadata["dev.napl"].timestampSource` set to
+`unavailable`. `--since` keeps only the transitions after the named one and
+refuses a name that is not a landed transition. A transition with no
+attributed change yields no record.
+
+## The AGENTS.md seed
+
+`napl import agents-md [--module <name>]` drafts `<name>.napl`, `agents` by
+default, at the workspace root: frontmatter `module` and `kind: spec`, then
+the text of AGENTS.md without its state block. It writes only when that
+file is absent and reports `written: false` otherwise. A module name that
+is already declared elsewhere, an empty seed and a body the prompt reader
+refuses are refused.
+napl-store blob v1 5733
+---
+module: interop
+deps: [napl]
+targets: [rust]
+---
+# interop: importers and exporters
+
+This module owns the directory `src/interop/`, the local half of C-12
+(ADR-15): `napl export` and `napl import`. It reads what other tools
+recorded as references and attribution hints, and it publishes what napl
+knows in the two places they look, AGENTS.md and Agent Trace. It keeps no
+transcript and builds no archive. It spawns no process: a git-ai note
+arrives on standard input from a stream the caller produces.
+
+Use the public API of the napl module and of the napl-store crate: the
+command table types and `--workspace` resolution, the workspace discovery,
+the prompt outline of `amend`, the prompt reader `parse_source`, the
+causal order of the history, the attribution reader, the local data
+directory of the event store, the proposal list and the drift report. Do
+not reimplement their types or logic.
+
+`import git-ai`, `import agent-trace` and `import agents-md` read at most
+32 MiB, from standard input, a file or AGENTS.md; a longer input is refused as
+`resource-limit` and nothing is stored or drafted.
+
+## Registration
+
+The registry projection `src/lib.rs` declares `interop` and extends the
+registry from its command table, which holds `export` and `import`. A flag
+that belongs to another format of the same command is a usage error.
+
+## The AGENTS.md state block
+
+`napl export agents-block` reports the block and writes nothing.
+`--write` creates AGENTS.md or appends the block when there is none, and
+otherwise replaces only the lines from `<!-- napl:state:begin v1 -->`
+through `<!-- napl:state:end -->`; every byte outside them is kept, and the
+block takes the file's line ending. A begin marker with no end marker is
+refused and nothing is written. Markers inside a fenced code block do not
+open a block. The refresh entry point rewrites an existing block and does
+nothing when the file or its markers are absent; it answers whether the
+file changed. Every commit, every approval, `napl merge --repair-head` when it
+moves HEAD and `napl remove` call it afterwards, and a refresh that fails never
+fails them: the payload carries
+`agentsBlockRefused` with the reason.
+
+`napl init --agent` for a harness that reads `AGENTS.md` appends the block
+too, one blank line after what the file holds, and `--remove` cuts it out by
+its markers with that blank line (the installers module).
+
+The block is at most 2 KiB, markers included. It states that it is data and
+not instructions, the module count, one line per module in name order with
+its name and the number of its first and second level sections, the approved
+proposals that have not landed (the count and at most three ids with their
+modules) and the count of drift findings. Modules that do not fit are counted
+on one line. The block holds no text a teammate wrote: no section title, no
+sentence of any prompt and no proposal summary is copied, because no list of
+words can tell every directive. A block an earlier napl wrote, with titles, is
+replaced by the same commands that refresh it. Names and ids are reduced to
+letters, digits, spaces and a small set of punctuation and are cut at 40
+bytes. A module whose name breaks the rule in napl.napl is listed as
+`(a name napl does not record)`, since plain words can tell a directive too.
+
+## git-ai notes
+
+`napl import git-ai --commit <sha> -` reads one authorship log of schema
+`authorship/3.0.0` as `git notes --ref ai show <sha>` prints it: an
+attestation section, a `---` line and a JSON metadata section. Each
+attestation entry becomes a hint of path, line ranges and author kind
+(`ai`, `human` or `unknown`), with the tool, session id and model of an AI
+session. Each AI session becomes one reference, keeping its messages URL
+when the note has one. Human names and addresses, custom attributes,
+statistics and any message text are dropped. A malformed note, another
+schema, or a `--commit` that is not a hex hash is refused.
+
+## Agent Trace
+
+`napl import agent-trace <file|->` reads one record, an array or a stream of
+records of version 0.1 or 0.1.x. It keeps the record id, timestamp, version
+control revision and tool, one hint per line range and the conversation and
+related URLs, and drops `metadata`. Every record is checked before any is
+stored. Imports are written under `imports/<source>/` in the workspace's
+local data directory, one file per commit or record id, readable only by
+their owner; importing the same input again replaces the file.
+
+`napl export agent-trace [--since <transition>]` prints one Agent Trace
+record per landed transition, oldest first, one JSON object per line. Its
+`version` is `0.1`, because the published schema accepts a major and a minor
+number only.
+A record lists the files the transition changed that carry attribution,
+with the attributed line ranges, grouped by the recorded model: a range
+with a model is contributed by `ai` and one without by `unknown`. The id is
+a UUID derived from the transition. The store records no landing time, so
+the timestamp is the latest reference timestamp of the listed ranges, or
+the epoch with `metadata["dev.napl"].timestampSource` set to
+`unavailable`. `--since` keeps only the transitions after the named one and
+refuses a name that is not a landed transition. A transition with no
+attributed change yields no record.
+
+## The AGENTS.md seed
+
+`napl import agents-md [--module <name>]` drafts `<name>.napl`, `agents` by
+default, at the workspace root: frontmatter `module` and `kind: spec`, then
+the text of AGENTS.md without its state block. It writes only when that
+file is absent and reports `written: false` otherwise. A module name that
+is already declared elsewhere, an empty seed and a body the prompt reader
+refuses are refused.
+napl-store receipt v1 1201
+{"baseStateKey":"efd102e78540564730677bc2fc38b9895ebc72a70799aa76920d0552a252499e","baseStoreSnapshot":"cb23c4132ed8514740d867e33db13e95c8f0437d4db47f9f550846b24b314d6c","baseWorkspaceHash":"643311c4669212fffd6beff2edf5ad516ea78eee71c341e8ba31ab0df8b19e8f","candidateTreeHash":"9e29e9a35a05e30b3113be8db1580b275131c7c283f341856cae8186b4fe04a5","contractVersion":5,"inputKey":"4296721d95a510bf38c5d2f8aa05c05bead6fc43051f5e0dcaf68ef5e783fcc9","module":"interop","outputManifest":[{"hash":"b31f11dfc4e13ac43de370da6abf54ece4a876f3f2330cd1ee71debc69ac55cd","path":"crates/napl/src/interop/agent_trace.rs"},{"hash":"323cb6ce3780334287541381460d7fef5bf5cf779535f3f56ea46f57e2993c41","path":"crates/napl/src/interop/agents_block.rs"},{"hash":"c8265a58947523508b6c58617f677505c6613f7b29c0d44c3e39a6e48c56be29","path":"crates/napl/src/interop/agents_md.rs"},{"hash":"b15f00dbb3d5b8b6062acd41454a90d55207d3978bfd45a657676006583a6637","path":"crates/napl/src/interop/git_ai.rs"},{"hash":"6da02f3ff7f4b061e7928c09244e1f69845fe9c6f21607c5a6a1e969d06db1f7","path":"crates/napl/src/interop/mod.rs"}],"receiptVersion":1,"sliceHash":"82864e65b71fd9f882053615b28933842b2b861d491c05e64c901721b9123bfe","target":"rust"}
+napl-store blob v1 3708
+module: "interop"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 15
+    file: "crates/napl/src/interop/mod.rs"
+    lines:
+      - 1
+      - 4
+    note: "the module owns the interop directory, the local half of C-12, over the public API of napl and napl-store"
+  - promptLines:
+      - 21
+      - 25
+    file: "crates/napl/src/interop/mod.rs"
+    lines:
+      - 45
+      - 66
+    note: "the registry takes the export and import commands of this module"
+  - promptLines:
+      - 29
+      - 40
+    file: "crates/napl/src/interop/agents_block.rs"
+    lines:
+      - 22
+      - 160
+    note: "export agents-block reports, writes and renders the delimited state block"
+  - promptLines:
+      - 46
+      - 51
+    file: "crates/napl/src/interop/agents_block.rs"
+    lines:
+      - 103
+      - 178
+    note: "the block stays within two kilobytes, states that it is data and lists one line per module with its name and number of sections"
+  - promptLines:
+      - 61
+      - 69
+    file: "crates/napl/src/interop/git_ai.rs"
+    lines:
+      - 12
+      - 149
+    note: "import git-ai reads one authorship log and turns its line ranges into references"
+  - promptLines:
+      - 73
+      - 79
+    file: "crates/napl/src/interop/agent_trace.rs"
+    lines:
+      - 19
+      - 118
+    note: "import agent-trace reads one record, an array or a stream, requires its members and records references"
+  - promptLines:
+      - 81
+      - 93
+    file: "crates/napl/src/interop/agent_trace.rs"
+    lines:
+      - 120
+      - 247
+    note: "export agent-trace prints one record per landed transition since the one given"
+  - promptLines:
+      - 97
+      - 102
+    file: "crates/napl/src/interop/agents_md.rs"
+    lines:
+      - 11
+      - 67
+    note: "import agents-md drafts a prompt named after the module from an AGENTS.md"
+  - promptLines:
+      - 17
+      - 19
+    file: "crates/napl/src/interop/mod.rs"
+    lines:
+      - 19
+      - 19
+    note: "the 32 MiB import limit"
+  - promptLines:
+      - 17
+      - 19
+    file: "crates/napl/src/interop/mod.rs"
+    lines:
+      - 141
+      - 166
+    note: "standard input or a file is read to one byte past the limit and a longer one is refused as resource-limit"
+  - promptLines:
+      - 17
+      - 19
+    file: "crates/napl/src/interop/agents_md.rs"
+    lines:
+      - 37
+      - 37
+    note: "import agents-md reads AGENTS.md through the same limited reader"
+  - promptLines:
+      - 42
+      - 43
+    file: "crates/napl/src/interop/agents_block.rs"
+    lines:
+      - 60
+      - 68
+    note: "appending the block puts one blank line between what the file holds and the block"
+  - promptLines:
+      - 43
+      - 44
+    file: "crates/napl/src/interop/agents_block.rs"
+    lines:
+      - 70
+      - 94
+    note: "the block is cut out by its markers together with the blank line put before it"
+  - promptLines:
+      - 51
+      - 53
+    file: "crates/napl/src/interop/agents_block.rs"
+    lines:
+      - 162
+      - 170
+    note: "a module line holds the section count and no section title or sentence of the prompt"
+  - promptLines:
+      - 53
+      - 54
+    file: "crates/napl/src/interop/agents_block.rs"
+    lines:
+      - 22
+      - 30
+    note: "refresh renders the block anew over the one an earlier napl wrote"
+  - promptLines:
+      - 54
+      - 56
+    file: "crates/napl/src/interop/agents_block.rs"
+    lines:
+      - 180
+      - 204
+    note: "clean reduces names and ids to letters, digits, spaces and little punctuation and cuts them"
+  - promptLines:
+      - 56
+      - 57
+    file: "crates/napl/src/interop/agents_block.rs"
+    lines:
+      - 172
+      - 178
+    note: "a module name that breaks the rule is listed as the fixed unfit name"
+napl-store tree v1 130
+{"entries":[{"hash":"d1cb1b6a13f49500b8fc99a8a7da748a245de9d8c0a37f9c220ca7e45bb61f16","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store event v1 158
+{"content":"8bb9caa6401761e104775229dba7a1ac1cf20a8004771daa806d0ca8dfbd7d8e","parents":["a10928d8b0fa4c66fc36f49e521fb88931c3bb36b85e922b3e28508be85f7303"]}
+napl-store transition v1 1011
+{"baseStateKey":"efd102e78540564730677bc2fc38b9895ebc72a70799aa76920d0552a252499e","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"4296721d95a510bf38c5d2f8aa05c05bead6fc43051f5e0dcaf68ef5e783fcc9","installPaths":["crates/napl/src/interop/agent_trace.rs","crates/napl/src/interop/agents_block.rs","crates/napl/src/interop/agents_md.rs","crates/napl/src/interop/git_ai.rs","crates/napl/src/interop/mod.rs"],"module":"interop","newState":"10858d758ebbe426eeb2e41bdbdbb48d8b86c09b545ce19e064160be6b9ef6cb","readSet":["base-state:efd102e78540564730677bc2fc38b9895ebc72a70799aa76920d0552a252499e","input-key:4296721d95a510bf38c5d2f8aa05c05bead6fc43051f5e0dcaf68ef5e783fcc9","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"4878d1a5e560b8fb6b1aa9374f9c2ab2dd6b9abc20d62d6760e8ae02a6ae5184","surface":"abf09fb5bba87a0fcd22a80bc30ff5ef6d9771c6892813b49bf7c65eb5525bbf","target":"rust","writeSet":["owned:crates/napl","module-state:rust/interop"]}
+napl-store tree v1 635
+{"entries":[{"hash":"b31f11dfc4e13ac43de370da6abf54ece4a876f3f2330cd1ee71debc69ac55cd","kind":"file","mode":33188,"name":"agent_trace.rs"},{"hash":"323cb6ce3780334287541381460d7fef5bf5cf779535f3f56ea46f57e2993c41","kind":"file","mode":33188,"name":"agents_block.rs"},{"hash":"c8265a58947523508b6c58617f677505c6613f7b29c0d44c3e39a6e48c56be29","kind":"file","mode":33188,"name":"agents_md.rs"},{"hash":"b15f00dbb3d5b8b6062acd41454a90d55207d3978bfd45a657676006583a6637","kind":"file","mode":33188,"name":"git_ai.rs"},{"hash":"6da02f3ff7f4b061e7928c09244e1f69845fe9c6f21607c5a6a1e969d06db1f7","kind":"file","mode":33188,"name":"mod.rs"}]}
+napl-store tree v1 133
+{"entries":[{"hash":"91299728be268c7d24789e57c42deecd5557f8fd79cd044af779cc61ed89bfd5","kind":"dir","mode":16384,"name":"interop"}]}
+napl-store tree v1 132
+{"entries":[{"hash":"6d1f0d77161d87aef072775a72b57087336bec77a67317890bd4ab22b905bc31","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store blob v1 2254
+use std::io::Write as _;
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use super::{agents_block, io_error, read_input, rejected};
+use crate::error::Result;
+use crate::source::{check_module_name, is_module_name, parse_source, SOURCE_EXTENSION};
+use crate::workspace::discover_sources;
+
+const DEFAULT_MODULE: &str = "agents";
+
+pub fn import(workspace: &Path, module: Option<&str>) -> Result<Value> {
+    let module = module.unwrap_or(DEFAULT_MODULE);
+    check_module_name(module)?;
+    if !is_module_name(module)
+        || !module
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(rejected(format!(
+            "module name {module:?} must be letters, digits, hyphens and underscores, at most 100 of them"
+        )));
+    }
+    let name = format!("{module}.{SOURCE_EXTENSION}");
+    let target = workspace.join(&name);
+    if target.exists() {
+        return Ok(report(module, &name, false));
+    }
+    if discover_sources(workspace)
+        .is_ok_and(|sources| sources.iter().any(|source| source.module == module))
+    {
+        return Err(rejected(format!(
+            "a module named {module:?} already exists elsewhere in the workspace"
+        )));
+    }
+    let text = read_input(workspace, agents_block::FILE)?;
+    let seed = agents_block::without_block(&text)?.replace("\r\n", "\n");
+    if seed.trim().is_empty() {
+        return Err(rejected(
+            "AGENTS.md holds no text to seed a spec module from",
+        ));
+    }
+    let body = format!("{}\n", seed.trim_matches('\n'));
+    parse_source(
+        &name,
+        &format!("---\nmodule: {module}\ntargets: [rust]\n---\n{body}"),
+    )?;
+    let draft = format!("---\nmodule: {module}\nkind: spec\n---\n{body}");
+    let created = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+        .and_then(|mut file| file.write_all(draft.as_bytes()));
+    created.map_err(|err| io_error(&target, &err))?;
+    Ok(report(module, &name, true))
+}
+
+fn report(module: &str, path: &str, written: bool) -> Value {
+    json!({
+        "module": module,
+        "outcome": "success",
+        "path": path,
+        "source": "agents-md",
+        "written": written,
+    })
+}
+napl-store tree v1 129
+{"entries":[{"hash":"96c00768233f4f4ffc31ca5868366a635080b89900f13b95ed3ff26cd1d9fc26","kind":"dir","mode":16384,"name":"src"}]}

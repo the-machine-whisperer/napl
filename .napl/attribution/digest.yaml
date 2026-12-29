@@ -20,51 +20,51 @@ entries:
     note: "every name read from the workspace or the event store is data and is kept to one line"
   - promptLines:
       - 29
-      - 53
+      - 54
     file: "crates/napl/src/digest.rs"
     lines:
-      - 360
-      - 506
+      - 368
+      - 514
     note: "the state digest is at most the character limit: a preface, then the data lines"
   - promptLines:
-      - 57
-      - 75
+      - 58
+      - 77
     file: "crates/napl/src/digest.rs"
     lines:
       - 112
-      - 277
+      - 285
     note: "what waits and what went: proposals, set-aside prompts, other checkouts, expiry and capture gaps"
   - promptLines:
-      - 79
-      - 103
+      - 81
+      - 105
     file: "crates/napl/src/digest.rs"
     lines:
-      - 840
-      - 917
+      - 848
+      - 925
     note: "the note on a prompt stays within its token limit and leads with the quoted sections"
   - promptLines:
-      - 105
-      - 117
+      - 107
+      - 119
     file: "crates/napl/src/digest.rs"
     lines:
-      - 780
-      - 838
+      - 788
+      - 846
     note: "a line says what a proposal adds, changes or removes between its own base and result"
   - promptLines:
-      - 119
-      - 129
+      - 121
+      - 131
     file: "crates/napl/src/digest.rs"
     lines:
-      - 514
-      - 620
+      - 522
+      - 628
     note: "a section matches when the prompt names its title or a path, scored against the module"
   - promptLines:
-      - 133
-      - 141
+      - 135
+      - 143
     file: "crates/napl/src/digest.rs"
     lines:
-      - 292
-      - 358
+      - 300
+      - 366
     note: "the digest reads the module list by walking the workspace, skipping the excluded directories"
   - promptLines:
       - 17
@@ -83,26 +83,42 @@ entries:
       - 99
     note: "one line, clipped, ending in ... when clipped or when only the start was read, with every < replaced"
   - promptLines:
-      - 61
       - 62
+      - 63
     file: "crates/napl/src/digest.rs"
     lines:
-      - 154
-      - 159
+      - 162
+      - 167
     note: "the reason of a set aside prompt is made a preview as the prompt is"
   - promptLines:
-      - 67
-      - 70
+      - 68
+      - 71
     file: "crates/napl/src/digest.rs"
     lines:
-      - 206
-      - 211
+      - 214
+      - 219
     note: "a prompt goes after the longer of the retention days and 90 days"
   - promptLines:
-      - 72
       - 73
+      - 75
     file: "crates/napl/src/digest.rs"
     lines:
-      - 262
-      - 275
+      - 270
+      - 283
     note: "each checkout-gone gap detail as shown of the event store gives it, newest first, at most ten"
+  - promptLines:
+      - 32
+      - 33
+    file: "crates/napl/src/digest.rs"
+    lines:
+      - 119
+      - 137
+    note: "the drift counts are the findings of the drift report counted by level"
+  - promptLines:
+      - 33
+      - 34
+    file: "crates/napl/src/digest.rs"
+    lines:
+      - 123
+      - 125
+    note: "drift_counts_of counts the report over prompts the caller has discovered"

@@ -1,0 +1,2898 @@
+napl-store pack v1 14
+napl-store tree v1 129
+{"entries":[{"hash":"24f164a2f8053ee1baa32d28322c049a7589fc63e2083bd871e5d313aa10cf67","kind":"dir","mode":16384,"name":"src"}]}
+napl-store tree v1 1716
+{"entries":[{"hash":"c2fe257f8cb6417c1d264877ac6605e628b5b866db3effdf7d2dc5e9a0689085","kind":"file","mode":33188,"name":"check.rs"},{"hash":"a90795a57d5027665ad44134fa6a1066a37c229b93ce4d6d4be96af1781e17a9","kind":"file","mode":33188,"name":"config.rs"},{"hash":"4ab14913ab78337dc06e2136b9de87f7779b471525c559ce264797d3113affb7","kind":"file","mode":33188,"name":"engine.rs"},{"hash":"741f380f89f0454fd7480c5a176ff5c2456e0b22e65fcc33fab9235eb8a23b63","kind":"file","mode":33188,"name":"head.rs"},{"hash":"dbb3aa509a5a947aba73801bcf701b3771c3d6de6aab01c3d5eafc8c1a09a24c","kind":"file","mode":33188,"name":"heuristics.rs"},{"hash":"b2e61aa8da9b8f876c6c3ae3ebfa17393fcf911b77f14ae0513cbf96dc07153c","kind":"file","mode":33188,"name":"hit.rs"},{"hash":"80f3030f8855d0bfe2449bfdfc0bd3c9761545741289d0bbf772b8590446a9b7","kind":"file","mode":33188,"name":"library.rs"},{"hash":"b4e1bfd06c730f6f7595d0f32cbd4f3791b8f04bf18ed0e0f370478f273d5dad","kind":"file","mode":33188,"name":"main.rs"},{"hash":"2176d44d3688fb795640bcd7ebc6bf25b341ec441a5bca865699b217eca2e262","kind":"file","mode":33188,"name":"parity.rs"},{"hash":"93d4fc7969d03f966e666e26d42f40834ae21ade002c8da8fe792869c40016c2","kind":"file","mode":33188,"name":"personal.rs"},{"hash":"3e050635401ef60a664eb0ae848bfd74cc7a26cfb984ee977e25f3f78c029bd9","kind":"file","mode":33188,"name":"scan.rs"},{"hash":"b5f6ae4d4b3206d98412d9f14a70ee80539e56ca5418c920220d3ec14b209cce","kind":"file","mode":33188,"name":"secrets.rs"},{"hash":"222fdaed83c60c4e0def566ce1ac97fed9e107384bfa8ecb7a23a9ada5292a56","kind":"file","mode":33188,"name":"seen.rs"},{"hash":"b000fa478b6a2ef522caebacd253379ac19975465babf700fdec375ba1a75b87","kind":"file","mode":33188,"name":"wire.rs"}]}
+napl-store tree v1 137
+{"entries":[{"hash":"1e551d7a81d7187bdef59e5f0fe98a7df1766dba4c65b1a9ff88f25077ef4d0d","kind":"dir","mode":16384,"name":"napl-redact"}]}
+napl-store event v1 158
+{"content":"a4ad354c40d7e04be73361459f64149f7a8593ca0dd4860810e759729b4de166","parents":["b9159fc2dffbf623af7ad3a5257211487ee8251b884ea02a61d9499d4dc3fc2b"]}
+napl-store blob v1 28123
+---
+module: napl_redact
+deps: []
+targets: [rust]
+---
+:::docs
+# Keeping secrets out of what napl syncs
+
+Before anything leaves your machine, napl looks for secrets and personal data in the text.
+
+A deterministic rule set finds known token formats, private keys, database URLs with a password, password and key assignments, long high-entropy strings, email addresses, phone numbers, card numbers, IBANs, home paths and usernames. Each find is replaced by a marker such as `[redacted:email]`. A high-confidence secret blocks the push until you edit it out. The server runs the same rules again on what it receives.
+
+A project can list its own words to remove, such as a customer or product name, in `.napl/redact.json`:
+
+```json
+{ "v": 1, "deny": ["Project Falcon"] }
+```
+
+The same file can list, in `allowInSpec`, matches in your prompts that are not secrets. That list changes what napl warns about and refuses in a prompt, and nothing about what it removes or blocks here.
+:::
+
+# napl_redact: the C-11 rule set and the server rescan
+
+This module is the redaction engine. It is a library, `napl_redact`, and one small binary, `napl-redact`, in the crate `crates/napl-redact`. The crate always builds: it has no cargo features, and it depends only on `regex` and `serde_json`. The scoring rig `napl-bench redaction` runs the binary as its rules command. Nothing here reads the clock or the environment or the network, starts a process, or uses randomness: the same text and config always give the same hits. The only file the library reads is the project config, in `load_config`. The binary reads standard input and writes standard output and nothing else. `src/lib.rs` is the sorted list of `pub mod` lines for the files below, followed by the re-export of the library API: `RedactConfig`, `SpecAllowance`, `load_config`, `parse_config`, `redact`, `scan`, `deny_matches`, `Redaction`, `RuleHit`, `redact_head`, `Head` and `PREVIEW_WINDOW`. The crate has no code comments.
+
+The rules are data plus a few checks. A hit is a half-open byte range of the scanned text, `start..end`, in UTF-8 bytes, with a tier and a rule name. A text with no hit is clean. Three tiers carry the meaning of C-11: `high` is a high-confidence secret, which blocks a push; `medium` is a key-name or entropy heuristic, which is redacted with a marker; `pii` is personal data, which is redacted.
+
+## hit
+
+Defines `Tier` with the variants `High`, `Medium` and `Pii`, ordered in that sequence, and `Tier::label`, which returns `high`, `medium` or `pii`. Defines `Hit` with `start`, `end`, `tier` and `rule`, ordered by those fields in that order, and `settle`, which turns the raw hits of all rules into the reported list.
+
+`settle` sorts the hits, removes duplicates, and removes every hit that another hit dominates. A hit dominates another when its range contains the other's range, its tier is the same or higher (`High` over `Medium` over `Pii`), and either the ranges differ or, on an equal range, it ranks first. Rank on an equal range is the tier, then a labelled rule before the fallback rule `high-entropy-string`, then the rule name in byte order. `settle` is one sweep over the hits ordered by start, so its time grows with the number of hits times the logarithm of that number, not with its square. So a personal-data hit inside a database URL is dropped, a high hit inside a medium hit stays, and two hits that overlap without nesting both stay. `blocks` is true when any hit is `High`.
+
+## check
+
+Pure functions over strings. `luhn_valid` is true for a digit string of at least two digits whose Luhn sum is a multiple of ten. `iban_valid` takes a compact upper-case IBAN, moves the first four characters to the end, reads each letter as its two-digit value from 10 to 35, and is true when the number modulo 97 is 1. `IBAN_LENGTHS` lists the country code and total length of 35 supported countries. `crc32` is the standard reflected CRC-32 with polynomial 0xEDB88320; its check value for `123456789` is 0xCBF43926. `base62_padded` writes a number in base 62 over the alphabet digits, upper case, lower case, left-padded with `0` to a width. `token_checksum_ok` splits a token body into its entropy and its checksum at a given entropy length and is true when the checksum equals the base 62 form of the CRC-32 of the entropy, padded to the checksum's length; this is the layout of GitHub and npm tokens, 30 characters of entropy and 6 of checksum. `shannon_entropy` is the Shannon entropy of the bytes in bits per byte, 0 for an empty string. `placeholder_like` is true for an empty value, a value that starts with one of `$ < { % ( [ *`, a value of one repeated character, a value that equals (ignoring case) one of `null undefined none nil true false password passwd secret token string`, or a value that contains (ignoring case) `changeme placeholder redacted example dummy xxxxxx ...... yourpassword your_password your-password`. `ascending_run` is true when a string holds a run of consecutive ascending byte values of at least a given length, which is how an alphabet constant such as `ABCDEFGH` shows itself.
+
+## engine
+
+The shared matcher. A `Spec` names a rule, its tier, a regular expression, optionally the capture groups whose first participating group gives the reported range (otherwise the whole match), an `Edge` for each side, a gate and an accept function that receives the whole text and the candidate range. `Edge::Open` accepts any neighbour. `Edge::Word` rejects a neighbouring character that is an ASCII letter, digit or underscore. `Edge::Url` also rejects a hyphen. The edge is checked on the character just outside the reported range, and a missing neighbour, at the start or end of the text, is accepted. The gate is a `Needs`: `Anything`, `AnyOf` a list of literals of which the text must hold one, or `Check`, a function of the `seen` module; `needing` sets it. A gate holds wherever its pattern has a match, so it never changes what is found. `compile` compiles nothing: `Pattern::regex` compiles a pattern the first time it is asked for and panics with the rule name when it does not compile. So the first scan of a process pays only for the rules its text could match. `find` returns the hits of one pattern, none without compiling it when the gate fails and else every match that passes both edges and the accept function; `find_in` does the same for a `Seen` that several patterns share. The regular expressions use the `regex` crate, whose search time is linear in the text, so no input can make a scan blow up.
+
+## seen
+
+What the gates read. A `Seen` holds a text and, once a gate asks for it, a folded copy: ASCII letters in lower case, U+017F as `s` and U+212A as `k`, the only characters outside ASCII that a case-insensitive pattern matches for an ASCII letter. A rule with a fixed label is gated on that label with `AnyOf`, such as the prefix of a token, `PRIVATE KEY`, `://` for a database URL, `eyJ` for a JWT or `/home/`, `/Users/` and `:\Users\` for a home path. The others have a `Check`:
+
+- `aws_label`: the folded text holds `aws`.
+- `credential_assignment` and `username_assignment`: some `:` or `=` has before it spaces and tabs, at most one quote, and a run of letters, digits and `_.-` that holds one of the key words of its rule. It walks back from each `:` and `=`, so its time grows with the length of the text.
+- `dotted_token`: a dot, and a run of at least 27 letters, digits, underscores and hyphens.
+- `mixed_run`: a run of at least 32 characters of the entropy rule with an upper-case letter, a lower-case letter and a digit.
+- `address`: an `@` after a character of a local part and before a letter or digit.
+- `plus_digits`: `+` and a digit. `grouped_phone`: three digits, a space, dot or hyphen, and four digits.
+- `card_digits`: thirteen digits in a row, or two groups of four parted by a space or hyphen.
+
+## secrets
+
+The `high` rules, one table, matched on every text. Each reports the whole secret, including a fixed label that is part of it. Rule names and shapes:
+
+- `aws-access-key-id`: one of the access-key prefixes (`AKIA`, `ASIA`, `ABIA`, `ACCA`, `AGPA`, `AIDA`, `AIPA`, `ANPA`, `ANVA`, `AROA`, `APKA`) and 16 upper-case letters or digits.
+- `aws-secret-access-key`: the label `aws_secret_access_key` or `aws_secret_key` (any case, the underscores optional), a colon or equals sign with optional spaces and an optional quote, then 40 base64 characters. The range runs from the label to the last of the 40.
+- `gcp-api-key`: `AIza` and 35 letters, digits, underscores or hyphens.
+- `azure-storage-connection-string`: `DefaultEndpointsProtocol=`, `http` or `https`, the account name, the account key of 86 base64 characters and `==`, and the optional `;EndpointSuffix=` part.
+- `digitalocean-token`: `dop_v1_`, `doo_v1_` or `dor_v1_` and 64 lower-case hex digits.
+- `github-token`: `ghp_`, `gho_`, `ghu_`, `ghs_` or `ghr_` and 36 letters or digits whose last 6 are the checksum of the first 30. `github-token-unchecked` is the same shape with a failing checksum and is `medium`.
+- `github-fine-grained-pat`: `github_pat_`, 22 letters or digits, an underscore, 59 letters or digits.
+- `gitlab-pat`: `glpat-` and at least 20 letters, digits, underscores or hyphens.
+- `npm-access-token`: `npm_` and 36 letters or digits with the same checksum rule; `npm-access-token-unchecked` is `medium`.
+- `slack-token`: `xox` and one of `a b e o p r s`, a hyphen, a run of 9 to 13 digits, one or two further hyphen-led digit runs of 9 to 13, a hyphen and 24 to 48 letters or digits.
+- `slack-webhook-url`: `https://hooks.slack.com/services/T`, 8 to 12 upper-case letters or digits, `/B`, 8 to 12 upper-case letters or digits, `/` and 24 letters or digits.
+- `discord-bot-token`: `M`, `N` or `O`, 23 to 25 URL-safe characters, a dot, 6 URL-safe characters, a dot, 27 to 38 URL-safe characters.
+- `telegram-bot-token`: 8 to 10 digits, a colon, `AA` and 33 URL-safe characters. The left edge is open so `bot123456:AA...` in a URL is found.
+- `stripe-live-key`: `sk_live_` or `rk_live_` and at least 24 letters or digits. `stripe-webhook-secret`: `whsec_` and at least 32.
+- `square-access-token`: `sq0atp-` and 22 URL-safe characters, or `sq0csp-` and 43.
+- `jwt`: optionally the words `Authorization:` and `Bearer` (any case, spaces and tabs between), then three dot-separated URL-safe runs of at least 16 characters, the first two starting `eyJ`. When the prefix is present it is part of the one hit.
+- `private-key-block`: a `-----BEGIN` line naming any words then `PRIVATE KEY` or `PRIVATE KEY BLOCK`, everything up to the nearest matching `-----END` line. `private-key-header`: the begin line alone, so a truncated paste is still blocked.
+- `database-url`: scheme `postgres`, `postgresql`, `mysql`, `mariadb`, `mongodb`, `mongodb+srv`, `redis`, `rediss`, `amqp` or `amqps` (any case), `://`, a user, a colon, a password, an `@`, the host with its port, then an optional path and an optional query. The user may not contain whitespace, quotes, angle brackets, `:`, `/` or `@`; the password may not contain whitespace, quotes, angle brackets, `/` or `@`. The path and query stop before whitespace, quotes, angle brackets and a closing parenthesis. The URL is refused when its password is `placeholder_like`.
+- `anthropic-api-key`: `sk-ant-api` or `sk-ant-admin`, two digits, a hyphen and at least 80 URL-safe characters.
+- `openai-api-key`: `sk-`, optionally `proj-`, `svcacct-` or `admin-`, at least 16 URL-safe characters, `T3BlbkFJ`, at least 16 URL-safe characters.
+- `huggingface-token`: `hf_` and 34 letters or digits. `groq-api-key`: `gsk_` and 52. `openrouter-api-key`: `sk-or-v1-` and 64 lower-case hex digits.
+
+A secret inside a longer word is not a hit. The left edge is `Edge::Word` for every rule except `discord-bot-token` (`Edge::Url`) and the telegram and private key rules (`Edge::Open`). The right edge is `Edge::Word` or `Edge::Url` where the secret has a fixed length and `Edge::Open` where it ends in an open-ended run, so a letter before a key, or one more letter after a fixed-length key, reports nothing, while a key in parentheses is found.
+
+## heuristics
+
+The `medium` rules. `credential-assignment` finds a key whose name holds a credential word (`password`, `passwd`, `pwd`, `passphrase`, `secret`, `token`, `api_key` with an optional underscore or hyphen, `private_key`, `signing_key`, `access_key`, `auth_key`, `credential`; any case, anywhere in the name, but followed by the end of the name or by a separator, so `tokenizer` is not a key), an optional closing quote, optional spaces and tabs, a colon or equals sign, optional spaces and tabs, and a value that is double-quoted, single-quoted, or an unquoted run without whitespace, quotes, backticks, commas or semicolons. The hit is the value without its quotes. The value must be at least 8 bytes, must not contain any of `( ) [ ] { } < >` (so a call, an index or a template is code, not a secret) and must not be `placeholder_like`. Keys and values do not span a line.
+
+`high-entropy-string` is the fallback rule: a run of at least 32 letters, digits, `+`, `/`, `_` and `-` with up to two trailing `=`, reported without the `=`. It is a hit only when the run holds an upper-case letter, a lower-case letter and a digit, has Shannon entropy of at least 4.2 bits per byte, holds at most two slashes, holds no ascending run of 8 characters, does not start right after `base64,` and does not itself start with `sha256-`, `sha384-` or `sha512-`. So a hex digest, a UUID, a data URI, a subresource integrity hash, an alphabet constant and a long path are not hits.
+
+## personal
+
+The `pii` rules. `email`: a local part of letters, digits and `._%+-`, an `@`, and a host with a top level of two or more letters; the local part `git` is not an email, so `git@github.com` is not a hit. `phone-international`: `+`, a digit run, then up to five further digit groups each optionally parenthesised and optionally preceded by a space, dot or hyphen, with the whole match holding 8 to 15 digits. `phone-us`: `(ddd) ddd-dddd` with the separator after the parenthesis optional, or `ddd-ddd-dddd`, with `Edge::Url` on both sides. `payment-card`: 13 to 19 digits, written plain, in four groups of four with a trailing group of up to three, or as four, six and five digits for 15-digit cards, with space or hyphen separators; the digits must pass `luhn_valid` and start like a known network (13 digits starting `4`; 14 digits starting `30`, `36` or `38`; 15 digits starting `34` or `37`; 16 digits starting `4`, `51` to `55`, `2221` to `2720`, `6011`, `65` or `35`; 17 to 19 digits starting `4`, `6011`, `65` or `35`). A digit string that fails the Luhn sum, such as an order number, is not a card. `home-path`: `/home/` or `/Users/` and a user name of letters, digits and `._-`, or a drive letter, `:\Users\` and a user name; the hit is the path up to and including the user name. `username-field`: the key `username`, `user_name`, `login`, `userid`, `user_id` or `account_name` (any case, the key not part of a longer name), an optional closing quote, a colon or equals sign, and a value of 3 to 64 characters that is not a placeholder name (`true false null none nil string str user username example required optional changeme undefined unknown`) and holds no whitespace; the hit is the value without its quotes.
+
+`iban_hits` finds an IBAN by scanning for two upper-case letters and two digits that do not follow a letter, digit or underscore, looking the country up in `IBAN_LENGTHS`, and reading that many upper-case letters and digits, with single spaces required after every fourth character when the fifth character is a space. The next character must not be a letter or a digit, and the compact number must pass `iban_valid`. The hit is `iban`.
+
+## scan
+
+`RULES_VERSION` is 1; a change to any rule changes it, and the version is recorded wherever hits are used so a rule change can be audited. `scan` runs every pattern of `secrets`, `heuristics` and `personal` over the text, adds `iban_hits`, and returns `settle` of all of them. Each pattern is compiled at most once in a process, the first time a text passes its gate. `rule_names` lists every rule name, which must be unique.
+
+## config
+
+`RedactConfig` holds `deny`, a list of strings, `allow_in_spec`, a list of `SpecAllowance`, and `home` and `user`, both optional. Its default is empty. `load_config(workspace)` reads `.napl/redact.json` under the workspace. A missing file gives the default. The file is a JSON object with the fields `v`, which must be 1, `deny`, an array of strings, each not blank and at most 1024 bytes, and optionally `allowInSpec`, an array of objects with exactly `path`, `rule` and `sha256`, all non-empty strings, the last 64 lower-case hex digits. `parse_config(text)` reads that text for a caller that holds it, such as the gate that reads the staged file. The library carries the allowances and never applies them: `redact`, `scan` and so every capture, sync filter and server scan report the same hits with or without them. Anything else, an unreadable file, another field, a missing field or a wrong type, is an error that names the file and the reason. `load_config` never sets `home` or `user`: the caller sets them, and the library reads no environment.
+
+## library
+
+The API of C-11 for the rest of napl. `redact(text, config)` returns a `Redaction`: the clean text and the hits. `scan(text, config)` returns the same hits alone. `deny_matches(text, config)` returns the matches of the deny list alone, not merged with any rule's hit, so a caller that sets a hit aside still sees a denied word inside it. A `RuleHit` is a rule name, a class and the half-open byte range `start..end` in the input. Hits are sorted and do not overlap, and each is replaced in the clean text by `[redacted:<class>]`. Neither function panics on any string.
+
+The classes are `secret` (every `high` rule except the private key rules), `private-key`, `credential` (every `medium` rule except `high-entropy-string`), `high-entropy`, `email`, `phone`, `card`, `iban`, `home-path`, `username` and `deny`. So a hit whose class is `secret` or `private-key` is a high-confidence secret.
+
+The hits are those of `scan::scan` plus three from the config. A `deny` entry matches as a whole token, ignoring case: when the entry starts or ends with a letter, digit or underscore, the character beside it must not be one. The rule is `deny-list`. `user`, when at least 2 bytes long, matches the same way, with the rule `local-user` and the class `username`. `home`, without trailing separators and at least 2 bytes long, matches exactly and only when the path does not continue into a longer name; the rule is `home-directory` and the class `home-path`.
+
+Hits that overlap merge into one range. It takes the rule and class of the strongest: `high` first, then the deny list, then `medium`, then `pii`; on a tie a labelled rule before `high-entropy-string`, then the longer range, then the rule name.
+
+Redaction is idempotent: redacting the clean text again changes nothing and reports no hit. A marker with one of the classes above is never redacted, and a find that only partly covers a marker is cut to the parts outside it that hold a letter or a digit. Replacing one secret can expose another that touched it, so `redact` scans its own output again, mapping every find back to input offsets, until no new range appears.
+
+## head
+
+What a preview shows of a text, without reading all of a long one. `PREVIEW_WINDOW` is 8,192 bytes. `redact_head(text, config)` returns a `Head`, a `text` and a flag `whole`. A text of at most `PREVIEW_WINDOW` bytes is redacted whole, as `redact` does, and `whole` is true. Of a longer one only the window, its first `PREVIEW_WINDOW` bytes up to a character boundary, is read, `whole` is false, and the answered text is a start of what `redact` gives for the whole text: every character shown is one that redaction of the whole text shows at that place. The redaction of the window is cut at the earliest of these places, and where that cannot be told, less is shown:
+
+- 1,024 bytes before the end of the window, or four times the bytes of the longest deny word, home or user name when that is more.
+- The later of the last line break of the window and the eighth run of white space counted from its end. A line break or a run of white space counts only outside what the window's redaction removes, and only when it stands further from the end of the window than any deny word, home or user name reaches. Nearer the end it may belong to a word that runs past the window, which the whole redaction removes, so that the text before and after it is then one line. A word reaches three times its bytes, the most that one byte takes in a text when case is ignored. A word that holds white space reaches 64 bytes more, for a find that starts right against it and so makes it a whole token, as a Telegram bot token of at most 46 bytes does. No rule but the private key block matches across a line break, and no match that the next two points leave reaches over eight words. With neither, nothing is shown.
+- A private key header with no end line in the window, or `-----BEGIN ` followed to the end of the window by nothing but upper-case letters, digits, spaces and hyphens. The cut is the header when white space or a line break stands before it, so the key is hidden from its start, and else the start of its line, because a rule may then cover what stands before it. That line starts after the last line break before the header that counts, so never inside an earlier key block. When the cut is a header the rules found, `[redacted:private-key]` follows, as the whole redaction shows there.
+- When the cut falls on the last line of the window, which starts after the last line break that counts and, with an open key, stands before its header: a quote that opens a value after `:` or `=` and is not surely closed in the window: the cut is just after the first such quote. A quote is closed by the next mark of its kind that stands where a line break would count, outside what the window's redaction removes, further from the end than the words reach and before the header of an open key, and only when no quote between the two is itself left open: the value of that one may run past the window and hold the mark, which then closes nothing.
+- A find of the window that the cut would split: the cut is its start.
+
+## wire
+
+The line protocol of the rig and of the server. A request is one JSON object per line, `{"id": <non-negative integer>, "text": <string>}`, with an optional `rules_version` integer. `client_request` writes one with the current `RULES_VERSION` and no newline. `parse_request` refuses anything else, naming the reason. `response_line` writes `{"id": <id>, "hits": [{"tier", "rule", "start", "end"}]}` with the tier label and UTF-8 byte offsets.
+
+`rescan_line` is the server side: it parses a request, refuses with a reason beginning `rules-version-mismatch` when the request carries a `rules_version` other than its own, and otherwise scans the decoded text and returns the id, the hits and `blocked`, true when any hit is `High`. A request with no `rules_version` is served. `server_hits` sends a text through `client_request` and `rescan_line`, so the server's answer is what a server holding only the wire form of the text would compute; it is `None` when the server refuses.
+
+## parity
+
+`check` takes the texts and a server function, scans each text as the client does, asks the server function for its hits, and reports the number of texts and the indexes where the two hit lists differ or the server function failed. `summary` renders `parity items=<n> differing=<k> rules_version=<v>`.
+
+## main
+
+The binary `napl-redact`. Exit code 2 is a usage or input error: it prints the reason, then the usage lines, to standard error.
+
+- `napl-redact rules` reads requests, one per non-blank line of standard input, and writes one response line per request, in order, to standard output, using the client scan. `napl-redact rules --server` answers through `rescan_line` instead. A line that does not parse stops the run with exit code 2 and the message `input line <n>: <reason>`. This is the command passed to `napl-bench redaction --rules`.
+- `napl-redact parity` reads lines of JSON, each with a `text` string (the id and any other keys are ignored, so the output of `napl-bench redaction --emit` is a valid input), runs `check` with `server_hits`, prints the summary line and a line `blocked_items=<n>` with the number of texts that hold a high hit, and prints each differing index to standard error. Exit code 0 when there is at least one item and none differs, 1 when any differs, 3 when there are no items, 2 on an unreadable line.
+- `napl-redact version` prints `RULES_VERSION`.
+- Anything else is exit code 2.
+
+## Tests
+
+::: test
+name: a high-confidence secret in a sentence is found and its whole range is covered
+given: { text: "Keep the module small. Use <a GitHub token with a valid checksum> for the staging environment." }
+expect: { hits: [{ tier: high, rule: github-token, covers_the_token: true }] }
+:::
+
+::: test
+name: a token whose checksum fails is a medium hit and not a block
+given: { text: "<a GitHub-shaped token with one changed character>" }
+expect: { hits: [{ tier: medium, rule: github-token-unchecked }] }
+:::
+
+::: test
+name: text that only looks like a secret reports nothing
+given: { text: "commit <40 hex digits>, sha256:<64 hex digits>, a data URI, a long URL, order <16 digits failing Luhn>, let token = c.len_utf16();" }
+expect: { hits: [] }
+:::
+
+::: test
+name: the server rescan of the wire form gives the same hits as the client scan
+given: { texts: ["plain prose", "mail bob.smith@site.org and call (415) 555-0132", "tab, quote, backslash and an accented letter"] }
+expect: { parity: "parity items=3 differing=0 rules_version=1" }
+:::
+
+::: test
+name: a request from another rules version is refused by the server
+given: { line: "{\"id\": 1, \"rules_version\": 999, \"text\": \"x\"}" }
+expect: { error_starts_with: rules-version-mismatch }
+:::
+
+::: test
+name: a rationale with a secret and personal data comes back clean and stays clean
+given: { text: "a sentence holding an API key, an email address and /home/<user>/x" }
+expect: { classes: [secret, email, home-path], second_pass_changes: nothing }
+:::
+
+::: test
+name: "the deny list, home and user of the config are scrubbed as whole tokens"
+given: { config: { deny: [acme], home: "/srv/people/jodoe", user: jodoe }, text: "/srv/people/jodoe/x, JoDoe, acme-corp, acmeville" }
+expect: { classes: [home-path, username, deny], untouched: [acmeville] }
+:::
+
+::: test
+name: an allowance for a prompt changes nothing the library redacts
+given: { config: { v: 1, deny: [], allowInSpec: [{ path: a.napl, rule: aws-access-key-id, sha256: "<64 hex digits>" }] }, text: "an access key id" }
+expect: { classes: [secret], text: "[redacted:secret]" }
+:::
+
+::: test
+name: a preview of a long text is a start of the redaction of the whole text
+given: { texts: "longer than the window, with a made-up key of every rule at, before and across each edge of it" }
+expect: { preview: a prefix of the whole redaction, parts_of_a_key_of_8_characters: none }
+:::
+
+::: test
+name: "a preview trusts no line break, white space or closing quote inside what the whole redaction hides"
+given: { texts: "longer than the window, where a second private key, a denied word that runs past its end or a quoted value left open holds the last line break, the last white space or the only closing quote" }
+expect: { preview: a prefix of the whole redaction, lines_before_the_hidden_text: shown }
+:::
+
+::: test
+name: every text of the corpus and of the generator is answered as recorded
+given: { texts: "the templates of the redaction corpus and generated texts", configs: [default, "with deny, home and user"] }
+expect: { answers: those of tests/base_answers.txt }
+:::
+
+::: test
+name: a redaction config with an unknown field or a bad shape is refused
+given: { file: ".napl/redact.json", body: "{\"v\":1,\"deny\":[],\"allow\":[]}" }
+expect: { load: error }
+:::
+napl-store tree v1 132
+{"entries":[{"hash":"312b93cfd7db0b26c790c2d79730eb05a6964b8b61513e996a85f84bf411a702","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store blob v1 27145
+# napl_redact: the C-11 rule set and the server rescan
+
+This module is the redaction engine. It is a library, `napl_redact`, and one small binary, `napl-redact`, in the crate `crates/napl-redact`. The crate always builds: it has no cargo features, and it depends only on `regex` and `serde_json`. The scoring rig `napl-bench redaction` runs the binary as its rules command. Nothing here reads the clock or the environment or the network, starts a process, or uses randomness: the same text and config always give the same hits. The only file the library reads is the project config, in `load_config`. The binary reads standard input and writes standard output and nothing else. `src/lib.rs` is the sorted list of `pub mod` lines for the files below, followed by the re-export of the library API: `RedactConfig`, `SpecAllowance`, `load_config`, `parse_config`, `redact`, `scan`, `deny_matches`, `Redaction`, `RuleHit`, `redact_head`, `Head` and `PREVIEW_WINDOW`. The crate has no code comments.
+
+The rules are data plus a few checks. A hit is a half-open byte range of the scanned text, `start..end`, in UTF-8 bytes, with a tier and a rule name. A text with no hit is clean. Three tiers carry the meaning of C-11: `high` is a high-confidence secret, which blocks a push; `medium` is a key-name or entropy heuristic, which is redacted with a marker; `pii` is personal data, which is redacted.
+
+## hit
+
+Defines `Tier` with the variants `High`, `Medium` and `Pii`, ordered in that sequence, and `Tier::label`, which returns `high`, `medium` or `pii`. Defines `Hit` with `start`, `end`, `tier` and `rule`, ordered by those fields in that order, and `settle`, which turns the raw hits of all rules into the reported list.
+
+`settle` sorts the hits, removes duplicates, and removes every hit that another hit dominates. A hit dominates another when its range contains the other's range, its tier is the same or higher (`High` over `Medium` over `Pii`), and either the ranges differ or, on an equal range, it ranks first. Rank on an equal range is the tier, then a labelled rule before the fallback rule `high-entropy-string`, then the rule name in byte order. `settle` is one sweep over the hits ordered by start, so its time grows with the number of hits times the logarithm of that number, not with its square. So a personal-data hit inside a database URL is dropped, a high hit inside a medium hit stays, and two hits that overlap without nesting both stay. `blocks` is true when any hit is `High`.
+
+## check
+
+Pure functions over strings. `luhn_valid` is true for a digit string of at least two digits whose Luhn sum is a multiple of ten. `iban_valid` takes a compact upper-case IBAN, moves the first four characters to the end, reads each letter as its two-digit value from 10 to 35, and is true when the number modulo 97 is 1. `IBAN_LENGTHS` lists the country code and total length of 35 supported countries. `crc32` is the standard reflected CRC-32 with polynomial 0xEDB88320; its check value for `123456789` is 0xCBF43926. `base62_padded` writes a number in base 62 over the alphabet digits, upper case, lower case, left-padded with `0` to a width. `token_checksum_ok` splits a token body into its entropy and its checksum at a given entropy length and is true when the checksum equals the base 62 form of the CRC-32 of the entropy, padded to the checksum's length; this is the layout of GitHub and npm tokens, 30 characters of entropy and 6 of checksum. `shannon_entropy` is the Shannon entropy of the bytes in bits per byte, 0 for an empty string. `placeholder_like` is true for an empty value, a value that starts with one of `$ < { % ( [ *`, a value of one repeated character, a value that equals (ignoring case) one of `null undefined none nil true false password passwd secret token string`, or a value that contains (ignoring case) `changeme placeholder redacted example dummy xxxxxx ...... yourpassword your_password your-password`. `ascending_run` is true when a string holds a run of consecutive ascending byte values of at least a given length, which is how an alphabet constant such as `ABCDEFGH` shows itself.
+
+## engine
+
+The shared matcher. A `Spec` names a rule, its tier, a regular expression, optionally the capture groups whose first participating group gives the reported range (otherwise the whole match), an `Edge` for each side, a gate and an accept function that receives the whole text and the candidate range. `Edge::Open` accepts any neighbour. `Edge::Word` rejects a neighbouring character that is an ASCII letter, digit or underscore. `Edge::Url` also rejects a hyphen. The edge is checked on the character just outside the reported range, and a missing neighbour, at the start or end of the text, is accepted. The gate is a `Needs`: `Anything`, `AnyOf` a list of literals of which the text must hold one, or `Check`, a function of the `seen` module; `needing` sets it. A gate holds wherever its pattern has a match, so it never changes what is found. `compile` compiles nothing: `Pattern::regex` compiles a pattern the first time it is asked for and panics with the rule name when it does not compile. So the first scan of a process pays only for the rules its text could match. `find` returns the hits of one pattern, none without compiling it when the gate fails and else every match that passes both edges and the accept function; `find_in` does the same for a `Seen` that several patterns share. The regular expressions use the `regex` crate, whose search time is linear in the text, so no input can make a scan blow up.
+
+## seen
+
+What the gates read. A `Seen` holds a text and, once a gate asks for it, a folded copy: ASCII letters in lower case, U+017F as `s` and U+212A as `k`, the only characters outside ASCII that a case-insensitive pattern matches for an ASCII letter. A rule with a fixed label is gated on that label with `AnyOf`, such as the prefix of a token, `PRIVATE KEY`, `://` for a database URL, `eyJ` for a JWT or `/home/`, `/Users/` and `:\Users\` for a home path. The others have a `Check`:
+
+- `aws_label`: the folded text holds `aws`.
+- `credential_assignment` and `username_assignment`: some `:` or `=` has before it spaces and tabs, at most one quote, and a run of letters, digits and `_.-` that holds one of the key words of its rule. It walks back from each `:` and `=`, so its time grows with the length of the text.
+- `dotted_token`: a dot, and a run of at least 27 letters, digits, underscores and hyphens.
+- `mixed_run`: a run of at least 32 characters of the entropy rule with an upper-case letter, a lower-case letter and a digit.
+- `address`: an `@` after a character of a local part and before a letter or digit.
+- `plus_digits`: `+` and a digit. `grouped_phone`: three digits, a space, dot or hyphen, and four digits.
+- `card_digits`: thirteen digits in a row, or two groups of four parted by a space or hyphen.
+
+## secrets
+
+The `high` rules, one table, matched on every text. Each reports the whole secret, including a fixed label that is part of it. Rule names and shapes:
+
+- `aws-access-key-id`: one of the access-key prefixes (`AKIA`, `ASIA`, `ABIA`, `ACCA`, `AGPA`, `AIDA`, `AIPA`, `ANPA`, `ANVA`, `AROA`, `APKA`) and 16 upper-case letters or digits.
+- `aws-secret-access-key`: the label `aws_secret_access_key` or `aws_secret_key` (any case, the underscores optional), a colon or equals sign with optional spaces and an optional quote, then 40 base64 characters. The range runs from the label to the last of the 40.
+- `gcp-api-key`: `AIza` and 35 letters, digits, underscores or hyphens.
+- `azure-storage-connection-string`: `DefaultEndpointsProtocol=`, `http` or `https`, the account name, the account key of 86 base64 characters and `==`, and the optional `;EndpointSuffix=` part.
+- `digitalocean-token`: `dop_v1_`, `doo_v1_` or `dor_v1_` and 64 lower-case hex digits.
+- `github-token`: `ghp_`, `gho_`, `ghu_`, `ghs_` or `ghr_` and 36 letters or digits whose last 6 are the checksum of the first 30. `github-token-unchecked` is the same shape with a failing checksum and is `medium`.
+- `github-fine-grained-pat`: `github_pat_`, 22 letters or digits, an underscore, 59 letters or digits.
+- `gitlab-pat`: `glpat-` and at least 20 letters, digits, underscores or hyphens.
+- `npm-access-token`: `npm_` and 36 letters or digits with the same checksum rule; `npm-access-token-unchecked` is `medium`.
+- `slack-token`: `xox` and one of `a b e o p r s`, a hyphen, a run of 9 to 13 digits, one or two further hyphen-led digit runs of 9 to 13, a hyphen and 24 to 48 letters or digits.
+- `slack-webhook-url`: `https://hooks.slack.com/services/T`, 8 to 12 upper-case letters or digits, `/B`, 8 to 12 upper-case letters or digits, `/` and 24 letters or digits.
+- `discord-bot-token`: `M`, `N` or `O`, 23 to 25 URL-safe characters, a dot, 6 URL-safe characters, a dot, 27 to 38 URL-safe characters.
+- `telegram-bot-token`: 8 to 10 digits, a colon, `AA` and 33 URL-safe characters. The left edge is open so `bot123456:AA...` in a URL is found.
+- `stripe-live-key`: `sk_live_` or `rk_live_` and at least 24 letters or digits. `stripe-webhook-secret`: `whsec_` and at least 32.
+- `square-access-token`: `sq0atp-` and 22 URL-safe characters, or `sq0csp-` and 43.
+- `jwt`: optionally the words `Authorization:` and `Bearer` (any case, spaces and tabs between), then three dot-separated URL-safe runs of at least 16 characters, the first two starting `eyJ`. When the prefix is present it is part of the one hit.
+- `private-key-block`: a `-----BEGIN` line naming any words then `PRIVATE KEY` or `PRIVATE KEY BLOCK`, everything up to the nearest matching `-----END` line. `private-key-header`: the begin line alone, so a truncated paste is still blocked.
+- `database-url`: scheme `postgres`, `postgresql`, `mysql`, `mariadb`, `mongodb`, `mongodb+srv`, `redis`, `rediss`, `amqp` or `amqps` (any case), `://`, a user, a colon, a password, an `@`, the host with its port, then an optional path and an optional query. The user may not contain whitespace, quotes, angle brackets, `:`, `/` or `@`; the password may not contain whitespace, quotes, angle brackets, `/` or `@`. The path and query stop before whitespace, quotes, angle brackets and a closing parenthesis. The URL is refused when its password is `placeholder_like`.
+- `anthropic-api-key`: `sk-ant-api` or `sk-ant-admin`, two digits, a hyphen and at least 80 URL-safe characters.
+- `openai-api-key`: `sk-`, optionally `proj-`, `svcacct-` or `admin-`, at least 16 URL-safe characters, `T3BlbkFJ`, at least 16 URL-safe characters.
+- `huggingface-token`: `hf_` and 34 letters or digits. `groq-api-key`: `gsk_` and 52. `openrouter-api-key`: `sk-or-v1-` and 64 lower-case hex digits.
+
+A secret inside a longer word is not a hit. The left edge is `Edge::Word` for every rule except `discord-bot-token` (`Edge::Url`) and the telegram and private key rules (`Edge::Open`). The right edge is `Edge::Word` or `Edge::Url` where the secret has a fixed length and `Edge::Open` where it ends in an open-ended run, so a letter before a key, or one more letter after a fixed-length key, reports nothing, while a key in parentheses is found.
+
+## heuristics
+
+The `medium` rules. `credential-assignment` finds a key whose name holds a credential word (`password`, `passwd`, `pwd`, `passphrase`, `secret`, `token`, `api_key` with an optional underscore or hyphen, `private_key`, `signing_key`, `access_key`, `auth_key`, `credential`; any case, anywhere in the name, but followed by the end of the name or by a separator, so `tokenizer` is not a key), an optional closing quote, optional spaces and tabs, a colon or equals sign, optional spaces and tabs, and a value that is double-quoted, single-quoted, or an unquoted run without whitespace, quotes, backticks, commas or semicolons. The hit is the value without its quotes. The value must be at least 8 bytes, must not contain any of `( ) [ ] { } < >` (so a call, an index or a template is code, not a secret) and must not be `placeholder_like`. Keys and values do not span a line.
+
+`high-entropy-string` is the fallback rule: a run of at least 32 letters, digits, `+`, `/`, `_` and `-` with up to two trailing `=`, reported without the `=`. It is a hit only when the run holds an upper-case letter, a lower-case letter and a digit, has Shannon entropy of at least 4.2 bits per byte, holds at most two slashes, holds no ascending run of 8 characters, does not start right after `base64,` and does not itself start with `sha256-`, `sha384-` or `sha512-`. So a hex digest, a UUID, a data URI, a subresource integrity hash, an alphabet constant and a long path are not hits.
+
+## personal
+
+The `pii` rules. `email`: a local part of letters, digits and `._%+-`, an `@`, and a host with a top level of two or more letters; the local part `git` is not an email, so `git@github.com` is not a hit. `phone-international`: `+`, a digit run, then up to five further digit groups each optionally parenthesised and optionally preceded by a space, dot or hyphen, with the whole match holding 8 to 15 digits. `phone-us`: `(ddd) ddd-dddd` with the separator after the parenthesis optional, or `ddd-ddd-dddd`, with `Edge::Url` on both sides. `payment-card`: 13 to 19 digits, written plain, in four groups of four with a trailing group of up to three, or as four, six and five digits for 15-digit cards, with space or hyphen separators; the digits must pass `luhn_valid` and start like a known network (13 digits starting `4`; 14 digits starting `30`, `36` or `38`; 15 digits starting `34` or `37`; 16 digits starting `4`, `51` to `55`, `2221` to `2720`, `6011`, `65` or `35`; 17 to 19 digits starting `4`, `6011`, `65` or `35`). A digit string that fails the Luhn sum, such as an order number, is not a card. `home-path`: `/home/` or `/Users/` and a user name of letters, digits and `._-`, or a drive letter, `:\Users\` and a user name; the hit is the path up to and including the user name. `username-field`: the key `username`, `user_name`, `login`, `userid`, `user_id` or `account_name` (any case, the key not part of a longer name), an optional closing quote, a colon or equals sign, and a value of 3 to 64 characters that is not a placeholder name (`true false null none nil string str user username example required optional changeme undefined unknown`) and holds no whitespace; the hit is the value without its quotes.
+
+`iban_hits` finds an IBAN by scanning for two upper-case letters and two digits that do not follow a letter, digit or underscore, looking the country up in `IBAN_LENGTHS`, and reading that many upper-case letters and digits, with single spaces required after every fourth character when the fifth character is a space. The next character must not be a letter or a digit, and the compact number must pass `iban_valid`. The hit is `iban`.
+
+## scan
+
+`RULES_VERSION` is 1; a change to any rule changes it, and the version is recorded wherever hits are used so a rule change can be audited. `scan` runs every pattern of `secrets`, `heuristics` and `personal` over the text, adds `iban_hits`, and returns `settle` of all of them. Each pattern is compiled at most once in a process, the first time a text passes its gate. `rule_names` lists every rule name, which must be unique.
+
+## config
+
+`RedactConfig` holds `deny`, a list of strings, `allow_in_spec`, a list of `SpecAllowance`, and `home` and `user`, both optional. Its default is empty. `load_config(workspace)` reads `.napl/redact.json` under the workspace. A missing file gives the default. The file is a JSON object with the fields `v`, which must be 1, `deny`, an array of strings, each not blank and at most 1024 bytes, and optionally `allowInSpec`, an array of objects with exactly `path`, `rule` and `sha256`, all non-empty strings, the last 64 lower-case hex digits. `parse_config(text)` reads that text for a caller that holds it, such as the gate that reads the staged file. The library carries the allowances and never applies them: `redact`, `scan` and so every capture, sync filter and server scan report the same hits with or without them. Anything else, an unreadable file, another field, a missing field or a wrong type, is an error that names the file and the reason. `load_config` never sets `home` or `user`: the caller sets them, and the library reads no environment.
+
+## library
+
+The API of C-11 for the rest of napl. `redact(text, config)` returns a `Redaction`: the clean text and the hits. `scan(text, config)` returns the same hits alone. `deny_matches(text, config)` returns the matches of the deny list alone, not merged with any rule's hit, so a caller that sets a hit aside still sees a denied word inside it. A `RuleHit` is a rule name, a class and the half-open byte range `start..end` in the input. Hits are sorted and do not overlap, and each is replaced in the clean text by `[redacted:<class>]`. Neither function panics on any string.
+
+The classes are `secret` (every `high` rule except the private key rules), `private-key`, `credential` (every `medium` rule except `high-entropy-string`), `high-entropy`, `email`, `phone`, `card`, `iban`, `home-path`, `username` and `deny`. So a hit whose class is `secret` or `private-key` is a high-confidence secret.
+
+The hits are those of `scan::scan` plus three from the config. A `deny` entry matches as a whole token, ignoring case: when the entry starts or ends with a letter, digit or underscore, the character beside it must not be one. The rule is `deny-list`. `user`, when at least 2 bytes long, matches the same way, with the rule `local-user` and the class `username`. `home`, without trailing separators and at least 2 bytes long, matches exactly and only when the path does not continue into a longer name; the rule is `home-directory` and the class `home-path`.
+
+Hits that overlap merge into one range. It takes the rule and class of the strongest: `high` first, then the deny list, then `medium`, then `pii`; on a tie a labelled rule before `high-entropy-string`, then the longer range, then the rule name.
+
+Redaction is idempotent: redacting the clean text again changes nothing and reports no hit. A marker with one of the classes above is never redacted, and a find that only partly covers a marker is cut to the parts outside it that hold a letter or a digit. Replacing one secret can expose another that touched it, so `redact` scans its own output again, mapping every find back to input offsets, until no new range appears.
+
+## head
+
+What a preview shows of a text, without reading all of a long one. `PREVIEW_WINDOW` is 8,192 bytes. `redact_head(text, config)` returns a `Head`, a `text` and a flag `whole`. A text of at most `PREVIEW_WINDOW` bytes is redacted whole, as `redact` does, and `whole` is true. Of a longer one only the window, its first `PREVIEW_WINDOW` bytes up to a character boundary, is read, `whole` is false, and the answered text is a start of what `redact` gives for the whole text: every character shown is one that redaction of the whole text shows at that place. The redaction of the window is cut at the earliest of these places, and where that cannot be told, less is shown:
+
+- 1,024 bytes before the end of the window, or four times the bytes of the longest deny word, home or user name when that is more.
+- The later of the last line break of the window and the eighth run of white space counted from its end. A line break or a run of white space counts only outside what the window's redaction removes, and only when it stands further from the end of the window than any deny word, home or user name reaches. Nearer the end it may belong to a word that runs past the window, which the whole redaction removes, so that the text before and after it is then one line. A word reaches three times its bytes, the most that one byte takes in a text when case is ignored. A word that holds white space reaches 64 bytes more, for a find that starts right against it and so makes it a whole token, as a Telegram bot token of at most 46 bytes does. No rule but the private key block matches across a line break, and no match that the next two points leave reaches over eight words. With neither, nothing is shown.
+- A private key header with no end line in the window, or `-----BEGIN ` followed to the end of the window by nothing but upper-case letters, digits, spaces and hyphens. The cut is the header when white space or a line break stands before it, so the key is hidden from its start, and else the start of its line, because a rule may then cover what stands before it. That line starts after the last line break before the header that counts, so never inside an earlier key block. When the cut is a header the rules found, `[redacted:private-key]` follows, as the whole redaction shows there.
+- When the cut falls on the last line of the window, which starts after the last line break that counts and, with an open key, stands before its header: a quote that opens a value after `:` or `=` and is not surely closed in the window: the cut is just after the first such quote. A quote is closed by the next mark of its kind that stands where a line break would count, outside what the window's redaction removes, further from the end than the words reach and before the header of an open key, and only when no quote between the two is itself left open: the value of that one may run past the window and hold the mark, which then closes nothing.
+- A find of the window that the cut would split: the cut is its start.
+
+## wire
+
+The line protocol of the rig and of the server. A request is one JSON object per line, `{"id": <non-negative integer>, "text": <string>}`, with an optional `rules_version` integer. `client_request` writes one with the current `RULES_VERSION` and no newline. `parse_request` refuses anything else, naming the reason. `response_line` writes `{"id": <id>, "hits": [{"tier", "rule", "start", "end"}]}` with the tier label and UTF-8 byte offsets.
+
+`rescan_line` is the server side: it parses a request, refuses with a reason beginning `rules-version-mismatch` when the request carries a `rules_version` other than its own, and otherwise scans the decoded text and returns the id, the hits and `blocked`, true when any hit is `High`. A request with no `rules_version` is served. `server_hits` sends a text through `client_request` and `rescan_line`, so the server's answer is what a server holding only the wire form of the text would compute; it is `None` when the server refuses.
+
+## parity
+
+`check` takes the texts and a server function, scans each text as the client does, asks the server function for its hits, and reports the number of texts and the indexes where the two hit lists differ or the server function failed. `summary` renders `parity items=<n> differing=<k> rules_version=<v>`.
+
+## main
+
+The binary `napl-redact`. Exit code 2 is a usage or input error: it prints the reason, then the usage lines, to standard error.
+
+- `napl-redact rules` reads requests, one per non-blank line of standard input, and writes one response line per request, in order, to standard output, using the client scan. `napl-redact rules --server` answers through `rescan_line` instead. A line that does not parse stops the run with exit code 2 and the message `input line <n>: <reason>`. This is the command passed to `napl-bench redaction --rules`.
+- `napl-redact parity` reads lines of JSON, each with a `text` string (the id and any other keys are ignored, so the output of `napl-bench redaction --emit` is a valid input), runs `check` with `server_hits`, prints the summary line and a line `blocked_items=<n>` with the number of texts that hold a high hit, and prints each differing index to standard error. Exit code 0 when there is at least one item and none differs, 1 when any differs, 3 when there are no items, 2 on an unreadable line.
+- `napl-redact version` prints `RULES_VERSION`.
+- Anything else is exit code 2.
+
+## Tests
+
+::: test
+name: a high-confidence secret in a sentence is found and its whole range is covered
+given: { text: "Keep the module small. Use <a GitHub token with a valid checksum> for the staging environment." }
+expect: { hits: [{ tier: high, rule: github-token, covers_the_token: true }] }
+:::
+
+::: test
+name: a token whose checksum fails is a medium hit and not a block
+given: { text: "<a GitHub-shaped token with one changed character>" }
+expect: { hits: [{ tier: medium, rule: github-token-unchecked }] }
+:::
+
+::: test
+name: text that only looks like a secret reports nothing
+given: { text: "commit <40 hex digits>, sha256:<64 hex digits>, a data URI, a long URL, order <16 digits failing Luhn>, let token = c.len_utf16();" }
+expect: { hits: [] }
+:::
+
+::: test
+name: the server rescan of the wire form gives the same hits as the client scan
+given: { texts: ["plain prose", "mail bob.smith@site.org and call (415) 555-0132", "tab, quote, backslash and an accented letter"] }
+expect: { parity: "parity items=3 differing=0 rules_version=1" }
+:::
+
+::: test
+name: a request from another rules version is refused by the server
+given: { line: "{\"id\": 1, \"rules_version\": 999, \"text\": \"x\"}" }
+expect: { error_starts_with: rules-version-mismatch }
+:::
+
+::: test
+name: a rationale with a secret and personal data comes back clean and stays clean
+given: { text: "a sentence holding an API key, an email address and /home/<user>/x" }
+expect: { classes: [secret, email, home-path], second_pass_changes: nothing }
+:::
+
+::: test
+name: "the deny list, home and user of the config are scrubbed as whole tokens"
+given: { config: { deny: [acme], home: "/srv/people/jodoe", user: jodoe }, text: "/srv/people/jodoe/x, JoDoe, acme-corp, acmeville" }
+expect: { classes: [home-path, username, deny], untouched: [acmeville] }
+:::
+
+::: test
+name: an allowance for a prompt changes nothing the library redacts
+given: { config: { v: 1, deny: [], allowInSpec: [{ path: a.napl, rule: aws-access-key-id, sha256: "<64 hex digits>" }] }, text: "an access key id" }
+expect: { classes: [secret], text: "[redacted:secret]" }
+:::
+
+::: test
+name: a preview of a long text is a start of the redaction of the whole text
+given: { texts: "longer than the window, with a made-up key of every rule at, before and across each edge of it" }
+expect: { preview: a prefix of the whole redaction, parts_of_a_key_of_8_characters: none }
+:::
+
+::: test
+name: "a preview trusts no line break, white space or closing quote inside what the whole redaction hides"
+given: { texts: "longer than the window, where a second private key, a denied word that runs past its end or a quoted value left open holds the last line break, the last white space or the only closing quote" }
+expect: { preview: a prefix of the whole redaction, lines_before_the_hidden_text: shown }
+:::
+
+::: test
+name: every text of the corpus and of the generator is answered as recorded
+given: { texts: "the templates of the redaction corpus and generated texts", configs: [default, "with deny, home and user"] }
+expect: { answers: those of tests/base_answers.txt }
+:::
+
+::: test
+name: a redaction config with an unknown field or a bad shape is refused
+given: { file: ".napl/redact.json", body: "{\"v\":1,\"deny\":[],\"allow\":[]}" }
+expect: { load: error }
+:::
+napl-store blob v1 58124
+module: "napl_redact"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 1
+      - 1
+    note: "base62_padded writes a number in base 62 over the alphabet digits, upper case, lower case"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 3
+      - 39
+    note: "IBAN_LENGTHS lists the country code and total length of 35 supported countries"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 41
+      - 41
+    note: "placeholder_like is true for a value that starts with one of $ < { % ( [ *"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 42
+      - 54
+    note: "placeholder_like is true for a value that equals one of null undefined none nil true false password passwd secret token string, ignoring case"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 55
+      - 66
+    note: "placeholder_like is true for a value that contains changeme placeholder redacted example dummy xxxxxx ...... yourpassword your_password your-password, ignoring case"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 68
+      - 78
+    note: "placeholder_like is true for an empty value, a start character, one repeated character, an exact word or a contained fragment"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 80
+      - 94
+    note: "ascending_run is true when a string holds a run of consecutive ascending byte values of at least a given length"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 96
+      - 112
+    note: "luhn_valid is true for a digit string of at least two digits whose Luhn sum is a multiple of ten"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 114
+      - 128
+    note: "iban_valid moves the first four characters to the end, reads each letter as 10 to 35 and is true when the number modulo 97 is 1"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 130
+      - 140
+    note: "crc32 is the standard reflected CRC-32 with polynomial 0xEDB88320"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 142
+      - 155
+    note: "base62_padded writes a number in base 62, left-padded with 0 to a width"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 157
+      - 163
+    note: "token_checksum_ok splits a token body at an entropy length and is true when the checksum equals the base 62 form of the CRC-32 of the entropy, padded to the checksum length"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 165
+      - 182
+    note: "shannon_entropy is the Shannon entropy of the bytes in bits per byte, 0 for an empty string"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 188
+      - 194
+    note: "the unit test pins luhn_valid on a known valid number, a changed digit, a non-digit and one digit"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 196
+      - 202
+    note: "the unit test pins iban_valid on the published examples and a changed digit"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 204
+      - 219
+    note: "the unit test pins placeholder_like on start characters, exact words, case and a contained fragment"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 221
+      - 227
+    note: "the unit test pins ascending_run on an alphabet constant and a random key"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 229
+      - 232
+    note: "the unit test pins the CRC-32 check value for 123456789"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 234
+      - 239
+    note: "the unit test pins base62_padded padding to the requested width"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 241
+      - 249
+    note: "the unit test pins that a token checksum validates and a flipped character breaks it"
+  - promptLines:
+      - 15
+      - 15
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 251
+      - 256
+    note: "the unit test pins shannon_entropy on a repeated run, a varied run and an empty string"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 1
+      - 3
+    note: "the matcher uses the Hit and Tier types and the regex crate"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 6
+      - 11
+    note: "Edge::Open, Edge::Word and Edge::Url are the three edge kinds"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 13
+      - 13
+    note: "the accept function receives the whole text and the candidate range"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 22
+      - 32
+    note: "a Spec names a rule, its tier, a regular expression, the capture groups, an Edge for each side, a gate (needs) and an accept function"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 34
+      - 50
+    note: "a Pattern holds a Spec and its regular expression, which is compiled the first time it is asked for and panics with the rule name when it does not compile"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 52
+      - 54
+    note: "a spec without an accept function accepts every candidate"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 56
+      - 77
+    note: "a spec with no capture groups reports the whole match and accepts every candidate"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 79
+      - 87
+    note: "compile compiles nothing: it wraps each Spec in a Pattern whose expression is not yet built"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 97
+      - 106
+    note: "Edge::Word rejects an ASCII letter, digit or underscore, Edge::Url also rejects a hyphen and a missing neighbour is accepted"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 108
+      - 127
+    note: "find reports the range of the first participating capture group, otherwise the whole match"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 128
+      - 139
+    note: "find returns every match that passes both edges, checked on the character just outside the range, and the accept function"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 144
+      - 146
+    note: "a test accept function refuses every candidate"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 148
+      - 155
+    note: "the unit test pins that a word edge rejects a match inside a longer word and accepts one in parentheses"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 157
+      - 163
+    note: "the unit test pins that a url edge also rejects a hyphen neighbour"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 165
+      - 182
+    note: "the unit test pins that a capture group narrows the span and the first participating group wins"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 184
+      - 191
+    note: "the unit test pins that an accept function can refuse a match"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 193
+      - 198
+    note: "the unit test pins that offsets are UTF-8 byte offsets"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 1
+      - 3
+    note: "the medium rules use the placeholder test, the entropy and run checks and the spec constructor"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 6
+      - 6
+    note: "the value must be at least 8 bytes"
+  - promptLines:
+      - 65
+      - 65
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 7
+      - 9
+    note: "high-entropy-string is a run of at least 32 with entropy of at least 4.2 bits per byte and at most two slashes"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 10
+      - 10
+    note: "the value must not contain any of ( ) [ ] { } < >"
+  - promptLines:
+      - 65
+      - 65
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 11
+      - 12
+    note: "no ascending run of 8 characters, and the run does not start right after base64, or itself start with sha256-, sha384- or sha512-"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 14
+      - 17
+    note: "the value must be at least 8 bytes, contain none of the code characters and not be placeholder_like"
+  - promptLines:
+      - 65
+      - 65
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 19
+      - 23
+    note: "the run holds an upper-case letter, a lower-case letter and a digit"
+  - promptLines:
+      - 65
+      - 65
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 25
+      - 36
+    note: "a run is a hit only when it passes the length, marker, slash, ascending-run, class and entropy tests, reported without the trailing ="
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 38
+      - 38
+    note: "the medium rules are credential-assignment and the fallback high-entropy-string"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 39
+      - 50
+    note: "credential-assignment finds a credential-word key, a colon or equals sign and a quoted or unquoted value, reporting the value without its quotes"
+  - promptLines:
+      - 65
+      - 65
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 51
+      - 61
+    note: "high-entropy-string is the fallback rule over a run of letters, digits, + / _ and - with up to two trailing ="
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 62
+      - 62
+    note: "the medium rules are credential-assignment and the fallback high-entropy-string"
+  - promptLines:
+      - 63
+      - 63
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 68
+      - 90
+    note: "the unit test pins that placeholders, short values and code-looking values are not secret values"
+  - promptLines:
+      - 65
+      - 65
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 92
+      - 106
+    note: "the unit test pins that a run needs length, all three character classes and entropy, and that hex, data URIs, integrity hashes and alphabet constants are not hits"
+  - promptLines:
+      - 9
+      - 9
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 1
+      - 6
+    note: "Tier has the variants High, Medium and Pii, ordered in that sequence"
+  - promptLines:
+      - 9
+      - 9
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 8
+      - 16
+    note: "Tier::label returns high, medium or pii"
+  - promptLines:
+      - 9
+      - 9
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 18
+      - 24
+    note: "Hit has start, end, tier and rule, ordered by those fields in that order"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 26
+      - 30
+    note: "on an equal range the rank is the tier, then a labelled rule before the fallback rule high-entropy-string, then the rule name in byte order"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 32
+      - 38
+    note: "the tiers are ranked High over Medium over Pii for the sweep"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 40
+      - 47
+    note: "settle sorts the hits and removes duplicates"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 48
+      - 60
+    note: "settle removes every hit another hit dominates in one sweep, so its time does not grow with the square of the hits"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 62
+      - 64
+    note: "blocks is true when any hit is High"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 70
+      - 77
+    note: "a hit helper builds a hit from its fields"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 79
+      - 98
+    note: "the pairwise reference states domination by range containment, tier and equal-range rank"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 100
+      - 124
+    note: "the unit test pins that the sweep agrees with the pairwise definition on many random hit sets"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 126
+      - 134
+    note: "the unit test pins that a personal-data hit inside a stronger hit is dropped"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 136
+      - 143
+    note: "the unit test pins that a high hit inside a weaker hit stays"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 145
+      - 153
+    note: "the unit test pins that equal spans keep the stronger tier, then the first rule name"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 155
+      - 165
+    note: "the unit test pins that a labelled rule beats the fallback entropy rule on the same span"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 167
+      - 176
+    note: "the unit test pins that hits overlapping without nesting both stay and blocks reads the high tier"
+  - promptLines:
+      - 115
+      - 115
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 1
+      - 7
+    note: "the binary reads standard input, writes standard output and uses the library scan, wire and parity functions"
+  - promptLines:
+      - 115
+      - 115
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 9
+      - 10
+    note: "the usage lines are printed to standard error after the reason"
+  - promptLines:
+      - 115
+      - 115
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 12
+      - 15
+    note: "exit code 2 is a usage or input error that prints the reason, then the usage lines, to standard error"
+  - promptLines:
+      - 117
+      - 117
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 17
+      - 24
+    note: "rules reads requests, one per non-blank line of standard input"
+  - promptLines:
+      - 117
+      - 117
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 26
+      - 33
+    note: "rules answers through the client scan, and with --server through rescan_line"
+  - promptLines:
+      - 117
+      - 117
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 35
+      - 55
+    note: "rules writes one response line per request in order, and a line that does not parse stops the run with exit code 2 and the message input line <n>: <reason>"
+  - promptLines:
+      - 118
+      - 118
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 57
+      - 65
+    note: "parity reads lines of JSON, each with a text string, and ignores the id and any other keys"
+  - promptLines:
+      - 118
+      - 118
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 67
+      - 80
+    note: "parity runs check with server_hits, prints the summary line and a line blocked_items=<n>"
+  - promptLines:
+      - 118
+      - 118
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 81
+      - 85
+    note: "parity prints each differing index to standard error"
+  - promptLines:
+      - 118
+      - 118
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 86
+      - 91
+    note: "parity exits 0 when there is at least one item and none differs, 1 when any differs, 3 when there are no items"
+  - promptLines:
+      - 115
+      - 115
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 93
+      - 100
+    note: "the binary napl-redact takes its command from the arguments"
+  - promptLines:
+      - 117
+      - 117
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 101
+      - 102
+    note: "napl-redact rules answers with the client scan and napl-redact rules --server answers through rescan_line"
+  - promptLines:
+      - 118
+      - 118
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 103
+      - 103
+    note: "napl-redact parity runs the parity check"
+  - promptLines:
+      - 119
+      - 119
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 104
+      - 107
+    note: "napl-redact version prints RULES_VERSION"
+  - promptLines:
+      - 120
+      - 120
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 108
+      - 108
+    note: "anything else is exit code 2"
+  - promptLines:
+      - 115
+      - 115
+    file: "crates/napl-redact/src/main.rs"
+    lines:
+      - 109
+      - 110
+    note: "the binary napl-redact takes its command from the arguments"
+  - promptLines:
+      - 111
+      - 111
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 1
+      - 2
+    note: "parity uses the Hit type, scan and RULES_VERSION"
+  - promptLines:
+      - 111
+      - 111
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 4
+      - 4
+    note: "check takes a server function from a text to its hits"
+  - promptLines:
+      - 111
+      - 111
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 6
+      - 10
+    note: "check reports the number of texts and the indexes where the two hit lists differ"
+  - promptLines:
+      - 111
+      - 111
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 12
+      - 23
+    note: "check scans each text as the client does, asks the server function and reports the differing or failed indexes"
+  - promptLines:
+      - 111
+      - 111
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 25
+      - 31
+    note: "summary renders parity items=<n> differing=<k> rules_version=<v>"
+  - promptLines:
+      - 111
+      - 111
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 38
+      - 52
+    note: "the unit tests use three texts, a silent server and a failing server"
+  - promptLines:
+      - 111
+      - 111
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 54
+      - 68
+    note: "the unit test pins that the real server agrees with the client on every text"
+  - promptLines:
+      - 111
+      - 111
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 70
+      - 74
+    note: "the unit test pins that a server that misses a hit is counted as differing"
+  - promptLines:
+      - 111
+      - 111
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 76
+      - 80
+    note: "the unit test pins that a server that fails is counted as differing for every text"
+  - promptLines:
+      - 69
+      - 69
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 1
+      - 3
+    note: "the pii rules use the Luhn and IBAN checks, the spec constructor and the hit types"
+  - promptLines:
+      - 71
+      - 71
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 5
+      - 6
+    note: "the IBAN scan finds an anchor of two upper-case letters and two digits"
+  - promptLines:
+      - 69
+      - 69
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 8
+      - 9
+    note: "phone-international holds 8 to 15 digits"
+  - promptLines:
+      - 69
+      - 69
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 10
+      - 26
+    note: "a username-field value is not a placeholder name from the fifteen listed"
+  - promptLines:
+      - 69
+      - 69
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 28
+      - 30
+    note: "the digits of a match are counted for the phone and card rules"
+  - promptLines:
+      - 69
+      - 69
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 32
+      - 34
+    note: "phone-international holds 8 to 15 digits"
+  - promptLines:
+      - 69
+      - 69
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 36
+      - 54
+    note: "a card must start like a known network for its length"
+  - promptLines:
+      - 69
+      - 69
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 56
+      - 59
+    note: "a card has 13 to 19 digits, a known network start and a passing Luhn sum"
+  - promptLines:
+      - 69
+      - 69
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 61
+      - 66
+    note: "the email local part git is not an email, so git@github.com is not a hit"
+  - promptLines:
+      - 69
+      - 69
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 68
+      - 72
+    note: "a username-field value is not a placeholder name and holds no whitespace"
+  - promptLines:
+      - 69
+      - 69
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 74
+      - 74
+    note: "the pii rules are email, phone-international, phone-us, payment-card, home-path and username-field"
+  - promptLines:
+      - 69
+      - 69
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 75
+      - 85
+    note: "email is a local part, an @ and a host with a top level of two or more letters"
+  - promptLines:
+      - 69
+      - 69
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 86
+      - 96
+    note: "phone-international is +, a digit run and up to five further optionally parenthesised digit groups"
+  - promptLines:
+      - 69
+      - 69
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 97
+      - 106
+    note: "phone-us is (ddd) ddd-dddd with an optional separator after the parenthesis, or ddd-ddd-dddd, with Edge::Url on both sides"
+  - promptLines:
+      - 69
+      - 69
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 107
+      - 117
+    note: "payment-card is 13 to 19 digits written plain, in groups of four, or as four, six and five"
+  - promptLines:
+      - 69
+      - 69
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 118
+      - 127
+    note: "home-path is /home/ or /Users/ and a user name, or a drive letter, a Users directory and a user name"
+  - promptLines:
+      - 69
+      - 69
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 128
+      - 139
+    note: "username-field is a username key, a colon or equals sign and a value of 3 to 64 characters, reported without its quotes"
+  - promptLines:
+      - 69
+      - 69
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 140
+      - 140
+    note: "the pii rules are email, phone-international, phone-us, payment-card, home-path and username-field"
+  - promptLines:
+      - 71
+      - 71
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 142
+      - 145
+    note: "iban_hits scans for two upper-case letters and two digits"
+  - promptLines:
+      - 71
+      - 71
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 147
+      - 155
+    note: "the two letters and two digits must not follow a letter, digit or underscore"
+  - promptLines:
+      - 71
+      - 71
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 156
+      - 157
+    note: "the country is looked up in IBAN_LENGTHS"
+  - promptLines:
+      - 71
+      - 71
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 158
+      - 174
+    note: "the IBAN reads that many upper-case letters and digits, with single spaces required after every fourth character when the fifth character is a space"
+  - promptLines:
+      - 71
+      - 71
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 175
+      - 177
+    note: "the next character must not be a letter or a digit"
+  - promptLines:
+      - 71
+      - 71
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 178
+      - 184
+    note: "the compact number must pass iban_valid and the hit is iban"
+  - promptLines:
+      - 71
+      - 71
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 186
+      - 191
+    note: "iban_hits finds every IBAN in the text"
+  - promptLines:
+      - 69
+      - 69
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 197
+      - 205
+    note: "the unit test pins that a card needs a known prefix, a length and a Luhn sum"
+  - promptLines:
+      - 71
+      - 71
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 207
+      - 221
+    note: "the unit test pins that an IBAN is found compact and in groups of four and that a wrong check, a preceding letter or a trailing digit is not"
+  - promptLines:
+      - 69
+      - 69
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 223
+      - 228
+    note: "the unit test pins that placeholder names and values with whitespace are not real looking"
+  - promptLines:
+      - 75
+      - 75
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 1
+      - 7
+    note: "the scanner takes its patterns from secrets, heuristics and personal and the IBAN hits from iban_hits"
+  - promptLines:
+      - 75
+      - 75
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 9
+      - 9
+    note: "RULES_VERSION is 1"
+  - promptLines:
+      - 75
+      - 75
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 11
+      - 22
+    note: "the pattern set of secrets, heuristics and personal is built once per process"
+  - promptLines:
+      - 75
+      - 75
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 33
+      - 41
+    note: "scan runs every compiled pattern over the text, adds iban_hits and returns settle of all of them"
+  - promptLines:
+      - 75
+      - 75
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 43
+      - 52
+    note: "rule_names lists every rule name"
+  - promptLines:
+      - 75
+      - 75
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 58
+      - 65
+    note: "the unit test pins that rule names are unique across the three tiers"
+  - promptLines:
+      - 75
+      - 75
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 67
+      - 71
+    note: "the unit test pins that plain prose and empty text report nothing"
+  - promptLines:
+      - 75
+      - 75
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 73
+      - 78
+    note: "the unit test pins that scanning twice gives the same hits"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 1
+      - 3
+    note: "the high rules table uses the placeholder test, the token checksum, the spec constructor and the Tier type"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 6
+      - 6
+    note: "the first 30 characters of the 36 are the checksummed entropy"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 8
+      - 10
+    note: "github-token requires the last 6 of the 36 to be the checksum of the first 30"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 12
+      - 14
+    note: "github-token-unchecked is the same shape with a failing checksum"
+  - promptLines:
+      - 54
+      - 54
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 16
+      - 25
+    note: "the database url is refused when its password is placeholder_like"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 27
+      - 27
+    note: "the high rules are one table matched on every text"
+  - promptLines:
+      - 37
+      - 37
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 28
+      - 36
+    note: "aws-access-key-id is one of the access-key prefixes and 16 upper-case letters or digits"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 28
+      - 36
+    note: "the edges of aws-access-key-id are left Word and right Word"
+  - promptLines:
+      - 37
+      - 37
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 37
+      - 37
+    note: "the entry of aws-access-key-id ends here"
+  - promptLines:
+      - 38
+      - 38
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 38
+      - 46
+    note: "aws-secret-access-key is the label aws_secret_access_key or aws_secret_key, a colon or equals sign, an optional quote and 40 base64 characters"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 38
+      - 46
+    note: "the edges of aws-secret-access-key are left Word and right Open"
+  - promptLines:
+      - 38
+      - 38
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 47
+      - 47
+    note: "the entry of aws-secret-access-key ends here"
+  - promptLines:
+      - 39
+      - 39
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 48
+      - 56
+    note: "gcp-api-key is AIza and 35 letters, digits, underscores or hyphens"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 48
+      - 56
+    note: "the edges of gcp-api-key are left Word and right Url"
+  - promptLines:
+      - 39
+      - 39
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 57
+      - 57
+    note: "the entry of gcp-api-key ends here"
+  - promptLines:
+      - 40
+      - 40
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 58
+      - 66
+    note: "azure-storage-connection-string is the DefaultEndpointsProtocol form with the account name, an 86 character account key and ==, and the optional EndpointSuffix"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 58
+      - 66
+    note: "the edges of azure-storage-connection-string are left Word and right Open"
+  - promptLines:
+      - 40
+      - 40
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 67
+      - 67
+    note: "the entry of azure-storage-connection-string ends here"
+  - promptLines:
+      - 41
+      - 41
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 68
+      - 76
+    note: "digitalocean-token is dop_v1_, doo_v1_ or dor_v1_ and 64 lower-case hex digits"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 68
+      - 76
+    note: "the edges of digitalocean-token are left Word and right Word"
+  - promptLines:
+      - 41
+      - 41
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 77
+      - 77
+    note: "the entry of digitalocean-token ends here"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 78
+      - 84
+    note: "github-token is ghp_, gho_, ghu_, ghs_ or ghr_ and 36 letters or digits with a valid checksum"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 85
+      - 86
+    note: "the edges of github-token are left Word and right Word"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 87
+      - 88
+    note: "the entry of github-token ends here"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 89
+      - 95
+    note: "github-token-unchecked is the same shape with a failing checksum and is medium"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 96
+      - 97
+    note: "the edges of github-token-unchecked are left Word and right Word"
+  - promptLines:
+      - 42
+      - 42
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 98
+      - 99
+    note: "the entry of github-token-unchecked ends here"
+  - promptLines:
+      - 43
+      - 43
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 100
+      - 108
+    note: "github-fine-grained-pat is github_pat_, 22 letters or digits, an underscore and 59 letters or digits"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 100
+      - 108
+    note: "the edges of github-fine-grained-pat are left Word and right Word"
+  - promptLines:
+      - 43
+      - 43
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 109
+      - 109
+    note: "the entry of github-fine-grained-pat ends here"
+  - promptLines:
+      - 44
+      - 44
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 110
+      - 118
+    note: "gitlab-pat is glpat- and at least 20 letters, digits, underscores or hyphens"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 110
+      - 118
+    note: "the edges of gitlab-pat are left Word and right Open"
+  - promptLines:
+      - 44
+      - 44
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 119
+      - 119
+    note: "the entry of gitlab-pat ends here"
+  - promptLines:
+      - 45
+      - 45
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 120
+      - 126
+    note: "npm-access-token is npm_ and 36 letters or digits with the same checksum rule"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 127
+      - 128
+    note: "the edges of npm-access-token are left Word and right Word"
+  - promptLines:
+      - 45
+      - 45
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 129
+      - 130
+    note: "the entry of npm-access-token ends here"
+  - promptLines:
+      - 45
+      - 45
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 131
+      - 137
+    note: "npm-access-token-unchecked is the same shape with a failing checksum and is medium"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 138
+      - 139
+    note: "the edges of npm-access-token-unchecked are left Word and right Word"
+  - promptLines:
+      - 45
+      - 45
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 140
+      - 141
+    note: "the entry of npm-access-token-unchecked ends here"
+  - promptLines:
+      - 46
+      - 46
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 142
+      - 150
+    note: "slack-token is xox, one of a b e o p r s, and the digit runs and 24 to 48 trailing letters or digits"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 142
+      - 150
+    note: "the edges of slack-token are left Word and right Url"
+  - promptLines:
+      - 46
+      - 46
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 151
+      - 151
+    note: "the entry of slack-token ends here"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 152
+      - 160
+    note: "slack-webhook-url is the hooks.slack.com services URL with the T, B and 24 character parts"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 152
+      - 160
+    note: "the edges of slack-webhook-url are left Word and right Word"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 161
+      - 161
+    note: "the entry of slack-webhook-url ends here"
+  - promptLines:
+      - 48
+      - 48
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 162
+      - 170
+    note: "discord-bot-token is M, N or O, 23 to 25 URL-safe characters, a dot, 6, a dot and 27 to 38"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 162
+      - 170
+    note: "the edges of discord-bot-token are left Url and right Url"
+  - promptLines:
+      - 48
+      - 48
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 171
+      - 171
+    note: "the entry of discord-bot-token ends here"
+  - promptLines:
+      - 49
+      - 49
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 172
+      - 180
+    note: "telegram-bot-token is 8 to 10 digits, a colon, AA and 33 URL-safe characters"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 172
+      - 180
+    note: "the edges of telegram-bot-token are left Open and right Url"
+  - promptLines:
+      - 49
+      - 49
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 181
+      - 181
+    note: "the entry of telegram-bot-token ends here"
+  - promptLines:
+      - 50
+      - 50
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 182
+      - 190
+    note: "stripe-live-key is sk_live_ or rk_live_ and at least 24 letters or digits"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 182
+      - 190
+    note: "the edges of stripe-live-key are left Word and right Open"
+  - promptLines:
+      - 50
+      - 50
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 191
+      - 191
+    note: "the entry of stripe-live-key ends here"
+  - promptLines:
+      - 50
+      - 50
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 192
+      - 200
+    note: "stripe-webhook-secret is whsec_ and at least 32 letters or digits"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 192
+      - 200
+    note: "the edges of stripe-webhook-secret are left Word and right Open"
+  - promptLines:
+      - 50
+      - 50
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 201
+      - 201
+    note: "the entry of stripe-webhook-secret ends here"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 202
+      - 210
+    note: "square-access-token is sq0atp- and 22 URL-safe characters or sq0csp- and 43"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 202
+      - 210
+    note: "the edges of square-access-token are left Word and right Url"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 211
+      - 211
+    note: "the entry of square-access-token ends here"
+  - promptLines:
+      - 52
+      - 52
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 212
+      - 220
+    note: "jwt is the optional Authorization Bearer prefix and three dot-separated URL-safe runs of at least 16, the first two starting eyJ"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 212
+      - 220
+    note: "the edges of jwt are left Word and right Url"
+  - promptLines:
+      - 52
+      - 52
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 221
+      - 221
+    note: "the entry of jwt ends here"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 222
+      - 230
+    note: "private-key-block is a BEGIN line naming PRIVATE KEY or PRIVATE KEY BLOCK up to the nearest matching END line"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 222
+      - 230
+    note: "the edges of private-key-block are left Open and right Open"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 231
+      - 231
+    note: "the entry of private-key-block ends here"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 232
+      - 240
+    note: "private-key-header is the begin line alone"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 232
+      - 240
+    note: "the edges of private-key-header are left Open and right Open"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 241
+      - 241
+    note: "the entry of private-key-header ends here"
+  - promptLines:
+      - 54
+      - 54
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 242
+      - 248
+    note: "database-url is a listed scheme, ://, a user, a colon, a password, an @, the host and port, then an optional path and query"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 249
+      - 250
+    note: "the edges of database-url are left Word and right Open"
+  - promptLines:
+      - 54
+      - 54
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 251
+      - 252
+    note: "the entry of database-url ends here"
+  - promptLines:
+      - 55
+      - 55
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 253
+      - 261
+    note: "anthropic-api-key is sk-ant-api or sk-ant-admin, two digits, a hyphen and at least 80 URL-safe characters"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 253
+      - 261
+    note: "the edges of anthropic-api-key are left Word and right Open"
+  - promptLines:
+      - 55
+      - 55
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 262
+      - 262
+    note: "the entry of anthropic-api-key ends here"
+  - promptLines:
+      - 56
+      - 56
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 263
+      - 271
+    note: "openai-api-key is sk-, an optional proj-, svcacct- or admin-, T3BlbkFJ between two runs of at least 16 URL-safe characters"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 263
+      - 271
+    note: "the edges of openai-api-key are left Word and right Open"
+  - promptLines:
+      - 56
+      - 56
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 272
+      - 272
+    note: "the entry of openai-api-key ends here"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 273
+      - 281
+    note: "huggingface-token is hf_ and 34 letters or digits"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 273
+      - 281
+    note: "the edges of huggingface-token are left Word and right Word"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 282
+      - 282
+    note: "the entry of huggingface-token ends here"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 283
+      - 291
+    note: "groq-api-key is gsk_ and 52 letters or digits"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 283
+      - 291
+    note: "the edges of groq-api-key are left Word and right Word"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 292
+      - 292
+    note: "the entry of groq-api-key ends here"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 293
+      - 301
+    note: "openrouter-api-key is sk-or-v1- and 64 lower-case hex digits"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 293
+      - 301
+    note: "the edges of openrouter-api-key are left Word and right Word"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 302
+      - 302
+    note: "the entry of openrouter-api-key ends here"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 303
+      - 303
+    note: "the high rules are one table matched on every text"
+  - promptLines:
+      - 54
+      - 54
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 309
+      - 320
+    note: "the unit test pins that a templated or example password in a database url is not a secret"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 322
+      - 332
+    note: "the unit test pins that every rule name is unique and every pattern compiles"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 1
+      - 3
+    note: "the wire module uses blocks, scan, RULES_VERSION and serde_json"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 5
+      - 10
+    note: "a request is one JSON object per line with an id, a text and an optional rules_version"
+  - promptLines:
+      - 107
+      - 107
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 12
+      - 17
+    note: "rescan_line returns the id, the hits and blocked"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 19
+      - 21
+    note: "client_request writes a request with the current RULES_VERSION and no newline"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 23
+      - 46
+    note: "parse_request refuses anything else, naming the reason"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 48
+      - 54
+    note: "response_line writes the id and the hits with the tier label, the rule and UTF-8 byte offsets"
+  - promptLines:
+      - 107
+      - 107
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 56
+      - 57
+    note: "rescan_line parses a request"
+  - promptLines:
+      - 107
+      - 107
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 58
+      - 65
+    note: "rescan_line refuses with a reason beginning rules-version-mismatch when the request carries another rules_version"
+  - promptLines:
+      - 107
+      - 107
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 66
+      - 72
+    note: "rescan_line otherwise scans the decoded text and returns the id, the hits and blocked"
+  - promptLines:
+      - 107
+      - 107
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 74
+      - 78
+    note: "server_hits sends a text through client_request and rescan_line and is None when the server refuses"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 84
+      - 92
+    note: "the unit test pins that a request round trips with awkward text on one line"
+  - promptLines:
+      - 107
+      - 107
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 94
+      - 100
+    note: "the unit test pins that a request with no rules_version is served"
+  - promptLines:
+      - 107
+      - 107
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 102
+      - 108
+    note: "the unit test pins that a request from another rules version is refused"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 110
+      - 123
+    note: "the unit test pins that malformed requests are rejected with a reason"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 125
+      - 134
+    note: "the unit test pins that a response line carries the tier label, the rule and byte offsets"
+  - promptLines:
+      - 77
+      - 79
+    file: "crates/napl-redact/src/config.rs"
+    lines:
+      - 5
+      - 114
+    note: "the project config the engine reads"
+  - promptLines:
+      - 81
+      - 91
+    file: "crates/napl-redact/src/library.rs"
+    lines:
+      - 8
+      - 370
+    note: "the library API of the engine"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/check.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/heuristics.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/hit.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/parity.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/scan.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/wire.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 15
+      - 20
+    note: "the gate is a Needs: Anything, AnyOf a list of literals, or Check, a function of the seen module"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 75
+      - 77
+    note: "needing sets the gate of a spec"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 89
+      - 95
+    note: "what each Needs variant asks of the text before the pattern is tried"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-redact/src/engine.rs"
+    lines:
+      - 112
+      - 120
+    note: "find_in returns nothing without compiling the pattern when the gate fails, and takes a Seen that several patterns share"
+  - promptLines:
+      - 23
+      - 23
+    file: "crates/napl-redact/src/seen.rs"
+    lines:
+      - 42
+      - 71
+    note: "a Seen holds the text and, once asked, a folded copy in lower case with U+017F as s and U+212A as k"
+  - promptLines:
+      - 23
+      - 23
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 212
+      - 224
+    note: "jwt is gated on eyJ and the private key rule on PRIVATE KEY"
+  - promptLines:
+      - 23
+      - 23
+    file: "crates/napl-redact/src/secrets.rs"
+    lines:
+      - 242
+      - 244
+    note: "database-url is gated on ://"
+  - promptLines:
+      - 23
+      - 23
+    file: "crates/napl-redact/src/personal.rs"
+    lines:
+      - 118
+      - 119
+    note: "home-path is gated on /home/, /Users/ and :\\Users\\"
+  - promptLines:
+      - 25
+      - 25
+    file: "crates/napl-redact/src/seen.rs"
+    lines:
+      - 101
+      - 103
+    note: "aws_label: the folded text holds aws"
+  - promptLines:
+      - 26
+      - 26
+    file: "crates/napl-redact/src/seen.rs"
+    lines:
+      - 7
+      - 40
+    note: "the key words of the credential and username rules"
+  - promptLines:
+      - 26
+      - 26
+    file: "crates/napl-redact/src/seen.rs"
+    lines:
+      - 77
+      - 99
+    note: "walks back from each : and = over spaces, at most one quote and a name run that holds a key word"
+  - promptLines:
+      - 26
+      - 26
+    file: "crates/napl-redact/src/seen.rs"
+    lines:
+      - 105
+      - 111
+    note: "credential_assignment and username_assignment, each with its own key words"
+  - promptLines:
+      - 27
+      - 27
+    file: "crates/napl-redact/src/seen.rs"
+    lines:
+      - 113
+      - 121
+    note: "dotted_token: a dot and a run of at least 27 letters, digits, underscores and hyphens"
+  - promptLines:
+      - 28
+      - 28
+    file: "crates/napl-redact/src/seen.rs"
+    lines:
+      - 123
+      - 132
+    note: "mixed_run: a run of at least 32 entropy-rule characters with upper case, lower case and a digit"
+  - promptLines:
+      - 29
+      - 29
+    file: "crates/napl-redact/src/seen.rs"
+    lines:
+      - 134
+      - 141
+    note: "address: an @ after a local-part character and before a letter or digit"
+  - promptLines:
+      - 30
+      - 30
+    file: "crates/napl-redact/src/seen.rs"
+    lines:
+      - 143
+      - 156
+    note: "plus_digits and grouped_phone"
+  - promptLines:
+      - 31
+      - 31
+    file: "crates/napl-redact/src/seen.rs"
+    lines:
+      - 158
+      - 169
+    note: "card_digits: thirteen digits in a row or two groups of four parted by a space or hyphen"
+  - promptLines:
+      - 79
+      - 79
+    file: "crates/napl-redact/src/config.rs"
+    lines:
+      - 10
+      - 23
+    note: "SpecAllowance and RedactConfig with deny, allow_in_spec, home and user"
+  - promptLines:
+      - 79
+      - 79
+    file: "crates/napl-redact/src/config.rs"
+    lines:
+      - 35
+      - 63
+    note: "an allowInSpec entry is an object with exactly path, rule and sha256, non-empty, the last 64 lower-case hex digits"
+  - promptLines:
+      - 79
+      - 79
+    file: "crates/napl-redact/src/config.rs"
+    lines:
+      - 65
+      - 104
+    note: "parse_config reads the text of the config: v, deny and the optional allowInSpec, never setting home or user"
+  - promptLines:
+      - 83
+      - 83
+    file: "crates/napl-redact/src/library.rs"
+    lines:
+      - 357
+      - 370
+    note: "deny_matches returns the deny list matches alone, not merged with any rule hit"
+  - promptLines:
+      - 95
+      - 95
+    file: "crates/napl-redact/src/head.rs"
+    lines:
+      - 5
+      - 19
+    note: "PREVIEW_WINDOW is 8,192 bytes and a Head is a text and a flag whole"
+  - promptLines:
+      - 95
+      - 95
+    file: "crates/napl-redact/src/head.rs"
+    lines:
+      - 170
+      - 177
+    note: "redact_head redacts a text within the window whole, and of a longer one reads the window up to a character boundary"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-redact/src/head.rs"
+    lines:
+      - 38
+      - 41
+    note: "the margin is 1,024 bytes or four times the longest deny word, home or user name"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-redact/src/head.rs"
+    lines:
+      - 185
+      - 186
+    note: "the cut lies the margin before the end of the window and no later than the separated place"
+  - promptLines:
+      - 98
+      - 98
+    file: "crates/napl-redact/src/head.rs"
+    lines:
+      - 109
+      - 128
+    note: "the last line break and the eighth run of white space from the end count only before the given bound and outside what redaction removes"
+  - promptLines:
+      - 98
+      - 98
+    file: "crates/napl-redact/src/head.rs"
+    lines:
+      - 179
+      - 186
+    note: "the later of the two bounds the cut, and with neither nothing is shown"
+  - promptLines:
+      - 99
+      - 99
+    file: "crates/napl-redact/src/head.rs"
+    lines:
+      - 57
+      - 102
+    note: "open_key finds a header with no end line or an unfinished BEGIN at the end, and key_cut takes the header or its line start"
+  - promptLines:
+      - 99
+      - 99
+    file: "crates/napl-redact/src/head.rs"
+    lines:
+      - 197
+      - 199
+    note: "when the cut is a header the rules found, the private key marker follows"
+  - promptLines:
+      - 100
+      - 100
+    file: "crates/napl-redact/src/head.rs"
+    lines:
+      - 130
+      - 156
+    note: "open_quote finds the first quote on the last line that opens a value after : or = and that no countable mark of its kind surely closes"
+  - promptLines:
+      - 100
+      - 100
+    file: "crates/napl-redact/src/head.rs"
+    lines:
+      - 190
+      - 192
+    note: "on the last line the cut is just after the open quote"
+  - promptLines:
+      - 101
+      - 101
+    file: "crates/napl-redact/src/head.rs"
+    lines:
+      - 193
+      - 195
+    note: "a find the cut would split moves the cut to its start"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/head.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 3
+      - 3
+    file: "crates/napl-redact/src/seen.rs"
+    lines:
+      - 1
+      - 1
+    note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 98
+      - 98
+    file: "crates/napl-redact/src/head.rs"
+    lines:
+      - 43
+      - 55
+    note: "a word reaches three times its bytes, and 64 bytes more when it holds white space"
+  - promptLines:
+      - 98
+      - 98
+    file: "crates/napl-redact/src/head.rs"
+    lines:
+      - 180
+      - 181
+    note: "a line break or run of white space counts only further from the end than the words reach"
+  - promptLines:
+      - 99
+      - 100
+    file: "crates/napl-redact/src/head.rs"
+    lines:
+      - 182
+      - 184
+    note: "the last line starts after the last line break that counts and, with an open key, stands before its header"
+napl-store blob v1 6174
+use crate::config::RedactConfig;
+use crate::library::{marker_for, redact, RuleHit};
+use crate::scan::matches_of;
+
+pub const PREVIEW_WINDOW: usize = 8 * 1024;
+
+const MARGIN: usize = 1024;
+const FOLD_GROWTH: usize = 4;
+const CASE_GROWTH: usize = 3;
+const GLUED_FIND: usize = 64;
+const LATER_GAPS: usize = 8;
+const KEY_START: &str = "-----BEGIN ";
+const LINE_BREAKS: [char; 2] = ['\n', '\r'];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Head {
+    pub text: String,
+    pub whole: bool,
+}
+
+#[derive(Clone, Copy)]
+struct OpenKey {
+    start: usize,
+    header: bool,
+}
+
+fn char_floor(text: &str, at: usize) -> usize {
+    (0..=at.min(text.len()))
+        .rev()
+        .find(|index| text.is_char_boundary(*index))
+        .unwrap_or(0)
+}
+
+fn words(config: &RedactConfig) -> impl Iterator<Item = &String> {
+    config.deny.iter().chain(&config.home).chain(&config.user)
+}
+
+fn margin(config: &RedactConfig) -> usize {
+    let longest = words(config).map(String::len).max().unwrap_or(0);
+    MARGIN.max(longest * FOLD_GROWTH)
+}
+
+fn reach(config: &RedactConfig) -> usize {
+    words(config)
+        .map(|word| {
+            let glued = if word.contains(char::is_whitespace) {
+                GLUED_FIND
+            } else {
+                0
+            };
+            word.len() * CASE_GROWTH + glued
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+fn open_key(window: &str) -> Option<OpenKey> {
+    if !window.contains(KEY_START) {
+        return None;
+    }
+    let blocks = matches_of("private-key-block", window);
+    let headers = matches_of("private-key-header", window);
+    let unclosed = headers
+        .iter()
+        .find(|header| {
+            !blocks
+                .iter()
+                .any(|block| block.start <= header.start && header.start < block.end)
+        })
+        .map(|header| OpenKey {
+            start: header.start,
+            header: true,
+        });
+    let unfinished = window
+        .match_indices(KEY_START)
+        .find(|(at, found)| {
+            !headers.iter().any(|header| header.start == *at)
+                && window[at + found.len()..].bytes().all(|byte| {
+                    byte.is_ascii_uppercase() || byte.is_ascii_digit() || b" -".contains(&byte)
+                })
+        })
+        .map(|(start, _)| OpenKey {
+            start,
+            header: false,
+        });
+    unclosed
+        .into_iter()
+        .chain(unfinished)
+        .min_by_key(|key| key.start)
+}
+
+fn key_cut(window: &str, key: OpenKey, line: usize) -> usize {
+    let parted = window[..key.start]
+        .chars()
+        .next_back()
+        .is_none_or(char::is_whitespace);
+    if parted {
+        key.start
+    } else {
+        line
+    }
+}
+
+fn hidden(hits: &[RuleHit], at: usize) -> bool {
+    let after = hits.partition_point(|hit| hit.start <= at);
+    after > 0 && at < hits[after - 1].end
+}
+
+fn last_break(window: &str, hits: &[RuleHit], before: usize) -> Option<usize> {
+    window
+        .match_indices(LINE_BREAKS)
+        .map(|(at, _)| at)
+        .rfind(|at| *at < before && !hidden(hits, *at))
+}
+
+fn later_gap(window: &str, hits: &[RuleHit], before: usize) -> Option<usize> {
+    let mut within = false;
+    let starts: Vec<usize> = window
+        .char_indices()
+        .filter_map(|(at, ch)| {
+            let gap = at < before && ch.is_whitespace() && !hidden(hits, at);
+            let opens = gap && !within;
+            within = gap;
+            opens.then_some(at)
+        })
+        .collect();
+    starts.iter().rev().nth(LATER_GAPS - 1).copied()
+}
+
+fn opens_value(bytes: &[u8], line: usize, quote: usize) -> bool {
+    bytes[line..quote]
+        .iter()
+        .rev()
+        .find(|byte| !matches!(byte, b' ' | b'\t'))
+        .is_some_and(|byte| matches!(byte, b':' | b'='))
+}
+
+fn open_quote(window: &str, hits: &[RuleHit], line: usize, before: usize) -> Option<usize> {
+    let bytes = window.as_bytes();
+    let mut closing = [None; 2];
+    let mut open = None;
+    for at in (line..bytes.len())
+        .rev()
+        .filter(|at| matches!(bytes[*at], b'"' | b'\''))
+    {
+        let mark = usize::from(bytes[at] == b'\'');
+        let closed = closing[mark].is_some_and(|close| open.is_none_or(|later| close <= later));
+        if !closed && opens_value(bytes, line, at) {
+            open = Some(at);
+        }
+        if at < before && !hidden(hits, at) {
+            closing[mark] = Some(at);
+        }
+    }
+    open
+}
+
+fn shown_until(window: &str, hits: &[RuleHit], cut: usize) -> String {
+    let mut out = String::with_capacity(cut);
+    let mut copied = 0;
+    for hit in hits.iter().take_while(|hit| hit.end <= cut) {
+        out.push_str(&window[copied..hit.start]);
+        out.push_str(&marker_for(&hit.class));
+        copied = hit.end;
+    }
+    out.push_str(&window[copied..cut]);
+    out
+}
+
+pub fn redact_head(text: &str, config: &RedactConfig) -> Head {
+    if text.len() <= PREVIEW_WINDOW {
+        return Head {
+            text: redact(text, config).text,
+            whole: true,
+        };
+    }
+    let window = &text[..char_floor(text, PREVIEW_WINDOW)];
+    let hits = redact(window, config).hits;
+    let key = open_key(window);
+    let settled = window.len().saturating_sub(reach(config));
+    let separated = last_break(window, &hits, settled).max(later_gap(window, &hits, settled));
+    let before_key = key.map_or(settled, |key| settled.min(key.start));
+    let line_break = last_break(window, &hits, before_key);
+    let line = line_break.map_or(0, |at| at + 1);
+    let mut cut =
+        char_floor(window, window.len().saturating_sub(margin(config))).min(separated.unwrap_or(0));
+    if let Some(key) = key {
+        cut = cut.min(key_cut(window, key, line));
+    }
+    if line_break.is_none_or(|at| at < cut) {
+        cut = cut.min(open_quote(window, &hits, line, before_key).map_or(cut, |quote| quote + 1));
+    }
+    if let Some(hit) = hits.iter().find(|hit| hit.start < cut && cut < hit.end) {
+        cut = hit.start;
+    }
+    let mut shown = shown_until(window, &hits, cut);
+    if key.is_some_and(|key| key.header && key.start == cut) {
+        shown.push_str(&marker_for("private-key"));
+    }
+    Head {
+        text: shown,
+        whole: false,
+    }
+}
+napl-store receipt v1 2374
+{"baseStateKey":"ac7992866e5e6b5f70a64a8647cfa4eaa18ab0b74b0cc876e6abd353b6106519","baseStoreSnapshot":"f3e10559553d5ae40bfc35ac11cedb7f1ad754dc79a9728820df8e50e3e94cc5","baseWorkspaceHash":"643311c4669212fffd6beff2edf5ad516ea78eee71c341e8ba31ab0df8b19e8f","candidateTreeHash":"54d4c5558a48909331ca9d3a670738e6b1856616685557712dae8ce3c43ea80f","contractVersion":5,"inputKey":"47cf12da76fc98912a4018d1571434360d49157140efe1f7cd771b97660f8be4","module":"napl_redact","outputManifest":[{"hash":"c2fe257f8cb6417c1d264877ac6605e628b5b866db3effdf7d2dc5e9a0689085","path":"crates/napl-redact/src/check.rs"},{"hash":"a90795a57d5027665ad44134fa6a1066a37c229b93ce4d6d4be96af1781e17a9","path":"crates/napl-redact/src/config.rs"},{"hash":"4ab14913ab78337dc06e2136b9de87f7779b471525c559ce264797d3113affb7","path":"crates/napl-redact/src/engine.rs"},{"hash":"741f380f89f0454fd7480c5a176ff5c2456e0b22e65fcc33fab9235eb8a23b63","path":"crates/napl-redact/src/head.rs"},{"hash":"dbb3aa509a5a947aba73801bcf701b3771c3d6de6aab01c3d5eafc8c1a09a24c","path":"crates/napl-redact/src/heuristics.rs"},{"hash":"b2e61aa8da9b8f876c6c3ae3ebfa17393fcf911b77f14ae0513cbf96dc07153c","path":"crates/napl-redact/src/hit.rs"},{"hash":"80f3030f8855d0bfe2449bfdfc0bd3c9761545741289d0bbf772b8590446a9b7","path":"crates/napl-redact/src/library.rs"},{"hash":"b4e1bfd06c730f6f7595d0f32cbd4f3791b8f04bf18ed0e0f370478f273d5dad","path":"crates/napl-redact/src/main.rs"},{"hash":"2176d44d3688fb795640bcd7ebc6bf25b341ec441a5bca865699b217eca2e262","path":"crates/napl-redact/src/parity.rs"},{"hash":"93d4fc7969d03f966e666e26d42f40834ae21ade002c8da8fe792869c40016c2","path":"crates/napl-redact/src/personal.rs"},{"hash":"3e050635401ef60a664eb0ae848bfd74cc7a26cfb984ee977e25f3f78c029bd9","path":"crates/napl-redact/src/scan.rs"},{"hash":"b5f6ae4d4b3206d98412d9f14a70ee80539e56ca5418c920220d3ec14b209cce","path":"crates/napl-redact/src/secrets.rs"},{"hash":"222fdaed83c60c4e0def566ce1ac97fed9e107384bfa8ecb7a23a9ada5292a56","path":"crates/napl-redact/src/seen.rs"},{"hash":"b000fa478b6a2ef522caebacd253379ac19975465babf700fdec375ba1a75b87","path":"crates/napl-redact/src/wire.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"48f267557bdfc7be28e31a62358a7da92d6e1c2103eba2258132d363cebfe228","target":"rust"}
+napl-store snapshot v1 3975
+{"contractVersion":5,"event":"35f73479a6dc04d161e23a3412cf021a402a0ab0ba4aae9d841b2613ecafc789","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["f3e10559553d5ae40bfc35ac11cedb7f1ad754dc79a9728820df8e50e3e94cc5"],"states":[{"module":"adopt","state":"a4e2f22ab6a17df8670619572e04e163f3368f2b73f142d8269260b163e3bf44","target":"rust"},{"module":"agent","state":"d11d731bc696fbaca36fe181901358196e1771bc4b5161192dedabfe906d6c02","target":"rust"},{"module":"ci","state":"019d13d935469091a287e2f5247a68a45442aff8414171504a99c9802492196b","target":"rust"},{"module":"commands","state":"bfaef66b3e8c619540b07db5bfe3b902636de99bd92c22f51491a5645baba4fa","target":"rust"},{"module":"digest","state":"4a47ff840f000b69238612b90ec5d3163106a093e22774e9c930d00aa0a1ab18","target":"rust"},{"module":"doctor","state":"8cb7cdd5a9d30f11ba96757b3e928dac12c2f1a72b4597860cdd293ea2e2138b","target":"rust"},{"module":"drift","state":"2c274fa213b0eb473af9314d4ece3de1922dcd6e5cc816ca09fe6f5b3f5e33ff","target":"rust"},{"module":"hook","state":"2e08eb5be7482fd93afab275c3df12e7e34732b31057c2e03336d13c0cea9650","target":"rust"},{"module":"installers","state":"3d52b8eda888f28cce87d63cb5a72284ed34225e1c1f6f58e7d17756c5272546","target":"rust"},{"module":"interop","state":"efd102e78540564730677bc2fc38b9895ebc72a70799aa76920d0552a252499e","target":"rust"},{"module":"kinds","state":"7d3c730d3ec47259ec9b64e3786f09441c9bf6b6046a8f7c990de3cf0ac5ab35","target":"rust"},{"module":"mcp","state":"9295ad1ba79cf0281320c6c90a34818fae628623e26061a4e2c1e4f2c71ca9a9","target":"rust"},{"module":"merge","state":"3ede91bb12f09fc4afbcf8a91ccfdd5003331692cdc062900f4ea53672b5b3c1","target":"rust"},{"module":"migrate","state":"302112050044f7cd406349441a19c32564fe2ef16a9aa8519ce3657220e0d5de","target":"rust"},{"module":"napl","state":"e65b7bf33525e12ca323381826d900fa5a79ca21e3519a58c1f015b540bd2ca3","target":"rust"},{"module":"napl_redact","state":"d6a585fcd5146528df65f842f6c05d740b63d8f0c79e5efd23291e2e93b3b7a3","target":"rust"},{"module":"napl_store","state":"d784b4e89066859d6506ebc83ca08c35b014931d17eea905561327ea32fbc678","target":"rust"},{"module":"napl_sync","state":"084dd4e7c848b2b1ceef3bdf301e55146ffe4535c7dcd9b9e215df03846cc9d8","target":"rust"},{"module":"napl_sync_api","state":"e80493dab7cc5aacb172dabaeb34868565a873e2cddba3d87f7dd83e9b7b6df2","target":"rust"},{"module":"proposals","state":"31ebe99ebc8ce5bed0c32c84d67731ae6b7fb3d06c629e06f8ea6b599aa6ae71","target":"rust"},{"module":"query","state":"bd38ce080a10f22aa4cad5ab67168562c1f27cb4ba74e2008707aa19b19314d4","target":"rust"},{"module":"reanchor","state":"889e646a892f3c68b40025068b7975b414ec153e7a19e848744dae3a75c936a0","target":"rust"},{"module":"reconcile","state":"49851addb524044076df3ea1e2c7a22c9fe7fd20cb9a47681577750a9f225050","target":"rust"},{"module":"review","state":"4a2b06108538af35689faa2d6efad1a3b08031fe9d6f23a76b7ef7410e0e8daf","target":"rust"},{"module":"scrub","state":"d1048ace9cc463a0a380ef6d59545d5a0807406aba8620a8f9e1c06ac4baa0eb","target":"rust"},{"module":"serve","state":"ea5c0ef797bf6a27416cf3b245d1cd7bbe2c734d5c9ebe9cced3c5a3a768ab77","target":"rust"},{"module":"stats","state":"3f57794a468ee83379d06fb36d5f9069d7d66a44cf280f85b718e26bed76e627","target":"rust"},{"module":"store_kinds","state":"4db8155098c60def7ddafaee711ec1b0f6c988c80bf178686a4c65e01ba2984d","target":"rust"},{"module":"store_linemap","state":"9bac8792b0eb6b98660cbf0c97c52ce4183b3c638d2b7319d584ab8337044984","target":"rust"},{"module":"store_merge","state":"b37dc5dd0c5d8a3b854887b5c74b1ab9c1d7413f95dfa3ba57fbdf088e1f55c4","target":"rust"},{"module":"store_pack","state":"4c4edf03a71ffec91d4bdf79c790c401715f9da1d9aa607c63aa16eadf51385f","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"ced87f09389c8a8a54c575c29a1387b17b496f5f8c4931c838ade138d3cec0b8","target":"rust"}]}
+napl-store transition v1 1326
+{"baseStateKey":"ac7992866e5e6b5f70a64a8647cfa4eaa18ab0b74b0cc876e6abd353b6106519","contractVersion":5,"derivedProjections":["crates/napl-redact/src/lib.rs"],"inputKey":"47cf12da76fc98912a4018d1571434360d49157140efe1f7cd771b97660f8be4","installPaths":["crates/napl-redact/src/check.rs","crates/napl-redact/src/config.rs","crates/napl-redact/src/engine.rs","crates/napl-redact/src/head.rs","crates/napl-redact/src/heuristics.rs","crates/napl-redact/src/hit.rs","crates/napl-redact/src/library.rs","crates/napl-redact/src/main.rs","crates/napl-redact/src/parity.rs","crates/napl-redact/src/personal.rs","crates/napl-redact/src/scan.rs","crates/napl-redact/src/secrets.rs","crates/napl-redact/src/seen.rs","crates/napl-redact/src/wire.rs"],"module":"napl_redact","newState":"d6a585fcd5146528df65f842f6c05d740b63d8f0c79e5efd23291e2e93b3b7a3","readSet":["base-state:ac7992866e5e6b5f70a64a8647cfa4eaa18ab0b74b0cc876e6abd353b6106519","input-key:47cf12da76fc98912a4018d1571434360d49157140efe1f7cd771b97660f8be4","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"dab40f0871b2ac15226bec65bda1a387d075c4eaa01c2f8824d4e10832a2b9b6","surface":"80059f83c56522489bf9ec4ca548298c610a046e7e601ab8fcfe986fe1ec84d7","target":"rust","writeSet":["owned:crates/napl-redact","module-state:rust/napl_redact"]}
+napl-store module-state v1 692
+{"attribution":{"promptHash":"5524b072fc5506170089cb4035d9360f9649c12c3e668ff36e0e928625b62f36","record":"720d88918bb79291f0af5a63209a425a67cbfac21686c5c3c82f8775755eba04","stale":false},"contractVersion":5,"inputKey":"47cf12da76fc98912a4018d1571434360d49157140efe1f7cd771b97660f8be4","module":"napl_redact","outputTree":"54d4c5558a48909331ca9d3a670738e6b1856616685557712dae8ce3c43ea80f","prompt":"48b05392d6a56030dc7cbc489aac99f8614046a7fd2e74fd7287c718c8aefbd3","promptPath":"crates/napl-redact/napl-redact.napl","sliceHash":"48f267557bdfc7be28e31a62358a7da92d6e1c2103eba2258132d363cebfe228","surfaceHash":"80059f83c56522489bf9ec4ca548298c610a046e7e601ab8fcfe986fe1ec84d7","target":"rust"}
+napl-store receipt v1 2245
+{"baseStateKey":"ac7992866e5e6b5f70a64a8647cfa4eaa18ab0b74b0cc876e6abd353b6106519","baseStoreSnapshot":"f3e10559553d5ae40bfc35ac11cedb7f1ad754dc79a9728820df8e50e3e94cc5","baseWorkspaceHash":"643311c4669212fffd6beff2edf5ad516ea78eee71c341e8ba31ab0df8b19e8f","candidateTreeHash":"54d4c5558a48909331ca9d3a670738e6b1856616685557712dae8ce3c43ea80f","contractVersion":5,"inputKey":"47cf12da76fc98912a4018d1571434360d49157140efe1f7cd771b97660f8be4","module":"napl_redact","outputManifest":[{"hash":"c2fe257f8cb6417c1d264877ac6605e628b5b866db3effdf7d2dc5e9a0689085","path":"crates/napl-redact/src/check.rs"},{"hash":"a90795a57d5027665ad44134fa6a1066a37c229b93ce4d6d4be96af1781e17a9","path":"crates/napl-redact/src/config.rs"},{"hash":"4ab14913ab78337dc06e2136b9de87f7779b471525c559ce264797d3113affb7","path":"crates/napl-redact/src/engine.rs"},{"hash":"741f380f89f0454fd7480c5a176ff5c2456e0b22e65fcc33fab9235eb8a23b63","path":"crates/napl-redact/src/head.rs"},{"hash":"dbb3aa509a5a947aba73801bcf701b3771c3d6de6aab01c3d5eafc8c1a09a24c","path":"crates/napl-redact/src/heuristics.rs"},{"hash":"b2e61aa8da9b8f876c6c3ae3ebfa17393fcf911b77f14ae0513cbf96dc07153c","path":"crates/napl-redact/src/hit.rs"},{"hash":"80f3030f8855d0bfe2449bfdfc0bd3c9761545741289d0bbf772b8590446a9b7","path":"crates/napl-redact/src/library.rs"},{"hash":"b4e1bfd06c730f6f7595d0f32cbd4f3791b8f04bf18ed0e0f370478f273d5dad","path":"crates/napl-redact/src/main.rs"},{"hash":"2176d44d3688fb795640bcd7ebc6bf25b341ec441a5bca865699b217eca2e262","path":"crates/napl-redact/src/parity.rs"},{"hash":"93d4fc7969d03f966e666e26d42f40834ae21ade002c8da8fe792869c40016c2","path":"crates/napl-redact/src/personal.rs"},{"hash":"3e050635401ef60a664eb0ae848bfd74cc7a26cfb984ee977e25f3f78c029bd9","path":"crates/napl-redact/src/scan.rs"},{"hash":"b5f6ae4d4b3206d98412d9f14a70ee80539e56ca5418c920220d3ec14b209cce","path":"crates/napl-redact/src/secrets.rs"},{"hash":"222fdaed83c60c4e0def566ce1ac97fed9e107384bfa8ecb7a23a9ada5292a56","path":"crates/napl-redact/src/seen.rs"},{"hash":"b000fa478b6a2ef522caebacd253379ac19975465babf700fdec375ba1a75b87","path":"crates/napl-redact/src/wire.rs"}],"receiptVersion":1,"sliceHash":"48f267557bdfc7be28e31a62358a7da92d6e1c2103eba2258132d363cebfe228","target":"rust"}

@@ -2136,87 +2136,87 @@ entries:
     file: "crates/napl-redact/src/head.rs"
     lines:
       - 5
-      - 17
+      - 19
     note: "PREVIEW_WINDOW is 8,192 bytes and a Head is a text and a flag whole"
   - promptLines:
       - 95
       - 95
     file: "crates/napl-redact/src/head.rs"
     lines:
-      - 150
-      - 157
+      - 170
+      - 177
     note: "redact_head redacts a text within the window whole, and of a longer one reads the window up to a character boundary"
   - promptLines:
       - 97
       - 97
     file: "crates/napl-redact/src/head.rs"
     lines:
-      - 32
-      - 42
+      - 38
+      - 41
     note: "the margin is 1,024 bytes or four times the longest deny word, home or user name"
   - promptLines:
       - 97
       - 97
     file: "crates/napl-redact/src/head.rs"
     lines:
-      - 161
-      - 162
+      - 185
+      - 186
     note: "the cut lies the margin before the end of the window and no later than the separated place"
   - promptLines:
       - 98
       - 98
     file: "crates/napl-redact/src/head.rs"
     lines:
-      - 101
-      - 120
-    note: "the last line break and the eighth run of white space from the end, both outside what redaction removes"
+      - 109
+      - 128
+    note: "the last line break and the eighth run of white space from the end count only before the given bound and outside what redaction removes"
   - promptLines:
       - 98
       - 98
     file: "crates/napl-redact/src/head.rs"
     lines:
-      - 159
-      - 162
+      - 179
+      - 186
     note: "the later of the two bounds the cut, and with neither nothing is shown"
   - promptLines:
       - 99
       - 99
     file: "crates/napl-redact/src/head.rs"
     lines:
-      - 48
-      - 94
+      - 57
+      - 102
     note: "open_key finds a header with no end line or an unfinished BEGIN at the end, and key_cut takes the header or its line start"
   - promptLines:
       - 99
       - 99
     file: "crates/napl-redact/src/head.rs"
     lines:
-      - 173
-      - 175
+      - 197
+      - 199
     note: "when the cut is a header the rules found, the private key marker follows"
   - promptLines:
       - 100
       - 100
     file: "crates/napl-redact/src/head.rs"
     lines:
-      - 122
-      - 136
-    note: "open_quote finds a quote that opens a value after : or = on the last line and is not closed"
+      - 130
+      - 156
+    note: "open_quote finds the first quote on the last line that opens a value after : or = and that no countable mark of its kind surely closes"
   - promptLines:
       - 100
       - 100
     file: "crates/napl-redact/src/head.rs"
     lines:
-      - 166
-      - 168
+      - 190
+      - 192
     note: "on the last line the cut is just after the open quote"
   - promptLines:
       - 101
       - 101
     file: "crates/napl-redact/src/head.rs"
     lines:
-      - 169
-      - 171
+      - 193
+      - 195
     note: "a find the cut would split moves the cut to its start"
   - promptLines:
       - 3
@@ -2234,3 +2234,27 @@ entries:
       - 1
       - 1
     note: "the crate has no cargo features, so the file is under no feature gate"
+  - promptLines:
+      - 98
+      - 98
+    file: "crates/napl-redact/src/head.rs"
+    lines:
+      - 43
+      - 55
+    note: "a word reaches three times its bytes, and 64 bytes more when it holds white space"
+  - promptLines:
+      - 98
+      - 98
+    file: "crates/napl-redact/src/head.rs"
+    lines:
+      - 180
+      - 181
+    note: "a line break or run of white space counts only further from the end than the words reach"
+  - promptLines:
+      - 99
+      - 100
+    file: "crates/napl-redact/src/head.rs"
+    lines:
+      - 182
+      - 184
+    note: "the last line starts after the last line break that counts and, with an open key, stands before its header"

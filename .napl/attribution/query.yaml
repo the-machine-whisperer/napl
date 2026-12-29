@@ -146,7 +146,7 @@ entries:
     file: "crates/napl/src/check.rs"
     lines:
       - 1
-      - 373
+      - 396
     note: "napl check dry validation of an on-disk prompt through the same reader add uses, teaching while it refuses: the missing-fence finding embeds a complete minimal valid prompt that itself passes check, and a file whose name lacks the .napl extension is told discovery will never find it whatever else is valid about its content"
   - promptLines:
       - 565
@@ -201,16 +201,16 @@ entries:
       - 641
     file: "crates/napl/src/check.rs"
     lines:
-      - 104
       - 106
+      - 108
     note: "lines is answered only under --lines and only for a prompt that parses"
   - promptLines:
       - 639
       - 641
     file: "crates/napl/src/check.rs"
     lines:
-      - 113
-      - 131
+      - 115
+      - 133
     note: "each semantic body line with its promptLines number and its file line"
   - promptLines:
       - 639
@@ -233,14 +233,38 @@ entries:
       - 646
     file: "crates/napl/src/check.rs"
     lines:
-      - 76
-      - 90
+      - 78
+      - 92
     note: "check veils the reason of a finding that would quote a match, decides valid and the exit code, and only then adds a secret-in-spec warning for each match allowInSpec does not allow"
   - promptLines:
       - 644
       - 646
     file: "crates/napl/src/check.rs"
     lines:
-      - 121
-      - 127
+      - 123
+      - 129
     note: "--lines shows a line a match touches, allowed or not, as its marker"
+  - promptLines:
+      - 620
+      - 623
+    file: "crates/napl/src/check.rs"
+    lines:
+      - 71
+      - 73
+    note: "check adds the findings for names that can never be legal beside the grammar findings"
+  - promptLines:
+      - 620
+      - 623
+    file: "crates/napl/src/check.rs"
+    lines:
+      - 314
+      - 333
+    note: "name_findings reports each faulty name with file, line and rule, dropping what the grammar findings already report"
+  - promptLines:
+      - 624
+      - 625
+    file: "crates/napl/src/check.rs"
+    lines:
+      - 324
+      - 331
+    note: "a name finding is JSON naming the file, the line, the rule and what failed"

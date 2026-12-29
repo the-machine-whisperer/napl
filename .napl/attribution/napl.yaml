@@ -58,313 +58,313 @@ entries:
     note: "candidate containment against the empty root admits every workspace-relative path instead of rejecting all of them"
   - promptLines:
       - 203
-      - 352
+      - 353
     file: "crates/napl/src/cli.rs"
     lines: whole
     note: "the declared grammar of every command plus the dispatch loop that answers help ahead of it and refuses an undeclared flag before it runs, with clap's builder API constructed at dispatch from the registry as the parser behind the contract, every parse failure caught and served as the canonical JSON usage error, and the conventional spellings reduced to one normalized argument vector so --flag=value and --flag value cannot differ"
   - promptLines:
       - 203
-      - 352
+      - 353
     file: "crates/napl/src/commandset.rs"
     lines: whole
     note: "each core command declares its summary exact usage line and closed flag table, diff's operand is a target name whose usage line spells it and whose refusal names the target names that exist, and store declares its one operation so an unknown one is a grammar failure like any other undeclared token"
   - promptLines:
       - 203
-      - 352
+      - 353
     file: "crates/napl/src/error.rs"
     lines: whole
     note: "exit 2 is the pinned usage-error code for the whole binary"
   - promptLines:
       - 203
-      - 352
+      - 353
     file: "crates/napl/src/target.rs"
     lines: whole
     note: "placement roots owned source globs and the user-owned manifest seam a candidate may never contain"
   - promptLines:
-      - 359
-      - 386
+      - 360
+      - 387
     file: "crates/napl/src/decision.rs"
     lines: whole
     note: "the conflict rule two operations conflict when semantic write sets overlap"
   - promptLines:
-      - 359
-      - 386
+      - 360
+      - 387
     file: "crates/napl/src/error.rs"
     lines: whole
     note: "the outcome vocabulary and its exit-code mapping"
   - promptLines:
-      - 359
-      - 386
+      - 360
+      - 387
     file: "crates/napl/src/objects.rs"
     lines: whole
     note: "P2 footprints read write and derived-projection sets over content identities"
   - promptLines:
-      - 387
-      - 442
+      - 388
+      - 443
     file: "crates/napl/src/slice.rs"
     lines: whole
     note: "identity vocabulary inputKey closure manifest baseStateKey and sliceHash"
   - promptLines:
-      - 389
-      - 394
+      - 390
+      - 395
     file: "crates/napl/src/version.rs"
     lines: whole
     note: "the identity contract version constant, bumped by each contract change and now five"
   - promptLines:
-      - 443
-      - 503
+      - 444
+      - 520
     file: "crates/napl/src/attribution.rs"
     lines: whole
     note: "names are serialized as quoted escaped scalars that reparse identically"
   - promptLines:
-      - 443
-      - 503
+      - 444
+      - 520
     file: "crates/napl/src/attribution.rs"
     lines: whole
     note: "the attribution record path keys on the encoded name never the raw one"
   - promptLines:
-      - 443
-      - 503
+      - 444
+      - 520
     file: "crates/napl/src/paths.rs"
     lines: whole
     note: "the injective reversible name encoding used wherever a name becomes a segment"
   - promptLines:
-      - 443
-      - 503
+      - 444
+      - 520
     file: "crates/napl/src/source.rs"
     lines: whole
-    note: "the module-name rule any non-empty single-line scalar and nothing narrower"
+    note: "the reader takes any one-line name, and the narrower rule for names is asked where a prompt would be recorded"
   - promptLines:
-      - 504
-      - 575
+      - 521
+      - 592
     file: "crates/napl/src/compile.rs"
     lines: whole
     note: "the compile derivation a pure read that never persists an artifact, and the pending reason it derives from the closed vocabulary by comparing the current inputKey components against the identities the committed record holds, with the re-stamp promise an undrifted pending module carries"
   - promptLines:
-      - 504
-      - 575
+      - 521
+      - 592
     file: "crates/napl/src/graph.rs"
     lines: whole
     note: "the dependency graph and dependency-ordered wave planning"
   - promptLines:
-      - 504
-      - 575
+      - 521
+      - 592
     file: "crates/napl/src/paths.rs"
     lines: whole
     note: "the portable path grammar and its collision-detecting normalization"
   - promptLines:
-      - 576
-      - 831
+      - 593
+      - 848
     file: "crates/napl/src/directive.rs"
     lines: whole
     note: "the test body-directive value grammar diagnostics and deterministic extraction"
   - promptLines:
-      - 636
-      - 829
+      - 653
+      - 846
     file: "crates/napl/src/directive.rs"
     lines: whole
     note: "the docs fence family with its micromark name and attribute grammar, the fence stack where a closing line of N colons closes the innermost fence opened with at most N and where code blocks suspend the stack, the refusal that names the line of a directive fence opened inside another open directive fence because fences are ordered siblings rather than a tree, and the split that lifts every top-level docs fence out of the semantic body, plus the heading tolerance that reads a `# ` or `## ` line inside an open prose fence, docs note or warning, as the prose it is while the same line inside an open example or test fence still refuses on sight"
   - promptLines:
-      - 636
-      - 829
+      - 653
+      - 846
     file: "crates/napl/src/source.rs"
     lines: whole
     note: "the semantic body every identity derivation consumes is the normalized body with its docs fences removed, the module preamble is the first fence standing before the first heading, and an example fence is validated so a published example cannot rot"
   - promptLines:
-      - 636
-      - 829
+      - 653
+      - 846
     file: "crates/napl/src/cli.rs"
     lines: whole
     note: "a napl invocation written inside an example fence is judged against the live command grammar without running anything"
   - promptLines:
-      - 832
-      - 888
+      - 849
+      - 905
     file: "crates/napl/src/surface.rs"
     lines: whole
     note: "tree-sitter surface extraction sound by construction and loud on malformed input"
   - promptLines:
-      - 889
-      - 1605
+      - 906
+      - 1622
     file: "crates/napl/src/attribution.rs"
     lines: whole
     note: "attribution rides the staged record validated before install"
   - promptLines:
-      - 889
-      - 1605
+      - 906
+      - 1622
     file: "crates/napl/src/authoring.rs"
     lines: whole
     note: "the internal receipt derivation and the one guarded auto-fix"
   - promptLines:
-      - 889
-      - 1605
+      - 906
+      - 1622
     file: "crates/napl/src/candidate.rs"
     lines: whole
     note: "candidate ingestion untrusted bytes become immutable content-addressed blobs"
   - promptLines:
-      - 889
-      - 1605
+      - 906
+      - 1622
     file: "crates/napl/src/commit.rs"
     lines: whole
     note: "napl commit the one guarded transaction over what add staged, and bare commit re-derives a record against the head an earlier record in the same invocation moved and retries it once"
   - promptLines:
-      - 889
-      - 1605
+      - 906
+      - 1622
     file: "crates/napl/src/disk.rs"
     lines: whole
     note: "the store shell publication head compare-and-set and module-keyed locks over the one tracked object layout, the door where a repository still carrying the retired store ref is refused before any verb has written a byte, the objects lock a repack holds which buys only that two repacks never rewrite the layout at once and whose abandoned copy is stolen by the one liveness question rather than left a wedge, the swept count read inside that lock so the number reported is the number removed, and a HEAD that is not a snapshot name refused as store integrity naming the merge that most likely wrote it"
   - promptLines:
-      - 889
-      - 1605
+      - 906
+      - 1622
     file: "crates/napl/src/receipt.rs"
     lines: whole
     note: "the internal receipt everything the compiler recomputes and refuses to believe"
   - promptLines:
-      - 889
-      - 1605
+      - 906
+      - 1622
     file: "crates/napl/src/staging.rs"
     lines: whole
     note: "napl add stages from a candidate directory, the working tree, an overlay of named paths or a never-recorded module through one pipeline, the dry run enumerates the validations it ran and names target-language validity as the one it did not judge, and a bad attribution map is answered with the whole map contract"
   - promptLines:
-      - 889
-      - 1605
+      - 906
+      - 1622
     file: "crates/napl/src/store_view.rs"
     lines: whole
     note: "the read seam over content-addressed objects a pure function of the bytes"
   - promptLines:
-      - 889
-      - 1605
+      - 906
+      - 1622
     file: "crates/napl/src/transport.rs"
     lines: whole
     note: "attribution transports through the byte diff on both ends independently, and a refusal reports each endpoint's verdict separately so the side that transported serves its transported range and only the side needing a human is asked for"
   - promptLines:
-      - 889
-      - 1605
+      - 906
+      - 1622
     file: "crates/napl/src/trees.rs"
     lines: whole
     note: "building the candidate tree over the ingested manifest"
   - promptLines:
-      - 889
-      - 1605
+      - 906
+      - 1622
     file: "crates/napl/src/lsp.rs"
     lines: whole
     note: "hover states the direction the recorded provenance that the reference is referentially valid and which endpoints read stale"
   - promptLines:
-      - 1606
-      - 1804
+      - 1623
+      - 1821
     file: "crates/napl/src/capture.rs"
     lines: whole
     note: "napl edit and napl write validate apply capture in that order, and a recorded call's payload carries the reference object verbatim with its transition hash and says the edited file remains working-tree drift until its module commits"
   - promptLines:
-      - 1606
-      - 1804
+      - 1623
+      - 1821
     file: "crates/napl/src/commit.rs"
     lines: whole
     note: "a pre-proven attribution installs fresh because the verb already proved the reference against the exact bytes it names and the guard runs unchanged"
   - promptLines:
-      - 1606
-      - 1804
+      - 1623
+      - 1821
     file: "crates/napl/src/cost.rs"
     lines: whole
     note: "a recorded session window is priced lazily at read time never aggregated at record time"
   - promptLines:
-      - 1606
-      - 1804
+      - 1623
+      - 1821
     file: "crates/napl/src/error.rs"
     lines: whole
     note: "the three refusals join the closed terminal-outcome table with pinned exit codes 27 28 and 29 and none reuses mapping-integrity"
   - promptLines:
-      - 1606
-      - 1804
+      - 1623
+      - 1821
     file: "crates/napl/src/staging.rs"
     lines: whole
     note: "the staged record carries its attribution mode so a reference-only record commits through the same door add and commit already use"
   - promptLines:
-      - 1805
-      - 2575
+      - 1822
+      - 2598
     file: "crates/napl/src/blame.rs"
     lines: whole
     note: "derived line ancestry where surviving lines trace through accepted patches, and a path no committed module owns answers tracked false naming the absent baseline rather than an empty ancestry that would read as success"
   - promptLines:
-      - 1805
-      - 2575
+      - 1822
+      - 2598
     file: "crates/napl/src/cost.rs"
     lines: whole
     note: "cost as a pure calculation over an explicit receipt set where verb-staged session windows resolve against the log at read time and unknown stays unknown"
   - promptLines:
-      - 1805
-      - 2575
+      - 1822
+      - 2598
     file: "crates/napl/src/evidence.rs"
     lines: whole
     note: "evidence validators keyed by media type including the usage-proxy jsonl log with compiled-in bounds"
   - promptLines:
-      - 1805
-      - 2575
+      - 1822
+      - 2598
     file: "crates/napl/src/git.rs"
     lines: whole
     note: "what the toolchain observes about the enclosing git repository by reading files and never by linking a git library, and which refusal the retired store ref earns: the whole road back when the objects are still on the branch, and deleting the ref alone when the store already holds them, each carrying the exact commands it names"
   - promptLines:
-      - 1805
-      - 2575
+      - 1822
+      - 2598
     file: "crates/napl/src/remove.rs"
     lines: whole
     note: "remove ends a module's tenancy through the same guarded door, publishing a snapshot without its state, deleting the files it owned that no other module holds, re-deriving the leaving crate's entry file and no other crate's from the states the critical section itself read so no module landing in that crate meanwhile is left unnamed, closing its attribution record only where one existed, and refusing an unknown module, drift, and dependents read off the committed prompts rather than the working tree, a prompt that will not parse counting as silence and never as a verdict, while leaving the prompt file, the manifest, and an emptied crate to the user"
   - promptLines:
-      - 1805
-      - 2575
+      - 1822
+      - 2598
     file: "crates/napl/src/lint.rs"
     lines: whole
     note: "unreachable modules under declared roots where absent roots refuse loudly with the exact declaration rather than an empty findings list, and unconsumed surface entries"
   - promptLines:
-      - 1805
-      - 2575
+      - 1822
+      - 2598
     file: "crates/napl/src/lsp.rs"
     lines: whole
     note: "the language server hover definition references code lens and the diagnostics it publishes from reference staleness over the mapping"
   - promptLines:
-      - 1805
-      - 2575
+      - 1822
+      - 2598
     file: "crates/napl/src/maintenance.rs"
     lines: whole
     note: "gc fsck and restore, where reachable means the transitive closure from every named head through every event and every hash edge any reachable object carries, so an edge gc does not understand is a reason to keep and a store healthy before a sweep is healthy after it"
   - promptLines:
-      - 1805
-      - 2575
+      - 1822
+      - 2598
     file: "crates/napl/src/mv.rs"
     lines: whole
     note: "relocation as a semantic operation re-rooting a module through the guarded path"
   - promptLines:
-      - 1805
-      - 2575
+      - 1822
+      - 2598
     file: "crates/napl/src/porcelain.rs"
     lines: whole
     note: "the observational porcelain status log show diff blame plus the maintenance verbs, where the plan labels every projection path tool-derived and names one concrete legal first output, show lists a transition's reference entries inline exactly as it lists notes, blame skips a transition that names no new state because a removal records an absence, and the automatic repack reports what it swept beside what it packed and, when another repack holds the objects lock, names the contention in the payload rather than leaving an operator to read silence"
   - promptLines:
-      - 1805
-      - 2575
+      - 1822
+      - 2598
     file: "crates/napl/src/textdiff.rs"
     lines: whole
     note: "diff renders drift as a canonical byte-stable patch"
   - promptLines:
-      - 2576
-      - 2610
+      - 2599
+      - 2633
     file: "crates/napl/src/canon.rs"
     lines: whole
     note: "the determinism contract canonical bytes and byte-pinned serialization"
   - promptLines:
-      - 2290
-      - 2300
+      - 2310
+      - 2320
     file: "crates/napl/src/lines.rs"
     lines:
       - 10
       - 68
     note: "every line the server speaks or reads is a file line, so semantic body lines map both ways"
   - promptLines:
-      - 2302
-      - 2315
+      - 2322
+      - 2338
     file: "crates/napl/src/editor.rs"
     lines:
       - 29
-      - 449
+      - 455
     note: "what an editor shows about proposals and findings, and approval through the one editor decision surface"
   - promptLines:
       - 151
@@ -395,16 +395,16 @@ entries:
       - 165
     file: "crates/napl/src/porcelain.rs"
     lines:
-      - 1502
-      - 1512
+      - 1517
+      - 1527
     note: "restore plans each crate entry file through the same projection"
   - promptLines:
       - 151
       - 165
     file: "crates/napl/src/porcelain.rs"
     lines:
-      - 508
-      - 514
+      - 523
+      - 529
     note: "the status plan shows the entry file the same projection gives"
   - promptLines:
       - 151
@@ -463,76 +463,76 @@ entries:
       - 530
     note: "registry() calls a recorded module only as its recorded surface says, and keeps the call of a module no committed state owns while its line stays"
   - promptLines:
-      - 951
-      - 962
+      - 968
+      - 979
     file: "crates/napl/src/staging.rs"
     lines:
-      - 1224
-      - 1235
+      - 1274
+      - 1285
     note: "a module never recorded also takes the unowned files of its crate named for it, src/<name>.rs and src/<name>/**"
   - promptLines:
-      - 951
-      - 962
+      - 968
+      - 979
     file: "crates/napl/src/staging.rs"
     lines:
-      - 1159
-      - 1182
+      - 1209
+      - 1232
     note: "where nothing is there to take the refusal names the unowned files of the crate and the add <path> --module form"
   - promptLines:
-      - 972
-      - 978
+      - 989
+      - 995
     file: "crates/napl/src/staging.rs"
     lines:
-      - 1248
-      - 1291
+      - 1298
+      - 1341
     note: "unowned files are those of crates holding recorded modules that no committed state, anchored cover or staged record holds"
   - promptLines:
-      - 972
-      - 978
+      - 989
+      - 995
     file: "crates/napl/src/staging.rs"
     lines:
-      - 1354
-      - 1374
+      - 1404
+      - 1424
     note: "the entry file, main.rs, manifests, hidden and ignored files and held paths are never listed, and the list is sorted"
   - promptLines:
-      - 972
-      - 978
+      - 989
+      - 995
     file: "crates/napl/src/staging.rs"
     lines:
-      - 1378
-      - 1402
+      - 1428
+      - 1452
     note: "a directory that cannot be read ends the walk with its error, while one that vanished counts as absent"
   - promptLines:
-      - 972
-      - 978
+      - 989
+      - 995
     file: "crates/napl/src/staging.rs"
     lines:
-      - 902
-      - 922
+      - 952
+      - 972
     note: "the answer of add lists only what every record of the invocation leaves unowned and omits the member when nothing is"
   - promptLines:
-      - 972
-      - 978
+      - 989
+      - 995
     file: "crates/napl/src/porcelain.rs"
     lines:
       - 148
       - 153
     note: "status says unownedFiles only when there are some"
   - promptLines:
-      - 1193
-      - 1198
+      - 1210
+      - 1215
     file: "crates/napl/src/staging.rs"
     lines:
-      - 480
-      - 495
+      - 530
+      - 545
     note: "add <path> --module for a module never recorded adds the named files to its new-module source and refuses one another module owns or an anchored module covers"
   - promptLines:
-      - 1193
-      - 1198
+      - 1210
+      - 1215
     file: "crates/napl/src/staging.rs"
     lines:
-      - 1084
-      - 1092
+      - 1134
+      - 1142
     note: "the new-module source is what add --module takes with the named files added"
   - promptLines:
       - 97
@@ -547,8 +547,8 @@ entries:
       - 98
     file: "crates/napl/src/staging.rs"
     lines:
-      - 170
-      - 185
+      - 171
+      - 186
     note: "add refuses a candidate that would give a file a second owner"
   - promptLines:
       - 101
@@ -603,8 +603,8 @@ entries:
       - 145
     file: "crates/napl/src/porcelain.rs"
     lines:
-      - 1456
-      - 1466
+      - 1471
+      - 1481
     note: "restore leaves a file while it holds what any of its holders recorded"
   - promptLines:
       - 146
@@ -643,300 +643,300 @@ entries:
       - 165
     file: "crates/napl/src/porcelain.rs"
     lines:
-      - 392
-      - 400
+      - 407
+      - 415
     note: "the status plan names a projection only where there is one"
   - promptLines:
-      - 903
-      - 907
+      - 920
+      - 924
     file: "crates/napl/src/staging.rs"
     lines:
-      - 2252
-      - 2299
+      - 2302
+      - 2349
     note: "a retry re-derives only while the module's committed state is the one the staged receipt names, and otherwise keeps the staged record"
   - promptLines:
-      - 957
-      - 961
+      - 974
+      - 978
     file: "crates/napl/src/staging.rs"
     lines:
-      - 1204
-      - 1222
+      - 1254
+      - 1272
     note: "the working tree gives a module no held, covered, manifest, entry, hidden or ignored file"
   - promptLines:
-      - 958
-      - 960
+      - 975
+      - 977
     file: "crates/napl/src/target.rs"
     lines:
       - 127
       - 135
     note: "the entry file of every target is nobody's to take"
   - promptLines:
-      - 961
-      - 962
+      - 978
+      - 979
     file: "crates/napl/src/staging.rs"
     lines:
-      - 1209
-      - 1211
+      - 1259
+      - 1261
     note: "a source directory reached through a link is noted, so its files are taken and no ignore rule read"
   - promptLines:
-      - 965
-      - 966
+      - 982
+      - 983
     file: "crates/napl/src/paths.rs"
     lines:
       - 48
       - 51
     note: "a candidate path with a hidden segment is refused"
   - promptLines:
-      - 965
-      - 966
+      - 982
+      - 983
     file: "crates/napl/src/candidate.rs"
     lines:
       - 97
       - 97
     note: "every candidate entry is judged by the canonical path rule"
   - promptLines:
-      - 1091
-      - 1093
+      - 1108
+      - 1110
     file: "crates/napl/src/transport.rs"
     lines:
       - 210
       - 263
     note: "a range whose only added or removed lines are blank is carried from its first to its last surviving line"
   - promptLines:
-      - 1110
-      - 1116
+      - 1127
+      - 1133
     file: "crates/napl/src/commandset.rs"
     lines:
       - 29
       - 32
     note: "the --attribution flag says entries naming claim replace, drop or add claim by claim"
   - promptLines:
-      - 1110
-      - 1118
+      - 1127
+      - 1135
     file: "crates/napl/src/attribution.rs"
     lines:
       - 656
       - 672
     note: "a map in which any entry names a claim is read as edits of the record, every entry"
   - promptLines:
-      - 1114
-      - 1116
+      - 1131
+      - 1133
     file: "crates/napl/src/attribution.rs"
     lines:
       - 674
       - 699
     note: "claim replaces, claim with drop alone removes, and no claim adds"
   - promptLines:
-      - 1116
-      - 1119
+      - 1133
+      - 1136
     file: "crates/napl/src/staging.rs"
     lines:
-      - 1696
-      - 1706
+      - 1746
+      - 1756
     note: "claims nobody names are carried, replaced ones keep their place and added ones follow"
   - promptLines:
-      - 1119
-      - 1121
+      - 1136
+      - 1138
     file: "crates/napl/src/staging.rs"
     lines:
-      - 1673
-      - 1695
+      - 1723
+      - 1745
     note: "a name used twice or out of range or a listed claim left out is refused with the indexes"
   - promptLines:
-      - 1121
-      - 1127
+      - 1138
+      - 1144
     file: "crates/napl/src/attribution.rs"
     lines:
       - 359
       - 375
     note: "each removed claim is answered as it was recorded"
   - promptLines:
-      - 1121
-      - 1127
+      - 1138
+      - 1144
     file: "crates/napl/src/staging.rs"
     lines:
-      - 1510
-      - 1525
+      - 1560
+      - 1575
     note: "droppedClaims is absent when nothing was dropped"
   - promptLines:
-      - 1124
-      - 1127
+      - 1141
+      - 1144
     file: "crates/napl/src/staging.rs"
     lines:
-      - 1584
-      - 1597
+      - 1634
+      - 1647
     note: "a file with no claim member and no edits true is read as the listed claims or the complete map"
   - promptLines:
-      - 1124
-      - 1129
+      - 1141
+      - 1146
     file: "crates/napl/src/staging.rs"
     lines:
-      - 1626
-      - 1635
+      - 1676
+      - 1685
     note: "under --no-verify a claim map edits the record and nothing is validated"
   - promptLines:
-      - 1129
-      - 1131
+      - 1146
+      - 1148
     file: "crates/napl/src/staging.rs"
     lines:
-      - 1590
-      - 1594
+      - 1640
+      - 1644
     note: "a staged record's own map is taken as the whole map it is"
   - promptLines:
-      - 1136
-      - 1136
+      - 1153
+      - 1153
     file: "crates/napl/src/lines.rs"
     lines:
       - 37
       - 44
     note: "the file line of a semantic body line"
   - promptLines:
-      - 1331
-      - 1332
+      - 1348
+      - 1349
     file: "crates/napl/src/commit.rs"
     lines:
       - 192
       - 202
     note: "the pipeline refuses a path that would gain a second owner right after verifying the record"
   - promptLines:
-      - 2184
-      - 2194
+      - 2204
+      - 2214
     file: "crates/napl/src/transaction.rs"
     lines:
       - 964
       - 982
     note: "a commit or move that takes a module out of another crate derives that crate again and names it when left empty"
   - promptLines:
-      - 2184
-      - 2193
+      - 2204
+      - 2213
     file: "crates/napl/src/transaction.rs"
     lines:
       - 1037
       - 1077
     note: "a crate left keeps its other lines, and a blank entry file is removed"
   - promptLines:
-      - 2187
-      - 2193
+      - 2207
+      - 2213
     file: "crates/napl/src/transaction.rs"
     lines:
       - 1214
       - 1220
     note: "the answer names an emptied crate under readyToDelete"
   - promptLines:
-      - 2194
-      - 2200
+      - 2214
+      - 2220
     file: "crates/napl/src/mv.rs"
     lines:
       - 273
       - 282
     note: "an old file that differs or is missing is an edit, unless another module holds it or it was moved by hand"
   - promptLines:
-      - 2194
-      - 2197
+      - 2214
+      - 2217
     file: "crates/napl/src/mv.rs"
     lines:
       - 297
       - 306
     note: "mv refuses an edit with base-output-changed and says to record or restore first"
   - promptLines:
-      - 2200
-      - 2203
+      - 2220
+      - 2223
     file: "crates/napl/src/mv.rs"
     lines:
       - 307
       - 316
     note: "mv never writes over a file whose bytes are not the ones it writes"
   - promptLines:
-      - 2204
-      - 2205
+      - 2224
+      - 2225
     file: "crates/napl/src/mv.rs"
     lines:
       - 161
       - 161
     note: "the disk is judged before anything is staged"
   - promptLines:
-      - 2204
-      - 2205
+      - 2224
+      - 2225
     file: "crates/napl/src/commit.rs"
     lines:
       - 411
       - 413
     note: "and the caller's judgement runs again inside the lock before the head moves"
   - promptLines:
-      - 2214
-      - 2215
+      - 2234
+      - 2235
     file: "crates/napl/src/remove.rs"
     lines:
       - 95
       - 99
     note: "the files remove owns are those no other module holds"
   - promptLines:
-      - 2218
-      - 2221
+      - 2238
+      - 2241
     file: "crates/napl/src/transaction.rs"
     lines:
       - 1047
       - 1056
     note: "without an entry file a crate is emptied when no recorded module holds a file under its src"
   - promptLines:
-      - 2292
-      - 2294
+      - 2312
+      - 2314
     file: "crates/napl/src/editor.rs"
     lines:
       - 144
       - 148
     note: "the drift marks the server is given"
   - promptLines:
-      - 2292
-      - 2294
+      - 2312
+      - 2314
     file: "crates/napl/src/editor.rs"
     lines:
       - 105
       - 139
     note: "the verdict marks"
   - promptLines:
-      - 2294
-      - 2294
+      - 2314
+      - 2314
     file: "crates/napl/src/editor.rs"
     lines:
       - 183
       - 201
     note: "the claims behind a covered line"
   - promptLines:
-      - 2294
-      - 2294
+      - 2314
+      - 2314
     file: "crates/napl/src/editor.rs"
     lines:
       - 248
       - 276
     note: "the reasons behind a claim"
   - promptLines:
-      - 2294
-      - 2294
+      - 2314
+      - 2314
     file: "crates/napl/src/editor.rs"
     lines:
       - 364
       - 400
     note: "the proposal lenses"
   - promptLines:
-      - 2295
-      - 2295
+      - 2315
+      - 2315
     file: "crates/napl/src/editor.rs"
     lines:
       - 410
-      - 449
+      - 455
     note: "an approval is passed to the decision surface"
   - promptLines:
-      - 2295
-      - 2296
+      - 2315
+      - 2316
     file: "crates/napl/src/lines.rs"
     lines:
       - 17
       - 55
     note: "a semantic body line maps to its file line and back"
   - promptLines:
-      - 603
-      - 604
+      - 620
+      - 621
     file: "crates/napl/src/directive.rs"
     lines:
       - 192
@@ -971,16 +971,16 @@ entries:
       - 115
     file: "crates/napl/src/staging.rs"
     lines:
-      - 143
-      - 146
+      - 144
+      - 147
     note: "take on an anchored or spec module is a usage error"
   - promptLines:
       - 114
       - 114
     file: "crates/napl/src/staging.rs"
     lines:
-      - 414
-      - 418
+      - 457
+      - 461
     note: "take needs --module"
   - promptLines:
       - 115
@@ -1043,8 +1043,8 @@ entries:
       - 126
     file: "crates/napl/src/staging.rs"
     lines:
-      - 219
-      - 225
+      - 220
+      - 226
     note: "the answer of add carries handedOver when something changed hands"
   - promptLines:
       - 132
@@ -1071,128 +1071,128 @@ entries:
       - 384
     note: "and the hand over is judged again there"
   - promptLines:
-      - 402
-      - 404
+      - 403
+      - 405
     file: "crates/napl/src/objects.rs"
     lines:
       - 86
       - 88
     note: "a module state records the promptPath it landed from"
   - promptLines:
-      - 402
-      - 404
+      - 403
+      - 405
     file: "crates/napl/src/commit.rs"
     lines:
       - 545
       - 556
     note: "commit puts the staged prompt path into the module state"
   - promptLines:
-      - 850
-      - 852
+      - 867
+      - 869
     file: "crates/napl/src/surface.rs"
     lines:
       - 60
       - 67
     note: "the surface body names DEFINITION_CONTRACT as its contractVersion"
   - promptLines:
-      - 913
-      - 915
+      - 930
+      - 932
     file: "crates/napl/src/staging.rs"
     lines:
-      - 2065
-      - 2077
+      - 2115
+      - 2127
     note: "the outcomes and held paths that make a refused record stale"
   - promptLines:
-      - 915
-      - 917
+      - 932
+      - 934
     file: "crates/napl/src/staging.rs"
     lines:
-      - 2009
-      - 2011
+      - 2059
+      - 2061
     note: "a stale record is answered with dropCommand beside record"
   - promptLines:
-      - 916
-      - 918
+      - 933
+      - 935
     file: "crates/napl/src/staging.rs"
     lines:
-      - 2079
-      - 2088
+      - 2129
+      - 2138
     note: "the drop command names the record and the workspace the caller gave"
   - promptLines:
-      - 917
-      - 919
+      - 934
+      - 936
     file: "crates/napl/src/staging.rs"
     lines:
-      - 2090
-      - 2105
+      - 2140
+      - 2155
     note: "drop discards one record directory of the staging area and refuses any other path"
   - promptLines:
-      - 918
-      - 918
+      - 935
+      - 935
     file: "crates/napl/src/commandset.rs"
     lines:
       - 465
       - 471
     note: "drop without staged is a usage error"
   - promptLines:
-      - 947
-      - 948
+      - 964
+      - 965
     file: "crates/napl/src/staging.rs"
     lines:
-      - 1050
-      - 1061
+      - 1100
+      - 1111
     note: "an overlay goes onto nothing for a recorded module that holds no file"
   - promptLines:
-      - 1124
-      - 1127
+      - 1141
+      - 1144
     file: "crates/napl/src/attribution.rs"
     lines:
       - 656
       - 672
     note: "edits true reads the whole map as edits, so it can only add"
   - promptLines:
-      - 2149
-      - 2150
+      - 2169
+      - 2170
     file: "crates/napl/src/objects.rs"
     lines:
       - 269
       - 280
     note: "a snapshot takes the migrations of all its parents together"
   - promptLines:
-      - 2149
-      - 2150
+      - 2169
+      - 2170
     file: "crates/napl/src/objects.rs"
     lines:
       - 309
       - 311
     note: "the migrations member is omitted when there are none"
   - promptLines:
-      - 2188
-      - 2189
+      - 2208
+      - 2209
     file: "crates/napl/src/mv.rs"
     lines:
       - 49
       - 54
     note: "the answer of mv lists leftReferences only when some line is left"
   - promptLines:
-      - 2189
-      - 2192
+      - 2209
+      - 2212
     file: "crates/napl/src/mv.rs"
     lines:
       - 211
       - 250
     note: "the old entry file is asked for lines naming the moved modules and files, and nothing is edited"
   - promptLines:
-      - 2190
-      - 2192
+      - 2210
+      - 2212
     file: "crates/napl/src/target.rs"
     lines:
       - 652
       - 728
     note: "mod items, use paths, code and macro tokens and path attributes name a module; comments and strings do not"
   - promptLines:
-      - 2218
-      - 2219
+      - 2238
+      - 2239
     file: "crates/napl/src/remove.rs"
     lines:
       - 233
@@ -1203,14 +1203,86 @@ entries:
       - 219
     file: "crates/napl/src/commandset.rs"
     lines:
-      - 515
-      - 527
+      - 521
+      - 533
     note: "status --human prints the harness table ahead of the canonical report"
   - promptLines:
-      - 1138
-      - 1138
+      - 1155
+      - 1155
     file: "crates/napl/src/staging.rs"
     lines:
-      - 220
       - 221
+      - 222
     note: "the answer of add carries the secret-in-spec warnings"
+  - promptLines:
+      - 233
+      - 236
+    file: "crates/napl/src/cli.rs"
+    lines:
+      - 310
+      - 312
+    note: "the dispatch loop asks requires::guard about the command before its body runs"
+  - promptLines:
+      - 446
+      - 449
+    file: "crates/napl/src/source.rs"
+    lines:
+      - 137
+      - 156
+    note: "a module name is 1 to 100 letters or digits of any script, -, _ or ., and not . or .."
+  - promptLines:
+      - 449
+      - 451
+    file: "crates/napl/src/source.rs"
+    lines:
+      - 158
+      - 165
+    note: "a hand-written anchor is 1 to 100 ASCII letters, digits, -, _, / and ."
+  - promptLines:
+      - 455
+      - 459
+    file: "crates/napl/src/source.rs"
+    lines:
+      - 236
+      - 262
+    note: "check_names refuses with mapping-integrity, naming the file, line and rule of each fault"
+  - promptLines:
+      - 455
+      - 456
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 304
+      - 345
+    note: "add and commit hold the working-tree or staged prompt to the rule for names"
+  - promptLines:
+      - 455
+      - 456
+    file: "crates/napl/src/staging.rs"
+    lines:
+      - 2407
+      - 2412
+    note: "commit asks the rule before anything of the record is installed"
+  - promptLines:
+      - 1830
+      - 1833
+    file: "crates/napl/src/porcelain.rs"
+    lines:
+      - 168
+      - 181
+    note: "the deprecation member is read from the sync notice file alone"
+  - promptLines:
+      - 1830
+      - 1833
+    file: "crates/napl/src/commandset.rs"
+    lines:
+      - 515
+      - 520
+    note: "status adds the deprecation member before the --human rendering"
+  - promptLines:
+      - 2333
+      - 2335
+    file: "crates/napl/src/editor.rs"
+    lines:
+      - 429
+      - 434
+    note: "an approval asks the version pin of the workspace first and is refused with its text"
