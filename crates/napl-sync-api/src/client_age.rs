@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const CLIENT_HEADER: &str = "napl-client";
 const SUPPORTED_DAYS: i64 = 180;
 const SECONDS_PER_DAY: u64 = 86_400;
-const PAGE: &str = "<https://napl-lang.conciv.dev/docs/sync#client-versions>; rel=\"deprecation\"";
+const PAGE: &str = "<https://napl.dev/docs/sync#client-versions>; rel=\"deprecation\"";
 
 /// Tells a client released more than 180 days before `now` that its support has ended.
 pub fn announce(request: &HeaderMap, now: SystemTime, answer: &mut HeaderMap) {

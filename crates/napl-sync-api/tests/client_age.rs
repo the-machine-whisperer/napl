@@ -29,7 +29,7 @@ fn support_ends_after_the_hundred_and_eightieth_day() {
     assert_eq!(old["deprecation"], ENDED);
     assert_eq!(
         old["link"],
-        "<https://napl-lang.conciv.dev/docs/sync#client-versions>; rel=\"deprecation\""
+        "<https://napl.dev/docs/sync#client-versions>; rel=\"deprecation\""
     );
     assert_eq!(old.len(), 2);
 }
