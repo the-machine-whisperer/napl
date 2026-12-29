@@ -20,7 +20,7 @@ use napl_store::store_linemap::object;
 use napl_store::store_txn_core::{CommitMarker, InstallStep};
 use serde_json::{json, Map, Value};
 
-use crate::amend::{outline, Outline};
+use crate::amend::{outline, Outline, Section};
 use crate::attribution::{self, Attribution, Direction, Entry};
 use crate::canon::{canonical_bytes, hash_json};
 use crate::cli::CliResult;
@@ -232,13 +232,27 @@ fn semantic_lines(physical: &str, semantic: &str, fences: &[(u32, u32)]) -> BTre
     out
 }
 
+/// The anchor records name a section by: the `{#id}` as its heading writes it,
+/// also where the id breaks the rule and so sets no anchor, so that what an older
+/// napl recorded still matches.
+fn recorded_anchor(section: &Section) -> &str {
+    section
+        .title
+        .rsplit_once("{#")
+        .filter(|_| !section.explicit)
+        .and_then(|(_, tail)| tail.strip_suffix('}'))
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .unwrap_or(&section.anchor)
+}
+
 /// The durable reference of one sentence: its section anchor and the first 16 hex
 /// digits of its hash, with an ordinal only when the section repeats it.
 fn reference_of(shape: &Outline, hashes: &[String], index: usize) -> String {
     let sentence = &shape.sentences[index];
     let anchor = sentence
         .section
-        .map_or("", |section| shape.sections[section].anchor.as_str());
+        .map_or("", |section| recorded_anchor(&shape.sections[section]));
     let short = &hashes[index][..16];
     let twins: Vec<usize> = shape
         .sentences
@@ -263,7 +277,7 @@ pub fn section_hash(text: &str, anchor: &str) -> Option<(String, (u32, u32))> {
     let section = shape
         .sections
         .iter()
-        .find(|section| section.anchor == anchor)?;
+        .find(|section| recorded_anchor(section) == anchor)?;
     let line = |offset: usize| text[..offset].matches('\n').count() as u32 + 1;
     let body = &text[section.start..section.end];
     let first = line(section.start);

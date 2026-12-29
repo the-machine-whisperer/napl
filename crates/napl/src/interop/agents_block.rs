@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 
 use crate::amend::outline;
 use crate::error::Result;
+use crate::source::is_module_name;
 use crate::workspace::discover_sources;
 
 use super::{io_error, rejected};
@@ -16,6 +17,7 @@ pub const MAX_BYTES: usize = 2048;
 
 const MAX_NAME_BYTES: usize = 40;
 const MAX_LISTED_PROPOSALS: usize = 3;
+const UNFIT_NAME: &str = "(a name napl does not record)";
 
 pub fn refresh(workspace: &Path) -> Result<bool> {
     let Some(text) = read(workspace)? else {
@@ -151,7 +153,7 @@ fn footer(workspace: &Path) -> Result<Vec<String>> {
         approved
             .iter()
             .take(MAX_LISTED_PROPOSALS)
-            .map(|proposal| format!("- {} in {}", clean(&proposal.id), clean(&proposal.module))),
+            .map(|proposal| format!("- {} in {}", clean(&proposal.id), shown(&proposal.module))),
     );
     lines.push(format!("drift findings: {drift}"));
     Ok(lines)
@@ -164,7 +166,15 @@ fn module_line(module: &str, text: &str) -> String {
         .filter(|section| (1..=2).contains(&section.level))
         .count();
     let noun = if count == 1 { "section" } else { "sections" };
-    format!("- {}: {count} {noun}", clean(module))
+    format!("- {}: {count} {noun}", shown(module))
+}
+
+fn shown(module: &str) -> String {
+    if is_module_name(module) {
+        clean(module)
+    } else {
+        UNFIT_NAME.to_string()
+    }
 }
 
 fn clean(text: &str) -> String {

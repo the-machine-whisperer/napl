@@ -4,7 +4,7 @@ use std::path::Path;
 use napl_store::hash::content_hash;
 use serde_json::{json, Map, Value};
 
-use super::common::{delimit, delimited, refusal_json};
+use super::common::{delimit, delimited, failed, refusal_json};
 use super::drafts::{proposal_exists, write_proposal, Landing};
 use super::existing::{self, existing, Beside};
 use super::state::{discover, read_module, unknown_module};
@@ -25,7 +25,7 @@ use crate::proposals::{
 };
 use crate::review::{hand_edits, judge};
 use crate::scrub::scrub;
-use crate::source::SourceModule;
+use crate::source::{check_names, SourceModule};
 
 const AMENDED: &str = "amended";
 const NO_SPEC_CHANGE: &str = "no-spec-change";
@@ -772,6 +772,9 @@ fn store_draft(
     request: &Request,
     draft: &Unstored,
 ) -> Result<(String, Landing, Vec<String>), Refusal> {
+    for text in [draft.current, draft.amendment.result.as_str()] {
+        check_names(&draft.source.path, text).map_err(|err| failed("module", err))?;
+    }
     let refs: Vec<Value> = request
         .prompt_event_ids
         .iter()

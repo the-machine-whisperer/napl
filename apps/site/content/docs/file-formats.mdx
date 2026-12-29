@@ -38,7 +38,7 @@ SESSION_EXPIRED, never silently renewed.
 
 | Field     | Type       | Required | Description                                                                     |
 | --------- | ---------- | -------- | ------------------------------------------------------------------------------- |
-| `module`  | `string`   | yes      | The module's identity: a name, not a file path. The prompt's location declares placement. |
+| `module`  | `string`   | yes      | The module's identity: a [name](#names), not a file path. The prompt's location declares placement. |
 | `kind`    | `string`   | no       | `generated` (default), `anchored` or `spec`. See [Spec-only modules](/docs/specs).       |
 | `covers`  | `string[]` | anchored | Globs naming the code an `anchored` module describes.                           |
 | `satisfies` | `string[]` | no     | Spec sections this module answers to, as `module#section`.                      |
@@ -49,6 +49,19 @@ SESSION_EXPIRED, never silently renewed.
 
 Each `tests` entry is `{ name, given, expect }`, all data. Behavior that can't be
 expressed as a `given`/`expect` pair belongs in the prose contract, not the frontmatter.
+
+### Names
+
+A module name is 1 to 100 characters, each a letter or digit of any script, `-`, `_` or
+`.`, and is not `.` or `..`. The rule holds for `module`, `deps` and `roots`.
+
+A heading may set its own anchor with `{#id}`, where `id` is 1 to 100 ASCII letters,
+digits, `-`, `_`, `/` and `.`. A `{#...}` that breaks this rule sets no anchor and stays
+part of the title.
+
+`napl check` reports a name that breaks either rule, and `napl add`, `napl commit` and a
+proposal refuse the prompt and record nothing. What an older napl already recorded stays
+readable.
 
 ## Body directives
 

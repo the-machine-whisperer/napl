@@ -40,7 +40,7 @@ use crate::scrub::{
     spec_config, spec_finding, spec_hits, unallowed_hits, unix_text, unread_finding, veiled,
     SpecHit,
 };
-use crate::source::{parse_source, MINIMAL_PROMPT, SOURCE_EXTENSION};
+use crate::source::{name_faults, parse_source, MINIMAL_PROMPT, SOURCE_EXTENSION};
 
 /// The findings schema version. Bumped only when the shape changes.
 pub const CHECK_VERSION: u32 = 1;
@@ -68,7 +68,9 @@ pub(crate) fn run_check(cwd: &Path, args: &[String]) -> Result<CliResult> {
         Ok(_) => Vec::new(),
         Err(err) => vec![finding(&file, &text, &err.detail)],
     };
-    findings.extend(module_grammar_findings(&file, &text));
+    let grammar = module_grammar_findings(&file, &text);
+    findings.extend(name_findings(&file, &text, &grammar));
+    findings.extend(grammar);
     if let Some(naming) = extension_finding(&file, &absolute) {
         findings.push(naming);
     }
@@ -307,6 +309,27 @@ fn module_grammar_findings(file: &str, text: &str) -> Vec<Value> {
         ))];
     }
     Vec::new()
+}
+
+/// Findings for the names that keep a prompt from being recorded, but for a
+/// `module:` line the grammar findings already report.
+fn name_findings(file: &str, text: &str, reported: &[Value]) -> Vec<Value> {
+    name_faults(text)
+        .into_iter()
+        .filter(|fault| {
+            !reported
+                .iter()
+                .any(|one| one["line"] == fault.line && one["rule"] == fault.rule)
+        })
+        .map(|fault| {
+            json!({
+                "detail": fault.detail,
+                "file": file,
+                "line": fault.line,
+                "rule": fault.rule,
+            })
+        })
+        .collect()
 }
 
 /// The count of file lines the frontmatter occupies, including both fences, so

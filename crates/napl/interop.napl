@@ -58,7 +58,8 @@ sentence of any prompt and no proposal summary is copied, because no list of
 words can tell every directive. A block an earlier napl wrote, with titles, is
 replaced by the same commands that refresh it. Names and ids are reduced to
 letters, digits, spaces and a small set of punctuation and are cut at 40
-bytes.
+bytes. A module whose name breaks the rule in napl.napl is listed as
+`(a name napl does not record)`, since plain words can tell a directive too.
 
 ## git-ai notes
 
