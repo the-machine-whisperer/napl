@@ -29,12 +29,13 @@ explained. Do not reimplement their types or logic.
 zlib streams in them, `spec_gate.rs` holds the spec comparison that
 `precommit` and `spec-sync` share, and `outside.rs` the changed files that
 lie outside every module, which `precommit` and the ci module report.
+`adopt.rs` belongs to the adopt module.
 
 ## Registration
 
 The registry projection `src/lib.rs` declares `review` and extends the
-registry from its command table, which holds `postcommit`, `precommit`,
-`review` and `spec-sync`.
+registry from its command table, which holds `adopt`, `postcommit`,
+`precommit`, `review` and `spec-sync`.
 
 ## The policy file
 
@@ -60,8 +61,19 @@ digits, dot, underscore, at sign and hyphen, at most 128), `review.viaPr`
 `generated`), `autoGuards.forbidRemove` (boolean), `commitGate`
 (`undispositioned` or `off`), `drift.ci` (`warn` or `block`),
 `ci.pendingProposals.proposed` and `ci.pendingProposals.approvedUnrealized`
-(`warn` or `fail`), `excerpts` (`none`, `rationale` or `prompt`) and
-`rawSync` (boolean).
+(`warn` or `fail`), `excerpts` (`none` or `rationale`), `rawSync`
+(boolean), `preToolGate` (`off`, the default, or `commit`) and
+`localRetentionDays` (integer 1 to 3650, default 90).
+
+Three values napl would accept and then ignore are `policy-invalid`, each
+with what works instead: `review.viaPr: true` (name who must approve in
+`review.approvers`), `rawSync: true` (raw prompts never sync) and
+`excerpts: "prompt"` (use `rationale` or `none`). Every reader parses the
+policy the same way, so a committed policy that holds one is reported by
+each of them. The two exceptions are the policies a change is judged by,
+the policy in force, the approved text, and the policy of a base commit:
+there a refused value reads as its default and every other field still
+binds, so an approval it asks for is never lost.
 
 A policy read is `{v, source, policyHash, effective, headPolicyChanged}`:
 the source (`working-tree`, `base-commit` or `base-absent`), the SHA-256
@@ -308,7 +320,12 @@ another approval.
 `surfaces::offer(workspace, id)` builds what a person is shown: the
 module, the rationale, the linked prompts and the sentences removed and
 added, with control and text-reordering characters replaced, and a
-fingerprint of the proposal as shown. For a proposal of claims alone it
+fingerprint of the proposal as shown. A page and an approval
+prompt show each linked prompt as `preview` of the scrub module answers
+it, clipped, and a single view as `preview_whole` answers it, invisible
+format characters removed first; when it answers nothing, its one sentence
+stands in place of the prompt. The reason of an answer without an amendment
+is shown as a preview. For a proposal of claims alone it
 asks whether the lines are what the sentences describe and shows the
 sentences, the claimed lines and their text, never an empty change. A
 decision made against an offer whose proposal, rationale, claimed lines or
@@ -333,7 +350,16 @@ input is required; neither or both prints `policy-input-absent` and
 exits 2. The base input is the policy of the base commit, a file or
 standard input, parsed as above with source `base-commit`; with
 `--base-policy-absent` the defaults apply with source `base-absent`. A
-base policy that fails to parse stops with its failure, exit 36 or 24.
+base policy that fails to parse stops with its failure, exit 36 or 24,
+except for the three values napl refuses: a base that holds one is read as
+the policy in force is, that value at its default and every other field
+binding, so a repository that committed one is not locked. Each such value
+is a warning finding `policy-value-refused` with `path`, `field` and
+`detail`, and the same objects are the policy read's `warnings`, absent when
+there are none, which is how `napl ci drift` says it too. The pull request
+that repairs the policy is a policy change like any other and passes once the
+base policy's approval of it is recorded; one that adds such a value fails as
+any unapproved policy change does.
 A relative file is resolved from the current directory.
 
 The head policy, the working tree's `.napl/policy.json`, is never
@@ -363,14 +389,17 @@ lines set aside, and that no shared proposal explains, is the failing
 finding `spec-unexplained`, and so is a recorded module whose file is
 gone. It holds for every module kind. This comparison is the only one: the
 intent diff of the ci module and the answers of the mcp module call it for
-the workspace. A module the store has no record
+the workspace. An adoption that counts under the base policy, as the adopt
+module says, stands in for the recorded prompt of its module, here and in
+the comparison with the base snapshot. A module the store has no record
 of is `spec-new`. It is a warning, except where the ci module runs the
 check with a base snapshot and the base commit does not already hold that
 file with the same text: there it fails until a shared proposal, other
 than a claims-only one, holds the file's text, so a new hand-written spec
 blocks like a changed one. A landing a person approved records the module,
 so it is not new. A prompt an earlier pull request merged unrecorded
-warns in every later one until it is recorded, and texts compare with line
+warns in every later one until it is recorded or a person adopts it, and
+texts compare with line
 endings, trailing blanks and runs of blank lines set aside. The check reads
 the base commit's file from the git objects itself, loose or packed,
 spawning nothing. Without a base to compare, in a local run, with no base
@@ -415,7 +444,7 @@ included, and judges what the commit would hold, which is the git index,
 the one `GIT_INDEX_FILE` names while git commits, and never an unstaged
 edit. It reads that index and the loose and packed objects it names
 itself, spawning nothing. Outside a git repository the working files
-stand for the index. It runs five gates in order. The first that refuses
+stand for the index. It runs six gates in order. The first that refuses
 prints its body and exits 1. A policy that does not parse stops it with
 that failure.
 
@@ -426,6 +455,27 @@ staged one only in its line endings is read in its place.
 
 - `policy-changed-undecided`: the list names `.napl/policy.json` and the
   staged file, or its absence, is not the policy in force.
+- `secret-in-spec`: a listed `.napl` file holds, in a line this commit adds,
+  what the `scrub` module's spec rules match. The findings name path, line
+  and rule, never the text, and the refusal says how to go on: remove it;
+  for a denied word, take it off `deny` in `.napl/redact.json`; and for a
+  match of the classes `secret` or `private-key` that is not a secret, add
+  the entry that allows it to `allowInSpec` there and `git add` the file. A
+  failing finding of those classes holds the entry as `allow`, `{path, rule,
+  sha256}`, and each entry is also printed once on standard error. The
+  entries are judged from the staged `.napl/redact.json`, so one commit holds
+  both the text and its entry, and an entry that is not staged counts for
+  nothing; the deny list is read from the working tree. A line
+  is added when the committed file of that path holds it fewer times than
+  the staged one, counting also the lines of listed prompts the commit
+  removes, so a renamed prompt adds nothing. The committed files are those
+  of HEAD, of the merged heads while a merge is being committed, and of the
+  parents of HEAD for `postcommit`; what cannot be read holds nothing. A
+  match git already holds is a warning, a finding and a line on standard
+  error. A `.napl/redact.json` that does not read refuses a commit that
+  holds a prompt, as `redact-config-unreadable`, because its deny list
+  cannot be applied. This gate comes before the next ones so that no fix
+  they ask for copies the secret into the store.
 - `store-unusable`: `commitGate` is `undispositioned` and
   `event_store::usable::check` fails, so a prompt could be lost unseen.
 - `prompts-undispositioned`: `commitGate` is `undispositioned` and a
@@ -436,7 +486,8 @@ staged one only in its line endings is read in its place.
   event of that session after it, or under its turn id, are set aside
   while no stop or session end has followed it, a stop answered with a
   reminder not counting as one. They stay open for Stop, and every
-  earlier prompt counts.
+  earlier prompt counts. `event_store::links` says which turn is
+  running, for this gate as for the pre-tool gate of `hook`.
 - `spec-unexplained`: a listed `.napl` file whose staged text differs
   from every prompt the staged store records for its module and that no
   open proposal of this machine, private or shared, explains, or a listed
@@ -450,22 +501,24 @@ staged one only in its line endings is read in its place.
   body lists it under `findings` as `spec-new`.
 - `store-objects-unstaged`: the list names a napl record outside
   `.napl/store/objects/`, and an object reachable from the store's head or
-  from a proposal, provenance or policy record is held only by files that
+  from a proposal, provenance, policy or adoption record is held only by files that
   are neither in the list nor tracked by git, or a provenance file is
   itself neither. The body names up to twenty of those files under
   `missing`. What git tracks is read from its index file, versions 2 to 4;
   an index that cannot be read passes this gate.
 
-It prints `{v, outcome: success, checked}` when all five pass, with the
-findings below and `spec-new` under `findings` when there are any.
+It prints `{v, outcome: success, checked}` when all six pass, with the
+`secret-in-spec` warnings, the findings below and `spec-new` under
+`findings` when there are any.
 
 ### Warnings about the staged code
 
-When the five gates pass, it says what the staged code leaves unexplained.
+When the six gates pass, it says what the staged code leaves unexplained.
 These are findings of `level: warn` and never change the exit code. Each is
 also a line on standard error, one line for each file or proposal. Standard
 error gets at most ten lines for each finding name and then one with the
-count of the rest; the JSON holds them all.
+count of the rest; the JSON holds them all. A reason that would quote text
+the spec rules match is withheld.
 
 - `code-unexplained` `{module, path, lines}`: a staged file under an
   anchored module's `covers` holds changed lines nothing explains, one

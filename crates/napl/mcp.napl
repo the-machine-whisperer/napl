@@ -128,7 +128,7 @@ empty and `proposalsRefused` says why.
 as `{promptEventId, preview, at, editedPaths}`, where `editedPaths` holds
 the paths editing tools named and those seen changed in the working tree
 since the prompt arrived, as the hook module records; `captureGaps` lists the
-newest 50 capture gaps. `setAside` lists the prompt events whose latest
+newest 50 capture gaps, each as `shown` of the event store gives it. `setAside` lists the prompt events whose latest
 disposition is `deferred`, newest 50, each `{promptEventId, disposition,
 reason, preview, at}` with `reason` null when none was given, as the hook
 module describes them, and is absent when there are none; it counts for no
@@ -465,7 +465,10 @@ whose template any proposal id answers. Spec text in them is wrapped in
 The prompt `napl-reconcile` takes no argument and asks the agent to
 record every open prompt event with `napl_propose`, listing the newest 20
 and, as data, the standing verdicts whose direction a person chose as
-`update-spec` or `update-code`.
+`update-spec` or `update-code`. Every prompt preview the server answers, in
+`napl_state`, in the digest resource, in this list and in a refusal that
+names open prompt events, is the one the digest module describes, and so is
+the `reason` of a `setAside` entry.
 
 ## Approval by elicitation
 

@@ -15,11 +15,13 @@ A project can list its own words to remove, such as a customer or product name, 
 ```json
 { "v": 1, "deny": ["Project Falcon"] }
 ```
+
+The same file can list, in `allowInSpec`, matches in your prompts that are not secrets. That list changes what napl warns about and refuses in a prompt, and nothing about what it removes or blocks here.
 :::
 
 # napl_redact: the C-11 rule set and the server rescan
 
-This module is the redaction engine. It is a library, `napl_redact`, and one small binary, `napl-redact`, in the crate `crates/napl-redact`. The crate always builds: it has no cargo features, and it depends only on `regex` and `serde_json`. The scoring rig `napl-bench redaction` runs the binary as its rules command. Nothing here reads the clock or the environment or the network, starts a process, or uses randomness: the same text and config always give the same hits. The only file the library reads is the project config, in `load_config`. The binary reads standard input and writes standard output and nothing else. `src/lib.rs` is the sorted list of `pub mod` lines for the files below, followed by the re-export of the library API: `RedactConfig`, `load_config`, `redact`, `scan`, `Redaction` and `RuleHit`. The crate has no code comments.
+This module is the redaction engine. It is a library, `napl_redact`, and one small binary, `napl-redact`, in the crate `crates/napl-redact`. The crate always builds: it has no cargo features, and it depends only on `regex` and `serde_json`. The scoring rig `napl-bench redaction` runs the binary as its rules command. Nothing here reads the clock or the environment or the network, starts a process, or uses randomness: the same text and config always give the same hits. The only file the library reads is the project config, in `load_config`. The binary reads standard input and writes standard output and nothing else. `src/lib.rs` is the sorted list of `pub mod` lines for the files below, followed by the re-export of the library API: `RedactConfig`, `SpecAllowance`, `load_config`, `parse_config`, `redact`, `scan`, `deny_matches`, `Redaction`, `RuleHit`, `redact_head`, `Head` and `PREVIEW_WINDOW`. The crate has no code comments.
 
 The rules are data plus a few checks. A hit is a half-open byte range of the scanned text, `start..end`, in UTF-8 bytes, with a tier and a rule name. A text with no hit is clean. Three tiers carry the meaning of C-11: `high` is a high-confidence secret, which blocks a push; `medium` is a key-name or entropy heuristic, which is redacted with a marker; `pii` is personal data, which is redacted.
 
@@ -35,7 +37,19 @@ Pure functions over strings. `luhn_valid` is true for a digit string of at least
 
 ## engine
 
-The shared matcher. A `Spec` names a rule, its tier, a regular expression, optionally the capture groups whose first participating group gives the reported range (otherwise the whole match), an `Edge` for each side, and an accept function that receives the whole text and the candidate range. `Edge::Open` accepts any neighbour. `Edge::Word` rejects a neighbouring character that is an ASCII letter, digit or underscore. `Edge::Url` also rejects a hyphen. The edge is checked on the character just outside the reported range, and a missing neighbour, at the start or end of the text, is accepted. `compile` builds every pattern once and panics with the rule name when a pattern does not compile. `find` returns the hits of one compiled pattern: every match that passes both edges and the accept function. The regular expressions use the `regex` crate, whose search time is linear in the text, so no input can make a scan blow up.
+The shared matcher. A `Spec` names a rule, its tier, a regular expression, optionally the capture groups whose first participating group gives the reported range (otherwise the whole match), an `Edge` for each side, a gate and an accept function that receives the whole text and the candidate range. `Edge::Open` accepts any neighbour. `Edge::Word` rejects a neighbouring character that is an ASCII letter, digit or underscore. `Edge::Url` also rejects a hyphen. The edge is checked on the character just outside the reported range, and a missing neighbour, at the start or end of the text, is accepted. The gate is a `Needs`: `Anything`, `AnyOf` a list of literals of which the text must hold one, or `Check`, a function of the `seen` module; `needing` sets it. A gate holds wherever its pattern has a match, so it never changes what is found. `compile` compiles nothing: `Pattern::regex` compiles a pattern the first time it is asked for and panics with the rule name when it does not compile. So the first scan of a process pays only for the rules its text could match. `find` returns the hits of one pattern, none without compiling it when the gate fails and else every match that passes both edges and the accept function; `find_in` does the same for a `Seen` that several patterns share. The regular expressions use the `regex` crate, whose search time is linear in the text, so no input can make a scan blow up.
+
+## seen
+
+What the gates read. A `Seen` holds a text and, once a gate asks for it, a folded copy: ASCII letters in lower case, U+017F as `s` and U+212A as `k`, the only characters outside ASCII that a case-insensitive pattern matches for an ASCII letter. A rule with a fixed label is gated on that label with `AnyOf`, such as the prefix of a token, `PRIVATE KEY`, `://` for a database URL, `eyJ` for a JWT or `/home/`, `/Users/` and `:\Users\` for a home path. The others have a `Check`:
+
+- `aws_label`: the folded text holds `aws`.
+- `credential_assignment` and `username_assignment`: some `:` or `=` has before it spaces and tabs, at most one quote, and a run of letters, digits and `_.-` that holds one of the key words of its rule. It walks back from each `:` and `=`, so its time grows with the length of the text.
+- `dotted_token`: a dot, and a run of at least 27 letters, digits, underscores and hyphens.
+- `mixed_run`: a run of at least 32 characters of the entropy rule with an upper-case letter, a lower-case letter and a digit.
+- `address`: an `@` after a character of a local part and before a letter or digit.
+- `plus_digits`: `+` and a digit. `grouped_phone`: three digits, a space, dot or hyphen, and four digits.
+- `card_digits`: thirteen digits in a row, or two groups of four parted by a space or hyphen.
 
 ## secrets
 
@@ -79,15 +93,15 @@ The `pii` rules. `email`: a local part of letters, digits and `._%+-`, an `@`, a
 
 ## scan
 
-`RULES_VERSION` is 1; a change to any rule changes it, and the version is recorded wherever hits are used so a rule change can be audited. `scan` runs every compiled pattern of `secrets`, `heuristics` and `personal` over the text, adds `iban_hits`, and returns `settle` of all of them. The patterns are compiled once per process. `rule_names` lists every rule name, which must be unique.
+`RULES_VERSION` is 1; a change to any rule changes it, and the version is recorded wherever hits are used so a rule change can be audited. `scan` runs every pattern of `secrets`, `heuristics` and `personal` over the text, adds `iban_hits`, and returns `settle` of all of them. Each pattern is compiled at most once in a process, the first time a text passes its gate. `rule_names` lists every rule name, which must be unique.
 
 ## config
 
-`RedactConfig` holds `deny`, a list of strings, and `home` and `user`, both optional. Its default is empty. `load_config(workspace)` reads `.napl/redact.json` under the workspace. A missing file gives the default. The file is a JSON object with exactly the fields `v`, which must be 1, and `deny`, an array of strings, each not blank and at most 1024 bytes. Anything else, an unreadable file, another field, a missing field or a wrong type, is an error that names the file and the reason. `load_config` never sets `home` or `user`: the caller sets them, and the library reads no environment.
+`RedactConfig` holds `deny`, a list of strings, `allow_in_spec`, a list of `SpecAllowance`, and `home` and `user`, both optional. Its default is empty. `load_config(workspace)` reads `.napl/redact.json` under the workspace. A missing file gives the default. The file is a JSON object with the fields `v`, which must be 1, `deny`, an array of strings, each not blank and at most 1024 bytes, and optionally `allowInSpec`, an array of objects with exactly `path`, `rule` and `sha256`, all non-empty strings, the last 64 lower-case hex digits. `parse_config(text)` reads that text for a caller that holds it, such as the gate that reads the staged file. The library carries the allowances and never applies them: `redact`, `scan` and so every capture, sync filter and server scan report the same hits with or without them. Anything else, an unreadable file, another field, a missing field or a wrong type, is an error that names the file and the reason. `load_config` never sets `home` or `user`: the caller sets them, and the library reads no environment.
 
 ## library
 
-The API of C-11 for the rest of napl. `redact(text, config)` returns a `Redaction`: the clean text and the hits. `scan(text, config)` returns the same hits alone. A `RuleHit` is a rule name, a class and the half-open byte range `start..end` in the input. Hits are sorted and do not overlap, and each is replaced in the clean text by `[redacted:<class>]`. Neither function panics on any string.
+The API of C-11 for the rest of napl. `redact(text, config)` returns a `Redaction`: the clean text and the hits. `scan(text, config)` returns the same hits alone. `deny_matches(text, config)` returns the matches of the deny list alone, not merged with any rule's hit, so a caller that sets a hit aside still sees a denied word inside it. A `RuleHit` is a rule name, a class and the half-open byte range `start..end` in the input. Hits are sorted and do not overlap, and each is replaced in the clean text by `[redacted:<class>]`. Neither function panics on any string.
 
 The classes are `secret` (every `high` rule except the private key rules), `private-key`, `credential` (every `medium` rule except `high-entropy-string`), `high-entropy`, `email`, `phone`, `card`, `iban`, `home-path`, `username` and `deny`. So a hit whose class is `secret` or `private-key` is a high-confidence secret.
 
@@ -96,6 +110,16 @@ The hits are those of `scan::scan` plus three from the config. A `deny` entry ma
 Hits that overlap merge into one range. It takes the rule and class of the strongest: `high` first, then the deny list, then `medium`, then `pii`; on a tie a labelled rule before `high-entropy-string`, then the longer range, then the rule name.
 
 Redaction is idempotent: redacting the clean text again changes nothing and reports no hit. A marker with one of the classes above is never redacted, and a find that only partly covers a marker is cut to the parts outside it that hold a letter or a digit. Replacing one secret can expose another that touched it, so `redact` scans its own output again, mapping every find back to input offsets, until no new range appears.
+
+## head
+
+What a preview shows of a text, without reading all of a long one. `PREVIEW_WINDOW` is 8,192 bytes. `redact_head(text, config)` returns a `Head`, a `text` and a flag `whole`. A text of at most `PREVIEW_WINDOW` bytes is redacted whole, as `redact` does, and `whole` is true. Of a longer one only the window, its first `PREVIEW_WINDOW` bytes up to a character boundary, is read, `whole` is false, and the answered text is a start of what `redact` gives for the whole text: every character shown is one that redaction of the whole text shows at that place. The redaction of the window is cut at the earliest of these places, and where that cannot be told, less is shown:
+
+- 1,024 bytes before the end of the window, or four times the bytes of the longest deny word, home or user name when that is more.
+- The later of the last line break of the window and the eighth run of white space counted from its end, both outside what the window's redaction removes. No rule but the private key block matches across a line break, a config word that holds one is shorter than the margin above, and no match that the next two points leave reaches over eight words. With neither, nothing is shown.
+- A private key header with no end line in the window, or `-----BEGIN ` followed to the end of the window by nothing but upper-case letters, digits, spaces and hyphens. The cut is the header when white space or a line break stands before it, so the key is hidden from its start, and else the start of its line, because a rule may then cover what stands before it. When the cut is a header the rules found, `[redacted:private-key]` follows, as the whole redaction shows there.
+- When the cut falls on the last line of the window, a quote that opens a value after `:` or `=` and is not closed in the window: the cut is just after that quote.
+- A find of the window that the cut would split: the cut is its start.
 
 ## wire
 
@@ -158,6 +182,24 @@ expect: { classes: [secret, email, home-path], second_pass_changes: nothing }
 name: "the deny list, home and user of the config are scrubbed as whole tokens"
 given: { config: { deny: [acme], home: "/srv/people/jodoe", user: jodoe }, text: "/srv/people/jodoe/x, JoDoe, acme-corp, acmeville" }
 expect: { classes: [home-path, username, deny], untouched: [acmeville] }
+:::
+
+::: test
+name: an allowance for a prompt changes nothing the library redacts
+given: { config: { v: 1, deny: [], allowInSpec: [{ path: a.napl, rule: aws-access-key-id, sha256: "<64 hex digits>" }] }, text: "an access key id" }
+expect: { classes: [secret], text: "[redacted:secret]" }
+:::
+
+::: test
+name: a preview of a long text is a start of the redaction of the whole text
+given: { texts: "longer than the window, with a made-up key of every rule at, before and across each edge of it" }
+expect: { preview: a prefix of the whole redaction, parts_of_a_key_of_8_characters: none }
+:::
+
+::: test
+name: every text of the corpus and of the generator is answered as recorded
+given: { texts: "the templates of the redaction corpus and generated texts", configs: [default, "with deny, home and user"] }
+expect: { answers: those of tests/base_answers.txt }
 :::
 
 ::: test

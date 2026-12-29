@@ -1,0 +1,21 @@
+{
+  "body": {
+    "sentencesAdded": [],
+    "sentencesChanged": [],
+    "sentencesRemoved": [],
+    "uncoveredHunks": [],
+    "outsideCovers": [],
+    "promptRefs": [],
+    "undispositioned": null,
+    "pendingProposals": [],
+    "policyChanged": false,
+    "warnings": [
+      {
+        "code": "policy-value-refused",
+        "level": "warn",
+        "path": ".napl/policy.json",
+        "detail": "the base policy holds a value of rawSync that napl refuses, read here as its default: raw prompts never sync"
+      }
+    ]
+  }
+}

@@ -1,12 +1,13 @@
 use std::path::Path;
 
+use napl_redact::PREVIEW_WINDOW;
 use napl_store::hash::content_hash;
 use serde_json::{json, Value};
 
 use super::decisions::{approved_principals, decision_json, proposal_subject};
 use super::policy::load_policy_file;
 use super::presence::{probe, refusal, Probe};
-use super::queue::plain;
+use super::queue::{plain, unseen};
 use super::REFUSED_EXIT;
 use crate::error::{error_with, CompilerError, OutcomeCode, Result};
 use crate::kinds::{self, Statement};
@@ -14,6 +15,7 @@ use crate::landing::{annotate, reviewed_claims};
 use crate::principal::principal;
 use crate::proposals::{self, Proposal, APPROVED, CONFLICT, PROPOSED, REJECTED};
 use crate::reconcile::claims_only;
+use crate::scrub;
 use crate::workspace::covered_files;
 
 pub const ELICITATION: &str = "elicitation";
@@ -61,6 +63,39 @@ pub(super) fn clipped(text: &str) -> String {
         kept.push_str("...");
     }
     kept
+}
+
+fn visible(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars().filter(|ch| !unseen(*ch))
+}
+
+pub(super) fn prompt_text(workspace: &Path, prompt: &str) -> String {
+    let whole: String = visible(prompt).collect();
+    plain(
+        &scrub::preview_whole(workspace, &whole)
+            .unwrap_or_else(|| scrub::PREVIEW_WITHHELD.to_string()),
+    )
+}
+
+pub(super) fn preview_text(workspace: &Path, text: &str) -> String {
+    let mut head = String::new();
+    for ch in visible(text) {
+        head.push(ch);
+        if head.len() > PREVIEW_WINDOW {
+            break;
+        }
+    }
+    scrub::preview(workspace, &head).map_or_else(
+        || scrub::PREVIEW_WITHHELD.to_string(),
+        |shown| {
+            let said = plain(&shown.text);
+            if shown.whole {
+                said
+            } else {
+                format!("{said}...")
+            }
+        },
+    )
 }
 
 fn named_by<'a>(statements: &'a [Statement], named: &Value) -> Vec<&'a str> {
@@ -262,7 +297,8 @@ fn described(workspace: &Path, proposal: &Proposal, change: Vec<String>) -> Stri
         format!("Why: {}", plain(&proposal.summary())),
     ];
     for event in proposals::linked_prompts(workspace, proposal) {
-        lines.push(format!("Prompt: {}", clipped(&event.prompt)));
+        let said = preview_text(workspace, &event.prompt);
+        lines.push(format!("Prompt: {}", clipped(&said)));
     }
     if let Some(reason) = &proposal.reason {
         lines.push(format!(

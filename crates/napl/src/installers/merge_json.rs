@@ -85,6 +85,35 @@ fn upgrade(mut document: String, at: &[String], upgrades: &[(String, String)]) -
     Ok(document)
 }
 
+fn renew(document: String, at: &[String], hook: &HookEntry) -> Edit<String> {
+    let Some(Tree {
+        body: Body::Array(groups),
+        ..
+    }) = found(&document, at)?
+    else {
+        return Ok(document);
+    };
+    let Some(group) = groups
+        .iter()
+        .rfind(|group| mentions(&value_of(&document, group), &hook.command))
+    else {
+        return Ok(document);
+    };
+    let held = value_of(&document, group);
+    let only_napl = held[HOOKS_KEY].as_array().is_some_and(|handlers| {
+        handlers.iter().all(|handler| {
+            hook.upgrades
+                .iter()
+                .any(|(_, line)| handler["command"].as_str() == Some(line.as_str()))
+        })
+    });
+    let renewed = hook.renews.iter().find(|(old, _)| held["matcher"] == *old);
+    match (member(group, "matcher"), renewed) {
+        (Some(tree), Some((_, new))) if only_napl => Ok(replace_string(&document, tree, new)),
+        _ => Ok(document),
+    }
+}
+
 fn shaped(document: &str, path: &[String], last_is_array: bool) -> Edit<()> {
     let tree = parse(document)?;
     let mut node = &tree;
@@ -198,6 +227,13 @@ pub fn add(
     for hook in hooks {
         let at = keys(&[HOOKS_KEY, hook.native]);
         document = upgrade(document, &at, &hook.upgrades)?;
+        let added_by_napl = record
+            .hooks
+            .iter()
+            .any(|(held, command)| *held == at && *command == hook.command);
+        if added_by_napl {
+            document = renew(document, &at, hook)?;
+        }
         if let Some(tree) = found(&document, &at)? {
             if mentions(&value_of(&document, &tree), &hook.command) {
                 continue;

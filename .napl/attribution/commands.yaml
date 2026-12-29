@@ -10,13 +10,21 @@ entries:
     note: "two porcelain additions each a thin composition over the shared derivations, the command table contributing init and watch"
   - promptLines:
       - 9
-      - 143
+      - 145
     file: "crates/napl/src/init.rs"
     lines: whole
-    note: "napl init bootstraps the store skeleton or reports already_initialized, names the workspace root, takes seed, agent, git-hooks and remove flags, teaches the first steps and writes only the entry files and git attributes that are absent"
+    note: "napl init bootstraps the store skeleton or reports already_initialized, names the workspace root, takes seed, agent, git-hooks and remove flags, teaches the first steps, scaffolds only the entry files and git attributes that are absent and hands harness setup to the installers"
   - promptLines:
-      - 144
-      - 165
+      - 146
+      - 167
     file: "crates/napl/src/watch.rs"
     lines: whole
     note: "napl watch an io shell re-running compile on content change publishing nothing"
+  - promptLines:
+      - 27
+      - 29
+    file: "crates/napl/src/init.rs"
+    lines:
+      - 156
+      - 162
+    note: "the harness setup that writes the AGENTS.md state block is handed to the installers, and --remove takes it back"

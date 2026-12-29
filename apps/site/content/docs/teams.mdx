@@ -30,7 +30,9 @@ someone who does not want to follow the rules.
   "drift": {"ci": "warn"},
   "ci": {"pendingProposals": {"proposed": "fail", "approvedUnrealized": "warn"}},
   "excerpts": "rationale",
-  "rawSync": false
+  "rawSync": false,
+  "preToolGate": "off",
+  "localRetentionDays": 90
 }
 ```
 
@@ -54,10 +56,18 @@ Write only the fields you change. To require two named people:
 | `commitGate`          | `undispositioned` makes the git pre-commit hook refuse while a prompt is unrecorded, or `off`. `off` does not switch off [`spec-unexplained`](#spec-unexplained). |
 | `drift.ci`            | `warn` or `block`.                                                                                       |
 | `ci.pendingProposals` | `warn` or `fail`, for proposals in the branch still `proposed` or `approvedUnrealized`. A proposal of claims alone always warns. |
-| `excerpts`            | `none` keeps the reason for a change out of the committed proposal.                                      |
+| `excerpts`            | `none` keeps the reason for a change out of the committed proposal, `rationale` puts it in.              |
+| `preToolGate`         | `off`, or `commit`: an agent's `git commit` or `git push` is blocked while a prompt is unrecorded, where the harness can block. |
+| `localRetentionDays`  | 1 to 3650: how many days this machine keeps prompt events and local proposal drafts.                     |
 
-`review.viaPr` and `rawSync` are accepted and change nothing on your machine. An unknown
-field is an error, exit code 36, never ignored.
+Three values are refused, because nothing would act on them: `review.viaPr: true` (a pull
+request review does not count as an approval, so name who must approve in `review.approvers`),
+`rawSync: true` (raw prompts never sync) and `excerpts: "prompt"` (use `rationale` or `none`).
+A committed policy that holds one is invalid for every command that reads it. A refused value,
+like an unknown field, is exit code 36, never ignored. The one exception keeps a repository from
+locking: `spec-sync` and `ci drift`, which judge a pull request by the policy of the base commit,
+read a refused value there as its default, keep every other field and warn with the field's name.
+A pull request that repairs the policy then passes once its change is approved.
 
 A change to the policy is itself decided by the policy it replaces, in `napl review`. Writing
 `mode: auto` into the file changes nothing until that decision is recorded.
@@ -77,6 +87,8 @@ napl init --git-hooks
 - a prompt event has no disposition (with `commitGate` at `undispositioned`),
 - a staged `.napl` file holds text napl never recorded
   ([`spec-unexplained`](#spec-unexplained), whatever `commitGate` says),
+- a line it adds to a prompt holds a secret, private key or denied word
+  ([data flow](/docs/data-flow#what-goes-into-git)),
 - or the commit references store objects that are not staged.
 
 `git commit --no-verify` still works, and napl records a
@@ -141,6 +153,15 @@ hosted service:
 | `update-branch`     | Repairs open pull requests whose spec head conflicts after the base branch moved.                          |
 | `land`              | Verifies the merged store on the base branch.                                                              |
 
+The drift summary says whether a judge ran; `action/README.md` has an optional step for your
+own agent.
+
+`land` can also push to a [server you run yourself](/docs/sync) with `sync: true`. Then give the
+action the project token as `sync-token` and the server it is for as `sync-server`, written in
+the workflow or in a repository variable. A pull request can change `.napl/remote.json`, and the
+token is sent only when that file names the same server. The step fails when a token is given
+without `sync-server`.
+
 There is no napl release to download, so build it in the job and leave the action's
 `napl-version` and `napl-sha256` inputs empty. Pin both to one commit you have read:
 
@@ -204,6 +225,10 @@ A hand-edited requirement shows up like this:
   it ([`spec-unexplained`](#spec-unexplained));
 - a new hand-written `.napl` file (`spec-new`), until it is approved;
 - a changed policy file without its decision, or a store that fails `napl fsck`.
+
+Text merged before you required the check: a person runs `napl adopt` in their own terminal,
+accepts the listed texts once and commits `.napl`. See
+[turning checks on late](/docs/admin-install#turning-checks-on-late).
 
 It only warns on:
 

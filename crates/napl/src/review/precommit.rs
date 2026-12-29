@@ -3,6 +3,7 @@ use std::ffi::OsString;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
+use napl_redact::{parse_config, SpecAllowance};
 use napl_store::store_io::{load_pack_index, loose_object_names, pack_names};
 use serde_json::{json, Value};
 
@@ -17,20 +18,23 @@ use super::{emit, refusal_body, FINDINGS_EXIT};
 use crate::cli::{resolve_workspace, CliResult};
 use crate::disk::{self, Store, STORE_DIR};
 use crate::error::{error, OutcomeCode, Result};
-use crate::event_store::links::{
-    self, PromptEvent, PROMPT_EVENT, REMINDER_MARKER, SESSION_END_EVENT, STOP_EVENT,
-};
-use crate::event_store::origin::HARNESS_ORIGIN;
-use crate::event_store::{record, usable};
+use crate::event_store::links::{self, PromptEvent};
+use crate::event_store::usable;
+use crate::git::{common_git_dir, git_dir};
 use crate::kinds::ModuleKind;
 use crate::maintenance::pack_store_error;
 use crate::proposals::{self, Proposal, REF_DIR};
 use crate::reconcile::{self, Basis, Change, Module};
+use crate::scrub::{
+    allowance, spec_config, spec_finding, spec_hits, unallowed_hits, unix_text, unread_finding,
+    veiled, SpecHit, CONFIG_UNREAD, SECRET_IN_SPEC,
+};
 use crate::source::{parse_source, SourceModule};
 use crate::store_view::ObjectSource as _;
 use crate::workspace::{covered_files, covers_path, is_source_path, source_paths};
 
 const NAMED: usize = 20;
+const REDACT_FILE: &str = ".napl/redact.json";
 const SAID_PER_NAME: usize = 10;
 const GAP: &str = "gate-bypassed";
 const STORE_UNUSABLE: &str = "store-unusable";
@@ -220,58 +224,6 @@ fn gate_policy(
     Ok(parsed.map(|effective| (bytes, effective)).map_err(refused))
 }
 
-#[derive(Debug, Clone)]
-struct Turn {
-    first: String,
-    turn: Option<String>,
-    over: bool,
-}
-
-fn running_turn(records: &[crate::event_store::reader::Record], session: &str) -> Option<Turn> {
-    let (mut typed, mut any): (Option<Turn>, Option<Turn>) = (None, None);
-    for found in records {
-        let value = &found.value;
-        match record::kind_of(value) {
-            Some("event") if value["event"]["session"] == session => {
-                let event = &value["event"];
-                match event["event"].as_str() {
-                    Some(PROMPT_EVENT)
-                        if !event["prompt"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .starts_with(REMINDER_MARKER) =>
-                    {
-                        let turn = Turn {
-                            first: found.id.clone(),
-                            turn: event["turn"].as_str().map(str::to_string),
-                            over: false,
-                        };
-                        if event["origin"] != HARNESS_ORIGIN {
-                            typed = Some(turn.clone());
-                        }
-                        any = Some(turn);
-                    }
-                    Some(STOP_EVENT | SESSION_END_EVENT) => {
-                        for turn in [&mut typed, &mut any].into_iter().flatten() {
-                            turn.over = true;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            Some("reminder") if value["session"] == session => {
-                for turn in [&mut typed, &mut any].into_iter().flatten() {
-                    turn.over = false;
-                }
-            }
-            _ => {}
-        }
-    }
-    typed
-        .filter(|turn| !turn.over)
-        .or_else(|| any.filter(|turn| !turn.over))
-}
-
 fn older_prompts(
     workspace: &Path,
     waiting: Vec<PromptEvent>,
@@ -280,20 +232,10 @@ fn older_prompts(
     if waiting.is_empty() || sessions.is_empty() {
         return Ok(waiting);
     }
-    let mut records = links::history(workspace)?.records;
-    records.sort_by(|left, right| left.id.cmp(&right.id));
-    let running: BTreeMap<&str, Turn> = sessions
-        .iter()
-        .filter_map(|session| Some((session.as_str(), running_turn(&records, session)?)))
-        .collect();
-    Ok(waiting
-        .into_iter()
-        .filter(|event| {
-            !running.get(event.session.as_str()).is_some_and(|turn| {
-                event.id >= turn.first || (turn.turn.is_some() && event.turn == turn.turn)
-            })
-        })
-        .collect())
+    let records = links::history(workspace)?.records;
+    Ok(sessions.iter().fold(waiting, |open, session| {
+        links::outside_running_turn(&records, open, session)
+    }))
 }
 
 fn prompt_refusal(workspace: &Path, effective: &Value, env: &HookEnv) -> Result<Option<Value>> {
@@ -409,6 +351,272 @@ fn spec_fix(finding: &Finding, working: &[Recorded]) -> String {
     )
 }
 
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim().as_bytes();
+    if !matches!(text.len(), 40 | 64) {
+        return None;
+    }
+    text.chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect()
+}
+
+fn head_commit(workspace: &Path) -> Option<Vec<u8>> {
+    let held = std::fs::read_to_string(git_dir(workspace)?.join("HEAD")).ok()?;
+    let Some(name) = held.trim().strip_prefix("ref: ") else {
+        return unhex(&held);
+    };
+    let common = common_git_dir(workspace)?;
+    if let Ok(loose) = std::fs::read_to_string(common.join(name)) {
+        return unhex(&loose);
+    }
+    std::fs::read_to_string(common.join("packed-refs"))
+        .ok()?
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .find(|(_, held)| *held == name)
+        .and_then(|(id, _)| unhex(id))
+}
+
+fn held_commits(workspace: &Path, git: &Staged, committed: bool) -> Vec<Vec<u8>> {
+    let Some(head) = head_commit(workspace) else {
+        return Vec::new();
+    };
+    if committed {
+        let commit = git
+            .object(&head, 0)
+            .map(|(_, held)| held)
+            .unwrap_or_default();
+        return String::from_utf8_lossy(&commit)
+            .lines()
+            .take_while(|line| !line.is_empty())
+            .filter_map(|line| line.strip_prefix("parent "))
+            .filter_map(unhex)
+            .collect();
+    }
+    let merging = git_dir(workspace)
+        .and_then(|own| std::fs::read_to_string(own.join("MERGE_HEAD")).ok())
+        .unwrap_or_default();
+    std::iter::once(head)
+        .chain(merging.lines().filter_map(unhex))
+        .collect()
+}
+
+fn entry_in(tree: &[u8], wanted: &str, width: usize) -> Option<Vec<u8>> {
+    let mut rest = tree;
+    while !rest.is_empty() {
+        let space = rest.iter().position(|byte| *byte == b' ')?;
+        let end = rest.iter().position(|byte| *byte == 0)?;
+        let id = rest.get(end + 1..end + 1 + width)?;
+        if rest.get(space + 1..end)? == wanted.as_bytes() {
+            return Some(id.to_vec());
+        }
+        rest = &rest[end + 1 + width..];
+    }
+    None
+}
+
+fn committed_file(git: &Staged, commit: &[u8], path: &str) -> Option<Vec<u8>> {
+    let read = |id: &[u8]| git.object(id, 0).ok().map(|(_, held)| held);
+    let held = read(commit)?;
+    let tree = held.strip_prefix(b"tree ")?.get(..2 * commit.len())?;
+    let mut id = unhex(std::str::from_utf8(tree).ok()?)?;
+    for name in path.split('/') {
+        id = entry_in(&read(&id)?, name, commit.len())?;
+    }
+    read(&id)
+}
+
+type Lines = BTreeMap<String, usize>;
+
+fn held_lines(git: Option<&Staged>, commits: &[Vec<u8>], below: &str) -> Lines {
+    let mut held = Lines::new();
+    let Some(git) = git else {
+        return held;
+    };
+    for commit in commits {
+        let Some(bytes) = committed_file(git, commit, below) else {
+            continue;
+        };
+        let mut counted = Lines::new();
+        for line in unix_text(&bytes).lines() {
+            *counted.entry(line.to_string()).or_default() += 1;
+        }
+        for (line, count) in counted {
+            let most = held.entry(line).or_default();
+            *most = (*most).max(count);
+        }
+    }
+    held
+}
+
+fn taken(lines: &mut Lines, line: &str) -> bool {
+    match lines.get_mut(line) {
+        Some(count) if *count > 0 => {
+            *count -= 1;
+            true
+        }
+        _ => false,
+    }
+}
+
+fn added_lines(text: &str, own: &mut Lines, moved: &mut Lines) -> BTreeSet<usize> {
+    text.lines()
+        .zip(1..)
+        .filter(|(line, _)| !taken(own, line) && !taken(moved, line))
+        .map(|(_, at)| at)
+        .collect()
+}
+
+#[derive(Default)]
+struct Secrets {
+    refusal: Option<Value>,
+    warnings: Vec<Value>,
+}
+
+struct Prompt {
+    path: String,
+    text: String,
+    hits: Vec<SpecHit>,
+}
+
+fn secret_refusal(findings: Vec<Value>) -> Value {
+    let places: Vec<String> = findings
+        .iter()
+        .filter(|finding| finding["level"] == "fail")
+        .take(NAMED)
+        .map(|finding| {
+            format!(
+                "{} line {} ({})",
+                text_of(finding, "path"),
+                finding["line"],
+                text_of(finding, "rule")
+            )
+        })
+        .collect();
+    let mut body = refusal_body(
+        SECRET_IN_SPEC,
+        "secret-in-added-line",
+        &format!(
+            "this commit adds lines to a prompt that the redaction rules take for a secret, a private key or a denied word: {}; remove it, then git add the file and commit again; a denied word can instead be allowed by taking it off deny in .napl/redact.json; a match of the secret or private-key rules that is not a secret, and only then, is allowed by adding the finding's allow entry, also printed on standard error, to the allowInSpec list of .napl/redact.json and running git add on that file",
+            places.join(", ")
+        ),
+        FINDINGS_EXIT,
+    );
+    body["findings"] = Value::Array(findings);
+    body
+}
+
+fn staged_allowances(staged: &Staged) -> Result<Vec<SpecAllowance>> {
+    Ok(staged
+        .read(REDACT_FILE)
+        .map_err(unreadable)?
+        .and_then(|bytes| parse_config(&String::from_utf8_lossy(&bytes)).ok())
+        .map(|config| config.allow_in_spec)
+        .unwrap_or_default())
+}
+
+fn allow_lines(body: &Value) -> Vec<String> {
+    let entries: BTreeSet<String> = body["findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|finding| finding.get("allow"))
+        .map(Value::to_string)
+        .collect();
+    entries
+        .into_iter()
+        .map(|entry| {
+            format!("napl precommit: only if this is not a secret, add to allowInSpec in {REDACT_FILE}: {entry}")
+        })
+        .collect()
+}
+
+fn secret_gate(
+    workspace: &Path,
+    staged: Option<&Staged>,
+    paths: &BTreeSet<String>,
+    committed: bool,
+) -> Result<Secrets> {
+    let specs = staged_specs(workspace, staged, paths)?;
+    let present: Vec<(&String, String)> = specs
+        .iter()
+        .filter_map(|spec| Some((&spec.path, unix_text(spec.text.as_ref()?.as_bytes()))))
+        .collect();
+    if present.is_empty() {
+        return Ok(Secrets::default());
+    }
+    let (mut config, unread) = spec_config(workspace);
+    if unread {
+        let mut body = refusal_body(
+            CONFIG_UNREAD,
+            "deny-list-unread",
+            ".napl/redact.json does not read, so the deny list cannot be applied to the prompt text this commit holds: fix the file, then commit again",
+            FINDINGS_EXIT,
+        );
+        body["findings"] = json!([unread_finding()]);
+        return Ok(Secrets {
+            refusal: Some(body),
+            warnings: Vec::new(),
+        });
+    }
+    if let Some(staged) = staged {
+        config.allow_in_spec = staged_allowances(staged)?;
+    }
+    let prompts: Vec<Prompt> = present
+        .into_iter()
+        .map(|(path, text)| Prompt {
+            path: path.clone(),
+            hits: unallowed_hits(path, &text, &config),
+            text,
+        })
+        .filter(|prompt| !prompt.hits.is_empty())
+        .collect();
+    if prompts.is_empty() {
+        return Ok(Secrets::default());
+    }
+    let commits = staged.map_or_else(Vec::new, |git| held_commits(workspace, git, committed));
+    let prefix = repository_prefix(workspace);
+    let held = |path: &str| held_lines(staged, &commits, &format!("{prefix}{path}"));
+    let mut moved = Lines::new();
+    for gone in specs.iter().filter(|spec| spec.text.is_none()) {
+        for (line, count) in held(&gone.path) {
+            *moved.entry(line).or_default() += count;
+        }
+    }
+    let (mut fails, mut warnings) = (Vec::new(), Vec::new());
+    for prompt in &prompts {
+        let mut own = held(&prompt.path);
+        let added = added_lines(&prompt.text, &mut own, &mut moved);
+        for hit in &prompt.hits {
+            if added.range(hit.line..=hit.last_line).next().is_some() {
+                let mut failed = spec_finding(&prompt.path, hit, "fail");
+                if let Some(entry) = allowance(&prompt.path, hit) {
+                    failed["allow"] = entry;
+                }
+                fails.push(failed);
+            } else {
+                let mut warning = spec_finding(&prompt.path, hit, "warn");
+                warning["detail"] = json!(
+                    "git already holds this line: remove it from the spec, and rotate it if it is a secret"
+                );
+                warnings.push(warning);
+            }
+        }
+    }
+    if fails.is_empty() {
+        return Ok(Secrets {
+            refusal: None,
+            warnings,
+        });
+    }
+    fails.extend(warnings);
+    Ok(Secrets {
+        refusal: Some(secret_refusal(fails)),
+        warnings: Vec::new(),
+    })
+}
+
 type SpecGate = (Option<Value>, Vec<Value>);
 
 fn spec_gate_on(
@@ -488,7 +696,11 @@ fn held_sources(held: &Held) -> Result<(Vec<Source>, Vec<String>)> {
         let text = String::from_utf8_lossy(&bytes).into_owned();
         match parse_source(&path, &text) {
             Ok(source) => sources.push((source, text)),
-            Err(err) => unread.push(err.detail),
+            Err(err) => {
+                let (config, _) = spec_config(held.workspace);
+                let hits = spec_hits(&unix_text(&bytes), &config);
+                unread.push(veiled(err.detail, &hits));
+            }
         }
     }
     sources.sort_by(|left, right| left.0.module.cmp(&right.0.module));
@@ -729,6 +941,7 @@ fn capped(name: &str, mut lines: Vec<String>) -> Vec<String> {
 }
 
 fn warning_lines(findings: &[Value]) -> Vec<String> {
+    let mut secrets = Vec::new();
     let mut unexplained: BTreeMap<&str, (BTreeSet<&str>, Vec<String>)> = BTreeMap::new();
     let (mut outside, mut unshared, mut unchecked) = (Vec::new(), Vec::new(), Vec::new());
     for finding in findings {
@@ -749,6 +962,13 @@ fn warning_lines(findings: &[Value]) -> Vec<String> {
                 "{UNCHECKED}: the staged code was not checked: {}",
                 text_of(finding, "reason")
             )),
+            Some(SECRET_IN_SPEC) => secrets.push(format!(
+                "{SECRET_IN_SPEC}: {} line {} ({}): {}",
+                text_of(finding, "path"),
+                finding["line"],
+                text_of(finding, "rule"),
+                text_of(finding, "detail")
+            )),
             _ => {}
         }
     }
@@ -763,6 +983,7 @@ fn warning_lines(findings: &[Value]) -> Vec<String> {
         })
         .collect();
     [
+        (SECRET_IN_SPEC, secrets),
         (CODE_UNEXPLAINED, unexplained),
         (CODE_OUTSIDE, outside),
         (UNSHARED, unshared),
@@ -779,7 +1000,12 @@ enum Outcome {
     Passed(Vec<Value>, Option<Staged>, Value),
 }
 
-fn first_refusal(workspace: &Path, paths: &BTreeSet<String>, env: &HookEnv) -> Result<Outcome> {
+fn first_refusal(
+    workspace: &Path,
+    paths: &BTreeSet<String>,
+    env: &HookEnv,
+    committed: bool,
+) -> Result<Outcome> {
     let index = staged::open(workspace, env.index.as_deref()).map_err(unreadable)?;
     let staged = index.as_ref();
     let (policy, effective) = match gate_policy(workspace, staged)? {
@@ -797,6 +1023,10 @@ fn first_refusal(workspace: &Path, paths: &BTreeSet<String>, env: &HookEnv) -> R
             FINDINGS_EXIT,
         ));
     }
+    let secrets = secret_gate(workspace, staged, paths, committed)?;
+    if let Some(body) = secrets.refusal {
+        return Ok(Outcome::Refused(body, FINDINGS_EXIT));
+    }
     if let Some(body) = prompt_refusal(workspace, &effective, env)? {
         return Ok(Outcome::Refused(body, FINDINGS_EXIT));
     }
@@ -806,6 +1036,8 @@ fn first_refusal(workspace: &Path, paths: &BTreeSet<String>, env: &HookEnv) -> R
     }
     let missing = unstaged_carriers(workspace, staged, paths)?;
     if missing.is_empty() {
+        let mut new = new;
+        new.splice(0..0, secrets.warnings);
         return Ok(Outcome::Passed(new, index, effective));
     }
     let mut body = refusal_body(
@@ -835,23 +1067,34 @@ pub fn run_precommit(cwd: &Path, args: &[String]) -> Result<CliResult> {
     if let Err(err) = unattributed::signal(&workspace, &paths) {
         eprintln!("napl precommit: cannot record the unattributed-change gap: {err}");
     }
-    Ok(match first_refusal(&workspace, &paths, &hook_env(cwd))? {
-        Outcome::Refused(body, exit_code) => emit(&body, exit_code),
-        Outcome::Passed(mut findings, staged, effective) => {
-            let code = code_findings(&workspace, staged.as_ref(), &effective, &paths);
-            for line in warning_lines(&code) {
-                eprintln!("{line}");
+    Ok(
+        match first_refusal(&workspace, &paths, &hook_env(cwd), false)? {
+            Outcome::Refused(body, exit_code) => {
+                for line in allow_lines(&body) {
+                    eprintln!("{line}");
+                }
+                emit(&body, exit_code)
             }
-            findings.extend(code);
-            passed(&paths, findings)
-        }
-    })
+            Outcome::Passed(mut findings, staged, effective) => {
+                findings.extend(code_findings(
+                    &workspace,
+                    staged.as_ref(),
+                    &effective,
+                    &paths,
+                ));
+                for line in warning_lines(&findings) {
+                    eprintln!("{line}");
+                }
+                passed(&paths, findings)
+            }
+        },
+    )
 }
 
 pub fn run_postcommit(cwd: &Path, args: &[String]) -> Result<CliResult> {
     let workspace = resolve_workspace(cwd, args)?;
     let paths = piped_paths(&workspace)?;
-    let refused = match first_refusal(&workspace, &paths, &hook_env(cwd))? {
+    let refused = match first_refusal(&workspace, &paths, &hook_env(cwd), true)? {
         Outcome::Refused(body, _) => body,
         Outcome::Passed(new, ..) => return Ok(passed(&paths, new)),
     };

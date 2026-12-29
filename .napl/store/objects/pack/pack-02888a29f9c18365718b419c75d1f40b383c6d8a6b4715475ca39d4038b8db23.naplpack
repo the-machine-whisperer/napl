@@ -1,0 +1,2722 @@
+napl-store pack v1 17
+napl-store tree v1 631
+{"entries":[{"hash":"a67319614cb275c71687792855b2fbad62b50dbc7c755ecc3a8829520b654f3b","kind":"dir","mode":16384,"name":"amend"},{"hash":"a144162dda13c6c4443fdacf7c986e397c5f6304532909d7fa5786997674f436","kind":"file","mode":33188,"name":"claim_lines.rs"},{"hash":"a772a58962d4e1a61e6f702990874d1797b9fb46e3b0bf98657cad79f1282949","kind":"file","mode":33188,"name":"landing.rs"},{"hash":"95fdafeb9b9c48edcf85b907057bd4436464c0ed0897f59a0b383810a29921d8","kind":"file","mode":33188,"name":"principal.rs"},{"hash":"96f82bec3cf830262cf6962d41541a0106222c962e4a39b2629de29bdd1adf62","kind":"file","mode":33188,"name":"proposals.rs"}]}
+napl-store blob v1 24999
+# proposals: the life of an amendment from draft to landed
+
+This module owns five files of the napl crate: `src/proposals.rs`, the
+draft area, the committed records and the `napl proposal` verbs;
+`src/landing.rs`, what approval writes and what a commit lands;
+`src/claim_lines.rs`, the fingerprints a shared proposal carries and how a
+claim is followed with them; `src/principal.rs`, who a decision is recorded
+as; and `src/amend/rebase.rs`, the rebase of an amendment onto a module that
+moved. It decides nothing about who may approve: the policy judgement is
+the one `src/review/` exposes.
+
+Use the public API of the napl module, of `mcp`'s amendment engine and of
+the napl-store crate: `store_merge::merge_modules` for the three-way
+merge, the object envelope, the store's locks and its crash-safe file
+replacement, `event_store::links` for prompt events and the local data
+directory, and `kinds` for module kinds. Do not reimplement their types
+or logic.
+
+## Registration
+
+The registry projection `src/lib.rs` declares `claim_lines`, `landing`,
+`principal` and `proposals` and extends the registry from the command tables of
+`principal`, which holds `config`, and `proposals`, which holds
+`proposal`.
+
+## Where a proposal lives
+
+A draft is private to one machine. It is one canonical JSON file,
+`proposals/<id>.json`, under the workspace's local data directory, mode
+0600, holding the fields the amendment engine produced plus `baseText`,
+the module text the ops were written against, and `snapshot`, the store
+head at that moment. Nothing drafts into the repository. How a draft
+ended (`landed`, `rejected` or `superseded`, with a reason) is a file of
+the same name under `proposal-status/`, and it counts only for the exact
+content it was written about. A rejection and an edit leave their
+decision under `decisions/` in the same directory.
+
+Storing a draft removes every other local draft it restates: the same
+module, the same base and ops, and prompt events that are all among the new
+one's. An agent that sends a call again to add claims therefore leaves one
+draft. A draft that is shared, settled (landed, rejected or superseded) or
+named by the new one's `resolves` is left alone.
+
+Two acts move a proposal into the store: a person or the policy approves
+it, or `napl proposal share` publishes it. Both write the base and result
+prompts as blobs and one `proposal` object `{v, id, base, basePrompt,
+resultPrompt, module, modulePath, ops, attribution, disposition,
+promptRefs, rationale, resolves}`, where `base` is the store head the
+draft was written on or null. The rationale is null when the policy's
+`excerpts` was `none` at drafting. A draft of an `anchored` module also
+records, for every claimed file, its content hash and the fingerprint of
+every line, and for every file a claim names lines of a salt, the
+HMAC-SHA256 under the workspace secret of a text that names this use, the
+proposal id and the path. Every writer of the objects and ref files above
+holds the publication lock the napl module describes. The ref file
+`.napl/store/proposals/<id>` holds the proposal object's name on its first
+line and one approving `decision` object's name on each further line.
+Where a ref file exists it outranks the local draft, so a teammate or a
+CI run that has only the committed files reads the same state.
+
+## The fingerprints a proposal carries
+
+The proposal object carries `claimFiles`, the content hash of each file a
+claim names lines of, and `claimLines`, which for exactly those paths names a
+`claim-lines` record `{v: 1, fileHash, salt, runs, repeated}`: the hash
+`claimFiles` holds, the salt, runs `[first, [fingerprint, ...]]` of 1-based
+lines, ascending, neither overlapping nor adjacent, and in `repeated` those of
+the claimed lines whose fingerprint stood on more than one line of the file at
+drafting. The runs name exactly the union
+of the line ranges the `attribution` of the same object claims in that file,
+and not one line more, also after a person's edit, a rebase or a restated
+claim. A claim on a whole file adds no run. A landing stores a line map of
+every covered file; sharing and approving write no line map, so no
+fingerprint of an unclaimed line enters the repository through them.
+
+The hosted service receives the record's name inside an approved proposal and
+never the record, so the salt is what keeps the name from giving the
+fingerprints away: it is never sent, logged or printed, and `napl cat-file`
+and `napl show` leave it out of the record they print. Where the secret
+cannot be read or made at drafting there is no salt and no `claimLines`.
+
+A proposal read from the store keeps `claimFiles` and `claimLines` as they
+came, so its name stays. One revised after that is given new records from the
+lines and the salt the old ones held, and none at all when a claimed file has
+no record to take them from.
+
+## Following a claim without the draft
+
+A reader that has the local draft follows a claim by the drafted
+fingerprints, as a landing does. One that has only the object, a CI run or a
+teammate, follows it from its `claim-lines` record:
+
+- While the file hashes as `claimFiles` says, the claim stands as drafted.
+- Otherwise each claimed range is read from its first line to its last. At
+  each line it takes the longest stretch of claimed fingerprints starting
+  there, inside the range, that occurs as consecutive lines of the file. A
+  stretch that occurs exactly once and holds a line that is not in `repeated`
+  is placed there and reading goes on after it. Otherwise that one line is not
+  placed and reading goes on with the next. A line that had a double at
+  drafting is thus followed only together with a neighbour that had none, so
+  that rewriting it never moves the claim to its double.
+- The claim stands for the placed stretches and for no line between them, each
+  a claim of its own on the same sentence, and is lost when nothing is placed.
+  Lines not placed are not claimed, and a landing lists them. There is no
+  rename search and no formatting reading: a file that is gone loses its
+  claims, those drafted on its absence aside.
+- A record that is missing, damaged, of another file hash than `claimFiles`
+  names or without a claimed line leaves that claim standing only while the
+  file hashes as `claimFiles` says. A claim on a whole file stands while the
+  file is there.
+- A `file` claim drafted on a path that held no covered file says that its
+  sentence accounts for the removal. The draft names for that path, in
+  `claimFiles`, a hash no covered file can have, and a record with no runs. The
+  claim stands while nothing, or an empty file, is at the path and is lost once
+  something else is, and it settles the mark the kinds module keeps when it
+  lands, claims alone or with an amendment. A claim drafted on a file that is
+  gone only later is lost, as any claim on a gone file is.
+
+This is stricter than the drafted fingerprints on purpose: a rewritten line
+inside a claim, a rewrite of the same length and a claimed line whose text
+stands twice in a changed file are not claimed.
+
+A prompt reference is `{id, hmac, harness, session, turn?, parent?}`.
+Both `hmac` and `session` are HMAC-SHA256 under the workspace secret,
+which never leaves the local data directory, so nobody can confirm a
+guessed prompt from a commit. The text of a prompt is never written to a
+draft, an object or a ref. A prompt event this machine cannot look up is
+referenced by its id alone.
+
+`napl gc`, and the repack that follows every commit, keep every object a
+ref file, a provenance file, the policy record, an adoption record or a verdict or question
+record of the `verdicts` module names, and `napl fsck` reports one that
+is missing as `missing-object` from that file. They keep the `claim-lines`
+records `claimLines` names too, and the commit gate asks for them with the
+record. `fsck` judges their shape and does not report a missing one, since
+its claim is still judged without it. A napl from before the records refuses
+both the member and the kind, so CI and every developer upgrade together.
+
+## States
+
+A proposal is in one of six states, derived on every read.
+
+- `proposed`: it waits for approvals.
+- `approved-unrealized`: the policy is satisfied and the prose waits for
+  its code.
+- `landed`: a transition carries it.
+- `rejected`: a person said no.
+- `superseded`: it was withdrawn, resolved by a later approved proposal
+  that names it in `resolves`, replaced by a newer draft as the mcp module
+  describes, approved when the committed module already said the same, or
+  approved when it held claims alone and none could be placed.
+- `conflict`: the module and the proposal changed the same text.
+
+An approval binds to the name of the proposal object, that is to its
+content and not to the base it was written on.
+
+`pending_in` hands the note the proposals of the named modules that wait, in
+the order of their ids, each with its base and result texts and whether this
+machine lacks a draft holding its text. A proposal with no decision and no
+settled status waits, and nothing is merged for it. One that carries a
+decision is judged as every other read judges it, and waits when its state is
+`proposed` or `conflict`. It fails where a shared proposal of any module does
+not read, where a decision on a named module's proposal does not read, and,
+with at least one proposal in the workspace, where the policy file is invalid.
+
+## A person's edit
+
+`napl review` can rewrite the sentences of a proposal before it decides.
+The edited draft counts as decided on, so no newer draft supersedes it.
+When the draft was derived from the module file, the file still holds what
+it proposed and the ops can say all of it, the edit is written to the file
+too, so that the two stay one text.
+
+## Rebase
+
+When the module text is no longer the text a proposal was drafted
+against, the two are merged by the store's three-way merge at atom and
+sentence level, with the draft's base as the base, the working-tree
+prompt as one side and the draft's result as the other. Paragraphs both
+sides add at one place stay separate paragraphs, ordered by content.
+
+- When the module already holds every sentence the proposal adds and none
+  it removes, the rebase is the module as it stands.
+- When the merge is clean and still adds and removes exactly the
+  sentences the approver saw, the approval stands.
+- When the merge is clean but alters such a sentence, the proposal is
+  `proposed` again. Approving it then adopts the merged text as its new
+  content, and the earlier approvals do not carry over. Its claims are
+  restated on that text, and one whose sentence is gone stays in the local
+  draft as `droppedClaims` for the landing to list.
+- When both sides changed one sentence, one atom or one frontmatter
+  scalar, when a section's anchor would move, or when the merged prompt
+  would not parse, the proposal is `conflict`. Each overlap is reported as
+  `{level, base, current, proposed}` with the texts themselves.
+
+One listing of proposals opens each module's prompt file at most once and
+walks the workspace for moved prompts at most once, however many proposals
+it holds. Its rebases share one `Readings`, which takes the sentences of a
+base or a working-tree prompt, and their section anchors where those are
+compared, once; a proposal's result and the merged text are read each time.
+
+## What approval does
+
+Approval of a `generated` module writes the rebased prose to the module's
+prompt file through a temporary file and a rename, and leaves the store's
+head where it was, so the module reads `source-changed`. Several approved
+proposals on one module compose into one text that does not depend on the
+order they were approved in: starting from the committed prompt, or from
+the base one of them was drafted on, each is rebased in turn, a proposal
+drafted on top of another after it, and ties by id.
+
+Approval of an `anchored` or `spec` module lands at once through
+`kinds::land`, which receives the rebased prompt and the proposal's
+claims, each restated as one claim per sentence of that text it names,
+found by its section and its words because a sentence's hash covers the
+whitespace after it. A claim names no other sentence that shares a line.
+A claim whose sentence is no longer in that text claims nothing.
+
+Claims are written against the files as they stood at drafting, so a
+landing first moves each to the file as it stands: a file whose hash is
+unchanged keeps its lines, and a changed or renamed one is followed through
+the line fingerprints by the transport rule `reanchor` implements. A
+proposal shared from another machine is followed from its `claim-lines`
+records instead, as above.
+
+An approved sentence lands even when the code it claimed was rewritten. A
+claim whose lines were rewritten follows the newer proposals of its module,
+those open or landed whose latest prompt event is later than its own. The
+rewritten lines are the run of changed lines that replaced the claimed ones,
+and a newer claim counts when, moved to the file as it stands, it reaches
+the place in that run where the claimed lines stood. The claim takes the
+part of a counting claim that lies inside the run, when every counting claim
+gives the same part. Otherwise, and always for a file that is gone, for
+lines removed with nothing in their place and for a proposal with no
+fingerprints, the claim is dropped. A claim rewritten only in part keeps the
+rest: it takes the lines from the first that survives to the last, so what
+was rewritten between them stays inside it, and the drafted lines before and
+after them are not claimed.
+
+The landing's payload lists all it could not claim under `unclaimed`, each
+`{sentence, path, lines}`: `sentence` is the value the claim gave, `path` its
+file and `lines` the part not claimed, numbered as in the claim. It holds a
+claim whose sentence is gone, a claim dropped whole, each cut end of a
+claim that survives in part and each run a claim followed from its records
+could not place, so the lines claimed and the lines listed are together the
+lines the draft claimed. The member is absent when nothing is
+listed, and the status of the landed proposal keeps it.
+
+A malformed claim, one on a path the covers do not reach or on lines that are
+no range of the file it was read from, and a claim the landing refuses,
+return the proposal to `proposed` with a refusal that names it: the
+approval's ref is removed, the reason is the proposal's `reason`, and
+nothing lands. It is never left `approved-unrealized`.
+
+A proposal that holds claims alone, as the `reconcile` module tells it, lands
+through the same path and changes no text. It lands on the recorded prompt:
+when the module's file differs from it, the proposal returns to `proposed`
+with that reason, so an approval of claims never records text nobody
+approved. A claim whose lines were all rewritten is dropped and follows no
+newer proposal, because its author never saw the new lines. When no claim is
+left the proposal ends `superseded` with the reason `claims-gone` and nothing
+lands. Otherwise it lands through `land_adding` of the kinds module, so each
+sentence takes the proposal's claims beside every claim it still has, each as it
+stands. A changed or removed line that the proposal does not claim stays
+unexplained also where an older claim holds it, so a landing never quiets a
+change nobody spoke for. No commit lands such a proposal.
+
+Every approval and every commit, of any kind, then refreshes the AGENTS.md
+state block through `interop`. A refresh that fails leaves the landing as
+it is and puts `agentsBlockRefused` with the reason in the payload.
+
+Under `mode: auto` a new draft is approved by the policy itself, with a
+decision whose surface is `auto-policy`, when it is `proposed`, was not
+altered by a rebase and passes every `autoGuards` check. Otherwise it
+waits for a person. A failure to land by policy never loses the draft.
+
+::: test
+name: claims follow their lines through edits made between propose and approval
+given: { module: anchored, claimed_file: lines_inserted_above, then: [approve] }
+expect: { landed: true, claims_on_moved_lines: true }
+:::
+
+::: test
+name: a claim whose lines were rewritten is dropped and listed while its sentence lands
+given: { module: anchored, claimed_file: rewritten, then: [approve] }
+expect: { state: landed, unclaimed_names: claim }
+:::
+
+::: test
+name: a claim rewritten in part keeps what survived and lists the rest
+given: { module: anchored, claimed_file: last_claimed_line_rewritten, then: [approve] }
+expect: { landed: true, claim_on: surviving_lines, unclaimed_lines: rewritten_line }
+:::
+
+::: test
+name: a claim whose sentence is no longer in the landed prompt is listed
+given: { module: anchored, claimed_sentence: rewritten_by_another_landing, then: [approve] }
+expect: { landed: true, unclaimed_names: claim }
+:::
+
+::: test
+name: a rewritten claim follows the lines a newer proposal claims for the change
+given: { stacked: three_proposals, third: rewrites_and_claims_the_first_line, then: [approve] }
+expect: { landed: 3, first_claim_on: third_claim_lines, unclaimed: absent }
+:::
+
+::: test
+name: a rewritten claim no newer proposal claims is listed and every sentence lands
+given: { stacked: three_proposals, third: rewrites_the_first_line_and_claims_elsewhere, then: [approve] }
+expect: { landed: 3, unclaimed: [first_claim] }
+:::
+
+::: test
+name: a malformed claim returns the proposal to proposed and names it
+given: { module: anchored, claim_lines: past_the_end_of_the_file, then: [approve] }
+expect: { state: proposed, reason_names: claim, prompt_unchanged: true, ref_removed: true }
+:::
+
+::: test
+name: claims alone land beside the claims a sentence has and change no text
+given: { proposal: claims_only, claims: rewritten_line, then: [approve] }
+expect: { landed: true, prompt_unchanged: true, earlier_claims_kept: true, line_unexplained: false }
+:::
+
+::: test
+name: claims alone end superseded when every line they claim was rewritten
+given: { proposal: claims_only, claimed_lines: rewritten, then: [approve] }
+expect: { state: superseded, reason: claims-gone, head_moved: false }
+:::
+
+::: test
+name: a share and an approval that lands nothing store fingerprints of the claimed lines only
+given: { claimed: a_few_lines, uncommitted: lines_outside_the_claim, then: [share, approve_with_claims_gone] }
+expect: { line_maps: 0, records_hold: claimed_lines_only, salt_printed: false }
+:::
+
+::: test
+name: a shared claim read without its draft stands only for stretches found exactly once
+given: { claim: several_lines, edits: [elsewhere, inside, same_length, twice], reader: clone }
+expect: { claimed: unchanged_stretches, rewritten_or_repeated: unclaimed, draft_holder: as_before }
+:::
+
+::: test
+name: a shared claim on a line with an unclaimed double never moves to the double
+given: { claimed: one_of_two_equal_lines, edits: [elsewhere, claimed_line_rewritten], reader: clone }
+expect: { claimed_alone: lost, claimed_with_a_unique_neighbour: followed, double: unclaimed }
+:::
+
+::: test
+name: a shared claim approved elsewhere lands the stretches it places and lists the rest
+given: { shared: with_records, teammate_file: [unchanged, lines_inserted_above, claimed_line_rewritten] }
+expect: { landed: 3, unclaimed: rewritten_line, state: landed }
+:::
+
+::: test
+name: a shared claim with no usable record counts only on the bytes it was read from
+given: { record: [older, missing, damaged, another_file, short], teammate_file: [unchanged, lines_inserted_above] }
+expect: { unchanged: claimed, changed: unclaimed, short: the_claim_it_holds_only }
+:::
+
+::: test
+name: "a claim-lines record is kept by the commit gate, the repack and gc"
+given: { shared: claiming_proposal, then: [precommit_without_it, commit, gc_apply, fsck] }
+expect: { refused: store-objects-unstaged, kept: true, healthy: true }
+:::
+
+::: test
+name: every wave 2 writer waits for a publication in flight
+given: { publication_lock: held, writers: [proposal_share, approval, anchored_commit, policy_decision, remove] }
+expect: { each_waits: true, fsck_findings: 0 }
+:::
+
+## What a commit lands
+
+Before a commit writes anything it reads the approved proposals on the
+module. The staged prompt must be exactly the composition of the approved
+proposals it holds. All of those land together as the one transition. A
+staged prompt that is anything else is refused as `proposal-mismatch`
+with exit 20, a payload that names the approved proposals, and no blob,
+no provenance and no head movement. A commit that leaves the prompt as
+committed passes when every approved proposal on the module is in
+conflict. The same check guards the docs-only record. A module with no
+approved proposal commits as the napl module describes, and a capture
+verb neither lands nor refuses one.
+
+The receipt's reported block and the commit's payload list `proposals`,
+each `{id, object, module, decisions, promptRefs, resultHash}`; the
+payload adds `state` and `transition`. After the head moves, the commit
+writes one `provenance` object `{v, transition, principal: {local},
+agent: {harness}, promptRefs, proposals, decisions}`, names it in
+`.napl/store/provenance/<transition>`, one name per line because two
+people may produce the same transition, records each proposal as `landed`
+and removes its ref file. When that fails the transition stands, the
+proposals stay `approved-unrealized` and the payload carries
+`provenanceRefused` with the reason.
+
+`napl status` lists the open proposals as `proposals`, each `{id, module,
+state, shared}`, and omits the member when there is none. A bare commit
+lists them as `pendingProposals`, with their ref files. When the policy
+file cannot be read the two carry `proposalsRefused` and
+`pendingProposalsRefused` instead.
+
+## napl proposal
+
+- `napl proposal list` prints `{v, outcome, proposals}`, each entry `{id,
+  module, state, summary, promptEventIds, shared, reason}`.
+- `napl proposal show <id>` adds the ops, the attribution, the prompt
+  references, the decisions, the sentences removed and added against the
+  module as it stands, and the conflicts.
+- `napl proposal share <id>` publishes an open proposal without deciding
+  it and names the ref file to commit.
+- `napl proposal withdraw <id>` supersedes an open proposal and removes
+  its ref file. It leaves the module's prompt file alone and says in
+  `proseInWorkingTree` whether approved prose is still there.
+
+An unknown id is `reference-unresolvable`, exit 28. Sharing or
+withdrawing a proposal that is not open is `invalid-candidate`, exit 20.
+
+## napl config principal
+
+`napl config principal <id>` records who this machine's decisions are
+made as, in `config.json` under the workspace's local data directory. The
+id is 1 to 128 letters, digits, dots, underscores, at signs and hyphens,
+the characters a policy's `principal:` entry takes. `napl config
+principal` prints `{v, outcome, principal, source}`.
+
+Without a configured id the principal is git's `user.email`, or
+`user.name` when there is no email, read from the system file, the global
+files and the repository's file in git's order, the last one winning. No
+git process runs. `include.path` and `includeIf` with `gitdir:` or
+`gitdir/i:` are followed ten levels deep, and such a condition matches what
+git matches: the git directory with every link resolved, and, where `.git`
+is a directory, also `.git` under the repository top spelled as `PWD`
+spells it, when `PWD` is absolute and names that same directory. A linked
+worktree's git directory is only ever matched resolved. A `./` pattern
+starts at the resolved directory of the file that states it. Any other condition, and a
+`gitdir` pattern with brackets or backslashes, makes the principal
+`unresolved`, as does having no identity at all. The identity is
+unverified: it says who the machine claims to be.
+
+## Limits
+
+Drafts follow the policy's `localRetentionDays`, 90 when it holds none or
+does not read, as the hook module's retention answers it: `session-start` and
+`session-end` remove the draft and status of a proposal that nothing has
+written for that long by the file's modification time, unless a ref file
+publishes the proposal. A local decision is not a draft, and it is kept for
+the longer of that and 90 days. A draft that is not landed,
+rejected or superseded is removed only after a `draft-expired` capture gap
+names its id and module, and when the gaps cannot be written nothing is
+removed. `expiring` names the drafts 14 days or less from that. The hook
+passes the time in; this module reads no clock of its own.
+
+Drafts outlive their checkout: `waiting_in` lists the drafts of a workspace
+directory that are not landed, rejected or superseded, and `adopt` moves
+them, their statuses and every local decision into another, never over a
+file already there. Storing a draft registers the checkout, as the hook
+module describes. The rationale in a draft is the
+text the amendment server scrubbed before drafting it. An approval on a
+module whose prompt file is gone reads `conflict`.
+napl-store module-state v1 681
+{"attribution":{"promptHash":"24fabd5912bed66460d9a8ea28356848cabff86c4ddfd80f56bdad7252b8f764","record":"d16f9f43c8235354bf9f046f12d94ade1fddaa7b2a5627346a0a992f6ce148b4","stale":false},"contractVersion":5,"inputKey":"cc32057f0360c53d6d9b9256110a212e1d6a3388e06c68e010156fc0c0c7dc60","module":"proposals","outputTree":"742e415a55af984ccbdc21c0fea3a67a552274f39a1d32a7af80433902c4dcc2","prompt":"6bd20844abe9e534e57c04814c67c623d62e801e467c037800df7120d2230cb9","promptPath":"crates/napl/proposals.napl","sliceHash":"f73a9776ba8ad14ee3b04e4544e1a208dcb3685b5bdc2361fd4bc5d796b11c29","surfaceHash":"f3c260cd9fbff171d9f1162389150ef2e9b9f131f71c6b6ca2e03586285a8088","target":"rust"}
+napl-store receipt v1 1170
+{"baseStateKey":"6eda6ef797368ed8a01b5ef5c1678f750d0db97154f56edcd4b7b3308a9d44d9","baseStoreSnapshot":"9bf08bf15c74fe2fcecb79c94658bcf6d8177df63412718839c63e2a7eabbd1f","baseWorkspaceHash":"a07ba96147eec89e5b97efb85dd7a9560d6b597d3a9d2c162eccdbd4b7138847","candidateTreeHash":"742e415a55af984ccbdc21c0fea3a67a552274f39a1d32a7af80433902c4dcc2","contractVersion":5,"inputKey":"cc32057f0360c53d6d9b9256110a212e1d6a3388e06c68e010156fc0c0c7dc60","module":"proposals","outputManifest":[{"hash":"29f31563340c1285844b1e0832ba0eb6809fbe9d29e32017b36bf9955afdf7bd","path":"crates/napl/src/amend/rebase.rs"},{"hash":"a144162dda13c6c4443fdacf7c986e397c5f6304532909d7fa5786997674f436","path":"crates/napl/src/claim_lines.rs"},{"hash":"a772a58962d4e1a61e6f702990874d1797b9fb46e3b0bf98657cad79f1282949","path":"crates/napl/src/landing.rs"},{"hash":"95fdafeb9b9c48edcf85b907057bd4436464c0ed0897f59a0b383810a29921d8","path":"crates/napl/src/principal.rs"},{"hash":"96f82bec3cf830262cf6962d41541a0106222c962e4a39b2629de29bdd1adf62","path":"crates/napl/src/proposals.rs"}],"receiptVersion":1,"sliceHash":"f73a9776ba8ad14ee3b04e4544e1a208dcb3685b5bdc2361fd4bc5d796b11c29","target":"rust"}
+napl-store tree v1 130
+{"entries":[{"hash":"c9c6ac8ce9f926180477c335746ce554f3c0108e6a50837f1a330e4c594e9e6e","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store transition v1 982
+{"baseStateKey":"6eda6ef797368ed8a01b5ef5c1678f750d0db97154f56edcd4b7b3308a9d44d9","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"cc32057f0360c53d6d9b9256110a212e1d6a3388e06c68e010156fc0c0c7dc60","installPaths":["crates/napl/src/amend/rebase.rs","crates/napl/src/claim_lines.rs","crates/napl/src/landing.rs","crates/napl/src/principal.rs","crates/napl/src/proposals.rs"],"module":"proposals","newState":"31ebe99ebc8ce5bed0c32c84d67731ae6b7fb3d06c629e06f8ea6b599aa6ae71","readSet":["base-state:6eda6ef797368ed8a01b5ef5c1678f750d0db97154f56edcd4b7b3308a9d44d9","input-key:cc32057f0360c53d6d9b9256110a212e1d6a3388e06c68e010156fc0c0c7dc60","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"ae99e84f4bcd71b2eaaebdaac78805f761041d07f9353afdcc497495c779bb09","surface":"f3c260cd9fbff171d9f1162389150ef2e9b9f131f71c6b6ca2e03586285a8088","target":"rust","writeSet":["owned:crates/napl","module-state:rust/proposals"]}
+napl-store blob v1 25080
+---
+module: proposals
+deps: [napl, mcp, verdicts, reconcile]
+targets: [rust]
+---
+# proposals: the life of an amendment from draft to landed
+
+This module owns five files of the napl crate: `src/proposals.rs`, the
+draft area, the committed records and the `napl proposal` verbs;
+`src/landing.rs`, what approval writes and what a commit lands;
+`src/claim_lines.rs`, the fingerprints a shared proposal carries and how a
+claim is followed with them; `src/principal.rs`, who a decision is recorded
+as; and `src/amend/rebase.rs`, the rebase of an amendment onto a module that
+moved. It decides nothing about who may approve: the policy judgement is
+the one `src/review/` exposes.
+
+Use the public API of the napl module, of `mcp`'s amendment engine and of
+the napl-store crate: `store_merge::merge_modules` for the three-way
+merge, the object envelope, the store's locks and its crash-safe file
+replacement, `event_store::links` for prompt events and the local data
+directory, and `kinds` for module kinds. Do not reimplement their types
+or logic.
+
+## Registration
+
+The registry projection `src/lib.rs` declares `claim_lines`, `landing`,
+`principal` and `proposals` and extends the registry from the command tables of
+`principal`, which holds `config`, and `proposals`, which holds
+`proposal`.
+
+## Where a proposal lives
+
+A draft is private to one machine. It is one canonical JSON file,
+`proposals/<id>.json`, under the workspace's local data directory, mode
+0600, holding the fields the amendment engine produced plus `baseText`,
+the module text the ops were written against, and `snapshot`, the store
+head at that moment. Nothing drafts into the repository. How a draft
+ended (`landed`, `rejected` or `superseded`, with a reason) is a file of
+the same name under `proposal-status/`, and it counts only for the exact
+content it was written about. A rejection and an edit leave their
+decision under `decisions/` in the same directory.
+
+Storing a draft removes every other local draft it restates: the same
+module, the same base and ops, and prompt events that are all among the new
+one's. An agent that sends a call again to add claims therefore leaves one
+draft. A draft that is shared, settled (landed, rejected or superseded) or
+named by the new one's `resolves` is left alone.
+
+Two acts move a proposal into the store: a person or the policy approves
+it, or `napl proposal share` publishes it. Both write the base and result
+prompts as blobs and one `proposal` object `{v, id, base, basePrompt,
+resultPrompt, module, modulePath, ops, attribution, disposition,
+promptRefs, rationale, resolves}`, where `base` is the store head the
+draft was written on or null. The rationale is null when the policy's
+`excerpts` was `none` at drafting. A draft of an `anchored` module also
+records, for every claimed file, its content hash and the fingerprint of
+every line, and for every file a claim names lines of a salt, the
+HMAC-SHA256 under the workspace secret of a text that names this use, the
+proposal id and the path. Every writer of the objects and ref files above
+holds the publication lock the napl module describes. The ref file
+`.napl/store/proposals/<id>` holds the proposal object's name on its first
+line and one approving `decision` object's name on each further line.
+Where a ref file exists it outranks the local draft, so a teammate or a
+CI run that has only the committed files reads the same state.
+
+## The fingerprints a proposal carries
+
+The proposal object carries `claimFiles`, the content hash of each file a
+claim names lines of, and `claimLines`, which for exactly those paths names a
+`claim-lines` record `{v: 1, fileHash, salt, runs, repeated}`: the hash
+`claimFiles` holds, the salt, runs `[first, [fingerprint, ...]]` of 1-based
+lines, ascending, neither overlapping nor adjacent, and in `repeated` those of
+the claimed lines whose fingerprint stood on more than one line of the file at
+drafting. The runs name exactly the union
+of the line ranges the `attribution` of the same object claims in that file,
+and not one line more, also after a person's edit, a rebase or a restated
+claim. A claim on a whole file adds no run. A landing stores a line map of
+every covered file; sharing and approving write no line map, so no
+fingerprint of an unclaimed line enters the repository through them.
+
+The hosted service receives the record's name inside an approved proposal and
+never the record, so the salt is what keeps the name from giving the
+fingerprints away: it is never sent, logged or printed, and `napl cat-file`
+and `napl show` leave it out of the record they print. Where the secret
+cannot be read or made at drafting there is no salt and no `claimLines`.
+
+A proposal read from the store keeps `claimFiles` and `claimLines` as they
+came, so its name stays. One revised after that is given new records from the
+lines and the salt the old ones held, and none at all when a claimed file has
+no record to take them from.
+
+## Following a claim without the draft
+
+A reader that has the local draft follows a claim by the drafted
+fingerprints, as a landing does. One that has only the object, a CI run or a
+teammate, follows it from its `claim-lines` record:
+
+- While the file hashes as `claimFiles` says, the claim stands as drafted.
+- Otherwise each claimed range is read from its first line to its last. At
+  each line it takes the longest stretch of claimed fingerprints starting
+  there, inside the range, that occurs as consecutive lines of the file. A
+  stretch that occurs exactly once and holds a line that is not in `repeated`
+  is placed there and reading goes on after it. Otherwise that one line is not
+  placed and reading goes on with the next. A line that had a double at
+  drafting is thus followed only together with a neighbour that had none, so
+  that rewriting it never moves the claim to its double.
+- The claim stands for the placed stretches and for no line between them, each
+  a claim of its own on the same sentence, and is lost when nothing is placed.
+  Lines not placed are not claimed, and a landing lists them. There is no
+  rename search and no formatting reading: a file that is gone loses its
+  claims, those drafted on its absence aside.
+- A record that is missing, damaged, of another file hash than `claimFiles`
+  names or without a claimed line leaves that claim standing only while the
+  file hashes as `claimFiles` says. A claim on a whole file stands while the
+  file is there.
+- A `file` claim drafted on a path that held no covered file says that its
+  sentence accounts for the removal. The draft names for that path, in
+  `claimFiles`, a hash no covered file can have, and a record with no runs. The
+  claim stands while nothing, or an empty file, is at the path and is lost once
+  something else is, and it settles the mark the kinds module keeps when it
+  lands, claims alone or with an amendment. A claim drafted on a file that is
+  gone only later is lost, as any claim on a gone file is.
+
+This is stricter than the drafted fingerprints on purpose: a rewritten line
+inside a claim, a rewrite of the same length and a claimed line whose text
+stands twice in a changed file are not claimed.
+
+A prompt reference is `{id, hmac, harness, session, turn?, parent?}`.
+Both `hmac` and `session` are HMAC-SHA256 under the workspace secret,
+which never leaves the local data directory, so nobody can confirm a
+guessed prompt from a commit. The text of a prompt is never written to a
+draft, an object or a ref. A prompt event this machine cannot look up is
+referenced by its id alone.
+
+`napl gc`, and the repack that follows every commit, keep every object a
+ref file, a provenance file, the policy record, an adoption record or a verdict or question
+record of the `verdicts` module names, and `napl fsck` reports one that
+is missing as `missing-object` from that file. They keep the `claim-lines`
+records `claimLines` names too, and the commit gate asks for them with the
+record. `fsck` judges their shape and does not report a missing one, since
+its claim is still judged without it. A napl from before the records refuses
+both the member and the kind, so CI and every developer upgrade together.
+
+## States
+
+A proposal is in one of six states, derived on every read.
+
+- `proposed`: it waits for approvals.
+- `approved-unrealized`: the policy is satisfied and the prose waits for
+  its code.
+- `landed`: a transition carries it.
+- `rejected`: a person said no.
+- `superseded`: it was withdrawn, resolved by a later approved proposal
+  that names it in `resolves`, replaced by a newer draft as the mcp module
+  describes, approved when the committed module already said the same, or
+  approved when it held claims alone and none could be placed.
+- `conflict`: the module and the proposal changed the same text.
+
+An approval binds to the name of the proposal object, that is to its
+content and not to the base it was written on.
+
+`pending_in` hands the note the proposals of the named modules that wait, in
+the order of their ids, each with its base and result texts and whether this
+machine lacks a draft holding its text. A proposal with no decision and no
+settled status waits, and nothing is merged for it. One that carries a
+decision is judged as every other read judges it, and waits when its state is
+`proposed` or `conflict`. It fails where a shared proposal of any module does
+not read, where a decision on a named module's proposal does not read, and,
+with at least one proposal in the workspace, where the policy file is invalid.
+
+## A person's edit
+
+`napl review` can rewrite the sentences of a proposal before it decides.
+The edited draft counts as decided on, so no newer draft supersedes it.
+When the draft was derived from the module file, the file still holds what
+it proposed and the ops can say all of it, the edit is written to the file
+too, so that the two stay one text.
+
+## Rebase
+
+When the module text is no longer the text a proposal was drafted
+against, the two are merged by the store's three-way merge at atom and
+sentence level, with the draft's base as the base, the working-tree
+prompt as one side and the draft's result as the other. Paragraphs both
+sides add at one place stay separate paragraphs, ordered by content.
+
+- When the module already holds every sentence the proposal adds and none
+  it removes, the rebase is the module as it stands.
+- When the merge is clean and still adds and removes exactly the
+  sentences the approver saw, the approval stands.
+- When the merge is clean but alters such a sentence, the proposal is
+  `proposed` again. Approving it then adopts the merged text as its new
+  content, and the earlier approvals do not carry over. Its claims are
+  restated on that text, and one whose sentence is gone stays in the local
+  draft as `droppedClaims` for the landing to list.
+- When both sides changed one sentence, one atom or one frontmatter
+  scalar, when a section's anchor would move, or when the merged prompt
+  would not parse, the proposal is `conflict`. Each overlap is reported as
+  `{level, base, current, proposed}` with the texts themselves.
+
+One listing of proposals opens each module's prompt file at most once and
+walks the workspace for moved prompts at most once, however many proposals
+it holds. Its rebases share one `Readings`, which takes the sentences of a
+base or a working-tree prompt, and their section anchors where those are
+compared, once; a proposal's result and the merged text are read each time.
+
+## What approval does
+
+Approval of a `generated` module writes the rebased prose to the module's
+prompt file through a temporary file and a rename, and leaves the store's
+head where it was, so the module reads `source-changed`. Several approved
+proposals on one module compose into one text that does not depend on the
+order they were approved in: starting from the committed prompt, or from
+the base one of them was drafted on, each is rebased in turn, a proposal
+drafted on top of another after it, and ties by id.
+
+Approval of an `anchored` or `spec` module lands at once through
+`kinds::land`, which receives the rebased prompt and the proposal's
+claims, each restated as one claim per sentence of that text it names,
+found by its section and its words because a sentence's hash covers the
+whitespace after it. A claim names no other sentence that shares a line.
+A claim whose sentence is no longer in that text claims nothing.
+
+Claims are written against the files as they stood at drafting, so a
+landing first moves each to the file as it stands: a file whose hash is
+unchanged keeps its lines, and a changed or renamed one is followed through
+the line fingerprints by the transport rule `reanchor` implements. A
+proposal shared from another machine is followed from its `claim-lines`
+records instead, as above.
+
+An approved sentence lands even when the code it claimed was rewritten. A
+claim whose lines were rewritten follows the newer proposals of its module,
+those open or landed whose latest prompt event is later than its own. The
+rewritten lines are the run of changed lines that replaced the claimed ones,
+and a newer claim counts when, moved to the file as it stands, it reaches
+the place in that run where the claimed lines stood. The claim takes the
+part of a counting claim that lies inside the run, when every counting claim
+gives the same part. Otherwise, and always for a file that is gone, for
+lines removed with nothing in their place and for a proposal with no
+fingerprints, the claim is dropped. A claim rewritten only in part keeps the
+rest: it takes the lines from the first that survives to the last, so what
+was rewritten between them stays inside it, and the drafted lines before and
+after them are not claimed.
+
+The landing's payload lists all it could not claim under `unclaimed`, each
+`{sentence, path, lines}`: `sentence` is the value the claim gave, `path` its
+file and `lines` the part not claimed, numbered as in the claim. It holds a
+claim whose sentence is gone, a claim dropped whole, each cut end of a
+claim that survives in part and each run a claim followed from its records
+could not place, so the lines claimed and the lines listed are together the
+lines the draft claimed. The member is absent when nothing is
+listed, and the status of the landed proposal keeps it.
+
+A malformed claim, one on a path the covers do not reach or on lines that are
+no range of the file it was read from, and a claim the landing refuses,
+return the proposal to `proposed` with a refusal that names it: the
+approval's ref is removed, the reason is the proposal's `reason`, and
+nothing lands. It is never left `approved-unrealized`.
+
+A proposal that holds claims alone, as the `reconcile` module tells it, lands
+through the same path and changes no text. It lands on the recorded prompt:
+when the module's file differs from it, the proposal returns to `proposed`
+with that reason, so an approval of claims never records text nobody
+approved. A claim whose lines were all rewritten is dropped and follows no
+newer proposal, because its author never saw the new lines. When no claim is
+left the proposal ends `superseded` with the reason `claims-gone` and nothing
+lands. Otherwise it lands through `land_adding` of the kinds module, so each
+sentence takes the proposal's claims beside every claim it still has, each as it
+stands. A changed or removed line that the proposal does not claim stays
+unexplained also where an older claim holds it, so a landing never quiets a
+change nobody spoke for. No commit lands such a proposal.
+
+Every approval and every commit, of any kind, then refreshes the AGENTS.md
+state block through `interop`. A refresh that fails leaves the landing as
+it is and puts `agentsBlockRefused` with the reason in the payload.
+
+Under `mode: auto` a new draft is approved by the policy itself, with a
+decision whose surface is `auto-policy`, when it is `proposed`, was not
+altered by a rebase and passes every `autoGuards` check. Otherwise it
+waits for a person. A failure to land by policy never loses the draft.
+
+::: test
+name: claims follow their lines through edits made between propose and approval
+given: { module: anchored, claimed_file: lines_inserted_above, then: [approve] }
+expect: { landed: true, claims_on_moved_lines: true }
+:::
+
+::: test
+name: a claim whose lines were rewritten is dropped and listed while its sentence lands
+given: { module: anchored, claimed_file: rewritten, then: [approve] }
+expect: { state: landed, unclaimed_names: claim }
+:::
+
+::: test
+name: a claim rewritten in part keeps what survived and lists the rest
+given: { module: anchored, claimed_file: last_claimed_line_rewritten, then: [approve] }
+expect: { landed: true, claim_on: surviving_lines, unclaimed_lines: rewritten_line }
+:::
+
+::: test
+name: a claim whose sentence is no longer in the landed prompt is listed
+given: { module: anchored, claimed_sentence: rewritten_by_another_landing, then: [approve] }
+expect: { landed: true, unclaimed_names: claim }
+:::
+
+::: test
+name: a rewritten claim follows the lines a newer proposal claims for the change
+given: { stacked: three_proposals, third: rewrites_and_claims_the_first_line, then: [approve] }
+expect: { landed: 3, first_claim_on: third_claim_lines, unclaimed: absent }
+:::
+
+::: test
+name: a rewritten claim no newer proposal claims is listed and every sentence lands
+given: { stacked: three_proposals, third: rewrites_the_first_line_and_claims_elsewhere, then: [approve] }
+expect: { landed: 3, unclaimed: [first_claim] }
+:::
+
+::: test
+name: a malformed claim returns the proposal to proposed and names it
+given: { module: anchored, claim_lines: past_the_end_of_the_file, then: [approve] }
+expect: { state: proposed, reason_names: claim, prompt_unchanged: true, ref_removed: true }
+:::
+
+::: test
+name: claims alone land beside the claims a sentence has and change no text
+given: { proposal: claims_only, claims: rewritten_line, then: [approve] }
+expect: { landed: true, prompt_unchanged: true, earlier_claims_kept: true, line_unexplained: false }
+:::
+
+::: test
+name: claims alone end superseded when every line they claim was rewritten
+given: { proposal: claims_only, claimed_lines: rewritten, then: [approve] }
+expect: { state: superseded, reason: claims-gone, head_moved: false }
+:::
+
+::: test
+name: a share and an approval that lands nothing store fingerprints of the claimed lines only
+given: { claimed: a_few_lines, uncommitted: lines_outside_the_claim, then: [share, approve_with_claims_gone] }
+expect: { line_maps: 0, records_hold: claimed_lines_only, salt_printed: false }
+:::
+
+::: test
+name: a shared claim read without its draft stands only for stretches found exactly once
+given: { claim: several_lines, edits: [elsewhere, inside, same_length, twice], reader: clone }
+expect: { claimed: unchanged_stretches, rewritten_or_repeated: unclaimed, draft_holder: as_before }
+:::
+
+::: test
+name: a shared claim on a line with an unclaimed double never moves to the double
+given: { claimed: one_of_two_equal_lines, edits: [elsewhere, claimed_line_rewritten], reader: clone }
+expect: { claimed_alone: lost, claimed_with_a_unique_neighbour: followed, double: unclaimed }
+:::
+
+::: test
+name: a shared claim approved elsewhere lands the stretches it places and lists the rest
+given: { shared: with_records, teammate_file: [unchanged, lines_inserted_above, claimed_line_rewritten] }
+expect: { landed: 3, unclaimed: rewritten_line, state: landed }
+:::
+
+::: test
+name: a shared claim with no usable record counts only on the bytes it was read from
+given: { record: [older, missing, damaged, another_file, short], teammate_file: [unchanged, lines_inserted_above] }
+expect: { unchanged: claimed, changed: unclaimed, short: the_claim_it_holds_only }
+:::
+
+::: test
+name: "a claim-lines record is kept by the commit gate, the repack and gc"
+given: { shared: claiming_proposal, then: [precommit_without_it, commit, gc_apply, fsck] }
+expect: { refused: store-objects-unstaged, kept: true, healthy: true }
+:::
+
+::: test
+name: every wave 2 writer waits for a publication in flight
+given: { publication_lock: held, writers: [proposal_share, approval, anchored_commit, policy_decision, remove] }
+expect: { each_waits: true, fsck_findings: 0 }
+:::
+
+## What a commit lands
+
+Before a commit writes anything it reads the approved proposals on the
+module. The staged prompt must be exactly the composition of the approved
+proposals it holds. All of those land together as the one transition. A
+staged prompt that is anything else is refused as `proposal-mismatch`
+with exit 20, a payload that names the approved proposals, and no blob,
+no provenance and no head movement. A commit that leaves the prompt as
+committed passes when every approved proposal on the module is in
+conflict. The same check guards the docs-only record. A module with no
+approved proposal commits as the napl module describes, and a capture
+verb neither lands nor refuses one.
+
+The receipt's reported block and the commit's payload list `proposals`,
+each `{id, object, module, decisions, promptRefs, resultHash}`; the
+payload adds `state` and `transition`. After the head moves, the commit
+writes one `provenance` object `{v, transition, principal: {local},
+agent: {harness}, promptRefs, proposals, decisions}`, names it in
+`.napl/store/provenance/<transition>`, one name per line because two
+people may produce the same transition, records each proposal as `landed`
+and removes its ref file. When that fails the transition stands, the
+proposals stay `approved-unrealized` and the payload carries
+`provenanceRefused` with the reason.
+
+`napl status` lists the open proposals as `proposals`, each `{id, module,
+state, shared}`, and omits the member when there is none. A bare commit
+lists them as `pendingProposals`, with their ref files. When the policy
+file cannot be read the two carry `proposalsRefused` and
+`pendingProposalsRefused` instead.
+
+## napl proposal
+
+- `napl proposal list` prints `{v, outcome, proposals}`, each entry `{id,
+  module, state, summary, promptEventIds, shared, reason}`.
+- `napl proposal show <id>` adds the ops, the attribution, the prompt
+  references, the decisions, the sentences removed and added against the
+  module as it stands, and the conflicts.
+- `napl proposal share <id>` publishes an open proposal without deciding
+  it and names the ref file to commit.
+- `napl proposal withdraw <id>` supersedes an open proposal and removes
+  its ref file. It leaves the module's prompt file alone and says in
+  `proseInWorkingTree` whether approved prose is still there.
+
+An unknown id is `reference-unresolvable`, exit 28. Sharing or
+withdrawing a proposal that is not open is `invalid-candidate`, exit 20.
+
+## napl config principal
+
+`napl config principal <id>` records who this machine's decisions are
+made as, in `config.json` under the workspace's local data directory. The
+id is 1 to 128 letters, digits, dots, underscores, at signs and hyphens,
+the characters a policy's `principal:` entry takes. `napl config
+principal` prints `{v, outcome, principal, source}`.
+
+Without a configured id the principal is git's `user.email`, or
+`user.name` when there is no email, read from the system file, the global
+files and the repository's file in git's order, the last one winning. No
+git process runs. `include.path` and `includeIf` with `gitdir:` or
+`gitdir/i:` are followed ten levels deep, and such a condition matches what
+git matches: the git directory with every link resolved, and, where `.git`
+is a directory, also `.git` under the repository top spelled as `PWD`
+spells it, when `PWD` is absolute and names that same directory. A linked
+worktree's git directory is only ever matched resolved. A `./` pattern
+starts at the resolved directory of the file that states it. Any other condition, and a
+`gitdir` pattern with brackets or backslashes, makes the principal
+`unresolved`, as does having no identity at all. The identity is
+unverified: it says who the machine claims to be.
+
+## Limits
+
+Drafts follow the policy's `localRetentionDays`, 90 when it holds none or
+does not read, as the hook module's retention answers it: `session-start` and
+`session-end` remove the draft and status of a proposal that nothing has
+written for that long by the file's modification time, unless a ref file
+publishes the proposal. A local decision is not a draft, and it is kept for
+the longer of that and 90 days. A draft that is not landed,
+rejected or superseded is removed only after a `draft-expired` capture gap
+names its id and module, and when the gaps cannot be written nothing is
+removed. `expiring` names the drafts 14 days or less from that. The hook
+passes the time in; this module reads no clock of its own.
+
+Drafts outlive their checkout: `waiting_in` lists the drafts of a workspace
+directory that are not landed, rejected or superseded, and `adopt` moves
+them, their statuses and every local decision into another, never over a
+file already there. Storing a draft registers the checkout, as the hook
+module describes. The rationale in a draft is the
+text the amendment server scrubbed before drafting it. An approval on a
+module whose prompt file is gone reads `conflict`.
+napl-store tree v1 132
+{"entries":[{"hash":"4bd1e2f2e6f6d5c782371b4e26d723377e925a601936845a74a33533c6276bce","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store receipt v1 1299
+{"baseStateKey":"6eda6ef797368ed8a01b5ef5c1678f750d0db97154f56edcd4b7b3308a9d44d9","baseStoreSnapshot":"9bf08bf15c74fe2fcecb79c94658bcf6d8177df63412718839c63e2a7eabbd1f","baseWorkspaceHash":"a07ba96147eec89e5b97efb85dd7a9560d6b597d3a9d2c162eccdbd4b7138847","candidateTreeHash":"742e415a55af984ccbdc21c0fea3a67a552274f39a1d32a7af80433902c4dcc2","contractVersion":5,"inputKey":"cc32057f0360c53d6d9b9256110a212e1d6a3388e06c68e010156fc0c0c7dc60","module":"proposals","outputManifest":[{"hash":"29f31563340c1285844b1e0832ba0eb6809fbe9d29e32017b36bf9955afdf7bd","path":"crates/napl/src/amend/rebase.rs"},{"hash":"a144162dda13c6c4443fdacf7c986e397c5f6304532909d7fa5786997674f436","path":"crates/napl/src/claim_lines.rs"},{"hash":"a772a58962d4e1a61e6f702990874d1797b9fb46e3b0bf98657cad79f1282949","path":"crates/napl/src/landing.rs"},{"hash":"95fdafeb9b9c48edcf85b907057bd4436464c0ed0897f59a0b383810a29921d8","path":"crates/napl/src/principal.rs"},{"hash":"96f82bec3cf830262cf6962d41541a0106222c962e4a39b2629de29bdd1adf62","path":"crates/napl/src/proposals.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"f73a9776ba8ad14ee3b04e4544e1a208dcb3685b5bdc2361fd4bc5d796b11c29","target":"rust"}
+napl-store blob v1 52689
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use napl_store::hash::content_hash;
+use napl_store::store_hash::{object_name, ObjectKind};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+use crate::amend::{
+    holds, rebase_with, sentence_diff, targets, Overlap, Readings, Rebase, SentenceDiff,
+};
+use crate::canon::{canonical_bytes, hash_json, is_object_name};
+use crate::claim_lines;
+use crate::cli::{
+    positionals_from, resolve_workspace, usage, CliResult, CommandSpec, FlagSpec, WORKSPACE_FLAG,
+};
+use crate::disk::{self, Store};
+use crate::error::{error, error_with, OutcomeCode, Result};
+use crate::event_store::indexer::WARNING_MILLIS;
+use crate::event_store::links::{self, EventLookup, PromptEvent};
+use crate::event_store::retention;
+use crate::event_store::{checkouts, layout};
+use crate::review::{judge, judged_approved, Judge};
+use crate::store_view::{get_blob, get_json, get_object, ObjectSource};
+use crate::workspace::{discover_sources_by, read_listed};
+
+pub const REF_DIR: &str = "proposals";
+pub const PROVENANCE_DIR: &str = "provenance";
+pub const ADOPTED_DIR: &str = "adopted";
+const LOCK: &str = "proposals";
+const DRAFTS: &str = "proposals";
+const STATUSES: &str = "proposal-status";
+const LOCAL_DECISIONS: &str = "decisions";
+pub const DRAFT_EXPIRED_GAP: &str = "draft-expired";
+const UNREADABLE_MODULE: &str = "unknown";
+const MAX_ID: usize = 128;
+const HMAC_BLOCK: usize = 64;
+
+pub const PROPOSED: &str = "proposed";
+pub const APPROVED: &str = "approved-unrealized";
+pub const LANDED: &str = "landed";
+pub const REJECTED: &str = "rejected";
+pub const SUPERSEDED: &str = "superseded";
+pub const CONFLICT: &str = "conflict";
+
+const PROPOSAL_FLAGS: &[FlagSpec] = &[WORKSPACE_FLAG];
+
+pub fn commands() -> &'static [CommandSpec] {
+    &[CommandSpec {
+        name: "proposal",
+        example: "napl proposal list",
+        summary: "list, show, share or withdraw the amendments drafted for this workspace",
+        usage: "napl proposal list | show <id> | share <id> | withdraw <id> [--workspace <path>]",
+        flags: PROPOSAL_FLAGS,
+        passthrough: false,
+        run: run_proposal,
+    }]
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposalView {
+    pub id: String,
+    pub module: String,
+    pub state: &'static str,
+    pub summary: String,
+    pub prompt_event_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Proposal {
+    pub id: String,
+    pub module: String,
+    pub module_path: String,
+    pub draft: Value,
+    pub base: String,
+    pub result: String,
+    pub object: String,
+    pub shared: bool,
+    pub approved: bool,
+    pub decisions: Vec<(String, Value)>,
+    pub state: &'static str,
+    pub reason: Option<String>,
+    pub current: Option<String>,
+    pub rebase: Rebase,
+}
+
+impl Proposal {
+    pub fn is_open(&self) -> bool {
+        matches!(self.state, PROPOSED | APPROVED | CONFLICT)
+    }
+
+    pub fn held_by(&self, text: &str) -> bool {
+        holds(&self.base, &self.result, text)
+    }
+
+    pub fn diff(&self) -> SentenceDiff {
+        match (&self.current, &self.rebase) {
+            (Some(current), Rebase::Clean { text, .. }) if text != current => {
+                sentence_diff(current, text)
+            }
+            _ => sentence_diff(&self.base, &self.result),
+        }
+    }
+
+    pub fn overlaps(&self) -> &[Overlap] {
+        match &self.rebase {
+            Rebase::Conflict(overlaps) => overlaps,
+            Rebase::Clean { .. } => &[],
+        }
+    }
+
+    pub fn is_altered(&self) -> bool {
+        matches!(self.rebase, Rebase::Clean { altered: true, .. })
+    }
+
+    pub fn summary(&self) -> String {
+        self.draft["rationale"]
+            .as_str()
+            .unwrap_or("an amendment with no rationale")
+            .to_string()
+    }
+
+    pub fn prompt_event_ids(&self) -> Vec<String> {
+        self.draft["promptRefs"]
+            .as_array()
+            .map(|refs| {
+                refs.iter()
+                    .filter_map(|one| one["id"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn decision_names(&self) -> Vec<String> {
+        self.decisions
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    pub fn naming(&self) -> Value {
+        json!({
+            "id": self.id,
+            "object": self.object,
+            "module": self.module,
+            "decisions": self.decision_names(),
+            "promptRefs": self.draft["promptRefs"],
+            "resultHash": content_hash(&self.result),
+        })
+    }
+}
+
+fn id_is_safe(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_ID
+        && !id.starts_with('.')
+        && id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+}
+
+fn unwritable(path: &Path, err: &std::io::Error) -> crate::error::CompilerError {
+    error(
+        OutcomeCode::IoError,
+        format!("{} is not writable: {err}", path.display()),
+    )
+}
+
+fn local_dir(workspace: &Path, name: &str) -> Result<PathBuf> {
+    links::data_dir(workspace)
+        .map(|dir| dir.join(name))
+        .map_err(|err| {
+            error(
+                OutcomeCode::IoError,
+                format!("the local data directory is unavailable: {err}"),
+            )
+        })
+}
+
+fn write_local(workspace: &Path, area: &str, name: &str, value: &Value) -> Result<()> {
+    let dir = local_dir(workspace, area)?;
+    layout::make_dirs(&dir).map_err(|err| unwritable(&dir, &err))?;
+    let path = dir.join(format!("{name}.json"));
+    layout::write_private_atomic(&path, &canonical_bytes(value))
+        .map_err(|err| unwritable(&path, &err))
+}
+
+fn read_local(workspace: &Path, area: &str) -> BTreeMap<String, Value> {
+    local_dir(workspace, area)
+        .map(|dir| json_files(&dir))
+        .unwrap_or_default()
+}
+
+fn json_files(dir: &Path) -> BTreeMap<String, Value> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return BTreeMap::new();
+    };
+    entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
+        .filter_map(|path| {
+            let name = path.file_stem()?.to_str()?.to_string();
+            let value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+            Some((name, value))
+        })
+        .collect()
+}
+
+pub fn waiting_in(data: &Path) -> Vec<String> {
+    let statuses = json_files(&data.join(STATUSES));
+    json_files(&data.join(DRAFTS))
+        .into_iter()
+        .filter(|(name, draft)| {
+            draft["id"].as_str() == Some(name)
+                && statuses.get(name).and_then(settled_state).is_none()
+        })
+        .map(|(name, _)| name)
+        .collect()
+}
+
+pub fn adopt(from: &Path, into: &Path) -> std::io::Result<()> {
+    let waiting = waiting_in(from);
+    let decisions = json_files(&from.join(LOCAL_DECISIONS));
+    let moves = waiting
+        .iter()
+        .flat_map(|id| [(STATUSES, id), (DRAFTS, id)])
+        .chain(decisions.keys().map(|name| (LOCAL_DECISIONS, name)));
+    for (area, name) in moves {
+        let file = format!("{name}.json");
+        let source = from.join(area).join(&file);
+        let target = into.join(area).join(&file);
+        if !source.exists() || target.exists() {
+            continue;
+        }
+        layout::make_dirs(&into.join(area))?;
+        std::fs::rename(&source, &target)?;
+    }
+    Ok(())
+}
+
+pub fn local_drafts(workspace: &Path) -> Vec<Value> {
+    read_local(workspace, DRAFTS)
+        .into_iter()
+        .filter(|(name, draft)| draft["id"].as_str() == Some(name))
+        .map(|(_, draft)| draft)
+        .collect()
+}
+
+pub fn local_decisions(workspace: &Path) -> Vec<(String, Value)> {
+    read_local(workspace, LOCAL_DECISIONS).into_iter().collect()
+}
+
+pub fn write_local_decision(workspace: &Path, decision: &Value) -> Result<String> {
+    let name = object_name(ObjectKind::Decision, &canonical_bytes(decision));
+    write_local(workspace, LOCAL_DECISIONS, &name, decision)?;
+    Ok(name)
+}
+
+pub(crate) fn hmac_hex(key: &[u8; 32], text: &str) -> String {
+    let mut pads = ([0x36u8; HMAC_BLOCK], [0x5cu8; HMAC_BLOCK]);
+    for (at, byte) in key.iter().enumerate() {
+        pads.0[at] ^= byte;
+        pads.1[at] ^= byte;
+    }
+    let inner = Sha256::new()
+        .chain_update(pads.0)
+        .chain_update(text.as_bytes())
+        .finalize();
+    Sha256::new()
+        .chain_update(pads.1)
+        .chain_update(inner)
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+pub fn prompt_ref(key: &[u8; 32], event: &PromptEvent) -> Value {
+    let mut reference = json!({
+        "id": event.id,
+        "hmac": hmac_hex(key, &event.prompt),
+        "harness": event.harness,
+        "session": hmac_hex(key, &event.session),
+    });
+    for (name, value) in [("turn", &event.turn), ("parent", &event.parent)] {
+        if let Some(value) = value {
+            reference[name] = json!(value);
+        }
+    }
+    reference
+}
+
+fn prompt_refs(workspace: &Path, given: &Value) -> Vec<Value> {
+    let ids: Vec<String> = given
+        .as_array()
+        .map(|refs| {
+            refs.iter()
+                .filter_map(|one| one["id"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let known: BTreeMap<String, Value> = match (
+        links::lookup(workspace, &ids),
+        links::workspace_secret(workspace),
+    ) {
+        (Ok(EventLookup::Known(events)), Ok(key)) => events
+            .iter()
+            .map(|event| (event.id.clone(), prompt_ref(&key, event)))
+            .collect(),
+        _ => BTreeMap::new(),
+    };
+    ids.iter()
+        .map(|id| known.get(id).cloned().unwrap_or_else(|| json!({"id": id})))
+        .collect()
+}
+
+pub fn linked_prompts(workspace: &Path, proposal: &Proposal) -> Vec<PromptEvent> {
+    match links::lookup(workspace, &proposal.prompt_event_ids()) {
+        Ok(EventLookup::Known(events)) => events,
+        _ => Vec::new(),
+    }
+}
+
+pub fn save_draft(workspace: &Path, id: &str, proposal: &Value, base_text: &str) -> Result<()> {
+    if !id_is_safe(id) {
+        return Err(usage(&format!("{id:?} is not a proposal id")));
+    }
+    let store = disk::open(workspace);
+    let mut draft = proposal.clone();
+    draft["id"] = json!(id);
+    draft["baseText"] = json!(base_text);
+    draft["snapshot"] = store.head()?.map_or(Value::Null, Value::String);
+    draft["promptRefs"] = Value::Array(prompt_refs(workspace, &proposal["promptRefs"]));
+    draft["excerpts"] = judge(workspace)
+        .map(|judge| judge.effective["excerpts"].clone())
+        .unwrap_or_else(|_| json!("none"));
+    crate::landing::anchor_claims(workspace, &mut draft);
+    let reopened = read_local(workspace, STATUSES)
+        .get(id)
+        .is_some_and(|status| status["state"].as_str() != Some(REJECTED));
+    if reopened {
+        remove_status(workspace, id)?;
+    }
+    write_local(workspace, DRAFTS, id, &draft)?;
+    if let Err(err) = checkouts::register(workspace) {
+        let _ = writeln!(
+            std::io::stderr(),
+            "napl: this checkout is not registered, so its drafts stay here if it is removed: {err}"
+        );
+    }
+    discard_restated(workspace, &store, &draft)
+}
+
+fn prompt_ids_of(draft: &Value) -> BTreeSet<&str> {
+    draft["promptRefs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|one| one["id"].as_str())
+        .collect()
+}
+
+fn same_request(old: &Value, module: &Value, ops: &Value, prompt_ids: &BTreeSet<&str>) -> bool {
+    &old["module"] == module && &old["ops"] == ops && prompt_ids_of(old).is_subset(prompt_ids)
+}
+
+fn discard_restated(workspace: &Path, store: &Store, draft: &Value) -> Result<()> {
+    let shared: BTreeSet<String> = record_files(&store.root.join(REF_DIR))
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    let statuses = read_local(workspace, STATUSES);
+    let ids = prompt_ids_of(draft);
+    for old in local_drafts(workspace) {
+        let Some(name) = old["id"].as_str() else {
+            continue;
+        };
+        let kept = Some(name) == draft["id"].as_str()
+            || Some(name) == draft["resolves"].as_str()
+            || shared.contains(name)
+            || statuses.get(name).and_then(settled_state).is_some()
+            || old["base"] != draft["base"]
+            || !same_request(&old, &draft["module"], &draft["ops"], &ids);
+        if !kept {
+            remove_local(workspace, DRAFTS, name)?;
+            remove_status(workspace, name)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn restated_settled(
+    workspace: &Path,
+    module: &str,
+    ops: &Value,
+    prompt_ids: &[String],
+) -> Option<String> {
+    let ids: BTreeSet<&str> = prompt_ids.iter().map(String::as_str).collect();
+    if ids.is_empty() {
+        return None;
+    }
+    let module = json!(module);
+    local_drafts(workspace)
+        .iter()
+        .filter(|old| same_request(old, &module, ops, &ids))
+        .filter_map(|old| old["id"].as_str())
+        .find(|id| find(workspace, id).is_ok_and(|found| matches!(found.state, APPROVED | LANDED)))
+        .map(str::to_string)
+}
+
+fn modified_millis(path: &Path) -> Option<u64> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let since = modified.duration_since(UNIX_EPOCH).ok()?;
+    u64::try_from(since.as_millis()).ok()
+}
+
+fn shared_ids(workspace: &Path) -> BTreeSet<String> {
+    record_files(&disk::open(workspace).root.join(REF_DIR))
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect()
+}
+
+fn last_written(workspace: &Path) -> BTreeMap<(&'static str, String), u64> {
+    let mut written: BTreeMap<(&str, String), u64> = BTreeMap::new();
+    for area in [DRAFTS, STATUSES, LOCAL_DECISIONS] {
+        let Ok(entries) = local_dir(workspace, area)
+            .and_then(|dir| std::fs::read_dir(&dir).map_err(|err| unwritable(&dir, &err)))
+        else {
+            continue;
+        };
+        let group = if area == LOCAL_DECISIONS {
+            area
+        } else {
+            DRAFTS
+        };
+        for path in entries.filter_map(|entry| entry.ok().map(|entry| entry.path())) {
+            let Some(name) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            let Some(modified) = modified_millis(&path) else {
+                continue;
+            };
+            let latest = written.entry((group, name.to_string())).or_default();
+            *latest = (*latest).max(modified);
+        }
+    }
+    written
+}
+
+fn module_of(draft: &Value) -> &str {
+    draft["module"].as_str().unwrap_or(UNREADABLE_MODULE)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expiring {
+    pub id: String,
+    pub module: String,
+    pub gone_at_millis: u64,
+}
+
+pub fn expiring(workspace: &Path, now_millis: u64) -> Vec<Expiring> {
+    let written = last_written(workspace);
+    let shared = shared_ids(workspace);
+    let Ok(data) = links::data_dir(workspace) else {
+        return Vec::new();
+    };
+    let drafts = read_local(workspace, DRAFTS);
+    let kept = retention::millis(retention::days(workspace));
+    waiting_in(&data)
+        .into_iter()
+        .filter(|id| !shared.contains(id))
+        .filter_map(|id| {
+            let gone_at_millis = written.get(&(DRAFTS, id.clone()))?.saturating_add(kept);
+            (gone_at_millis <= now_millis.saturating_add(WARNING_MILLIS)).then(|| Expiring {
+                module: drafts
+                    .get(&id)
+                    .map_or(UNREADABLE_MODULE, module_of)
+                    .to_string(),
+                id,
+                gone_at_millis,
+            })
+        })
+        .collect()
+}
+
+pub fn expire_drafts(workspace: &Path, now_millis: u64) -> usize {
+    let days = retention::days(workspace);
+    let cutoff = |days| now_millis.saturating_sub(retention::millis(days));
+    let drafted = cutoff(days);
+    let decided = cutoff(retention::waiting_days(days));
+    let shared = shared_ids(workspace);
+    let due: Vec<(&str, String)> = last_written(workspace)
+        .into_iter()
+        .filter(|((group, name), modified)| {
+            if *group == DRAFTS {
+                *modified < drafted && !shared.contains(name)
+            } else {
+                *modified < decided
+            }
+        })
+        .map(|(key, _)| key)
+        .collect();
+    let drafts = local_dir(workspace, DRAFTS).ok();
+    let statuses = read_local(workspace, STATUSES);
+    let held = read_local(workspace, DRAFTS);
+    let gaps: Vec<(&str, String)> = due
+        .iter()
+        .filter(|(group, name)| {
+            *group == DRAFTS
+                && statuses.get(name).and_then(settled_state).is_none()
+                && drafts
+                    .as_ref()
+                    .is_some_and(|dir| dir.join(format!("{name}.json")).exists())
+        })
+        .map(|(_, name)| {
+            let module = held.get(name).map_or(UNREADABLE_MODULE, module_of);
+            let detail = format!("proposal {name} of module {module} was never landed and its draft is removed after {days} days without a change");
+            (DRAFT_EXPIRED_GAP, detail)
+        })
+        .collect();
+    if links::record_gaps(workspace, &gaps).is_err() {
+        return 0;
+    }
+    let mut removed = 0;
+    for (group, name) in due {
+        let areas: &[&str] = if group == DRAFTS {
+            &[DRAFTS, STATUSES]
+        } else {
+            &[LOCAL_DECISIONS]
+        };
+        let gone = areas
+            .iter()
+            .filter(|area| remove_local(workspace, area, &name).is_ok())
+            .count();
+        removed += usize::from(gone == areas.len());
+    }
+    removed
+}
+
+fn remove_local(workspace: &Path, area: &str, name: &str) -> Result<()> {
+    let path = local_dir(workspace, area)?.join(format!("{name}.json"));
+    match std::fs::remove_file(&path) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(unwritable(&path, &err)),
+        _ => Ok(()),
+    }
+}
+
+fn remove_status(workspace: &Path, id: &str) -> Result<()> {
+    remove_local(workspace, STATUSES, id)
+}
+
+fn payload_of(draft: &Value, base: &str, result: &str) -> Value {
+    let rationale = if draft["excerpts"].as_str() == Some("none") {
+        Value::Null
+    } else {
+        draft["rationale"].clone()
+    };
+    let mut payload = json!({
+        "v": 1,
+        "id": draft["id"],
+        "base": draft["snapshot"],
+        "basePrompt": object_name(ObjectKind::Blob, base.as_bytes()),
+        "resultPrompt": object_name(ObjectKind::Blob, result.as_bytes()),
+        "module": draft["module"],
+        "modulePath": draft["modulePath"],
+        "ops": draft["ops"],
+        "attribution": draft["attribution"],
+        "disposition": draft["disposition"],
+        "promptRefs": draft["promptRefs"],
+        "rationale": rationale,
+        "resolves": draft["resolves"],
+    });
+    for (member, value) in claim_lines::members(draft) {
+        payload[member] = value;
+    }
+    payload
+}
+
+struct StoredRef {
+    proposal: Option<String>,
+    decisions: Vec<String>,
+}
+
+fn ref_path(store: &Store, id: &str) -> PathBuf {
+    store.root.join(REF_DIR).join(id)
+}
+
+fn names_in(bytes: &[u8]) -> Vec<String> {
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    String::from_utf8_lossy(bytes)
+        .split_whitespace()
+        .filter(|word| is_object_name(word))
+        .filter(|word| seen.insert((*word).to_string()))
+        .map(str::to_string)
+        .collect()
+}
+
+fn record_files(dir: &Path) -> Vec<(String, Vec<String>)> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(String, Vec<String>)> = entries
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name().to_str()?.to_string();
+            let bytes = std::fs::read(entry.path()).ok()?;
+            id_is_safe(&name).then(|| (name, names_in(&bytes)))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+fn stored_refs(store: &Store) -> BTreeMap<String, StoredRef> {
+    record_files(&store.root.join(REF_DIR))
+        .into_iter()
+        .map(|(id, names)| {
+            let mut entry = StoredRef {
+                proposal: None,
+                decisions: Vec::new(),
+            };
+            for name in names {
+                match get_object(store, &name) {
+                    Ok((ObjectKind::Proposal, _)) if entry.proposal.is_none() => {
+                        entry.proposal = Some(name)
+                    }
+                    Ok((ObjectKind::Decision, _)) => entry.decisions.push(name),
+                    _ => {}
+                }
+            }
+            (id, entry)
+        })
+        .collect()
+}
+
+pub fn write_record(store: &Store, path: &Path, names: &[String]) -> Result<()> {
+    let text: String = names.iter().map(|name| format!("{name}\n")).collect();
+    napl_store::store_io::replace_file(&store.root, path, "record", text.as_bytes())
+        .map_err(crate::maintenance::pack_store_error)
+}
+
+fn draft_from_store(store: &Store, id: &str, object: &str) -> Result<Value> {
+    let mut draft = get_json(store, object, ObjectKind::Proposal)?;
+    let text = |name: &Value| -> Result<String> {
+        let bytes = get_blob(store, name.as_str().unwrap_or_default())?;
+        String::from_utf8(bytes).map_err(|_| {
+            error(
+                OutcomeCode::StoreIntegrity,
+                format!("proposal {id:?} names a prompt that is not UTF-8"),
+            )
+        })
+    };
+    let (base, result) = (text(&draft["basePrompt"])?, text(&draft["resultPrompt"])?);
+    draft["snapshot"] = draft["base"].clone();
+    draft["base"] = json!(content_hash(&base));
+    draft["baseText"] = json!(base);
+    draft["result"] = json!({"hash": content_hash(&result), "text": result});
+    draft["excerpts"] = json!("rationale");
+    let records = claim_lines::stored(store, &draft);
+    if !records.is_empty() {
+        draft["claimRecords"] = Value::Object(records);
+    }
+    Ok(draft)
+}
+
+#[derive(Default)]
+struct Listing {
+    readings: Readings,
+    prompts: PromptTexts,
+    declared: Option<BTreeMap<String, String>>,
+}
+
+type PromptTexts = BTreeMap<String, Result<Option<String>>>;
+
+fn prompt_text(workspace: &Path, prompts: &mut PromptTexts, path: &str) -> Result<Option<String>> {
+    prompts
+        .entry(path.to_string())
+        .or_insert_with(|| read_listed(&workspace.join(path)))
+        .clone()
+}
+
+fn declared_paths(workspace: &Path, prompts: &mut PromptTexts) -> BTreeMap<String, String> {
+    let sources = discover_sources_by(workspace, |path| prompt_text(workspace, prompts, path));
+    let mut declared = BTreeMap::new();
+    for source in sources.unwrap_or_default() {
+        declared.entry(source.module).or_insert(source.path);
+    }
+    declared
+}
+
+fn module_text(
+    workspace: &Path,
+    listing: &mut Listing,
+    module: &str,
+    path: &str,
+) -> (String, Option<String>) {
+    let prompts = &mut listing.prompts;
+    let direct = prompt_text(workspace, prompts, path)
+        .ok()
+        .flatten()
+        .filter(|text| {
+            crate::source::parse_source(path, text).map_or(true, |parsed| parsed.module == module)
+        });
+    if direct.is_some() {
+        return (path.to_string(), direct);
+    }
+    listing
+        .declared
+        .get_or_insert_with(|| declared_paths(workspace, prompts))
+        .get(module)
+        .map_or((path.to_string(), None), |found| {
+            let text = prompt_text(workspace, prompts, found).ok().flatten();
+            (found.clone(), text)
+        })
+}
+
+struct Known {
+    draft: Value,
+    object: String,
+    shared: bool,
+    decisions: Vec<(String, Value)>,
+}
+
+fn object_of(draft: &Value) -> Option<String> {
+    let (base, result) = (
+        draft["baseText"].as_str()?,
+        draft["result"]["text"].as_str()?,
+    );
+    Some(crate::canon::json_hash(
+        ObjectKind::Proposal,
+        &payload_of(draft, base, result),
+    ))
+}
+
+fn decisions_on(store: &Store, names: Vec<String>, object: &str) -> Result<Vec<(String, Value)>> {
+    let mut decisions = Vec::with_capacity(names.len());
+    for name in names {
+        let decision = get_json(store, &name, ObjectKind::Decision)?;
+        if decision["subject"]["id"].as_str() == Some(object) {
+            decisions.push((name, decision));
+        }
+    }
+    Ok(decisions)
+}
+
+fn known(workspace: &Path, store: &Store, module: Option<&str>) -> Result<BTreeMap<String, Known>> {
+    let of_module =
+        |draft: &Value| module.is_none_or(|name| draft["module"].as_str() == Some(name));
+    let mut found: BTreeMap<String, Known> = BTreeMap::new();
+    for draft in local_drafts(workspace)
+        .into_iter()
+        .filter(|draft| of_module(draft))
+    {
+        let (Some(id), Some(object)) =
+            (draft["id"].as_str().map(str::to_string), object_of(&draft))
+        else {
+            continue;
+        };
+        found.insert(
+            id,
+            Known {
+                draft,
+                object,
+                shared: false,
+                decisions: Vec::new(),
+            },
+        );
+    }
+    for (id, entry) in stored_refs(store) {
+        let Some(object) = entry.proposal else {
+            continue;
+        };
+        let local = found
+            .get(&id)
+            .filter(|known| known.object == object)
+            .map(|known| known.draft.clone());
+        let draft = match local {
+            Some(draft) => draft,
+            None => draft_from_store(store, &id, &object)?,
+        };
+        if !of_module(&draft) {
+            continue;
+        }
+        let decisions = decisions_on(store, entry.decisions, &object)?;
+        found.insert(
+            id,
+            Known {
+                draft,
+                object,
+                shared: true,
+                decisions,
+            },
+        );
+    }
+    Ok(found)
+}
+
+fn settled_state(status: &Value) -> Option<&'static str> {
+    [LANDED, REJECTED, SUPERSEDED]
+        .into_iter()
+        .find(|state| status["state"].as_str() == Some(state))
+}
+
+fn assemble(
+    workspace: &Path,
+    judge: &Judge,
+    listing: &mut Listing,
+    id: String,
+    known: Known,
+    status: Option<&Value>,
+) -> Option<Proposal> {
+    let module = known.draft["module"].as_str()?.to_string();
+    let base = known.draft["baseText"].as_str()?.to_string();
+    let result = known.draft["result"]["text"].as_str()?.to_string();
+    let (module_path, current) = module_text(
+        workspace,
+        listing,
+        &module,
+        known.draft["modulePath"].as_str()?,
+    );
+    let settled = status
+        .filter(|status| !known.shared && status["object"].as_str() == Some(known.object.as_str()))
+        .and_then(|status| {
+            Some((
+                settled_state(status)?,
+                status["reason"].as_str().map(str::to_string),
+            ))
+        });
+    let rebased = match &current {
+        Some(current) => rebase_with(&mut listing.readings, &module_path, &base, current, &result),
+        None => Rebase::Conflict(vec![Overlap {
+            level: "module",
+            base: format!("module {module:?} has no prompt file in the workspace"),
+            current: None,
+            proposed: None,
+        }]),
+    };
+    let refused = status
+        .filter(|status| {
+            !known.shared
+                && status["object"].as_str() == Some(known.object.as_str())
+                && status["state"].as_str() == Some(PROPOSED)
+        })
+        .and_then(|status| status["reason"].as_str().map(str::to_string));
+    let altered = matches!(rebased, Rebase::Clean { altered: true, .. });
+    let approved =
+        !altered && judged_approved(judge, &known.decisions, &known.object, &known.draft);
+    let (state, reason) = match (settled, &rebased) {
+        (Some((state, reason)), _) => (state, reason),
+        (None, Rebase::Conflict(_)) => (CONFLICT, None),
+        (None, _) if approved => (APPROVED, None),
+        (None, _) if altered => (
+            PROPOSED,
+            Some("the module changed text the approver saw".to_string()),
+        ),
+        (None, _) => (PROPOSED, refused),
+    };
+    Some(Proposal {
+        approved: approved && !matches!(state, LANDED | REJECTED | SUPERSEDED),
+        id,
+        module,
+        module_path,
+        draft: known.draft,
+        base,
+        result,
+        object: known.object,
+        shared: known.shared,
+        decisions: known.decisions,
+        state,
+        reason,
+        current,
+        rebase: rebased,
+    })
+}
+
+fn judged(workspace: &Path, judge: &Judge, found: BTreeMap<String, Known>) -> Vec<Proposal> {
+    let statuses = read_local(workspace, STATUSES);
+    let mut listing = Listing::default();
+    found
+        .into_iter()
+        .filter_map(|(id, known)| {
+            let status = statuses.get(&id);
+            assemble(workspace, judge, &mut listing, id, known, status)
+        })
+        .collect()
+}
+
+pub fn load_judged(workspace: &Path, judge: &Judge, module: Option<&str>) -> Result<Vec<Proposal>> {
+    let found = known(workspace, &disk::open(workspace), module)?;
+    Ok(judged(workspace, judge, found))
+}
+
+pub fn load(workspace: &Path, module: Option<&str>) -> Result<Vec<Proposal>> {
+    let found = known(workspace, &disk::open(workspace), module)?;
+    if found.is_empty() {
+        return Ok(Vec::new());
+    }
+    let judge = judge(workspace).map_err(|failure| {
+        error(
+            OutcomeCode::InvalidReceipt,
+            format!(
+                "the policy file is invalid, so no proposal can be judged approved: {}",
+                failure.detail
+            ),
+        )
+    })?;
+    Ok(judged(workspace, &judge, found))
+}
+
+pub struct Pending {
+    pub id: String,
+    pub module: String,
+    pub base: String,
+    pub result: String,
+    pub elsewhere: bool,
+}
+
+fn pending_of(id: &str, draft: &Value, elsewhere: bool) -> Option<Pending> {
+    Some(Pending {
+        id: id.to_string(),
+        module: draft["module"].as_str()?.to_string(),
+        base: draft["baseText"].as_str()?.to_string(),
+        result: draft["result"]["text"].as_str()?.to_string(),
+        elsewhere,
+    })
+}
+
+pub fn pending_in(workspace: &Path, modules: &BTreeSet<&str>) -> Result<Vec<Pending>> {
+    let Ok(judge) = judge(workspace) else {
+        return load(workspace, None).map(|_| Vec::new());
+    };
+    let store = disk::open(workspace);
+    let mut refs = stored_refs(&store);
+    refs.retain(|_, entry| entry.proposal.is_some());
+    let mut drafts = read_local(workspace, DRAFTS);
+    drafts.retain(|id, draft| draft["id"].as_str() == Some(id));
+    let statuses = read_local(workspace, STATUSES);
+    let ids: BTreeSet<String> = drafts.keys().chain(refs.keys()).cloned().collect();
+    let wanted = |draft: &Value| {
+        draft["module"]
+            .as_str()
+            .is_some_and(|module| modules.contains(module))
+    };
+    let mut pending = Vec::new();
+    let mut listing = Listing::default();
+    for id in ids {
+        let local = drafts.remove(&id);
+        let Some((object, names)) = refs
+            .remove(&id)
+            .and_then(|entry| Some((entry.proposal?, entry.decisions)))
+        else {
+            let Some(draft) = local.filter(|draft| wanted(draft)) else {
+                continue;
+            };
+            let settled = statuses.get(&id).is_some_and(|status| {
+                settled_state(status).is_some()
+                    && status["object"].as_str() == object_of(&draft).as_deref()
+            });
+            if !settled {
+                pending.extend(pending_of(&id, &draft, false));
+            }
+            continue;
+        };
+        let here = local
+            .as_ref()
+            .and_then(|draft| draft["result"]["text"].as_str().map(str::to_string));
+        let draft = match local {
+            Some(draft) if object_of(&draft).as_ref() == Some(&object) => draft,
+            _ => draft_from_store(&store, &id, &object)?,
+        };
+        if !wanted(&draft) {
+            continue;
+        }
+        let elsewhere = here.as_deref() != draft["result"]["text"].as_str();
+        let decisions = decisions_on(&store, names, &object)?;
+        let one = pending_of(&id, &draft, elsewhere);
+        let waits = decisions.is_empty() || {
+            let known = Known {
+                draft,
+                object,
+                shared: true,
+                decisions,
+            };
+            assemble(workspace, &judge, &mut listing, id, known, None)
+                .is_some_and(|proposal| [PROPOSED, CONFLICT].contains(&proposal.state))
+        };
+        pending.extend(one.filter(|_| waits));
+    }
+    Ok(pending)
+}
+
+pub fn find(workspace: &Path, id: &str) -> Result<Proposal> {
+    load(workspace, None)?
+        .into_iter()
+        .find(|proposal| proposal.id == id)
+        .ok_or_else(|| {
+            error(
+                OutcomeCode::ReferenceUnresolvable,
+                format!("no proposal has the id {id:?}; napl proposal list names the ones this workspace knows"),
+            )
+        })
+}
+
+pub fn exists(workspace: &Path, id: &str) -> bool {
+    known(workspace, &disk::open(workspace), None).is_ok_and(|known| known.contains_key(id))
+}
+
+pub fn list(workspace: &Path) -> Result<Vec<ProposalView>> {
+    Ok(load(workspace, None)?
+        .into_iter()
+        .map(|proposal| ProposalView {
+            summary: proposal.summary(),
+            prompt_event_ids: proposal.prompt_event_ids(),
+            id: proposal.id,
+            module: proposal.module,
+            state: proposal.state,
+        })
+        .collect())
+}
+
+fn under_lock<T>(store: &Store, act: impl FnOnce() -> Result<T>) -> Result<T> {
+    let guard = disk::take_lock(store, LOCK)?;
+    let done = act();
+    disk::release_lock(guard)?;
+    done
+}
+
+pub fn record(
+    workspace: &Path,
+    proposal: &Proposal,
+    decision: Option<&Value>,
+) -> Result<Option<String>> {
+    let store = disk::init(workspace)?;
+    let payload = payload_of(&proposal.draft, &proposal.base, &proposal.result);
+    let (object, bytes) = hash_json(ObjectKind::Proposal, &payload);
+    let publication = disk::hold_publication(&store)?;
+    let name = under_lock(&store, || {
+        for text in [&proposal.base, &proposal.result] {
+            disk::publish(&store, ObjectKind::Blob, text.as_bytes(), &object)?;
+        }
+        for lines in claim_lines::published(&proposal.draft, &payload) {
+            disk::publish(&store, ObjectKind::ClaimLines, &lines, &object)?;
+        }
+        if get_object(&store, &proposal.object).is_err() {
+            disk::publish(&store, ObjectKind::Proposal, &bytes, &object)?;
+        }
+        let name = decision
+            .map(|decision| {
+                disk::publish(
+                    &store,
+                    ObjectKind::Decision,
+                    &canonical_bytes(decision),
+                    &object,
+                )
+            })
+            .transpose()?;
+        let prior = stored_refs(&store)
+            .remove(&proposal.id)
+            .filter(|entry| entry.proposal.as_deref() == Some(proposal.object.as_str()))
+            .map(|entry| entry.decisions)
+            .unwrap_or_default();
+        let mut names = vec![proposal.object.clone()];
+        names.extend(prior);
+        names.extend(
+            name.iter()
+                .filter(|name| !names.contains(name))
+                .cloned()
+                .collect::<Vec<String>>(),
+        );
+        write_record(&store, &ref_path(&store, &proposal.id), &names)?;
+        Ok(name)
+    })?;
+    drop(publication);
+    crate::porcelain::repack_if_loose(&store)?;
+    Ok(name)
+}
+
+pub fn settle(
+    workspace: &Path,
+    proposal: &Proposal,
+    state: &str,
+    reason: Option<&str>,
+    extra: Value,
+) -> Result<()> {
+    let mut status = json!({"v": 1, "state": state, "object": proposal.object});
+    if let Some(reason) = reason {
+        status["reason"] = json!(reason);
+    }
+    if let (Some(into), Some(from)) = (status.as_object_mut(), extra.as_object()) {
+        into.extend(from.clone());
+    }
+    write_local(workspace, STATUSES, &proposal.id, &status)?;
+    if read_local(workspace, DRAFTS)
+        .get(&proposal.id)
+        .is_none_or(|draft| *draft != proposal.draft)
+    {
+        write_local(workspace, DRAFTS, &proposal.id, &proposal.draft)?;
+    }
+    drop_ref(workspace, &proposal.id)
+}
+
+pub fn landed_unclaimed(workspace: &Path, id: &str) -> Option<Value> {
+    read_local(workspace, STATUSES)
+        .get(id)?
+        .get("unclaimed")
+        .cloned()
+}
+
+fn drop_ref(workspace: &Path, id: &str) -> Result<()> {
+    let store = disk::open(workspace);
+    let path = ref_path(&store, id);
+    if !path.exists() {
+        return Ok(());
+    }
+    let _publication = disk::hold_publication(&store)?;
+    under_lock(&store, || match std::fs::remove_file(&path) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(unwritable(&path, &err)),
+        _ => Ok(()),
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    Unknown,
+    Closed,
+    Decided,
+    Open,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Replaced {
+    pub superseded: Vec<String>,
+    pub overlapping: Vec<String>,
+}
+
+fn decided(proposal: &Proposal, local: &[(String, Value)]) -> bool {
+    proposal.approved
+        || !proposal.decisions.is_empty()
+        || proposal.draft["revised"] == true
+        || local
+            .iter()
+            .any(|(_, decision)| decision["subject"]["id"].as_str() == Some(&proposal.object))
+}
+
+pub fn standing(workspace: &Path, id: &str) -> Result<Standing> {
+    let Some(proposal) = load(workspace, None)?
+        .into_iter()
+        .find(|proposal| proposal.id == id)
+    else {
+        return Ok(Standing::Unknown);
+    };
+    Ok(if !proposal.is_open() {
+        Standing::Closed
+    } else if decided(&proposal, &local_decisions(workspace)) {
+        Standing::Decided
+    } else {
+        Standing::Open
+    })
+}
+
+fn changes(proposal: &Proposal) -> BTreeSet<(String, String)> {
+    targets(&proposal.base, &proposal.result, &proposal.draft["ops"])
+}
+
+pub fn replace_older(workspace: &Path, id: &str, named: &[String]) -> Result<Replaced> {
+    let proposals = load(workspace, None)?;
+    let mut replaced = Replaced::default();
+    let Some(newer) = proposals
+        .iter()
+        .find(|proposal| proposal.id == id && !matches!(proposal.state, SUPERSEDED | REJECTED))
+    else {
+        return Ok(replaced);
+    };
+    let wanted = changes(newer);
+    let local = local_decisions(workspace);
+    for older in proposals
+        .iter()
+        .filter(|proposal| proposal.id != id && proposal.is_open())
+    {
+        let own = changes(older);
+        let beside = older.module == newer.module;
+        let covered = beside && !older.shared && !own.is_empty() && own.is_subset(&wanted);
+        if (covered || named.contains(&older.id)) && !decided(older, &local) {
+            settle(workspace, older, SUPERSEDED, Some(id), json!({}))?;
+            replaced.superseded.push(older.id.clone());
+        } else if beside && !own.is_disjoint(&wanted) {
+            replaced.overlapping.push(older.id.clone());
+        }
+    }
+    Ok(replaced)
+}
+
+fn take(from: &mut Vec<String>, taken: &[String]) {
+    for one in taken {
+        if let Some(at) = from.iter().position(|sentence| sentence == one) {
+            from.remove(at);
+        }
+    }
+}
+
+pub fn approved_holding(
+    workspace: &Path,
+    module: &str,
+    recorded: &str,
+    text: &str,
+) -> Result<Vec<String>> {
+    let mut left = sentence_diff(recorded, text);
+    if left.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut holding = Vec::new();
+    for proposal in load(workspace, Some(module))?
+        .into_iter()
+        .filter(|proposal| proposal.approved && proposal.held_by(text))
+    {
+        let own = sentence_diff(&proposal.base, &proposal.result);
+        take(&mut left.added, &own.added);
+        take(&mut left.removed, &own.removed);
+        holding.push(proposal.id);
+    }
+    Ok(if left.is_empty() { holding } else { Vec::new() })
+}
+
+fn follow_in_file(workspace: &Path, proposal: &Proposal, text: &str) -> Result<()> {
+    let holds_it = proposal.draft["fromWorkingTree"] == true
+        && proposal.current.as_deref() == Some(proposal.result.as_str());
+    if !holds_it || text == proposal.result {
+        return Ok(());
+    }
+    let path = workspace.join(&proposal.module_path);
+    let staging = path.with_extension("napl.sas-tmp");
+    std::fs::write(&staging, text.as_bytes())
+        .and_then(|()| std::fs::rename(&staging, &path))
+        .map_err(|err| unwritable(&path, &err))
+}
+
+pub fn revise(
+    workspace: &Path,
+    proposal: &Proposal,
+    changes: Value,
+    base: &str,
+) -> Result<Proposal> {
+    let mut draft = proposal.draft.clone();
+    if let (Some(into), Some(from)) = (draft.as_object_mut(), changes.as_object()) {
+        into.extend(from.clone());
+    }
+    draft["revised"] = json!(true);
+    if let Some(text) = changes["result"]["text"].as_str() {
+        follow_in_file(workspace, proposal, text)?;
+    }
+    let store = disk::open(workspace);
+    draft["base"] = json!(content_hash(base));
+    draft["baseText"] = json!(base);
+    draft["snapshot"] = store.head()?.map_or(Value::Null, Value::String);
+    write_local(workspace, DRAFTS, &proposal.id, &draft)?;
+    remove_status(workspace, &proposal.id)?;
+    drop_ref(workspace, &proposal.id)?;
+    find(workspace, &proposal.id)
+}
+
+pub fn write_provenance(store: &Store, transition: &str, provenance: &Value) -> Result<String> {
+    let _publication = disk::hold_publication(store)?;
+    let name = disk::publish(
+        store,
+        ObjectKind::Provenance,
+        &canonical_bytes(provenance),
+        transition,
+    )?;
+    under_lock(store, || {
+        let path = store.root.join(PROVENANCE_DIR).join(transition);
+        let mut names = std::fs::read(&path)
+            .map(|bytes| names_in(&bytes))
+            .unwrap_or_default();
+        if !names.contains(&name) {
+            names.push(name.clone());
+            names.sort();
+        }
+        write_record(store, &path, &names)
+    })?;
+    Ok(name)
+}
+
+fn closure(
+    source: &dyn ObjectSource,
+    roots: Vec<String>,
+    wanted: &dyn Fn(&str) -> bool,
+    with_claim_lines: bool,
+) -> BTreeSet<String> {
+    let mut reached: BTreeSet<String> = BTreeSet::new();
+    let mut queue = roots;
+    while let Some(name) = queue.pop() {
+        if !wanted(&name) || !reached.insert(name.clone()) {
+            continue;
+        }
+        let Ok((kind, payload)) = get_object(source, &name) else {
+            continue;
+        };
+        let value: Value = match kind {
+            ObjectKind::Proposal | ObjectKind::Provenance => {
+                serde_json::from_slice(&payload).unwrap_or(Value::Null)
+            }
+            _ => continue,
+        };
+        for key in ["basePrompt", "resultPrompt"] {
+            queue.extend(value[key].as_str().map(str::to_string));
+        }
+        if with_claim_lines {
+            queue.extend(
+                value["claimLines"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(Map::values)
+                    .filter_map(|one| one.as_str().map(str::to_string)),
+            );
+        }
+        for key in ["proposals", "decisions"] {
+            let listed = value[key].as_array().cloned().unwrap_or_default();
+            queue.extend(
+                listed
+                    .iter()
+                    .filter_map(|one| one.as_str().map(str::to_string)),
+            );
+        }
+    }
+    reached
+}
+
+fn open_roots(store: &Store) -> Vec<String> {
+    let mut roots: Vec<String> = record_files(&store.root.join(REF_DIR))
+        .into_iter()
+        .flat_map(|(_, names)| names)
+        .collect();
+    roots.extend(crate::review::policy_objects(store));
+    roots.extend(crate::verdicts::roots(store));
+    roots
+}
+
+pub fn provenance_files(store: &Store) -> Vec<String> {
+    record_files(&store.root.join(PROVENANCE_DIR))
+        .into_iter()
+        .map(|(file, _)| format!("{}/{PROVENANCE_DIR}/{file}", disk::STORE_DIR))
+        .collect()
+}
+
+pub fn recorded_objects(store: &Store) -> BTreeSet<String> {
+    let mut roots = open_roots(store);
+    roots.extend(
+        record_files(&store.root.join(PROVENANCE_DIR))
+            .into_iter()
+            .flat_map(|(_, names)| names),
+    );
+    closure(store, roots, &|_| true, true)
+}
+
+pub fn loose_recorded_objects(store: &Store, loose: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut roots = open_roots(store);
+    roots.extend(
+        loose
+            .iter()
+            .filter(|name| matches!(get_object(store, name), Ok((ObjectKind::Provenance, _))))
+            .cloned(),
+    );
+    closure(store, roots, &|name| loose.contains(name), true)
+}
+
+pub fn record_findings(store: &Store) -> Vec<Value> {
+    let listed = [
+        REF_DIR,
+        PROVENANCE_DIR,
+        crate::verdicts::VERDICT_DIR,
+        crate::verdicts::ANSWER_DIR,
+        ADOPTED_DIR,
+    ]
+    .into_iter()
+    .flat_map(|dir| {
+        record_files(&store.root.join(dir))
+            .into_iter()
+            .map(move |(file, names)| (format!("{dir}/{file}"), names))
+    });
+    let policy = (
+        crate::review::POLICY_RECORD.to_string(),
+        crate::review::policy_record_objects(store),
+    );
+    listed
+        .chain([policy])
+        .flat_map(|(file, names)| {
+            closure(store, names, &|_| true, false)
+                .into_iter()
+                .filter(|name| !matches!(store.envelope(name), Ok(Some(_))))
+                .map(|name| {
+                    json!({"from": format!("{}/{file}", disk::STORE_DIR), "kind": "missing-object", "missing": name})
+                })
+                .collect::<Vec<Value>>()
+        })
+        .collect()
+}
+
+pub fn status_view(workspace: &Path) -> Option<(&'static str, Value)> {
+    match load(workspace, None) {
+        Ok(proposals) => {
+            let open: Vec<Value> = proposals
+                .iter()
+                .filter(|proposal| proposal.is_open())
+                .map(|proposal| {
+                    json!({
+                        "id": proposal.id,
+                        "module": proposal.module,
+                        "state": proposal.state,
+                        "shared": proposal.shared,
+                    })
+                })
+                .collect();
+            (!open.is_empty()).then_some(("proposals", Value::Array(open)))
+        }
+        Err(err) => Some(("proposalsRefused", Value::String(err.detail))),
+    }
+}
+
+pub fn pending_view(workspace: &Path) -> Result<Value> {
+    let pending: Vec<Value> = load(workspace, None)?
+        .iter()
+        .filter(|proposal| proposal.is_open())
+        .map(|proposal| {
+            let mut entry = proposal.naming();
+            entry["state"] = json!(proposal.state);
+            entry["files"] = if proposal.shared {
+                json!([format!("{}/{REF_DIR}/{}", disk::STORE_DIR, proposal.id)])
+            } else {
+                json!([])
+            };
+            if let Some(fields) = entry.as_object_mut() {
+                fields.remove("promptRefs");
+            }
+            entry
+        })
+        .collect();
+    Ok(json!(pending))
+}
+
+fn view_json(proposal: &Proposal) -> Value {
+    json!({
+        "id": proposal.id,
+        "module": proposal.module,
+        "state": proposal.state,
+        "summary": proposal.summary(),
+        "promptEventIds": proposal.prompt_event_ids(),
+        "shared": proposal.shared,
+        "reason": proposal.reason,
+    })
+}
+
+fn detail_json(proposal: &Proposal) -> Value {
+    let diff = proposal.diff();
+    let mut body = view_json(proposal);
+    body["v"] = json!(1);
+    body["outcome"] = json!("success");
+    body["object"] = json!(proposal.object);
+    body["modulePath"] = json!(proposal.module_path);
+    body["ops"] = proposal.draft["ops"].clone();
+    body["attribution"] = proposal.draft["attribution"].clone();
+    body["promptRefs"] = proposal.draft["promptRefs"].clone();
+    body["resolves"] = proposal.draft["resolves"].clone();
+    body["sentences"] = json!({"removed": diff.removed, "added": diff.added});
+    body["conflicts"] = proposal.overlaps().iter().map(Overlap::to_json).collect();
+    body["decisions"] = proposal
+        .decisions
+        .iter()
+        .map(|(_, decision)| decision.clone())
+        .collect();
+    body
+}
+
+fn closed(proposal: &Proposal, verb: &str) -> crate::error::CompilerError {
+    error_with(
+        OutcomeCode::InvalidCandidate,
+        format!(
+            "proposal {:?} is {}, so there is nothing to {verb}",
+            proposal.id, proposal.state
+        ),
+        json!({"id": proposal.id, "state": proposal.state}),
+    )
+}
+
+fn share(workspace: &Path, proposal: &Proposal) -> Result<Value> {
+    if !proposal.is_open() {
+        return Err(closed(proposal, "share"));
+    }
+    record(workspace, proposal, None)?;
+    Ok(json!({
+        "v": 1,
+        "outcome": "shared",
+        "id": proposal.id,
+        "state": proposal.state,
+        "object": proposal.object,
+        "files": [format!("{}/{REF_DIR}/{}", disk::STORE_DIR, proposal.id)],
+    }))
+}
+
+fn withdraw(workspace: &Path, proposal: &Proposal) -> Result<Value> {
+    if !proposal.is_open() {
+        return Err(closed(proposal, "withdraw"));
+    }
+    settle(
+        workspace,
+        proposal,
+        SUPERSEDED,
+        Some("withdrawn"),
+        json!({}),
+    )?;
+    let written = proposal.approved
+        && proposal
+            .current
+            .as_deref()
+            .is_some_and(|text| proposal.held_by(text));
+    Ok(json!({
+        "v": 1,
+        "outcome": "withdrawn",
+        "id": proposal.id,
+        "state": SUPERSEDED,
+        "proseInWorkingTree": written,
+    }))
+}
+
+fn run_proposal(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let words = positionals_from(args, 1);
+    let workspace = resolve_workspace(cwd, args)?;
+    let body = match words
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<&str>>()
+        .as_slice()
+    {
+        ["list"] => {
+            let proposals: Vec<Value> = load(&workspace, None)?.iter().map(view_json).collect();
+            json!({"v": 1, "outcome": "success", "proposals": proposals})
+        }
+        ["show", id] => detail_json(&find(&workspace, id)?),
+        ["share", id] => share(&workspace, &find(&workspace, id)?)?,
+        ["withdraw", id] => withdraw(&workspace, &find(&workspace, id)?)?,
+        _ => {
+            return Err(usage(
+                "napl proposal takes list, show <id>, share <id> or withdraw <id>",
+            ))
+        }
+    };
+    Ok(CliResult {
+        stdout: canonical_bytes(&body),
+        exit_code: 0,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_prompt_reference_is_keyed_and_carries_no_prompt_text() {
+        let mut key = [0u8; 32];
+        key[..4].copy_from_slice(b"Jefe");
+        assert_eq!(
+            hmac_hex(&key, "what do ya want for nothing?"),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        let event = PromptEvent {
+            id: "e1".to_string(),
+            harness: "claude-code".to_string(),
+            session: "session-one".to_string(),
+            turn: None,
+            parent: None,
+            prompt: "make shipping free".to_string(),
+            at: "2026-01-01T00:00:00Z".to_string(),
+            edited_paths: Vec::new(),
+        };
+        let reference = prompt_ref(&key, &event);
+        assert_eq!(reference["id"], "e1");
+        assert_eq!(reference["harness"], "claude-code");
+        let text = reference.to_string();
+        assert!(
+            !text.contains("shipping") && !text.contains("session-one"),
+            "{text}"
+        );
+        key[0] ^= 1;
+        assert_ne!(prompt_ref(&key, &event)["hmac"], reference["hmac"]);
+    }
+
+    #[test]
+    fn one_listing_reads_a_moved_prompt_and_walks_for_it_once() {
+        let root =
+            std::env::temp_dir().join(format!("napl-unit-{}-moved-prompt", std::process::id()));
+        std::fs::create_dir_all(root.join("new")).unwrap();
+        let text = "---\nmodule: m\ndeps: []\ntargets: [rust]\n---\n# M\n";
+        std::fs::write(root.join("new/m.napl"), text).unwrap();
+        let mut listing = Listing::default();
+        let first = module_text(&root, &mut listing, "m", "old/m.napl");
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(first, ("new/m.napl".to_string(), Some(text.to_string())));
+        assert_eq!(module_text(&root, &mut listing, "m", "old/m.napl"), first);
+    }
+}
+napl-store receipt v1 1170
+{"baseStateKey":"6eda6ef797368ed8a01b5ef5c1678f750d0db97154f56edcd4b7b3308a9d44d9","baseStoreSnapshot":"a8ecd64451a90d10bc15f3cb1735111c67d6e663956316d2d38bc65e63ccfdd0","baseWorkspaceHash":"a07ba96147eec89e5b97efb85dd7a9560d6b597d3a9d2c162eccdbd4b7138847","candidateTreeHash":"742e415a55af984ccbdc21c0fea3a67a552274f39a1d32a7af80433902c4dcc2","contractVersion":5,"inputKey":"cc32057f0360c53d6d9b9256110a212e1d6a3388e06c68e010156fc0c0c7dc60","module":"proposals","outputManifest":[{"hash":"29f31563340c1285844b1e0832ba0eb6809fbe9d29e32017b36bf9955afdf7bd","path":"crates/napl/src/amend/rebase.rs"},{"hash":"a144162dda13c6c4443fdacf7c986e397c5f6304532909d7fa5786997674f436","path":"crates/napl/src/claim_lines.rs"},{"hash":"a772a58962d4e1a61e6f702990874d1797b9fb46e3b0bf98657cad79f1282949","path":"crates/napl/src/landing.rs"},{"hash":"95fdafeb9b9c48edcf85b907057bd4436464c0ed0897f59a0b383810a29921d8","path":"crates/napl/src/principal.rs"},{"hash":"96f82bec3cf830262cf6962d41541a0106222c962e4a39b2629de29bdd1adf62","path":"crates/napl/src/proposals.rs"}],"receiptVersion":1,"sliceHash":"f73a9776ba8ad14ee3b04e4544e1a208dcb3685b5bdc2361fd4bc5d796b11c29","target":"rust"}
+napl-store receipt v1 1299
+{"baseStateKey":"6eda6ef797368ed8a01b5ef5c1678f750d0db97154f56edcd4b7b3308a9d44d9","baseStoreSnapshot":"a8ecd64451a90d10bc15f3cb1735111c67d6e663956316d2d38bc65e63ccfdd0","baseWorkspaceHash":"a07ba96147eec89e5b97efb85dd7a9560d6b597d3a9d2c162eccdbd4b7138847","candidateTreeHash":"742e415a55af984ccbdc21c0fea3a67a552274f39a1d32a7af80433902c4dcc2","contractVersion":5,"inputKey":"cc32057f0360c53d6d9b9256110a212e1d6a3388e06c68e010156fc0c0c7dc60","module":"proposals","outputManifest":[{"hash":"29f31563340c1285844b1e0832ba0eb6809fbe9d29e32017b36bf9955afdf7bd","path":"crates/napl/src/amend/rebase.rs"},{"hash":"a144162dda13c6c4443fdacf7c986e397c5f6304532909d7fa5786997674f436","path":"crates/napl/src/claim_lines.rs"},{"hash":"a772a58962d4e1a61e6f702990874d1797b9fb46e3b0bf98657cad79f1282949","path":"crates/napl/src/landing.rs"},{"hash":"95fdafeb9b9c48edcf85b907057bd4436464c0ed0897f59a0b383810a29921d8","path":"crates/napl/src/principal.rs"},{"hash":"96f82bec3cf830262cf6962d41541a0106222c962e4a39b2629de29bdd1adf62","path":"crates/napl/src/proposals.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"f73a9776ba8ad14ee3b04e4544e1a208dcb3685b5bdc2361fd4bc5d796b11c29","target":"rust"}
+napl-store tree v1 129
+{"entries":[{"hash":"0bb855aa8bfaa5cb7597c85079bc2d266e4de6d97dc22027ec625be87f32354b","kind":"dir","mode":16384,"name":"src"}]}
+napl-store blob v1 4173
+module: "proposals"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 1
+      - 17
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 1
+      - 30
+    note: "the module owns five files: proposals, landing, claim lines, principal and the rebase of an amendment"
+  - promptLines:
+      - 19
+      - 24
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 50
+      - 60
+    note: "the registry takes the proposal and config commands"
+  - promptLines:
+      - 26
+      - 59
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 62
+      - 249
+    note: "a proposal lives as a local draft, a shared ref or a provenance record, read through one view"
+  - promptLines:
+      - 61
+      - 85
+    file: "crates/napl/src/claim_lines.rs"
+    lines:
+      - 35
+      - 207
+    note: "a shared proposal carries salted fingerprints of the lines it claims, not the file bytes"
+  - promptLines:
+      - 87
+      - 137
+    file: "crates/napl/src/claim_lines.rs"
+    lines:
+      - 209
+      - 317
+    note: "a claim is followed with the fingerprints when the draft is not there"
+  - promptLines:
+      - 139
+      - 164
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 457
+      - 1103
+    note: "the states of a proposal are derived from drafts, refs and decisions"
+  - promptLines:
+      - 166
+      - 172
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 1105
+      - 1194
+    note: "a person editing the prompt moves a proposal to the state the edit makes true"
+  - promptLines:
+      - 174
+      - 194
+    file: "crates/napl/src/amend/rebase.rs"
+    lines:
+      - 13
+      - 273
+    note: "a proposal on a module that moved is rebased or named as an overlap"
+  - promptLines:
+      - 202
+      - 371
+    file: "crates/napl/src/landing.rs"
+    lines:
+      - 145
+      - 1004
+    note: "approval writes the decision and lands what the proposal composes, with its claims"
+  - promptLines:
+      - 373
+      - 401
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 1264
+      - 1356
+    note: "what a commit lands is recorded as provenance"
+  - promptLines:
+      - 403
+      - 417
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 1401
+      - 1553
+    note: "napl proposal lists, shows, shares and withdraws the drafts"
+  - promptLines:
+      - 419
+      - 439
+    file: "crates/napl/src/principal.rs"
+    lines:
+      - 21
+      - 395
+    note: "napl config principal reads or sets who decisions are recorded as, from the git identity or a config file"
+  - promptLines:
+      - 441
+      - 460
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 38
+      - 39
+    note: "the limits of an id and of the HMAC key"
+  - promptLines:
+      - 196
+      - 198
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 669
+      - 718
+    note: "a listing keeps each prompt it read and the paths one walk found, for every proposal it holds"
+  - promptLines:
+      - 198
+      - 200
+    file: "crates/napl/src/amend/rebase.rs"
+    lines:
+      - 68
+      - 81
+    note: "one Readings keeps the sentences and section anchors of a text once computed"
+  - promptLines:
+      - 198
+      - 200
+    file: "crates/napl/src/amend/rebase.rs"
+    lines:
+      - 232
+      - 234
+    note: "the base and the working-tree prompt are taken from Readings and the result is read each time"
+  - promptLines:
+      - 199
+      - 200
+    file: "crates/napl/src/amend/rebase.rs"
+    lines:
+      - 252
+      - 256
+    note: "anchors of base and current come from Readings, those of the result and merged text are computed each time"
+  - promptLines:
+      - 198
+      - 199
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 879
+      - 888
+    note: "one Listing, and so one Readings, serves a whole listing"
+  - promptLines:
+      - 443
+      - 446
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 466
+      - 487
+    note: "drafts close to the policy retention are reported as expiring"
+  - promptLines:
+      - 443
+      - 448
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 489
+      - 503
+    note: "drafts expire after the retention and local decisions after the longer of it and 90 days"
+napl-store event v1 158
+{"content":"675cf90b9668b649dc5434d5c19410f8b4abd9d7c4d9b8b8755cd221f84d59b1","parents":["9508cd9919a27b647a5d249cf73280dc48d0110f0ff1e06b18f9b8b5856dd4cf"]}
+napl-store snapshot v1 3865
+{"contractVersion":5,"event":"ef0dfec74f06f0bdf5bc446ff075f7078f7075e7f38916d23db2424814c649ca","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["a8ecd64451a90d10bc15f3cb1735111c67d6e663956316d2d38bc65e63ccfdd0"],"states":[{"module":"agent","state":"d11d731bc696fbaca36fe181901358196e1771bc4b5161192dedabfe906d6c02","target":"rust"},{"module":"ci","state":"f864d7a88a21869014654ea95b997751d356524a709bada9873c8d27c0553a42","target":"rust"},{"module":"commands","state":"a80db9748bb327cde088968f3718a0510195dd9db8027886d699b7523994cbfa","target":"rust"},{"module":"digest","state":"1e5d80e7349f7e8aa5ba28158b2253d49d491d80125f895d15f2d9194cb62142","target":"rust"},{"module":"doctor","state":"66ede5e3ace9c128dbe0301b0deab9db8dcea2e8d518b5493d1031687f1d3be5","target":"rust"},{"module":"drift","state":"2c274fa213b0eb473af9314d4ece3de1922dcd6e5cc816ca09fe6f5b3f5e33ff","target":"rust"},{"module":"hook","state":"191bfcdb33ec7ef163832586cdf0e730dddfbbe14c0011656601f4abc4f76ea2","target":"rust"},{"module":"installers","state":"bd35fba85a3b811687c63a76ac7d1d9aefdda7008b09ed1f6411b2bab1079413","target":"rust"},{"module":"interop","state":"efd102e78540564730677bc2fc38b9895ebc72a70799aa76920d0552a252499e","target":"rust"},{"module":"kinds","state":"7d3c730d3ec47259ec9b64e3786f09441c9bf6b6046a8f7c990de3cf0ac5ab35","target":"rust"},{"module":"mcp","state":"58a905a86e6ab338f628c54108f525654dfc75fa6344346b097f62824f4a8d69","target":"rust"},{"module":"merge","state":"621ebe46fe91e094969146cecb868bd9ddf1e7a64c89e1d3a90cb18e6907ba97","target":"rust"},{"module":"migrate","state":"e08e93c6ba10fc24e84f13a0c77e0e6e5b6313965be586ae03a79c95abc9e107","target":"rust"},{"module":"napl","state":"6fc17b002fa05dd7858528a7c9c950e8b6dc3570c302535e9dd75946ebb6648b","target":"rust"},{"module":"napl_redact","state":"65286dae97e43751c0883796fc7b24396c6900eab7c25e81c39ea1b669b93bd3","target":"rust"},{"module":"napl_store","state":"d784b4e89066859d6506ebc83ca08c35b014931d17eea905561327ea32fbc678","target":"rust"},{"module":"napl_sync","state":"4e6d955b68667b7016fc297e2c0adf565c09452e93711c935365a3648e9390dc","target":"rust"},{"module":"napl_sync_api","state":"8c843408f516f06a486aabaf84d6e1cbd0f8dbb433b23cc9e5715136111930c3","target":"rust"},{"module":"proposals","state":"31ebe99ebc8ce5bed0c32c84d67731ae6b7fb3d06c629e06f8ea6b599aa6ae71","target":"rust"},{"module":"query","state":"a44cc290d0161feca6112975abe67ae3dd03d9bbd212b7ad196b07db3d281540","target":"rust"},{"module":"reanchor","state":"889e646a892f3c68b40025068b7975b414ec153e7a19e848744dae3a75c936a0","target":"rust"},{"module":"reconcile","state":"49851addb524044076df3ea1e2c7a22c9fe7fd20cb9a47681577750a9f225050","target":"rust"},{"module":"review","state":"33dfb15eb4fe7411a58e39652cb493782563f91c99aa7a6a71872e8aab5ea99a","target":"rust"},{"module":"scrub","state":"69cd601e84ce80dbac91d1f82594800b2675c04dee71d726c7392d1269e572f0","target":"rust"},{"module":"serve","state":"e6a9ae4026cfd771b2b7918bf8e336cc8844a796f15f53015be77101257aaaf3","target":"rust"},{"module":"stats","state":"6074fad82ef0d770dc1fdc04a0b3fde0403050d889dc08a1dd88d16feb296308","target":"rust"},{"module":"store_kinds","state":"4db8155098c60def7ddafaee711ec1b0f6c988c80bf178686a4c65e01ba2984d","target":"rust"},{"module":"store_linemap","state":"9bac8792b0eb6b98660cbf0c97c52ce4183b3c638d2b7319d584ab8337044984","target":"rust"},{"module":"store_merge","state":"b37dc5dd0c5d8a3b854887b5c74b1ab9c1d7413f95dfa3ba57fbdf088e1f55c4","target":"rust"},{"module":"store_pack","state":"4c4edf03a71ffec91d4bdf79c790c401715f9da1d9aa607c63aa16eadf51385f","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"ced87f09389c8a8a54c575c29a1387b17b496f5f8c4931c838ade138d3cec0b8","target":"rust"}]}
+napl-store surface v1 12735
+{"contractVersion":4,"items":[{"kind":"const","path":"landing::CLAIMS_GONE","signature":"pub const CLAIMS_GONE : & str = \" claims-gone \" ;"},{"kind":"const","path":"landing::DROPPED_CLAIMS","signature":"pub const DROPPED_CLAIMS : & str = \" droppedClaims \" ;"},{"kind":"const","path":"landing::MISMATCH","signature":"pub const MISMATCH : & str = \" proposal-mismatch \" ;"},{"kind":"fn","path":"landing::anchor_claims","signature":"pub fn anchor_claims ( workspace : & Path , draft : & mut Value )"},{"kind":"fn","path":"landing::annotate","signature":"pub fn annotate ( mut entry : Value , workspace : & Path , id : & str ) -> Value"},{"kind":"fn","path":"landing::attach","signature":"pub fn attach ( mut receipt : Receipt , linked : & [ Proposal ] ) -> Receipt"},{"kind":"fn","path":"landing::auto_land","signature":"pub fn auto_land ( workspace : & Path , id : & str ) -> Result < Option < Value > >"},{"kind":"fn","path":"landing::claims_on","signature":"pub fn claims_on ( proposal : & Proposal , text : & str ) -> ( Vec < Value > , Vec < Value > )"},{"kind":"fn","path":"landing::committed_prompt","signature":"pub fn committed_prompt ( store : & Store , module : & str ) -> Result < Option < String > >"},{"kind":"fn","path":"landing::enact","signature":"pub fn enact ( workspace : & Path , id : & str ) -> Result < Value >"},{"kind":"fn","path":"landing::land","signature":"pub fn land ( store : & Store , workspace : & Path , linked : & [ Proposal ] , payload : & mut Value )"},{"kind":"fn","path":"landing::link","signature":"pub fn link ( store : & Store , workspace : & Path , module : & str , staged : Option < & [ u8 ] > ) -> Result < Vec < Proposal > >"},{"kind":"fn","path":"landing::name_refusal","signature":"pub fn name_refusal ( mut payload : Value ) -> Value"},{"kind":"fn","path":"landing::realize","signature":"pub fn realize ( workspace : & Path , id : & str ) -> Result < String >"},{"kind":"struct","path":"principal::Principal","signature":"pub struct Principal"},{"kind":"field","path":"principal::Principal.id","signature":"pub id : String"},{"kind":"field","path":"principal::Principal.source","signature":"pub source : & ' static str"},{"kind":"const","path":"principal::UNRESOLVED","signature":"pub const UNRESOLVED : & str = \" unresolved \" ;"},{"kind":"fn","path":"principal::commands","signature":"pub fn commands ( ) -> & ' static [ CommandSpec ]"},{"kind":"fn","path":"principal::principal","signature":"pub fn principal ( workspace : & Path ) -> Principal"},{"kind":"const","path":"proposals::ADOPTED_DIR","signature":"pub const ADOPTED_DIR : & str = \" adopted \" ;"},{"kind":"const","path":"proposals::APPROVED","signature":"pub const APPROVED : & str = \" approved-unrealized \" ;"},{"kind":"const","path":"proposals::CONFLICT","signature":"pub const CONFLICT : & str = \" conflict \" ;"},{"kind":"const","path":"proposals::DRAFT_EXPIRED_GAP","signature":"pub const DRAFT_EXPIRED_GAP : & str = \" draft-expired \" ;"},{"kind":"struct","path":"proposals::Expiring","signature":"pub struct Expiring"},{"kind":"field","path":"proposals::Expiring.gone_at_millis","signature":"pub gone_at_millis : u64"},{"kind":"field","path":"proposals::Expiring.id","signature":"pub id : String"},{"kind":"field","path":"proposals::Expiring.module","signature":"pub module : String"},{"kind":"const","path":"proposals::LANDED","signature":"pub const LANDED : & str = \" landed \" ;"},{"kind":"const","path":"proposals::PROPOSED","signature":"pub const PROPOSED : & str = \" proposed \" ;"},{"kind":"const","path":"proposals::PROVENANCE_DIR","signature":"pub const PROVENANCE_DIR : & str = \" provenance \" ;"},{"kind":"struct","path":"proposals::Pending","signature":"pub struct Pending"},{"kind":"field","path":"proposals::Pending.base","signature":"pub base : String"},{"kind":"field","path":"proposals::Pending.elsewhere","signature":"pub elsewhere : bool"},{"kind":"field","path":"proposals::Pending.id","signature":"pub id : String"},{"kind":"field","path":"proposals::Pending.module","signature":"pub module : String"},{"kind":"field","path":"proposals::Pending.result","signature":"pub result : String"},{"kind":"struct","path":"proposals::Proposal","signature":"pub struct Proposal"},{"kind":"field","path":"proposals::Proposal.approved","signature":"pub approved : bool"},{"kind":"field","path":"proposals::Proposal.base","signature":"pub base : String"},{"kind":"field","path":"proposals::Proposal.current","signature":"pub current : Option < String >"},{"kind":"field","path":"proposals::Proposal.decisions","signature":"pub decisions : Vec < ( String , Value ) >"},{"kind":"field","path":"proposals::Proposal.draft","signature":"pub draft : Value"},{"kind":"field","path":"proposals::Proposal.id","signature":"pub id : String"},{"kind":"field","path":"proposals::Proposal.module","signature":"pub module : String"},{"kind":"field","path":"proposals::Proposal.module_path","signature":"pub module_path : String"},{"kind":"field","path":"proposals::Proposal.object","signature":"pub object : String"},{"kind":"field","path":"proposals::Proposal.reason","signature":"pub reason : Option < String >"},{"kind":"field","path":"proposals::Proposal.rebase","signature":"pub rebase : Rebase"},{"kind":"field","path":"proposals::Proposal.result","signature":"pub result : String"},{"kind":"field","path":"proposals::Proposal.shared","signature":"pub shared : bool"},{"kind":"field","path":"proposals::Proposal.state","signature":"pub state : & ' static str"},{"kind":"method","path":"proposals::Proposal::decision_names","signature":"pub fn decision_names ( & self ) -> Vec < String >"},{"kind":"method","path":"proposals::Proposal::diff","signature":"pub fn diff ( & self ) -> SentenceDiff"},{"kind":"method","path":"proposals::Proposal::held_by","signature":"pub fn held_by ( & self , text : & str ) -> bool"},{"kind":"method","path":"proposals::Proposal::is_altered","signature":"pub fn is_altered ( & self ) -> bool"},{"kind":"method","path":"proposals::Proposal::is_open","signature":"pub fn is_open ( & self ) -> bool"},{"kind":"method","path":"proposals::Proposal::naming","signature":"pub fn naming ( & self ) -> Value"},{"kind":"method","path":"proposals::Proposal::overlaps","signature":"pub fn overlaps ( & self ) -> & [ Overlap ]"},{"kind":"method","path":"proposals::Proposal::prompt_event_ids","signature":"pub fn prompt_event_ids ( & self ) -> Vec < String >"},{"kind":"method","path":"proposals::Proposal::summary","signature":"pub fn summary ( & self ) -> String"},{"kind":"struct","path":"proposals::ProposalView","signature":"pub struct ProposalView"},{"kind":"field","path":"proposals::ProposalView.id","signature":"pub id : String"},{"kind":"field","path":"proposals::ProposalView.module","signature":"pub module : String"},{"kind":"field","path":"proposals::ProposalView.prompt_event_ids","signature":"pub prompt_event_ids : Vec < String >"},{"kind":"field","path":"proposals::ProposalView.state","signature":"pub state : & ' static str"},{"kind":"field","path":"proposals::ProposalView.summary","signature":"pub summary : String"},{"kind":"const","path":"proposals::REF_DIR","signature":"pub const REF_DIR : & str = \" proposals \" ;"},{"kind":"const","path":"proposals::REJECTED","signature":"pub const REJECTED : & str = \" rejected \" ;"},{"kind":"struct","path":"proposals::Replaced","signature":"pub struct Replaced"},{"kind":"field","path":"proposals::Replaced.overlapping","signature":"pub overlapping : Vec < String >"},{"kind":"field","path":"proposals::Replaced.superseded","signature":"pub superseded : Vec < String >"},{"kind":"const","path":"proposals::SUPERSEDED","signature":"pub const SUPERSEDED : & str = \" superseded \" ;"},{"kind":"enum","path":"proposals::Standing","signature":"pub enum Standing { Unknown , Closed , Decided , Open }"},{"kind":"fn","path":"proposals::adopt","signature":"pub fn adopt ( from : & Path , into : & Path ) -> std :: io :: Result < ( ) >"},{"kind":"fn","path":"proposals::approved_holding","signature":"pub fn approved_holding ( workspace : & Path , module : & str , recorded : & str , text : & str ) -> Result < Vec < String > >"},{"kind":"fn","path":"proposals::commands","signature":"pub fn commands ( ) -> & ' static [ CommandSpec ]"},{"kind":"fn","path":"proposals::exists","signature":"pub fn exists ( workspace : & Path , id : & str ) -> bool"},{"kind":"fn","path":"proposals::expire_drafts","signature":"pub fn expire_drafts ( workspace : & Path , now_millis : u64 ) -> usize"},{"kind":"fn","path":"proposals::expiring","signature":"pub fn expiring ( workspace : & Path , now_millis : u64 ) -> Vec < Expiring >"},{"kind":"fn","path":"proposals::find","signature":"pub fn find ( workspace : & Path , id : & str ) -> Result < Proposal >"},{"kind":"fn","path":"proposals::landed_unclaimed","signature":"pub fn landed_unclaimed ( workspace : & Path , id : & str ) -> Option < Value >"},{"kind":"fn","path":"proposals::linked_prompts","signature":"pub fn linked_prompts ( workspace : & Path , proposal : & Proposal ) -> Vec < PromptEvent >"},{"kind":"fn","path":"proposals::list","signature":"pub fn list ( workspace : & Path ) -> Result < Vec < ProposalView > >"},{"kind":"fn","path":"proposals::load","signature":"pub fn load ( workspace : & Path , module : Option < & str > ) -> Result < Vec < Proposal > >"},{"kind":"fn","path":"proposals::load_judged","signature":"pub fn load_judged ( workspace : & Path , judge : & Judge , module : Option < & str > ) -> Result < Vec < Proposal > >"},{"kind":"fn","path":"proposals::local_decisions","signature":"pub fn local_decisions ( workspace : & Path ) -> Vec < ( String , Value ) >"},{"kind":"fn","path":"proposals::local_drafts","signature":"pub fn local_drafts ( workspace : & Path ) -> Vec < Value >"},{"kind":"fn","path":"proposals::loose_recorded_objects","signature":"pub fn loose_recorded_objects ( store : & Store , loose : & BTreeSet < String > ) -> BTreeSet < String >"},{"kind":"fn","path":"proposals::pending_in","signature":"pub fn pending_in ( workspace : & Path , modules : & BTreeSet < & str > ) -> Result < Vec < Pending > >"},{"kind":"fn","path":"proposals::pending_view","signature":"pub fn pending_view ( workspace : & Path ) -> Result < Value >"},{"kind":"fn","path":"proposals::prompt_ref","signature":"pub fn prompt_ref ( key : & [ u8 ; 32 ] , event : & PromptEvent ) -> Value"},{"kind":"fn","path":"proposals::provenance_files","signature":"pub fn provenance_files ( store : & Store ) -> Vec < String >"},{"kind":"fn","path":"proposals::record","signature":"pub fn record ( workspace : & Path , proposal : & Proposal , decision : Option < & Value > ) -> Result < Option < String > >"},{"kind":"fn","path":"proposals::record_findings","signature":"pub fn record_findings ( store : & Store ) -> Vec < Value >"},{"kind":"fn","path":"proposals::recorded_objects","signature":"pub fn recorded_objects ( store : & Store ) -> BTreeSet < String >"},{"kind":"fn","path":"proposals::replace_older","signature":"pub fn replace_older ( workspace : & Path , id : & str , named : & [ String ] ) -> Result < Replaced >"},{"kind":"fn","path":"proposals::restated_settled","signature":"pub fn restated_settled ( workspace : & Path , module : & str , ops : & Value , prompt_ids : & [ String ] ) -> Option < String >"},{"kind":"fn","path":"proposals::revise","signature":"pub fn revise ( workspace : & Path , proposal : & Proposal , changes : Value , base : & str ) -> Result < Proposal >"},{"kind":"fn","path":"proposals::save_draft","signature":"pub fn save_draft ( workspace : & Path , id : & str , proposal : & Value , base_text : & str ) -> Result < ( ) >"},{"kind":"fn","path":"proposals::settle","signature":"pub fn settle ( workspace : & Path , proposal : & Proposal , state : & str , reason : Option < & str > , extra : Value ) -> Result < ( ) >"},{"kind":"fn","path":"proposals::standing","signature":"pub fn standing ( workspace : & Path , id : & str ) -> Result < Standing >"},{"kind":"fn","path":"proposals::status_view","signature":"pub fn status_view ( workspace : & Path ) -> Option < ( & ' static str , Value ) >"},{"kind":"fn","path":"proposals::waiting_in","signature":"pub fn waiting_in ( data : & Path ) -> Vec < String >"},{"kind":"fn","path":"proposals::write_local_decision","signature":"pub fn write_local_decision ( workspace : & Path , decision : & Value ) -> Result < String >"},{"kind":"fn","path":"proposals::write_provenance","signature":"pub fn write_provenance ( store : & Store , transition : & str , provenance : & Value ) -> Result < String >"},{"kind":"fn","path":"proposals::write_record","signature":"pub fn write_record ( store : & Store , path : & Path , names : & [ String ] ) -> Result < ( ) >"}],"module":"proposals","target":"rust"}

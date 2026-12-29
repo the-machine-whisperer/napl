@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use crate::digest::inline;
+use crate::digest::{inline, preview};
 use crate::event_store::links;
 use crate::verdicts::{self, CONSISTENT};
 
@@ -29,7 +29,7 @@ fn open_events(workspace: &Path) -> Vec<String> {
             format!(
                 "- {} \"{}\"",
                 event.id,
-                inline(&event.prompt, PREVIEW_CHARS)
+                preview(workspace, &event.prompt, PREVIEW_CHARS)
             )
         })
         .collect()

@@ -1,0 +1,124 @@
+module: "adopt"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 17
+      - 22
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 679
+      - 698
+    note: "the presence checks run first and refuse as adopt-refused with exit 37"
+  - promptLines:
+      - 22
+      - 22
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 602
+      - 614
+    note: "a policy that does not parse stops it with its own failure"
+  - promptLines:
+      - 26
+      - 30
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 282
+      - 303
+    note: "the listing reads the committed head and refuses a store head that differs from the committed one"
+  - promptLines:
+      - 26
+      - 27
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 257
+      - 267
+    note: "the tree of the commit HEAD names is what is read"
+  - promptLines:
+      - 32
+      - 40
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 326
+      - 380
+    note: "why each unexplained text is listed"
+  - promptLines:
+      - 38
+      - 40
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 382
+      - 446
+    note: "a landing since the last adoption that no approved proposal covers"
+  - promptLines:
+      - 42
+      - 45
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 273
+      - 280
+    note: "what is left out because a shared proposal holds it"
+  - promptLines:
+      - 50
+      - 54
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 590
+      - 600
+    note: "one question for the whole list, where only y or yes accepts"
+  - promptLines:
+      - 56
+      - 60
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 615
+      - 676
+    note: "the outcomes nothing-to-adopt, declined, waiting and adopted"
+  - promptLines:
+      - 64
+      - 67
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 448
+      - 469
+    note: "the accepted blob names the store head and for each module its path, text, recorded prompts and replaced adoptions"
+  - promptLines:
+      - 68
+      - 74
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 505
+      - 534
+    note: "the decision and the blobs are published under the record file named after the blob, which lists them"
+  - promptLines:
+      - 73
+      - 74
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 471
+      - 477
+    note: "a second approver asked about the same texts joins the same record"
+  - promptLines:
+      - 83
+      - 90
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 156
+      - 170
+    note: "an adoption counts when its decisions satisfy the policy, and one a later one replaces counts no more"
+  - promptLines:
+      - 92
+      - 94
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 52
+      - 55
+    note: "the adoption holds while the store records for the module what it recorded then"
+  - promptLines:
+      - 100
+      - 102
+    file: "crates/napl/src/review/adopt.rs"
+    lines:
+      - 56
+      - 61
+    note: "on a branch it also stands in when the base is in the history of the snapshot"

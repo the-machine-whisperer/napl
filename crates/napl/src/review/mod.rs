@@ -1,3 +1,4 @@
+mod adopt;
 mod darwin;
 #[cfg(target_os = "macos")]
 mod darwin_sys;
@@ -20,12 +21,15 @@ use serde_json::{json, Value};
 use crate::canon::canonical_bytes;
 use crate::cli::CommandSpec;
 use crate::cli::{switch, value, CliResult, FlagSpec, WORKSPACE_FLAG};
+use crate::disk::Store;
 use crate::version::CONTRACT_VERSION;
 
+pub use adopt::adopt;
 pub use darwin::{darwin_facts, parse_arguments, walk_ancestors, Ancestor, Arguments, Chain};
+pub(crate) use decisions::POLICY_RECORD;
 pub use decisions::{
-    approved_principals, auto_refusal, decision_json, judge, judged_approved, policy_objects,
-    policy_subject, proposal_subject, record_policy_decision, undecided_policy, Judge, Subject,
+    approved_principals, auto_refusal, decision_json, judge, judged_approved, policy_subject,
+    proposal_subject, record_policy_decision, undecided_policy, Judge, Subject,
 };
 pub use index::parse_index;
 pub use outside::outside_covers;
@@ -66,6 +70,15 @@ const SPEC_SYNC_FLAGS: &[FlagSpec] = &[
 pub fn commands() -> &'static [CommandSpec] {
     &[
         CommandSpec {
+            name: "adopt",
+            example: "napl adopt",
+            summary: "accept the committed spec text no approval explains, at a terminal a person is using",
+            usage: "napl adopt [--workspace <path>]",
+            flags: REVIEW_FLAGS,
+            passthrough: false,
+            run: adopt::run_adopt,
+        },
+        CommandSpec {
             name: "postcommit",
             example: "git diff-tree --no-commit-id --name-only -r HEAD | napl postcommit",
             summary: "record a capture gap when a commit went past a gate napl precommit holds",
@@ -102,6 +115,16 @@ pub fn commands() -> &'static [CommandSpec] {
             run: spec_sync::run_spec_sync,
         },
     ]
+}
+
+pub fn policy_record_objects(store: &Store) -> Vec<String> {
+    decisions::policy_objects(store)
+}
+
+pub fn policy_objects(store: &Store) -> Vec<String> {
+    let mut names = decisions::policy_objects(store);
+    names.extend(adopt::objects(store));
+    names
 }
 
 pub(crate) fn emit(body: &Value, exit_code: i32) -> CliResult {

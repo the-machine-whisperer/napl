@@ -6,8 +6,9 @@ use napl_store::hash::content_hash;
 use napl_store::store_hash::ObjectKind;
 use serde_json::{json, Value};
 
+use super::adopt::{self, Accepted};
 use super::decisions::{judged_approved, policy_decisions, policy_subject, Judge};
-use super::policy::{failure_json, parse_policy, policy_read, POLICY_FILE};
+use super::policy::{failure_json, parse_held_policy, policy_read, refused_values, POLICY_FILE};
 use super::queue::satisfied;
 use super::spec_gate::{self, Finding};
 use super::staged::{self, repository_prefix, Staged};
@@ -25,12 +26,16 @@ use crate::proposals::{self, Proposal, APPROVED, PROVENANCE_DIR};
 use crate::reconcile::claims_only;
 use crate::source::parse_source;
 use crate::store_view::{get_blob, get_json, has_object, ObjectSource as _};
+use crate::workspace::is_source_path;
 
 const NOT_EVALUATED: [&str; 2] = ["transition-undecided", "fsck-failed"];
 const REMOVAL_KIND: &str = "module-removed";
+const VALUE_REFUSED: &str = "policy-value-refused";
 const SHOWN: usize = 5;
+const TREE_MODE: &str = "40000";
+const FILE_MODE: &str = "100";
 const NOT_COMPARED: &str = "the base commit was not compared";
-const HELD: &str = "the base commit already holds this file unrecorded, so it warns until it is recorded with napl add and napl commit";
+const HELD: &str = "the base commit already holds this file unrecorded, so it warns until it is recorded with napl add and napl commit, or a person accepts it with napl adopt";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Since {
@@ -57,16 +62,21 @@ pub struct Governing {
     pub effective: Value,
     pub hash: Option<String>,
     pub head_changed: bool,
+    pub warnings: Vec<Value>,
 }
 
 impl Governing {
     pub fn read(&self) -> Value {
-        policy_read(
+        let mut read = policy_read(
             self.source,
             self.hash.as_deref(),
             &self.effective,
             Some(self.head_changed),
-        )
+        );
+        if !self.warnings.is_empty() {
+            read["warnings"] = json!(self.warnings);
+        }
+        read
     }
 }
 
@@ -121,7 +131,7 @@ pub fn policy_input_refusal() -> CliResult {
 
 pub fn govern(workspace: &Path, base: &BasePolicy) -> std::result::Result<Governing, CliResult> {
     let text: &[u8] = base.bytes.as_deref().unwrap_or(br#"{"v":1}"#);
-    let effective = parse_policy(text)
+    let effective = parse_held_policy(text)
         .map_err(|failure| emit(&failure_json(&failure, base.source), failure.exit_code))?;
     let hash = base
         .bytes
@@ -134,7 +144,25 @@ pub fn govern(workspace: &Path, base: &BasePolicy) -> std::result::Result<Govern
         effective,
         hash,
         head_changed: head.as_deref() != base.bytes.as_deref(),
+        warnings: refused_warnings(text),
     })
+}
+
+fn refused_warnings(base: &[u8]) -> Vec<Value> {
+    refused_values(base)
+        .into_iter()
+        .map(|(field, why)| {
+            json!({
+                "code": VALUE_REFUSED,
+                "level": "warn",
+                "path": POLICY_FILE,
+                "field": field,
+                "detail": format!(
+                    "the base policy holds a value of {field} that napl refuses, read here as its default: {why}"
+                ),
+            })
+        })
+        .collect()
 }
 
 fn policy_findings(workspace: &Path, governing: &Governing) -> Vec<Value> {
@@ -172,7 +200,7 @@ fn judge_of(effective: &Value) -> Judge {
     }
 }
 
-fn shared_proposals(workspace: &Path, effective: &Value) -> Result<Vec<Proposal>> {
+pub(super) fn shared_proposals(workspace: &Path, effective: &Value) -> Result<Vec<Proposal>> {
     Ok(
         proposals::load_judged(workspace, &judge_of(effective), None)?
             .into_iter()
@@ -300,12 +328,12 @@ fn proposal_draft(store: &Store, object: &str) -> Option<Value> {
 }
 
 #[derive(Debug, Default)]
-struct Approved {
+pub(super) struct Approved {
     written: BTreeSet<String>,
     removed: BTreeSet<String>,
 }
 
-fn approved_changes(
+pub(super) fn approved_changes(
     store: &Store,
     effective: &Value,
     transitions: &[(String, Value)],
@@ -435,12 +463,41 @@ pub fn module_changes(
     Ok(changes)
 }
 
-fn uncovered(sentences: &[String], covered: Option<&BTreeSet<String>>) -> Vec<String> {
+fn uncovered(sentences: &[String], covered: &BTreeSet<String>) -> Vec<String> {
     sentences
         .iter()
-        .filter(|sentence| !covered.is_some_and(|covered| covered.contains(*sentence)))
+        .filter(|sentence| !covered.contains(*sentence))
         .cloned()
         .collect()
+}
+
+pub(super) fn uncovered_by(
+    grant: &Approved,
+    was: &[String],
+    now: &[String],
+) -> (Vec<String>, Vec<String>) {
+    (
+        uncovered(&beyond(now, was), &grant.written),
+        uncovered(&beyond(was, now), &grant.removed),
+    )
+}
+
+fn covered_from(
+    one: &Accepted,
+    grant: &Approved,
+    before: Option<&BTreeSet<String>>,
+    after: &BTreeSet<String>,
+) -> bool {
+    let start = semantic_prompt(&one.module, &one.text);
+    let fresh: Vec<&String> = after
+        .iter()
+        .filter(|text| **text != start && !before.is_some_and(|before| before.contains(*text)))
+        .collect();
+    if fresh.is_empty() {
+        return after.contains(&start);
+    }
+    let (added, removed) = uncovered_by(grant, &sentences_in(&start), &union_of(fresh.into_iter()));
+    added.is_empty() && removed.is_empty()
 }
 
 fn verdict_on(since: &Since, gone_by_removal: bool) -> (&'static str, &'static str) {
@@ -464,12 +521,32 @@ fn transition_findings(workspace: &Path, effective: &Value, since: &Since) -> Re
         Since::Absent => None,
         Since::Snapshot(hash) => Some(hash.as_str()),
     };
+    let head = store.head()?;
+    let (before, after) = (
+        prompts_at(&store, base)?,
+        prompts_at(&store, head.as_deref())?,
+    );
+    let marks = adopt::marks_in(&store, base)?;
+    let accepted: Vec<Accepted> = adopt::standing(&store, effective)
+        .into_iter()
+        .filter(|one| one.follows_base(&store, base, &marks))
+        .collect();
+    let none = Approved::default();
     let mut findings = Vec::new();
-    for change in module_changes(&store, base, store.head()?.as_deref())? {
-        let grant = approved.get(&change.module);
-        let added = uncovered(&change.added, grant.map(|grant| &grant.written));
-        let removed = uncovered(&change.removed, grant.map(|grant| &grant.removed));
+    for change in module_changes(&store, base, head.as_deref())? {
+        let grant = approved.get(&change.module).unwrap_or(&none);
+        let added = uncovered(&change.added, &grant.written);
+        let removed = uncovered(&change.removed, &grant.removed);
         if added.is_empty() && removed.is_empty() {
+            continue;
+        }
+        let adopted = after.get(&change.module).is_some_and(|after| {
+            accepted
+                .iter()
+                .filter(|one| one.module == change.module)
+                .any(|one| covered_from(one, grant, before.get(&change.module), after))
+        });
+        if adopted {
             continue;
         }
         let of_module: Vec<&(String, Value)> = transitions
@@ -537,7 +614,7 @@ fn new_module_fix(finding: &Finding) -> String {
     )
 }
 
-fn holds_new_module(finding: &Finding, shared: &[Proposal]) -> bool {
+pub(super) fn holds_new_module(finding: &Finding, shared: &[Proposal]) -> bool {
     let wanted = spec_gate::settled(finding.text.as_deref().unwrap_or_default());
     shared.iter().any(|proposal| {
         proposal.is_open()
@@ -548,7 +625,7 @@ fn holds_new_module(finding: &Finding, shared: &[Proposal]) -> bool {
     })
 }
 
-struct BaseTree {
+pub(super) struct BaseTree {
     git: Staged,
     commit: Vec<u8>,
     prefix: String,
@@ -571,19 +648,39 @@ fn object_id(hex: &[u8]) -> Option<Vec<u8>> {
         .flatten()
 }
 
-fn entry_in(tree: &[u8], wanted: &str, width: usize) -> Option<Vec<u8>> {
+struct TreeEntry {
+    mode: String,
+    name: String,
+    id: Vec<u8>,
+}
+
+fn next_entry(tree: &[u8], width: usize) -> Option<(TreeEntry, &[u8])> {
+    let space = tree.iter().position(|byte| *byte == b' ')?;
+    let end = tree.iter().position(|byte| *byte == 0)?;
+    let after = end + 1 + width;
+    let entry = TreeEntry {
+        mode: String::from_utf8_lossy(tree.get(..space)?).into_owned(),
+        name: String::from_utf8_lossy(tree.get(space + 1..end)?).into_owned(),
+        id: tree.get(end + 1..after)?.to_vec(),
+    };
+    Some((entry, &tree[after..]))
+}
+
+fn entries_in(tree: &[u8], width: usize) -> Vec<TreeEntry> {
     let mut rest = tree;
-    while !rest.is_empty() {
-        let space = rest.iter().position(|byte| *byte == b' ')?;
-        let end = rest.iter().position(|byte| *byte == 0)?;
-        let after = end + 1 + width;
-        let id = rest.get(end + 1..after)?;
-        if rest.get(space + 1..end)? == wanted.as_bytes() {
-            return Some(id.to_vec());
-        }
-        rest = &rest[after..];
+    let mut found = Vec::new();
+    while let Some((entry, after)) = next_entry(rest, width) {
+        found.push(entry);
+        rest = after;
     }
-    None
+    found
+}
+
+fn entry_in(tree: &[u8], wanted: &str, width: usize) -> Option<Vec<u8>> {
+    entries_in(tree, width)
+        .into_iter()
+        .find(|entry| entry.name == wanted)
+        .map(|entry| entry.id)
 }
 
 impl BaseTree {
@@ -591,22 +688,48 @@ impl BaseTree {
         self.git.object(id, 0).map(|(_, payload)| payload)
     }
 
-    fn file(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
+    fn find(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
         let commit = self.read(&self.commit)?;
         let mut id = commit
             .strip_prefix(b"tree ")
             .and_then(|rest| object_id(rest.get(..2 * self.commit.len())?))
             .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "the base commit names no tree")
+                io::Error::new(io::ErrorKind::InvalidData, "the commit names no tree")
             })?;
-        for name in format!("{}{path}", self.prefix).split('/') {
+        for name in path.split('/').filter(|name| !name.is_empty()) {
             let tree = self.read(&id)?;
             let Some(found) = entry_in(&tree, name, id.len()) else {
                 return Ok(None);
             };
             id = found;
         }
-        self.read(&id).map(Some)
+        Ok(Some(id))
+    }
+
+    pub(super) fn file(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
+        self.find(&format!("{}{path}", self.prefix))?
+            .map(|id| self.read(&id))
+            .transpose()
+    }
+
+    pub(super) fn sources(&self, workspace: &Path) -> io::Result<Vec<(String, Vec<u8>)>> {
+        let mut found = Vec::new();
+        let mut queue: Vec<(String, Vec<u8>)> = self
+            .find(&self.prefix)?
+            .map(|id| (String::new(), id))
+            .into_iter()
+            .collect();
+        while let Some((below, id)) = queue.pop() {
+            for entry in entries_in(&self.read(&id)?, id.len()) {
+                let path = format!("{below}{}", entry.name);
+                if entry.mode == TREE_MODE && !entry.name.starts_with('.') {
+                    queue.push((format!("{path}/"), entry.id));
+                } else if entry.mode.starts_with(FILE_MODE) && is_source_path(workspace, &path) {
+                    found.push((path, self.read(&entry.id)?));
+                }
+            }
+        }
+        Ok(found)
     }
 
     fn holds(&self, finding: &Finding) -> io::Result<bool> {
@@ -620,7 +743,10 @@ impl BaseTree {
     }
 }
 
-fn base_tree(workspace: &Path, commit: Option<&str>) -> std::result::Result<BaseTree, String> {
+pub(super) fn base_tree(
+    workspace: &Path,
+    commit: Option<&str>,
+) -> std::result::Result<BaseTree, String> {
     let commit = commit.ok_or("no --base-commit was given")?;
     let commit = object_id(commit.as_bytes()).ok_or("--base-commit is not a commit id")?;
     let git = staged::open(workspace, None)
@@ -692,7 +818,12 @@ fn new_findings(
 }
 
 fn spec_findings(workspace: &Path, effective: &Value, base: &Base) -> Result<Vec<Value>> {
-    let judged = spec_gate::judge_workspace(workspace, || shared_proposals(workspace, effective))?;
+    let store = disk::open(workspace);
+    let accepted = adopt::standing(&store, effective);
+    let recorded = spec_gate::recorded_beside(&store, store.head()?.as_deref(), &accepted)?;
+    let judged = spec_gate::judge_workspace(workspace, &recorded, || {
+        shared_proposals(workspace, effective)
+    })?;
     let unexplained = judged.unexplained.iter().map(|finding| {
         spec_gate::finding_json(
             finding,
@@ -716,6 +847,7 @@ pub fn spec_sync(
         Err(refused) => return Ok(refused),
     };
     let mut findings = policy_findings(workspace, &governing);
+    findings.extend(governing.warnings.iter().cloned());
     match pending_findings(workspace, &governing.effective) {
         Ok(found) => findings.extend(found),
         Err(err) if since.is_some() => {

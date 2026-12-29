@@ -24,8 +24,12 @@ fn linked(fake: &Fake) -> Repo {
     repo
 }
 
-fn with_token(repo: &Repo, args: &[&str], token: &str) -> Ran {
-    napl_sync(repo, args, &[("NAPL_SYNC_TOKEN", token)])
+fn with_token(repo: &Repo, args: &[&str], token: &str, server: &str) -> Ran {
+    napl_sync(
+        repo,
+        args,
+        &[("NAPL_SYNC_TOKEN", token), ("NAPL_SYNC_SERVER", server)],
+    )
 }
 
 fn outcome(ran: &Ran) -> (i32, &str) {
@@ -59,18 +63,23 @@ fn a_project_token_signs_in_push_pull_and_whoami_and_stores_nothing() {
     let repo = linked(&fake);
     let commit = repo.commit("# Greet\n", "fn greet() {}\n");
 
-    let pushed = with_token(&repo, &["push"], TOKEN);
+    let pushed = with_token(&repo, &["push"], TOKEN, &fake.url);
     assert_eq!(outcome(&pushed), (0, "pushed"), "{}", pushed.body);
     assert_eq!(
         fake.state().refs.get("branches/main"),
         Some(&commit.snapshot)
     );
-    let pulled = with_token(&repo, &["pull"], TOKEN);
+    let pulled = with_token(&repo, &["pull"], TOKEN, &fake.url);
     assert_eq!(outcome(&pulled), (0, "up-to-date"), "{}", pulled.body);
-    let linked_server = with_token(&repo, &["whoami"], TOKEN);
+    let linked_server = with_token(&repo, &["whoami"], TOKEN, &fake.url);
     assert_eq!(linked_server.body["principal"], "grant");
     let elsewhere = Repo::new();
-    let named = with_token(&elsewhere, &["whoami", "--server", &fake.url], TOKEN);
+    let named = with_token(
+        &elsewhere,
+        &["whoami", "--server", &fake.url],
+        TOKEN,
+        &fake.url,
+    );
     assert_eq!(named.body["principal"], "grant", "{}", named.err);
 
     assert!(!repo.config.exists(), "nothing is stored");
@@ -84,7 +93,10 @@ fn run_uses_the_project_token_and_never_prints_it() {
     let fake = Fake::start();
     let repo = linked(&fake);
     let commit = repo.commit("# Greet\n", "fn greet() {}\n");
-    let running = Loop::start(&repo, &[("NAPL_SYNC_TOKEN", TOKEN)]);
+    let running = Loop::start(
+        &repo,
+        &[("NAPL_SYNC_TOKEN", TOKEN), ("NAPL_SYNC_SERVER", &fake.url)],
+    );
     until("the loop never pushed", || {
         fake.state().refs.get("branches/main") == Some(&commit.snapshot)
     });
@@ -111,7 +123,7 @@ fn a_refused_project_token_ends_unauthenticated_and_nothing_is_refreshed() {
         &["whoami"],
         &["run", "--interval", "1"],
     ] {
-        let ran = with_token(&repo, args, refused);
+        let ran = with_token(&repo, args, refused, &fake.url);
         assert_eq!(
             outcome(&ran),
             (30, "unauthenticated"),
@@ -137,13 +149,18 @@ fn a_project_token_goes_only_to_a_server_the_workspace_or_the_caller_named() {
     assert_eq!(login.code, 0, "{}", login.err);
 
     let mark = fake.mark();
-    let unnamed = with_token(&repo, &["whoami"], TOKEN);
+    let unnamed = with_token(&repo, &["whoami"], TOKEN, &fake.url);
     assert_eq!(outcome(&unnamed), (2, "prerequisite"), "{}", unnamed.body);
     assert_eq!(unnamed.body["missing"], "link");
     assert!(fake.since(mark).is_empty(), "{:?}", fake.since(mark));
 
     other.state().grants.insert(TOKEN.to_string());
-    let named = with_token(&repo, &["whoami", "--server", &other.url], TOKEN);
+    let named = with_token(
+        &repo,
+        &["whoami", "--server", &other.url],
+        TOKEN,
+        &other.url,
+    );
     assert_eq!(named.body["principal"], "grant", "{}", named.body);
     assert!(fake.since(mark).is_empty(), "{:?}", fake.since(mark));
 }
@@ -160,7 +177,7 @@ fn a_command_that_needs_a_person_refuses_a_project_token() {
         &["invite", "--principal", "bob", "--role", "reviewer"],
         &["token", "--role", "ci"],
     ] {
-        let ran = with_token(&repo, args, TOKEN);
+        let ran = with_token(&repo, args, TOKEN, &fake.url);
         assert_eq!(outcome(&ran), (2, "usage"), "{args:?}: {}", ran.body);
         assert!(
             ran.body["detail"]
@@ -323,7 +340,7 @@ fn token_mints_a_project_token_that_is_printed_once_and_then_works() {
     assert!(fake.since(mark).is_empty());
 
     repo.commit("# Greet\n", "fn greet() {}\n");
-    let pushed = with_token(&repo, &["push"], &token);
+    let pushed = with_token(&repo, &["push"], &token, &fake.url);
     assert_eq!(outcome(&pushed), (0, "pushed"), "{}", pushed.body);
 }
 

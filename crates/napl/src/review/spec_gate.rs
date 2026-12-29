@@ -3,6 +3,8 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
+use super::adopt::{self, Accepted};
+use super::policy::load_policy_file;
 use crate::disk::{self, Store};
 use crate::error::{error, OutcomeCode, Result};
 use crate::landing::fold;
@@ -21,6 +23,8 @@ pub struct Recorded {
     path: Option<String>,
     prompt: Option<String>,
     body: Option<String>,
+    superseded: bool,
+    stored: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +54,40 @@ pub enum Scope {
 }
 
 pub fn recorded_in(store: &Store, snapshot: Option<&str>) -> Result<Vec<Recorded>> {
+    let accepted = match load_policy_file(&store.workspace) {
+        Ok((effective, _)) => adopt::standing(store, &effective),
+        Err(_) => Vec::new(),
+    };
+    recorded_beside(store, snapshot, &accepted)
+}
+
+pub fn recorded_beside(
+    store: &Store,
+    snapshot: Option<&str>,
+    accepted: &[Accepted],
+) -> Result<Vec<Recorded>> {
+    let mut recorded = stored_in(store, snapshot)?;
+    let marks = adopt::marks_in(store, snapshot)?;
+    for one in accepted.iter().filter(|one| one.follows(&marks)) {
+        for held in recorded
+            .iter_mut()
+            .filter(|held| held.stored && held.module == one.module)
+        {
+            held.superseded = true;
+        }
+        recorded.push(Recorded {
+            module: one.module.clone(),
+            path: Some(one.path.clone()),
+            prompt: Some(one.text.clone()),
+            body: None,
+            superseded: false,
+            stored: false,
+        });
+    }
+    Ok(recorded)
+}
+
+fn stored_in(store: &Store, snapshot: Option<&str>) -> Result<Vec<Recorded>> {
     let Some(snapshot) = snapshot else {
         return Ok(Vec::new());
     };
@@ -65,6 +103,8 @@ pub fn recorded_in(store: &Store, snapshot: Option<&str>) -> Result<Vec<Recorded
             path: state.prompt_path,
             prompt,
             body: state.attribution.map(|held| held.prompt_hash),
+            superseded: false,
+            stored: true,
         });
     }
     Ok(out)
@@ -97,6 +137,9 @@ fn comparable(recorded: &Recorded) -> bool {
 }
 
 fn same(recorded: &Recorded, path: &str, text: &str) -> bool {
+    if recorded.superseded {
+        return false;
+    }
     match &recorded.prompt {
         Some(prompt) => settled(prompt) == settled(text),
         None => parse_source(path, text)
@@ -147,7 +190,7 @@ fn explained(records: &[&Recorded], text: &str, open: &[&Proposal]) -> bool {
 fn vanished(recorded: &[&Recorded], declared: &BTreeSet<String>) -> Vec<Finding> {
     recorded
         .iter()
-        .filter(|one| !declared.contains(&one.module))
+        .filter(|one| one.stored && !declared.contains(&one.module))
         .map(|one| (one.module.clone(), one.path.clone()))
         .collect::<BTreeMap<_, _>>()
         .into_iter()
@@ -226,10 +269,9 @@ pub fn judge(
 
 pub fn judge_workspace(
     workspace: &Path,
+    recorded: &[Recorded],
     proposals: impl FnOnce() -> Result<Vec<Proposal>>,
 ) -> Result<Judged> {
-    let store = disk::open(workspace);
-    let recorded = recorded_in(&store, store.head()?.as_deref())?;
     let mut specs = Vec::new();
     let mut declared = BTreeSet::new();
     for path in source_paths(workspace)? {
@@ -242,7 +284,7 @@ pub fn judge_workspace(
             text: Some(text),
         });
     }
-    judge(&recorded, &specs, &declared, Scope::Workspace, proposals)
+    judge(recorded, &specs, &declared, Scope::Workspace, proposals)
 }
 
 pub struct HandEdits {
@@ -254,7 +296,8 @@ pub fn hand_edits(
     workspace: &Path,
     proposals: impl FnOnce() -> Result<Vec<Proposal>>,
 ) -> Option<HandEdits> {
-    disk::open(workspace).head().ok()??;
+    let store = disk::open(workspace);
+    let head = store.head().ok()??;
     let parses = source_paths(workspace).ok()?.iter().all(|path| {
         std::fs::read(workspace.join(path))
             .is_ok_and(|bytes| module_of(path, &String::from_utf8_lossy(&bytes)).is_some())
@@ -262,7 +305,8 @@ pub fn hand_edits(
     if !parses {
         return None;
     }
-    let judged = judge_workspace(workspace, proposals).ok()?;
+    let recorded = recorded_in(&store, Some(&head)).ok()?;
+    let judged = judge_workspace(workspace, &recorded, proposals).ok()?;
     let named = |findings: &[Finding]| {
         findings
             .iter()

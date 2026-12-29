@@ -21,6 +21,7 @@ use crate::workspace::{find_workspace, valid_project, Link, Workspace};
 
 const DEFAULT_INTERVAL: u64 = 60;
 const TOKEN_VAR: &str = "NAPL_SYNC_TOKEN";
+const SERVER_VAR: &str = "NAPL_SYNC_SERVER";
 const NEEDS_A_PERSON: [&str; 5] = ["login", "logout", "web", "invite", "token"];
 const USAGE: [&str; 11] = [
     "napl-sync login --server <url>",
@@ -53,9 +54,8 @@ impl Env {
                     let key = key.into_string().ok()?;
                     match value.into_string() {
                         Ok(value) => Some((key, value)),
-                        Err(raw) => {
-                            (key == TOKEN_VAR).then(|| (key, raw.to_string_lossy().into_owned()))
-                        }
+                        Err(raw) => (key == TOKEN_VAR || key == SERVER_VAR)
+                            .then(|| (key, raw.to_string_lossy().into_owned())),
                     }
                 })
                 .collect(),
@@ -186,6 +186,39 @@ fn project_token(env: &Env) -> Result<Option<&str>> {
     Ok(Some(token))
 }
 
+fn comparable(server: &str) -> Option<String> {
+    let normal = normalize_server(server).ok()?;
+    let uri: hyper::Uri = normal.parse().ok()?;
+    let scheme = uri.scheme_str()?;
+    let authority = uri.authority()?.as_str().to_ascii_lowercase();
+    let implied = if scheme == "https" { ":443" } else { ":80" };
+    let authority = authority.strip_suffix(implied).unwrap_or(&authority);
+    Some(format!("{scheme}://{authority}{}", uri.path()))
+}
+
+fn token_may_go_to(env: &Env, token: &str, server: &str) -> Result<()> {
+    let named = env.vars.get(SERVER_VAR).filter(|value| !value.is_empty());
+    let problem = match named {
+        None => format!("{SERVER_VAR} is not set"),
+        Some(value) => match comparable(value) {
+            None => format!("{SERVER_VAR} does not hold a server URL"),
+            Some(form) if comparable(server).as_ref() == Some(&form) => return Ok(()),
+            Some(_) => format!("{SERVER_VAR} names {value}"),
+        },
+    };
+    let message = format!(
+        "{problem}, and this command would send {TOKEN_VAR} to {server}; set {SERVER_VAR} to the server the token is for"
+    );
+    Err(usage(message.replace(token, "[token]")))
+}
+
+fn link_still_allowed(env: &Env, found: &Workspace) -> Result<()> {
+    match project_token(env)? {
+        Some(token) => token_may_go_to(env, token, &found.link()?.server),
+        None => Ok(()),
+    }
+}
+
 fn with_session<T>(
     env: &Env,
     host: &Host,
@@ -194,6 +227,7 @@ fn with_session<T>(
     act: impl FnOnce(&Session<'_>) -> Result<T>,
 ) -> Result<T> {
     if let Some(token) = project_token(env)? {
+        token_may_go_to(env, token, server)?;
         return act(&token_session(http, server, token));
     }
     let credentials = store(env, host)?;
@@ -519,7 +553,10 @@ fn run_forever(args: &Args, env: &Env, host: &Host, filter: &Filter) -> Result<R
         let body = run_loop(
             remote.session.http,
             interval,
-            &mut || cycle(found, remote, filter),
+            &mut || {
+                link_still_allowed(env, found)?;
+                cycle(found, remote, filter)
+            },
             &mut |report| say(&report.to_string()),
         )?;
         Ok(success(body, "stopped"))
@@ -593,4 +630,28 @@ pub fn run_on(host: &Host, argv: &[String], env: &Env, filter: Option<&Filter>) 
             }
         });
     result.unwrap_or_else(failed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_case_of_the_host_and_the_implied_port_are_folded() {
+        for (one, other) in [
+            ("https://Sync.Example.org/", "https://sync.example.org:443"),
+            ("http://localhost:80", "http://LOCALHOST"),
+            ("https://[::1]:443/a/", "https://[::1]/a"),
+        ] {
+            assert_eq!(comparable(one), comparable(other), "{one} {other}");
+        }
+        for (one, other) in [
+            ("https://h:80", "https://h"),
+            ("http://localhost:443", "http://localhost"),
+            ("https://h/a", "https://h/A"),
+            ("https://h", "https://h."),
+        ] {
+            assert_ne!(comparable(one), comparable(other), "{one} {other}");
+        }
+    }
 }

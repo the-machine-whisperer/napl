@@ -235,6 +235,8 @@ pub fn parse(value: &Value) -> Result<Policy, Invalid> {
             "ci",
             "excerpts",
             "rawSync",
+            "preToolGate",
+            "localRetentionDays",
         ],
     )?;
     if map.get("v") != Some(&Value::from(1)) {
@@ -283,6 +285,8 @@ pub fn parse(value: &Value) -> Result<Policy, Invalid> {
         &["none", "rationale", "prompt"],
     )?;
     flag(map, "rawSync", "rawSync")?;
+    text(map, "preToolGate", "preToolGate", &["off", "commit"])?;
+    integer(map, "localRetentionDays", "localRetentionDays", 1, 3650)?;
     Ok(policy)
 }
 

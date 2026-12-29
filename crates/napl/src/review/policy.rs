@@ -51,8 +51,31 @@ const FIELDS: &[(&str, Rule)] = &[
     ("commitGate", Rule::Choice(&["undispositioned", "off"])),
     ("drift", Rule::Group(DRIFT)),
     ("ci", Rule::Group(CI)),
-    ("excerpts", Rule::Choice(&["none", "rationale", "prompt"])),
+    ("excerpts", Rule::Choice(&["none", "rationale"])),
     ("rawSync", Rule::Flag),
+    ("preToolGate", Rule::Choice(&["off", "commit"])),
+    ("localRetentionDays", Rule::Count(1, 3650)),
+];
+
+const REFUSED: [(&str, &str, &str, &str); 3] = [
+    (
+        "/review/viaPr",
+        "review.viaPr",
+        "true",
+        "review.viaPr cannot be true, because a pull request review does not count as an approval: name who must approve in review.approvers",
+    ),
+    (
+        "/rawSync",
+        "rawSync",
+        "true",
+        "rawSync cannot be true, because raw prompts never sync: leave it out or set it to false",
+    ),
+    (
+        "/excerpts",
+        "excerpts",
+        r#""prompt""#,
+        r#"excerpts cannot be "prompt": use "rationale" or "none""#,
+    ),
 ];
 
 const KINDS: [&str; 3] = ["spec", "anchored", "generated"];
@@ -88,6 +111,8 @@ pub fn default_policy() -> Value {
         "ci": {"pendingProposals": {"proposed": "fail", "approvedUnrealized": "warn"}},
         "excerpts": "rationale",
         "rawSync": false,
+        "preToolGate": "off",
+        "localRetentionDays": 90,
     })
 }
 
@@ -139,7 +164,13 @@ fn approver_is_valid(entry: &str) -> bool {
     })
 }
 
-fn check_list(value: &Value, path: &str, problems: &mut Vec<Problem>, item: fn(&str) -> bool, what: &str) -> bool {
+fn check_list(
+    value: &Value,
+    path: &str,
+    problems: &mut Vec<Problem>,
+    item: fn(&str) -> bool,
+    what: &str,
+) -> bool {
     let Some(items) = value.as_array() else {
         problems.push(problem(path, format!("{path} must be an array of {what}")));
         return false;
@@ -168,24 +199,45 @@ fn check(value: &Value, rule: &Rule, path: &str, problems: &mut Vec<Problem>) {
         }
         Rule::Count(low, high) => {
             if !value.as_i64().is_some_and(|n| (*low..=*high).contains(&n)) {
-                problems.push(problem(path, format!("{path} must be an integer from {low} to {high}")));
+                problems.push(problem(
+                    path,
+                    format!("{path} must be an integer from {low} to {high}"),
+                ));
             }
         }
         Rule::Choice(options) => {
             if !value.as_str().is_some_and(|text| options.contains(&text)) {
-                problems.push(problem(path, format!("{path} must be one of {}", options.join(", "))));
+                problems.push(problem(
+                    path,
+                    format!("{path} must be one of {}", options.join(", ")),
+                ));
             }
         }
         Rule::Approvers => {
-            if check_list(value, path, problems, approver_is_valid, "author, role:<role> or principal:<id> entries") {
+            if check_list(
+                value,
+                path,
+                problems,
+                approver_is_valid,
+                "author, role:<role> or principal:<id> entries",
+            ) {
                 let count = value.as_array().map_or(0, Vec::len);
                 if count == 0 || count > MAX_APPROVERS {
-                    problems.push(problem(path, format!("{path} needs 1 to {MAX_APPROVERS} entries")));
+                    problems.push(problem(
+                        path,
+                        format!("{path} needs 1 to {MAX_APPROVERS} entries"),
+                    ));
                 }
             }
         }
         Rule::Kinds => {
-            check_list(value, path, problems, |text| KINDS.contains(&text), "module kinds spec, anchored and generated");
+            check_list(
+                value,
+                path,
+                problems,
+                |text| KINDS.contains(&text),
+                "module kinds spec, anchored and generated",
+            );
         }
         Rule::Group(fields) => check_group(value, fields, path, problems),
     }
@@ -194,7 +246,10 @@ fn check(value: &Value, rule: &Rule, path: &str, problems: &mut Vec<Problem>) {
 fn check_group(value: &Value, fields: &[(&str, Rule)], path: &str, problems: &mut Vec<Problem>) {
     let Some(map) = value.as_object() else {
         let names: Vec<&str> = fields.iter().map(|(name, _)| *name).collect();
-        problems.push(problem(path, format!("{path} must be an object with {}", spelled(&names))));
+        problems.push(problem(
+            path,
+            format!("{path} must be an object with {}", spelled(&names)),
+        ));
         return;
     };
     for (key, member) in map {
@@ -281,10 +336,9 @@ fn scan_value(bytes: &[u8], pos: &mut usize, path: &str, found: &mut Vec<(String
             skip_string(bytes, pos);
         }
         Some(_) => {
-            while bytes
-                .get(*pos)
-                .is_some_and(|byte| !byte.is_ascii_whitespace() && !matches!(byte, b',' | b'}' | b']'))
-            {
+            while bytes.get(*pos).is_some_and(|byte| {
+                !byte.is_ascii_whitespace() && !matches!(byte, b',' | b'}' | b']')
+            }) {
                 *pos += 1;
             }
         }
@@ -307,7 +361,9 @@ fn first_in_document_order(bytes: &[u8], problems: Vec<Problem>) -> Option<Probl
             .find(|(candidate, _)| candidate == path)
             .map_or(usize::MAX, |(_, at)| *at)
     };
-    problems.into_iter().min_by_key(|found| position(&found.path))
+    problems
+        .into_iter()
+        .min_by_key(|found| position(&found.path))
 }
 
 fn invalid(detail: impl Into<String>, field: Option<String>) -> PolicyFailure {
@@ -322,7 +378,10 @@ fn invalid(detail: impl Into<String>, field: Option<String>) -> PolicyFailure {
 pub fn parse_policy(bytes: &[u8]) -> Result<Value, PolicyFailure> {
     if bytes.len() > MAX_POLICY_BYTES {
         return Err(invalid(
-            format!("the policy is {} bytes; the limit is {MAX_POLICY_BYTES}", bytes.len()),
+            format!(
+                "the policy is {} bytes; the limit is {MAX_POLICY_BYTES}",
+                bytes.len()
+            ),
             None,
         ));
     }
@@ -340,12 +399,19 @@ pub fn parse_policy(bytes: &[u8]) -> Result<Value, PolicyFailure> {
                 return Err(PolicyFailure {
                     outcome: "unsupported-version",
                     exit_code: UNSUPPORTED_VERSION_EXIT,
-                    detail: format!("policy version {other} is not supported; this build reads version 1"),
+                    detail: format!(
+                        "policy version {other} is not supported; this build reads version 1"
+                    ),
                     field: Some("v".to_string()),
                 });
             }
             None => problems.push(problem("v", "v must be the integer 1")),
         },
+    }
+    for (pointer, field, refused, why) in REFUSED {
+        if holds_refused(&document, pointer, refused) {
+            problems.push(problem(field, why));
+        }
     }
     for (key, member) in map {
         if key == "v" {
@@ -364,25 +430,77 @@ pub fn parse_policy(bytes: &[u8]) -> Result<Value, PolicyFailure> {
     Ok(effective)
 }
 
+fn holds_refused(document: &Value, pointer: &str, refused: &str) -> bool {
+    document.pointer(pointer).map(Value::to_string).as_deref() == Some(refused)
+}
+
+pub fn refused_values(bytes: &[u8]) -> Vec<(&'static str, &'static str)> {
+    let Ok(document) = serde_json::from_slice::<Value>(bytes) else {
+        return Vec::new();
+    };
+    REFUSED
+        .into_iter()
+        .filter(|(pointer, _, refused, _)| holds_refused(&document, pointer, refused))
+        .map(|(_, field, _, why)| (field, why))
+        .collect()
+}
+
+pub fn parse_held_policy(bytes: &[u8]) -> Result<Value, PolicyFailure> {
+    let Ok(mut document) = serde_json::from_slice::<Value>(bytes) else {
+        return parse_policy(bytes);
+    };
+    let defaults = default_policy();
+    for (pointer, _, refused, _) in REFUSED {
+        if !holds_refused(&document, pointer, refused) {
+            continue;
+        }
+        if let (Some(slot), Some(usual)) =
+            (document.pointer_mut(pointer), defaults.pointer(pointer))
+        {
+            *slot = usual.clone();
+        }
+    }
+    parse_policy(document.to_string().as_bytes())
+}
+
 pub fn load_policy_file(workspace: &Path) -> Result<(Value, Option<String>), PolicyFailure> {
     let path = workspace.join(POLICY_FILE);
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok((default_policy(), None)),
-        Err(err) => return Err(invalid(format!("the policy file is unreadable: {err}"), None)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((default_policy(), None))
+        }
+        Err(err) => {
+            return Err(invalid(
+                format!("the policy file is unreadable: {err}"),
+                None,
+            ))
+        }
     };
     let effective = parse_policy(&bytes)?;
-    let text = std::str::from_utf8(&bytes).map_err(|_| invalid("the policy is not valid UTF-8", None))?;
+    let text =
+        std::str::from_utf8(&bytes).map_err(|_| invalid("the policy is not valid UTF-8", None))?;
     Ok((effective, Some(content_hash(text))))
 }
 
-pub fn policy_read(source: &str, hash: Option<&str>, effective: &Value, head_changed: Option<bool>) -> Value {
+pub fn policy_read(
+    source: &str,
+    hash: Option<&str>,
+    effective: &Value,
+    head_changed: Option<bool>,
+) -> Value {
     let mut read = Map::new();
     read.insert("v".to_string(), json!(1));
     read.insert("source".to_string(), json!(source));
-    read.insert("policyHash".to_string(), hash.map_or(Value::Null, |text| json!(text)));
+    read.insert(
+        "policyHash".to_string(),
+        hash.map_or(Value::Null, |text| json!(text)),
+    );
     read.insert("effective".to_string(), effective.clone());
-    read.insert("headPolicyChanged".to_string(), head_changed.map_or(Value::Null, |changed| json!(changed)));
+    read.insert(
+        "headPolicyChanged".to_string(),
+        head_changed.map_or(Value::Null, |changed| json!(changed)),
+    );
     Value::Object(read)
 }
 

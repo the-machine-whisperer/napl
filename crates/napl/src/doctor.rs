@@ -829,7 +829,8 @@ struct Events {
 }
 
 fn data_dir(root: &Path, environment: &Environment) -> Option<PathBuf> {
-    let home = layout::data_home(environment.xdg_data.clone(), environment.home.clone())?;
+    let base = crate::hook::data_base(environment.home.clone());
+    let home = layout::data_home(environment.xdg_data.clone(), base)?;
     Some(layout::workspace_dir(&home, &layout::workspace_id(root)))
 }
 
@@ -901,7 +902,10 @@ fn events_check(root: &Path, environment: &Environment) -> Check {
             Status::Fail,
             "there is no data directory to keep prompt events in",
         )
-        .fix("set HOME or XDG_DATA_HOME to an absolute path");
+        .fix(format!(
+            "set {} or XDG_DATA_HOME to an absolute path",
+            layout::BASE_VARIABLE
+        ));
     };
     let segments = layout::segments_dir(&dir);
     if let Err(cause) = usable::writable(&segments) {

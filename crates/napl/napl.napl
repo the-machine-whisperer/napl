@@ -252,9 +252,9 @@ human by default and machine on request: when stdout is a terminal or
 `--human` is passed, help renders readable text from the registry,
 usage line, summary, flag table with meanings, and one worked example
 per command; when stdout is piped or `--json` is passed, help emits
-the canonical JSON registry exactly as today, byte-stable. Help is
-the only command with a human rendering; every other command speaks
-canonical JSON everywhere, and the two help renderings derive from
+the canonical JSON registry exactly as today, byte-stable. Help,
+`napl doctor` and `napl status --human` render for people too; every other
+command speaks canonical JSON everywhere, and the two help renderings derive from
 the one registry so they can never disagree. Help is a pure
 read: no store access, no filesystem write, no state change of any kind,
 and this holds for every command including `init` and `watch`. Second,
@@ -1213,6 +1213,12 @@ whole map it already is.
 uses, counted in the semantic body without frontmatter or docs fences,
 and `fileLine` is the line in the file.
 
+`napl check` and `napl add` warn `secret-in-spec`, with path, line and
+rule and never the text, when the prompt holds a secret, a private key
+or a denied word; their exit codes are unchanged. A match of the secret
+or private-key rules that is not a secret is allowed by its
+`allowInSpec` entry in `.napl/redact.json`.
+
 ::: test
 name: "one map keeps, replaces, drops and adds claims in one add"
 given: { workspace: fixture_two_modules, working_tree_edit: rewrite_attributed_region, add: module_form_with_claim_map }
@@ -2012,8 +2018,8 @@ reports. `napl gc` without `--apply` only reads and takes no lock.
 `napl gc` never deletes anything reachable from a named head, an attached
 note or a commit marker, the line maps an anchored state names
 included, from the hosted head `napl-sync` recorded in
-`.napl/sync-state.json`, or from a proposal ref, a provenance file or the
-policy record. A snapshot the head's history does not hold is a tip: a
+`.napl/sync-state.json`, or from a proposal ref, a provenance file, the
+policy record or an adoption record. A snapshot the head's history does not hold is a tip: a
 branch git brought in, one `napl-sync` pulled ahead of its merge, or a
 commit that never finished. gc keeps every tip with all it reaches, lists
 the newest of them under `unmergedTips` with `unmergedTipsKept`, and
@@ -2039,7 +2045,7 @@ two of them from rewriting the layout at once. The publication lock
 keeps them off a writer whose objects nothing names yet: every writer
 that moves HEAD or writes a note index (commit, docs commit, remove, an
 anchored or spec landing, `merge --repair-head`, `notes add`), and every
-writer of a proposal ref, a provenance file or the policy record, holds it
+writer of a proposal ref, a provenance file, the policy record or an adoption record, holds it
 from its first published object until that name is in place, and recovery
 holds it while it reads and installs commit markers. A thread that holds it
 may take it again without waiting on itself. A writer that finds it held waits for it,

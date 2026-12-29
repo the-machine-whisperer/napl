@@ -30,6 +30,13 @@ Then one step in the harness itself:
 - **Cursor:** reload, so it reads the new files.
 - **Copilot:** trust the folder.
 
+Codex, Cursor and Copilot read `AGENTS.md`, so setting up any of them also appends a short
+block of project state to it, creating the file if there is none: the modules, their section
+titles and what is open. No requirement sentence is copied into it, and no other line of the
+file changes. napl keeps the block current after each commit and approval. If you delete it,
+it stays deleted until you run `napl init --agent` again. Removing the last of those three
+setups takes it back.
+
 Every setup also writes `.napl/requires.json` (which napl versions this project accepts),
 `.napl/install.json` (what napl added, so it can take it back), and, inside a git repository,
 the `.gitattributes` lines that keep the store safe.
@@ -80,20 +87,38 @@ Only the Claude Code setup has been run against a live client. The Codex, Cursor
 setups follow each product's documented configuration and payloads, and have not been run
 against the real thing. Treat them as untried.
 
-|                                                   | Claude Code | Codex | Cursor            | Copilot                           |
-| ------------------------------------------------- | ----------- | ----- | ----------------- | --------------------------------- |
-| Records your prompts                              | yes         | yes   | yes               | yes                               |
-| State digest at session start                     | yes         | yes   | yes               | yes                               |
-| State digest for subagents                        | yes         | yes   | no                | yes                               |
-| Note on each prompt, with its id and matching spec | yes         | yes   | no                | no                                |
-| Reminder before a turn ends with a prompt unrecorded | yes       | yes   | yes, as a follow-up message | yes                     |
-| Approving from inside the harness                 | no          | no    | do not rely on it | do not rely on it                 |
+| Capability                                           | Field            | Claude Code | Codex | Cursor                      | Copilot           | Generic hook |
+| ---------------------------------------------------- | ---------------- | ----------- | ----- | --------------------------- | ----------------- | ------------ |
+| Records your prompts                                 | `captures`       | yes         | yes   | yes                         | yes               | yes          |
+| State digest at session start                        | `digest`         | yes         | yes   | yes                         | yes               | no           |
+| Note on each prompt, with its id and matching spec   | `promptNote`     | yes         | yes   | no                          | no                | no           |
+| State digest for subagents                           | `subagentDigest` | yes         | yes   | no                          | yes               | no           |
+| Reminder before a turn ends with a prompt unrecorded | `stopReminder`   | yes         | yes   | yes, as a follow-up message | yes               | no           |
+| Can block a tool call before it runs                 | `preToolGate`    | yes         | yes   | yes                         | yes               | no           |
+| Approving from inside the harness                    | `approval`       | no          | no    | do not rely on it           | do not rely on it | no           |
+
+With `"preToolGate": "commit"` in the [team policy](/docs/teams), a harness that can block
+stops an agent's `git commit` or `git push` while a prompt is unrecorded. It is off by
+default. The check reads only recent records; `napl precommit` reads everything and counts.
+
+`napl status` prints the same answers, under the field names above, for the harnesses set up
+in your project, with `installed` saying whether the hook file still runs all of napl's hooks.
+`napl status --human` puts them in a table.
+
+```bash
+napl status --human
+```
 
 ### Claude Code
 
 - It cannot approve a proposal. Approval is `napl review` in your own terminal.
 - A file changed by a shell command counts like one an edit tool changed: napl compares the
   working tree with how it was when the prompt arrived.
+- A project set up by an earlier napl has a hook before a tool call that matches the `Bash`
+  tool only. Run `napl init --agent claude-code` once more, and it matches the `PowerShell`
+  tool too. That run changes the matcher of the hook napl added and nothing else. A matcher
+  you changed stays as it is, and so does one napl's hook shares with a command of your own:
+  add `PowerShell` to it yourself.
 - A project that registers an `Elicitation` or `ElicitationResult` hook cannot use
   `napl review` at all until the hook is removed.
 
@@ -134,7 +159,8 @@ recorded twice. The project still needs a workspace (`napl init`).
 
 A client that speaks MCP can run `napl mcp`, which gives it the same tools. Without hooks
 nothing records your prompts, and napl says so by recording a
-[`no-hook-events` gap](/docs/troubleshooting#no-hook-events).
+[`no-hook-events` gap](/docs/troubleshooting#no-hook-events). A script of your own can pass
+events to `napl hook generic <event>`, which records them and answers nothing.
 
 ## Removing a setup
 
@@ -143,6 +169,8 @@ napl init --agent claude-code --remove
 ```
 
 It undoes exactly what was added. A file napl created is deleted, a file it merged into gets
-its original bytes back, and anything someone changed since is left and reported.
+its original bytes back, and anything someone changed since is left and reported. The state
+block in `AGENTS.md` goes when no harness that reads it is left, even if napl has updated it
+since.
 
 Next: [your first session](/docs/first-session).

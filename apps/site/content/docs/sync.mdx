@@ -1,0 +1,89 @@
+---
+title: Setting up sync
+description: The separate napl-sync client, for a server you run yourself. No hosted service is offered yet.
+---
+
+**No hosted service is offered yet.** There is nothing to sign up for. `napl-sync` is a
+separate program that talks to a server you run yourself. The repository holds one in
+`crates/napl-sync-api`, which needs PostgreSQL and S3-compatible storage. `napl` itself never
+opens a network connection.
+
+## Install and link
+
+From your napl checkout:
+
+```bash
+cargo install --locked --path crates/napl-sync
+```
+
+Then, in your project. It needs a napl workspace, a git branch and a committed store
+(`napl commit`).
+
+```bash
+napl-sync login --server https://sync.example.com
+napl-sync link --project demo --server https://sync.example.com
+```
+
+`login` runs a device flow: it prints an address and a code, and you approve in the server's
+own way. The token goes into your system keychain, or into a file only you can read. `link`
+writes `.napl/remote.json`, which holds the server and project name and no secret. Commit it.
+It also adds `sync-state.json` to `.napl/.gitignore`.
+
+## Push and pull
+
+```bash
+napl-sync push --dry-run
+napl-sync push
+napl-sync pull
+```
+
+`--dry-run` reads the server's refs, scans what would move and sends no body. A push sends the
+branch you have checked out, fast-forward only. A pull brings records back and never moves
+your store head or touches your files. What goes, and what never does, is in
+[data flow](/docs/data-flow#what-a-sync-would-send).
+
+A secret filter reads everything first. A hit on a secret, a private key or a word on your
+`deny` list stops the push with `secret-detected`, and nothing is sent. This holds for a match
+you allowed with `allowInSpec` too: that list lets napl's own checks pass the text, and the
+sync filter does not read it.
+
+To keep pushing and pulling, `napl-sync run` repeats both every 60 seconds. `service print`
+prints a systemd unit or a launchd plist that runs it, and installs nothing:
+
+```bash
+napl-sync service print
+```
+
+## Teammates and CI
+
+An owner invites people and makes tokens for machines with nobody at them:
+
+```bash
+napl-sync invite --principal bob@example.com --role contributor
+napl-sync token --role ci
+```
+
+The token appears once, in that answer. Put it in the environment variable `NAPL_SYNC_TOKEN`,
+and the address of the server it is for in `NAPL_SYNC_SERVER`:
+
+```bash
+export NAPL_SYNC_SERVER=https://sync.example.com
+napl-sync push
+```
+
+`.napl/remote.json` is committed, so a pull request can change where a token would be sent.
+While `NAPL_SYNC_TOKEN` is set, `push`, `pull`, `run` and `whoami` therefore work only when
+`NAPL_SYNC_SERVER` names the server of that file, or of `--server` for `whoami`. A trailing
+slash, the letter case of the host and a default port make no difference. If the variable is
+unset, is not a server URL or names another server, the command fails before it opens a
+connection and says which server it would have used. `run` checks again before every round. Without a token the
+variable has no effect.
+
+The [CI action](/docs/teams#ci-checks) can push after a landing with `sync: true`.
+
+## Client versions
+
+The design for a hosted service is that it accepts clients released in the last 180 days, and
+that a deprecation is announced in a response header which `napl-sync` writes to a local file
+and `napl status` shows. Neither the client nor the server in this repository does any of
+this, so do not rely on it.

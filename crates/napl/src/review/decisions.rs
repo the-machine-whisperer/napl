@@ -5,7 +5,9 @@ use napl_store::hash::content_hash;
 use napl_store::store_hash::{object_name, ObjectKind};
 use serde_json::{json, Value};
 
-use super::policy::{default_policy, load_policy_file, parse_policy, PolicyFailure, POLICY_FILE};
+use super::policy::{
+    default_policy, load_policy_file, parse_held_policy, PolicyFailure, POLICY_FILE,
+};
 use super::queue::satisfied;
 use crate::canon::{canonical_bytes, is_object_name};
 use crate::disk::{self, Store};
@@ -16,7 +18,7 @@ use crate::proposals::{write_record, Proposal};
 use crate::store_view::{get_blob, get_json};
 
 pub const ABSENT: &str = "absent";
-const POLICY_RECORD: &str = "policy";
+pub const POLICY_RECORD: &str = "policy";
 const REMOVALS: [&str; 2] = ["remove-sentence", "remove-section"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,7 +183,7 @@ pub fn policy_record(store: &Store) -> PolicyRecord {
 fn governing_policy(store: &Store, record: &PolicyRecord) -> Value {
     get_blob(store, &record.governing)
         .ok()
-        .and_then(|bytes| parse_policy(&bytes).ok())
+        .and_then(|bytes| parse_held_policy(&bytes).ok())
         .unwrap_or_else(default_policy)
 }
 

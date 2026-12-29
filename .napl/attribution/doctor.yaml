@@ -56,13 +56,29 @@ entries:
     file: "crates/napl/src/doctor.rs"
     lines:
       - 807
-      - 979
+      - 983
     note: "the store, event store and principal checks"
   - promptLines:
       - 68
       - 101
     file: "crates/napl/src/doctor.rs"
     lines:
-      - 989
-      - 1072
+      - 993
+      - 1076
     note: "the bug report bundle is one redacted file, written with owner-only permissions"
+  - promptLines:
+      - 55
+      - 55
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 831
+      - 835
+    note: "the events check finds the data directory on the data base of the platform"
+  - promptLines:
+      - 55
+      - 55
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 897
+      - 910
+    note: "without a data directory the events check names the variables that would give one"

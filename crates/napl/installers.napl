@@ -1,6 +1,6 @@
 ---
 module: installers
-deps: [napl, hook, mcp]
+deps: [napl, hook, mcp, interop]
 targets: [rust]
 ---
 :::docs
@@ -45,7 +45,11 @@ Every harness registers the eight events `session-start`, `prompt`,
 `session-end` under the name the harness gives each, running
 `napl hook <harness> <event>` with a timeout of 10 seconds, or 3 for the
 Codex `session-end`. The tool events match only the tools that matter:
-shell commands before a tool and file edits after one. Copilot denies a
+shell commands before a tool and file edits after one. Claude Code runs
+shell commands with its `Bash` tool and its `PowerShell` tool, so its
+pre-tool matcher is `Bash|PowerShell`, which it reads as a list of two
+exact tool names. The hook file of the Claude Code plugin in `plugins/`
+holds the same hooks. Copilot denies a
 tool call when its `preToolUse` hook fails, so that one hook first checks
 that napl is on `PATH` and otherwise exits 0.
 
@@ -56,6 +60,13 @@ which both `sh` and PowerShell read, except for Codex, which runs hooks
 through `cmd.exe` on Windows and gets `|| exit 0`. Setting a harness up
 again rewrites an entry that still holds exactly the bare command an
 earlier napl wrote, in place, and leaves every other command alone.
+
+An earlier napl wrote the Claude Code pre-tool matcher as `Bash`. Setting
+Claude Code up again changes that matcher to `Bash|PowerShell`, in place,
+where the install record says napl added the hook and every handler of the
+group is napl's command. Only the matcher changes. A matcher with any
+other value, a group that also holds a command that is not napl's, a hook
+napl has no record of adding and the order of the file stay as they are.
 
 The MCP entry runs `napl mcp`. The instructions apply to every request,
 questions and commits included, and tell the agent:
@@ -91,6 +102,48 @@ are missing and among them `.napl/store/proposals/** -text`; and
 `{v: 1, napl: "^<this version>", contract: <the store's contract>}`, which
 is CONTRACT_VERSION in a new workspace, so setting up a harness never
 raises an older store's pin.
+
+## The state block in AGENTS.md
+
+Codex, Cursor and Copilot read `AGENTS.md`; Claude Code is set up through
+its rules file and gets nothing there. Setting up a harness that reads
+`AGENTS.md` appends the state block of the interop module, inside its own
+two markers, after whatever the file holds, one blank line apart, creating
+the file when there is none. A block that is already there is left to the
+next landing, so a second run changes no byte. A file napl left alone for
+the instructions block is left alone here too, and a block that cannot be
+rendered is named under `skipped`. A project that removes the block by hand
+keeps it removed: a landing only rewrites a block that is there.
+
+The install record keeps what was appended under the shared files. The
+block goes when the last harness that reads `AGENTS.md` is removed, found
+by its markers, so a block a landing rewrote goes too, with the blank line
+napl put before it. A block that was there before setup stays. A file napl
+created that is empty afterwards is deleted.
+
+## What each harness can do
+
+One table in `src/installers/harness.rs` states, for `claude-code`, `codex`,
+`cursor`, `copilot` and the `generic` hook, whether it captures prompts,
+gets the state digest at session start, gets a note on each prompt, gets
+the digest for subagents, is reminded before a turn ends, can block a tool
+call before it runs, and can approve a proposal from inside. All five
+capture. Claude Code and Codex do everything but approve. Cursor gets
+neither the note nor the subagent digest, Copilot no note. The `generic`
+hook gets no context, no reminder and cannot block. None approves.
+`preToolGate` is a fact about the harness's event, not the policy. The
+table on the agents page of the docs says the same, and a test holds the
+two together.
+
+`napl status` without `--module` carries `harnesses`, one row for each
+harness set up in the project, in the order above: `{name, installed,
+captures, digest, promptNote, subagentDigest, stopReminder, preToolGate,
+approval}`. A harness is set up when the install record names it or its
+hook file runs one of napl's hook commands for it, and `installed` says
+that the hook file runs all eight. `generic` is never set up. With none set
+up the member is absent. `napl status --human` prints the rows first, as a
+table with one column a harness and one line a field, then the rest of the
+report as canonical JSON; with no rows it prints the report alone.
 
 ## Merging into a file the user owns
 
@@ -199,6 +252,24 @@ the migrate module's `before_a_write`, which converts a branch whose raised
 pin is ahead of its store; `merge` and `review` do that at their own write.
 
 ::: test
+name: "status carries one row for each harness that is set up, and none without one"
+given: { project: bare, then: [status, init_all_harnesses, status, empty_cursor_hooks, status] }
+expect: { first: no_harnesses_member, rows_match_what_each_hook_answers: true, cursor_installed: false }
+:::
+
+::: test
+name: "the state block is written for a harness that reads AGENTS.md and removal restores every byte"
+given: { harness: [codex, cursor, copilot], agents_md: [lf, crlf, no_final_newline, absent] }
+expect: { one_block: true, second_run: unchanged, after_remove: original_bytes }
+:::
+
+::: test
+name: a landing keeps the block current and never brings back one removed by hand
+given: { then: [init_codex, land, remove_block_by_hand, land] }
+expect: { after_first_landing: current, after_second_landing: no_block }
+:::
+
+::: test
 name: "init merges into existing files, is a no-op the second time and removes to the original bytes"
 given: { project: with_settings_mcp_and_gitattributes, then: [init_agent, init_agent, init_agent_remove] }
 expect: { second_run: unchanged, after_remove: original_bytes }
@@ -232,6 +303,18 @@ expect: { inside: installed, otherwise: incomplete, exit_code: 1, snippet_runs: 
 name: "an installed hook exits 0 when napl exits 2 and a second init upgrades old entries"
 given: { napl_on_path: exits_2, then: [init_all_harnesses, write_bare_commands, doctor, init_all_harnesses] }
 expect: { hook_exit: 0, doctor_hooks: warn, after_upgrade: current_bytes }
+:::
+
+::: test
+name: a Claude Code PowerShell call is captured and gated as a Bash call is
+given: { preToolGate: commit, call: [PowerShell, Bash], command: git commit }
+expect: { captured: true, decision: deny }
+:::
+
+::: test
+name: a second init renews the old Claude Code matcher and nothing else
+given: { held: [Bash, "Bash|Read", shared_group, unrecorded_hook], then: [init, remove] }
+expect: { Bash: "Bash|PowerShell", others: unchanged, after_remove: original_bytes }
 :::
 
 ::: test
