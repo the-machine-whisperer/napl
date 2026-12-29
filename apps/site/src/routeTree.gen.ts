@@ -9,36 +9,21 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as SourceRouteImport } from './routes/source'
-import { Route as ReplayHarnessRouteImport } from './routes/replay-harness'
-import { Route as RenderedDocRouteImport } from './routes/rendered-doc'
-import { Route as LlmsDottxtRouteImport } from './routes/llms[.]txt'
-import { Route as LlmsFullDottxtRouteImport } from './routes/llms-full[.]txt'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as LlmsFullDottxtRouteImport } from './routes/llms-full[.]txt'
+import { Route as LlmsDottxtRouteImport } from './routes/llms[.]txt'
+import { Route as RenderedDocRouteImport } from './routes/rendered-doc'
+import { Route as ReplayHarnessRouteImport } from './routes/replay-harness'
+import { Route as SourceRouteImport } from './routes/source'
+import { Route as ApiSearchRouteImport } from './routes/api/search'
+import { Route as DocsSplatRouteImport } from './routes/docs/$'
+import { Route as DocsChar123Char125DotmdRouteImport } from './routes/docs/{$}[.]md'
 import { Route as TutorialIndexRouteImport } from './routes/tutorial/index'
 import { Route as TutorialLessonIdRouteImport } from './routes/tutorial/$lessonId'
-import { Route as DocsChar123Char125DotmdRouteImport } from './routes/docs/{$}[.]md'
-import { Route as DocsSplatRouteImport } from './routes/docs/$'
-import { Route as ApiSearchRouteImport } from './routes/api/search'
 
-const SourceRoute = SourceRouteImport.update({
-  id: '/source',
-  path: '/source',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ReplayHarnessRoute = ReplayHarnessRouteImport.update({
-  id: '/replay-harness',
-  path: '/replay-harness',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const RenderedDocRoute = RenderedDocRouteImport.update({
-  id: '/rendered-doc',
-  path: '/rendered-doc',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const LlmsDottxtRoute = LlmsDottxtRouteImport.update({
-  id: '/llms.txt',
-  path: '/llms.txt',
+const IndexRoute = IndexRouteImport.update({
+  id: '/',
+  path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LlmsFullDottxtRoute = LlmsFullDottxtRouteImport.update({
@@ -46,9 +31,39 @@ const LlmsFullDottxtRoute = LlmsFullDottxtRouteImport.update({
   path: '/llms-full.txt',
   getParentRoute: () => rootRouteImport,
 } as any)
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+const LlmsDottxtRoute = LlmsDottxtRouteImport.update({
+  id: '/llms.txt',
+  path: '/llms.txt',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RenderedDocRoute = RenderedDocRouteImport.update({
+  id: '/rendered-doc',
+  path: '/rendered-doc',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ReplayHarnessRoute = ReplayHarnessRouteImport.update({
+  id: '/replay-harness',
+  path: '/replay-harness',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SourceRoute = SourceRouteImport.update({
+  id: '/source',
+  path: '/source',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSearchRoute = ApiSearchRouteImport.update({
+  id: '/api/search',
+  path: '/api/search',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DocsSplatRoute = DocsSplatRouteImport.update({
+  id: '/docs/$',
+  path: '/docs/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DocsChar123Char125DotmdRoute = DocsChar123Char125DotmdRouteImport.update({
+  id: '/docs/{$}.md',
+  path: '/docs/{$}.md',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TutorialIndexRoute = TutorialIndexRouteImport.update({
@@ -59,21 +74,6 @@ const TutorialIndexRoute = TutorialIndexRouteImport.update({
 const TutorialLessonIdRoute = TutorialLessonIdRouteImport.update({
   id: '/tutorial/$lessonId',
   path: '/tutorial/$lessonId',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const DocsChar123Char125DotmdRoute = DocsChar123Char125DotmdRouteImport.update({
-  id: '/docs/{$}.md',
-  path: '/docs/{$}.md',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const DocsSplatRoute = DocsSplatRouteImport.update({
-  id: '/docs/$',
-  path: '/docs/$',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiSearchRoute = ApiSearchRouteImport.update({
-  id: '/api/search',
-  path: '/api/search',
   getParentRoute: () => rootRouteImport,
 } as any)
 
@@ -175,32 +175,11 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/source': {
-      id: '/source'
-      path: '/source'
-      fullPath: '/source'
-      preLoaderRoute: typeof SourceRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/replay-harness': {
-      id: '/replay-harness'
-      path: '/replay-harness'
-      fullPath: '/replay-harness'
-      preLoaderRoute: typeof ReplayHarnessRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/rendered-doc': {
-      id: '/rendered-doc'
-      path: '/rendered-doc'
-      fullPath: '/rendered-doc'
-      preLoaderRoute: typeof RenderedDocRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/llms.txt': {
-      id: '/llms.txt'
-      path: '/llms.txt'
-      fullPath: '/llms.txt'
-      preLoaderRoute: typeof LlmsDottxtRouteImport
+    '/': {
+      id: '/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/llms-full.txt': {
@@ -210,11 +189,53 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LlmsFullDottxtRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/': {
-      id: '/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
+    '/llms.txt': {
+      id: '/llms.txt'
+      path: '/llms.txt'
+      fullPath: '/llms.txt'
+      preLoaderRoute: typeof LlmsDottxtRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/rendered-doc': {
+      id: '/rendered-doc'
+      path: '/rendered-doc'
+      fullPath: '/rendered-doc'
+      preLoaderRoute: typeof RenderedDocRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/replay-harness': {
+      id: '/replay-harness'
+      path: '/replay-harness'
+      fullPath: '/replay-harness'
+      preLoaderRoute: typeof ReplayHarnessRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/source': {
+      id: '/source'
+      path: '/source'
+      fullPath: '/source'
+      preLoaderRoute: typeof SourceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/search': {
+      id: '/api/search'
+      path: '/api/search'
+      fullPath: '/api/search'
+      preLoaderRoute: typeof ApiSearchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/docs/$': {
+      id: '/docs/$'
+      path: '/docs/$'
+      fullPath: '/docs/$'
+      preLoaderRoute: typeof DocsSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/docs/{$}.md': {
+      id: '/docs/{$}.md'
+      path: '/docs/{$}.md'
+      fullPath: '/docs/{$}.md'
+      preLoaderRoute: typeof DocsChar123Char125DotmdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/tutorial/': {
@@ -229,27 +250,6 @@ declare module '@tanstack/react-router' {
       path: '/tutorial/$lessonId'
       fullPath: '/tutorial/$lessonId'
       preLoaderRoute: typeof TutorialLessonIdRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/docs/{$}.md': {
-      id: '/docs/{$}.md'
-      path: '/docs/{$}.md'
-      fullPath: '/docs/{$}.md'
-      preLoaderRoute: typeof DocsChar123Char125DotmdRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/docs/$': {
-      id: '/docs/$'
-      path: '/docs/$'
-      fullPath: '/docs/$'
-      preLoaderRoute: typeof DocsSplatRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/search': {
-      id: '/api/search'
-      path: '/api/search'
-      fullPath: '/api/search'
-      preLoaderRoute: typeof ApiSearchRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
