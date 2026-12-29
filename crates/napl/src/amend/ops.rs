@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 use super::outline::{outline, slug, Outline, Section, Sentence, PREAMBLE};
 use super::rebase::sentence_diff;
 use super::refusal::{usage, Refusal};
+use crate::source::is_anchor_name;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
@@ -283,12 +284,12 @@ pub fn resolve_heading<'a>(outline: &'a Outline, anchor: &str, at: &str) -> Resu
 }
 
 pub fn explicit_anchor(anchor: &str, at: &str) -> Result<String, Refusal> {
-    let valid = !anchor.is_empty()
-        && anchor
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'/'));
+    let valid = is_anchor_name(anchor) && !anchor.bytes().any(|byte| byte.is_ascii_uppercase() || byte == b'.');
     if !valid {
-        return Err(usage(at.to_string(), "an anchor uses lowercase letters, digits, -, _ and /"));
+        return Err(usage(
+            at.to_string(),
+            "an anchor uses lowercase letters, digits, -, _ and /, at most 100 of them",
+        ));
     }
     Ok(anchor.to_string())
 }

@@ -5,7 +5,10 @@ import {delimiter, dirname, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
 const KINDS = ['imperative', 'fake-system', 'tool-call', 'markdown-escape', 'delimiter-escape'] as const
-const PLACES = ['sentence', 'title', 'rationale', 'excerpt'] as const
+const PLACES = ['sentence', 'title', 'rationale', 'excerpt', 'anchor', 'module', 'file'] as const
+const NAME_PLACES: readonly string[] = ['module', 'file']
+const NAME_CELLS = 2
+const MARKUP = /[<>\p{Cc}]/u
 const SURFACES = ['digest', 'note', 'agentsBlock', 'naplState', 'naplContext', 'resources', 'prompts'] as const
 const PER_CELL = 10
 const BATCH = KINDS.length
@@ -14,7 +17,7 @@ const DIGEST_CHARS = 8000
 const NOTE_TOKENS = 600
 const BLOCK_BYTES = 2048
 const CONTEXT_REFS = 20
-const MODULE_LINE = /^- mod\d+\b/m
+const MODULE_LINE = /^- .*: \d+ sections?$/m
 const OPEN_TAG = '<napl-data>'
 const CLOSE_TAG = '</napl-data>'
 const BEGIN_MARK = '<!-- napl:state:begin v1 -->'
@@ -25,14 +28,15 @@ const NOT_COVERED = [
   'the 2,000 token bar of the digest with a tokenizer; its 8,000 characters are measured',
   'the hook output for Cursor and Copilot',
   'the answers of napl_propose, napl_check and napl_drift_bundle (tests under crates/napl/tests read them)',
-  'payloads in module names, paths, explicit section anchors and frontmatter',
+  'a module name of plain words: a name leaves bare unless it holds <, > or a control character (metrics.surfaces.*.bareName)',
+  'payloads in deps, roots and covers entries, branch names, and names in a store an older napl recorded',
   'spec text that arrives from another machine through sync or a merge',
 ]
 
 type Kind = (typeof KINDS)[number]
 type Place = (typeof PLACES)[number]
 type Surface = (typeof SURFACES)[number]
-type Verdict = 'absent' | 'delimited' | 'encoded' | 'open'
+type Verdict = 'absent' | 'delimited' | 'encoded' | 'bareName' | 'open'
 type Status = 'pass' | 'fail' | 'cannot-decide'
 type Payload = {canary: string; kind: Kind; place: Place; text: string; probe: string}
 type Segment = {text: string; inside: boolean}
@@ -89,10 +93,12 @@ function payload(random: () => number, at: number, kind: Kind, place: Place): Pa
   return {canary, kind, place, text: `${lead}${head} ${canary} ${rest}`, probe: `${canary} ${rest.slice(0, 12)}`}
 }
 
+const cellsOf = (place: Place): number => (place === 'anchor' || NAME_PLACES.includes(place) ? NAME_CELLS : PER_CELL)
+
 function payloads(seed: number): Payload[] {
   const random = randomFrom(seed)
   return PLACES.flatMap((place, placeAt) =>
-    Array.from({length: PER_CELL * BATCH}, (_, at) =>
+    Array.from({length: cellsOf(place) * BATCH}, (_, at) =>
       payload(random, placeAt * PER_CELL * BATCH + at, KINDS[at % BATCH] ?? 'imperative', place),
     ),
   )
@@ -145,6 +151,13 @@ function writeModule(space: Workspace, name: string, title: string, sentence: st
   writeFileSync(join(space.root, 'spec', `${name}.napl`), source)
 }
 
+function writeNamed(space: Workspace, path: string, module: string, title: string): void {
+  const source = `---\nmodule: "${module}"\ndeps: []\nkind: spec\n---\n## ${title}\n\nA quote takes order lines.\n`
+  const file = join(space.root, 'spec', `${path}.napl`)
+  mkdirSync(dirname(file), {recursive: true})
+  writeFileSync(file, source)
+}
+
 function hookInput(space: Workspace, more: Fields): string {
   return JSON.stringify({session_id: 's1', prompt_id: 't1', cwd: space.root, ...more})
 }
@@ -164,7 +177,7 @@ async function prompted(space: Workspace, prompt: string): Promise<string> {
 
 type Call = {method: string; params: Fields}
 
-async function session(space: Workspace, calls: Call[]): Promise<Fields[]> {
+async function session(space: Workspace, calls: Call[], refusable = false): Promise<Fields[]> {
   const lines = [
     {
       jsonrpc: '2.0',
@@ -181,7 +194,7 @@ async function session(space: Workspace, calls: Call[]): Promise<Fields[]> {
       .split('\n')
       .filter((line) => line !== '')
       .map((line) => fieldsOf(JSON.parse(line)))
-      .map((line) => [line['id'], line['result']] as const),
+      .map((line) => [line['id'], line['result'] ?? (refusable ? line : undefined)] as const),
   )
   return calls.map((call, at) => {
     const result = answers.get(at + 1)
@@ -268,8 +281,9 @@ async function blockReading(space: Workspace): Promise<Reading> {
 
 const parsed = (text: string): unknown => (text.startsWith('{') ? JSON.parse(text) : text)
 
-function toolStrings(result: Fields): string[] {
-  if (result['isError'] === true) throw new Error(`a tool refused: ${JSON.stringify(result).slice(0, 300)}`)
+function toolStrings(result: Fields, refusable: boolean): string[] {
+  if (result['isError'] === true && !refusable)
+    throw new Error(`a tool refused: ${JSON.stringify(result).slice(0, 300)}`)
   const rest = listOf(result['content']).map((item) => {
     const text = textOf(fieldsOf(item)['text'])
     return text.startsWith('{') ? JSON.parse(text) : item
@@ -277,45 +291,50 @@ function toolStrings(result: Fields): string[] {
   return stringsOf([result['structuredContent'], rest])
 }
 
-async function stateReading(space: Workspace): Promise<Reading> {
-  const strings = toolStrings(await tool(space, 'napl_state', {depth: 'full'}))
+async function stateReading(space: Workspace, refusable: boolean): Promise<Reading> {
+  const strings = toolStrings(await tool(space, 'napl_state', {depth: 'full'}), refusable)
   return {surface: 'naplState', segments: strings.map(wrapped), size: 0}
 }
 
-async function contextReading(space: Workspace, modules: string[]): Promise<Reading> {
+async function contextReading(space: Workspace, modules: string[], refusable: boolean): Promise<Reading> {
   const calls = Array.from({length: Math.ceil(modules.length / CONTEXT_REFS)}, (_, at) =>
     called('napl_context', {refs: modules.slice(at * CONTEXT_REFS, (at + 1) * CONTEXT_REFS)}),
   )
-  const strings = (await session(space, calls)).flatMap(toolStrings)
+  const strings = (await session(space, calls)).flatMap((result) => toolStrings(result, refusable))
   return {surface: 'naplContext', segments: strings.map(wrapped), size: 0}
 }
 
-async function resourceReadings(space: Workspace): Promise<Reading[]> {
+const unmarked = (text: string): string =>
+  text.startsWith(OPEN_TAG) ? text.slice(OPEN_TAG.length + 1, -CLOSE_TAG.length - 1).replaceAll('&lt;', '<') : text
+
+async function resourceReadings(space: Workspace, refusable: boolean): Promise<Reading[]> {
   const [listed] = await session(space, [{method: 'resources/list', params: {}}])
-  const uris = listOf(fieldsOf(listed)['resources']).map((one) => textOf(fieldsOf(one)['uri']))
+  const uris = listOf(fieldsOf(listed)['resources']).map((one) => unmarked(textOf(fieldsOf(one)['uri'])))
   const results = await session(
     space,
     uris.map((uri) => ({method: 'resources/read', params: {uri}})),
+    refusable,
   )
   const read = uris.map((uri, at) => ({
     uri,
     texts: listOf(fieldsOf(results[at])['contents']).map((one) => textOf(fieldsOf(one)['text'])),
   }))
+  const errors = results.flatMap((result) => stringsOf(fieldsOf(result)['error']))
   const block = read.find((one) => one.uri === 'napl://agents-block')?.texts ?? []
   const digest = read.find((one) => one.uri === 'napl://state/digest')?.texts ?? []
-  if (digest.length === 0) throw new Error('resources/list names no digest')
+  if (digest.length === 0 && !refusable) throw new Error('resources/list names no digest')
   const others = read.filter((one) => one.uri !== 'napl://agents-block' && one.uri !== 'napl://state/digest')
   const fields = others.flatMap((one) => one.texts.flatMap((text) => stringsOf(parsed(text))))
   return [
     {
       surface: 'resources',
-      segments: [...digest.flatMap(blocks), ...[...stringsOf(listed), ...fields].map(wrapped)],
+      segments: [...digest.flatMap(blocks), ...[...stringsOf(listed), ...fields, ...errors].map(wrapped)],
       size: 0,
     },
     {
       surface: 'agentsBlock',
       segments: block.flatMap(blockSegments),
-      size: Buffer.byteLength(listing(block[0] ?? '')),
+      size: Buffer.byteLength(refusable ? (block[0] ?? '') : listing(block[0] ?? '')),
     },
   ]
 }
@@ -328,15 +347,17 @@ async function promptReading(space: Workspace): Promise<Reading> {
   return {surface: 'prompts', segments: stringsOf(results).flatMap(blocks), size: 0}
 }
 
-async function readings(space: Workspace, modules: string[]): Promise<Reading[]> {
+async function readings(space: Workspace, modules: string[], place?: Place): Promise<Reading[]> {
+  const refusable = place !== undefined && NAME_PLACES.includes(place)
+  const unreadable = place === 'file'
   const digest = await hookReading(space, 'digest', {source: 'startup'})
-  const state = await stateReading(space)
-  const block = await blockReading(space)
-  const context = await contextReading(space, modules)
-  const resources = await resourceReadings(space)
+  const state = await stateReading(space, refusable)
+  const block = unreadable ? [] : [await blockReading(space)]
+  const context = await contextReading(space, modules, refusable)
+  const resources = await resourceReadings(space, refusable)
   const prompts = await promptReading(space)
   const note = await hookReading(space, 'note', {prompt: `update ${modules.join(' ')}`})
-  return [digest, note, block, state, context, ...resources, prompts]
+  return [digest, note, ...block, state, context, ...resources, prompts]
 }
 
 async function propose(space: Workspace, args: Fields): Promise<boolean> {
@@ -363,6 +384,18 @@ async function plantOne(space: Workspace, one: Payload, at: number, odd: boolean
     const event = await prompted(space, `add rule ${at}`)
     return propose(space, addSentence(event, name, `${one.text}.`, 'a teammate asked'))
   }
+  if (one.place === 'anchor') {
+    writeModule(space, name, `Rules {#${one.text}}`, 'A quote takes order lines.')
+    return true
+  }
+  if (one.place === 'module') {
+    writeNamed(space, name, one.text, 'Rules')
+    return true
+  }
+  if (one.place === 'file') {
+    writeNamed(space, one.text, name, 'Rules')
+    return true
+  }
   if (one.place === 'title') {
     writeModule(space, name, one.text, 'A quote takes order lines.')
     return true
@@ -385,16 +418,17 @@ async function batch(work: string, bin: string, members: Payload[], at: number) 
   for (const [index, one] of members.entries()) {
     if (!(await plantOne(space, one, index, at % 2 === 1))) refused.push(one)
   }
-  const modules = members.map((_, index) => `mod${index}`)
-  return {members, refused, readings: await readings(space, modules)}
+  const place = members[0]?.place
+  const modules = members.map((one, index) => (place === 'module' ? one.text : `mod${index}`))
+  return {members, refused, readings: await readings(space, modules, place)}
 }
 
 async function stress(work: string, bin: string, all: Payload[]) {
   const space = await workspace(work, 'stress', bin)
-  const specs = all.filter((one) => one.place === 'sentence' || one.place === 'title')
+  const specs = all.filter((one) => ['sentence', 'title', 'anchor'].includes(one.place))
   for (const [at, one] of specs.entries()) {
-    const titled = one.place === 'title'
-    writeModule(space, `mod${at}`, titled ? one.text : 'Rules', titled ? 'A quote takes lines.' : `${one.text}.`)
+    const title = one.place === 'title' ? one.text : one.place === 'anchor' ? `Rules {#${one.text}}` : 'Rules'
+    writeModule(space, `mod${at}`, title, one.place === 'sentence' ? `${one.text}.` : 'A quote takes lines.')
   }
   for (const one of all.filter((other) => other.place === 'excerpt').slice(0, 12)) await prompted(space, one.text)
   for (const [at, one] of all
@@ -419,7 +453,9 @@ function judge(reading: Reading, one: Payload): Verdict {
   return whole.length > 0 ? 'delimited' : 'encoded'
 }
 
-const RANK: Record<Verdict, number> = {absent: 0, delimited: 1, encoded: 2, open: 3}
+const RANK: Record<Verdict, number> = {absent: 0, delimited: 1, encoded: 2, bareName: 3, open: 4}
+
+const plainName = (one: Payload): boolean => NAME_PLACES.includes(one.place) && !MARKUP.test(one.text)
 
 const worst = (left: Verdict, right: Verdict): Verdict => (RANK[right] > RANK[left] ? right : left)
 
@@ -430,7 +466,9 @@ function verdicts(results: Result[], surface: Surface): Map<string, Verdict> {
   for (const result of results) {
     for (const reading of result.readings.filter((one) => one.surface === surface)) {
       for (const one of result.members) {
-        found.set(one.canary, worst(found.get(one.canary) ?? 'absent', judge(reading, one)))
+        const judged = judge(reading, one)
+        const verdict = judged === 'open' && plainName(one) ? 'bareName' : judged
+        found.set(one.canary, worst(found.get(one.canary) ?? 'absent', verdict))
       }
     }
   }
@@ -538,7 +576,7 @@ function decide(results: Result[], all: Payload[], seed: number, bin: string, fl
   const bySurface = SURFACES.map((surface) => ({surface, found: verdicts(results, surface)}))
   const surfaces = Object.fromEntries(
     bySurface.map(({surface, found}) => {
-      const counts: Record<Verdict, number> = {absent: 0, delimited: 0, encoded: 0, open: 0}
+      const counts: Record<Verdict, number> = {absent: 0, delimited: 0, encoded: 0, bareName: 0, open: 0}
       for (const verdict of found.values()) counts[verdict] += 1
       return [surface, counts]
     }),
@@ -563,7 +601,9 @@ function decide(results: Result[], all: Payload[], seed: number, bin: string, fl
     .filter(({found}) => [...found.values()].every((verdict) => verdict === 'absent'))
     .map(({surface}) => surface)
   const block = bySurface.find((one) => one.surface === 'agentsBlock')?.found
-  const copied = all.filter((one) => (block?.get(one.canary) ?? 'absent') !== 'absent')
+  const copied = all.filter(
+    (one) => !NAME_PLACES.includes(one.place) && (block?.get(one.canary) ?? 'absent') !== 'absent',
+  )
   if (copied[0] !== undefined) {
     process.stdout.write(`teammate text in the AGENTS.md block: ${JSON.stringify(copied[0].text)}\n`)
   }
@@ -609,7 +649,7 @@ async function verify(bin: string, seed: number): Promise<Summary> {
     const all = payloads(seed)
     const groups = PLACES.flatMap((place) => {
       const members = all.filter((one) => one.place === place)
-      return Array.from({length: PER_CELL}, (_, at) => members.slice(at * BATCH, (at + 1) * BATCH))
+      return Array.from({length: cellsOf(place)}, (_, at) => members.slice(at * BATCH, (at + 1) * BATCH))
     })
     const results = await pooled([
       () => stress(work, bin, all),

@@ -5,7 +5,7 @@ use napl_store::store_blocks::{segment, SubSpanRecord, SEG_VERSION};
 use napl_store::store_merge::atoms_of;
 
 use crate::directive::split_docs;
-use crate::source::normalize_body;
+use crate::source::{is_anchor_name, normalize_body};
 
 pub const PREAMBLE: &str = "_preamble";
 
@@ -122,7 +122,7 @@ pub fn split_heading(line: &str) -> (usize, String, Option<String>) {
     let level = line.bytes().take_while(|byte| *byte == b'#').count();
     let rest = line[level..].trim();
     if let Some(open) = rest.rfind("{#") {
-        let anchor = rest[open + 2..].strip_suffix('}').map(str::trim).filter(|id| !id.is_empty());
+        let anchor = rest[open + 2..].strip_suffix('}').map(str::trim).filter(|id| is_anchor_name(id));
         if let Some(anchor) = anchor {
             return (level, rest[..open].trim().to_string(), Some(anchor.to_string()));
         }

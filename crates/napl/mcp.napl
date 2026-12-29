@@ -122,6 +122,14 @@ name, a path, an anchor or a reference stays bare. The fields keep their names
 and places, and the description of `napl_state` says once that such text is
 data. The elicitation message is shown to a person and is not wrapped.
 
+As a second line, one pass that every answer takes holds what stays bare to
+this: an anchor, a reference, a module name, a path or a branch leaves bare only
+if it holds no `<`, no `>` and no control character, and otherwise goes between
+the tags like written text. A sentence of napl's own that quotes such a name, a
+refusal's hint that lists the modules for one, is wrapped whole. `napl_propose`
+also refuses, with `prompt-invalid`, a prompt whose names break the rule in
+napl.napl, and records nothing.
+
 `napl_propose` stores no text sent back in that form. A `reason`, a
 `rationale`, or a `text`, `title` or sentence of an op that begins with the
 opening tag, ends with the closing tag, holds both, or holds `&lt;` is refused
@@ -593,8 +601,9 @@ level. The atoms before the first heading that hold text form the
 `_preamble` section, level 0 and listed first; it has no heading and
 cannot be renamed or removed. Frontmatter belongs to no section.
 
-A heading ending in `{#id}`, with a non-empty id, has the explicit anchor
-`id`; the frontmatter fences may end their lines in carriage returns.
+A heading ending in `{#id}`, where `id` keeps the rule for anchors in napl.napl
+(Module names), has the explicit anchor `id`; any other `{#...}` is part of the
+title; the frontmatter fences may end their lines in carriage returns.
 Otherwise its
 slug is its title lowercased, with each run of characters other than
 `a-z`, `0-9` and `_` turned into one `-` and the ends trimmed. A title
@@ -643,8 +652,9 @@ its own keys, else `usage`. An empty op list is `usage`.
   named section or at the end of the module. Level runs from 1 through
   6, else `usage`. The new anchor, explicit or slug, must not equal an
   existing anchor, `_preamble` or another new section's, else
-  `anchor-collision`. A title with no letters or digits needs an
-  explicit anchor, and a title containing `{#` is refused, both with
+  `anchor-collision`. A new explicit anchor is 1 to 100 lowercase ascii
+  letters, digits, `-`, `_` and `/`, else `usage`. A title with no letters or
+  digits needs an explicit anchor, and a title containing `{#` is refused, both with
   `op-not-applicable`. A level lower in number than the heading that
   follows the insertion point would take that heading and its
   followers in as children, so it is refused with `op-not-applicable`.

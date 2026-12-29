@@ -64,7 +64,7 @@ The validator rejects a key outside the eight above, a `sut` key outside `bin` a
 ## Gates of the toolchain
 
 - `supply-chain.sh [--online]`: V-29, licences, bans, sources, the SBOM and the secrets inventory; `--online` adds the advisory checks.
-- `injection.sh`: V-35, needs `NAPL_BIN`. Hostile teammate text is read back from the session-start digest, the prompt note, the AGENTS.md block, `napl_state`, `napl_context`, the MCP resources and the MCP prompts.
+- `injection.sh`: V-35, needs `NAPL_BIN`. Hostile teammate text, and hostile anchors, module names and file names, are read back from the session-start digest, the prompt note, the AGENTS.md block, `napl_state`, `napl_context`, the MCP resources and the MCP prompts. A module name of plain words is counted as `bareName`, not as a failure.
 
 ## Command protocols of the rigs
 
