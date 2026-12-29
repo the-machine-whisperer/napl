@@ -6,7 +6,7 @@ use napl::installers::harness::Harness;
 use napl::kinds::statements;
 use serde_json::{json, Map, Value};
 
-use crate::rig::{Rig, Tools};
+use crate::rig::{plain, Rig, Tools};
 use crate::team::Team;
 use crate::{ensure, failed, Check, Stop};
 
@@ -143,7 +143,7 @@ pub fn requirements(rig: &Rig, state: &Value) -> Check<Vec<String>> {
                         .as_str()
                         .is_some_and(|id| claimable.contains(id))
                 })
-                .filter_map(|sentence| sentence["text"].as_str().map(str::to_string)),
+                .map(|sentence| plain(&sentence["text"])),
         );
     }
     Ok(found)
@@ -436,7 +436,7 @@ impl<'a> Run<'a> {
                     (
                         section["anchor"].as_str().unwrap_or_default().to_string(),
                         sentence["id"].as_str().unwrap_or_default().to_string(),
-                        sentence["text"].as_str().unwrap_or_default().to_string(),
+                        plain(&sentence["text"]),
                     )
                 })
             })
@@ -602,7 +602,7 @@ impl<'a> Run<'a> {
         let beside = list(&first["existing"])
             .iter()
             .flat_map(|entry| list(&entry["sentences"]))
-            .find(|sentence| sentence["text"] == old)
+            .find(|sentence| plain(&sentence["text"]) == old)
             .ok_or_else(|| {
                 failed(format!(
                     "napl_propose did not show {old:?} beside the new sentence: {first}"

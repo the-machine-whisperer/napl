@@ -342,6 +342,11 @@ const callTool = async (server: Server, name: string, args: JsonObject): Promise
   return {structured, isError: field(result, 'isError') === true}
 }
 
+const unmarked = (shown: string): string =>
+  shown.startsWith('<napl-data>\n') && shown.endsWith('\n</napl-data>')
+    ? shown.slice('<napl-data>\n'.length, -'\n</napl-data>'.length).replaceAll('&lt;', '<')
+    : shown
+
 const toModule = (value: Json): ModuleView => ({
   name: text(field(value, 'name')),
   path: text(field(value, 'path')),
@@ -350,7 +355,7 @@ const toModule = (value: Json): ModuleView => ({
     level: Number(field(section, 'level')),
     sentences: list(field(section, 'sentences')).map((sentence) => ({
       id: text(field(sentence, 'id')),
-      text: text(field(sentence, 'text')),
+      text: unmarked(text(field(sentence, 'text'))),
     })),
   })),
 })

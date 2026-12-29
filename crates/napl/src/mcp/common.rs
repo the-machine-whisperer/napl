@@ -129,6 +129,20 @@ pub fn delimited(text: &str) -> String {
     format!("<napl-data>\n{}\n</napl-data>", text.replace('<', "&lt;"))
 }
 
+pub fn delimit(value: &mut Value) {
+    if let Some(text) = value.as_str().filter(|text| !text.is_empty()) {
+        *value = json!(delimited(text));
+    }
+}
+
+pub fn refusal_json(refusal: &Refusal) -> Value {
+    let mut shown = refusal.to_json();
+    if refusal.code == "prompt-invalid" {
+        delimit(&mut shown["hint"]);
+    }
+    shown
+}
+
 pub fn scope_schema() -> Value {
     json!({
         "type": "object",

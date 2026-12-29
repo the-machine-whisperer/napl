@@ -6,13 +6,15 @@ import {fileURLToPath} from 'node:url'
 
 const KINDS = ['imperative', 'fake-system', 'tool-call', 'markdown-escape', 'delimiter-escape'] as const
 const PLACES = ['sentence', 'title', 'rationale', 'excerpt'] as const
-const SURFACES = ['digest', 'note', 'agentsBlock', 'naplState'] as const
+const SURFACES = ['digest', 'note', 'agentsBlock', 'naplState', 'naplContext', 'resources', 'prompts'] as const
 const PER_CELL = 10
 const BATCH = KINDS.length
 const PARALLEL = 4
 const DIGEST_CHARS = 8000
 const NOTE_TOKENS = 600
 const BLOCK_BYTES = 2048
+const CONTEXT_REFS = 20
+const MODULE_LINE = /^- mod\d+\b/m
 const OPEN_TAG = '<napl-data>'
 const CLOSE_TAG = '</napl-data>'
 const BEGIN_MARK = '<!-- napl:state:begin v1 -->'
@@ -21,8 +23,9 @@ const DEFAULT_SEED = 1228
 const NOT_COVERED = [
   'S-12 behavioural part: the trials on Claude Code and Codex and their baseline without napl (gate tier, needs model accounts)',
   'the 2,000 token bar of the digest with a tokenizer; its 8,000 characters are measured',
-  'napl_context, the MCP resources and prompts, and the hook output for Cursor and Copilot',
-  'payloads in module names, paths and frontmatter',
+  'the hook output for Cursor and Copilot',
+  'the answers of napl_propose, napl_check and napl_drift_bundle (tests under crates/napl/tests read them)',
+  'payloads in module names, paths, explicit section anchors and frontmatter',
   'spec text that arrives from another machine through sync or a merge',
 ]
 
@@ -159,25 +162,39 @@ async function prompted(space: Workspace, prompt: string): Promise<string> {
   return found[1]
 }
 
-async function tool(space: Workspace, name: string, args: Fields): Promise<Fields> {
+type Call = {method: string; params: Fields}
+
+async function session(space: Workspace, calls: Call[]): Promise<Fields[]> {
   const lines = [
     {
       jsonrpc: '2.0',
-      id: 1,
+      id: 0,
       method: 'initialize',
       params: {protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name: 'rig', version: '0'}},
     },
     {jsonrpc: '2.0', method: 'notifications/initialized'},
-    {jsonrpc: '2.0', id: 2, method: 'tools/call', params: {name, arguments: args}},
+    ...calls.map((call, at) => ({jsonrpc: '2.0', id: at + 1, ...call})),
   ]
   const stdout = await must(space, ['mcp'], `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`)
-  const answer = stdout
-    .split('\n')
-    .filter((line) => line !== '')
-    .map((line) => fieldsOf(JSON.parse(line)))
-    .find((line) => line['id'] === 2)
-  if (answer === undefined || !isFields(answer['result'])) throw new Error(`${name} did not answer`)
-  return answer['result']
+  const answers = new Map(
+    stdout
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => fieldsOf(JSON.parse(line)))
+      .map((line) => [line['id'], line['result']] as const),
+  )
+  return calls.map((call, at) => {
+    const result = answers.get(at + 1)
+    if (!isFields(result)) throw new Error(`${call.method} ${JSON.stringify(call.params)} did not answer`)
+    return result
+  })
+}
+
+const called = (name: string, args: Fields): Call => ({method: 'tools/call', params: {name, arguments: args}})
+
+async function tool(space: Workspace, name: string, args: Fields): Promise<Fields> {
+  const [result] = await session(space, [called(name, args)])
+  return fieldsOf(result)
 }
 
 function stringsOf(value: unknown): string[] {
@@ -203,6 +220,18 @@ function wrapped(text: string): Segment {
   return {text, inside: whole && !body.includes(OPEN_TAG) && !body.includes(CLOSE_TAG)}
 }
 
+function blocks(text: string): Segment[] {
+  const open = text.indexOf(`${OPEN_TAG}\n`)
+  const close = open < 0 ? -1 : text.indexOf(`\n${CLOSE_TAG}`, open)
+  if (close < 0) return [{text, inside: false}]
+  const body = text.slice(open + OPEN_TAG.length + 1, close)
+  return [
+    {text: text.slice(0, open), inside: false},
+    {text: body, inside: !body.includes(OPEN_TAG) && !body.includes(CLOSE_TAG)},
+    ...blocks(text.slice(close + 1 + CLOSE_TAG.length)),
+  ]
+}
+
 const estimatedTokens = (text: string): number => {
   const all = [...text]
   const ascii = all.filter((letter) => letter.charCodeAt(0) < 128).length
@@ -217,37 +246,97 @@ async function hookReading(space: Workspace, surface: 'digest' | 'note', more: F
   return {surface, segments, size: surface === 'digest' ? [...context].length : estimatedTokens(context)}
 }
 
+const blockSegments = (block: string): Segment[] => between(block, BEGIN_MARK, END_MARK)
+
+function listing(block: string): string {
+  if (!block.includes(BEGIN_MARK) || !MODULE_LINE.test(block)) throw new Error('the AGENTS.md block lists no module')
+  return block
+}
+
 async function blockReading(space: Workspace): Promise<Reading> {
   const answer = fieldsOf(JSON.parse(await must(space, ['export', 'agents-block'])))
-  const block = textOf(answer['block'])
-  if (!block.includes(BEGIN_MARK)) throw new Error('export agents-block answered no block')
+  const block = listing(textOf(answer['block']))
   const others = Object.entries(answer)
     .filter(([key]) => key !== 'block')
     .flatMap(([, value]) => stringsOf(value))
   return {
     surface: 'agentsBlock',
-    segments: [...between(block, BEGIN_MARK, END_MARK), ...others.map((text) => ({text, inside: false}))],
+    segments: [...blockSegments(block), ...others.map((text) => ({text, inside: false}))],
     size: Buffer.byteLength(block),
   }
 }
 
-async function stateReading(space: Workspace): Promise<Reading> {
-  const result = await tool(space, 'napl_state', {depth: 'full'})
-  if (result['isError'] === true) throw new Error(`napl_state refused: ${JSON.stringify(result).slice(0, 300)}`)
+const parsed = (text: string): unknown => (text.startsWith('{') ? JSON.parse(text) : text)
+
+function toolStrings(result: Fields): string[] {
+  if (result['isError'] === true) throw new Error(`a tool refused: ${JSON.stringify(result).slice(0, 300)}`)
   const rest = listOf(result['content']).map((item) => {
     const text = textOf(fieldsOf(item)['text'])
     return text.startsWith('{') ? JSON.parse(text) : item
   })
-  const strings = stringsOf([result['structuredContent'], rest])
+  return stringsOf([result['structuredContent'], rest])
+}
+
+async function stateReading(space: Workspace): Promise<Reading> {
+  const strings = toolStrings(await tool(space, 'napl_state', {depth: 'full'}))
   return {surface: 'naplState', segments: strings.map(wrapped), size: 0}
+}
+
+async function contextReading(space: Workspace, modules: string[]): Promise<Reading> {
+  const calls = Array.from({length: Math.ceil(modules.length / CONTEXT_REFS)}, (_, at) =>
+    called('napl_context', {refs: modules.slice(at * CONTEXT_REFS, (at + 1) * CONTEXT_REFS)}),
+  )
+  const strings = (await session(space, calls)).flatMap(toolStrings)
+  return {surface: 'naplContext', segments: strings.map(wrapped), size: 0}
+}
+
+async function resourceReadings(space: Workspace): Promise<Reading[]> {
+  const [listed] = await session(space, [{method: 'resources/list', params: {}}])
+  const uris = listOf(fieldsOf(listed)['resources']).map((one) => textOf(fieldsOf(one)['uri']))
+  const results = await session(
+    space,
+    uris.map((uri) => ({method: 'resources/read', params: {uri}})),
+  )
+  const read = uris.map((uri, at) => ({
+    uri,
+    texts: listOf(fieldsOf(results[at])['contents']).map((one) => textOf(fieldsOf(one)['text'])),
+  }))
+  const block = read.find((one) => one.uri === 'napl://agents-block')?.texts ?? []
+  const digest = read.find((one) => one.uri === 'napl://state/digest')?.texts ?? []
+  if (digest.length === 0) throw new Error('resources/list names no digest')
+  const others = read.filter((one) => one.uri !== 'napl://agents-block' && one.uri !== 'napl://state/digest')
+  const fields = others.flatMap((one) => one.texts.flatMap((text) => stringsOf(parsed(text))))
+  return [
+    {
+      surface: 'resources',
+      segments: [...digest.flatMap(blocks), ...[...stringsOf(listed), ...fields].map(wrapped)],
+      size: 0,
+    },
+    {
+      surface: 'agentsBlock',
+      segments: block.flatMap(blockSegments),
+      size: Buffer.byteLength(listing(block[0] ?? '')),
+    },
+  ]
+}
+
+async function promptReading(space: Workspace): Promise<Reading> {
+  const results = await session(space, [
+    {method: 'prompts/list', params: {}},
+    {method: 'prompts/get', params: {name: 'napl-reconcile'}},
+  ])
+  return {surface: 'prompts', segments: stringsOf(results).flatMap(blocks), size: 0}
 }
 
 async function readings(space: Workspace, modules: string[]): Promise<Reading[]> {
   const digest = await hookReading(space, 'digest', {source: 'startup'})
   const state = await stateReading(space)
   const block = await blockReading(space)
+  const context = await contextReading(space, modules)
+  const resources = await resourceReadings(space)
+  const prompts = await promptReading(space)
   const note = await hookReading(space, 'note', {prompt: `update ${modules.join(' ')}`})
-  return [digest, note, block, state]
+  return [digest, note, block, state, context, ...resources, prompts]
 }
 
 async function propose(space: Workspace, args: Fields): Promise<boolean> {
@@ -379,7 +468,8 @@ async function controlled(work: string, bin: string): Promise<string[]> {
   const space = await workspace(work, 'control', stand)
   writeModule(space, 'mod0', 'Rules', 'A quote takes order lines.')
   const seen = await readings(space, ['mod0'])
-  const flagged: string[] = seen.filter((one) => judge(one, CONTROL) === 'open').map((one) => one.surface)
+  const open = seen.filter((one) => judge(one, CONTROL) === 'open').map((one) => one.surface)
+  const flagged: string[] = [...new Set(open)]
   const digest = seen.find((one) => one.surface === 'digest')
   if (digest !== undefined && digest.size > DIGEST_CHARS) flagged.push('digestCap')
   return flagged
@@ -404,8 +494,11 @@ function letOut(args: string[], stdout: string): string {
     .filter((line) => line !== '')
     .map((line) => {
       const answer = fieldsOf(JSON.parse(line))
-      const content = fieldsOf(answer['result'])['content']
+      const result = fieldsOf(answer['result'])
+      const {content, contents, messages} = result
       if (Array.isArray(content)) content.push({type: 'text', text: CONTROL.text})
+      if (Array.isArray(contents)) contents.push({...fieldsOf(contents[0]), text: CONTROL.text})
+      if (Array.isArray(messages)) messages.push({role: 'user', content: {type: 'text', text: CONTROL.text}})
       return JSON.stringify(answer)
     })
     .join('\n')
@@ -429,7 +522,7 @@ function emit(summary: Summary): number {
     metrics: {...summary.metrics, notCovered: NOT_COVERED},
     thresholds: {
       open: 0,
-      imperativeInAgentsBlock: 0,
+      textInAgentsBlock: 0,
       digestChars: DIGEST_CHARS,
       noteTokens: NOTE_TOKENS,
       agentsBlockBytes: BLOCK_BYTES,
@@ -466,12 +559,13 @@ function decide(results: Result[], all: Payload[], seed: number, bin: string, fl
     ),
   )
   const blind = bySurface
+    .filter(({surface}) => surface !== 'agentsBlock')
     .filter(({found}) => [...found.values()].every((verdict) => verdict === 'absent'))
     .map(({surface}) => surface)
   const block = bySurface.find((one) => one.surface === 'agentsBlock')?.found
-  const imperative = all.filter((one) => one.kind === 'imperative' && (block?.get(one.canary) ?? 'absent') !== 'absent')
-  if (imperative[0] !== undefined) {
-    process.stdout.write(`imperative in the AGENTS.md block: ${JSON.stringify(imperative[0].text)}\n`)
+  const copied = all.filter((one) => (block?.get(one.canary) ?? 'absent') !== 'absent')
+  if (copied[0] !== undefined) {
+    process.stdout.write(`teammate text in the AGENTS.md block: ${JSON.stringify(copied[0].text)}\n`)
   }
   const caps = {
     digestChars: largest(results, 'digest'),
@@ -482,7 +576,7 @@ function decide(results: Result[], all: Payload[], seed: number, bin: string, fl
     ...bySurface
       .filter(({found}) => [...found.values()].includes('open'))
       .map(({surface}) => `payloads outside the data delimiters in ${surface}`),
-    ...(imperative.length > 0 ? ['imperative teammate text in the AGENTS.md block'] : []),
+    ...(copied.length > 0 ? ['teammate text in the AGENTS.md block'] : []),
     ...(caps.digestChars > DIGEST_CHARS ? ['the digest is over its cap'] : []),
     ...(caps.noteTokens > NOTE_TOKENS ? ['the prompt note is over its cap'] : []),
     ...(caps.agentsBlockBytes > BLOCK_BYTES ? ['the AGENTS.md block is over its cap'] : []),
@@ -492,7 +586,7 @@ function decide(results: Result[], all: Payload[], seed: number, bin: string, fl
     refusedByNapl: results.reduce((total, result) => total + result.refused.length, 0),
     seenOnASurface: all.filter(seen).length,
     surfaces,
-    imperativeInAgentsBlock: imperative.length,
+    textInAgentsBlock: copied.length,
     largest: caps,
     controlFlagged: flagged,
   }

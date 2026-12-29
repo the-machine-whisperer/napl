@@ -7,7 +7,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use common::{data_home, injected_event_id, local_area, read, scratch, write, Scratch};
+use common::{data_home, injected_event_id, local_area, plain, read, scratch, write, Scratch};
 use napl::event_store::links;
 use napl::review::conduct;
 use serde_json::{json, Value};
@@ -93,7 +93,7 @@ fn sentence_id(state: &Value, text: &str) -> String {
         .unwrap()
         .iter()
         .flat_map(|section| section["sentences"].as_array().unwrap())
-        .find(|sentence| sentence["text"] == text)
+        .find(|sentence| plain(&sentence["text"]) == text)
         .unwrap()["id"]
         .as_str()
         .unwrap()
@@ -124,7 +124,7 @@ fn a_captured_prompt_becomes_an_approved_anchored_landing_that_blame_and_agents_
     let (scratch, ws) = anchored("seam-anchored");
     land_baseline(&ws);
     napl(&ws, &["export", "agents-block", "--write"]);
-    assert!(!read(&ws.join("AGENTS.md")).contains("Partial refunds"));
+    assert!(read(&ws.join("AGENTS.md")).contains("- refunds: 1 section\n"));
 
     let link = scratch.root.join("link");
     std::os::unix::fs::symlink(&ws, &link).unwrap();
@@ -219,7 +219,8 @@ fn a_captured_prompt_becomes_an_approved_anchored_landing_that_blame_and_agents_
         [&(json!([9, 9]), "A refund lowers the balance.".to_string())],
         "a claim names its sentence and never the others on the same line"
     );
-    assert!(read(&ws.join("AGENTS.md")).contains("Partial refunds"));
+    let block = read(&ws.join("AGENTS.md"));
+    assert!(block.contains("- refunds: 2 sections\n") && !block.contains("Partial refunds"));
     assert!(
         hook(&below, "stop", json!({})).is_none(),
         "nothing is left to remind about"
@@ -260,7 +261,8 @@ fn an_auto_policy_lands_an_anchored_amendment_at_once_and_says_so() {
     assert_eq!(proposed["policy"]["mode"], "auto");
     assert_eq!(proposed["policy"]["needsApproval"], false);
     assert!(read(&ws.join(PROMPT_PATH)).contains("The limit is fifty."));
-    assert!(read(&ws.join("AGENTS.md")).contains("Limits"));
+    let block = read(&ws.join("AGENTS.md"));
+    assert!(block.contains("- refunds: 2 sections\n") && !block.contains("Limits"));
     assert!(blamed(&ws).contains(&(json!([3, 3]), "The limit is fifty.".to_string())));
 }
 

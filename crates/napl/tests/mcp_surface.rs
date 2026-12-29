@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use common::{
-    capture_prompt, commit_with_attribution, data_home, napl, napl_json, napl_source, read,
+    capture_prompt, commit_with_attribution, data_home, napl, napl_json, napl_source, plain, read,
     rust_candidate, scratch, write, Scratch,
 };
 use napl::event_store::links;
@@ -244,7 +244,7 @@ fn sentence_ref(state: &Value, text: &str) -> String {
         .unwrap()
         .iter()
         .flat_map(|section| section["sentences"].as_array().unwrap())
-        .find(|sentence| sentence["text"] == text)
+        .find(|sentence| plain(&sentence["text"]) == text)
         .unwrap()["ref"]
         .as_str()
         .unwrap()
@@ -502,6 +502,10 @@ fn a_whole_drift_round_waits_for_a_person_and_expires_when_either_side_moves() {
     assert_eq!(open_count(&mut session), 0);
     let check = call(&mut session, "napl_check", json!({}));
     assert_eq!(check["verdicts"][0]["direction"], "update-spec");
+    assert_eq!(
+        check["verdicts"][0]["judge"]["harness"],
+        "<napl-data>\ntest-harness\n</napl-data>"
+    );
     let prompt = handle_line(
         &mut session,
         &json!({"jsonrpc": "2.0", "id": 2, "method": "prompts/get", "params": {"name": "napl-reconcile"}}).to_string(),

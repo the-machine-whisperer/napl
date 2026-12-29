@@ -4,6 +4,7 @@ use std::path::Path;
 use napl_store::hash::content_hash;
 use serde_json::{json, Map, Value};
 
+use super::common::{delimit, delimited, refusal_json};
 use super::drafts::{proposal_exists, write_proposal, Landing};
 use super::existing::{self, existing, Beside};
 use super::state::{discover, read_module, unknown_module};
@@ -51,6 +52,12 @@ const PROPOSE_KEYS: [&str; 10] = [
 
 const AMENDMENT_ONLY: [&str; 4] = ["ops", "resolves", "fromWorkingTree", "supersedes"];
 const RESTATEMENT: [&str; 2] = ["module", "attribution"];
+
+const OPEN_TAG: &str = "<napl-data>";
+const CLOSE_TAG: &str = "</napl-data>";
+const ESCAPED: &str = "&lt;";
+const OP_PROSE: [&str; 3] = ["text", "title", "sentences"];
+const READ_BACK_HINT: &str = "it is wrapped in napl-data tags or holds an escaped less-than sign, which napl adds to the text it shows as data, so nothing is recorded; send the text as it reads, without the tags and with a plain < where you were shown the escape. A requirement that really holds those characters is written into the module file and sent with fromWorkingTree: true and no ops";
 
 const NAMED_EVENTS: usize = 5;
 const PREVIEW_CHARS: usize = 40;
@@ -128,7 +135,7 @@ fn count_attempt(workspace: &Path, arguments: &Value, answer: &Value) {
 pub fn refused(workspace: Option<&Path>, refusal: &Refusal) -> Value {
     json!({
         "outcome": "invalid",
-        "refusal": refusal.to_json(),
+        "refusal": refusal_json(refusal),
         "policy": policy(workspace, false, ""),
     })
 }
@@ -153,13 +160,13 @@ fn verdict(workspace: &Path, id: &str, landing: &Landing) -> Value {
         (Some(APPROVED), Some(failure)) => (
             "proposed",
             false,
-            format!("it is approved and has not landed: {failure}"),
+            format!("it is approved and has not landed: {}", delimited(failure)),
         ),
         (Some(APPROVED), None) => ("proposed", false, APPROVED_HINT.to_string()),
         (Some(PROPOSED), Some(failure)) => (
             "proposed",
             true,
-            format!("it could not land and waits: {failure}"),
+            format!("it could not land and waits: {}", delimited(failure)),
         ),
         (Some(CONFLICT), _) => ("conflict", true, CONFLICT_HINT.to_string()),
         (Some(SUPERSEDED | REJECTED), _) => ("proposed", false, CLOSED_HINT.to_string()),
@@ -174,6 +181,7 @@ fn verdict(workspace: &Path, id: &str, landing: &Landing) -> Value {
         for member in ["agentsBlockRefused", "provenanceRefused", "unclaimed"] {
             if let Some(detail) = done.get(member) {
                 response[member] = detail.clone();
+                delimit(&mut response[member]);
             }
         }
     }
@@ -239,8 +247,45 @@ fn parse_request(arguments: &Value) -> Result<Request<'_>, Refusal> {
     })
 }
 
+fn shown_as_data(text: &str) -> bool {
+    let trimmed = text.trim();
+    trimmed.starts_with(OPEN_TAG)
+        || trimmed.ends_with(CLOSE_TAG)
+        || (trimmed.contains(OPEN_TAG) && trimmed.contains(CLOSE_TAG))
+        || trimmed.contains(ESCAPED)
+}
+
+fn reads_back(value: &Value, at: String) -> Result<(), Refusal> {
+    match value {
+        Value::String(text) if shown_as_data(text) => Err(usage(&at, READ_BACK_HINT)),
+        Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .try_for_each(|(index, item)| reads_back(item, format!("{at}[{index}]"))),
+        _ => Ok(()),
+    }
+}
+
+fn typed(request: &Request) -> Result<(), Refusal> {
+    for key in ["reason", "rationale"] {
+        if let Some(value) = request.map.get(key) {
+            reads_back(value, key.to_string())?;
+        }
+    }
+    let ops = request.map.get("ops").and_then(Value::as_array);
+    for (index, op) in ops.into_iter().flatten().enumerate() {
+        for key in OP_PROSE {
+            if let Some(value) = op.get(key) {
+                reads_back(value, format!("ops[{index}].{key}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn propose(workspace: Option<&Path>, arguments: &Value) -> Result<Value, Refusal> {
     let request = parse_request(arguments)?;
+    typed(&request)?;
     if request.disposition != AMENDED {
         let restatement = restatement(&request)?;
         let workspace = workspace.ok_or_else(no_workspace)?;
@@ -340,8 +385,8 @@ fn open_events(workspace: &Path) -> String {
         );
     }
     format!(
-        "Open prompt events of this workspace, newest first: {}. Retry with those ids.",
-        named.join("; ")
+        "Open prompt events of this workspace, newest first:\n{}\nRetry with those ids.",
+        delimited(&named.join("; "))
     )
 }
 

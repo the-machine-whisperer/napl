@@ -4,7 +4,7 @@ use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use common::{capture_prompt, data_home, napl_json, read, scratch, write, Scratch};
+use common::{capture_prompt, data_home, napl_json, plain, read, scratch, write, Scratch};
 use napl::review::{conduct, pending_items, Item};
 use serde_json::{json, Value};
 
@@ -25,7 +25,7 @@ fn sentences(root: &Path) -> Vec<Value> {
 fn sentence(root: &Path, text: &str) -> Value {
     sentences(root)
         .into_iter()
-        .find(|sentence| sentence["text"] == text)
+        .find(|sentence| plain(&sentence["text"]) == text)
         .unwrap()
 }
 
@@ -178,6 +178,7 @@ fn asks_about_line_six(label: &str, change: fn(&Path, &[(&str, &str)])) {
         hint.contains("module \"pricing\"") && hint.contains(DISCOUNT),
         "{hint}"
     );
+    assert!(hint.contains("that are true:\n<napl-data>\n"), "{hint}");
     assert_eq!(uncovered(&root), [json!([6, 6])]);
     assert_eq!(propose(&root, &no_change(&event)), answer);
     assert!(proposals(&root).is_empty());
@@ -365,7 +366,12 @@ fn claims_alone_are_refused_beside_text_nobody_approved_and_a_broken_prompt_is_n
     write(&root.join(PROMPT_PATH), "no frontmatter\n");
     let answer = propose(&root, &no_change(&event));
     assert_eq!(answer["outcome"], "recorded", "{answer}");
-    assert!(answer["unexplainedRefused"].is_string(), "{answer}");
+    assert!(
+        answer["unexplainedRefused"]
+            .as_str()
+            .is_some_and(|why| why.starts_with("<napl-data>\n")),
+        "{answer}"
+    );
 }
 
 #[test]

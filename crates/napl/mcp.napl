@@ -102,6 +102,46 @@ The `ops` of `napl_propose`'s input schema are one alternative per op
 kind, each naming that op's own fields and which are required, so an
 agent is told that a sentence is named by `sentence` and not by `id`.
 
+## Shared text is data
+
+A string that somebody wrote in a prompt file, a proposal, a verdict or a
+captured prompt leaves the server only between `napl-data` tags, with every
+`<` written `&lt;`, as `napl_context` wraps a text: in every tool answer,
+resource, prompt and refusal. That is a sentence's text, a section's title, a
+proposal's summary and the sentences and headings of its ops, a preview of a
+prompt, the reason a prompt was set aside, the harness and model a judge named,
+a capture gap detail that quotes prompts or a hook's failure, and any detail
+of an error that may quote a file: the hint of a `prompt-invalid` refusal, the
+message of a resource that does not read, `proposalsRefused`,
+`unexplainedRefused`, `agentsBlockRefused`, `provenanceRefused` and what an
+`approveHint` says went wrong. Where such text is quoted inside a sentence of
+napl's own, as in a `hint` that lists sentences or open prompt events, the
+quotation stands between the tags on lines of their own. An empty title stays
+empty. What napl writes itself and what is an id, a hash, a kind, a module
+name, a path, an anchor or a reference stays bare. The fields keep their names
+and places, and the description of `napl_state` says once that such text is
+data. The elicitation message is shown to a person and is not wrapped.
+
+`napl_propose` stores no text sent back in that form. A `reason`, a
+`rationale`, or a `text`, `title` or sentence of an op that begins with the
+opening tag, ends with the closing tag, holds both, or holds `&lt;` is refused
+with `usage` at that member and records nothing. The hint says to send the text
+without the tags and with a plain `<`, and that a requirement which really
+holds those characters is written into the module file and drafted with
+`fromWorkingTree`.
+
+::: test
+name: text a teammate wrote is marked as data in every answer
+given: { written_in: [prompt_file, proposal, verdict, captured_prompt], read_by: [napl_state, resources, napl_propose] }
+expect: { text: between_napl_data_tags, ids_and_paths: bare }
+:::
+
+::: test
+name: text sent back as it was shown is refused and nothing is stored
+given: { sent: [wrapped_sentence, escaped_less_than], in: [text, title, sentences, reason, rationale] }
+expect: { refusal: usage, stored: nothing }
+:::
+
 ## napl_state
 
 It takes `{scope?: {modules?, paths?}, depth?: 'digest' | 'full'}` and
@@ -458,8 +498,8 @@ The resources are `napl://state/digest` (the session digest),
 `napl://drift/latest` (the `napl_check` answer for everything),
 `napl://agents-block`, `napl://module/{name}` for each module (sections,
 sentences and ids) and `napl://proposal/{id}` for each open proposal,
-whose template any proposal id answers. Spec text in them is wrapped in
-`napl-data` tags as above. A URI naming nothing answers -32002 on
+whose template any proposal id answers. Text somebody wrote in them is data as
+above. A URI naming nothing answers -32002 on
 `2025-11-25` and -32602 on `2026-07-28`, with the URI in `data`.
 
 The prompt `napl-reconcile` takes no argument and asks the agent to
