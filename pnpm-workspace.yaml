@@ -8,9 +8,10 @@ packages:
 # (wrangler + @cloudflare/vite-plugin) in the site dev toolchain, which pins sharp 0.34.5
 # exact. Floor to the patched 0.35.x; this is a minor bump, sharp's native build is blocked
 # (allowBuilds sharp:false), and it only runs in local Workers emulation, never in the
-# deployed Cloudflare Workers runtime.
+# deployed Cloudflare Workers runtime. The floor is 0.35.5 for GHSA-wq5f-xc86-pv6w (librsvg)
+# and GHSA-rgj7-g3m4-5g8c (libheif); miniflare pins an older release exact.
 overrides:
-  sharp@<0.35.0: '>=0.35.0'
+  sharp@<0.35.5: '>=0.35.5'
   # Force patched @hono/node-server (GHSA-frvp-7c67-39w9; serve-static path traversal via
   # encoded backslash on Windows hosts). Transitive via @modelcontextprotocol/sdk (which
   # pins ^1.19.9) through shadcn in the site. Maintainer sanctioned the 1.x -> 2.x major;
@@ -18,6 +19,21 @@ overrides:
   # deploys to Cloudflare Workers, so it is not reachable in the deployed runtime; shadcn is
   # a dev-time CLI and its MCP path is verified to still run under 2.x.
   '@hono/node-server@<2.0.5': '>=2.0.5'
+  # Force patched katex (GHSA-238p-pmpm-9mq7; a prototype pollution already on the page
+  # can bypass the trust restrictions). Transitive via mermaid, whose every 11.x release
+  # asks for ^0.16, which has no repaired version. 0.18 is the line mermaid 12 itself asks
+  # for; it is held to 0.18.x. It only runs in the browser, when a diagram holds math.
+  'katex@<0.18.2': '^0.18.2'
+  # Force patched undici (GHSA-xjj6-f33q-929c, GHSA-2m5v-pch6-74hx and others) and ws
+  # (GHSA-37g9-w4hg-h9qr). miniflare (under wrangler and @cloudflare/vite-plugin) pins
+  # both exact, and no 4.x miniflare pins a repaired release. Both stay within their majors
+  # and only run in local Workers emulation.
+  'undici@>=7.0.0 <7.30.1': '^7.30.1'
+  'ws@>=8.0.0 <8.23.0': '^8.23.0'
+  # Force patched tinypool (GHSA-5gmw-xhrv-c9v3, GHSA-85c8-ppgw-ccpr). oxfmt 0.54 pins 2.1.0
+  # exact and only a later minor of the formatter asks for a repaired one. It is the
+  # formatter's worker pool and never ships.
+  'tinypool@>=2.0.0 <2.1.2': '^2.1.2'
 
 # Supply-chain hardening (pnpm 11): only these deps may run install/build
 # scripts; everything else is blocked by strictDepBuilds (default on in pnpm 11).
