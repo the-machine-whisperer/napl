@@ -129,7 +129,11 @@ pub fn free_port() -> u16 {
 
 impl Service {
     pub fn start() -> Service {
-        let infra = Infra::up().expect("docker compose up --wait");
+        Service::on(Infra::up().expect("docker compose up --wait"))
+    }
+
+    /// Serves from a database that may hold an earlier schema already.
+    pub fn on(infra: Infra) -> Service {
         let (ok, message) = operator(&infra, &["migrate"]);
         assert!(ok, "{message}");
         let scratch = Scratch::new("service");

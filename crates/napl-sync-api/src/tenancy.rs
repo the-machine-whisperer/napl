@@ -1,13 +1,16 @@
 use crate::auth::{
-    bearer, mint_token, principal_ok, token_hash, Caller, Role, ANONYMOUS, OPEN_ORG,
+    ask, bearer, mint_token, principal_ok, still, token_hash, Caller, Credential, Role, GRANTS,
 };
 use crate::cas::lock_project;
 use crate::db::{db_err, scoped, set, Db};
 use crate::hold::{self, Access};
 use crate::invitation;
+use crate::locks::{self, Mode};
 use crate::policy::{self, DEFAULT_PROTECTED, MAX_POLICY_BYTES};
 use crate::server::App;
-use crate::wire::{forbidden, last_owner, policy_invalid, unauthenticated, usage, SyncError};
+use crate::wire::{
+    forbidden, last_owner, policy_invalid, too_many_tokens, unauthenticated, usage, SyncError,
+};
 use axum::http::HeaderMap;
 use serde_json::{json, Map, Value};
 use std::ops::DerefMut;
@@ -15,6 +18,7 @@ use tokio_postgres::Transaction;
 
 const MAX_GRANT_SECONDS: u64 = 366 * 24 * 3600;
 const MAX_PROTECTED: usize = 32;
+const LIVE_TOKENS: i64 = 1000;
 
 pub(crate) fn owner(who: &Caller) -> Result<(), SyncError> {
     match who.role {
@@ -23,64 +27,107 @@ pub(crate) fn owner(who: &Caller) -> Result<(), SyncError> {
     }
 }
 
+/// Opens a change of who or what may do something in a project: takes the
+/// project's row, then asks again whether the caller is still let in as an
+/// owner. `about` is the principal the change is about.
 pub(crate) async fn still_owner(
     tx: &Transaction<'_>,
     who: &Caller,
     project: &str,
+    about: Option<&str>,
 ) -> Result<(), SyncError> {
-    if who.org == OPEN_ORG && who.actor == ANONYMOUS {
-        return Ok(());
-    }
-    let held = tx
-        .query_opt(
-            "select 1 from members where project = $1 and principal = $2 and role = 'owner' \
-             union all select 1 from grants where project = $1 and 'token:' || left(hash, 8) = $2 and role = 'owner' \
-             and (expires_at is null or expires_at > now()) limit 1",
-            &[&project, &who.actor],
+    lock_project(tx, project).await?;
+    still(tx, who, project, about, |role| role == Role::Owner).await?;
+    Ok(())
+}
+
+/// The number of what the grants of a project that go back to one root stand
+/// on. It is made when there is none, and the number of one that was ended never
+/// comes back.
+pub(crate) async fn stand_grants(
+    tx: &Transaction<'_>,
+    org: &str,
+    project: &str,
+    root: &str,
+) -> Result<i64, SyncError> {
+    let row = tx
+        .query_one(
+            "insert into grant_standings (org, project, root) values ($1, $2, $3) \
+             on conflict (project, root) do update set root = excluded.root returning id",
+            &[&org, &project, &root],
         )
         .await
         .map_err(db_err)?;
-    held.map(|_| ()).ok_or_else(unauthenticated)
+    Ok(row.get(0))
 }
 
-pub async fn revoke_grants(
+/// Ends the grants of a project that go back to a principal, those they minted
+/// and those minted with one of them, by the one row they all stand on. The
+/// caller owns the principal's name.
+async fn revoke_grants(
     tx: &Transaction<'_>,
     principal: &str,
-    project: Option<&str>,
+    project: &str,
 ) -> Result<(), SyncError> {
     tx.execute(
-        "with recursive doomed (hash, project) as ( \
-         select hash, project from grants where created_by = $1 and ($2::text is null or project = $2) \
-         union select g.hash, g.project from doomed d \
-         join grants g on g.project = d.project and g.created_by = 'token:' || left(d.hash, 8)) \
-         delete from grants g using doomed d where g.hash = d.hash",
-        &[&principal, &project],
+        "delete from grant_standings where project = $1 and root = $2",
+        &[&project, &principal],
     )
     .await
     .map_err(db_err)?;
     Ok(())
 }
 
-async fn end_member(tx: &Transaction<'_>, project: &str, principal: &str) -> Result<(), SyncError> {
-    revoke_grants(tx, principal, Some(project)).await?;
-    tx.query_opt(
-        "select 1 from principals where id = $1 for update",
-        &[&principal],
-    )
-    .await
-    .map_err(db_err)?;
-    set(tx, "app.principal", principal).await?;
-    let elsewhere = tx
+/// Ends every grant that goes back to a principal, in every project. The caller
+/// owns the principal's name.
+pub(crate) async fn end_all_grants(tx: &Transaction<'_>, principal: &str) -> Result<(), SyncError> {
+    tx.execute("delete from grant_standings where root = $1", &[&principal])
+        .await
+        .map_err(db_err)?;
+    Ok(())
+}
+
+/// Refuses one more grant than a project may hold. The caller holds the
+/// project's row.
+async fn room_for_a_grant(tx: &Transaction<'_>, project: &str) -> Result<(), SyncError> {
+    let live: i64 = tx
+        .query_one(
+            &format!(
+                "select (select count(*) from {GRANTS} where s.project = $1 and g.expires_at is null) \
+                 + (select count(*) from {GRANTS} where s.project = $1 and g.expires_at > now())"
+            ),
+            &[&project],
+        )
+        .await
+        .map_err(db_err)?
+        .get(0);
+    if live >= LIVE_TOKENS {
+        return Err(too_many_tokens(LIVE_TOKENS));
+    }
+    Ok(())
+}
+
+/// Leaving the last project of an org ends the sign-ins limited to it. One
+/// without a limit is the operator's to give and stays. The caller owns the
+/// principal's name.
+async fn end_member(
+    tx: &Transaction<'_>,
+    org: &str,
+    project: &str,
+    principal: &str,
+) -> Result<(), SyncError> {
+    revoke_grants(tx, principal, project).await?;
+    let left = tx
         .query_opt(
-            "select 1 from members where principal = $1 limit 1",
-            &[&principal],
+            "select 1 from members where principal = $1 and org = $2 limit 1",
+            &[&principal, &org],
         )
         .await
         .map_err(db_err)?;
-    if elsewhere.is_none() {
-        crate::device::end_sign_ins(tx, principal).await?;
+    match left {
+        Some(_) => Ok(()),
+        None => crate::device::end_sign_ins(tx, principal, org).await,
     }
-    Ok(())
 }
 
 pub(crate) struct Audit<'a> {
@@ -97,13 +144,22 @@ pub(crate) async fn record(
     who: &Caller,
     entry: Audit<'_>,
 ) -> Result<(), SyncError> {
+    record_as(tx, &who.org, &who.actor, entry).await
+}
+
+pub(crate) async fn record_as(
+    tx: &Transaction<'_>,
+    org: &str,
+    actor: &str,
+    entry: Audit<'_>,
+) -> Result<(), SyncError> {
     tx.execute(
         "insert into audit (org, project, actor, action, target, before, after, request_id) \
          values ($1, $2, $3, $4, $5, $6, $7, $8)",
         &[
-            &who.org,
+            &org,
             &entry.project,
-            &who.actor,
+            &actor,
             &entry.action,
             &entry.target,
             &entry.before,
@@ -152,21 +208,28 @@ pub async fn mint(
                 .ok_or_else(|| usage("`expiresIn` is 1 to 31622400 seconds"))? as f64,
         ),
     };
+    let root = match &who.credential {
+        Credential::Grant { root, .. } => root,
+        _ => &who.actor,
+    };
     let token = mint_token()?;
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
-    lock_project(&tx, project).await?;
-    still_owner(&tx, who, project).await?;
+    still_owner(&tx, who, project, None).await?;
     hold::require(&tx, project, Access::Write).await?;
+    room_for_a_grant(&tx, project).await?;
+    let standing = stand_grants(&tx, &who.org, project, root).await?;
     tx.execute(
-        "insert into grants (hash, org, project, role, created_by, expires_at) \
-         values ($1, $2, $3, $4, $5, now() + make_interval(secs => $6::float8))",
+        "insert into grants (hash, org, project, role, created_by, root, standing, expires_at) \
+         values ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8::float8))",
         &[
             &token_hash(&token),
             &who.org,
             &project,
             &role.as_str(),
             &who.actor,
+            &root,
+            &standing,
             &lifetime,
         ],
     )
@@ -264,13 +327,12 @@ pub async fn put_member(
     let role = role_of(&body)?;
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
-    lock_project(&tx, project).await?;
-    still_owner(&tx, who, project).await?;
+    still_owner(&tx, who, project, Some(principal)).await?;
     hold::require(&tx, project, Access::Write).await?;
     let previous = role_in(&tx, project, principal).await?;
     if previous == Some(Role::Owner) && role != Role::Owner {
         keeps_an_owner(&tx, project, principal).await?;
-        revoke_grants(&tx, principal, Some(project)).await?;
+        revoke_grants(&tx, principal, project).await?;
         invitation::withdraw_made_by(&tx, project, principal).await?;
     }
     tx.execute(
@@ -304,6 +366,8 @@ pub async fn put_member(
     ))
 }
 
+/// Cuts someone off, member or invited. That is no project write, so it goes on
+/// while the project is frozen.
 pub async fn remove_member(
     app: &App,
     who: &Caller,
@@ -314,9 +378,8 @@ pub async fn remove_member(
     owner(who)?;
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
-    lock_project(&tx, project).await?;
-    still_owner(&tx, who, project).await?;
-    hold::require(&tx, project, Access::Write).await?;
+    still_owner(&tx, who, project, Some(principal)).await?;
+    hold::require(&tx, project, Access::Read).await?;
     let withdrawn = invitation::withdraw_for(&tx, project, principal).await?;
     invitation::withdraw_made_by(&tx, project, principal).await?;
     let Some(previous) = role_in(&tx, project, principal).await? else {
@@ -346,7 +409,7 @@ pub async fn remove_member(
     )
     .await
     .map_err(db_err)?;
-    end_member(&tx, project, principal).await?;
+    end_member(&tx, &who.org, project, principal).await?;
     record(
         &tx,
         who,
@@ -471,8 +534,9 @@ pub async fn set_policy(
     };
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
-    lock_project(&tx, project).await?;
-    still_owner(&tx, who, project).await?;
+    let is_owner = |role| role == Role::Owner;
+    locks::project_in_turn(&tx, project).await?;
+    ask(&tx, who, project, is_owner).await?;
     hold::require(&tx, project, Access::Write).await?;
     let before = stored(&tx, project).await?;
     tx.execute(
@@ -510,6 +574,7 @@ pub async fn set_policy(
         },
     )
     .await?;
+    still(&tx, who, project, None, is_owner).await?;
     tx.commit().await.map_err(db_err)?;
     Ok((200, policy_body(&after)))
 }
@@ -520,11 +585,15 @@ pub async fn revoke(db: &Db, headers: &HeaderMap) -> Result<(), SyncError> {
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
     set(&tx, "app.token_hash", &hash).await?;
     let grant = tx
-        .query_opt("select org from grants where hash = $1", &[&hash])
+        .query_opt(
+            &format!("select g.org, g.root from {GRANTS} where g.hash = $1"),
+            &[&hash],
+        )
         .await
         .map_err(db_err)?;
     if let Some(row) = grant {
         set(&tx, "app.org", row.get(0)).await?;
+        locks::name(&tx, row.get(1), Mode::Own).await?;
         tx.execute("delete from grants where hash = $1", &[&hash])
             .await
             .map_err(db_err)?;

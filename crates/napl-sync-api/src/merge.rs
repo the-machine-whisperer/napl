@@ -1,7 +1,10 @@
 use crate::auth::{token_hash, Role};
-use crate::cas::{current_ref, lock_project, write_move, CasContext, CasRequest};
+use crate::cas::{current_ref, write_move, CasContext, CasRequest};
+use crate::collect::remove_unindexed;
 use crate::db::{db_err, scoped, Db};
-use crate::s3::ObjectStore;
+use crate::hold::{self, Access};
+use crate::locks;
+use crate::s3::{ObjectStore, Stored};
 use crate::wire::{unavailable, SyncError};
 use napl_store::store_blocks::{segment, SEG_VERSION};
 use napl_store::store_hash::{
@@ -12,12 +15,14 @@ use napl_store::store_merge::{
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::ops::DerefMut;
+use std::time::Duration;
 use tokio::sync::mpsc;
+use tokio_postgres::Transaction;
 
 pub const WORKER: &str = "merge-worker";
 const TARGETS: [&str; 2] = ["branches/main", "branches/master"];
 const SENTENCE_HASH_DIGITS: usize = 16;
+const HELD_RETRY: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Job {
@@ -34,8 +39,18 @@ impl MergeQueue {
     pub fn start(db: Db, store: ObjectStore) -> MergeQueue {
         let (jobs, mut incoming) = mpsc::unbounded_channel::<Job>();
         tokio::spawn(async move {
-            while let Some(first) = incoming.recv().await {
-                let mut batch = BTreeSet::from([first]);
+            let mut held: BTreeSet<Job> = BTreeSet::new();
+            loop {
+                let first = tokio::select! {
+                    job = incoming.recv() => match job {
+                        Some(job) => Some(job),
+                        None => return,
+                    },
+                    () = tokio::time::sleep(HELD_RETRY), if !held.is_empty() => None,
+                };
+                let waited = std::mem::take(&mut held);
+                let mut batch = waited.clone();
+                batch.extend(first);
                 while let Ok(more) = incoming.try_recv() {
                     batch.insert(more);
                 }
@@ -45,8 +60,17 @@ impl MergeQueue {
                         store: &store,
                         job: &job,
                     };
-                    if let Err(error) = worker.preview().await {
-                        eprintln!("merge preview of a project failed: {}", error.outcome);
+                    match worker.preview().await {
+                        Ok(()) => {}
+                        Err(error)
+                            if matches!(error.outcome, "frozen" | "suspended")
+                                || (waited.contains(&job) && worker.writable().await.is_err()) =>
+                        {
+                            held.insert(job);
+                        }
+                        Err(error) => {
+                            eprintln!("merge preview of a project failed: {}", error.outcome)
+                        }
                     }
                 }
             }
@@ -252,7 +276,15 @@ impl Worker<'_> {
         Ok(op_conflicts(module, &before, &after, ops))
     }
 
+    async fn writable(&self) -> Result<(), SyncError> {
+        let mut conn = self.db.conn().await?;
+        let tx = scoped(&mut conn, &self.job.org).await?;
+        hold::require(&tx, &self.job.project, Access::Write).await?;
+        tx.commit().await.map_err(db_err)
+    }
+
     async fn preview(&self) -> Result<(), SyncError> {
+        self.writable().await?;
         let refs = self.refs().await?;
         let graph = self.graph().await?;
         let target = TARGETS.iter().find_map(|name| refs.get_key_value(*name));
@@ -283,41 +315,106 @@ impl Worker<'_> {
             let hash = object_name(ObjectKind::Blob, report);
             if refs.get(name) != Some(&hash) {
                 self.publish_blob(&hash, report).await?;
-                self.move_ref(name, Some(hash)).await?;
+                let next = Some(hash.as_str());
+                locks::insist(|| self.move_ref(name, next)).await?;
             }
         }
         for name in refs
             .keys()
             .filter(|name| name.starts_with("conflicts/") && !wanted.contains_key(*name))
         {
-            self.move_ref(name, None).await?;
+            locks::insist(|| self.move_ref(name, None)).await?;
         }
         Ok(())
     }
 
+    /// Puts the bytes of a report and then the row that counts them, as an
+    /// upload does, and holds nothing of the project meanwhile. Bytes it put
+    /// that end with no row are removed.
     async fn publish_blob(&self, hash: &str, report: &[u8]) -> Result<(), SyncError> {
         let bytes = envelope_bytes(ObjectKind::Blob, report);
-        let size = i32::try_from(bytes.len()).unwrap_or(i32::MAX);
-        self.store
-            .put_if_absent(&self.job.project, hash, bytes)
+        let project = &self.job.project;
+        let stored = self
+            .store
+            .put_if_absent(project, hash, bytes.clone())
             .await?;
+        let mut made = stored == Stored::Created;
+        let indexed = self.index_blob(hash, bytes, &mut made).await;
+        if indexed.is_err() && made {
+            if let Err(left) = self.discard(hash).await {
+                eprintln!(
+                    "bytes without a row stay in the bucket until gc: {}",
+                    left.outcome
+                );
+            }
+        }
+        indexed
+    }
+
+    async fn discard(&self, hash: &str) -> Result<bool, SyncError> {
         let mut conn = self.db.conn().await?;
         let tx = scoped(&mut conn, &self.job.org).await?;
-        tx.execute(
-            "insert into objects (org, project, hash, kind, size, uploaded_by) values ($1, $2, $3, 'blob', $4, $5) \
-             on conflict (project, hash) do update set unreachable_since = null",
-            &[&self.job.org, &self.job.project, &hash, &size, &WORKER],
-        )
-        .await
-        .map_err(db_err)?;
+        remove_unindexed(tx, self.store, &self.job.org, &self.job.project, hash).await
+    }
+
+    /// Waits for the project's byte count as an upload does. Bytes that were
+    /// there already are put again, since whoever put them may have just removed
+    /// them; the new row keeps others from removing them after that.
+    async fn index_blob(
+        &self,
+        hash: &str,
+        bytes: Vec<u8>,
+        made: &mut bool,
+    ) -> Result<(), SyncError> {
+        let size = i32::try_from(bytes.len()).unwrap_or(i32::MAX);
+        let mut conn = self.db.conn().await?;
+        let tx = scoped(&mut conn, &self.job.org).await?;
+        let created = tx
+            .execute(
+                "insert into objects (org, project, hash, kind, size, uploaded_by) values ($1, $2, $3, 'blob', $4, $5) \
+                 on conflict do nothing",
+                &[&self.job.org, &self.job.project, &hash, &size, &WORKER],
+            )
+            .await
+            .map_err(db_err)?
+            == 1;
+        hold::require(&tx, &self.job.project, Access::Write).await?;
+        if created && !*made {
+            let again = self
+                .store
+                .put_if_absent(&self.job.project, hash, bytes)
+                .await?;
+            *made = again == Stored::Created;
+        }
         tx.commit().await.map_err(db_err)
     }
 
-    async fn move_ref(&self, name: &str, next: Option<String>) -> Result<(), SyncError> {
+    async fn keep(&self, tx: &Transaction<'_>, report: &str) -> Result<(), SyncError> {
+        let kept = tx
+            .execute(
+                "update objects set unreachable_since = null where project = $1 and hash = $2",
+                &[&self.job.project, &report],
+            )
+            .await
+            .map_err(db_err)?;
+        match kept {
+            1 => Ok(()),
+            _ => Err(unavailable("the report was collected before its ref moved")),
+        }
+    }
+
+    /// Takes the project's row for the ref alone, so an operator's switch waits
+    /// for the move or is seen by it, and so does a `gc` that would take the
+    /// report away.
+    async fn move_ref(&self, name: &str, next: Option<&str>) -> Result<(), SyncError> {
+        let next = next.map(str::to_string);
         let mut conn = self.db.conn().await?;
-        let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
-        crate::db::set(&tx, "app.org", &self.job.org).await?;
-        lock_project(&tx, &self.job.project).await?;
+        let tx = scoped(&mut conn, &self.job.org).await?;
+        locks::project_briefly(&tx, &self.job.project).await?;
+        hold::require(&tx, &self.job.project, Access::Write).await?;
+        if let Some(report) = &next {
+            self.keep(&tx, report).await?;
+        }
         let current = current_ref(&tx, &self.job.project, name).await?;
         if current.value == next {
             return Ok(());

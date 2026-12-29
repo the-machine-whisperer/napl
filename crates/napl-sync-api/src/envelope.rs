@@ -1,6 +1,6 @@
 use crate::wire::{
-    decision_invalid, envelope_invalid, is_hash, kind_not_syncable, resource_limit, SyncError,
-    MAX_OBJECT_BYTES,
+    decision_invalid, envelope_invalid, is_hash, kind_not_syncable, resource_limit, too_many_edges,
+    SyncError, MAX_EDGES, MAX_OBJECT_BYTES,
 };
 use napl_store::store_hash::{verify_object, ObjectKind};
 use napl_store::store_objects::{
@@ -552,6 +552,10 @@ pub fn inspect(name: &str, bytes: &[u8]) -> Result<Inspected, SyncError> {
             .collect(),
         _ => Vec::new(),
     };
+    let named = edges.len() + refs.len();
+    if named > MAX_EDGES {
+        return Err(too_many_edges(named));
+    }
     Ok(Inspected {
         kind: verified.kind,
         edges,

@@ -2,7 +2,9 @@ use serde_json::{json, Map, Value};
 
 pub const CONTRACT_VERSION: u32 = napl::version::CONTRACT_VERSION;
 pub const MAX_OBJECT_BYTES: usize = 16 * 1024 * 1024;
+pub const BODY_SECONDS: u64 = 60;
 pub const MAX_NAMES: usize = 10_000;
+pub const MAX_EDGES: usize = 1_000;
 pub const EVENT_LIMIT_MAX: i64 = 1000;
 pub const WAIT_MAX_SECONDS: u64 = 30;
 pub const WAIT_DEFAULT_SECONDS: u64 = 25;
@@ -97,6 +99,30 @@ pub fn resource_limit(size: usize) -> SyncError {
         413,
         "resource-limit",
         format!("{size} bytes exceed the {MAX_OBJECT_BYTES} byte object limit"),
+    )
+}
+
+pub fn too_many_edges(count: usize) -> SyncError {
+    SyncError::new(
+        413,
+        "resource-limit",
+        format!("the object names {count} others, more than the {MAX_EDGES} one object may name"),
+    )
+}
+
+pub fn too_many_tokens(most: i64) -> SyncError {
+    SyncError::new(
+        413,
+        "resource-limit",
+        format!("the project has {most} live tokens, the most it may have: let one expire or revoke one"),
+    )
+}
+
+pub fn body_timeout() -> SyncError {
+    SyncError::new(
+        408,
+        "body-timeout",
+        format!("the body did not arrive within {BODY_SECONDS} seconds"),
     )
 }
 
