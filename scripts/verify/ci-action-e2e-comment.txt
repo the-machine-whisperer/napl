@@ -1,0 +1,13 @@
+<!-- napl:intent-diff -->
+## napl intent diff
+
+Spec sentences: 1 added, 1 changed, 0 removed.
+
+### `pricing`
+- changed from `Shipping is free from 10000 cents.` to `Shipping is free from 7500 cents.`
+
+### `returns`
+- added: `A refund names the order.`
+
+### Unexplained code
+- `app/refunds.py` lines 8 to 11 (module `refunds`)
