@@ -8,6 +8,7 @@ pub mod filter;
 pub mod http;
 pub mod keychain;
 pub mod landings;
+pub mod notice;
 pub mod objects;
 pub mod outcome;
 pub mod proposals;

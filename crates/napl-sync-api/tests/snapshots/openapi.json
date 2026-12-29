@@ -1,5 +1,32 @@
 {
   "components": {
+    "headers": {
+      "Deprecation": {
+        "description": "RFC 9745. Sent on the answer to a request whose release date lies more than 180 days back: the day support for that release ended, 180 days after it, as @ and Unix seconds.",
+        "schema": {
+          "pattern": "^@[0-9]+$",
+          "type": "string"
+        }
+      },
+      "Link": {
+        "description": "Sent with Deprecation: the page on client versions, with rel=\"deprecation\".",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "parameters": {
+      "NaplClient": {
+        "description": "What napl-sync says of itself on every request, and nothing more: its version and, where the build was made as a release, the day of the release. The server reads the day to tell an old client, stores nothing of it and refuses nobody for it.",
+        "in": "header",
+        "name": "napl-client",
+        "required": false,
+        "schema": {
+          "pattern": "^napl-sync/[0-9]+\\.[0-9]+\\.[0-9]+(; released=[0-9]{4}-[0-9]{2}-[0-9]{2})?$",
+          "type": "string"
+        }
+      }
+    },
     "responses": {
       "Error": {
         "content": {
@@ -9,7 +36,15 @@
             }
           }
         },
-        "description": "a refusal; status and outcome are a fixed pair"
+        "description": "a refusal; status and outcome are a fixed pair",
+        "headers": {
+          "Deprecation": {
+            "$ref": "#/components/headers/Deprecation"
+          },
+          "Link": {
+            "$ref": "#/components/headers/Link"
+          }
+        }
       }
     },
     "schemas": {
@@ -716,7 +751,7 @@
     }
   },
   "info": {
-    "description": "The hosted sync service: the wire protocol I-09 v2, the read query I-14 and the sign-in seam C20-v1. A ref name holds slashes and is sent as it is, not percent-encoded. The operator of the server can freeze a project, after which every route that writes its data answers 503 with outcome frozen, or suspend it, after which every project route answers 403 with outcome suspended; reads, sign-in and removing a member go on while frozen, and token revocation in either state. An object upload past the project's storage quota answers 413 with outcome quota-exceeded. A web session lasts eight hours.",
+    "description": "The hosted sync service: the wire protocol I-09 v2, the read query I-14 and the sign-in seam C20-v1. A ref name holds slashes and is sent as it is, not percent-encoded. The operator of the server can freeze a project, after which every route that writes its data answers 503 with outcome frozen, or suspend it, after which every project route answers 403 with outcome suspended; reads, sign-in and removing a member go on while frozen, and token revocation in either state. An object upload past the project's storage quota answers 413 with outcome quota-exceeded. A web session lasts eight hours. A request of a client released more than 180 days ago is answered as any other, with a Deprecation and a Link header added; the error response carries them too.",
     "license": {
       "name": ""
     },
@@ -728,6 +763,11 @@
     "/healthz": {
       "get": {
         "operationId": "health",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -737,7 +777,15 @@
                 }
               }
             },
-            "description": "the process is up"
+            "description": "the process is up",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           }
         },
         "security": []
@@ -746,6 +794,11 @@
     "/openapi.json": {
       "get": {
         "operationId": "openapi",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -755,7 +808,15 @@
                 }
               }
             },
-            "description": "this document"
+            "description": "this document",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           }
         },
         "security": []
@@ -764,6 +825,11 @@
     "/readyz": {
       "get": {
         "operationId": "ready",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -773,7 +839,15 @@
                 }
               }
             },
-            "description": "the database and the bucket answer"
+            "description": "the database and the bucket answer",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "503": {
             "$ref": "#/components/responses/Error"
@@ -785,6 +859,11 @@
     "/v1/auth/device": {
       "post": {
         "operationId": "deviceStart",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -804,7 +883,15 @@
                 }
               }
             },
-            "description": "a device code and the user code to show"
+            "description": "a device code and the user code to show",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/Error"
@@ -825,6 +912,11 @@
     "/v1/auth/device/approve": {
       "post": {
         "operationId": "deviceApprove",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -837,7 +929,15 @@
         },
         "responses": {
           "204": {
-            "description": "the code signs the caller in"
+            "description": "the code signs the caller in",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/Error"
@@ -860,6 +960,11 @@
     "/v1/auth/me": {
       "get": {
         "operationId": "me",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -869,7 +974,15 @@
                 }
               }
             },
-            "description": "the principal and its projects; a project grant is answered as its actor, token:<8 hex>, with its one project"
+            "description": "the principal and its projects; a project grant is answered as its actor, token:<8 hex>, with its one project",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Error"
@@ -883,6 +996,11 @@
     "/v1/auth/refresh": {
       "post": {
         "operationId": "refresh",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -902,7 +1020,15 @@
                 }
               }
             },
-            "description": "a new pair; the presented refresh token is dead"
+            "description": "a new pair; the presented refresh token is dead",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/Error"
@@ -923,9 +1049,22 @@
     "/v1/auth/revoke": {
       "post": {
         "operationId": "revoke",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "responses": {
           "204": {
-            "description": "the chain or the grant is revoked"
+            "description": "the chain or the grant is revoked",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Error"
@@ -939,6 +1078,11 @@
     "/v1/auth/token": {
       "post": {
         "operationId": "deviceToken",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -958,7 +1102,15 @@
                 }
               }
             },
-            "description": "the tokens of an approved code"
+            "description": "the tokens of an approved code",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/Error"
@@ -976,6 +1128,11 @@
     "/v1/auth/web-links": {
       "post": {
         "operationId": "webLink",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -995,7 +1152,15 @@
                 }
               }
             },
-            "description": "a single-use sign-in link for the web read surface"
+            "description": "a single-use sign-in link for the web read surface",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/Error"
@@ -1053,6 +1218,9 @@
               "minimum": 1,
               "type": "integer"
             }
+          },
+          {
+            "$ref": "#/components/parameters/NaplClient"
           }
         ],
         "responses": {
@@ -1064,7 +1232,15 @@
                 }
               }
             },
-            "description": "one page of ref moves"
+            "description": "one page of ref moves",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/Error"
@@ -1108,6 +1284,11 @@
       "post": {
         "description": "The caller is a signed-in owner; a project grant is `forbidden`. A principal holds one open link per project: inviting again ends the earlier one. A principal who is a member already keeps their role. The link alone signs in only a name with no place in the caller's org, and a sign-in made through it reaches the projects of that org only.",
         "operationId": "invite",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1127,7 +1308,15 @@
                 }
               }
             },
-            "description": "a single-use sign-in and membership link, shown once"
+            "description": "a single-use sign-in and membership link, shown once",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/Error"
@@ -1156,6 +1345,11 @@
     "/v1/p/{project}/members": {
       "get": {
         "operationId": "memberList",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1165,7 +1359,15 @@
                 }
               }
             },
-            "description": "the members"
+            "description": "the members",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Error"
@@ -1195,9 +1397,22 @@
     "/v1/p/{project}/members/{principal}": {
       "delete": {
         "operationId": "memberRemove",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "responses": {
           "204": {
-            "description": "removed, with every grant it minted"
+            "description": "removed, with every grant it minted",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Error"
@@ -1236,6 +1451,11 @@
       ],
       "put": {
         "operationId": "memberPut",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1255,7 +1475,15 @@
                 }
               }
             },
-            "description": "the member with its role"
+            "description": "the member with its role",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/Error"
@@ -1284,6 +1512,11 @@
     "/v1/p/{project}/objects/{sha256}": {
       "get": {
         "operationId": "objectGet",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1294,7 +1527,15 @@
                 }
               }
             },
-            "description": "the envelope bytes"
+            "description": "the envelope bytes",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/Error"
@@ -1343,6 +1584,9 @@
               "default": false,
               "type": "boolean"
             }
+          },
+          {
+            "$ref": "#/components/parameters/NaplClient"
           }
         ],
         "requestBody": {
@@ -1365,7 +1609,15 @@
                 }
               }
             },
-            "description": "already stored"
+            "description": "already stored",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "201": {
             "content": {
@@ -1375,7 +1627,15 @@
                 }
               }
             },
-            "description": "stored"
+            "description": "stored",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/Error"
@@ -1417,6 +1677,11 @@
       ],
       "post": {
         "operationId": "objectsMissing",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1436,7 +1701,15 @@
                 }
               }
             },
-            "description": "the names not stored"
+            "description": "the names not stored",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/Error"
@@ -1462,6 +1735,11 @@
     "/v1/p/{project}/policy": {
       "get": {
         "operationId": "policyGet",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1471,7 +1749,15 @@
                 }
               }
             },
-            "description": "the hosted policy"
+            "description": "the hosted policy",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Error"
@@ -1499,6 +1785,11 @@
       ],
       "put": {
         "operationId": "policySet",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1518,7 +1809,15 @@
                 }
               }
             },
-            "description": "the policy as stored"
+            "description": "the policy as stored",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/Error"
@@ -1565,6 +1864,9 @@
               "minLength": 1,
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/NaplClient"
           }
         ],
         "responses": {
@@ -1574,7 +1876,15 @@
                 "schema": {}
               }
             },
-            "description": "what `napl q <expr>` prints for the branch, promised files marked"
+            "description": "what `napl q <expr>` prints for the branch, promised files marked",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/Error"
@@ -1613,6 +1923,11 @@
     "/v1/p/{project}/refs": {
       "get": {
         "operationId": "refList",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1622,7 +1937,15 @@
                 }
               }
             },
-            "description": "every set ref"
+            "description": "every set ref",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Error"
@@ -1652,6 +1975,11 @@
     "/v1/p/{project}/refs/{ref}": {
       "get": {
         "operationId": "refGet",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1661,7 +1989,15 @@
                 }
               }
             },
-            "description": "the ref, value null when unset"
+            "description": "the ref, value null when unset",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/Error"
@@ -1720,6 +2056,11 @@
       ],
       "post": {
         "operationId": "refCas",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1739,7 +2080,15 @@
                 }
               }
             },
-            "description": "moved"
+            "description": "moved",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/Error"
@@ -1784,6 +2133,11 @@
       ],
       "post": {
         "operationId": "tokenMint",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1803,7 +2157,15 @@
                 }
               }
             },
-            "description": "the grant, shown once"
+            "description": "the grant, shown once",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/Error"

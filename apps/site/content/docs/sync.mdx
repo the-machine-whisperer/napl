@@ -86,7 +86,20 @@ The [CI action](/docs/teams#ci-checks) can push after a landing with `sync: true
 
 ## Client versions
 
-The design for a hosted service is that it accepts clients released in the last 180 days, and
-that a deprecation is announced in a response header which `napl-sync` writes to a local file
-and `napl status` shows. Neither the client nor the server in this repository does any of
-this, so do not rely on it.
+Every request of `napl-sync` says which version it is, in the header
+`napl-client: napl-sync/<version>`. A build made by the release workflow adds
+`; released=<YYYY-MM-DD>`, the day it was built. A build you make yourself sends no date. The
+header holds nothing else.
+
+A server answers a client released more than 180 days ago like any other, and refuses nothing
+for its age. It adds two headers: `Deprecation` ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745)),
+the day support for that release ended, 180 days after it, and `Link` with `rel="deprecation"`,
+which points here. A client released 180 days ago or less, one with no date and one whose date
+cannot be read get neither.
+
+`napl-sync` then says once per command, on standard error, that its support has ended, and
+keeps the day and the page in `.napl/sync-notice.json`, which git ignores. The file holds no
+token and no URL parameter. `napl status` shows it as `deprecation`, reading that file and
+nothing else. An answer without the header removes the file. `push --dry-run` says it and
+writes nothing, and so does a command run outside a workspace. To get rid of the notice,
+[install](/docs/install) a newer build.

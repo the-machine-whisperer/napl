@@ -12,6 +12,7 @@ use crate::outcome::{integrity, io_error, prerequisite, Result};
 
 pub const REMOTE_FILE: &str = "remote.json";
 pub const SYNC_STATE_FILE: &str = "sync-state.json";
+pub const SYNC_NOTICE_FILE: &str = "sync-notice.json";
 const OWN_DECISIONS: &str = "decisions";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,10 +163,29 @@ impl Workspace {
         self.ignore_local_state()
     }
 
+    pub fn keep_notice(&self, notice: &Value) -> Result<()> {
+        self.ignore(SYNC_NOTICE_FILE)?;
+        write_atomic(&self.napl().join(SYNC_NOTICE_FILE), &canonical_json(notice))
+    }
+
+    pub fn drop_notice(&self) -> Result<()> {
+        let path = self.napl().join(SYNC_NOTICE_FILE);
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(io_error(&path, &error))
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn ignore_local_state(&self) -> Result<()> {
+        self.ignore(SYNC_STATE_FILE)
+    }
+
+    fn ignore(&self, file: &str) -> Result<()> {
         let path = self.napl().join(".gitignore");
         let current = fs::read_to_string(&path).unwrap_or_default();
-        if current.lines().any(|line| line.trim() == SYNC_STATE_FILE) {
+        if current.lines().any(|line| line.trim() == file) {
             return Ok(());
         }
         let separator = if current.is_empty() || current.ends_with('\n') {
@@ -173,10 +193,7 @@ impl Workspace {
         } else {
             "\n"
         };
-        write_atomic(
-            &path,
-            format!("{current}{separator}{SYNC_STATE_FILE}\n").as_bytes(),
-        )
+        write_atomic(&path, format!("{current}{separator}{file}\n").as_bytes())
     }
 
     fn sync_state(&self) -> Value {

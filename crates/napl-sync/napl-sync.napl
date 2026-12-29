@@ -16,6 +16,8 @@ Your login is kept in the keychain of your system when it answers, and otherwise
 
 After a push or a pull, `napl-sync` tells you when the hosted copy expects your branch to conflict with the main branch. It only warns: nothing fails.
 
+Every request says which version of `napl-sync` sends it, and in a released build the day it was released, and nothing else about you or your machine. When the server answers that support for that release has ended, `napl-sync` says so once per command and keeps a note that `napl status` shows. Nothing is refused for it.
+
 Before anything leaves your machine a secret filter reads it. If it finds a secret, the push stops and says which object and which rule, and nothing is sent. Proposals you have not approved never leave your machine. If you reject one after a push sent it, your next push removes its reference on the server.
 :::
 
@@ -42,6 +44,12 @@ The server is `--server`, else the server of `.napl/remote.json`, else the only 
 A request has 10 seconds to open its TCP connection and 60 seconds in all, the body of the answer included, and reads at most 32 MiB of answer; a connection that does not open in time, an answer that does not arrive in time and a longer answer all end as `unavailable`.
 
 An answer of 503 that is not `frozen` is tried again, up to 4 times. `web`, `invite` and `token` make something new each time they are asked, so they ask once: a 503 ends them in `unavailable`, and the `detail` says that the server may have made it. The client waits the seconds the answer names, in `retryAfterSeconds` of its body or else in its `Retry-After` header, and at most 10; when it names none it waits 0.5, 1, 2 and 4 seconds, each with a random part of up to half as much again. All the waiting of one command, or of one round of `run`, stays under 60 seconds, and a wait that would reach that is not begun. No other answer and no broken connection is tried again (a 401 is the refresh below). A compare-and-swap that was answered 503 may have been carried out, so before it is sent again, and after the last try, the client reads the ref: one that holds the `next` that was asked for, and the records that were sent with it, means the step is done; one that still holds `expected` gets the swap again; and any other value is treated as the 409 of a moved ref with that value. A device login that polls keeps its own rhythm: a poll answered 503 is followed by the next after the poll interval, until the code expires. When every try fails the outcome is `unavailable` and the `detail` says how often it was tried. The first wait of a command is told in one line on standard error, and standard output does not change.
+
+## client version
+
+Every request carries `napl-client: napl-sync/<version>`, the version of this crate, followed by `; released=<YYYY-MM-DD>` in a build made with that date in the environment variable `NAPL_SYNC_RELEASED`, which the release workflow sets. A build without the variable, or with a value that is not of that shape, sends no date. The header holds nothing else.
+
+An answer whose `Deprecation` header is `@` and Unix seconds says that support has ended. `src/notice.rs` takes the day of it, and from the first `Link` with `rel="deprecation"` its address without query, keeping a fragment only of lower-case letters and hyphens. An address that is not `http` or `https`, names a user, is over 200 bytes or holds the token just sent is left out. The notice is written to `.napl/sync-notice.json`, `{"v":1,"supportEnded":"YYYY-MM-DD","link"?}`, with `sync-notice.json` added to `.napl/.gitignore`, and is said in one line on standard error, once per command (once in the whole of a `run`). An answer without it removes the file. A 500 or above that is not `frozen` and carries none leaves it, because it need not be an answer of the service. `push --dry-run` and a command with no workspace say it and write and remove nothing. A file that cannot be written or removed is told on standard error and fails nothing.
 
 ## outcomes
 
@@ -116,6 +124,18 @@ The service reports the conflicts it predicts for a ref in the blob at `conflict
 `run` pushes and pulls every `--interval` seconds (default 60), printing a line to standard error when the result changes, a predicted conflict that appears or goes included. A round that gives up on a server that answers 503 is a failure like any other, and the next round tries afresh. A moved branch is a normal result. After a failure the wait doubles up to 300 seconds, and a push stopped by the filter or refused by the server does not stop pulls, so a frozen project is pushed to again once it is thawed. A keychain that holds the login and fails during the loop is retried like any other failure. A missing filter, a missing link, an older store contract or a dead login end the loop with that outcome. `SIGTERM` or `SIGINT` ends it after the current cycle with outcome `stopped`, the number of cycles and the last report.
 
 ## Tests
+
+::: test
+name: every request carries the client header and nothing more about the client
+given: { commands: [login, push, pull, whoami, logout], build: [released, unreleased] }
+expect: { napl_client: exact, other_headers: [host, authorization, content-type, content-length] }
+:::
+
+::: test
+name: an old client is told once per command and the notice is kept without a token and dropped
+given: { answer: deprecation, link: holds-a-token-parameter, then: [failing-answer, answer-without] }
+expect: { told: 1, file_holds_token: false, after_failing: kept, after_answer_without: removed }
+:::
 
 ::: test
 name: web mints a sign-in link for the linked project and opens nothing

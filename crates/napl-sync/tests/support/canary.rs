@@ -38,12 +38,13 @@ const ROUTES: [(&str, &str); 6] = [
     ("PUT", "objects/{sha256}"),
     ("GET", "objects/{sha256}"),
 ];
-const HEADERS: [&str; 5] = [
+const HEADERS: [&str; 6] = [
     "host",
     "authorization",
     "content-type",
     "content-length",
     "x-request-id",
+    "napl-client",
 ];
 const CLASS_S: [&str; 13] = [
     "snapshot",
@@ -1103,6 +1104,22 @@ fn repeated_key(body: &[u8]) -> bool {
     false
 }
 
+const CLIENT: &str = concat!("napl-sync/", env!("CARGO_PKG_VERSION"));
+
+fn exact_client(value: &str) -> bool {
+    let Some(rest) = value.strip_prefix(CLIENT) else {
+        return false;
+    };
+    rest.is_empty()
+        || rest.strip_prefix("; released=").is_some_and(|date| {
+            date.len() == 10
+                && date.bytes().enumerate().all(|(at, byte)| match at {
+                    4 | 7 => byte == b'-',
+                    _ => byte.is_ascii_digit(),
+                })
+        })
+}
+
 impl MayLeave {
     fn published_id(&self, id: &str) -> bool {
         self.published.contains(id)
@@ -1175,6 +1192,7 @@ impl MayLeave {
                         || (method, value) == ("PUT", "application/octet-stream")
                 }
                 "content-length" => value == body.len().to_string(),
+                "napl-client" => exact_client(value),
                 _ => {
                     value.len() <= 128
                         && value
@@ -1186,7 +1204,7 @@ impl MayLeave {
                 wrong.push(format!("header {name} holds something else than it may"));
             }
         }
-        for name in ["host", "authorization"] {
+        for name in ["host", "authorization", "napl-client"] {
             if !seen.contains(name) {
                 wrong.push(format!("no {name} header"));
             }
@@ -1919,7 +1937,7 @@ fn request(line: &str, may: &MayLeave, extra: &str, body: &[u8]) -> Vec<u8> {
         length => format!("content-length: {length}\r\n"),
     };
     let mut request = format!(
-        "{line} HTTP/1.1\r\nhost: {}\r\nauthorization: Bearer {GRANT}\r\n{kind}{length}{extra}\r\n",
+        "{line} HTTP/1.1\r\nhost: {}\r\nauthorization: Bearer {GRANT}\r\nnapl-client: {CLIENT}\r\n{kind}{length}{extra}\r\n",
         may.host
     )
     .into_bytes();
@@ -1957,11 +1975,19 @@ pub fn judge_controls(rig: &Rig, may: &MayLeave, controls: &mut BTreeMap<String,
     let code = std::fs::read(rig.ws.join(QUOTE_CODE)).unwrap_or_default();
     let line_map = envelope_bytes(ObjectKind::LineMap, b"{\"lines\":[1]}");
     let refs = format!("GET /v1/p/{PROJECT}/refs");
+    let more = String::from_utf8_lossy(&request(&refs, may, "", b""))
+        .replace(CLIENT, &format!("{CLIENT} linux"))
+        .into_bytes();
     for (name, raw, said) in [
         (
             "an unknown header",
             request(&refs, may, "x-note: a\r\n", b""),
             "unknown or repeated header x-note",
+        ),
+        (
+            "a client header with more in it",
+            more,
+            "header napl-client holds something else than it may",
         ),
         (
             "a push asking for events",
