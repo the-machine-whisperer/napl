@@ -669,6 +669,12 @@ fn report_that_waits() -> (Service, String, tokio_postgres::Client) {
     let [main, alien] = [&events[0], &events[1]].map(compiled);
     service.upload("p-a", &bob, &events);
     service.upload("p-a", &bob, &[main.clone(), alien.clone()]);
+    run(
+        &service,
+        "create function slow_commit() returns trigger as $$ begin perform pg_sleep(0.8); return null; end; $$ language plpgsql; \
+         create constraint trigger slow_commit after insert on objects deferrable initially deferred for each row \
+         when (new.uploaded_by = 'merge-worker') execute function slow_commit();",
+    );
     let point = |name: &str, snapshot: &Obj| {
         let body = json!({"expected": null, "next": snapshot.0, "closure": [snapshot.0]});
         service.cas("p-a", &bob, name, body).expect(200);
@@ -740,4 +746,23 @@ fn a_merge_report_that_a_freeze_overtakes_leaves_nothing_and_comes_after_the_tha
         std::thread::sleep(Duration::from_millis(100));
     }
     assert_eq!(written(&service), (1, 1, 5));
+}
+
+/// A26 (M4): the operator freezes the project while the row of the report is
+/// being committed. The switch waits for it, or nothing is written after it.
+#[test]
+fn a_freeze_that_has_answered_is_followed_by_no_report() {
+    let (service, _, holder) = report_that_waits();
+    let_go(&service, &holder);
+    let committing = "select count(*) from pg_stat_activity where wait_event = 'PgSleep'";
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while count(&service, committing) == 0 {
+        assert!(Instant::now() < deadline, "no report was written");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    operate(&service, &["freeze", "--project", "p-a"]);
+    let reports = "select count(*) from objects where uploaded_by = 'merge-worker'";
+    let then = count(&service, reports);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(count(&service, reports), then);
 }

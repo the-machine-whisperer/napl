@@ -1,6 +1,6 @@
 use crate::auth::{member_of, mint_token, project_name_ok, token_hash, Session, STANDS};
 use crate::db::{db_err, Db};
-use crate::locks::{self, Mode, Space};
+use crate::locks::{self, Ended, Space};
 use crate::wire::{project_absent, slow_down, SyncError};
 use axum::http::{HeaderMap, Uri};
 use std::ops::DerefMut;
@@ -95,7 +95,8 @@ async fn redeem_in(tx: &Transaction<'_>, hash: &str) -> Result<Option<Redeemed>,
     let Some(principal) = owner else {
         return Ok(None);
     };
-    let known = locks::name(tx, &principal, Mode::Share).await?;
+    locks::enter(tx, &principal).await?;
+    let known = locks::is_principal(tx, &principal).await?;
     let row = tx
         .query_opt(
             &format!(
@@ -165,26 +166,21 @@ pub async fn current(db: &Db, token: &str) -> Result<Option<Session>, SyncError>
     }))
 }
 
-/// Signs the browser out, under the lock that ending any sign-in takes, so that
-/// nothing it had sent before acts afterwards.
-pub async fn end(db: &Db, token: &str) -> Result<(), SyncError> {
-    let hash = token_hash(token);
-    let mut conn = db.conn().await?;
-    let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
-    let owner = tx
+/// The first part of signing the browser out.
+pub(crate) async fn end(db: &Db, token: &str) -> Result<Ended<()>, SyncError> {
+    let conn = db.conn().await?;
+    let ended = conn
         .query_opt(
-            "select principal from web_sessions where hash = $1",
-            &[&hash],
+            "delete from web_sessions where hash = $1 returning principal",
+            &[&token_hash(token)],
         )
         .await
         .map_err(db_err)?;
-    if let Some(row) = owner {
-        locks::name(&tx, row.get(0), Mode::Own).await?;
-    }
-    tx.execute("delete from web_sessions where hash = $1", &[&hash])
-        .await
-        .map_err(db_err)?;
-    tx.commit().await.map_err(db_err)
+    Ok(Ended {
+        answer: (),
+        conn,
+        name: ended.map(|row| row.get(0)),
+    })
 }
 
 fn loopback(host: &str) -> bool {

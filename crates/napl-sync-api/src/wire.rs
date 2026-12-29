@@ -195,6 +195,14 @@ pub fn unavailable(detail: impl Into<String>) -> SyncError {
     SyncError::new(503, "unavailable", detail).with("retryAfterSeconds", json!(1))
 }
 
+/// The answer of an ending whose second part failed: the access is gone for
+/// good, only what was in flight is not known to be over.
+pub fn ended_but(_: SyncError) -> SyncError {
+    unavailable(
+        "the access has ended, but it is not sure that everything sent before is over: wait a moment before you rely on it",
+    )
+}
+
 pub fn frozen() -> SyncError {
     SyncError::new(503, "frozen", "the project is frozen").with(
         "message",

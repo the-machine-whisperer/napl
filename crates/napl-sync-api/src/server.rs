@@ -499,7 +499,7 @@ async fn record_ingress(
 ) -> Result<(), SyncError> {
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
-    still(&tx, who, project, None, |_| true).await?;
+    still(&tx, who, project, |_| true).await?;
     let target = format!(
         "{reason}:{}",
         names.first().map(String::as_str).unwrap_or("")
@@ -587,7 +587,7 @@ async fn existing_object(
 ) -> Result<Option<Hold>, SyncError> {
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
-    still(&tx, who, &upload.project, None, |role| upload.open_to(role)).await?;
+    still(&tx, who, &upload.project, |role| upload.open_to(role)).await?;
     let held = hold::require(&tx, &upload.project, Access::Write).await?;
     let found = tx
         .execute(
@@ -696,8 +696,8 @@ async fn write_index(
 /// uploads are judged one after the other and cannot both take the last room.
 /// A compare-and-swap never locks that row, so uploads do not wait for one.
 /// `made` turns true when the bytes are put here. Everything that takes time,
-/// the queue for that row and the bucket among it, comes before the caller's
-/// name is held; the caller is asked for last.
+/// the queue for that row and the bucket among it, comes before the upload is in
+/// the caller's name; the caller is asked for last.
 async fn index_object(
     sink: &Sink,
     who: &Caller,
@@ -727,7 +727,7 @@ async fn index_object(
     } else {
         hold::require(&tx, &upload.project, Access::Write).await?;
     }
-    still(&tx, who, &upload.project, None, open_to).await?;
+    still(&tx, who, &upload.project, open_to).await?;
     record_decision(&tx, who, upload).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(created)
@@ -1193,7 +1193,7 @@ async fn global(
             Ok(Reply::Json(200, device::refresh(&app.db, &token).await?))
         }
         Route::Revoke => {
-            locks::insist(|| tenancy::revoke(&app.db, headers)).await?;
+            locks::ending(|| tenancy::revoke(&app.db, headers)).await?;
             Ok(Reply::Empty)
         }
         Route::Approve => {
@@ -1284,10 +1284,10 @@ async fn in_project(
             let sent = body_object(body).await?;
             let change =
                 || tenancy::put_member(app, who, project, &principal, sent.clone(), request_id);
-            locks::insist(change).await.map(json_reply)
+            locks::ending(change).await.map(json_reply)
         }
         Route::MemberRemove(principal) => {
-            locks::insist(|| tenancy::remove_member(app, who, project, &principal, request_id))
+            locks::ending(|| tenancy::remove_member(app, who, project, &principal, request_id))
                 .await
                 .map(|()| Reply::Empty)
         }

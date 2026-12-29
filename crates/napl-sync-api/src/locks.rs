@@ -1,15 +1,17 @@
-use crate::db::{db_err, set};
-use crate::wire::SyncError;
+use crate::db::{db_err, set, Conn};
+use crate::wire::{ended_but, unavailable, SyncError};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::time::{Duration, Instant};
-use tokio_postgres::{Error, Transaction};
+use tokio_postgres::{Client, Error, Transaction};
 
-/// How long a transaction may hold what ending somebody's access needs. The
-/// database ends a longer one as a whole, whatever it is doing or waiting for,
-/// within the second the holder of an ended name may cost.
+/// How long a transaction may be in a name or hold a project. The database ends
+/// a longer one as a whole, whatever it is doing or waiting for, so whoever ends
+/// somebody's access waits no longer than that for what was in flight.
 pub const HOLD_LIMIT: Duration = Duration::from_millis(900);
+const LOOK_AGAIN: Duration = Duration::from_millis(5);
+const PATIENCE: Duration = Duration::from_secs(10);
 const ENDING_TRIES: usize = 3;
 const ENDING_TIME: Duration = Duration::from_secs(2);
 
@@ -23,12 +25,8 @@ pub(crate) enum Space {
     WrongCodes = 4,
     WebLinks = 5,
     InviterCodes = 6,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Mode {
-    Share,
-    Own,
+    Doors = 7,
+    Projects = 8,
 }
 
 /// The number of a key within its space. Two keys may have one number, and then
@@ -38,30 +36,19 @@ pub(crate) fn number(key: &str) -> i32 {
     i32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]])
 }
 
-fn function(mode: Mode) -> &'static str {
-    match mode {
-        Mode::Share => "pg_advisory_xact_lock_shared",
-        Mode::Own => "pg_advisory_xact_lock",
-    }
-}
-
 /// Waits for a lock until the transaction ends. Waiting is fair: whoever comes
-/// later, to share or not, waits behind an earlier one.
-pub(crate) async fn take(
-    tx: &Transaction<'_>,
-    space: Space,
-    number: i32,
-    mode: Mode,
-) -> Result<(), Error> {
-    let sql = format!("select {}($1, $2)", function(mode));
-    tx.execute(&sql, &[&(space as i32), &number]).await?;
+/// later waits behind an earlier one.
+pub(crate) async fn take(tx: &Transaction<'_>, space: Space, number: i32) -> Result<(), Error> {
+    tx.execute(
+        "select pg_advisory_xact_lock($1, $2)",
+        &[&(space as i32), &number],
+    )
+    .await?;
     Ok(())
 }
 
 pub(crate) async fn own(tx: &Transaction<'_>, space: Space, key: &str) -> Result<(), SyncError> {
-    take(tx, space, number(key), Mode::Own)
-        .await
-        .map_err(db_err)
+    take(tx, space, number(key)).await.map_err(db_err)
 }
 
 fn hold_millis() -> String {
@@ -73,37 +60,11 @@ pub(crate) async fn limit(tx: &Transaction<'_>) -> Result<(), SyncError> {
     set(tx, "transaction_timeout", &hold_millis()).await
 }
 
-const START: &str = "set_config('transaction_timeout', $3, true)";
-
-/// The lock as something to select from, so that what is selected is worked out
-/// once the lock is there.
-fn taken(mode: Mode) -> String {
-    format!(
-        "(select {}($1, $2)::text as got offset 0) taken where got is not null",
-        function(mode)
-    )
-}
-
-/// Takes a lock and starts the time the transaction has left, in one statement.
-/// The first lock starts it, a later one changes nothing.
-async fn take_briefly(
-    tx: &Transaction<'_>,
-    space: Space,
-    number: i32,
-    mode: Mode,
-) -> Result<(), SyncError> {
-    tx.execute(
-        &format!("select {START} from {}", taken(mode)),
-        &[&(space as i32), &number, &hold_millis()],
-    )
-    .await
-    .map_err(db_err)?;
-    Ok(())
-}
-
-/// Takes the row of a project for a caller, and starts the time the transaction
-/// has left.
-pub(crate) async fn project_briefly(tx: &Transaction<'_>, project: &str) -> Result<(), SyncError> {
+/// Takes the row of a project behind whoever asked for it before, and starts the
+/// time the transaction has left. A row alone would go to whoever comes by when
+/// it is let go of, and an ending could wait for one after the other.
+async fn project_row(tx: &Transaction<'_>, project: &str) -> Result<(), SyncError> {
+    own(tx, Space::Projects, project).await?;
     tx.query_one(
         "select set_config('transaction_timeout', $2, true) from \
          (select version from projects where id = $1 for update) held",
@@ -114,9 +75,22 @@ pub(crate) async fn project_briefly(tx: &Transaction<'_>, project: &str) -> Resu
     Ok(())
 }
 
+/// Takes the row of a project for whatever ends no access. Such transactions
+/// line up at the door, so that an ending finds one of them before it and not
+/// all.
+pub(crate) async fn project_briefly(tx: &Transaction<'_>, project: &str) -> Result<(), SyncError> {
+    own(tx, Space::Doors, project).await?;
+    project_row(tx, project).await
+}
+
+/// Takes the row of a project for what ends somebody's access, past the door.
+pub(crate) async fn project_to_end(tx: &Transaction<'_>, project: &str) -> Result<(), SyncError> {
+    project_row(tx, project).await
+}
+
 /// The turn of a project, for changes that may take long to judge. They line up
-/// here before they take the project's row, so that whoever ends somebody's
-/// access waits for one of them and not for all.
+/// here before they go to the project's door, so that other changes wait for one
+/// of them and not for all.
 pub(crate) async fn turn(tx: &Transaction<'_>, project: &str) -> Result<(), SyncError> {
     own(tx, Space::Moves, project).await
 }
@@ -126,16 +100,9 @@ pub(crate) async fn project_in_turn(tx: &Transaction<'_>, project: &str) -> Resu
     project_briefly(tx, project).await
 }
 
-fn strength(mode: Mode) -> &'static str {
-    match mode {
-        Mode::Share => "key share",
-        Mode::Own => "update",
-    }
-}
-
-/// Does what ends somebody's access, or a merge preview's move of its own ref,
+/// Does the first part of an ending, or a merge preview's move of its own ref,
 /// and does it again when it ran out of its time, so that one slow moment does
-/// not keep them in or lose the move. A try that ran out has changed nothing and
+/// not keep somebody in or lose the move. A try that ran out has changed nothing and
 /// let go of everything.
 pub(crate) async fn insist<T, F>(ending: impl Fn() -> F) -> Result<T, SyncError>
 where
@@ -153,71 +120,79 @@ where
     done
 }
 
-pub(crate) async fn name_row(tx: &Transaction<'_>, name: &str, mode: Mode) -> Result<bool, Error> {
-    let held = tx
-        .query_opt(
-            &format!(
-                "select 1 from principals where id = $1 for {}",
-                strength(mode)
-            ),
-            &[&name],
-        )
-        .await?;
-    Ok(held.is_some())
+/// Goes into a name, as whoever acts as somebody does before they ask whether
+/// they are still let in, and starts the time the transaction has left. Everybody
+/// shares a name and nobody owns one, so this waits for nobody and keeps nobody
+/// out. It shows whoever ends their access what is in flight.
+pub(crate) async fn enter(tx: &Transaction<'_>, name: &str) -> Result<(), SyncError> {
+    tx.execute(
+        "select set_config('transaction_timeout', $3, true) from \
+         (select pg_advisory_xact_lock_shared($1, $2)::text as got offset 0) taken where got is not null",
+        &[&(Space::Names as i32), &number(name), &hold_millis()],
+    )
+    .await
+    .map_err(db_err)?;
+    Ok(())
 }
 
-/// Takes a principal's name, known or not, and says whether there is such a
-/// principal. Ending a sign-in owns the name that making or using one shares,
-/// so what was in flight either came before the ending and is ended by it, or
-/// finds nothing to go on from.
-pub(crate) async fn name(tx: &Transaction<'_>, name: &str, mode: Mode) -> Result<bool, SyncError> {
-    take_briefly(tx, Space::Names, number(name), mode).await?;
-    name_row(tx, name, mode).await.map_err(db_err)
-}
-
-/// Shares one name as `name` does, in one statement, for whoever does not ask
-/// whether there is such a principal.
-async fn share(tx: &Transaction<'_>, name: &str) -> Result<(), SyncError> {
-    let sql = format!(
-        "select {START}, (select 1 from principals where id = $4 and got is not null for key share) from {}",
-        taken(Mode::Share)
-    );
-    let space = Space::Names as i32;
-    tx.execute(&sql, &[&space, &number(name), &hold_millis(), &name])
+pub(crate) async fn is_principal(tx: &Transaction<'_>, name: &str) -> Result<bool, SyncError> {
+    let found = tx
+        .query_opt("select 1 from principals where id = $1", &[&name])
         .await
         .map_err(db_err)?;
-    Ok(())
+    Ok(found.is_some())
 }
 
-/// Shares the name of whoever acts and owns the name the write is about. It
-/// waits for both in the order of their numbers, so whoever the names belong to
-/// no two transactions deadlock over them. The time that is left starts with the
-/// first one and covers waiting for the second.
-pub(crate) async fn names(
-    tx: &Transaction<'_>,
-    acting: Option<&str>,
-    about: Option<&str>,
-) -> Result<(), SyncError> {
-    match (acting, about) {
-        (None, None) => Ok(()),
-        (Some(acting), None) => share(tx, acting).await,
-        (None, Some(about)) => name(tx, about, Mode::Own).await.map(|_| ()),
-        (Some(acting), Some(about)) => two_names(tx, acting, about).await,
-    }
+async fn inside(client: &Client, name: &str) -> Result<BTreeSet<String>, SyncError> {
+    let rows = client
+        .query(
+            "select pid || ' ' || virtualtransaction from pg_locks \
+             where locktype = 'advisory' and granted and classid = $1 and objid = $2 and objsubid = 2 \
+             and database = (select oid from pg_database where datname = current_database())",
+            &[&(Space::Names as u32), &(number(name) as u32)],
+        )
+        .await
+        .map_err(db_err)?;
+    Ok(rows.iter().map(|row| row.get(0)).collect())
 }
 
-async fn two_names(tx: &Transaction<'_>, acting: &str, about: &str) -> Result<(), SyncError> {
-    let mut both = BTreeMap::from([(number(acting), Mode::Share)]);
-    both.insert(number(about), Mode::Own);
-    for (number, mode) in both {
-        take_briefly(tx, Space::Names, number, mode).await?;
-    }
-    two_rows(tx, acting, about).await
-}
-
-async fn two_rows(tx: &Transaction<'_>, acting: &str, about: &str) -> Result<(), SyncError> {
-    for (name, mode) in BTreeMap::from([(acting, Mode::Share), (about, Mode::Own)]) {
-        name_row(tx, name, mode).await.map_err(db_err)?;
+/// Waits until everything is over that is in a name now. An ending comes here
+/// once it is committed: what asked before that is in the name and is waited
+/// for, what asks later is refused. It stands in no queue, so the wait is as long
+/// as one transaction may take, however many there are and whoever comes after.
+pub(crate) async fn settled(client: &Client, name: &str) -> Result<(), SyncError> {
+    let since = Instant::now();
+    let mut in_flight = inside(client, name).await?;
+    while !in_flight.is_empty() {
+        if since.elapsed() > PATIENCE {
+            return Err(unavailable("a transaction does not come to its end"));
+        }
+        tokio::time::sleep(LOOK_AGAIN).await;
+        let now = inside(client, name).await?;
+        in_flight.retain(|one| now.contains(one));
     }
     Ok(())
+}
+
+/// What the first part of an ending leaves for the second: the answer, the
+/// connection it was committed on and the name to wait for, if it ended
+/// anything.
+pub(crate) struct Ended<T> {
+    pub answer: T,
+    pub conn: Conn,
+    pub name: Option<String>,
+}
+
+/// Ends somebody's access. The first part takes it away and commits, and is done
+/// again when it ran out of its time. The second makes sure that nothing let in
+/// before still acts. When it cannot, the answer says that the access has ended.
+pub(crate) async fn ending<T, F>(first: impl Fn() -> F) -> Result<T, SyncError>
+where
+    F: Future<Output = Result<Ended<T>, SyncError>>,
+{
+    let Ended { answer, conn, name } = insist(first).await?;
+    if let Some(name) = name {
+        settled(&conn, &name).await.map_err(ended_but)?;
+    }
+    Ok(answer)
 }
