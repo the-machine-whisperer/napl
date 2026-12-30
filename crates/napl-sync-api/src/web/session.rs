@@ -1,4 +1,6 @@
-use crate::auth::{member_of, mint_token, project_name_ok, token_hash, Session, STANDS};
+use crate::auth::{
+    counted_for, member_of, mint_token, project_name_ok, token_hash, Session, STANDS,
+};
 use crate::db::{db_err, Db};
 use crate::locks::{self, Ended, Space};
 use crate::wire::{project_absent, slow_down, SyncError};
@@ -27,7 +29,8 @@ pub async fn mint(db: &Db, session: &Session, project: Option<&str>) -> Result<S
     let token = mint_token()?;
     let mut conn = db.conn().await?;
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
-    locks::own(&tx, Space::WebLinks, &session.principal).await?;
+    let whose = counted_for(&session.principal, session.limited_to.as_deref());
+    locks::own(&tx, Space::WebLinks, &whose).await?;
     if let Some(project) = project {
         if !project_name_ok(project) {
             return Err(project_absent());

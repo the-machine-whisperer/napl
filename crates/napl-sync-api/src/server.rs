@@ -1524,7 +1524,7 @@ async fn answered(
     let waits = matches!(route, Some(Route::Events | Route::Query));
     if let Some(peer) = peer(parts).filter(|_| waits) {
         let longest = Duration::from_secs(WAIT_MAX_SECONDS).max(app.settings.query.timeout);
-        peer.waits(who.root(), longest);
+        peer.waits(&who.counted_for(), longest);
     }
     let route = route.ok_or_else(|| usage(format!("no route for {} {rest}", parts.method)))?;
     let request = ProjectRequest {
@@ -1557,7 +1557,7 @@ async fn admitted(
     .await?;
     hold::gate(&app.db, &who.org, project, access).await?;
     if let Some(peer) = peer(parts) {
-        peer.works(who.root());
+        peer.works(&who.counted_for());
     }
     Ok(who)
 }
@@ -1736,6 +1736,7 @@ mod tests {
             org: "open".to_string(),
             actor: "anonymous".to_string(),
             role: Role::Owner,
+            limit: None,
         };
         match ref_cas(
             &offline_app(),

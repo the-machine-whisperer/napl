@@ -1,4 +1,4 @@
-use crate::auth::{Caller, Credential, Role};
+use crate::auth::{counted_for, Caller, Credential, Role};
 use crate::db::{db_err, silent, Conn, Db, SILENT};
 use crate::device::KEPT_USED;
 use crate::hold::{Access, Hold};
@@ -6,6 +6,7 @@ use crate::listener::Peer;
 use crate::wire::{project_absent, unauthenticated, unavailable, SyncError};
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 use tokio::runtime::Runtime;
@@ -58,6 +59,8 @@ pub(crate) struct Asker {
     pub chain: String,
     /// The org of a token, or of a person's membership of the project.
     pub org: Option<String>,
+    /// The org the sign-in is limited to, or that of a grant.
+    limit: Option<String>,
     /// Whether an ending that changes a member is about somebody who is one.
     pub about_a_member: bool,
     /// Whether it is a token that was made with a token.
@@ -94,6 +97,7 @@ impl Asker {
             actor,
             role,
             credential,
+            limit: self.limit.clone(),
         })
     }
 
@@ -104,13 +108,15 @@ impl Asker {
 
     /// The lines a removal or a change of a member waits in, one after the other,
     /// and how many of each go at once. What is done with a token waits apart from
-    /// what its maker does signed in.
+    /// what its maker does signed in. The lines are those of the name together
+    /// with its limit, so nobody who holds the name in another org stands in them.
     fn lines_to_a_member(&self) -> Vec<(String, usize)> {
         let (kind, at_once) = match self.came {
             Came::Token => ("token", TURNS_OF_A_TOKEN),
             _ => ("person", TURNS_SIGNED_IN),
         };
-        vec![(format!("{kind} {}", self.name), at_once)]
+        let whose = counted_for(&self.name, self.limit.as_deref());
+        vec![(format!("{kind} {whose}"), at_once)]
     }
 
     /// The same for what ends the very thing it came with. Whoever holds a token
@@ -124,9 +130,10 @@ impl Asker {
             (Came::Token, false) => ("first tokens", 1),
             (Came::Token, true) => ("made tokens", 1),
         };
+        let whose = counted_for(&self.name, self.limit.as_deref());
         vec![
-            (format!("{kind} {}", self.name), at_once),
-            (format!("leaves {}", self.name), TURNS_TO_LEAVE),
+            (format!("{kind} {whose}"), at_once),
+            (format!("leaves {whose}"), TURNS_TO_LEAVE),
         ]
     }
 
@@ -226,14 +233,19 @@ async fn turn(lines: &Lines, (whose, at_once): (String, usize)) -> Result<Turn, 
 
 type Joined = Arc<Mutex<HashMap<String, Vec<oneshot::Sender<Result<(), SyncError>>>>>>;
 
-/// An ending others may join until it is over, or until it comes to nothing.
+/// An ending others may join until it is over, or until it comes to nothing. It
+/// takes its entry once: whatever stands under its key later is somebody else's.
 struct UnderWay {
     joined: Joined,
     what: String,
+    taken: AtomicBool,
 }
 
 impl UnderWay {
     fn waiting(&self) -> Vec<oneshot::Sender<Result<(), SyncError>>> {
+        if self.taken.swap(true, Ordering::Relaxed) {
+            return Vec::new();
+        }
         locked(&self.joined).remove(&self.what).unwrap_or_default()
     }
 }
@@ -256,6 +268,7 @@ fn join(
         return Ok(Some(UnderWay {
             joined: joined.clone(),
             what,
+            taken: AtomicBool::new(false),
         }));
     };
     if waiting.len() == JOINED {
@@ -286,7 +299,7 @@ async fn ask(conn: &Conn, batch: &[Question]) -> Result<Vec<Option<Asker>>, Sync
     let column = |of: fn(&Question) -> &str| batch.iter().map(of).collect::<Vec<&str>>();
     let rows = conn
         .query(
-            "select asked, came, name, chain, org, behind, expired, role, frozen, suspended, about_a_member, second_hand \
+            "select asked, came, name, chain, org, behind, expired, role, frozen, suspended, about_a_member, second_hand, limited_to \
              from who_asks($1, $2, $3)",
             &[
                 &column(|one| &one.hash),
@@ -306,11 +319,17 @@ async fn ask(conn: &Conn, batch: &[Question]) -> Result<Vec<Option<Asker>>, Sync
             _ => Came::UsedRefresh,
         };
         if let Some((slot, question)) = found.get_mut(at).zip(batch.get(at)) {
+            let org: Option<String> = row.get(4);
+            let limit = match came {
+                Came::Token => org.clone(),
+                _ => row.get(12),
+            };
             *slot = Some(Asker {
                 came,
                 name: row.get(2),
                 chain: row.get(3),
-                org: row.get(4),
+                org,
+                limit,
                 behind: row.get(5),
                 hash: question.hash.clone(),
                 expired: row.get(6),
@@ -491,5 +510,27 @@ mod tests {
         drop(held);
         assert!(mine().await.is_ok());
         assert!(locked(&lines).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_ending_that_is_over_leaves_the_entry_of_the_one_begun_after_it() {
+        let joined = Joined::default();
+        let (reply, first) = oneshot::channel();
+        let over = join(&joined, "x".to_string(), reply)
+            .expect("joins")
+            .expect("begins");
+        for one in over.waiting() {
+            let _ = one.send(Ok(()));
+        }
+        assert!(first.await.expect("told").is_ok());
+        let (reply, second) = oneshot::channel();
+        let anew = join(&joined, "x".to_string(), reply)
+            .expect("joins")
+            .expect("begins anew");
+        drop(over);
+        for one in anew.waiting() {
+            let _ = one.send(Ok(()));
+        }
+        assert!(second.await.is_ok(), "nobody answers who began anew");
     }
 }

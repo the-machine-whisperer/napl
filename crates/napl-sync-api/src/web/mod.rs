@@ -6,7 +6,7 @@ pub mod session;
 pub mod style;
 pub mod view;
 
-use crate::auth::{member_caller, project_name_ok, token_hash, Session};
+use crate::auth::{counted_for, member_caller, project_name_ok, token_hash, Session};
 use crate::endings::Came;
 use crate::hold::{self, Access};
 use crate::server::{peer, read_body, App};
@@ -326,7 +326,8 @@ async fn signed_in(app: &App, parts: &Parts) -> Result<Option<Session>, SyncErro
     };
     let session = session::current(&app.db, token).await?;
     if let Some((peer, session)) = peer(parts).zip(session.as_ref()) {
-        peer.waits(&session.principal, app.settings.query.timeout);
+        let whose = counted_for(&session.principal, session.limited_to.as_deref());
+        peer.waits(&whose, app.settings.query.timeout);
     }
     Ok(session)
 }

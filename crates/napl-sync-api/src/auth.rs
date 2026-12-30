@@ -86,6 +86,20 @@ pub struct Caller {
     pub actor: String,
     pub role: Role,
     pub credential: Credential,
+    /// The org the sign-in is limited to, or that of a grant.
+    pub limit: Option<String>,
+}
+
+/// The key under which a name's turns, places and connections are kept. A name
+/// is one across the server and nobody has checked who holds it, so what comes
+/// with a sign-in limited to an org, or with a grant of one, is kept apart from
+/// the same name anywhere else. A sign-in without a limit has a key of its own.
+/// Neither a name nor an org holds a space, so no two keys are written alike.
+pub(crate) fn counted_for(name: &str, limit: Option<&str>) -> String {
+    match limit {
+        Some(org) => format!("{name} {org}"),
+        None => name.to_string(),
+    }
 }
 
 impl Caller {
@@ -95,6 +109,10 @@ impl Caller {
             Credential::Grant { root, .. } => root,
             _ => &self.actor,
         }
+    }
+
+    pub(crate) fn counted_for(&self) -> String {
+        counted_for(self.root(), self.limit.as_deref())
     }
 
     /// A signed-in principal, not a project grant or the anonymous caller of
@@ -231,6 +249,7 @@ async fn open_caller(db: &Db, known: &OpenProjects, project: &str) -> Result<Cal
         actor: ANONYMOUS.to_string(),
         role: Role::Owner,
         credential: Credential::Anonymous,
+        limit: None,
     })
 }
 
@@ -295,6 +314,7 @@ pub async fn member_of(
         actor: session.principal.clone(),
         role,
         credential: Credential::Session(session.hash.clone()),
+        limit: session.limited_to.clone(),
     })
 }
 
@@ -415,10 +435,12 @@ async fn grant_of(tx: &Transaction<'_>, hash: &str) -> Result<Option<Grant>, Syn
         .await
         .map_err(db_err)?;
     row.map(|row| {
+        let org: String = row.get(1);
         Ok(Grant {
             project: row.get(0),
             caller: Caller {
-                org: row.get(1),
+                limit: Some(org.clone()),
+                org,
                 actor: format!("token:{}", &hash[..8]),
                 role: Role::parse(row.get(2)).ok_or_else(unauthenticated)?,
                 credential: Credential::Grant {

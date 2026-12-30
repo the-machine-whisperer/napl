@@ -107,11 +107,11 @@ create table erasures (
 create function who_asks(hashes text[], projects text[], abouts text[])
 returns table (
     asked bigint, came text, name text, chain text, org text, behind bigint, expired boolean,
-    role text, frozen boolean, suspended boolean, about_a_member boolean, second_hand boolean
+    role text, frozen boolean, suspended boolean, about_a_member boolean, second_hand boolean, limited_to text
 ) as $$
     select a.asked, f.came, f.name, f.chain, coalesce(m.org, f.org), f.behind, f.expired, coalesce(m.role, f.role),
         coalesce(p.frozen, false), coalesce(p.suspended, false),
-        exists (select 1 from members o where o.project = p.id and o.principal = a.about), f.second_hand
+        exists (select 1 from members o where o.project = p.id and o.principal = a.about), f.second_hand, f.limited_to
     from unnest(hashes, projects, abouts) with ordinality a (hash, project, about, asked)
     cross join lateral (
         select 'session' as came, t.principal as name, t.chain, t.limited_to, 0::bigint as behind,

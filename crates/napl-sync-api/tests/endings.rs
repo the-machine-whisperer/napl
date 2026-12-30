@@ -816,6 +816,74 @@ fn what_others_hold_of_a_person_does_not_hold_off_their_way_out() {
     assert_eq!(count(service, "select count(*) from chains c join standings s on s.id = c.standing where s.principal = 'bob@example.org'"), 2);
 }
 
+/// A36: a name is one across the server. Dave, who owns another org, invites
+/// bob's there, signs in under it and keeps its lines there full. Every ending
+/// bob asks for goes through at the first try all the same.
+#[test]
+fn what_is_done_with_a_name_in_another_org_holds_off_none_of_its_endings() {
+    let (service, alice, _) = &owner_and_member();
+    put_member(service, alice, "p-a", BOB, "owner").expect(200);
+    put_member(service, alice, "p-a", CAROL, "contributor").expect(200);
+    let bob = &service.token(BOB);
+    let first = &mint(service, bob, "p-a", "owner");
+    service.provision("org-9", "p-m", DAVE);
+    let dave = &service.token(DAVE);
+    let (device, code) = service.device_code();
+    let link = invited(service, dave, "p-m", BOB);
+    assert_eq!(accept(service, &link, &code), 200);
+    let hers = &text(&service.poll(&device).expect(200).json(), "accessToken");
+    put_member(service, dave, "p-m", BOB, "owner").expect(200);
+    let made: Vec<String> = (0..60)
+        .map(|_| mint(service, hers, "p-m", "reviewer"))
+        .collect();
+    let held = format!(
+        "begin; select pg_advisory_xact_lock(8, {}); \
+         select 1 from grants where org = 'org-9' for update; select pg_sleep(4); commit",
+        number("p-m")
+    );
+    let (removals, revocations) = &(AtomicUsize::new(0), AtomicUsize::new(0));
+    std::thread::scope(|scope| {
+        scope.spawn(move || execute(service, &held));
+        std::thread::sleep(Duration::from_millis(500));
+        for (turn, token) in made.iter().enumerate() {
+            scope.spawn(move || {
+                let status = remove(service, hers, "p-m", &format!("no{turn}@example.org")).status;
+                removals.fetch_add(usize::from(status == 503), Ordering::Relaxed);
+            });
+            scope.spawn(move || {
+                let status = sign_out(service, token).status;
+                revocations.fetch_add(usize::from(status == 503), Ordering::Relaxed);
+            });
+        }
+        let since = Instant::now();
+        while removals.load(Ordering::Relaxed) == 0 || revocations.load(Ordering::Relaxed) == 0 {
+            assert!(
+                since.elapsed() < Duration::from_secs(2),
+                "her lines never filled"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let ends: [(&str, u16, &(dyn Fn() -> u16 + Sync)); 3] = [
+            ("removal", 204, &|| {
+                remove(service, bob, "p-a", CAROL).status
+            }),
+            ("first token", 204, &|| sign_out(service, first).status),
+            ("sign-out", 204, &|| sign_out(service, bob).status),
+        ];
+        for (what, wanted, end) in ends {
+            let from = Instant::now();
+            let status = end();
+            assert!(
+                status == wanted && from.elapsed() < Duration::from_secs(3),
+                "{what}: {status} {:?}",
+                from.elapsed()
+            );
+        }
+    });
+    assert_eq!(refs(service, bob, "p-a"), 401);
+    assert_eq!(refs(service, hers, "p-m"), 200);
+}
+
 /// Sends a signal to a process of the database.
 fn signal(service: &Service, signal: &str, process: i32) {
     let port = service.infra.pg.rsplit_once(':').expect("a port").1;
