@@ -405,11 +405,16 @@ cannot answer for.
 Every `session-start` on the machine, in any repository or none, works
 through the checkouts that are gone, so a gone checkout is kept no longer for
 the want of a session of its own. It reads the `checkout.json` of every
-workspace directory and works on at most 8 of the gone ones, first those the
-present checkout has yet to take over and then those with something due,
-oldest first. It begins no further one once 25 milliseconds have gone on
-them, so on a slow disk a session does one, and the rest wait for the next
-session. The `due` of a record is the earliest
+workspace directory. First it takes over, as below, every gone checkout the
+present checkout has yet to take over where something may still wait: one
+with a waiting draft, a local decision, or a segment whose name is no older
+than the days a waiting prompt is kept and two more. No count bounds these.
+The others it had yet to take over have nothing that can still wait, and it
+marks them `taken` at once, so no later session asks that of them again. Of
+all the gone ones but those it takes over it works on at most 8, first those
+it has just so marked and then those with something due, oldest first, and
+begins no further one once 25 milliseconds have gone since it began, so on a
+slow disk a session does one, and the rest wait for the next session. The `due` of a record is the earliest
 time anything in the directory can be due, so a gone checkout with nothing
 due costs a session the reading of its record and no more.
 
@@ -451,8 +456,19 @@ left where it is, and the record is marked `taken` last, so an interrupted
 move is finished by the next session. Prompt records stay in the old
 workspace directory, so a prompt left open there never blocks a commit here.
 
-The gone checkout's index lock is held while it is worked on, and a held one
-is passed over, so two sessions never do the same work at once. A directory
+The gone checkout's index lock is held while it is worked on, so two
+sessions never do the same work at once. A session of any repository may hold
+it for a moment to sweep, so a session that has something to take over waits
+for a held lock, trying again every 5 milliseconds. The waiting and the
+reading of all it takes over end 3 seconds after they begin, within the 10
+seconds a harness gives the hook; one checkout is read however long it takes.
+The `checkout-gone` gaps of all of them are written together, in one write
+and one sync, before anything moves. What could not be had by then is not
+passed over in silence: a `checkout-gone` gap says how many checkouts were
+not taken over in this session and names the first five, the digest shows
+it, a later `session-start` takes them over, and a later takeover does not
+record that gap again. Where there is nothing to take over, a held one is
+passed over. A directory
 with nothing left in it but `checkout.json`, the index, its lock, the
 workspace secret, the drift bundles and empty directories is removed.
 
@@ -757,6 +773,24 @@ expect: { while_held: unchanged, then: nothing_stored, gaps: one_per_prompt }
 name: one session start works through a few gone checkouts and the next ones the rest
 given: { gone_checkouts: 10, age_days: 200, run: [session_start, session_start_until_none_is_left] }
 expect: { left_after_one: at_least_2, left_at_last: 0 }
+:::
+
+::: test
+name: the first session waits for a checkout another process holds
+given: { removed_worktree: one_open_prompt, lock: held_for_a_moment, run: [session_start] }
+expect: { digest: the_prompt, checkout_gone_gaps: 1 }
+:::
+
+::: test
+name: a checkout that stays held is named and taken over later
+given: { removed_worktree: one_open_prompt, lock: held, run: [session_start, release, session_start] }
+expect: { first: named_as_not_taken_over, second: the_prompt }
+:::
+
+::: test
+name: the first session takes over every checkout where something waits
+given: { removed_worktrees: 10, each: one_open_prompt, run: [session_start] }
+expect: { checkout_gone_gaps: 10 }
 :::
 
 ::: test

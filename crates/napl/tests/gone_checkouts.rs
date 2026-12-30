@@ -7,7 +7,7 @@ mod repo;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use common::{injected_event_id, scratch, write, Scratch};
 use napl::event_store::{layout, record, ulid};
@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 
 const DAY_MILLIS: u64 = 24 * 60 * 60 * 1000;
 const DEAD: &str = "2147483646";
+const HELD_FOR: Duration = Duration::from_millis(2500);
 
 struct Machine {
     scratch: Scratch,
@@ -498,4 +499,77 @@ fn one_session_start_works_through_a_few_gone_checkouts_and_the_next_ones_the_re
         machine.session_start(&main);
     }
     assert_eq!(left(), 0);
+}
+
+fn gone_worktrees_with_a_prompt(machine: &Machine, main: &Path, count: usize) -> Vec<PathBuf> {
+    let linked: Vec<PathBuf> = (0..count)
+        .map(|number| {
+            let name = format!("linked-{number}");
+            linked_worktree(main, &machine.scratch.root.join(&name), &name)
+        })
+        .collect();
+    for checkout in &linked {
+        machine.session_start(checkout);
+        machine.prompt(checkout, "Count the waiting tapirs");
+    }
+    linked
+        .iter()
+        .map(|checkout| {
+            let area = machine.area(checkout);
+            remove_worktree(main, checkout);
+            area
+        })
+        .collect()
+}
+
+#[test]
+fn the_first_session_waits_for_a_checkout_another_process_holds() {
+    let machine = Machine::new("gone-held-a-moment");
+    let main = machine.repository("main");
+    let lock = gone_worktrees_with_a_prompt(&machine, &main, 1)[0].join("index.lock");
+    std::fs::write(&lock, format!("{}\n", std::process::id())).unwrap();
+
+    let digest = std::thread::scope(|scope| {
+        let session = scope.spawn(|| machine.session_start(&main));
+        let taken = Instant::now();
+        while !session.is_finished() && taken.elapsed() < HELD_FOR {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::fs::remove_file(&lock).unwrap();
+        session.join().unwrap()
+    });
+
+    assert!(digest.contains("Count the waiting tapirs"), "{digest}");
+    assert_eq!(machine.gaps(&main, "checkout-gone").len(), 1);
+}
+
+#[test]
+fn a_checkout_that_stays_held_is_named_and_taken_over_later() {
+    let machine = Machine::new("gone-held-on");
+    let main = machine.repository("main");
+    let lock = gone_worktrees_with_a_prompt(&machine, &main, 1)[0].join("index.lock");
+    std::fs::write(&lock, format!("{}\n", std::process::id())).unwrap();
+
+    let digest = machine.session_start(&main);
+    assert!(
+        digest.contains("not taken over in this session: 1,"),
+        "{digest}"
+    );
+    assert!(!digest.contains("Count the waiting tapirs"), "{digest}");
+
+    std::fs::remove_file(&lock).unwrap();
+    let digest = machine.session_start(&main);
+    assert!(digest.contains("Count the waiting tapirs"), "{digest}");
+}
+
+#[test]
+fn the_first_session_takes_over_every_checkout_where_something_waits() {
+    let machine = Machine::new("gone-many-waiting");
+    let main = machine.repository("main");
+    gone_worktrees_with_a_prompt(&machine, &main, 10);
+
+    machine.session_start(&main);
+
+    let gaps = machine.gaps(&main, "checkout-gone");
+    assert_eq!(gaps.len(), 10, "{gaps:?}");
 }

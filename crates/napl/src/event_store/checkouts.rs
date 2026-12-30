@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::thread;
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
@@ -26,6 +27,10 @@ const PREVIEW_CHARS: usize = 80;
 const RECENT_SEGMENTS: usize = 2000;
 const WORKED_PER_SESSION: usize = 8;
 const WORK_MILLIS: u64 = 25;
+const TAKE_MILLIS: u64 = 3000;
+const LOCK_RETRY_MILLIS: u64 = 5;
+const NAME_SPREAD_MILLIS: u64 = 2 * 24 * 60 * 60 * 1000;
+const NOT_TAKEN: &str = "removed checkouts not taken over in this session";
 const NEVER_DUE: u64 = 1 << 52;
 const WORKSPACE_ID_CHARS: usize = 16;
 const DRAFTS: &str = "proposals";
@@ -52,6 +57,15 @@ impl Session<'_> {
     fn takes(&self, record: &Checkout, dir: &Path) -> bool {
         !record.taken && self.checkout.shares(record) && dir != self.own
     }
+}
+
+type Note = (String, Option<Value>);
+
+struct Held {
+    dir: PathBuf,
+    record: Checkout,
+    lock: indexer::IndexLock,
+    taking: Option<io::Result<Vec<Note>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,14 +212,29 @@ pub fn arrive(workspace: Option<&Path>) -> io::Result<()> {
 }
 
 fn work_through_gone(session: Option<&Session>, now: u64) -> io::Result<()> {
-    let mut queue: Vec<(bool, u64, PathBuf)> = registered()
+    let (waiting, rest): (Vec<_>, Vec<_>) = registered()
         .filter_map(|(dir, record)| {
             let takes = session.is_some_and(|session| session.takes(&record, &dir));
-            ((takes || record.due <= now) && record.gone()).then_some((!takes, record.due, dir))
+            ((takes || record.due <= now) && record.gone()).then_some((takes, record, dir))
         })
+        .partition(|(takes, record, dir)| *takes && holds_waiting(dir, record.days, now));
+    let taken = session.map_or(Ok(()), |session| {
+        let waiting = waiting
+            .into_iter()
+            .map(|(_, record, dir)| (dir, record.root));
+        take_over(session, waiting.collect(), now)
+    });
+    let mut queue: Vec<(bool, u64, PathBuf)> = rest
+        .into_iter()
+        .inspect(|(takes, _, dir)| {
+            if *takes {
+                pass_over(dir);
+            }
+        })
+        .map(|(takes, record, dir)| (!takes, record.due, dir))
         .collect();
     queue.sort();
-    let mut done = Ok(());
+    let mut done = taken;
     for (worked, (_, _, dir)) in queue.into_iter().take(WORKED_PER_SESSION).enumerate() {
         if worked > 0 && clock::now_millis() >= now.saturating_add(WORK_MILLIS) {
             break;
@@ -215,46 +244,172 @@ fn work_through_gone(session: Option<&Session>, now: u64) -> io::Result<()> {
     done
 }
 
+fn holds_waiting(dir: &Path, days: u64, now: u64) -> bool {
+    let kept = retention::millis(retention::waiting_days(days));
+    let floor = now.saturating_sub(kept.saturating_add(NAME_SPREAD_MILLIS));
+    let young = |name: &String| {
+        let made = name.get(..ulid::LENGTH).and_then(ulid::millis_of);
+        made.is_none_or(|made| made >= floor)
+    };
+    !proposals::waiting_in(dir).is_empty()
+        || !empty_or_missing(&dir.join(DECISIONS))
+        || reader::list_segments(&segments_dir(dir)).map_or(true, |names| names.iter().any(young))
+}
+
+fn empty_or_missing(area: &Path) -> bool {
+    !area.exists() || empty(area)
+}
+
+fn pass_over(dir: &Path) {
+    let Ok(_lock) = indexer::acquire(dir) else {
+        return;
+    };
+    if let Some(mut record) = record_in(dir).filter(Checkout::gone) {
+        record.taken = true;
+        let _ = write_private_unsynced(&dir.join(RECORD), &encoded(&record));
+    }
+}
+
+fn take_over(session: &Session, mut waiting: Vec<(PathBuf, String)>, now: u64) -> io::Result<()> {
+    waiting.sort();
+    let until = clock::now_millis().saturating_add(TAKE_MILLIS);
+    let mut held = Vec::new();
+    let mut left = Vec::new();
+    for (dir, root) in waiting {
+        if !held.is_empty() && clock::now_millis() >= until {
+            left.push(root);
+            continue;
+        }
+        match acquire_until(&dir, until) {
+            Ok(lock) => held.extend(prepare(Some(session), dir, lock, now)),
+            Err(_) if dir.join(RECORD).exists() => left.push(root),
+            Err(_) => {}
+        }
+    }
+    settle(Some(session), held, now).and(say_left(session.workspace, &left))
+}
+
+fn acquire_until(dir: &Path, until: u64) -> Result<indexer::IndexLock, indexer::IndexError> {
+    loop {
+        match indexer::acquire(dir) {
+            Err(indexer::IndexError::Locked { .. }) if clock::now_millis() < until => {
+                thread::sleep(Duration::from_millis(LOCK_RETRY_MILLIS));
+            }
+            other => return other,
+        }
+    }
+}
+
+fn say_left(workspace: &Path, left: &[String]) -> io::Result<()> {
+    if left.is_empty() {
+        return Ok(());
+    }
+    let named: Vec<&str> = left.iter().take(PREVIEWS).map(String::as_str).collect();
+    let detail = format!(
+        "{NOT_TAKEN}: {}, another process holds them or time ran out, a later session-start takes them over: {}",
+        left.len(),
+        named.join(", ")
+    );
+    links::record_gaps(workspace, &[(GONE_GAP, detail)])
+}
+
 fn work_on(session: Option<&Session>, dir: &Path, now: u64) -> io::Result<()> {
     let Ok(lock) = indexer::acquire(dir) else {
         return Ok(());
     };
-    let Some(mut record) = record_in(dir).filter(Checkout::gone) else {
+    let held = prepare(session, dir.to_path_buf(), lock, now);
+    settle(session, held.into_iter().collect(), now)
+}
+
+fn heir<'a>(session: Option<&Session<'a>>, record: &Checkout) -> Option<&'a Path> {
+    session
+        .filter(|session| session.checkout.repository == record.repository)
+        .map(|session| session.workspace)
+}
+
+fn report_to(heir: Option<&Path>) -> impl Fn(&[(&str, String)]) -> io::Result<()> + '_ {
+    move |gaps| heir.map_or(Ok(()), |workspace| links::record_gaps(workspace, gaps))
+}
+
+fn prepare(
+    session: Option<&Session>,
+    dir: PathBuf,
+    lock: indexer::IndexLock,
+    now: u64,
+) -> Option<Held> {
+    let Some(record) = record_in(&dir).filter(Checkout::gone) else {
         drop(lock);
         if !dir.join(RECORD).exists() {
-            let _ = fs::remove_dir(dir);
+            let _ = fs::remove_dir(&dir);
         }
-        return Ok(());
+        return None;
     };
-    let taker = session.filter(|session| session.takes(&record, dir));
-    if taker.is_none() && record.due > now {
-        return Ok(());
+    let takes = session.is_some_and(|session| session.takes(&record, &dir));
+    if !takes && record.due > now {
+        return None;
     }
-    let heir = session
-        .filter(|session| session.checkout.repository == record.repository)
-        .map(|session| session.workspace);
-    let report = |gaps: &[(&str, String)]| {
-        heir.map_or(Ok(()), |workspace| links::record_gaps(workspace, gaps))
+    let report = report_to(heir(session, &record));
+    indexer::sweep_reporting(&segments_dir(&dir), now, record.days, &report);
+    snapshot::sweep(&dir, now, retention::millis(record.days));
+    let taking = takes.then(|| reports_of(&dir, &record.root));
+    Some(Held {
+        dir,
+        record,
+        lock,
+        taking,
+    })
+}
+
+fn settle(session: Option<&Session>, held: Vec<Held>, now: u64) -> io::Result<()> {
+    let reports: Vec<Note> = held
+        .iter()
+        .filter_map(|one| one.taking.as_ref()?.as_ref().ok())
+        .flatten()
+        .cloned()
+        .collect();
+    let written = session.map_or(Ok(()), |session| {
+        links::record_quoting_gaps(session.workspace, GONE_GAP, &reports)
+    });
+    let said = written.is_ok();
+    held.into_iter().fold(written, |done, one| {
+        done.and(finish(session, one, said, now))
+    })
+}
+
+fn finish(session: Option<&Session>, held: Held, said: bool, now: u64) -> io::Result<()> {
+    let Held {
+        dir,
+        mut record,
+        lock,
+        taking,
+    } = held;
+    let takes = taking.is_some();
+    let report = report_to(heir(session, &record));
+    let moved = match (session, taking) {
+        (Some(session), Some(read)) => read.and_then(|_| {
+            if said {
+                proposals::adopt(&dir, &session.own)
+            } else {
+                Err(io::Error::other("the checkout-gone gap was not written"))
+            }
+        }),
+        _ => Ok(()),
     };
-    indexer::sweep_reporting(&segments_dir(dir), now, record.days, &report);
-    snapshot::sweep(dir, now, retention::millis(record.days));
-    let done = taker
-        .map_or(Ok(()), |session| {
-            adopt(session.workspace, &session.own, dir, &record.root)
-        })
-        .and_then(|()| expire_drafts(dir, record.days, now, &report));
-    record.taken |= taker.is_some() && done.is_ok();
-    if done.is_ok() && holds_nothing(dir) {
-        let removed = remove_bookkeeping(dir);
+    let done = moved.and_then(|()| expire_drafts(&dir, record.days, now, &report));
+    record.taken |= takes && done.is_ok();
+    if done.is_ok() && holds_nothing(&dir) {
+        let removed = remove_bookkeeping(&dir);
         drop(lock);
-        let _ = fs::remove_dir(dir);
+        let _ = fs::remove_dir(&dir);
         return removed;
     }
     record.due = match done {
-        Ok(()) => next_due(dir, record.days, now).max(now),
+        Ok(()) => next_due(&dir, record.days, now).max(now),
         Err(_) => now,
     };
-    write_private_unsynced(&dir.join(RECORD), &encoded(&record)).and(done)
+    let written = write_private_unsynced(&dir.join(RECORD), &encoded(&record));
+    drop(lock);
+    written.and(done)
 }
 
 fn written(area: &Path) -> Vec<(String, u64)> {
@@ -428,24 +583,23 @@ fn remove_bookkeeping(dir: &Path) -> io::Result<()> {
         .try_for_each(|name| unless_missing(fs::remove_file(dir.join(name))))
 }
 
-fn adopt(workspace: &Path, own: &Path, dir: &Path, root: &str) -> io::Result<()> {
+fn reports_of(dir: &Path, root: &str) -> io::Result<Vec<Note>> {
     let drafts = proposals::waiting_in(dir).len();
     let scan = reader::scan(&segments_dir(dir))?;
     let left = links::undecided(&scan.records);
-    let mut reports: Vec<(String, Option<Value>)> = links::gaps_of(&scan)
+    let mut reports: Vec<Note> = links::gaps_of(&scan)
         .iter()
         .filter(|gap| gap["reason"] == GONE_GAP)
         .filter_map(|gap| {
             let detail = gap["detail"].as_str()?.to_string();
-            Some((detail, gap.get(links::QUOTES).cloned()))
+            (!detail.starts_with(NOT_TAKEN)).then(|| (detail, gap.get(links::QUOTES).cloned()))
         })
         .collect();
     if drafts + left.open.len() + left.aside.len() > 0 {
         let what = describe(root, drafts, left.open.len(), left.aside.len());
         reports.push((what, quoting(dir, &left.open)));
     }
-    links::record_quoting_gaps(workspace, GONE_GAP, &reports)?;
-    proposals::adopt(dir, own)
+    Ok(reports)
 }
 
 fn quoting(dir: &Path, open: &[PromptEvent]) -> Option<Value> {
