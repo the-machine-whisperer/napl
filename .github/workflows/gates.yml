@@ -1,0 +1,244 @@
+name: Gates
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  sync-api-it:
+    name: sync-api-it
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      NAPL_BIN: ${{ github.workspace }}/target/debug/napl
+      NAPL_SYNC_BIN: ${{ github.workspace }}/target/debug/napl-sync
+      NAPL_SYNC_API_BIN: ${{ github.workspace }}/target/debug/napl-sync-api
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - name: Build
+        id: build
+        run: |
+          cargo test --locked -p napl-sync-api --features it --no-run
+          cargo build --locked -p napl -p napl-sync -p napl-sync-api
+      - name: Tests of the hosted service against PostgreSQL and MinIO
+        run: cargo test --locked -p napl-sync-api --features it -- --test-threads=4
+
+  gates-local:
+    name: gates-local
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      NAPL_BIN: ${{ github.workspace }}/target/debug/napl
+      NAPL_SYNC_BIN: ${{ github.workspace }}/target/debug/napl-sync
+      NAPL_REV: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm i --frozen-lockfile
+      - name: Install the pinned tools
+        run: |
+          scripts/verify/ci-tools.sh "$RUNNER_TEMP/tools" lefthook husky claude
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Let an unprivileged process make a network namespace
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build
+        id: build
+        run: |
+          cargo build --locked -p napl -p napl-sync -p napl-bench
+      - name: V-24 blackholed endpoint
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/verify/blackhole.sh
+      - name: V-26 CI action end to end
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/verify/ci-action-e2e.sh
+      - name: V-32 telemetry schema
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh cargo run -q --locked -p napl-bench -- telemetry-schema
+      - name: V-35 injection
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/verify/injection.sh
+      - name: V-36 spec-as-source landing
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/verify/sas-landing.sh
+      - name: V-42 managed install
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/verify/managed-install.sh
+      - name: V-47 docs coverage
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/verify/docs-coverage.sh
+
+  gates-hosted:
+    name: gates-hosted
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      NAPL_BIN: ${{ github.workspace }}/target/debug/napl
+      NAPL_SYNC_BIN: ${{ github.workspace }}/target/debug/napl-sync
+      NAPL_SYNC_API_BIN: ${{ github.workspace }}/target/debug/napl-sync-api
+      NAPL_REV: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm i --frozen-lockfile
+      - name: PostgreSQL 17 from the PostgreSQL apt repository
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+      - name: Chromium for the page checks
+        run: pnpm --filter web exec playwright install --with-deps chromium
+      - name: Build
+        id: build
+        run: |
+          cargo fetch --locked
+          cargo build --locked -p napl -p napl-sync -p napl-sync-api
+          cargo test --locked -p napl-sync --test canary_local --test proposal_class_l --no-run
+          cargo test --locked -p napl-sync-api --features it --test a11y_seed --no-run
+      - name: V-22 canaries, local
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/verify/canary.sh --local
+      - name: V-48 class L stays local
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/verify/proposal-class-l.sh
+      - name: V-41 retention and erasure
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/verify/retention-erasure.sh
+      - name: V-28 accessibility of the hosted pages
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh pnpm -s --filter web test:a11y
+
+  version-skew:
+    name: version-skew
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      NAPL_BIN: ${{ github.workspace }}/target/debug/napl
+      NAPL_SYNC_BIN: ${{ github.workspace }}/target/debug/napl-sync
+      NAPL_SYNC_API_BIN: ${{ github.workspace }}/target/debug/napl-sync-api
+      NAPL_REV: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: 22
+      - name: PostgreSQL 17 from the PostgreSQL apt repository
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+      - name: Build
+        id: build
+        run: |
+          cargo build --locked -p napl -p napl-sync -p napl-sync-api
+          scripts/verify/ci-old-napl.sh "$RUNNER_TEMP/napl-contract-4"
+          echo "NAPL_OLD_BIN=$RUNNER_TEMP/napl-contract-4/napl" >> "$GITHUB_ENV"
+      - name: V-33 version skew
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/verify/version-skew.sh
+
+  supply-chain:
+    name: supply-chain
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      NAPL_REV: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm i --frozen-lockfile
+      - name: Install the pinned tools
+        run: |
+          scripts/verify/ci-tools.sh "$RUNNER_TEMP/tools" cargo-deny cargo-audit cargo-cyclonedx
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Build
+        id: build
+        run: |
+          cargo fetch --locked
+      - name: V-29 supply chain
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/verify/supply-chain.sh --online

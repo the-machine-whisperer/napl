@@ -3,8 +3,9 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use super::check::napl_check;
-use super::common::delimited;
+use super::common::{delimit, delimited, refusal_json};
 use super::state::{discover, napl_state};
+use crate::amend::Refusal;
 use crate::digest::{open_proposals, state_digest};
 use crate::error::OutcomeCode;
 use crate::event_store::links;
@@ -19,6 +20,7 @@ const PROPOSAL: &str = "napl://proposal/";
 const JSON_TYPE: &str = "application/json";
 const TEXT_TYPE: &str = "text/plain";
 const MARKDOWN_TYPE: &str = "text/markdown";
+const OP_REFERENCES: [&str; 5] = ["op", "section", "sentence", "after", "anchor"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadFailure {
@@ -114,32 +116,37 @@ fn broken(detail: impl Into<String>) -> ReadFailure {
     ReadFailure::Broken(detail.into())
 }
 
+fn refused(refusal: &Refusal) -> ReadFailure {
+    broken(refusal_json(refusal)["hint"].as_str().unwrap_or_default())
+}
+
 fn module(workspace: &Path, name: &str) -> Result<Value, ReadFailure> {
     let arguments = json!({"depth": "full", "scope": {"modules": [name]}});
     let state = napl_state(Some(workspace), &arguments).map_err(|refusal| {
         if refusal.code == "reference-unresolvable" {
             ReadFailure::NotFound
         } else {
-            broken(refusal.hint)
+            refused(&refusal)
         }
     })?;
-    let mut module = state["modules"]
+    state["modules"]
         .as_array()
         .and_then(|modules| modules.first())
         .cloned()
-        .ok_or(ReadFailure::NotFound)?;
-    for section in module["sections"].as_array_mut().into_iter().flatten() {
-        for sentence in section["sentences"].as_array_mut().into_iter().flatten() {
-            let text = delimited(sentence["text"].as_str().unwrap_or_default());
-            sentence["text"] = json!(text);
-        }
-    }
-    Ok(module)
+        .ok_or(ReadFailure::NotFound)
 }
 
-fn fenced(value: &mut Value) {
-    if let Some(text) = value.as_str() {
-        *value = json!(delimited(text));
+fn fenced(op: &mut Value) {
+    let prose = op
+        .as_object_mut()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| !OP_REFERENCES.contains(&key.as_str()));
+    for (_, value) in prose {
+        match value.as_array_mut() {
+            Some(items) => items.iter_mut().for_each(delimit),
+            None => delimit(value),
+        }
     }
 }
 
@@ -148,25 +155,11 @@ fn proposal(workspace: &Path, id: &str) -> Result<Value, ReadFailure> {
         if err.code == OutcomeCode::ReferenceUnresolvable {
             ReadFailure::NotFound
         } else {
-            broken(err.detail)
+            broken(delimited(&err.detail))
         }
     })?;
     let mut ops = found.draft["ops"].clone();
-    for op in ops.as_array_mut().into_iter().flatten() {
-        for key in ["text", "title"] {
-            if let Some(member) = op.get_mut(key) {
-                fenced(member);
-            }
-        }
-        for sentence in op
-            .get_mut("sentences")
-            .and_then(Value::as_array_mut)
-            .into_iter()
-            .flatten()
-        {
-            fenced(sentence);
-        }
-    }
+    ops.as_array_mut().into_iter().flatten().for_each(fenced);
     let diff = found.diff();
     let spoken = |sentences: &[String]| -> Vec<String> {
         sentences.iter().map(|one| delimited(one)).collect()
@@ -196,11 +189,12 @@ pub fn read(workspace: Option<&Path>, uri: &str) -> Result<Value, ReadFailure> {
         }
         DRIFT => {
             let report =
-                napl_check(Some(workspace), &json!({})).map_err(|refusal| broken(refusal.hint))?;
+                napl_check(Some(workspace), &json!({})).map_err(|refusal| refused(&refusal))?;
             Ok(json_contents(uri, &report))
         }
         AGENTS => {
-            let block = agents_block::render(workspace, "\n").map_err(|err| broken(err.detail))?;
+            let block = agents_block::render(workspace, "\n")
+                .map_err(|err| broken(delimited(&err.detail)))?;
             Ok(contents(uri, MARKDOWN_TYPE, block))
         }
         _ => {

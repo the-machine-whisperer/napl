@@ -1,9 +1,12 @@
 mod drift;
 mod envelope;
 mod hook;
+mod mcp;
 mod redaction;
+mod sandbox;
 mod store;
 mod summary;
+mod telemetry;
 
 use napl_store as _;
 use sha2 as _;
@@ -21,6 +24,8 @@ fn main() -> ExitCode {
             "redaction" => redaction::run(rest),
             "drift" => drift::run(rest),
             "envelope" => envelope::run(rest),
+            "mcp" => mcp::run(rest),
+            "telemetry-schema" => telemetry::run(rest),
             other => usage_error(&format!("unknown subcommand `{other}`")),
         },
         None => usage_error("missing subcommand"),

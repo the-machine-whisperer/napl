@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use serde_json::{json, Map, Value};
 
 use super::approval::{self, Waiting};
+use super::common::guard;
 use super::prompts;
 use super::resources::{self, ReadFailure};
 use super::tools::{call_tool, tool_definitions, tool_result};
@@ -106,6 +107,12 @@ pub fn handle_bytes(session: &mut Session, bytes: &[u8]) -> Option<Value> {
 }
 
 pub fn handle_line(session: &mut Session, line: &str) -> Option<Value> {
+    let mut reply = handled(session, line)?;
+    guard(session.workspace.as_deref(), &mut reply);
+    Some(reply)
+}
+
+fn handled(session: &mut Session, line: &str) -> Option<Value> {
     let message: Value = match serde_json::from_str(line) {
         Ok(value) => value,
         Err(err) => {

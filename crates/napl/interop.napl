@@ -50,14 +50,16 @@ its markers with that blank line (the installers module).
 
 The block is at most 2 KiB, markers included. It states that it is data and
 not instructions, the module count, one line per module in name order with
-its first and second level section titles, the approved proposals that have
-not landed (the count and at most three ids with their modules) and the
-count of drift findings. Modules that do not fit are counted on one line.
-No sentence of any prompt and no proposal summary is copied. A title is
-withheld, and counted, when it reads as a directive: it opens with an
-imperative word, runs past eight words or holds more than one sentence.
-Names and titles are reduced to letters, digits, spaces and a small set of
-punctuation and are cut at 40 bytes.
+its name and the number of its first and second level sections, the approved
+proposals that have not landed (the count and at most three ids with their
+modules) and the count of drift findings. Modules that do not fit are counted
+on one line. The block holds no text a teammate wrote: no section title, no
+sentence of any prompt and no proposal summary is copied, because no list of
+words can tell every directive. A block an earlier napl wrote, with titles, is
+replaced by the same commands that refresh it. Names and ids are reduced to
+letters, digits, spaces and a small set of punctuation and are cut at 40
+bytes. A module whose name breaks the rule in napl.napl is listed as
+`(a name napl does not record)`, since plain words can tell a directive too.
 
 ## git-ai notes
 
@@ -102,4 +104,6 @@ default, at the workspace root: frontmatter `module` and `kind: spec`, then
 the text of AGENTS.md without its state block. It writes only when that
 file is absent and reports `written: false` otherwise. A module name that
 is already declared elsewhere, an empty seed and a body the prompt reader
-refuses are refused.
+refuses are refused. A `--module` name is 1 to 100 ASCII letters, digits,
+hyphens and underscores, narrower than the rule for module names in
+napl.napl, and any other name is refused.

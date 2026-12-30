@@ -13,7 +13,7 @@ use crate::event_store::{checkouts, clock, ulid};
 use crate::proposals::{self, Pending, ProposalView};
 use crate::review::beyond;
 use crate::scrub;
-use crate::source::{parse_source, MAX_SOURCE_BYTES, SOURCE_EXTENSION};
+use crate::source::{parse_source, SourceModule, MAX_SOURCE_BYTES, SOURCE_EXTENSION};
 use crate::workspace::covers_path;
 use crate::{drift, kinds, verdicts};
 
@@ -117,7 +117,15 @@ pub fn open_proposals(workspace: &Path) -> Result<Vec<ProposalView>> {
 }
 
 pub fn drift_counts(workspace: &Path) -> Option<(u64, u64)> {
-    let report = drift::report(workspace).ok()?;
+    counted(drift::report(workspace))
+}
+
+pub(crate) fn drift_counts_of(workspace: &Path, sources: &[SourceModule]) -> Option<(u64, u64)> {
+    counted(drift::report_of(workspace, sources))
+}
+
+fn counted(report: Result<Value>) -> Option<(u64, u64)> {
+    let report = report.ok()?;
     let findings = report.get("findings")?.as_array()?;
     let level = |wanted: &str| {
         findings

@@ -20,7 +20,7 @@ const articleMarkup = (html: string): string =>
 const hydrationPayload = (html: string): string =>
   extractSection(
     html,
-    /<script\b[^>]*\bid="\$tsr-stream-barrier"[^>]*>([\s\S]*?)<\/script>/,
+    /<script\b[^>]*\bdata-tsr-stream-part\b[^>]*>([\s\S]*?)<\/script>/,
     'serialized hydration payload',
   )
 

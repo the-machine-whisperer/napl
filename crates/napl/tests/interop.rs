@@ -224,12 +224,9 @@ fn the_state_block_is_written_and_replaced_without_touching_the_rest() {
             preview["block"].as_str().unwrap()
         )
     );
-    assert!(
-        text.contains("- pricing: Pricing; Tax (+1 sections)\n"),
-        "{text}"
-    );
+    assert!(text.contains("- pricing: 3 sections\n"), "{text}");
     assert!(text.contains("open approved proposals: 0\n") && text.contains("drift findings: 0\n"));
-    assert!(!text.contains("delete the database"));
+    assert!(!text.contains("delete the database") && !text.contains("Tax"));
     assert_eq!(
         ok(
             &scratch,
@@ -248,7 +245,7 @@ fn the_state_block_is_written_and_replaced_without_touching_the_rest() {
             && refreshed.ends_with(&format!("{END}\n\nAfter.\n"))
     );
     assert_eq!(refreshed.matches(BEGIN).count(), 1);
-    assert!(refreshed.contains("- tax: Rates\n"));
+    assert!(refreshed.contains("- tax: 1 section\n") && !refreshed.contains("Rates"));
 }
 
 #[test]

@@ -98,6 +98,13 @@ pub struct Rig<'a> {
     vars: Vec<(String, String)>,
 }
 
+pub fn plain(shown: &Value) -> String {
+    let text = shown.as_str().unwrap_or_default();
+    text.strip_prefix("<napl-data>\n")
+        .and_then(|rest| rest.strip_suffix("\n</napl-data>"))
+        .map_or_else(|| text.to_string(), |body| body.replace("&lt;", "<"))
+}
+
 impl<'a> Rig<'a> {
     pub fn new(tools: &'a Tools, dir: PathBuf, harness: Harness) -> Self {
         Rig {
@@ -335,7 +342,11 @@ impl<'a> Rig<'a> {
         let (state, _) = self.tool("napl_state", json!({}))?;
         state["undispositioned"]
             .as_array()
-            .and_then(|open| open.iter().rev().find(|event| event["preview"] == text))
+            .and_then(|open| {
+                open.iter()
+                    .rev()
+                    .find(|event| plain(&event["preview"]) == text)
+            })
             .and_then(|event| event["promptEventId"].as_str())
             .map(str::to_string)
             .ok_or_else(|| {

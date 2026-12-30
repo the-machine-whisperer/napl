@@ -4,7 +4,7 @@ use hyper::Method;
 use serde_json::{json, Value};
 
 use crate::auth::Session;
-use crate::http::{json_payload, Answer, Payload};
+use crate::http::{json_payload, Answer, Payload, Tried, TRIES};
 use crate::objects::{parse, sha256_hex, Object};
 use crate::outcome::{unavailable, Failure, Result, EXIT_REFUSED, EXIT_RESOURCE_LIMIT};
 use crate::records::Records;
@@ -206,21 +206,55 @@ impl Remote<'_> {
         }
     }
 
+    fn settled(&self, name: &str, payload: &Payload) -> Result<Option<CasOutcome>> {
+        let asked: Value = serde_json::from_slice(&payload.bytes)
+            .map_err(|_| unavailable("the compare-and-swap cannot be read back"))?;
+        let (current, listed) = self.ref_state(name)?;
+        let recorded = asked
+            .get("records")
+            .is_none_or(|records| *records == json!(listed));
+        if current.as_deref() == asked["next"].as_str() && recorded {
+            return Ok(Some(CasOutcome::Moved));
+        }
+        if current.as_deref() == asked["expected"].as_str() {
+            return Ok(None);
+        }
+        Ok(Some(CasOutcome::Conflict { current }))
+    }
+
     pub fn cas(&self, name: &str, payload: &Payload) -> Result<CasOutcome> {
         let path = self.path(&format!("refs/{name}:cas"));
-        let answer = self.session.send(Method::POST, &path, Some(payload))?;
-        match answer.status {
-            200 => Ok(CasOutcome::Moved),
-            409 => {
-                let body = json_of(&answer)?;
-                if body["outcome"] != "cas-conflict" {
-                    return Err(refused_by_server(&answer));
+        self.session.http.retrying(|tries| {
+            if tries > 1 {
+                if let Some(outcome) = self.settled(name, payload)? {
+                    return Ok(Tried::Done(outcome));
                 }
-                Ok(CasOutcome::Conflict {
-                    current: text_of(&body, "current"),
-                })
             }
-            _ => Err(refused_by_server(&answer)),
+            Ok(
+                match self.session.send_once(Method::POST, &path, Some(payload))? {
+                    Tried::Done(answer) => Tried::Done(swapped(&answer)?),
+                    Tried::Busy(named) if tries < TRIES => Tried::Busy(named),
+                    Tried::Busy(named) => self
+                        .settled(name, payload)?
+                        .map_or(Tried::Busy(named), Tried::Done),
+                },
+            )
+        })
+    }
+}
+
+fn swapped(answer: &Answer) -> Result<CasOutcome> {
+    match answer.status {
+        200 => Ok(CasOutcome::Moved),
+        409 => {
+            let body = json_of(answer)?;
+            if body["outcome"] != "cas-conflict" {
+                return Err(refused_by_server(answer));
+            }
+            Ok(CasOutcome::Conflict {
+                current: text_of(&body, "current"),
+            })
         }
+        _ => Err(refused_by_server(answer)),
     }
 }

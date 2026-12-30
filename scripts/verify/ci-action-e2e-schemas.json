@@ -1,0 +1,136 @@
+{
+  "intent-diff": {
+    "type": "object",
+    "required": [
+      "sentencesAdded",
+      "sentencesChanged",
+      "sentencesRemoved",
+      "uncoveredHunks",
+      "outsideCovers",
+      "promptRefs",
+      "undispositioned",
+      "pendingProposals",
+      "policyChanged"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "sentencesAdded": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["module", "sentence"],
+          "additionalProperties": false,
+          "properties": {"module": {"type": "string"}, "sentence": {"type": "string"}}
+        }
+      },
+      "sentencesChanged": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["module", "before", "after"],
+          "additionalProperties": false,
+          "properties": {"module": {"type": "string"}, "before": {"type": "string"}, "after": {"type": "string"}}
+        }
+      },
+      "sentencesRemoved": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["module", "sentence"],
+          "additionalProperties": false,
+          "properties": {"module": {"type": "string"}, "sentence": {"type": "string"}}
+        }
+      },
+      "uncoveredHunks": {
+        "type": ["array", "null"],
+        "items": {
+          "type": "object",
+          "required": ["module", "path"],
+          "additionalProperties": false,
+          "properties": {
+            "module": {"type": "string"},
+            "path": {"type": "string"},
+            "lines": {"type": "array", "items": {"type": "integer"}},
+            "deleted": {"type": "integer"},
+            "proposal": {"type": "string"}
+          }
+        }
+      },
+      "outsideCovers": {"type": ["array", "null"], "items": {"type": "string"}},
+      "promptRefs": {"type": "array", "items": {"type": "object", "required": ["id"]}},
+      "undispositioned": {"type": "null"},
+      "pendingProposals": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["id", "module", "state"],
+          "additionalProperties": false,
+          "properties": {"id": {"type": "string"}, "module": {"type": "string"}, "state": {"type": "string"}}
+        }
+      },
+      "policyChanged": {"type": ["boolean", "null"]},
+      "unexplainedSpecs": {"type": "array", "items": {"type": "object", "required": ["module", "path"]}},
+      "newSpecs": {"type": "array", "items": {"type": "object", "required": ["module", "path"]}},
+      "warnings": {"type": "array", "items": {"type": "object", "required": ["code", "level", "detail"]}}
+    }
+  },
+  "spec-sync": {
+    "type": "object",
+    "required": ["v", "outcome", "findings", "notEvaluated", "policy"],
+    "additionalProperties": false,
+    "properties": {
+      "v": {"const": 1},
+      "outcome": {"type": "string"},
+      "findings": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["code", "level"],
+          "properties": {"code": {"type": "string"}, "level": {"enum": ["fail", "warn"]}}
+        }
+      },
+      "notEvaluated": {"type": "array"},
+      "policy": {
+        "type": "object",
+        "required": ["source", "effective", "headPolicyChanged"],
+        "properties": {
+          "source": {"enum": ["base-commit", "base-absent"]},
+          "effective": {"type": "object"},
+          "headPolicyChanged": {"type": "boolean"}
+        }
+      }
+    }
+  },
+  "drift": {
+    "type": "object",
+    "required": ["v", "outcome", "conclusion", "policy", "findings", "verdicts", "judge"],
+    "additionalProperties": false,
+    "properties": {
+      "v": {"const": 1},
+      "outcome": {"type": "string"},
+      "conclusion": {"enum": ["success", "neutral", "warning", "failure"]},
+      "policy": {"type": "object"},
+      "findings": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["level", "type"],
+          "properties": {"level": {"type": "string"}, "type": {"type": "string"}}
+        }
+      },
+      "verdicts": {"type": "array"},
+      "judge": {"type": ["object", "string"]}
+    }
+  },
+  "land": {
+    "type": "object",
+    "required": ["v", "outcome", "head", "findings"],
+    "additionalProperties": false,
+    "properties": {
+      "v": {"const": 1},
+      "outcome": {"type": "string"},
+      "head": {"type": ["string", "null"]},
+      "findings": {"type": "array"}
+    }
+  }
+}

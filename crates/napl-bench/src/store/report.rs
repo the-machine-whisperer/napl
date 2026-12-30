@@ -603,7 +603,11 @@ mod tests {
     #[test]
     fn every_line_names_the_gc_schedule_its_source_and_the_base_the_sut_reported() {
         let done = session(flat_rows(100, 100.0), vec![check(100, 0, 0, Some(1))]);
-        let line = line_of(&summarize(&config(Mode::Store, ""), Path::new("napl"), &done));
+        let line = line_of(&summarize(
+            &config(Mode::Store, ""),
+            Path::new("napl"),
+            &done,
+        ));
         assert_eq!(line["metrics"]["gc_schedule_source"], "sut");
         assert_eq!(line["metrics"]["gc_base"], 4);
         assert_eq!(line["metrics"]["gc_every"], 100);
@@ -780,10 +784,9 @@ mod tests {
             &session(flat_rows(100, 100.0), vec![starved]),
         );
         assert_eq!(summary.status, Status::Fail);
-        assert!(summary
-            .reason
-            .unwrap()
-            .contains("fsck at step 100 found 0 line-map objects on disk where the ledger holds 37"));
+        assert!(summary.reason.unwrap().contains(
+            "fsck at step 100 found 0 line-map objects on disk where the ledger holds 37"
+        ));
         let mut matched = check(100, 0, 0, Some(1));
         matched.linemap_present = 37;
         matched.linemap_on_disk = 37;

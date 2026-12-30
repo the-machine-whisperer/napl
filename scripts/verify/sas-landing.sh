@@ -31,7 +31,7 @@ RIG_ROOT="$REPO_ROOT/target/rigs/sas"
 WORK="$RIG_ROOT/work"
 OUT="$RIG_ROOT/records"
 
-NAPL_ARG=""
+NAPL_ARG="${NAPL_BIN:-}"
 NAPL_BIN=""
 SUT_REV=""
 PROPOSALS="absent"
@@ -73,10 +73,10 @@ VERDICT_REASON=""
 
 usage() {
   cat >&2 <<'EOF'
-usage: sas-landing.sh --napl <bin> [--out <dir>] [--rev <git-sha>]
+usage: sas-landing.sh [--napl <bin>] [--out <dir>] [--rev <git-sha>]
 
 Runs 20 scripted spec-as-source landing cycles over the 7 step types of S-13
-against the given napl binary, in scratch workspaces under target/rigs/sas.
+against the napl binary of --napl, else of NAPL_BIN, in scratch workspaces under target/rigs/sas.
 Prints one rig summary line (Z-2) as the last line of stdout.
 Exit codes: 0 pass, 1 fail, 2 usage error, 3 cannot-decide.
 EOF
@@ -120,7 +120,7 @@ parse_args() {
         ;;
     esac
   done
-  [[ -n "$NAPL_ARG" ]] || usage_error "--napl <bin> is required"
+  [[ -n "$NAPL_ARG" ]] || usage_error "--napl <bin> or NAPL_BIN is required"
 }
 
 exit_code_for() {
@@ -561,7 +561,7 @@ record_approval() {
   local ws=$1 id=$2 object payload name
   napl_in "$ws" share proposal share "$id"
   object=$(head -n 1 "$ws/$REF_DIR/$id" 2>/dev/null || true)
-  payload=$(jq -cSn --arg id "$object" '{v: 1, subject: {kind: "proposal", id: $id}, outcome: "approved", principal: "sas-rig", surface: "sas-rig", at: "2026-01-01T00:00:00Z"}')
+  payload=$(jq -cSn --arg id "$object" '{v: 1, subject: {kind: "proposal", id: $id}, outcome: "approved", principal: "sas-rig", surface: "tty", at: "2026-01-01T00:00:00Z"}')
   name=$(put_object "$ws" decision "$payload")
   printf '%s\n' "$name" >>"$ws/$REF_DIR/$id"
   printf '%s' "$name"
@@ -962,6 +962,9 @@ judge() {
     VERDICT_REASON="host-workspace-touched"
   elif [[ "$(jq -r '.failedChecks' <<<"$metrics")" != "0" ]]; then
     VERDICT_REASON="failed-checks: $(jq -r '.failedCheckIds | .[0:5] | join(",")' <<<"$metrics")"
+  elif [[ "$(jq -r '.cannotDecide' <<<"$metrics")" != "0" ]]; then
+    VERDICT_STATUS=cannot-decide
+    VERDICT_REASON="undecided-checks"
   elif [[ "$(jq -r '.cycles' <<<"$metrics")" != "$CYCLE_COUNT" || "$(jq -r '.stepTypesCovered' <<<"$metrics")" != "${#STEP_TYPES[@]}" ]]; then
     VERDICT_REASON="cycle-coverage"
   elif [[ "$(jq -r '.sourceChangedReads' <<<"$metrics")" != "$CYCLE_COUNT" || "$(jq -r '.wrongRegenerationRefusals' <<<"$metrics")" != "3" ]]; then
@@ -970,9 +973,6 @@ judge() {
     VERDICT_REASON="mismatch-coverage"
   elif [[ "$(jq -r '.proposalsLanded' <<<"$metrics")" != "$(jq -r '(.stepTypes.i // 0) + (.stepTypes.iv // 0) + (.stepTypes.vii // 0)' <<<"$metrics")" ]]; then
     VERDICT_REASON="landing-coverage"
-  elif [[ "$(jq -r '.cannotDecide' <<<"$metrics")" != "0" ]]; then
-    VERDICT_STATUS=cannot-decide
-    VERDICT_REASON="undecided-checks"
   else
     VERDICT_STATUS=pass
     VERDICT_REASON=""

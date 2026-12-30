@@ -359,7 +359,9 @@ impl Worker<'_> {
 
     /// Waits for the project's byte count as an upload does. Bytes that were
     /// there already are put again, since whoever put them may have just removed
-    /// them; the new row keeps others from removing them after that.
+    /// them; the new row keeps others from removing them after that. The project's
+    /// row comes last, only to read the switches and commit, so a freeze that is
+    /// committed is always seen.
     async fn index_blob(
         &self,
         hash: &str,
@@ -378,7 +380,6 @@ impl Worker<'_> {
             .await
             .map_err(db_err)?
             == 1;
-        hold::require(&tx, &self.job.project, Access::Write).await?;
         if created && !*made {
             let again = self
                 .store
@@ -386,6 +387,8 @@ impl Worker<'_> {
                 .await?;
             *made = again == Stored::Created;
         }
+        locks::project_briefly(&tx, &self.job.project).await?;
+        hold::require(&tx, &self.job.project, Access::Write).await?;
         tx.commit().await.map_err(db_err)
     }
 

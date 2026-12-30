@@ -54,9 +54,16 @@ The proven store already exists as a hand-ported crate at
 kinds, same `.napl/store/` on-disk layout with HEAD compare-and-swap,
 module-keyed locks, and dead-holder steal, ported code and tests from the
 legacy store crates). Use its public API through a path dependency; do not
-reimplement, wrap thinly, or fork any of its types or logic. The four new
+reimplement, wrap thinly, or fork any of its types or logic, except to
+read fast, as the next paragraph says. The four new
 object kinds the compiler needs (`transition`, `receipt`, `surface`,
 `target-def`) already exist in it additively.
+
+An envelope passes a quick form of the checks first, and `verify_object`
+of `napl-store` judges every one that does not pass it.
+A reading that meets the same object many times remembers the objects it
+has read, keeps the packs open for as long as it lives and reads their
+indexes itself, leaving to `napl-store` an index it cannot read that way.
 
 ::: test
 name: the ported store hashes objects exactly as the original store crates did
@@ -270,7 +277,8 @@ error itself teaches the grammar.
 
 After the arguments parse and before a command body runs, the dispatch
 loop asks the version pin of the installers module (`requires::guard`)
-about the command, which may refuse it outside `.napl/requires.json`.
+about the command, which may refuse it by the version pin
+`.napl/requires.json`, as the installers module states.
 `napl status` adds its `pin` member only when the pin is not satisfied,
 so a workspace inside its pin prints the same bytes as one with none.
 
@@ -490,18 +498,28 @@ expect: { event_id_components: [content_hash, sorted_parent_ids], ordinal_in_ide
 
 ## Module names
 
-A module name is any non-empty single-line scalar. The empty string is the only
-value rejected, surfaced as `mapping-integrity`. No character class, case, or
-identifier shape is required: `todo-app`, `todo_app`, and non-ascii names are all
-legal. The same rule governs every name position the parser reads, the `module`
-frontmatter value, each `deps` entry, and each declared root, so all three accept
-exactly the set the module rule accepts. This relaxation replaces the contract 2
-identifier constraint and rides the CONTRACT_VERSION bump to 3, the sanctioned
-identity transition. As with the 1-to-2 bump, every module's inputKey recomputes
+Names are names: they cannot carry an instruction to whoever reads them. A module
+name is 1 to 100 characters, each a letter or digit of any script, `-`, `_` or
+`.`, and is not `.` or `..`. It governs the `module` frontmatter value, each
+`deps` entry and each declared root alike. A hand-written anchor `{#id}` on a
+heading is 1 to 100 ASCII letters, digits, `-`, `_`, `/` and `.`; a `{#...}`
+that breaks this sets no anchor and stays part of the title.
+References in records go on naming such a section by the id its heading writes, so
+that claims an older napl recorded still match.
+
+The rule is asked where a prompt would be recorded, not where it is read. `add`,
+`commit` and a proposal refuse a prompt of the working tree that breaks either,
+with `mapping-integrity` (a proposal with `prompt-invalid`), naming the file,
+line and rule, and write nothing. `napl check` reports each as a finding,
+`module-name-grammar` or `anchor-grammar`. The reader itself rejects only an
+empty name and one over several lines, so what an older napl recorded under any
+other name stays readable by `log`, `show`, `blame`, `status`, `fsck` and
+`restore`. The reader took any one-line name from contract 3 on, the identity
+transition that replaced the contract 2 identifier constraint. As with the 1-to-2 bump, every module's inputKey recomputes
 because CONTRACT_VERSION is one of its components; no source or surface changes,
 only the version does.
 
-Because a name is unrestricted, it is never used raw as a filesystem path segment
+Because a recorded name can be anything, it is never used raw as a filesystem path segment
 or a store key. napl-core exposes one injective, reversible encoding used at every
 such site: each byte outside `[A-Za-z0-9._-]` is percent-encoded as `%XX` with
 uppercase hex, and a name that is exactly `.` or `..` has its dots percent-encoded
@@ -518,6 +536,12 @@ that collision is the author's concern, distinct from the traversal safety above
 Wherever a module name is serialized into a record it is written as a quoted,
 escaped scalar, never interpolated raw, so a name containing YAML or JSON
 metacharacters reparses to the identical name.
+
+::: test
+name: a prompt whose names break the rule is recorded by nothing
+given: { module_name: "a b", anchor: "x:y" }
+expect: { check_rules: ["module-name-grammar", "anchor-grammar"], recorded: false }
+:::
 
 ::: test
 name: a non-identifier module name is accepted
@@ -1906,7 +1930,10 @@ committed output differs from the working tree, and the module's stale
 reference count, the same derivations diff and the lsp already serve,
 so status can never read clean while the query surface reads stale.
 When `napl-sync` has recorded `.napl/sync-state.json`, status shows it as
-`sync`, `{branch, local, remote, relation}`. A module fresh on the prompt side and drifted on the code side says
+`sync`, `{branch, local, remote, relation}`. When it keeps
+`.napl/sync-notice.json`, a server having said that support for it has
+ended, status shows `deprecation`, `{supportEnded, link?}`, from that file
+alone, with `--module` and with `--human` too. A module fresh on the prompt side and drifted on the code side says
 so in one payload. `napl status --module <name>` answers with the
 module's live state beside its plan, tracked or pending, drift, stale
 reference count, attribution status, in the same payload as the owned
@@ -2406,6 +2433,9 @@ another) and `removed`, with control and text-reordering characters
 replaced, beside `shown`, the fingerprint of the proposal as offered. An
 approval without `shown`, or whose `shown` no longer matches, is refused
 with the reason, so nothing is approved that differs from what was shown.
+An approval also asks the version pin of the document's workspace first, as
+the installers module states, and is refused with its text where the pin
+forbids the write.
 A refusal is returned as the command's error, after an approval the open
 documents are published again, and the lenses are refreshed after either.
 The server approves nothing on its own. The VS Code extension shows that

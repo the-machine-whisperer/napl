@@ -3,7 +3,8 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use super::common::{
-    answered_or_refused, covers, failed, members, root, scope, scope_schema, strings, usage, Scope,
+    answered_or_refused, covers, delimit, failed, members, root, scope, scope_schema, strings,
+    usage, Scope,
 };
 use super::state::discover;
 use crate::amend::Refusal;
@@ -38,12 +39,24 @@ fn in_scope(workspace: &Path, finding: &Value, scope: &Scope, sources: &[SourceM
     }
 }
 
+fn named(judge: &Value) -> Value {
+    let mut judge = judge.clone();
+    for value in judge
+        .as_object_mut()
+        .into_iter()
+        .flat_map(|members| members.values_mut())
+    {
+        delimit(value);
+    }
+    judge
+}
+
 pub fn disagreement(one: &Standing) -> Value {
     json!({
         "sentence": one.judged.sentence,
         "module": one.judged.module,
         "verdict": one.verdict,
-        "judge": one.judge,
+        "judge": named(&one.judge),
         "direction": one.direction,
     })
 }

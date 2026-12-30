@@ -375,6 +375,16 @@ given: { publication_lock: held, writers: [proposal_share, approval, anchored_co
 expect: { each_waits: true, fsck_findings: 0 }
 :::
 
+A decision record written by napl names a surface of the closed list of the
+`store_kinds` module, so a store an approval went into is healthy. `fsck`
+reports the same record when it is invalid, altered or gone.
+
+::: test
+name: an approval leaves fsck healthy and a damaged approval record is reported
+given: { after: [approval, teammate_pull, landing], damage: [surface_outside_the_list, altered, gone] }
+expect: { healthy: true, findings: [invalid-record, pack-damaged, missing-object] }
+:::
+
 ## What a commit lands
 
 Before a commit writes anything it reads the approved proposals on the

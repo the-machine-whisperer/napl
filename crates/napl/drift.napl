@@ -161,6 +161,23 @@ judged back to the last one a block owned, so the landing that opened each is th
 one named. `status`, the digest counts, `ci drift` and `ci intent-diff` read this
 same report.
 
+## What a report reads
+
+A report reads and verifies each store object once, however often it meets it,
+and holds the packs open while it does. An envelope that the quick form of the
+checks does not pass is judged by `verify_object`, whose answer stands. A caller
+that has discovered the workspace's prompts hands them to the report, so they
+are discovered once.
+
+A process that reports again keeps one thing from the last report of a
+workspace: what history said of its generated modules. It is used only where the
+head, those modules and what each declares it satisfies are the same, and the
+store gives every answer it gave then: each object that was read is read again
+and is the same byte for byte, each that was absent is still absent, and each
+name asked of the listing is listed as it was. Where a read failed, nothing is
+kept. The prompts and the files are read on every report and are never kept, so
+an edit is seen whatever its length and its time. A read writes nothing to disk.
+
 ## Narrowing
 
 `--module <m>` keeps one module's findings. `--hunks -` reads `git diff

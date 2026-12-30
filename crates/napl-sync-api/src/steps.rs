@@ -12,8 +12,11 @@ pub(crate) const OPERATOR: &str = "operator";
 pub(crate) const PROJECT_ROW: &str = "select 1 from projects where id = $1 for update";
 pub(crate) const TRIES: usize = 10;
 const PAUSE: Duration = Duration::from_millis(200);
-const FIRST_ROWS: usize = 500;
-const MOST_ROWS: usize = 2000;
+/// What changing a row weighs, and an edge that goes with it.
+pub(crate) const ROW: usize = 10;
+pub(crate) const EDGE: usize = 1;
+const FIRST_LOT: usize = 100 * ROW;
+const LARGEST_LOT: usize = 2000 * ROW;
 const SHORT_STEP: Duration = Duration::from_millis(100);
 const LONG_STEP: Duration = Duration::from_millis(250);
 const LEAST_REST: Duration = Duration::from_millis(20);
@@ -44,6 +47,46 @@ impl Stop {
     }
 }
 
+/// What a failed statement means for a try. A lock that was not to be had is over
+/// some time, and so is a row that somebody else just wrote under the same key.
+pub(crate) fn stopped(what: &str, error: Error) -> Stop {
+    match error.code() {
+        Some(&SqlState::LOCK_NOT_AVAILABLE) => {
+            Stop::Held(format!("{what} was held by something else"))
+        }
+        Some(&SqlState::UNIQUE_VIOLATION) => {
+            Stop::Held(format!("{what} was just written by somebody else"))
+        }
+        _ => Stop::Failed(db_err(error)),
+    }
+}
+
+/// One thing a step changes, and what that weighs.
+pub(crate) struct Item {
+    pub key: String,
+    pub weight: usize,
+}
+
+/// Since when a step holds something, and how much of that went by however small
+/// its lot is, which says nothing about how large the next may be.
+pub(crate) struct Held {
+    pub since: Instant,
+    pub fixed: Duration,
+}
+
+/// How many of the items one lot takes, at least one.
+fn lot(items: &[Item], most: usize) -> usize {
+    let mut weight = 0;
+    let fitting = items
+        .iter()
+        .take_while(|item| {
+            weight += item.weight;
+            weight <= most
+        })
+        .count();
+    fitting.max(1).min(items.len())
+}
+
 /// Takes the locks of one try of an operator's command, which waits for all of
 /// them together no longer than a caller may hold one.
 pub(crate) struct Try<'a> {
@@ -66,12 +109,7 @@ impl<'a> Try<'a> {
     ) -> Result<T, Stop> {
         let left = self.until.get().saturating_duration_since(Instant::now());
         self.wait_at_most(left.as_millis().max(1)).await?;
-        waiting.await.map_err(|error| match error.code() {
-            Some(&SqlState::LOCK_NOT_AVAILABLE) => {
-                Stop::Held(format!("{what} was held by something else"))
-            }
-            _ => Stop::Failed(db_err(error)),
-        })
+        waiting.await.map_err(|error| stopped(what, error))
     }
 
     pub(crate) async fn run(
@@ -91,31 +129,31 @@ impl<'a> Try<'a> {
         locks::limit(self.tx).await
     }
 
-    /// The turn of a project, which comes before its row.
-    pub(crate) async fn turn(&self, project: &str) -> Result<(), Stop> {
-        let turn = locks::take(
-            self.tx,
-            Space::Moves,
-            locks::number(project),
-            locks::Mode::Own,
-        );
-        self.get(&format!("the project {project}"), turn).await
+    async fn lock(&self, space: Space, project: &str) -> Result<(), Stop> {
+        let lock = locks::take(self.tx, space, locks::number(project));
+        self.get(&format!("the project {project}"), lock).await
     }
 
-    /// The row of a project, from which on the transaction has its time.
-    pub(crate) async fn project(&self, project: &str) -> Result<(), Stop> {
-        self.run(&format!("the project {project}"), PROJECT_ROW, &[&project])
-            .await?;
+    /// The turn of a project, which comes before its door and its row, and from
+    /// which on the transaction has its time.
+    pub(crate) async fn turn(&self, project: &str) -> Result<(), Stop> {
+        self.lock(Space::Moves, project).await?;
         Ok(self.limit().await?)
     }
 
-    pub(crate) async fn name(&self, name: &str) -> Result<bool, Stop> {
-        let what = format!("the name {name}");
-        let lock = locks::take(self.tx, Space::Names, locks::number(name), locks::Mode::Own);
-        self.get(&what, lock).await?;
-        self.limit().await?;
-        self.get(&what, locks::name_row(self.tx, name, locks::Mode::Own))
-            .await
+    /// The row of a project, from which on the transaction has its time, for what
+    /// ends no access.
+    pub(crate) async fn project(&self, project: &str) -> Result<(), Stop> {
+        self.lock(Space::Doors, project).await?;
+        self.project_to_end(project).await
+    }
+
+    /// The same for what ends somebody's access, past the door.
+    pub(crate) async fn project_to_end(&self, project: &str) -> Result<(), Stop> {
+        self.lock(Space::Projects, project).await?;
+        self.run(&format!("the project {project}"), PROJECT_ROW, &[&project])
+            .await?;
+        Ok(self.limit().await?)
     }
 
     async fn wait_at_most(&self, millis: u128) -> Result<(), SyncError> {
@@ -134,7 +172,7 @@ impl<'a> Try<'a> {
 pub(crate) struct Operator<'a> {
     db: &'a Db,
     client: Client,
-    rows: usize,
+    lot: usize,
 }
 
 impl<'a> Operator<'a> {
@@ -142,7 +180,7 @@ impl<'a> Operator<'a> {
         Ok(Operator {
             db,
             client: db.admin().await.map_err(db_err)?,
-            rows: FIRST_ROWS,
+            lot: FIRST_LOT,
         })
     }
 
@@ -201,31 +239,47 @@ impl<'a> Operator<'a> {
         Err(Stop::Held(last))
     }
 
+    /// Waits until everything is over that is in a name now, as the second part of
+    /// an ending.
+    pub(crate) async fn settled(&mut self, name: &str) -> Result<(), Stop> {
+        let settled = locks::settled(self.client().await?, name).await;
+        settled.map_err(|_| {
+            Stop::Held(format!(
+                "something sent by {name} before does not come to its end"
+            ))
+        })
+    }
+
     /// Works through `items` in transactions that hold what they take for a part
     /// of a second each, and rests as long after each, so that whoever waits
-    /// gets in between. `act` answers since when it held something, or nothing
+    /// gets in between. `act` answers since when it holds something, or nothing
     /// to stop here, which makes the answer false.
     pub(crate) async fn steps(
         &mut self,
-        items: &[String],
-        mut act: impl AsyncFnMut(&Transaction<'_>, &[String]) -> Result<Option<Instant>, Stop>,
+        items: &[Item],
+        mut act: impl AsyncFnMut(&Transaction<'_>, &[&str]) -> Result<Option<Held>, Stop>,
     ) -> Result<bool, Stop> {
         let mut rest = items;
         let mut failed = 0;
         while !rest.is_empty() {
-            let (now, later) = rest.split_at(self.rows.min(rest.len()));
-            match self
-                .once(&mut async |tx: &Transaction<'_>| act(tx, now).await)
-                .await
-            {
+            let (now, later) = rest.split_at(lot(rest, self.lot));
+            let now: Vec<&str> = now.iter().map(|item| item.key.as_str()).collect();
+            let mut one_lot =
+                async |tx: &Transaction<'_>| {
+                    let held = act(tx, &now).await?;
+                    Ok(held.map(|Held { since, fixed }| {
+                        (since, since.elapsed().saturating_sub(fixed))
+                    }))
+                };
+            match self.once(&mut one_lot).await {
                 Ok(None) => return Ok(false),
-                Ok(Some(since)) => {
+                Ok(Some((since, work))) => {
                     (rest, failed) = (later, 0);
                     let held = since.elapsed();
-                    if held > LONG_STEP {
-                        self.rows = (self.rows / 2).max(1);
-                    } else if held < SHORT_STEP {
-                        self.rows = (self.rows * 2).min(MOST_ROWS);
+                    if work > LONG_STEP {
+                        self.lot = (self.lot / 2).max(ROW);
+                    } else if work < SHORT_STEP {
+                        self.lot = (self.lot * 2).min(LARGEST_LOT);
                     }
                     tokio::time::sleep(held.clamp(LEAST_REST, HOLD_LIMIT)).await;
                 }
@@ -236,12 +290,31 @@ impl<'a> Operator<'a> {
                         return Err(Stop::Held(last));
                     }
                     if ran_out {
-                        self.rows = (self.rows / 4).max(1);
+                        self.lot = (self.lot / 4).max(ROW);
                     }
                     tokio::time::sleep(PAUSE).await;
                 }
             }
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lot_is_weighed_and_never_empty() {
+        let items: Vec<Item> = [10, 10, 1010, 10]
+            .map(|weight| Item {
+                key: String::new(),
+                weight,
+            })
+            .into();
+        assert_eq!(lot(&items, 1000), 2);
+        assert_eq!(lot(&items[2..], 1000), 1);
+        assert_eq!(lot(&items, 5000), 4);
+        assert_eq!(lot(&[], 1000), 0);
     }
 }

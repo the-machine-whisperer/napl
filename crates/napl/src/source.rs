@@ -134,6 +134,134 @@ pub fn check_module_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// The most characters a module name or a hand-written anchor may hold.
+pub const MAX_NAME_CHARS: usize = 100;
+
+const MODULE_NAME_RULE: &str =
+    "a module name is 1 to 100 characters, each a letter or digit, -, _ or ., and is not . or ..";
+const ANCHOR_RULE: &str =
+    "an anchor written as {#id} is 1 to 100 ASCII letters, digits, -, _, / and .";
+
+/// Whether a prompt may be recorded under this module name.
+///
+/// The reader still takes any one-line name, so that what an older napl recorded
+/// stays readable; this rule is asked where a prompt would be recorded.
+pub fn is_module_name(name: &str) -> bool {
+    (1..=MAX_NAME_CHARS).contains(&name.chars().count())
+        && name != "."
+        && name != ".."
+        && name
+            .chars()
+            .all(|one| one.is_alphanumeric() || matches!(one, '-' | '_' | '.'))
+}
+
+/// Whether `{#anchor}` on a heading sets that anchor.
+pub fn is_anchor_name(anchor: &str) -> bool {
+    (1..=MAX_NAME_CHARS).contains(&anchor.len())
+        && anchor
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'/' | b'.'))
+}
+
+/// One name of a prompt that breaks the rule for names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameFault {
+    pub line: u32,
+    pub rule: &'static str,
+    pub detail: String,
+}
+
+/// Every module name and hand-written anchor of a prompt that breaks its rule,
+/// each with its file line.
+pub fn name_faults(text: &str) -> Vec<NameFault> {
+    let unified = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut faults = frontmatter_name_faults(&unified);
+    faults.extend(anchor_name_faults(&unified));
+    faults
+}
+
+/// A `{#...}` that sets no anchor stays in its heading's title, which is where
+/// the outline leaves it to be found.
+fn anchor_name_faults(unified: &str) -> Vec<NameFault> {
+    crate::amend::outline(unified)
+        .sections
+        .iter()
+        .filter(|section| section.level > 0 && !section.explicit)
+        .filter_map(|section| {
+            let (_, tail) = section.title.rsplit_once("{#")?;
+            let anchor = tail.strip_suffix('}')?.trim();
+            let line = unified[..section.start].matches('\n').count() as u32 + 1;
+            (!anchor.is_empty()).then(|| NameFault {
+                line,
+                rule: "anchor-grammar",
+                detail: format!("the heading anchor {anchor:?} breaks the rule: {ANCHOR_RULE}"),
+            })
+        })
+        .collect()
+}
+
+fn frontmatter_name_faults(unified: &str) -> Vec<NameFault> {
+    let Some(rest) = unified.strip_prefix("---\n") else {
+        return Vec::new();
+    };
+    let Some(front) = find_fence(rest).map(|fence| &rest[..fence.0]) else {
+        return Vec::new();
+    };
+    let Ok(fields) = parse_frontmatter(front) else {
+        return Vec::new();
+    };
+    let lines: Vec<&str> = front.split('\n').collect();
+    let line_of = |key: &str, name: &str| {
+        let from = lines
+            .iter()
+            .position(|line| line.starts_with(key))
+            .unwrap_or(0);
+        let found = lines[from..].iter().position(|line| line.contains(name));
+        (from + found.unwrap_or(0) + 2) as u32
+    };
+    let named = fields.module.iter().map(|name| ("module:", name));
+    let deps = fields.deps.iter().map(|name| ("deps:", name));
+    let roots = fields.roots.iter().flatten().map(|name| ("roots:", name));
+    named
+        .chain(deps)
+        .chain(roots)
+        .filter(|(_, name)| !is_module_name(name))
+        .map(|(key, name)| NameFault {
+            line: line_of(key, name),
+            rule: "module-name-grammar",
+            detail: format!("the `{key}` value {name:?} breaks the rule: {MODULE_NAME_RULE}"),
+        })
+        .collect()
+}
+
+/// Refuse to record a prompt whose names break the rule.
+pub fn check_names(path: &str, text: &str) -> Result<()> {
+    let faults = name_faults(text);
+    if faults.is_empty() {
+        return Ok(());
+    }
+    let said: Vec<String> = faults
+        .iter()
+        .map(|fault| format!("{path}:{}: {}", fault.line, fault.detail))
+        .collect();
+    let findings: Vec<serde_json::Value> = faults
+        .iter()
+        .map(|fault| {
+            serde_json::json!({
+                "detail": fault.detail,
+                "file": path,
+                "line": fault.line,
+                "rule": fault.rule,
+            })
+        })
+        .collect();
+    Err(crate::error::error_with(
+        OutcomeCode::MappingIntegrity,
+        said.join("; "),
+        serde_json::json!({ "findings": findings }),
+    ))
+}
+
 /// The semantic body of a prompt's bytes: the fence split and nothing else.
 ///
 /// A committed prompt is history. Its bytes were judged by the door that recorded

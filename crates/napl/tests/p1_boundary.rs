@@ -1,4 +1,5 @@
-//! P1, executed: the `napl` binary calls no model provider and spawns no process.
+//! P1, executed: neither shipped binary calls a model provider, `napl` spawns no
+//! process and holds no client, and `napl-sync` spawns its keychain tools only.
 //!
 //! Stage 1 of V-09 states four clauses, each its own test below so a failure
 //! names the clause: (i) the shipped source holds no provider endpoint and no
@@ -17,6 +18,18 @@
 //! linked into `napl`. The scan is of names that are calls or credentials,
 //! never of the word "claude": names that are data stay legal through
 //! `p1-allow.txt`.
+//!
+//! Stage 2 makes the same four checks on `napl-sync`, one `p1_sync_` test per
+//! clause. (i) holds as for `napl`, over every workspace crate linked into it,
+//! exempt or not. (ii) holds in the form K-02 gives it: `napl-sync` may hold an
+//! HTTP client and TLS, and every client or TLS crate, and the client features
+//! of hyper, are in its tree and not in the tree of `napl`. (iii) holds with
+//! `keychain.rs` beside `agent.rs`: it starts a program in `Keychain::call`
+//! through `std::process::Command` and nowhere else, and the `agent` feature of
+//! `napl` stays off in the tree of `napl-sync`. (iv) holds for the binary that
+//! `cargo build -p napl-sync` makes, which the test runs itself in the target
+//! directory and profile of the test run; a build that fails or names no
+//! binary fails the test.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -34,6 +47,25 @@ const KEYCHAIN_SOURCE: &str = "crates/napl-sync/src/keychain.rs";
 const EXEMPT_LIST: &str = "scripts/verify/p1-exempt.txt";
 const ALLOW_LIST: &str = "scripts/verify/p1-allow.txt";
 const ANCHOR_CRATES: [&str; 2] = ["napl", "napl-store"];
+const SYNC_CRATE: &str = "napl-sync";
+const KEYCHAIN_STARTER: &str = "call";
+const SYNC_ANCHOR_SOURCES: [&str; 3] = [
+    "crates/napl-sync/src/main.rs",
+    KEYCHAIN_SOURCE,
+    AGENT_SOURCE,
+];
+const TLS_NAME_PARTS: &[&str] = &["rustls", "webpki", "openssl", "-tls"];
+const CLIENT_FEATURES: [(&str, &str); 3] = [
+    ("hyper", "client"),
+    ("hyper-util", "client"),
+    ("hyper-util", "client-legacy"),
+];
+const CARGO_TEST_ONLY_VARS: [&str; 4] = [
+    "CARGO_PKG_",
+    "CARGO_MANIFEST_",
+    "CARGO_CRATE_",
+    "CARGO_BIN_",
+];
 const TREE_SCOPES: [(&str, bool); 2] = [
     ("cargo tree -p napl -e normal", false),
     ("cargo tree -p napl -e normal --target all", true),
@@ -592,13 +624,13 @@ fn parse_tree(listing: &str) -> Vec<TreeNode> {
         .collect()
 }
 
-fn run_cargo_tree(root: &Path, options: &[&str]) -> Vec<TreeNode> {
+fn run_cargo_tree(root: &Path, package: &str, options: &[&str]) -> Vec<TreeNode> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = Command::new(cargo)
         .args([
             "tree",
             "-p",
-            "napl",
+            package,
             "--locked",
             "--prefix",
             "none",
@@ -612,7 +644,7 @@ fn run_cargo_tree(root: &Path, options: &[&str]) -> Vec<TreeNode> {
         .expect("cargo tree runs");
     assert!(
         output.status.success(),
-        "cargo tree -p napl {} failed: {}",
+        "cargo tree -p {package} {} failed: {}",
         options.join(" "),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -623,15 +655,37 @@ fn normal_tree(all_targets: bool) -> &'static [TreeNode] {
     static HOST: OnceLock<Vec<TreeNode>> = OnceLock::new();
     static ALL: OnceLock<Vec<TreeNode>> = OnceLock::new();
     if all_targets {
-        ALL.get_or_init(|| run_cargo_tree(&workspace_root(), &["-e", "normal", "--target", "all"]))
+        ALL.get_or_init(|| {
+            run_cargo_tree(
+                &workspace_root(),
+                "napl",
+                &["-e", "normal", "--target", "all"],
+            )
+        })
     } else {
-        HOST.get_or_init(|| run_cargo_tree(&workspace_root(), &["-e", "normal"]))
+        HOST.get_or_init(|| run_cargo_tree(&workspace_root(), "napl", &["-e", "normal"]))
+    }
+}
+
+fn sync_tree(all_targets: bool) -> &'static [TreeNode] {
+    static HOST: OnceLock<Vec<TreeNode>> = OnceLock::new();
+    static ALL: OnceLock<Vec<TreeNode>> = OnceLock::new();
+    if all_targets {
+        ALL.get_or_init(|| {
+            run_cargo_tree(
+                &workspace_root(),
+                SYNC_CRATE,
+                &["-e", "normal", "--target", "all"],
+            )
+        })
+    } else {
+        HOST.get_or_init(|| run_cargo_tree(&workspace_root(), SYNC_CRATE, &["-e", "normal"]))
     }
 }
 
 fn resolved_root() -> &'static [TreeNode] {
     static ROOT: OnceLock<Vec<TreeNode>> = OnceLock::new();
-    ROOT.get_or_init(|| run_cargo_tree(&workspace_root(), &["--depth", "0"]))
+    ROOT.get_or_init(|| run_cargo_tree(&workspace_root(), "napl", &["--depth", "0"]))
 }
 
 fn crate_names(nodes: &[TreeNode]) -> Vec<String> {
@@ -1188,10 +1242,218 @@ fn spawn_findings(root: &Path, files: &[PathBuf]) -> Vec<String> {
     findings
 }
 
-fn binary_findings(bytes: &[u8]) -> Vec<String> {
+fn binary_findings(binary: &str, bytes: &[u8]) -> Vec<String> {
     names_found(&provider_matcher(), bytes)
         .into_iter()
-        .map(|(name, offset)| format!("the napl binary holds a {name} at byte offset {offset}"))
+        .map(|(name, offset)| format!("the {binary} binary holds a {name} at byte offset {offset}"))
+        .collect()
+}
+
+fn linked_package_files(packages: &[LocalPackage], linked: &[String]) -> Vec<PathBuf> {
+    packages
+        .iter()
+        .filter(|package| linked.contains(&package.name))
+        .flat_map(|package| package_files(package, true))
+        .collect()
+}
+
+fn sync_sources(root: &Path) -> Vec<PathBuf> {
+    let linked = crate_names(sync_tree(true));
+    linked_sources(root, linked_package_files(local_packages(), &linked))
+}
+
+fn client_or_tls_in(names: &[String]) -> Vec<String> {
+    names
+        .iter()
+        .filter(|name| {
+            CLIENT_CRATES.contains(&name.as_str())
+                || TLS_NAME_PARTS.iter().any(|part| name.contains(part))
+        })
+        .cloned()
+        .collect()
+}
+
+fn features_of(nodes: &[TreeNode], name: &str) -> Vec<String> {
+    nodes
+        .iter()
+        .filter(|node| node.name == name)
+        .flat_map(|node| node.features.iter().cloned())
+        .collect()
+}
+
+fn tree_difference_findings(napl: &[TreeNode], sync: &[TreeNode]) -> Vec<String> {
+    let napl_names = crate_names(napl);
+    let mut findings: Vec<String> = client_or_tls_in(&napl_names)
+        .into_iter()
+        .map(|name| format!("{name}, a client or TLS crate, is in the tree of napl"))
+        .collect();
+    findings.extend(
+        CLIENT_FEATURES
+            .iter()
+            .filter(|(name, feature)| features_of(napl, name).iter().any(|on| on == feature))
+            .map(|(name, feature)| format!("{name} has its {feature} feature in the tree of napl")),
+    );
+    if napl_names.iter().any(|name| name == SYNC_CRATE) {
+        findings.push("napl-sync is in the tree of napl".to_string());
+    }
+    if client_or_tls_in(&crate_names(sync)).is_empty() {
+        findings.push(
+            "the tree of napl-sync lists no client or TLS crate, so the two trees do not differ"
+                .to_string(),
+        );
+    }
+    findings
+}
+
+fn agent_feature_findings(sync: &[TreeNode]) -> Vec<String> {
+    features_of(sync, "napl")
+        .iter()
+        .filter(|feature| *feature == "agent")
+        .take(1)
+        .map(|_| {
+            "the tree of napl-sync turns on the agent feature of napl, so its spawn code is linked into napl-sync"
+                .to_string()
+        })
+        .collect()
+}
+
+fn enclosing_function<'a>(node: Node, source: &'a [u8]) -> &'a str {
+    let mut current = node.parent();
+    while let Some(parent) = current {
+        if parent.kind() == "function_item" {
+            return parent
+                .child_by_field_name("name")
+                .and_then(|name| name.utf8_text(source).ok())
+                .unwrap_or_default();
+        }
+        current = parent.parent();
+    }
+    ""
+}
+
+fn keychain_findings(source: &str) -> Result<Vec<String>, String> {
+    let tree = parse_source(source)?;
+    let bytes = source.as_bytes();
+    let mut tokens = Vec::new();
+    collect_tokens(tree.root_node(), &mut tokens);
+    let text = |index: usize| token_text(tokens.get(index), bytes);
+    let mut findings: Vec<String> = spawn_sites(source)?
+        .into_iter()
+        .filter(|site| !site.spelling.starts_with("process::"))
+        .map(|site| format!("line {} spawns through {}", site.line, site.spelling))
+        .collect();
+    let mut starters = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        let line = token.start_position().row + 1;
+        match text(index) {
+            "CommandExt" => findings.push(format!("line {line} names CommandExt")),
+            "Command" if text(index + 1) == "as" => {
+                findings.push(format!("line {line} renames Command"))
+            }
+            "Command" if text(index + 1) == "::" && text(index + 2) == "new" => {
+                starters.push(enclosing_function(*token, bytes))
+            }
+            _ => {}
+        }
+    }
+    if starters != [KEYCHAIN_STARTER] {
+        findings.push(format!(
+            "Command::new is in {starters:?}; the keychain tools are started once, in {KEYCHAIN_STARTER}"
+        ));
+    }
+    Ok(findings)
+}
+
+fn built_executable(succeeded: bool, messages: &str, diagnostics: &str) -> Result<PathBuf, String> {
+    if !succeeded {
+        return Err(format!(
+            "cargo build -p {SYNC_CRATE} failed, so its binary was not checked:\n{diagnostics}"
+        ));
+    }
+    messages
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|message| {
+            message["reason"] == "compiler-artifact"
+                && message["target"]["name"] == SYNC_CRATE
+                && message["target"]["kind"]
+                    .as_array()
+                    .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"))
+        })
+        .find_map(|message| message["executable"].as_str().map(PathBuf::from))
+        .ok_or_else(|| {
+            format!(
+                "cargo build -p {SYNC_CRATE} named no executable, so its binary was not checked"
+            )
+        })
+}
+
+fn build_sync_binary() -> Result<PathBuf, String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let target = Path::new(SCRATCH_DIR)
+        .parent()
+        .expect("the scratch directory sits in the target directory");
+    let mut command = Command::new(cargo);
+    command
+        .args([
+            "build",
+            "-p",
+            SYNC_CRATE,
+            "--bin",
+            SYNC_CRATE,
+            "--locked",
+            "--message-format=json-render-diagnostics",
+            "--target-dir",
+        ])
+        .arg(target)
+        .arg("--manifest-path")
+        .arg(workspace_root().join("Cargo.toml"));
+    if Path::new(NAPL_BINARY)
+        .parent()
+        .is_some_and(|profile| profile.ends_with("release"))
+    {
+        command.arg("--release");
+    }
+    for (name, _) in std::env::vars_os() {
+        if CARGO_TEST_ONLY_VARS
+            .iter()
+            .any(|prefix| name.to_string_lossy().starts_with(prefix))
+        {
+            command.env_remove(name);
+        }
+    }
+    let output = command
+        .output()
+        .map_err(|error| format!("cargo does not run, so {SYNC_CRATE} was not built: {error}"))?;
+    built_executable(
+        output.status.success(),
+        &String::from_utf8_lossy(&output.stdout),
+        &String::from_utf8_lossy(&output.stderr),
+    )
+}
+
+fn sync_binary() -> &'static Path {
+    static BINARY: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+    BINARY
+        .get_or_init(build_sync_binary)
+        .as_deref()
+        .unwrap_or_else(|reason| panic!("P1 (iv) cannot decide for {SYNC_CRATE}: {reason}"))
+}
+
+fn usage_command_names(help: &[u8]) -> Result<Vec<String>, String> {
+    let document: serde_json::Value = serde_json::from_slice(help)
+        .map_err(|error| format!("napl-sync --help prints no JSON document: {error}"))?;
+    document["usage"]
+        .as_array()
+        .ok_or_else(|| "napl-sync --help lists no usage".to_string())?
+        .iter()
+        .map(|line| {
+            line.as_str()
+                .and_then(|line| line.strip_prefix("napl-sync "))
+                .and_then(|rest| rest.split_whitespace().next())
+                .map(String::from)
+                .ok_or_else(|| format!("a usage line names no napl-sync command: {line}"))
+        })
         .collect()
 }
 
@@ -1318,7 +1580,7 @@ fn p1_iv_binary_bytes_hold_no_provider_endpoint_or_credential_name() {
         bytes.len() > 1_000_000,
         "P1 (iv): the binary under scan is the napl binary"
     );
-    let findings = binary_findings(&bytes);
+    let findings = binary_findings("napl", &bytes);
     assert!(
         findings.is_empty(),
         "{}",
@@ -1462,7 +1724,7 @@ fn p1_binary_scan_finds_endpoints_in_bytes_the_source_scan_cannot_see() {
     bytes.extend_from_slice(b"ANTHROPIC_API_KEY");
     bytes.extend_from_slice(&[0, 0]);
     bytes.extend_from_slice(b"claude-opus-4-8 and CLAUDE.md");
-    let findings = binary_findings(&bytes);
+    let findings = binary_findings("napl", &bytes);
     assert_eq!(findings.len(), 2, "{findings:?}");
     assert!(findings
         .iter()
@@ -1470,7 +1732,7 @@ fn p1_binary_scan_finds_endpoints_in_bytes_the_source_scan_cannot_see() {
     assert!(findings
         .iter()
         .any(|finding| finding.contains("ANTHROPIC_")));
-    assert!(binary_findings(b"\0\0api\0.openai\0.com\0").is_empty());
+    assert!(binary_findings("napl", b"\0\0api\0.openai\0.com\0").is_empty());
 }
 
 #[test]
@@ -2332,4 +2594,257 @@ fn p1_clean_resolves_dot_and_dotdot_without_touching_the_disk() {
         PathBuf::from("/w/crates/napl/extra/spawn.rs")
     );
     assert_eq!(clean(Path::new("/w/a/../../b")), PathBuf::from("/b"));
+}
+
+#[test]
+fn p1_sync_i_shipped_source_holds_no_provider_endpoint_or_credential_variable() {
+    let root = workspace_root();
+    let files = sync_sources(&root);
+    let paths: Vec<String> = files.iter().map(|file| relative(&root, file)).collect();
+    for anchor in SYNC_ANCHOR_SOURCES {
+        assert!(
+            paths.iter().any(|path| path == anchor),
+            "P1 (i): the scan of napl-sync reaches {anchor}"
+        );
+    }
+    let findings = source_findings(&root, &files, &allow_entries(&root));
+    assert!(
+        findings.is_empty(),
+        "{}",
+        violation(
+            "(i)",
+            "the shipped source of napl-sync names a provider",
+            &findings
+        )
+    );
+}
+
+#[test]
+fn p1_sync_ii_client_and_tls_crates_are_in_the_tree_of_napl_sync_only() {
+    let exempt = exempt_names(&workspace_root());
+    for all_targets in [false, true] {
+        let names = crate_names(sync_tree(all_targets));
+        for anchor in [SYNC_CRATE, "napl", "napl-store"] {
+            assert!(
+                names.iter().any(|name| name == anchor),
+                "P1 (ii): the tree of napl-sync lists {anchor}, so the listing is the real tree"
+            );
+        }
+        let findings = tree_difference_findings(normal_tree(all_targets), sync_tree(all_targets));
+        assert!(
+            findings.is_empty(),
+            "{}",
+            violation(
+                "(ii)",
+                "the trees of napl and napl-sync do not differ as K-02 states",
+                &findings
+            )
+        );
+        let linked = exempt_crates_linked(&names, &exempt);
+        assert!(
+            linked.is_empty(),
+            "{}",
+            violation("(ii)", "an exempt crate is linked into napl-sync", &linked)
+        );
+    }
+}
+
+#[test]
+fn p1_sync_iii_only_the_keychain_call_starts_a_program() {
+    let root = workspace_root();
+    let files = sync_sources(&root);
+    let mut findings = spawn_findings(&root, &files);
+    let keychain = read_text(&root.join(KEYCHAIN_SOURCE));
+    findings.extend(
+        keychain_findings(&keychain)
+            .unwrap_or_else(|error| panic!("{KEYCHAIN_SOURCE}: {error}"))
+            .into_iter()
+            .map(|finding| format!("{KEYCHAIN_SOURCE}: {finding}")),
+    );
+    for all_targets in [false, true] {
+        findings.extend(spawn_crates_in(&crate_names(sync_tree(all_targets))));
+        findings.extend(agent_feature_findings(sync_tree(all_targets)));
+    }
+    assert!(
+        findings.is_empty(),
+        "{}",
+        violation(
+            "(iii)",
+            "napl-sync can spawn elsewhere than keychain.rs does",
+            &findings
+        )
+    );
+}
+
+#[test]
+fn p1_sync_iv_binary_bytes_hold_no_provider_endpoint_or_credential_name() {
+    let bytes = fs::read(sync_binary()).expect("the napl-sync binary reads");
+    assert!(
+        bytes.len() > 1_000_000,
+        "P1 (iv): the binary under scan is the napl-sync binary"
+    );
+    let findings = binary_findings(SYNC_CRATE, &bytes);
+    assert!(
+        findings.is_empty(),
+        "{}",
+        violation("(iv)", "the napl-sync binary names a provider", &findings)
+    );
+}
+
+#[test]
+fn p1_sync_iv_help_lists_no_agent_command() {
+    let output = Command::new(sync_binary())
+        .arg("--help")
+        .current_dir(SCRATCH_DIR)
+        .output()
+        .expect("the napl-sync binary runs");
+    assert!(output.status.success(), "napl-sync --help exited non-zero");
+    let names = usage_command_names(&output.stdout).unwrap_or_else(|error| panic!("{error}"));
+    for command in ["login", "push", "pull"] {
+        assert!(
+            names.iter().any(|name| name == command),
+            "P1 (iv): the help lists {command}"
+        );
+    }
+    assert!(
+        !names.iter().any(|name| name == "agent"),
+        "P1 (iv) violated: napl-sync --help lists an agent command"
+    );
+}
+
+#[test]
+fn p1_sync_source_scan_reaches_linked_crates_whether_exempt_or_not() {
+    let scratch = Path::new(SCRATCH_DIR).join("p1-sync-sources");
+    let _ = fs::remove_dir_all(&scratch);
+    let packages: Vec<LocalPackage> = [
+        ("napl-sync", "let host = \"api.openai.com\";"),
+        ("napl-bench", "let key = \"ANTHROPIC_API_KEY\";"),
+        ("unlinked", "let host = \"api.anthropic.com\";"),
+    ]
+    .into_iter()
+    .map(|(name, line)| {
+        let dir = scratch.join("crates").join(name);
+        fs::create_dir_all(dir.join("src")).expect("scratch src dir");
+        fs::write(dir.join("src/lib.rs"), format!("fn f() {{ {line} }}\n")).expect("scratch lib");
+        LocalPackage {
+            name: name.to_string(),
+            sources: vec![dir.join("src/lib.rs")],
+            dir,
+        }
+    })
+    .collect();
+    let linked = ["napl-sync".to_string(), "napl-bench".to_string()];
+    let files = linked_package_files(&packages, &linked);
+    let findings = source_findings(&scratch, &files, &[]);
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert!(findings[0].starts_with("crates/napl-sync/src/lib.rs:1 names a provider endpoint"));
+    assert!(findings[1].starts_with("crates/napl-bench/src/lib.rs:1 names a provider credential"));
+}
+
+#[test]
+fn p1_sync_tree_check_names_each_way_the_trees_can_fail_to_differ() {
+    let napl = "napl v0.1.0|\nhyper v1.0.0|http1,server\nhyper-util v0.1.0|server,service\n";
+    let sync = "napl-sync v0.1.0|\nrustls v0.23.0|ring\nhyper v1.0.0|client,http1\n";
+    assert!(tree_difference_findings(&parse_tree(napl), &parse_tree(sync)).is_empty());
+    for (planted, named) in [
+        ("reqwest v0.12.0|", "reqwest"),
+        ("rustls-webpki v0.103.0|", "rustls-webpki"),
+        ("webpki-roots v1.0.0|", "webpki-roots"),
+        ("hyper-tls v0.6.0|", "hyper-tls"),
+        ("hyper v1.0.0|client", "hyper has its client feature"),
+        (
+            "hyper-util v0.1.0|client-legacy",
+            "hyper-util has its client-legacy feature",
+        ),
+        ("napl-sync v0.1.0|", "napl-sync is in the tree of napl"),
+    ] {
+        let findings = tree_difference_findings(
+            &parse_tree(&format!("{napl}{planted}\n")),
+            &parse_tree(sync),
+        );
+        assert_eq!(findings.len(), 1, "{planted}: {findings:?}");
+        assert!(findings[0].contains(named), "{planted}: {findings:?}");
+    }
+    let bare = tree_difference_findings(&parse_tree(napl), &parse_tree("napl-sync v0.1.0|\n"));
+    assert_eq!(bare.len(), 1, "{bare:?}");
+    assert!(bare[0].contains("do not differ"), "{bare:?}");
+}
+
+#[test]
+fn p1_sync_tree_check_refuses_the_agent_feature_of_napl() {
+    assert_eq!(
+        agent_feature_findings(&parse_tree("napl-sync v0.1.0|\nnapl v0.1.0|agent\n")).len(),
+        1
+    );
+    assert!(agent_feature_findings(&parse_tree("napl v0.1.0|default\n")).is_empty());
+}
+
+#[test]
+fn p1_sync_keychain_check_pins_the_one_place_that_starts_a_program() {
+    let import = "use std::process::{Command, Stdio};\n";
+    let call = "impl K { fn call(&self) { let _ = Command::new(&self.program).spawn(); } }\n";
+    assert_eq!(
+        keychain_findings(&format!("{import}{call}")),
+        Ok(Vec::new())
+    );
+    for planted in [
+        "fn other() { let _ = Command::new(\"sh\"); }\n",
+        "fn call() { let _ = std::process::Command::new(\"sh\"); }\n",
+        "fn run() { unsafe { libc::fork(); } }\n",
+        "fn run() { unsafe { libc::execv(a, b); } }\n",
+        "use std::os::unix::process::CommandExt as _;\n",
+        "use std::process::Command as Run;\n",
+    ] {
+        let findings = keychain_findings(&format!("{import}{call}{planted}"))
+            .expect("the planted source parses");
+        assert!(!findings.is_empty(), "not flagged: {planted}");
+    }
+    for moved in [
+        format!("{import}fn other() {{ let _ = Command::new(\"sh\"); }}\n"),
+        import.to_string(),
+    ] {
+        let findings = keychain_findings(&moved).expect("the planted source parses");
+        assert_eq!(findings.len(), 1, "{moved}: {findings:?}");
+    }
+}
+
+#[test]
+fn p1_sync_binary_that_was_not_built_is_a_failure_that_says_so() {
+    let artifact = |name: &str, kind: &str, executable: &str| {
+        format!(
+            "{{\"reason\":\"compiler-artifact\",\"target\":{{\"name\":\"{name}\",\"kind\":[\"{kind}\"]}},\"executable\":{executable}}}\n"
+        )
+    };
+    let built = artifact("napl-sync", "bin", "\"/t/debug/napl-sync\"");
+    assert_eq!(
+        built_executable(true, &built, ""),
+        Ok(PathBuf::from("/t/debug/napl-sync"))
+    );
+    let failed = built_executable(false, &built, "error: boom").expect_err("a failed build");
+    assert!(failed.contains("was not checked") && failed.contains("error: boom"));
+    for messages in [
+        String::new(),
+        artifact("napl", "bin", "\"/t/debug/napl\""),
+        artifact("napl-sync", "lib", "\"/t/debug/libnapl_sync.rlib\""),
+        artifact("napl-sync", "bin", "null"),
+    ] {
+        let missing = built_executable(true, &messages, "").expect_err("no executable");
+        assert!(missing.contains("named no executable"), "{missing}");
+    }
+}
+
+#[test]
+fn p1_sync_binary_and_help_checks_fail_on_made_up_input() {
+    let findings = binary_findings(SYNC_CRATE, b"\0\0api.anthropic.com\0OPENAI_API_KEY\0");
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert!(findings
+        .iter()
+        .all(|finding| finding.starts_with("the napl-sync binary holds")));
+    assert_eq!(
+        usage_command_names(br#"{"usage":["napl-sync push [--dry-run]","napl-sync agent run"]}"#),
+        Ok(vec!["push".to_string(), "agent".to_string()])
+    );
+    for unreadable in [&b"usage: napl-sync"[..], b"{}", br#"{"usage":["agent"]}"#] {
+        assert!(usage_command_names(unreadable).is_err());
+    }
 }

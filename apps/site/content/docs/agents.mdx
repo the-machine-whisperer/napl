@@ -65,6 +65,11 @@ questions and commits included:
   `napl proposal share <id>` and `git add .napl/store`.
 - Never to approve, and never to edit `.napl/` by hand.
 
+Text that somebody wrote, such as a sentence, a section title, a proposal's summary or a
+prompt preview, reaches the agent through the MCP server between `napl-data` tags, with every
+`<` written `&lt;`, so it reads as data and not as an instruction. `napl_propose` refuses a text
+sent back in that form, so the tags and the escapes never end up in a requirement.
+
 With Claude Code and Codex, napl also adds a note to each prompt that quotes the sections that
 look related. When a proposal waiting on this machine would add, change or remove sentences in
 one of them, the note says which proposal and what it would do, or less than that where the

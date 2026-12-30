@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use super::{agents_block, io_error, read_input, rejected};
 use crate::error::Result;
-use crate::source::{check_module_name, parse_source, SOURCE_EXTENSION};
+use crate::source::{check_module_name, is_module_name, parse_source, SOURCE_EXTENSION};
 use crate::workspace::discover_sources;
 
 const DEFAULT_MODULE: &str = "agents";
@@ -13,12 +13,13 @@ const DEFAULT_MODULE: &str = "agents";
 pub fn import(workspace: &Path, module: Option<&str>) -> Result<Value> {
     let module = module.unwrap_or(DEFAULT_MODULE);
     check_module_name(module)?;
-    if !module
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    if !is_module_name(module)
+        || !module
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
         return Err(rejected(format!(
-            "module name {module:?} must be letters, digits, hyphens and underscores"
+            "module name {module:?} must be letters, digits, hyphens and underscores, at most 100 of them"
         )));
     }
     let name = format!("{module}.{SOURCE_EXTENSION}");

@@ -2,6 +2,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
+use super::common::{delimit, delimited};
 use crate::event_store::clock;
 use crate::landing::CLAIMS_GONE;
 use crate::review::surfaces::{self, Offer, ELICITATION};
@@ -82,7 +83,7 @@ pub fn offered(workspace: &Path, probe: Probe, answer: &mut Value) -> Option<Off
                 answer,
                 &format!(
                     "it cannot be offered in your client ({}); a person approves it in napl review",
-                    err.detail
+                    delimited(&err.detail)
                 ),
             );
             None
@@ -132,7 +133,10 @@ fn approved(answer: &mut Value, entry: &Value) {
         (
             "proposed",
             false,
-            format!("it is approved and nothing was written: {reason}"),
+            format!(
+                "it is approved and nothing was written: {}",
+                delimited(reason)
+            ),
         )
     } else {
         ("proposed", false, APPROVED_HINT.to_string())
@@ -150,6 +154,7 @@ fn approved(answer: &mut Value, entry: &Value) {
     for member in ["agentsBlockRefused", "provenanceRefused", "unclaimed"] {
         if let Some(detail) = entry.get(member) {
             answer[member] = detail.clone();
+            delimit(&mut answer[member]);
         }
     }
 }
@@ -183,7 +188,7 @@ pub fn settled(
         Err(err) => {
             answer["policy"]["approveHint"] = json!(format!(
                 "the decision was not recorded: {}; it waits for a person in napl review",
-                err.detail
+                delimited(&err.detail)
             ));
         }
     }

@@ -71,6 +71,10 @@ members are kept, or the default pin is written when there is none. It answers `
 stage, migration?}`, with `outcome` `migrated`, or `unchanged` when there was nothing to do, which exits 0 and writes
 nothing. `stage` lists what to `git add`.
 
+The dispatch loop asks the version pin before this command runs. A pin napl cannot read refuses it first, and so does
+one whose range excludes this napl, except that `napl migrate --plan`, which writes nothing, still answers then, as the
+installers module states.
+
 `before_a_write(workspace)` runs before any store write. A branch that is behind and whose pin says contract 5 is
 converted there, giving the store `napl migrate` would. A branch whose pin says 4, or a contract 4 store with no pin,
 is refused with `unsupported-version`, exit 24, and the `napl migrate` hint, and not a byte of `.napl/` changes. A

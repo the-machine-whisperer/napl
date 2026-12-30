@@ -103,6 +103,14 @@ pub fn injected_event_id(context: &str) -> String {
         .to_string()
 }
 
+/// The text an MCP answer marks as data, as it reads.
+pub fn plain(shown: &Value) -> String {
+    let text = shown.as_str().unwrap_or_default();
+    text.strip_prefix("<napl-data>\n")
+        .and_then(|rest| rest.strip_suffix("\n</napl-data>"))
+        .map_or_else(|| text.to_string(), |body| body.replace("&lt;", "<"))
+}
+
 /// Write a file, creating parents.
 pub fn write(path: &Path, contents: &str) {
     if let Some(parent) = path.parent() {

@@ -7,350 +7,374 @@ entries:
       - 15
     file: "crates/napl/src/drift.rs"
     lines:
-      - 57
-      - 109
+      - 60
+      - 112
     note: "napl drift prints the report of the head and its findings"
   - promptLines:
       - 9
       - 23
     file: "crates/napl/src/drift.rs"
     lines:
-      - 121
-      - 254
+      - 124
+      - 271
     note: "the report names five kinds of finding, identified and ordered, at levels d0 and d1"
   - promptLines:
       - 25
       - 35
     file: "crates/napl/src/drift.rs"
     lines:
-      - 274
-      - 341
+      - 291
+      - 358
     note: "the baseline is the last landing: a covered file is compared with what that landing recorded, and a landing quiets the byte finding but never an uncovered change"
   - promptLines:
       - 37
       - 50
     file: "crates/napl/src/drift.rs"
     lines:
-      - 295
       - 312
+      - 329
     note: "removed lines and gone or emptied covered files are uncovered changes"
   - promptLines:
       - 52
       - 58
     file: "crates/napl/src/drift.rs"
     lines:
-      - 343
-      - 369
+      - 360
+      - 386
     note: "satisfies-stale compares the hash of the spec section on disk with the one recorded"
   - promptLines:
       - 60
       - 61
     file: "crates/napl/src/drift.rs"
     lines:
-      - 371
-      - 765
+      - 388
+      - 840
     note: "a generated module is judged from its recorded references and the history of its landings"
   - promptLines:
-      - 140
-      - 151
+      - 157
+      - 168
     file: "crates/napl/src/drift.rs"
     lines:
-      - 111
-      - 119
+      - 114
+      - 122
     note: "the report narrows to one module and to the lines of a diff"
   - promptLines:
-      - 140
-      - 151
+      - 157
+      - 168
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1924
-      - 2104
+      - 1995
+      - 2175
     note: "hunks read from git diff output keep only the uncovered changes inside them"
   - promptLines:
       - 3
       - 5
     file: "crates/napl/src/drift.rs"
     lines:
-      - 200
-      - 213
+      - 203
+      - 230
     note: "the report is derived when asked for, from the head, its states and the generated history read off it"
   - promptLines:
       - 22
       - 22
     file: "crates/napl/src/drift.rs"
     lines:
-      - 379
-      - 384
+      - 396
+      - 401
     note: "a generated module reports each file its history still holds open as one uncovered change"
   - promptLines:
       - 65
       - 70
     file: "crates/napl/src/drift.rs"
     lines:
-      - 868
-      - 870
+      - 943
+      - 945
     note: "a changed file that no changed block explained opens a finding only where the landing is attributed"
   - promptLines:
       - 66
       - 70
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1786
-      - 1806
+      - 1857
+      - 1877
     note: "blocks are named by their text less the blank lines before and after them, for this differ alone"
   - promptLines:
       - 72
       - 78
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1595
-      - 1638
+      - 1666
+      - 1709
     note: "a changed prompt block owns a file on either side, over the files the landing changed and the open ones it left alone"
   - promptLines:
       - 76
       - 77
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1878
-      - 1881
+      - 1949
+      - 1952
     note: "bytes back to those before the unexplained change close the finding"
   - promptLines:
       - 86
       - 92
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1878
-      - 1881
+      - 1949
+      - 1952
     note: "a file given up stays reported over later landings until its bytes come back, a changed block owns it or the note of a new claim names it"
   - promptLines:
       - 73
       - 78
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1845
-      - 1857
+      - 1916
+      - 1928
     note: "a removed module closes all its findings"
   - promptLines:
       - 79
       - 81
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1709
-      - 1732
+      - 1780
+      - 1803
     note: "a claim is compared by the words of its prompt range, its code range and its note"
   - promptLines:
       - 79
       - 80
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1641
-      - 1647
+      - 1712
+      - 1718
     note: "a claim the record before did not hold, on a file the landing left alone, closes its finding"
   - promptLines:
       - 82
       - 84
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1711
-      - 1714
+      - 1782
+      - 1785
     note: "the automatic map is left out of the claims a landing is compared by"
   - promptLines:
       - 102
       - 103
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1742
-      - 1769
+      - 1813
+      - 1840
     note: "a removed and an added path with the same bytes are a move, paired in path order, and leave the changes"
   - promptLines:
       - 103
       - 104
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1808
-      - 1843
+      - 1879
+      - 1914
     note: "a finding open on the old path goes on at the new one and is closed at the old"
   - promptLines:
       - 104
       - 105
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1771
-      - 1784
+      - 1842
+      - 1855
     note: "the old record is read under the new names, so a claim made there anew counts"
   - promptLines:
       - 120
       - 122
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1581
-      - 1592
+      - 1652
+      - 1663
     note: "the same body and claims explain nothing, and only a state that records an attribution opens"
   - promptLines:
       - 124
       - 126
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1091
-      - 1133
+      - 1166
+      - 1208
     note: "after a merge a finding open on either side stays unless the other side alone closed it for those bytes"
   - promptLines:
       - 126
       - 128
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1525
-      - 1528
+      - 1596
+      - 1599
     note: "a landing whose objects are missing keeps what stood, still following a moved file"
   - promptLines:
       - 130
       - 136
     file: "crates/napl/src/drift.rs"
     lines:
-      - 609
-      - 650
+      - 628
+      - 725
     note: "the history is read in passes: the landed trees, the changes still open, a replay, and a look further back for the landing that opened what still stands"
   - promptLines:
-      - 147
-      - 148
+      - 164
+      - 165
     file: "crates/napl/src/drift.rs"
     lines:
-      - 2000
-      - 2004
+      - 2071
+      - 2075
     note: "the new name of a rename is among the files the diff names"
   - promptLines:
       - 10
       - 12
     file: "crates/napl/src/drift.rs"
     lines:
-      - 186
-      - 197
+      - 189
+      - 200
     note: "openedBy is set aside while the id is hashed, so it never enters it"
   - promptLines:
       - 73
       - 75
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1597
-      - 1608
+      - 1668
+      - 1679
     note: "over files the landing left alone the automatic map owns nothing"
   - promptLines:
       - 86
       - 90
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1028
-      - 1064
+      - 1103
+      - 1139
     note: "a finding on a given-up file ends for good once another module holds the path"
   - promptLines:
       - 90
       - 92
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1648
-      - 1669
+      - 1719
+      - 1740
     note: "a claim the record did not hold whose note contains the full path names the given-up file"
   - promptLines:
       - 93
       - 93
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1889
-      - 1891
+      - 1960
+      - 1962
     note: "a claim naming the file in the landing that gives it up opens nothing"
   - promptLines:
       - 93
       - 94
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1533
-      - 1542
+      - 1604
+      - 1613
     note: "a given-up file held again is asked about as a changed one"
   - promptLines:
       - 96
       - 97
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1901
-      - 1919
+      - 1972
+      - 1990
     note: "a finding a landing opens carries that landing as the one that opened it"
   - promptLines:
       - 97
       - 99
     file: "crates/napl/src/drift.rs"
     lines:
-      - 521
-      - 528
+      - 540
+      - 547
     note: "openings order by depth from the root and then by transition name"
   - promptLines:
       - 97
       - 99
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1128
-      - 1133
+      - 1203
+      - 1208
     note: "two findings that become one keep the earlier opening, or none where either is unknown"
   - promptLines:
       - 99
       - 100
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1837
-      - 1843
+      - 1908
+      - 1914
     note: "a landing that cannot be judged leaves a later finding on its files with no opening"
   - promptLines:
       - 109
       - 111
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1209
-      - 1252
+      - 1282
+      - 1325
     note: "a hand over is read from the handed-over transition and the read set that names the taking one"
   - promptLines:
       - 111
       - 112
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1295
-      - 1306
+      - 1368
+      - 1379
     note: "a file given away or taken with the same bytes is no change of either module"
   - promptLines:
       - 112
       - 114
     file: "crates/napl/src/drift.rs"
     lines:
-      - 987
-      - 1016
+      - 1062
+      - 1091
     note: "what stood on a handed file in the giving module goes on in the taking one"
   - promptLines:
       - 117
       - 118
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1303
-      - 1304
+      - 1376
+      - 1377
     note: "a taken file with other bytes is a change from the bytes it was given"
   - promptLines:
       - 118
       - 119
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1283
-      - 1293
+      - 1356
+      - 1366
     note: "a first landing adopts what it holds except what it took"
   - promptLines:
       - 133
       - 134
     file: "crates/napl/src/drift.rs"
     lines:
-      - 1379
-      - 1424
+      - 1452
+      - 1497
     note: "the replay follows which module holds each given-up path"
   - promptLines:
       - 135
       - 136
     file: "crates/napl/src/drift.rs"
     lines:
-      - 200
-      - 254
+      - 203
+      - 271
     note: "the one report status and the digest counts read"
+  - promptLines:
+      - 140
+      - 141
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 218
+      - 218
+    note: "the report reads through a remembering store"
+  - promptLines:
+      - 142
+      - 144
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 208
+      - 211
+    note: "report_of takes the prompts the caller has discovered"
+  - promptLines:
+      - 146
+      - 151
+    file: "crates/napl/src/drift.rs"
+    lines:
+      - 679
+      - 724
+    note: "the last history read is kept and used only for the same head and declarations while the store answers as it did"

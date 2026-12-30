@@ -35,7 +35,7 @@ use crate::error::{error, error_payload, OutcomeCode, Result};
 use crate::kinds::ModuleKind;
 use crate::objects::{read_module_state, snapshot_states};
 use crate::receipt::parse_receipt;
-use crate::source::SourceModule;
+use crate::source::{check_names, SourceModule};
 use crate::store_view::{flatten_tree, get_blob, has_object, ObjectSource};
 use crate::target::{
     builtin_target, entry_file_paths, is_manifest_path, is_owned_path, owned_globs, placement_root,
@@ -139,6 +139,7 @@ pub fn add(
             format!("module {module:?} has no prompt file in the workspace"),
         )
     })?;
+    check_working_names(workspace, prompt)?;
     let store = disk::open(workspace);
     if prompt.kind != ModuleKind::Generated {
         if !matches!(take, Take::No) {
@@ -300,6 +301,48 @@ fn takes_no_file(prompt: &SourceModule) -> crate::error::CompilerError {
     ))
 }
 
+/// Refuse to stage a prompt of the working tree whose names break the rule.
+fn check_working_names(workspace: &Path, prompt: &SourceModule) -> Result<()> {
+    let path = workspace.join(&prompt.path);
+    let text = std::fs::read_to_string(&path).map_err(|err| disk::io(&path, &err))?;
+    check_names(&prompt.path, &text)
+}
+
+/// The same rule over the prompt a staged record would install: its own copy, or
+/// the working-tree file when it carries none. A record that does not read is
+/// left to the commit, which says so.
+fn check_staged_names(workspace: &Path, record: &Path) -> Result<()> {
+    let Ok(dir) = record_directory(record) else {
+        return Ok(());
+    };
+    let Ok(meta) = record_meta(&dir) else {
+        return Ok(());
+    };
+    let module = meta["module"].as_str().unwrap_or_default();
+    let staged = dir.join(DOCS_PROMPT_FILE);
+    let working = || {
+        discover_sources(workspace)
+            .ok()?
+            .into_iter()
+            .find(|source| source.module == module)
+            .map(|source| source.path)
+    };
+    let path = meta["promptPath"]
+        .as_str()
+        .map(str::to_string)
+        .or_else(working);
+    let shown = path.unwrap_or_else(|| display_path(workspace, &staged));
+    let read = if staged.is_file() {
+        staged
+    } else {
+        workspace.join(&shown)
+    };
+    match std::fs::read_to_string(read) {
+        Ok(text) => check_names(&shown, &text),
+        Err(_) => Ok(()),
+    }
+}
+
 /// `napl add` for a module that owns no output. There is no candidate, no usage
 /// to meter and nothing to leave unproven, so a flag that means one is refused
 /// rather than ignored, and the module lands whole against the working tree.
@@ -446,6 +489,13 @@ pub fn add_working_tree_paths(
     }
 
     prompts.retain(|prompt| !grouped.contains_key(&prompt.module));
+    for source in sources
+        .iter()
+        .filter(|source| grouped.contains_key(&source.module))
+        .chain(&prompts)
+    {
+        check_working_names(workspace, source)?;
+    }
 
     let mut records: Vec<Value> = Vec::new();
     for prompt in &prompts {
@@ -2354,6 +2404,12 @@ fn in_wave_order(workspace: &Path, records: Vec<StagedRecord>) -> Result<Vec<Sta
 /// transition against a head that has already moved past it. Nobody should ever
 /// hand-edit `.napl` to be rid of one, and nobody should have to.
 pub fn commit_staged(workspace: &Path, record: &Path) -> CommitReport {
+    if let Err(err) = check_staged_names(workspace, record) {
+        return CommitReport {
+            outcome: err.code,
+            payload: error_payload(&err, false, false),
+        };
+    }
     let report = match record_kind(record) {
         Ok(Some(kind)) if kind == DOCS_RECORD => crate::commit::commit_docs(workspace, record),
         Ok(Some(kind)) if kind == crate::kinds::LANDING_RECORD => {

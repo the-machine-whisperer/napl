@@ -1,34 +1,67 @@
 use crate::auth::{mint_token, principal_ok, project_name_ok, token_hash, Role};
 use crate::db::{db_err, Db};
+use crate::locks::{self, Space};
 use crate::steps::{Operator, Stop, Try, OPERATOR, PROJECT_ROW};
 use crate::wire::{usage, SyncError};
-use tokio_postgres::Transaction;
+use tokio_postgres::{Client, Transaction};
 
-/// Takes the project and the name of its owner for this transaction.
-async fn locked_for_provision(
+async fn org_of(tx: &Transaction<'_>, project: &str) -> Result<Option<String>, SyncError> {
+    let row = tx
+        .query_opt("select org from projects where id = $1", &[&project])
+        .await
+        .map_err(db_err)?;
+    Ok(row.map(|row| row.get(0)))
+}
+
+fn belongs(holder: Option<String>, org: &str, project: &str) -> Result<(), SyncError> {
+    match holder {
+        Some(holder) if holder != org => {
+            Err(usage(format!("project {project} belongs to another org")))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Ends what stands on the name in the org before the name becomes owner, and
+/// makes the name known there, so that no owner's link signs it in by itself any
+/// more.
+async fn end_claims(
     tx: &Transaction<'_>,
     org: &str,
     project: &str,
-    owner: Option<&str>,
+    owner: &str,
 ) -> Result<(), Stop> {
+    locks::limit(tx).await?;
+    belongs(org_of(tx, project).await?, org, project)?;
+    crate::erasure::none_open(tx, owner).await?;
+    crate::device::end_sign_ins(tx, owner, org).await?;
+    crate::device::know(tx, owner).await?;
+    tx.execute(
+        "insert into org_people (org, principal) values ($1, $2) on conflict do nothing",
+        &[&org, &owner],
+    )
+    .await
+    .map_err(db_err)?;
+    Ok(())
+}
+
+/// Takes the project for this transaction, past the door, since naming an owner
+/// ends what somebody else made of the name.
+async fn locked_for_provision(tx: &Transaction<'_>, org: &str, project: &str) -> Result<(), Stop> {
     let trying = Try::new(tx);
-    let the_project = format!("the project {project}");
     let new_org = "insert into orgs (org) values ($1) on conflict do nothing";
     let new_project = "insert into projects (id, org) values ($1, $2) on conflict (id) do nothing";
-    let new_name = "insert into principals (id) values ($1) on conflict do nothing";
     trying
         .run(&format!("the org {org}"), new_org, &[&org])
         .await?;
     trying
-        .run(&the_project, new_project, &[&project, &org])
+        .run(
+            &format!("the project {project}"),
+            new_project,
+            &[&project, &org],
+        )
         .await?;
-    if let Some(owner) = owner {
-        let the_name = format!("the name {owner}");
-        trying.run(&the_project, PROJECT_ROW, &[&project]).await?;
-        if !trying.name(owner).await? {
-            trying.run(&the_name, new_name, &[&owner]).await?;
-        }
-    }
+    trying.project_to_end(project).await?;
     trying.ready().await?;
     Ok(())
 }
@@ -42,14 +75,7 @@ async fn provision_in(
     token: &str,
     invitation: Option<&str>,
 ) -> Result<(), SyncError> {
-    let holder: String = tx
-        .query_one("select org from projects where id = $1", &[&project])
-        .await
-        .map_err(db_err)?
-        .get(0);
-    if holder != org {
-        return Err(usage(format!("project {project} belongs to another org")));
-    }
+    belongs(org_of(tx, project).await?, org, project)?;
     if let Some(owner) = owner {
         crate::device::end_sign_ins(tx, owner, org).await?;
         tx.execute(
@@ -133,7 +159,10 @@ async fn provisioned_already(tx: &Transaction<'_>, token: &str) -> Result<bool, 
     Ok(made.is_some())
 }
 
-/// Tries until every lock was free and the time of a try was enough.
+/// Ends the claims to the owner's name first and waits for what they had in
+/// flight. Then one transaction ends what a link accepted in between made and
+/// makes the name owner, so whoever claimed it is never signed in while it is
+/// one. Each step is tried until every lock was free and its time was enough.
 async fn provisioned(
     db: &Db,
     org: &str,
@@ -150,18 +179,45 @@ async fn provisioned(
         return Err(usage("a principal is 1 to 128 letters, digits and . _ @ -"));
     }
     let token = mint_token()?;
-    Operator::new(db)
-        .await?
+    let mut admin = Operator::new(db).await?;
+    if let Some(owner) = owner {
+        admin
+            .step(async |tx: &Transaction<'_>| end_claims(tx, org, project, owner).await)
+            .await
+            .map_err(|stop| stop.after_all_tries("provision", "changed nothing"))?;
+    }
+    let done = match owner {
+        Some(_) => "ended the sign-ins to that name in the org and nothing else, run it again",
+        None => "changed nothing",
+    };
+    settled(&mut admin, owner, done).await?;
+    admin
         .step(async |tx: &Transaction<'_>| {
             if !provisioned_already(tx, &token).await? {
-                locked_for_provision(tx, org, project, owner).await?;
+                locked_for_provision(tx, org, project).await?;
                 provision_in(tx, org, project, owner, &token, invitation).await?;
             }
             Ok(())
         })
         .await
-        .map_err(|stop| stop.after_all_tries("provision", "changed nothing"))?;
+        .map_err(|stop| stop.after_all_tries("provision", done))?;
+    let done = "is not sure that what was sent under that name before is over, run it again";
+    settled(&mut admin, owner, done).await?;
     Ok(token)
+}
+
+async fn settled(
+    admin: &mut Operator<'_>,
+    owner: Option<&str>,
+    done: &str,
+) -> Result<(), SyncError> {
+    match owner {
+        Some(owner) => admin
+            .settled(owner)
+            .await
+            .map_err(|stop| stop.after_all_tries("provision", done)),
+        None => Ok(()),
+    }
 }
 
 /// A switch the operator throws on a project, or on all of them.
@@ -186,10 +242,10 @@ impl Switch {
     fn update(self) -> &'static str {
         match self {
             Switch::Freeze | Switch::Thaw => {
-                "update projects set frozen = $1 where ($2::text is null or id = $2) and frozen <> $1 returning id, org"
+                "update projects set frozen = $1 where id = $2 and frozen <> $1 returning org"
             }
             Switch::Suspend | Switch::Resume => {
-                "update projects set suspended = $1 where ($2::text is null or id = $2) and suspended <> $1 returning id, org"
+                "update projects set suspended = $1 where id = $2 and suspended <> $1 returning org"
             }
         }
     }
@@ -199,42 +255,20 @@ impl Switch {
     }
 }
 
-async fn known(tx: &Transaction<'_>, project: &str) -> Result<(), SyncError> {
-    tx.query_opt("select 1 from projects where id = $1", &[&project])
+/// Throws the switch on one project and says whether that changed it.
+async fn switch_one(client: &mut Client, switch: Switch, project: &str) -> Result<bool, SyncError> {
+    let tx = client.transaction().await.map_err(db_err)?;
+    locks::own(&tx, Space::Projects, project).await?;
+    tx.query_opt(PROJECT_ROW, &[&project])
         .await
         .map_err(db_err)?
-        .map(|_| ())
-        .ok_or_else(|| usage(format!("there is no project {project}")))
-}
-
-/// Holds or releases one project, or every one with no name, and returns how
-/// many changed. Freezing all also freezes the projects provisioned later.
-pub async fn switch(db: &Db, switch: Switch, project: Option<&str>) -> Result<usize, SyncError> {
-    if project.is_none() && matches!(switch, Switch::Suspend | Switch::Resume) {
-        return Err(usage("suspend and resume take one project"));
-    }
-    let mut client = db.admin().await.map_err(db_err)?;
-    let tx = client.transaction().await.map_err(db_err)?;
-    match project {
-        Some(project) => known(&tx, project).await?,
-        None => {
-            tx.execute("update service_freeze set frozen = $1", &[&switch.on()])
-                .await
-                .map_err(db_err)?;
-        }
-    }
-    tx.execute(
-        "select 1 from projects where $1::text is null or id = $1 order by id for update",
-        &[&project],
-    )
-    .await
-    .map_err(db_err)?;
+        .ok_or_else(|| usage(format!("there is no project {project}")))?;
     let changed = tx
-        .query(switch.update(), &[&switch.on(), &project])
+        .query_opt(switch.update(), &[&switch.on(), &project])
         .await
         .map_err(db_err)?;
-    for row in &changed {
-        let (project, org): (String, String) = (row.get(0), row.get(1));
+    if let Some(row) = &changed {
+        let org: String = row.get(0);
         tx.execute(
             "insert into audit (org, project, actor, action, target, request_id) \
              values ($1, $2, $3, $4, 'project', 'operator')",
@@ -244,7 +278,38 @@ pub async fn switch(db: &Db, switch: Switch, project: Option<&str>) -> Result<us
         .map_err(db_err)?;
     }
     tx.commit().await.map_err(db_err)?;
-    Ok(changed.len())
+    Ok(changed.is_some())
+}
+
+/// Holds or releases one project, or every one with no name, and returns how
+/// many changed. Freezing all also freezes the projects provisioned later. Each
+/// project is held by itself, so nobody waits for one while another is busy.
+pub async fn switch(db: &Db, switch: Switch, project: Option<&str>) -> Result<usize, SyncError> {
+    if project.is_none() && matches!(switch, Switch::Suspend | Switch::Resume) {
+        return Err(usage("suspend and resume take one project"));
+    }
+    let mut client = db.admin().await.map_err(db_err)?;
+    let projects: Vec<String> = match project {
+        Some(project) => vec![project.to_string()],
+        None => {
+            client
+                .execute("update service_freeze set frozen = $1", &[&switch.on()])
+                .await
+                .map_err(db_err)?;
+            client
+                .query("select id from projects order by id", &[])
+                .await
+                .map_err(db_err)?
+                .iter()
+                .map(|row| row.get(0))
+                .collect()
+        }
+    };
+    let mut changed = 0;
+    for project in &projects {
+        changed += usize::from(switch_one(&mut client, switch, project).await?);
+    }
+    Ok(changed)
 }
 
 /// Sets the object bytes one project may hold and returns the bytes it holds.

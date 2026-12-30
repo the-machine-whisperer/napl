@@ -35,6 +35,11 @@ events and untouched drafts are kept is set by `localRetentionDays` in
 disposition is kept at least 90 days. Older ones are removed at the start or end of a later
 session. To remove them now, delete that directory.
 
+A removed worktree or a deleted repository keeps the retention it had. The start of any later
+session on this machine, in any project, removes what is due there, a few such folders at a
+time. A checkout that exists and never has another session keeps its records until you delete
+its directory, and so does a folder outside git.
+
 ## What goes into git
 
 `.napl/` in your repository is committed with your code, so it goes wherever your repository
@@ -59,6 +64,11 @@ for good, the sentences, the redacted reason, the claims and a short fingerprint
 claimed line, never the code and never other lines. The pull request check may stop
 recognising a claim when the claimed lines change or repeat, and CI's napl must be as new as
 the developers'. See [sharing a waiting proposal](/docs/approving#sharing-a-waiting-proposal).
+
+Erasing a person on a server (`napl-sync-api erase`) cannot reach what is committed to git.
+Decisions that name your principal, provenance and excerpts stay in git history and in every
+clone, and the server keeps its copy of those objects. `erase` changes only the server's own
+database: it deletes your prompt references and sign-ins and replaces your name with a tombstone.
 
 Before napl stores free text an agent or you write (a reason, a note, a verdict's evidence)
 it replaces what looks like a secret or personal data with a marker. Add your own words in
@@ -109,6 +119,10 @@ sends the branch you have checked out:
   receipts.
 - **Never sent:** prompt events, unapproved drafts, proposals rejected before a push sent them,
   the workspace key.
+
+Every request also carries the header `napl-client: napl-sync/<version>`, with
+`; released=<YYYY-MM-DD>` in a released build, and nothing about your operating system, your
+machine or you. See [client versions](/docs/sync#client-versions).
 
 If you reject a proposal that a push already sent, your next push removes its `proposals/<id>`
 ref on the server. What was already sent is not recalled. A reviewer, who may not move refs,

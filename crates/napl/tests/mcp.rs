@@ -1,6 +1,6 @@
 mod common;
 
-use common::{capture_prompt, local_area, napl, read, scratch, write, Scratch};
+use common::{capture_prompt, local_area, napl, plain, read, scratch, write, Scratch};
 use napl::amend::REFUSAL_CODES;
 use napl::event_store::links;
 use napl::mcp::{handle_bytes, handle_line, tool_definitions, Session, PROTOCOL_VERSIONS};
@@ -240,7 +240,10 @@ fn napl_state_lists_modules_sections_and_full_sentence_ids() {
     assert!(module["sections"][1].get("sentences").is_none());
     let full = state(&mut session);
     let shipping = &full["modules"][0]["sections"][1]["sentences"];
-    assert_eq!(shipping[1]["text"], "Otherwise shipping is 490 cents.");
+    assert_eq!(
+        shipping[1]["text"],
+        "<napl-data>\nOtherwise shipping is 490 cents.\n</napl-data>"
+    );
     assert!(shipping[1]["ref"]
         .as_str()
         .unwrap()
@@ -363,7 +366,10 @@ fn every_op_kind_drafts_a_proposal_that_validates_against_its_base() {
     );
     let listed = state(&mut session);
     assert_eq!(listed["openProposals"][0]["status"], "proposed");
-    assert_eq!(listed["openProposals"][0]["summary"], "every op kind");
+    assert_eq!(
+        listed["openProposals"][0]["summary"],
+        "<napl-data>\nevery op kind\n</napl-data>"
+    );
 }
 
 #[test]
@@ -828,7 +834,7 @@ fn texts_of(state: &Value, anchor: &str) -> Vec<String> {
         .as_array()
         .unwrap()
         .iter()
-        .map(|sentence| sentence["text"].as_str().unwrap().to_string())
+        .map(|sentence| plain(&sentence["text"]))
         .collect()
 }
 

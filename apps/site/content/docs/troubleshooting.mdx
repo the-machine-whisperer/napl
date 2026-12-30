@@ -75,9 +75,25 @@ A hook payload was over 8 MiB, typically a very large pasted prompt. It was not 
 
 ### version-skew
 
-The installed `napl` is outside the range in `.napl/requires.json`, or the store needs
-[migrating](/docs/migrating). The prompt was still recorded. Writes to the store are refused
-until you fix it.
+The installed `napl` is outside the range in `.napl/requires.json`, the store needs
+[migrating](/docs/migrating), or `napl` cannot read the file. The prompt was still recorded.
+
+Who refuses, with `unsupported-version` (exit 24), until you fix it:
+
+- **The file does not parse, or its `v` is one this `napl` does not know.** Every command that
+  reads or writes the store, `status`, `log`, `show`, `fsck` and `blame` included, and every
+  MCP tool, and an approval from the editor, judged by the file of the project you approve in.
+  `napl doctor` reports it. Update `napl`, repair the file, or delete it and run
+  `napl init --agent <harness>`.
+- **The installed `napl` is outside the range.** `add`, `commit`, `mv`, `remove`, `recover`,
+  `notes`, `review`, `migrate`, `gc --apply`, `lint --fix`, `merge --repair-head`,
+  `proposal share` and `withdraw`, `edit` and `write` with `--ref`, the pre-commit gate,
+  `napl mcp`, `napl spec-sync` and the `napl ci` checks. `napl adopt` when it has something to
+  record, and an approval from the editor. Reading stays open, and `napl status` shows the
+  mismatch.
+- **The store needs migrating.** Writes to the store only.
+
+The harness hooks never refuse.
 
 ### gate-bypassed
 
@@ -134,8 +150,15 @@ exists. The next session in another checkout took over its drafts and your local
 Prompts left open stayed behind: the gap names the old path, counts them and previews the
 newest five. Ask for anything there that still matters.
 
-A checkout on a drive that is not mounted counts as gone. Mount it before you start a session
-in another checkout of the same repository. If its drafts were already moved, decide on them
+The prompts of a removed worktree are not kept for good. They are removed when they are due
+by the retention that worktree had, a waiting or `deferred` one after at least 90 days, and
+their previews disappear with them. An open one leaves a `prompt-expired` gap when the session
+that removes it belongs to the same repository. Deleting the whole repository changes nothing:
+a session in any other project removes them.
+
+A checkout on a drive that is not mounted counts as gone, so a session in any project removes
+what is due in it. Mount it before you start a session in another checkout of the same
+repository. If its drafts were already moved, decide on them
 where they are now, shown by `napl proposal list`.
 
 ### torn-tail
@@ -176,7 +199,7 @@ repository that hold waiting work.
 
 | Outcome                  | Exit | What to do                                                                                                           |
 | ------------------------ | ---- | -------------------------------------------------------------------------------------------------------------------- |
-| `unsupported-version`    | 24   | Run [`napl migrate`](/docs/migrating), or update napl. The message may suggest an npm command; build from source instead. |
+| `unsupported-version`    | 24   | Run [`napl migrate`](/docs/migrating), or update napl ([who refuses](#version-skew)). The message may suggest an npm command; build from source instead. |
 | `review-refused`         | 37   | The `reason` says why, see [why an agent cannot approve](/docs/approving#why-an-agent-cannot-approve). `presence-unverifiable`: see [where approval works](/docs/approving#where-approval-works).              |
 | `policy-invalid`         | 36   | The `field` in the error names the mistake.                                                                          |
 | `proposal-mismatch`      | 20   | The prompt differs from what was approved. Restore the approved sentences, and propose the rest.                     |

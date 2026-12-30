@@ -304,7 +304,7 @@ async fn sign_out(app: &App, parts: &Parts) -> Result<Served, SyncError> {
     }
     let secure = session::secure(&app.settings.public_url);
     if let Some(token) = session::cookie(&parts.headers, secure) {
-        crate::locks::insist(|| session::end(&app.db, token)).await?;
+        crate::locks::ending(|| session::end(&app.db, token)).await?;
     }
     let mut served = plain(200, "Signed out", &pages::sign_in_needed(), None);
     served.cookie = Some(session::clear_cookie(secure));

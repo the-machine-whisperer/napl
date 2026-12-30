@@ -146,9 +146,9 @@ fn resolve_schedule(config: &Config, reported: Option<(usize, u64)>) -> Result<G
             base: Some(base),
             label: format!("shipped:every:{every}"),
         }),
-        (true, None) if config.mode == Mode::History => Err(
-            "the SUT reported no gc schedule, so the shipped schedule is unknown".to_string(),
-        ),
+        (true, None) if config.mode == Mode::History => {
+            Err("the SUT reported no gc schedule, so the shipped schedule is unknown".to_string())
+        }
         (_, found) => Ok(GcSchedule {
             source: "bench",
             every: config.gc_every,
@@ -646,15 +646,24 @@ mod tests {
     fn a_reported_schedule_wins_and_a_silent_sut_leaves_history_undecidable() {
         let shipped = config("--amendments 250", Mode::History);
         let found = resolve_schedule(&shipped, Some((50, 3))).unwrap();
-        assert_eq!((found.source, found.every, found.base), ("sut", Some(50), Some(3)));
+        assert_eq!(
+            (found.source, found.every, found.base),
+            ("sut", Some(50), Some(3))
+        );
         assert_eq!(found.label, "shipped:every:50");
         assert!(resolve_schedule(&shipped, None).is_err());
         let store = config("--transitions 250 --checkpoint-every 100", Mode::Store);
         let fallback = resolve_schedule(&store, None).unwrap();
-        assert_eq!((fallback.source, fallback.every, fallback.base), ("bench", Some(100), None));
+        assert_eq!(
+            (fallback.source, fallback.every, fallback.base),
+            ("bench", Some(100), None)
+        );
         let fixed = config("--amendments 250 --gc-schedule every:25", Mode::History);
         let kept = resolve_schedule(&fixed, Some((50, 3))).unwrap();
-        assert_eq!((kept.source, kept.every, kept.base), ("bench", Some(25), Some(3)));
+        assert_eq!(
+            (kept.source, kept.every, kept.base),
+            ("bench", Some(25), Some(3))
+        );
     }
 
     #[test]
@@ -716,7 +725,10 @@ esac
             let source: String = (0..12)
                 .map(|line| format!("pub const C_{module}_{line}: u32 = {line};\n"))
                 .collect();
-            tree.insert(format!("ws/m00{module}/src/m00{module}.rs"), source.into_bytes());
+            tree.insert(
+                format!("ws/m00{module}/src/m00{module}.rs"),
+                source.into_bytes(),
+            );
         }
         context.ledger.record(&tree).unwrap();
         assert_eq!(context.ledger.on_disk().unwrap(), 3);

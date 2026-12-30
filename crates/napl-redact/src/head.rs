@@ -6,6 +6,8 @@ pub const PREVIEW_WINDOW: usize = 8 * 1024;
 
 const MARGIN: usize = 1024;
 const FOLD_GROWTH: usize = 4;
+const CASE_GROWTH: usize = 3;
+const GLUED_FIND: usize = 64;
 const LATER_GAPS: usize = 8;
 const KEY_START: &str = "-----BEGIN ";
 const LINE_BREAKS: [char; 2] = ['\n', '\r'];
@@ -29,20 +31,27 @@ fn char_floor(text: &str, at: usize) -> usize {
         .unwrap_or(0)
 }
 
+fn words(config: &RedactConfig) -> impl Iterator<Item = &String> {
+    config.deny.iter().chain(&config.home).chain(&config.user)
+}
+
 fn margin(config: &RedactConfig) -> usize {
-    let longest = config
-        .deny
-        .iter()
-        .chain(&config.home)
-        .chain(&config.user)
-        .map(String::len)
-        .max()
-        .unwrap_or(0);
+    let longest = words(config).map(String::len).max().unwrap_or(0);
     MARGIN.max(longest * FOLD_GROWTH)
 }
 
-fn line_start(text: &str) -> usize {
-    text.rfind(LINE_BREAKS).map_or(0, |at| at + 1)
+fn reach(config: &RedactConfig) -> usize {
+    words(config)
+        .map(|word| {
+            let glued = if word.contains(char::is_whitespace) {
+                GLUED_FIND
+            } else {
+                0
+            };
+            word.len() * CASE_GROWTH + glued
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 fn open_key(window: &str) -> Option<OpenKey> {
@@ -80,9 +89,8 @@ fn open_key(window: &str) -> Option<OpenKey> {
         .min_by_key(|key| key.start)
 }
 
-fn key_cut(window: &str, key: OpenKey) -> usize {
-    let line = line_start(&window[..key.start]);
-    let parted = window[line..key.start]
+fn key_cut(window: &str, key: OpenKey, line: usize) -> usize {
+    let parted = window[..key.start]
         .chars()
         .next_back()
         .is_none_or(char::is_whitespace);
@@ -98,19 +106,19 @@ fn hidden(hits: &[RuleHit], at: usize) -> bool {
     after > 0 && at < hits[after - 1].end
 }
 
-fn last_break(window: &str, hits: &[RuleHit]) -> Option<usize> {
+fn last_break(window: &str, hits: &[RuleHit], before: usize) -> Option<usize> {
     window
         .match_indices(LINE_BREAKS)
         .map(|(at, _)| at)
-        .rfind(|at| !hidden(hits, *at))
+        .rfind(|at| *at < before && !hidden(hits, *at))
 }
 
-fn later_gap(window: &str, hits: &[RuleHit]) -> Option<usize> {
+fn later_gap(window: &str, hits: &[RuleHit], before: usize) -> Option<usize> {
     let mut within = false;
     let starts: Vec<usize> = window
         .char_indices()
         .filter_map(|(at, ch)| {
-            let gap = ch.is_whitespace() && !hidden(hits, at);
+            let gap = at < before && ch.is_whitespace() && !hidden(hits, at);
             let opens = gap && !within;
             within = gap;
             opens.then_some(at)
@@ -119,20 +127,32 @@ fn later_gap(window: &str, hits: &[RuleHit]) -> Option<usize> {
     starts.iter().rev().nth(LATER_GAPS - 1).copied()
 }
 
-fn open_quote(window: &str) -> Option<usize> {
+fn opens_value(bytes: &[u8], line: usize, quote: usize) -> bool {
+    bytes[line..quote]
+        .iter()
+        .rev()
+        .find(|byte| !matches!(byte, b' ' | b'\t'))
+        .is_some_and(|byte| matches!(byte, b':' | b'='))
+}
+
+fn open_quote(window: &str, hits: &[RuleHit], line: usize, before: usize) -> Option<usize> {
     let bytes = window.as_bytes();
-    (line_start(window)..bytes.len())
-        .filter(|at| matches!(bytes[*at], b':' | b'='))
-        .find_map(|at| {
-            let quote = at
-                + 1
-                + bytes[at + 1..]
-                    .iter()
-                    .take_while(|byte| matches!(byte, b' ' | b'\t'))
-                    .count();
-            let mark = *bytes.get(quote)?;
-            (matches!(mark, b'"' | b'\'') && !bytes[quote + 1..].contains(&mark)).then_some(quote)
-        })
+    let mut closing = [None; 2];
+    let mut open = None;
+    for at in (line..bytes.len())
+        .rev()
+        .filter(|at| matches!(bytes[*at], b'"' | b'\''))
+    {
+        let mark = usize::from(bytes[at] == b'\'');
+        let closed = closing[mark].is_some_and(|close| open.is_none_or(|later| close <= later));
+        if !closed && opens_value(bytes, line, at) {
+            open = Some(at);
+        }
+        if at < before && !hidden(hits, at) {
+            closing[mark] = Some(at);
+        }
+    }
+    open
 }
 
 fn shown_until(window: &str, hits: &[RuleHit], cut: usize) -> String {
@@ -157,14 +177,18 @@ pub fn redact_head(text: &str, config: &RedactConfig) -> Head {
     let window = &text[..char_floor(text, PREVIEW_WINDOW)];
     let hits = redact(window, config).hits;
     let key = open_key(window);
-    let separated = last_break(window, &hits).max(later_gap(window, &hits));
+    let settled = window.len().saturating_sub(reach(config));
+    let separated = last_break(window, &hits, settled).max(later_gap(window, &hits, settled));
+    let before_key = key.map_or(settled, |key| settled.min(key.start));
+    let line_break = last_break(window, &hits, before_key);
+    let line = line_break.map_or(0, |at| at + 1);
     let mut cut =
         char_floor(window, window.len().saturating_sub(margin(config))).min(separated.unwrap_or(0));
     if let Some(key) = key {
-        cut = cut.min(key_cut(window, key));
+        cut = cut.min(key_cut(window, key, line));
     }
-    if last_break(window, &hits).is_none_or(|at| at < cut) {
-        cut = cut.min(open_quote(window).map_or(cut, |quote| quote + 1));
+    if line_break.is_none_or(|at| at < cut) {
+        cut = cut.min(open_quote(window, &hits, line, before_key).map_or(cut, |quote| quote + 1));
     }
     if let Some(hit) = hits.iter().find(|hit| hit.start < cut && cut < hit.end) {
         cut = hit.start;

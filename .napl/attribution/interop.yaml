@@ -23,48 +23,48 @@ entries:
       - 40
     file: "crates/napl/src/interop/agents_block.rs"
     lines:
-      - 38
-      - 176
+      - 22
+      - 160
     note: "export agents-block reports, writes and renders the delimited state block"
   - promptLines:
       - 46
-      - 55
+      - 51
     file: "crates/napl/src/interop/agents_block.rs"
     lines:
+      - 103
       - 178
-      - 297
-    note: "the block stays within two kilobytes, states that it is data and lists one line per module with its section titles"
+    note: "the block stays within two kilobytes, states that it is data and lists one line per module with its name and number of sections"
   - promptLines:
-      - 59
-      - 67
+      - 61
+      - 69
     file: "crates/napl/src/interop/git_ai.rs"
     lines:
       - 12
       - 149
     note: "import git-ai reads one authorship log and turns its line ranges into references"
   - promptLines:
-      - 71
-      - 77
+      - 73
+      - 79
     file: "crates/napl/src/interop/agent_trace.rs"
     lines:
       - 19
       - 118
     note: "import agent-trace reads one record, an array or a stream, requires its members and records references"
   - promptLines:
-      - 79
-      - 91
+      - 81
+      - 93
     file: "crates/napl/src/interop/agent_trace.rs"
     lines:
       - 120
       - 247
     note: "export agent-trace prints one record per landed transition since the one given"
   - promptLines:
-      - 95
-      - 100
+      - 97
+      - 104
     file: "crates/napl/src/interop/agents_md.rs"
     lines:
       - 11
-      - 66
+      - 67
     note: "import agents-md drafts a prompt named after the module from an AGENTS.md"
   - promptLines:
       - 17
@@ -87,22 +87,62 @@ entries:
       - 19
     file: "crates/napl/src/interop/agents_md.rs"
     lines:
-      - 36
-      - 36
+      - 37
+      - 37
     note: "import agents-md reads AGENTS.md through the same limited reader"
   - promptLines:
       - 42
       - 43
     file: "crates/napl/src/interop/agents_block.rs"
     lines:
-      - 76
-      - 84
+      - 60
+      - 68
     note: "appending the block puts one blank line between what the file holds and the block"
   - promptLines:
       - 43
       - 44
     file: "crates/napl/src/interop/agents_block.rs"
     lines:
-      - 86
-      - 110
+      - 70
+      - 94
     note: "the block is cut out by its markers together with the blank line put before it"
+  - promptLines:
+      - 51
+      - 53
+    file: "crates/napl/src/interop/agents_block.rs"
+    lines:
+      - 162
+      - 170
+    note: "a module line holds the section count and no section title or sentence of the prompt"
+  - promptLines:
+      - 53
+      - 54
+    file: "crates/napl/src/interop/agents_block.rs"
+    lines:
+      - 22
+      - 30
+    note: "refresh renders the block anew over the one an earlier napl wrote"
+  - promptLines:
+      - 54
+      - 56
+    file: "crates/napl/src/interop/agents_block.rs"
+    lines:
+      - 180
+      - 204
+    note: "clean reduces names and ids to letters, digits, spaces and little punctuation and cuts them"
+  - promptLines:
+      - 56
+      - 57
+    file: "crates/napl/src/interop/agents_block.rs"
+    lines:
+      - 172
+      - 178
+    note: "a module name that breaks the rule is listed as the fixed unfit name"
+  - promptLines:
+      - 102
+      - 104
+    file: "crates/napl/src/interop/agents_md.rs"
+    lines:
+      - 14
+      - 24
+    note: "import refuses a module name that is not 1 to 100 ASCII letters, digits, hyphens and underscores"

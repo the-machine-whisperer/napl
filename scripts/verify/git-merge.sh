@@ -1158,6 +1158,9 @@ main() {
       *) emit_summary cannot-decide sut-absent 3 ;;
     esac
   fi
+  if [ "$CASES" -lt 100 ] || [ "$RUNS" -lt 50 ] || [ "$MERGE_RENAMES" != default ]; then
+    emit_summary cannot-decide "partial-run: cases=$CASES runs=$RUNS merge-renames=$MERGE_RENAMES, the row needs 100, 50 and default" 3
+  fi
   emit_summary pass "" 0
 }
 

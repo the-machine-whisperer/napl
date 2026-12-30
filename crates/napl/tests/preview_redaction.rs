@@ -311,15 +311,20 @@ fn the_gap_record_of_a_removed_checkout_quotes_no_secret() {
     let mut shown = Shown::default();
     shown.clean("digest checkout-gone line", line_of(&digest, &["is gone"]));
     shown.clean("status capture gap", &gap_detail(&status(&main)));
-    shown.clean(
-        "napl_state capture gap",
-        &gap_detail(&tool(&main, "napl_state", json!({}))),
+    let detail = gap_detail(&tool(&main, "napl_state", json!({})));
+    assert!(
+        detail.starts_with("<napl-data>\n") && detail.ends_with("\n</napl-data>"),
+        "{detail}"
     );
+    shown.clean("napl_state capture gap", &detail);
     let stored: String = std::fs::read_dir(local_area(&main).join("segments"))
         .unwrap()
         .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
         .collect();
-    shown.clean("gap record as stored", &stored);
+    assert!(
+        !stored.contains(LEAD) && !stored.contains(KEY),
+        "the gap record holds prompt text: {stored}"
+    );
     shown.done();
 }
 

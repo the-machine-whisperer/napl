@@ -47,8 +47,9 @@ instructions.
 At most 8,000 characters. In order: a preface; then, between the data
 tags, the count of undispositioned prompt events in the recent log with
 the newest ten, the count of open proposals with the first ten, what waits
-and what went, the drift counts (`d0` and `d1`, or `unavailable`), when any
-drift verdict awaits a
+and what went, the drift counts (`d0` and `d1`, or `unavailable`), which are
+the findings of the drift report by level and which `napl_state` takes over the
+prompts it has discovered already, when any drift verdict awaits a
 person's direction their count and the first ten as `sentence: verdict` (or
 a line saying they are unavailable), the module count, one line per
 module with its path and section anchors, and one line per prompt that
@@ -88,6 +89,7 @@ whole event store.
   the longer of that and 90 days.
 - The capture gaps of the last 7 days: their count and their reasons, and
   each `checkout-gone` gap's detail as `shown` of the event store gives it,
+  which quotes no prompt that is due,
   newest first, at most ten.
 
 A scan that fails says the parts are unavailable.

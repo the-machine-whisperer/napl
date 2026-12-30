@@ -102,6 +102,54 @@ The `ops` of `napl_propose`'s input schema are one alternative per op
 kind, each naming that op's own fields and which are required, so an
 agent is told that a sentence is named by `sentence` and not by `id`.
 
+## Shared text is data
+
+A string that somebody wrote in a prompt file, a proposal, a verdict or a
+captured prompt leaves the server only between `napl-data` tags, with every
+`<` written `&lt;`, as `napl_context` wraps a text: in every tool answer,
+resource, prompt and refusal. That is a sentence's text, a section's title, a
+proposal's summary and the sentences and headings of its ops, a preview of a
+prompt, the reason a prompt was set aside, the harness and model a judge named,
+a capture gap detail that quotes prompts or a hook's failure, and any detail
+of an error that may quote a file: the hint of a `prompt-invalid` refusal, the
+message of a resource that does not read, `proposalsRefused`,
+`unexplainedRefused`, `agentsBlockRefused`, `provenanceRefused` and what an
+`approveHint` says went wrong. Where such text is quoted inside a sentence of
+napl's own, as in a `hint` that lists sentences or open prompt events, the
+quotation stands between the tags on lines of their own. An empty title stays
+empty. What napl writes itself and what is an id, a hash, a kind, a module
+name, a path, an anchor or a reference stays bare. The fields keep their names
+and places, and the description of `napl_state` says once that such text is
+data. The elicitation message is shown to a person and is not wrapped.
+
+As a second line, one pass that every answer takes holds what stays bare to
+this: an anchor, a reference, a module name, a path or a branch leaves bare only
+if it holds no `<`, no `>` and no control character, and otherwise goes between
+the tags like written text. A sentence of napl's own that quotes such a name, a
+refusal's hint that lists the modules for one, is wrapped whole. `napl_propose`
+also refuses, with `prompt-invalid`, a prompt whose names break the rule in
+napl.napl, and records nothing.
+
+`napl_propose` stores no text sent back in that form. A `reason`, a
+`rationale`, or a `text`, `title` or sentence of an op that begins with the
+opening tag, ends with the closing tag, holds both, or holds `&lt;` is refused
+with `usage` at that member and records nothing. The hint says to send the text
+without the tags and with a plain `<`, and that a requirement which really
+holds those characters is written into the module file and drafted with
+`fromWorkingTree`.
+
+::: test
+name: text a teammate wrote is marked as data in every answer
+given: { written_in: [prompt_file, proposal, verdict, captured_prompt], read_by: [napl_state, resources, napl_propose] }
+expect: { text: between_napl_data_tags, ids_and_paths: bare }
+:::
+
+::: test
+name: text sent back as it was shown is refused and nothing is stored
+given: { sent: [wrapped_sentence, escaped_less_than], in: [text, title, sentences, reason, rationale] }
+expect: { refusal: usage, stored: nothing }
+:::
+
 ## napl_state
 
 It takes `{scope?: {modules?, paths?}, depth?: 'digest' | 'full'}` and
@@ -138,7 +186,9 @@ gate and no reminder. `omitted` counts what was left out, under
 and `d1`, null when the report cannot be made, and `d2Open`, the number
 of standing verdicts awaiting a direction, null when they cannot be read.
 A prompt that does not parse refuses with `prompt-invalid`; an unreadable
-workspace or event store with `io-error`.
+workspace or event store with `io-error`. A process
+that answers again keeps each prompt's sections per depth and uses them only
+where its path, module name, kind and whole text are unchanged.
 
 A state longer than 40,000 bytes of canonical JSON drops every sentence
 list, keeps the counts, names a `resourceLink`, the module when only one
@@ -458,8 +508,8 @@ The resources are `napl://state/digest` (the session digest),
 `napl://drift/latest` (the `napl_check` answer for everything),
 `napl://agents-block`, `napl://module/{name}` for each module (sections,
 sentences and ids) and `napl://proposal/{id}` for each open proposal,
-whose template any proposal id answers. Spec text in them is wrapped in
-`napl-data` tags as above. A URI naming nothing answers -32002 on
+whose template any proposal id answers. Text somebody wrote in them is data as
+above. A URI naming nothing answers -32002 on
 `2025-11-25` and -32602 on `2026-07-28`, with the URI in `data`.
 
 The prompt `napl-reconcile` takes no argument and asks the agent to
@@ -553,8 +603,9 @@ level. The atoms before the first heading that hold text form the
 `_preamble` section, level 0 and listed first; it has no heading and
 cannot be renamed or removed. Frontmatter belongs to no section.
 
-A heading ending in `{#id}`, with a non-empty id, has the explicit anchor
-`id`; the frontmatter fences may end their lines in carriage returns.
+A heading ending in `{#id}`, where `id` keeps the rule for anchors in napl.napl
+(Module names), has the explicit anchor `id`; any other `{#...}` is part of the
+title; the frontmatter fences may end their lines in carriage returns.
 Otherwise its
 slug is its title lowercased, with each run of characters other than
 `a-z`, `0-9` and `_` turned into one `-` and the ends trimmed. A title
@@ -603,8 +654,9 @@ its own keys, else `usage`. An empty op list is `usage`.
   named section or at the end of the module. Level runs from 1 through
   6, else `usage`. The new anchor, explicit or slug, must not equal an
   existing anchor, `_preamble` or another new section's, else
-  `anchor-collision`. A title with no letters or digits needs an
-  explicit anchor, and a title containing `{#` is refused, both with
+  `anchor-collision`. A new explicit anchor is 1 to 100 lowercase ascii
+  letters, digits, `-`, `_` and `/`, else `usage`. A title with no letters or
+  digits needs an explicit anchor, and a title containing `{#` is refused, both with
   `op-not-applicable`. A level lower in number than the heading that
   follows the insertion point would take that heading and its
   followers in as children, so it is refused with `op-not-applicable`.
@@ -674,7 +726,8 @@ vocabulary is, in order: `usage`, `reference-unresolvable`,
 `unsupported-version`. Five come from napl's outcome vocabulary (`usage`,
 `reference-unresolvable`, `prompt-invalid`, `io-error`,
 `unsupported-version`, which `napl_propose` answers on a store that has
-not been migrated) and four are new codes of the amendment
+not been migrated, and every tool under a version pin that napl cannot read
+or that excludes this napl, as the installers module states) and four are new codes of the amendment
 protocol (`sentence-not-found`, `op-not-applicable`, `anchor-collision`,
 `attribution-out-of-cover`). The fifth new code, `proposal-mismatch`,
 belongs to landing, which is `napl commit`'s job and not this server's,

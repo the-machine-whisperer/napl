@@ -1,8 +1,8 @@
 use super::fsx::Tree;
 use super::session::Session;
 use crate::store::stats::percentile;
-use napl_store::store_linemap::fingerprint::{LineMap, Syntax};
 use napl_store::store_io;
+use napl_store::store_linemap::fingerprint::{LineMap, Syntax};
 use napl_store::store_linemap::object;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -65,7 +65,10 @@ fn loose_is_line_map(store: &Path, name: &str) -> Result<bool, String> {
     let path = object_path(store, name);
     let mut head = Vec::new();
     File::open(&path)
-        .and_then(|file| file.take(ENVELOPE_PREFIX.len() as u64).read_to_end(&mut head))
+        .and_then(|file| {
+            file.take(ENVELOPE_PREFIX.len() as u64)
+                .read_to_end(&mut head)
+        })
         .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
     Ok(head.starts_with(ENVELOPE_PREFIX))
 }
@@ -78,8 +81,8 @@ fn packed_line_maps(store: &Path) -> Result<BTreeSet<String>, String> {
             .join("objects")
             .join("pack")
             .join(format!("pack-{pack}.naplpack"));
-        let bytes = fs::read(&path)
-            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        let bytes =
+            fs::read(&path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
         for (name, slice) in index {
             let start = usize::try_from(slice.offset).unwrap_or(usize::MAX);
             let member = bytes.get(start..).unwrap_or_default();
@@ -170,9 +173,7 @@ impl Ledger {
             match fs::remove_file(&path) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(format!("cannot withdraw {}: {error}", path.display()))
-                }
+                Err(error) => return Err(format!("cannot withdraw {}: {error}", path.display())),
             }
         }
         Ok(())
