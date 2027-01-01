@@ -4,6 +4,7 @@ mod support;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use canary::{
@@ -180,9 +181,31 @@ fn judge_server(hosted: &Value, failures: &mut Vec<String>, undecided: &mut Vec<
     }
 }
 
+struct Found {
+    failures: Vec<String>,
+    undecided: Vec<String>,
+    metrics: Value,
+    sync: PathBuf,
+}
+
 #[test]
 #[ignore = "run through scripts/verify/proposal-class-l.sh"]
 fn proposal_class_l() {
+    let mut failures = Vec::new();
+    let mut undecided = Vec::new();
+    let mut metrics = serde_json::Map::new();
+    let mut sync = PathBuf::new();
+    for (form, batch) in [("put", false), ("batch", true)] {
+        let found = run_in_form(batch);
+        failures.extend(found.failures.iter().map(|one| format!("{form}: {one}")));
+        undecided.extend(found.undecided.iter().map(|one| format!("{form}: {one}")));
+        metrics.insert(form.to_string(), found.metrics);
+        sync = found.sync;
+    }
+    report("V-48", &sync, &failures, &undecided, Value::Object(metrics));
+}
+
+fn run_in_form(batch: bool) -> Found {
     let rig = Rig::new(&BTreeMap::from([
         (PRICING_CODE, "pub const FREE: u32 = 10000;\n".to_string()),
         (
@@ -257,7 +280,7 @@ fn proposal_class_l() {
         }
     }
 
-    let mut pushes = Pushes::new(&rig);
+    let mut pushes = Pushes::new(&rig, batch);
     pushes.push(&rig, "onto an empty server", "pushed", &ids, &approved);
     let first_head = pushes.hosted_branch();
 
@@ -479,12 +502,13 @@ fn proposal_class_l() {
     if hosted["asked"] == true {
         unmet.push("'the C-17 counter rises by the planted bytes': the server counts one audit row per refused object, not bytes");
     }
-    report(
-        "V-48",
-        &rig.sync,
-        &failures,
-        &undecided,
-        json!({
+    if !pushes.sent_as(batch) {
+        undecided.push("vacuous-run: the uploads did not go the way of this run".to_string());
+    }
+    Found {
+        failures,
+        undecided,
+        metrics: json!({
             "drafts": counts,
             "draftTokensReached": reached,
             "approvedFlow": arrivals,
@@ -508,5 +532,6 @@ fn proposal_class_l() {
                 "traffic to any address other than the configured server is not observed"
             ],
         }),
-    );
+        sync: rig.sync.clone(),
+    }
 }

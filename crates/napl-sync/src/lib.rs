@@ -7,6 +7,7 @@ pub mod credentials;
 pub mod filter;
 pub mod http;
 pub mod keychain;
+pub mod known;
 pub mod landings;
 pub mod notice;
 pub mod objects;
@@ -19,6 +20,7 @@ pub mod remote;
 pub mod runner;
 pub mod service;
 pub mod signins;
+pub mod upload;
 pub mod workspace;
 
 pub use filter::Filter;

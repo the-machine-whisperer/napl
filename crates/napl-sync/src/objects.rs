@@ -239,6 +239,28 @@ fn transition_edges(value: &Value) -> Vec<Edge> {
         .collect()
 }
 
+fn proposal_required(value: &Value) -> Vec<Edge> {
+    hashes(value, &["base", "basePrompt", "resultPrompt"]).collect()
+}
+
+pub fn walked_by_server(object: &Object) -> Result<Vec<String>> {
+    let (found, record) = match object.kind {
+        ObjectKind::Proposal => (proposal_required(&object.value()?), None),
+        ObjectKind::ModuleState => (edges(object)?, Some(object.value()?)),
+        _ => (edges(object)?, None),
+    };
+    Ok(found
+        .into_iter()
+        .filter(|edge| edge.need == Need::Required)
+        .chain(
+            record
+                .iter()
+                .flat_map(|value| hashes(&value["attribution"], &["record"])),
+        )
+        .map(|edge| edge.name)
+        .collect())
+}
+
 pub fn edges(object: &Object) -> Result<Vec<Edge>> {
     match object.kind {
         ObjectKind::Snapshot => snapshot_edges(object, object.value()?),

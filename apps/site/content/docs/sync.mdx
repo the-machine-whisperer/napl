@@ -75,10 +75,15 @@ branch you have checked out, fast-forward only. A pull brings records back and n
 your store head or touches your files. What goes, and what never does, is in
 [data flow](/docs/data-flow#what-a-sync-would-send).
 
+A push asks the server only about what the hosted refs do not already show it to hold, so what
+it asks and uploads follows the change and not the length of the history. A server that takes
+several objects in one request gets them together. Any other gets one request for each object.
+
 A secret filter reads everything first. A hit on a secret, a private key or a word on your
 `deny` list stops the push with `secret-detected`, and nothing is sent. This holds for a match
 you allowed with `allowInSpec` too: that list lets napl's own checks pass the text, and the
-sync filter does not read it.
+sync filter does not read it. An object over 16 MiB stops the push in the same way, with
+`resource-limit`, before anything is uploaded.
 
 A server that is briefly busy answers 503, and `napl-sync` waits and tries again, up to 4 times
 and for less than a minute in all, before it ends as `unavailable`.
