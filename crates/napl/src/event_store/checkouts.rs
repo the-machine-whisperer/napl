@@ -6,6 +6,7 @@ use std::thread;
 use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use super::layout::{
     make_dirs, segments_dir, workspace_id, workspaces_dir, write_private_atomic,
@@ -38,9 +39,13 @@ const DRAFTS: &str = "proposals";
 const DRAFT_AREAS: [&str; 2] = [DRAFTS, "proposal-status"];
 const DECISIONS: &str = "decisions";
 const DERIVED: &str = "bundles";
-const SETTINGS: &str = "config.json";
 const IMPORTS: &str = "imports";
 const LOOKED: &str = "looked";
+const REPORTED: &str = "reported";
+const SEEN_FOLDER: &str = "seen-folder";
+const SWEEP_NOTES: [&str; 3] = [LOOKED, REPORTED, SEEN_FOLDER];
+const EVENTS_READ: usize = 16;
+const SEGMENTS_READ: usize = 256;
 const ITSELF: &str = ".";
 const SWEEP_WRITER: &str = "sweep";
 
@@ -64,6 +69,11 @@ impl Session<'_> {
     fn takes(&self, record: &Checkout, dir: &Path) -> bool {
         !record.taken && self.checkout.shares(record) && dir != self.own
     }
+}
+
+fn named_by(data: &Path, root: &Path) -> bool {
+    let id = workspace_id(root);
+    data.file_name().is_some_and(|name| name == id.as_str())
 }
 
 type Note = (String, Option<Value>);
@@ -95,8 +105,7 @@ impl Checkout {
     }
 
     fn names(&self, data: &Path) -> bool {
-        let id = workspace_id(Path::new(&self.root));
-        data.file_name().is_some_and(|name| name == id.as_str())
+        named_by(data, Path::new(&self.root))
     }
 
     fn shares(&self, other: &Checkout) -> bool {
@@ -153,12 +162,12 @@ fn here(workspace: &Path, create: bool) -> io::Result<Option<Checkout>> {
     }))
 }
 
-fn as_folder(root: &Path) -> Option<Checkout> {
+fn as_folder(root: &Path, top: &Path) -> Option<Checkout> {
     let repository = git::common_git_dir(root).and_then(|common| identity_in(&common));
     Some(Checkout {
         root: root.to_str()?.to_string(),
         repository: repository.unwrap_or_default(),
-        at: String::new(),
+        at: root.strip_prefix(top).ok()?.to_string_lossy().into_owned(),
         days: retention::DEFAULT_DAYS,
         taken: true,
         due: 0,
@@ -171,13 +180,16 @@ fn record_in(data: &Path) -> Option<Checkout> {
     if value["v"] != 1 {
         return None;
     }
+    let due = value["due"].as_u64().unwrap_or_default();
+    let used_again =
+        due >= NEVER_DUE / 2 && written_at(&segments_dir(data)) > written_at(&data.join(RECORD));
     Some(Checkout {
         root: value["root"].as_str()?.to_string(),
         repository: value["repository"].as_str()?.to_string(),
         at: value["at"].as_str().unwrap_or_default().to_string(),
         days: value["days"].as_u64().unwrap_or(retention::DEFAULT_DAYS),
         taken: value["taken"] == true,
-        due: value["due"].as_u64().unwrap_or_default(),
+        due: if used_again { 0 } else { due },
         folder: value["folder"] == true,
     })
 }
@@ -206,6 +218,7 @@ fn write_record(data: &Path, checkout: &Checkout) -> io::Result<()> {
         return Ok(());
     }
     make_dirs(data)?;
+    let _ = fs::remove_file(data.join(REPORTED));
     write_private_atomic(&target, &bytes)
 }
 
@@ -241,26 +254,37 @@ fn unrecorded(dir: &Path) -> bool {
 pub fn register(folder: &Path) -> io::Result<()> {
     let root = links::canonical(folder);
     let workspace = root.join(".napl").is_dir();
-    let found = if workspace && git::enclosing_repository(&root).is_some() {
-        here(&root, true)?
-    } else {
-        as_folder(&root)
+    let top = workspace
+        .then(|| git::enclosing_repository(&root))
+        .flatten();
+    let (found, refused) = match top.as_ref().map(|_| here(&root, true)) {
+        Some(Ok(Some(checkout))) => (Some(checkout), Ok(())),
+        tried => {
+            let refused = tried.map_or(Ok(()), |tried| tried.map(|_| ()));
+            (as_folder(&root, top.as_deref().unwrap_or(&root)), refused)
+        }
     };
     let Some(mut checkout) = found else {
-        return Ok(());
+        return refused;
     };
     if workspace {
         checkout.days = retention::days(&root);
     }
     let data = links::data_dir(folder)?;
-    if checkout.folder && holds_checkout(&data) {
-        return Ok(());
-    }
-    write_record(&data, &checkout)
-}
-
-fn holds_checkout(data: &Path) -> bool {
-    record_in(data).is_some_and(|held| !held.folder && held.names(data))
+    let held = checkout
+        .folder
+        .then(|| record_in(&data))
+        .flatten()
+        .filter(|held| !held.folder && held.names(&data));
+    let record = match held {
+        Some(held) => Checkout {
+            days: if workspace { checkout.days } else { held.days },
+            due: 0,
+            ..held
+        },
+        None => checkout,
+    };
+    write_record(&data, &record).and(refused)
 }
 
 pub fn arrive(folder: &Path, workspace: Option<&Path>) -> io::Result<()> {
@@ -322,14 +346,18 @@ fn work_through_gone(session: Option<&Session>, now: u64) -> io::Result<()> {
 fn bounded(
     dirs: impl Iterator<Item = PathBuf>,
     now: u64,
-    work: impl Fn(&Path) -> io::Result<()>,
+    work: impl Fn(&Path) -> io::Result<bool>,
 ) -> io::Result<()> {
     let mut done = Ok(());
-    for (worked, dir) in dirs.take(WORKED_PER_SESSION).enumerate() {
-        if worked > 0 && clock::now_millis() >= now.saturating_add(WORK_MILLIS) {
+    let mut worked = 0;
+    for dir in dirs {
+        let out_of_time = worked > 0 && clock::now_millis() >= now.saturating_add(WORK_MILLIS);
+        if worked == WORKED_PER_SESSION || out_of_time {
             break;
         }
-        done = done.and(work(&dir));
+        let had = work(&dir);
+        worked += usize::from(!matches!(had, Ok(false)));
+        done = done.and(had.map(|_| ()));
     }
     done
 }
@@ -364,7 +392,7 @@ fn sweeps_own(path: &str) -> bool {
         == Some(SWEEP_WRITER)
 }
 
-fn written_after(dir: &Path, below: &str, floor: u64, own_sweeps: bool) -> Option<String> {
+fn written_after(dir: &Path, below: &str, floor: u64) -> Option<String> {
     let unknown = || Some(String::new());
     let Ok(entries) = fs::read_dir(dir.join(below)) else {
         return unknown();
@@ -378,12 +406,12 @@ fn written_after(dir: &Path, below: &str, floor: u64, own_sweeps: bool) -> Optio
         };
         let path = join_root(below, &entry.file_name().to_string_lossy());
         if found.is_dir() {
-            if let Some(young) = written_after(dir, &path, floor, own_sweeps) {
+            if let Some(young) = written_after(dir, &path, floor) {
                 return Some(young);
             }
         } else if path != LOCK
-            && path != LOOKED
-            && (own_sweeps || !sweeps_own(&path))
+            && !SWEEP_NOTES.contains(&path.as_str())
+            && !sweeps_own(&path)
             && modified(&found).is_none_or(|at| at > floor)
         {
             return Some(path);
@@ -396,7 +424,10 @@ fn fileless(dir: &Path) -> bool {
     fs::read_dir(dir).is_ok_and(|entries| {
         entries.into_iter().all(|entry| {
             entry.is_ok_and(|entry| {
-                let bookkeeping = matches!(entry.file_name().to_str(), Some(LOCK | LOOKED));
+                let name = entry.file_name();
+                let bookkeeping = name
+                    .to_str()
+                    .is_some_and(|name| name == LOCK || SWEEP_NOTES.contains(&name));
                 bookkeeping || is_real_dir(&entry) && fileless(&entry.path())
             })
         })
@@ -410,37 +441,94 @@ fn note_look(dir: &Path, waits_for: &str) -> io::Result<()> {
     ))
 }
 
-fn work_on_unrecorded(dir: &Path, now: u64) -> io::Result<()> {
+fn look_again_at(dir: &Path, wake: u64) -> io::Result<()> {
+    note_look(dir, LOOKED)?;
+    let since = wake.saturating_sub(retention::millis(retention::DEFAULT_DAYS));
+    unless_missing(
+        fs::File::options()
+            .write(true)
+            .open(dir.join(LOOKED))
+            .and_then(|mark| mark.set_modified(UNIX_EPOCH + Duration::from_millis(since))),
+    )
+}
+
+fn newest_cwds(dir: &Path) -> impl Iterator<Item = String> {
+    let segments = segments_dir(dir);
+    reader::list_segments(&segments)
+        .unwrap_or_default()
+        .into_iter()
+        .rev()
+        .take(SEGMENTS_READ)
+        .flat_map(move |name| {
+            reader::scan_named(&segments, &[name])
+                .records
+                .into_iter()
+                .rev()
+        })
+        .filter_map(|found| found.value["event"]["cwd"].as_str().map(str::to_string))
+        .take(EVENTS_READ)
+}
+
+fn asked_days(dir: &Path) -> u64 {
+    if let Some(record) = record_in(dir) {
+        return retention::waiting_days(record.days);
+    }
+    let seen = fs::read_to_string(dir.join(SEEN_FOLDER)).ok();
+    let folder = newest_cwds(dir)
+        .chain(seen)
+        .map(|cwd| links::canonical(Path::new(&cwd)))
+        .find(|folder| named_by(dir, folder) && folder.is_dir());
+    let Some(folder) = folder else {
+        return retention::DEFAULT_DAYS;
+    };
+    let days = retention::waiting_days(retention::days(&folder));
+    if let Some(path) = folder.to_str().filter(|_| days > retention::DEFAULT_DAYS) {
+        let _ = write_private_unsynced(&dir.join(SEEN_FOLDER), path.as_bytes());
+    }
+    days
+}
+
+fn work_on_unrecorded(dir: &Path, now: u64) -> io::Result<bool> {
     let floor = quiet_floor(now);
-    let young = written_after(dir, "", floor, false).or_else(|| {
+    let young = written_after(dir, "", floor).or_else(|| {
         let just_made = fileless(dir) && written_at(dir).is_none_or(|at| at > floor);
         just_made.then(|| ITSELF.to_string())
     });
     if let Some(waits_for) = young {
-        return note_look(dir, &waits_for);
+        return Ok(note_look(dir, &waits_for).is_ok());
     }
     let Ok(lock) = indexer::acquire(dir) else {
-        return Ok(());
+        return Ok(false);
     };
-    if !unrecorded(dir) || written_after(dir, "", floor, false).is_some() {
-        return Ok(());
+    if !unrecorded(dir) || written_after(dir, "", floor).is_some() {
+        return Ok(true);
     }
-    let days = retention::DEFAULT_DAYS;
+    let days = asked_days(dir);
     let segments = segments_dir(dir);
     let report = |gaps: &[(&str, String)]| {
-        links::append_gaps(&mut writer::create(&segments, SWEEP_WRITER)?, gaps)
+        once(dir, gaps, |new| {
+            links::append_gaps(&mut writer::create(&segments, SWEEP_WRITER)?, new)
+        })
     };
     indexer::sweep_reporting(&segments, now, days, &report);
     snapshot::sweep(dir, now, retention::millis(days));
-    expire_drafts(dir, days, now, &report)?;
-    if holds_nothing(dir, false) {
-        return remove(dir, lock, false);
+    let staged = drop_staged_files(dir);
+    let done = expire_drafts(dir, days, now, &report);
+    if done.is_ok() && holds_nothing(dir) {
+        return remove(dir, lock).map(|()| true);
     }
-    let waits_for = written_after(dir, "", floor, true).unwrap_or_else(|| {
-        let settled = next_due(dir, days, now) == NEVER_DUE;
-        if settled { LOOKED } else { "" }.to_string()
-    });
-    note_look(dir, &waits_for)
+    let next = match done {
+        Ok(()) if !staged => next_due(dir, days, now),
+        _ => now,
+    };
+    let marked = if next > now {
+        let _ = fs::remove_file(dir.join(REPORTED));
+        let later = now.saturating_add(retention::millis(retention::DEFAULT_DAYS));
+        look_again_at(dir, next.min(later))
+    } else {
+        note_look(dir, "")
+    };
+    done.and(marked).map(|()| true)
 }
 
 fn holds_waiting(dir: &Path, days: u64, now: u64) -> bool {
@@ -512,12 +600,12 @@ fn say_left(workspace: &Path, left: &[String]) -> io::Result<()> {
     links::record_gaps(workspace, &[(GONE_GAP, detail)])
 }
 
-fn work_on(session: Option<&Session>, dir: &Path, now: u64) -> io::Result<()> {
+fn work_on(session: Option<&Session>, dir: &Path, now: u64) -> io::Result<bool> {
     let Ok(lock) = indexer::acquire(dir) else {
-        return Ok(());
+        return Ok(false);
     };
     let held = prepare(session, dir.to_path_buf(), lock, now);
-    settle(session, held.into_iter().collect(), now)
+    settle(session, held.into_iter().collect(), now).map(|()| true)
 }
 
 fn heir<'a>(session: Option<&Session<'a>>, record: &Checkout) -> Option<&'a Path> {
@@ -526,8 +614,59 @@ fn heir<'a>(session: Option<&Session<'a>>, record: &Checkout) -> Option<&'a Path
         .map(|session| session.workspace)
 }
 
-fn report_to(heir: Option<&Path>) -> impl Fn(&[(&str, String)]) -> io::Result<()> + '_ {
-    move |gaps| heir.map_or(Ok(()), |workspace| links::record_gaps(workspace, gaps))
+fn told(dir: &Path) -> BTreeSet<String> {
+    fs::read(dir.join(REPORTED))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn fingerprint(said: &str) -> String {
+    Sha256::digest(said.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn tell(dir: &Path, said: impl IntoIterator<Item = String>) -> io::Result<()> {
+    let mut all = told(dir);
+    all.extend(said.into_iter().map(|said| fingerprint(&said)));
+    write_private_unsynced(&dir.join(REPORTED), &serde_json::to_vec(&all)?)
+}
+
+fn once(
+    dir: &Path,
+    gaps: &[(&str, String)],
+    write: impl FnOnce(&[(&str, String)]) -> io::Result<()>,
+) -> io::Result<()> {
+    let known = told(dir);
+    let new: Vec<(&str, String)> = gaps
+        .iter()
+        .filter(|(_, detail)| !known.contains(&fingerprint(detail)))
+        .cloned()
+        .collect();
+    if new.is_empty() {
+        return Ok(());
+    }
+    write(&new)?;
+    let _ = tell(dir, new.into_iter().map(|(_, detail)| detail));
+    Ok(())
+}
+
+fn report_to<'a>(
+    dir: &'a Path,
+    heir: Option<&'a Path>,
+) -> impl Fn(&[(&str, String)]) -> io::Result<()> + 'a {
+    move |gaps| {
+        heir.map_or(Ok(()), |workspace| {
+            once(dir, gaps, |new| links::record_gaps(workspace, new))
+        })
+    }
+}
+
+fn note_key(session: &Session, detail: &str) -> String {
+    let heir = session.own.file_name().unwrap_or_default();
+    format!("{}: {detail}", heir.to_string_lossy())
 }
 
 fn prepare(
@@ -547,8 +686,12 @@ fn prepare(
     if !takes && record.due > now {
         return None;
     }
-    let report = report_to(heir(session, &record));
-    indexer::sweep_reporting(&segments_dir(&dir), now, record.days, &report);
+    indexer::sweep_reporting(
+        &segments_dir(&dir),
+        now,
+        record.days,
+        &report_to(&dir, heir(session, &record)),
+    );
     snapshot::sweep(&dir, now, retention::millis(record.days));
     let taking = takes.then(|| reports_of(&dir, &record.root));
     Some(Held {
@@ -560,12 +703,17 @@ fn prepare(
 }
 
 fn settle(session: Option<&Session>, held: Vec<Held>, now: u64) -> io::Result<()> {
-    let reports: Vec<Note> = held
-        .iter()
-        .filter_map(|one| one.taking.as_ref()?.as_ref().ok())
-        .flatten()
-        .cloned()
-        .collect();
+    let mut reports: Vec<Note> = Vec::new();
+    for one in &held {
+        let (Some(session), Some(Ok(notes))) = (session, &one.taking) else {
+            continue;
+        };
+        let known = told(&one.dir);
+        let new = notes
+            .iter()
+            .filter(|(detail, _)| !known.contains(&fingerprint(&note_key(session, detail))));
+        reports.extend(new.cloned());
+    }
     let written = session.map_or(Ok(()), |session| {
         links::record_quoting_gaps(session.workspace, GONE_GAP, &reports)
     });
@@ -583,9 +731,14 @@ fn finish(session: Option<&Session>, held: Held, said: bool, now: u64) -> io::Re
         taking,
     } = held;
     let takes = taking.is_some();
-    let report = report_to(heir(session, &record));
+    let report = report_to(&dir, heir(session, &record));
+    let mut noted = Vec::new();
     let moved = match (session, taking) {
-        (Some(session), Some(read)) => read.and_then(|_| {
+        (Some(session), Some(read)) => read.and_then(|notes| {
+            noted = notes
+                .iter()
+                .map(|(detail, _)| note_key(session, detail))
+                .collect();
             if said {
                 proposals::adopt(&dir, &session.own)
             } else {
@@ -594,15 +747,22 @@ fn finish(session: Option<&Session>, held: Held, said: bool, now: u64) -> io::Re
         }),
         _ => Ok(()),
     };
+    let staged = drop_staged_files(&dir);
     let done = moved.and_then(|()| expire_drafts(&dir, record.days, now, &report));
+    if done.is_err() && said && !noted.is_empty() {
+        let _ = tell(&dir, noted);
+    }
     record.taken |= takes && done.is_ok();
-    if done.is_ok() && holds_nothing(&dir, true) {
-        return remove(&dir, lock, true);
+    if done.is_ok() && holds_nothing(&dir) {
+        return remove(&dir, lock);
     }
     record.due = match done {
-        Ok(()) => next_due(&dir, record.days, now).max(now),
-        Err(_) => now,
+        Ok(()) if !staged => next_due(&dir, record.days, now).max(now),
+        _ => now,
     };
+    if record.due > now {
+        let _ = fs::remove_file(dir.join(REPORTED));
+    }
     let written = write_private_unsynced(&dir.join(RECORD), &encoded(&record));
     drop(lock);
     written.and(done)
@@ -641,15 +801,17 @@ fn module_of(dir: &Path, name: &str) -> String {
         .unwrap_or_else(|| "(unreadable)".to_string())
 }
 
+fn drop_staged_files(dir: &Path) -> bool {
+    [SEGMENTS, snapshot::SNAPSHOTS, DECISIONS, DERIVED]
+        .into_iter()
+        .chain(DRAFT_AREAS)
+        .map(|area| dir.join(area))
+        .chain(subdirectories(&dir.join(IMPORTS)))
+        .chain([dir.to_path_buf()])
+        .fold(false, |held, area| indexer::drop_staged(&area) | held)
+}
+
 fn expire_drafts(dir: &Path, days: u64, now: u64, report: &indexer::Report) -> io::Result<()> {
-    for area in DRAFT_AREAS.iter().chain([&DECISIONS]) {
-        indexer::drop_staged(&dir.join(area));
-    }
-    indexer::drop_staged(&dir.join(snapshot::SNAPSHOTS));
-    for source in subdirectories(&dir.join(IMPORTS)) {
-        indexer::drop_staged(&source);
-    }
-    indexer::drop_staged(dir);
     let cutoff = |days| now.saturating_sub(retention::millis(days));
     let due: Vec<String> = drafts_written(dir)
         .into_iter()
@@ -738,7 +900,7 @@ fn next_due(dir: &Path, days: u64, now: u64) -> u64 {
         .unwrap_or(NEVER_DUE)
 }
 
-fn holds_nothing(dir: &Path, gone: bool) -> bool {
+fn holds_nothing(dir: &Path) -> bool {
     let Ok(entries) = fs::read_dir(dir) else {
         return false;
     };
@@ -747,8 +909,8 @@ fn holds_nothing(dir: &Path, gone: bool) -> bool {
             return false;
         };
         match entry.file_name().to_str() {
-            Some(RECORD | INDEX | LOCK | SECRET | DERIVED | LOOKED) => true,
-            Some(SETTINGS) => gone,
+            Some(RECORD | INDEX | LOCK | SECRET | DERIVED) => true,
+            Some(name) if SWEEP_NOTES.contains(&name) => true,
             Some(IMPORTS) => fileless(&entry.path()),
             Some(SEGMENTS | snapshot::SNAPSHOTS | DECISIONS) => empty(&entry.path()),
             Some(area) if DRAFT_AREAS.contains(&area) => empty(&entry.path()),
@@ -782,14 +944,14 @@ fn unless_missing(removed: io::Result<()>) -> io::Result<()> {
     }
 }
 
-fn remove(dir: &Path, lock: indexer::IndexLock, gone: bool) -> io::Result<()> {
-    let removed = remove_bookkeeping(dir, gone);
+fn remove(dir: &Path, lock: indexer::IndexLock) -> io::Result<()> {
+    let removed = remove_bookkeeping(dir);
     drop(lock);
     let _ = fs::remove_dir(dir);
     removed
 }
 
-fn remove_bookkeeping(dir: &Path, gone: bool) -> io::Result<()> {
+fn remove_bookkeeping(dir: &Path) -> io::Result<()> {
     unless_missing(fs::remove_dir_all(dir.join(DERIVED)))?;
     let imports = dir.join(IMPORTS);
     let areas = [
@@ -803,9 +965,9 @@ fn remove_bookkeeping(dir: &Path, gone: bool) -> io::Result<()> {
         .chain(subdirectories(&imports))
         .chain([imports])
         .try_for_each(|area| unless_missing(fs::remove_dir(area)))?;
-    [INDEX, SECRET, LOOKED]
+    [INDEX, SECRET]
         .into_iter()
-        .chain(gone.then_some(SETTINGS))
+        .chain(SWEEP_NOTES)
         .chain([RECORD])
         .try_for_each(|name| unless_missing(fs::remove_file(dir.join(name))))
 }

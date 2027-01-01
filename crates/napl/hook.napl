@@ -389,10 +389,10 @@ directory, and two checkouts of one repository map to two.
 
 The workspace directory holds `segments/`, `snapshots/`, the derived
 `index.json`, the indexer's `index.lock`, the `checkout.json` of a folder
-that had a session, or `looked` where there is none (see Retention), and
-the workspace secret `workspace.key`, beside what other modules keep
-there: drafts, local decisions, drift bundles, `config.json` and
-`imports/`. Every
+that had a session, the sweep's notes `looked`, `reported` and
+`seen-folder` (see Retention), and the workspace secret `workspace.key`,
+beside what other modules keep there: drafts, local decisions, drift
+bundles, `config.json` and `imports/`. Every
 directory the module creates, each missing parent included, has mode 0700,
 and every file has mode 0600, on unix. Files are created by exclusive
 create, so no writer ever opens another writer's file. The index is
@@ -436,10 +436,18 @@ such a folder and it is never listed among the other checkouts. It is gone
 when the folder itself no longer exists, so a drive that is not mounted
 makes it gone as it does a checkout. Its record never replaces the record
 of a checkout: a worktree switched to a branch without `.napl` keeps the
-record, and the retention, it had. It counts only while the folder is
-still its own workspace: once a `.napl` directory above it has taken the
-folder in, no session writes into this directory again and it is treated
-as one without a record.
+record, and the retention, it had, and is due to be looked at again. A
+folder record counts only while the folder is still its own workspace:
+once a `.napl` directory above it or a link has led the folder elsewhere,
+no session writes into this directory again and it is swept as Retention
+says for a directory without a record, by the days it names itself. A folder
+that cannot be read is not taken to lead elsewhere.
+
+A napl checkout whose repository id cannot be had or written, as under a
+git directory that cannot be written, gets a folder record too, with `at`,
+so that it is gone only when its top directory is, as a checkout is, and
+with the retention of its workspace. Nothing is taken over from it, and
+the error is still reported.
 
 Checkouts of one repository that hold the workspace at the same `at` belong
 together. One of them is gone when its top directory no longer exists. A
@@ -459,9 +467,16 @@ marks them `taken` at once, so no later session asks that of them again. Of
 all the gone ones but those it takes over it works on at most 8, first those
 it has just so marked and then those with something due, oldest first, and
 begins no further one once 25 milliseconds have gone since it began, so on a
-slow disk a session does one, and the rest wait for the next session. The `due` of a record is the earliest
-time anything in the directory can be due, so a gone checkout with nothing
-due costs a session the reading of its record and no more.
+slow disk a session does one, and the rest wait for the next session. One
+whose lock cannot be had takes none of the 8 places and does not count as
+begun, so no directory keeps another from its turn. The `due` of a record
+is the earliest time anything in the directory can be due, so a gone
+checkout with nothing due costs a session the reading of its record and no
+more. It is the present moment while something that is due is left, for a
+writer that was alive, for the 4,096 of one sweep or for a removal that
+failed, and while a staged file is left whose writer is alive. A record
+that says nothing ever will be due is read as due when `segments/` was
+written after it, for its path was used again.
 
 A session that has worked on a gone checkout and keeps its directory writes
 the record back, with the new `due` and whether it was `taken`, by a staged
@@ -478,7 +493,8 @@ decisions. The `prompt-expired` gap of an undecided prompt, and the
 swept it when that is a checkout of the same repository, and is not written
 when it is not. A gone checkout has no requirements store to say a draft was
 shared, so its local copy goes like any other. A staged file whose writer is
-gone is removed too, in a gone checkout and in the segments of every sweep.
+gone is removed too, in a gone checkout and in the segments of every sweep,
+and one whose writer is alive is removed by a later sweep.
 
 At `session-start` a checkout also takes over from each gone checkout it
 belongs with the drafts that are not landed, rejected or superseded, their
@@ -498,8 +514,10 @@ taken over twice is not lost with the second. A gone checkout with nothing waiti
 report leaves no gap. What is due in its segments goes first, the gap is
 written before anything moves, a draft the present checkout already holds is
 left where it is, and the record is marked `taken` last, so an interrupted
-move is finished by the next session. Prompt records stay in the old
-workspace directory, so a prompt left open there never blocks a commit here.
+move is finished by the next session. A move that fails is tried again by
+later sessions, and the same gap is not written twice for the same checkout
+taking over. Prompt records stay in the old workspace directory, so a prompt
+left open there never blocks a commit here.
 
 The gone checkout's index lock is held while it is worked on, so two
 sessions never do the same work at once. A session of any repository may hold
@@ -515,10 +533,12 @@ it, a later `session-start` takes them over, and a later takeover does not
 record that gap again. Where there is nothing to take over, a held one is
 passed over. A directory
 with nothing left in it but `checkout.json`, the index, its lock, the
-workspace secret, the drift bundles, `looked`, the `config.json` of a
-folder that is gone and empty directories is removed whole. `config.json`
-holds the principal `napl config principal` set and no prompt text, and
-the person can set it again. `imports/`, what `napl import` read, holds
+workspace secret, the drift bundles, the sweep's notes and empty
+directories is removed whole. `config.json` holds the principal
+`napl config principal` set and no prompt text. No sweep removes it, and a
+directory that holds it stays, with its record: a folder on a drive that is
+not mounted looks the same as one that is gone, and the person finds the
+setting when the drive is back. `imports/`, what `napl import` read, holds
 references and no prompt text, and napl never removes it: a record read
 from standard input may exist nowhere else, so a directory that holds one
 stays.
@@ -527,9 +547,8 @@ stays.
 waiting drafts and of the prompt events with no disposition among their
 newest 2,000 segments, leaving out one with neither.
 
-A checkout whose repository id can be neither read nor written, and a
-folder whose path is not UTF-8, get no record, so nothing is taken over
-from them. The `prompt` and `stop` hooks do none of this.
+A folder whose path is not UTF-8 gets no record, so nothing is taken over
+from it. The `prompt` and `stop` hooks do none of this.
 
 ## Records and the checksum
 
@@ -690,14 +709,19 @@ is never removed before it is 90 days old, however short the retention, and
 not before the retention when that is longer. When such a prompt is in a
 segment that is due, the sweep rewrites the segment under its name, keeping
 that prompt's event, the paths seen changed for it and its `deferred`
-disposition. A sweep never removes the disposition or the changes of an event
-it leaves in place, so no decided prompt becomes undecided again.
+disposition. A rewritten segment keeps the modification time it had, so the
+sweep's own work is not taken for a write of the folder. A sweep never removes
+the disposition or the changes of an event it leaves in place, so no decided
+prompt becomes undecided again.
 
 Nothing undecided goes without a trace. Before the sweep removes a prompt
 event that has no disposition, or whose latest one is `deferred`, it records
 a `prompt-expired` capture gap naming the event id and never the prompt's
 text. The gaps of one sweep are written together, in one write and one sync,
-and when that write fails the sweep removes nothing.
+and when that write fails the sweep removes nothing. A sweep of a gone
+folder or of a directory without a record notes in `reported`, by a hash of
+each and with none of its text, which gaps it has written, so what cannot be
+removed is reported once and not at every session.
 
 `session-start` and `session-end` run the sweep, then the compaction, then,
 inside a workspace, the proposals module's sweep of old drafts.
@@ -705,34 +729,45 @@ inside a workspace, the proposals module's sweep of old drafts.
 the directories without a record.
 
 A directory without a record of its folder is left alone until nothing in it
-has been written for 90 days, and then swept by 90 days, whatever the
-folder's policy said, since nothing says where the folder is. Such are a
-workspace directory whose `checkout.json` is missing or does not read, among
-them those napl made before it wrote a record for every folder and those of a
-folder that saw a `prompt` and no `session-start`, and the directory of a
-folder record whose folder a `.napl` above has taken in. Only a real
-directory named by 16 hex digits is looked at, so a copy a person made under
-another name and a link are left alone, as is a record that sits in a
-directory it does not name.
+has been written for 90 days. Such are a workspace directory whose
+`checkout.json` is missing or does not read, among them those napl made
+before it wrote a record for every folder and those of a folder that saw a
+`prompt` and no `session-start`, and the directory of a folder record whose
+folder has been led elsewhere. Only a real directory named by 16 hex digits
+is looked at, so a copy a person made under another name and a link are left
+alone, as is a record that sits in a directory it does not name.
+
+Such a directory is never swept by fewer than 90 days, nor by fewer than its
+project asks for as far as that can be known. A record that leads elsewhere
+names the days. Without a record the events name the folder: before anything
+is removed the sweep reads the `cwd` of the newest 16 events, from at most
+the newest 256 segments. When the canonical form of one is a folder that
+stands and gives the workspace id that names the directory, that folder's
+`localRetentionDays` holds if it is more than 90. That folder is then kept in
+`seen-folder`, so the next sweep finds it when its events have gone. A folder
+that cannot be known, or that is gone, has 90 days.
 
 Written means the modification time of any file in the directory, but for
-the lock, `looked` and the segments this sweep writes itself, so an
+the lock, the sweep's notes and the segments this sweep writes itself, so an
 interrupted sweep is finished by the next. The index lock is taken before
 anything is removed and the question is asked again under it. The gaps go
 into the segments of the directory itself, in a segment whose writer is
 `sweep`, because no repository is known to give them to, and they leave with
-that segment 90 days later. `config.json` and `imports/` stay, for the folder
-is not known to be gone; otherwise a directory with only bookkeeping left is
-removed whole.
+that segment when it is due. `config.json` and `imports/` stay; otherwise a
+directory with only bookkeeping left is removed whole.
 
 So that a directory is not walked at every session, one that was looked at
-gets `looked`, the name of a file written recently: until that file is 90
-days old the directory is passed over for the cost of reading the name and
-looking at the file. One `session-start` looks at no more than 8 of the
-others, those looked at longest ago first, and begins no further one once the
-25 milliseconds of the gone checkouts have passed. A hook starting in a
-swept folder may find its empty `segments/` removed under it;
-`writer::create` makes it again.
+gets `looked`. It holds the name of a file written recently, or its own name:
+until that file is 90 days old the directory is passed over for the cost of
+reading the name and looking at the file. After a sweep it names itself, with
+a modification time that ends the wait when the next thing is due, at most 90
+days on, and it is empty while something due is left, so a later session
+comes back. One `session-start` looks at no more than 8 of the others, those
+looked at longest ago first, and begins no further one once the 25
+milliseconds of the gone checkouts have passed. One whose lock cannot be had,
+or that cannot be marked, takes none of the 8 places and does not count as
+begun. A hook starting in a swept folder may find its empty `segments/`
+removed under it; `writer::create` makes it again.
 
 ## Set aside
 
@@ -906,9 +941,27 @@ expect: { while_held: unchanged, then: nothing_stored }
 :::
 
 ::: test
-name: a gone folder takes its settings along and keeps its imports
+name: a gone folder keeps its settings and imports and loses its prompts
 given: { holds: [config_json, imports, an_unknown_file], age_days: 91 }
-expect: { prompts: gone, settings_only: directory_removed, with_imports_or_unknown: directory_kept }
+expect: { prompts: gone, directory: kept_with_its_record }
+:::
+
+::: test
+name: a folder is not swept by fewer days than its project asks for
+given: { policy: { localRetentionDays: 365 }, folders: [napl_moved_up, linked_elsewhere, record_removed, record_unreadable, git_directory_not_writable], ages_in_days: [100, 366] }
+expect: { at_100: kept, at_366: nothing_stored }
+:::
+
+::: test
+name: "what is due and left by a sweep goes at a later session, with one gap"
+given: { holds: [a_segment_of_a_writer_that_ends, more_than_4096_segments, a_draft_that_cannot_be_removed, a_staged_file_of_a_live_writer] }
+expect: { then: nothing_stored, gap_files_for_the_same_prompts: 1 }
+:::
+
+::: test
+name: a directory whose lock cannot be had keeps no other from its turn
+given: { blocked: [8, 20], how: [a_lock_that_names_nobody, read_only], age_days: 91 }
+expect: { the_one_after_them: swept_within_three_sessions }
 :::
 
 ::: test

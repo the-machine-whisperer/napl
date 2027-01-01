@@ -38,21 +38,26 @@ session. To remove them now, delete that directory.
 
 A folder you remove keeps the retention it had: a worktree, a repository, a folder outside git
 and a folder without `.napl` alike. The start of any later session on this machine, in any
-project, removes what is due there, a few such folders at a time. A checkout that exists and
-never has another session keeps its records until you delete its directory, and so does any
-other folder that exists and had a session.
+project, removes what is due there, a few such folders at a time, and comes back for what it
+could not remove. A checkout that exists and never has another session keeps its records until
+you delete its directory, and so does any other folder that exists and had a session.
 
 napl has no record of the folder behind some directories: those an earlier napl made for a
 folder outside git, without `.napl` or already removed, those of a folder that saw a prompt and
-never a session start, and those whose record is damaged. The same goes for a folder without
-`.napl` that a new `.napl` above it has taken in. Such a directory is left alone until nothing
-in it has been written for 90 days, and then what is older than 90 days is removed, whatever
-the folder's policy says. If you keep prompts longer than that with `localRetentionDays`,
-start a session in that folder before it has been quiet for 90 days.
+never a session start, and those whose record is damaged. The same goes for a folder that a new
+`.napl` above it, or a link, has led elsewhere. Such a directory is left alone until nothing in
+it has been written for 90 days, and then what is due is removed.
 
-Imports and the principal hold no prompt text. The directory of a removed folder is deleted
-whole once nothing else is left in it, the principal included. napl never removes imports, so a
-directory that holds some stays.
+Fewer than 90 days never apply there, and more do where your project asks for more and napl can
+tell. A folder that was led elsewhere had a record, which holds its days. For the others napl
+reads the working directory stored with the latest prompts and hook events: when it names the
+folder of that directory and the folder still exists, its `.napl/policy.json` holds. When napl
+cannot tell where the folder is, or it is gone, 90 days apply.
+
+Imports and the principal hold no prompt text, and napl removes neither: a directory that holds
+one stays, without what was due in it. This is so for a removed folder too, which cannot be told
+from one on a drive that is not mounted, so the principal is there when the drive is back. Any
+other directory of a removed folder is deleted whole once nothing is left in it.
 
 ## What goes into git
 
