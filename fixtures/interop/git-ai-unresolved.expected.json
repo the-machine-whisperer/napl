@@ -1,0 +1,73 @@
+{
+  "baseCommit": "1f2e3d4c5b6a79880716253443526170f1e2d3c4",
+  "commit": "2a3b4c5d",
+  "hints": [
+    {
+      "key": "h_31dce776f88375",
+      "kind": "human",
+      "lines": [
+        [
+          7,
+          7
+        ]
+      ],
+      "path": "docs/release notes.md"
+    },
+    {
+      "key": "ffff0000ffff0000",
+      "kind": "unknown",
+      "lines": [
+        [
+          9,
+          12
+        ]
+      ],
+      "path": "docs/release notes.md"
+    },
+    {
+      "key": "abcd1234abcd1234",
+      "kind": "ai",
+      "lines": [
+        [
+          3,
+          3
+        ],
+        [
+          5,
+          8
+        ],
+        [
+          14,
+          14
+        ]
+      ],
+      "model": "gpt-5-codex",
+      "path": "src/retry.rs",
+      "sessionId": "0199a213-81c0-7800-8aa1-bbab2a035a53",
+      "tool": "codex"
+    },
+    {
+      "key": "s_0000000000dead::t_1111111111aaaa",
+      "kind": "unknown",
+      "lines": [
+        [
+          20,
+          22
+        ]
+      ],
+      "path": "src/retry.rs"
+    }
+  ],
+  "refs": [
+    {
+      "key": "abcd1234abcd1234",
+      "messagesUrl": "https://prompts.example.org/p/abcd1234abcd1234",
+      "model": "gpt-5-codex",
+      "sessionId": "0199a213-81c0-7800-8aa1-bbab2a035a53",
+      "tool": "codex"
+    }
+  ],
+  "schemaVersion": "authorship/3.0.0",
+  "source": "git-ai",
+  "v": 1
+}

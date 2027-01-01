@@ -1,0 +1,13 @@
+---
+module: pricing
+kind: anchored
+covers: ["pricing/**/*.py"]
+---
+
+# Totals
+
+The total of a cart is the sum of its item prices.
+
+# Discounts
+
+A discount takes a percentage off an amount.

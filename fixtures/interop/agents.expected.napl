@@ -1,0 +1,14 @@
+---
+module: agents
+kind: spec
+---
+# Payments service
+
+## Refunds
+
+A refund is never larger than the captured amount.
+
+
+## Settlement
+
+Settlement runs once per business day.

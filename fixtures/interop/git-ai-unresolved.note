@@ -1,0 +1,32 @@
+"docs/release notes.md"
+  h_31dce776f88375 7
+  ffff0000ffff0000 9-12
+src/retry.rs
+  abcd1234abcd1234 3,5-8,14
+  s_0000000000dead::t_1111111111aaaa 20-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.5",
+  "base_commit_sha": "1f2e3d4c5b6a79880716253443526170f1e2d3c4",
+  "prompts": {
+    "abcd1234abcd1234": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "0199a213-81c0-7800-8aa1-bbab2a035a53",
+        "model": "gpt-5-codex"
+      },
+      "human_author": "Developer <dev@example.com>",
+      "messages": [{ "type": "user", "text": "SECRET-TRANSCRIPT" }],
+      "messages_url": "https://prompts.example.org/p/abcd1234abcd1234",
+      "custom_attributes": { "team": "payments" },
+      "total_additions": 9
+    }
+  },
+  "humans": {
+    "h_31dce776f88375": {
+      "author": "Developer <dev@example.com>"
+    }
+  },
+  "sessions": {}
+}
