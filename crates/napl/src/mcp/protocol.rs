@@ -217,7 +217,7 @@ fn legacy(
         "ping" => Ok(Reply::Result(json!({}))),
         "tools/list" => Ok(Reply::Result(json!({"tools": tool_definitions()}))),
         "tools/call" => legacy_call(session, id, params),
-        "resources/list" => Ok(Reply::Result(resources::list(session.workspace.as_deref()))),
+        "resources/list" => Ok(Reply::Result(list_resources(session))),
         "resources/templates/list" => Ok(Reply::Result(resources::templates())),
         "resources/read" => {
             read_resource(session, params, RESOURCE_NOT_FOUND_LEGACY).map(Reply::Result)
@@ -228,10 +228,25 @@ fn legacy(
     }
 }
 
+fn pin_refusal(session: &Session) -> Option<String> {
+    let workspace = session.workspace.as_deref()?;
+    crate::requires::tool_refusal(workspace, "napl_context")
+}
+
+fn unpinned(session: &Session) -> Result<(), Failure> {
+    pin_refusal(session).map_or(Ok(()), |detail| Err(failure(INTERNAL_ERROR, detail)))
+}
+
+fn list_resources(session: &Session) -> Value {
+    let stored = session.workspace.as_deref();
+    resources::list(stored.filter(|_| pin_refusal(session).is_none()))
+}
+
 fn read_resource(session: &Session, params: &Value, missing: i64) -> Result<Value, Failure> {
     let Some(uri) = params.get("uri").and_then(Value::as_str) else {
         return Err(failure(INVALID_PARAMS, "resources/read needs a uri"));
     };
+    unpinned(session)?;
     resources::read(session.workspace.as_deref(), uri).map_err(|refused| match refused {
         ReadFailure::NotFound => Failure {
             code: missing,
@@ -247,6 +262,7 @@ fn get_prompt(session: &Session, params: &Value) -> Result<Value, Failure> {
         .get("name")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    unpinned(session)?;
     prompts::get(session.workspace.as_deref(), name)
         .ok_or_else(|| failure(INVALID_PARAMS, format!("unknown prompt: {name:?}")))
 }
@@ -388,7 +404,7 @@ fn modern(
         ),
         "tools/list" => cacheable(json!({"tools": tool_definitions()}), CACHE_TTL_MILLIS),
         "tools/call" => return modern_call(session, params, approval::elicits(Some(capabilities))),
-        "resources/list" => cacheable(resources::list(session.workspace.as_deref()), 0),
+        "resources/list" => cacheable(list_resources(session), 0),
         "resources/templates/list" => cacheable(resources::templates(), CACHE_TTL_MILLIS),
         "resources/read" => cacheable(read_resource(session, params, INVALID_PARAMS)?, 0),
         "prompts/list" => cacheable(prompts::list(), CACHE_TTL_MILLIS),

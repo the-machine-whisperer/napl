@@ -15,8 +15,8 @@ entries:
       - 17
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 22
-      - 643
+      - 26
+      - 795
     note: "the login, logout, whoami, link, push, pull, run, web, invite, token and service commands"
   - promptLines:
       - 7
@@ -28,12 +28,12 @@ entries:
     note: "every command prints one canonical json object and exits with its code"
   - promptLines:
       - 9
-      - 11
+      - 9
     file: "crates/napl-sync/src/auth.rs"
     lines:
-      - 13
-      - 256
-    note: "login runs the device flow, logout revokes and removes the token, whoami answers the principal"
+      - 129
+      - 204
+    note: "login runs the device flow and returns the new sign-in with the ids of the sign-ins the server had before it"
   - promptLines:
       - 19
       - 19
@@ -43,124 +43,124 @@ entries:
       - 65
     note: "the server is the flag, else the remote file, else the only logged-in server, and only https or loopback"
   - promptLines:
-      - 31
       - 35
+      - 39
     file: "crates/napl-sync/src/outcome.rs"
     lines:
       - 4
       - 110
     note: "the exit codes are stable and each failure has its outcome"
   - promptLines:
-      - 37
-      - 57
+      - 43
+      - 47
     file: "crates/napl-sync/src/credentials.rs"
     lines:
       - 13
-      - 220
+      - 359
     note: "login tokens live behind the credential store trait, in the keychain or in a file only its owner reads"
   - promptLines:
-      - 59
-      - 61
+      - 71
+      - 73
     file: "crates/napl-sync/src/filter.rs"
     lines:
       - 7
       - 58
     note: "the filter names the rules that block text from leaving the machine"
   - promptLines:
-      - 63
-      - 65
+      - 75
+      - 77
     file: "crates/napl-sync/src/workspace.rs"
     lines:
       - 30
       - 87
     note: "the branch is read from the git head file, following a linked worktree"
   - promptLines:
-      - 67
-      - 67
+      - 79
+      - 79
     file: "crates/napl-sync/src/remote.rs"
     lines:
       - 12
       - 244
     note: "the hosted branch value is read and compared before anything is uploaded"
   - promptLines:
-      - 67
-      - 67
+      - 79
+      - 79
     file: "crates/napl-sync/src/closure.rs"
     lines:
       - 11
       - 275
     note: "the closure of a head is walked and the two heads are related"
   - promptLines:
-      - 69
-      - 69
+      - 81
+      - 81
     file: "crates/napl-sync/src/contract.rs"
     lines:
       - 7
       - 29
     note: "a head written at an older contract stops push, pull and run"
   - promptLines:
-      - 71
-      - 71
+      - 83
+      - 83
     file: "crates/napl-sync/src/objects.rs"
     lines:
       - 11
       - 251
     note: "a compiled snapshot names its objects, and each kind has its edges"
   - promptLines:
-      - 73
-      - 75
+      - 85
+      - 87
     file: "crates/napl-sync/src/landings.rs"
     lines:
       - 12
       - 89
     note: "a landing goes with its evidence, and an upload of a decision is the uploaders own approval"
   - promptLines:
-      - 63
       - 75
+      - 87
     file: "crates/napl-sync/src/push.rs"
     lines:
       - 20
       - 655
     note: "push sends the objects the hosted branch lacks, after the filter, and moves the ref"
   - promptLines:
-      - 77
-      - 83
+      - 89
+      - 95
     file: "crates/napl-sync/src/records.rs"
     lines:
       - 17
       - 352
     note: "the record files of the store go with the branch and are unioned with the local ones"
   - promptLines:
-      - 85
-      - 87
+      - 97
+      - 99
     file: "crates/napl-sync/src/proposals.rs"
     lines:
       - 15
       - 203
     note: "approved proposals that have not landed go to proposals refs, and drafts never leave the machine"
   - promptLines:
-      - 95
-      - 95
+      - 107
+      - 107
     file: "crates/napl-sync/src/pull.rs"
     lines:
       - 18
       - 154
     note: "pull fetches the closure of the hosted branch into the store, checking every object and publishing children first"
   - promptLines:
-      - 97
-      - 97
+      - 109
+      - 109
     file: "crates/napl-sync/src/workspace.rs"
     lines:
       - 14
       - 256
     note: "push and pull record what they saw in the sync state file"
   - promptLines:
-      - 99
-      - 101
+      - 113
+      - 113
     file: "crates/napl-sync/src/runner.rs"
     lines:
       - 8
-      - 113
+      - 114
     note: "run pushes and pulls every interval, backing off on failure and stopping on a signal"
   - promptLines:
       - 17
@@ -199,232 +199,232 @@ entries:
       - 9
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 290
-      - 307
+      - 325
+      - 351
     note: "login probes the store before the address is printed and answers storedIn"
   - promptLines:
       - 9
       - 9
     file: "crates/napl-sync/src/credentials.rs"
     lines:
-      - 302
-      - 311
+      - 477
+      - 486
     note: "the probe tries the keychain only when it already holds the login"
   - promptLines:
       - 15
       - 15
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 434
-      - 450
+      - 549
+      - 565
     note: "invite asks the invitations route and answers the url with the outcome invited"
   - promptLines:
       - 16
       - 16
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 452
-      - 473
+      - 567
+      - 588
     note: "token mints a project token and prints it only in this answer"
   - promptLines:
       - 19
       - 19
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 120
-      - 122
+      - 124
+      - 126
     note: "a word not understood is repeated only up to its first ="
   - promptLines:
-      - 35
-      - 35
+      - 39
+      - 39
     file: "crates/napl-sync/src/remote.rs"
     lines:
       - 62
       - 85
     note: "the detail is the message else the detail, and a quota 413 is a refusal"
   - promptLines:
-      - 41
-      - 41
+      - 45
+      - 45
     file: "crates/napl-sync/src/keychain.rs"
     lines:
       - 54
       - 121
     note: "the file choice, the tool per system, the bus that has to answer and the service named by the config directory"
   - promptLines:
-      - 41
-      - 41
+      - 45
+      - 45
     file: "crates/napl-sync/src/keychain.rs"
     lines:
       - 249
       - 282
     note: "the secret reaches either tool on standard input and every write is read back"
   - promptLines:
-      - 41
-      - 41
+      - 45
+      - 45
     file: "crates/napl-sync/src/keychain.rs"
     lines:
       - 123
       - 156
     note: "a message holding a long run of hexadecimal digits is left out of an error"
   - promptLines:
-      - 43
-      - 43
+      - 47
+      - 47
     file: "crates/napl-sync/src/credentials.rs"
     lines:
-      - 255
-      - 271
-    note: "a saved login leaves only the keychain name in the file"
+      - 419
+      - 436
+    note: "a save the keychain takes leaves no token in the file: the entry keeps the keychain name beside id, principal and projects"
   - promptLines:
-      - 45
-      - 45
+      - 49
+      - 49
     file: "crates/napl-sync/src/credentials.rs"
     lines:
-      - 255
-      - 271
+      - 419
+      - 436
     note: "a new login falls back to the file when the keychain does not take it, and a held one never does"
   - promptLines:
-      - 47
-      - 47
+      - 51
+      - 51
     file: "crates/napl-sync/src/keychain.rs"
     lines:
       - 222
       - 240
     note: "after a silent status 1 secret-tool search tells a locked entry from a missing one"
   - promptLines:
-      - 47
-      - 47
+      - 51
+      - 51
     file: "crates/napl-sync/src/credentials.rs"
     lines:
-      - 232
-      - 253
+      - 396
+      - 417
     note: "a keychain that no longer holds the login is unauthenticated with keychain"
   - promptLines:
-      - 47
-      - 47
+      - 51
+      - 51
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 314
-      - 349
+      - 372
+      - 415
     note: "logout removes the entry and answers keychainItem absent"
   - promptLines:
-      - 49
-      - 49
+      - 53
+      - 53
     file: "crates/napl-sync/src/auth.rs"
     lines:
-      - 183
-      - 212
+      - 215
+      - 251
     note: "refresh saves the held tokens before it spends the refresh token"
   - promptLines:
-      - 53
-      - 57
+      - 65
+      - 69
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 171
-      - 235
+      - 175
+      - 245
     note: "a project token is judged and used with no credential store"
   - promptLines:
-      - 53
-      - 57
+      - 65
+      - 69
     file: "crates/napl-sync/src/auth.rs"
     lines:
-      - 183
-      - 187
+      - 216
+      - 220
     note: "a project token never refreshes"
   - promptLines:
-      - 53
-      - 57
+      - 65
+      - 69
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 600
-      - 605
+      - 752
+      - 757
     note: "commands that need a person are usage while the token variable is set"
   - promptLines:
-      - 91
-      - 91
+      - 103
+      - 103
     file: "crates/napl-sync/src/remote.rs"
     lines:
       - 123
       - 150
     note: "the report is read, checked against the hosted value and stripped of the three texts"
   - promptLines:
-      - 91
-      - 91
+      - 103
+      - 103
     file: "crates/napl-sync/src/push.rs"
     lines:
       - 651
       - 653
     note: "a push adds predictedConflicts when there is something to say"
   - promptLines:
-      - 91
-      - 91
+      - 103
+      - 103
     file: "crates/napl-sync/src/pull.rs"
     lines:
       - 124
       - 127
     note: "a pull reads the report for the hosted value"
   - promptLines:
-      - 35
-      - 35
+      - 39
+      - 39
     file: "crates/napl-sync/src/http.rs"
     lines:
       - 58
       - 62
     note: "a 503 whose body says frozen is told apart from an unavailable server"
   - promptLines:
-      - 35
-      - 35
+      - 39
+      - 39
     file: "crates/napl-sync/src/http.rs"
     lines:
       - 206
       - 216
     note: "the frozen answer is the one of 500 and above that does not end as unavailable"
   - promptLines:
-      - 55
-      - 55
+      - 67
+      - 67
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 189
-      - 197
+      - 193
+      - 201
     note: "both addresses are folded to one comparable form: host case and the port the scheme implies"
   - promptLines:
-      - 55
-      - 55
+      - 67
+      - 67
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 199
-      - 213
+      - 203
+      - 217
     note: "the token goes only to the server NAPL_SYNC_SERVER names, else usage with the token replaced in the message"
   - promptLines:
-      - 55
-      - 55
+      - 67
+      - 67
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 215
-      - 220
+      - 219
+      - 224
     note: "the link is read again and judged before a round of run"
   - promptLines:
-      - 55
-      - 55
+      - 67
+      - 67
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 566
-      - 569
+      - 708
+      - 722
     note: "run judges the link before every round"
   - promptLines:
-      - 75
-      - 75
+      - 87
+      - 87
     file: "crates/napl-sync/src/config.rs"
     lines:
       - 33
       - 38
     note: "the private data directory of the workspace"
   - promptLines:
-      - 101
-      - 101
+      - 113
+      - 113
     file: "crates/napl-sync/src/runner.rs"
     lines:
-      - 38
-      - 47
+      - 39
+      - 48
     note: "run listens for SIGTERM and SIGINT, either of which ends the loop"
   - promptLines:
       - 23
@@ -447,8 +447,8 @@ entries:
       - 23
     file: "crates/napl-sync/src/auth.rs"
     lines:
-      - 218
-      - 230
+      - 258
+      - 270
     note: "a command that makes something asks once and a 503 ends it as unavailable"
   - promptLines:
       - 23
@@ -463,8 +463,8 @@ entries:
       - 23
     file: "crates/napl-sync/src/auth.rs"
     lines:
-      - 147
-      - 175
+      - 166
+      - 204
     note: "a device poll answered 503 is followed by the next after the interval until the code expires"
   - promptLines:
       - 27
@@ -503,22 +503,278 @@ entries:
       - 29
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 276
-      - 284
+      - 311
+      - 319
     note: "a dry run and a command with no workspace keep no notice"
   - promptLines:
-      - 33
-      - 33
+      - 37
+      - 37
     file: "crates/napl-sync/src/http.rs"
     lines:
       - 129
       - 135
     note: "a server that answers 503 to every try ends as unavailable"
   - promptLines:
-      - 101
-      - 101
+      - 113
+      - 113
     file: "crates/napl-sync/src/runner.rs"
     lines:
-      - 90
-      - 92
+      - 91
+      - 93
     note: "every round of run starts its waiting afresh"
+  - promptLines:
+      - 10
+      - 10
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 358
+      - 415
+    note: "logout revokes every sign-in of the server, removes them all, and answers removed, revoked and signIns, with removed true on a failure to revoke"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 455
+      - 475
+    note: "whoami answers principal and projects for the one sign-in of the server, and asks each one where there are several"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 417
+      - 447
+    note: "with several sign-ins each is listed oldest first, one that cannot be asked with outcome and detail, and the first failure ends the command when none can be"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 247
+      - 270
+    note: "pin_refusal makes the unsupported-version refusal with detail, install and pin, refuses only writes for a store behind, and adds hint, storeContract and requiredContract there"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 621
+      - 625
+    note: "push and pull ask the pin of the workspace before they read the link or a sign-in"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 642
+      - 652
+    note: "push is asked as a command that does not write the store and pull as one that does"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 689
+      - 703
+    note: "run reads the link and checks once that a single sign-in of its server can be read"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 708
+      - 713
+    note: "run asks the pin at the start of every round, and keeps the refusal of the pull for a store behind"
+  - promptLines:
+      - 43
+      - 43
+    file: "crates/napl-sync/src/auth.rs"
+    lines:
+      - 125
+      - 127
+    note: "a sign-in id is 16 hex digits of the SHA-256 of a fixed label and the first refresh token"
+  - promptLines:
+      - 43
+      - 43
+    file: "crates/napl-sync/src/credentials.rs"
+    lines:
+      - 225
+      - 243
+    note: "put keeps one entry for each id of a server, so a server holds any number of sign-ins"
+  - promptLines:
+      - 45
+      - 45
+    file: "crates/napl-sync/src/credentials.rs"
+    lines:
+      - 361
+      - 367
+    note: "the keychain entry of a sign-in is the server URL and its id, and the server URL alone for the empty id"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-sync/src/credentials.rs"
+    lines:
+      - 245
+      - 269
+    note: "the file is written as version 2, a list of sign-ins for each server, by rename"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-sync/src/credentials.rs"
+    lines:
+      - 177
+      - 189
+    note: "a sign-in is written with id, principal, projects when known, and its tokens or the keychain name"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-sync/src/credentials.rs"
+    lines:
+      - 205
+      - 212
+    note: "an entry of the earlier form, one object for a server, is read as one sign-in"
+  - promptLines:
+      - 47
+      - 47
+    file: "crates/napl-sync/src/credentials.rs"
+    lines:
+      - 303
+      - 329
+    note: "remember keeps in the file what /v1/auth/me last answered for a sign-in"
+  - promptLines:
+      - 49
+      - 49
+    file: "crates/napl-sync/src/credentials.rs"
+    lines:
+      - 369
+      - 375
+    note: "whether the keychain holds a login is asked of each sign-in by its own id"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-sync/src/credentials.rs"
+    lines:
+      - 283
+      - 292
+    note: "the file store answers a login that the keychain holds as unauthenticated with keychain"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-sync/src/auth.rs"
+    lines:
+      - 221
+      - 228
+    note: "a refresh takes the lock, rereads its own sign-in and adopts a token another process already refreshed"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-sync/src/auth.rs"
+    lines:
+      - 236
+      - 247
+    note: "a refresh answered 500 or above is unavailable and ends nothing, and only a 401 marks the session ended"
+  - promptLines:
+      - 53
+      - 53
+    file: "crates/napl-sync/src/signins.rs"
+    lines:
+      - 85
+      - 97
+    note: "the server is asked about a sign-in without the lock, which is held only to remove one"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-sync/src/signins.rs"
+    lines:
+      - 208
+      - 247
+    note: "signed_in uses the one sign-in of a server as it is, and of several runs the search until one is not refused"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-sync/src/signins.rs"
+    lines:
+      - 153
+      - 179
+    note: "the newest sign-in whose remembered projects hold the project is taken, else each is asked newest first, each tried at most once"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-sync/src/signins.rs"
+    lines:
+      - 181
+      - 191
+    note: "a chosen sign-in answered project-absent is asked again, and it is not tried a second time"
+  - promptLines:
+      - 57
+      - 57
+    file: "crates/napl-sync/src/signins.rs"
+    lines:
+      - 51
+      - 68
+    note: "ask reads /v1/auth/me of one sign-in and remembers the projects, or that it reaches none when it has ended"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-sync/src/signins.rs"
+    lines:
+      - 116
+      - 138
+    note: "the refusal names the project and the login to run, with project, and project-absent where some sign-in lives"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-sync/src/signins.rs"
+    lines:
+      - 193
+      - 204
+    note: "give_up reports an unreadable keychain or unreachable server as itself, else refused while a sign-in lives and unauthenticated when none does"
+  - promptLines:
+      - 59
+      - 59
+    file: "crates/napl-sync/src/runner.rs"
+    lines:
+      - 11
+      - 21
+    note: "unauthenticated ends run, and a refused round does not"
+  - promptLines:
+      - 61
+      - 61
+    file: "crates/napl-sync/src/signins.rs"
+    lines:
+      - 70
+      - 99
+    note: "drop_replaced drops an older sign-in that has ended, or one of the same principal whose projects the new one all reaches, keeps one that cannot be asked and revokes none"
+  - promptLines:
+      - 61
+      - 61
+    file: "crates/napl-sync/src/auth.rs"
+    lines:
+      - 179
+      - 185
+    note: "the older sign-ins are read under the lock before the new one is saved"
+  - promptLines:
+      - 61
+      - 61
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 334
+      - 342
+    note: "after a login the older sign-ins of the server are judged, when there are any"
+  - promptLines:
+      - 113
+      - 113
+    file: "crates/napl-sync/src/runner.rs"
+    lines:
+      - 11
+      - 13
+    note: "a refusal that names the pin is not fatal, so run makes it a failed round"
+  - promptLines:
+      - 113
+      - 113
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 660
+      - 672
+    note: "under a pin that refuses the pull a round pushes and then fails with that refusal, carrying the push result as push"

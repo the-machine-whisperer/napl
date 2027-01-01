@@ -29,6 +29,39 @@ own way. The token goes into your system keychain, or into a file only you can r
 writes `.napl/remote.json`, which holds the server and project name and no secret. Commit it.
 It also adds `sync-state.json` to `.napl/.gitignore`.
 
+## More than one organisation
+
+A sign-in may be limited to one organisation of a server. If two organisations invited you,
+log in once for each. The second `napl-sync login` adds to the first:
+
+```bash
+napl-sync login --server https://sync.example.com
+napl-sync login --server https://sync.example.com
+napl-sync whoami
+```
+
+`push`, `pull`, `run`, `web`, `invite` and `token` use the sign-in that reaches the project of
+the workspace, or the one you name with `web --project`. `napl-sync` remembers what each
+sign-in reaches and asks the server again when that no longer holds. `whoami` lists every
+sign-in with its principal and projects. When none reaches the project, the command names it
+and says to run `napl-sync login --server` with the server's address. A running `napl-sync run`
+picks up the new sign-in at its next round.
+
+`login` removes an older sign-in only when the server has ended it, or when the new one is of
+the same principal and reaches every project the older one did. Each sign-in has its own
+keychain entry. `logout` removes all of a server's sign-ins and says how many there were.
+
+## Version pin
+
+`push`, also with `--dry-run`, `pull` and `run` obey the version pin of the repository, in
+`.napl/requires.json`, as `napl` does. If the file cannot be read, or the installed version is
+outside its range, they end with `unsupported-version` (exit code 24) before they send, read
+from the server or write anything, and name the build to install. A pin of store contract 4
+refuses `pull` and lets `push` go; a committed store that is still at contract 4 stops both.
+Run `napl migrate` in either case. `run` does not stop
+for the pin: it reports the refusal and reads the pin again at its next round. The other
+commands do not ask it.
+
 ## Push and pull
 
 ```bash

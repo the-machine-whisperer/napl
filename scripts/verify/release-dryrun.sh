@@ -14,7 +14,7 @@ concurrency_group="\${{ github.workflow }}-\${{ github.ref }}-\${{ (github.event
 concurrency_cancel='false'
 gh_repo_env="\${{ github.repository }}"
 release_tag_glob='v*'
-non_publishing_jobs='build attest'
+non_publishing_jobs='version build attest'
 write_scopes_by_job='attest:id-token,attestations publish-npm:id-token github-release:contents'
 unguarded_write_job_actions='attest:actions/download-artifact,actions/attest-build-provenance'
 shipped_binaries='napl napl-sync'
@@ -1110,6 +1110,8 @@ run_self_test() {
   rm -rf "${scratch}"
   mkdir -p "${scratch}"
 
+  bash "${root}/scripts/verify/release-version.sh" >&2
+  check release-carries-one-version $?
   check_guards "${workflow_dir}/release.yml"
   check publish-steps-guarded $? "see the lines above"
   measure guarded_publishing_steps "${guarded_steps}"
@@ -1562,6 +1564,9 @@ run_local() {
   fi
   sut_rev="$(local_rev)"
   target_dir="${CARGO_TARGET_DIR:-${root}/target}"
+
+  bash "${root}/scripts/verify/release-version.sh" >&2
+  check release-carries-one-version $?
 
   check_build_commands "${workflow_dir}/release.yml"
   check workflow-build-default-features $?

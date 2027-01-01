@@ -6,6 +6,8 @@ use std::os::linux::net::SocketAddrExt as _;
 use std::os::unix::net::{SocketAddr, UnixListener};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use sha2::Digest as _;
+
 use serde_json::{json, Value};
 use support::{files_under, napl_sync, to_hex, Fake, Ran, Repo, Standin};
 
@@ -374,4 +376,86 @@ fn a_refresh_token_is_not_spent_when_the_keychain_that_holds_it_cannot_take_the_
         ran.out,
         ran.err
     );
+}
+
+#[test]
+fn each_sign_in_of_one_server_has_a_keychain_entry_of_its_own() {
+    let fake = Fake::start();
+    let desktop = Desktop::new();
+    let repo = Repo::new();
+    fake.state()
+        .invited
+        .extend([("bob", vec!["alpha"]), ("bob", vec!["beta"])]);
+    desktop.log_in(&repo, &fake);
+    desktop.log_in(&repo, &fake);
+    assert_eq!(desktop.standin.held().len(), 2);
+    let file = credentials_file(&repo);
+    let chains = fake.state().chains.clone();
+    for chain in &chains {
+        assert!(!file.contains(&chain.access), "{file}");
+        assert!(!desktop.standin.arguments().contains(&chain.refresh));
+    }
+
+    fake.state().chains[0].access = "expired".to_string();
+    let mark = fake.mark();
+    let me = desktop.run(&repo, &["whoami", "--server", &fake.url]);
+    assert_eq!(
+        me.body["signIns"][1]["principal"], "bob",
+        "{}{}",
+        me.out, me.err
+    );
+    assert_eq!(refreshes(&fake, mark), 1);
+    let spent: Vec<String> = fake
+        .state()
+        .chains
+        .iter()
+        .map(|c| c.refresh.clone())
+        .collect();
+    assert_ne!(spent[0], chains[0].refresh);
+    assert_eq!(spent[1], chains[1].refresh);
+    let mut held: Vec<String> = desktop
+        .standin
+        .held()
+        .iter()
+        .map(|item| {
+            item["refreshToken"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        })
+        .collect();
+    held.sort();
+    let mut expected = spent.clone();
+    expected.sort();
+    assert_eq!(held, expected);
+
+    let out = desktop.run(&repo, &["logout", "--server", &fake.url]);
+    assert_eq!(out.body["signIns"], 2, "{}{}", out.out, out.err);
+    assert_eq!(desktop.standin.held(), Vec::<Value>::new());
+}
+
+#[test]
+fn a_keychain_entry_of_the_earlier_form_is_one_sign_in() {
+    let fake = Fake::start();
+    let desktop = Desktop::new();
+    let repo = Repo::new();
+    fake.state().access = "earlier-access".to_string();
+    let scope = sha2::Sha256::digest(repo.config.join("napl").to_string_lossy().as_bytes());
+    let scope: String = scope.iter().map(|byte| format!("{byte:02x}")).collect();
+    let item: String = format!("napl-sync:{} {}", &scope[..16], fake.url)
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let secret = json!({"accessToken": "earlier-access", "refreshToken": "earlier-refresh", "principal": "p-1"});
+    std::fs::create_dir_all(desktop.standin.dir.path().join("items")).expect("items");
+    std::fs::write(
+        desktop.standin.dir.path().join("items").join(item),
+        to_hex(&secret.to_string()),
+    )
+    .expect("item");
+    std::fs::create_dir_all(repo.config.join("napl")).expect("config");
+    let index = json!({"v": 1, "servers": {fake.url.as_str(): {"keychain": "secret-service"}}});
+    std::fs::write(repo.config.join("napl/credentials.json"), index.to_string()).expect("index");
+    let me = desktop.run(&repo, &["whoami", "--server", &fake.url]);
+    assert_eq!(me.body["principal"], "p-1", "{}{}", me.out, me.err);
 }

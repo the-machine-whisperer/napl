@@ -1,7 +1,5 @@
-use crate::auth::{
-    ask, bearer, mint_token, principal_ok, still, token_hash, Caller, Credential, Role, GRANTS,
-};
-use crate::db::{db_err, scoped, set, Conn, Db};
+use crate::auth::{ask, mint_token, principal_ok, still, token_hash, Caller, Role, GRANTS};
+use crate::db::{db_err, scoped, Conn, Db};
 use crate::hold::{self, Access};
 use crate::invitation;
 use crate::locks::{self, Ended};
@@ -11,9 +9,7 @@ use crate::wire::{
     ended_but, forbidden, last_owner, policy_invalid, too_many_tokens, unauthenticated, usage,
     SyncError,
 };
-use axum::http::HeaderMap;
 use serde_json::{json, Map, Value};
-use std::ops::DerefMut;
 use tokio_postgres::Transaction;
 
 const MAX_GRANT_SECONDS: u64 = 366 * 24 * 3600;
@@ -225,10 +221,7 @@ pub async fn mint(
                 .ok_or_else(|| usage("`expiresIn` is 1 to 31622400 seconds"))? as f64,
         ),
     };
-    let root = match &who.credential {
-        Credential::Grant { root, .. } => root,
-        _ => &who.actor,
-    };
+    let root = who.root();
     let token = mint_token()?;
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
@@ -332,7 +325,7 @@ pub(crate) fn member_json(principal: &str, role: Role) -> String {
 /// them. Somebody who is no member yet has nothing to end, and that change waits
 /// at the project's door.
 pub(crate) async fn put_member(
-    app: &App,
+    db: &Db,
     who: &Caller,
     project: &str,
     principal: &str,
@@ -345,7 +338,7 @@ pub(crate) async fn put_member(
         return Err(usage("a principal is 1 to 128 letters, digits and . _ @ -"));
     }
     let role = role_of(&body)?;
-    let mut conn = app.db.conn().await?;
+    let mut conn = db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
     if role_in(&tx, project, principal).await?.is_some() {
         locks::project_to_end(&tx, project).await?;
@@ -399,14 +392,14 @@ pub(crate) async fn put_member(
 /// write, so it goes on while the project is frozen. Sent again it waits again
 /// for what is in flight, whatever it still finds.
 pub(crate) async fn remove_member(
-    app: &App,
+    db: &Db,
     who: &Caller,
     project: &str,
     principal: &str,
     request_id: &str,
 ) -> Result<Ended<()>, SyncError> {
     owner(who)?;
-    let mut conn = app.db.conn().await?;
+    let mut conn = db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
     locks::project_to_end(&tx, project).await?;
     owner_still(&tx, who, project).await?;
@@ -612,33 +605,22 @@ pub async fn set_policy(
     Ok((200, policy_body(&after)))
 }
 
-/// The first part of a sign-out, of a project token or of a session.
-pub(crate) async fn revoke(db: &Db, headers: &HeaderMap) -> Result<Ended<()>, SyncError> {
-    let hash = token_hash(bearer(headers).ok_or_else(unauthenticated)?);
+/// The first part of revoking a project token by itself.
+pub(crate) async fn end_grant(
+    db: &Db,
+    org: &str,
+    hash: &str,
+    root: &str,
+) -> Result<Ended<()>, SyncError> {
     let mut conn = db.conn().await?;
-    let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
-    set(&tx, "app.token_hash", &hash).await?;
-    let grant = tx
-        .query_opt(
-            &format!("select g.org, g.root from {GRANTS} where g.hash = $1"),
-            &[&hash],
-        )
+    let tx = scoped(&mut conn, org).await?;
+    tx.execute("delete from grants where hash = $1", &[&hash])
         .await
         .map_err(db_err)?;
-    if let Some(row) = grant {
-        set(&tx, "app.org", row.get(0)).await?;
-        tx.execute("delete from grants where hash = $1", &[&hash])
-            .await
-            .map_err(db_err)?;
-        tx.commit().await.map_err(db_err)?;
-        return Ok(Ended {
-            answer: (),
-            conn,
-            name: Some(row.get(1)),
-        });
-    }
     tx.commit().await.map_err(db_err)?;
-    drop(conn);
-    let session = crate::auth::session(db, headers).await?;
-    crate::device::revoke(db, &session).await
+    Ok(Ended {
+        answer: (),
+        conn,
+        name: Some(root.to_string()),
+    })
 }

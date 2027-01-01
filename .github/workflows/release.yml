@@ -19,8 +19,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  version:
+    name: One version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+
+      - name: Compare the tag and the versions the release carries
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: bash scripts/verify/release-version.sh "${RELEASE_TAG}"
+
   build:
     name: Build ${{ matrix.suffix }}
+    needs: version
     strategy:
       fail-fast: false
       matrix:

@@ -82,6 +82,7 @@ Every gate takes the binary under test from `NAPL_BIN` and, where it says so, `N
 - `git-merge.sh --napl <bin> --git <bin>`: V-14, needs node. A run below 100 cases or 50 runs, or without merge renames, is `cannot-decide`.
 - `sas-landing.sh`: V-36, needs `NAPL_BIN` (or `--napl <bin>`), git and jq. Twenty spec-as-source landing cycles, with `napl status` and `napl fsck` read after every step.
 - `release-dryrun.sh`: V-30. `--local` needs cargo, npm, node and git on Linux x86-64; `--dispatch` needs an authenticated gh.
+- `release-version.sh [<tag>]`: needs node. The crates `napl` and `napl-sync`, the npm package `napl-lang`, its platform packages and its optional dependencies carry one version, which it prints; with a tag, the tag is `v` and that version. The `Release` workflow runs it before any build, and `release-dryrun.sh --self-test` and `--local` call it. A person raises the version by editing those files; nothing writes it.
 - `check-summary.ts`: the validator described below, needs node.
 - `forgery/` holds the channels of `approval-forgery.sh`, `sync-cas/` the compose file of the hosted tests and their rig, and `c15/` the paired-control sampler of the I/O-bound timings, with its own README; no workflow runs it, because a shared runner is not the quiet host it needs.
 

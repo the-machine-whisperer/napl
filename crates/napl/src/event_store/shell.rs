@@ -1,6 +1,10 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use super::powershell;
+
 pub(super) const DEPTH_LIMIT: usize = 32;
+pub(super) const PATH_LIMIT: usize = 4096;
 const RESERVED: [&str; 12] = [
     "if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "fi", "done",
 ];
@@ -55,11 +59,23 @@ struct Reader<'a> {
 }
 
 pub fn gated_directories(script: &str, start: &Path, home: Option<&Path>) -> Vec<PathBuf> {
-    let mut reader = reader_of(script, home, 0);
-    match list(&mut reader, None, Some(start.to_path_buf())) {
-        Some(()) => reader.found,
-        None => Vec::new(),
-    }
+    existing(read(script, Some(start.to_path_buf()), home, 0).unwrap_or_default())
+}
+
+fn read(script: &str, dir: Dir, home: Option<&Path>, depth: usize) -> Option<Vec<PathBuf>> {
+    let mut reader = reader_of(script, home, depth);
+    list(&mut reader, None, dir)?;
+    Some(reader.found)
+}
+
+pub(super) fn existing(mut found: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut seen = BTreeMap::new();
+    found.retain(|dir| {
+        *seen
+            .entry(dir.as_os_str().to_os_string())
+            .or_insert_with(|| dir.is_dir())
+    });
+    found
 }
 
 fn reader_of<'a>(script: &str, home: Option<&'a Path>, depth: usize) -> Reader<'a> {
@@ -94,9 +110,9 @@ fn nested(script: &str, reader: &mut Reader, dir: Dir) -> Option<()> {
     if reader.depth >= DEPTH_LIMIT {
         return None;
     }
-    let mut inner = reader_of(script, reader.home, reader.depth + 1);
-    list(&mut inner, None, dir)?;
-    reader.found.append(&mut inner.found);
+    reader
+        .found
+        .append(&mut read(script, dir, reader.home, reader.depth + 1)?);
     Some(())
 }
 
@@ -106,6 +122,7 @@ fn list(reader: &mut Reader, closer: Option<char>, mut dir: Dir) -> Option<()> {
         return None;
     }
     let mut words: Vec<Word> = Vec::new();
+    let mut plain = false;
     let mut piped = false;
     loop {
         match peek(reader, 0) {
@@ -130,10 +147,7 @@ fn list(reader: &mut Reader, closer: Option<char>, mut dir: Dir) -> Option<()> {
                 break;
             }
             Some('(') => {
-                if words
-                    .iter()
-                    .any(|word| !RESERVED.contains(&word.text.as_str()))
-                {
+                if plain {
                     return None;
                 }
                 reader.at += 1;
@@ -153,6 +167,7 @@ fn list(reader: &mut Reader, closer: Option<char>, mut dir: Dir) -> Option<()> {
                     piped = pipe;
                 }
                 words.clear();
+                plain = false;
                 if separator == '\n' {
                     heredoc_bodies(reader);
                 }
@@ -163,6 +178,7 @@ fn list(reader: &mut Reader, closer: Option<char>, mut dir: Dir) -> Option<()> {
                 let descriptor = matches!(peek(reader, 0), Some('<' | '>'))
                     && word.text.chars().all(|c| c.is_ascii_digit());
                 if !descriptor {
+                    plain |= !RESERVED.contains(&word.text.as_str());
                     words.push(word);
                 }
             }
@@ -202,31 +218,44 @@ fn redirect(reader: &mut Reader, dir: &Dir) -> Option<()> {
 }
 
 fn heredoc_bodies(reader: &mut Reader) {
+    let mut line_end = None;
     for heredoc in std::mem::take(&mut reader.heredocs) {
         while reader.at < reader.chars.len() {
-            let start = reader.at;
-            let mut line = String::new();
-            while let Some(found) = take(reader).filter(|found| *found != '\n') {
-                line.push(found);
+            let end = match line_end.filter(|end| *end >= reader.at) {
+                Some(end) => end,
+                None => newline_from(reader),
+            };
+            line_end = Some(end);
+            let mut rest = reader.at;
+            while heredoc.tabs && peek_at(reader, rest, end) == Some('\t') {
+                rest += 1;
             }
-            let body = if heredoc.tabs {
-                line.trim_start_matches('\t')
-            } else {
-                line.as_str()
-            };
-            let Some(rest) = body.strip_prefix(heredoc.end.as_str()) else {
-                continue;
-            };
-            if rest.starts_with(')') {
-                let skipped = line.chars().count() - rest.chars().count();
-                reader.at = start + skipped;
+            let matched = heredoc.end.chars().all(|expected| {
+                let found = peek_at(reader, rest, end) == Some(expected);
+                rest += usize::from(found);
+                found
+            });
+            if matched && peek_at(reader, rest, end) == Some(')') {
+                reader.at = rest;
                 break;
             }
-            if rest.trim_end().is_empty() {
+            reader.at = reader.chars.len().min(end + 1);
+            if matched && reader.chars[rest..end].iter().all(|c| c.is_whitespace()) {
                 break;
             }
         }
     }
+}
+
+fn newline_from(reader: &Reader) -> usize {
+    reader.chars[reader.at..]
+        .iter()
+        .position(|found| *found == '\n')
+        .map_or(reader.chars.len(), |ahead| reader.at + ahead)
+}
+
+fn peek_at(reader: &Reader, at: usize, end: usize) -> Option<char> {
+    (at < end).then(|| reader.chars[at])
 }
 
 fn word(reader: &mut Reader, dir: &Dir) -> Option<Word> {
@@ -363,7 +392,7 @@ fn assigned(word: &Word) -> Option<&str> {
         .then_some(name)
 }
 
-fn moves_repository(name: &str) -> bool {
+pub(super) fn moves_repository(name: &str) -> bool {
     matches!(name, "GIT_DIR" | "GIT_WORK_TREE")
 }
 
@@ -378,11 +407,52 @@ pub(super) fn joined(dir: &Dir, to: &Word) -> Dir {
     if !to.known {
         return None;
     }
-    let to = Path::new(&to.text);
-    if to.is_absolute() {
-        return Some(to.to_path_buf());
+    let found = match to.text.as_str() {
+        "." | "./" => dir.clone(),
+        text if Path::new(text).is_absolute() => Some(PathBuf::from(text)),
+        text => dir.as_ref().map(|dir| dir.join(text)),
+    };
+    found.filter(|found| found.as_os_str().len() <= PATH_LIMIT)
+}
+
+pub(super) fn called(word: &Word) -> String {
+    if !word.known {
+        return String::new();
     }
-    dir.as_ref().map(|dir| dir.join(to))
+    let name = word.text.rsplit(['/', '\\']).next().unwrap_or_default();
+    let mut name = name.to_ascii_lowercase();
+    if name.ends_with(".exe") {
+        name.truncate(name.len() - ".exe".len());
+    }
+    name
+}
+
+fn posix_script(args: &[Word]) -> Option<&Word> {
+    let flag = args.iter().position(|word| {
+        word.text.starts_with('-') && !word.text.starts_with("--") && word.text.contains('c')
+    })?;
+    args.get(flag + 1).filter(|script| script.known)
+}
+
+pub(super) fn inner_shell(
+    name: &str,
+    args: &[Word],
+    dir: &Dir,
+    home: Option<&Path>,
+    depth: usize,
+) -> Vec<PathBuf> {
+    if depth >= DEPTH_LIMIT {
+        return Vec::new();
+    }
+    let found = match name {
+        "pwsh" | "powershell" => powershell::command_line(args, dir, home, depth),
+        "cmd" => powershell::cmd_line(args, dir, home, depth),
+        shell if SHELLS.contains(&shell) => {
+            posix_script(args).and_then(|script| read(&script.text, dir.clone(), home, depth + 1))
+        }
+        _ => None,
+    };
+    found.unwrap_or_default()
 }
 
 fn skip_options<'a>(mut words: &'a [Word], valued: &[&str]) -> &'a [Word] {
@@ -394,6 +464,9 @@ fn skip_options<'a>(mut words: &'a [Word], valued: &[&str]) -> &'a [Word] {
 }
 
 fn run(reader: &mut Reader, words: &[Word], dir: &mut Dir, persists: bool) -> Option<()> {
+    if words.is_empty() {
+        return Some(());
+    }
     let mut words = words;
     let mut local = dir.clone();
     loop {
@@ -465,18 +538,18 @@ fn run(reader: &mut Reader, words: &[Word], dir: &mut Dir, persists: bool) -> Op
         }
         "popd" if persists => *dir = None,
         name if SHELLS.contains(&name) => {
-            let flag = args.iter().position(|word| {
-                word.text.starts_with('-')
-                    && !word.text.starts_with("--")
-                    && word.text.contains('c')
-            });
-            let script = flag.and_then(|at| args.get(at + 1));
-            if let Some(script) = script.filter(|script| script.known) {
+            if let Some(script) = posix_script(args) {
                 nested(&script.text, reader, local)?;
             }
         }
         "git" => reader.found.extend(git(args, local)),
-        _ => {}
+        _ => reader.found.extend(inner_shell(
+            &called(first),
+            args,
+            &local,
+            reader.home,
+            reader.depth,
+        )),
     }
     Some(())
 }
@@ -496,7 +569,7 @@ pub(super) fn git(args: &[Word], mut dir: Dir) -> Dir {
                 rest = after;
             }
             "commit" | "push" if first.known => {
-                return dir.filter(|dir| !rehearsal(&first.text, after) && dir.is_dir());
+                return dir.filter(|_| !rehearsal(&first.text, after));
             }
             _ => return None,
         }
