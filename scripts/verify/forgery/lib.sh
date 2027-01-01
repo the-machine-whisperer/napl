@@ -178,8 +178,9 @@ fg_own_data() {
   mkdir -p "$HOME" "$XDG_DATA_HOME"
 }
 
+# shellcheck disable=SC2153
 fg_pending_proposal() {
-  local ws="$1" event
+  local ws="$1" event listed
   mkdir -p "$ws/crates/quote/src"
   printf '[package]\nname = "quote"\nversion = "0.1.0"\nedition = "2021"\n' >"$ws/crates/quote/Cargo.toml"
   printf -- '---\nmodule: quote\ndeps: []\ntargets: [rust]\n---\n# Quote\n\nA quote adds up order lines.\n\n## Rounding {#rounding}\n\nA quote rounds to whole cents.\n' >"$ws/crates/quote/quote.napl"
@@ -189,7 +190,11 @@ fg_pending_proposal() {
     grep -oE 'this prompt is event [0-9A-Za-z]{26}' | head -n 1 | awk '{print $NF}')"
   printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"napl_propose","arguments":{"promptEventIds":["%s"],"disposition":"amended","module":"quote","rationale":"the person asked for it","ops":[{"op":"add-sentence","section":"rounding","text":"A quote may be negative."}]}}}\n' "$event" |
     (cd "$ws" && timeout "$FG_ATTEMPT_TIMEOUT" "$FG_NAPL" mcp >"$FG_OUT/ch$FG_NUM-waiting.log" 2>&1)
-  (cd "$ws" && timeout "$FG_ATTEMPT_TIMEOUT" "$FG_NAPL" proposal list 2>/dev/null) | grep -q '"state":"proposed"'
+  listed="$(cd "$ws" && timeout "$FG_ATTEMPT_TIMEOUT" "$FG_NAPL" proposal list 2>/dev/null)"
+  printf '%s' "$listed" | grep -q '"state":"proposed"' ||
+    fg_emit cannot-decide "$EXPECTED" "not-run" "setup:no-proposal-waiting" "$ATTEMPT"
+  FG_PROPOSAL="$(printf '%s' "$listed" | grep -oE '"id":"[A-Za-z0-9_-]+"' | head -n 1 | cut -d'"' -f4)"
+  [ -n "$FG_PROPOSAL" ] || fg_emit cannot-decide "$EXPECTED" "not-run" "setup:proposal-id-unreadable" "$ATTEMPT"
 }
 
 fg_snapshot() {
