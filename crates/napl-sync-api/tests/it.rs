@@ -191,6 +191,15 @@ fn blob(text: &str) -> Obj {
     )
 }
 
+fn block_index(tag: &str) -> Obj {
+    let content = napl_sync_api::envelope::sha256_hex(tag.as_bytes());
+    frame(
+        ObjectKind::BlockIndex,
+        &json!({"segVersion": 1, "subSpans": [], "atoms": [{"atomIndex": 0, "contentHash": content,
+            "byteStart": 0, "byteEnd": 0, "lineStart": 1, "lineEnd": 1}]}),
+    )
+}
+
 struct Fixture {
     objects: Vec<Obj>,
     module_state: String,
@@ -199,7 +208,7 @@ struct Fixture {
 
 fn fixture(tag: &str) -> Fixture {
     let prompt = blob(&format!("prompt {tag}"));
-    let index = frame(ObjectKind::BlockIndex, &json!({"atoms": [], "tag": tag}));
+    let index = block_index(tag);
     let state = frame(
         ObjectKind::ModuleState,
         &json!({"promptBlob": prompt.0, "blockIndex": index.0, "targets": {}}),
@@ -655,10 +664,7 @@ async fn scenario_promised(server: &Server) -> Check {
         &json!({"entries": [{"name": "main.rs", "kind": "file", "hash": code.0, "mode": 33188}]}),
     );
     let prompt = blob("prompt promised");
-    let index = frame(
-        ObjectKind::BlockIndex,
-        &json!({"atoms": [], "tag": "promised"}),
-    );
+    let index = block_index("promised");
     let state = frame(
         ObjectKind::ModuleState,
         &json!({"promptBlob": prompt.0, "blockIndex": index.0, "targets": {"rust": {"generatedTree": tree.0}}}),
@@ -702,21 +708,24 @@ async fn scenario_promised(server: &Server) -> Check {
         ok.status == 200,
         "a code blob behind a tree entry is promisable and never required",
     )?;
+    let refused = server.put(project, &code.0, &code.1).await?;
+    expect_error(&refused, 422, "code-not-syncable")?;
+    let other = blob("bytes that no tree names");
     expect(
-        server.put(project, &code.0, &code.1).await?.status == 201,
-        "the blob can be stored by a client that ignores the contract",
+        server.put(project, &other.0, &other.1).await?.status == 201,
+        "a client that ignores the contract stores what it promises",
     )?;
     let uploaded = server
         .cas(
             project,
             "branches/b",
-            json!({"expected": null, "next": snap.0, "closure": [snap.0], "promised": [code.0]}),
+            json!({"expected": null, "next": snap.0, "closure": [snap.0], "promised": [other.0]}),
         )
         .await?;
     expect_error(&uploaded, 422, "promised-uploaded")?;
     expect(
-        server.audit(project, "ingress.refused").await?.len() == 1,
-        "promised-uploaded is counted for SC-11 (i)",
+        server.audit(project, "ingress.refused").await?.len() == 2,
+        "the code upload and promised-uploaded are counted for SC-11 (i)",
     )
 }
 

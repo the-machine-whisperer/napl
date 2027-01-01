@@ -8,9 +8,10 @@ use crate::records::{self, Records};
 use crate::refname::RefKind;
 use crate::s3::ObjectStore;
 use crate::wire::{
-    cas_conflict, closure_missing, decision_invalid, draft_not_syncable, forbidden, kind_mismatch,
-    promised_invalid, promised_uploaded, usage, SyncError,
+    cas_conflict, closure_missing, code_not_syncable, decision_invalid, draft_not_syncable,
+    forbidden, is_hash, kind_mismatch, promised_invalid, promised_uploaded, usage, SyncError,
 };
+use napl_store::store_hash::{object_name, ObjectKind};
 use std::collections::{HashMap, HashSet};
 use tokio_postgres::Transaction;
 
@@ -24,6 +25,21 @@ with recursive walk (hash) as (
 )
 select w.hash, o.kind from walk w
 left join objects o on o.project = $1 and o.hash = w.hash";
+
+/// The stored blobs that a tree names as code and nothing names otherwise, among
+/// those the walked trees name and those the move names itself.
+const CODE_SQL: &str = "
+select o.hash, o.size from objects o
+where o.project = $1 and o.kind = 'blob' and o.hash <> $4 and o.hash in (
+    select e.dst from edges e where e.project = $1 and e.role = 'code' and e.src = any($2)
+    union
+    select e.dst from edges e where e.project = $1 and e.role = 'code' and e.dst = any($3)
+) and not exists (select 1 from edges x where x.project = $1 and x.dst = o.hash and x.role <> 'code')
+order by o.hash";
+
+const CODE_NAMED_SQL: &str = "
+select exists (select 1 from edges where project = $1 and dst = $2 and role = 'code')
+    and not exists (select 1 from edges where project = $1 and dst = $2 and role <> 'code')";
 
 const DESCENDS_SQL: &str = "
 with recursive anc (hash) as (
@@ -194,6 +210,123 @@ async fn check_promised(
     } else {
         Err(promised_uploaded(&sorted(stored)))
     }
+}
+
+fn policy_of(listed: &Records) -> Option<String> {
+    let named = listed.get(records::POLICY)?.first()?;
+    is_hash(named).then(|| named.clone())
+}
+
+/// The blobs that refs keep as their policy, and those `moving` would. No edge
+/// names them, and what they hold is no code.
+async fn policy_blobs(
+    tx: &Transaction<'_>,
+    project: &str,
+    moving: Option<&Records>,
+) -> Result<HashSet<String>, SyncError> {
+    let rows = tx
+        .query(
+            "select records from refs where project = $1 and records is not null",
+            &[&project],
+        )
+        .await
+        .map_err(db_err)?;
+    let mut kept: HashSet<String> = moving.and_then(policy_of).into_iter().collect();
+    for row in &rows {
+        kept.extend(policy_of(&records::read_text(row.get(0))?));
+    }
+    Ok(kept)
+}
+
+/// Whether a tree names this blob as code and nothing names it otherwise.
+pub async fn names_only_as_code(
+    tx: &Transaction<'_>,
+    project: &str,
+    name: &str,
+) -> Result<bool, SyncError> {
+    if name == object_name(ObjectKind::Blob, b"") {
+        return Ok(false);
+    }
+    let row = tx
+        .query_one(CODE_NAMED_SQL, &[&project, &name])
+        .await
+        .map_err(db_err)?;
+    Ok(row.get(0) && !policy_blobs(tx, project, None).await?.contains(name))
+}
+
+/// Deletes the rows of the blobs among `names` that are still code and nothing
+/// else, and says which went. The byte count is locked first, so an upload that
+/// names one of them otherwise is seen here or comes after.
+pub async fn remove_code(
+    tx: &Transaction<'_>,
+    project: &str,
+    names: &[String],
+) -> Result<Vec<String>, SyncError> {
+    tx.execute(
+        "select 1 from project_usage where project = $1 for update",
+        &[&project],
+    )
+    .await
+    .map_err(db_err)?;
+    let kept = policy_blobs(tx, project, None).await?;
+    let names: Vec<&String> = names.iter().filter(|name| !kept.contains(*name)).collect();
+    let gone: Vec<String> = tx
+        .query(
+            "delete from objects o where o.project = $1 and o.hash = any($2) and o.kind = 'blob' \
+             and not exists (select 1 from edges x where x.project = $1 and x.dst = o.hash and x.role <> 'code') \
+             returning o.hash",
+            &[&project, &names],
+        )
+        .await
+        .map_err(db_err)?
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    tx.execute(
+        "delete from closed where project = $1 and hash = any($2)",
+        &[&project, &gone],
+    )
+    .await
+    .map_err(db_err)?;
+    Ok(gone)
+}
+
+/// Refuses a move whose closure reaches a stored blob by a `code` edge only,
+/// promised or not.
+async fn check_code(
+    tx: &Transaction<'_>,
+    ctx: &CasContext,
+    request: &CasRequest,
+    walk: Option<&Walk>,
+) -> Result<(), SyncError> {
+    let trees = walk.map(|walk| walk.of_kind("tree")).unwrap_or_default();
+    let named: Vec<&String> = request.closure.iter().chain(&request.promised).collect();
+    if trees.is_empty() && named.is_empty() {
+        return Ok(());
+    }
+    let empty = object_name(ObjectKind::Blob, b"");
+    let rows = tx
+        .query(CODE_SQL, &[&ctx.project, &trees, &named, &empty])
+        .await
+        .map_err(db_err)?;
+    let mut found: Vec<(String, i32)> = rows.iter().map(|row| (row.get(0), row.get(1))).collect();
+    if found.is_empty() {
+        return Ok(());
+    }
+    let kept = policy_blobs(tx, &ctx.project, request.records.as_ref()).await?;
+    found.retain(|(name, _)| !kept.contains(name));
+    if found.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<String> = found.iter().map(|(name, _)| name.clone()).collect();
+    let mut refused = code_not_syncable(&names);
+    refused.refused_size = Some(
+        found
+            .iter()
+            .map(|(_, size)| u64::try_from(*size).unwrap_or_default())
+            .sum(),
+    );
+    Err(refused)
 }
 
 fn sorted(mut names: Vec<String>) -> Vec<String> {
@@ -490,8 +623,8 @@ fn carries_records_only(kind: RefKind, request: &CasRequest) -> bool {
         && request.next == request.expected
 }
 
-/// Judges the objects a move brings: all there, promised as they may be, of the
-/// kind the ref wants and no draft among them.
+/// Judges the objects a move brings: all there, no code among them, promised as
+/// they may be, of the kind the ref wants and no draft among them.
 async fn judge_objects(
     tx: &Transaction<'_>,
     ctx: &CasContext,
@@ -499,6 +632,7 @@ async fn judge_objects(
     request: &CasRequest,
 ) -> Result<Option<Walk>, SyncError> {
     let walk = check_presence(tx, ctx, request).await?;
+    check_code(tx, ctx, request, walk.as_ref()).await?;
     check_promised(tx, ctx, request, walk.as_ref()).await?;
     if let (Some(next), Some(walk)) = (&request.next, &walk) {
         check_kind(kind, next, walk)?;
@@ -587,6 +721,7 @@ async fn set_records(
             "stale-expected",
         ));
     }
+    check_code(&tx, ctx, request, None).await?;
     check_records(&tx, ctx, RefKind::Branch, request).await?;
     let listed = request.records.clone().unwrap_or_default();
     write_records(&tx, &ctx.project, ref_name, &listed).await?;

@@ -1,9 +1,11 @@
 use crate::auth::{ask, caller, project_name_ok, still, AuthMode, Caller, OpenProjects, Role};
-use crate::cas::{cas, CasContext, CasRequest};
+use crate::cas::{cas, names_only_as_code, remove_code, CasContext, CasRequest};
 use crate::collect::remove_unindexed;
 use crate::db::{db_err, scoped, set, Db, EventRow};
 use crate::endings::{Asker, Came, Endings};
-use crate::envelope::{inspect, Inspected};
+use crate::envelope::{
+    inspect, policy_members_known, reads_as_prompt, swap_members_known, Inspected,
+};
 use crate::hold::{self, Access, Hold, DEFAULT_QUOTA_BYTES};
 use crate::listener::Peer;
 use crate::locks;
@@ -13,11 +15,11 @@ use crate::refname::{parse_ref, RefKind};
 use crate::rescan::{blocking_rules, refuse_secrets};
 use crate::s3::{ObjectStore, Stored};
 use crate::wire::{
-    body_timeout, draft_not_syncable, forbidden, is_hash, is_request_id, object_absent,
-    project_absent, ref_name_invalid, ref_server_owned, reset_not_allowed, resource_limit,
-    secret_detected, unauthenticated, unavailable, unsupported_version, usage, SyncError,
-    BODY_SECONDS, EVENT_LIMIT_MAX, MAX_NAMES, MAX_OBJECT_BYTES, REASON_MAX, WAIT_DEFAULT_SECONDS,
-    WAIT_MAX_SECONDS,
+    body_timeout, code_not_syncable, draft_not_syncable, forbidden, is_hash, is_request_id,
+    object_absent, project_absent, ref_name_invalid, ref_server_owned, reset_not_allowed,
+    resource_limit, secret_detected, unauthenticated, unavailable, unsupported_version, usage,
+    SyncError, BODY_SECONDS, CAS_MEMBERS, EVENT_LIMIT_MAX, MAX_NAMES, MAX_OBJECT_BYTES, REASON_MAX,
+    WAIT_DEFAULT_SECONDS, WAIT_MAX_SECONDS,
 };
 use crate::{device, invitation, query, records, tenancy, web};
 use axum::body::{to_bytes, Body};
@@ -38,16 +40,13 @@ const JSON_BODY_LIMIT: usize = 4 * 1024 * 1024;
 const SHORT_BODY_LIMIT: usize = 16 * 1024;
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const CAS_MEMBERS: [&str; 9] = [
-    "v",
-    "expected",
-    "next",
-    "closure",
-    "promised",
-    "decisions",
-    "reason",
-    "reset",
-    "records",
+/// The refusals of an upload that only an object of a never-sent class gets.
+const NEVER_SENT: [&str; 5] = [
+    "kind-not-syncable",
+    "member-not-syncable",
+    "code-not-syncable",
+    "draft-not-syncable",
+    "secret-detected",
 ];
 const QUERY_SLOTS: usize = 4;
 /// How many requests of connections that crowd a full server are answered at
@@ -508,29 +507,53 @@ async fn objects_missing(
     Ok((200, json!({"v": 1, "missing": missing})))
 }
 
+/// Writes the one row of a refused request of a never-sent class, with the size
+/// of what was refused. A code blob that is stored goes in the same step, and its
+/// bytes right after it.
 async fn record_ingress(
     app: &App,
     who: &Caller,
     project: &str,
-    reason: &str,
+    refused: &SyncError,
     names: &[String],
+    sent: usize,
     request_id: &str,
 ) -> Result<(), SyncError> {
     let mut conn = app.db.conn().await?;
     let tx = scoped(&mut conn, &who.org).await?;
     still(&tx, who, project, |_| true).await?;
+    let gone = if refused.outcome == "code-not-syncable" {
+        remove_code(&tx, project, names).await?
+    } else {
+        Vec::new()
+    };
     let target = format!(
-        "{reason}:{}",
+        "{}:{}",
+        refused.outcome,
         names.first().map(String::as_str).unwrap_or("")
     );
+    let size = refused
+        .refused_size
+        .unwrap_or_else(|| u64::try_from(sent).unwrap_or(u64::MAX))
+        .to_string();
     tx.execute(
-        "insert into audit (org, project, actor, action, target, request_id) \
-         values ($1, $2, 'server', 'ingress.refused', $3, $4)",
-        &[&who.org, &project, &target, &request_id],
+        "insert into audit (org, project, actor, action, target, after, request_id) \
+         values ($1, $2, 'server', 'ingress.refused', $3, $4, $5)",
+        &[&who.org, &project, &target, &size, &request_id],
     )
     .await
     .map_err(db_err)?;
-    tx.commit().await.map_err(db_err)
+    tx.commit().await.map_err(db_err)?;
+    for name in gone {
+        let tx = scoped(&mut conn, &who.org).await?;
+        if let Err(left) = remove_unindexed(tx, &app.store, &who.org, project, &name).await {
+            eprintln!(
+                "bytes without a row stay in the bucket until gc: {}",
+                left.outcome
+            );
+        }
+    }
+    Ok(())
 }
 
 struct Upload {
@@ -540,6 +563,9 @@ struct Upload {
     size: usize,
     request_id: String,
     relayed: bool,
+    /// Whether the bytes are refused when a tree names them as code and nothing
+    /// names them otherwise.
+    may_be_code: bool,
 }
 
 /// What settling an upload needs, owned, so that its task outlives the request.
@@ -597,6 +623,16 @@ impl Upload {
     }
 }
 
+async fn refuse_code(
+    tx: &tokio_postgres::Transaction<'_>,
+    upload: &Upload,
+) -> Result<(), SyncError> {
+    if upload.may_be_code && names_only_as_code(tx, &upload.project, &upload.name).await? {
+        return Err(code_not_syncable(std::slice::from_ref(&upload.name)));
+    }
+    Ok(())
+}
+
 /// Answers nothing when the object is stored already, else the project as it
 /// stands, to judge the new bytes by.
 async fn existing_object(
@@ -608,6 +644,7 @@ async fn existing_object(
     let tx = scoped(&mut conn, &who.org).await?;
     still(&tx, who, &upload.project, |role| upload.open_to(role)).await?;
     let held = hold::require(&tx, &upload.project, Access::Write).await?;
+    refuse_code(&tx, upload).await?;
     let found = tx
         .execute(
             "update objects set unreachable_since = null where project = $1 and hash = $2",
@@ -741,6 +778,7 @@ async fn index_object(
         .map_err(db_err)?
         == 1;
     if created {
+        refuse_code(&tx, upload).await?;
         judge_stored(sink, &tx, upload, stored, bytes, made).await?;
         write_index(&tx, who, upload).await?;
     } else {
@@ -804,7 +842,7 @@ async fn settle(
     match index_object(&sink, &who, &upload, stored, bytes, &mut made).await {
         Ok(created) => Ok(created || stored == Stored::Created),
         Err(error) => {
-            if made {
+            if made || error.outcome == "code-not-syncable" {
                 if let Err(left) = discard(&sink, &who, &upload).await {
                     eprintln!(
                         "bytes without a row stay in the bucket until gc: {}",
@@ -842,19 +880,36 @@ async fn object_put(
         return Err(usage("the object name is a 64 hex hash"));
     }
     let bytes = read_body(body, MAX_OBJECT_BYTES).await?;
+    let sent = bytes.len();
+    let done = store_object(app, who, request, name, bytes, relayed).await;
+    if let Err(error) = &done {
+        if NEVER_SENT.contains(&error.outcome) {
+            let names = [name.to_string()];
+            record_ingress(app, who, project, error, &names, sent, request_id).await?;
+        }
+    }
+    done
+}
+
+async fn store_object(
+    app: &App,
+    who: &Caller,
+    request: &ProjectRequest<'_>,
+    name: &str,
+    bytes: Vec<u8>,
+    relayed: bool,
+) -> Result<(u16, Value), SyncError> {
+    let ProjectRequest {
+        project,
+        request_id,
+        ..
+    } = *request;
     let inspected = inspect(name, &bytes)?;
     let kind = inspected.kind.as_wire();
     if who.role == Role::Reviewer && kind != "decision" {
         return Err(forbidden("a reviewer uploads decisions only"));
     }
-    let bytes = match refuse_secrets(name, bytes).await {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            let names = [name.to_string()];
-            record_ingress(app, who, project, error.outcome, &names, request_id).await?;
-            return Err(error);
-        }
-    };
+    let bytes = refuse_secrets(name, bytes).await?;
     let upload = Upload {
         project: project.to_string(),
         name: name.to_string(),
@@ -862,6 +917,7 @@ async fn object_put(
         size: bytes.len(),
         request_id: request_id.to_string(),
         relayed,
+        may_be_code: kind == "blob" && !reads_as_prompt(&bytes),
     };
     let Some(held) = existing_object(app, who, &upload).await? else {
         return Ok((
@@ -870,9 +926,7 @@ async fn object_put(
         ));
     };
     if kind == "proposal" && !proposal_approved(app, who, project, name).await? {
-        let names = [name.to_string()];
-        record_ingress(app, who, project, "draft-not-syncable", &names, request_id).await?;
-        return Err(draft_not_syncable(&names));
+        return Err(draft_not_syncable(&[name.to_string()]));
     }
     held.room_for(upload.size, app.project_quota_bytes)?;
     let sink = Sink {
@@ -983,7 +1037,24 @@ async fn ref_cas(
     if !who.role.moves_refs() {
         return Err(forbidden("a reviewer does not move refs"));
     }
-    let request = parse_cas(&read_body(body, JSON_BODY_LIMIT).await?)?;
+    let sent = read_body(body, JSON_BODY_LIMIT).await?;
+    let done = move_ref(app, who, project, name, &sent, request_id).await;
+    if let Err(error) = &done {
+        let said = Said::Swap(name, &sent);
+        note_ingress(app, who, project, request_id, said, error).await?;
+    }
+    done
+}
+
+async fn move_ref(
+    app: &App,
+    who: &Caller,
+    project: &str,
+    name: &str,
+    sent: &[u8],
+    request_id: &str,
+) -> Result<(u16, Value), SyncError> {
+    let request = parse_cas(sent)?;
     let kind = parse_ref(name).ok_or_else(|| ref_name_invalid(name))?;
     if kind == RefKind::Conflict {
         return Err(ref_server_owned(name));
@@ -991,11 +1062,14 @@ async fn ref_cas(
     if request.reset && kind != RefKind::Branch {
         return Err(reset_not_allowed());
     }
-    if let Some(reason) = &request.reason {
-        let rules = blocking_rules(reason.as_bytes());
-        if !rules.is_empty() {
-            return Err(secret_detected("the reason", &rules));
-        }
+    let mut written = request.reason.clone().unwrap_or_default();
+    for path in request.records.iter().flat_map(|records| records.keys()) {
+        written.push('\n');
+        written.push_str(path);
+    }
+    let rules = scanned(written.into_bytes()).await?;
+    if !rules.is_empty() {
+        return Err(secret_detected("the reason or a record path", &rules));
     }
     let ctx = CasContext {
         project: project.to_string(),
@@ -1004,37 +1078,119 @@ async fn ref_cas(
         role: who.role,
         request_id: request_id.to_string(),
     };
-    match cas(&app.db, &app.store, who, &ctx, name, kind, &request).await {
-        Ok(done) => {
-            app.merges.enqueue(&who.org, project);
-            Ok((
-                200,
-                json!({"v": 1, "ref": name, "value": done.value, "version": done.version}),
-            ))
-        }
-        Err(error) => {
-            note_ingress(app, who, project, request_id, &error).await;
-            Err(error)
-        }
-    }
+    let done = cas(&app.db, &app.store, who, &ctx, name, kind, &request).await?;
+    app.merges.enqueue(&who.org, project);
+    Ok((
+        200,
+        json!({"v": 1, "ref": name, "value": done.value, "version": done.version}),
+    ))
 }
 
-async fn note_ingress(app: &App, who: &Caller, project: &str, request_id: &str, error: &SyncError) {
-    if error.outcome != "draft-not-syncable" && error.outcome != "promised-uploaded" {
-        return;
+async fn set_policy(
+    app: &App,
+    who: &Caller,
+    project: &str,
+    body: Body,
+    request_id: &str,
+) -> Result<(u16, Value), SyncError> {
+    let sent = read_body(body, JSON_BODY_LIMIT).await?;
+    let done = judge_policy(app, who, project, &sent, request_id).await;
+    if let Err(error) = &done {
+        if who.role == Role::Owner {
+            let said = Said::Policy(&sent);
+            note_ingress(app, who, project, request_id, said, error).await?;
+        }
     }
-    let names: Vec<String> = error
-        .extra
-        .get("names")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-    let _ = record_ingress(app, who, project, error.outcome, &names, request_id).await;
+    done
+}
+
+async fn judge_policy(
+    app: &App,
+    who: &Caller,
+    project: &str,
+    sent: &[u8],
+    request_id: &str,
+) -> Result<(u16, Value), SyncError> {
+    let object = parse_body(sent)?;
+    if who.role == Role::Owner {
+        let rules = scanned(sent.to_vec()).await?;
+        if !rules.is_empty() {
+            return Err(secret_detected("the policy", &rules));
+        }
+    }
+    tenancy::set_policy(app, who, project, object, request_id).await
+}
+
+/// The blocking rules found in a text, off the threads that serve connections.
+async fn scanned(text: Vec<u8>) -> Result<Vec<String>, SyncError> {
+    tokio::task::spawn_blocking(move || blocking_rules(&text))
+        .await
+        .map_err(|error| unavailable(format!("the secret scan failed: {error}")))
+}
+
+/// What a refused swap or policy said, to judge its class by.
+enum Said<'a> {
+    Swap(&'a str, &'a [u8]),
+    Policy(&'a [u8]),
+}
+
+/// Whether a refused swap or policy was of a never-sent class: by the refusal
+/// where only such a request gets it, else by what was sent, and then only for a
+/// refusal of the content, never of the caller or of the server's state.
+async fn never_sent(said: &Said<'_>, refused: &SyncError) -> bool {
+    match refused.outcome {
+        "draft-not-syncable" | "promised-uploaded" | "code-not-syncable" | "secret-detected"
+        | "ref-name-invalid" => return true,
+        _ if !matches!(refused.status, 400 | 422) => return false,
+        _ => {}
+    }
+    let (body, allowed) = match said {
+        Said::Swap(name, body) => (body, parse_ref(name).is_some() && swap_members_known(body)),
+        Said::Policy(body) => (body, policy_members_known(body)),
+    };
+    !allowed
+        || (refused.status == 400
+            && scanned(body.to_vec())
+                .await
+                .is_ok_and(|rules| !rules.is_empty()))
+}
+
+/// Writes the row of a refused swap or policy of a never-sent class. A row that
+/// cannot be written leaves the refusal as it is, unless a blob waits to be
+/// removed with it.
+async fn note_ingress(
+    app: &App,
+    who: &Caller,
+    project: &str,
+    request_id: &str,
+    said: Said<'_>,
+    refused: &SyncError,
+) -> Result<(), SyncError> {
+    if !never_sent(&said, refused).await {
+        return Ok(());
+    }
+    let (sent, names) = match said {
+        Said::Policy(body) => (body.len(), vec!["policy".to_string()]),
+        Said::Swap(_, body) => {
+            let listed = refused.extra.get("names").and_then(Value::as_array);
+            let names = listed
+                .into_iter()
+                .flatten()
+                .filter_map(|name| name.as_str().map(str::to_string));
+            (body.len(), names.collect())
+        }
+    };
+    match record_ingress(app, who, project, refused, &names, sent, request_id).await {
+        Err(left) if refused.outcome == "code-not-syncable" => Err(left),
+        Err(left) => {
+            eprintln!(
+                "a refusal of what is never sent is not counted: {}",
+                left.outcome
+            );
+            Ok(())
+        }
+        Ok(()) => Ok(()),
+    }
 }
 
 fn event_json(event: &EventRow) -> Value {
@@ -1357,11 +1513,9 @@ async fn in_project(
             locks::ending(removal).await.map(|()| Reply::Empty)
         }
         Route::Policy => tenancy::get_policy(app, who, project).await.map(json_reply),
-        Route::PolicySet => {
-            tenancy::set_policy(app, who, project, body_object(body).await?, request_id)
-                .await
-                .map(json_reply)
-        }
+        Route::PolicySet => set_policy(app, who, project, body, request_id)
+            .await
+            .map(json_reply),
         Route::Query => {
             let Query(params) = Query::<Vec<(String, String)>>::try_from_uri(uri)
                 .map_err(|_| usage("the query string is malformed"))?;

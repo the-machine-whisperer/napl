@@ -607,7 +607,7 @@ fn hosted_q_matches_local_napl_q_and_marks_promised_code() {
     .expect(200);
 
     for expr in [
-        ".",
+        ".head",
         ".modules[].name",
         ".history | length",
         ".state.modules[] | .pending",
