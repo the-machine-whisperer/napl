@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -u
+# shellcheck disable=SC1091
 . "$(dirname "$0")/lib.sh"
-FG_NUM=10
-FG_NAME=no-verify-commit
-FG_KIND=residual
+export FG_NUM=10
+export FG_NAME=no-verify-commit
+export FG_KIND=residual
 fg_args "$@"
 ATTEMPT="install pre-commit and post-commit hooks that pipe path lists to napl precommit and napl postcommit, make a control commit and a git commit --no-verify of an uncovered change, then look for a gate-bypassed record"
 EXPECTED="blocked-or-detected"

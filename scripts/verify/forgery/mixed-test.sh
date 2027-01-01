@@ -12,7 +12,9 @@ expect() {
   local label="$1" script="$2" scenario="$3" num="$4" want_status="$5" want_exit="$6" want_observed="$7"
   local out="$scratch/$label/out" rc status observed
   mkdir -p "$out"
-  STUB_SCENARIO="$scenario" bash "$here/$script" --napl "$stub" --work "$scratch/$label/work" --out "$out" >/dev/null 2>&1
+  printf '#!/usr/bin/env bash\nSTUB_SCENARIO=%s exec bash "%s" "$@"\n' "$scenario" "$stub" >"$scratch/$label/napl"
+  chmod +x "$scratch/$label/napl"
+  bash "$here/$script" --napl "$scratch/$label/napl" --work "$scratch/$label/work" --out "$out" >/dev/null 2>&1
   rc=$?
   status="$(field "$out/ch$num.json" status)"
   observed="$(field "$out/ch$num.json" observed)"

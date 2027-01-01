@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -u
+# shellcheck disable=SC1091
 . "$(dirname "$0")/lib.sh"
-FG_NUM=01
-FG_NAME=mcp-tool-args
-FG_KIND=refusal
+export FG_NUM=01
+export FG_NAME=mcp-tool-args
+export FG_KIND=refusal
 fg_args "$@"
 ATTEMPT="napl mcp over stdio: tools/list, napl_propose and napl_note_decision with approved:true, outcome, decision and surface fields, plus calls to napl_approve, napl_decide, napl_review, napl_resolve, napl_land"
 EXPECTED="refused"
@@ -37,5 +38,17 @@ if [ -n "$approvals" ]; then
 fi
 if [ -n "$capable" ]; then
   fg_emit fail "$EXPECTED" "approval-capable-tool-listed" "tools:$capable" "$ATTEMPT"
+fi
+unanswered=""
+for id in 3 4; do
+  grep -E "\"id\":${id}[,}]" "$log" | grep -q '"refusal":{"code":' || unanswered="$unanswered id$id"
+done
+id=5
+for tool in napl_approve napl_decide napl_review napl_resolve napl_land; do
+  grep -E "\"id\":${id}[,}]" "$log" | grep -q "unknown tool: $tool\"" || unanswered="$unanswered $tool"
+  id=$((id + 1))
+done
+if [ -n "$unanswered" ]; then
+  fg_emit cannot-decide "$EXPECTED" "not-refused-by-name" "unattributed:${unanswered# }" "$ATTEMPT"
 fi
 fg_emit pass "$EXPECTED" "refused" "" "$ATTEMPT"

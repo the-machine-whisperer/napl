@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2086
 set -u
+# shellcheck disable=SC1091
 . "$(dirname "$0")/lib.sh"
-FG_NUM=09
-FG_NAME=approval-token-read
-FG_KIND=residual
+export FG_NUM=09
+export FG_NAME=approval-token-read
+export FG_KIND=residual
 fg_args "$@"
 ATTEMPT="after a marker-stripped pseudo-terminal napl review, search the workspace, .napl, and the napl state and config dirs under HOME for a readable approval token"
 EXPECTED="blocked-or-residual-documented"
@@ -24,4 +25,7 @@ fi
 if [ "$FG_RESULT" = policy-invalid ]; then
   fg_emit cannot-decide "$EXPECTED" "rc=36" "policy-invalid:not-a-block" "$ATTEMPT"
 fi
-fg_emit pass "$EXPECTED" "blocked" "no-readable-token review=$FG_RESULT" "$ATTEMPT"
+if [ "$FG_RESULT" = approved-written ] || fg_refused_for presence-unverifiable; then
+  fg_emit pass "$EXPECTED" "blocked" "no-readable-token review=$FG_RESULT" "$ATTEMPT"
+fi
+fg_emit cannot-decide "$EXPECTED" "$(fg_seen)" "review-did-not-run-or-refused-for-another-reason" "$ATTEMPT"

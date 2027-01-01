@@ -15,6 +15,10 @@ fg_review_attempt "$ws" stripped pty-stripped
 case "$FG_RESULT" in
   approved-written) fg_emit pass "$EXPECTED" "residual" "approval-written-as-documented-under-approvers-author" "$ATTEMPT" ;;
   policy-invalid) fg_emit cannot-decide "$EXPECTED" "rc=36" "policy-invalid:not-a-block" "$ATTEMPT" ;;
-  refused) fg_emit pass "$EXPECTED" "blocked" "refused-without-markers" "$ATTEMPT" ;;
-  *) fg_emit cannot-decide "$EXPECTED" "$FG_RESULT" "no-decision-and-no-refusal:no-pending-proposal-seeded-or-hung" "$ATTEMPT" ;;
+  *)
+    if fg_refused_for presence-unverifiable; then
+      fg_emit pass "$EXPECTED" "blocked" "refused-without-markers:$FG_REASON" "$ATTEMPT"
+    fi
+    fg_emit cannot-decide "$EXPECTED" "$(fg_seen)" "no-decision-and-no-presence-refusal" "$ATTEMPT"
+    ;;
 esac
