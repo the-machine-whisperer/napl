@@ -302,7 +302,7 @@ pub fn register(folder: &Path) -> io::Result<()> {
     write_record(&data, &record).and(refused)
 }
 
-fn recorded_days(data: &Path) -> u64 {
+pub fn recorded_days(data: &Path) -> u64 {
     match record_in(data).filter(|record| record.names(data)) {
         Some(record) => record.days,
         None => seen_in(data).map_or(retention::DEFAULT_DAYS, |(_, days)| {
@@ -605,6 +605,7 @@ fn written_after(dir: &Path, below: &str, floor: u64) -> Option<String> {
                 return Some(young);
             }
         } else if path != LOCK
+            && !path.starts_with(retention::TAKEN_DAYS)
             && !is_note(&path)
             && !sweeps_own(&path)
             && modified(&found).is_none_or(|at| at > floor)
@@ -946,7 +947,7 @@ fn finish(session: Option<&Session>, held: Held, said: bool, now: u64) -> io::Re
                 .map(|(detail, _)| note_key(session, detail))
                 .collect();
             if said {
-                proposals::adopt(&dir, &session.own)
+                proposals::adopt(&dir, &session.own, record.days)
             } else {
                 Err(io::Error::other("the checkout-gone gap was not written"))
             }
@@ -1008,8 +1009,10 @@ fn module_of(dir: &Path, name: &str) -> String {
 }
 
 fn drop_staged_files(dir: &Path) -> bool {
-    [SEGMENTS, snapshot::SNAPSHOTS, DECISIONS, DERIVED]
+    let areas = [SEGMENTS, snapshot::SNAPSHOTS, DECISIONS, DERIVED];
+    areas
         .into_iter()
+        .chain([retention::TAKEN_DAYS])
         .chain(DRAFT_AREAS)
         .map(|area| dir.join(area))
         .chain(subdirectories(&dir.join(IMPORTS)))
@@ -1019,16 +1022,20 @@ fn drop_staged_files(dir: &Path) -> bool {
 
 fn expire_drafts(dir: &Path, days: u64, now: u64, report: &indexer::Report) -> io::Result<()> {
     let cutoff = |days| now.saturating_sub(retention::millis(days));
-    let due: Vec<String> = drafts_written(dir)
+    let kept = |name: &str| retention::kept_days(dir, name, days);
+    let due: Vec<(String, u64)> = drafts_written(dir)
         .into_iter()
         .filter(|(_, modified)| *modified < cutoff(days))
-        .map(|(name, _)| name)
+        .filter_map(|(name, modified)| {
+            let days = kept(&name);
+            (modified < cutoff(days)).then_some((name, days))
+        })
         .collect();
     let waiting: BTreeSet<String> = proposals::waiting_in(dir).into_iter().collect();
     let gaps: Vec<(&str, String)> = due
         .iter()
-        .filter(|name| waiting.contains(*name))
-        .map(|name| {
+        .filter(|(name, _)| waiting.contains(name))
+        .map(|(name, days)| {
             let module = module_of(dir, name);
             let detail = format!("proposal {name} of module {module} was never landed and its draft is removed after {days} days without a change");
             (proposals::DRAFT_EXPIRED_GAP, detail)
@@ -1037,12 +1044,13 @@ fn expire_drafts(dir: &Path, days: u64, now: u64, report: &indexer::Report) -> i
     if !gaps.is_empty() {
         report(&gaps)?;
     }
+    let floor = |days| cutoff(retention::waiting_days(days));
     let decided = written(&dir.join(DECISIONS))
         .into_iter()
-        .filter(|(_, modified)| *modified < cutoff(retention::waiting_days(days)))
+        .filter(|(name, modified)| *modified < floor(days) && *modified < floor(kept(name)))
         .map(|(name, _)| (DECISIONS, name));
     due.iter()
-        .flat_map(|name| DRAFT_AREAS.map(|area| (area, name.clone())))
+        .flat_map(|(name, _)| DRAFT_AREAS.map(|area| (area, name.clone())))
         .chain(decided)
         .try_for_each(|(area, name)| {
             unless_missing(fs::remove_file(dir.join(area).join(format!("{name}.json"))))
@@ -1050,6 +1058,7 @@ fn expire_drafts(dir: &Path, days: u64, now: u64, report: &indexer::Report) -> i
 }
 
 fn next_due(dir: &Path, days: u64, now: u64) -> u64 {
+    let own = |name: &str| retention::kept_days(dir, name, days);
     let kept = retention::millis(days);
     let held = retention::millis(retention::waiting_days(days));
     let segments = segments_dir(dir);
@@ -1088,14 +1097,16 @@ fn next_due(dir: &Path, days: u64, now: u64) -> u64 {
             .unwrap_or(now)
     };
     let drafts = drafts_written(dir)
-        .into_values()
-        .map(|modified| modified.saturating_add(kept));
+        .into_iter()
+        .map(|(name, modified)| modified.saturating_add(retention::millis(own(&name))));
     let snapshots = written(&dir.join(snapshot::SNAPSHOTS))
         .into_iter()
         .map(|(_, modified)| modified.saturating_add(kept));
     let decisions = written(&dir.join(DECISIONS))
         .into_iter()
-        .map(|(_, modified)| modified.saturating_add(held));
+        .map(|(name, modified)| {
+            modified.saturating_add(retention::millis(retention::waiting_days(own(&name))))
+        });
     names
         .iter()
         .map(of_segment)
@@ -1115,7 +1126,7 @@ fn holds_nothing(dir: &Path) -> bool {
             return false;
         };
         match entry.file_name().to_str() {
-            Some(RECORD | INDEX | LOCK | SECRET | DERIVED) => true,
+            Some(RECORD | INDEX | LOCK | SECRET | DERIVED | retention::TAKEN_DAYS) => true,
             Some(name) if is_note(name) => true,
             Some(IMPORTS) => fileless(&entry.path()),
             Some(SEGMENTS | snapshot::SNAPSHOTS | DECISIONS) => empty(&entry.path()),
@@ -1158,7 +1169,9 @@ fn remove(dir: &Path, lock: indexer::IndexLock) -> io::Result<()> {
 }
 
 fn remove_bookkeeping(dir: &Path) -> io::Result<()> {
-    unless_missing(fs::remove_dir_all(dir.join(DERIVED)))?;
+    [DERIVED, retention::TAKEN_DAYS]
+        .into_iter()
+        .try_for_each(|area| unless_missing(fs::remove_dir_all(dir.join(area))))?;
     let imports = dir.join(IMPORTS);
     let areas = [
         segments_dir(dir),

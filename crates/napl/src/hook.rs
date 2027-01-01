@@ -252,7 +252,7 @@ fn maintain(store_root: &Path, workspace: Option<&Path>, event: &str) {
         ));
     }
     let now = clock::now_millis();
-    let days = retention::days(store_root);
+    let days = retention::days_at(store_root, &data);
     indexer::sweep(&layout::segments_dir(&data), now, days);
     snapshot::sweep(&data, now, retention::millis(days));
     indexer::compact(&data, now);

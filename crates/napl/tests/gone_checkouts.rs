@@ -2047,3 +2047,191 @@ fn the_snapshots_of_a_directory_without_a_record_go_by_its_folders_days() {
     machine.sessions(&main, 3);
     assert!(files_under(&area.join("snapshots")).is_empty());
 }
+
+const SILENT_POLICY: &str = r#"{"v": 1}"#;
+
+#[test]
+fn a_policy_that_names_no_days_shortens_nothing() {
+    let machine = Machine::new("days-silent");
+    let main = machine.repository("main");
+    let repo = machine.repository("repo");
+    let removed = machine.year("removed");
+    keep_for(&repo, 365);
+    machine.session_start(&repo);
+    let area = machine.asked(&repo, "Ask the silent serval");
+    let asked = machine.prompt(&repo, "Ask the drafted serval");
+    machine.drafted(&repo, &asked, "Servals ship free.");
+    machine.session_start(&removed);
+    let away = machine.asked(&removed, "Ask the departed serval");
+    write(&repo.join(".napl/policy.json"), SILENT_POLICY);
+    write(&removed.join(".napl/policy.json"), SILENT_POLICY);
+    machine.session_start(&removed);
+    std::fs::remove_dir_all(&removed).unwrap();
+
+    machine.long_ago(&[&area, &away], 100);
+    machine.session_start(&repo);
+    machine.sessions(&main, 3);
+    assert!(machine.held("silent serval"));
+    assert!(machine.held("departed serval"));
+    assert!(!files_under(&area.join("proposals")).is_empty());
+    assert_eq!(machine.record(&area)["days"], 365);
+
+    machine.long_ago(&[&area, &away], 266);
+    machine.session_start(&repo);
+    machine.sessions(&main, 3);
+    assert!(!machine.held("silent serval"));
+    assert!(!machine.held("departed serval"));
+    assert!(files_under(&area.join("proposals")).is_empty());
+
+    let later = machine.prompt(&repo, "Ask the shorter serval");
+    machine.settle(&repo, &later, "transient");
+    machine.long_ago(&[&area], 40);
+    machine.session_start(&repo);
+    assert!(machine.held("shorter serval"));
+    keep_for(&repo, 30);
+    machine.session_start(&repo);
+    assert!(!machine.held("shorter serval"));
+    assert_eq!(machine.record(&area)["days"], 30);
+
+    write(&repo.join(".napl/policy.json"), SILENT_POLICY);
+    machine.session_start(&repo);
+    assert_eq!(machine.record(&area)["days"], 90);
+
+    let never = machine.outside_git("never");
+    write(&never.join(".napl/policy.json"), SILENT_POLICY);
+    machine.session_start(&never);
+    let unread = machine.asked(&never, "Ask the unread serval");
+    machine.long_ago(&[&unread], 89);
+    machine.session_start(&never);
+    assert!(machine.held("unread serval"));
+    machine.long_ago(&[&unread], 2);
+    machine.session_start(&never);
+    assert!(!machine.held("unread serval"));
+}
+
+fn drafts_of(area: &Path) -> usize {
+    files_under(&area.join("proposals")).len()
+}
+
+struct Takeover {
+    machine: Machine,
+    main: PathBuf,
+    own: PathBuf,
+}
+
+impl Takeover {
+    fn new(label: &str) -> Takeover {
+        let machine = Machine::new(label);
+        let main = machine.repository("main");
+        let own = machine.area(&main);
+        Takeover { machine, main, own }
+    }
+
+    fn worktree(&self, name: &str, days: Option<u64>) -> PathBuf {
+        let linked = linked_worktree(&self.main, &self.machine.scratch.root.join(name), name);
+        if let Some(days) = days {
+            keep_for(&linked, days);
+        }
+        self.machine.session_start(&linked);
+        linked
+    }
+
+    fn draft_in(&self, ws: &Path, sentence: &str) -> PathBuf {
+        let asked = self.machine.prompt(ws, &format!("Ask this: {sentence}"));
+        self.machine.drafted(ws, &asked, sentence);
+        self.machine.area(ws)
+    }
+
+    fn after(&self, days: u64) -> String {
+        self.machine.long_ago(&[&self.own], days);
+        self.machine.session_start(&self.main)
+    }
+}
+
+#[test]
+fn what_is_taken_over_keeps_the_longer_days() {
+    let case = Takeover::new("taken-longer");
+    let linked = case.worktree("linked", Some(365));
+    let from = case.draft_in(&linked, "Pumas ship free.");
+    write(&from.join("decisions/d1.json"), r#"{"id":"d1"}"#);
+    case.machine.session_start(&case.main);
+    case.draft_in(&case.main, "Lynxes ship free.");
+    remove_worktree(&case.main, &linked);
+    case.machine.long_ago(&[&from, &case.own], 100);
+
+    let digest = case.machine.session_start(&case.main);
+
+    assert_eq!(drafts_of(&case.own), 1, "only its own draft went");
+    assert!(case.own.join("decisions/d1.json").exists());
+    assert!(!digest.contains("draft "), "{digest}");
+    let near = case.after(264);
+    assert!(near.contains("draft "), "{near}");
+    assert_eq!(drafts_of(&case.own), 1);
+    assert!(case.own.join("decisions/d1.json").exists());
+    case.after(2);
+    assert_eq!(drafts_of(&case.own), 0);
+    assert!(!case.own.join("decisions/d1.json").exists());
+    let gaps = case.machine.gaps(&case.main, "draft-expired");
+    assert!(
+        gaps.iter().any(|gap| gap.contains("after 365 days")),
+        "{gaps:?}"
+    );
+    assert!(files_under(&case.own.join("taken-days")).is_empty());
+
+    let case = Takeover::new("taken-twice");
+    let first = case.worktree("first", Some(365));
+    case.draft_in(&first, "Okapis ship free.");
+    let second = case.worktree("second", None);
+    remove_worktree(&case.main, &first);
+    case.machine.session_start(&second);
+    assert_eq!(drafts_of(&case.machine.area(&second)), 1);
+    let from = case.machine.area(&second);
+    remove_worktree(&case.main, &second);
+    case.machine.long_ago(&[&from], 100);
+    case.machine.session_start(&case.main);
+    assert_eq!(drafts_of(&case.own), 1);
+    keep_for(&case.main, 30);
+    case.after(264);
+    assert_eq!(drafts_of(&case.own), 1);
+    case.after(2);
+    assert_eq!(drafts_of(&case.own), 0);
+
+    let case = Takeover::new("taken-by-longer");
+    let linked = case.worktree("linked", Some(30));
+    let from = case.draft_in(&linked, "Tapirs ship free.");
+    keep_for(&case.main, 365);
+    remove_worktree(&case.main, &linked);
+    case.machine.session_start(&case.main);
+    assert_eq!(drafts_of(&from), 0);
+    case.after(364);
+    assert_eq!(drafts_of(&case.own), 1);
+    case.after(2);
+    assert_eq!(drafts_of(&case.own), 0);
+
+    let case = Takeover::new("taken-gone");
+    let elsewhere = case.machine.repository("elsewhere");
+    let first = case.worktree("first", Some(365));
+    case.draft_in(&first, "Civets ship free.");
+    let second = case.worktree("second", None);
+    remove_worktree(&case.main, &first);
+    case.machine.session_start(&second);
+    let from = case.machine.area(&second);
+    remove_worktree(&case.main, &second);
+    case.machine.long_ago(&[&from], 100);
+    case.machine.sessions(&elsewhere, 2);
+    assert_eq!(drafts_of(&from), 1);
+    case.machine.long_ago(&[&from], 266);
+    case.machine.sessions(&elsewhere, 2);
+    assert!(!from.exists(), "{:?}", files_under(&from));
+
+    let case = Takeover::new("taken-torn");
+    let linked = case.worktree("linked", Some(365));
+    case.draft_in(&linked, "Genets ship free.");
+    remove_worktree(&case.main, &linked);
+    case.machine.session_start(&case.main);
+    let notes = files_under(&case.own.join("taken-days"));
+    assert_eq!(notes.len(), 1);
+    write(&notes[0], "torn");
+    case.after(400);
+    assert_eq!(drafts_of(&case.own), 1);
+}

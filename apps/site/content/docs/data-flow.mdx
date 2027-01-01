@@ -30,15 +30,16 @@ printf %s "$PWD" | sha256sum | cut -c1-16
 | Imports         | What `napl import` read from git-ai or Agent Trace.                                                               |
 | Principal       | What `napl config principal` set.                                                                                 |
 
-Files are readable by your user only (mode 0600). They are not encrypted. How long prompt
-events and untouched drafts are kept is set by `localRetentionDays` in
-[the policy file](/docs/teams#the-policy-file), 90 by default. Where napl reads no policy, on a
-branch without `.napl`, without a `policy.json`, or while that file does not parse, it keeps
-what you asked for when it last read one, and at least 90 days. A policy that napl reads is
-followed by the next session in that folder, also when it asks for fewer days or names no
-number, which means 90. A prompt still waiting for a disposition is kept at least 90 days.
-Older ones are removed at the start or end of a later session. To remove them now, delete that
-directory.
+Files are readable by your user only (mode 0600). They are not encrypted. How long prompt events
+and untouched drafts are kept is set by `localRetentionDays` in [the policy
+file](/docs/teams#the-policy-file), 90 by default. Where napl reads no number, on a branch
+without `.napl`, without a `policy.json` or without that line in it, or while that file does not
+parse, it keeps what you asked for when it last read one, and at least 90 days. A number you
+name is followed by the next session in that folder, also a smaller one, so a longer retention
+is ended by naming a number and not by deleting the line. A draft or decision taken over from a
+removed checkout is kept for the longer of that checkout's days and your own. A prompt still
+waiting for a disposition is kept at least 90 days. Older ones are removed at the start or end
+of a later session. To remove them now, delete that directory.
 
 A folder you remove keeps the retention it had: a worktree, a repository, a folder outside git
 and a folder without `.napl` alike. The start of any later session on this machine, in any

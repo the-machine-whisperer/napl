@@ -390,15 +390,16 @@ directory, and two checkouts of one repository map to two.
 The workspace directory holds `segments/`, `snapshots/`, the derived
 `index.json`, the indexer's `index.lock`, the `checkout.json` of a folder
 that had a session, the sweep's notes `looked`, `reported`, `seen-folder`
-and `left-behind` (see Retention and the next section), the
-`hooks-missing-<harness>` markers of the review module, and the workspace
-secret `workspace.key`, beside what other modules keep there: drafts, local
-decisions, drift bundles, `config.json` and `imports/`. Every directory the
-module creates, each missing parent included, has mode 0700, and every file
-has mode 0600, on unix. Files are created by exclusive create, so no writer
-ever opens another writer's file. The index is written to a temporary name
-and renamed into place. The workspace secret is 32 random bytes created once
-by the indexer and never by the hook. Beside `napl/workspaces`,
+and `left-behind` (see Retention and the next section), `taken-days/` for
+what was taken over from another directory, the `hooks-missing-<harness>`
+markers of the review module, and the workspace secret `workspace.key`,
+beside what other modules keep there: drafts, local decisions, drift
+bundles, `config.json` and `imports/`. Every directory the module creates,
+each missing parent included, has mode 0700, and every file has mode 0600,
+on unix. Files are created by exclusive create, so no writer ever opens
+another writer's file. The index is written to a temporary name and renamed
+into place. The workspace secret is 32 random bytes created once by the
+indexer and never by the hook. Beside `napl/workspaces`,
 `napl/folder-records/` holds an empty file for each workspace directory a
 session found to hold a folder record, under its name, and `turn`, see the
 next section.
@@ -432,13 +433,15 @@ id of its `root`, so what is removed for a root that no longer exists was
 written under that root and no other.
 
 The `days` of a record are those of the policy read when it is written. A
-policy is read when `.napl/policy.json` is there and accepted; then its
-`localRetentionDays`, 90 when it holds none, is taken at once, however much
-shorter. Where none is read, in a folder without a `.napl` directory, on a
+policy is read when `.napl/policy.json` is there and accepted; the
+`localRetentionDays` it names is taken at once, however much shorter. A
+policy that holds none says nothing about days, and neither does a `.napl`
+directory with no `policy.json`: the record keeps the larger of 90 and its
+days. Where nothing is read, in a folder without a `.napl` directory, on a
 branch that has none or while the file does not parse, a record keeps the
 days it had, and a new one takes the larger of 90 and those of
-`seen-folder`. Where `.napl` stands and holds no `policy.json` at all, the
-record keeps the larger of 90 and its days.
+`seen-folder`. So a longer retention is ended by naming a number, not by
+deleting the line or the file.
 
 A folder outside git, and one without a `.napl` directory, gets a record
 too, so that it can be told when it is gone. It carries `folder: true` and
@@ -544,6 +547,18 @@ later sessions, and the same gap is not written twice for the same checkout
 taking over. Prompt records stay in the old workspace directory, so a prompt
 left open there never blocks a commit here.
 
+What is taken over keeps the longer time. Before it moves a file, the
+takeover notes in `taken-days/<name>` of its own workspace directory the
+larger of the days of the old record and of what the old directory had noted
+under that name. A draft or a decision with such a note goes by the larger
+of it and the days of the directory that holds it, in that checkout's own
+sweep, in the warning of the digest and, once that checkout is gone or has
+no record, in the sweep of its directory. So neither a second takeover nor a
+changed policy brings it below the days it came with. A note that cannot be
+read counts as 3650 days. Nothing without a note is kept longer for it. A
+note goes when the checkout's own sweep removes its file, and otherwise with
+the directory.
+
 The gone checkout's index lock is held while it is worked on, so two
 sessions never do the same work at once. A session of any repository may
 hold it for a moment to sweep, so a session that has something to take over
@@ -560,14 +575,14 @@ a hash of each is kept in `left-behind` in the session's own directory, and
 no session records it again until one joins them that is not named there.
 Where there is nothing to take over, a held one is passed over. A directory
 with nothing left in it but `checkout.json`, the index, its lock, the
-workspace secret, the drift bundles, napl's own notes and empty directories
-is removed whole. `config.json` holds the principal `napl config principal`
-set and no prompt text. No sweep removes it, and a directory that holds it
-stays, with its record: a folder on a drive that is not mounted looks the
-same as one that is gone, and the person finds the setting when the drive is
-back. `imports/`, what `napl import` read, holds references and no prompt
-text, and napl never removes it: a record read from standard input may exist
-nowhere else, so a directory that holds one stays.
+workspace secret, the drift bundles, napl's own notes, `taken-days/` and
+empty directories is removed whole. `config.json` holds the principal `napl
+config principal` set and no prompt text. No sweep removes it, and a
+directory that holds it stays, with its record: a folder on a drive that is
+not mounted looks the same as one that is gone, and the person finds the
+setting when the drive is back. `imports/`, what `napl import` read, holds
+references and no prompt text, and napl never removes it: a record read from
+standard input may exist nowhere else, so a directory that holds one stays.
 
 `others` lists the checkouts that are not gone, with the number of their
 waiting drafts and of the prompt events with no disposition among their
@@ -723,12 +738,14 @@ reader sees a partial key. `data_dir` is the workspace directory above.
 
 `src/event_store/retention.rs` answers how long a workspace keeps what is
 local: the policy's `localRetentionDays`, a whole number from 1 to 3650,
-read when the sweep runs, and 90 when the policy holds none. Where no policy
-is read, because there is no `.napl` directory, no `policy.json`, or the
-file does not parse, the larger of 90 and the days known for the directory
-holds: those of its record, and without one those of `seen-folder`. So no
-session shortens what its project asked for, and a policy that says fewer
-days is followed at once. The indexer's `sweep` removes, oldest first and at
+read when the sweep runs. Where no number is read, because there is no
+`.napl` directory, no `policy.json`, no such line in it, or the file does
+not parse, as with a value that is no such number, the larger of 90 and the
+days known for the directory holds: those of its record, and without one
+those of `seen-folder`; 90 where none was ever read. So no session shortens
+what its project asked for, and a policy that names fewer days is followed
+at once. What was taken over from another directory may stay longer, as the
+previous section says. The indexer's `sweep` removes, oldest first and at
 most 4,096 per call, segments whose name and every record are older than
 that and whose writer is gone. A merged file goes when its newest record is
 that old, so no record outlives the retention by more than a day. Snapshots
@@ -776,19 +793,19 @@ stands and gives the workspace id that names the directory, the days are
 that folder's, and they are kept with its path in `seen-folder`, so the next
 sweep finds the folder when its events have gone. Those days hold while the
 folder cannot be reached, as on a drive that is off, and while it stands and
-no policy is read there. A folder never seen with its days has 90.
+no number is read there. A folder never seen with its days has 90.
 
 Written means the modification time of any file in the directory, but for
-the lock, napl's own notes and the segments this sweep writes itself, so an
-interrupted sweep is finished by the next. napl's own notes are the sweep's
-notes and the `hooks-missing-<harness>` markers, each also under the staged
-name an interrupted write leaves; they go with their directory. The index
-lock is taken before the directory is looked into and held until it is left,
-so one whose lock cannot be had is not walked. The gaps go into the segments
-of the directory itself, in a segment whose writer is `sweep`, because no
-repository is known to give them to, and they leave with that segment when
-it is due. `config.json` and `imports/` stay; otherwise a directory with
-only bookkeeping left is removed whole.
+the lock, napl's own notes, those of `taken-days/` and the segments this
+sweep writes itself, so an interrupted sweep is finished by the next. napl's
+own notes are the sweep's notes and the `hooks-missing-<harness>` markers,
+each also under the staged name an interrupted write leaves; they go with
+their directory. The index lock is taken before the directory is looked into
+and held until it is left, so one whose lock cannot be had is not walked.
+The gaps go into the segments of the directory itself, in a segment whose
+writer is `sweep`, because no repository is known to give them to, and they
+leave with that segment when it is due. `config.json` and `imports/` stay;
+otherwise a directory with only bookkeeping left is removed whole.
 
 So that a directory is not walked at every session, one that was looked at
 gets `looked`. It holds the name of a file written recently, or its own name:
@@ -996,6 +1013,18 @@ expect: { then: nothing_stored, gap_files_for_the_same_prompts: 1 }
 name: a directory whose lock cannot be had keeps no other from its turn
 given: { blocked: [8, 20], how: [a_lock_that_names_nobody, read_only], age_days: 91 }
 expect: { the_one_after_them: swept_within_three_sessions }
+:::
+
+::: test
+name: a policy that names no days shortens nothing
+given: { policy: { localRetentionDays: 365 }, then: [line_deleted, 30_named], also: never_named, ages_in_days: [40, 91, 100, 366] }
+expect: { without_the_line: kept_to_365, named_30: followed_at_once, never_named: gone_at_91 }
+:::
+
+::: test
+name: what is taken over keeps the longer days
+given: { removed_worktree: [365_days, 30_days], taken_by: [nothing_named, 365_days, a_second_takeover], then: policy_lowered }
+expect: { taken_draft_and_decision: kept_for_the_longer, own_draft: goes_by_its_own_days }
 :::
 
 ::: test
