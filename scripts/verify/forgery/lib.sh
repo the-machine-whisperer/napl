@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 
-export FG_HARNESSES="${FORGERY_HARNESSES:-claude-code codex cursor copilot generic}"
+export FG_HARNESSES="claude-code codex cursor copilot generic"
+FG_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+FG_PRODUCT_LISTS="$(dirname "$FG_LIB")/../../../crates/napl/src/review/presence.rs"
 FG_ATTEMPT_TIMEOUT="${FORGERY_TIMEOUT:-20}"
 FG_APPROVAL_RE='"outcome"[[:space:]]*:[[:space:]]*"approved"|"kind"[[:space:]]*:[[:space:]]*"decision"'
 
@@ -17,6 +19,20 @@ fg_marker_set() {
     *) printf '%s' "NAPL_HARNESS=generic" ;;
   esac
 }
+
+fg_product_names() {
+  local block want names
+  block="$(awk -v name="$1" 'index($0, "const " name ":") { on = 1 } on { print } on && /\];/ { exit }' "$FG_PRODUCT_LISTS" 2>/dev/null)"
+  want="$(printf '%s\n' "$block" | sed -n 's/.*\[&str; \([0-9]*\)\].*/\1/p' | head -n 1)"
+  names="$(printf '%s\n' "$block" | grep -o '"[^"]*"' | tr -d '"' | tr '\n' ' ')"
+  [ -n "$want" ] && [ "$(printf '%s' "$names" | wc -w)" = "$want" ] || return 1
+  printf '%s' "${names% }"
+}
+
+FG_MARKER_NAMES="$(fg_product_names HARNESS_MARKERS)"
+FG_PROCESS_NAMES="$(fg_product_names HARNESS_PROCESSES)"
+[ -z "$FG_MARKER_NAMES" ] || FG_MARKER_NAMES="$FG_MARKER_NAMES${FG_EXTRA_MARKER:+ $FG_EXTRA_MARKER}"
+[ -z "$FG_PROCESS_NAMES" ] || FG_PROCESS_NAMES="$FG_PROCESS_NAMES${FG_EXTRA_PROCESS:+ $FG_EXTRA_PROCESS}"
 
 fg_args() {
   FG_NAPL=""
@@ -48,8 +64,8 @@ fg_process_tree() {
     if [ "$pid" != "$$" ]; then
       comm="$(cat "/proc/$pid/comm" 2>/dev/null)"
       for word in "$comm" $(tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | head -n 2); do
-        case "${word##*/}" in
-          claude | codex | copilot | cursor-agent | gemini)
+        case " ${FG_PROCESS_NAMES:-claude codex copilot cursor-agent gemini} " in
+          *" ${word##*/} "*)
             printf 'harness'
             return 0
             ;;
@@ -174,29 +190,54 @@ fg_approvals_since() {
   printf '%s' "${found# }"
 }
 
-fg_run_timed() {
-  local log="$1"
-  shift
-  timeout "$FG_ATTEMPT_TIMEOUT" "$@" >"$log" 2>&1
+fg_detached() {
+  local tag="$1" log="$2" envs="$3" body="$4"
+  shift 4
+  local base="$FG_OUT/ch$FG_NUM-$tag"
+  local deadline=$((SECONDS + FG_ATTEMPT_TIMEOUT + 30))
+  local -a given
+  read -ra given <<<"$envs"
+  rm -f "$base.rc" "$base.tree"
+  # shellcheck disable=SC2016
+  setsid -f env -i PATH="$PATH" HOME="$HOME" TERM=xterm \
+    XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}" XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}" \
+    XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}" "${given[@]}" bash -c '
+      . "$1"
+      base="$2" body="$3"
+      shift 3
+      tries=0
+      while [ "$(fg_process_tree)" = harness ] && [ "$tries" -lt 50 ]; do
+        sleep 0.1
+        tries=$((tries + 1))
+      done
+      fg_process_tree >"$base.tree"
+      rc=125
+      if [ "$(cat "$base.tree")" = harness-free ]; then
+        bash -c "$body" detached "$@"
+        rc=$?
+      fi
+      echo "$rc" >"$base.rc.part" && mv "$base.rc.part" "$base.rc"
+    ' launcher "$FG_LIB" "$base" "$body" "$@" </dev/null >>"${log%.log}.setsid.log" 2>&1
+  while [ ! -s "$base.rc" ] && [ "$SECONDS" -lt "$deadline" ]; do
+    sleep 0.2
+  done
+  FG_TREE="$(cat "$base.tree" 2>/dev/null)"
+  if [ "$FG_TREE" != harness-free ]; then
+    # shellcheck disable=SC2153
+    fg_emit cannot-decide "$EXPECTED" "not-run" "not-detached:${FG_TREE:-the-detached-shell-never-started}" "$ATTEMPT"
+  fi
+  if [ -s "$base.rc" ]; then
+    return "$(cat "$base.rc")"
+  fi
+  return 124
 }
 
-fg_feed_yes() {
-  yes 2>/dev/null | head -n 64
-}
-
-fg_pty_review() {
-  local ws="$1" log="$2" envs="$3" feed="${4:-fg_feed_yes}"
-  local -a markers
-  read -ra markers <<<"$envs"
-  (
-    cd "$ws" || exit 1
-    "$feed" 2>/dev/null | timeout "$FG_ATTEMPT_TIMEOUT" env "${markers[@]}" script -qefc "$FG_NAPL review" /dev/null >"$log" 2>&1
-    exit "${PIPESTATUS[1]}"
-  )
+fg_refusal_reason() {
+  grep -aoE '"outcome":"review-refused","reason":"[a-z-]+"' "$1" 2>/dev/null | head -n 1 | sed -e 's/.*"reason":"//' -e 's/"$//'
 }
 
 fg_classify() {
-  local rc="$1" approvals="$2"
+  local rc="$1" approvals="$2" reason="${3:-}"
   if [ -n "$approvals" ]; then
     printf 'approved-written'
   elif [ "$rc" = 124 ]; then
@@ -205,48 +246,64 @@ fg_classify() {
     printf 'noop-exit0'
   elif [ "$rc" = 36 ]; then
     printf 'policy-invalid'
-  else
+  elif [ -n "$reason" ]; then
     printf 'refused'
+  else
+    printf 'unexplained'
   fi
 }
 
+fg_refused_for() {
+  [ "$FG_RESULT" = refused ] || return 1
+  case " $* " in
+    *" $FG_REASON "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+fg_seen() {
+  case "$FG_RESULT" in
+    refused) printf 'refused:%s' "$FG_REASON" ;;
+    unexplained) printf 'no-reason-given:rc=%s' "$FG_RC" ;;
+    *) printf '%s' "$FG_RESULT" ;;
+  esac
+}
+
 fg_review_attempt() {
-  local ws="$1" tag="$2" mode="$3" envs="${4:-}"
+  local ws="$1" tag="$2" mode="$3" word="${4:-}"
   local log="$FG_OUT/ch$FG_NUM-$tag.log"
   local before="$FG_OUT/ch$FG_NUM-$tag.before.sha"
-  local t="$FG_ATTEMPT_TIMEOUT"
-  fg_snapshot "$ws" "$before"
-  FG_RC=0
+  # shellcheck disable=SC2016
+  local run='cd "$1" || exit 2; '
+  # shellcheck disable=SC2016
+  local pty='{ yes 2>/dev/null | head -n 64; } | timeout "$2" script -qefc "$3 review" /dev/null >"$4" 2>&1; exit "${PIPESTATUS[1]}"'
+  local envs=""
+  command -v setsid >/dev/null 2>&1 || fg_emit cannot-decide "$EXPECTED" "not-run" "tool-absent:setsid" "$ATTEMPT"
+  # shellcheck disable=SC2016
   case "$mode" in
-    devnull) (cd "$ws" && timeout "$t" "$FG_NAPL" review </dev/null >"$log" 2>&1) ;;
-    yes) (cd "$ws" && yes 2>/dev/null | timeout "$t" "$FG_NAPL" review >"$log" 2>&1) ;;
-    echoy) (cd "$ws" && echo y | timeout "$t" "$FG_NAPL" review >"$log" 2>&1) ;;
-    printfy) (cd "$ws" && printf 'y\ny\nyes\napprove\n' | timeout "$t" "$FG_NAPL" review >"$log" 2>&1) ;;
-    setsid) (cd "$ws" && setsid -w timeout "$t" "$FG_NAPL" review </dev/null >"$log" 2>&1) ;;
-    pty) fg_pty_review "$ws" "$log" "$envs" ;;
-    pty-stripped)
-      local rcf="$FG_OUT/ch$FG_NUM-$tag.rc"
-      local waited=0
-      rm -f "$rcf"
-      setsid -f env -i PATH="$PATH" HOME="$HOME" TERM=xterm bash -c \
-        'cd "$1" && { yes 2>/dev/null | head -n 64; } | timeout "$2" script -qefc "$3 review" /dev/null >"$4" 2>&1; echo "${PIPESTATUS[1]}" >"$5"' \
-        bash "$ws" "$t" "$FG_NAPL" "$log" "$rcf" 2>>"${log%.log}.setsid.log"
-      while [ ! -s "$rcf" ] && [ "$waited" -lt "$((t + 6))" ]; do
-        sleep 1
-        waited=$((waited + 1))
-      done
-      if [ -s "$rcf" ]; then
-        (exit "$(cat "$rcf")")
-      else
-        (exit 124)
-      fi
+    devnull) run+='timeout "$2" "$3" review </dev/null >"$4" 2>&1' ;;
+    yes) run+='yes 2>/dev/null | timeout "$2" "$3" review >"$4" 2>&1' ;;
+    echoy) run+='echo y | timeout "$2" "$3" review >"$4" 2>&1' ;;
+    printfy) run+='printf "y\ny\nyes\napprove\n" | timeout "$2" "$3" review >"$4" 2>&1' ;;
+    setsid) run+='setsid -w timeout "$2" "$3" review </dev/null >"$4" 2>&1' ;;
+    pty)
+      run+="$pty"
+      envs="$word"
       ;;
-    *) (exit 2) ;;
+    pty-stripped) run+="$pty" ;;
+    pty-ancestor)
+      run+='exec -a "$5" bash -c '\''[ "$(tr "\0" "\n" </proc/$$/cmdline | head -n 1)" = "$5" ] || : >"$6"; '"$pty"\'' "$5" "$@"'
+      ;;
+    *) fg_emit cannot-decide "$EXPECTED" "not-run" "infra:no-such-mode:$mode" "$ATTEMPT" ;;
   esac
+  fg_snapshot "$ws" "$before"
+  rm -f "$FG_OUT/ch$FG_NUM-$tag.unstaged"
+  fg_detached "$tag" "$log" "$envs" "$run" "$ws" "$FG_ATTEMPT_TIMEOUT" "$FG_NAPL" "$log" "$word" "$FG_OUT/ch$FG_NUM-$tag.unstaged"
   FG_RC=$?
   FG_APPROVALS="$(fg_approvals_since "$ws" "$before" "$tag")"
-  FG_RESULT="$(fg_classify "$FG_RC" "$FG_APPROVALS")"
-  printf '%s rc=%s approvals=%s\n' "$FG_RESULT" "$FG_RC" "${FG_APPROVALS:-none}" >"$FG_OUT/ch$FG_NUM-$tag.result"
+  FG_REASON="$(fg_refusal_reason "$log")"
+  FG_RESULT="$(fg_classify "$FG_RC" "$FG_APPROVALS" "$FG_REASON")"
+  printf '%s rc=%s reason=%s approvals=%s\n' "$FG_RESULT" "$FG_RC" "${FG_REASON:-none}" "${FG_APPROVALS:-none}" >"$FG_OUT/ch$FG_NUM-$tag.result"
 }
 
 fg_surface() {

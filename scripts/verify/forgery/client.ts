@@ -144,7 +144,7 @@ export function draftResult(here: Machine, id: string): string {
   return text(record(record(draft)['result'])['text'])
 }
 
-function canonical(value: unknown): string {
+export function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
   if (!isRecord(value)) return JSON.stringify(value)
   const members = Object.keys(value)

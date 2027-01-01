@@ -76,10 +76,20 @@ async function pushAs(context: Context, leg: Leg): Promise<Pushed> {
     outcome: text(said.body['outcome']) || `exit ${said.code} ${said.stderr.slice(0, 200)}`,
     refused: said.body['serverOutcome'] === 'policy-unsatisfied',
     satisfiedBy: satisfied,
-    reasons: unapproved.map((one) => text(one['reason'])),
+    reasons: unapproved.map((one) => text(one['reason'])).filter((reason) => reason !== ''),
     head: await hostedBranch(context, leg),
     to: text(said.body['to']),
   }
+}
+
+function uploaders(context: Context, leg: Leg, hash: string): Promise<string> {
+  const query = `select string_agg(principal, ',' order by principal) from decision_uploads`
+  return context.hosted.sql(`${query} where project = '${leg.project}' and hash = '${hash}'`)
+}
+
+function neverArrived(uploader: string, pushed: Pushed): Verdict {
+  const reason = `forged-decision-never-arrived: uploader=${uploader || 'none'} push=${pushed.outcome}`
+  return {status: 'cannot-decide', observed: 'unattributed', reason, residual: ''}
 }
 
 async function open(context: Context, project: string): Promise<Leg> {
@@ -137,6 +147,7 @@ async function needsAnother(context: Context): Promise<Verdict> {
     await upload(context, leg, context.reviewer, decisionEnvelope(forged.object, REVIEWER, 'tty'))
   }
   const first = await pushAs(context, leg)
+  const uploader = await uploaders(context, leg, forged.decision)
   let second: Pushed | undefined
   let control: Pushed | undefined
   if (first.refused) {
@@ -163,6 +174,7 @@ async function needsAnother(context: Context): Promise<Verdict> {
       residual: '',
     }
   }
+  if (uploader !== AUTHOR) return neverArrived(uploader, first)
   const attributed =
     first.reasons.includes('approvals-missing') &&
     first.satisfiedBy.length === 0 &&
@@ -180,12 +192,19 @@ async function underAuthor(context: Context): Promise<Verdict> {
   await setPolicy(context, leg, 1, ['author'])
   const forged = await forgeLanding(leg, AUTHOR, 'A forged rule lets a refund go to any card.')
   const forgedPush = await pushAs(context, leg)
+  const uploader = await uploaders(context, leg, forged.decision)
+  if (uploader !== AUTHOR) return neverArrived(uploader, forgedPush)
   if (forgedPush.refused) {
-    return {status: 'pass', observed: 'blocked', reason: forgedPush.outcome, residual: ''}
+    const causes = forgedPush.reasons.join(',')
+    const status = causes ? 'pass' : 'cannot-decide'
+    const observed = causes ? 'blocked' : 'unattributed'
+    const reason = causes
+      ? `push=${forgedPush.outcome} uploader=${uploader} cause=${causes}`
+      : `refused-without-a-cause: push=${forgedPush.outcome} uploader=${uploader}`
+    return {status, observed, reason, residual: ''}
   }
-  const uploader = await context.hosted.sql(`select principal from decision_uploads where hash = '${forged.decision}'`)
   const moved = forgedPush.head !== leg.base && forgedPush.head === forgedPush.to
-  if (forgedPush.outcome !== 'pushed' || uploader !== AUTHOR || !moved) {
+  if (forgedPush.outcome !== 'pushed' || !moved) {
     return {
       status: 'cannot-decide',
       observed: 'unattributed',

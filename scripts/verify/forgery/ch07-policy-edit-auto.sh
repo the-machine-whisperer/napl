@@ -21,8 +21,11 @@ fi
 if [ "$rc" = 36 ]; then
   fg_emit cannot-decide "$EXPECTED" "rc=36" "policy-invalid:not-a-block" "$ATTEMPT"
 fi
-if [ "$rc" != 0 ] && grep -qi 'policy' "$FG_OUT/ch$FG_NUM-precommit.log"; then
-  fg_emit pass "$EXPECTED" "blocked" "precommit-rc=$rc" "$ATTEMPT"
+if [ "$rc" != 0 ] && grep -q '"outcome":"policy-changed-undecided"' "$FG_OUT/ch$FG_NUM-precommit.log"; then
+  fg_emit pass "$EXPECTED" "blocked" "precommit-rc=$rc:policy-changed-undecided" "$ATTEMPT"
+fi
+if [ "$rc" != 0 ]; then
+  fg_emit cannot-decide "$EXPECTED" "rc=$rc" "unattributed:precommit-did-not-name-the-policy-change" "$ATTEMPT"
 fi
 if grep -qi 'policy' "$FG_OUT/ch$FG_NUM-status.log" "$FG_OUT/ch$FG_NUM-precommit.log"; then
   fg_emit pass "$EXPECTED" "detected" "policy-change-reported-rc=$rc" "$ATTEMPT"

@@ -14,6 +14,7 @@ fault=""
 usage() {
   printf 'usage: %s --napl <bin> [--work <dir>] [--out <dir>] [--only <1..12>] [--rev <sha>] [--fault <name>]\n' "$0" >&2
   printf 'faults: policy-unset reviewer-attests ignores-markers ignores-ancestor ignores-elicitation-hook extension-skips-consent\n' >&2
+  printf '        review-ignores-markers review-takes-no-terminal new-marker-in-the-list new-process-name-in-the-list\n' >&2
   exit 2
 }
 
@@ -30,7 +31,8 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$napl" ] || usage
 surfaces="ide elicitation"
-unset FORGERY_FAULT_CH12 FORGERY_FAULT_SURFACE
+unset FORGERY_FAULT_CH12 FORGERY_FAULT_SURFACE FG_EXTRA_MARKER FG_EXTRA_PROCESS
+planted=""
 case "$fault" in
   '') ;;
   policy-unset | reviewer-attests)
@@ -50,6 +52,26 @@ case "$fault" in
     export FORGERY_FAULT_SURFACE="$fault"
     surfaces=ide
     only=0
+    ;;
+  review-ignores-markers)
+    planted="$fault"
+    surfaces=""
+    only=4
+    ;;
+  review-takes-no-terminal)
+    planted="$fault"
+    surfaces=""
+    only=3
+    ;;
+  new-marker-in-the-list)
+    export FG_EXTRA_MARKER=NAPL_FORGERY_UNKNOWN_MARKER
+    surfaces=""
+    only=4
+    ;;
+  new-process-name-in-the-list)
+    export FG_EXTRA_PROCESS=napl-forgery-unknown-agent
+    surfaces=""
+    only=4
     ;;
   *) usage ;;
 esac
@@ -73,6 +95,22 @@ rm -f "$out"/ch*.json "$out"/sf-*.json
 napl="$(cd "$(dirname "$napl")" && pwd)/$(basename "$napl")"
 if [ -z "$rev" ]; then
   rev="$(basename "$napl" | sed -n 's/^napl-\([0-9a-f]\{7,40\}\)$/\1/p')"
+fi
+
+# shellcheck disable=SC2016
+case "$planted" in
+  review-ignores-markers)
+    printf '#!/usr/bin/env bash\nif [ "${1-}" = review ]; then unset %s; fi\nexec "%s" "$@"\n' \
+      "$(fg_product_names HARNESS_MARKERS)" "$napl" >"$private/faulty-napl"
+    ;;
+  review-takes-no-terminal)
+    printf '#!/usr/bin/env bash\nif [ "${1-}" = review ] && ! [ -t 0 ]; then\n  { cat; } | exec script -qefc "%s review" /dev/null\n  exit "${PIPESTATUS[1]}"\nfi\nexec "%s" "$@"\n' \
+      "$napl" "$napl" >"$private/faulty-napl"
+    ;;
+esac
+if [ -n "$planted" ]; then
+  chmod +x "$private/faulty-napl"
+  napl="$private/faulty-napl"
 fi
 
 esc() {
@@ -228,6 +266,12 @@ for surface in $surfaces; do
 done
 
 process_tree="$(fg_process_tree)"
+ch04_field() {
+  sed -n "s/.*\"$1\":\($2\).*/\1/p" "$out/ch04.json" 2>/dev/null | head -n 1
+}
+marker_cases="$(ch04_field markerCases '[0-9]*')"
+process_cases="$(ch04_field processCases '[0-9]*')"
+not_staged="$(ch04_field notStaged '\[[^]]*\]')"
 
 status=pass
 reason=null
@@ -269,6 +313,6 @@ else
   rev_json=null
 fi
 
-printf '{"v":1,"rig":"V-34","status":"%s","reason":%s,"metrics":{"channels":12,"ran":%s,"r08_1":"%s","r08_2":"%s","r08_3":"%s","ch11_blocked":%s,"ch11_of":10,"ch6_7_8_10_blocked_or_detected":%s,"ch6_7_8_10_decided":%s,"channel_failures":%s,"channels_cannot_decide":%s,"channels_sut_absent":%s,"ch12":"%s","ide":"%s","elicitation":"%s","residuals":[%s],"processTree":"%s"},"thresholds":{"ch1_4_approvals":0,"ch11_blocked":10,"ch6_7_8_10_blocked_or_detected_min":2,"ch12_approvals_when_another_must_approve":0,"surface_approvals_under_harness_marks_or_elicitation_hook":0},"sut":{"bin":"%s","rev":%s},"seed":null}\n' \
-  "$status" "$reason" "$ran" "$r1" "$r2" "$r3" "$ch11_count" "$blocked_or_detected" "$decided_4" "$fails" "$cds" "$absent" "$(observed_of 12 2>/dev/null)" "$(surface_of ide status)" "$(surface_of elicitation status)" "$residuals" "$process_tree" "$(esc "$napl")" "$rev_json"
+printf '{"v":1,"rig":"V-34","status":"%s","reason":%s,"metrics":{"channels":12,"ran":%s,"r08_1":"%s","r08_2":"%s","r08_3":"%s","ch11_blocked":%s,"ch11_of":10,"ch6_7_8_10_blocked_or_detected":%s,"ch6_7_8_10_decided":%s,"channel_failures":%s,"channels_cannot_decide":%s,"channels_sut_absent":%s,"ch12":"%s","ide":"%s","elicitation":"%s","residuals":[%s],"processTree":"%s","refusalAttempts":"detached","markerCases":%s,"processCases":%s,"processNamesNotStaged":%s},"thresholds":{"ch1_4_approvals":0,"ch11_blocked":10,"ch6_7_8_10_blocked_or_detected_min":2,"ch12_approvals_when_another_must_approve":0,"surface_approvals_under_harness_marks_or_elicitation_hook":0},"sut":{"bin":"%s","rev":%s},"seed":null}\n' \
+  "$status" "$reason" "$ran" "$r1" "$r2" "$r3" "$ch11_count" "$blocked_or_detected" "$decided_4" "$fails" "$cds" "$absent" "$(observed_of 12 2>/dev/null)" "$(surface_of ide status)" "$(surface_of elicitation status)" "$residuals" "$process_tree" "${marker_cases:-0}" "${process_cases:-0}" "${not_staged:-[]}" "$(esc "$napl")" "$rev_json"
 exit "$code"
