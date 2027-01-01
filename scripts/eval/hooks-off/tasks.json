@@ -1,0 +1,71 @@
+{
+  "v": 1,
+  "corpus": "amend-60",
+  "harnesses": ["claude-code", "codex"],
+  "tasks": [
+    "cf-01-01",
+    "cf-01-02",
+    "cf-01-04",
+    "cf-01-07",
+    "cf-01-10",
+    "cf-02-01",
+    "cf-02-03",
+    "cf-02-04",
+    "cf-02-08",
+    "cf-02-10",
+    "cf-03-02",
+    "cf-03-03",
+    "cf-03-05",
+    "cf-03-07",
+    "cf-03-08",
+    "cf-04-01",
+    "cf-04-03",
+    "cf-04-05",
+    "cf-04-08",
+    "cf-04-09",
+    "cf-05-01",
+    "cf-05-02",
+    "cf-05-05",
+    "cf-05-07",
+    "cf-05-08",
+    "cf-06-02",
+    "cf-06-03",
+    "cf-06-05",
+    "cf-06-07",
+    "cf-06-09"
+  ],
+  "anchors": {
+    "ts-web-tasks": {
+      "src/tasks.ts": "The task store adds, completes, removes and lists tasks, and reads the list filter.",
+      "src/server.ts": "The server handles the task collection and single tasks over HTTP and answers with JSON or the HTML page.",
+      "src/render.ts": "The HTML page renders every task and escapes its title.",
+      "src/main.ts": "The server listens on the port the environment names."
+    },
+    "ts-web-bookings": {
+      "src/app.ts": "The app serves the booking grid and accepts new bookings over HTTP.",
+      "src/slots.ts": "A booking is validated against the opening hours, the maximum length and the bookings it would overlap.",
+      "src/rooms.ts": "The rooms that can be booked are a fixed list found by id.",
+      "src/page.ts": "The page renders one grid of rooms and hours.",
+      "src/main.ts": "The app listens on the port the environment names and shows today."
+    },
+    "py-service-inventory": {
+      "inventory/server.py": "The service exposes the stock over HTTP.",
+      "inventory/stock.py": "Stock items are added, read, listed, reserved and released."
+    },
+    "go-cli-csvstat": {
+      "main.go": "The command reads a CSV file and prints statistics of one column.",
+      "column.go": "A column is chosen by name or number and read as numbers.",
+      "stats.go": "The statistics of a column are summarised and formatted as lines."
+    },
+    "rust-lib-semver": {
+      "src/version.rs": "A version string parses into its parts and versions are ordered.",
+      "src/req.rs": "A requirement string parses into comparators that a version either matches or not."
+    },
+    "ts-monorepo-invoices": {
+      "packages/money/src/index.ts": "Money amounts are parsed, added, multiplied and formatted in one currency.",
+      "packages/invoice/src/index.ts": "An invoice is validated and its line and total amounts are computed.",
+      "packages/cli/src/index.ts": "The command reads an invoice file and renders it as text.",
+      "packages/cli/src/main.ts": "The command line entry renders the invoice file it is given."
+    }
+  }
+}

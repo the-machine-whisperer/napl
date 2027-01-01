@@ -15,9 +15,8 @@ import {
 import {basename, dirname, join, resolve} from 'node:path'
 import {createInterface} from 'node:readline'
 import {parseArgs} from 'node:util'
-
-type Json = null | boolean | number | string | Json[] | JsonObject
-type JsonObject = {[key: string]: Json}
+import {field, isObject, list, parseJson, text} from './json.ts'
+import type {Json, JsonObject} from './json.ts'
 
 type Options = {
   corpus: string
@@ -106,24 +105,6 @@ const EXIT = {pass: 0, fail: 1, 'cannot-decide': 3}
 const CODE_EXTENSIONS: Record<string, string> = {typescript: '.ts', python: '.py', go: '.go', rust: '.rs'}
 const DISPOSITIONS: Record<string, string> = {amend: 'amended', transient: 'transient', deferred: 'deferred'}
 const ZERO_HASH = '0000000000000000'
-
-const isObject = (value: unknown): value is JsonObject =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-
-const field = (value: Json | undefined, key: string): Json | undefined => (isObject(value) ? value[key] : undefined)
-
-const text = (value: Json | undefined): string => (typeof value === 'string' ? value : '')
-
-const list = (value: Json | undefined): Json[] => (Array.isArray(value) ? value : [])
-
-const parseJson = (line: string): Json => {
-  try {
-    const value: Json = JSON.parse(line)
-    return value
-  } catch {
-    return null
-  }
-}
 
 const readJson = (path: string): Json => parseJson(readFileSync(path, 'utf8'))
 
