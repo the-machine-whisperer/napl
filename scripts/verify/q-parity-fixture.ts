@@ -1,0 +1,180 @@
+import {spawn} from 'node:child_process'
+import {cpSync, mkdirSync} from 'node:fs'
+import {join} from 'node:path'
+import {createInterface} from 'node:readline'
+import {must, parse, put, record, text, type Json, type Run} from './version-skew-lib.ts'
+
+const USAGE = JSON.stringify({
+  type: 'result',
+  subtype: 'success',
+  is_error: false,
+  result: 'done',
+  session_id: 's',
+  total_cost_usd: 0,
+  usage: {input_tokens: 100, output_tokens: 50, cache_read_input_tokens: 7},
+  modelUsage: {'rig-model': {}},
+})
+
+const BASE = `---
+module: base
+deps: []
+targets: [rust]
+---
+## Greeting
+Say hello. Wave goodbye.
+
+:::docs
+How to greet.
+:::
+
+::: test
+name: it greets
+given: { caller: anyone }
+expect: { greeting: hello }
+:::
+`
+
+const GUIDE = `---
+module: guide
+kind: anchored
+covers: ["src/legacy/*.ts"]
+---
+# Refunds
+
+A refund above the order total is refused.
+`
+
+type Setup = {run: Run; scratch: string; napl: string; workspace: string}
+
+async function tool({scratch, napl, workspace}: Setup, name: string, args: Json): Promise<Json> {
+  const child = spawn(napl, ['mcp'], {
+    cwd: workspace,
+    env: {
+      PATH: process.env['PATH'] ?? '/usr/bin:/bin',
+      LC_ALL: 'C',
+      HOME: join(scratch, 'home'),
+      XDG_DATA_HOME: join(scratch, 'data'),
+      XDG_CONFIG_HOME: join(scratch, 'config'),
+      TMPDIR: join(scratch, 'tmp'),
+    },
+    stdio: ['pipe', 'pipe', 'ignore'],
+    timeout: 150_000,
+  })
+  const send = (message: Json) => child.stdin.write(`${JSON.stringify({jsonrpc: '2.0', ...message})}\n`)
+  send({
+    id: 0,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-06-18',
+      capabilities: {},
+      clientInfo: {name: 'rig', version: '0'},
+    },
+  })
+  send({method: 'notifications/initialized'})
+  send({id: 1, method: 'tools/call', params: {name, arguments: args}})
+  try {
+    for await (const line of createInterface({input: child.stdout})) {
+      const message = parse(line)
+      if (message['id'] !== 1 || message['method'] !== undefined) continue
+      const result = record(message['result'])
+      if (result['isError'] !== false) throw new Error(`setup: ${name}: ${line.slice(0, 400)}`)
+      return record(result['structuredContent'])
+    }
+    throw new Error(`setup: ${name} was never answered`)
+  } finally {
+    child.kill('SIGKILL')
+  }
+}
+
+async function landed(
+  setup: Setup,
+  module: string,
+  code: string,
+  label: string,
+  {usage, whole = false}: {usage?: string; whole?: boolean} = {},
+): Promise<void> {
+  const {run, scratch, napl, workspace} = setup
+  const candidate = join(scratch, `candidate-${label}`)
+  put(candidate, `crates/${module}/src/api.rs`, code)
+  put(
+    scratch,
+    `claims-${label}.yaml`,
+    `module: ${module}\ntarget: rust\nstale: false\nentries:\n  - promptLines: [2, 2]\n    file: "crates/${module}/src/api.rs"\n${whole ? '' : '    lines: [1, 1]\n'}`,
+  )
+  const receipt = usage ? ['--usage', join(scratch, `usage-${label}.json`)] : []
+  if (usage) put(scratch, `usage-${label}.json`, usage)
+  const added = await must(
+    run,
+    napl,
+    ['add', candidate, '--module', module, '--attribution', join(scratch, `claims-${label}.yaml`), ...receipt],
+    workspace,
+  )
+  await must(run, napl, ['commit', '--staged', text(added.body['record'])], workspace)
+}
+
+export async function recordsWorkspace(run: Run, scratch: string, napl: string): Promise<string> {
+  const workspace = join(scratch, 'records')
+  mkdirSync(workspace, {recursive: true})
+  const setup: Setup = {run, scratch, napl, workspace}
+  await must(run, 'git', ['init', '-q', '-b', 'main'], workspace)
+  await must(run, napl, ['init'], workspace)
+  put(workspace, 'crates/base/base.napl', BASE)
+  put(workspace, 'crates/base/Cargo.toml', '[package]\n')
+  put(
+    workspace,
+    'crates/consumer/consumer.napl',
+    '---\nmodule: consumer\ndeps: [base]\ntargets: [rust]\n---\n## Use\nUse the greeting.\n',
+  )
+  put(workspace, 'crates/consumer/Cargo.toml', '[package]\n')
+  await landed(setup, 'base', 'pub fn greet() -> u8 { 1 }\n', 'base-1', {usage: USAGE})
+  await landed(setup, 'consumer', 'pub fn shout() {}\n', 'consumer-1')
+  await landed(setup, 'base', 'pub fn greet() -> u8 { 2 }\n', 'base-2')
+  put(workspace, 'guide/guide.napl', GUIDE)
+  put(workspace, 'src/legacy/refund.ts', 'export const a = 1\nexport const b = 2\n')
+  const sentence = GUIDE.split('\n').findIndex((line) => line.startsWith('A refund')) + 1
+  put(
+    scratch,
+    'claims-guide.json',
+    JSON.stringify([{sentence: {promptLines: [sentence, sentence]}, path: 'src/legacy/refund.ts', lines: [1, 2]}]),
+  )
+  const added = await must(
+    run,
+    napl,
+    ['add', '--module', 'guide', '--attribution', join(scratch, 'claims-guide.json')],
+    workspace,
+  )
+  await must(run, napl, ['commit', '--staged', text(added.body['record'])], workspace)
+
+  const bundle = await tool(setup, 'napl_drift_bundle', {})
+  const items = Array.isArray(bundle['items']) ? bundle['items'].map(record) : []
+  const verdicts = items
+    .filter((item) => text(item['sentenceRef']).startsWith('base#'))
+    .map((item) => ({sentenceRef: item['sentenceRef'], verdict: 'code-deviates', evidence: 'it does not'}))
+  if (verdicts.length === 0) throw new Error('setup: the drift bundle holds no sentence of base')
+  await tool(setup, 'napl_drift_verdict', {bundleId: bundle['bundleId'], verdicts, judge: {harness: 'rig'}})
+  return workspace
+}
+
+export async function wholeClaimWorkspace(run: Run, scratch: string, napl: string): Promise<string> {
+  const workspace = join(scratch, 'whole')
+  mkdirSync(workspace, {recursive: true})
+  await must(run, 'git', ['init', '-q', '-b', 'main'], workspace)
+  await must(run, napl, ['init'], workspace)
+  put(
+    workspace,
+    'crates/whole/whole.napl',
+    '---\nmodule: whole\ndeps: []\ntargets: [rust]\n---\n## Count\nCount to three.\n',
+  )
+  put(workspace, 'crates/whole/Cargo.toml', '[package]\n')
+  const code = 'pub fn one() {}\npub fn two() {}\npub fn three() {}\n'
+  await landed({run, scratch, napl, workspace}, 'whole', code, 'whole-1', {whole: true})
+  return workspace
+}
+
+export async function ownWorkspace(run: Run, scratch: string, repo: string): Promise<string> {
+  const workspace = join(scratch, 'own')
+  mkdirSync(workspace, {recursive: true})
+  for (const path of ['.napl', 'crates']) cpSync(join(repo, path), join(workspace, path), {recursive: true})
+  await must(run, 'git', ['init', '-q', '-b', 'main'], workspace)
+  return workspace
+}
