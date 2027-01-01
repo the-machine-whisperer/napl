@@ -4,8 +4,8 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::checkouts;
-use super::layout::{make_dirs, write_private_atomic};
+use super::layout::{make_dirs, write_private_unsynced};
+use super::{checkouts, writer};
 use crate::review::{parse_policy, POLICY_FILE};
 
 pub const DEFAULT_DAYS: u64 = 90;
@@ -13,41 +13,14 @@ const LONGEST_DAYS: u64 = 3650;
 const DAY_MILLIS: u64 = 24 * 60 * 60 * 1000;
 pub const TAKEN_DAYS: &str = "taken-days";
 
-enum Said {
-    Days(u64),
-    Nothing,
-    Unread,
-}
-
-fn said(workspace: &Path) -> Said {
-    let bytes = match fs::read(workspace.join(POLICY_FILE)) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Said::Nothing,
-        Err(_) => return Said::Unread,
-    };
-    if parse_policy(&bytes).is_err() {
-        return Said::Unread;
-    }
-    serde_json::from_slice::<Value>(&bytes).map_or(Said::Unread, |policy| {
-        policy["localRetentionDays"]
-            .as_u64()
-            .map_or(Said::Nothing, Said::Days)
-    })
-}
-
 pub fn read_days(workspace: &Path) -> Option<u64> {
-    match said(workspace) {
-        Said::Days(days) => Some(days),
-        Said::Nothing | Said::Unread => None,
-    }
+    let bytes = fs::read(workspace.join(POLICY_FILE)).ok()?;
+    parse_policy(&bytes).ok()?;
+    serde_json::from_slice::<Value>(&bytes).ok()?["localRetentionDays"].as_u64()
 }
 
 pub fn to_record(workspace: &Path, held: u64) -> u64 {
-    match said(workspace) {
-        Said::Days(days) => days,
-        Said::Nothing if workspace.join(".napl").is_dir() => waiting_days(held),
-        Said::Nothing | Said::Unread => held,
-    }
+    read_days(workspace).unwrap_or_else(|| waiting_days(held))
 }
 
 pub fn days(workspace: &Path) -> u64 {
@@ -80,7 +53,11 @@ pub fn keep_taken(data: &Path, name: &str, days: u64) -> io::Result<()> {
     }
     let area = data.join(TAKEN_DAYS);
     make_dirs(&area)?;
-    write_private_atomic(&area.join(name), days.to_string().as_bytes())
+    write_private_unsynced(&area.join(name), days.to_string().as_bytes())
+}
+
+pub fn sync_taken(data: &Path) -> io::Result<()> {
+    writer::sync_directory(&data.join(TAKEN_DAYS))
 }
 
 pub fn drop_taken(data: &Path, name: &str) {
