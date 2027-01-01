@@ -65,6 +65,11 @@ async fn database(transport: &Transport) -> Result<Db, String> {
     Ok(db)
 }
 
+/// The same for an operator's command, whose connections nobody waits for.
+async fn operators_database(transport: &Transport) -> Result<Db, String> {
+    Ok(database(transport).await?.unattended())
+}
+
 fn object_store(transport: &Transport) -> Result<ObjectStore, String> {
     let config = S3Config {
         endpoint: env("SYNC_CAS_S3_ENDPOINT")?,
@@ -157,7 +162,7 @@ async fn provision(args: &[String]) -> Result<(), String> {
         return Err("--public-url invites the owner: name one with --owner".to_string());
     }
     let transport = transport(args)?;
-    let db = database(&transport).await?;
+    let db = operators_database(&transport).await?;
     match (owner, public_url) {
         (Some(owner), Some(public_url)) => {
             let (token, link) = maintenance::provision_inviting(&db, &org, &project, &owner)
@@ -182,7 +187,7 @@ async fn switch(args: &[String], switch: Switch) -> Result<(), String> {
         return Err("name one project with --project, or every project with --all".to_string());
     }
     let transport = transport(args)?;
-    let db = database(&transport).await?;
+    let db = operators_database(&transport).await?;
     let changed = maintenance::switch(&db, switch, project.as_deref())
         .await
         .map_err(|error| error.detail)?;
@@ -194,7 +199,7 @@ async fn quota(args: &[String]) -> Result<(), String> {
     let project = required(args, "--project")?;
     let limit = bytes(args, "--bytes")?.ok_or("--bytes is required")?;
     let transport = transport(args)?;
-    let db = database(&transport).await?;
+    let db = operators_database(&transport).await?;
     let used = maintenance::set_quota(&db, &project, limit)
         .await
         .map_err(|error| error.detail)?;
@@ -209,7 +214,7 @@ async fn approve(args: &[String]) -> Result<(), String> {
         .ok_or("a user code is required")?;
     let principal = required(args, "--principal")?;
     let transport = transport(args)?;
-    let db = database(&transport).await?;
+    let db = operators_database(&transport).await?;
     device::approve_operator(&db, code, &principal)
         .await
         .map_err(|error| error.detail)?;
@@ -220,7 +225,7 @@ async fn approve(args: &[String]) -> Result<(), String> {
 async fn erase(args: &[String]) -> Result<(), String> {
     let principal = required(args, "--principal")?;
     let transport = transport(args)?;
-    let db = database(&transport).await?;
+    let db = operators_database(&transport).await?;
     let erased = erasure::erase(&db, &principal)
         .await
         .map_err(|error| error.detail)?;
@@ -240,7 +245,7 @@ async fn gc(args: &[String]) -> Result<(), String> {
     };
     let transport = transport(args)?;
     let store = object_store(&transport)?;
-    let db = database(&transport).await?;
+    let db = operators_database(&transport).await?;
     let done = collect::gc(&db, &store, grace)
         .await
         .map_err(|error| error.detail)?;

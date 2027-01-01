@@ -2,10 +2,10 @@ use crate::transport::Transport;
 use crate::wire::{unavailable, SyncError};
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::runtime::Handle;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 use tokio_postgres::Client;
 use tokio_postgres::Transaction;
 
@@ -16,6 +16,9 @@ const ENDINGS_SIZE: usize = 12;
 const ASKING_SIZE: usize = 1;
 const POOL_WAIT: Duration = Duration::from_secs(2);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+/// What a connection has that nobody waits for: of a start, of `migrate` and of
+/// an operator's command.
+const UNATTENDED_LIMIT: Duration = Duration::from_secs(30);
 pub const STATEMENT_TIMEOUT: Duration = Duration::from_millis(2500);
 /// A database that runs has ended a statement by then, one way or the other.
 pub(crate) const SILENT: Duration = Duration::from_secs(3);
@@ -26,7 +29,7 @@ const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
 const KEEPALIVE_RETRIES: u32 = 3;
 const TCP_USER_TIMEOUT: Duration = Duration::from_secs(5);
 const OLDEST_SERVER: i32 = 170_000;
-const MIGRATE_ATTEMPTS: u32 = 60;
+const MIGRATE_PAUSE: Duration = Duration::from_millis(500);
 const MIGRATE_LOCK: i64 = 7_351_001;
 pub const FALLBACK_SERVICE_ROLE: &str = "napl_sync_service";
 const ADMIN_STATEMENT_TIMEOUT: &str = "0";
@@ -169,20 +172,34 @@ fn admin_config(url: &str, transport: &Transport) -> Result<tokio_postgres::Conf
         .map_err(|error| format!("admin database url: {error}"))?;
     let existing = config.get_options().unwrap_or("").to_string();
     config
-        .options(format!("{existing} -c statement_timeout={ADMIN_STATEMENT_TIMEOUT}").trim_start())
-        .connect_timeout(CONNECT_TIMEOUT);
+        .options(format!("{existing} -c statement_timeout={ADMIN_STATEMENT_TIMEOUT}").trim_start());
     transport.secure_database(&mut config)?;
     Ok(config)
 }
 
+fn not_taken(limit: Duration) -> String {
+    if limit > CONNECT_TIMEOUT {
+        format!(
+            "the database took no connection within {} seconds",
+            UNATTENDED_LIMIT.as_secs()
+        )
+    } else {
+        "database connect timed out".to_string()
+    }
+}
+
+/// A new connection within `limit`, which the socket has too.
 async fn open(
     config: &tokio_postgres::Config,
     transport: &Transport,
+    limit: Duration,
 ) -> Result<(Client, JoinHandle<()>), String> {
-    let attempt = tokio::time::timeout(CONNECT_TIMEOUT, config.connect(transport.clone()));
+    let mut config = config.clone();
+    config.connect_timeout(limit);
+    let attempt = tokio::time::timeout(limit, config.connect(transport.clone()));
     let (client, connection) = attempt
         .await
-        .map_err(|_| "database connect timed out".to_string())?
+        .map_err(|_| not_taken(limit))?
         .map_err(|error| error.to_string())?;
     let speaking = tokio::spawn(async move {
         let _ = connection.await;
@@ -235,7 +252,8 @@ impl Pool {
         None
     }
 
-    async fn get(&self) -> Result<Conn, String> {
+    /// A connection that is idle, or a new one within `limit`.
+    async fn get(&self, limit: Duration) -> Result<Conn, String> {
         let permit = tokio::time::timeout(POOL_WAIT, self.inner.permits.clone().acquire_owned())
             .await
             .map_err(|_| "no free database connection".to_string())?
@@ -243,7 +261,8 @@ impl Pool {
         let link = match self.take_live().await {
             Some(link) => link,
             None => {
-                let (client, speaking) = open(&self.inner.config, &self.inner.transport).await?;
+                let (client, speaking) =
+                    open(&self.inner.config, &self.inner.transport, limit).await?;
                 Link { client, speaking }
             }
         };
@@ -255,11 +274,16 @@ impl Pool {
         })
     }
 
-    /// Opens every connection the pool may have.
+    /// Opens every connection the pool may have, side by side.
     async fn fill(&self) -> Result<(), String> {
-        let mut opened = Vec::new();
+        let mut opening = JoinSet::new();
         for _ in 0..self.inner.size {
-            opened.push(self.get().await?);
+            let pool = self.clone();
+            opening.spawn(async move { pool.get(UNATTENDED_LIMIT).await });
+        }
+        let mut opened = Vec::new();
+        while let Some(done) = opening.join_next().await {
+            opened.push(done.map_err(|error| error.to_string())??);
         }
         Ok(())
     }
@@ -272,6 +296,7 @@ pub struct Db {
     asking: Pool,
     admin: tokio_postgres::Config,
     service_user: Option<(String, String)>,
+    connect_limit: Duration,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -380,6 +405,16 @@ impl Db {
             asking: pool(ASKING_SIZE),
             admin,
             service_user,
+            connect_limit: CONNECT_TIMEOUT,
+        }
+    }
+
+    /// The same database for whoever nobody waits for: a new connection has
+    /// longer.
+    pub fn unattended(&self) -> Db {
+        Db {
+            connect_limit: UNATTENDED_LIMIT,
+            ..self.clone()
         }
     }
 
@@ -423,7 +458,7 @@ impl Db {
             .map(|(version, _)| *version)
             .max()
             .unwrap_or(0);
-        let conn = self.pool.get().await?;
+        let conn = self.pool.get(UNATTENDED_LIMIT).await?;
         let applied: Option<i32> = conn
             .query_one("select max(version) from schema_migrations", &[])
             .await
@@ -435,32 +470,43 @@ impl Db {
                 "the schema is at {applied:?}, run napl-sync-api migrate to reach {latest}"
             ));
         }
-        self.verify_service_role().await
+        self.unattended().verify_service_role().await
     }
 
     pub async fn conn(&self) -> Result<Conn, SyncError> {
-        self.pool.get().await.map_err(db_err)
+        self.pool.get(self.connect_limit).await.map_err(db_err)
     }
 
     pub async fn admin(&self) -> Result<Client, String> {
-        let (client, _) = open(&self.admin, &self.pool.inner.transport).await?;
+        self.admin_within(UNATTENDED_LIMIT).await
+    }
+
+    async fn admin_within(&self, limit: Duration) -> Result<Client, String> {
+        let (client, _) = open(&self.admin, &self.pool.inner.transport, limit).await?;
         Ok(client)
     }
 
     pub async fn migrate(&self) -> Result<(), String> {
-        let mut last = String::new();
-        for _ in 0..MIGRATE_ATTEMPTS {
-            match self.try_migrate().await {
-                Ok(()) => return self.verify_service_role().await,
-                Err(error) => last = error,
+        let started = Instant::now();
+        let mut left = UNATTENDED_LIMIT;
+        loop {
+            let error = match self.try_migrate(left).await {
+                Ok(()) => return self.unattended().verify_service_role().await,
+                Err(error) => error,
+            };
+            tokio::time::sleep(MIGRATE_PAUSE).await;
+            left = UNATTENDED_LIMIT.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                return Err(format!(
+                    "schema: no success within {} seconds: {error}",
+                    UNATTENDED_LIMIT.as_secs()
+                ));
             }
-            tokio::time::sleep(Duration::from_millis(500)).await;
         }
-        Err(format!("schema: {last}"))
     }
 
-    async fn try_migrate(&self) -> Result<(), String> {
-        let mut client = self.admin().await?;
+    async fn try_migrate(&self, connect_limit: Duration) -> Result<(), String> {
+        let mut client = self.admin_within(connect_limit).await?;
         let tx = client
             .transaction()
             .await
@@ -541,7 +587,7 @@ impl Db {
     }
 
     pub async fn verify_service_role(&self) -> Result<(), String> {
-        let conn = self.pool.get().await?;
+        let conn = self.pool.get(self.connect_limit).await?;
         let row = conn
             .query_one(
                 "select current_user::text, r.rolsuper, r.rolbypassrls, \
