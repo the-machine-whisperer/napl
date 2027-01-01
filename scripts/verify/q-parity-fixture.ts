@@ -1,5 +1,5 @@
 import {spawn} from 'node:child_process'
-import {cpSync, mkdirSync} from 'node:fs'
+import {cpSync, existsSync, mkdirSync} from 'node:fs'
 import {join} from 'node:path'
 import {createInterface} from 'node:readline'
 import {list, must, parse, put, record, text, type Json, type Run} from './version-skew-lib.ts'
@@ -208,18 +208,28 @@ export async function wholeClaimWorkspace(run: Run, scratch: string, napl: strin
 const NEW_SOURCE = ['never-committed', 'source-changed']
 
 function unrecorded(status: Json): string[] {
-  const edited = list(status['modules'])
-    .map(record)
-    .filter(
-      (one) =>
-        one['drift'] === true ||
-        one['docsDrift'] === true ||
-        list(one['pendingReasons']).some((reason) => NEW_SOURCE.includes(text(reason))),
-    )
+  const states = list(status['modules']).map(record)
+  const recorded = new Set(states.map((one) => text(one['module'])))
+  const never = list(status['pending'])
+    .map(text)
+    .filter((name) => !recorded.has(name))
+  const edited = states.filter(
+    (one) =>
+      one['drift'] === true ||
+      one['docsDrift'] === true ||
+      list(one['pendingReasons']).some((reason) => NEW_SOURCE.includes(text(reason))),
+  )
   const drifted = list(status['driftFindings'])
     .map(record)
     .filter((one) => one['level'] === 'd0')
-  return [...new Set([...edited, ...drifted].map((one) => text(one['module'])))].toSorted()
+  return [...never, ...[...edited, ...drifted].map((one) => text(one['module']))]
+}
+
+function gone(document: Json, repo: string): string[] {
+  return list(document['modules'])
+    .map(record)
+    .filter((one) => list(one['files']).some((file) => !existsSync(join(repo, text(file)))))
+    .map((one) => text(one['name']))
 }
 
 export async function ownWorkspace(run: Run, scratch: string, napl: string, repo: string): Promise<string> {
@@ -227,8 +237,10 @@ export async function ownWorkspace(run: Run, scratch: string, napl: string, repo
   mkdirSync(workspace, {recursive: true})
   for (const path of ['.napl', 'crates']) cpSync(join(repo, path), join(workspace, path), {recursive: true})
   await must(run, 'git', ['init', '-q', '-b', 'main'], workspace)
-  const modules = unrecorded((await must(run, napl, ['status'], workspace)).body)
+  const status = await must(run, napl, ['status'], workspace)
+  const document = await must(run, napl, ['q', '--shareable', '.'], workspace)
+  const modules = [...new Set([...unrecorded(status.body), ...gone(document.body, repo)])].toSorted()
   if (modules.length === 0) return workspace
-  const named = modules.join(', ')
-  throw new Error(`reference-absent: the store of this checkout is not recorded: drift or a changed source in ${named}`)
+  const why = 'drift, a changed source, a prompt never recorded or a recorded file gone'
+  throw new Error(`reference-absent: the store of this checkout is not recorded: ${why} in ${modules.join(', ')}`)
 }
