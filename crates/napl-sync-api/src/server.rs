@@ -15,10 +15,11 @@ use crate::refname::{parse_ref, RefKind};
 use crate::rescan::{blocking_rules, refuse_secrets};
 use crate::s3::{ObjectStore, Stored};
 use crate::wire::{
-    body_timeout, code_not_syncable, draft_not_syncable, forbidden, is_hash, is_request_id,
-    object_absent, project_absent, ref_name_invalid, ref_server_owned, reset_not_allowed,
-    resource_limit, secret_detected, unauthenticated, unavailable, unsupported_version, usage,
-    SyncError, BODY_SECONDS, CAS_MEMBERS, EVENT_LIMIT_MAX, MAX_NAMES, MAX_OBJECT_BYTES, REASON_MAX,
+    batch_too_large, body_timeout, code_not_syncable, draft_not_syncable, forbidden, is_hash,
+    is_request_id, object_absent, parse_batch, project_absent, ref_name_invalid, ref_server_owned,
+    reset_not_allowed, resource_limit, secret_detected, unauthenticated, unavailable,
+    unsupported_version, usage, Part, SyncError, BODY_SECONDS, CAS_MEMBERS, EVENT_LIMIT_MAX,
+    MAX_BATCH_BYTES, MAX_BATCH_OBJECTS, MAX_NAMES, MAX_OBJECT_BYTES, REASON_MAX,
     WAIT_DEFAULT_SECONDS, WAIT_MAX_SECONDS,
 };
 use crate::{device, invitation, query, records, tenancy, web};
@@ -135,6 +136,7 @@ pub enum Route {
     WebLink,
     Missing,
     ObjectPut(String),
+    ObjectBatch,
     ObjectGet(String),
     Refs,
     RefGet(String),
@@ -165,6 +167,7 @@ impl Route {
             Route::WebLink => "/v1/auth/web-links",
             Route::Missing => "/v1/p/{project}/objects:missing",
             Route::ObjectPut(_) | Route::ObjectGet(_) => "/v1/p/{project}/objects/{sha256}",
+            Route::ObjectBatch => "/v1/p/{project}/objects",
             Route::Refs => "/v1/p/{project}/refs",
             Route::RefGet(_) => "/v1/p/{project}/refs/{ref}",
             Route::RefCas(_) => "/v1/p/{project}/refs/{ref}:cas",
@@ -223,8 +226,9 @@ const fn project_route(
 
 /// The routes below `/v1/p/{project}`. A route exists only as a row here, and a
 /// row says how it answers while the operator holds the project.
-const PROJECT_ROUTES: [ProjectRoute; 15] = [
+const PROJECT_ROUTES: [ProjectRoute; 16] = [
     project_route("POST", "objects:missing", Access::Read, |_| Route::Missing),
+    project_route("POST", "objects", Access::Write, |_| Route::ObjectBatch),
     project_route("PUT", "objects/*", Access::Write, |name| {
         Route::ObjectPut(name.to_string())
     }),
@@ -870,16 +874,29 @@ async fn object_put(
     name: &str,
     body: Body,
 ) -> Result<(u16, Value), SyncError> {
-    let ProjectRequest {
-        project,
-        uri,
-        request_id,
-    } = *request;
-    let relayed = relayed(uri.query())?;
+    let relayed = relayed(request.parts.uri.query())?;
     if !is_hash(name) {
         return Err(usage("the object name is a 64 hex hash"));
     }
     let bytes = read_body(body, MAX_OBJECT_BYTES).await?;
+    take_object(app, who, request, name, bytes, relayed).await
+}
+
+/// One object, sent alone or in a batch: judged, stored, and counted when it is
+/// of a never-sent class.
+async fn take_object(
+    app: &App,
+    who: &Caller,
+    request: &ProjectRequest<'_>,
+    name: &str,
+    bytes: Vec<u8>,
+    relayed: bool,
+) -> Result<(u16, Value), SyncError> {
+    let ProjectRequest {
+        project,
+        request_id,
+        ..
+    } = *request;
     let sent = bytes.len();
     let done = store_object(app, who, request, name, bytes, relayed).await;
     if let Err(error) = &done {
@@ -889,6 +906,51 @@ async fn object_put(
         }
     }
     done
+}
+
+/// A part of a batch is judged as a PUT that arrives now: the caller and the
+/// hold are asked again before it, which also keeps the connection at work.
+async fn take_part(
+    app: &App,
+    request: &ProjectRequest<'_>,
+    part: Part<'_>,
+) -> Result<(u16, Value), SyncError> {
+    let who = admitted(app, request.parts, request.project, Access::Write).await?;
+    if part.bytes.len() > MAX_OBJECT_BYTES {
+        return Err(resource_limit(MAX_OBJECT_BYTES + 1));
+    }
+    let bytes = part.bytes.to_vec();
+    take_object(app, &who, request, part.name, bytes, part.relayed).await
+}
+
+async fn object_batch(
+    app: &App,
+    request: &ProjectRequest<'_>,
+    body: Body,
+) -> Result<(u16, Value), SyncError> {
+    if request.parts.uri.query().is_some() {
+        return Err(usage("a batch takes no query"));
+    }
+    let body = match read_body(body, MAX_BATCH_BYTES).await {
+        Err(refused) if refused.status == 413 => return Err(batch_too_large()),
+        read => read?,
+    };
+    let parts = parse_batch(&body)?;
+    let mut results = Vec::with_capacity(parts.len());
+    for part in parts {
+        let (status, body) = match take_part(app, request, part).await {
+            Ok(done) => done,
+            Err(refused) => (refused.status, refused.body()),
+        };
+        results.push(json!({"name": part.name, "status": status, "body": body}));
+    }
+    Ok((200, json!({"v": 1, "results": results})))
+}
+
+/// The refs say too that this server takes batches, and how large.
+fn with_batch_limits((status, mut body): (u16, Value)) -> (u16, Value) {
+    body["batch"] = json!({"maxObjects": MAX_BATCH_OBJECTS, "maxBytes": MAX_BATCH_BYTES});
+    (status, body)
 }
 
 async fn store_object(
@@ -1458,6 +1520,7 @@ async fn web_link(
 }
 
 struct ProjectRequest<'a> {
+    parts: &'a axum::http::request::Parts,
     project: &'a str,
     uri: &'a Uri,
     request_id: &'a str,
@@ -1474,6 +1537,7 @@ async fn in_project(
         project,
         uri,
         request_id,
+        ..
     } = *request;
     match route {
         Route::Missing => objects_missing(app, who, project, body)
@@ -1482,10 +1546,14 @@ async fn in_project(
         Route::ObjectPut(name) => object_put(app, who, request, &name, body)
             .await
             .map(json_reply),
+        Route::ObjectBatch => object_batch(app, request, body).await.map(json_reply),
         Route::ObjectGet(name) => object_get(app, who, project, &name)
             .await
             .map(|bytes| Reply::Bytes("application/octet-stream", bytes)),
-        Route::Refs => refs_list(app, who, project).await.map(json_reply),
+        Route::Refs => refs_list(app, who, project)
+            .await
+            .map(with_batch_limits)
+            .map(json_reply),
         Route::RefGet(name) => ref_get(app, who, project, &name).await.map(json_reply),
         Route::RefCas(name) => ref_cas(app, who, project, &name, body, request_id)
             .await
@@ -1674,6 +1742,7 @@ async fn answer(
     }
     let route = route.ok_or_else(|| usage(format!("no route for {} {rest}", parts.method)))?;
     let request = ProjectRequest {
+        parts,
         project,
         uri: &parts.uri,
         request_id,
@@ -1969,6 +2038,7 @@ mod tests {
             ("GET", "/v1/auth/me", Open),
             ("POST", "/v1/auth/web-links", Open),
             ("POST", "/v1/p/{project}/objects:missing", Read),
+            ("POST", "/v1/p/{project}/objects", Write),
             ("PUT", "/v1/p/{project}/objects/{sha256}", Write),
             ("GET", "/v1/p/{project}/objects/{sha256}", Read),
             ("GET", "/v1/p/{project}/refs", Read),
@@ -2102,6 +2172,7 @@ mod tests {
         let hash = hash('a');
         let project = [
             ("POST", "objects:missing".to_string()),
+            ("POST", "objects".to_string()),
             ("PUT", format!("objects/{hash}")),
             ("GET", format!("objects/{hash}")),
             ("GET", "refs".to_string()),

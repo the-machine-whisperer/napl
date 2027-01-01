@@ -92,6 +92,13 @@ fn probe(world: &World, method: &str, template: &str) -> Probe {
         ("POST", "/v1/p/{project}/objects:missing") => {
             api("/v1/p/p-a/objects:missing", json!({"names": [head]}), 200)
         }
+        ("POST", "/v1/p/{project}/objects") => {
+            let part = format!("{} {}\n", object.0, object.1.len()).into_bytes();
+            Probe {
+                body: [part, object.1.clone()].concat(),
+                ..api("/v1/p/p-a/objects", Value::Null, 200)
+            }
+        }
         ("PUT", "/v1/p/{project}/objects/{sha256}") => Probe {
             body: object.1.clone(),
             ..api(&format!("/v1/p/p-a/objects/{}", object.0), Value::Null, 201)

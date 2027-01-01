@@ -3,6 +3,11 @@ use serde_json::{json, Map, Value};
 pub const CONTRACT_VERSION: u32 = napl::version::CONTRACT_VERSION;
 pub const MAX_OBJECT_BYTES: usize = 16 * 1024 * 1024;
 pub const BODY_SECONDS: u64 = 60;
+pub const MAX_BATCH_OBJECTS: usize = 256;
+/// One object of the largest size and its header fit.
+pub const MAX_BATCH_BYTES: usize = MAX_OBJECT_BYTES + 64 * 1024;
+/// A header of a part and its line feed fit well within this.
+const PART_HEADER_BYTES: usize = 100;
 pub const MAX_NAMES: usize = 10_000;
 pub const MAX_EDGES: usize = 1_000;
 pub const EVENT_LIMIT_MAX: i64 = 1000;
@@ -114,6 +119,14 @@ pub fn resource_limit(size: usize) -> SyncError {
         413,
         "resource-limit",
         format!("{size} bytes exceed the {MAX_OBJECT_BYTES} byte object limit"),
+    )
+}
+
+pub fn batch_too_large() -> SyncError {
+    SyncError::new(
+        413,
+        "resource-limit",
+        format!("a batch is at most {MAX_BATCH_OBJECTS} objects and {MAX_BATCH_BYTES} bytes"),
     )
 }
 
@@ -331,6 +344,70 @@ pub fn is_hash(candidate: &str) -> bool {
         && candidate
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// One object of a batch: what a PUT of it would carry.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Part<'a> {
+    pub name: &'a str,
+    pub bytes: &'a [u8],
+    pub relayed: bool,
+}
+
+fn part_length(text: &str) -> Option<usize> {
+    let digits = !text.is_empty() && text.len() <= 8 && text.bytes().all(|b| b.is_ascii_digit());
+    (digits && (text == "0" || !text.starts_with('0')))
+        .then(|| text.parse().ok())
+        .flatten()
+}
+
+fn next_part(rest: &[u8]) -> Option<(Part<'_>, &[u8])> {
+    let head = &rest[..rest.len().min(PART_HEADER_BYTES)];
+    let end = head.iter().position(|byte| *byte == b'\n')?;
+    let mut words = std::str::from_utf8(&rest[..end]).ok()?.split(' ');
+    let name = words.next().filter(|name| is_hash(name))?;
+    let length = part_length(words.next()?)?;
+    let relayed = match words.next() {
+        None => false,
+        Some("relayed") => true,
+        Some(_) => return None,
+    };
+    if words.next().is_some() {
+        return None;
+    }
+    let (bytes, left) = rest[end + 1..].split_at_checked(length)?;
+    Some((
+        Part {
+            name,
+            bytes,
+            relayed,
+        },
+        left,
+    ))
+}
+
+/// Takes the whole body of a batch apart before any of it is judged. Each part
+/// is `name SP length [SP "relayed"] LF bytes` and has one reading only.
+pub fn parse_batch(body: &[u8]) -> Result<Vec<Part<'_>>, SyncError> {
+    let mut parts = Vec::new();
+    let mut rest = body;
+    while !rest.is_empty() {
+        if parts.len() == MAX_BATCH_OBJECTS {
+            return Err(batch_too_large());
+        }
+        let (part, left) = next_part(rest).ok_or_else(|| {
+            usage(format!(
+                "part {} of the batch is malformed",
+                parts.len() + 1
+            ))
+        })?;
+        parts.push(part);
+        rest = left;
+    }
+    if parts.is_empty() {
+        return Err(usage("a batch holds at least one object"));
+    }
+    Ok(parts)
 }
 
 pub fn is_request_id(candidate: &str) -> bool {
