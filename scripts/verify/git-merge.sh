@@ -3,8 +3,8 @@ set -u
 
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SELF_DIR/../.." && pwd)
-NAPL_ARG=""
-GIT_ARG=""
+NAPL_ARG=${NAPL_BIN:-}
+GIT_ARG="git"
 CASES=100
 RUNS=50
 SEED=1
@@ -18,13 +18,19 @@ MERGE_RENAMES=default
 HEAD_PATH=".napl/store/HEAD"
 
 usage() {
-  printf '%s\n' 'usage: git-merge.sh --napl <bin> --git <bin> [--cases N] [--runs N] [--seed S] [--work DIR] [--golden DIR] [--napl-rev SHA] [--merge-renames default|off] [--tier linux|macos|sandbox] [--probe] [--self-test]' >&2
+  printf '%s\n' 'usage: git-merge.sh [--napl <bin>] [--git <bin>] [--cases N] [--runs N] [--seed S] [--work DIR] [--golden DIR] [--napl-rev SHA] [--merge-renames default|off] [--tier linux|macos|sandbox|git-2.40] [--probe] [--self-test]' >&2
 }
 
 usage_error() {
   printf 'git-merge.sh: %s\n' "$1" >&2
   usage
   exit 2
+}
+
+without_sut() {
+  printf 'git-merge.sh: %s\n' "$2" >&2
+  printf '{"v":1,"rig":"V-14","status":"cannot-decide","reason":"%s","metrics":{},"thresholds":{},"sut":{"bin":null,"rev":null},"seed":%s}\n' "$1" "$SEED"
+  exit 3
 }
 
 is_number() {
@@ -78,8 +84,6 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-[ -n "$NAPL_ARG" ] || usage_error '--napl is required'
-[ -n "$GIT_ARG" ] || usage_error '--git is required'
 is_number "$CASES" || usage_error '--cases must be a positive integer'
 [ "$CASES" -ge 1 ] || usage_error '--cases must be a positive integer'
 is_number "$RUNS" || usage_error '--runs must be a positive integer'
@@ -90,15 +94,17 @@ case $MERGE_RENAMES in
   *) usage_error '--merge-renames must be default or off' ;;
 esac
 case $TIER in
-  linux | macos | sandbox) ;;
-  *) usage_error '--tier must be linux, macos or sandbox' ;;
+  linux | macos | sandbox | git-2.40) ;;
+  *) usage_error '--tier must be linux, macos, sandbox or git-2.40' ;;
 esac
-NAPL=$(resolve_exe "$NAPL_ARG") || usage_error "not an executable: $NAPL_ARG"
-GIT=$(resolve_exe "$GIT_ARG") || usage_error "not an executable: $GIT_ARG"
+[ -n "$NAPL_ARG" ] || without_sut sut-absent 'no napl binary: pass --napl <bin> or set NAPL_BIN'
+NAPL=$(resolve_exe "$NAPL_ARG") || without_sut sut-absent "not an executable: $NAPL_ARG"
+GIT=$(resolve_exe "$GIT_ARG") || without_sut tool-absent:git "not an executable: $GIT_ARG"
 mkdir -p "$WORK" || usage_error "cannot create --work $WORK"
 WORK=$(cd "$WORK" && pwd)
 
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+unset CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID
 export LC_ALL=C
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_TERMINAL_PROMPT=0 GIT_EDITOR=true GIT_MERGE_AUTOEDIT=no
@@ -124,6 +130,10 @@ OPS_PICK=-1
 STAGE_A=-1
 STAGE_B=-1
 STAGE_C=-1
+STAGE_B_CONTROL=-1
+PC_EXIT=0
+PC_OUTCOME=""
+PC_REASON=""
 SHAPE_SAME=0
 SHAPE_MATCH=0
 SHAPE_ENDOK=0
@@ -132,6 +142,8 @@ SHAPES_MATCH=0
 SHAPES_CLEAN=0
 SHAPES_CONFLICT=0
 SHAPES_END_OK=0
+SHAPES_REPAIR=0
+SHAPES_REPAIR_OK=0
 GOLDEN_TOTAL=0
 GOLDEN_VALID=0
 OBS_RUNS=0
@@ -159,6 +171,37 @@ napl_in() {
     return 99
   fi
   (cd "$ndir" && "$NAPL" "$@")
+}
+
+isolate_home() {
+  mkdir -p "$RUN/home" "$RUN/data" || return 1
+  export HOME="$RUN/home" XDG_DATA_HOME="$RUN/data"
+}
+
+hook_list() {
+  git_in "$1" diff --cached --name-only --no-renames && git_in "$1" ls-files --cached .napl/store
+}
+
+ask_precommit() {
+  hook_list "$1" | napl_in "$1" precommit >"$2" 2>"$2.err"
+  PC_EXIT=$?
+  PC_OUTCOME=$("$NAPL" q -r '.outcome' - <"$2" 2>/dev/null)
+  PC_REASON=$("$NAPL" q -r '.reason' - <"$2" 2>/dev/null)
+}
+
+precommit_refuses_unstaged() {
+  ask_precommit "$1" "$2"
+  [ "$PC_EXIT" -ne 0 ] && [ "$PC_OUTCOME" = store-objects-unstaged ] && [ "$PC_REASON" = closure-incomplete ]
+}
+
+precommit_accepts_whole_store() {
+  cp "$1/.git/index" "$2" || return 1
+  (
+    export GIT_INDEX_FILE="$2"
+    git_in "$1" add .napl/store || exit 1
+    ask_precommit "$1" "$3"
+    [ "$PC_EXIT" -eq 0 ] && [ "$PC_OUTCOME" = success ]
+  )
 }
 
 json_str() {
@@ -191,7 +234,7 @@ detect_suts() {
   if has_command merge && command_usage merge | grep -q -- '--repair-head'; then
     REPAIR_OK=1
   fi
-  if has_command precommit && command_usage precommit | grep -q -- '--store-index'; then
+  if has_command precommit; then
     PRECOMMIT_OK=1
   fi
 }
@@ -209,6 +252,7 @@ self_test_ended_clean() {
   LOGS="$RUN/logs"
   rm -rf "$RUN"
   mkdir -p "$LOGS" || return 1
+  isolate_home || return 1
   ec_repo="$RUN/repo"
   if ! { mk_skeleton "$ec_repo" && printf '%s\n' "$(printf 'a%.0s' $(seq 1 64))" >"$ec_repo/$HEAD_PATH" &&
     git_in "$ec_repo" add -A && git_in "$ec_repo" commit -q -m seed && git_in "$ec_repo" branch -M pr; }; then
@@ -248,20 +292,53 @@ self_test_rebase_merge_record() {
     case $rr_detail in "$rr_outcome":*) true ;; *) false ;; esac
 }
 
+self_test_layer_b() {
+  lb_fail=0
+  lb_real=$NAPL
+  lb_repo="$RUN/repo"
+  lb_stand_in="$RUN/stand-in-precommit.sh"
+  # shellcheck disable=SC2016
+  printf '%s\n' \
+    '#!/usr/bin/env bash' \
+    'if [ "${1-}" = --help ] && [ -n "${STAND_IN_HIDE-}" ]; then "$STUB_REAL_NAPL" --help | "$STUB_REAL_NAPL" q -c ".commands |= map(select(.name != \"precommit\"))" -; exit; fi' \
+    'if [ "${1-}" = precommit ]; then cat >/dev/null; printf "%s\n" "$STAND_IN_BODY"; exit "$STAND_IN_EXIT"; fi' \
+    'exec "$STUB_REAL_NAPL" "$@"' >"$lb_stand_in"
+  chmod +x "$lb_stand_in" || return 1
+  NAPL=$lb_stand_in
+  for lb_hide in '' 1; do
+    PRECOMMIT_OK=0
+    STAND_IN_HIDE=$lb_hide detect_suts
+    lb_want=1
+    [ -z "$lb_hide" ] || lb_want=0
+    printf 'self-test case=precommit-detected hidden=%s got=%s want=%s\n' "${lb_hide:-0}" "$PRECOMMIT_OK" "$lb_want"
+    [ "$PRECOMMIT_OK" -eq "$lb_want" ] || lb_fail=1
+  done
+  lb_unstaged='{"outcome":"store-objects-unstaged","reason":"closure-incomplete"}'
+  for lb_case in \
+    "unstaged-refusal;1;$lb_unstaged;0;1" \
+    'other-outcome;1;{"outcome":"spec-unexplained","reason":"closure-incomplete"};1;1' \
+    'other-reason;1;{"outcome":"store-objects-unstaged","reason":"commit-gate"};1;1' \
+    "exit-zero;0;$lb_unstaged;1;1" \
+    'success;0;{"outcome":"success"};1;0' \
+    'crash-without-json;35;;1;1'; do
+    IFS=';' read -r lb_name lb_exit lb_body lb_want_refused lb_want_accepted <<<"$lb_case"
+    STAND_IN_EXIT=$lb_exit STAND_IN_BODY=$lb_body precommit_refuses_unstaged "$lb_repo" "$LOGS/self-$lb_name.out"
+    lb_refused=$?
+    STAND_IN_EXIT=$lb_exit STAND_IN_BODY=$lb_body precommit_accepts_whole_store "$lb_repo" "$RUN/self-$lb_name.index" "$LOGS/self-$lb_name.control.out"
+    lb_accepted=$?
+    printf 'self-test case=layer-b-%s not-caught=%s want=%s control-refused=%s want=%s\n' "$lb_name" "$lb_refused" "$lb_want_refused" "$lb_accepted" "$lb_want_accepted"
+    [ "$lb_refused" -eq "$lb_want_refused" ] && [ "$lb_accepted" -eq "$lb_want_accepted" ] || lb_fail=1
+  done
+  NAPL=$lb_real
+  return "$lb_fail"
+}
+
 self_test() {
   st_fail=0
   export STUB_REAL_NAPL=$NAPL STUB_LOG="$WORK/self-test.log"
   NAPL="$ROOT/fixtures/merge/stub/napl-repair-stub.sh"
-  for st_case in 'napl precommit --store-index -|1' 'napl precommit [--workspace <path>]|0'; do
-    STUB_PRECOMMIT_USAGE=${st_case%|*}
-    export STUB_PRECOMMIT_USAGE
-    REPAIR_OK=0
-    PRECOMMIT_OK=0
-    detect_suts
-    printf 'self-test usage="%s" repair-head=%s precommit=%s want=%s\n' "$STUB_PRECOMMIT_USAGE" "$REPAIR_OK" "$PRECOMMIT_OK" "${st_case##*|}"
-    [ "$REPAIR_OK" -eq 1 ] && [ "$PRECOMMIT_OK" = "${st_case##*|}" ] || st_fail=1
-  done
   self_test_ended_clean || st_fail=1
+  self_test_layer_b || st_fail=1
   self_test_rebase_merge_record || st_fail=1
   if [ "$st_fail" -eq 0 ]; then
     printf 'self-test: ok\n'
@@ -272,11 +349,33 @@ self_test() {
 }
 
 tier_blocker() {
-  case $TIER in
+  case $1 in
     linux) [ "$(uname -s)" = Linux ] || printf 'tool-absent:linux-host' ;;
     macos) [ "$(uname -s)" = Darwin ] || printf 'tool-absent:macos-host' ;;
+    git-2.40)
+      case $("$GIT" --version) in
+        'git version 2.40.'*) ;;
+        *) printf 'tool-absent:git-2.40' ;;
+      esac
+      ;;
     *) printf 'infra:sandbox-repository-not-configured' ;;
   esac
+}
+
+legs_not_run() {
+  lsep=''
+  printf '{'
+  for leg in linux macos sandbox git-2.40; do
+    [ "$leg" = "$TIER" ] && continue
+    why=$(tier_blocker "$leg")
+    if [ -z "$why" ]; then
+      [ "$leg" = git-2.40 ] && [ "$TIER" != sandbox ] && continue
+      why="not-run:--tier $leg"
+    fi
+    printf '%s"%s":"%s"' "$lsep" "$leg" "$(json_str "$why")"
+    lsep=','
+  done
+  printf '}'
 }
 
 sha256_of() {
@@ -719,7 +818,9 @@ stage_rebase_merge() {
   first_detail=$DETAIL
   observe_conflict_store "$srepo" REBASE_HEAD $sname
   stops=1
-  while rebase_in_progress "$srepo" && [ "$stops" -lt 12 ]; do
+  turns=0
+  while rebase_in_progress "$srepo" && [ "$turns" -lt 12 ]; do
+    turns=$((turns + 1))
     resolve_all_ours "$srepo"
     git_in "$srepo" rebase --continue >>"$LOGS/$sname.rebase.out" 2>&1
     if rebase_in_progress "$srepo" && [ -n "$(unmerged_paths "$srepo")" ]; then
@@ -835,6 +936,8 @@ repair_staging() {
   caught_a=0
   caught_b=0
   caught_c=0
+  control_b=0
+  missed_b=""
   runs=20
   i=1
   while [ "$i" -le "$runs" ]; do
@@ -849,8 +952,15 @@ repair_staging() {
     if layer_a_names_omitted "$rrepo" "$LOGS/staging.repair-$i.out"; then
       caught_a=$((caught_a + 1))
     fi
-    if [ "$PRECOMMIT_OK" -eq 1 ] && ! git_in "$rrepo" ls-files --cached -z -- .napl/store | napl_in "$rrepo" precommit --store-index - >"$LOGS/staging.repair-$i.precommit.out" 2>&1; then
-      caught_b=$((caught_b + 1))
+    if [ "$PRECOMMIT_OK" -eq 1 ]; then
+      if precommit_refuses_unstaged "$rrepo" "$LOGS/staging.repair-$i.precommit.out"; then
+        caught_b=$((caught_b + 1))
+      else
+        missed_b="; layer (b) answered exit=$PC_EXIT outcome=$PC_OUTCOME reason=$PC_REASON to the omission"
+      fi
+      if precommit_accepts_whole_store "$rrepo" "$RUN/staging/repair-$i.index" "$LOGS/staging.repair-$i.control.out"; then
+        control_b=$((control_b + 1))
+      fi
     fi
     git_in "$rrepo" commit -q --no-edit
     clone_of "$rrepo" "staging-repair-$i" ours || break
@@ -863,13 +973,14 @@ repair_staging() {
   STAGE_C=$caught_c
   if [ "$PRECOMMIT_OK" -eq 1 ]; then
     STAGE_B=$caught_b
+    STAGE_B_CONTROL=$control_b
   fi
-  if [ "$caught_a" -ne "$runs" ] || [ "$caught_c" -ne "$runs" ] || { [ "$PRECOMMIT_OK" -eq 1 ] && [ "$caught_b" -ne "$runs" ]; }; then
-    record staging repair fail "layers caught the omission (a=$caught_a b=$caught_b c=$caught_c of $runs)"
+  if [ "$caught_a" -ne "$runs" ] || [ "$caught_c" -ne "$runs" ] || { [ "$PRECOMMIT_OK" -eq 1 ] && { [ "$caught_b" -ne "$runs" ] || [ "$control_b" -ne "$runs" ]; }; }; then
+    record staging repair fail "layers caught the omission (a=$caught_a b=$caught_b c=$caught_c of $runs); layer (b) accepted the whole store in $control_b of $runs$missed_b"
   elif [ "$PRECOMMIT_OK" -eq 0 ]; then
-    record staging repair cannot-decide "sut-absent: layer (b) napl precommit --store-index - is not in the command registry; layers (a) and (c) caught the omission in $runs of $runs runs"
+    record staging repair cannot-decide "sut-absent: layer (b) napl precommit is not in the command registry; layers (a) and (c) caught the omission in $runs of $runs runs"
   else
-    record staging repair pass "all three layers caught the omission in $runs of $runs runs"
+    record staging repair pass "all three layers caught the omission in $runs of $runs runs; layer (b) refused it as store-objects-unstaged/closure-incomplete and accepted the whole store"
   fi
 }
 
@@ -980,6 +1091,8 @@ run_shape() {
     observed="mismatch: exit $orc, expected a clean outcome"
   fi
   SHAPE_SAME=$ssame
+  SHAPE_REPAIR=0
+  [ "$want_stop" -eq 1 ] && [ "$ssame" -eq 0 ] && SHAPE_REPAIR=1
   SHAPE_MATCH=0
   SHAPE_ENDOK=0
   shape_end_ok=0
@@ -1008,6 +1121,8 @@ stage_shapes() {
       printf '%s\n' "$SHAPE_LINE" >>"$LOGS/shapes.tsv"
       SHAPES_MATCH=$((SHAPES_MATCH + SHAPE_MATCH))
       SHAPES_END_OK=$((SHAPES_END_OK + SHAPE_ENDOK))
+      SHAPES_REPAIR=$((SHAPES_REPAIR + SHAPE_REPAIR))
+      SHAPES_REPAIR_OK=$((SHAPES_REPAIR_OK + SHAPE_REPAIR * SHAPE_ENDOK))
       if [ "$SHAPE_SAME" -eq 1 ]; then
         SHAPES_CONFLICT=$((SHAPES_CONFLICT + 1))
       else
@@ -1029,10 +1144,12 @@ stage_shapes() {
     return
   fi
   need=$(((CASES * 92 + 99) / 100))
-  if [ "$SHAPES_END_OK" -ge "$need" ]; then
-    record shapes repair pass "$SHAPES_END_OK of $CASES shapes ended clean after the update-branch step (need $need)"
+  need_repair=$(((SHAPES_REPAIR * 92 + 99) / 100))
+  shapes_detail="$SHAPES_END_OK of $CASES shapes ended clean after the update-branch step (need $need), $SHAPES_REPAIR_OK of the $SHAPES_REPAIR that reached a repair (need $need_repair)"
+  if [ "$SHAPES_END_OK" -ge "$need" ] && [ "$SHAPES_REPAIR_OK" -ge "$need_repair" ]; then
+    record shapes repair pass "$shapes_detail"
   else
-    record shapes repair fail "$SHAPES_END_OK of $CASES shapes ended clean after the update-branch step (need $need)"
+    record shapes repair fail "$shapes_detail"
   fi
 }
 
@@ -1073,6 +1190,10 @@ resolve_rev() {
     printf '%s' "$NAPL_REV_ARG"
     return
   fi
+  if [[ ${NAPL_REV-} =~ ^[0-9a-f]{7,40}$ ]]; then
+    printf '%s' "$NAPL_REV"
+    return
+  fi
   suffix=${NAPL##*/napl-}
   if [ "$suffix" != "$NAPL" ] && printf '%s' "$suffix" | grep -Eq '^[0-9a-f]{7,40}$'; then
     full=$("$GIT" -C "$ROOT" rev-parse --verify --quiet "$suffix^{commit}" 2>/dev/null)
@@ -1096,11 +1217,11 @@ emit_summary() {
     reasonjson=null
   fi
   need=$(((CASES * 92 + 99) / 100))
-  printf '{"v":1,"rig":"V-14","status":"%s","reason":%s,"metrics":{"preconditionPass":%s,"preconditionFail":%s,"preconditionCannotDecide":%s,"repairPass":%s,"repairFail":%s,"repairCannotDecide":%s,"goldenCases":%s,"goldenValid":%s,"shapes":%s,"shapesAsPredicted":%s,"shapesEndedClean":%s,"rebaseMergeStops":%s,"conflictRunsObserved":%s,"conflictRunsWithPackPathsUnmerged":%s,"conflictRunsWithMangledPacks":%s,"conflictRunsTheirsSnapshotUnreadable":%s,"mergeRenamesOffKeepsPacksIntact":%s,"fsckDetectsOmittedHead":%s,"repairSupported":%s,"precommitSupported":%s,"opRuns":%s,"mergeRunsOk":%s,"rebaseRunsOk":%s,"cherryPickRunsOk":%s,"stagingLayerACaught":%s,"stagingLayerBCaught":%s,"stagingLayerCCaught":%s},"thresholds":{"goldenCases":40,"shapesAsPredictedMin":%s,"repairedShapesCleanMinPercent":92,"stagingLayers":3,"stagingRuns":20,"opRunsPerOperation":%s,"corruptStoresMax":0,"rebaseMergeRecorded":"SUPPORTED|OFF","tier":"%s"},"sut":{"bin":"%s","rev":%s},"seed":%s}\n' \
+  printf '{"v":1,"rig":"V-14","status":"%s","reason":%s,"metrics":{"preconditionPass":%s,"preconditionFail":%s,"preconditionCannotDecide":%s,"repairPass":%s,"repairFail":%s,"repairCannotDecide":%s,"goldenCases":%s,"goldenValid":%s,"shapes":%s,"shapesAsPredicted":%s,"shapesEndedClean":%s,"shapesRepaired":%s,"shapesRepairedClean":%s,"rebaseMergeStops":%s,"conflictRunsObserved":%s,"conflictRunsWithPackPathsUnmerged":%s,"conflictRunsWithMangledPacks":%s,"conflictRunsTheirsSnapshotUnreadable":%s,"mergeRenamesOffKeepsPacksIntact":%s,"fsckDetectsOmittedHead":%s,"repairSupported":%s,"precommitSupported":%s,"opRuns":%s,"mergeRunsOk":%s,"rebaseRunsOk":%s,"cherryPickRunsOk":%s,"stagingLayerACaught":%s,"stagingLayerBCaught":%s,"stagingLayerCCaught":%s,"stagingLayerBWholeStoreAccepted":%s,"gitVersion":"%s","legsNotRun":%s},"thresholds":{"goldenCases":40,"shapesAsPredictedMin":%s,"repairedShapesCleanMinPercent":92,"stagingLayers":3,"stagingRuns":20,"opRunsPerOperation":%s,"corruptStoresMax":0,"rebaseMergeRecorded":"SUPPORTED|OFF","tier":"%s"},"sut":{"bin":"%s","rev":%s},"seed":%s}\n' \
     "$esstatus" "$reasonjson" \
     "$(count_parts precondition pass)" "$(count_parts precondition fail)" "$(count_parts precondition cannot-decide)" \
     "$(count_parts repair pass)" "$(count_parts repair fail)" "$(count_parts repair cannot-decide)" \
-    "$GOLDEN_TOTAL" "$GOLDEN_VALID" "$CASES" "$SHAPES_MATCH" "$SHAPES_END_OK" "$RM_STOPS" "$OBS_RUNS" "$OBS_PACK_CONFLICTS" "$OBS_MANGLED" "$OBS_THEIRS_UNREADABLE" "$RENAMES_OFF_CONTROL" "$FSCK_DETECTS_OMISSION" "$REPAIR_OK" "$PRECOMMIT_OK" "$RUNS" "$OPS_MERGE" "$OPS_REBASE" "$OPS_PICK" "$STAGE_A" "$STAGE_B" "$STAGE_C" \
+    "$GOLDEN_TOTAL" "$GOLDEN_VALID" "$CASES" "$SHAPES_MATCH" "$SHAPES_END_OK" "$SHAPES_REPAIR" "$SHAPES_REPAIR_OK" "$RM_STOPS" "$OBS_RUNS" "$OBS_PACK_CONFLICTS" "$OBS_MANGLED" "$OBS_THEIRS_UNREADABLE" "$RENAMES_OFF_CONTROL" "$FSCK_DETECTS_OMISSION" "$REPAIR_OK" "$PRECOMMIT_OK" "$RUNS" "$OPS_MERGE" "$OPS_REBASE" "$OPS_PICK" "$STAGE_A" "$STAGE_B" "$STAGE_C" "$STAGE_B_CONTROL" "$(json_str "$("$GIT" --version | sed 's/^git version //')")" "$(legs_not_run)" \
     "$need" "$RUNS" "$TIER" "$(json_str "$NAPL")" "$revjson" "$SEED"
   exit "$escode"
 }
@@ -1116,6 +1237,7 @@ main() {
   mkdir -p "$LOGS" "$RUN/cand" "$RUN/clones" || usage_error "cannot create $RUN"
   : >"$RUN/.git-merge-rig"
   : >"$STAGES"
+  isolate_home || usage_error "cannot create $RUN/home"
   detect_suts
   printf 'git=%s\n' "$("$GIT" --version)"
   printf 'napl=%s repair-head=%s precommit=%s\n' "$NAPL" "$REPAIR_OK" "$PRECOMMIT_OK"
@@ -1123,9 +1245,9 @@ main() {
   if [ "$PROBE_ONLY" -eq 1 ]; then
     exit 0
   fi
-  blocker=$(tier_blocker)
+  blocker=$(tier_blocker "$TIER")
   if [ -n "$blocker" ]; then
-    record tier precondition cannot-decide "$blocker: the $TIER tier does not run on this host (the macOS and sandbox tiers are s44's)"
+    record tier precondition cannot-decide "$blocker: the $TIER leg cannot run with this host and git"
     emit_summary cannot-decide "$blocker" 3
   fi
   if ! build_pool; then
