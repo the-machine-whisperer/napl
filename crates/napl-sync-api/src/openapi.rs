@@ -118,6 +118,16 @@ fn object_paths() -> Value {
                 "requestBody", request("ObjectsMissingRequest"),
             ),
         },
+        "/v1/p/{project}/objects": {
+            "parameters": [path_parameter("project")],
+            "post": with(
+                with(
+                    operation("objectBatch", answers(&[("200", "what a PUT of each object would have said, in the order sent", Some(json_body("ObjectBatchResponse")))], &["400", "401", "403", "404", "408", "413", "503"])),
+                    "requestBody", json!({"required": true, "content": bytes()}),
+                ),
+                "description", json!("Several objects in one body, at most 256 and 16842752 bytes in all, as `GET refs` says in `batch`. The body is one or more parts, each `name SP length [SP \"relayed\"] LF` followed by exactly `length` bytes: `name` is 64 lowercase hex, `length` is `0` or up to 8 digits without a leading zero, and `relayed` is `?relayed=true` of a PUT. Each object is judged, stored and counted as its PUT would be, one after the other, and one refused object stops no other. A body that does not have this form (`usage`), that is too long or holds too many objects (`resource-limit`), or a query string (`usage`) refuses the whole batch: nothing is judged and no row is written."),
+            ),
+        },
         "/v1/p/{project}/objects/{sha256}": {
             "parameters": [path_parameter("project"), path_parameter("sha256")],
             "put": with(
@@ -240,7 +250,15 @@ fn wire_schemas() -> Value {
         "ObjectsMissingResponse": exact(json!({"v": {"const": 1}, "missing": hashes()}), &["v", "missing"]),
         "ObjectPutResponse": exact(json!({"v": {"const": 1}, "name": schema("Hash"), "kind": {"type": "string"}, "stored": {"enum": ["created", "exists"]}}), &["v", "name", "kind", "stored"]),
         "RefEntry": exact(json!({"v": {"const": 1}, "ref": {"type": "string"}, "value": nullable_hash(), "version": {"type": "integer", "minimum": 0}, "records": records()}), &["ref", "value", "version"]),
-        "RefList": exact(json!({"v": {"const": 1}, "refs": {"type": "array", "items": schema("RefEntry")}, "version": {"type": "integer", "minimum": 0}}), &["v", "refs", "version"]),
+        "ObjectBatchResponse": exact(json!({"v": {"const": 1}, "results": {"type": "array", "items": exact(json!({
+            "name": schema("Hash"),
+            "status": {"type": "integer", "description": "the status a PUT of the object would have answered"},
+            "body": {"oneOf": [schema("ObjectPutResponse"), schema("SyncError")]},
+        }), &["name", "status", "body"])}}), &["v", "results"]),
+        "RefList": exact(json!({"v": {"const": 1}, "refs": {"type": "array", "items": schema("RefEntry")}, "version": {"type": "integer", "minimum": 0}, "batch": exact(json!({
+            "maxObjects": {"type": "integer", "description": "the most objects one batch holds"},
+            "maxBytes": {"type": "integer", "description": "the most bytes the body of a batch has"},
+        }), &["maxObjects", "maxBytes"])}), &["v", "refs", "version"]),
         "CasRequest": exact(json!({
             "v": {"const": 1},
             "expected": nullable_hash(),
