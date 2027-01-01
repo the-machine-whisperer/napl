@@ -5,6 +5,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source-path=SCRIPTDIR source=../accept/lib.sh
 . "$here/../accept/lib.sh"
 accept_withhold
+accept_onsignals V-19
 root="$(accept_root)"
 tier=nightly
 out=""

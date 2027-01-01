@@ -5,6 +5,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib.sh
 . "$here/lib.sh"
 accept_withhold
+accept_onsignals V-20
 root="$(accept_root)"
 tier=""
 cell=""
@@ -68,7 +69,7 @@ case "$tier" in
     NAPL_REV="${NAPL_REV:-$(git -C "$root" rev-parse HEAD 2>/dev/null || true)}"
     export NAPL_REV
     if [ "$tier" = gate ] && [ "$judging" = 0 ] && [ -z "$scripted" ]; then
-      "$here/matrix.sh" --tier pr --out "$out/scripted" >"$out/scripted.log" 2>&1
+      accept_guarded "$out/scripted.log" "$here/matrix.sh" --tier pr --out "$out/scripted"
       scripted="$out/scripted/matrix.jsonl"
     fi
     [ -z "$scripted" ] || rest+=(--scripted "$scripted")

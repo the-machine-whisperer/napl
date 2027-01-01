@@ -2,7 +2,7 @@ import {spawn} from 'node:child_process'
 import {cpSync, mkdirSync} from 'node:fs'
 import {join} from 'node:path'
 import {createInterface} from 'node:readline'
-import {must, parse, put, record, text, type Json, type Run} from './version-skew-lib.ts'
+import {list, must, parse, put, record, text, type Json, type Run} from './version-skew-lib.ts'
 
 const USAGE = JSON.stringify({
   type: 'result',
@@ -205,10 +205,30 @@ export async function wholeClaimWorkspace(run: Run, scratch: string, napl: strin
   return workspace
 }
 
-export async function ownWorkspace(run: Run, scratch: string, repo: string): Promise<string> {
+const NEW_SOURCE = ['never-committed', 'source-changed']
+
+function unrecorded(status: Json): string[] {
+  const edited = list(status['modules'])
+    .map(record)
+    .filter(
+      (one) =>
+        one['drift'] === true ||
+        one['docsDrift'] === true ||
+        list(one['pendingReasons']).some((reason) => NEW_SOURCE.includes(text(reason))),
+    )
+  const drifted = list(status['driftFindings'])
+    .map(record)
+    .filter((one) => one['level'] === 'd0')
+  return [...new Set([...edited, ...drifted].map((one) => text(one['module'])))].toSorted()
+}
+
+export async function ownWorkspace(run: Run, scratch: string, napl: string, repo: string): Promise<string> {
   const workspace = join(scratch, 'own')
   mkdirSync(workspace, {recursive: true})
   for (const path of ['.napl', 'crates']) cpSync(join(repo, path), join(workspace, path), {recursive: true})
   await must(run, 'git', ['init', '-q', '-b', 'main'], workspace)
-  return workspace
+  const modules = unrecorded((await must(run, napl, ['status'], workspace)).body)
+  if (modules.length === 0) return workspace
+  const named = modules.join(', ')
+  throw new Error(`reference-absent: the store of this checkout is not recorded: drift or a changed source in ${named}`)
 }

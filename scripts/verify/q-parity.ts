@@ -480,7 +480,8 @@ async function gate(context: Context, server: Hosted): Promise<void> {
       for (const one of judged.misses) console.log(`${label} miss [${one.check}] ${one.say}`)
       return {label, collected, ...judged, found: collectionsOf(collected), reason: ''}
     } catch (error) {
-      const reason = `infra: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500)
+      const said = error instanceof Error ? error.message : String(error)
+      const reason = (said.startsWith('reference-absent') ? said : `infra: ${said}`).slice(0, 500)
       console.log(`${label}: cannot-decide at ${seconds()} s ${reason}`)
       return {label, collected: undefined, misses: [], measured: {}, found: undefined, reason}
     }
@@ -493,7 +494,7 @@ async function gate(context: Context, server: Hosted): Promise<void> {
     }),
     attempt('whole-file-claim', () => wholeClaim(context, server)),
     attempt('own-store', async () => {
-      const workspace = await ownWorkspace(context.run, context.scratch, context.repo)
+      const workspace = await ownWorkspace(context.run, context.scratch, context.bins.napl, context.repo)
       return collect(context, server, 'own', workspace, OWN)
     }),
   ])

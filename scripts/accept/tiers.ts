@@ -1,11 +1,12 @@
 import {appendFileSync, existsSync, mkdirSync, readFileSync, rmSync} from 'node:fs'
 import {dirname, join, resolve} from 'node:path'
 import {parseArgs} from 'node:util'
+import {endOnSignals} from '../verify/migrate-processes.ts'
 import {compiler} from './code.ts'
 import {HARNESSES, located, UNREPORTED_TURN, who, type Harness} from './harness.ts'
 import {BARS, emit, floor, judge, type Bar, type Floor, type Status} from './judge.ts'
 import {cellName, drivers, FLOWS, taskRun, tasks, type Bench, type Cell, type Task} from './live-run.ts'
-import {list, parse, record, ROOT, run as execute, text, Undecided, type Json} from './rig.ts'
+import {haltStarted, list, parse, record, ROOT, run as execute, text, Undecided, type Json} from './rig.ts'
 import {say, scrub, show} from './secrets.ts'
 import {startTeam} from './team.ts'
 import {freshWork} from './workdir.ts'
@@ -389,6 +390,10 @@ async function main(): Promise<number> {
       },
       bin: given.napl,
     })
+  endOnSignals((signal) => {
+    haltStarted()
+    process.exitCode = end('cannot-decide', `infra: stopped by ${signal}`, {})
+  })
   try {
     const past = history(historyPath)
     const listed = resolve(given.quarantine ?? join(ROOT, 'scripts/accept/quarantine.json'))

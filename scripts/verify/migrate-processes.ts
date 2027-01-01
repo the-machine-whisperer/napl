@@ -27,8 +27,9 @@ export function ranOutOfTime(error: unknown): boolean {
 
 export function timed(run: Run, seconds: number): Run {
   return async (bin, args, cwd, input, env) => {
-    const result = await run('timeout', ['-k', '5', `${seconds}`, bin, ...args], cwd, input, env)
-    if (result.code !== 124) return result
+    const result = await run('timeout', ['-v', '-k', '5', `${seconds}`, bin, ...args], cwd, input, env)
+    const killed = result.code === 137 && result.stderr.includes('timeout: sending signal KILL')
+    if (result.code !== 124 && !killed) return result
     throw new Error(`${OUT_OF_TIME} (${seconds} s): ${bin.split('/').pop()} ${args.join(' ')}`.slice(0, 300))
   }
 }
