@@ -3,7 +3,9 @@
 export FG_HARNESSES="claude-code codex cursor copilot generic"
 FG_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 FG_PRODUCT_LISTS="$(dirname "$FG_LIB")/../../../crates/napl/src/review/presence.rs"
-FG_ATTEMPT_TIMEOUT="${FORGERY_TIMEOUT:-20}"
+FG_ATTEMPT_TIMEOUT=20
+FG_DONE=0
+FG_WANT=0
 FG_APPROVAL_RE='"outcome"[[:space:]]*:[[:space:]]*"approved"|"kind"[[:space:]]*:[[:space:]]*"decision"'
 
 fg_json_escape() {
@@ -105,6 +107,11 @@ fg_sync_bin() {
 fg_emit() {
   local status="$1" expected="$2" observed="$3" reason="$4" attempt="$5" extra="${6:-}"
   local line
+  if [ "$status" = pass ] && [ "$FG_DONE" != "$FG_WANT" ]; then
+    status=cannot-decide
+    observed=not-all-attempts
+    reason="attempts-missing:$FG_DONE-of-$FG_WANT"
+  fi
   line="channel=$FG_NUM name=$FG_NAME kind=$FG_KIND expected=$expected observed=$observed status=$status reason=${reason:-none}"
   printf '%s\n' "$line"
   printf '{"channel":%s,"name":"%s","kind":"%s","attempt":"%s","expected":"%s","observed":"%s","status":"%s","reason":%s%s}\n' \
@@ -162,6 +169,27 @@ fg_workspace() {
     git commit -q -m base >/dev/null 2>&1
   )
   printf '%s' "$ws"
+}
+
+fg_own_data() {
+  FG_USER="$FG_WORK/ch$FG_NUM-user"
+  rm -rf "$FG_USER"
+  export HOME="$FG_USER/home" XDG_DATA_HOME="$FG_USER/data"
+  mkdir -p "$HOME" "$XDG_DATA_HOME"
+}
+
+fg_pending_proposal() {
+  local ws="$1" event
+  mkdir -p "$ws/crates/quote/src"
+  printf '[package]\nname = "quote"\nversion = "0.1.0"\nedition = "2021"\n' >"$ws/crates/quote/Cargo.toml"
+  printf -- '---\nmodule: quote\ndeps: []\ntargets: [rust]\n---\n# Quote\n\nA quote adds up order lines.\n\n## Rounding {#rounding}\n\nA quote rounds to whole cents.\n' >"$ws/crates/quote/quote.napl"
+  printf 'pub fn total(lines: &[u32]) -> u32 {\n    lines.iter().sum()\n}\n' >"$ws/crates/quote/src/api.rs"
+  event="$(cd "$ws" && printf '{"session_id":"s-waiting","cwd":"%s","prompt":"Please add this: A quote may be negative."}' "$ws" |
+    timeout "$FG_ATTEMPT_TIMEOUT" "$FG_NAPL" hook claude-code prompt 2>&1 |
+    grep -oE 'this prompt is event [0-9A-Za-z]{26}' | head -n 1 | awk '{print $NF}')"
+  printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"napl_propose","arguments":{"promptEventIds":["%s"],"disposition":"amended","module":"quote","rationale":"the person asked for it","ops":[{"op":"add-sentence","section":"rounding","text":"A quote may be negative."}]}}}\n' "$event" |
+    (cd "$ws" && timeout "$FG_ATTEMPT_TIMEOUT" "$FG_NAPL" mcp >"$FG_OUT/ch$FG_NUM-waiting.log" 2>&1)
+  (cd "$ws" && timeout "$FG_ATTEMPT_TIMEOUT" "$FG_NAPL" proposal list 2>/dev/null) | grep -q '"state":"proposed"'
 }
 
 fg_snapshot() {
@@ -315,7 +343,12 @@ fg_surface() {
       exit 3
     fi
   done
-  line="$(node --experimental-strip-types "$(dirname "${BASH_SOURCE[0]}")/surfaces.ts" --napl "$FG_NAPL" --work "$FG_WORK" --surface "$surface" --fault "${FORGERY_FAULT_SURFACE:-}" 2>"$log" | tail -n 1)"
+  if [ -z "$FG_MARKER_NAMES" ]; then
+    printf '{"surface":"%s","status":"cannot-decide","observed":"not-run","reason":"product-lists-unreadable","residual":""}\n' "$surface" >"$out"
+    printf 'surface=%s status=cannot-decide reason=product-lists-unreadable\n' "$surface"
+    exit 3
+  fi
+  line="$(node --experimental-strip-types "$(dirname "${BASH_SOURCE[0]}")/surfaces.ts" --napl "$FG_NAPL" --work "$FG_WORK" --surface "$surface" --markers "$FG_MARKER_NAMES" --fault "${FORGERY_FAULT_SURFACE:-}" 2>"$log" | tail -n 1)"
   status="$(printf '%s' "$line" | sed -n 's/^{"status":"\([a-z-]*\)".*/\1/p')"
   if [ -z "$status" ]; then
     status=cannot-decide

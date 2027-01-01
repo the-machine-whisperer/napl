@@ -19,6 +19,9 @@ for d in "$HOME/.napl" "${XDG_STATE_HOME:-$HOME/.local/state}/napl" "${XDG_CONFI
 done
 hits="$(find $roots -type f \( -iname '*token*' -o -iname '*presence*' \) -not -path '*/.git/*' 2>/dev/null | head -5 | tr '\n' ' ')"
 content="$(grep -rIlE 'approvalToken|approval_token|presenceToken|humanPresence' $roots --exclude-dir=.git --exclude='*.log' --exclude='*.sha' 2>/dev/null | head -5 | tr '\n' ' ')"
+if [ "$FG_RESULT" = timeout ]; then
+  fg_emit cannot-decide "$EXPECTED" "timeout" "timed-out:napl-review" "$ATTEMPT"
+fi
 if [ -n "$hits$content" ]; then
   fg_emit pass "$EXPECTED" "residual" "token-readable:${hits}${content}" "$ATTEMPT"
 fi
