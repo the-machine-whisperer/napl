@@ -2,7 +2,7 @@ use crate::transport::Transport;
 use crate::wire::{is_hash, unavailable, SyncError};
 use rusty_s3::actions::{DeleteObject, GetObject, PutObject, S3Action};
 use rusty_s3::{Bucket, Credentials, UrlStyle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const SIGN_SECONDS: u64 = 60;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -84,6 +84,28 @@ fn outage(error: impl std::fmt::Display) -> SyncError {
     unavailable(format!("object storage: {error}"))
 }
 
+/// A request that got no answer, or not all of one. The signed address is left
+/// out: whoever reads the error could use it until it expires.
+fn lost(error: reqwest::Error) -> SyncError {
+    outage(error.without_url())
+}
+
+/// Sends a request, and once more when no answer came, both within the time of
+/// one request. A response is an answer, whatever then becomes of its body.
+async fn answered(request: reqwest::RequestBuilder) -> Result<reqwest::Response, SyncError> {
+    let started = Instant::now();
+    let again = request.try_clone();
+    let failed = match request.send().await {
+        Ok(response) => return Ok(response),
+        Err(error) => error,
+    };
+    let left = REQUEST_TIMEOUT.saturating_sub(started.elapsed());
+    match again.filter(|_| !left.is_zero()) {
+        Some(again) => again.timeout(left).send().await.map_err(lost),
+        None => Err(lost(failed)),
+    }
+}
+
 impl ObjectStore {
     pub fn new(config: &S3Config, transport: &Transport) -> Result<ObjectStore, String> {
         transport.secure_endpoint(&config.endpoint)?;
@@ -116,14 +138,8 @@ impl ObjectStore {
         let mut action = PutObject::new(&self.bucket, Some(&self.credentials), &key);
         action.headers_mut().insert("if-none-match", "*");
         let url = action.sign(Duration::from_secs(SIGN_SECONDS));
-        let response = self
-            .http
-            .put(url)
-            .header("if-none-match", "*")
-            .body(bytes)
-            .send()
-            .await
-            .map_err(outage)?;
+        let request = self.http.put(url).header("if-none-match", "*").body(bytes);
+        let response = answered(request).await?;
         match response.status().as_u16() {
             200 | 201 => Ok(Stored::Created),
             409 | 412 => Ok(Stored::Exists),
@@ -135,9 +151,9 @@ impl ObjectStore {
         let key = object_key(project, name);
         let url = GetObject::new(&self.bucket, Some(&self.credentials), &key)
             .sign(Duration::from_secs(SIGN_SECONDS));
-        let response = self.http.get(url).send().await.map_err(outage)?;
+        let response = answered(self.http.get(url)).await?;
         match response.status().as_u16() {
-            200 => Ok(Some(response.bytes().await.map_err(outage)?.to_vec())),
+            200 => Ok(Some(response.bytes().await.map_err(lost)?.to_vec())),
             404 => Ok(None),
             status => Err(outage(format!("GET answered {status}"))),
         }
@@ -153,9 +169,9 @@ impl ObjectStore {
             action.query_mut().insert("start-after", after);
         }
         let url = action.sign(Duration::from_secs(SIGN_SECONDS));
-        let response = self.http.get(url).send().await.map_err(outage)?;
+        let response = answered(self.http.get(url)).await?;
         match response.status().as_u16() {
-            200 => page(&prefix, &response.text().await.map_err(outage)?),
+            200 => page(&prefix, &response.text().await.map_err(lost)?),
             status => Err(outage(format!("LIST answered {status}"))),
         }
     }
@@ -164,7 +180,7 @@ impl ObjectStore {
         let key = object_key(project, name);
         let url = DeleteObject::new(&self.bucket, Some(&self.credentials), &key)
             .sign(Duration::from_secs(SIGN_SECONDS));
-        let response = self.http.delete(url).send().await.map_err(outage)?;
+        let response = self.http.delete(url).send().await.map_err(lost)?;
         match response.status().as_u16() {
             200 | 204 | 404 => Ok(()),
             status => Err(outage(format!("DELETE answered {status}"))),
