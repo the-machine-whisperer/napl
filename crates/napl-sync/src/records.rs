@@ -338,7 +338,7 @@ fn pullable(path: &str) -> bool {
     })
 }
 
-fn edges_of(object: &Object) -> Result<Vec<String>> {
+pub(crate) fn edges_of(object: &Object) -> Result<Vec<String>> {
     Ok(match object.kind {
         ObjectKind::Provenance => {
             let value = object.value()?;

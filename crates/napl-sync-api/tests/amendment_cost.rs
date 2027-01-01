@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 const MODULES: usize = 20;
 const AMENDMENTS: usize = 30;
+const FURTHER_LANDINGS: usize = 200;
 const SECTIONS: usize = 8;
 const SENTENCES: usize = 12;
 const FUNCTIONS: usize = 40;
@@ -342,69 +343,113 @@ fn the_count_is_right(service: &Service, meter: &Meter) {
     assert_eq!(bytes, [10_000, 10_000], "{counted:?}");
 }
 
-fn measure() -> Vec<Amendment> {
-    let service = Service::start();
-    service.provision("org-1", "p-a", ALICE);
-    let alice = service.token(ALICE);
-    service
-        .put_json(
-            &format!("/v1/p/p-a/members/{BOB}"),
-            &alice,
-            json!({"role": "contributor"}),
-        )
-        .expect(200);
-    let meter = Meter::before(&service.base);
-    the_count_is_right(&service, &meter);
+struct Bench {
+    service: Service,
+    meter: Meter,
+    alice: String,
+    scratch: Scratch,
+    developer: Developer,
+    revisions: Vec<Vec<usize>>,
+    landings: usize,
+}
 
-    private_data();
-    let scratch = Scratch::new("cost");
-    let developer = Developer {
-        binary: napl_sync_binary(),
-        home: scratch.0.join("home"),
-        workspace: scratch.0.join("ws"),
-    };
-    write(
-        &developer.workspace.join(".git/HEAD"),
-        "ref: refs/heads/main\n",
-    );
-    std::fs::create_dir_all(developer.workspace.join(".napl")).expect("ws");
-    let mut revisions = vec![vec![0; SECTIONS * SENTENCES]; MODULES];
-    for (module, unchanged) in revisions.iter().enumerate() {
-        change(&developer, &scratch.0, module, unchanged);
+impl Bench {
+    fn new() -> Bench {
+        let service = Service::start();
+        service.provision("org-1", "p-a", ALICE);
+        let alice = service.token(ALICE);
+        service
+            .put_json(
+                &format!("/v1/p/p-a/members/{BOB}"),
+                &alice,
+                json!({"role": "contributor"}),
+            )
+            .expect(200);
+        let meter = Meter::before(&service.base);
+        the_count_is_right(&service, &meter);
+
+        private_data();
+        let scratch = Scratch::new("cost");
+        let developer = Developer {
+            binary: napl_sync_binary(),
+            home: scratch.0.join("home"),
+            workspace: scratch.0.join("ws"),
+        };
+        write(
+            &developer.workspace.join(".git/HEAD"),
+            "ref: refs/heads/main\n",
+        );
+        std::fs::create_dir_all(developer.workspace.join(".napl")).expect("ws");
+        let revisions = vec![vec![0; SECTIONS * SENTENCES]; MODULES];
+        for (module, unchanged) in revisions.iter().enumerate() {
+            change(&developer, &scratch.0, module, unchanged);
+        }
+        developer.sign_in(&service, &meter.url, BOB);
+        developer.synced(&["link", "--project", "p-a"]);
+        meter.take();
+        let first = developer.synced(&["push"]);
+        assert_eq!(first["outcome"], "pushed", "{first}");
+        let requests = meter.take();
+        let prompts: usize = (0..MODULES)
+            .map(|module| prompt(module, &revisions[module]).len())
+            .sum();
+        println!(
+            "first push of {MODULES} modules, {prompts} bytes of prompt text: {} requests, {} bytes",
+            requests.len(),
+            requests.iter().map(|request| request.bytes).sum::<usize>()
+        );
+        Bench {
+            service,
+            meter,
+            alice,
+            scratch,
+            developer,
+            revisions,
+            landings: 0,
+        }
     }
-    developer.sign_in(&service, &meter.url, BOB);
-    developer.synced(&["link", "--project", "p-a"]);
-    meter.take();
-    let first = developer.synced(&["push"]);
-    assert_eq!(first["outcome"], "pushed", "{first}");
-    let requests = meter.take();
-    let prompts: usize = (0..MODULES)
-        .map(|module| prompt(module, &revisions[module]).len())
-        .sum();
-    println!(
-        "first push of {MODULES} modules, {prompts} bytes of prompt text: {} requests, {} bytes",
-        requests.len(),
-        requests.iter().map(|request| request.bytes).sum::<usize>()
-    );
 
-    let mut amendments = Vec::new();
-    for number in 0..AMENDMENTS {
+    fn land(&mut self) -> usize {
+        let number = self.landings;
+        self.landings += 1;
         let module = number % MODULES;
-        revisions[module][(number * 7) % (SECTIONS * SENTENCES)] = number + 1;
-        change(&developer, &scratch.0, module, &revisions[module]);
-        let load = load_per_core();
-        let (requests, landed, seconds) = arrive(&service, &developer, &meter, &alice);
-        amendments.push(Amendment {
+        self.revisions[module][(number * 7) % (SECTIONS * SENTENCES)] = number + 1;
+        change(
+            &self.developer,
+            &self.scratch.0,
             module,
-            requests,
-            landed,
-            seconds,
-            load: load.max(load_per_core()),
-        });
+            &self.revisions[module],
+        );
+        module
     }
-    assert_eq!(amendments.len(), AMENDMENTS);
-    report(&amendments);
-    amendments
+
+    fn amendments(&mut self) -> Vec<Amendment> {
+        let mut amendments = Vec::new();
+        for _ in 0..AMENDMENTS {
+            let module = self.land();
+            let load = load_per_core();
+            let (requests, landed, seconds) =
+                arrive(&self.service, &self.developer, &self.meter, &self.alice);
+            amendments.push(Amendment {
+                module,
+                requests,
+                landed,
+                seconds,
+                load: load.max(load_per_core()),
+            });
+        }
+        assert_eq!(amendments.len(), AMENDMENTS);
+        report(&amendments);
+        amendments
+    }
+}
+
+fn measure() -> Vec<Amendment> {
+    Bench::new().amendments()
+}
+
+fn bytes_at_95(amendments: &[Amendment]) -> usize {
+    nearest_rank(amendments.iter().map(Amendment::bytes).collect(), 95)
 }
 
 fn report(amendments: &[Amendment]) {
@@ -480,4 +525,28 @@ fn an_amendment_is_visible_within_five_seconds_of_its_landing() {
     } else {
         panic!("fail: {said}");
     }
+}
+
+#[test]
+fn after_200_more_landings_an_amendment_costs_within_a_tenth_of_what_it_did() {
+    let mut bench = Bench::new();
+    let before = bytes_at_95(&bench.amendments());
+    for _ in 0..FURTHER_LANDINGS {
+        bench.land();
+    }
+    bench.meter.take();
+    let caught_up = bench.developer.synced(&["push"]);
+    assert_eq!(caught_up["outcome"], "pushed", "{caught_up}");
+    let requests = bench.meter.take();
+    println!(
+        "the push of {FURTHER_LANDINGS} more landings: {} requests, {} bytes",
+        requests.len(),
+        requests.iter().map(|request| request.bytes).sum::<usize>()
+    );
+    let after = bytes_at_95(&bench.amendments());
+    println!("bytes p95 of an amendment: {before} before, {after} after {FURTHER_LANDINGS} more landings");
+    assert!(
+        after.abs_diff(before) * 10 <= before,
+        "bytes p95 went from {before} to {after}, more than a tenth"
+    );
 }

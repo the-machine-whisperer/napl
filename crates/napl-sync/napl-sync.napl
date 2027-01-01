@@ -22,7 +22,7 @@ After a push or a pull, `napl-sync` tells you when the hosted copy expects your 
 
 Every request says which version of `napl-sync` sends it, and in a released build the day it was released, and nothing else about you or your machine. When the server answers that support for that release has ended, `napl-sync` says so once per command and keeps a note that `napl status` shows. Nothing is refused for it.
 
-Before anything leaves your machine a secret filter reads it. If it finds a secret, the push stops and says which object and which rule, and nothing is sent. Proposals you have not approved never leave your machine. If you reject one after a push sent it, your next push removes its reference on the server.
+Before anything leaves your machine a secret filter reads it. If it finds a secret, or an object is too large for the server to take, the push stops and says which object, and nothing is sent. A push sends what is new in it, together where the server takes several objects at once. Proposals you have not approved never leave your machine. If you reject one after a push sent it, your next push removes its reference on the server.
 :::
 
 # napl_sync: the C-13 sync client
@@ -97,13 +97,13 @@ They read and write no credential, never refresh, and end a 401 in `unauthentica
 
 ## filter
 
-`Filter` is `dyn Fn(&str) -> Vec<String>`: it answers the names of the rules that block the text, and an empty answer passes. The shipped `main` passes `for_invocation`, which scans with `napl-redact` under the configuration in the workspace's `.napl/redact.json` and blocks on hits of the classes `secret`, `private-key` and `deny`; the other classes do not block, because request bodies are mostly hashes. A redaction configuration that does not load blocks every body with the rule `redact-config-invalid`. A caller of the library that passes no filter gets `filter-absent` from `push` and `run` before they read the workspace or reach the network. Every body is scanned as raw text, and a JSON body also as its decoded strings, so escaping hides nothing. A hit stops the push with outcome `secret-detected`, whose `findings` name each object, its kind, the rules and, for a module's prompt, the module. Every object of the push that no hosted branch is known to hold, records included, is scanned before the first request with a body; an object the server turns out to lack is scanned before anything is uploaded.
+`Filter` is `dyn Fn(&str) -> Vec<String>`: it answers the names of the rules that block the text, and an empty answer passes. The shipped `main` passes `for_invocation`, which scans with `napl-redact` under the configuration in the workspace's `.napl/redact.json` and blocks on hits of the classes `secret`, `private-key` and `deny`; the other classes do not block, because request bodies are mostly hashes. A redaction configuration that does not load blocks every body with the rule `redact-config-invalid`. A caller of the library that passes no filter gets `filter-absent` from `push` and `run` before they read the workspace or reach the network. Every body is scanned as raw text, and a JSON body also as its decoded strings, so escaping hides nothing. A hit stops the push with outcome `secret-detected`, whose `findings` name each object, its kind, the rules and, for a module's prompt, the module. Every object of the push that no hosted branch is known to hold, records included, is scanned before the first request with a body; an object the server turns out to lack is scanned before anything is uploaded. A push that the filter or the size limit stops has uploaded nothing and moved nothing: every check, of decisions, landing records and proposals too, and of the compare-and-swap of the branch, comes before the first upload.
 
 ## push
 
 The branch is read from `.git/HEAD` as a file (following a `gitdir:` file in a linked worktree); a detached head or a name I-09 cannot carry is refused. The local head is `.napl/store/HEAD`, and a file there that does not name one snapshot is `store-integrity`.
 
-If the hosted value of `branches/<branch>` is not the local head and not one of its ancestors, the client fetches the hosted closure into the local store and answers `behind` or `diverged` without uploading anything. Ancestry follows snapshot `parents` and the parents of their events. Otherwise the client walks the spec closure of the head, asks `objects:missing`, uploads what is missing and compare-and-swaps the branch from the hosted value to the head, fast-forward only. Code blobs, `surface`, `line-map`, `verdict-detail` and receipt objects are declared in `promised[]`, never read for upload and never uploaded; only hashes the server does not already hold are declared. The `claim-lines` records a proposal names are neither uploaded nor declared: no object the client walks leads to them. An attribution record, and the blob of the prompt body it was proven against (`promptHash`, which the hosted copy reads a module's committed sentences from), is uploaded when the store holds it and it is a syncable kind, and promised otherwise. The `closure[]` hint and `promised[]` are each held to 25,000 names, which keeps the request within the service's body limit. A 409 whose current value is the local head counts as applied; any other 409 on a branch pulls the hosted objects, records the divergence and answers `behind` or `diverged`, and is never retried. So is a value the client reads after a 503 that is neither what it expected nor what it asked for. An object over 16 MiB is `resource-limit` before anything is uploaded.
+If the hosted value of `branches/<branch>` is not the local head and not one of its ancestors, the client fetches the hosted closure into the local store and answers `behind` or `diverged` without uploading anything. Ancestry follows snapshot `parents` and the parents of their events. Otherwise the client walks the spec closure of the head, asks `objects:missing` about what it cannot know to be held (see `what is asked`), uploads what is missing (see `uploads`) and compare-and-swaps the branch from the hosted value to the head, fast-forward only. Code blobs, `surface`, `line-map`, `verdict-detail` and receipt objects are declared in `promised[]`, never read for upload and never uploaded; only hashes the server does not already hold are declared. The `claim-lines` records a proposal names are neither uploaded nor declared: no object the client walks leads to them. An attribution record, and the blob of the prompt body it was proven against (`promptHash`, which the hosted copy reads a module's committed sentences from), is uploaded when the store holds it and it is a syncable kind, and promised otherwise. The `closure[]` hint and `promised[]` are each held to 25,000 names, which keeps the request within the service's body limit. A 409 whose current value is the local head counts as applied; any other 409 on a branch pulls the hosted objects, records the divergence and answers `behind` or `diverged`, and is never retried. So is a value the client reads after a 503 that is neither what it expected nor what it asked for. An object over 16 MiB that the push would send, a decision, a landing record or a proposal as any other, is `resource-limit` before anything is uploaded.
 
 A head written at an older contract than the one the client was built for stops `push`, `pull` and `run` before any request, with outcome `unsupported-version`, `storeContract`, `requiredContract` and the `hint` `napl migrate`. Older snapshots below a migrated head are walked as history.
 
@@ -111,13 +111,25 @@ A compiled snapshot (`states`, `event`) refers to its module states, its event, 
 
 A landing goes with its evidence. For every transition the push adds to its branch, whether or not another hosted branch holds it, the provenance objects that `.napl/store/provenance/<transition>` names are uploaded with their proposals, the prompts those name and their decisions, and the decisions are listed in `decisions[]` of the branch's compare-and-swap, so the service can judge a protected branch.
 
-The service counts an upload of a decision as the uploader's own approval, so the client says which decisions are. A decision is uploaded plainly only when this machine made it: `napl` keeps a file named after it in its private data directory for the workspace, under `decisions/`, which no commit can carry. Every other decision, a teammate's that came with git, is uploaded with `relayed=true` and approves nothing in the name of whoever pushes it. Decisions are uploaded first, before the branch and whether or not their proposal is approved, so a reviewer who may upload nothing else still records an approval; a proposal such a caller may not upload is reported `decision-only`. The decisions attested to a server are kept in `sync-state.json` and are not sent again. `napl` keeps that private file for an approval, a rejection, an edit, a drift direction or a policy decision a person made through `napl review`, the editor or an elicitation, and never for an auto-policy, imported, pulled or CI one.
+The service counts an upload of a decision as the uploader's own approval, so the client says which decisions are. A decision is uploaded plainly only when this machine made it: `napl` keeps a file named after it in its private data directory for the workspace, under `decisions/`, which no commit can carry. Every other decision, a teammate's that came with git, is uploaded with `relayed=true` and approves nothing in the name of whoever pushes it. Decisions are the first that is uploaded, before the branch and whether or not their proposal is approved, so a reviewer who may upload nothing else still records an approval; a proposal such a caller may not upload is reported `decision-only`. The decisions attested to a server are kept in `sync-state.json` and are not sent again. `napl` keeps that private file for an approval, a rejection, an edit, a drift direction or a policy decision a person made through `napl review`, the editor or an elicitation, and never for an auto-policy, imported, pulled or CI one.
+
+## uploads
+
+`src/upload.rs` and `src/remote.rs` send. The answer to `GET refs` of a server that takes several objects in one request holds `batch`, `{"maxObjects","maxBytes"}`, and the client never tries the route on a server that does not say it. The client holds both numbers to its own ceilings, 64 objects and 16 MiB and 64 KiB. It then sends everything a push uploads by `POST /v1/p/{project}/objects`, as `application/octet-stream`, in as few requests as the limits allow: the decisions, the records the server lacks, the closure, the landing records and the prompts and objects of the pending proposals, in this order and each name once. A body is one part after the other, `name SP length [SP "relayed"] LF bytes`, and the answer `results`, one `{"name","status","body"}` for each part in order, whose `body` is what a PUT of it would have answered. A request has 60 seconds and 2 seconds more for each object, since the server does not bound the time it takes over one. One whose answer does not come ends the push as `unavailable`, and what the requests before it answered stands, decisions attested among it; the server keeps an object it was storing at the hang-up, so the next push asks again and sends only what is absent, beside what it sends without asking.
+
+Each result means what the answer of that PUT means, and is read in the order above: a forbidden record leaves the hosted records as they were, a forbidden proposal object is `decision-only`, and any other refusal ends the push, that of a proposal after the branch has moved, with `branchMoved`. The server goes on after a refused object, so a batch may carry an object that a push by PUT would not have reached. No further batch is sent after one that met a refusal other than `forbidden`. An object answered 503 that is not `frozen` is sent again with those after it, after the waits and within the tries of a PUT, and one answered 401 after one refresh. A request refused as a whole, as for a frozen project, is the answer to each of its objects, so it is read as the PUT of the first would be, except a 400 `usage`: a server that advertises the route and does not know it, as during a rolling update, is sent PUTs. An object that fits no batch goes by PUT. A server that says no `batch` gets a PUT for each object: decisions, records, closure and landing records before the compare-and-swap, proposals after it.
+
+## what is asked
+
+`src/known.rs` says what the server holds without being asked, and `objects:missing` names only the rest, in parts of 10,000. Held for certain is what the values of the hosted refs that this store has lead to by edges a swap walks: every edge the walk of the client follows as required, the attribution record of a compiled module state, and a proposal's base and prompts. Held too is what the hosted records of the branch name. Code blobs, surfaces, receipts and other promised names are asked about only for an object that is not held for certain, which is one the push may upload and must declare them for.
+
+An object that hangs from another by an edge no swap walks, such as the body of a prompt that an attribution record was proven against, or the decisions and proposals a provenance names, may be held only as promised. It is asked about until the server has confirmed it, by not naming it missing or by taking its upload. The confirmed names are kept in `sync-state.json` as `verified`, for each server and project, and one of them is left out only while something held still leads to it. This memory never answers for an object that the new head, a pending proposal or a record file of the swap needs. A file that is gone, cannot be read or speaks of another server costs one question and no error. With no hosted ref known, nothing is held and the push asks about the whole closure.
 
 ## records
 
 The record files of the store go with the branch, so the hosted copy answers like the local one. `records` builds them: `provenance/<transition>` with its provenance, their proposals, prompts and decisions; `proposals/<id>` of each approved proposal that has not landed, with its decisions; `verdicts/<key>` of each sentence whose latest verdict stands, as `napl`'s own standing rule judges it against the working tree, without its `verdict-detail`; `questions/<id>` with its decision; and `policy`, a blob of the policy file as it stands (which `napl q` judges proposals by) and the decisions of the store's policy record. A draft or an unapproved proposal is never listed.
 
-A push reads the branch's records from the service, unions them with the local ones and sends the result only when it differs: provenance and questions are the union, a verdict file keeps the service's older names before the local ones and is dropped when the local file has no verdict that stands, and proposals and policy are the local ones. The objects the service lacks are scanned and uploaded first, decisions before proposals, and the records travel with the branch's compare-and-swap, or, when the branch does not move, in a swap whose `next` is its `expected`. The answer's `records` is whether the hosted records changed: false when they already matched, and when the caller may not upload or move, such as a reviewer, who sends its decisions and leaves the records as they are. Records too large for one request body (over 25,000 files or about 3 MiB) are not sent, and the branch moves without them.
+A push reads the branch's records from the service, unions them with the local ones and sends the result only when it differs: provenance and questions are the union, a verdict file keeps the service's older names before the local ones and is dropped when the local file has no verdict that stands, and proposals and policy are the local ones. The objects the service lacks are scanned and uploaded first, decisions before proposals, and the records travel with the branch's compare-and-swap, or, when the branch does not move, in a swap whose `next` is its `expected`. The answer's `records` is whether the hosted records changed: false when they already matched, and when the caller may not upload or move, such as a reviewer, who sends its decisions and leaves the records as they are. Records too large for one request body (over 25,000 files or about 3 MiB) are not sent, and the branch moves without them. The swap body holds the whole lists, so it grows with them, by 147 bytes for each landing with one record.
 
 `pull` fetches the objects the provenance, verdict and question records name, then writes those record files into the store, keeping what is already there: a union, except that a verdict file takes the service's order with local-only names last. It writes no proposal ref and no policy record, so it never changes what a local gate judges by.
 
@@ -133,7 +145,7 @@ The service reports the conflicts it predicts for a ref in the blob at `conflict
 
 `pull` fetches the closure of the hosted branch into the local store, checking every object against its name and publishing children before parents, so an interrupted pull leaves no object pointing at nothing. It takes the store's publication lock (`napl_store::store_io::PUBLISH_LOCK`, stolen from a dead holder by pid) after the download and holds it while it writes the objects the store lacks, the ones it already held during the walk included, and records the hosted head, so no `napl` sweep or repack falls between; `napl` keeps the recorded head as a root until it is merged. A push that fetches, because the hosted branch moved, does the same. It never moves `HEAD` and never touches the working tree. Code blobs are not fetched, because the service does not hold them; git brings them when the branch is merged.
 
-`push` and `pull` record what they saw in `.napl/sync-state.json`, `{"v":1,"branch","local","remote","relation":"same|ahead|behind|diverged","attested"?}`, which is local and git-ignored, for `napl status` to read.
+`push` and `pull` record what they saw in `.napl/sync-state.json`, `{"v":1,"branch","local","remote","relation":"same|ahead|behind|diverged","attested"?,"verified"?}`, which is local and git-ignored, for `napl status` to read.
 
 ## run
 
@@ -211,6 +223,78 @@ expect: { removed: true, signIns: 2, keychain_entries: 0 }
 name: a credentials file of the earlier form is read as one sign-in
 given: { file: [earlier-form, earlier-keychain-entry] }
 expect: { exit: 0, refreshes: 0 }
+:::
+
+::: test
+name: an amendment goes in one upload that holds what the PUTs would send
+given: { server: [batch, no-batch], amendment: [commit, landing, records, pending-proposal] }
+expect: { batch_requests: [1, 0], same_objects: true, same_answer: true }
+:::
+
+::: test
+name: a server that says batch and does not know the route gets PUTs and one that does not say it is not tried
+given: { route: unknown, advertised: [true, false] }
+expect: { outcome: pushed }
+:::
+
+::: test
+name: no upload holds more than the server says
+given: { limits: [max-objects, max-bytes] }
+expect: { over_limit: 0, larger_than_a_batch: put }
+:::
+
+::: test
+name: a refused object means by either form what it meant by PUT
+given: { refused: [record-forbidden, proposal-forbidden, closure-over-quota] }
+expect: { records: false, proposal: decision-only, outcome: refused, branch: unchanged }
+:::
+
+::: test
+name: no batch holds more than 64 objects whatever the server says
+given: { objects: 210, advertised: 256 }
+expect: { batches: [64, 64, 64, 18] }
+:::
+
+::: test
+name: a batch without an answer ends the push and the next sends what is absent
+given: { unanswered: a-later-batch }
+expect: { outcome: unavailable, attested: kept, next_push: pushed }
+:::
+
+::: test
+name: a refusal of the whole request is read as the PUT of the first object
+given: { project: frozen, server: [batch, no-batch] }
+expect: { same_answer: true }
+:::
+
+::: test
+name: an object that met a busy server or a stale token is sent again with those after it
+given: { object_answers: [503, 401, always-503] }
+expect: { outcome: [pushed, pushed, unavailable] }
+:::
+
+::: test
+name: a push that the filter or the size limit stops has sent nothing
+given: { over: [prompt, decision, landing-record, proposal], secret: [object-the-server-lacks, proposal], server: [batch, no-batch] }
+expect: { uploads: 0, swaps: 0 }
+:::
+
+::: test
+name: a push asks about nothing a hosted ref reaches and about records only until they are confirmed
+given: { hosted: head, then: [commit, landing, new-branch] }
+expect: { asked: new-objects-only }
+:::
+
+::: test
+name: a memory that is lost torn or of another server costs one question and never answers for what a swap needs
+given: { memory: [missing, torn, other-type, other-server, claims-the-new-head], server: [same, made-anew] }
+expect: { outcome: pushed, asked_again: once }
+:::
+
+::: test
+name: with no hosted ref the question goes in parts
+given: { names: 10006, hosted: empty }
+expect: { requests: [10000, 6] }
 :::
 
 ::: test
