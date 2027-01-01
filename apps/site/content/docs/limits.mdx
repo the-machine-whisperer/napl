@@ -56,6 +56,10 @@ reads everything and is the gate that counts.
   line: where the policy names none, napl keeps what it last read for that folder, and at least
   90 days. A number you name is followed by the next session there, also a smaller one. A draft
   or decision taken over from a removed checkout keeps that checkout's days when they are longer.
+- napl keeps a number for the repository it read it in. Another repository at the same path,
+  also a fresh clone of the same project, starts from 90 days where it names none, and what the
+  earlier one recorded there goes by that too. Where one of the two is no git repository, napl
+  cannot tell them apart and keeps the number.
 - napl knows only the retention it has read. A policy you raise does not reach a checkout or
   folder that has had no session since, once that one is removed or moved.
 - A folder that exists and never has another session keeps its records, see

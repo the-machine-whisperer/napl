@@ -227,6 +227,7 @@ pub fn adopt(from: &Path, into: &Path, days: u64) -> std::io::Result<()> {
         .iter()
         .flat_map(|id| [(STATUSES, id), (DRAFTS, id)])
         .chain(decisions.keys().map(|name| (LOCAL_DECISIONS, name)));
+    let mut noted = Vec::new();
     for (area, name) in moves {
         let file = format!("{name}.json");
         let source = from.join(area).join(&file);
@@ -235,6 +236,13 @@ pub fn adopt(from: &Path, into: &Path, days: u64) -> std::io::Result<()> {
             continue;
         }
         retention::keep_taken(into, name, retention::kept_days(from, name, days))?;
+        noted.push((area, source, target));
+    }
+    if noted.is_empty() {
+        return Ok(());
+    }
+    retention::sync_taken(into)?;
+    for (area, source, target) in noted {
         layout::make_dirs(&into.join(area))?;
         std::fs::rename(&source, &target)?;
     }

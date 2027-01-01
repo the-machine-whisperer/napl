@@ -434,14 +434,21 @@ written under that root and no other.
 
 The `days` of a record are those of the policy read when it is written. A
 policy is read when `.napl/policy.json` is there and accepted; the
-`localRetentionDays` it names is taken at once, however much shorter. A
-policy that holds none says nothing about days, and neither does a `.napl`
-directory with no `policy.json`: the record keeps the larger of 90 and its
-days. Where nothing is read, in a folder without a `.napl` directory, on a
-branch that has none or while the file does not parse, a record keeps the
-days it had, and a new one takes the larger of 90 and those of
-`seen-folder`. So a longer retention is ended by naming a number, not by
+`localRetentionDays` it names is taken at once, however much shorter. Where
+no number is read, whatever the reason, because the folder has no `.napl`
+directory or the branch has none, there is no `policy.json` or no such line
+in it, or the file does not parse, the record gets the larger of 90 and the
+days it had, and a new one the larger of 90 and those of `seen-folder`. So
+a folder or worktree removed after that is swept as its own sweep would have
+swept it, and a longer retention is ended by naming a number, not by
 deleting the line or the file.
+
+The days a record holds count only while the repository id in it is not
+known to be another than the present one. Where both are read and they
+differ, another repository is at that path, a fresh clone of the same project
+too: what it names holds, and where it names nothing the record starts from
+90, by which what the earlier one left in the directory goes as well. Where
+either id is empty or cannot be read, the days count.
 
 A folder outside git, and one without a `.napl` directory, gets a record
 too, so that it can be told when it is gone. It carries `folder: true` and
@@ -452,7 +459,7 @@ ever taken over from such a folder and it is never listed among the other
 checkouts. It is gone when the folder itself no longer exists, so a drive
 that is not mounted makes it gone as it does a checkout. Its record never
 replaces the record of a checkout: a worktree switched to a branch without
-`.napl` keeps the record, and the retention, it had, and is due to be looked
+`.napl` keeps the record, with its days as above, and is due to be looked
 at again. A folder record counts only while the folder is still its own
 workspace: once a `.napl` directory above it or a link has led the folder
 elsewhere, no session writes into this directory again and it is swept as
@@ -550,7 +557,10 @@ left open there never blocks a commit here.
 What is taken over keeps the longer time. Before it moves a file, the
 takeover notes in `taken-days/<name>` of its own workspace directory the
 larger of the days of the old record and of what the old directory had noted
-under that name. A draft or a decision with such a note goes by the larger
+under that name. The notes of one checkout are written without a sync each,
+and `taken-days/` is synced once, after the last of them and before the first
+file moves, so a takeover of many drafts still fits into the time of a hook.
+A draft or a decision with such a note goes by the larger
 of it and the days of the directory that holds it, in that checkout's own
 sweep, in the warning of the digest and, once that checkout is gone or has
 no record, in the sweep of its directory. So neither a second takeover nor a
