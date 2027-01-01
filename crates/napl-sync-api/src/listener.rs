@@ -38,6 +38,8 @@ const FEWEST_KEPT: usize = 4;
 /// After so many refused requests in a row a connection is closed before any
 /// other. One is what a client with an old token gets before it asks for a new.
 const REFUSED_IN_A_ROW: u8 = 2;
+/// After so many the next one of a full server waits its turn.
+const REFUSED_TO_WAIT: u8 = 1;
 
 /// How many connections may be kept in all, and for one, of a server with so many
 /// places.
@@ -57,9 +59,9 @@ struct Work {
     moved: usize,
 }
 
-/// Whether it is not refused again and again, when it became idle or when it will
-/// be (until then it is at work), and a number that tells two of the same moment
-/// apart. The first is what is closed first.
+/// Whether it is neither refused again and again nor waiting its turn, when it
+/// became idle or when it will be (until then it is at work), and a number that
+/// tells two of the same moment apart. The first is what is closed first.
 type IdleSince = (bool, Instant, u64);
 
 #[derive(Default)]
@@ -73,6 +75,8 @@ struct Seat {
     kept: Option<String>,
     /// How many of its last requests in a row were refused.
     refused: u8,
+    /// Its request waits its turn, and nothing has been done with it.
+    queued: bool,
 }
 
 #[derive(Default)]
@@ -94,7 +98,8 @@ impl Seats {
     fn place(&mut self, seat: &mut Seat, whole: &Arc<Mutex<Seat>>, idle: Instant) -> IdleSince {
         self.leave(seat);
         self.steps += 1;
-        let at = (seat.refused < REFUSED_IN_A_ROW, idle, self.steps);
+        let spared = !seat.queued && seat.refused < REFUSED_IN_A_ROW;
+        let at = (spared, idle, self.steps);
         self.waiting.insert(at, whole.clone());
         seat.at = Some(at);
         at
@@ -236,9 +241,26 @@ impl Place {
     fn step(&self) {
         let mut seat = locked(&self.seat);
         seat.work = None;
+        seat.queued = false;
         if !seat.closed {
             locked(&self.room.seats).place(&mut seat, &self.seat, Instant::now());
         }
+    }
+
+    /// Whether the request has to wait its turn. If so the connection is closed
+    /// for a new one before those that do not wait.
+    fn queue(&self) -> bool {
+        let mut seat = locked(&self.seat);
+        if seat.closed || seat.refused < REFUSED_TO_WAIT {
+            return false;
+        }
+        let mut seats = locked(&self.room.seats);
+        if seats.taken < self.room.most {
+            return false;
+        }
+        seat.queued = true;
+        seats.place(&mut seat, &self.seat, Instant::now());
+        true
     }
 
     /// The same, but it is not to be closed at all, if there is room for it among
@@ -341,11 +363,15 @@ impl Peer {
         self.place.works(whose, longest + AT_WORK);
     }
 
-    /// Whether the server has no place left and the connection was refused again
-    /// and again, so that it may wait while others are answered.
+    /// Whether the server has no place left and the connection was refused just
+    /// before, so that its request waits while others are answered.
     pub(crate) fn crowds(&self) -> bool {
-        let refused = locked(&self.place.seat).refused;
-        refused >= REFUSED_IN_A_ROW && self.place.room.over(self.place.room.most - 1)
+        self.place.queue()
+    }
+
+    /// The wait of the request is over: its connection is idle from now on.
+    pub(crate) fn has_its_turn(&self) {
+        self.place.step();
     }
 
     /// The request is answered, and whether it was refused.
@@ -636,8 +662,53 @@ mod tests {
         drop(last);
     }
 
+    /// Six places: four connections that say nothing more, then one refused once
+    /// whose next request waits its turn. For whoever comes next the waiting one
+    /// goes first, although it was idle for a shorter time.
     #[tokio::test]
-    async fn only_who_is_refused_twice_crowds_a_server_and_only_a_full_one() {
+    async fn a_connection_that_waits_its_turn_is_closed_before_one_idle_for_longer() {
+        let listener =
+            Listener::with("127.0.0.1:0".parse().expect("an address"), 6, 0).expect("binds");
+        let address = axum::serve::Listener::local_addr(&listener).expect("an address");
+        let refused = |ConnectInfo(peer): ConnectInfo<Peer>| async move {
+            peer.step();
+            if peer.crowds() {
+                tokio::time::sleep(Duration::from_secs(20)).await;
+                peer.has_its_turn();
+            }
+            peer.answered(true);
+            "refused"
+        };
+        let app = Router::new()
+            .route("/", get(|| async { "served" }))
+            .route("/refused", get(refused));
+        let service = app.into_make_service_with_connect_info::<Peer>();
+        tokio::spawn(async move { axum::serve(listener, service).await });
+        let mut silent = Vec::new();
+        for _ in 0..4 {
+            let mut stream = TcpStream::connect(address).await.expect("connects");
+            stream.write_all(&HEAD[..9]).await.expect("sends");
+            silent.push(stream);
+        }
+        let mut waits = TcpStream::connect(address).await.expect("connects");
+        let head = "GET /refused HTTP/1.1\r\nhost: x\r\n\r\n";
+        let mut some = [0; 512];
+        waits.write_all(head.as_bytes()).await.expect("sends");
+        assert!(waits.read(&mut some).await.expect("answers") > 0);
+        let last = TcpStream::connect(address).await.expect("connects");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        waits.write_all(head.as_bytes()).await.expect("sends");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(asked(address, "/").await.ends_with("served"));
+        let closed = tokio::time::timeout(Duration::from_secs(2), waits.read(&mut some)).await;
+        assert!(matches!(closed, Ok(Ok(0) | Err(_))));
+        let still = tokio::time::timeout(Duration::from_millis(200), silent[0].read(&mut some));
+        assert!(still.await.is_err());
+        drop(last);
+    }
+
+    #[tokio::test]
+    async fn only_who_was_just_refused_waits_and_only_on_a_full_server() {
         let listener =
             Listener::with("127.0.0.1:0".parse().expect("an address"), 6, 0).expect("binds");
         let address = axum::serve::Listener::local_addr(&listener).expect("an address");
@@ -645,14 +716,16 @@ mod tests {
         let peer = Peer { address, place };
         peer.step();
         peer.answered(true);
+        peer.step();
+        assert!(!peer.crowds(), "there are places");
         let _others: Vec<Place> = (0..5).map(|_| Place::new(&listener.room)).collect();
-        assert!(!peer.crowds(), "once");
-        peer.step();
-        peer.answered(true);
         assert!(peer.crowds());
-        peer.step();
+        peer.has_its_turn();
         peer.works("a person");
         assert!(!peer.crowds(), "let in");
+        peer.answered(false);
+        peer.step();
+        assert!(!peer.crowds(), "served");
     }
 
     /// Of 64 places eight may be kept, and four for one. Six of each of three

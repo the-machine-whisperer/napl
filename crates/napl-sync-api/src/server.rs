@@ -28,7 +28,8 @@ use serde_json::{json, Map, Value};
 use std::io::Write as _;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::Semaphore;
 
@@ -1576,7 +1577,27 @@ fn log_line(
         "outcome": outcome,
         "ms": started.elapsed().as_millis() as u64,
     });
-    let _ = writeln!(std::io::stdout().lock(), "{line}");
+    let _ = log().send(format!("{line}\n"));
+}
+
+/// How many lines of the log may wait to be written.
+const LOG_LINES: usize = 8192;
+
+/// A thread of its own writes the log, as many lines at once as have come, so
+/// that no request waits while the line of another one is written. Only when
+/// so many wait that no more fit does a request wait, as it would for stdout.
+fn log() -> &'static SyncSender<String> {
+    static LOG: OnceLock<SyncSender<String>> = OnceLock::new();
+    LOG.get_or_init(|| {
+        let (sent, came) = sync_channel::<String>(LOG_LINES);
+        std::thread::spawn(move || {
+            while let Ok(mut lines) = came.recv() {
+                lines.extend(came.try_iter().take(LOG_LINES));
+                let _ = std::io::stdout().lock().write_all(lines.as_bytes());
+            }
+        });
+        sent
+    })
 }
 
 async fn handle(State(app): State<Arc<App>>, request: Request) -> Response<Body> {
@@ -1588,9 +1609,13 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response<Body>
         project: None,
     };
     peer(&parts).into_iter().for_each(Peer::step);
-    let _turn = match peer(&parts).is_some_and(Peer::crowds) {
-        true => app.crowding.acquire().await.ok(),
-        false => None,
+    let _turn = match peer(&parts).filter(|peer| peer.crowds()) {
+        Some(peer) => {
+            let turn = app.crowding.acquire().await.ok();
+            peer.has_its_turn();
+            turn
+        }
+        None => None,
     };
     let outcome = answer(&app, &parts, body, &request_id, &mut trace).await;
     let (mut response, label) = match outcome {
