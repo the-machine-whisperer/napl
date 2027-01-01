@@ -512,6 +512,19 @@ whose template any proposal id answers. Text somebody wrote in them is data as
 above. A URI naming nothing answers -32002 on
 `2025-11-25` and -32602 on `2026-07-28`, with the URI in `data`.
 
+Under a version pin that refuses `napl_context`, one that napl cannot read
+or whose range excludes this napl, `resources/read` and `prompts/get`
+answer error -32603 whose message is the text of that refusal, in both
+protocol forms, and `resources/list` names only the digest, drift and
+agents-block resources, none for a module or a proposal. No pin, a pin in
+range and a store of contract 4 change nothing.
+
+::: test
+name: a pin that refuses napl_context refuses resource reads and the prompt
+given: { pin: [outside_range, unknown_v, not_json], then: [resources_list, resources_read, prompts_get] }
+expect: { read: -32603, prompt: -32603, listed: fixed_only }
+:::
+
 The prompt `napl-reconcile` takes no argument and asks the agent to
 record every open prompt event with `napl_propose`, listing the newest 20
 and, as data, the standing verdicts whose direction a person chose as
