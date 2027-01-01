@@ -1,0 +1,2 @@
+#!/usr/bin/env bash
+exec node --no-warnings --experimental-strip-types "$(dirname "$(readlink -f "$0")")/standin.ts" codex "$@"

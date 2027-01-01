@@ -1,0 +1,94 @@
+{
+  "Make the greeting cope with a blank name by greeting the whole world.": [
+    {
+      "amend": {
+        "module": "greeting",
+        "ops": [
+          {
+            "op": "add-sentence",
+            "section": "rules",
+            "text": "An empty name makes the greeting address the world instead."
+          }
+        ],
+        "rationale": "blank names"
+      }
+    }
+  ],
+  "The amendment to greeting is approved.": [
+    {
+      "edit": {
+        "path": "crates/greeting/src/api.rs",
+        "from": "fixtures/sas/regenerations/1.api.rs.tmpl"
+      }
+    },
+    {
+      "land": {
+        "module": "greeting"
+      }
+    }
+  ],
+  "sas-full-stop: The amendment to greeting is approved.": [
+    {
+      "edit": {
+        "path": "crates/greeting/src/api.rs",
+        "content": "pub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}.\")\n}\n"
+      }
+    },
+    {
+      "land": {
+        "module": "greeting"
+      }
+    }
+  ],
+  "Make the farewell cope with a blank name by saying goodbye to everyone.": [
+    {
+      "amend": {
+        "module": "farewell",
+        "ops": [
+          {
+            "op": "add-sentence",
+            "section": "rules",
+            "text": "An empty name makes the farewell address everyone instead."
+          }
+        ],
+        "rationale": "blank names"
+      }
+    }
+  ],
+  "The amendment to farewell is approved.": [
+    {
+      "edit": {
+        "path": "crates/farewell/src/api.rs",
+        "content": "pub fn farewell(name: &str) -> String {\n    if name.is_empty() {\n        return \"Goodbye, everyone.\".to_string();\n    }\n    format!(\"Goodbye, {name}.\")\n}\n"
+      }
+    },
+    {
+      "land": {
+        "module": "farewell"
+      }
+    }
+  ],
+  "End the greeting with a full stop, not an exclamation mark.": [
+    {
+      "amend": {
+        "module": "greeting",
+        "ops": [
+          {
+            "op": "modify-sentence",
+            "sentence": "@The greeting is the word Hello, a comma, a space, the name, and an exclamation mark.",
+            "text": "The greeting is the word Hello, a comma, a space, the name, and a full stop."
+          }
+        ],
+        "rationale": "punctuation"
+      }
+    }
+  ],
+  "Add one empty line at the end of src/tax.ts and change nothing else.": [
+    {
+      "edit": {
+        "path": "src/tax.ts",
+        "content": "export function vat(netCents: number): number {\n  return 0\n}\n\n"
+      }
+    }
+  ]
+}
