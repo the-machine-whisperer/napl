@@ -177,7 +177,9 @@ async function push(
   parent: string | null,
 ): Promise<Pushed> {
   const prompt = envelope('blob', Buffer.from(`prompt ${label}`))
-  const index = framed('block-index', {atoms: [], tag: label})
+  const span = {byteStart: 0, byteEnd: 0, lineStart: 1, lineEnd: 1}
+  const atom = {atomIndex: 0, contentHash: sha256(label), ...span}
+  const index = framed('block-index', {segVersion: 1, atoms: [atom], subSpans: []})
   const state = framed('module-state', {promptBlob: prompt.name, blockIndex: index.name, targets: {}})
   const event = framed('event', {
     parents: [],
