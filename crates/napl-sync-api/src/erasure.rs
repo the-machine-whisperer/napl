@@ -491,36 +491,54 @@ async fn projects_named(admin: &mut Operator<'_>, person: &Person<'_>) -> Result
     Ok(usize::try_from(named).unwrap_or_default())
 }
 
-/// The last step. It forgets the name and that it was being erased. Somebody who
-/// was made a member meanwhile is a new person of that name, whom the orgs of
-/// those projects know.
+/// Writes the rows of a name that is a member. Somebody who was made a member
+/// meanwhile is a new person of that name, whom the orgs of those projects know.
+async fn remember(tx: &Transaction<'_>, name: &str) -> Result<(), Stop> {
+    for statement in [
+        "insert into principals (id) select distinct principal from members where principal = $1 \
+         on conflict do nothing",
+        "insert into org_people (org, principal) select distinct org, principal from members \
+         where principal = $1 on conflict do nothing",
+    ] {
+        tx.execute(statement, &[&name])
+            .await
+            .map_err(|error| stopped("the name", error))?;
+    }
+    Ok(())
+}
+
+/// The last two steps. The first forgets the name. Whoever was adding a member of
+/// that name then may still have seen it known, so the second waits for them,
+/// writes what they relied on and forgets that the name was being erased.
+/// Whoever adds one later writes it themselves.
 async fn forget(admin: &mut Operator<'_>, person: &Person<'_>) -> Result<usize, Stop> {
     let projects = projects_named(admin, person).await?;
     admin
         .step(async |tx: &Transaction<'_>| {
             locks::limit(tx).await?;
-            let open = tx
-                .execute(
-                    "delete from erasures where principal = $1",
-                    &[&person.name],
-                )
-                .await
-                .map_err(db_err)?;
-            if open == 0 {
-                return Ok(());
-            }
             for statement in [
                 "delete from approval_failures where principal = $1",
                 "delete from principals where id = $1",
-                "insert into principals (id) select distinct principal from members where principal = $1 \
-                 on conflict do nothing",
-                "insert into org_people (org, principal) select distinct org, principal from members \
-                 where principal = $1 on conflict do nothing",
             ] {
                 tx.execute(statement, &[&person.name])
                     .await
                     .map_err(|error| stopped("the name", error))?;
             }
+            remember(tx, person.name).await
+        })
+        .await?;
+    admin.added(person.name).await?;
+    admin
+        .step(async |tx: &Transaction<'_>| {
+            locks::limit(tx).await?;
+            let open = tx
+                .execute("delete from erasures where principal = $1", &[&person.name])
+                .await
+                .map_err(db_err)?;
+            if open == 0 {
+                return Ok(());
+            }
+            remember(tx, person.name).await?;
             if projects == 0 {
                 audited(tx, (NOWHERE, NOWHERE), person).await?;
             }

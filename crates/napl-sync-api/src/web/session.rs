@@ -1,4 +1,6 @@
-use crate::auth::{member_of, mint_token, project_name_ok, token_hash, Session, STANDS};
+use crate::auth::{
+    counted_for, member_of, mint_token, project_name_ok, token_hash, Session, STANDS,
+};
 use crate::db::{db_err, Db};
 use crate::locks::{self, Ended, Space};
 use crate::wire::{project_absent, slow_down, SyncError};
@@ -27,7 +29,8 @@ pub async fn mint(db: &Db, session: &Session, project: Option<&str>) -> Result<S
     let token = mint_token()?;
     let mut conn = db.conn().await?;
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
-    locks::own(&tx, Space::WebLinks, &session.principal).await?;
+    let whose = counted_for(&session.principal, session.limited_to.as_deref());
+    locks::own(&tx, Space::WebLinks, &whose).await?;
     if let Some(project) = project {
         if !project_name_ok(project) {
             return Err(project_absent());
@@ -167,12 +170,12 @@ pub async fn current(db: &Db, token: &str) -> Result<Option<Session>, SyncError>
 }
 
 /// The first part of signing the browser out.
-pub(crate) async fn end(db: &Db, token: &str) -> Result<Ended<()>, SyncError> {
+pub(crate) async fn end(db: &Db, hash: &str) -> Result<Ended<()>, SyncError> {
     let conn = db.conn().await?;
     let ended = conn
         .query_opt(
             "delete from web_sessions where hash = $1 returning principal",
-            &[&token_hash(token)],
+            &[&hash],
         )
         .await
         .map_err(db_err)?;

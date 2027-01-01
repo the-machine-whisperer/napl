@@ -1,5 +1,6 @@
 use napl_sync_api::auth::AuthMode;
 use napl_sync_api::db::Db;
+use napl_sync_api::listener::{Listener, Peer};
 use napl_sync_api::maintenance::Switch;
 use napl_sync_api::query::{run_evaluator, run_viewer, QueryConfig};
 use napl_sync_api::s3::{ObjectStore, S3Config};
@@ -132,12 +133,13 @@ async fn serve(args: &[String]) -> Result<(), String> {
     if let Some(quota) = quota {
         app.project_quota_bytes = quota;
     }
-    let app = Arc::new(app);
-    let listener = tokio::net::TcpListener::bind(listen)
+    app.ready_for_endings()
         .await
-        .map_err(|error| format!("bind {listen}: {error}"))?;
+        .map_err(|error| format!("connections of endings: {error}"))?;
+    let app = Arc::new(app);
+    let listener = Listener::bind(listen).map_err(|error| format!("bind {listen}: {error}"))?;
     eprintln!("napl-sync-api listening on {listen} (auth {mode:?})");
-    let service = router(app).into_make_service_with_connect_info::<SocketAddr>();
+    let service = router(app).into_make_service_with_connect_info::<Peer>();
     axum::serve(listener, service)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;

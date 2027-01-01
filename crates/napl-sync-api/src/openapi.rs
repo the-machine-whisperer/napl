@@ -85,25 +85,25 @@ fn hashes() -> Value {
 fn auth_paths() -> Value {
     json!({
         "/v1/auth/device": {"post": with(
-            open_operation("deviceStart", answers(&[("200", "a device code and the user code to show", Some(json_body("DeviceCode")))], &["400", "408", "429", "503"])),
+            open_operation("deviceStart", answers(&[("200", "a device code and the user code to show", Some(json_body("DeviceCode")))], &["400", "408", "413", "429", "503"])),
             "requestBody", request("DeviceRequest"),
         )},
         "/v1/auth/token": {"post": with(
-            open_operation("deviceToken", answers(&[("200", "the tokens of an approved code", Some(json_body("Tokens")))], &["400", "408", "503"])),
+            open_operation("deviceToken", answers(&[("200", "the tokens of an approved code", Some(json_body("Tokens")))], &["400", "408", "413", "503"])),
             "requestBody", request("DeviceTokenRequest"),
         )},
         "/v1/auth/refresh": {"post": with(
-            open_operation("refresh", answers(&[("200", "a new pair; the presented refresh token is dead", Some(json_body("Tokens")))], &["400", "401", "408", "503"])),
+            open_operation("refresh", answers(&[("200", "a new pair; the presented refresh token is dead", Some(json_body("Tokens")))], &["400", "401", "408", "413", "503"])),
             "requestBody", request("RefreshRequest"),
         )},
         "/v1/auth/revoke": {"post": operation("revoke", answers(&[("204", "the chain or the grant is revoked", None)], &["401", "503"]))},
         "/v1/auth/device/approve": {"post": with(
-            operation("deviceApprove", answers(&[("204", "the code signs the caller in", None)], &["400", "401", "408", "429", "503"])),
+            operation("deviceApprove", answers(&[("204", "the code signs the caller in", None)], &["400", "401", "408", "413", "429", "503"])),
             "requestBody", request("ApproveRequest"),
         )},
         "/v1/auth/me": {"get": operation("me", answers(&[("200", "the principal and its projects; a project grant is answered as its actor, token:<8 hex>, with its one project", Some(json_body("Me")))], &["401", "503"]))},
         "/v1/auth/web-links": {"post": with(
-            operation("webLink", answers(&[("200", "a single-use sign-in link for the web read surface", Some(json_body("WebLink")))], &["400", "401", "404", "408", "429", "503"])),
+            operation("webLink", answers(&[("200", "a single-use sign-in link for the web read surface", Some(json_body("WebLink")))], &["400", "401", "404", "408", "413", "429", "503"])),
             "requestBody", request("WebLinkRequest"),
         )},
     })
@@ -114,7 +114,7 @@ fn object_paths() -> Value {
         "/v1/p/{project}/objects:missing": {
             "parameters": [path_parameter("project")],
             "post": with(
-                operation("objectsMissing", answers(&[("200", "the names not stored", Some(json_body("ObjectsMissingResponse")))], &["400", "401", "403", "404", "408", "503"])),
+                operation("objectsMissing", answers(&[("200", "the names not stored", Some(json_body("ObjectsMissingResponse")))], &["400", "401", "403", "404", "408", "413", "503"])),
                 "requestBody", request("ObjectsMissingRequest"),
             ),
         },
@@ -195,7 +195,7 @@ fn tenancy_paths() -> Value {
             "parameters": [path_parameter("project")],
             "post": with(
                 with(
-                    operation("invite", answers(&[("200", "a single-use sign-in and membership link, shown once", Some(json_body("Invitation")))], &["400", "401", "403", "404", "408", "429", "503"])),
+                    operation("invite", answers(&[("200", "a single-use sign-in and membership link, shown once", Some(json_body("Invitation")))], &["400", "401", "403", "404", "408", "413", "429", "503"])),
                     "requestBody", request("InvitationRequest"),
                 ),
                 "description", json!("The caller is a signed-in owner; a project grant is `forbidden`. A principal holds one open link per project: inviting again ends the earlier one. A principal who is a member already keeps their role. The link alone signs in only a name with no place in the caller's org, and a sign-in made through it reaches the projects of that org only."),
@@ -208,7 +208,7 @@ fn tenancy_paths() -> Value {
         "/v1/p/{project}/members/{principal}": {
             "parameters": [path_parameter("project"), path_parameter("principal")],
             "put": with(
-                operation("memberPut", answers(&[("200", "the member with its role", Some(json_body("MemberEntry")))], &["400", "401", "403", "404", "408", "409", "503"])),
+                operation("memberPut", answers(&[("200", "the member with its role", Some(json_body("MemberEntry")))], &["400", "401", "403", "404", "408", "409", "413", "503"])),
                 "requestBody", request("MemberRequest"),
             ),
             "delete": operation("memberRemove", answers(&[("204", "removed, with every grant it minted", None)], &["401", "403", "404", "409", "503"])),
@@ -217,7 +217,7 @@ fn tenancy_paths() -> Value {
             "parameters": [path_parameter("project")],
             "get": operation("policyGet", answers(&[("200", "the hosted policy", Some(json_body("HostedPolicy")))], &["401", "403", "404", "503"])),
             "put": with(
-                operation("policySet", answers(&[("200", "the policy as stored", Some(json_body("HostedPolicy")))], &["400", "401", "403", "404", "408", "422", "503"])),
+                operation("policySet", answers(&[("200", "the policy as stored", Some(json_body("HostedPolicy")))], &["400", "401", "403", "404", "408", "413", "422", "503"])),
                 "requestBody", request("PolicyRequest"),
             ),
         },
