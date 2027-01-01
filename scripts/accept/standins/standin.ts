@@ -31,7 +31,16 @@ const tokens = Number(plan['tokens'] ?? 1000)
 function reply(failure: string | null): never {
   const usage = {input_tokens: failure ? 0 : tokens, output_tokens: failure ? 0 : 100}
   const lines: Json[] = claude
-    ? [{type: 'result', is_error: failure !== null, result: failure ?? 'done', session_id: session, usage}]
+    ? [
+        {
+          type: 'result',
+          is_error: failure !== null,
+          result: failure ?? 'done',
+          session_id: session,
+          usage,
+          modelUsage: {'standin-model': {}},
+        },
+      ]
     : [
         {type: 'thread.started', thread_id: session},
         ...(failure
@@ -70,7 +79,7 @@ async function fire(native: string, golden: string, over: Json, tool?: string): 
 function recorded(): Json[] {
   const recordings = readJson(join(import.meta.dirname, 'recordings.json'))
   const key = Object.keys(recordings).find((one) => prompt.startsWith(one))
-  if (key) return list(recordings[key]).map(record)
+  if (key) return list(recordings[`${workspace.split('/').at(-3)}: ${key}`] ?? recordings[key]).map(record)
   const dir = join(ROOT, 'scripts/accept/scenarios')
   const turns = readdirSync(dir).flatMap((file) => list(readJson(join(dir, file))['steps']).map(record))
   const found = turns.map((step) => record(step['turn'])).find((one) => one['prompt'] === prompt)

@@ -4,10 +4,11 @@ import {dirname, join} from 'node:path'
 import {createInterface} from 'node:readline'
 import type {Readable} from 'node:stream'
 import {list, parse, record, text, type Json} from '../verify/version-skew-lib.ts'
+import {withheld} from './secrets.ts'
 
 export {list, parse, record, text, type Json}
 
-export type Ran = {code: number; out: string; err: string; signal: string | null}
+export type Ran = {code: number; out: string; err: string; signal: string | null; spawned: boolean}
 export type Env = Record<string, string>
 
 export const ROOT = join(import.meta.dirname, '../..')
@@ -67,7 +68,7 @@ export function run(
     const done = (code: number, signal: string | null, extra = '') => {
       clearTimeout(timer)
       if (child.pid) groups.delete(child.pid)
-      resolve({code, signal, out: out(), err: err() + extra})
+      resolve({code, signal, out: out(), err: err() + extra, spawned: child.pid !== undefined})
     }
     child.stdin.on('error', () => undefined)
     child.on('error', (error) => done(127, null, error.message))
@@ -159,7 +160,7 @@ export async function approve(rig: Rig): Promise<void> {
   const quoted = (word: string) => `'${word.replaceAll("'", "'\\''")}'`
   await run('script', ['-qfec', `${quoted(napl)} review > ${quoted(said)}`, '/dev/null'], {
     cwd: workspace,
-    env: {...Object.fromEntries(Object.entries(process.env).map(([name, value]) => [name, value ?? ''])), ...env},
+    env: {...withheld(process.env), ...env},
     input: 'y\n'.repeat(64),
   })
   const answer = parse(existsSync(said) ? readFileSync(said, 'utf8').replaceAll('\r', '').trim() : '')

@@ -4,6 +4,7 @@ set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib.sh
 . "$here/lib.sh"
+accept_withhold
 root="$(accept_root)"
 tier=""
 cell=""
@@ -20,6 +21,8 @@ usage: $0 --tier pr [--cell <substring>] [--out <dir>]
 
 A live tier answers cannot-decide without --live, NAPL_LIVE_TOKEN_CAP and a credential for each
 harness: ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN, CODEX_API_KEY or OPENAI_API_KEY.
+Only a harness whose --version answers as Claude Code or Codex does, from outside standins/, and no
+--person give the rig id V-20; any other run is V-20-standin. --person is for the rig's own workspaces.
 USAGE
   exit 2
 }
@@ -70,6 +73,7 @@ case "$tier" in
     fi
     [ -z "$scripted" ] || rest+=(--scripted "$scripted")
     [ -z "$cell" ] || rest+=(--cell "$cell")
+    accept_release
     exec node --experimental-strip-types --no-warnings "$here/tiers.ts" \
       --tier "$tier" --out "$out" --napl "$napl" ${rest[@]+"${rest[@]}"}
     ;;

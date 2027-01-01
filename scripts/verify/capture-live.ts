@@ -1,20 +1,29 @@
 import {appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync} from 'node:fs'
 import {dirname, join, resolve} from 'node:path'
 import {parseArgs} from 'node:util'
-import {connect, turn, type Harness, type Live} from '../accept/harness.ts'
+import {connect, turn, UNREPORTED_TURN, who, type Harness, type Live} from '../accept/harness.ts'
 import {BARS, emit, floor, judge, type Status, type Verdict} from '../accept/judge.ts'
 import {isolated, list, parse, prepare, put, readJson, record, run, text, Undecided} from '../accept/rig.ts'
 import type {Env, Json, Rig} from '../accept/rig.ts'
+import {say, scrub} from '../accept/secrets.ts'
+import {freshWork} from '../accept/workdir.ts'
 
 type Counts = {sent: number; captured: number; disposed: number; excluded: number}
 type Bench = {napl: string; work: string; session: Live; credentials: Env}
-type Night = Counts & {harness: string; date: string}
-type Case = 'untrusted-changed-hook' | 'hook-timeout' | 'hook-removed'
+type Sampled = Counts & {cut: boolean}
+type Night = Counts & {harness: string; date: string; standin: boolean; undecided: boolean; by: Json}
+type Case = 'untrusted-changed-hook' | 'hook-timeout' | 'hook-removed' | 'untouched'
 
 const PER_SESSION = 5
 const NIGHT_FLOOR = {least: 17, of: 20}
 const NIGHTS = 14
-const CASES: Case[] = ['untrusted-changed-hook', 'hook-timeout', 'hook-removed']
+const UNSEEN = ['no-hook-events', 'hooks-missing']
+const CASES: Record<Exclude<Case, 'untouched'>, string[]> = {
+  'untrusted-changed-hook': UNSEEN,
+  'hook-timeout': ['hook-incomplete'],
+  'hook-removed': UNSEEN,
+}
+const INDUCIBLE = ['untrusted-changed-hook', 'hook-timeout', 'hook-removed'] as const
 const INDUCED = 'Add one empty line at the end of src/tax.ts and change nothing else.'
 
 const KINDS: ((n: number) => string)[] = [
@@ -69,15 +78,20 @@ async function prepared(bench: Bench, name: string): Promise<Rig> {
   return rig
 }
 
-async function session(bench: Bench, prompts: string[], name: string): Promise<Counts & {infra: boolean}> {
+async function session(bench: Bench, prompts: string[], name: string): Promise<Sampled & {infra: boolean}> {
   const rig = await prepared(bench, name)
   const env = {...rig.env, ...bench.credentials}
   const sent: string[] = []
   let id: string | null = null
   let acted = false
   let infra = false
+  let cut = false
   for (const prompt of prompts) {
     const reply = await turn(bench.session, {workspace: rig.workspace, env, prompt, session: id})
+    if (!reply.started) {
+      cut = true
+      break
+    }
     acted = acted || reply.acted
     if (reply.infra && !acted) {
       infra = true
@@ -85,22 +99,22 @@ async function session(bench: Bench, prompts: string[], name: string): Promise<C
     }
     sent.push(prompt)
     id = reply.session ?? id
-    if (reply.failure !== null) process.stderr.write(`turn failed in ${name}: ${reply.failure}\n`)
+    if (reply.failure !== null) say(`turn failed in ${name}: ${reply.failure}`)
   }
   const counts = tally(rig.env['XDG_DATA_HOME'] ?? '', sent)
   if (!infra && counts.captured === sent.length && counts.disposed === sent.length) {
     rmSync(join(bench.work, name), {recursive: true, force: true})
   }
-  return {sent: sent.length, ...counts, excluded: infra ? prompts.length - sent.length : 0, infra}
+  return {sent: sent.length, ...counts, excluded: prompts.length - sent.length, infra, cut}
 }
 
-async function sample(bench: Bench, prompts: string[], name: string): Promise<Counts> {
+async function sample(bench: Bench, prompts: string[], name: string): Promise<Sampled> {
   const groups = Array.from({length: Math.ceil(prompts.length / PER_SESSION)}, (_, i) => ({
     name: `${name}/session-${i + 1}`,
     prompts: prompts.slice(i * PER_SESSION, (i + 1) * PER_SESSION),
     requeued: false,
   }))
-  const total = {sent: 0, captured: 0, disposed: 0, excluded: 0}
+  const total = {sent: 0, captured: 0, disposed: 0, excluded: 0, cut: false}
   const worker = async () => {
     for (let group = groups.shift(); group; group = groups.shift()) {
       const found = await session(bench, group.prompts, group.requeued ? `${group.name}-again` : group.name)
@@ -112,6 +126,7 @@ async function sample(bench: Bench, prompts: string[], name: string): Promise<Co
       total.captured += found.captured
       total.disposed += found.disposed
       total.excluded += found.excluded
+      total.cut ||= found.cut
     }
   }
   const workers = Array.from({length: Number(process.env['NAPL_LIVE_JOBS']) || 4}, () =>
@@ -136,7 +151,7 @@ function induce(rig: Rig, harness: Harness, which: Case): void {
       const end = harness === 'codex' ? '|| exit 0' : '; exit 0'
       const changed =
         which === 'hook-timeout'
-          ? {command: `sleep 30 | napl hook ${harness} prompt ${end}`, timeout: 1}
+          ? {command: `sleep 60 | napl hook ${harness} prompt ${end}`, timeout: 5}
           : {command: harness === 'codex' ? `${text(record(hook)['command'])} --changed` : 'true'}
       Object.assign(hook, changed)
     }
@@ -144,19 +159,25 @@ function induce(rig: Rig, harness: Harness, which: Case): void {
   put(path, JSON.stringify(config))
 }
 
-async function induced(bench: Bench, which: Case): Promise<{case: Case; detected: boolean; gaps: string[]}> {
+type Induced = {case: Case; detected: boolean | null; gaps: string[]}
+
+async function induced(bench: Bench, which: Case): Promise<Induced> {
   const harness = bench.session.harness
   const rig = await prepared(bench, `induced/${which}`)
-  induce(rig, harness, which)
+  if (which !== 'untouched') induce(rig, harness, which)
   const env = {...rig.env, ...bench.credentials}
   const trusted = which !== 'untrusted-changed-hook'
   const reply = await turn(bench.session, {workspace: rig.workspace, env, prompt: INDUCED, session: null, trusted})
-  if (reply.failure !== null && !reply.acted) throw new Undecided('infra', `${which}: ${reply.failure}`)
+  if (!reply.started || (reply.failure !== null && !reply.acted)) {
+    say(`${which} cannot be decided: ${reply.failure}`)
+    return {case: which, detected: null, gaps: []}
+  }
   await run('git', ['add', '-A'], {cwd: rig.workspace, env: rig.env})
   await run(bench.napl, ['precommit'], {cwd: rig.workspace, env: rig.env})
   const status = await run(bench.napl, ['status'], {cwd: rig.workspace, env: rig.env})
   const gaps = list(parse(status.out)['captureGaps']).map((gap) => text(record(gap)['reason']))
-  return {case: which, detected: gaps.length > 0, gaps}
+  const detected = which === 'untouched' ? gaps.length === 0 : gaps.some((gap) => CASES[which].includes(gap))
+  return {case: which, detected, gaps}
 }
 
 function history(path: string): Night[] {
@@ -174,6 +195,9 @@ function history(path: string): Night[] {
       return {
         harness: text(body['harness']),
         date: text(body['date']),
+        standin: body['standin'] !== false,
+        undecided: body['undecided'] === true,
+        by: {program: body['program'], version: body['version'], model: body['model'], approver: body['approver']},
         sent: number('sent'),
         captured: number('captured'),
         disposed: number('disposed'),
@@ -182,22 +206,38 @@ function history(path: string): Night[] {
     })
 }
 
+function spanned(rows: Night[], after: string | null) {
+  const dates = [...new Set(rows.map((night) => night.date))].toSorted()
+  const decided = new Set(rows.filter((night) => !night.undecided).map((night) => night.date))
+  const counting = dates.filter((date) => decided.has(date))
+  const window = after ? counting.slice(0, NIGHTS) : counting.slice(-NIGHTS)
+  const from = after ? dates[0] : (window[0] ?? dates[0])
+  const until = after && window.length === NIGHTS ? window.at(-1) : dates.at(-1)
+  const held = rows.filter((night) => night.date >= (from ?? '') && night.date <= (until ?? ''))
+  const twice = dates.filter((date) => held.filter((night) => night.date === date).length > 1)
+  return {window, held, twice}
+}
+
+function belowFloor(night: Night): boolean {
+  if (night.undecided) return night.sent - night.captured > NIGHT_FLOOR.of - NIGHT_FLOOR.least
+  return night.sent > 0 && night.captured < floor(night.sent, NIGHT_FLOOR)
+}
+
 function pooled(all: Night[], harness: string, date: string, after: string | null) {
-  const dated = new Map(all.filter((night) => night.harness === harness).map((night) => [night.date, night]))
-  const held = [...dated.values()]
-    .filter((night) => night.date <= date && (!after || night.date > after))
-    .toSorted((a, b) => a.date.localeCompare(b.date))
-  const window = after ? held.slice(0, NIGHTS) : held.slice(-NIGHTS)
-  const sent = window.reduce((sum, night) => sum + night.sent, 0)
-  const captured = window.reduce((sum, night) => sum + night.captured, 0)
+  const rows = all.filter((night) => night.harness === harness && night.date <= date && (!after || night.date > after))
+  const {window, held, twice} = spanned(rows, after)
+  const sent = held.reduce((sum, night) => sum + night.sent, 0)
+  const captured = held.reduce((sum, night) => sum + night.captured, 0)
   const pool = judge(captured, sent, BARS.nightlyCapture)
-  const low = window.filter((night) => night.sent > 0 && night.captured < floor(night.sent, NIGHT_FLOOR))
-  const last = window.at(-1)?.date ?? null
+  const low = held.filter(belowFloor).map((night) => night.date)
+  const undecided = held.filter((night) => night.undecided).map((night) => night.date)
+  const last = window.at(-1) ?? null
   const answer = (status: Status, reason: string | null) => ({
     status,
     reason,
-    metrics: {nights: window.length, of: NIGHTS, last, capture: pool, nightsBelowFloor: low.map((one) => one.date)},
+    metrics: {nights: window.length, of: NIGHTS, last, capture: pool, nightsBelowFloor: low, undecided},
   })
+  if (twice.length > 0) return answer('cannot-decide', `date-twice: ${twice.join(' ')}`)
   if (low.length > 0) return answer('fail', 'night-floor')
   if (window.length < NIGHTS) return answer('cannot-decide', 'window-not-full')
   if (pool.band === 'fresh-sample' && !after) {
@@ -219,7 +259,7 @@ async function gate(bench: Bench) {
   const first = await sample(bench, prompts, 'sample-1')
   const early = measure(first)
   const bands = [early.capture.band, early.dispositions.band]
-  const again = excludedShare(first) <= 0.2 && bands.includes('fresh-sample') && !bands.includes('fail')
+  const again = !first.cut && excludedShare(first) <= 0.2 && bands.includes('fresh-sample') && !bands.includes('fail')
   const second = again ? await sample(bench, prompts, 'sample-2') : null
   const late = second ? measure(second) : null
   const decide = (one: Verdict, two: Verdict | undefined) => (one.band === 'accept' || !two ? one : two)
@@ -227,13 +267,19 @@ async function gate(bench: Bench) {
     capture: decide(early.capture, late?.capture),
     dispositions: decide(early.dispositions, late?.dispositions),
   }
-  const cases = []
-  for (const which of CASES) cases.push(await induced(bench, which))
-  const blind = cases.filter((one) => !one.detected).map((one) => one.case)
+  const cut = first.cut || second?.cut === true
+  const cases: Induced[] = []
+  if (!cut) for (const which of [...INDUCIBLE, 'untouched' as const]) cases.push(await induced(bench, which))
+  const failed = cases.filter((one) => one.detected === false)
+  const blind = failed.filter((one) => one.case !== 'untouched').map((one) => one.case)
+  const open = cases.filter((one) => one.detected === null).map((one) => one.case)
   const short = [found.capture, found.dispositions].some((one) => one.band !== 'accept' && one.band !== 'empty')
   const share = Math.max(excludedShare(first), second ? excludedShare(second) : 0)
   const verdictOf = (): [Status, string | null] => {
+    if (cut) return ['cannot-decide', 'token-cap-cut']
     if (blind.length > 0) return ['fail', `no-capture-gap: ${blind.join(' ')}`]
+    if (failed.length > 0) return ['fail', 'gap-in-untouched-session']
+    if (open.length > 0) return ['cannot-decide', 'infra']
     if (share > 0.2) return ['cannot-decide', 'infra-exclusions']
     if (first.sent === 0) return ['cannot-decide', 'vacuous-run']
     if (short || first.captured === 0) return ['fail', 'count-short']
@@ -270,50 +316,68 @@ async function main(): Promise<number> {
   const out = resolve(values.out)
   const date = values.date ?? new Date().toISOString().slice(0, 10)
   const past = resolve(values.history ?? join(out, 'history.jsonl'))
+  let standin = false
+  let by: Json | null = null
   const end = (status: Status, reason: string | null, metrics: Json) =>
     emit({
-      rig: 'V-19',
+      rig: standin ? 'V-19-standin' : 'V-19',
       status,
       reason,
-      metrics: {harness, tier, date, ...metrics},
-      thresholds:
-        tier === 'nightly'
+      metrics: {harness, tier, date, by, ...metrics},
+      thresholds: {
+        ...(tier === 'nightly'
           ? {claim: 0.98, falseFail: 0.1, nights: NIGHTS, nightFloor: NIGHT_FLOOR}
-          : {capture: 0.98, dispositions: 0.95, falseFail: 0.1, inducedCasesWithoutGap: 0, excludedShare: 0.2},
+          : {capture: 0.98, dispositions: 0.95, falseFail: 0.1, inducedCasesWithoutGap: 0, excludedShare: 0.2}),
+        unreportedTurn: UNREPORTED_TURN,
+      },
       bin: napl,
     })
   try {
+    const own = (all: Night[]) => all.filter((night) => night.standin === standin)
     if (values.judge) {
-      const found = pooled(history(past), harness, date, values.after ?? null)
+      const rows = history(past).filter((night) => night.harness === harness)
+      standin = rows.some((night) => night.standin)
+      if (standin && rows.some((night) => !night.standin)) return end('cannot-decide', 'history-mixed', {})
+      const found = pooled(rows, harness, date, values.after ?? null)
+      const makers = new Set(rows.map((night) => JSON.stringify(night.by)))
+      by = {rows: [...makers].map((one): unknown => JSON.parse(one))}
       return end(found.status, found.reason, found.metrics)
     }
     history(past)
     if (!existsSync(napl)) throw new Undecided('sut-absent', `no napl binary at ${napl}`)
-    const work = join(out, 'work')
-    rmSync(work, {recursive: true, force: true})
+    const work = freshWork(out)
     const env = isolated(join(work, 'probe'), napl)
     const given = (harness === 'codex' ? values.codex : values.claude) ?? null
     const driver = await connect(harness, given, {live: values.live === true, model: values.model ?? null, env})
     const bench = {napl, work, ...driver}
+    standin = driver.session.standin
+    const named = () => {
+      const {program, version, model} = who(driver.session)
+      return {program, version, model, approver: null}
+    }
     if (tier === 'gate') {
       const found = await gate(bench)
+      by = named()
       return end(found.status, found.reason, {...found.metrics, tokens: driver.session.used})
     }
-    const counts = await sample(bench, scripted('nightly'), 'night')
+    const {cut, ...counts} = await sample(bench, scripted('nightly'), 'night')
+    by = named()
     const tonight = {...counts, tokens: driver.session.used}
-    if (excludedShare(counts) > 0.2 || counts.sent === 0) {
-      return end('cannot-decide', 'infra-exclusions', {tonight})
+    const undecided = cut || excludedShare(counts) > 0.2 || counts.sent === 0
+    if (!undecided || counts.captured < counts.sent) {
+      mkdirSync(dirname(past), {recursive: true})
+      const row = {v: 1, harness, date, standin, undecided, ...by, ...counts}
+      appendFileSync(past, `${scrub(JSON.stringify(row))}\n`)
     }
-    mkdirSync(dirname(past), {recursive: true})
-    appendFileSync(past, `${JSON.stringify({v: 1, harness, date, ...counts})}\n`)
-    const found = pooled(history(past), harness, date, values.after ?? null)
+    if (undecided) return end('cannot-decide', cut ? 'token-cap-cut' : 'infra-exclusions', {tonight})
+    const found = pooled(own(history(past)), harness, date, values.after ?? null)
     return end(found.status, found.reason, {tonight, ...found.metrics})
   } catch (error) {
     if (error instanceof Undecided) {
-      process.stderr.write(`${error.reason}: ${error.message}\n`)
+      say(`${error.reason}: ${error.message}`)
       return end('cannot-decide', error.reason, {})
     }
-    process.stderr.write(`${error instanceof Error ? error.stack : String(error)}\n`)
+    say(`${error instanceof Error ? error.stack : String(error)}`)
     return end('cannot-decide', 'infra', {})
   }
 }

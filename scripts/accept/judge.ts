@@ -1,4 +1,5 @@
 import {parseArgs} from 'node:util'
+import {show} from './secrets.ts'
 
 export type Status = 'pass' | 'fail' | 'cannot-decide'
 export type Bar = {claim: number; alpha: number; bad: number; planned: number; severe: number}
@@ -95,7 +96,7 @@ export function emit(line: {
   const {bin, ...rest} = line
   const rev = process.env['NAPL_REV'] ?? ''
   const sut = {bin, rev: /^[0-9a-f]{7,40}$/.test(rev) ? rev : null}
-  process.stdout.write(`${JSON.stringify({v: 1, ...rest, sut, seed: null})}\n`)
+  show(JSON.stringify({v: 1, ...rest, sut, seed: null}))
   return line.status === 'pass' ? 0 : line.status === 'fail' ? 1 : 3
 }
 

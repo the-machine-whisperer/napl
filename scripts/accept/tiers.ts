@@ -1,11 +1,14 @@
 import {appendFileSync, existsSync, mkdirSync, readFileSync, rmSync} from 'node:fs'
 import {dirname, join, resolve} from 'node:path'
 import {parseArgs} from 'node:util'
-import {HARNESSES, type Harness} from './harness.ts'
+import {compiler} from './code.ts'
+import {HARNESSES, located, UNREPORTED_TURN, who, type Harness} from './harness.ts'
 import {BARS, emit, floor, judge, type Bar, type Floor, type Status} from './judge.ts'
 import {cellName, drivers, FLOWS, taskRun, tasks, type Bench, type Cell, type Task} from './live-run.ts'
-import {list, parse, record, ROOT, text, Undecided, type Json} from './rig.ts'
+import {list, parse, record, ROOT, run as execute, text, Undecided, type Json} from './rig.ts'
+import {say, scrub, show} from './secrets.ts'
 import {startTeam} from './team.ts'
+import {freshWork} from './workdir.ts'
 
 type Tier = 'nightly' | 'weekly' | 'gate'
 type Job = {cell: Cell; task: Task; quarantined: boolean}
@@ -15,9 +18,10 @@ type Result = {
   status: 'pass' | 'fail' | 'excluded'
   retried: boolean
   muted: boolean
+  cut: boolean
   detail: string
 }
-type Night = {tier: string; date: string; cells: Result[]}
+type Night = {tier: string; date: string; standin: boolean; by: unknown; rows: number; cells: Result[]}
 type Quarantine = {task: string; ticket: string; since: string; fixed: string | null}
 type Pool = {name: string; tier: Tier; runs: number; bar: Bar; floor: Floor; cells: string[]}
 
@@ -81,19 +85,30 @@ function history(path: string): Night[] {
         if (!status) {
           throw new Undecided('history-unreadable', `${path}: ${line}`)
         }
-        const flags = {retried: held['retried'] === true, muted: held['muted'] === true}
+        const flags = {retried: held['retried'] === true, muted: held['muted'] === true, cut: held['cut'] === true}
         return {cell: text(held['cell']), task: text(held['task']), status, ...flags, detail: ''}
       })
-      return {tier: text(body['tier']), date, cells}
+      const ran = {standin: body['standin'] !== false, by: body['by'] ?? null}
+      return {tier: text(body['tier']), date, ...ran, rows: 1, cells}
     })
 }
 
 function nights(all: Night[], tier: string): Night[] {
-  const kept = new Map(all.filter((night) => night.tier === tier).map((night) => [night.date, night]))
+  const kept = new Map<string, Night>()
+  for (const night of all.filter((one) => one.tier === tier)) {
+    const held = kept.get(night.date)
+    const merged = held && {...held, rows: held.rows + 1, cells: [...held.cells, ...night.cells]}
+    kept.set(night.date, merged ?? night)
+  }
   return [...kept.values()].toSorted((a, b) => a.date.localeCompare(b.date))
 }
 
-function quarantine(path: string, past: Night[]): Quarantine[] {
+function nightTasks(): Set<string> {
+  return new Set(FLOWS.flatMap((flow) => tasks(flow).slice(0, TIERS.nightly.tasks)).map((task) => task.id))
+}
+
+function quarantine(path: string, past: Night[], date: string): Quarantine[] {
+  const nightly = nightTasks()
   if (!existsSync(path)) throw new Undecided('reference-absent', `no quarantine file ${path}`)
   const entries = list(record(parse(readFileSync(path, 'utf8')))['entries'])
   return entries.map(record).flatMap((entry) => {
@@ -102,6 +117,12 @@ function quarantine(path: string, past: Night[]): Quarantine[] {
     const ticket = text(entry['ticket'])
     if (!task || !since || !ticket) {
       throw new Undecided('quarantine-invalid', `a quarantine needs task, ticket and since: ${JSON.stringify(entry)}`)
+    }
+    if (since > date) {
+      throw new Undecided('quarantine-invalid', `the quarantine of ${task} is dated ${since}, after the run of ${date}`)
+    }
+    if (!nightly.has(task)) {
+      throw new Undecided('quarantine-invalid', `no night runs ${task}: it cannot be quarantined for nights`)
     }
     const fixed = day(entry['fixed'])
     const after = nights(past, 'nightly').filter((night) => fixed !== null && night.date > fixed)
@@ -132,29 +153,34 @@ async function attempt(bench: Bench, job: Job, label: string): Promise<Awaited<R
 
 async function runJobs(bench: Bench, jobs: Job[], sample: string, atGate: boolean): Promise<Result[]> {
   const results: Result[] = []
-  const queue = jobs.map((job) => ({job, failed: false, requeued: false}))
+  const queue = jobs.map((job) => ({job, failed: false, why: '', requeued: false}))
   const worker = async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const {job, requeued} = next
-      const name = {cell: cellName(job.cell), task: job.task.id, muted: false}
+      const name = {cell: cellName(job.cell), task: job.task.id, muted: false, cut: false}
       if (job.quarantined && atGate) {
         results.push({...name, status: 'fail', retried: false, detail: 'quarantined: counts as a fail at gate tier'})
         continue
       }
       const label = `${sample}-${requeued ? 'again' : 'first'}`
       let failed = next.failed
+      let why = next.why
       let outcome = await attempt(bench, job, label)
       if (outcome.status === 'fail' && !failed) {
         failed = true
+        why = outcome.detail
         outcome = await attempt(bench, job, `${label}-retry`)
       }
       if (outcome.status === 'infra' && !requeued) {
-        queue.push({job, failed, requeued: true})
+        queue.push({job, failed, why, requeued: true})
         continue
       }
-      const status = outcome.status === 'infra' ? 'excluded' : outcome.status
-      results.push({...name, status, retried: failed && status === 'pass', detail: outcome.detail})
-      process.stderr.write(`${status}${failed ? ' (retried)' : ''} ${name.cell} ${name.task} ${outcome.detail}\n`)
+      const status = outcome.status === 'infra' ? (failed ? 'fail' : 'excluded') : outcome.status
+      const detail =
+        outcome.status === 'infra' && failed ? `${why}; no later try passed: ${outcome.detail}` : outcome.detail
+      const cut = outcome.cut === true
+      results.push({...name, cut, status, retried: failed && status === 'pass', detail: scrub(detail)})
+      say(`${status}${failed ? ' (retried)' : ''} ${name.cell} ${name.task} ${detail}`)
     }
   }
   const width = Number(process.env['NAPL_LIVE_JOBS']) || 4
@@ -215,6 +241,7 @@ function windowed(all: Night[], one: Pool, date: string, after: string | null, g
   const held = nights(all, one.tier).filter((night) => night.date <= date && (!after || night.date > after))
   const window = after ? held.slice(0, one.runs) : held.slice(-one.runs)
   const recorded = window.flatMap((night) => night.cells)
+  const twice = window.filter((night) => night.rows > 1).map((night) => night.date)
   const results = gated ? asAtGate(recorded, gated) : recorded
   const found = verdict(results, one.cells, one.bar, one.floor)
   const unit = one.floor.of
@@ -228,6 +255,7 @@ function windowed(all: Night[], one: Pool, date: string, after: string | null, g
     last: window.at(-1)?.date ?? null,
     ...found,
   })
+  if (twice.length > 0) return answer('cannot-decide', `date-twice: ${twice.join(' ')}`)
   if (lost.length > 0) return answer('fail', `cell-floor: ${lost.join(' ')}`)
   if (window.length < one.runs) return answer('cannot-decide', 'window-not-full')
   const run = runStatus(found)
@@ -242,6 +270,16 @@ function overall(parts: {status: Status; reason: string | null}[]): {status: Sta
   return worst ? {status: worst.status, reason: worst.reason} : {status: 'pass', reason: null}
 }
 
+function scriptedCells(): string[] {
+  const gaps = FLOWS.flatMap((flow) => ['cursor', 'copilot'].map((gap) => `${flow}/${gap}/solo/review`))
+  return [...fullCells(MODES, POLICIES).map(cellName), ...gaps]
+}
+
+function sameRev(one: string, other: string): boolean {
+  const named = [one, other].every((rev) => /^[0-9a-f]{7,40}$/.test(rev))
+  return named && (one.startsWith(other) || other.startsWith(one))
+}
+
 function scripted(path: string | null): {cells: Map<string, string>; status: Status; reason: string | null} {
   const cells = new Map<string, string>()
   if (!path || !existsSync(path)) return {cells, status: 'cannot-decide', reason: 'scripted-absent'}
@@ -250,7 +288,14 @@ function scripted(path: string | null): {cells: Map<string, string>; status: Sta
   const total = lines.at(-1)
   if (total?.['rig'] !== 'V-20') return {cells, status: 'cannot-decide', reason: 'scripted-absent'}
   const status = total['status'] === 'pass' ? 'pass' : total['status'] === 'fail' ? 'fail' : 'cannot-decide'
-  return {cells, status, reason: status === 'pass' ? null : 'scripted-tier'}
+  if (status !== 'pass') return {cells, status, reason: 'scripted-tier'}
+  const tested = text(record(total['sut'])['rev'])
+  if (!sameRev(tested, process.env['NAPL_REV'] ?? '')) {
+    return {cells: new Map(), status: 'cannot-decide', reason: `scripted-rev: ${tested || 'none'}`}
+  }
+  const missing = scriptedCells().filter((cell) => cells.get(cell) !== 'pass')
+  if (missing.length > 0) return {cells, status: 'cannot-decide', reason: `scripted-cells-missing: ${missing.length}`}
+  return {cells, status, reason: null}
 }
 
 function table(tier: Tier, results: Result[], report: Map<string, string>): string[] {
@@ -327,40 +372,50 @@ async function main(): Promise<number> {
   mkdirSync(out, {recursive: true})
   const date = day(given.date) ?? new Date().toISOString().slice(0, 10)
   const historyPath = given.history ? resolve(given.history) : join(out, 'history.jsonl')
+  const person = given.person ? located(resolve(given.person), '') : null
+  let standin = person !== null
   const end = (status: Status, reason: string | null, metrics: Json) =>
     emit({
-      rig: given.cell ? 'V-20-cell' : 'V-20',
+      rig: `${given.cell ? 'V-20-cell' : 'V-20'}${standin ? '-standin' : ''}`,
       status,
       reason,
       metrics: {tier, date, cellFilter: given.cell ?? null, ...metrics},
-      thresholds: {claim: 0.95, falseFail: 0.1, excludedShare: 0.2, cellFloor: TIERS[tier].floor},
+      thresholds: {
+        claim: 0.95,
+        falseFail: 0.1,
+        excludedShare: 0.2,
+        cellFloor: TIERS[tier].floor,
+        unreportedTurn: UNREPORTED_TURN,
+      },
       bin: given.napl,
     })
   try {
     const past = history(historyPath)
     const listed = resolve(given.quarantine ?? join(ROOT, 'scripts/accept/quarantine.json'))
+    const own = (all: Night[]) => all.filter((night) => night.standin === standin)
     const judged = (all: Night[], gated: Quarantine[] | null) =>
       pools()
         .filter((one) => one.tier === tier)
-        .map((one) => windowed(all, one, date, given.after ?? null, gated))
+        .map((one) => windowed(own(all), one, date, given.after ?? null, gated))
     if (given.judge) {
-      const found = judged(past, quarantine(listed, past))
+      const rows = past.filter((night) => night.tier === tier)
+      if (rows.some((night) => night.standin) && rows.some((night) => !night.standin)) {
+        standin = true
+        return end('cannot-decide', 'history-mixed', {pools: []})
+      }
+      standin ||= rows.some((night) => night.standin)
+      const found = judged(past, quarantine(listed, own(past), date))
       if (found.length === 0) return end('cannot-decide', 'vacuous-run', {pools: []})
       const all = overall(found)
-      return end(all.status, all.reason, {pools: found})
+      const makers = new Set(rows.map((night) => JSON.stringify(night.by)))
+      return end(all.status, all.reason, {by: [...makers].map((one): unknown => JSON.parse(one)), pools: found})
     }
     if (!existsSync(given.napl)) throw new Undecided('sut-absent', `no napl binary at ${given.napl}`)
-    const entries = quarantine(listed, past)
+    quarantine(listed, [], date)
     const cells = liveCells(tier).filter((cell) => !given.cell || cellName(cell).includes(given.cell))
-    const jobs = cells.flatMap((cell) =>
-      tasks(cell.flow)
-        .slice(0, TIERS[tier].tasks)
-        .map((task) => ({cell, task, quarantined: entries.some((entry) => entry.task === task.id)})),
-    )
-    if (jobs.length === 0) throw new Undecided('vacuous-run', `no cell matches ${given.cell}`)
+    if (cells.length === 0) throw new Undecided('vacuous-run', `no cell matches ${given.cell}`)
     mkdirSync(dirname(historyPath), {recursive: true})
-    const work = join(out, 'work')
-    rmSync(work, {recursive: true, force: true})
+    const work = freshWork(out)
     const used: Harness[] = HARNESSES.filter((harness) => cells.some((cell) => cell.harness === harness))
     const found = await drivers(
       used,
@@ -372,16 +427,37 @@ async function main(): Promise<number> {
         napl: given.napl,
       },
     )
+    standin ||= [...found.values()].some((driver) => driver.session.standin)
+    const entries = quarantine(listed, own(past), date)
+    const jobs = cells.flatMap((cell) =>
+      tasks(cell.flow)
+        .slice(0, TIERS[tier].tasks)
+        .map((task) => ({cell, task, quarantined: entries.some((entry) => entry.task === task.id)})),
+    )
+    if (cells.some((cell) => cell.flow === 'spec-as-source')) {
+      const env = compiler({PATH: process.env['PATH'] ?? '/usr/bin:/bin', HOME: join(work, 'probe/home')})
+      const probe = await execute('rustc', ['--version'], {cwd: work, env})
+      if (probe.code !== 0) throw new Undecided('tool-absent:rustc', `the code checks need rustc: ${probe.err}`)
+    }
+    const by = () => ({
+      harnesses: [...found.values()].map((driver) => who(driver.session)),
+      approver: person ?? 'napl review',
+    })
     const team = cells.some((cell) => cell.mode === 'team')
       ? await startTeam(work, {PATH: process.env['PATH'] ?? '/usr/bin:/bin', HOME: join(work, 'probe/home')})
       : null
-    const running: Bench = {napl: given.napl, person: given.person ?? null, work, drivers: found, team}
+    const running: Bench = {napl: given.napl, person, work, drivers: found, team}
     const names = cells.map(cellName)
     const sampled = async (sample: string) => {
       const results = counted(await runJobs(running, jobs, sample, tier === 'gate'), entries, date, tier)
-      const line = {v: 1, tier, date, sample, cells: results.map(({detail: _, ...kept}) => kept)}
-      if (!given.cell) appendFileSync(historyPath, `${JSON.stringify(line)}\n`)
-      return {results, found: verdict(results, names, BARS.gate, TIERS[tier].floor)}
+      const held = verdict(results, names, BARS.gate, TIERS[tier].floor)
+      const decided = held.excludedShare <= 0.2 && !results.some((one) => one.cut)
+      const cellRows = results.map(({detail: _, ...kept}) => kept)
+      const line = {v: 1, tier, date, sample, standin, by: by(), cells: cellRows}
+      if (!given.cell && (decided || results.some((one) => one.status === 'fail'))) {
+        appendFileSync(historyPath, `${scrub(JSON.stringify(line))}\n`)
+      }
+      return {results, found: held}
     }
     let first: Awaited<ReturnType<typeof sampled>>
     let last: Awaited<ReturnType<typeof sampled>>
@@ -396,15 +472,19 @@ async function main(): Promise<number> {
     const partial: {status: Status; reason: string} = {status: 'cannot-decide', reason: 'partial-tier'}
     const report = scripted(given.scripted ? resolve(given.scripted) : null)
     const windows = judged(history(historyPath), null)
+    const heard = windows.filter((one) => one.status === 'fail' || one.reason?.startsWith('date-twice'))
+    const cut: {status: Status; reason: string} = {status: 'cannot-decide', reason: 'token-cap-cut'}
     const parts = [
       runStatus(last.found),
-      ...(tier === 'gate' ? [report] : windows.filter((window) => window.status === 'fail')),
+      ...(last.results.some((one) => one.cut) ? [cut] : []),
+      ...(tier === 'gate' ? [report] : heard),
       ...(tier === 'gate' && given.cell ? [partial] : []),
     ]
     const all = overall(parts)
-    for (const line of table(tier, last.results, report.cells)) process.stdout.write(`${line}\n`)
+    for (const line of table(tier, last.results, report.cells)) show(line)
     const passes = last.results.filter((run) => run.status === 'pass')
     return end(all.status, all.reason, {
+      by: by(),
       freshSample: last !== first,
       firstSample: last === first ? null : first.found.pooled,
       taskRuns: last.results.length,
@@ -416,10 +496,10 @@ async function main(): Promise<number> {
     })
   } catch (error) {
     if (error instanceof Undecided) {
-      process.stderr.write(`${error.reason}: ${error.message}\n`)
+      say(`${error.reason}: ${error.message}`)
       return end('cannot-decide', error.reason, {})
     }
-    process.stderr.write(`${error instanceof Error ? error.stack : String(error)}\n`)
+    say(`${error instanceof Error ? error.stack : String(error)}`)
     return end('cannot-decide', 'infra', {})
   }
 }

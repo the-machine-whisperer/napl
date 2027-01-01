@@ -10,10 +10,23 @@ accept_undecided() {
   exit 3
 }
 
+accept_credentials=(ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN CODEX_API_KEY OPENAI_API_KEY)
+
+accept_withhold() {
+  export -n "${accept_credentials[@]}"
+}
+
+accept_release() {
+  local name
+  for name in "${accept_credentials[@]}"; do
+    [ -z "${!name+set}" ] || export "${name?}"
+  done
+}
+
 accept_build() {
   local rig="$1" root="$2" log="$3"
   command -v cargo >/dev/null 2>&1 || accept_undecided "$rig" "tool-absent:cargo"
-  if ! (cd "$root" && cargo build --locked -p napl -p napl-sync && cargo test --locked -p napl-sync --test accept --no-run) >"$log" 2>&1; then
+  if ! (accept_withhold && cd "$root" && cargo build --locked -p napl -p napl-sync && cargo test --locked -p napl-sync --test accept --no-run) >"$log" 2>&1; then
     tail -n 40 "$log" >&2
     accept_undecided "$rig" "sut-absent"
   fi

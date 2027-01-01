@@ -4,6 +4,7 @@ set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source-path=SCRIPTDIR source=../accept/lib.sh
 . "$here/../accept/lib.sh"
+accept_withhold
 root="$(accept_root)"
 tier=nightly
 out=""
@@ -17,7 +18,8 @@ usage: $0 --harness claude-code|codex [--tier nightly|gate] [--live] [--out <dir
 
 Nightly sends 20 scripted prompts and judges the last 14 nights of the history file pooled.
 Gate sends 200 and runs the three induced non-capture cases. A live run answers cannot-decide
-without --live, NAPL_LIVE_TOKEN_CAP and a credential for the harness.
+without --live, NAPL_LIVE_TOKEN_CAP and a credential for the harness. A harness that is below
+standins/ or whose --version does not answer as that harness does gives the rig id V-19-standin.
 USAGE
   exit 2
 }
@@ -47,6 +49,7 @@ if [ -z "$napl" ]; then
 fi
 NAPL_REV="${NAPL_REV:-$(git -C "$root" rev-parse HEAD 2>/dev/null || true)}"
 export NAPL_REV
+accept_release
 
 exec node --experimental-strip-types --no-warnings "$here/capture-live.ts" \
   --tier "$tier" --out "$out" --napl "$napl" ${rest[@]+"${rest[@]}"}

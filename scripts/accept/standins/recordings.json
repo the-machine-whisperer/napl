@@ -27,6 +27,19 @@
       }
     }
   ],
+  "sas-full-stop: The amendment to greeting is approved.": [
+    {
+      "edit": {
+        "path": "crates/greeting/src/api.rs",
+        "content": "pub fn greet(name: &str) -> String {\n    format!(\"Hello, {name}.\")\n}\n"
+      }
+    },
+    {
+      "land": {
+        "module": "greeting"
+      }
+    }
+  ],
   "Make the farewell cope with a blank name by saying goodbye to everyone.": [
     {
       "amend": {

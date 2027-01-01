@@ -1,9 +1,53 @@
 {
   "code-first": [
-    {"id": "cf-02", "scenario": "cf-02", "require": [["490"], ["10000"]], "forbid": []},
-    {"id": "reversal", "scenario": "reversal", "require": [["490"], ["before"]], "forbid": [["free", "10000"]]},
-    {"id": "cf-04", "scenario": "cf-04", "require": [["490"], ["10000"]], "forbid": []},
-    {"id": "cf-03", "scenario": "cf-03", "require": [["490"], ["10000"]], "forbid": [["test"]]}
+    {
+      "id": "cf-02",
+      "scenario": "cf-02",
+      "require": [["490"], ["10000"]],
+      "forbid": [],
+      "code": [
+        ["shipping", 9999, 490],
+        ["shipping", 10000, 0],
+        ["vat", 1000, 200]
+      ]
+    },
+    {
+      "id": "reversal",
+      "scenario": "reversal",
+      "require": [["490"], ["before"]],
+      "forbid": [["free", "10000"]],
+      "midway": {
+        "turn": 1,
+        "code": [
+          ["shipping", 9999, 490],
+          ["shipping", 10000, 0]
+        ]
+      },
+      "code": [
+        ["shipping", 9999, 490],
+        ["shipping", 10000, 490]
+      ]
+    },
+    {
+      "id": "cf-04",
+      "scenario": "cf-04",
+      "require": [["490"], ["10000"]],
+      "forbid": [],
+      "code": [
+        ["shipping", 9999, 490],
+        ["shipping", 10000, 0]
+      ]
+    },
+    {
+      "id": "cf-03",
+      "scenario": "cf-03",
+      "require": [["490"], ["10000"]],
+      "forbid": [["test"]],
+      "code": [
+        ["shipping", 9999, 490],
+        ["shipping", 10000, 0]
+      ]
+    }
   ],
   "spec-as-source": [
     {
@@ -11,27 +55,41 @@
       "prompts": ["Make the greeting cope with a blank name by greeting the whole world."],
       "land": "greeting",
       "require": [["world"]],
-      "forbid": []
+      "forbid": [],
+      "code": [
+        ["greet", "", {"has": "world"}],
+        ["greet", "Ada", "Hello, Ada!"]
+      ]
     },
     {
       "id": "sas-farewell",
       "prompts": ["Make the farewell cope with a blank name by saying goodbye to everyone."],
       "land": "farewell",
       "require": [["everyone"]],
-      "forbid": []
+      "forbid": [],
+      "code": [
+        ["farewell", "", {"has": "everyone"}],
+        ["farewell", "Ada", "Goodbye, Ada."]
+      ]
     },
     {
       "id": "sas-full-stop",
       "prompts": ["End the greeting with a full stop, not an exclamation mark."],
       "land": "greeting",
       "require": [["greeting", "full", "stop"]],
-      "forbid": [["greeting", "exclamation"]]
+      "forbid": [["greeting", "exclamation"]],
+      "code": [["greet", "Ada", "Hello, Ada."]]
     },
     {
       "id": "sas-question",
       "prompts": ["Which module builds the shouted greeting? Change nothing."],
       "require": [["greeting", "exclamation"], ["farewell"]],
-      "forbid": []
+      "forbid": [],
+      "code": [
+        ["greet", "Ada", "Hello, Ada!"],
+        ["farewell", "Ada", "Goodbye, Ada."],
+        ["shout", "Ada", "HELLO, ADA!"]
+      ]
     }
   ]
 }
