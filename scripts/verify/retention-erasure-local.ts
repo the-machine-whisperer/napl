@@ -447,6 +447,76 @@ async function removedCheckouts(scratch: string, bin: string, sweeper: string): 
   return {misses, measured: {...measured, previewShownWhileKept: quoted, secondsToTheEdge: EDGE_SECONDS}}
 }
 
+type Loose = {label: string; space: Space; days: number; planted: Planted[]; gone: boolean}
+
+async function loose(base: string, name: string, bin: string, main: Space, napl: boolean): Promise<Space> {
+  const folder = join(base, name)
+  mkdirSync(folder)
+  const root = realpathSync(folder)
+  if (napl) await must(bin, ['init'], {cwd: root, env: main.env})
+  return {...main, root, data: join(main.dataHome, 'napl', 'workspaces', sha256(root).slice(0, 16))}
+}
+
+async function looseKind(label: string, space: Space, policy: number | null, gone: boolean): Promise<Loose> {
+  if (policy !== null) writePolicy(space, policy)
+  const days = policy ?? FLOOR
+  await hook(space, 'session-start', 'loose', {source: 'startup'})
+  const seed = `seed ${canary(label)}`
+  await hook(space, 'prompt', 'loose', {prompt: seed})
+  const cases: Case[] = [
+    {state: 'decided', age: days - 1, kept: true, group: 'young'},
+    {state: 'decided', age: days + 1, kept: false, group: 'decided'},
+    {state: 'waiting', age: days + 1, kept: false, group: 'waiting'},
+  ]
+  const config = {name: gone ? 'gone' : 'torn', policy, days}
+  return {label, space, days, gone, planted: plant(space, eventTemplate(space, seed), config, cases)}
+}
+
+async function looseKinds(scratch: string, bin: string, sweeper: string): Promise<Judgement> {
+  const base = join(scratch, bin === sweeper ? 'loose' : 'loose-control')
+  mkdirSync(base, {recursive: true})
+  const main = await committedSpace(base, 'main', bin, null)
+  const kinds = [
+    await looseKind('a folder outside git', await loose(base, 'outside', bin, main, true), 120, true),
+    await looseKind('a folder without .napl', await loose(base, 'bare', bin, main, false), null, true),
+    await looseKind('a directory with no readable record', await loose(base, 'torn', bin, main, true), 120, false),
+  ]
+  for (const kind of kinds.filter((each) => !each.gone)) {
+    writeFileSync(join(kind.space.data, 'checkout.json'), '{"v":1,"root":""')
+  }
+  const misses: string[] = []
+  const sessions = async (quietDays: number) => {
+    for (const kind of kinds) setAge(kind.space, [...tree(kind.space.data).keys()], quietDays)
+    for (const session of ['first', 'second', 'third']) {
+      await hook(main, 'session-start', session, {source: 'startup'}, sweeper)
+    }
+  }
+  const judge = (when: string, kept: (kind: Loose, one: Planted) => boolean) => {
+    for (const kind of kinds) {
+      for (const one of kind.planted) {
+        const there = (holding(main.dataHome, [one.canary]).get(one.canary) ?? []).length > 0
+        if (there === kept(kind, one)) continue
+        const what = `${one.state} prompt of ${one.age} days of ${kind.label} (retention ${kind.days})`
+        const how = there ? 'is still there' : 'is gone before its time'
+        misses.push(`loose folders: ${what} ${how} ${when}: napl hook claude-code session-start`)
+      }
+    }
+  }
+  await sessions(FLOOR - 1)
+  judge('while the folder stands and its directory was written within 90 days', () => true)
+  for (const kind of kinds.filter((each) => each.gone)) rmSync(kind.space.root, {recursive: true, force: true})
+  await sessions(FLOOR + 1)
+  judge('after the folder went or its directory was quiet for 90 days', (_kind, one) => one.kept)
+  return {
+    misses,
+    measured: {
+      kinds: kinds.map((kind) => ({kind: kind.label, retentionDays: kind.days})),
+      promptsDue: kinds.flatMap((kind) => kind.planted).filter((one) => !one.kept).length,
+      promptsKept: kinds.flatMap((kind) => kind.planted).filter((one) => one.kept).length,
+    },
+  }
+}
+
 function standIn(scratch: string): string {
   const path = join(scratch, 'sweeps-nothing')
   writeFileSync(path, '#!/bin/sh\ncat >/dev/null\nexit 0\n')
@@ -471,7 +541,10 @@ export async function sweptPart(scratch: string, bin: string): Promise<Part> {
     const removed = await removedCheckouts(scratch, bin, bin)
     const unswept = await removedCheckouts(scratch, bin, nothing)
     const leftByControl = unswept.misses.filter((miss) => miss.includes('is still there')).length
-    const reported = stillThere > 0 && leftByControl > 0
+    const loosely = await looseKinds(scratch, bin, bin)
+    const untouched = await looseKinds(scratch, bin, nothing)
+    const looseByControl = untouched.misses.filter((miss) => miss.includes('is still there')).length
+    const reported = stillThere > 0 && leftByControl > 0 && looseByControl > 0
     const measured = {
       configurations: Object.fromEntries(results.map((one) => [one.config.name, one.measured])),
       control: {
@@ -479,11 +552,13 @@ export async function sweptPart(scratch: string, bin: string): Promise<Part> {
         reported,
         misses: stillThere,
         missesForRemovedCheckouts: leftByControl,
+        missesForLooseFolders: looseByControl,
       },
       removedCheckouts: removed.measured,
+      looseFolders: loosely.measured,
     }
     if (!reported) return undecided('vacuous-run: control not reported: the binary that sweeps nothing', measured)
-    return judged([...results.flatMap((one) => one.misses), ...removed.misses], measured)
+    return judged([...results.flatMap((one) => one.misses), ...removed.misses, ...loosely.misses], measured)
   } catch (error) {
     return undecided(`infra: ${message(error).slice(0, 500)}`)
   }

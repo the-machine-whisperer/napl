@@ -242,9 +242,9 @@ fn maintain(store_root: &Path, workspace: Option<&Path>, event: &str) {
         return;
     };
     let checkouts = if event == SESSION_START {
-        checkouts::arrive(workspace)
+        checkouts::arrive(store_root, workspace)
     } else {
-        workspace.map_or(Ok(()), checkouts::register)
+        checkouts::register(store_root)
     };
     if let Err(error) = checkouts {
         note(&format!(
