@@ -310,7 +310,7 @@ fn pin_check(root: &Path) -> Check {
     }
 }
 
-fn json_file(path: &Path) -> Option<std::result::Result<Value, String>> {
+pub(crate) fn json_file(path: &Path) -> Option<std::result::Result<Value, String>> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return None,
@@ -320,7 +320,7 @@ fn json_file(path: &Path) -> Option<std::result::Result<Value, String>> {
     Some(serde_json::from_slice(body).map_err(|cause| cause.to_string()))
 }
 
-fn hook_files(root: &Path, harness: Harness) -> Vec<String> {
+pub(crate) fn hook_files(root: &Path, harness: Harness) -> Vec<String> {
     match harness {
         Harness::ClaudeCode => vec![
             harness.hook_file().to_string(),
@@ -342,10 +342,10 @@ fn hook_files(root: &Path, harness: Harness) -> Vec<String> {
     }
 }
 
-struct Registered {
-    missing: Vec<&'static str>,
-    any: bool,
-    broken: Vec<(String, String)>,
+pub(crate) struct Registered {
+    pub(crate) missing: Vec<&'static str>,
+    pub(crate) any: bool,
+    pub(crate) broken: Vec<(String, String)>,
     disabled: Option<String>,
     blocking: Vec<&'static str>,
 }
@@ -378,7 +378,7 @@ fn claude_disabled(root: &Path, environment: &Environment) -> Option<String> {
         .and_then(|(name, on)| on.then_some(name))
 }
 
-fn registered(root: &Path, environment: &Environment, harness: Harness) -> Registered {
+pub(crate) fn registered(root: &Path, environment: &Environment, harness: Harness) -> Registered {
     let mut documents = Vec::new();
     let mut broken = Vec::new();
     let mut disabled = None;
@@ -474,7 +474,7 @@ fn instructed(root: &Path, harness: Harness) -> bool {
     }
 }
 
-fn plugin_enabled(root: &Path, environment: &Environment) -> bool {
+pub(crate) fn plugin_enabled(root: &Path, environment: &Environment) -> bool {
     let mut files = vec![
         root.join(".claude/settings.local.json"),
         root.join(".claude/settings.json"),

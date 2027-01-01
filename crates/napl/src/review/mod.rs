@@ -3,6 +3,7 @@ mod darwin;
 #[cfg(target_os = "macos")]
 mod darwin_sys;
 mod decisions;
+mod hooks_gone;
 mod index;
 mod inflate;
 mod outside;

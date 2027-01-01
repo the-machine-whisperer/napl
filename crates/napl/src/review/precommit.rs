@@ -8,6 +8,7 @@ use napl_store::store_io::{load_pack_index, loose_object_names, pack_names};
 use serde_json::{json, Value};
 
 use super::decisions::{undecided_bytes, Judge};
+use super::hooks_gone;
 use super::outside::outside_covers;
 use super::policy::{default_policy, failure_json, load_policy_file, parse_policy, POLICY_FILE};
 use super::queue::plain;
@@ -1066,6 +1067,9 @@ pub fn run_precommit(cwd: &Path, args: &[String]) -> Result<CliResult> {
     let paths = piped_paths(&workspace)?;
     if let Err(err) = unattributed::signal(&workspace, &paths) {
         eprintln!("napl precommit: cannot record the unattributed-change gap: {err}");
+    }
+    if let Err(err) = hooks_gone::signal(&workspace) {
+        eprintln!("napl precommit: cannot record the hooks-missing gap: {err}");
     }
     Ok(
         match first_refusal(&workspace, &paths, &hook_env(cwd), false)? {

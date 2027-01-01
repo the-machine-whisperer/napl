@@ -41,10 +41,17 @@ the retention of the event log, set by `localRetentionDays`, 90 days by default.
 
 ### Hooks missing or untrusted
 
-No gap is recorded if no hook ever runs, so look for silence: `napl doctor` says
-`no prompt events yet` after you have sent prompts. Run `napl init --agent <name>` again. In
-Claude Code, check that hooks are not disabled. In Codex, run `/hooks` and trust them. In
-Cursor and Copilot, reload and trust the folder.
+Hooks that are registered but never run leave no gap, so look for silence: `napl doctor` says
+`no prompt events yet` after you have sent prompts. In Claude Code, check that hooks are not
+disabled. In Codex, run `/hooks` and trust them. In Cursor and Copilot, reload and trust the
+folder.
+
+### hooks-missing
+
+The workspace is set up for a harness, and its prompt hook is registered in no project, local or
+user configuration, so its prompts are no longer captured. The next `napl precommit` records
+this once. Run `napl init --agent <name>` again. A configuration you moved with
+`CLAUDE_CONFIG_DIR` or `CODEX_HOME` is not read.
 
 ### no-hook-events
 

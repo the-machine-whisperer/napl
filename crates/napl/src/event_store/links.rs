@@ -20,6 +20,7 @@ pub const DELEGATION_EVENT: &str = "subagent-start";
 pub const STOP_EVENT: &str = "stop";
 pub const SESSION_END_EVENT: &str = "session-end";
 pub const NO_HOOK_GAP: &str = "no-hook-events";
+pub const HOOKS_MISSING_GAP: &str = "hooks-missing";
 const ACTIVE_SLACK_MILLIS: u64 = 10 * 60 * 1000;
 const TOOL_DONE_EVENT: &str = "post-tool";
 const CHANGES_RECORD: &str = "changes";
