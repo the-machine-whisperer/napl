@@ -1613,3 +1613,625 @@ fn a_path_used_again_is_swept_although_its_record_said_never() {
         assert!(!machine.held("second ocelot"), "{label}");
     }
 }
+
+impl Machine {
+    fn record(&self, area: &Path) -> Value {
+        serde_json::from_slice(&std::fs::read(area.join("checkout.json")).unwrap()).unwrap()
+    }
+
+    fn year(&self, name: &str) -> PathBuf {
+        let folder = self.outside_git(name);
+        keep_for(&folder, 365);
+        folder
+    }
+
+    fn turn(&self) -> PathBuf {
+        self.data.join("napl/folder-records/turn")
+    }
+
+    fn crowd(&self, count: usize) -> Vec<PathBuf> {
+        (0..count)
+            .map(|number| {
+                let folder = self.plain(&format!("stands-{number}"));
+                self.session_start(&folder);
+                folder
+            })
+            .collect()
+    }
+
+    fn last_of(&self, folders: &[PathBuf]) -> PathBuf {
+        folders
+            .iter()
+            .max_by_key(|folder| self.area(folder))
+            .unwrap()
+            .clone()
+    }
+}
+
+#[test]
+fn a_session_on_a_branch_without_napl_keeps_the_days_its_record_names() {
+    let machine = Machine::new("days-branch");
+    let repo = machine.repository("repo");
+    keep_for(&repo, 365);
+    machine.session_start(&repo);
+    let area = machine.asked(&repo, "Ask the switched serval");
+    std::fs::remove_dir_all(repo.join(".napl")).unwrap();
+
+    machine.long_ago(&[&area], 100);
+    machine.session_start(&repo);
+    assert!(machine.held("switched serval"));
+    assert_eq!(machine.record(&area)["days"], 365);
+
+    machine.long_ago(&[&area], 266);
+    machine.session_start(&repo);
+    assert!(!machine.held("switched serval"));
+}
+
+#[test]
+fn a_policy_that_does_not_read_or_is_missing_shortens_nothing() {
+    for (label, torn) in [("days-torn", true), ("days-absent", false)] {
+        let machine = Machine::new(label);
+        let repo = machine.repository("repo");
+        keep_for(&repo, 365);
+        machine.session_start(&repo);
+        let area = machine.asked(&repo, "Ask the conflicted serval");
+        let asked = machine.prompt(&repo, "Ask the drafted serval");
+        machine.drafted(&repo, &asked, "Servals ship free.");
+        let policy = repo.join(".napl/policy.json");
+        match torn {
+            true => write(&policy, "<<<<<<< HEAD\n{\"v\":1}\n======="),
+            false => std::fs::remove_file(&policy).unwrap(),
+        }
+
+        machine.long_ago(&[&area], 100);
+        machine.session_start(&repo);
+        assert!(machine.held("conflicted serval"), "{label}");
+        assert!(!files_under(&area.join("proposals")).is_empty(), "{label}");
+        assert_eq!(machine.record(&area)["days"], 365, "{label}");
+
+        machine.long_ago(&[&area], 266);
+        machine.session_start(&repo);
+        assert!(!machine.held("conflicted serval"), "{label}");
+        assert!(files_under(&area.join("proposals")).is_empty(), "{label}");
+    }
+}
+
+#[test]
+fn a_folder_record_rewritten_while_napl_is_away_keeps_its_days() {
+    let machine = Machine::new("days-away");
+    let main = machine.repository("main");
+    let folder = machine.year("folder");
+    machine.session_start(&folder);
+    let area = machine.asked(&folder, "Ask the away serval");
+    std::fs::rename(folder.join(".napl"), folder.join("napl-away")).unwrap();
+    machine.session_start(&folder);
+    assert_eq!(machine.record(&area)["days"], 365);
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    machine.long_ago(&[&area], 100);
+    machine.sessions(&main, 3);
+    assert!(machine.held("away serval"));
+
+    machine.long_ago(&[&area], 266);
+    machine.sessions(&main, 3);
+    assert!(!machine.held("away serval"));
+}
+
+#[test]
+fn a_lowered_policy_is_followed_by_the_next_session_in_its_folder() {
+    let machine = Machine::new("days-lowered");
+    let folder = machine.year("folder");
+    machine.session_start(&folder);
+    let asked = machine.prompt(&folder, "Ask the lowered serval");
+    machine.settle(&folder, &asked, "transient");
+    let area = machine.area(&folder);
+    machine.long_ago(&[&area], 40);
+    machine.session_start(&folder);
+    assert!(machine.held("lowered serval"));
+
+    keep_for(&folder, 30);
+    machine.session_start(&folder);
+
+    assert!(!machine.held("lowered serval"));
+    assert_eq!(machine.record(&area)["days"], 30);
+}
+
+#[test]
+fn the_days_read_with_a_folder_hold_while_it_cannot_be_reached() {
+    let machine = Machine::new("days-drive");
+    let main = machine.repository("main");
+    machine.plain("drive");
+    let folder = machine.year("drive/proj");
+    let area = machine.asked(&folder, "Ask the seen serval");
+    machine.long_ago(&[&area], 100);
+    machine.sessions(&main, 3);
+    std::fs::rename(
+        machine.scratch.root.join("drive"),
+        machine.scratch.root.join("off"),
+    )
+    .unwrap();
+
+    machine.long_ago(&[&area], 91);
+    machine.sessions(&main, 3);
+    assert!(machine.held("seen serval"));
+
+    machine.long_ago(&[&area], 175);
+    machine.sessions(&main, 3);
+    assert!(!machine.held("seen serval"));
+}
+
+#[test]
+fn napls_own_notes_are_no_write_and_go_with_their_directory() {
+    let machine = Machine::new("notes-own");
+    let main = machine.repository("main");
+    let notes = [
+        "looked.tmp-2147483646",
+        "reported.tmp-2147483646",
+        "seen-folder.tmp-2147483646",
+        "hooks-missing-claude-code",
+        "hooks-missing-codex.tmp-2147483646",
+    ];
+    let quiet: Vec<PathBuf> = (0..notes.len())
+        .map(|number| {
+            machine.asked(
+                &machine.plain(&format!("quiet-{number}")),
+                "Ask the noted nyala",
+            )
+        })
+        .collect();
+    let gone = machine.plain("gone");
+    machine.session_start(&gone);
+    let removed = machine.asked(&gone, "Ask the marked nyala");
+    std::fs::remove_dir_all(&gone).unwrap();
+    let mut all: Vec<&Path> = quiet.iter().map(PathBuf::as_path).collect();
+    all.push(&removed);
+    machine.long_ago(&all, 91);
+    for (area, note) in quiet.iter().zip(notes) {
+        write(&area.join(note), "new");
+    }
+    for note in notes {
+        write(&removed.join(note), "new");
+    }
+
+    machine.sessions(&main, 8);
+
+    assert!(!machine.held("noted nyala"));
+    assert!(!machine.held("marked nyala"));
+    assert!(!removed.exists(), "{:?}", files_under(&removed));
+}
+
+#[test]
+fn a_directory_whose_lock_cannot_be_had_is_not_looked_into() {
+    let machine = Machine::new("locked-unwalked");
+    let main = machine.repository("main");
+    let area = machine.asked(&machine.plain("folder"), "Ask the locked lynx");
+    write(&area.join("index.lock"), "");
+
+    machine.sessions(&main, 2);
+    assert!(!area.join("looked").exists());
+
+    std::fs::remove_file(area.join("index.lock")).unwrap();
+    machine.session_start(&main);
+    assert!(area.join("looked").exists());
+}
+
+#[test]
+fn a_blocked_takeover_leaves_one_gap_for_the_same_work() {
+    let machine = Machine::new("takeover-once");
+    let main = machine.repository("main");
+    machine.session_start(&main);
+    let path = machine.scratch.root.join("linked");
+    let linked = linked_worktree(&main, &path, "one");
+    machine.session_start(&linked);
+    machine.prompt(&linked, "Ask the waiting wombat");
+    let area = machine.area(&linked);
+    remove_worktree(&main, &linked);
+    let told = || machine.gaps(&main, "checkout-gone").len();
+
+    mode(&area, 0o500);
+    machine.sessions(&main, 6);
+    mode(&area, 0o700);
+    assert_eq!(told(), 1);
+    machine.session_start(&main);
+    assert_eq!(told(), 2);
+
+    let again = linked_worktree(&main, &path, "two");
+    machine.session_start(&again);
+    machine.prompt(&again, "Ask the second wombat");
+    remove_worktree(&main, &again);
+    mode(&area, 0o500);
+    machine.sessions(&main, 3);
+    mode(&area, 0o700);
+    assert_eq!(told(), 3);
+}
+
+#[test]
+fn folder_records_beyond_one_sessions_share_are_read_in_turn() {
+    let machine = Machine::new("turn-share");
+    let main = machine.repository("main");
+    let folders = machine.crowd(40);
+    let gone = machine.last_of(&folders);
+    let area = machine.asked(&gone, "Ask the crowded caracal");
+    std::fs::remove_dir_all(&gone).unwrap();
+    machine.long_ago(&[&area], 91);
+    let _ = std::fs::remove_file(machine.turn());
+
+    machine.session_start(&main);
+    assert!(machine.held("crowded caracal"));
+
+    machine.sessions(&main, 2);
+    assert!(!machine.held("crowded caracal"));
+    assert!(!area.exists(), "{:?}", files_under(&area));
+}
+
+#[test]
+fn what_is_left_due_in_a_gone_folder_is_taken_up_by_the_next_session() {
+    let machine = Machine::new("turn-pending");
+    let main = machine.repository("main");
+    let folders = machine.crowd(40);
+    let gone = machine.last_of(&folders);
+    let area = machine.asked(&gone, "Ask the undecided civet");
+    std::fs::remove_dir_all(&gone).unwrap();
+    let writer = Running::new();
+    let lingering = old_prompt_by(&area, &writer.pid(), "Ask the lingering civet", 120);
+    stopped_after(&area, &lingering);
+    machine.long_ago(&[&area], 91);
+    machine.sessions(&main, 3);
+    assert!(!machine.held("undecided civet"));
+    assert!(machine.held("lingering civet"));
+
+    writer.end();
+    let mut turn: Value = serde_json::from_slice(&std::fs::read(machine.turn()).unwrap()).unwrap();
+    turn["after"] = json!("");
+    std::fs::write(machine.turn(), turn.to_string()).unwrap();
+    machine.session_start(&main);
+    assert!(!machine.held("lingering civet"));
+}
+
+fn unrecorded_year(label: &str) -> (Machine, PathBuf, PathBuf) {
+    let machine = Machine::new(label);
+    let main = machine.repository("main");
+    let folder = machine.year("folder");
+    (machine, main, folder)
+}
+
+fn kept_for_a_year(machine: &Machine, main: &Path, area: &Path) {
+    machine.long_ago(&[area], 100);
+    machine.sessions(main, 3);
+    assert!(machine.held("year serval"));
+}
+
+#[test]
+fn a_folder_the_events_name_counts_only_when_it_is_this_directorys() {
+    let (machine, main, folder) = unrecorded_year("stop-id");
+    let other = machine.plain("other");
+    write(
+        &other.join(".napl/policy.json"),
+        &json!({"v": 1, "localRetentionDays": 90}).to_string(),
+    );
+    let area = machine.asked(&folder, "Ask the year serval");
+    machine.hook(
+        &folder,
+        "post-tool",
+        json!({"cwd": other, "tool_name": "Bash"}),
+    );
+    kept_for_a_year(&machine, &main, &area);
+}
+
+#[test]
+fn the_newest_events_name_the_folder() {
+    let (machine, main, folder) = unrecorded_year("stop-newest");
+    let other = machine.plain("other");
+    for _ in 0..16 {
+        machine.hook(
+            &folder,
+            "post-tool",
+            json!({"cwd": other, "tool_name": "Bash"}),
+        );
+    }
+    let area = machine.asked(&folder, "Ask the year serval");
+    kept_for_a_year(&machine, &main, &area);
+}
+
+#[test]
+fn more_than_the_newest_event_is_asked_for_the_folder() {
+    let (machine, main, folder) = unrecorded_year("stop-events");
+    let other = machine.plain("other");
+    let area = machine.asked(&folder, "Ask the year serval");
+    for _ in 0..15 {
+        machine.hook(
+            &folder,
+            "post-tool",
+            json!({"cwd": other, "tool_name": "Bash"}),
+        );
+    }
+    kept_for_a_year(&machine, &main, &area);
+}
+
+#[test]
+fn more_than_the_newest_segment_is_read_for_the_folder() {
+    let (machine, main, folder) = unrecorded_year("stop-segments");
+    let area = machine.asked(&folder, "Ask the year serval");
+    for serial in 0..255_u64 {
+        let id = ulid::encode(now_millis() + 1000 + serial, 7);
+        let value =
+            record::disposition(&id, &ulid::encode(now_millis(), 3), "transient", None, "t");
+        let path = area.join("segments").join(format!("{id}-{DEAD}.jsonl"));
+        std::fs::write(path, record::frame(&value)).unwrap();
+    }
+    kept_for_a_year(&machine, &main, &area);
+}
+
+fn linked_with_a_draft(label: &str) -> (Machine, PathBuf, PathBuf, PathBuf) {
+    let machine = Machine::new(label);
+    let main = machine.repository("main");
+    let linked = linked_worktree(&main, &machine.scratch.root.join("linked"), "linked");
+    machine.session_start(&linked);
+    let asked = machine.prompt(&linked, "Ask the kept kudu");
+    machine.drafted(&linked, &asked, "Kudus ship free.");
+    let identity = main.join(".git/napl-repository");
+    (machine, main, linked, identity)
+}
+
+#[test]
+fn a_checkout_whose_repository_id_can_no_longer_be_had_keeps_its_record() {
+    let (machine, main, linked, identity) = linked_with_a_draft("stop-stays");
+    mode(&identity, 0o000);
+    machine.session_start(&linked);
+    mode(&identity, 0o600);
+    remove_worktree(&main, &linked);
+
+    machine.session_start(&main);
+
+    let gaps = machine.gaps(&main, "checkout-gone");
+    assert!(
+        gaps.iter()
+            .any(|gap| gap.contains("1 waiting draft(s) taken over")),
+        "{gaps:?}"
+    );
+}
+
+#[test]
+fn the_days_follow_the_workspace_while_the_repository_id_cannot_be_had() {
+    let (machine, _, linked, identity) = linked_with_a_draft("stop-follows");
+    let area = machine.area(&linked);
+    mode(&identity, 0o000);
+    keep_for(&linked, 365);
+    machine.session_start(&linked);
+    mode(&identity, 0o600);
+
+    assert_eq!(machine.record(&area)["days"], 365);
+    assert!(machine.record(&area)["folder"].is_null());
+}
+
+#[test]
+fn a_record_keeps_its_days_on_a_branch_without_napl() {
+    let machine = Machine::new("stop-branch");
+    let main = machine.repository("main");
+    let linked = linked_worktree(&main, &machine.scratch.root.join("linked"), "linked");
+    keep_for(&linked, 365);
+    machine.session_start(&linked);
+    let area = machine.asked(&linked, "Ask the year serval");
+    std::fs::remove_dir_all(linked.join(".napl")).unwrap();
+    machine.session_start(&linked);
+    assert_eq!(machine.record(&area)["days"], 365);
+    remove_worktree(&main, &linked);
+
+    machine.long_ago(&[&area], 100);
+    machine.sessions(&main, 3);
+    assert!(machine.held("year serval"));
+}
+
+#[test]
+fn a_swept_folder_is_looked_at_again_within_ninety_days() {
+    let (machine, main, folder) = unrecorded_year("stop-wake");
+    let area = machine.asked(&folder, "Ask the year serval");
+    kept_for_a_year(&machine, &main, &area);
+    keep_for(&folder, 90);
+
+    machine.long_ago(&[&area], 91);
+    machine.sessions(&main, 3);
+
+    assert!(!machine.held("year serval"));
+}
+
+#[test]
+fn the_snapshots_of_a_directory_without_a_record_go_by_its_folders_days() {
+    let (machine, main, folder) = unrecorded_year("stop-snapshots");
+    let area = machine.asked(&folder, "Ask the year serval");
+    assert!(!files_under(&area.join("snapshots")).is_empty());
+    kept_for_a_year(&machine, &main, &area);
+    assert!(!files_under(&area.join("snapshots")).is_empty());
+
+    machine.long_ago(&[&area], 266);
+    machine.sessions(&main, 3);
+    assert!(files_under(&area.join("snapshots")).is_empty());
+}
+
+const SILENT_POLICY: &str = r#"{"v": 1}"#;
+
+#[test]
+fn a_policy_that_names_no_days_shortens_nothing() {
+    let machine = Machine::new("days-silent");
+    let main = machine.repository("main");
+    let repo = machine.repository("repo");
+    let removed = machine.year("removed");
+    keep_for(&repo, 365);
+    machine.session_start(&repo);
+    let area = machine.asked(&repo, "Ask the silent serval");
+    let asked = machine.prompt(&repo, "Ask the drafted serval");
+    machine.drafted(&repo, &asked, "Servals ship free.");
+    machine.session_start(&removed);
+    let away = machine.asked(&removed, "Ask the departed serval");
+    write(&repo.join(".napl/policy.json"), SILENT_POLICY);
+    write(&removed.join(".napl/policy.json"), SILENT_POLICY);
+    machine.session_start(&removed);
+    std::fs::remove_dir_all(&removed).unwrap();
+
+    machine.long_ago(&[&area, &away], 100);
+    machine.session_start(&repo);
+    machine.sessions(&main, 3);
+    assert!(machine.held("silent serval"));
+    assert!(machine.held("departed serval"));
+    assert!(!files_under(&area.join("proposals")).is_empty());
+    assert_eq!(machine.record(&area)["days"], 365);
+
+    machine.long_ago(&[&area, &away], 266);
+    machine.session_start(&repo);
+    machine.sessions(&main, 3);
+    assert!(!machine.held("silent serval"));
+    assert!(!machine.held("departed serval"));
+    assert!(files_under(&area.join("proposals")).is_empty());
+
+    let later = machine.prompt(&repo, "Ask the shorter serval");
+    machine.settle(&repo, &later, "transient");
+    machine.long_ago(&[&area], 40);
+    machine.session_start(&repo);
+    assert!(machine.held("shorter serval"));
+    keep_for(&repo, 30);
+    machine.session_start(&repo);
+    assert!(!machine.held("shorter serval"));
+    assert_eq!(machine.record(&area)["days"], 30);
+
+    write(&repo.join(".napl/policy.json"), SILENT_POLICY);
+    machine.session_start(&repo);
+    assert_eq!(machine.record(&area)["days"], 90);
+
+    let never = machine.outside_git("never");
+    write(&never.join(".napl/policy.json"), SILENT_POLICY);
+    machine.session_start(&never);
+    let unread = machine.asked(&never, "Ask the unread serval");
+    machine.long_ago(&[&unread], 89);
+    machine.session_start(&never);
+    assert!(machine.held("unread serval"));
+    machine.long_ago(&[&unread], 2);
+    machine.session_start(&never);
+    assert!(!machine.held("unread serval"));
+}
+
+fn drafts_of(area: &Path) -> usize {
+    files_under(&area.join("proposals")).len()
+}
+
+struct Takeover {
+    machine: Machine,
+    main: PathBuf,
+    own: PathBuf,
+}
+
+impl Takeover {
+    fn new(label: &str) -> Takeover {
+        let machine = Machine::new(label);
+        let main = machine.repository("main");
+        let own = machine.area(&main);
+        Takeover { machine, main, own }
+    }
+
+    fn worktree(&self, name: &str, days: Option<u64>) -> PathBuf {
+        let linked = linked_worktree(&self.main, &self.machine.scratch.root.join(name), name);
+        if let Some(days) = days {
+            keep_for(&linked, days);
+        }
+        self.machine.session_start(&linked);
+        linked
+    }
+
+    fn draft_in(&self, ws: &Path, sentence: &str) -> PathBuf {
+        let asked = self.machine.prompt(ws, &format!("Ask this: {sentence}"));
+        self.machine.drafted(ws, &asked, sentence);
+        self.machine.area(ws)
+    }
+
+    fn after(&self, days: u64) -> String {
+        self.machine.long_ago(&[&self.own], days);
+        self.machine.session_start(&self.main)
+    }
+}
+
+#[test]
+fn what_is_taken_over_keeps_the_longer_days() {
+    let case = Takeover::new("taken-longer");
+    let linked = case.worktree("linked", Some(365));
+    let from = case.draft_in(&linked, "Pumas ship free.");
+    write(&from.join("decisions/d1.json"), r#"{"id":"d1"}"#);
+    case.machine.session_start(&case.main);
+    case.draft_in(&case.main, "Lynxes ship free.");
+    remove_worktree(&case.main, &linked);
+    case.machine.long_ago(&[&from, &case.own], 100);
+
+    let digest = case.machine.session_start(&case.main);
+
+    assert_eq!(drafts_of(&case.own), 1, "only its own draft went");
+    assert!(case.own.join("decisions/d1.json").exists());
+    assert!(!digest.contains("draft "), "{digest}");
+    let near = case.after(264);
+    assert!(near.contains("draft "), "{near}");
+    assert_eq!(drafts_of(&case.own), 1);
+    assert!(case.own.join("decisions/d1.json").exists());
+    case.after(2);
+    assert_eq!(drafts_of(&case.own), 0);
+    assert!(!case.own.join("decisions/d1.json").exists());
+    let gaps = case.machine.gaps(&case.main, "draft-expired");
+    assert!(
+        gaps.iter().any(|gap| gap.contains("after 365 days")),
+        "{gaps:?}"
+    );
+    assert!(files_under(&case.own.join("taken-days")).is_empty());
+
+    let case = Takeover::new("taken-twice");
+    let first = case.worktree("first", Some(365));
+    case.draft_in(&first, "Okapis ship free.");
+    let second = case.worktree("second", None);
+    remove_worktree(&case.main, &first);
+    case.machine.session_start(&second);
+    assert_eq!(drafts_of(&case.machine.area(&second)), 1);
+    let from = case.machine.area(&second);
+    remove_worktree(&case.main, &second);
+    case.machine.long_ago(&[&from], 100);
+    case.machine.session_start(&case.main);
+    assert_eq!(drafts_of(&case.own), 1);
+    keep_for(&case.main, 30);
+    case.after(264);
+    assert_eq!(drafts_of(&case.own), 1);
+    case.after(2);
+    assert_eq!(drafts_of(&case.own), 0);
+
+    let case = Takeover::new("taken-by-longer");
+    let linked = case.worktree("linked", Some(30));
+    let from = case.draft_in(&linked, "Tapirs ship free.");
+    keep_for(&case.main, 365);
+    remove_worktree(&case.main, &linked);
+    case.machine.session_start(&case.main);
+    assert_eq!(drafts_of(&from), 0);
+    case.after(364);
+    assert_eq!(drafts_of(&case.own), 1);
+    case.after(2);
+    assert_eq!(drafts_of(&case.own), 0);
+
+    let case = Takeover::new("taken-gone");
+    let elsewhere = case.machine.repository("elsewhere");
+    let first = case.worktree("first", Some(365));
+    case.draft_in(&first, "Civets ship free.");
+    let second = case.worktree("second", None);
+    remove_worktree(&case.main, &first);
+    case.machine.session_start(&second);
+    let from = case.machine.area(&second);
+    remove_worktree(&case.main, &second);
+    case.machine.long_ago(&[&from], 100);
+    case.machine.sessions(&elsewhere, 2);
+    assert_eq!(drafts_of(&from), 1);
+    case.machine.long_ago(&[&from], 266);
+    case.machine.sessions(&elsewhere, 2);
+    assert!(!from.exists(), "{:?}", files_under(&from));
+
+    let case = Takeover::new("taken-torn");
+    let linked = case.worktree("linked", Some(365));
+    case.draft_in(&linked, "Genets ship free.");
+    remove_worktree(&case.main, &linked);
+    case.machine.session_start(&case.main);
+    let notes = files_under(&case.own.join("taken-days"));
+    assert_eq!(notes.len(), 1);
+    write(&notes[0], "torn");
+    case.after(400);
+    assert_eq!(drafts_of(&case.own), 1);
+}

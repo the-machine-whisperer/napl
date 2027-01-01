@@ -104,6 +104,10 @@ pub struct Undecided {
     pub aside: Vec<Aside>,
 }
 
+pub fn hooks_marker(harness: &str) -> String {
+    format!("{HOOKS_MISSING_GAP}-{harness}")
+}
+
 pub(crate) fn canonical(workspace: &Path) -> PathBuf {
     let resolved = fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
     find_workspace_root(&resolved).unwrap_or(resolved)

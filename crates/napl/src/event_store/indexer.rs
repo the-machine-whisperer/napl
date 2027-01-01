@@ -206,6 +206,11 @@ fn staged_writer(name: &str) -> Option<u64> {
     after.split('-').next()?.parse().ok()
 }
 
+pub fn staged_base(name: &str) -> Option<&str> {
+    staged_writer(name)?;
+    name.split_once(STAGED).map(|(base, _)| base)
+}
+
 pub fn drop_staged(dir: &Path) -> bool {
     let Ok(entries) = fs::read_dir(dir) else {
         return false;

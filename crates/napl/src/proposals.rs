@@ -220,7 +220,7 @@ pub fn waiting_in(data: &Path) -> Vec<String> {
         .collect()
 }
 
-pub fn adopt(from: &Path, into: &Path) -> std::io::Result<()> {
+pub fn adopt(from: &Path, into: &Path, days: u64) -> std::io::Result<()> {
     let waiting = waiting_in(from);
     let decisions = json_files(&from.join(LOCAL_DECISIONS));
     let moves = waiting
@@ -234,6 +234,7 @@ pub fn adopt(from: &Path, into: &Path) -> std::io::Result<()> {
         if !source.exists() || target.exists() {
             continue;
         }
+        retention::keep_taken(into, name, retention::kept_days(from, name, days))?;
         layout::make_dirs(&into.join(area))?;
         std::fs::rename(&source, &target)?;
     }
@@ -467,14 +468,24 @@ pub fn expiring(workspace: &Path, now_millis: u64) -> Vec<Expiring> {
     let Ok(data) = links::data_dir(workspace) else {
         return Vec::new();
     };
+    let waiting = waiting_in(&data);
+    if waiting.is_empty() {
+        return Vec::new();
+    }
     let drafts = read_local(workspace, DRAFTS);
-    let kept = retention::millis(retention::days(workspace));
-    waiting_in(&data)
+    let days = retention::days_at(workspace, &data);
+    let warned = now_millis.saturating_add(WARNING_MILLIS);
+    waiting
         .into_iter()
         .filter(|id| !shared.contains(id))
         .filter_map(|id| {
-            let gone_at_millis = written.get(&(DRAFTS, id.clone()))?.saturating_add(kept);
-            (gone_at_millis <= now_millis.saturating_add(WARNING_MILLIS)).then(|| Expiring {
+            let modified = *written.get(&(DRAFTS, id.clone()))?;
+            let gone = |days| modified.saturating_add(retention::millis(days));
+            if gone(days) > warned {
+                return None;
+            }
+            let gone_at_millis = gone(retention::kept_days(&data, &id, days));
+            (gone_at_millis <= warned).then(|| Expiring {
                 module: drafts
                     .get(&id)
                     .map_or(UNREADABLE_MODULE, module_of)
@@ -487,35 +498,47 @@ pub fn expiring(workspace: &Path, now_millis: u64) -> Vec<Expiring> {
 }
 
 pub fn expire_drafts(workspace: &Path, now_millis: u64) -> usize {
-    let days = retention::days(workspace);
+    let written = last_written(workspace);
+    if written.is_empty() {
+        return 0;
+    }
+    let Ok(data) = links::data_dir(workspace) else {
+        return 0;
+    };
+    let days = retention::days_at(workspace, &data);
     let cutoff = |days| now_millis.saturating_sub(retention::millis(days));
-    let drafted = cutoff(days);
-    let decided = cutoff(retention::waiting_days(days));
     let shared = shared_ids(workspace);
-    let due: Vec<(&str, String)> = last_written(workspace)
+    let due: Vec<(&str, String, u64)> = written
         .into_iter()
-        .filter(|((group, name), modified)| {
-            if *group == DRAFTS {
-                *modified < drafted && !shared.contains(name)
-            } else {
-                *modified < decided
+        .filter_map(|((group, name), modified)| {
+            let draft = group == DRAFTS;
+            let floor = |days| {
+                cutoff(if draft {
+                    days
+                } else {
+                    retention::waiting_days(days)
+                })
+            };
+            if modified >= floor(days) || (draft && shared.contains(&name)) {
+                return None;
             }
+            let kept = retention::kept_days(&data, &name, days);
+            (modified < floor(kept)).then_some((group, name, kept))
         })
-        .map(|(key, _)| key)
         .collect();
     let drafts = local_dir(workspace, DRAFTS).ok();
     let statuses = read_local(workspace, STATUSES);
     let held = read_local(workspace, DRAFTS);
     let gaps: Vec<(&str, String)> = due
         .iter()
-        .filter(|(group, name)| {
+        .filter(|(group, name, _)| {
             *group == DRAFTS
                 && statuses.get(name).and_then(settled_state).is_none()
                 && drafts
                     .as_ref()
                     .is_some_and(|dir| dir.join(format!("{name}.json")).exists())
         })
-        .map(|(_, name)| {
+        .map(|(_, name, days)| {
             let module = held.get(name).map_or(UNREADABLE_MODULE, module_of);
             let detail = format!("proposal {name} of module {module} was never landed and its draft is removed after {days} days without a change");
             (DRAFT_EXPIRED_GAP, detail)
@@ -525,7 +548,7 @@ pub fn expire_drafts(workspace: &Path, now_millis: u64) -> usize {
         return 0;
     }
     let mut removed = 0;
-    for (group, name) in due {
+    for (group, name, _) in due {
         let areas: &[&str] = if group == DRAFTS {
             &[DRAFTS, STATUSES]
         } else {
@@ -535,7 +558,10 @@ pub fn expire_drafts(workspace: &Path, now_millis: u64) -> usize {
             .iter()
             .filter(|area| remove_local(workspace, area, &name).is_ok())
             .count();
-        removed += usize::from(gone == areas.len());
+        if gone == areas.len() {
+            retention::drop_taken(&data, &name);
+            removed += 1;
+        }
     }
     removed
 }

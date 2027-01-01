@@ -53,6 +53,10 @@ pub fn workspaces_dir(data_home: &Path) -> PathBuf {
     data_home.join("napl").join("workspaces")
 }
 
+pub fn folder_records_dir(data_home: &Path) -> PathBuf {
+    data_home.join("napl").join("folder-records")
+}
+
 pub fn workspace_dir(data_home: &Path, id: &str) -> PathBuf {
     workspaces_dir(data_home).join(id)
 }
