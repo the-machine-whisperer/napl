@@ -3,6 +3,7 @@ use crate::db::{db_err, scoped, Db, RefState};
 use crate::hold::{self, Access};
 use crate::landing::{self, Audited};
 use crate::locks;
+use crate::merge;
 use crate::policy::{self, Policy};
 use crate::records::{self, Records};
 use crate::refname::RefKind;
@@ -818,6 +819,7 @@ pub async fn cas(
     )
     .await?;
     let done = write_move(&tx, ctx, ref_name, request, walk.as_ref()).await?;
+    merge::owe(&tx, &ctx.org, &ctx.project, done.version).await?;
     still(&tx, who, &ctx.project, Role::moves_refs).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(done)

@@ -71,7 +71,7 @@ The service reaches Postgres and the bucket over TLS (rustls), verified against 
 
 A request can be over, because its client hung up or it ran into an error, while the database still works on what it sent. Its connection counts as taken until the database has answered an empty query sent after it, for 3 seconds at most, and is then closed instead. So a crowd that asks and hangs up makes no more connections than a crowd that waits.
 
-The schema is the versioned SQL files under `migrations/` (the fourth adds the records column of `refs`, the fifth the web sign-in links and web sessions, the sixth the hold switches of a project, the flag of a freeze of the whole server, the quota and byte count of each project and the invitations, the seventh the org a sign-in is limited to, the inviter a wrong code counts against the people each org has known, those who are members when it runs included, the root of each grant, the branch of each grant and the branches it was made with (section tenancy), and the standings and chains that sign-ins and grants hang on (section locks) and the names being erased (section erasure), all worked out for what exists), applied at start in order under a transaction advisory lock and recorded in `schema_migrations`, retrying for up to 30 seconds while the database comes up. Every table that holds tenant data (`orgs`, `projects`, `members`, `grants`, `objects`, `edges`, `closed`, `decisions`, `decision_uploads`, `prompt_refs`, `refs`, `events`, `move_decisions`, `policies`, `audit`, `spent_approvals`, `verified_landings`, `project_usage`, `invitations`, `org_people`, `grant_standings`, `grant_branches`) has row-level security enabled and forced, and its one tenant policy compares `org` with the transaction setting `app.org`. One function of the owner, `who_asks`, answers for a list of hashes whose sign-in, grant, web session or used refresh token each is, the org it is limited to if it is, and what its holder is in one project; it returns nothing for a hash it does not find (section endings). Five narrow read policies let a lookup find a grant, what that grant stands on, the branches it was made with, or an invitation by the hash it presents (`app.token_hash`) and a member's own memberships (`app.principal`). Triggers write every principal who becomes a member, in whatever way, into `org_people` for the org and give them a `principals` row, whose deletion by an erasure takes the name out again. Triggers give every new project its `project_usage` row, keep `used_bytes` there the sum of the sizes of the project's object rows, whoever inserts or deletes them, and start a project provisioned during a freeze of the whole server as frozen, and plant the branch of every new grant. The administrative role has its own permissive policy. The service role is never a superuser, never has `BYPASSRLS`, owns no table, is not a member of the owner, has no update, delete or truncate right on `audit` and cannot change `schema_migrations`; the service refuses to start if its role could bypass row-level security. A trigger refuses every update, delete and truncate of `audit` for every role, with one exception: an erasure may replace `actor`, `before` and `after` and nothing else.
+The schema is the versioned SQL files under `migrations/` (the fourth adds the records column of `refs`, the fifth the web sign-in links and web sessions, the sixth the hold switches of a project, the flag of a freeze of the whole server, the quota and byte count of each project and the invitations, the seventh the org a sign-in is limited to, the inviter a wrong code counts against the people each org has known, those who are members when it runs included, the root of each grant, the branch of each grant and the branches it was made with (section tenancy), and the standings and chains that sign-ins and grants hang on (section locks) and the names being erased (section erasure), all worked out for what exists, the eighth the merge previews that are owed, one for every project that has a ref besides `branches/main`, and the index of web links by name and limit (section merge)), applied at start in order under a transaction advisory lock and recorded in `schema_migrations`, retrying for up to 30 seconds while the database comes up. Every table that holds tenant data (`orgs`, `projects`, `members`, `grants`, `objects`, `edges`, `closed`, `decisions`, `decision_uploads`, `prompt_refs`, `refs`, `events`, `move_decisions`, `policies`, `audit`, `spent_approvals`, `verified_landings`, `project_usage`, `invitations`, `org_people`, `grant_standings`, `grant_branches`, `owed_previews`) has row-level security enabled and forced, and its one tenant policy compares `org` with the transaction setting `app.org`. One function of the owner, `who_asks`, answers for a list of hashes whose sign-in, grant, web session or used refresh token each is, the org it is limited to if it is, and what its holder is in one project; it returns nothing for a hash it does not find (section endings). Six narrow read policies exist. One finds the owed previews (section merge). Five let a lookup find a grant, what that grant stands on, the branches it was made with, or an invitation by the hash it presents (`app.token_hash`) and a member's own memberships (`app.principal`). Triggers write every principal who becomes a member, in whatever way, into `org_people` for the org and give them a `principals` row, whose deletion by an erasure takes the name out again. Triggers give every new project its `project_usage` row, keep `used_bytes` there the sum of the sizes of the project's object rows, whoever inserts or deletes them, and start a project provisioned during a freeze of the whole server as frozen, and plant the branch of every new grant. The administrative role has its own permissive policy. The service role is never a superuser, never has `BYPASSRLS`, owns no table, is not a member of the owner, has no update, delete or truncate right on `audit` and cannot change `schema_migrations`; the service refuses to start if its role could bypass row-level security. A trigger refuses every update, delete and truncate of `audit` for every role, with one exception: an erasure may replace `actor`, `before` and `after` and nothing else.
 
 With both URLs set the service logs in as the role named in the service URL, which migrate creates with that password. With only one URL, the one for development and the contention rig, the service switches each pooled connection to the restricted role `napl_sync_service` with `SET ROLE`. `check_migrated` only verifies that the schema is at the latest version and that the role is safe.
 
@@ -258,11 +258,15 @@ The evaluation runs in a child process of the service, `napl-sync-api evaluate`,
 
 ## merge
 
-An in-process queue worker (C-21) previews after every client ref move, and never writes a `branches/*` ref. The target is `branches/main`, else `branches/master`. For every other branch whose head diverged from the target's through the event graph, it merges the two against their merge base with `napl-store`'s merge. For every approved proposal ref it reports the sentences and sections the proposal edits that the target's prompt no longer holds. Conflicts become a canonical JSON blob (the source and target refs and values, and the conflicts) at `conflicts/<first 32 hex of the source ref's sha256>`, moved and audited like any ref with the actor `merge-worker`; a conflict that is gone removes its ref.
+An in-process queue worker (C-21) previews after every client ref move, and never writes a `branches/*` ref. The target is `branches/main`, else `branches/master`. For every other branch whose head diverged from the target's through the event graph, it merges the two against their merge base with `napl-store`'s merge. For every approved proposal ref it reports the sentences and sections the proposal edits that the target's prompt no longer holds. A section is gone when no section of the target's prompt has its anchor, the whole name, with the anchors exactly as `napl` reads them (`napl::amend::outline`): those set by `{#...}` where the name is allowed, the slugs of titles, the heading path of a title that is shared, and that of the text before the first heading. So a heading inside a backtick fence or a docs fence is none. `napl` reads a `~~~` fence as prose and lets a line of three backticks end a longer fence, so a heading in those counts here as it does there. Conflicts become a canonical JSON blob (the source and target refs and values, and the conflicts) at `conflicts/<first 32 hex of the source ref's sha256>`, moved and audited like any ref with the actor `merge-worker`; a conflict that is gone removes its ref.
 
 A report is written as an upload is: first its bytes, with no transaction open, then the row that counts them, in a transaction that waits for the project's byte count and does not hold the project, and last the ref, in a transaction that takes the project's row for that alone, for at most 900 milliseconds, and first makes sure that the report is still stored. The transaction of the row takes the project's row too, but last, only to read the switches and commit. So the worker never keeps anybody waiting for the project while it waits for uploads or the bucket. When the row does not come about, the worker removes the bytes it put, and never bytes that were there already; a report whose ref does not move stays counted, nothing reaches it and `gc` deletes it.
 
-The worker writes nothing that lasts to a frozen or suspended project: no object, ref or event. It reads the switches before it starts, again under the project's lock before the report's row is committed and again under it in the transaction of the ref, so once a freeze is committed no row and no ref is written, and bytes put meanwhile are removed again. The job stays in the queue, is tried again every 2 seconds and previews the project as it then stands after the thaw or resume. The queue is in memory: a job still waiting when the service stops is dropped, and the next ref move of the project previews it again.
+The worker writes nothing that lasts to a frozen or suspended project: no object, ref or event. It reads the switches before it writes, again under the project's lock before the report's row is committed and again under it in the transaction of the ref, so once a freeze is committed no row and no ref is written, and bytes put meanwhile are removed again.
+
+That a preview is owed is a row of `owed_previews`: the org, the project and the version of its refs the preview is owed up to, and no ref, name of a person or text. The transaction that moves a ref for a client writes it, so no such move is answered without it; the worker's own moves and a call that only sets records write none. To make a preview the worker takes the project's claim, an advisory lock of a transaction of its own that it tries and never waits for, so of two servers on one database one makes it and the other leaves it. Under the claim it reads the version and the refs in one statement, writes what differs and takes the row away with the claim, but only while its version is still that one: a move that came meanwhile keeps the row, and the project is previewed again. The row is not locked while a preview is made, so no push waits for one. The comparisons of prompts run away from the runtime: `napl`'s reading of a prompt with thousands of headings takes many seconds. A server killed at any step leaves the row, and whoever makes it next writes only what is not written yet. The database ends a claim that has said nothing for 10 seconds, which its holder keeps off by an empty query every 2 seconds, so a server whose host is gone keeps nobody out for longer; and before each move of a ref the maker asks its claim once more, so one that was stopped and wakes up writes no ref. The transactions in which the worker holds an object's name while it talks to the bucket end after the same silence.
+
+A server previews at once what its own pushes name, and at its start and every 2 seconds every project the table holds, which `select org, project from owed_previews` finds past row-level security through a select-only policy of this table for `app.previews`. It reads as many rows as projects are owed a preview, however many projects there are. A preview that fails is logged, keeps its row and is tried again by that server after 0, 1, 3, 7, 15 and from then on 31 looks, and at once after a push to the project or a restart. A frozen or suspended project keeps its row without a word and is tried at every look, so it is previewed after the thaw or resume, also by a server that was started meanwhile. The row names nobody, so the erasure of a person leaves it, and what is owed is made.
 
 ## maintenance
 
@@ -526,6 +530,72 @@ expect: { outcomes: [resource-limit, resource-limit, query-error] }
 name: a diverged branch and a stale approved proposal each get a conflict ref and no branch moves
 given: { main: one-sentence-edit, feature: the-same-sentence-edit, proposal: the-same-sentence-edit }
 expect: { conflict_refs: 2, branches_moved_by_worker: 0 }
+:::
+
+::: test
+name: a preview owed when the server is killed after a push is answered is made after the next start
+given: { kill: after-the-answer, rounds: 10 }
+expect: { previewed_within_seconds: 10 }
+:::
+
+::: test
+name: a server killed at any step of a preview leaves it owed and nothing is written twice
+given: { kill_while: [reading, putting-the-report, moving-the-ref, removing-the-row] }
+expect: { row: kept, previewed_within_seconds: 10, moves_written_twice: 0 }
+:::
+
+::: test
+name: two servers on one database make one preview once
+given: { servers: 2, pushed_to_one: 4, both_started_onto_an_owed_one: 3 }
+expect: { previews_made_per_state: 1 }
+:::
+
+::: test
+name: a silent server keeps nobody out and writes nothing after its claim ended
+given: { maker: [stopped-process, claim-ended-by-the-database], other_server: running }
+expect: { previewed_by_the_other: true, stale_refs_written: 0 }
+:::
+
+::: test
+name: a held project keeps its preview and gets it after the thaw or resume from a server started meanwhile
+given: { hold: [frozen, suspended], server: started-during-the-hold }
+expect: { written_while_held: nothing, previewed_after_release: true }
+:::
+
+::: test
+name: a preview that fails stays owed and is tried ever more rarely until it is made
+given: { bucket: refuses-reads, seconds: 15 }
+expect: { tries_at_most: 5, row: kept, made_once_the_bucket_answers: true }
+:::
+
+::: test
+name: a start with ten thousand projects owed nothing reads a bounded number of rows
+given: { projects: 10000, refs: 20000, owed: 0 }
+expect: { rows_read_below: 100, plan_rows: 0 }
+:::
+
+::: test
+name: the anchors of a source are the ones napl lists for it
+given: { sources: [backtick-fences, tilde-fences, longer-fences, indented, unclosed, docs, pinned-test, preamble, shared-titles, claimed-title, dotted-anchors, carriage-returns] }
+expect: { anchors: equal_to_napl_state }
+:::
+
+::: test
+name: a proposal conflicts when the section it edits is gone as napl reads the target
+given: { sections: [only-left-inside-a-fence, renamed-because-its-twin-is-gone, untouched] }
+expect: { section_conflicts: [keep, a.notes] }
+:::
+
+::: test
+name: owed previews are kept apart by org and stay owed after an erasure
+given: { orgs: 2, erased: a-member-of-one }
+expect: { rows_left: both-projects, foreign_writes: refused }
+:::
+
+::: test
+name: a database at migration 7 with projects migrates and owes what was only in memory
+given: { projects: [main-only, diverged, proposals-only, empty, a-deleted-branch], web_links: 1 }
+expect: { owed: [diverged, proposals-only], web_links_index: [principal, limited_to] }
 :::
 
 ::: test
