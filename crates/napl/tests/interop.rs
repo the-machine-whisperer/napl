@@ -138,6 +138,70 @@ fn agent_trace_records_import_from_a_file_and_from_standard_input() {
 }
 
 #[test]
+fn every_fixture_imports_as_its_expected_file_and_at_least_five_are_held() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/interop");
+    let (mut expected, mut inputs): (Vec<String>, Vec<String>) = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name != "README.md")
+        .partition(|name| name.contains(".expected."));
+    expected.sort();
+    inputs.sort();
+    assert!(inputs.len() >= 5, "{inputs:?}");
+    let stem = |name: &str| name.split('.').next().unwrap().to_string();
+    assert_eq!(
+        inputs.iter().map(|name| stem(name)).collect::<Vec<_>>(),
+        expected.iter().map(|name| stem(name)).collect::<Vec<_>>(),
+        "every input has one expected file and every expected file an input"
+    );
+    for (input, golden_name) in inputs.iter().zip(&expected) {
+        let (scratch, root) = workspace(&format!("interop-golden-{}", stem(input)));
+        let text = fixture(input);
+        match input.rsplit_once('.').unwrap().1 {
+            "note" => {
+                let wanted: Value = serde_json::from_str(&fixture(golden_name)).unwrap();
+                let commit = wanted["commit"].as_str().unwrap();
+                let report = ok(
+                    &scratch,
+                    &root,
+                    &["import", "git-ai", "--commit", commit, "-"],
+                    Some(&text),
+                );
+                let record = stored(&report["stored"]);
+                golden(golden_name, &record);
+                assert!(!record.to_string().contains("SECRET-TRANSCRIPT"));
+            }
+            form @ ("json" | "jsonl") => {
+                let report = ok(
+                    &scratch,
+                    &root,
+                    &["import", "agent-trace", "-"],
+                    Some(&text),
+                );
+                let records: Vec<Value> = report["stored"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(stored)
+                    .collect();
+                let actual = match form {
+                    "json" => records[0].clone(),
+                    _ => Value::Array(records),
+                };
+                golden(golden_name, &actual);
+                assert!(!actual.to_string().contains("SECRET-TRANSCRIPT"));
+            }
+            "md" => {
+                write(&root.join("AGENTS.md"), &text);
+                ok(&scratch, &root, &["import", "agents-md"], None);
+                assert_eq!(read(&root.join("agents.napl")), fixture(golden_name));
+            }
+            other => panic!("{input}: no importer reads .{other}"),
+        }
+    }
+}
+
+#[test]
 fn an_import_cut_inside_a_character_is_still_over_the_limit() {
     let (scratch, root) = workspace("interop-limit");
     let text = format!("{}\u{e9}", "a".repeat(32 * 1024 * 1024));

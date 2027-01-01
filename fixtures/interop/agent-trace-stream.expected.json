@@ -1,0 +1,87 @@
+[
+  {
+    "hints": [
+      {
+        "contentHash": null,
+        "kind": "human",
+        "lines": [
+          [
+            1,
+            4
+          ]
+        ],
+        "model": null,
+        "path": "src/limit.py",
+        "url": null
+      },
+      {
+        "contentHash": null,
+        "kind": "mixed",
+        "lines": [
+          [
+            9,
+            9
+          ]
+        ],
+        "model": "openai/gpt-4o",
+        "path": "src/limit.py",
+        "url": null
+      }
+    ],
+    "id": "6f1c2a9e-0b7d-4c3a-9a51-2d8e4f6b1c07",
+    "refs": [],
+    "source": "agent-trace",
+    "timestamp": "2026-03-02T09:15:00Z",
+    "tool": {
+      "name": null,
+      "version": null
+    },
+    "v": 1,
+    "vcs": {
+      "revision": null,
+      "type": null
+    },
+    "version": "0.1"
+  },
+  {
+    "hints": [
+      {
+        "contentHash": null,
+        "kind": null,
+        "lines": [
+          [
+            12,
+            30
+          ]
+        ],
+        "model": null,
+        "path": "src/limit.py",
+        "url": null
+      }
+    ],
+    "id": "b0a4d7e2-3c19-4e8f-8b26-7f9d1a5c4e63",
+    "refs": [
+      {
+        "related": [
+          {
+            "type": "session",
+            "url": "https://sessions.example.org/s/42"
+          }
+        ],
+        "url": null
+      }
+    ],
+    "source": "agent-trace",
+    "timestamp": "2026-03-02T10:40:00Z",
+    "tool": {
+      "name": "claude-code",
+      "version": null
+    },
+    "v": 1,
+    "vcs": {
+      "revision": "kkmpptxzrspx",
+      "type": "jj"
+    },
+    "version": "0.1.0"
+  }
+]
