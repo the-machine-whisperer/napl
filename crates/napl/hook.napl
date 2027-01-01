@@ -389,15 +389,19 @@ directory, and two checkouts of one repository map to two.
 
 The workspace directory holds `segments/`, `snapshots/`, the derived
 `index.json`, the indexer's `index.lock`, the `checkout.json` of a folder
-that had a session, the sweep's notes `looked`, `reported` and
-`seen-folder` (see Retention), and the workspace secret `workspace.key`,
-beside what other modules keep there: drafts, local decisions, drift
-bundles, `config.json` and `imports/`. Every
-directory the module creates, each missing parent included, has mode 0700,
-and every file has mode 0600, on unix. Files are created by exclusive
-create, so no writer ever opens another writer's file. The index is
-written to a temporary name and renamed into place. The workspace secret
-is 32 random bytes created once by the indexer and never by the hook.
+that had a session, the sweep's notes `looked`, `reported`, `seen-folder`
+and `left-behind` (see Retention and the next section), the
+`hooks-missing-<harness>` markers of the review module, and the workspace
+secret `workspace.key`, beside what other modules keep there: drafts, local
+decisions, drift bundles, `config.json` and `imports/`. Every directory the
+module creates, each missing parent included, has mode 0700, and every file
+has mode 0600, on unix. Files are created by exclusive create, so no writer
+ever opens another writer's file. The index is written to a temporary name
+and renamed into place. The workspace secret is 32 random bytes created once
+by the indexer and never by the hook. Beside `napl/workspaces`,
+`napl/folder-records/` holds an empty file for each workspace directory a
+session found to hold a folder record, under its name, and `turn`, see the
+next section.
 
 `src/event_store/usable.rs` answers whether the store can take a record.
 `usable::check(workspace)` succeeds when the segments directory, or the
@@ -417,31 +421,40 @@ file `napl-repository` of its git common directory, which a main checkout
 and every linked worktree share and a clone does not. The file is written to
 a staged name and linked into place, so it is made once and no reader sees
 part of it. `checkout.json`, `{v, root, repository, at?, days, taken?, due?,
-folder?}`, in the workspace directory holds the canonical workspace root, that id, when
-the workspace is below the checkout's top the path from the top to it, and as
-`days` the retention the workspace had when the record was written.
-`session-start` and `session-end` write it, and so does storing a draft, so
-work drafted in a checkout that saw no `session-start` is not lost with it. A
-checkout whose path is not UTF-8 is not registered. A record counts only in
-the directory that is the workspace id of its `root`, so what is removed for
-a root that no longer exists was written under that root and no other.
+folder?}`, in the workspace directory holds the canonical workspace root,
+that id, when the workspace is below the checkout's top the path from the
+top to it, and as `days` the retention last read there, as the next
+paragraph but one says. `session-start` and `session-end` write it, and so
+does storing a draft, so work drafted in a checkout that saw no
+`session-start` is not lost with it. A checkout whose path is not UTF-8 is
+not registered. A record counts only in the directory that is the workspace
+id of its `root`, so what is removed for a root that no longer exists was
+written under that root and no other.
+
+The `days` of a record are those of the policy read when it is written. A
+policy is read when `.napl/policy.json` is there and accepted; then its
+`localRetentionDays`, 90 when it holds none, is taken at once, however much
+shorter. Where none is read, in a folder without a `.napl` directory, on a
+branch that has none or while the file does not parse, a record keeps the
+days it had, and a new one takes the larger of 90 and those of
+`seen-folder`. Where `.napl` stands and holds no `policy.json` at all, the
+record keeps the larger of 90 and its days.
 
 A folder outside git, and one without a `.napl` directory, gets a record
 too, so that it can be told when it is gone. It carries `folder: true` and
-`taken: true`, no `at`, as `days` the retention of a napl workspace and 90
-without one, and as `repository` the id of the git repository the folder
-lies in when that repository has one, and else nothing; the id only says
-where the gap of a swept prompt may go. Nothing is ever taken over from
-such a folder and it is never listed among the other checkouts. It is gone
-when the folder itself no longer exists, so a drive that is not mounted
-makes it gone as it does a checkout. Its record never replaces the record
-of a checkout: a worktree switched to a branch without `.napl` keeps the
-record, and the retention, it had, and is due to be looked at again. A
-folder record counts only while the folder is still its own workspace:
-once a `.napl` directory above it or a link has led the folder elsewhere,
-no session writes into this directory again and it is swept as Retention
-says for a directory without a record, by the days it names itself. A folder
-that cannot be read is not taken to lead elsewhere.
+`taken: true`, no `at`, its `days`, and as `repository` the id of the git
+repository the folder lies in when that repository has one, and else
+nothing; the id only says where the gap of a swept prompt may go. Nothing is
+ever taken over from such a folder and it is never listed among the other
+checkouts. It is gone when the folder itself no longer exists, so a drive
+that is not mounted makes it gone as it does a checkout. Its record never
+replaces the record of a checkout: a worktree switched to a branch without
+`.napl` keeps the record, and the retention, it had, and is due to be looked
+at again. A folder record counts only while the folder is still its own
+workspace: once a `.napl` directory above it or a link has led the folder
+elsewhere, no session writes into this directory again and it is swept as
+Retention says for a directory without a record, by the days it names
+itself. A folder that cannot be read is not taken to lead elsewhere.
 
 A napl checkout whose repository id cannot be had or written, as under a
 git directory that cannot be written, gets a folder record too, with `at`,
@@ -457,26 +470,38 @@ cannot answer for.
 
 Every `session-start` on the machine, in any repository or none, works
 through the checkouts and folders that are gone, so a gone one is kept no
-longer for the want of a session of its own. It reads the `checkout.json` of every
-workspace directory. First it takes over, as below, every gone checkout the
-present checkout has yet to take over where something may still wait: one
-with a waiting draft, a local decision, or a segment whose name is no older
-than the days a waiting prompt is kept and two more. No count bounds these.
-The others it had yet to take over have nothing that can still wait, and it
+longer for the want of a session of its own. It reads the `checkout.json` of
+every workspace directory but those listed in `folder-records/`, of which it
+reads at most 32, so the cost of a session does not grow with the folders a
+person has used. A directory is listed when a session has read a folder
+record there, and taken off when its record is a checkout's or does not
+read, or when the directory is gone. Up to 32 listed ones are all read. With
+more, a session reads the 32 whose names follow the last one the session
+before read, keeps that name in `turn`, and reads besides them at most 16
+that the session before found gone with something due, or led elsewhere and
+due to be looked at, but for those whose lock could not be had. So what
+becomes due in one of more than 32 folders waits for its turn, at most one
+session for every 32 of them, and what a sweep leaves due, for up to 16 of
+them, is taken up by the next session. When `turn` cannot be written, all
+are read. First it takes over, as below, every gone checkout the present
+checkout has yet to take over where something may still wait: one with a
+waiting draft, a local decision, or a segment whose name is no older than
+the days a waiting prompt is kept and two more. No count bounds these. The
+others it had yet to take over have nothing that can still wait, and it
 marks them `taken` at once, so no later session asks that of them again. Of
 all the gone ones but those it takes over it works on at most 8, first those
 it has just so marked and then those with something due, oldest first, and
 begins no further one once 25 milliseconds have gone since it began, so on a
 slow disk a session does one, and the rest wait for the next session. One
 whose lock cannot be had takes none of the 8 places and does not count as
-begun, so no directory keeps another from its turn. The `due` of a record
-is the earliest time anything in the directory can be due, so a gone
-checkout with nothing due costs a session the reading of its record and no
-more. It is the present moment while something that is due is left, for a
-writer that was alive, for the 4,096 of one sweep or for a removal that
-failed, and while a staged file is left whose writer is alive. A record
-that says nothing ever will be due is read as due when `segments/` was
-written after it, for its path was used again.
+begun, so no directory keeps another from its turn. The `due` of a record is
+the earliest time anything in the directory can be due, so a gone checkout
+with nothing due costs a session the reading of its record and no more. It
+is the present moment while something that is due is left, for a writer that
+was alive, for the 4,096 of one sweep or for a removal that failed, and
+while a staged file is left whose writer is alive. A record that says
+nothing ever will be due is read as due when `segments/` was written after
+it, for its path was used again.
 
 A session that has worked on a gone checkout and keeps its directory writes
 the record back, with the new `due` and whether it was `taken`, by a staged
@@ -520,28 +545,29 @@ taking over. Prompt records stay in the old workspace directory, so a prompt
 left open there never blocks a commit here.
 
 The gone checkout's index lock is held while it is worked on, so two
-sessions never do the same work at once. A session of any repository may hold
-it for a moment to sweep, so a session that has something to take over waits
-for a held lock, trying again every 5 milliseconds. The waiting and the
-reading of all it takes over end 3 seconds after they begin, within the 10
-seconds a harness gives the hook; one checkout is read however long it takes.
-The `checkout-gone` gaps of all of them are written together, in one write
-and one sync, before anything moves. What could not be had by then is not
-passed over in silence: a `checkout-gone` gap says how many checkouts were
-not taken over in this session and names the first five, the digest shows
-it, a later `session-start` takes them over, and a later takeover does not
-record that gap again. Where there is nothing to take over, a held one is
-passed over. A directory
+sessions never do the same work at once. A session of any repository may
+hold it for a moment to sweep, so a session that has something to take over
+waits for a held lock, trying again every 5 milliseconds. The waiting and
+the reading of all it takes over end 3 seconds after they begin, within the
+10 seconds a harness gives the hook; one checkout is read however long it
+takes. The `checkout-gone` gaps of all of them are written together, in one
+write and one sync, before anything moves. What could not be had by then is
+not passed over in silence: a `checkout-gone` gap says how many checkouts
+were not taken over in this session and names the first five, the digest
+shows it, a later `session-start` takes them over, and a later takeover does
+not record that gap again. The gap is recorded once for the same checkouts:
+a hash of each is kept in `left-behind` in the session's own directory, and
+no session records it again until one joins them that is not named there.
+Where there is nothing to take over, a held one is passed over. A directory
 with nothing left in it but `checkout.json`, the index, its lock, the
-workspace secret, the drift bundles, the sweep's notes and empty
-directories is removed whole. `config.json` holds the principal
-`napl config principal` set and no prompt text. No sweep removes it, and a
-directory that holds it stays, with its record: a folder on a drive that is
-not mounted looks the same as one that is gone, and the person finds the
-setting when the drive is back. `imports/`, what `napl import` read, holds
-references and no prompt text, and napl never removes it: a record read
-from standard input may exist nowhere else, so a directory that holds one
-stays.
+workspace secret, the drift bundles, napl's own notes and empty directories
+is removed whole. `config.json` holds the principal `napl config principal`
+set and no prompt text. No sweep removes it, and a directory that holds it
+stays, with its record: a folder on a drive that is not mounted looks the
+same as one that is gone, and the person finds the setting when the drive is
+back. `imports/`, what `napl import` read, holds references and no prompt
+text, and napl never removes it: a record read from standard input may exist
+nowhere else, so a directory that holds one stays.
 
 `others` lists the checkouts that are not gone, with the number of their
 waiting drafts and of the prompt events with no disposition among their
@@ -697,12 +723,16 @@ reader sees a partial key. `data_dir` is the workspace directory above.
 
 `src/event_store/retention.rs` answers how long a workspace keeps what is
 local: the policy's `localRetentionDays`, a whole number from 1 to 3650,
-read when the sweep runs, and 90 when the policy holds none or does not
-read. The indexer's `sweep` removes, oldest first and at most 4,096 per
-call, segments whose name and every record are older than that and whose
-writer is gone. A merged file goes when its newest record is that old, so no
-record outlives the retention by more than a day. Snapshots not written for
-that long are removed with them.
+read when the sweep runs, and 90 when the policy holds none. Where no policy
+is read, because there is no `.napl` directory, no `policy.json`, or the
+file does not parse, the larger of 90 and the days known for the directory
+holds: those of its record, and without one those of `seen-folder`. So no
+session shortens what its project asked for, and a policy that says fewer
+days is followed at once. The indexer's `sweep` removes, oldest first and at
+most 4,096 per call, segments whose name and every record are older than
+that and whose writer is gone. A merged file goes when its newest record is
+that old, so no record outlives the retention by more than a day. Snapshots
+not written for that long are removed with them.
 
 A prompt that waits for a disposition, or whose latest one is `deferred`,
 is never removed before it is 90 days old, however short the retention, and
@@ -742,19 +772,23 @@ project asks for as far as that can be known. A record that leads elsewhere
 names the days. Without a record the events name the folder: before anything
 is removed the sweep reads the `cwd` of the newest 16 events, from at most
 the newest 256 segments. When the canonical form of one is a folder that
-stands and gives the workspace id that names the directory, that folder's
-`localRetentionDays` holds if it is more than 90. That folder is then kept in
-`seen-folder`, so the next sweep finds it when its events have gone. A folder
-that cannot be known, or that is gone, has 90 days.
+stands and gives the workspace id that names the directory, the days are
+that folder's, and they are kept with its path in `seen-folder`, so the next
+sweep finds the folder when its events have gone. Those days hold while the
+folder cannot be reached, as on a drive that is off, and while it stands and
+no policy is read there. A folder never seen with its days has 90.
 
 Written means the modification time of any file in the directory, but for
-the lock, the sweep's notes and the segments this sweep writes itself, so an
-interrupted sweep is finished by the next. The index lock is taken before
-anything is removed and the question is asked again under it. The gaps go
-into the segments of the directory itself, in a segment whose writer is
-`sweep`, because no repository is known to give them to, and they leave with
-that segment when it is due. `config.json` and `imports/` stay; otherwise a
-directory with only bookkeeping left is removed whole.
+the lock, napl's own notes and the segments this sweep writes itself, so an
+interrupted sweep is finished by the next. napl's own notes are the sweep's
+notes and the `hooks-missing-<harness>` markers, each also under the staged
+name an interrupted write leaves; they go with their directory. The index
+lock is taken before the directory is looked into and held until it is left,
+so one whose lock cannot be had is not walked. The gaps go into the segments
+of the directory itself, in a segment whose writer is `sweep`, because no
+repository is known to give them to, and they leave with that segment when
+it is due. `config.json` and `imports/` stay; otherwise a directory with
+only bookkeeping left is removed whole.
 
 So that a directory is not walked at every session, one that was looked at
 gets `looked`. It holds the name of a file written recently, or its own name:

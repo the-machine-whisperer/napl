@@ -236,7 +236,7 @@ pub fn signal(workspace: &Path) -> std::io::Result<()> {
     let data = links::data_dir(workspace)?;
     let mut recent: Option<Vec<Record>> = None;
     for harness in HARNESSES {
-        let marker = data.join(format!("{}-{}", links::HOOKS_MISSING_GAP, harness.name()));
+        let marker = data.join(links::hooks_marker(harness.name()));
         let found = look(workspace, &environment, harness);
         if found.registered {
             match std::fs::remove_file(&marker) {
