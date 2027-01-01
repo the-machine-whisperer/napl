@@ -984,11 +984,6 @@ fn failed(error: napl::error::CompilerError) -> (i32, String) {
 }
 
 fn document_of(dir: &Path) -> Result<(Value, Map<String, Value>), (i32, String)> {
-    let mut document =
-        napl::document::build_document_for(dir, false, napl::records::Audience::Shared)
-            .map_err(failed)?;
-    document["state"]["awaitingDirection"] =
-        Value::Array(napl::verdicts::awaiting_on_spec(dir).map_err(failed)?);
     let map: Value = std::fs::read(dir.join(MAP_FILE))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -999,9 +994,18 @@ fn document_of(dir: &Path) -> Result<(Value, Map<String, Value>), (i32, String)>
             .cloned()
             .unwrap_or_default()
     };
-    let renamed = object("renamed");
+    let (renamed, promised) = (object("renamed"), object("promised"));
+    let mut document = napl::document::build_document_standing_in(
+        dir,
+        false,
+        napl::records::Audience::Shared,
+        &promised.keys().cloned().collect(),
+    )
+    .map_err(failed)?;
+    document["state"]["awaitingDirection"] =
+        Value::Array(napl::verdicts::awaiting_on_spec(dir).map_err(failed)?);
     restore(&mut document, &renamed);
-    mark_promised(&mut document, &object("promised"));
+    mark_promised(&mut document, &promised);
     Ok((document, renamed))
 }
 

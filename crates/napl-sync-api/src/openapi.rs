@@ -122,11 +122,14 @@ fn object_paths() -> Value {
             "parameters": [path_parameter("project"), path_parameter("sha256")],
             "put": with(
                 with(
-                    operation("objectPut", answers(&[
-                        ("200", "already stored", Some(json_body("ObjectPutResponse"))),
-                        ("201", "stored", Some(json_body("ObjectPutResponse"))),
-                    ], &["400", "401", "403", "404", "408", "413", "422", "503"])),
-                    "requestBody", json!({"required": true, "content": bytes()}),
+                    with(
+                        operation("objectPut", answers(&[
+                            ("200", "already stored", Some(json_body("ObjectPutResponse"))),
+                            ("201", "stored", Some(json_body("ObjectPutResponse"))),
+                        ], &["400", "401", "403", "404", "408", "413", "422", "503"])),
+                        "requestBody", json!({"required": true, "content": bytes()}),
+                    ),
+                    "description", json!("What may never be sent is refused with 422, not stored and counted in one `ingress.refused` audit row whose `after` is the length of the body: `kind-not-syncable`, `member-not-syncable` (a member the kind does not name), `code-not-syncable` (a tree names the blob as code and nothing else names it), `draft-not-syncable` and `secret-detected`."),
                 ),
                 "parameters", json!([{
                     "name": "relayed",
@@ -154,8 +157,11 @@ fn ref_paths() -> Value {
         "/v1/p/{project}/refs/{ref}:cas": {
             "parameters": [path_parameter("project"), path_parameter("ref")],
             "post": with(
-                operation("refCas", answers(&[("200", "moved", Some(json_body("CasResponse")))], &["400", "401", "403", "404", "408", "409", "413", "422", "503"])),
-                "requestBody", request("CasRequest"),
+                with(
+                    operation("refCas", answers(&[("200", "moved", Some(json_body("CasResponse")))], &["400", "401", "403", "404", "408", "409", "413", "422", "503"])),
+                    "requestBody", request("CasRequest"),
+                ),
+                "description", json!("A refused move of a never-sent class leaves one `ingress.refused` audit row: an unknown field, a ref name outside the allowed ones, a secret in the reason or a record path, a draft proposal, a promised object that is stored, and `code-not-syncable`, a stored blob the closure reaches as code only. That blob is removed, and `after` is its stored size; for the others it is the length of the body."),
             ),
         },
         "/v1/p/{project}/events": {
@@ -217,8 +223,11 @@ fn tenancy_paths() -> Value {
             "parameters": [path_parameter("project")],
             "get": operation("policyGet", answers(&[("200", "the hosted policy", Some(json_body("HostedPolicy")))], &["401", "403", "404", "503"])),
             "put": with(
-                operation("policySet", answers(&[("200", "the policy as stored", Some(json_body("HostedPolicy")))], &["400", "401", "403", "404", "408", "413", "422", "503"])),
-                "requestBody", request("PolicyRequest"),
+                with(
+                    operation("policySet", answers(&[("200", "the policy as stored", Some(json_body("HostedPolicy")))], &["400", "401", "403", "404", "408", "413", "422", "503"])),
+                    "requestBody", request("PolicyRequest"),
+                ),
+                "description", json!("An owner's policy that names an unknown field, asks for rawSync or holds a secret is refused and leaves one `ingress.refused` audit row whose `after` is the length of the body."),
             ),
         },
     })

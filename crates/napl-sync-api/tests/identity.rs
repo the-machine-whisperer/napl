@@ -1459,7 +1459,7 @@ fn wide(label: &str, edges: usize) -> Obj {
     let parents: Vec<String> = (1..edges).map(|i| format!("{i:064x}")).collect();
     frame(
         ObjectKind::Event,
-        &json!({"content": "0".repeat(64), "parents": parents, "label": label}),
+        &json!({"content": sha256_hex(label.as_bytes()), "parents": parents}),
     )
 }
 

@@ -9,6 +9,17 @@ pub const EVENT_LIMIT_MAX: i64 = 1000;
 pub const WAIT_MAX_SECONDS: u64 = 30;
 pub const WAIT_DEFAULT_SECONDS: u64 = 25;
 pub const REASON_MAX: usize = 200;
+pub const CAS_MEMBERS: [&str; 9] = [
+    "v",
+    "expected",
+    "next",
+    "closure",
+    "promised",
+    "decisions",
+    "reason",
+    "reset",
+    "records",
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SyncError {
@@ -16,6 +27,9 @@ pub struct SyncError {
     pub outcome: &'static str,
     pub detail: String,
     pub extra: Map<String, Value>,
+    /// The size of what was refused when that is not the request's body. It is
+    /// for the audit row and no part of the answer.
+    pub refused_size: Option<u64>,
 }
 
 impl SyncError {
@@ -25,6 +39,7 @@ impl SyncError {
             outcome,
             detail: detail.into(),
             extra: Map::new(),
+            refused_size: None,
         }
     }
 
@@ -147,6 +162,24 @@ pub fn kind_not_syncable(kind: &str) -> SyncError {
         format!("kind {kind} is not synced for this project"),
     )
     .with("kind", json!(kind))
+}
+
+pub fn member_not_syncable(kind: &str) -> SyncError {
+    SyncError::new(
+        422,
+        "member-not-syncable",
+        format!("the {kind} holds a member that is not synced"),
+    )
+    .with("kind", json!(kind))
+}
+
+pub fn code_not_syncable(names: &[String]) -> SyncError {
+    SyncError::new(
+        422,
+        "code-not-syncable",
+        "code is not synced for this project",
+    )
+    .with("names", json!(names))
 }
 
 pub fn draft_not_syncable(names: &[String]) -> SyncError {
