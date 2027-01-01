@@ -28,6 +28,7 @@ printf %s "$PWD" | sha256sum | cut -c1-16
 | Drafts          | Proposals nobody has approved, including a copy of the module text, and rejected ones.                            |
 | Workspace key   | A random secret used to hash prompt references. It never leaves.                                                  |
 | Imports         | What `napl import` read from git-ai or Agent Trace.                                                               |
+| Principal       | What `napl config principal` set.                                                                                 |
 
 Files are readable by your user only (mode 0600). They are not encrypted. How long prompt
 events and untouched drafts are kept is set by `localRetentionDays` in
@@ -35,10 +36,23 @@ events and untouched drafts are kept is set by `localRetentionDays` in
 disposition is kept at least 90 days. Older ones are removed at the start or end of a later
 session. To remove them now, delete that directory.
 
-A removed worktree or a deleted repository keeps the retention it had. The start of any later
-session on this machine, in any project, removes what is due there, a few such folders at a
-time. A checkout that exists and never has another session keeps its records until you delete
-its directory, and so does a folder outside git.
+A folder you remove keeps the retention it had: a worktree, a repository, a folder outside git
+and a folder without `.napl` alike. The start of any later session on this machine, in any
+project, removes what is due there, a few such folders at a time. A checkout that exists and
+never has another session keeps its records until you delete its directory, and so does any
+other folder that exists and had a session.
+
+napl has no record of the folder behind some directories: those an earlier napl made for a
+folder outside git, without `.napl` or already removed, those of a folder that saw a prompt and
+never a session start, and those whose record is damaged. The same goes for a folder without
+`.napl` that a new `.napl` above it has taken in. Such a directory is left alone until nothing
+in it has been written for 90 days, and then what is older than 90 days is removed, whatever
+the folder's policy says. If you keep prompts longer than that with `localRetentionDays`,
+start a session in that folder before it has been quiet for 90 days.
+
+Imports and the principal hold no prompt text. The directory of a removed folder is deleted
+whole once nothing else is left in it, the principal included. napl never removes imports, so a
+directory that holds some stays.
 
 ## What goes into git
 

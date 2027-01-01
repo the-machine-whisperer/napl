@@ -169,8 +169,10 @@ impl Machine {
                 }
             }
             let record = area.join("checkout.json");
-            if let Ok(bytes) = std::fs::read(&record) {
-                let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+            if let Some(mut value) = std::fs::read(&record)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            {
                 if let Some(due) = value["due"].as_u64() {
                     value["due"] = json!(due.saturating_sub(shift));
                     std::fs::write(&record, value.to_string()).unwrap();
@@ -181,10 +183,13 @@ impl Machine {
 }
 
 fn set_back(path: &Path, millis: u64) {
+    let held: SystemTime = std::fs::metadata(path).unwrap().modified().unwrap();
+    set_written(path, held - Duration::from_millis(millis));
+}
+
+fn set_written(path: &Path, at: SystemTime) {
     let file = std::fs::File::options().write(true).open(path).unwrap();
-    let held: SystemTime = file.metadata().unwrap().modified().unwrap();
-    file.set_modified(held - Duration::from_millis(millis))
-        .unwrap();
+    file.set_modified(at).unwrap();
 }
 
 fn files_under(dir: &Path) -> Vec<PathBuf> {
@@ -572,4 +577,444 @@ fn the_first_session_takes_over_every_checkout_where_something_waits() {
 
     let gaps = machine.gaps(&main, "checkout-gone");
     assert_eq!(gaps.len(), 10, "{gaps:?}");
+}
+
+impl Machine {
+    fn plain(&self, name: &str) -> PathBuf {
+        let folder = self.scratch.root.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    fn outside_git(&self, name: &str) -> PathBuf {
+        let folder = self.plain(name);
+        assert!(self.napl(&folder, &["init"], "").status.success());
+        folder
+    }
+
+    fn asked(&self, folder: &Path, text: &str) -> PathBuf {
+        self.hook(folder, "prompt", json!({"prompt": text}));
+        self.area(folder)
+    }
+
+    fn sessions(&self, ws: &Path, count: usize) {
+        for _ in 0..count {
+            self.session_start(ws);
+        }
+    }
+
+    fn long_ago(&self, areas: &[&Path], days: u64) {
+        self.later(areas, days);
+        let aged_already = ["snapshots", "proposals", "proposal-status", "decisions"];
+        for area in areas {
+            for path in files_under(area) {
+                let below = path.strip_prefix(area).unwrap();
+                if below.starts_with("segments") {
+                    let name = path.file_name().unwrap().to_string_lossy();
+                    let made = ulid::millis_of(&name[..ulid::LENGTH]).unwrap();
+                    set_written(&path, SystemTime::UNIX_EPOCH + Duration::from_millis(made));
+                } else if !aged_already.iter().any(|kept| below.starts_with(kept)) {
+                    set_back(&path, days * DAY_MILLIS);
+                }
+            }
+        }
+    }
+}
+
+fn expired_in(area: &Path) -> usize {
+    files_under(&area.join("segments"))
+        .iter()
+        .flat_map(|path| {
+            std::fs::read(path)
+                .unwrap()
+                .split(|byte| *byte == b'\n')
+                .filter(|line| !line.is_empty())
+                .map(|line| record::parse_line(line).unwrap())
+                .collect::<Vec<Value>>()
+        })
+        .filter(|value| value["reason"] == "prompt-expired")
+        .count()
+}
+
+fn now_millis() -> u64 {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap();
+    u64::try_from(now.as_millis()).unwrap()
+}
+
+fn old_prompt_by(area: &Path, writer: &str, text: &str, days: u64) {
+    let made = now_millis() - days * DAY_MILLIS;
+    let id = ulid::encode(made, 7);
+    let event = json!({"v": 1, "harness": "claude-code", "event": "prompt", "session": "old", "prompt": text, "at": "t"});
+    let path = area.join("segments").join(format!("{id}-{writer}.jsonl"));
+    std::fs::write(&path, record::frame(&record::event(&id, event))).unwrap();
+    set_back(&path, days * DAY_MILLIS);
+}
+
+fn copy_tree(from: &Path, into: &Path) {
+    for path in files_under(from) {
+        let target = into.join(path.strip_prefix(from).unwrap());
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::copy(&path, &target).unwrap();
+        set_written(
+            &target,
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+        );
+    }
+}
+
+#[test]
+fn a_gone_folder_outside_a_checkout_is_swept_by_its_own_retention() {
+    let machine = Machine::new("loose-days");
+    let top = machine.scratch.root.join("mono");
+    let app = workspace(&top, "app");
+    machine.session_start(&app);
+    let outside = machine.outside_git("outside");
+    keep_for(&outside, 7);
+    machine.session_start(&outside);
+    machine.prompt(&outside, "Count the outside herons");
+    let decided = machine.prompt(&outside, "Ask about the outside walrus");
+    machine.settle(&outside, &decided, "transient");
+    let plain = machine.plain("plain");
+    machine.hook(&plain, "session-end", json!({}));
+    let bare = machine.plain("bare");
+    git(&bare, &["init", "--quiet", "-b", "main"]);
+    machine.session_start(&bare);
+    let docs = top.join("docs");
+    std::fs::create_dir_all(&docs).unwrap();
+    machine.session_start(&docs);
+    let areas = [
+        machine.area(&outside),
+        machine.asked(&plain, "Feed the plain pelican"),
+        machine.asked(&bare, "Paint the bare badger"),
+        machine.asked(&docs, "Tag the docs marmot"),
+    ];
+    for folder in [&outside, &plain, &bare, &docs] {
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+    let all: Vec<&Path> = areas.iter().map(PathBuf::as_path).collect();
+    let texts = [
+        "Ask about the outside walrus",
+        "Count the outside herons",
+        "Feed the plain pelican",
+        "Paint the bare badger",
+        "Tag the docs marmot",
+    ];
+    let left = || texts.map(|text| !machine.holding(text).is_empty());
+
+    machine.long_ago(&all, 8);
+    machine.sessions(&app, 6);
+    assert_eq!(left(), [false, true, true, true, true]);
+    assert!(machine.gaps(&app, "prompt-expired").is_empty());
+
+    machine.long_ago(&all, 83);
+    machine.sessions(&app, 6);
+    assert_eq!(left(), [false; 5]);
+    for area in &areas {
+        assert!(!area.exists(), "{:?}", files_under(area));
+    }
+    assert_eq!(machine.gaps(&app, "prompt-expired").len(), 1);
+    assert!(machine.gaps(&app, "checkout-gone").is_empty());
+}
+
+#[test]
+fn a_folder_that_stands_keeps_everything_while_a_gone_one_is_swept() {
+    let machine = Machine::new("loose-stands");
+    let main = machine.repository("main");
+    let locked = machine.plain("locked");
+    let hidden = machine.plain("locked/hidden");
+    let outside = machine.outside_git("outside");
+    let plain = machine.plain("plain");
+    let gone = machine.plain("gone");
+    let mut areas = Vec::new();
+    for (folder, text) in [
+        (&outside, "Keep the outside beaver"),
+        (&plain, "Keep the plain beaver"),
+        (&hidden, "Keep the hidden beaver"),
+        (&gone, "Drop the gone beaver"),
+    ] {
+        machine.session_start(folder);
+        areas.push(machine.asked(folder, text));
+    }
+    let workspaces = areas[0].parent().unwrap().to_path_buf();
+    let renamed = workspaces.join("backup-of-the-gone-one");
+    let away = machine.scratch.root.join("away");
+    let link = workspaces.join("0123456789abcdef");
+    copy_tree(&areas[3], &renamed);
+    let _ = std::fs::remove_file(renamed.join("checkout.json"));
+    copy_tree(&renamed, &away);
+    std::os::unix::fs::symlink(&away, &link).unwrap();
+    let starting = workspaces.join("fedcba9876543210");
+    let abandoned = workspaces.join("00000000deadbeef");
+    std::fs::create_dir_all(starting.join("segments")).unwrap();
+    std::fs::create_dir_all(&abandoned).unwrap();
+    let long_since = SystemTime::now() - Duration::from_millis(200 * DAY_MILLIS);
+    std::fs::File::open(&abandoned)
+        .unwrap()
+        .set_modified(long_since)
+        .unwrap();
+    std::fs::remove_dir_all(&gone).unwrap();
+    let mut aged: Vec<&Path> = areas.iter().map(PathBuf::as_path).collect();
+    aged.extend([renamed.as_path(), away.as_path()]);
+    machine.long_ago(&aged, 200);
+    let kept = [&areas[0], &areas[1], &areas[2], &renamed, &away];
+    let before = kept.map(|area| tree(area));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    machine.sessions(&main, 4);
+
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(kept.map(|area| tree(area)), before);
+    assert!(!areas[3].exists(), "{:?}", files_under(&areas[3]));
+    assert!(starting.join("segments").exists());
+    assert!(!abandoned.exists());
+}
+
+#[test]
+fn a_held_lock_stops_the_sweep_of_every_kind() {
+    let machine = Machine::new("loose-held");
+    let main = machine.repository("main");
+    let gone = machine.plain("gone");
+    machine.session_start(&gone);
+    let recorded = machine.asked(&gone, "Hold the recorded raven");
+    let unrecorded = machine.asked(&machine.plain("standing"), "Hold the unrecorded raven");
+    std::fs::remove_dir_all(&gone).unwrap();
+    let areas = [recorded.as_path(), unrecorded.as_path()];
+    machine.long_ago(&areas, 200);
+    for area in areas {
+        std::fs::write(area.join("index.lock"), format!("{}\n", std::process::id())).unwrap();
+    }
+    let before = areas.map(tree);
+
+    machine.sessions(&main, 3);
+    assert_eq!(areas.map(tree), before);
+
+    for area in areas {
+        std::fs::write(area.join("index.lock"), format!("{DEAD}\n")).unwrap();
+    }
+    machine.sessions(&main, 3);
+    assert_eq!(machine.holding("raven"), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn a_directory_without_a_record_waits_ninety_quiet_days() {
+    let machine = Machine::new("recordless-quiet");
+    let main = machine.repository("main");
+    let prompted = machine.plain("prompted");
+    let busy = machine.plain("busy");
+    let mut areas = vec![
+        machine.asked(&prompted, "Count the prompted quokka"),
+        machine.asked(&busy, "Count the busy quokka"),
+    ];
+    for (name, record) in [
+        ("torn", Some(r#"{"v":1,"root":""#)),
+        ("newer", Some(r#"{"v":2,"root":"/n","repository":""}"#)),
+        ("legacy", None),
+    ] {
+        let linked = linked_worktree(&main, &machine.scratch.root.join(name), name);
+        machine.session_start(&linked);
+        machine.prompt(&linked, &format!("Count the {name} quokka"));
+        let area = machine.area(&linked);
+        match record {
+            Some(record) => std::fs::write(area.join("checkout.json"), record).unwrap(),
+            None => std::fs::remove_file(area.join("checkout.json")).unwrap(),
+        }
+        remove_worktree(&main, &linked);
+        areas.push(area);
+    }
+    old_prompt_by(
+        &areas[0],
+        &std::process::id().to_string(),
+        "Count the quokka still being written",
+        200,
+    );
+    let all: Vec<&Path> = areas.iter().map(PathBuf::as_path).collect();
+    let texts = [
+        "Count the prompted quokka",
+        "Count the busy quokka",
+        "Count the torn quokka",
+        "Count the newer quokka",
+        "Count the legacy quokka",
+        "Count the quokka still being written",
+    ];
+    let left = || texts.map(|text| !machine.holding(text).is_empty());
+
+    machine.long_ago(&all, 89);
+    machine.sessions(&main, 8);
+    assert_eq!(left(), [true; 6]);
+    assert!(areas.iter().all(|area| expired_in(area) == 0));
+
+    machine.long_ago(&all, 2);
+    machine.hook(&busy, "prompt", json!({"prompt": "Count the fresh quokka"}));
+    let half_done = areas[2]
+        .join("segments")
+        .join(format!("{}-sweep.jsonl", ulid::encode(now_millis(), 3)));
+    std::fs::write(&half_done, b"").unwrap();
+    machine.sessions(&main, 8);
+    assert_eq!(left(), [false, true, false, false, false, true]);
+    for area in [&areas[0], &areas[2], &areas[3], &areas[4]] {
+        assert_eq!(expired_in(area), 1, "{:?}", files_under(area));
+    }
+    assert!(machine.gaps(&main, "prompt-expired").is_empty());
+
+    std::fs::remove_file(&half_done).unwrap();
+    machine.long_ago(&all, 91);
+    machine.sessions(&main, 8);
+    for area in &areas[2..] {
+        assert!(!area.exists(), "{:?}", files_under(area));
+    }
+    assert!(!left()[1]);
+    assert_eq!(expired_in(&areas[1]), 2);
+
+    machine.long_ago(&all, 91);
+    machine.sessions(&main, 8);
+    assert!(!areas[1].exists(), "{:?}", files_under(&areas[1]));
+    assert!(left()[5]);
+}
+
+#[test]
+fn a_gone_folders_settings_go_with_it_and_imports_stay() {
+    let machine = Machine::new("loose-settings");
+    let main = machine.repository("main");
+    let note =
+        "src/a.py\n  abcd1234 1-4\n---\n{\"schema_version\":\"authorship/3.0.0\",\"prompts\":{}}";
+    let folders =
+        ["settings", "importing", "unknown", "standing"].map(|name| machine.outside_git(name));
+    let areas = folders.each_ref().map(|folder| {
+        assert!(machine
+            .napl(folder, &["config", "principal", "ann@example.org"], "")
+            .status
+            .success());
+        machine.asked(folder, "Note the settled stoat")
+    });
+    for folder in &folders[..3] {
+        machine.session_start(folder);
+    }
+    assert!(machine
+        .napl(
+            &folders[1],
+            &["import", "git-ai", "--commit", "abcd1234", "-"],
+            note
+        )
+        .status
+        .success());
+    write(&areas[2].join("notes.txt"), "not napl's");
+    for folder in &folders[..3] {
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+    let all: Vec<&Path> = areas.iter().map(PathBuf::as_path).collect();
+    machine.long_ago(&all, 91);
+
+    machine.sessions(&main, 6);
+
+    assert_eq!(
+        machine.holding("Note the settled stoat"),
+        Vec::<PathBuf>::new()
+    );
+    assert!(!areas[0].exists(), "{:?}", files_under(&areas[0]));
+    assert!(areas[1].join("imports/git-ai/abcd1234.json").exists());
+    assert!(areas[1].join("config.json").exists());
+    assert!(areas[2].join("notes.txt").exists());
+    assert!(areas[3].join("config.json").exists());
+}
+
+#[test]
+fn a_folder_taken_into_a_parents_workspace_is_swept_like_one_without_a_record() {
+    let machine = Machine::new("loose-joined");
+    let main = machine.repository("main");
+    let parent = machine.plain("parent");
+    let below = machine.plain("parent/below");
+    machine.session_start(&below);
+    let area = machine.asked(&below, "Weigh the joined jackal");
+    assert!(machine.napl(&parent, &["init"], "").status.success());
+    machine.long_ago(&[&area], 89);
+    machine.sessions(&main, 3);
+    assert!(!machine.holding("Weigh the joined jackal").is_empty());
+
+    machine.long_ago(&[&area], 2);
+    machine.sessions(&main, 3);
+    assert_eq!(
+        machine.holding("Weigh the joined jackal"),
+        Vec::<PathBuf>::new()
+    );
+}
+
+#[test]
+fn nothing_of_a_folder_without_napl_is_taken_over_or_listed() {
+    let machine = Machine::new("loose-taken");
+    let main = machine.repository("main");
+    machine.session_start(&main);
+    let linked = linked_worktree(&main, &machine.scratch.root.join("linked"), "linked");
+    std::fs::remove_dir_all(linked.join(".napl")).unwrap();
+    machine.session_start(&linked);
+    let area = machine.asked(&linked, "Brush the unlisted lynx");
+    let digest = machine.session_start(&main);
+    assert!(!digest.contains("other checkouts"), "{digest}");
+    std::fs::remove_dir_all(&linked).unwrap();
+
+    machine.long_ago(&[&area], 10);
+    let digest = machine.session_start(&main);
+    assert!(!digest.contains("lynx"), "{digest}");
+    assert!(machine.gaps(&main, "checkout-gone").is_empty());
+    assert!(!machine.holding("Brush the unlisted lynx").is_empty());
+
+    machine.long_ago(&[&area], 81);
+    machine.sessions(&main, 3);
+    assert_eq!(
+        machine.holding("Brush the unlisted lynx"),
+        Vec::<PathBuf>::new()
+    );
+    assert_eq!(machine.gaps(&main, "prompt-expired").len(), 1);
+    assert!(!area.exists(), "{:?}", files_under(&area));
+}
+
+#[test]
+fn a_backlog_of_directories_without_a_record_is_worked_off() {
+    let machine = Machine::new("recordless-backlog");
+    let main = machine.repository("main");
+    let areas: Vec<PathBuf> = (0..12)
+        .map(|number| {
+            let folder = machine.plain(&format!("folder-{number}"));
+            machine.asked(&folder, "Stack the backlog bison")
+        })
+        .collect();
+    let all: Vec<&Path> = areas.iter().map(PathBuf::as_path).collect();
+    machine.long_ago(&all, 91);
+
+    machine.session_start(&main);
+    let left = machine.holding("Stack the backlog bison").len();
+    assert!((4..12).contains(&left), "{left}");
+    machine.sessions(&main, left);
+    assert_eq!(
+        machine.holding("Stack the backlog bison"),
+        Vec::<PathBuf>::new()
+    );
+}
+
+#[test]
+fn a_checkout_on_a_branch_without_napl_keeps_its_record() {
+    let machine = Machine::new("loose-branch");
+    let main = machine.repository("main");
+    let linked = linked_worktree(&main, &machine.scratch.root.join("linked"), "linked");
+    machine.session_start(&linked);
+    let asked = machine.prompt(&linked, "Keep the branch drafts for the ibex");
+    machine.tool(
+        &linked,
+        "napl_propose",
+        json!({"promptEventIds": [asked], "disposition": "amended", "module": "pricing",
+            "ops": [{"op": "add-sentence", "section": "shipping", "text": "Ibexes ship free."}]}),
+    );
+    std::fs::remove_dir_all(linked.join(".napl")).unwrap();
+    machine.session_start(&linked);
+    remove_worktree(&main, &linked);
+
+    machine.session_start(&main);
+
+    let gaps = machine.gaps(&main, "checkout-gone");
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    assert!(
+        gaps[0].contains("1 waiting draft(s) taken over"),
+        "{gaps:?}"
+    );
 }

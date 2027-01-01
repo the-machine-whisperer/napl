@@ -48,3 +48,8 @@ reads everything and is the gate that counts.
 - Prompt events hold the full text of your prompts, unencrypted, on your machine.
 - Local data is kept per project path. After you rename or remove a checkout, the next
   session in the same repository takes over its drafts, and prompts left open stay behind.
+- Only a checkout of a git repository is taken over. What a folder outside git or without
+  `.napl` holds moves nowhere, and goes by its retention once the folder is gone.
+- A folder on a drive that is not mounted looks removed, so what is due there is removed.
+- A folder that exists and never has another session keeps its records, see
+  [what stays on your machine](/docs/data-flow#what-stays-on-your-machine).

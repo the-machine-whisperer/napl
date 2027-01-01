@@ -28,6 +28,10 @@ pub fn create(segments_dir: &Path, writer: &str) -> io::Result<Segment> {
                 return Ok(Segment { file, name, ids });
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => refused = error,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                make_dirs(segments_dir)?;
+                refused = error;
+            }
             Err(error) => return Err(error),
         }
     }

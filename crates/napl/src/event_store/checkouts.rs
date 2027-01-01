@@ -12,9 +12,10 @@ use super::layout::{
     write_private_unsynced, INDEX, LOCK, SECRET, SEGMENTS,
 };
 use super::links::{self, PromptEvent};
-use super::{clock, indexer, reader, retention, snapshot, ulid};
+use super::{clock, indexer, reader, retention, snapshot, ulid, writer};
 use crate::canon::canonical_bytes;
 use crate::digest::preview;
+use crate::paths::join_root;
 use crate::{git, proposals, scrub};
 
 pub const IDENTITY: &str = "napl-repository";
@@ -37,6 +38,11 @@ const DRAFTS: &str = "proposals";
 const DRAFT_AREAS: [&str; 2] = [DRAFTS, "proposal-status"];
 const DECISIONS: &str = "decisions";
 const DERIVED: &str = "bundles";
+const SETTINGS: &str = "config.json";
+const IMPORTS: &str = "imports";
+const LOOKED: &str = "looked";
+const ITSELF: &str = ".";
+const SWEEP_WRITER: &str = "sweep";
 
 struct Checkout {
     root: String,
@@ -45,6 +51,7 @@ struct Checkout {
     days: u64,
     taken: bool,
     due: u64,
+    folder: bool,
 }
 
 struct Session<'a> {
@@ -93,7 +100,16 @@ impl Checkout {
     }
 
     fn shares(&self, other: &Checkout) -> bool {
-        other.repository == self.repository && other.at == self.at && other.root != self.root
+        !other.folder
+            && other.repository == self.repository
+            && other.at == self.at
+            && other.root != self.root
+    }
+
+    fn moved(&self) -> bool {
+        let root = Path::new(&self.root);
+        let answers = || root.is_dir() && root.join(".napl").try_exists().is_ok();
+        self.folder && answers() && links::canonical(root) != root
     }
 }
 
@@ -133,7 +149,21 @@ fn here(workspace: &Path, create: bool) -> io::Result<Option<Checkout>> {
         days: retention::DEFAULT_DAYS,
         taken: false,
         due: 0,
+        folder: false,
     }))
+}
+
+fn as_folder(root: &Path) -> Option<Checkout> {
+    let repository = git::common_git_dir(root).and_then(|common| identity_in(&common));
+    Some(Checkout {
+        root: root.to_str()?.to_string(),
+        repository: repository.unwrap_or_default(),
+        at: String::new(),
+        days: retention::DEFAULT_DAYS,
+        taken: true,
+        due: 0,
+        folder: true,
+    })
 }
 
 fn record_in(data: &Path) -> Option<Checkout> {
@@ -148,6 +178,7 @@ fn record_in(data: &Path) -> Option<Checkout> {
         days: value["days"].as_u64().unwrap_or(retention::DEFAULT_DAYS),
         taken: value["taken"] == true,
         due: value["due"].as_u64().unwrap_or_default(),
+        folder: value["folder"] == true,
     })
 }
 
@@ -162,6 +193,9 @@ fn encoded(checkout: &Checkout) -> Vec<u8> {
     if checkout.due > 0 {
         value["due"] = json!(checkout.due);
     }
+    if checkout.folder {
+        value["folder"] = json!(true);
+    }
     canonical_bytes(&value)
 }
 
@@ -175,28 +209,62 @@ fn write_record(data: &Path, checkout: &Checkout) -> io::Result<()> {
     write_private_atomic(&target, &bytes)
 }
 
-fn registered() -> impl Iterator<Item = (PathBuf, Checkout)> {
+fn is_workspace_id(name: &str) -> bool {
+    name.len() == WORKSPACE_ID_CHARS && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn directories() -> impl Iterator<Item = (PathBuf, Option<Checkout>)> {
     crate::hook::data_home()
         .and_then(|home| fs::read_dir(workspaces_dir(&home)).ok())
         .into_iter()
         .flatten()
         .filter_map(|entry| {
-            let dir = entry.ok()?.path();
-            let record = record_in(&dir).filter(|record| record.names(&dir))?;
-            Some((dir, record))
+            let entry = entry.ok()?;
+            let dir = entry.path();
+            if let Some(record) = record_in(&dir) {
+                return record.names(&dir).then_some((dir, Some(record)));
+            }
+            let ours =
+                is_real_dir(&entry) && entry.file_name().to_str().is_some_and(is_workspace_id);
+            ours.then_some((dir, None))
         })
 }
 
-pub fn register(workspace: &Path) -> io::Result<()> {
-    let Some(mut checkout) = here(workspace, true)? else {
-        return Ok(());
-    };
-    checkout.days = retention::days(workspace);
-    write_record(&links::data_dir(workspace)?, &checkout)
+fn registered() -> impl Iterator<Item = (PathBuf, Checkout)> {
+    directories().filter_map(|(dir, record)| Some((dir, record?)))
 }
 
-pub fn arrive(workspace: Option<&Path>) -> io::Result<()> {
-    let registering = workspace.map_or(Ok(()), register);
+fn unrecorded(dir: &Path) -> bool {
+    record_in(dir).is_none_or(|record| record.names(dir) && record.moved())
+}
+
+pub fn register(folder: &Path) -> io::Result<()> {
+    let root = links::canonical(folder);
+    let workspace = root.join(".napl").is_dir();
+    let found = if workspace && git::enclosing_repository(&root).is_some() {
+        here(&root, true)?
+    } else {
+        as_folder(&root)
+    };
+    let Some(mut checkout) = found else {
+        return Ok(());
+    };
+    if workspace {
+        checkout.days = retention::days(&root);
+    }
+    let data = links::data_dir(folder)?;
+    if checkout.folder && holds_checkout(&data) {
+        return Ok(());
+    }
+    write_record(&data, &checkout)
+}
+
+fn holds_checkout(data: &Path) -> bool {
+    record_in(data).is_some_and(|held| !held.folder && held.names(data))
+}
+
+pub fn arrive(folder: &Path, workspace: Option<&Path>) -> io::Result<()> {
+    let registering = register(folder);
     let session = match workspace {
         Some(workspace) => match here(workspace, false)? {
             Some(checkout) => Some(Session {
@@ -212,7 +280,16 @@ pub fn arrive(workspace: Option<&Path>) -> io::Result<()> {
 }
 
 fn work_through_gone(session: Option<&Session>, now: u64) -> io::Result<()> {
-    let (waiting, rest): (Vec<_>, Vec<_>) = registered()
+    let mut recorded = Vec::new();
+    let mut unrecorded = Vec::new();
+    for (dir, record) in directories() {
+        match record {
+            Some(record) if !record.moved() => recorded.push((dir, record)),
+            _ => unrecorded.extend(turn_of(&dir, now).map(|looked| (looked, dir))),
+        }
+    }
+    let (waiting, rest): (Vec<_>, Vec<_>) = recorded
+        .into_iter()
         .filter_map(|(dir, record)| {
             let takes = session.is_some_and(|session| session.takes(&record, &dir));
             ((takes || record.due <= now) && record.gone()).then_some((takes, record, dir))
@@ -234,14 +311,136 @@ fn work_through_gone(session: Option<&Session>, now: u64) -> io::Result<()> {
         .map(|(takes, record, dir)| (!takes, record.due, dir))
         .collect();
     queue.sort();
-    let mut done = taken;
-    for (worked, (_, _, dir)) in queue.into_iter().take(WORKED_PER_SESSION).enumerate() {
+    unrecorded.sort();
+    let gone = queue.into_iter().map(|(_, _, dir)| dir);
+    let swept = bounded(gone, now, |dir| work_on(session, dir, now));
+    let quiet = unrecorded.into_iter().map(|(_, dir)| dir);
+    let settled = bounded(quiet, now, |dir| work_on_unrecorded(dir, now));
+    taken.and(swept).and(settled)
+}
+
+fn bounded(
+    dirs: impl Iterator<Item = PathBuf>,
+    now: u64,
+    work: impl Fn(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut done = Ok(());
+    for (worked, dir) in dirs.take(WORKED_PER_SESSION).enumerate() {
         if worked > 0 && clock::now_millis() >= now.saturating_add(WORK_MILLIS) {
             break;
         }
-        done = done.and(work_on(session, &dir, now));
+        done = done.and(work(&dir));
     }
     done
+}
+
+fn modified(found: &fs::Metadata) -> Option<u64> {
+    let since = found.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    u64::try_from(since.as_millis()).ok()
+}
+
+fn written_at(path: &Path) -> Option<u64> {
+    fs::metadata(path).ok().and_then(|found| modified(&found))
+}
+
+fn quiet_floor(now: u64) -> u64 {
+    now.saturating_sub(retention::millis(retention::DEFAULT_DAYS))
+}
+
+fn turn_of(dir: &Path, now: u64) -> Option<u64> {
+    let mark = dir.join(LOOKED);
+    let Ok(waits_for) = fs::read_to_string(&mark) else {
+        return Some(0);
+    };
+    let young = !waits_for.is_empty()
+        && written_at(&dir.join(waits_for)).is_some_and(|at| at > quiet_floor(now));
+    (!young).then(|| written_at(&mark).unwrap_or_default())
+}
+
+fn sweeps_own(path: &str) -> bool {
+    path.strip_prefix(SEGMENTS)
+        .and_then(|below| below.strip_prefix('/'))
+        .and_then(reader::segment_writer)
+        == Some(SWEEP_WRITER)
+}
+
+fn written_after(dir: &Path, below: &str, floor: u64, own_sweeps: bool) -> Option<String> {
+    let unknown = || Some(String::new());
+    let Ok(entries) = fs::read_dir(dir.join(below)) else {
+        return unknown();
+    };
+    for entry in entries {
+        let Ok((entry, found)) = entry.and_then(|entry| {
+            let found = entry.metadata()?;
+            Ok((entry, found))
+        }) else {
+            return unknown();
+        };
+        let path = join_root(below, &entry.file_name().to_string_lossy());
+        if found.is_dir() {
+            if let Some(young) = written_after(dir, &path, floor, own_sweeps) {
+                return Some(young);
+            }
+        } else if path != LOCK
+            && path != LOOKED
+            && (own_sweeps || !sweeps_own(&path))
+            && modified(&found).is_none_or(|at| at > floor)
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn fileless(dir: &Path) -> bool {
+    fs::read_dir(dir).is_ok_and(|entries| {
+        entries.into_iter().all(|entry| {
+            entry.is_ok_and(|entry| {
+                let bookkeeping = matches!(entry.file_name().to_str(), Some(LOCK | LOOKED));
+                bookkeeping || is_real_dir(&entry) && fileless(&entry.path())
+            })
+        })
+    })
+}
+
+fn note_look(dir: &Path, waits_for: &str) -> io::Result<()> {
+    unless_missing(write_private_unsynced(
+        &dir.join(LOOKED),
+        waits_for.as_bytes(),
+    ))
+}
+
+fn work_on_unrecorded(dir: &Path, now: u64) -> io::Result<()> {
+    let floor = quiet_floor(now);
+    let young = written_after(dir, "", floor, false).or_else(|| {
+        let just_made = fileless(dir) && written_at(dir).is_none_or(|at| at > floor);
+        just_made.then(|| ITSELF.to_string())
+    });
+    if let Some(waits_for) = young {
+        return note_look(dir, &waits_for);
+    }
+    let Ok(lock) = indexer::acquire(dir) else {
+        return Ok(());
+    };
+    if !unrecorded(dir) || written_after(dir, "", floor, false).is_some() {
+        return Ok(());
+    }
+    let days = retention::DEFAULT_DAYS;
+    let segments = segments_dir(dir);
+    let report = |gaps: &[(&str, String)]| {
+        links::append_gaps(&mut writer::create(&segments, SWEEP_WRITER)?, gaps)
+    };
+    indexer::sweep_reporting(&segments, now, days, &report);
+    snapshot::sweep(dir, now, retention::millis(days));
+    expire_drafts(dir, days, now, &report)?;
+    if holds_nothing(dir, false) {
+        return remove(dir, lock, false);
+    }
+    let waits_for = written_after(dir, "", floor, true).unwrap_or_else(|| {
+        let settled = next_due(dir, days, now) == NEVER_DUE;
+        if settled { LOOKED } else { "" }.to_string()
+    });
+    note_look(dir, &waits_for)
 }
 
 fn holds_waiting(dir: &Path, days: u64, now: u64) -> bool {
@@ -397,11 +596,8 @@ fn finish(session: Option<&Session>, held: Held, said: bool, now: u64) -> io::Re
     };
     let done = moved.and_then(|()| expire_drafts(&dir, record.days, now, &report));
     record.taken |= takes && done.is_ok();
-    if done.is_ok() && holds_nothing(&dir) {
-        let removed = remove_bookkeeping(&dir);
-        drop(lock);
-        let _ = fs::remove_dir(&dir);
-        return removed;
+    if done.is_ok() && holds_nothing(&dir, true) {
+        return remove(&dir, lock, true);
     }
     record.due = match done {
         Ok(()) => next_due(&dir, record.days, now).max(now),
@@ -450,6 +646,9 @@ fn expire_drafts(dir: &Path, days: u64, now: u64, report: &indexer::Report) -> i
         indexer::drop_staged(&dir.join(area));
     }
     indexer::drop_staged(&dir.join(snapshot::SNAPSHOTS));
+    for source in subdirectories(&dir.join(IMPORTS)) {
+        indexer::drop_staged(&source);
+    }
     indexer::drop_staged(dir);
     let cutoff = |days| now.saturating_sub(retention::millis(days));
     let due: Vec<String> = drafts_written(dir)
@@ -539,7 +738,7 @@ fn next_due(dir: &Path, days: u64, now: u64) -> u64 {
         .unwrap_or(NEVER_DUE)
 }
 
-fn holds_nothing(dir: &Path) -> bool {
+fn holds_nothing(dir: &Path, gone: bool) -> bool {
     let Ok(entries) = fs::read_dir(dir) else {
         return false;
     };
@@ -548,7 +747,9 @@ fn holds_nothing(dir: &Path) -> bool {
             return false;
         };
         match entry.file_name().to_str() {
-            Some(RECORD | INDEX | LOCK | SECRET | DERIVED) => true,
+            Some(RECORD | INDEX | LOCK | SECRET | DERIVED | LOOKED) => true,
+            Some(SETTINGS) => gone,
+            Some(IMPORTS) => fileless(&entry.path()),
             Some(SEGMENTS | snapshot::SNAPSHOTS | DECISIONS) => empty(&entry.path()),
             Some(area) if DRAFT_AREAS.contains(&area) => empty(&entry.path()),
             _ => false,
@@ -560,6 +761,20 @@ fn empty(area: &Path) -> bool {
     fs::read_dir(area).is_ok_and(|mut entries| entries.next().is_none())
 }
 
+fn is_real_dir(entry: &fs::DirEntry) -> bool {
+    entry.file_type().is_ok_and(|kind| kind.is_dir())
+}
+
+fn subdirectories(dir: &Path) -> Vec<PathBuf> {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(is_real_dir)
+        .map(|entry| entry.path())
+        .collect()
+}
+
 fn unless_missing(removed: io::Result<()>) -> io::Result<()> {
     match removed {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -567,8 +782,16 @@ fn unless_missing(removed: io::Result<()>) -> io::Result<()> {
     }
 }
 
-fn remove_bookkeeping(dir: &Path) -> io::Result<()> {
+fn remove(dir: &Path, lock: indexer::IndexLock, gone: bool) -> io::Result<()> {
+    let removed = remove_bookkeeping(dir, gone);
+    drop(lock);
+    let _ = fs::remove_dir(dir);
+    removed
+}
+
+fn remove_bookkeeping(dir: &Path, gone: bool) -> io::Result<()> {
     unless_missing(fs::remove_dir_all(dir.join(DERIVED)))?;
+    let imports = dir.join(IMPORTS);
     let areas = [
         segments_dir(dir),
         dir.join(snapshot::SNAPSHOTS),
@@ -577,9 +800,13 @@ fn remove_bookkeeping(dir: &Path) -> io::Result<()> {
     areas
         .into_iter()
         .chain(DRAFT_AREAS.map(|area| dir.join(area)))
+        .chain(subdirectories(&imports))
+        .chain([imports])
         .try_for_each(|area| unless_missing(fs::remove_dir(area)))?;
-    [INDEX, SECRET, RECORD]
-        .iter()
+    [INDEX, SECRET, LOOKED]
+        .into_iter()
+        .chain(gone.then_some(SETTINGS))
+        .chain([RECORD])
         .try_for_each(|name| unless_missing(fs::remove_file(dir.join(name))))
 }
 
@@ -620,9 +847,7 @@ fn describe(root: &str, drafts: usize, open: usize, aside: usize) -> String {
 }
 
 fn quoted(workspace: &Path, quotes: &Value) -> Vec<String> {
-    let from = quotes["from"].as_str().filter(|from| {
-        from.len() == WORKSPACE_ID_CHARS && from.bytes().all(|byte| byte.is_ascii_hexdigit())
-    });
+    let from = quotes["from"].as_str().filter(|from| is_workspace_id(from));
     let (Some(from), Some(home)) = (from, crate::hook::data_home()) else {
         return Vec::new();
     };
