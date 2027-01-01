@@ -250,6 +250,16 @@ impl<'a> Operator<'a> {
         })
     }
 
+    /// Waits until everything is over that is adding a member of that name now.
+    pub(crate) async fn added(&mut self, name: &str) -> Result<(), Stop> {
+        let added = locks::added(self.client().await?, name).await;
+        added.map_err(|_| {
+            Stop::Held(format!(
+                "something that adds {name} to a project does not come to its end"
+            ))
+        })
+    }
+
     /// Works through `items` in transactions that hold what they take for a part
     /// of a second each, and rests as long after each, so that whoever waits
     /// gets in between. `act` answers since when it holds something, or nothing

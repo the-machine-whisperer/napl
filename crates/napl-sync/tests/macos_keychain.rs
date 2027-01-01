@@ -68,10 +68,7 @@ fn the_macos_keychain_holds_the_tokens_and_security_reads_them_from_standard_inp
     mac.assert_no_secret_among_the_arguments();
     let [access, refresh] = mac.tokens();
     let input = mac.standin.input();
-    let account = format!(
-        "add-generic-password -U -a \"{}\" -s \"napl-sync:",
-        mac.fake.url
-    );
+    let account = format!("add-generic-password -U -a \"{}#", mac.fake.url);
     assert!(input.contains(&account), "{input}");
     assert!(input.contains(&to_hex(&access)), "{input}");
     assert_eq!(mac.standin.held().len(), 1);

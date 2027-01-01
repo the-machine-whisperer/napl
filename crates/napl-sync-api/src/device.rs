@@ -1,5 +1,5 @@
 use crate::auth::{mint_token, principal_ok, random_bytes, signed_in_still, token_hash, Session};
-use crate::db::{db_err, Db};
+use crate::db::{db_err, Conn, Db};
 use crate::locks::{self, Ended, Space};
 use crate::steps::Operator;
 use crate::wire::{
@@ -24,7 +24,7 @@ const GUESS_WINDOW: &str = "10 minutes";
 const LIVE_CODES_PER_SOURCE: i64 = 20;
 const LIVE_CODES: i64 = 10_000;
 const DEVICE_LOCK: &str = "device-codes";
-const KEPT_USED: i64 = 100;
+pub(crate) const KEPT_USED: i64 = 100;
 const TRIMMED_AT_ONCE: i64 = 100;
 const STANDING: &str =
     "select id from standings where principal = $1::text and limited_to is not distinct from $2::text";
@@ -325,10 +325,12 @@ enum Refreshed {
 /// Judges the token without a lock, so that sending old ones keeps nobody from
 /// ending the chain. Of two that come with one token at once the later finds the
 /// chain moved on, which is a reuse.
+/// Presents a refresh token. One whose chain has ended is refused before it is in
+/// a name, so that sending it over and over gives no ending anything to wait for.
 async fn refresh_in(tx: &Transaction<'_>, hash: &str) -> Result<Refreshed, SyncError> {
     let owner: Option<String> = tx
         .query_opt(
-            "select principal from refresh_tokens where hash = $1",
+            "select r.principal from refresh_tokens r join chains c on c.chain = r.chain where r.hash = $1",
             &[&hash],
         )
         .await
@@ -382,10 +384,7 @@ async fn refresh_in(tx: &Transaction<'_>, hash: &str) -> Result<Refreshed, SyncE
 /// Makes the next pair of tokens. A reuse is an ending: it answers when what the
 /// chain had in flight is over.
 pub async fn refresh(db: &Db, refresh_token: &str) -> Result<Value, SyncError> {
-    let mut conn = db.conn().await?;
-    let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
-    let outcome = refresh_in(&tx, &token_hash(refresh_token)).await?;
-    tx.commit().await.map_err(db_err)?;
+    let (conn, outcome) = present(db, refresh_token).await?;
     match outcome {
         Refreshed::Tokens(tokens) => Ok(tokens),
         Refreshed::Refused => Err(unauthenticated()),
@@ -394,6 +393,24 @@ pub async fn refresh(db: &Db, refresh_token: &str) -> Result<Value, SyncError> {
             Err(unauthenticated())
         }
     }
+}
+
+/// Ends the chain of a refresh token that is known to be used. The answer is that
+/// of a refresh, which is a refusal.
+pub(crate) async fn reuse(db: &Db, refresh_token: &str) -> Result<(), SyncError> {
+    let (conn, outcome) = locks::first_part(present(db, refresh_token)).await?;
+    if let Refreshed::Reused(principal) = outcome {
+        locks::settled(&conn, &principal).await.map_err(ended_but)?;
+    }
+    Err(unauthenticated())
+}
+
+async fn present(db: &Db, refresh_token: &str) -> Result<(Conn, Refreshed), SyncError> {
+    let mut conn = db.conn().await?;
+    let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
+    let outcome = refresh_in(&tx, &token_hash(refresh_token)).await?;
+    tx.commit().await.map_err(db_err)?;
+    Ok((conn, outcome))
 }
 
 /// Ends the sign-ins of a principal that are limited to one org, by the one row
@@ -424,15 +441,15 @@ pub(crate) async fn end_all_sign_ins(
 }
 
 /// The first part of a sign-out.
-pub(crate) async fn revoke(db: &Db, session: &Session) -> Result<Ended<()>, SyncError> {
+pub(crate) async fn revoke(db: &Db, principal: &str, chain: &str) -> Result<Ended<()>, SyncError> {
     let mut conn = db.conn().await?;
     let tx = conn.deref_mut().transaction().await.map_err(db_err)?;
-    end_chain(&tx, &session.chain).await?;
+    end_chain(&tx, chain).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(Ended {
         answer: (),
         conn,
-        name: Some(session.principal.clone()),
+        name: Some(principal.to_string()),
     })
 }
 

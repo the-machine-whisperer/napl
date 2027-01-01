@@ -1,9 +1,10 @@
-use crate::db::{db_err, set, Conn};
+use crate::db::{db_err, set, silent, Conn, SILENT};
 use crate::wire::{ended_but, unavailable, SyncError};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::time::{Duration, Instant};
+use tokio_postgres::types::ToSql;
 use tokio_postgres::{Client, Error, Transaction};
 
 /// How long a transaction may be in a name or hold a project. The database ends
@@ -14,6 +15,9 @@ const LOOK_AGAIN: Duration = Duration::from_millis(5);
 const PATIENCE: Duration = Duration::from_secs(10);
 const ENDING_TRIES: usize = 3;
 const ENDING_TIME: Duration = Duration::from_secs(2);
+/// How long the first part of an ending may take in all, its tries and commit
+/// included, also when the database says nothing.
+const FIRST_PART: Duration = Duration::from_millis(4500);
 
 /// What an advisory lock is on. Each kind has a space of numbers of its own, so
 /// a name somebody chose never equals a fixed key or a key of another kind.
@@ -27,6 +31,9 @@ pub(crate) enum Space {
     InviterCodes = 6,
     Doors = 7,
     Projects = 8,
+    /// Whoever adds a member is in the name here, which the trigger of `members`
+    /// sees to.
+    Added = 9,
 }
 
 /// The number of a key within its space. Two keys may have one number, and then
@@ -143,15 +150,19 @@ pub(crate) async fn is_principal(tx: &Transaction<'_>, name: &str) -> Result<boo
     Ok(found.is_some())
 }
 
-async fn inside(client: &Client, name: &str) -> Result<BTreeSet<String>, SyncError> {
-    let rows = client
-        .query(
-            "select pid || ' ' || virtualtransaction from pg_locks \
-             where locktype = 'advisory' and granted and classid = $1 and objid = $2 and objsubid = 2 \
-             and database = (select oid from pg_database where datname = current_database())",
-            &[&(Space::Names as u32), &(number(name) as u32)],
-        )
+/// The transactions that are in a name. What was prepared to be committed later
+/// has no process and is passed over: nothing here prepares any.
+async fn inside(client: &Client, space: Space, name: &str) -> Result<BTreeSet<String>, SyncError> {
+    let of: [&(dyn ToSql + Sync); 2] = [&(space as u32), &(number(name) as u32)];
+    let look = client.query(
+        "select pid || ' ' || virtualtransaction from pg_locks \
+         where locktype = 'advisory' and granted and pid is not null and classid = $1 and objid = $2 and objsubid = 2 \
+         and database = (select oid from pg_database where datname = current_database())",
+        &of,
+    );
+    let rows = tokio::time::timeout(SILENT, look)
         .await
+        .map_err(|_| silent())?
         .map_err(db_err)?;
     Ok(rows.iter().map(|row| row.get(0)).collect())
 }
@@ -161,17 +172,35 @@ async fn inside(client: &Client, name: &str) -> Result<BTreeSet<String>, SyncErr
 /// for, what asks later is refused. It stands in no queue, so the wait is as long
 /// as one transaction may take, however many there are and whoever comes after.
 pub(crate) async fn settled(client: &Client, name: &str) -> Result<(), SyncError> {
+    settled_in(client, Space::Names, name).await
+}
+
+/// The same for whoever is adding a member of that name.
+pub(crate) async fn added(client: &Client, name: &str) -> Result<(), SyncError> {
+    settled_in(client, Space::Added, name).await
+}
+
+async fn settled_in(client: &Client, space: Space, name: &str) -> Result<(), SyncError> {
     let since = Instant::now();
-    let mut in_flight = inside(client, name).await?;
+    let mut in_flight = inside(client, space, name).await?;
     while !in_flight.is_empty() {
         if since.elapsed() > PATIENCE {
             return Err(unavailable("a transaction does not come to its end"));
         }
         tokio::time::sleep(LOOK_AGAIN).await;
-        let now = inside(client, name).await?;
+        let now = inside(client, space, name).await?;
         in_flight.retain(|one| now.contains(one));
     }
     Ok(())
+}
+
+/// The first part of an ending, given up when the database falls silent over it.
+pub(crate) async fn first_part<T>(
+    part: impl Future<Output = Result<T, SyncError>>,
+) -> Result<T, SyncError> {
+    tokio::time::timeout(FIRST_PART, part)
+        .await
+        .map_err(|_| silent())?
 }
 
 /// What the first part of an ending leaves for the second: the answer, the
@@ -190,7 +219,7 @@ pub(crate) async fn ending<T, F>(first: impl Fn() -> F) -> Result<T, SyncError>
 where
     F: Future<Output = Result<Ended<T>, SyncError>>,
 {
-    let Ended { answer, conn, name } = insist(first).await?;
+    let Ended { answer, conn, name } = first_part(insist(first)).await?;
     if let Some(name) = name {
         settled(&conn, &name).await.map_err(ended_but)?;
     }

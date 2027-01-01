@@ -221,6 +221,33 @@ subcommand named after `--%` are not judged. A directory is unknown after
 `cd` with no path, `cd -`, `popd`, a drive letter or a path it cannot read,
 and what commits there is not judged.
 
+Both readers read the command text handed to another shell, in the directory
+that shell starts in. What it changes directory to stays inside it. The shell
+may have `.exe` after its name and a path before it. The text after `-c` of
+`sh`, `bash`, `zsh` and `dash`, also joined as in `-lc`, is read by the shell
+reader. The text after `-Command` of `pwsh` and `powershell`, or a short form
+of it such as `-c`, is read by the PowerShell reader, also after other options;
+`-CommandWithArgs` gives one such word, and `-WorkingDirectory` sets the
+directory. The text after `/c` or `/k` of `cmd` is read with `cmd`'s rules:
+double quotes, `^`, `&`, `&&`, `||`, `|`, newlines, parentheses around a
+command, redirections, `call`, `rem` and `::`, `cd` with or without `/d`,
+`pushd`, `popd` and a drive letter, and `git` or `git.exe` by any path. Where
+`pwsh`, `powershell` or `cmd` get several words, they are joined with a space.
+
+What of such a text cannot be read is not judged, and the rest of the command
+is read as before: a text that is a variable or holds one inside one word, a
+text with `%NAME%` where `cmd` needs a directory or a program, a script block,
+`-EncodedCommand`, `-File`, a script file, `set GIT_DIR=`, and `if` and `for`
+of `cmd`. `pwsh` or `powershell` with a command but no `-Command` is not read,
+nor is `git.exe` in a text of the shell reader. As before, where the shell
+reader meets `sh`, `bash`, `zsh` or `dash`, named without `.exe` or a backslash
+path, a `-c` text it cannot read to the end leaves the whole command unjudged.
+
+A shell inside a shell takes two of the 32 levels a reader goes down, as a
+subshell takes one, so fifteen shells inside one another are read. Reading a
+command takes time in proportion to its length, and a directory longer than
+4,096 bytes is unknown.
+
 The gate reads only for a command that commits or pushes in a workspace that
 turned it on, and every other call costs what it did before. It reads a
 bounded part of the store: segments newest first, at most 4,096 of them, and

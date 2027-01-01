@@ -1,8 +1,21 @@
+use std::borrow::Cow;
 use std::path::{is_separator, Path, PathBuf, MAIN_SEPARATOR_STR};
 
-use super::shell::{self, Dir, Word, DEPTH_LIMIT};
+use super::shell::{self, Dir, Word, DEPTH_LIMIT, PATH_LIMIT};
 
-const PATH_LIMIT: usize = 4096;
+const VALUED_PARAMETERS: [(&str, usize); 10] = [
+    ("executionpolicy", 2),
+    ("windowstyle", 1),
+    ("inputformat", 3),
+    ("outputformat", 1),
+    ("version", 1),
+    ("psconsolefile", 3),
+    ("configurationname", 6),
+    ("configurationfile", 14),
+    ("custompipename", 3),
+    ("settingsfile", 8),
+];
+const VALUED_ALIASES: [&str; 3] = ["ep", "if", "of"];
 const BLOCK_KEYWORDS: [&str; 10] = [
     "if", "elseif", "else", "try", "catch", "finally", "do", "while", "for", "foreach",
 ];
@@ -30,20 +43,23 @@ struct Reader<'a> {
 }
 
 pub fn gated_directories(script: &str, start: &Path, home: Option<&Path>) -> Vec<PathBuf> {
+    let found = read(script, Some(start.to_path_buf()), home, 0).unwrap_or_default();
+    let mut found = shell::existing(found);
+    found.sort();
+    found.dedup();
+    found
+}
+
+fn read(script: &str, mut dir: Dir, home: Option<&Path>, depth: usize) -> Option<Vec<PathBuf>> {
     let mut reader = Reader {
         chars: script.chars().collect(),
         at: 0,
-        depth: 0,
+        depth,
         home,
         found: Vec::new(),
     };
-    let mut dir = Some(start.to_path_buf());
-    if statements(&mut reader, None, &mut dir).is_none() {
-        return Vec::new();
-    }
-    reader.found.sort();
-    reader.found.dedup();
-    reader.found
+    statements(&mut reader, None, &mut dir)?;
+    Some(reader.found)
 }
 
 fn peek(reader: &Reader, ahead: usize) -> Option<char> {
@@ -578,20 +594,356 @@ fn run(reader: &mut Reader, words: &[Word], dir: &mut Dir, persists: bool) {
         "cd\\" if persists => *dir = location(home, dir, &to("\\")),
         "cd~" if persists => *dir = location(home, dir, &to("~")),
         drive if persists && drive.len() == 2 && drive.ends_with(':') => *dir = None,
-        _ => {
-            let program = name.rsplit(['/', '\\']).next().unwrap_or_default();
-            if program.strip_suffix(".exe").unwrap_or(program) == "git" {
-                let args: Vec<Word> = args
-                    .iter()
-                    .map(|word| Word {
-                        text: separators(&word.text),
+        _ => match shell::called(first).as_str() {
+            "git" => reader.found.extend(git(args, dir)),
+            program => {
+                reader
+                    .found
+                    .extend(shell::inner_shell(program, args, dir, home, reader.depth))
+            }
+        },
+    }
+}
+
+fn git(args: &[Word], dir: &Dir) -> Dir {
+    let args: Vec<Word> = args
+        .iter()
+        .map(|word| Word {
+            text: separators(&word.text),
+            known: word.known,
+        })
+        .collect();
+    shell::git(&args, dir.clone())
+}
+
+fn parameter(word: &Word) -> Option<String> {
+    let text = word.text.as_str();
+    let name = text
+        .strip_prefix("--")
+        .or_else(|| text.strip_prefix('-'))
+        .or_else(|| text.strip_prefix('/').filter(|name| !name.contains('/')))?;
+    word.known.then(|| name.to_ascii_lowercase())
+}
+
+fn short_for(name: &str, full: &str, least: usize) -> bool {
+    name.len() >= least && full.starts_with(name)
+}
+
+fn text_of(words: &[Word], unread: &str, quote_spaces: bool) -> Option<String> {
+    match words {
+        [] => None,
+        [only] => only.known.then(|| only.text.clone()),
+        words => Some(
+            words
+                .iter()
+                .map(|word| match word.text.as_str() {
+                    _ if !word.known => unread.to_string(),
+                    text if quote_spaces && text.contains(char::is_whitespace) => {
+                        format!("\"{text}\"")
+                    }
+                    text => text.to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
+    }
+}
+
+fn reads_as_itself(words: &[Word]) -> bool {
+    words.first().is_some_and(|first| first.text != ".")
+        && words.iter().all(|word| {
+            word.known
+                && !word.text.is_empty()
+                && word
+                    .text
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_./\\:".contains(&b))
+        })
+}
+
+fn one_command(
+    words: &[Word],
+    mut dir: Dir,
+    home: Option<&Path>,
+    depth: usize,
+) -> Option<Vec<PathBuf>> {
+    if depth > DEPTH_LIMIT {
+        return None;
+    }
+    let mut reader = Reader {
+        chars: Vec::new(),
+        at: 0,
+        depth,
+        home,
+        found: Vec::new(),
+    };
+    run(&mut reader, words, &mut dir, true);
+    Some(reader.found)
+}
+
+pub(super) fn command_line(
+    mut args: &[Word],
+    dir: &Dir,
+    home: Option<&Path>,
+    depth: usize,
+) -> Option<Vec<PathBuf>> {
+    let mut dir = dir.clone();
+    loop {
+        let (first, mut after) = args.split_first()?;
+        let name = parameter(first)?;
+        if name == "cwa" || short_for(&name, "commandwithargs", 8) {
+            let script = text_of(after.get(..1)?, "$_", false)?;
+            return read(&script, dir, home, depth + 1);
+        }
+        if short_for(&name, "command", 1) {
+            if reads_as_itself(after) {
+                return one_command(after, dir, home, depth + 2);
+            }
+            return read(&text_of(after, "$_", false)?, dir, home, depth + 1);
+        }
+        if name == "ec" || short_for(&name, "encodedcommand", 1) || short_for(&name, "file", 1) {
+            return None;
+        }
+        if name == "wd" || short_for(&name, "workingdirectory", 2) {
+            dir = location(home, &dir, after.first()?);
+            after = &after[1..];
+        } else if VALUED_ALIASES.contains(&name.as_str())
+            || VALUED_PARAMETERS
+                .iter()
+                .any(|(full, least)| short_for(&name, full, *least))
+        {
+            after = after.get(1..).unwrap_or_default();
+        }
+        args = after;
+    }
+}
+
+pub(super) fn cmd_line(
+    args: &[Word],
+    dir: &Dir,
+    home: Option<&Path>,
+    depth: usize,
+) -> Option<Vec<PathBuf>> {
+    for (at, word) in args.iter().enumerate() {
+        let switch = word.text.strip_prefix('/')?;
+        let mut letters = switch.strip_prefix('/').unwrap_or(switch).chars();
+        if matches!(letters.next(), Some('c' | 'C' | 'k' | 'K')) {
+            let rest = &args[at + 1..];
+            let joined_to_switch = Some(letters.as_str()).filter(|text| !text.is_empty());
+            let words = match joined_to_switch {
+                None => Cow::Borrowed(rest),
+                Some(text) => Cow::Owned(
+                    std::iter::once(Word {
+                        text: text.to_string(),
                         known: word.known,
                     })
-                    .collect();
-                reader.found.extend(shell::git(&args, dir.clone()));
-            }
+                    .chain(rest.iter().cloned())
+                    .collect(),
+                ),
+            };
+            return command_prompt(&words, dir.clone(), home, depth + 2);
         }
     }
+    None
+}
+
+fn command_prompt(
+    words: &[Word],
+    dir: Dir,
+    home: Option<&Path>,
+    depth: usize,
+) -> Option<Vec<PathBuf>> {
+    if depth > DEPTH_LIMIT {
+        return None;
+    }
+    let mut batch = Batch {
+        words: Vec::new(),
+        word: None,
+        dir,
+        home,
+        depth,
+        piped: false,
+        redirected: false,
+        found: Vec::new(),
+    };
+    if reads_as_itself(words) {
+        execute(&mut batch, words, true)?;
+    } else {
+        lines(&mut batch, &text_of(words, "%_%", true)?)?;
+    }
+    Some(batch.found)
+}
+
+struct Batch<'a> {
+    words: Vec<Word>,
+    word: Option<Word>,
+    dir: Dir,
+    home: Option<&'a Path>,
+    depth: usize,
+    piped: bool,
+    redirected: bool,
+    found: Vec<PathBuf>,
+}
+
+fn lines(batch: &mut Batch, script: &str) -> Option<()> {
+    let mut quoting = false;
+    let mut groups = 0_usize;
+    let mut chars = script.chars().peekable();
+    while let Some(found) = chars.next() {
+        match found {
+            '"' => {
+                quoting = !quoting;
+                batch.word.get_or_insert_with(empty);
+            }
+            '\n' => {
+                quoting = false;
+                end_command(batch, false)?;
+            }
+            _ if quoting => literal(batch, found),
+            '^' => match chars.next() {
+                Some('\r') => {
+                    chars.next_if_eq(&'\n');
+                }
+                Some('\n') | None => {}
+                Some(escaped) => literal(batch, escaped),
+            },
+            ' ' | '\t' | '\r' => {
+                if end_word(batch) {
+                    while chars.next_if(|next| *next != '\n').is_some() {}
+                }
+            }
+            '&' | '|' => {
+                let doubled = chars.next_if_eq(&found).is_some();
+                end_command(batch, found == '|' && !doubled)?;
+            }
+            '(' if batch.words.is_empty() && batch.word.is_none() => groups += 1,
+            ')' if groups > 0 => {
+                groups -= 1;
+                end_command(batch, false)?;
+            }
+            '<' | '>' => {
+                let descriptor = batch.word.as_ref().is_some_and(|word| {
+                    word.text.len() == 1 && word.text.chars().all(|c| c.is_ascii_digit())
+                });
+                if descriptor {
+                    batch.word = None;
+                } else {
+                    end_word(batch);
+                }
+                while chars.next_if(|next| matches!(next, '>' | '&')).is_some() {}
+                batch.redirected = true;
+            }
+            other => literal(batch, other),
+        }
+    }
+    end_command(batch, false)
+}
+
+fn empty() -> Word {
+    Word {
+        text: String::new(),
+        known: true,
+    }
+}
+
+fn literal(batch: &mut Batch, found: char) {
+    let word = batch.word.get_or_insert_with(empty);
+    word.known &= found != '%';
+    word.text.push(found);
+}
+
+fn end_word(batch: &mut Batch) -> bool {
+    let Some(word) = batch.word.take() else {
+        return false;
+    };
+    if std::mem::take(&mut batch.redirected) {
+        return false;
+    }
+    let remark = batch.words.is_empty()
+        && (word.text.eq_ignore_ascii_case("rem") || word.text.starts_with(':'));
+    if !remark {
+        batch.words.push(word);
+    }
+    remark
+}
+
+fn end_command(batch: &mut Batch, pipe: bool) -> Option<()> {
+    end_word(batch);
+    let persists = !(batch.piped || pipe);
+    batch.piped = pipe;
+    batch.redirected = false;
+    let words = std::mem::take(&mut batch.words);
+    execute(batch, &words, persists)
+}
+
+fn folder(dir: &Dir, to: &str) -> Dir {
+    let text = separators(to);
+    shell::joined(dir, &Word { text, known: true })
+}
+
+fn execute(batch: &mut Batch, words: &[Word], persists: bool) -> Option<()> {
+    let words = match words.split_first() {
+        Some((first, rest)) if first.text.eq_ignore_ascii_case("call") => rest,
+        _ => words,
+    };
+    let Some((first, args)) = words.split_first() else {
+        return Some(());
+    };
+    if !first.known {
+        return Some(());
+    }
+    let command = first.text.trim_start_matches('@');
+    let glued = ["cd..", "cd\\"].iter().any(|prefix| {
+        command
+            .get(..prefix.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+    });
+    if glued {
+        if persists {
+            batch.dir = folder(&batch.dir, &command[2..]);
+        }
+        return Some(());
+    }
+    let name = shell::called(&Word {
+        text: command.to_string(),
+        known: true,
+    });
+    match name.as_str() {
+        "cd" | "chdir" | "pushd" if persists => {
+            let to: Vec<&Word> = args
+                .iter()
+                .filter(|word| !word.text.eq_ignore_ascii_case("/d"))
+                .collect();
+            if !to.is_empty() {
+                let text: Vec<&str> = to.iter().map(|word| word.text.as_str()).collect();
+                batch.dir = to
+                    .iter()
+                    .all(|word| word.known)
+                    .then(|| folder(&batch.dir, &text.join(" ")))
+                    .flatten();
+            }
+        }
+        "popd" if persists => batch.dir = None,
+        "set"
+            if args.iter().any(|word| {
+                word.text
+                    .split_once('=')
+                    .is_some_and(|(name, _)| shell::moves_repository(&name.to_ascii_uppercase()))
+            }) =>
+        {
+            return None
+        }
+        "git" => batch.found.extend(git(args, &batch.dir)),
+        drive if persists && drive.len() == 2 && drive.ends_with(':') => batch.dir = None,
+        program => batch.found.extend(shell::inner_shell(
+            program,
+            args,
+            &batch.dir,
+            batch.home,
+            batch.depth,
+        )),
+    }
+    Some(())
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ use napl_store::store_hash::ObjectKind;
 use napl_store::store_io::{acquire_lock, release_lock, PUBLISH_LOCK};
 use napl_sync::contract::CONTRACT;
 use serde_json::{json, Value};
-use support::{writes, Fake, Repo, MARKER};
+use support::{compiled, writes, Fake, Repo, MARKER};
 
 fn binary(repo: &Repo, args: &[&str]) -> (i32, Value, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_napl-sync"))
@@ -449,48 +449,6 @@ fn a_dead_access_token_is_refreshed_once_and_an_unreachable_server_changes_nothi
         std::fs::read(repo.path().join(".napl/sync-state.json")).unwrap(),
         state
     );
-}
-
-fn compiled(repo: &Repo, contract: u32) -> (String, String) {
-    let blob = |text: &str| repo.object(ObjectKind::Blob, text.as_bytes());
-    let code = blob("fn compiled() {}\n");
-    let prompt = blob("# Compiled\n");
-    let tree = repo.json(
-        ObjectKind::Tree,
-        &json!({"entries": [{"name": "lib.rs", "kind": "file", "hash": code, "mode": 33188}]}),
-    );
-    let surface = repo.json(
-        ObjectKind::Surface,
-        &json!({"items": ["compiled signature"]}),
-    );
-    let receipt = repo.json(ObjectKind::Receipt, &json!({"reported": {}}));
-    let state = repo.json(
-        ObjectKind::ModuleState,
-        &json!({"contractVersion": contract, "module": "m", "target": "rust", "outputTree": tree,
-                "surfaceHash": surface, "prompt": prompt, "inputKey": null, "sliceHash": null}),
-    );
-    let transition = repo.json(
-        ObjectKind::Transition,
-        &json!({"contractVersion": contract, "newState": state, "receipt": receipt, "surface": surface}),
-    );
-    let first_event = repo.json(
-        ObjectKind::Event,
-        &json!({"content": transition, "parents": []}),
-    );
-    let second_event = repo.json(
-        ObjectKind::Event,
-        &json!({"content": transition, "parents": [first_event]}),
-    );
-    let states = json!([{"module": "m", "state": state, "target": "rust"}]);
-    let snapshot = |event: &str| {
-        repo.json(
-            ObjectKind::Snapshot,
-            &json!({"contractVersion": contract, "event": event, "states": states}),
-        )
-    };
-    let (first, second) = (snapshot(&first_event), snapshot(&second_event));
-    repo.set_head(&second);
-    (first, second)
 }
 
 #[test]

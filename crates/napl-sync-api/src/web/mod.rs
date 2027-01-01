@@ -6,11 +6,12 @@ pub mod session;
 pub mod style;
 pub mod view;
 
-use crate::auth::{member_caller, project_name_ok, Session};
-use crate::device;
+use crate::auth::{counted_for, member_caller, project_name_ok, token_hash, Session};
+use crate::endings::Came;
 use crate::hold::{self, Access};
-use crate::server::{read_body, App};
+use crate::server::{peer, read_body, App};
 use crate::wire::SyncError;
+use crate::{device, locks};
 use axum::body::Body;
 use axum::extract::Query;
 use axum::http::request::Parts;
@@ -304,7 +305,14 @@ async fn sign_out(app: &App, parts: &Parts) -> Result<Served, SyncError> {
     }
     let secure = session::secure(&app.settings.public_url);
     if let Some(token) = session::cookie(&parts.headers, secure) {
-        crate::locks::ending(|| session::end(&app.db, token)).await?;
+        let hash = token_hash(token);
+        if let Some(asker) = app.endings.who(hash.clone(), "", "").await? {
+            if asker.came == Came::Browser {
+                let db = app.endings.db.clone();
+                let ending = async move { locks::ending(|| session::end(&db, &hash)).await };
+                app.endings.leave(&asker, peer(parts), ending).await?;
+            }
+        }
     }
     let mut served = plain(200, "Signed out", &pages::sign_in_needed(), None);
     served.cookie = Some(session::clear_cookie(secure));
@@ -313,10 +321,15 @@ async fn sign_out(app: &App, parts: &Parts) -> Result<Served, SyncError> {
 
 async fn signed_in(app: &App, parts: &Parts) -> Result<Option<Session>, SyncError> {
     let secure = session::secure(&app.settings.public_url);
-    match session::cookie(&parts.headers, secure) {
-        Some(token) => session::current(&app.db, token).await,
-        None => Ok(None),
+    let Some(token) = session::cookie(&parts.headers, secure) else {
+        return Ok(None);
+    };
+    let session = session::current(&app.db, token).await?;
+    if let Some((peer, session)) = peer(parts).zip(session.as_ref()) {
+        let whose = counted_for(&session.principal, session.limited_to.as_deref());
+        peer.waits(&whose, app.settings.query.timeout);
     }
+    Ok(session)
 }
 
 fn chosen(

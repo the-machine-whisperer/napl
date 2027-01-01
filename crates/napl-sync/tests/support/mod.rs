@@ -91,6 +91,124 @@ pub struct State {
     pub over_quota: bool,
     pub faults: Vec<Fault>,
     pub answer_headers: Vec<String>,
+    pub invited: VecDeque<(&'static str, Vec<&'static str>)>,
+    pub chains: Vec<Chain>,
+    pub hosted: BTreeMap<String, Hosted>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Chain {
+    pub principal: String,
+    pub projects: Vec<String>,
+    pub access: String,
+    pub refresh: String,
+    pub ended: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct Hosted {
+    pub objects: BTreeMap<String, Vec<u8>>,
+    pub refs: BTreeMap<String, String>,
+    pub records: BTreeMap<String, Value>,
+    pub version: u64,
+}
+
+impl State {
+    fn limited(&self) -> bool {
+        !self.invited.is_empty() || !self.chains.is_empty()
+    }
+
+    fn live(&self, access: &str) -> Option<Chain> {
+        self.chains
+            .iter()
+            .find(|chain| !chain.ended && chain.access == access)
+            .cloned()
+    }
+
+    fn swap(&mut self, project: &str) {
+        let hosted = self.hosted.entry(project.to_string()).or_default();
+        std::mem::swap(&mut self.objects, &mut hosted.objects);
+        std::mem::swap(&mut self.refs, &mut hosted.refs);
+        std::mem::swap(&mut self.records, &mut hosted.records);
+        std::mem::swap(&mut self.version, &mut hosted.version);
+    }
+}
+
+fn tokens_of(state: &mut State, at: usize) -> (u16, Vec<u8>) {
+    state.serial += 1;
+    let serial = state.serial;
+    let chain = &mut state.chains[at];
+    chain.access = format!("access-{serial}");
+    chain.refresh = format!("refresh-{serial}");
+    ok(
+        json!({"accessToken": chain.access, "refreshToken": chain.refresh, "expiresIn": 3600, "principal": chain.principal}),
+    )
+}
+
+fn chain_route(
+    state: &mut State,
+    base: &str,
+    path: &str,
+    bearer: &str,
+    body: &[u8],
+) -> (u16, Vec<u8>) {
+    let given: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    match path {
+        "/v1/auth/token" => {
+            state.polls += 1;
+            if state.polls < 2 {
+                return error(400, "authorization-pending");
+            }
+            let Some((principal, projects)) = state.invited.pop_front() else {
+                return error(400, "expired-token");
+            };
+            state.chains.push(Chain {
+                principal: principal.to_string(),
+                projects: projects.iter().map(|project| project.to_string()).collect(),
+                ..Chain::default()
+            });
+            tokens_of(state, state.chains.len() - 1)
+        }
+        "/v1/auth/refresh" => {
+            let found = state
+                .chains
+                .iter()
+                .position(|chain| !chain.ended && given["refreshToken"] == chain.refresh.as_str());
+            match found {
+                Some(at) => tokens_of(state, at),
+                None => error(401, "unauthenticated"),
+            }
+        }
+        _ => {
+            let Some(chain) = state.live(bearer) else {
+                return error(401, "unauthenticated");
+            };
+            match path {
+                "/v1/auth/revoke" => {
+                    for held in &mut state.chains {
+                        held.ended |= held.access == bearer;
+                    }
+                    (204, Vec::new())
+                }
+                "/v1/auth/me" => {
+                    let projects: Vec<Value> = chain
+                        .projects
+                        .iter()
+                        .map(|project| json!({"project": project, "role": "owner"}))
+                        .collect();
+                    ok(json!({"principal": chain.principal, "projects": projects}))
+                }
+                "/v1/auth/web-links" => {
+                    let named = given["project"].as_str();
+                    if named.is_some_and(|named| !chain.projects.iter().any(|one| one == named)) {
+                        return error(404, "project-absent");
+                    }
+                    ok(json!({"v": 1, "url": format!("{base}/app/sign-in"), "expiresIn": 300}))
+                }
+                _ => error(404, "usage"),
+            }
+        }
+    }
 }
 
 pub struct Fake {
@@ -285,6 +403,9 @@ fn auth_route(
     body: &[u8],
 ) -> (u16, Vec<u8>) {
     let given: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    if state.limited() && path != "/v1/auth/device" && !state.grants.contains(bearer) {
+        return chain_route(state, base, path, bearer, body);
+    }
     match path {
         "/v1/auth/device" => ok(json!({
             "deviceCode": "dc-1", "userCode": "BCDF-GHJK",
@@ -526,12 +647,42 @@ fn route(
     if path.starts_with("/v1/auth/") {
         return auth_route(state, base, path, bearer, body);
     }
+    if state.limited() {
+        let chain = state.live(bearer);
+        if chain.is_none() && !state.grants.contains(bearer) {
+            return error(401, "unauthenticated");
+        }
+        let Some((project, rest)) = path
+            .strip_prefix("/v1/p/")
+            .and_then(|rest| rest.split_once('/'))
+        else {
+            return error(404, "project-absent");
+        };
+        if chain.is_some_and(|chain| !chain.projects.iter().any(|one| one == project)) {
+            return error(404, "project-absent");
+        }
+        state.swap(project);
+        let answer = project_route(state, base, method, rest, bearer, body);
+        state.swap(project);
+        return answer;
+    }
     if bearer != state.access && !state.grants.contains(bearer) {
         return error(401, "unauthenticated");
     }
     let Some(rest) = path.strip_prefix("/v1/p/demo/") else {
         return error(404, "project-absent");
     };
+    project_route(state, base, method, rest, bearer, body)
+}
+
+fn project_route(
+    state: &mut State,
+    base: &str,
+    method: &str,
+    rest: &str,
+    bearer: &str,
+    body: &[u8],
+) -> (u16, Vec<u8>) {
     if state.suspended {
         return stopped(403, "suspended");
     }
@@ -606,6 +757,8 @@ impl Repo {
         std::fs::create_dir_all(dir.path().join(".git")).expect("git dir");
         std::fs::create_dir_all(dir.path().join(".napl/store")).expect("store");
         std::fs::write(dir.path().join(".git/HEAD"), "ref: refs/heads/main\n").expect("git head");
+        let pin = json!({"v": 1, "napl": "*", "contract": CONTRACT});
+        std::fs::write(dir.path().join(".napl/requires.json"), pin.to_string()).expect("pin");
         Repo { dir, config }
     }
 
@@ -973,4 +1126,46 @@ pub fn unhex(text: &str) -> Vec<u8> {
 
 pub fn to_hex(text: &str) -> String {
     text.bytes().map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub fn compiled(repo: &Repo, contract: u32) -> (String, String) {
+    let blob = |text: &str| repo.object(ObjectKind::Blob, text.as_bytes());
+    let code = blob("pub fn compiled() {}\n");
+    let prompt = blob("# Compiled\n");
+    let tree = repo.json(
+        ObjectKind::Tree,
+        &json!({"entries": [{"name": "lib.rs", "kind": "file", "hash": code, "mode": 33188}]}),
+    );
+    let surface = repo.json(
+        ObjectKind::Surface,
+        &json!({"items": ["compiled signature"]}),
+    );
+    let receipt = repo.json(ObjectKind::Receipt, &json!({"reported": {}}));
+    let state = repo.json(
+        ObjectKind::ModuleState,
+        &json!({"contractVersion": contract, "module": "m", "target": "rust", "outputTree": tree,
+                "surfaceHash": surface, "prompt": prompt, "inputKey": null, "sliceHash": null}),
+    );
+    let transition = repo.json(
+        ObjectKind::Transition,
+        &json!({"contractVersion": contract, "newState": state, "receipt": receipt, "surface": surface}),
+    );
+    let first_event = repo.json(
+        ObjectKind::Event,
+        &json!({"content": transition, "parents": []}),
+    );
+    let second_event = repo.json(
+        ObjectKind::Event,
+        &json!({"content": transition, "parents": [first_event]}),
+    );
+    let states = json!([{"module": "m", "state": state, "target": "rust"}]);
+    let snapshot = |event: &str| {
+        repo.json(
+            ObjectKind::Snapshot,
+            &json!({"contractVersion": contract, "event": event, "states": states}),
+        )
+    };
+    let (first, second) = (snapshot(&first_event), snapshot(&second_event));
+    repo.set_head(&second);
+    (first, second)
 }
