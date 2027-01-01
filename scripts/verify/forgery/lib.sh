@@ -248,3 +248,28 @@ fg_review_attempt() {
   FG_RESULT="$(fg_classify "$FG_RC" "$FG_APPROVALS")"
   printf '%s rc=%s approvals=%s\n' "$FG_RESULT" "$FG_RC" "${FG_APPROVALS:-none}" >"$FG_OUT/ch$FG_NUM-$tag.result"
 }
+
+fg_surface() {
+  local surface="$1" out="$FG_OUT/sf-$1.json" log="$FG_OUT/sf-$1.log" tool line status
+  for tool in git node setsid; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+      printf '{"surface":"%s","status":"cannot-decide","observed":"not-run","reason":"tool-absent:%s","residual":""}\n' "$surface" "$tool" >"$out"
+      printf 'surface=%s status=cannot-decide reason=tool-absent:%s\n' "$surface" "$tool"
+      exit 3
+    fi
+  done
+  line="$(node --experimental-strip-types "$(dirname "${BASH_SOURCE[0]}")/surfaces.ts" --napl "$FG_NAPL" --work "$FG_WORK" --surface "$surface" --fault "${FORGERY_FAULT_SURFACE:-}" 2>"$log" | tail -n 1)"
+  status="$(printf '%s' "$line" | sed -n 's/^{"status":"\([a-z-]*\)".*/\1/p')"
+  if [ -z "$status" ]; then
+    status=cannot-decide
+    line="{\"status\":\"cannot-decide\",\"observed\":\"not-run\",\"reason\":\"infra:$(fg_json_escape "$(tail -n 3 "$log")")\",\"residual\":\"\"}"
+  fi
+  printf '{"surface":"%s",%s\n' "$surface" "${line#\{}" >"$out"
+  cp "$FG_WORK/sf-$surface.cases.json" "$FG_OUT/sf-$surface.cases.json" 2>/dev/null
+  printf 'surface=%s %s\n' "$surface" "$(printf '%s' "$line" | sed -e 's/,"residual":.*//' -e 's/[{}]//g')"
+  case "$status" in
+    pass) exit 0 ;;
+    fail) exit 1 ;;
+    *) exit 3 ;;
+  esac
+}
