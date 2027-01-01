@@ -487,6 +487,12 @@ expect: { mints: [unauthenticated, unauthenticated, ok], redeems: [forbidden, si
 :::
 
 ::: test
+name: twenty redemptions of one sign-in link at once sign in exactly one
+given: { redemptions: 20, rounds: 20, the_first_held_open: in-the-database }
+expect: { signed_in: 1, refused_as_used: 19, new_web_sessions: 1, waiting_while_one_is_open: above-0 }
+:::
+
+::: test
 name: a web session reads only its member projects and ends with sign-out or a revoked chain
 given: { projects: [member, not-member], then: [sign-out, revoke] }
 expect: { member: 200, not_member: 404, after: [401, 401] }
@@ -568,6 +574,12 @@ expect: { statuses: [201, 413], bucket_objects: 1 }
 name: an invitation takes a new team to working sessions with no operator command after provision
 given: { flow: [provision-with-public-url, owner-accepts, owner-invites, member-accepts] }
 expect: { sessions: 2, get_spends: nothing, cross_site: 403, second_use: refused, stored: hashes-only }
+:::
+
+::: test
+name: twenty redemptions of one invitation at once sign in exactly one
+given: { terminals: 20, codes: one-each, rounds: 20, the_first_held_open: in-the-database }
+expect: { signed_in: 1, refused_as_used: 19, memberships: 1, sessions: 1, join_audit_rows: 1, waiting_while_one_is_open: above-0 }
 :::
 
 ::: test
@@ -1088,4 +1100,16 @@ expect: { outcome: pushed, ingress_refused_rows: 0 }
 name: "hosted q keeps the recorded bounds of a whole claim on a promised file"
 given: { file: 99-lines, claim: whole-file }
 expect: { local_lines: [1, 99], hosted_lines: [1, 1], else: equal }
+:::
+
+::: test
+name: an amendment costs at most ten requests and at a p95 64 KiB of request bodies
+given: { modules: 20, amendments: 30, each: one-sentence-and-its-code, programs: [napl, napl-sync], counted: every-request-of-the-push, percentile: nearest-rank }
+expect: { body_bytes_p95: at-most-65536, requests_of_each: at-most-10, arrived: 30 }
+:::
+
+::: test
+name: an amendment is visible within five seconds of its landing
+given: { as: an-amendment-costs, run: only-when-asked, from: the-end-of-the-landing, until: a-get-of-the-ref-names-it }
+expect: { seconds_p95: at-most-5, verdict: pass-or-fail, over_two_load_for_each_core: cannot-decide }
 :::
