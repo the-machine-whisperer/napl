@@ -17,14 +17,38 @@ pub struct Credential {
     pub principal: Value,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct SignIn {
+    pub id: String,
+    pub principal: Value,
+    pub projects: Option<Vec<String>>,
+}
+
+impl SignIn {
+    pub fn reaches(&self, project: &str) -> bool {
+        self.projects
+            .iter()
+            .flatten()
+            .any(|reached| reached == project)
+    }
+}
+
 pub trait CredentialStore {
-    fn load(&self, server: &str) -> Result<Option<Credential>>;
-    fn save(&self, server: &str, credential: &Credential) -> Result<()>;
-    fn remove(&self, server: &str) -> Result<()>;
+    fn sign_ins(&self, server: &str) -> Result<Vec<SignIn>>;
+    fn load(&self, server: &str, id: &str) -> Result<Option<Credential>>;
+    fn save(&self, server: &str, id: &str, credential: &Credential) -> Result<()>;
+    fn remember(
+        &self,
+        server: &str,
+        id: &str,
+        principal: &Value,
+        projects: &[String],
+    ) -> Result<()>;
+    fn remove(&self, server: &str, id: &str) -> Result<()>;
     fn servers(&self) -> Result<Vec<String>>;
     fn lock(&self) -> Result<Box<dyn Any>>;
 
-    fn stored_in(&self, _server: &str) -> Result<&'static str> {
+    fn stored_in(&self, _server: &str, _id: &str) -> Result<&'static str> {
         Ok("file")
     }
 
@@ -33,10 +57,19 @@ pub trait CredentialStore {
     }
 }
 
-enum Entry {
+#[derive(Clone)]
+enum Held {
     Here(Credential),
     InKeychain(String),
 }
+
+#[derive(Clone)]
+struct Entry {
+    sign_in: SignIn,
+    held: Held,
+}
+
+type Entries = BTreeMap<String, Vec<Entry>>;
 
 pub struct FileStore {
     dir: PathBuf,
@@ -120,8 +153,43 @@ fn private_options() -> fs::OpenOptions {
     options
 }
 
+fn entry_in(value: &Value) -> Option<Entry> {
+    let held = match value["keychain"].as_str() {
+        Some(keychain) => Held::InKeychain(keychain.to_string()),
+        None => Held::Here(credential(value)?),
+    };
+    let projects = value["projects"].as_array().map(|listed| {
+        listed
+            .iter()
+            .filter_map(|project| project.as_str().map(str::to_string))
+            .collect()
+    });
+    Some(Entry {
+        sign_in: SignIn {
+            id: value["id"].as_str().unwrap_or_default().to_string(),
+            principal: value["principal"].clone(),
+            projects,
+        },
+        held,
+    })
+}
+
+fn written(entry: &Entry) -> Value {
+    let mut value = match &entry.held {
+        Held::Here(credential) => entry_of(credential),
+        Held::InKeychain(keychain) => {
+            json!({"keychain": keychain, "principal": entry.sign_in.principal})
+        }
+    };
+    value["id"] = json!(entry.sign_in.id);
+    if let Some(projects) = &entry.sign_in.projects {
+        value["projects"] = json!(projects);
+    }
+    value
+}
+
 impl FileStore {
-    fn read(&self) -> Result<BTreeMap<String, Entry>> {
+    fn read(&self) -> Result<Entries> {
         let path = self.dir.join(FILE);
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
@@ -132,38 +200,61 @@ impl FileStore {
         };
         let value: Value = serde_json::from_slice(&bytes)
             .map_err(|error| integrity(format!("{} is not JSON: {error}", path.display())))?;
-        let entries = value["servers"].as_object().cloned().unwrap_or_default();
-        Ok(entries
+        let servers = value["servers"].as_object().cloned().unwrap_or_default();
+        Ok(servers
             .into_iter()
-            .filter_map(|(server, entry)| {
-                let held = match entry["keychain"].as_str() {
-                    Some(keychain) => Entry::InKeychain(keychain.to_string()),
-                    None => Entry::Here(credential(&entry)?),
+            .filter_map(|(server, held)| {
+                let entries: Vec<Entry> = match held {
+                    Value::Array(listed) => listed.iter().filter_map(entry_in).collect(),
+                    single => entry_in(&single).into_iter().collect(),
                 };
-                Some((server, held))
+                (!entries.is_empty()).then_some((server, entries))
             })
             .collect())
     }
 
-    fn put(&self, server: &str, entry: Entry) -> Result<()> {
-        let mut entries = self.read()?;
-        entries.insert(server.to_string(), entry);
-        self.write(&entries)
+    fn entry(&self, server: &str, id: &str) -> Result<Option<Entry>> {
+        Ok(self
+            .read()?
+            .remove(server)
+            .into_iter()
+            .flatten()
+            .find(|entry| entry.sign_in.id == id))
     }
 
-    fn write(&self, entries: &BTreeMap<String, Entry>) -> Result<()> {
+    fn put(&self, server: &str, id: &str, held: Held, principal: &Value) -> Result<()> {
+        let mut servers = self.read()?;
+        let entries = servers.entry(server.to_string()).or_default();
+        match entries.iter_mut().find(|entry| entry.sign_in.id == id) {
+            Some(entry) => {
+                entry.held = held;
+                entry.sign_in.principal = principal.clone();
+            }
+            None => entries.push(Entry {
+                sign_in: SignIn {
+                    id: id.to_string(),
+                    principal: principal.clone(),
+                    projects: None,
+                },
+                held,
+            }),
+        }
+        self.write(&servers)
+    }
+
+    fn write(&self, servers: &Entries) -> Result<()> {
         private_dir(&self.dir)?;
-        let servers: Map<String, Value> = entries
+        let servers: Map<String, Value> = servers
             .iter()
-            .map(|(server, held)| {
-                let entry = match held {
-                    Entry::Here(credential) => entry_of(credential),
-                    Entry::InKeychain(keychain) => json!({"keychain": keychain}),
-                };
-                (server.clone(), entry)
+            .filter(|(_, entries)| !entries.is_empty())
+            .map(|(server, entries)| {
+                (
+                    server.clone(),
+                    Value::Array(entries.iter().map(written).collect()),
+                )
             })
             .collect();
-        let bytes = canonical_json(&json!({"v": 1, "servers": servers}));
+        let bytes = canonical_json(&json!({"v": 2, "servers": servers}));
         let staging = self.dir.join(format!("{FILE}.{}.tmp", std::process::id()));
         let _ = fs::remove_file(&staging);
         let mut file = private_options()
@@ -179,10 +270,20 @@ impl FileStore {
 }
 
 impl CredentialStore for FileStore {
-    fn load(&self, server: &str) -> Result<Option<Credential>> {
-        match self.read()?.remove(server) {
-            Some(Entry::Here(credential)) => Ok(Some(credential)),
-            Some(Entry::InKeychain(keychain)) => Err(unauthenticated(format!(
+    fn sign_ins(&self, server: &str) -> Result<Vec<SignIn>> {
+        Ok(self
+            .read()?
+            .remove(server)
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.sign_in)
+            .collect())
+    }
+
+    fn load(&self, server: &str, id: &str) -> Result<Option<Credential>> {
+        match self.entry(server, id)?.map(|entry| entry.held) {
+            Some(Held::Here(credential)) => Ok(Some(credential)),
+            Some(Held::InKeychain(keychain)) => Err(unauthenticated(format!(
                 "the login for {server} is in the keychain, which this run does not use because NAPL_SYNC_CREDENTIALS is `file` or no keychain answers here; let it answer, or run napl-sync login --server {server}"
             ))
             .with("keychain", json!(keychain))),
@@ -190,16 +291,54 @@ impl CredentialStore for FileStore {
         }
     }
 
-    fn save(&self, server: &str, credential: &Credential) -> Result<()> {
-        self.put(server, Entry::Here(credential.clone()))
+    fn save(&self, server: &str, id: &str, credential: &Credential) -> Result<()> {
+        self.put(
+            server,
+            id,
+            Held::Here(credential.clone()),
+            &credential.principal,
+        )
     }
 
-    fn remove(&self, server: &str) -> Result<()> {
-        let mut entries = self.read()?;
-        if entries.remove(server).is_some() {
-            self.write(&entries)?;
+    fn remember(
+        &self,
+        server: &str,
+        id: &str,
+        principal: &Value,
+        projects: &[String],
+    ) -> Result<()> {
+        let mut servers = self.read()?;
+        let Some(entry) = servers
+            .get_mut(server)
+            .and_then(|entries| entries.iter_mut().find(|entry| entry.sign_in.id == id))
+        else {
+            return Ok(());
+        };
+        let principal = match principal {
+            Value::Null => entry.sign_in.principal.clone(),
+            given => given.clone(),
+        };
+        if entry.sign_in.principal == principal
+            && entry.sign_in.projects.as_deref() == Some(projects)
+        {
+            return Ok(());
         }
-        Ok(())
+        entry.sign_in.principal = principal;
+        entry.sign_in.projects = Some(projects.to_vec());
+        self.write(&servers)
+    }
+
+    fn remove(&self, server: &str, id: &str) -> Result<()> {
+        let mut servers = self.read()?;
+        let Some(entries) = servers.get_mut(server) else {
+            return Ok(());
+        };
+        let held = entries.len();
+        entries.retain(|entry| entry.sign_in.id != id);
+        if entries.len() == held {
+            return Ok(());
+        }
+        self.write(&servers)
     }
 
     fn servers(&self) -> Result<Vec<String>> {
@@ -219,27 +358,52 @@ impl CredentialStore for FileStore {
     }
 }
 
+fn account(server: &str, id: &str) -> String {
+    if id.is_empty() {
+        server.to_string()
+    } else {
+        format!("{server}#{id}")
+    }
+}
+
 impl KeychainStore {
-    fn holds(&self, server: &str) -> Result<Option<String>> {
-        Ok(match self.file.read()?.remove(server) {
-            Some(Entry::InKeychain(keychain)) => Some(keychain),
+    fn holds(&self, server: &str, id: &str) -> Result<Option<String>> {
+        Ok(match self.file.entry(server, id)?.map(|entry| entry.held) {
+            Some(Held::InKeychain(keychain)) => Some(keychain),
             _ => None,
         })
+    }
+
+    fn holds_any(&self, server: &str) -> Result<Option<String>> {
+        Ok(self
+            .file
+            .read()?
+            .remove(server)
+            .into_iter()
+            .flatten()
+            .find_map(|entry| match entry.held {
+                Held::InKeychain(keychain) => Some(keychain),
+                Held::Here(_) => None,
+            }))
     }
 }
 
 impl CredentialStore for KeychainStore {
-    fn load(&self, server: &str) -> Result<Option<Credential>> {
-        let held = match self.file.read()?.remove(server) {
-            Some(Entry::Here(credential)) => return Ok(Some(credential)),
-            Some(Entry::InKeychain(keychain)) => keychain,
+    fn sign_ins(&self, server: &str) -> Result<Vec<SignIn>> {
+        self.file.sign_ins(server)
+    }
+
+    fn load(&self, server: &str, id: &str) -> Result<Option<Credential>> {
+        let held = match self.file.entry(server, id)?.map(|entry| entry.held) {
+            Some(Held::Here(credential)) => return Ok(Some(credential)),
+            Some(Held::InKeychain(keychain)) => keychain,
             None => return Ok(None),
         };
         let Some(keychain) = &self.keychain else {
             return Err(unanswered(server, &held));
         };
         keychain
-            .read(server)?
+            .read(&account(server, id))?
             .as_deref()
             .and_then(opened)
             .map(Some)
@@ -252,34 +416,45 @@ impl CredentialStore for KeychainStore {
             })
     }
 
-    fn save(&self, server: &str, credential: &Credential) -> Result<()> {
-        let held = self.holds(server)?;
+    fn save(&self, server: &str, id: &str, credential: &Credential) -> Result<()> {
+        let held = self.holds(server, id)?;
         let Some(keychain) = &self.keychain else {
             return match held {
                 Some(name) => Err(unanswered(server, &name)),
-                None => self.file.save(server, credential),
+                None => self.file.save(server, id, credential),
             };
         };
-        match keychain.write(server, &sealed(credential)) {
+        match keychain.write(&account(server, id), &sealed(credential)) {
             Ok(()) => {
                 let name = keychain.kind.name().to_string();
-                self.file.put(server, Entry::InKeychain(name))
+                self.file
+                    .put(server, id, Held::InKeychain(name), &credential.principal)
             }
             Err(failure) if held.is_some() => Err(failure),
-            Err(_) => self.file.save(server, credential),
+            Err(_) => self.file.save(server, id, credential),
         }
     }
 
-    fn remove(&self, server: &str) -> Result<()> {
-        let held = self.holds(server)?;
+    fn remember(
+        &self,
+        server: &str,
+        id: &str,
+        principal: &Value,
+        projects: &[String],
+    ) -> Result<()> {
+        self.file.remember(server, id, principal, projects)
+    }
+
+    fn remove(&self, server: &str, id: &str) -> Result<()> {
+        let held = self.holds(server, id)?;
         match &self.keychain {
-            Some(keychain) => match keychain.delete(server) {
+            Some(keychain) => match keychain.delete(&account(server, id)) {
                 Err(failure) if held.is_some() => Err(failure),
-                _ => self.file.remove(server),
+                _ => self.file.remove(server, id),
             },
             None => match held {
                 Some(name) => Err(unanswered(server, &name)),
-                None => self.file.remove(server),
+                None => self.file.remove(server, id),
             },
         }
     }
@@ -292,8 +467,8 @@ impl CredentialStore for KeychainStore {
         self.file.lock()
     }
 
-    fn stored_in(&self, server: &str) -> Result<&'static str> {
-        Ok(match self.holds(server)? {
+    fn stored_in(&self, server: &str, id: &str) -> Result<&'static str> {
+        Ok(match self.holds(server, id)? {
             Some(_) => "keychain",
             None => "file",
         })
@@ -301,7 +476,7 @@ impl CredentialStore for KeychainStore {
 
     fn probe(&self, server: &str) -> Result<()> {
         let _guard = self.file.lock()?;
-        let Some(held) = self.holds(server)? else {
+        let Some(held) = self.holds_any(server)? else {
             return Ok(());
         };
         match &self.keychain {

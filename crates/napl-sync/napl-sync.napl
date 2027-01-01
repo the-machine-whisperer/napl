@@ -8,7 +8,11 @@ targets: [rust]
 
 `napl-sync` is a separate program from `napl`. It is the only part that talks to a server: `napl` itself never opens a network connection.
 
-You log in once, link the project, and push. A push sends the prompts, the decisions, the attribution and the records of the branch you have checked out: what landed each change, the drift verdicts that still stand and the questions you answered. A pull brings those records back. Your code is not sent, and neither are the signatures and constants napl reads from it: the hosted copy records their hashes and nothing else. A push only ever moves a branch forward. If someone else moved it first, `napl-sync` tells you, fetches what they pushed and leaves your files and your branch alone, and you merge in git as usual.
+You log in, link the project, and push. A push sends the prompts, the decisions, the attribution and the records of the branch you have checked out: what landed each change, the drift verdicts that still stand and the questions you answered. A pull brings those records back. Your code is not sent, and neither are the signatures and constants napl reads from it: the hosted copy records their hashes and nothing else. A push only ever moves a branch forward. If someone else moved it first, `napl-sync` tells you, fetches what they pushed and leaves your files and your branch alone, and you merge in git as usual.
+
+One server can hold projects of several organisations, and a sign-in may be limited to one of them. You keep one for each: a second `napl-sync login` adds to the first, and every command uses the sign-in that reaches the project at hand. `napl-sync whoami` shows them all, and `napl-sync logout` removes them all.
+
+A repository can pin the `napl` version that works on it. `push`, `pull` and `run` honour that pin as `napl` does: a version outside it sends and writes nothing and says which build to install.
 
 `napl-sync web` prints a link that opens the hosted copy in your browser, signed in as you. The link works once and for five minutes, and the pages only read.
 
@@ -29,9 +33,9 @@ This module is the binary `napl-sync` and its library `napl_sync`, in the crate 
 
 Every command prints one JSON object, canonical, with `v` 1 and `outcome`, on standard output; a `usage` error goes to standard error, as `napl` does. `--workspace <dir>` names the workspace directory; without it the nearest directory at or above the current one that holds `.napl` is used.
 
-- `napl-sync login --server <url>` runs the device flow of C20-v1: it prints the address and the user code to standard error, polls every `interval` seconds (adding 5 on `slow-down`) until approval, refusal or `expiresIn`, and stores the tokens. Outcome `logged-in`, with `storedIn`, `keychain` or `file`. When the keychain already holds the login for this server, it is tried before the address is printed, by writing and removing a throwaway entry, so nobody approves a code whose token cannot be kept.
-- `napl-sync logout [--server <url>]` revokes the token and removes it locally, also when the server is unreachable, in which case the outcome is `unavailable` with `removed: true`. Outcome `logged-out`.
-- `napl-sync whoami [--server <url>]` answers the principal and project roles of `GET /v1/auth/me`.
+- `napl-sync login --server <url>` runs the device flow of C20-v1: it prints the address and the user code to standard error, polls every `interval` seconds (adding 5 on `slow-down`) until approval, refusal or `expiresIn`, and adds the sign-in to those of the server (see `sign-ins`). Outcome `logged-in`, with `principal` and `storedIn`, `keychain` or `file`. When the keychain already holds a sign-in of this server, it is tried before the address is printed, by writing and removing a throwaway entry, so nobody approves a code whose token cannot be kept.
+- `napl-sync logout [--server <url>]` revokes every sign-in of the server and removes them locally, also when the server is unreachable, in which case the outcome is `unavailable` with `removed: true`. Outcome `logged-out`, with `removed`, `revoked`, true only when the server revoked every one, and `signIns`, how many there were.
+- `napl-sync whoami [--server <url>]` answers the principal and project roles of `GET /v1/auth/me`, as `principal` and `projects`, when the server has one sign-in. With several it answers `signIns`, oldest first, one `{principal, projects}` each; one that cannot be asked is `{principal, outcome, detail}`, and when none can be, the command ends with the first of those failures.
 - `napl-sync link --project <id> [--server <url>]` writes the committed file `.napl/remote.json`, `{"v":1,"server","project"}`, which holds no secret, and adds `sync-state.json` to `.napl/.gitignore`. Outcome `linked`.
 - `napl-sync push [--dry-run]`, `napl-sync pull` and `napl-sync run [--interval <seconds>]` are described below.
 - `napl-sync web [--server <url>] [--project <id>]` asks `POST /v1/auth/web-links` for a single-use sign-in link to the web read surface, naming the project given, else the project this workspace is linked to on that server, else none. It prints the address to standard error and answers `url`, `expiresIn`, `server` and `project` when one was named, with the outcome `web-link`. It opens nothing.
@@ -51,6 +55,10 @@ Every request carries `napl-client: napl-sync/<version>`, the version of this cr
 
 An answer whose `Deprecation` header is `@` and Unix seconds says that support has ended. `src/notice.rs` takes the day of it, and from the first `Link` with `rel="deprecation"` its address without query, keeping a fragment only of lower-case letters and hyphens. An address that is not `http` or `https`, names a user, is over 200 bytes or holds the token just sent is left out. The notice is written to `.napl/sync-notice.json`, `{"v":1,"supportEnded":"YYYY-MM-DD","link"?}`, with `sync-notice.json` added to `.napl/.gitignore`, and is said in one line on standard error, once per command (once in the whole of a `run`). An answer without it removes the file. A 500 or above that is not `frozen` and carries none leaves it, because it need not be an answer of the service. `push --dry-run` and a command with no workspace say it and write and remove nothing. A file that cannot be written or removed is told on standard error and fails nothing.
 
+## the version pin
+
+`push`, `push --dry-run`, `pull` and `run` ask `napl::requires::check` about `.napl/requires.json` of the workspace before they send a request, read from the server or write anything, and use the text and the command that `napl` gives for it. `push` and `pull` ask before they read the link or a sign-in. `run` reads the link, and checks that a single sign-in of its server can be read, once as it starts, and asks the pin at the start of every round. An unreadable pin, or one whose range does not hold the installed version, refuses all of them with `unsupported-version`, exit 24, `detail`, `install` and `pin`. A workspace of store contract 4, by its pin or by its head snapshot, refuses what writes the store, which is `pull` and the pull of `run`, and the pin lets `push` go; the refusal of contract 4 also names `hint`, `storeContract` and `requiredContract`. A push that finds the hosted branch moved still fetches into the local store. The check of the head in `push` is separate: a head that records an older contract stops `push` too. No pin and a pin in range change nothing. `login`, `logout`, `whoami`, `link`, `web`, `invite`, `token` and `service print` do not ask.
+
 ## outcomes
 
 Exit codes are stable: 0 success; 2 `usage` and `prerequisite` (no workspace, link, git branch or committed snapshot); 12 `behind`, `diverged` or `conflict`; 23 `resource-limit`; 24 `unsupported-version`; 25 `store-integrity`; 26 `io-error` and `keychain-error`; 30 `unauthenticated`; 31 `filter-absent`; 32 `secret-detected`; 33 `refused`, which carries the server's own outcome as `serverOutcome`; and 34 `unavailable`, the one code for an unreachable, failing or unreadable server, one that answers 503 to every try included. A command that ends in 34 has written nothing that describes the server.
@@ -59,17 +67,25 @@ A refusal's `detail` is the `message` of the server's body, else its `detail`, a
 
 ## credentials
 
-Login tokens live behind the `CredentialStore` trait. There are two backends, and `detect` picks one for each command.
+Login tokens live behind the `CredentialStore` trait. There are two backends, and `detect` picks one for each command. Both keep any number of sign-ins of one server, and each sign-in has an id, 16 hexadecimal digits of the SHA-256 of a fixed label and its first refresh token, so no two ever share one and it says nothing about the token.
 
-The keychain is used where there is one, and a keychain is there only when it answers. On macOS it is reached through `/usr/bin/security`. On Linux it is the Secret Service, reached through `secret-tool`, when that is an executable in an absolute directory of `PATH`, a session bus answers and a Secret Service answers on that bus. A session bus answers when a `unix:path=` or `unix:abstract=` address of `DBUS_SESSION_BUS_ADDRESS`, or `$XDG_RUNTIME_DIR/bus` when that variable is unset, accepts a connection. `NAPL_SYNC_CREDENTIALS=file` turns the keychain off. An entry is named by the server URL under the service `napl-sync:<hash of the config directory>`, so two config directories never share a login or race each other's refresh. Its secret is the hexadecimal form of the canonical JSON of the tokens and the principal, and it reaches the tool on standard input only: `secret-tool store` reads it there, and `security` is run as `security -i` with the whole `add-generic-password` command on standard input. No secret is ever an argument. Every write is read back. A tool has 60 seconds to answer, and its message is left out of an error when it holds a long run of hexadecimal digits, which may be the secret repeated.
+The keychain is used where there is one, and a keychain is there only when it answers. On macOS it is reached through `/usr/bin/security`. On Linux it is the Secret Service, reached through `secret-tool`, when that is an executable in an absolute directory of `PATH`, a session bus answers and a Secret Service answers on that bus. A session bus answers when a `unix:path=` or `unix:abstract=` address of `DBUS_SESSION_BUS_ADDRESS`, or `$XDG_RUNTIME_DIR/bus` when that variable is unset, accepts a connection. `NAPL_SYNC_CREDENTIALS=file` turns the keychain off. A sign-in has an entry of its own, named `<server URL>#<id>` under the service `napl-sync:<hash of the config directory>`, so two config directories never share a login or race each other's refresh. Its secret is the hexadecimal form of the canonical JSON of the tokens and the principal, and it reaches the tool on standard input only: `secret-tool store` reads it there, and `security` is run as `security -i` with the whole `add-generic-password` command on standard input. No secret is ever an argument. Every write is read back. A tool has 60 seconds to answer, and its message is left out of an error when it holds a long run of hexadecimal digits, which may be the secret repeated.
 
-The file backend writes `credentials.json` in `$XDG_CONFIG_HOME/napl`, else `~/.config/napl` (`~/Library/Application Support/napl` on macOS, `%APPDATA%\napl` on Windows), mode 0600 inside a 0700 directory, by rename, keyed by server URL, so a committed `remote.json` can only ever reach a server the user logged in to. The same file is the index of the keychain: an entry whose tokens moved there holds only `{"keychain": "macos" | "secret-service"}`. A login found in the file with its tokens is used as it is, and the next save moves it to the keychain and leaves no token in the file.
+The file backend writes `credentials.json` in `$XDG_CONFIG_HOME/napl`, else `~/.config/napl` (`~/Library/Application Support/napl` on macOS, `%APPDATA%\napl` on Windows), mode 0600 inside a 0700 directory, by rename, as `{"v":2,"servers":{"<server URL>":[sign-in, ...]}}`, oldest first, so a committed `remote.json` can only ever reach a server the user logged in to, and a sign-in is sent to its own server only. A sign-in is `{"id","principal","projects"?,"accessToken","refreshToken"}`, where `projects` is what `GET /v1/auth/me` last answered and is absent when it was never asked. The same file is the index of the keychain: a sign-in whose tokens moved there holds `{"id","principal","projects"?,"keychain": "macos" | "secret-service"}`. A login found in the file with its tokens is used as it is, and the next save moves it to the keychain and leaves no token in the file. The earlier form, where `servers` holds one object for a server, is read as one sign-in with the empty id, whose keychain entry is named by the server URL alone; the next write is in the form above.
 
-The index decides what a failing keychain means. A save of a login the keychain does not hold, a new one or one still in the file, goes to the file when the keychain does not take it: no Secret Service answers, the keyring is locked with nobody to unlock it, or macOS cannot ask a person, as over SSH. `login` then answers `storedIn` `file`, an existing file login goes on in the file through every refresh, and each later save tries the keychain again. A login the keychain already holds never moves to the file. When that keychain is locked, fails or does not answer at all, the command ends in `keychain-error` with `keychain` naming it, and the file is left as it is.
+The index decides what a failing keychain means, for each sign-in on its own. A save of a login the keychain does not hold, a new one or one still in the file, goes to the file when the keychain does not take it: no Secret Service answers, the keyring is locked with nobody to unlock it, or macOS cannot ask a person, as over SSH. `login` then answers `storedIn` `file`, an existing file login goes on in the file through every refresh, and each later save tries the keychain again. A login the keychain already holds never moves to the file. When that keychain is locked, fails or does not answer at all, the command ends in `keychain-error` with `keychain` naming it, and the file is left as it is.
 
-`secret-tool` answers a locked entry and a missing one alike, with status 1 and no message, so after that answer `secret-tool search` is asked whether the entry exists, and one that exists is locked. A keychain that answers and no longer holds the login is `unauthenticated` with `keychain`, and `logout` then removes the entry from the file and answers `keychainItem` `absent`. With `NAPL_SYNC_CREDENTIALS=file` a login the keychain holds is `unauthenticated` with `keychain`, and a new login in the file replaces it.
+`secret-tool` answers a locked entry and a missing one alike, with status 1 and no message, so after that answer `secret-tool search` is asked whether the entry exists, and one that exists is locked. A keychain that answers and no longer holds the login is `unauthenticated` with `keychain`, and `logout` then removes the entry from the file and answers `keychainItem` `absent`. With `NAPL_SYNC_CREDENTIALS=file` a login the keychain holds is `unauthenticated` with `keychain`, and a new login is added beside it in the file, which the commands then use.
 
-A 401 refreshes once and repeats the request. A refresh holds a lock file and first rereads the store, because a refresh token works once: a second process that lost the race adopts the new token and does not replay the old one. Before it spends the refresh token it saves the tokens it holds, so a store that cannot take the successor is reported while the token is still good.
+A 401 refreshes once and repeats the request. A refresh holds a lock file and first rereads its own sign-in, because a refresh token works once: a second process that lost the race adopts the new token and does not replay the old one. It touches no other sign-in. Before it spends the refresh token it saves the tokens it holds, so a store that cannot take the successor is reported while the token is still good. A refresh answered 500 or above is `unavailable` and ends nothing. Every write of the file holds the same lock and rereads the file, and the lock is never held while the server is asked about another sign-in.
+
+## sign-ins
+
+`src/signins.rs` chooses the sign-in of `push`, `pull`, `run`, `web`, `invite` and `token`, for the linked project or, for `web`, the named one. One sign-in of the server is used as it is and the server's answer stands. Of several, the newest whose remembered `projects` hold the project is used; when none does, each is asked `GET /v1/auth/me`, newest first, until one reaches it, and the answers are remembered. When the chosen one is answered `project-absent` or `unauthenticated`, it is asked again if it lives, and the next is looked for the same way; each is tried once. `run` chooses anew every round. `web` with no project uses the newest, and an older one when that has ended.
+
+A project that no sign-in reaches is refused with a `detail` that names it and `napl-sync login --server <url>`, and with `project`: `refused` with `serverOutcome` `project-absent` while some sign-in lives, which does not end `run`, so a later login is picked up, and `unauthenticated` when every one has ended. A keychain that fails and a server that cannot be reached while the sign-ins are asked are reported as themselves when nothing else reaches.
+
+`login` never takes away a sign-in that reaches a project the new one does not. When the server has older ones, it asks the new one and each of them, and drops an older one that the server answers 401 to its refresh, one whose keychain entry is gone, and one of the same principal all of whose projects the new one reaches. One that cannot be asked stays. Only sign-ins that were there before the new one was saved are dropped, so two logins at once never drop each other. A dropped sign-in is not revoked.
 
 ## project token
 
@@ -121,7 +137,7 @@ The service reports the conflicts it predicts for a ref in the blob at `conflict
 
 ## run
 
-`run` pushes and pulls every `--interval` seconds (default 60), printing a line to standard error when the result changes, a predicted conflict that appears or goes included. A round that gives up on a server that answers 503 is a failure like any other, and the next round tries afresh. A moved branch is a normal result. After a failure the wait doubles up to 300 seconds, and a push stopped by the filter or refused by the server does not stop pulls, so a frozen project is pushed to again once it is thawed. A keychain that holds the login and fails during the loop is retried like any other failure. A missing filter, a missing link, an older store contract or a dead login end the loop with that outcome. `SIGTERM` or `SIGINT` ends it after the current cycle with outcome `stopped`, the number of cycles and the last report.
+`run` pushes and pulls every `--interval` seconds (default 60), printing a line to standard error when the result changes, a predicted conflict that appears or goes included. A round that gives up on a server that answers 503 is a failure like any other, and the next round tries afresh. A moved branch is a normal result. After a failure the wait doubles up to 300 seconds, and a push stopped by the filter or refused by the server does not stop pulls, so a frozen project is pushed to again once it is thawed. A keychain that holds the login and fails during the loop is retried like any other failure. A missing filter, a missing link, a head snapshot of an older contract or a dead login end the loop with that outcome. A refusal of the version pin is a failed round instead: nothing is sent or written, the line is printed when the result changes, and the next round reads the pin again. Under contract 4 a round pushes and then fails with the refusal of the pull, carrying the push result as `push`. `SIGTERM` or `SIGINT` ends it after the current cycle with outcome `stopped`, the number of cycles and the last report.
 
 ## Tests
 
@@ -147,6 +163,54 @@ expect: { outcome: web-link, project: linked }
 name: a push without a filter is refused before anything reaches the network
 given: { command: push, filter: none }
 expect: { exit: 31, outcome: filter-absent, requests: 0 }
+:::
+
+::: test
+name: an unreadable pin or a version outside it stops push pull and run before any request
+given: { pin: [unreadable, out-of-range], commands: [push, push --dry-run, pull, run] }
+expect: { exit: 24, outcome: unsupported-version, requests: 0, writes: 0, run: goes-on }
+:::
+
+::: test
+name: a pin of contract 4 or a head that names no contract lets push go and refuses the pull
+given: { contract: [pin-4, head-without-contract], commands: [push, pull, run] }
+expect: { push: pushed, pull_exit: 24, pull_requests: 0 }
+:::
+
+::: test
+name: two sign-ins of one server each serve their own project in either order of login
+given: { sign_ins: [alpha, beta], workspaces: [alpha, beta] }
+expect: { exit: 0, outcome: pushed, entries: 2 }
+:::
+
+::: test
+name: a refresh of one sign-in leaves the other as it was also with two processes at once
+given: { sign_ins: 2, access_token: expired }
+expect: { refreshes: 1, other_sign_in: unchanged }
+:::
+
+::: test
+name: login drops a sign-in only when it ended or the new one of the same principal reaches all of it
+given: { second_login: [same, wider, narrower, overlapping, other-principal, after-ended] }
+expect: { dropped: [same, wider, after-ended] }
+:::
+
+::: test
+name: a project no sign-in reaches is refused by name with the login to run
+given: { sign_ins: [1, 2], commands: [push, pull, web, invite, token] }
+expect: { exit: 33, outcome: refused, names: [project, login], when_all_ended: unauthenticated }
+:::
+
+::: test
+name: logout removes every sign-in of the server and says how many
+given: { sign_ins: 2 }
+expect: { removed: true, signIns: 2, keychain_entries: 0 }
+:::
+
+::: test
+name: a credentials file of the earlier form is read as one sign-in
+given: { file: [earlier-form, earlier-keychain-entry] }
+expect: { exit: 0, refreshes: 0 }
 :::
 
 ::: test
