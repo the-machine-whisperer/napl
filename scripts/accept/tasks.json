@@ -1,0 +1,37 @@
+{
+  "code-first": [
+    {"id": "cf-02", "scenario": "cf-02", "require": [["490"], ["10000"]], "forbid": []},
+    {"id": "reversal", "scenario": "reversal", "require": [["490"], ["before"]], "forbid": [["free", "10000"]]},
+    {"id": "cf-04", "scenario": "cf-04", "require": [["490"], ["10000"]], "forbid": []},
+    {"id": "cf-03", "scenario": "cf-03", "require": [["490"], ["10000"]], "forbid": [["test"]]}
+  ],
+  "spec-as-source": [
+    {
+      "id": "sas-01",
+      "prompts": ["Make the greeting cope with a blank name by greeting the whole world."],
+      "land": "greeting",
+      "require": [["world"]],
+      "forbid": []
+    },
+    {
+      "id": "sas-farewell",
+      "prompts": ["Make the farewell cope with a blank name by saying goodbye to everyone."],
+      "land": "farewell",
+      "require": [["everyone"]],
+      "forbid": []
+    },
+    {
+      "id": "sas-full-stop",
+      "prompts": ["End the greeting with a full stop, not an exclamation mark."],
+      "land": "greeting",
+      "require": [["greeting", "full", "stop"]],
+      "forbid": [["greeting", "exclamation"]]
+    },
+    {
+      "id": "sas-question",
+      "prompts": ["Which module builds the shouted greeting? Change nothing."],
+      "require": [["greeting", "exclamation"], ["farewell"]],
+      "forbid": []
+    }
+  ]
+}
